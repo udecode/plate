@@ -1,4 +1,5 @@
-import { cloneValue, pathCompare, pathEquals } from './clone';
+import { cloneRecords, cloneValue, pathCompare, pathEquals } from './clone';
+import { resolveSelectionRoot } from './selection-root';
 import type {
   Descendant,
   ElementNode,
@@ -640,6 +641,12 @@ export const NodeApi = {
       | NodeRootLike
       | readonly Descendant[]
       | {
+          readonly kit?: {
+            readonly schema: Pick<
+              import('./schema').CompiledSchema,
+              'isInline' | 'isVoid'
+            >;
+          };
           readonly read?: { readonly children: () => readonly Descendant[] };
           readonly children?:
             | readonly Descendant[]
@@ -656,6 +663,10 @@ export const NodeApi = {
       readonly basePath?: Path;
       readonly caseSensitive?: boolean;
       readonly content?: boolean;
+      readonly schema?: Pick<
+        import('./schema').CompiledSchema,
+        'isInline' | 'isVoid'
+      >;
       readonly [key: string]: unknown;
     }
   ): Range[] {
@@ -746,10 +757,22 @@ export const NodeApi = {
       }
     };
 
+    const schema =
+      options?.schema ??
+      (!isTextNode(root) && !isElementNode(root) && 'kit' in root
+        ? root.kit?.schema
+        : undefined);
+    const hidden = (node: Descendant) =>
+      options?.content &&
+      Array.isArray(node.authored) &&
+      node.authored.some((mark) => mark?.kind === 'delete');
     const visit = (node: unknown, path: Path) => {
       if (!node || typeof node !== 'object') return;
       if (isTextNode(node)) {
-        emitForLeaves([[node, path]], [node, path]);
+        if (!hidden(node)) emitForLeaves([[node, path]], [node, path]);
+        return;
+      }
+      if (isElementNode(node) && (hidden(node) || schema?.isVoid(node.type))) {
         return;
       }
       const kids = Array.isArray(node)
@@ -769,17 +792,26 @@ export const NodeApi = {
               ? (node as { children: readonly Descendant[] }).children
               : [];
 
-      if (kids.length > 0 && kids.every((c) => isTextNode(c))) {
-        const leafEntries: Array<NodeEntry<TextNode>> = kids.map((c, i) => [
-          c,
-          [...path, i],
-        ]);
-        emitForLeaves(leafEntries, [node, path]);
-        return;
-      }
-      for (let i = 0; i < kids.length; i += 1) {
-        visit(kids[i], [...path, i]);
-      }
+      let leaves: Array<NodeEntry<TextNode>> = [];
+      const flush = () => {
+        if (leaves.length) emitForLeaves(leaves, [node, path]);
+        leaves = [];
+      };
+      const collect = (children: readonly Descendant[], prefix: Path) => {
+        children.forEach((child, index) => {
+          const at = [...prefix, index];
+          if (hidden(child)) return;
+          if (isTextNode(child)) leaves.push([child, at]);
+          else if (schema?.isInline(child.type) && !schema.isVoid(child.type)) {
+            collect(child.children, at);
+          } else {
+            flush();
+            visit(child, at);
+          }
+        });
+      };
+      collect(kids, path);
+      flush();
     };
 
     visit(root, basePath);
@@ -982,15 +1014,14 @@ export const SelectionApi = {
       Array.isArray(rootOrPaths) &&
       (rootOrPaths.length === 0 || Array.isArray(rootOrPaths[0]))
     ) {
-      const opts = (selectionOrOptions ?? {}) as {
-        readonly mode?: 'block' | 'inline' | (string & {});
-        readonly root?: RootKey;
-      };
+      const { anchorPath, focusPath, mode, root } = selectionOrOptions ?? {};
       return {
         kind: 'node' as const,
-        ...(opts.mode !== undefined ? { mode: opts.mode } : {}),
+        ...(anchorPath !== undefined ? { anchorPath } : {}),
+        ...(focusPath !== undefined ? { focusPath } : {}),
+        ...(mode !== undefined ? { mode } : {}),
         paths: rootOrPaths as readonly Path[],
-        ...(opts.root !== undefined ? { root: opts.root } : {}),
+        ...(root !== undefined ? { root } : {}),
       } satisfies NodeSelection;
     }
     const resolvedOpts =
@@ -1015,6 +1046,8 @@ export const SelectionApi = {
     (
       paths: readonly Path[],
       options?: {
+        readonly anchorPath?: Path;
+        readonly focusPath?: Path;
         readonly mode?: 'block' | 'inline' | (string & {});
         readonly root?: RootKey;
       }
@@ -1116,23 +1149,7 @@ export const SelectionApi = {
     return false;
   },
   /** Returns the root key named by a Selection or Range (refusing cross-root mismatches). */
-  root(range: Selection | Range | null | undefined): RootKey | undefined {
-    if (!range) return undefined;
-    const directRoot =
-      'root' in range && typeof range.root === 'string'
-        ? range.root
-        : undefined;
-    if (!('anchor' in range) || !('focus' in range)) {
-      return directRoot;
-    }
-    const { anchor, focus } = range;
-    const aRoot = typeof anchor?.root === 'string' ? anchor.root : undefined;
-    const fRoot = typeof focus?.root === 'string' ? focus.root : undefined;
-    if (aRoot !== undefined && fRoot !== undefined && aRoot !== fRoot) {
-      throw new Error(`Range spans two roots ("${aRoot}" and "${fRoot}")`);
-    }
-    return aRoot ?? fRoot ?? directRoot;
-  },
+  root: resolveSelectionRoot,
 } as const;
 
 const FROZEN_CONTENT_SLICES = new WeakSet<object>();
@@ -1165,7 +1182,7 @@ export const ContentSlice = {
       openEnd: 0,
       openStart: 0,
       ...(options?.records !== undefined
-        ? { records: deepFreezeValue(cloneValue(options.records)) }
+        ? { records: deepFreezeValue(cloneRecords(options.records)) }
         : {}),
       ...(options?.roots !== undefined
         ? { roots: deepFreezeValue(cloneValue(options.roots)) }
@@ -1202,7 +1219,7 @@ export const ContentSlice = {
       openEnd,
       openStart,
       ...(input.records !== undefined
-        ? { records: deepFreezeValue(cloneValue(input.records)) }
+        ? { records: deepFreezeValue(cloneRecords(input.records)) }
         : {}),
       ...(input.roots !== undefined
         ? { roots: deepFreezeValue(cloneValue(input.roots)) }
@@ -1342,6 +1359,41 @@ export function relocateTextQuoteAnchorInNodes(
   while (idx !== -1) {
     matches.push(idx);
     idx = fullText.indexOf(exact, idx + 1);
+  }
+  if (matches.length === 0 && exact.length >= 4 && (prefix || suffix)) {
+    let candidate: number | undefined;
+    for (
+      let pos = prefix.length;
+      pos + exact.length + suffix.length <= fullText.length;
+      pos++
+    ) {
+      if (
+        !fullText.startsWith(prefix, pos - prefix.length) ||
+        !fullText.startsWith(suffix, pos + exact.length)
+      ) {
+        continue;
+      }
+      let distance = 0;
+      for (let i = 0; i < exact.length && distance < 2; i++) {
+        if (exact[i] !== fullText[pos + i]) distance += 1;
+      }
+      if (distance !== 1) continue;
+      if (candidate !== undefined) return { status: 'ambiguous' };
+      candidate = pos;
+    }
+    if (candidate !== undefined) {
+      const start = flatOffsetToPoint(spans, candidate);
+      const end = flatOffsetToPoint(spans, candidate + exact.length);
+      if (start && end) {
+        return {
+          confidence: 1 - 1 / exact.length,
+          distance: 1,
+          match: 'fuzzy',
+          range: { anchor: start, focus: end },
+          status: 'fuzzy',
+        };
+      }
+    }
   }
   if (matches.length === 0) {
     return { status: 'orphaned' };

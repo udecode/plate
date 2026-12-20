@@ -45,6 +45,7 @@ import {
   cancelDragRest,
   clearDragScrollRepaint,
   handleBlockDragOver,
+  markDragging,
   readDragOriginX,
   retainCopyModifierTracker,
   scheduleDragRest,
@@ -2275,6 +2276,7 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
       fragment: encoded,
       html: wrappedHtml,
       kind: 'block',
+      markDragging,
       nodeKeys: resolvedNodes.map((r) => r.key),
       onBlockDragOver: handleBlockDragOver,
       originX: event.clientX,
@@ -2931,6 +2933,9 @@ export function attachDragRuntime(
     const targetRoot = target.targetView.root;
     const targetEditor = target.targetView.editor;
     const logicalEdge = target.dropEdge ?? target.edge;
+    const sameSession =
+      getRawSession(sourceEditor) === getRawSession(targetEditor);
+    const sameDoc = sameSession && sourceRoot === targetRoot;
 
     // 1. Side drop (column creation / horizontal placement).
     if (!isCopy && target.side) {
@@ -2975,7 +2980,7 @@ export function attachDragRuntime(
           };
         }
       )?.transfer?.copy;
-      if (typeof transferCopy === 'function') {
+      if (sameDoc && typeof transferCopy === 'function') {
         const res = transferCopy({
           from: sourceEditor,
           nodes: sourceEntries.map((e) => e.key),
@@ -3021,7 +3026,7 @@ export function attachDragRuntime(
                 landedPaths,
                 lastNode,
                 targetRoot,
-                getRawSession(sourceEditor) !== getRawSession(targetEditor)
+                !sameSession
               )
             );
           }
@@ -3034,9 +3039,6 @@ export function attachDragRuntime(
     }
 
     // 3. Move drop (same-editor, same-root or cross-root).
-    const sameSession =
-      getRawSession(sourceEditor) === getRawSession(targetEditor);
-    const sameDoc = sameSession && sourceRoot === targetRoot;
     const wouldAncestorShift =
       sameDoc &&
       sourceEntries.some(

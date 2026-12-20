@@ -23,7 +23,7 @@ import {
   type Point,
 } from '../../core';
 import { readDOMSelectionRange } from '../../dom';
-import { writeDataTransferFragment } from '../../dom/input';
+import { writeDataTransferFragment } from '../../dom/html-clipboard-write';
 import { EditorStatic } from '../../static';
 
 const useIsomorphicLayoutEffect =
@@ -224,7 +224,14 @@ export function EditorPreview<T = unknown>({
     if (!hostEl) return undefined;
     const onCopy = (rawEv: Event) => {
       const ev = rawEv as ClipboardEvent;
-      if (!ev.clipboardData) return;
+      if (
+        !ev.clipboardData ||
+        (ev.target as Element | null)?.closest?.(
+          'input, textarea, select, [contenteditable="true"]'
+        )
+      ) {
+        return;
+      }
       const ed = editorRef.current;
       const doc = resolvedDocRef.current;
       if (!ed || !doc) return;
@@ -314,10 +321,27 @@ export function EditorPreview<T = unknown>({
         );
         if (!p) return null;
         const rootName = textOwner.getAttribute('data-editor-root') ?? 'main';
+        const leaf = resolvePreviewNodeAtPath(doc, rootName, p);
+        if (!leaf || !isTextNode(leaf)) return null;
+        const marker = el?.closest<HTMLElement>('[data-editor-string]');
+        if (!marker) return null;
+        const start = Number(marker.dataset.editorStart);
+        const end = Number(marker.dataset.editorEnd);
+        if (
+          !Number.isInteger(start) ||
+          !Number.isInteger(end) ||
+          start < 0 ||
+          end < start ||
+          end > leaf.text.length ||
+          marker.textContent !== (leaf.text.slice(start, end) || '\uFEFF')
+        ) {
+          return null;
+        }
         const measure = ownerDoc.createRange();
-        measure.setStart(textOwner, 0);
+        measure.setStart(marker, 0);
         measure.setEnd(container, offset);
-        const modelOffset = measure.toString().replace(/\uFEFF/g, '').length;
+        const modelOffset =
+          start + measure.toString().replace(/\uFEFF/g, '').length;
         return { point: { offset: modelOffset, path: p }, rootName };
       };
 

@@ -13,7 +13,6 @@ import {
   isComposingKeyEvent,
   isDOMElement,
   isDOMNode,
-  isHotkey,
   usesAppleDOMHotkeys,
 } from './boardCompat.internal';
 import { attachBoardConnect } from './boardConnect.internal';
@@ -107,10 +106,9 @@ const pickKey = (event: KeyboardEvent) =>
   (usesAppleDOMHotkeys(event) ? event.metaKey : event.ctrlKey);
 
 const isDuplicateKey = (event: KeyboardEvent) =>
-  isHotkey('mod+d', event) ||
-  (pickKey(event) &&
-    !(usesAppleDOMHotkeys(event) ? event.ctrlKey : event.metaKey) &&
-    boardLetterOf(event) === 'd');
+  pickKey(event) &&
+  !(usesAppleDOMHotkeys(event) ? event.ctrlKey : event.metaKey) &&
+  boardLetterOf(event) === 'd';
 
 export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   const { index } = core;

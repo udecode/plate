@@ -11,7 +11,6 @@ import {
 import { history } from 'platejs/history';
 import {
   EditorContent,
-  type RenderElementProps,
   type RenderLeafProps,
   type RenderVoidProps,
   EditorRoot,
@@ -30,6 +29,7 @@ import {
 import { cn } from '@/utils/cn';
 
 import { Portal } from './components';
+import { RichTextBlock } from './rich-text-dom';
 
 const MentionSchema = defineEditorSchema('mentionsSchema', {
   elements: {
@@ -71,7 +71,6 @@ const MentionSchema = defineEditorSchema('mentionsSchema', {
 
 type MentionElement = SchemaElementFor<typeof MentionSchema, 'mention'>;
 type MentionValueElement = SchemaElementFor<typeof MentionSchema>;
-type ParagraphElement = SchemaElementFor<typeof MentionSchema, 'paragraph'>;
 const mentionMenuItemVariants = cva('editor-mentions-menu-item', {
   variants: {
     active: {
@@ -274,7 +273,7 @@ const MentionExample = () => {
       <EditorContent
         onKeyDown={onKeyDown}
         placeholder="Enter some text..."
-        renderElement={renderElement}
+        renderElement={RichTextBlock}
         renderLeaf={Leaf}
         renderVoid={renderVoid}
       />
@@ -304,17 +303,6 @@ const MentionExample = () => {
       )}
     </EditorRoot>
   );
-};
-
-const renderElement = (props: RenderElementProps<MentionValueElement>) => {
-  switch (props.element.type) {
-    case 'paragraph': {
-      return <Paragraph {...(props as RenderElementProps<ParagraphElement>)} />;
-    }
-    default: {
-      return <span {...props.attributes}>{props.children}</span>;
-    }
-  }
 };
 
 const renderVoid = ({
@@ -354,11 +342,6 @@ const Leaf = ({
 
   return <span {...attributes}>{children}</span>;
 };
-
-const Paragraph = ({
-  attributes,
-  children,
-}: RenderElementProps<ParagraphElement>) => <p {...attributes}>{children}</p>;
 
 const Mention = ({ element }: RenderVoidProps<MentionElement>) => {
   const focused = useEditorFocused();

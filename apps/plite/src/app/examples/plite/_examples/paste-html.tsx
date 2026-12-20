@@ -7,8 +7,6 @@ import {
   useEditorFocused,
   useElementSelected,
   type RenderElementProps,
-  type RenderLeafProps,
-  type RenderTextProps,
   type RenderVoidProps,
 } from 'platejs/react';
 import type React from 'react';
@@ -21,6 +19,7 @@ import type {
   ImageElement as ImageElementType,
 } from './custom-types.d';
 import { html } from './paste-html-import';
+import { RichTextBlock } from './rich-text-dom';
 
 const PasteHtmlExample = () => {
   const editor = useCreateEditor({
@@ -60,8 +59,21 @@ const PasteHtmlExample = () => {
       <EditorContent
         placeholder="Paste in some HTML..."
         renderElement={Element}
-        renderLeaf={Leaf}
-        renderText={FontSizeText}
+        domSpec={{
+          leaf: (marks) => {
+            const tags: string[] = [];
+            if (marks.strikethrough) tags.push('del');
+            if (marks.script === 'sup' || marks.script === 'sub') {
+              tags.push(marks.script);
+            }
+            return {
+              tags,
+              ...(typeof marks.fontSize === 'string'
+                ? { style: { fontSize: marks.fontSize } }
+                : {}),
+            };
+          },
+        }}
         renderVoid={({ element, slots }) => {
           switch (element.type) {
             case 'image': {
@@ -79,84 +91,12 @@ const PasteHtmlExample = () => {
 
 const Element = (props: RenderElementProps<CustomElement>) => {
   const { attributes, children, element } = props;
-  const style = getElementStyle(element);
-
   switch (element.type) {
-    case 'block-quote': {
-      return (
-        <blockquote style={style} {...attributes}>
-          {children}
-        </blockquote>
-      );
-    }
     case 'code-block': {
       return (
         <pre>
           <code {...attributes}>{children}</code>
         </pre>
-      );
-    }
-    case 'bulleted-list': {
-      return (
-        <ul style={style} {...attributes}>
-          {children}
-        </ul>
-      );
-    }
-    case 'heading-one': {
-      return (
-        <h1 style={style} {...attributes}>
-          {children}
-        </h1>
-      );
-    }
-    case 'heading-two': {
-      return (
-        <h2 style={style} {...attributes}>
-          {children}
-        </h2>
-      );
-    }
-    case 'heading-three': {
-      return (
-        <h3 style={style} {...attributes}>
-          {children}
-        </h3>
-      );
-    }
-    case 'heading-four': {
-      return (
-        <h4 style={style} {...attributes}>
-          {children}
-        </h4>
-      );
-    }
-    case 'heading-five': {
-      return (
-        <h5 style={style} {...attributes}>
-          {children}
-        </h5>
-      );
-    }
-    case 'heading-six': {
-      return (
-        <h6 style={style} {...attributes}>
-          {children}
-        </h6>
-      );
-    }
-    case 'list-item': {
-      return (
-        <li style={style} {...attributes}>
-          {children}
-        </li>
-      );
-    }
-    case 'numbered-list': {
-      return (
-        <ol style={style} {...attributes}>
-          {children}
-        </ol>
       );
     }
     case 'table': {
@@ -180,26 +120,25 @@ const Element = (props: RenderElementProps<CustomElement>) => {
       );
     }
     default: {
-      return (
-        <p style={style} {...attributes}>
-          {children}
-        </p>
-      );
+      return <RichTextBlock {...props} />;
     }
   }
 };
 
-const getElementStyle = (
-  element: EditorElement
-): React.CSSProperties | undefined => {
-  const align =
-    'align' in element && typeof element.align === 'string'
-      ? element.align
-      : undefined;
-
-  return align
-    ? { textAlign: align as React.CSSProperties['textAlign'] }
-    : undefined;
+Element.domSpec = ({ element }: { element: EditorElement }) => {
+  switch (element.type) {
+    case 'code-block':
+    case 'image':
+    case 'link':
+    case 'table':
+    case 'table-cell':
+    case 'table-row': {
+      return null;
+    }
+    default: {
+      return RichTextBlock.domSpec({ element });
+    }
+  }
 };
 
 const allowedSchemes = new Set(['http:', 'https:', 'mailto:', 'tel:']);
@@ -247,59 +186,6 @@ const ImageElement = ({ element }: RenderVoidProps<ImageElementType>) => {
       )}
       src={element.url}
     />
-  );
-};
-
-const Leaf = ({
-  attributes,
-  children: initialChildren,
-  leaf,
-}: RenderLeafProps) => {
-  let children = initialChildren;
-  if (leaf.bold) {
-    children = <strong>{children}</strong>;
-  }
-  if (leaf.code) {
-    children = <code>{children}</code>;
-  }
-  if (leaf.italic) {
-    children = <em>{children}</em>;
-  }
-  if (leaf.underline) {
-    children = <u>{children}</u>;
-  }
-  if (leaf.strikethrough) {
-    children = <del>{children}</del>;
-  }
-  if (leaf.script === 'sup') {
-    children = <sup>{children}</sup>;
-  }
-  if (leaf.script === 'sub') {
-    children = <sub>{children}</sub>;
-  }
-
-  return <span {...attributes}>{children}</span>;
-};
-
-const FontSizeText = ({ attributes, children, text }: RenderTextProps) => {
-  const backgroundColor =
-    typeof text.backgroundColor === 'string' ? text.backgroundColor : undefined;
-  const color = typeof text.color === 'string' ? text.color : undefined;
-  const fontSize =
-    typeof text.fontSize === 'string' ? text.fontSize : undefined;
-  const style =
-    backgroundColor || color || fontSize
-      ? {
-          backgroundColor,
-          color,
-          fontSize,
-        }
-      : undefined;
-
-  return (
-    <span {...attributes} style={style}>
-      {children}
-    </span>
   );
 };
 

@@ -7,10 +7,16 @@ import {
   type Editor,
   type ElementNode,
   getPlainText,
+  holdsViewCaret,
+  getViewPlacementGeneration,
+  keepViewBookmark,
+  resolveParkedViewCaret,
   HOOK_INTERCEPT_TX,
+  HOOK_ON_COMMIT,
   isEditorDryRun,
   isElementNode,
   isTextNode,
+  LockPolicyPort,
   type NodeKey,
   type Path,
   pathCompare,
@@ -27,6 +33,10 @@ import {
   type TextSelection,
   type Transaction,
 } from '../../core';
+import {
+  getActiveViewCaretActor,
+  holdsDraftCaret,
+} from '../../core/view-carets';
 
 /** Heading level from 1 to 6 used by toggle heading summaries. */
 export type DetailsHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
@@ -270,12 +280,15 @@ function findNodeEntryByKey(
 function findDetailsAncestorsInRead(
   editor: Editor,
   path: Path,
-  root?: string
+  root?: string,
+  draft?: Transaction
 ): Array<readonly [ElementNode, Path, number]> {
   const results: Array<readonly [ElementNode, Path, number]> = [];
   for (let depth = 1; depth < path.length; depth += 1) {
     const ancestorPath = path.slice(0, depth);
-    const node = editor.read.node(ancestorPath, root);
+    const node = draft
+      ? draft.nodes.get(ancestorPath, root)?.[0]
+      : editor.read.node(ancestorPath, root);
     if (node && isElementNode(node) && node.type === 'details') {
       results.push([node, ancestorPath, path[depth]]);
     }
@@ -325,8 +338,13 @@ function isFirstChildOfDetails(
   return [parent, parentPath];
 }
 
-function buildReleasedTitle(editor: Editor, title: ElementNode): ElementNode {
+function buildReleasedTitle(
+  editor: Editor,
+  title: ElementNode,
+  container?: ElementNode
+): ElementNode {
   const cloned = cloneValue(title) as Record<string, unknown>;
+  if (typeof container?.indent === 'number') cloned.indent = container.indent;
   const level =
     !isListElement(title) && isSummaryHeadingLevel(title.level)
       ? title.level
@@ -379,13 +397,12 @@ function unwrapDetailsInTx(
     title.type === 'summary'
       ? buildReleasedTitle(editor, title)
       : cloneValue(title);
-  const bodyChildren = detailsNode.children.slice(1).map((c) => cloneValue(c));
-  const replacement: Descendant[] = [releasedTitle, ...bodyChildren];
+  const bodyCount = detailsNode.children.length - 1;
 
   const prevSel = tx.selection();
   const parentPath = detailsPath.slice(0, -1);
   const detailsIdx = detailsPath.at(-1) ?? 0;
-  const shift = replacement.length - 1;
+  const shift = bodyCount;
 
   const remapPath = (p: Path): Path => {
     if (pathIsAncestor(detailsPath, p) && p.length > detailsPath.length) {
@@ -414,8 +431,22 @@ function unwrapDetailsInTx(
     return p;
   };
 
+  if (title.type === 'summary') {
+    tx.setNodeProps(
+      [...detailsPath, 0],
+      { type: releasedTitle.type, level: releasedTitle.level },
+      normRoot
+    );
+  }
+  for (let i = bodyCount; i >= 0; i -= 1) {
+    tx.moveNode(
+      [...detailsPath, i],
+      [...parentPath, detailsIdx + 1],
+      normRoot,
+      normRoot
+    );
+  }
   tx.removeNodes(parentPath, detailsIdx, 1, normRoot);
-  tx.insertNodes(parentPath, detailsIdx, replacement, normRoot);
 
   if (prevSel && normalizeRoot(prevSel.root) === normRoot) {
     if (prevSel.kind === 'text') {
@@ -446,7 +477,7 @@ function unwrapDetailsInTx(
   }
 
   return {
-    bodyCount: bodyChildren.length,
+    bodyCount,
     detailsIdx,
     detailsNode,
     parentPath,
@@ -484,7 +515,7 @@ function collectTargetBlocks(
     return out;
   }
 
-  if (sel.kind === 'text') {
+  if (sel.kind === 'text' || ('anchor' in sel && 'focus' in sel)) {
     const raw = tx.nodes.blocks({ at: sel, mode: 'lowest', root: normRoot });
     if (raw.length > 0) {
       return raw.filter((e): e is readonly [ElementNode, Path] =>
@@ -542,6 +573,7 @@ function resolveSiblingSpanForWrap(
 function isTextBlockForSummary(editor: Editor, node: ElementNode): boolean {
   if (
     NON_TEXT_BLOCK_TYPES.has(node.type) ||
+    editor.kit.schema.isObject(node.type) ||
     editor.kit.schema.isVoid(node.type)
   ) {
     return false;
@@ -566,39 +598,20 @@ export const BaseDetailsSummaryPlugin = definePlugin({
 
 const DETAILS_CAPABILITY_ID = Symbol.for('platejs.vnext.details');
 
+type DetailsStore = StateStore<BaseDetailsViewState>;
 interface DetailsInternalPortApi {
-  readonly hasOtherFocusedView: (targetEditor: Editor) => boolean;
-  readonly isOpenFor: (
-    targetEditor: Editor | undefined,
-    node: ElementNode,
-    root?: string,
-    keyOverride?: NodeKey | string | null
-  ) => boolean | undefined;
-  readonly noteFocused: (targetEditor: Editor) => void;
-  readonly registerView: (
-    targetEditor: Editor,
-    handlers: {
-      readonly isOpen: (
-        node: ElementNode,
-        root?: string,
-        keyOverride?: NodeKey | string | null
-      ) => boolean;
-      readonly scheduleOpen: (path: Path, root?: string) => void;
-    }
+  readonly getTransaction: () => Transaction | undefined;
+  readonly registerView: (view: Editor, store: DetailsStore) => void;
+  readonly getView: (view: Editor) => DetailsStore | undefined;
+  readonly open: (
+    store: DetailsStore,
+    keys: Iterable<NodeKey | string>
   ) => void;
-  readonly scheduleOpenFrom: (
-    sourceEditor: Editor,
-    path: Path,
-    root?: string
+  readonly cancel: (
+    store: DetailsStore,
+    keys: Iterable<NodeKey | string>
   ) => void;
-  readonly setOpenChecker: (
-    checker: (
-      node: ElementNode,
-      root?: string,
-      keyOverride?: NodeKey | string | null
-    ) => boolean,
-    targetEditor?: Editor
-  ) => void;
+  readonly pending: (store: DetailsStore, key: NodeKey | string) => boolean;
 }
 
 const DETAILS_INTERNAL_PORT =
@@ -612,132 +625,64 @@ function isChildViewEditor(ed: Editor): boolean {
 function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
   return {
     createSessionState: (host) => {
-      const checkersByEditor = new WeakMap<
-        Editor,
-        (
+      const stores = new WeakMap<Editor, DetailsStore>();
+      let activeTx: Transaction | undefined;
+      const pending = new Map<DetailsStore, Set<NodeKey | string>>();
+      const flush = () => {
+        for (const [store, keys] of pending) applyOpenKeys(store, keys, true);
+        pending.clear();
+      };
+      const getView = (source: Editor) => {
+        const actor = getActiveViewCaretActor(source);
+        const view = isChildViewEditor(actor) ? actor : source;
+        if (!stores.has(view)) view.plugin(BaseDetailsPlugin);
+        return stores.get(view);
+      };
+      const getActiveOpenChecker = () => {
+        const editor = host.getEditor?.() as Editor | undefined;
+        const store = editor && getView(editor);
+        if (!store || !editor) return undefined;
+        return (
           node: ElementNode,
           root?: string,
-          keyOverride?: NodeKey | string | null
-        ) => boolean
-      >();
-      const schedulersByEditor = new WeakMap<
-        Editor,
-        (path: Path, root?: string) => void
-      >();
-      const trackedSet = new WeakSet<Editor>();
-      const trackedRefs: Array<WeakRef<Editor>> = [];
-      let defaultChecker:
-        | ((
-            node: ElementNode,
-            root?: string,
-            keyOverride?: NodeKey | string | null
-          ) => boolean)
-        | null = null;
-      let lastFocusedRef: WeakRef<Editor> | null = null;
-
-      const collectLiveEditors = (): Editor[] => {
-        const live: Editor[] = [];
-        for (let i = trackedRefs.length - 1; i >= 0; i -= 1) {
-          const ed = trackedRefs[i].deref();
-          if (!ed) {
-            trackedRefs.splice(i, 1);
-            continue;
-          }
-          live.push(ed);
-        }
-        return live;
-      };
-
-      const trackEditor = (ed: Editor): void => {
-        if (trackedSet.has(ed)) return;
-        trackedSet.add(ed);
-        trackedRefs.push(new WeakRef(ed));
-      };
-
-      const getActiveOpenChecker = ():
-        | ((
-            node: ElementNode,
-            root?: string,
-            keyOverride?: NodeKey | string | null
-          ) => boolean)
-        | null => {
-        for (const ed of collectLiveEditors()) {
-          if (isChildViewEditor(ed) && ed.read.view?.isFocused?.()) {
-            const checker = checkersByEditor.get(ed);
-            if (checker) return checker;
-          }
-        }
-        return defaultChecker;
-      };
-
-      host.registerPort(DETAILS_INTERNAL_PORT, {
-        hasOtherFocusedView: (targetEditor) =>
-          collectLiveEditors().some(
-            (ed) =>
-              ed !== targetEditor &&
-              isChildViewEditor(ed) &&
-              Boolean(ed.read.view?.isFocused?.())
-          ),
-        isOpenFor: (targetEditor, node, root, keyOverride) => {
-          const checker = targetEditor
-            ? checkersByEditor.get(targetEditor)
-            : undefined;
-          return checker ? checker(node, root, keyOverride) : undefined;
-        },
-        noteFocused: (targetEditor) => {
-          if (isChildViewEditor(targetEditor)) {
-            lastFocusedRef = new WeakRef(targetEditor);
-          }
-        },
-        registerView: (targetEditor, handlers) => {
-          trackEditor(targetEditor);
-          checkersByEditor.set(targetEditor, handlers.isOpen);
-          schedulersByEditor.set(targetEditor, handlers.scheduleOpen);
-          if (!defaultChecker || !isChildViewEditor(targetEditor)) {
-            defaultChecker = handlers.isOpen;
-          }
-        },
-        scheduleOpenFrom: (sourceEditor, path, root) => {
-          if (isChildViewEditor(sourceEditor)) {
-            schedulersByEditor.get(sourceEditor)?.(path, root);
-            return;
-          }
-          schedulersByEditor.get(sourceEditor)?.(path, root);
-          const childViews = collectLiveEditors().filter(isChildViewEditor);
-          const focusedViews = childViews.filter((ed) =>
-            Boolean(ed.read.view?.isFocused?.())
+          override?: NodeKey | string | null
+        ) => {
+          const key = override ?? editor.read.key(node, root);
+          const open = getOpenKeysSet(store);
+          return (
+            Boolean(key && pending.get(store)?.has(key)) ||
+            hasOpenKey(open, key) ||
+            (typeof node.id === 'string' && hasOpenKey(open, node.id))
           );
-          if (focusedViews.length > 0) {
-            for (const ed of focusedViews) {
-              schedulersByEditor.get(ed)?.(path, root);
-            }
+        };
+      };
+      host.registerPort(DETAILS_INTERNAL_PORT, {
+        getTransaction: () => activeTx,
+        registerView: (view, store) => stores.set(view, store),
+        getView,
+        open: (store, keys) => {
+          if (host.isDryRun?.()) return;
+          if (!activeTx) {
+            applyOpenKeys(store, keys, true);
             return;
           }
-          const lastFocused = lastFocusedRef?.deref();
-          if (lastFocused && childViews.includes(lastFocused)) {
-            schedulersByEditor.get(lastFocused)?.(path, root);
-            return;
-          }
-          if (childViews.length === 1) {
-            schedulersByEditor.get(childViews[0])?.(path, root);
-          }
+          let queued = pending.get(store);
+          if (!queued) pending.set(store, (queued = new Set()));
+          for (const key of keys) queued.add(key);
         },
-        setOpenChecker: (checker, targetEditor) => {
-          if (targetEditor) {
-            trackEditor(targetEditor);
-            checkersByEditor.set(targetEditor, checker);
-            if (!defaultChecker || !isChildViewEditor(targetEditor)) {
-              defaultChecker = checker;
-            }
-          } else {
-            defaultChecker = checker;
-          }
+        cancel: (store, keys) => {
+          for (const key of keys) pending.get(store)?.delete(key);
         },
+        pending: (store, key) => pending.get(store)?.has(key) ?? false,
       });
 
       return {
+        onCommit: flush,
+        onAbort: () => pending.clear(),
         interceptTx: (tx, next) => {
           const blocksApi = tx.blocks as unknown as {
+            duplicate: Transaction['blocks']['duplicate'];
+            set: Transaction['blocks']['set'];
             insert?: (
               nodes: Descendant | readonly Descendant[],
               opts?: Readonly<Record<string, unknown>>
@@ -748,7 +693,101 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
               readonly unset?: string | readonly string[];
             }) => boolean;
           };
+          const origSet = blocksApi.set;
+          const nodesApi = tx.nodes as {
+            insert: Transaction['nodes']['insert'];
+          };
+          const origNodeInsert = nodesApi.insert;
+          nodesApi.insert = (
+            nodes: Descendant | readonly Descendant[],
+            opts?: { at?: unknown; root?: string }
+          ) => {
+            const sel = tx.selection();
+            const list = Array.isArray(nodes) ? nodes : [nodes];
+            const base = host.getEditor?.() as Editor | undefined;
+            if (
+              base &&
+              opts?.at === undefined &&
+              isCollapsedTextSelection(sel) &&
+              list.some(
+                (n) => isElementNode(n) && !base.read.schema.isInline(n.type)
+              )
+            ) {
+              const root = normalizeRoot(opts?.root ?? sel.root);
+              const path = sel.anchor.path.slice(0, -1);
+              const section = isFirstChildOfDetails(
+                (p) => tx.nodes.get(p, root)?.[0],
+                path
+              );
+              if (
+                section &&
+                !isPointAtEdge(sel.anchor, section[0].children[0], path, true)
+              ) {
+                tx.nodes.split({ at: sel.anchor, root });
+                tx.setNodeProps(
+                  [...section[1], 1],
+                  { type: 'paragraph', level: undefined },
+                  root
+                );
+                tx.insertNodes(section[1], 1, list, root);
+                return;
+              }
+            }
+            origNodeInsert(nodes, opts);
+          };
+          blocksApi.set = (props, opts) => {
+            if (props.type && props.type !== 'summary') {
+              const sel = tx.selection();
+              const root = normalizeRoot(opts?.root ?? sel?.root);
+              const targets = tx.nodes.blocks({
+                at: opts?.at ?? sel,
+                mode: 'lowest',
+                root,
+              });
+              if (targets.some(([node]) => node.type === 'summary')) {
+                return false;
+              }
+            }
+            return origSet(props, opts);
+          };
+          const origDuplicate = blocksApi.duplicate;
           const origInsert = blocksApi?.insert;
+          blocksApi.duplicate = (opts) => {
+            const sel = tx.selection();
+            const root = normalizeRoot(opts?.root ?? sel?.root);
+            const editor = host.getEditor?.() as Editor | undefined;
+            if (!editor || !origInsert) return origDuplicate(opts);
+            const readNode = (path: Path) => tx.nodes.get(path, root)?.[0];
+            const path =
+              opts?.at === undefined && sel?.kind === 'text'
+                ? findLowestBlockPath(readNode, editor, sel.anchor.path)?.[1]
+                : Array.isArray(opts?.at)
+                  ? opts.at
+                  : typeof opts?.at === 'string'
+                    ? tx.nodes.get(opts.at, root)?.[1]
+                    : undefined;
+            if (!path) return origDuplicate(opts);
+            const hit = findLowestDetailsForPath(readNode, path);
+            if (!hit || hit[1].length === path.length) {
+              return origDuplicate(opts);
+            }
+            if (!isFirstChildOfDetails(readNode, path)) {
+              return origDuplicate({ ...opts, at: path, root });
+            }
+            const title = hit[0].children[0];
+            if (!isElementNode(title)) return false;
+            const { id: _id, ...copy } = buildReleasedTitle(editor, title);
+            const inside =
+              opts?.at !== undefined ||
+              getActiveOpenChecker()?.(hit[0], root, tx.key(hit[0]));
+            const inserted = origInsert(copy, {
+              after: inside ? path : hit[1],
+              replaceEmpty: false,
+              root,
+              select: opts?.select ?? false,
+            });
+            return Array.isArray(inserted) ? inserted : false;
+          };
           const origReset = blocksApi?.reset;
           if (typeof origInsert === 'function') {
             blocksApi.insert = (nodes, opts) => {
@@ -764,9 +803,6 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                 if (opts?.after !== undefined) {
                   if (Array.isArray(opts.after) && opts.after.length > 0) {
                     refPath = opts.after as Path;
-                  } else if (typeof opts.after === 'string') {
-                    const found = tx.nodes.get(opts.after, root);
-                    if (found && found[1].length > 0) refPath = found[1];
                   }
                 } else if (
                   opts?.before === undefined &&
@@ -896,7 +932,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
               return undefined;
             };
             const resolveListTargetTypes = (): ReadonlySet<string> | null => {
-              const ed = collectLiveEditors()[0];
+              const ed = host.getEditor?.() as Editor | undefined;
               const entry = ed?.kit.pluginsByKey.get('list');
               const rawTargets = entry?.options?.targetPlugins;
               if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
@@ -977,7 +1013,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                 };
               }
               if (key === 'list' && api && typeof api.set === 'function') {
-                const origSet = api.set as (...args: unknown[]) => unknown;
+                const origListSet = api.set as (...args: unknown[]) => unknown;
                 return {
                   ...api,
                   set: (...args: unknown[]) => {
@@ -1009,16 +1045,30 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                         }
                       }
                     }
-                    return origSet.apply(api, args);
+                    return origListSet.apply(api, args);
                   },
                 };
               }
               return api;
             };
           }
+          const previous = activeTx;
+          activeTx = tx;
           try {
             next();
+            if (
+              !previous &&
+              pending.size &&
+              tx.steps.length === 0 &&
+              !host.isDryRun?.()
+            ) {
+              flush();
+            }
           } finally {
+            activeTx = previous;
+            blocksApi.duplicate = origDuplicate;
+            blocksApi.set = origSet;
+            nodesApi.insert = origNodeInsert;
             if (typeof origInsert === 'function') blocksApi.insert = origInsert;
             if (typeof origReset === 'function') blocksApi.reset = origReset;
             if (typeof origPlugin === 'function') txRec.plugin = origPlugin;
@@ -1027,7 +1077,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
         state: {},
       };
     },
-    hookMask: HOOK_INTERCEPT_TX,
+    hookMask: HOOK_INTERCEPT_TX | HOOK_ON_COMMIT,
     id: DETAILS_CAPABILITY_ID,
     priority: 15,
   };
@@ -1043,7 +1093,11 @@ export const BaseDetailsPlugin = definePlugin({
     openKeys: new Set<NodeKey | string>(),
   }),
   key: 'details',
-  node: { content: 'summary block*', type: 'details' },
+  node: {
+    content: 'block*',
+    contentPrefix: [{ properties: {}, type: 'summary' }],
+    type: 'details',
+  },
   options: defaultDetailsOptions,
   renderStatic: (_node, childrenHtml) => `<details>${childrenHtml}</details>`,
   stateFields: (): BaseDetailsViewState => ({
@@ -1054,85 +1108,41 @@ export const BaseDetailsPlugin = definePlugin({
   const viewStore = (extCtx.viewStore ??
     extCtx.store) as StateStore<BaseDetailsViewState>;
 
-  const pendingOpenPaths: Array<{
-    readonly path: Path;
-    readonly root?: string;
-  }> = [];
   const unwrappedOpenNodes = new WeakSet<ElementNode>();
-
-  const queueLocalOpenPath = (path: Path, root?: string) => {
-    if (isEditorDryRun(editor)) return;
-    pendingOpenPaths.push({ path: [...path], root: normalizeRoot(root) });
-  };
+  const port = editor.getPort(DETAILS_INTERNAL_PORT);
+  port?.registerView(editor, viewStore);
 
   const scheduleOpenPath = (path: Path, root?: string) => {
-    if (isEditorDryRun(editor)) return;
-    const port = editor.getPort?.(DETAILS_INTERNAL_PORT);
-    if (port) {
-      port.scheduleOpenFrom(editor, path, root);
-    } else {
-      queueLocalOpenPath(path, root);
-    }
+    const tx = port?.getTransaction();
+    const node = tx?.nodes.get(path, root)?.[0];
+    const key = node ? tx?.key(node) : undefined;
+    if (key) port?.open(port.getView(editor) ?? viewStore, [key]);
   };
-
-  const flushPendingOpenPaths = () => {
-    if (pendingOpenPaths.length === 0) return;
-    const queued = pendingOpenPaths.splice(0);
-    const keys: Array<NodeKey | string> = [];
-    for (const item of queued) {
-      const node = editor.read.node(item.path, item.root);
-      if (node && isElementNode(node) && node.type === 'details') {
-        const key = editor.read.key(node, item.root);
-        if (key) keys.push(key);
-      }
-    }
-    if (keys.length > 0) {
-      applyOpenKeys(viewStore, keys, true);
-    }
-  };
+  const isOpen = (key: NodeKey | string, store = viewStore) =>
+    Boolean(port?.pending(store, key)) ||
+    hasOpenKey(getOpenKeysSet(store), key);
 
   const isDetailsNodeOpen = (
     node: ElementNode,
     root?: string,
-    keyOverride?: NodeKey | string | null
-  ): boolean => {
-    const openKeys = getOpenKeysSet(viewStore);
-    if (keyOverride && hasOpenKey(openKeys, keyOverride)) return true;
-    const key = editor.read.key(node, root);
-    if (hasOpenKey(openKeys, key)) return true;
-    if (typeof node.id === 'string' && hasOpenKey(openKeys, node.id)) {
-      return true;
-    }
-    return false;
+    keyOverride?: NodeKey | string | null,
+    store = viewStore
+  ) => {
+    const key = keyOverride ?? editor.read.key(node, root);
+    return (
+      Boolean(key && isOpen(key, store)) ||
+      (typeof node.id === 'string' && isOpen(node.id, store))
+    );
   };
-
   const isDetailsNodeOpenFor = (
-    targetEditor: Editor,
+    target: Editor,
     node: ElementNode,
     root?: string,
-    keyOverride?: NodeKey | string | null
-  ): boolean => {
-    if (targetEditor === editor) {
-      return isDetailsNodeOpen(node, root, keyOverride);
-    }
-    const fromPort = targetEditor
-      .getPort?.(DETAILS_INTERNAL_PORT)
-      ?.isOpenFor(targetEditor, node, root, keyOverride);
-    if (fromPort !== undefined) return fromPort;
-    return isDetailsNodeOpen(node, root, keyOverride);
-  };
-
-  editor.getPort?.(DETAILS_INTERNAL_PORT)?.registerView(editor, {
-    isOpen: isDetailsNodeOpen,
-    scheduleOpen: queueLocalOpenPath,
-  });
+    key?: NodeKey | string | null
+  ) => isDetailsNodeOpen(node, root, key, port?.getView(target) ?? viewStore);
 
   let lastHandledCommit: unknown = null;
   const handleCommit = (payload?: unknown) => {
-    flushPendingOpenPaths();
-    if (editor.read.view?.isFocused?.()) {
-      editor.getPort?.(DETAILS_INTERNAL_PORT)?.noteFocused(editor);
-    }
     const commit =
       payload && typeof payload === 'object' && 'commit' in payload
         ? (
@@ -1185,18 +1195,29 @@ export const BaseDetailsPlugin = definePlugin({
     }
   };
 
-  const clampSelectionOutOfClosedDetails = (targetEditor: Editor) => {
-    const sel = targetEditor.read.selection();
+  const clampSelectionOutOfClosedDetails = (
+    targetEditor: Editor,
+    draft?: Transaction
+  ) => {
+    const sel = draft ? draft.selection() : targetEditor.read.selection();
     if (!isCollapsedTextSelection(sel)) return;
     const selRoot = normalizeRoot(sel.root);
     const ancestors = findDetailsAncestorsInRead(
       targetEditor,
       sel.focus.path,
-      selRoot
+      selRoot,
+      draft
     );
     for (const [detailsNode, detailsPath, childIdx] of ancestors) {
       if (childIdx === 0) continue;
-      if (!isDetailsNodeOpenFor(targetEditor, detailsNode, selRoot)) {
+      if (
+        !isDetailsNodeOpenFor(
+          targetEditor,
+          detailsNode,
+          selRoot,
+          draft?.key(detailsNode)
+        )
+      ) {
         const summary = detailsNode.children[0];
         const summaryEnd = getEdgePoint(
           summary,
@@ -1205,14 +1226,16 @@ export const BaseDetailsPlugin = definePlugin({
           selRoot
         );
         if (summaryEnd) {
-          targetEditor.tx((tx) => {
+          const setCaret = (tx: Transaction) => {
             tx.setSelection({
               anchor: summaryEnd,
               focus: summaryEnd,
               kind: 'text',
               ...(selRoot ? { root: selRoot } : {}),
             });
-          });
+          };
+          if (draft) setCaret(draft);
+          else targetEditor.tx(setCaret);
         }
         return;
       }
@@ -1220,25 +1243,18 @@ export const BaseDetailsPlugin = definePlugin({
   };
 
   const setOpen = (key: NodeKey | string, open: boolean): void => {
-    if (isEditorDryRun(editor)) return;
+    if (open && isEditorDryRun(editor)) return;
 
-    const sel = editor.read.selection();
-    const selRoot = normalizeRoot(sel?.root);
-    const entry =
-      findNodeEntryByKey(editor, key, selRoot) ??
-      (selRoot !== undefined
-        ? findNodeEntryByKey(editor, key, undefined)
-        : null);
-
-    const otherViewFocused =
-      !editor.read.view?.isFocused?.() &&
-      Boolean(
-        editor.getPort?.(DETAILS_INTERNAL_PORT)?.hasOtherFocusedView(editor)
-      );
+    const draft = editor.getPort(DETAILS_INTERNAL_PORT)?.getTransaction();
+    const live = draft ? draft.selection() : editor.read.selection();
+    const ownsCaret =
+      draft && live ? holdsDraftCaret(editor, live) : holdsViewCaret(editor);
+    const sel = ownsCaret ? live : resolveParkedViewCaret(editor);
+    const selRoot = normalizeRoot(sel && 'root' in sel ? sel.root : undefined);
+    const entry = findNodeEntryByKey(editor, key, selRoot);
 
     if (
       !open &&
-      !otherViewFocused &&
       !editor.read.view?.isReadOnly?.() &&
       entry &&
       entry[0].type === 'details'
@@ -1263,7 +1279,18 @@ export const BaseDetailsPlugin = definePlugin({
           true,
           selRoot
         );
-        if (summaryEnd) {
+        if (summaryEnd && !ownsCaret) {
+          keepViewBookmark(
+            editor,
+            {
+              anchor: summaryEnd,
+              focus: summaryEnd,
+              kind: 'text',
+              ...(selRoot ? { root: selRoot } : {}),
+            },
+            getViewPlacementGeneration(editor)
+          );
+        } else if (summaryEnd) {
           editor.tx(
             (tx) => {
               tx.setSelection({
@@ -1286,7 +1313,11 @@ export const BaseDetailsPlugin = definePlugin({
         keysToUpdate.push(resolvedKey);
       }
     }
-    applyOpenKeys(viewStore, keysToUpdate, open);
+    if (open && port) port.open(viewStore, keysToUpdate);
+    else {
+      port?.cancel(viewStore, keysToUpdate);
+      applyOpenKeys(viewStore, keysToUpdate, open);
+    }
   };
 
   const reveal = (target: Path | Point | Range | NodeKey | string): boolean => {
@@ -1310,35 +1341,73 @@ export const BaseDetailsPlugin = definePlugin({
       }
     }
 
+    const base = (editor as Editor & { editor?: Editor }).editor ?? editor;
+    const visited = new Set<string>();
+    const draft = editor.getPort(DETAILS_INTERNAL_PORT)?.getTransaction();
     const closedKeys = new Set<NodeKey | string>();
     for (const item of paths) {
+      if (item.root && !visited.has(item.root)) {
+        visited.add(item.root);
+        const info = base.read
+          .roots()
+          .find((entry) => entry.root === item.root);
+        for (const owner of info?.owners ?? []) {
+          paths.push({ path: owner.path, root: normalizeRoot(owner.root) });
+        }
+      }
       const ancestors = findDetailsAncestorsInRead(
-        editor,
+        base,
         item.path,
-        item.root
+        item.root,
+        draft
       );
       for (const [detailsNode, , childIdx] of ancestors) {
         if (childIdx === 0) continue;
-        if (!isDetailsNodeOpen(detailsNode, item.root)) {
-          const key = editor.read.key(detailsNode, item.root);
-          if (key) closedKeys.add(key);
+        const key = draft
+          ? draft.key(detailsNode)
+          : base.read.key(detailsNode, item.root);
+        if (key && !isDetailsNodeOpen(detailsNode, item.root, key)) {
+          closedKeys.add(key);
         }
       }
     }
 
     if (closedKeys.size === 0) return false;
     if (!isEditorDryRun(editor)) {
-      applyOpenKeys(viewStore, closedKeys, true);
+      if (port) port.open(viewStore, closedKeys);
+      else applyOpenKeys(viewStore, closedKeys, true);
     }
     return true;
+  };
+
+  const targetRoot = (
+    tx: Transaction,
+    opts?: { readonly at?: unknown; readonly root?: string }
+  ) => {
+    const at = opts?.at;
+    if (at && typeof at === 'object') {
+      if ('anchor' in at && 'focus' in at) {
+        const range = at as Range;
+        if ('root' in range.anchor !== 'root' in range.focus) {
+          throw new Error('Cannot target multiple document roots');
+        }
+        const root = SelectionApi.root(range);
+        if (root) return normalizeRoot(root);
+      }
+      if ('root' in at && typeof at.root === 'string') {
+        return normalizeRoot(at.root);
+      }
+    }
+    return normalizeRoot(
+      opts?.root ?? editor.read.view.root() ?? tx.selection()?.root
+    );
   };
 
   const unwrapDetails = (
     tx: Transaction,
     opts?: { readonly at?: unknown; readonly root?: string }
   ): boolean => {
-    const sel = tx.selection();
-    const root = normalizeRoot(opts?.root ?? sel?.root);
+    const root = targetRoot(tx, opts);
     const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
     const rawBlocks = collectTargetBlocks(tx, editor, opts?.at, root);
     if (rawBlocks.length === 0) return false;
@@ -1367,13 +1436,22 @@ export const BaseDetailsPlugin = definePlugin({
     for (const p of rawPaths) {
       if (
         !rawPaths.some(
-          (desc) => desc.length > p.length && pathIsAncestor(p, desc)
+          (ancestor) =>
+            ancestor.length < p.length && pathIsAncestor(ancestor, p)
         )
       ) {
         filtered.push(p);
       }
     }
 
+    const locks = editor.getPort(LockPolicyPort);
+    if (
+      filtered.some((path) =>
+        locks?.isPathLocked(path, root, { includeDescendants: true })
+      )
+    ) {
+      return false;
+    }
     let changed = false;
     for (let i = filtered.length - 1; i >= 0; i -= 1) {
       if (
@@ -1391,8 +1469,7 @@ export const BaseDetailsPlugin = definePlugin({
     tx: Transaction,
     opts?: { readonly at?: unknown; readonly root?: string }
   ): boolean => {
-    const sel = tx.selection();
-    const root = normalizeRoot(opts?.root ?? sel?.root);
+    const root = targetRoot(tx, opts);
     const blocks = resolveSiblingSpanForWrap(tx, editor, opts?.at, root);
     const first = blocks[0];
     if (!first) return false;
@@ -1415,6 +1492,13 @@ export const BaseDetailsPlugin = definePlugin({
     }
     for (let i = 0; i < blocks.length; i += 1) {
       const [node, path] = blocks[i];
+      if (
+        editor
+          .getPort(LockPolicyPort)
+          ?.isPathLocked(path, root, { includeDescendants: true })
+      ) {
+        return false;
+      }
       if (NON_WRAPPABLE_TYPES.has(node.type)) return false;
       if (!pathEquals(path.slice(0, -1), parentPath)) return false;
       if (i > 0 && (path.at(-1) ?? 0) !== (blocks[i - 1][1].at(-1) ?? 0) + 1) {
@@ -1424,7 +1508,13 @@ export const BaseDetailsPlugin = definePlugin({
 
     const firstIdx = first[1].at(-1) ?? 0;
     const firstIsText = isTextBlockForSummary(editor, first[0]);
-    const headingLevel = firstIsText ? readHeadingLevel(first[0]) : undefined;
+    const installed = editor.kit.pluginsByKey.get('heading');
+    const headingLevel =
+      firstIsText &&
+      installed?.handle.spec.commands &&
+      typeof editor.plugin(installed.handle).commands?.setHeading === 'function'
+        ? readHeadingLevel(first[0])
+        : undefined;
     const summary: DetailsSummaryElement = firstIsText
       ? {
           children: cloneValue(first[0].children),
@@ -1445,6 +1535,24 @@ export const BaseDetailsPlugin = definePlugin({
       children: [summary, ...body],
       type: 'details',
     };
+
+    if (root && parentPath.length === 0) {
+      const info = editor.read.roots().find((entry) => entry.root === root);
+      for (const owner of info?.owners ?? []) {
+        const node = tx.nodes.get(owner.path, owner.root)?.[0];
+        if (
+          node &&
+          isElementNode(node) &&
+          editor.read.schema.findForbiddenContentRootType?.(
+            node.type,
+            owner.slot,
+            [detailsNode]
+          )
+        ) {
+          return false;
+        }
+      }
+    }
 
     const prevSel = tx.selection();
     tx.removeNodes(parentPath, firstIdx, blocks.length, root);
@@ -1511,7 +1619,14 @@ export const BaseDetailsPlugin = definePlugin({
     const sel = tx.selection();
     const optRoot =
       typeof options?.root === 'string' ? options.root : sel?.root;
-    const root = normalizeRoot(optRoot);
+    const at = options?.after ?? options?.before ?? options?.at;
+    const namedRoot =
+      typeof at === 'string'
+        ? Object.keys(tx.getValue().roots ?? {}).find((name) =>
+            editor.read.nodes.get(at, name)
+          )
+        : undefined;
+    const root = normalizeRoot(namedRoot ?? optRoot);
     const element: DetailsElement = {
       ...properties,
       children: [
@@ -1567,8 +1682,7 @@ export const BaseDetailsPlugin = definePlugin({
     tx: Transaction,
     opts?: { readonly at?: unknown; readonly root?: string }
   ): boolean => {
-    const sel = tx.selection();
-    const root = normalizeRoot(opts?.root ?? sel?.root);
+    const root = targetRoot(tx, opts);
     const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
     const blocks = collectTargetBlocks(tx, editor, opts?.at, root);
     if (blocks.length === 0) return false;
@@ -1583,18 +1697,71 @@ export const BaseDetailsPlugin = definePlugin({
   };
 
   return {
+    contributions: [
+      {
+        point: { id: 'block-release' },
+        value: (
+          tx: Transaction,
+          [node, path]: readonly [ElementNode, Path],
+          root = normalizeRoot(tx.selection()?.root)
+        ) => {
+          if (node.type !== 'summary' || path.at(-1) !== 0 || path.length < 2) {
+            return null;
+          }
+          const parent = path.slice(0, -1);
+          const container = tx.nodes.get(parent, root);
+          if (
+            !container ||
+            !isElementNode(container[0]) ||
+            container[0].type !== 'details'
+          ) {
+            return null;
+          }
+          const block = buildReleasedTitle(editor, node, container[0]);
+          return {
+            apply: (writer: Transaction) =>
+              !!unwrapDetailsInTx(writer, editor, parent, root, (section) =>
+                rememberIfOpen(section, root)
+              ),
+            block,
+            container,
+            fit: [block, ...container[0].children.slice(1)],
+            key: tx.key(node),
+          };
+        },
+      },
+    ],
     api: () => ({
-      isOpen: (key: NodeKey | string): boolean =>
-        hasOpenKey(getOpenKeysSet(viewStore), key),
+      isOpen: (key: NodeKey | string): boolean => isOpen(key),
       reveal,
       setOpen,
       toggleOpen: (key: NodeKey | string): boolean => {
-        const willOpen = !hasOpenKey(getOpenKeysSet(viewStore), key);
+        const willOpen = !isOpen(key);
         setOpen(key, willOpen);
         return willOpen;
       },
     }),
     commands: ({ around }) => [
+      around('replaceSlice', ({ editor: target, input, next }) => {
+        const slice = input?.slice;
+        const title = slice?.content?.[0];
+        if (
+          slice?.content?.length !== 1 ||
+          !isElementNode(title) ||
+          title.type !== 'summary'
+        ) {
+          return next();
+        }
+        return next({
+          ...input,
+          slice: {
+            ...slice,
+            content: [buildReleasedTitle(target, title)],
+            openStart: 1,
+            openEnd: 1,
+          },
+        });
+      }),
       around('insertNodes', ({ editor: cmdEditor, input, next, tx }) => {
         const sel = tx ? tx.selection() : cmdEditor.read.selection();
         if (!isCollapsedTextSelection(sel)) return next();
@@ -1690,12 +1857,15 @@ export const BaseDetailsPlugin = definePlugin({
           replaceEmpty: false,
         });
       }),
-      around('insertBreak', ({ editor: cmdEditor, next }) => {
-        const sel = cmdEditor.read.selection();
+      around('insertBreak', ({ editor: cmdEditor, next, tx: draft }) => {
+        const sel = draft ? draft.selection() : cmdEditor.read.selection();
         if (!isCollapsedTextSelection(sel)) return next();
 
         const selRoot = normalizeRoot(sel.root);
-        const getNode = (p: Path) => cmdEditor.read.node(p, selRoot);
+        const getNode = (p: Path) =>
+          draft
+            ? draft.nodes.get(p, selRoot)?.[0]
+            : cmdEditor.read.node(p, selRoot);
         const detailsHit = findLowestDetailsForPath(getNode, sel.anchor.path);
         if (!detailsHit) return next();
 
@@ -1814,13 +1984,45 @@ export const BaseDetailsPlugin = definePlugin({
 
         return next();
       }),
-      around('delete', ({ editor: cmdEditor, input, next }) => {
+      around('delete', ({ editor: cmdEditor, input, next, tx: draft }) => {
         const direction =
           input && typeof input === 'object' && 'direction' in input
             ? (input as { readonly direction?: string }).direction
             : undefined;
-        const sel = cmdEditor.read.selection();
-
+        const sel = draft ? draft.selection() : cmdEditor.read.selection();
+        if (
+          sel?.kind === 'node' &&
+          sel.paths.length === 1 &&
+          direction !== 'forward'
+        ) {
+          const root = normalizeRoot(sel.root);
+          const path = sel.paths[0];
+          const parent = path.slice(0, -1);
+          const index = path.at(-1) ?? 0;
+          const prevPath = [...parent, index - 1];
+          const prev =
+            index > 0 ? cmdEditor.read.node(prevPath, root) : undefined;
+          if (
+            prev &&
+            isElementNode(prev) &&
+            prev.type === 'details' &&
+            !isDetailsNodeOpenFor(cmdEditor, prev, root)
+          ) {
+            const pt = getEdgePoint(
+              prev.children[0],
+              [...prevPath, 0],
+              true,
+              root
+            );
+            if (pt) {
+              cmdEditor.tx((writer) => {
+                writer.removeNodes(parent, index, 1, root);
+                writer.selection.set(pt);
+              });
+              return true;
+            }
+          }
+        }
         if (
           sel &&
           sel.kind === 'text' &&
@@ -2074,13 +2276,13 @@ export const BaseDetailsPlugin = definePlugin({
 
         const result = next();
         if (result === false) return false;
-        clampSelectionOutOfClosedDetails(cmdEditor);
+        clampSelectionOutOfClosedDetails(cmdEditor, draft);
         return result;
       }),
-      around('deleteSlice', ({ editor: cmdEditor, next }) => {
+      around('deleteSlice', ({ editor: cmdEditor, next, tx }) => {
         const result = next();
         if (result === false) return false;
-        clampSelectionOutOfClosedDetails(cmdEditor);
+        clampSelectionOutOfClosedDetails(cmdEditor, tx);
         return result;
       }),
       around('blockquote.toggle', ({ editor: cmdEditor, next, tx }) => {
@@ -2298,6 +2500,23 @@ export const BaseDetailsPlugin = definePlugin({
             }
           }
           if (detailsToUnwrap.size === 0) return invokeCodeToggle();
+          for (const path of detailsToUnwrap.values()) {
+            if (
+              blocks.some(
+                ([, target]) =>
+                  pathIsAncestor(path, target) && target[path.length] !== 0
+              )
+            ) {
+              return false;
+            }
+            const parent =
+              path.length > 1 ? getNode(path.slice(0, -1)) : undefined;
+            const parentType =
+              parent && isElementNode(parent) ? parent.type : 'root';
+            if (!activeTx.schema.canInsert(parentType, 'codeBlock', root)) {
+              return false;
+            }
+          }
 
           const ordered = [...detailsToUnwrap.values()].sort(pathCompare);
           for (let i = ordered.length - 1; i >= 0; i -= 1) {

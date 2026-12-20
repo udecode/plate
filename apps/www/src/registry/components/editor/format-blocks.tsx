@@ -82,6 +82,9 @@ const knows = (
   placement: 'element' | 'text',
   type?: string
 ) => {
+  if (type === 'heading' && key === 'level' && placement === 'element') {
+    return true;
+  }
   try {
     return schema.property({ key, placement, type }) !== null;
   } catch {
@@ -144,7 +147,10 @@ export function toPlateBlockNodes(
     );
     if (schema && holdsText && type !== 'paragraph') {
       try {
-        if (schema.allowsElementType(type, 'paragraph')) {
+        if (
+          !schema.allowsElementType(type, 'text') &&
+          schema.allowsElementType(type, 'paragraph')
+        ) {
           node.children = [{ children: node.children, type: 'paragraph' }];
         }
       } catch {

@@ -7,6 +7,7 @@ import {
   isSafeObjectKey,
   sameValue,
 } from '../core';
+import { validateSharedStateRecords } from '../core/persistence';
 import { isResourceBearingCss } from '../interchange/css-safety';
 import {
   isForbiddenCssProperty,
@@ -1152,6 +1153,7 @@ export function createWorkspace<TEditor = Editor>(
     graph,
     importCold: (idOrUrl, document, importOpts) => {
       const docId = normalizeDocIdInput(idOrUrl);
+      validateSharedStateRecords(document.records);
       const safeDocument = sanitizeImportDocument(document);
       const existed = summaries.has(docId) || persistedDocs.has(docId);
       rev += 1;

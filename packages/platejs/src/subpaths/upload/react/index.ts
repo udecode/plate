@@ -21,6 +21,7 @@ import {
   type ReactPluginHandle,
   toReactPlugin,
 } from '../../react';
+import { fileDragSlots } from '../../react/file-drag';
 
 /** React upload plugin state indexing active upload tasks by node key. */
 export type UploadReactPluginState = Omit<UploadPluginState, 'tasks'> & {
@@ -175,7 +176,11 @@ function findNodeByKeyAcrossRoots(
 
 const MULTI_CHILD_CONTENT_RE = /[+*]|\{\s*\d+\s*,\s*(?:[2-9]|\d{2,}|)\s*\}/;
 
-const UploadReactBase = toReactPlugin(BaseUploadPlugin).extend({
+/** React plugin for managing file uploads and placeholder blocks. */
+export const UploadPlugin: UploadReactPluginHandle = toReactPlugin(
+  BaseUploadPlugin
+).extend({
+  slots: fileDragSlots,
   api: ({ editor }) => ({
     fitsAfter: (key: NodeKey): boolean => {
       if (editor.read.view.isReadOnly()) return false;
@@ -323,10 +328,6 @@ const UploadReactBase = toReactPlugin(BaseUploadPlugin).extend({
     },
   },
 });
-
-/** React plugin for managing file uploads and placeholder blocks. */
-export const UploadPlugin: UploadReactPluginHandle =
-  UploadReactBase as unknown as UploadReactPluginHandle;
 
 /** Plugin handle type for the React upload plugin. */
 export type UploadDefinition = typeof UploadPlugin;

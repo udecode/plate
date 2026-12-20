@@ -1,3 +1,4 @@
+import { recordInkDigitization } from '../../../core/ink-admission';
 import {
   inkNanoid as nanoid,
   type Editor,
@@ -108,6 +109,8 @@ const encodeTxMark = (
   points: encodeSamples(input.samples),
 });
 
+export const addedInkSteps = new WeakSet<object>();
+
 const addTxMark = (
   tx: Transaction,
   editor: RuntimeAnyEditor,
@@ -116,7 +119,11 @@ const addTxMark = (
   const { encoded, points } = encodeTxMark(tx, input, readEditorAuthor(editor));
   const id = `m_${nanoid()}`;
 
+  const start = editor.read.view.isReadOnly() ? tx.steps.length : undefined;
   writeEncodedMark(tx, id, encoded, points, false);
+  if (start !== undefined) {
+    for (const step of tx.steps.slice(start)) addedInkSteps.add(step);
+  }
 
   return id;
 };
@@ -789,8 +796,11 @@ const createBaseInkTxMethods = (
         updated.push(id);
       }
 
-      if (tx.tags?.has?.('history-skip') && supersededCopies.size > 0) {
-        pruneUnreferencedCopies(tx, supersededCopies);
+      if (supersededCopies.size > 0) {
+        const { undos, redos } = editor.read.history();
+        if (!undos.length && !redos.length) {
+          pruneUnreferencedCopies(tx, supersededCopies);
+        }
       }
 
       return updated;
@@ -825,6 +835,7 @@ const createBaseInkTxMethods = (
 
         if (metaPayload !== null) {
           tx.records.put(DIGITIZED, id, metaPayload);
+          recordInkDigitization(tx.value(), id);
         } else if (value === true) {
           if (
             !has ||

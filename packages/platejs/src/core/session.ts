@@ -1,7 +1,13 @@
 import { AnchorRegistry } from './anchors';
-import { chunkedFromArray, createChunkedDocValue } from './chunk-list';
-import { cloneValue, isSafeObjectKey } from './clone';
+import {
+  chunkedFromArray,
+  createChunkedDocValue,
+  getRootChunks,
+  isOwnedSequence,
+} from './chunk-list';
+import { cloneRecords, cloneValue, isSafeObjectKey } from './clone';
 import type { StateStore } from './plugins';
+import { countWork } from './ports';
 import type {
   CapabilityInstance,
   CapabilitySlot,
@@ -15,6 +21,12 @@ import type { Descendant, DocumentValue, NodeKey, Selection } from './types';
 import { isElementNode } from './types';
 
 let globalSessionCounter = 0;
+let globalNodeCounter = 0;
+
+function allocateNodeKey(): NodeKey {
+  globalNodeCounter += 1;
+  return String(globalNodeCounter);
+}
 
 const SESSION_BRAND = Symbol('platejs.vnext.documentSession');
 
@@ -96,6 +108,7 @@ function cloneDocNodesFast(
   liveNodes?: WeakSet<object>
 ): Descendant[] {
   const len = nodes.length;
+  countWork('session.cloneNode', len);
   const out = new Array<Descendant>(len);
   for (let i = 0; i < len; i += 1) {
     const n = nodes[i] as Record<string, unknown>;
@@ -118,18 +131,21 @@ function cloneDocNodesFast(
       } else {
         const copy: Record<string, unknown> = {};
         for (const key of keys) {
-          if (key === 'children' || !isSafeObjectKey(key)) continue;
+          if (!isSafeObjectKey(key)) continue;
+          if (key === 'children') {
+            copy.children = kids;
+            continue;
+          }
           const v = n[key];
           copy[key] = v !== null && typeof v === 'object' ? cloneValue(v) : v;
         }
-        copy.children = kids;
         cloned = copy as unknown as Descendant;
       }
     } else {
       cloned = cloneValue(n) as unknown as Descendant;
     }
     liveNodes?.add(cloned);
-    out[i] = cloned;
+    out[i] = Object.freeze(cloned);
   }
   return out;
 }
@@ -158,51 +174,35 @@ export function normalizeInitialValue(
   liveNodes?: WeakSet<object>
 ): DocumentValue {
   const unwrapped = unwrapInitialDocumentInput(initial);
-  if (unwrapped === null) {
+  if (unwrapped === null || Array.isArray(unwrapped)) {
+    const nodes = unwrapped?.length
+      ? unwrapped
+      : [{ children: [{ text: '' }], type: 'paragraph' }];
     return createChunkedDocValue(
-      chunkedFromArray(
-        cloneDocNodesFast(
-          [{ children: [{ text: '' }], type: 'paragraph' }],
-          liveNodes
-        )
-      )
+      chunkedFromArray(cloneDocNodesFast(nodes, liveNodes))
     );
-  }
-  if (Array.isArray(unwrapped)) {
-    const kids =
-      unwrapped.length > 0
-        ? cloneDocNodesFast(unwrapped, liveNodes)
-        : cloneDocNodesFast(
-            [{ children: [{ text: '' }], type: 'paragraph' }],
-            liveNodes
-          );
-    return createChunkedDocValue(chunkedFromArray(kids));
   }
   const v = unwrapped as DocumentValue & {
     readonly metadata?: Readonly<Record<string, unknown>>;
   };
   const rawChildren = Array.isArray(v.children) ? v.children : [];
-  const kids =
-    rawChildren.length > 0
-      ? cloneDocNodesFast(rawChildren, liveNodes)
-      : cloneDocNodesFast(
-          [{ children: [{ text: '' }], type: 'paragraph' }],
-          liveNodes
-        );
+  const kids = cloneDocNodesFast(rawChildren, liveNodes);
   let clonedRoots: Record<string, readonly Descendant[]> | undefined;
   if (v.roots && typeof v.roots === 'object') {
     clonedRoots = {};
     for (const [rk, rv] of Object.entries(v.roots)) {
       if (!isSafeObjectKey(rk) || rk === 'main') continue;
       if (!Array.isArray(rv)) continue;
-      clonedRoots[rk] = cloneDocNodesFast(rv, liveNodes);
+      const children = cloneDocNodesFast(rv, liveNodes);
+      getRootChunks(children);
+      clonedRoots[rk] = children;
     }
   }
   const metaVal = v.meta ?? v.metadata;
   return createChunkedDocValue(
     chunkedFromArray(kids),
     clonedRoots,
-    v.records ? cloneValue(v.records) : undefined,
+    v.records ? cloneRecords(v.records) : undefined,
     metaVal ? cloneValue(metaVal) : undefined
   );
 }
@@ -218,38 +218,35 @@ export function createDocumentSession(
   const nodeToKey = new WeakMap<object, NodeKey>();
   const liveNodes = new WeakSet<object>();
   const liveKeyOwners = new Map<NodeKey, object>();
-  let nextKeyId = 1;
   let activeHost: SessionHost | null = null;
 
-  const markLiveTree = (node: Descendant): void => {
-    liveNodes.add(node);
-    const k = nodeToKey.get(node);
-    if (k !== undefined) liveKeyOwners.set(k, node);
-    if (isElementNode(node)) {
-      for (const child of node.children) {
-        markLiveTree(child);
+  const trackTree = (visit: (node: object) => void) => {
+    const walk = (node: Descendant): void => {
+      visit(node);
+      if (isElementNode(node)) {
+        for (const child of node.children) walk(child);
       }
-    }
+    };
+    return walk;
   };
 
-  const unmarkLiveTree = (node: Descendant): void => {
+  const markLiveTree = trackTree((node) => {
+    liveNodes.add(node);
+    const key = nodeToKey.get(node);
+    if (key !== undefined) liveKeyOwners.set(key, node);
+  });
+  const unmarkNode = (node: object) => {
     liveNodes.delete(node);
-    const k = nodeToKey.get(node);
-    if (k !== undefined && liveKeyOwners.get(k) === node) {
-      liveKeyOwners.delete(k);
-    }
-    if (isElementNode(node)) {
-      for (const child of node.children) {
-        unmarkLiveTree(child);
-      }
+    const key = nodeToKey.get(node);
+    if (key !== undefined && liveKeyOwners.get(key) === node) {
+      liveKeyOwners.delete(key);
     }
   };
 
   const getNodeKey = (node: object): NodeKey => {
     let key = nodeToKey.get(node);
     if (key === undefined) {
-      key = nextKeyId as unknown as NodeKey;
-      nextKeyId += 1;
+      key = allocateNodeKey();
       nodeToKey.set(node, key);
     }
     if (liveNodes.has(node) && !liveKeyOwners.has(key)) {
@@ -274,50 +271,28 @@ export function createDocumentSession(
 
   const createStagedTracker = (): StagedNodeTracker => {
     const stagedKeys = new Map<object, NodeKey>();
-    const stagedAdded = new Set<object>();
-    const stagedRemoved = new Set<object>();
-    const stagedKeyOwners = new Map<NodeKey, object>();
-    const stagedFreedKeys = new Set<NodeKey>();
+    const stagedLiveness = new Map<object, boolean>();
+    const stagedKeyOwners = new Map<NodeKey, object | null>();
 
     const resolveKey = (node: object): NodeKey | undefined =>
       stagedKeys.get(node) ?? nodeToKey.get(node);
 
+    const ownerOf = (key: NodeKey) => {
+      const owner = stagedKeyOwners.get(key);
+      return owner === undefined ? liveKeyOwners.get(key) : owner;
+    };
+
     const stageMarkNode = (node: object): void => {
-      stagedRemoved.delete(node);
-      stagedAdded.add(node);
-      const k = resolveKey(node);
-      if (k !== undefined) {
-        stagedFreedKeys.delete(k);
-        stagedKeyOwners.set(k, node);
-      }
+      stagedLiveness.set(node, true);
+      const key = resolveKey(node);
+      if (key !== undefined) stagedKeyOwners.set(key, node);
     };
 
     const stageUnmarkNode = (node: object): void => {
-      stagedAdded.delete(node);
-      stagedRemoved.add(node);
-      const k = resolveKey(node);
-      if (k !== undefined) {
-        const curOwner = stagedKeyOwners.has(k)
-          ? stagedKeyOwners.get(k)
-          : liveKeyOwners.get(k);
-        if (curOwner === node) {
-          stagedKeyOwners.delete(k);
-          stagedFreedKeys.add(k);
-        }
-      }
-    };
-
-    const stageMarkTree = (node: Descendant): void => {
-      stageMarkNode(node);
-      if (isElementNode(node)) {
-        for (const child of node.children) stageMarkTree(child);
-      }
-    };
-
-    const stageUnmarkTree = (node: Descendant): void => {
-      stageUnmarkNode(node);
-      if (isElementNode(node)) {
-        for (const child of node.children) stageUnmarkTree(child);
+      stagedLiveness.set(node, false);
+      const key = resolveKey(node);
+      if (key !== undefined && ownerOf(key) === node) {
+        stagedKeyOwners.set(key, null);
       }
     };
 
@@ -326,17 +301,13 @@ export function createDocumentSession(
         for (const [node, key] of stagedKeys) {
           nodeToKey.set(node, key);
         }
-        for (const node of stagedRemoved) {
-          liveNodes.delete(node);
-        }
-        for (const node of stagedAdded) {
-          liveNodes.add(node);
-        }
-        for (const key of stagedFreedKeys) {
-          liveKeyOwners.delete(key);
+        for (const [node, live] of stagedLiveness) {
+          if (live) liveNodes.add(node);
+          else liveNodes.delete(node);
         }
         for (const [key, owner] of stagedKeyOwners) {
-          liveKeyOwners.set(key, owner);
+          if (owner) liveKeyOwners.set(key, owner);
+          else liveKeyOwners.delete(key);
         }
       },
       getNodeKey: (node) => {
@@ -345,85 +316,40 @@ export function createDocumentSession(
         if (liveNodes.has(node)) {
           return getNodeKey(node);
         }
-        const key = nextKeyId as unknown as NodeKey;
-        nextKeyId += 1;
+        const key = allocateNodeKey();
         stagedKeys.set(node, key);
         return key;
       },
       hasNodeKey: (node) => stagedKeys.has(node) || nodeToKey.has(node),
       isLiveNode: (node) => {
-        if (
-          stagedAdded.has(node) ||
-          (!stagedRemoved.has(node) && liveNodes.has(node))
-        ) {
-          return true;
-        }
+        if (stagedLiveness.get(node) ?? liveNodes.has(node)) return true;
         const key = resolveKey(node);
-        if (key === undefined) return false;
-        if (stagedKeyOwners.has(key)) return true;
-        if (stagedFreedKeys.has(key)) return false;
-        return liveKeyOwners.has(key);
+        return key !== undefined && Boolean(ownerOf(key));
       },
-      markLiveTree: stageMarkTree,
+      markLiveTree: trackTree(stageMarkNode),
       preserveNodeKey: (prevNode, nextNode) => {
         if (prevNode === nextNode) return;
         const key = stagedKeys.get(prevNode) ?? getNodeKey(prevNode);
         stagedKeys.set(nextNode, key);
-        stagedAdded.delete(prevNode);
-        stagedRemoved.add(prevNode);
-        stagedRemoved.delete(nextNode);
-        stagedAdded.add(nextNode);
-        stagedFreedKeys.delete(key);
+        stagedLiveness.set(prevNode, false);
+        stagedLiveness.set(nextNode, true);
         stagedKeyOwners.set(key, nextNode);
       },
-      unmarkLiveTree: stageUnmarkTree,
+      unmarkLiveTree: trackTree(stageUnmarkNode),
       unmarkNode: stageUnmarkNode,
     };
   };
 
-  const initialValue = normalizeInitialValue(initial, liveNodes);
+  const shared =
+    Array.isArray(initial) && initial.length && isOwnedSequence(initial);
+  const initialValue = shared
+    ? createChunkedDocValue(chunkedFromArray(initial))
+    : normalizeInitialValue(initial, liveNodes);
+  if (shared) for (const node of initialValue.children) markLiveTree(node);
 
   type SessionHostWithSchema = SessionHost & {
     readonly getSchemaIdentity?: () => SchemaIdentity | undefined;
   };
-  // Session-owned indirect host delegate so resumed capabilities always route to the active editor.
-  const proxyHost: SessionHostWithSchema = {
-    applySteps: (steps, meta) => {
-      if (!activeHost || session.destroyed || session.detached) return null;
-      return activeHost.applySteps(steps, meta);
-    },
-    canMutate: () =>
-      !session.destroyed &&
-      !session.detached &&
-      (activeHost?.canMutate?.() ?? true),
-    emitEffectCommit: (payload) => {
-      if (!activeHost || session.destroyed || session.detached) return;
-      activeHost.emitEffectCommit?.(payload);
-    },
-    getEditor: () => activeHost?.getEditor?.(),
-    getPort: (token) => session.getPort(token),
-    getSchemaIdentity: () => activeHost?.getSchemaIdentity?.(),
-    getSelection: () => session.selection,
-    getValue: () => session.valueRef,
-    invalidateRead: () => {
-      session.invalidateRead();
-      activeHost?.invalidateRead?.();
-    },
-    isDryRun: () => activeHost?.isDryRun?.() ?? false,
-    isInTransaction: () => Boolean(activeHost?.isInTransaction?.()),
-    projectOtherReadCaps: (view, skipCapabilityId) =>
-      activeHost?.projectOtherReadCaps
-        ? activeHost.projectOtherReadCaps(view, skipCapabilityId)
-        : view,
-    registerPort: (token, impl) => session.registerPort(token, impl),
-    reportError: (error) => {
-      activeHost?.reportError?.(error);
-    },
-    get userId() {
-      return activeHost?.userId;
-    },
-  };
-
   const runLifecycleHook = (
     hookName: 'onDestroy' | 'onDetach' | 'onResume'
   ): void => {
@@ -459,9 +385,13 @@ export function createDocumentSession(
     }
   };
 
-  const removeOwnedPorts = (ownerId: symbol): void => {
-    for (const [portId, owner] of [...portOwners.entries()]) {
+  const removeOwnedPorts = (
+    ownerId: symbol,
+    saved?: Array<readonly [symbol, unknown]>
+  ): void => {
+    for (const [portId, owner] of portOwners) {
       if (owner === ownerId) {
+        saved?.push([portId, session.ports.get(portId)]);
         portOwners.delete(portId);
         session.ports.delete(portId);
       }
@@ -469,30 +399,64 @@ export function createDocumentSession(
   };
 
   const createSlotHost = (ownerId: symbol): SessionHost => {
+    // Session-owned indirect host delegate so resumed capabilities always route to the active editor.
     const slotHost: SessionHostWithSchema = {
-      applySteps: (steps, meta) => proxyHost.applySteps(steps, meta),
-      canMutate: () => proxyHost.canMutate?.() ?? true,
-      emitEffectCommit: (payload) => proxyHost.emitEffectCommit?.(payload),
-      getEditor: () => proxyHost.getEditor?.(),
-      getPort: (token) => proxyHost.getPort(token),
-      getSchemaIdentity: () => proxyHost.getSchemaIdentity?.(),
-      getSelection: () => proxyHost.getSelection(),
-      getValue: () => proxyHost.getValue(),
-      invalidateRead: () => proxyHost.invalidateRead?.(),
-      isDryRun: () => proxyHost.isDryRun?.() ?? false,
-      isInTransaction: () => Boolean(proxyHost.isInTransaction?.()),
+      applySteps: (steps, meta) => {
+        if (!activeHost || session.destroyed || session.detached) return null;
+        return activeHost.applySteps(steps, meta);
+      },
+      canMutate: () =>
+        !session.destroyed &&
+        !session.detached &&
+        (activeHost?.canMutate?.() ?? true),
+      emitEffectCommit: (payload) => {
+        if (!activeHost || session.destroyed || session.detached) return;
+        activeHost.emitEffectCommit?.(payload);
+      },
+      getEditor: () => activeHost?.getEditor?.(),
+      getPort: (token) => session.getPort(token),
+      getSchemaIdentity: () => activeHost?.getSchemaIdentity?.(),
+      getSelection: () => session.selection,
+      getValue: () => session.valueRef,
+      invalidateRead: () => {
+        session.invalidateRead();
+        activeHost?.invalidateRead?.();
+      },
+      isDryRun: () => activeHost?.isDryRun?.() ?? false,
+      isInTransaction: () => Boolean(activeHost?.isInTransaction?.()),
       projectOtherReadCaps: (view, skipCapabilityId) =>
-        proxyHost.projectOtherReadCaps
-          ? proxyHost.projectOtherReadCaps(view, skipCapabilityId)
+        activeHost?.projectOtherReadCaps
+          ? activeHost.projectOtherReadCaps(view, skipCapabilityId)
           : view,
       registerPort: (token, impl) => registerOwnedPort(ownerId, token, impl),
-      reportError: (error) => proxyHost.reportError?.(error),
+      reportError: (error) => {
+        activeHost?.reportError?.(error);
+      },
       get userId() {
         return activeHost?.userId;
       },
     };
+
     bindHostToSession(slotHost, session);
     return slotHost;
+  };
+
+  const advanceEpoch = () => {
+    session.epochValue += 1;
+    session.readEpoch += 1;
+  };
+
+  const assertAvailable = (host: SessionHost) => {
+    if (
+      activeHost !== null &&
+      activeHost !== host &&
+      !session.detached &&
+      !session.destroyed
+    ) {
+      throw new Error(
+        `DocumentSession "${id}" is already attached to another editor; detach() it first`
+      );
+    }
   };
 
   const session: InternalSession = {
@@ -505,8 +469,7 @@ export function createDocumentSession(
       if (session.destroyed) return;
       session.destroyed = true;
       session.detached = true;
-      session.epochValue += 1;
-      session.readEpoch += 1;
+      advanceEpoch();
       try {
         runLifecycleHook('onDestroy');
       } finally {
@@ -528,8 +491,7 @@ export function createDocumentSession(
     detach: () => {
       if (session.detached || session.destroyed) return;
       session.detached = true;
-      session.epochValue += 1;
-      session.readEpoch += 1;
+      advanceEpoch();
       try {
         runLifecycleHook('onDetach');
       } finally {
@@ -554,31 +516,13 @@ export function createDocumentSession(
     isLiveNode: (node) => liveNodes.has(node),
     markLiveTree,
     mountCapabilities: (slots, host, replaceExisting = false) => {
-      if (
-        activeHost !== null &&
-        activeHost !== host &&
-        !session.detached &&
-        !session.destroyed
-      ) {
-        throw new Error(
-          `DocumentSession "${id}" is already attached to another editor; detach() it first`
-        );
-      }
+      assertAvailable(host);
       activeHost = host;
-      bindHostToSession(proxyHost, session);
       for (const slot of slots) {
         if (replaceExisting || !session.capabilityInstances.has(slot.id)) {
           const prev = session.capabilityInstances.get(slot.id);
           const savedPorts: Array<readonly [symbol, unknown]> = [];
-          if (prev && replaceExisting) {
-            for (const [portId, owner] of [...portOwners.entries()]) {
-              if (owner === slot.id) {
-                savedPorts.push([portId, session.ports.get(portId)]);
-                portOwners.delete(portId);
-                session.ports.delete(portId);
-              }
-            }
-          }
+          if (prev && replaceExisting) removeOwnedPorts(slot.id, savedPorts);
           let inst: CapabilityInstance<unknown>;
           try {
             inst = slot.createSessionState(createSlotHost(slot.id));
@@ -627,25 +571,19 @@ export function createDocumentSession(
       if (session.destroyed) {
         throw new Error(`Cannot resume destroyed DocumentSession "${id}"`);
       }
-      if (activeHost !== null && activeHost !== host && !session.detached) {
-        throw new Error(
-          `DocumentSession "${id}" is already attached to another editor; detach() it first`
-        );
-      }
+      assertAvailable(host);
       const prevHost = activeHost;
       const prevDetached = session.detached;
       activeHost = host;
       session.detached = false;
-      session.epochValue += 1;
-      session.readEpoch += 1;
+      advanceEpoch();
       try {
         session.mountCapabilities(slots, host);
         runLifecycleHook('onResume');
       } catch (error) {
         activeHost = prevHost;
         session.detached = prevDetached;
-        session.epochValue += 1;
-        session.readEpoch += 1;
+        advanceEpoch();
         throw error;
       }
     },
@@ -653,14 +591,8 @@ export function createDocumentSession(
     selectionVersion: 0,
     stateFields: new Map(),
     storedMarks: null,
-    unmarkLiveTree,
-    unmarkNode: (node: object) => {
-      liveNodes.delete(node);
-      const k = nodeToKey.get(node);
-      if (k !== undefined && liveKeyOwners.get(k) === node) {
-        liveKeyOwners.delete(k);
-      }
-    },
+    unmarkLiveTree: trackTree(unmarkNode),
+    unmarkNode,
     unregisterPort: <T>(token: PortToken<T>, expectedImpl?: T) => {
       if (
         expectedImpl !== undefined &&

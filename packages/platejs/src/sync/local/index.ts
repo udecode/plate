@@ -1,4 +1,5 @@
 import { cloneValue, type DocumentValue } from '../../core';
+import { cloneDocument } from '../../core/clone';
 import type { PersistedClientSyncState } from '../index';
 import type { WireEnvelopeV4 } from '../wire';
 
@@ -118,7 +119,7 @@ export class LocalSyncStore {
   ): Promise<void> {
     const record: PersistedLocalDocRecord = {
       syncState: cloneValue(syncState),
-      value: cloneValue(value),
+      value: cloneDocument(value),
       version: 1,
     };
     await this.storage.put(`${this.prefix}${docId}`, JSON.stringify(record));

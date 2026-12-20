@@ -37,7 +37,7 @@ const splitNewlinesInText = (
   const { lookMarks, marks, placeholder, previousMarks, reviewRun, text } =
     inline;
 
-  if (!text.includes('\n')) {
+  if (!/[\r\n]/.test(text)) {
     return [
       {
         kind: 'text',
@@ -50,7 +50,7 @@ const splitNewlinesInText = (
       },
     ];
   }
-  const parts = text.split('\n');
+  const parts = text.split(/\r\n?|\n/);
   const out: CompiledInline[] = [];
 
   parts.forEach((part, index) => {

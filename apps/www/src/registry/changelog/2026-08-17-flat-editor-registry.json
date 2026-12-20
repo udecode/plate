@@ -212,7 +212,10 @@
     },
     {
       "name": "align",
-      "files": ["apps/www/src/registry/components/editor/align.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/align-config.ts",
+        "apps/www/src/registry/components/editor/align.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

@@ -1,5 +1,11 @@
 import type { AnchorHandle, RangeAnchorHandle } from './anchors';
-import { cloneValue, isSafeObjectKey, sameValue } from './clone';
+import {
+  hasSameLeafMarks,
+  cloneValue,
+  isSafeObjectKey,
+  pathStartsWith,
+  sameValue,
+} from './clone';
 import {
   applyDocumentPropertyDefaults,
   applyProjectedTxWrapper,
@@ -9,9 +15,13 @@ import {
   DESTROYED_READ_VIEW,
   EDITOR_INTERNALS,
   type EditorSurfaceRuntime,
+  getBranchSourceMeta,
   isInternalReadOnlyBypassActive,
   isMeaningfulDocStep,
-  makeChangedSet,
+  localAnnotationChecks,
+  findElement,
+  findRootOwner,
+  mapInitialTrees,
   normalizeInitialMetadata,
   projectSessionReadView,
   runPluginCorrections,
@@ -44,6 +54,19 @@ import type {
   PluginInstanceAccess,
   RootScope,
 } from './editor-types';
+import type { elementIdServices, ElementIdDraft } from './element-ids';
+import { afterInputCommit, inputSteps } from './input-rules';
+import {
+  assertEnvelopeSchema,
+  validateSharedStateRecords,
+} from './persistence';
+import {
+  isString,
+  isFunction,
+  asObject,
+  asString,
+  isObj,
+} from './plugin-utils';
 import {
   type AnyPlugin,
   type AnyPluginHandle,
@@ -82,15 +105,10 @@ import {
   createDocumentSession,
   type DocumentSession,
   type InternalSession,
+  type StagedNodeTracker,
   isDocumentSession,
 } from './session';
-import {
-  applyStep,
-  getNodeAtDoc,
-  mapPoint,
-  mapSelection,
-  type StepNodeObserver,
-} from './steps';
+import { applyStep, getNodeAtDoc, mapPoint, mapSelection } from './steps';
 import { createTransactionHandle, type Transaction } from './transaction';
 import { isTrustedRemoteActive } from './trusted-remote';
 import type {
@@ -110,13 +128,13 @@ import type {
   ReplayMeta,
   Selection,
   Step,
-  TextNode,
 } from './types';
 import { isElementNode, isTextNode } from './types';
 import { onViewCaretCommit } from './view-carets';
 
 declare module './commit-pipeline' {
   interface EditorInternalControls {
+    readonly admitStandaloneChange?: (meta: CommitMeta) => boolean;
     readonly getStoredMarks?: () => Readonly<Record<string, unknown>> | null;
   }
 }
@@ -149,34 +167,27 @@ export function runNormalizedCommandMiddleware<T>(
   baseFn: (resolvedInput: unknown) => T,
   invokingEditor?: Editor
 ): T {
-  if (cmdName === 'insertText' && typeof initialInput === 'string') {
+  if (cmdName === 'insertText' && isString(initialInput)) {
     return runner(
       cmdName,
       { text: initialInput },
-      (resolved) => {
-        const nextText =
-          typeof resolved === 'string'
-            ? resolved
-            : resolved &&
-                typeof resolved === 'object' &&
-                typeof (resolved as { readonly text?: unknown }).text ===
-                  'string'
-              ? (resolved as { readonly text: string }).text
-              : initialInput;
-        return baseFn(nextText);
-      },
+      (resolved) =>
+        baseFn(
+          asString(resolved) ??
+            asString(asObject(resolved)?.text) ??
+            initialInput
+        ),
       invokingEditor
     );
   }
   if (
     cmdName === 'delete' &&
     (initialInput === undefined ||
-      (typeof initialInput === 'object' &&
-        initialInput !== null &&
+      (isObj(initialInput) &&
         !Array.isArray(initialInput) &&
         (!('direction' in initialInput) || !('unit' in initialInput))))
   ) {
-    const rec = (initialInput ?? {}) as Record<string, unknown>;
+    const rec = initialInput ?? {};
     const normalized = {
       direction: rec.reverse === false ? 'forward' : 'backward',
       unit: 'character',
@@ -202,15 +213,7 @@ const stepMatchesRoot = (step: Step, targetRoot: string | null): boolean => {
       normalizeCommitRoot(step.toRoot) === targetRoot
     );
   }
-  if (
-    step.kind === 'spliceText' ||
-    step.kind === 'spliceChildren' ||
-    step.kind === 'setProps' ||
-    step.kind === 'setLeafMarks' ||
-    step.kind === 'splitNode' ||
-    step.kind === 'joinNodes' ||
-    step.kind === 'rootOp'
-  ) {
+  if (step.kind !== undefined && ('path' in step || step.kind === 'rootOp')) {
     return normalizeCommitRoot(step.root) === targetRoot;
   }
   return false;
@@ -247,37 +250,36 @@ const collectDirtyStateKeysFromSteps = (
     ?.__dirtyStateKeys;
   if (Array.isArray(extra)) {
     for (const k of extra) {
-      if (typeof k === 'string' && k.length > 0) keys.add(k);
+      if (isString(k) && k.length > 0) keys.add(k);
     }
   }
   return keys.size === 0 ? EMPTY_STRING_LIST : Object.freeze([...keys]);
 };
 
-const buildRichCommitChanged = (params: {
+interface CommitChangeFlags {
   readonly changedNodeKeys?: readonly NodeKey[];
-  readonly dirtyStateKeys: readonly string[];
-  readonly docChanged: boolean;
   readonly hasFieldUpdates?: boolean;
-  readonly kitChanged?: boolean;
   readonly replaced?: boolean;
-  readonly selectionChanged: boolean;
-  readonly sessionSwapped?: boolean;
-  readonly steps: readonly Step[];
   readonly storedMarksChanged?: boolean;
-}): CommitChangedSet => {
-  const {
+}
+
+const buildRichCommitChanged = (
+  steps: readonly Step[],
+  dirtyStateKeys: readonly string[],
+  {
+    docChanged = false,
+    selectionChanged = false,
+    kitChanged,
+    sessionSwapped,
+  }: Partial<Commit>,
+  {
     changedNodeKeys = [],
-    dirtyStateKeys,
-    docChanged,
-    hasFieldUpdates = false,
-    kitChanged = false,
-    replaced = false,
-    selectionChanged,
-    sessionSwapped = false,
-    steps,
-    storedMarksChanged = false,
-  } = params;
-  const base = makeChangedSet(docChanged, selectionChanged, changedNodeKeys);
+    hasFieldUpdates,
+    replaced,
+    storedMarksChanged,
+  }: CommitChangeFlags = {}
+): CommitChangedSet => {
+  const nodeKeys = Object.freeze([...changedNodeKeys]);
   const kinds = new Set<string>();
   if (docChanged) kinds.add('document');
   if (selectionChanged) kinds.add('selection');
@@ -287,59 +289,42 @@ const buildRichCommitChanged = (params: {
   if (sessionSwapped || replaced) kinds.add('replace');
 
   for (const step of steps) {
-    switch (step.kind) {
-      case 'spliceText': {
+    switch (step.kind ?? step.op) {
+      case 'spliceText':
+      case 'insert_text':
+      case 'delete_text': {
         kinds.add('text');
         break;
       }
-      case 'spliceChildren':
-      case 'splitNode':
-      case 'joinNodes':
-      case 'moveNode': {
-        kinds.add('structure');
-        break;
-      }
-      case 'rootOp': {
+      case 'rootOp':
+      case 'create_root':
+      case 'delete_root': {
         kinds.add('structure');
         kinds.add('root-order');
         break;
       }
-      case 'setProps': {
-        kinds.add('properties');
-        break;
-      }
-      case 'setLeafMarks': {
-        kinds.add('properties');
+      case 'setLeafMarks':
+      case 'format_text': {
         kinds.add('marks');
-        break;
-      }
-      case 'setMeta': {
         kinds.add('properties');
         break;
       }
-      case 'recordOp': {
+      case 'setProps':
+      case 'setMeta':
+      case 'set_props': {
+        kinds.add('properties');
+        break;
+      }
+      case 'recordOp':
+      case 'patch_record': {
         kinds.add('records');
         break;
       }
-      default: {
-        if (step.kind === undefined) {
-          if (step.op === 'create_root' || step.op === 'delete_root') {
-            kinds.add('structure');
-            kinds.add('root-order');
-          } else if (step.op === 'insert_text' || step.op === 'delete_text') {
-            kinds.add('text');
-          } else if (step.op === 'format_text') {
-            kinds.add('marks');
-            kinds.add('properties');
-          } else if (step.op === 'set_props') {
-            kinds.add('properties');
-          } else if (step.op === 'patch_record') {
-            kinds.add('records');
-          } else {
-            kinds.add('structure');
-          }
-        }
+      case 'setSelection': {
         break;
+      }
+      default: {
+        kinds.add('structure');
       }
     }
   }
@@ -362,10 +347,12 @@ const buildRichCommitChanged = (params: {
   };
 
   return {
-    ...base,
-    anchors: () => [],
+    document: docChanged,
     has,
     hasAny: (...ks: string[]) => ks.some((k) => kinds.has(k)),
+    nodeKeys: () => nodeKeys,
+    selection: selectionChanged,
+    anchors: () => [],
   };
 };
 const noop = () => {};
@@ -383,17 +370,14 @@ const makeSub =
     };
   };
 
-const kitToPluginInputs = (kit: CompiledKit): AnyPlugin[] =>
-  kit.pluginsOrdered.map((e) =>
-    Object.keys(e.options).length > 0 ? e.handle.configure(e.options) : e.handle
-  );
+const pluginInput = (entry: CompiledKit['pluginsOrdered'][number]): AnyPlugin =>
+  entry.source ??
+  (Object.keys(entry.options).length
+    ? entry.handle.configure(entry.options)
+    : entry.handle);
 
 const isRefusedResult = (res: unknown): boolean =>
-  res === false ||
-  (Boolean(res) &&
-    typeof res === 'object' &&
-    ((res as { allow?: unknown }).allow === false ||
-      (res as { ok?: unknown }).ok === false));
+  res === false || (isObj(res) && (res.allow === false || res.ok === false));
 
 const runCollectingFirstError = <T>(
   items: Iterable<T>,
@@ -456,62 +440,17 @@ const NAMED_SCHEMA_ELEMENT_ALIASES: Readonly<
   tr: ['tableRow'],
 };
 
-function extractPersistedSelection(initial: unknown): Selection | null {
+function persistedEnvelope(initial: unknown) {
   if (
-    !initial ||
-    typeof initial !== 'object' ||
+    !isObj(initial) ||
     Array.isArray(initial) ||
-    isDocumentSession(initial)
-  ) {
-    return null;
-  }
-  const rec = initial as Record<string, unknown>;
-  if (
-    !Array.isArray(rec.children) &&
-    rec.document &&
-    typeof rec.document === 'object' &&
-    rec.selection &&
-    typeof rec.selection === 'object'
-  ) {
-    return rec.selection as Selection;
-  }
-  return null;
-}
-
-function unwrapPersistedInitial(
-  initial: DocumentValue | InternalSession | readonly Descendant[]
-): DocumentValue | InternalSession | readonly Descendant[] {
-  if (
     isDocumentSession(initial) ||
-    Array.isArray(initial) ||
-    !initial ||
-    typeof initial !== 'object'
+    Array.isArray(initial.children) ||
+    !isObj(initial.document)
   ) {
-    return initial;
-  }
-  const rec = initial as unknown as Record<string, unknown>;
-  if (
-    !Array.isArray(rec.children) &&
-    rec.document &&
-    typeof rec.document === 'object' &&
-    !Array.isArray(rec.document)
-  ) {
-    return rec.document as DocumentValue;
+    return undefined;
   }
   return initial;
-}
-
-function haveIdenticalTextMarks(a: TextNode, b: TextNode): boolean {
-  let aCount = 0;
-  for (const k of Object.keys(a)) {
-    if (k === 'text' || a[k] === undefined) continue;
-    aCount += 1;
-    if (!Object.hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
-  }
-  for (const k of Object.keys(b)) {
-    if (k !== 'text' && b[k] !== undefined) aCount -= 1;
-  }
-  return aCount === 0;
 }
 
 function normalizeInlineBoundariesInElement(
@@ -519,81 +458,41 @@ function normalizeInlineBoundariesInElement(
   schema: CompiledSchema
 ): ElementNode {
   if (schema.isVoid(node.type) || node.children.length === 0) return node;
-  let normalizedChildren: Descendant[] | null = null;
-  let hasInlineChild = false;
-  for (let i = 0; i < node.children.length; i += 1) {
-    const child = node.children[i];
+  const { children } = node;
+  let normalized: Descendant[] | undefined;
+  let lastInline = false;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
     if (!child) {
-      normalizedChildren ??= node.children.slice(0, i);
+      normalized ??= children.slice(0, i);
       continue;
     }
-    if (isElementNode(child)) {
-      if (schema.isInline(child.type)) hasInlineChild = true;
-      const nextChild = normalizeInlineBoundariesInElement(child, schema);
-      if (nextChild !== child) {
-        normalizedChildren ??= node.children.slice(0, i);
+    const prev = normalized ? normalized.at(-1) : children[i - 1];
+    const element = isElementNode(child);
+    lastInline = element && schema.isInline(child.type);
+    if (element) {
+      if (lastInline && !isTextNode(prev)) {
+        (normalized ??= children.slice(0, i)).push({ text: '' });
       }
-      if (normalizedChildren !== null) {
-        normalizedChildren.push(nextChild);
-      }
-    } else if (isTextNode(child)) {
-      const prev =
-        normalizedChildren !== null
-          ? normalizedChildren.at(-1)
-          : i > 0
-            ? node.children[i - 1]
-            : undefined;
-      if (prev && isTextNode(prev) && haveIdenticalTextMarks(prev, child)) {
-        normalizedChildren ??= node.children.slice(0, i);
-        normalizedChildren[normalizedChildren.length - 1] = {
-          ...prev,
-          text: prev.text + child.text,
-        };
-      } else if (normalizedChildren !== null) {
-        normalizedChildren.push(child);
-      }
-    } else if (normalizedChildren !== null) {
-      normalizedChildren.push(child);
+      const next = normalizeInlineBoundariesInElement(child, schema);
+      if (next !== child) normalized ??= children.slice(0, i);
+      normalized?.push(next);
+    } else if (
+      isTextNode(child) &&
+      isTextNode(prev) &&
+      hasSameLeafMarks(prev, child)
+    ) {
+      normalized ??= children.slice(0, i);
+      normalized[normalized.length - 1] = {
+        ...prev,
+        text: prev.text + child.text,
+      };
+    } else {
+      normalized?.push(child);
     }
   }
-  const currentChildren = normalizedChildren ?? node.children;
-  if (!hasInlineChild) {
-    return normalizedChildren
-      ? { ...node, children: normalizedChildren }
-      : node;
-  }
-  let needsPadding = false;
-  for (let i = 0; i < currentChildren.length; i += 1) {
-    const child = currentChildren[i];
-    if (child && isElementNode(child) && schema.isInline(child.type)) {
-      const prev = i > 0 ? currentChildren[i - 1] : undefined;
-      if (!prev || !isTextNode(prev) || i === currentChildren.length - 1) {
-        needsPadding = true;
-        break;
-      }
-    }
-  }
-  if (!needsPadding) {
-    return normalizedChildren
-      ? { ...node, children: normalizedChildren }
-      : node;
-  }
-  const padded: Descendant[] = [];
-  for (const child of currentChildren) {
-    if (!child) continue;
-    if (isElementNode(child) && schema.isInline(child.type)) {
-      const prev = padded.length > 0 ? padded.at(-1) : undefined;
-      if (!prev || !isTextNode(prev)) {
-        padded.push({ text: '' });
-      }
-    }
-    padded.push(child);
-  }
-  const last = padded.at(-1);
-  if (last && isElementNode(last) && schema.isInline(last.type)) {
-    padded.push({ text: '' });
-  }
-  return { ...node, children: padded };
+  if (lastInline) (normalized ??= children.slice()).push({ text: '' });
+  return normalized ? { ...node, children: normalized } : node;
 }
 
 function normalizeInlineBoundariesInList(
@@ -618,44 +517,16 @@ function normalizeDocumentInlineBoundaries(
   schema: CompiledSchema
 ): DocumentValue | InternalSession | readonly Descendant[] {
   if (isDocumentSession(input)) return input;
-  let hasInlineNode = false;
   for (const def of schema.nodes.values()) {
     if (def.inline === true) {
-      hasInlineNode = true;
-      break;
+      return mapInitialTrees(
+        input,
+        (nodes) => normalizeInlineBoundariesInList(nodes, schema),
+        true
+      );
     }
   }
-  if (!hasInlineNode) return input;
-  if (Array.isArray(input)) {
-    return normalizeInlineBoundariesInList(
-      input as readonly Descendant[],
-      schema
-    );
-  }
-  if (!input || typeof input !== 'object' || !('children' in input)) {
-    return input;
-  }
-  const doc = input;
-  const nextChildren = normalizeInlineBoundariesInList(doc.children, schema);
-  let nextRoots: Record<string, readonly Descendant[]> | undefined;
-  if (doc.roots && typeof doc.roots === 'object') {
-    for (const rKey of Object.keys(doc.roots)) {
-      if (!Object.hasOwn(doc.roots, rKey)) continue;
-      const prevList = doc.roots[rKey];
-      if (!Array.isArray(prevList)) continue;
-      const nextList = normalizeInlineBoundariesInList(prevList, schema);
-      if (nextList !== prevList) {
-        if (!nextRoots) nextRoots = { ...doc.roots };
-        nextRoots[rKey] = nextList;
-      }
-    }
-  }
-  if (nextChildren === doc.children && !nextRoots) return doc;
-  return {
-    ...doc,
-    children: nextChildren,
-    ...(nextRoots ? { roots: nextRoots } : {}),
-  };
+  return input;
 }
 
 function ensureDeclaredChildRoots(
@@ -678,32 +549,23 @@ function ensureDeclaredChildRoots(
       : { children: [{ children: [{ text: '' }], type: 'paragraph' }] };
   const missingRoots: Record<string, readonly Descendant[]> = {};
   const existingRoots = baseDoc.roots ?? {};
-  const scanNodes = (nodes: readonly Descendant[]): void => {
-    for (const n of nodes) {
-      if (!isElementNode(n)) continue;
-      const cr = (n as { readonly childRoots?: Record<string, unknown> })
-        .childRoots;
-      if (cr && typeof cr === 'object') {
-        const declared = schema.getElementContentRoots(n.type);
-        if (Object.keys(declared).length > 0) {
-          for (const [slot, rootKey] of Object.entries(cr)) {
-            if (
-              typeof rootKey === 'string' &&
-              isSafeObjectKey(rootKey) &&
-              Object.hasOwn(declared, slot) &&
-              !Object.hasOwn(existingRoots, rootKey) &&
-              !Object.hasOwn(missingRoots, rootKey)
-            ) {
-              missingRoots[rootKey] = [
-                { children: [{ text: '' }], type: 'paragraph' },
-              ];
-            }
-          }
+  const scanNodes = (nodes: readonly Descendant[]) =>
+    findElement(nodes, (node) => {
+      if (!isObj(node.childRoots)) return null;
+      const declared = schema.getElementContentRoots(node.type);
+      for (const [slot, key] of Object.entries(node.childRoots)) {
+        if (
+          isString(key) &&
+          isSafeObjectKey(key) &&
+          Object.hasOwn(declared, slot) &&
+          !Object.hasOwn(existingRoots, key) &&
+          !Object.hasOwn(missingRoots, key)
+        ) {
+          missingRoots[key] = [{ children: [{ text: '' }], type: 'paragraph' }];
         }
       }
-      if (n.children.length > 0) scanNodes(n.children);
-    }
-  };
+      return null;
+    });
   scanNodes(baseDoc.children);
   for (const rKey of Object.keys(existingRoots)) {
     if (Object.hasOwn(existingRoots, rKey)) {
@@ -731,17 +593,12 @@ function collectDeclaredRecordSets(
   const prefixes: string[] = [];
 
   const addRecordKeys = (raw: unknown): void => {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    if (!isObj(raw) || Array.isArray(raw)) return;
     for (const key of Object.keys(raw)) {
       exact.add(key);
     }
   };
 
-  if ('recordSets' in kit.schema && kit.schema.recordSets instanceof Map) {
-    for (const key of kit.schema.recordSets.keys()) {
-      if (typeof key === 'string') exact.add(key);
-    }
-  }
   addRecordKeys(
     (kit.schemaConfig as { readonly records?: unknown } | undefined)?.records
   );
@@ -750,45 +607,24 @@ function collectDeclaredRecordSets(
       ?.records
   );
 
-  for (const entry of kit.pluginsOrdered) {
-    const rawSchema = entry.handle.spec.schema;
-    if (typeof rawSchema === 'function') {
-      try {
-        const evaluated = (
-          rawSchema as (ctx: Record<string, unknown>) => unknown
-        )({
-          options: entry.options,
-          state: entry.options.initialState ?? {},
-        });
-        if (evaluated && typeof evaluated === 'object') {
-          addRecordKeys((evaluated as { readonly records?: unknown }).records);
-        }
-      } catch {
-        // Ignore dynamic schema probes that require runtime context.
-      }
-    } else if (rawSchema && typeof rawSchema === 'object') {
-      addRecordKeys((rawSchema as { readonly records?: unknown }).records);
-    }
-  }
-
   if (kit.pluginsByKey.has('authored')) {
     exact.add('suggestions');
     prefixes.push('authored-');
   }
   if (kit.pluginsByKey.has('ink')) {
-    exact.add('ink-copies');
-    exact.add('ink-digitized');
-    exact.add('ink-marks');
-    exact.add('ink-rounds');
-    exact.add('ink-stroke-text');
+    for (const key of 'ink-copies ink-digitized ink-marks ink-rounds ink-stroke-text'.split(
+      ' '
+    )) {
+      exact.add(key);
+    }
     prefixes.push('ink:');
   }
   if (kit.pluginsByKey.has('comments')) {
-    exact.add('comments');
-    exact.add('commentAnchors');
-    exact.add('comment-anchors');
-    exact.add('comment-messages');
-    exact.add('comment-threads');
+    for (const key of 'comments commentAnchors comment-anchors comment-messages comment-threads'.split(
+      ' '
+    )) {
+      exact.add(key);
+    }
   }
   if (kit.pluginsByKey.has('board')) {
     prefixes.push('board:');
@@ -815,7 +651,8 @@ function validateInitialRecords(
   if (isDocumentSession(input) || Array.isArray(input)) return input;
   const doc = input as DocumentValue;
   const { records } = doc;
-  if (!records || typeof records !== 'object') return input;
+  validateSharedStateRecords(records);
+  if (!isObj(records)) return input;
   const keys = Object.keys(records);
   if (keys.length === 0) return input;
 
@@ -828,6 +665,8 @@ function validateInitialRecords(
     return input;
   }
   const isAllowed = (setName: string): boolean =>
+    setName === 'shared-state' ||
+    setName === 'record-meta' ||
     declared.exact.has(setName) ||
     declared.prefixes.some((prefix) => setName.startsWith(prefix));
 
@@ -911,25 +750,31 @@ export function createEditor(
     (options?.overrides && options.overrides.length > 0) ||
     (options?.schema !== undefined && options.schema !== kit.schemaConfig)
       ? createKit(
-          [...kitToPluginInputs(kit), ...(options?.overrides ?? [])],
+          [
+            ...kit.pluginsOrdered.map(pluginInput),
+            ...(options?.overrides ?? []),
+          ],
           resolvedSchemaConfig ? { schema: resolvedSchemaConfig } : undefined
         )
       : kit;
 
-  const persistedSelection = extractPersistedSelection(initial);
+  assertEnvelopeSchema(initial, activeKit.schema.identity());
+  const envelope = persistedEnvelope(initial);
+  const persistedSelection =
+    envelope?.selection && typeof envelope.selection === 'object'
+      ? (envelope.selection as Selection)
+      : null;
   const rawNormalizedInitial = normalizeInitialMetadata(
-    unwrapPersistedInitial(
-      initial as DocumentValue | InternalSession | readonly Descendant[]
-    )
+    envelope && !Array.isArray(envelope.document)
+      ? (envelope.document as DocumentValue)
+      : (initial as DocumentValue | InternalSession | readonly Descendant[])
   );
   if (
     !isDocumentSession(rawNormalizedInitial) &&
-    rawNormalizedInitial &&
-    typeof rawNormalizedInitial === 'object' &&
+    isObj(rawNormalizedInitial) &&
     !Array.isArray(rawNormalizedInitial) &&
     'roots' in rawNormalizedInitial &&
-    rawNormalizedInitial.roots &&
-    typeof rawNormalizedInitial.roots === 'object'
+    isObj(rawNormalizedInitial.roots)
   ) {
     for (const rootKey of Object.keys(rawNormalizedInitial.roots)) {
       if (rootKey.includes('*')) {
@@ -945,13 +790,25 @@ export function createEditor(
     explicitSchemaConfig,
     options?.unknownRecords
   );
-  const normalizedInitial = normalizeDocumentInlineBoundaries(
+  const fitted = normalizeDocumentInlineBoundaries(
     applyDocumentPropertyDefaults(
       ensureDeclaredChildRoots(validatedInitial, activeKit.schema),
       activeKit.schema
     ),
     activeKit.schema
   );
+  const idService =
+    activeKit.schema.unknown === 'reject' && !activeKit.schema.property?.('id')
+      ? undefined
+      : (activeKit.pluginsByKey.get('__elementIdStamp')?.options as
+          | typeof elementIdServices
+          | undefined);
+  const normalizedInitial =
+    idService && !isDocumentSession(fitted)
+      ? Array.isArray(fitted)
+        ? idService.fillElementIds({ children: fitted }).children
+        : idService.fillElementIds(fitted as DocumentValue)
+      : fitted;
   if (!isDocumentSession(normalizedInitial)) {
     activeKit.schema.assertDocument(normalizedInitial, { unknown: 'preserve' });
   }
@@ -959,6 +816,22 @@ export function createEditor(
     ? normalizedInitial
     : (createDocumentSession(normalizedInitial) as InternalSession);
 
+  const idIndexes = new WeakMap<
+    InternalSession,
+    ReturnType<typeof elementIdServices.createElementIdIndex>
+  >();
+  if (idService) {
+    idIndexes.set(session, idService.createElementIdIndex(session.valueRef));
+  }
+  const beginIds = (target: InternalSession, origin?: string) => {
+    if (!idService) return undefined;
+    let index = idIndexes.get(target);
+    if (!index) {
+      index = idService.createElementIdIndex(target.valueRef);
+      idIndexes.set(target, index);
+    }
+    return index(origin?.startsWith('authored:') || origin === 'sync:remote');
+  };
   if (persistedSelection && session.selection === null) {
     session.selection = persistedSelection;
   }
@@ -966,6 +839,10 @@ export function createEditor(
   if (session.destroyed) fail(`Destroyed session "${session.id}"`);
 
   const listeners = new Set<(commit: Commit) => void>();
+  const changeListeners = {
+    nodeChange: new Set<(commit: Commit) => void>(),
+    textChange: new Set<(commit: Commit) => void>(),
+  };
   const viewStateListeners = new Set<() => void>();
   const optionOverrides = new Map<string, Record<string, unknown>>();
   const mergeOptionOverride = (key: string, opts: unknown) => {
@@ -986,6 +863,7 @@ export function createEditor(
     );
   }
 
+  let destroying = false;
   let destroyed = false;
   let lastCommitRef: Commit | null = null;
   let attachedCoordinator: HistoryCoordinatorBinding | null = null;
@@ -1051,6 +929,14 @@ export function createEditor(
   };
   const isWriteBlocked = () =>
     isDestroyed() || isEditorReadOnlyNow() || readOnlyGuardDepth > 0;
+  const canAnnotate = () =>
+    viewFlags.readOnly === true &&
+    !viewFlags.viewing &&
+    !isDestroyed() &&
+    !readOnlyGuardDepth &&
+    !getBranchSourceMeta(editor) &&
+    !getPort(SyncPolicyPort) &&
+    localAnnotationChecks.has(editor);
   const isMutationBlockedByReadOnly = (
     targetSession: InternalSession,
     includeGuard = false
@@ -1066,22 +952,14 @@ export function createEditor(
     const createRoots = new Set<string>();
     const deleteRoots = new Set<string>();
     for (const step of steps) {
-      if (step.kind === 'rootOp') {
-        if (step.op === 'create') {
-          if (deleteRoots.has(step.root)) deleteRoots.delete(step.root);
-          else createRoots.add(step.root);
-        } else if (step.op === 'delete') {
-          if (createRoots.has(step.root)) createRoots.delete(step.root);
-          else deleteRoots.add(step.root);
-        }
-      } else if (step.kind === undefined) {
-        if (step.op === 'create_root') {
-          if (deleteRoots.has(step.root)) deleteRoots.delete(step.root);
-          else createRoots.add(step.root);
-        } else if (step.op === 'delete_root') {
-          if (createRoots.has(step.root)) createRoots.delete(step.root);
-          else deleteRoots.add(step.root);
-        }
+      if (step.kind !== 'rootOp' && step.kind !== undefined) continue;
+      if (step.op === (step.kind ? 'create' : 'create_root')) {
+        if (!deleteRoots.delete(step.root)) createRoots.add(step.root);
+      } else if (
+        step.op === (step.kind ? 'delete' : 'delete_root') &&
+        !createRoots.delete(step.root)
+      ) {
+        deleteRoots.add(step.root);
       }
     }
     const frozenCreateRoots: ReadonlySet<string> =
@@ -1095,40 +973,34 @@ export function createEditor(
       iterChangedRanges: (visit) => {
         for (const step of steps) {
           switch (step.kind) {
-            case 'spliceText': {
-              visit(
-                normalizeCommitRoot(step.root),
-                step.offset,
-                step.offset + step.removed.length,
-                step.offset,
-                step.offset + step.insert.length
-              );
-              break;
-            }
+            case 'spliceText':
             case 'spliceChildren': {
+              const index =
+                step.kind === 'spliceText' ? step.offset : step.index;
               visit(
                 normalizeCommitRoot(step.root),
-                step.index,
-                step.index + step.removed.length,
-                step.index,
-                step.index + step.insert.length
+                index,
+                index + step.removed.length,
+                index,
+                index + step.insert.length
               );
               break;
             }
             case 'setProps':
-            case 'setLeafMarks': {
-              const idx = step.path[0] ?? 0;
-              visit(normalizeCommitRoot(step.root), idx, idx + 1, idx, idx + 1);
-              break;
-            }
-            case 'splitNode': {
-              const idx = step.path[0] ?? 0;
-              visit(normalizeCommitRoot(step.root), idx, idx + 1, idx, idx + 2);
-              break;
-            }
+            case 'setLeafMarks':
+            case 'splitNode':
             case 'joinNodes': {
-              const idx = Math.max(0, (step.path[0] ?? 1) - 1);
-              visit(normalizeCommitRoot(step.root), idx, idx + 2, idx, idx + 1);
+              const join = step.kind === 'joinNodes';
+              const index = join
+                ? Math.max(0, (step.path[0] ?? 1) - 1)
+                : (step.path[0] ?? 0);
+              visit(
+                normalizeCommitRoot(step.root),
+                index,
+                index + (join ? 2 : 1),
+                index,
+                index + (step.kind === 'splitNode' ? 2 : 1)
+              );
               break;
             }
             case 'moveNode': {
@@ -1168,35 +1040,28 @@ export function createEditor(
 
   const makeCommit = (
     originOrMeta: string | CommitMeta,
-    overrides?: Partial<Commit>
+    overrides: Partial<Commit>,
+    flags?: CommitChangeFlags
   ): Commit => {
-    const docChanged = overrides?.docChanged ?? false;
-    const selectionChanged = overrides?.selectionChanged ?? false;
-    const steps = overrides?.steps ?? [];
-    const resolvedMeta =
-      typeof originOrMeta === 'string'
-        ? { origin: originOrMeta, save: false }
-        : originOrMeta;
+    const {
+      docChanged = false,
+      selectionChanged = false,
+      steps = [],
+    } = overrides;
+    const resolvedMeta = isString(originOrMeta)
+      ? { origin: originOrMeta, save: false }
+      : originOrMeta;
     const dirtyStateKeys =
-      overrides?.dirtyStateKeys ??
+      overrides.dirtyStateKeys ??
       collectDirtyStateKeysFromSteps(steps, resolvedMeta);
     return {
       after: session.valueRef,
       before: session.valueRef,
-      changed:
-        overrides?.changed ??
-        buildRichCommitChanged({
-          dirtyStateKeys,
-          docChanged,
-          kitChanged: Boolean(overrides?.kitChanged),
-          selectionChanged,
-          sessionSwapped: Boolean(overrides?.sessionSwapped),
-          steps,
-        }),
-      changes: overrides?.changes ?? buildCommitChanges(docChanged, steps),
+      changed: buildRichCommitChanged(steps, dirtyStateKeys, overrides, flags),
+      changes: buildCommitChanges(docChanged, steps),
       dirtyStateKeys,
       docChanged,
-      effects: overrides?.effects ?? EMPTY_EFFECTS,
+      effects: EMPTY_EFFECTS,
       meta: resolvedMeta,
       selectionAfter: session.selection,
       selectionBefore: session.selection,
@@ -1260,16 +1125,13 @@ export function createEditor(
     invalidateRead: () => {
       clearReadCache();
       if (isDestroyed() || session.detached || inCommitLock) return;
-      const commit = makeCommit('read:invalidate', {
-        changed: buildRichCommitChanged({
-          dirtyStateKeys: EMPTY_STRING_LIST,
-          docChanged: false,
-          hasFieldUpdates: true,
-          selectionChanged: false,
-          steps: [],
-        }),
-      });
+      const commit = makeCommit(
+        'read:invalidate',
+        {},
+        { hasFieldUpdates: true }
+      );
       for (const l of [...viewStateListeners]) l();
+      countWork('subscriber.visit', listeners.size);
       runCollectingFirstError([...listeners], (l) => l(commit));
     },
     isDryRun,
@@ -1351,8 +1213,32 @@ export function createEditor(
       });
       callbacks.push(...pluginRuntime.getCommitHandlers());
     }
+    const nodeHandlers = pluginRuntime.getChangeHandlers('nodeChange');
+    const textHandlers = pluginRuntime.getChangeHandlers('textChange');
+    if (
+      (nodeHandlers.length || changeListeners.nodeChange.size) &&
+      (commit.changed.has('structure') || commit.changed.has('properties'))
+    ) {
+      countWork('subscriber.visit', changeListeners.nodeChange.size);
+      callbacks.push(...nodeHandlers, ...changeListeners.nodeChange);
+    }
+    if (
+      (textHandlers.length || changeListeners.textChange.size) &&
+      commit.changed.has('text')
+    ) {
+      countWork('subscriber.visit', changeListeners.textChange.size);
+      callbacks.push(...textHandlers, ...changeListeners.textChange);
+    }
+    countWork('subscriber.visit', listeners.size);
     callbacks.push(...listeners);
-    runCollectingFirstError(callbacks, (cb) => cb(commit));
+    runCollectingFirstError(callbacks, (cb) => {
+      try {
+        cb(commit);
+      } catch (error) {
+        if (!options?.lifecycleErrorSink) throw error;
+        options.lifecycleErrorSink(error);
+      }
+    });
   };
 
   const deliverCommit = (
@@ -1371,7 +1257,15 @@ export function createEditor(
             if (next) yield next;
           }
         })(),
-        (d) => deliverOneCommit(d.targetSession, d.commit, d.skipCapabilities)
+        (d) => {
+          deliverOneCommit(d.targetSession, d.commit, d.skipCapabilities);
+          if (!d.skipCapabilities && !isEditorDestroyed()) {
+            runCollectingFirstError(
+              pluginRuntime.getAfterPublishHandlers(),
+              (handler) => handler(d.commit)
+            );
+          }
+        }
       );
     } finally {
       deliveringCommit = false;
@@ -1417,7 +1311,7 @@ export function createEditor(
       if (!inst.beforeCommit) return true;
       const res = inst.beforeCommit(draft);
       if (!res.allow) {
-        lastAdmissionRefusal = res;
+        lastAdmissionRefusal = res.refusal ?? res;
         return false;
       }
       return true;
@@ -1433,13 +1327,19 @@ export function createEditor(
   ): boolean => {
     if (
       hasMutableChange &&
-      isMutationBlockedByReadOnly(targetSession, includeReadOnlyGuard)
+      isMutationBlockedByReadOnly(targetSession, includeReadOnlyGuard) &&
+      !(
+        docChanged &&
+        canAnnotate() &&
+        localAnnotationChecks.get(editor)?.(draft)
+      )
     ) {
       lastAdmissionRefusal = { allow: false, reason: 'read-only' };
       return false;
     }
     if (
       docChanged &&
+      includeReadOnlyGuard &&
       !validateStepsSchemaProps(draft.steps, draft.after, activeKit.schema)
     ) {
       lastAdmissionRefusal = { allow: false, reason: 'schema-validation' };
@@ -1447,6 +1347,22 @@ export function createEditor(
     }
     return checkAdmission(targetSession, draft);
   };
+
+  const admitStandaloneChange = (meta: CommitMeta) =>
+    admitDraft(
+      session,
+      {
+        after: session.valueRef,
+        before: session.valueRef,
+        meta,
+        selectionAfter: session.selection,
+        selectionBefore: session.selection,
+        steps: [],
+      },
+      false,
+      true,
+      true
+    );
 
   const commitSteps = (
     targetSession: InternalSession,
@@ -1460,7 +1376,8 @@ export function createEditor(
     onPublish?: () => void,
     beforePublishTx?: Transaction,
     extraTags?: Set<string>,
-    valueReplaced = false
+    valueReplaced = false,
+    pureReplacement = false
   ): Commit | null => {
     const abort = (): null => {
       abortCapabilities(targetSession);
@@ -1494,6 +1411,7 @@ export function createEditor(
 
     const frozenSteps = Object.freeze(steps.slice());
     const draft: CommitDraft = {
+      ...(pureReplacement ? { replaced: true } : {}),
       after: afterValue,
       before: beforeValue,
       meta,
@@ -1527,22 +1445,11 @@ export function createEditor(
         }
         return false;
       };
-      const findUndeclaredElement = (
-        nodes: readonly Descendant[]
-      ): string | null => {
-        for (const n of nodes) {
-          if (!isElementNode(n)) continue;
-          if (!isDeclaredElementType(n.type)) return n.type;
-          if (n.children.length > 0) {
-            const nested = findUndeclaredElement(n.children);
-            if (nested !== null) return nested;
-          }
-        }
-        return null;
-      };
+      const undeclaredType = (node: ElementNode) =>
+        isDeclaredElementType(node.type) ? null : node.type;
       for (const step of frozenSteps) {
         if (step.kind === 'spliceChildren' && step.insert.length > 0) {
-          const undeclared = findUndeclaredElement(step.insert);
+          const undeclared = findElement(step.insert, undeclaredType);
           if (undeclared !== null) {
             veto();
             throw new Error(
@@ -1555,59 +1462,34 @@ export function createEditor(
 
     if (docChanged && activeKit.schema.findForbiddenContentRootType) {
       const findForbidden = activeKit.schema.findForbiddenContentRootType;
-      const findRootOwner = (
-        rootName: string
-      ): { readonly ownerType: string; readonly slot: string } | null => {
-        const searchNodes = (
-          nodes: readonly Descendant[]
-        ): { readonly ownerType: string; readonly slot: string } | null => {
-          for (const n of nodes) {
-            if (!isElementNode(n)) continue;
-            const cr = (n as { readonly childRoots?: Record<string, unknown> })
-              .childRoots;
-            if (cr && typeof cr === 'object') {
-              for (const [slot, val] of Object.entries(cr)) {
-                if (val === rootName) {
-                  return { ownerType: n.type, slot };
-                }
-              }
-            }
-            if (n.children.length > 0) {
-              const hit = searchNodes(n.children);
-              if (hit) return hit;
-            }
-          }
-          return null;
-        };
-        const mainHit = searchNodes(afterValue.children);
-        if (mainHit) return mainHit;
-        if (afterValue.roots) {
-          for (const rKey of Object.keys(afterValue.roots)) {
-            if (!Object.hasOwn(afterValue.roots, rKey) || rKey === rootName) {
-              continue;
-            }
-            const hit = searchNodes(afterValue.roots[rKey]);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
       for (const step of frozenSteps) {
+        const roots = activeKit.schemaConfig?.roots;
+        if (
+          roots &&
+          step.kind === 'rootOp' &&
+          step.op === 'create' &&
+          !Object.hasOwn(roots, step.root) &&
+          !findRootOwner(afterValue, step.root)
+        ) {
+          veto();
+          throw new Error(`Unowned content root ${step.root}`);
+        }
         if (
           step.kind === 'spliceChildren' &&
-          typeof step.root === 'string' &&
+          isString(step.root) &&
           step.insert.length > 0
         ) {
-          const owner = findRootOwner(step.root);
+          const owner = findRootOwner(afterValue, step.root);
           if (owner) {
             const badType = findForbidden(
               owner.ownerType,
               owner.slot,
-              step.insert
+              step.insert,
+              step.path.length
             );
             if (badType) {
               veto();
-              throw new Error(
+              throw new EditorSchemaValidationError(
                 `Content root "${owner.slot}" of "${owner.ownerType}" cannot contain "${badType}"`
               );
             }
@@ -1617,20 +1499,32 @@ export function createEditor(
     }
 
     const validateDraft = (meta as Record<string, unknown>).__validateDraft;
-    if (typeof validateDraft === 'function') {
+    if (isFunction(validateDraft)) {
       (validateDraft as (d: CommitDraft) => void)(draft);
     }
 
+    let invalidProperty: string | undefined;
     if (
       docChanged &&
-      !validateStepsSchemaProps(draft.steps, draft.after, activeKit.schema)
+      !validateStepsSchemaProps(
+        draft.steps,
+        draft.after,
+        activeKit.schema,
+        (property) => {
+          invalidProperty = property;
+        }
+      )
     ) {
       veto();
       if (
         meta.origin !== 'sync:remote' &&
         meta.origin !== 'sync:selective-undo'
       ) {
-        throw new EditorSchemaValidationError('Invalid node properties.');
+        throw new EditorSchemaValidationError(
+          invalidProperty
+            ? `Editor element property "${invalidProperty}" fails custom property validation.`
+            : 'Invalid node properties.'
+        );
       }
       return null;
     }
@@ -1683,8 +1577,7 @@ export function createEditor(
       meta.origin === 'history:undo' || meta.origin === 'history:redo';
     const rawHistory = (meta as { readonly history?: unknown }).history;
     const historyPolicyTag =
-      typeof rawHistory === 'string' &&
-      Object.hasOwn(HISTORY_POLICY_TAGS, rawHistory)
+      isString(rawHistory) && Object.hasOwn(HISTORY_POLICY_TAGS, rawHistory)
         ? HISTORY_POLICY_TAGS[rawHistory]
         : undefined;
     let finalTags: readonly string[];
@@ -1696,64 +1589,60 @@ export function createEditor(
     ) {
       finalTags = EMPTY_STRING_LIST;
     } else {
-      const baseTags =
-        typeof meta.tags === 'string'
-          ? [meta.tags]
-          : Array.isArray(meta.tags)
-            ? meta.tags
-            : EMPTY_STRING_LIST;
-      const historyPrefix = isHistoryReplay
-        ? ['semantic-command', 'history-skip', 'historic']
-        : EMPTY_STRING_LIST;
-      const combinedTags = [
-        ...historyPrefix,
-        ...baseTags,
-        ...(extraTags ?? EMPTY_STRING_LIST),
-      ];
-      finalTags = historyPolicyTag
-        ? [
-            ...new Set([
-              ...combinedTags.filter(
-                (tag) => isHistoryReplay || !HISTORY_POLICY_TAG_SET.has(tag)
-              ),
-              historyPolicyTag,
-            ]),
-          ]
-        : historyPrefix.length > 0 || extraTags?.size
-          ? [...new Set(combinedTags)]
-          : [...baseTags];
+      const baseTags = isString(meta.tags)
+        ? [meta.tags]
+        : Array.isArray(meta.tags)
+          ? meta.tags
+          : EMPTY_STRING_LIST;
+      if (!isHistoryReplay && !extraTags?.size && !historyPolicyTag) {
+        finalTags = [...baseTags];
+      } else {
+        const tags = new Set(
+          isHistoryReplay
+            ? ['semantic-command', 'history-skip', 'historic']
+            : []
+        );
+        for (const tag of baseTags) tags.add(tag);
+        if (extraTags) for (const tag of extraTags) tags.add(tag);
+        if (historyPolicyTag) {
+          if (!isHistoryReplay) {
+            for (const policy of HISTORY_POLICY_TAG_SET) tags.delete(policy);
+          }
+          tags.add(historyPolicyTag);
+        }
+        finalTags = [...tags];
+      }
     }
     const dirtyStateKeys = collectDirtyStateKeysFromSteps(frozenSteps, meta);
     const commitEffects: readonly CommitEffect[] = Array.isArray(meta.effects)
       ? (meta.effects as readonly CommitEffect[])
       : EMPTY_EFFECTS;
     onPublish?.();
-    const commit = makeCommit(meta, {
-      ...draft,
-      changed: buildRichCommitChanged({
+    const commit = makeCommit(
+      meta,
+      {
+        ...draft,
+        dirtyStateKeys,
+        docChanged,
+        effects: commitEffects,
+        meta: finalTags.length > 0 ? { ...meta, tags: finalTags } : meta,
+        selectionChanged,
+        tags: finalTags,
+        version: targetSession.version,
+      },
+      {
         changedNodeKeys: docChanged
           ? collectChangedNodeKeys(targetSession, frozenSteps, afterValue)
           : [],
-        dirtyStateKeys,
-        docChanged,
         hasFieldUpdates,
         replaced: isValueReplace,
-        selectionChanged,
-        steps: frozenSteps,
         storedMarksChanged,
-      }),
-      changes: buildCommitChanges(docChanged, frozenSteps),
-      dirtyStateKeys,
-      docChanged,
-      effects: commitEffects,
-      meta: finalTags.length > 0 ? { ...meta, tags: finalTags } : meta,
-      selectionChanged,
-      tags: finalTags,
-      version: targetSession.version,
-    });
+      }
+    );
     lastCommitRef = commit;
     onViewCaretCommit(editor, commit);
     deliverCommit(targetSession, commit);
+    afterInputCommit(commit);
     return commit;
   };
 
@@ -1826,15 +1715,10 @@ export function createEditor(
           const mapped = mapPoint(pt, step, root);
           if (mapped) return mapped;
           if (
-            step.root !== root ||
-            step.removed.length === 0 ||
-            step.path.length === 0 ||
-            pt.path.length !== step.path.length + 1
+            pt.path.length !== step.path.length + 1 ||
+            !pathStartsWith(pt.path, step.path)
           ) {
             return null;
-          }
-          for (let i = 0; i < step.path.length; i += 1) {
-            if (pt.path[i] !== step.path[i]) return null;
           }
           const relIdx = pt.path[step.path.length] - step.index;
           if (
@@ -1859,7 +1743,11 @@ export function createEditor(
           return null;
         };
         const selAssoc: -1 | 1 = meta?.origin === 'sync:remote' ? -1 : 1;
-        for (const step of steps) {
+        const ids = beginIds(targetSession, meta?.origin);
+        const prepared: Step[] = [];
+        for (const rawStep of steps) {
+          const step = ids?.prepare(curValue, rawStep) ?? rawStep;
+          prepared.push(step);
           if (step.kind === 'setSelection') curSel = step.next;
           else {
             const prevSel = curSel;
@@ -1892,6 +1780,49 @@ export function createEditor(
             curSel = nextSel;
           }
         }
+        if (
+          !curSel &&
+          meta?.origin === 'sync:remote' &&
+          beforeSel &&
+          'root' in beforeSel &&
+          beforeSel.root
+        ) {
+          const selectedRoot = beforeSel.root;
+          const ownsRoot = (node: Descendant) =>
+            isElementNode(node) &&
+            Object.values(node.childRoots ?? {}).includes(selectedRoot);
+          const owner = beforeValue.children.find(ownsRoot);
+          if (isElementNode(owner) && activeKit.schema.isVoid(owner.type)) {
+            const index = curValue.children.findIndex(ownsRoot);
+            if (index !== -1) {
+              curSel = { kind: 'node', mode: 'block', paths: [[index]] };
+            } else {
+              const next = beforeValue.children.indexOf(owner);
+              const path = [next];
+              let node = curValue.children[next];
+              while (isElementNode(node) && node.children.length) {
+                path.push(0);
+                node = node.children[0];
+              }
+              if (isTextNode(node)) {
+                const point = { path, offset: 0 };
+                curSel = { kind: 'text', anchor: point, focus: point };
+              }
+            }
+          }
+        }
+        if (ids && idService && meta?.origin === 'sync:remote') {
+          for (const repair of idService.decisionRepairs(
+            curValue,
+            steps,
+            activeKit.schema,
+            ids
+          )) {
+            curValue = applyStep(curValue, repair, stagedTracker);
+            curSel = mapSelection(curSel, repair);
+            prepared.push(repair);
+          }
+        }
         return commitSteps(
           targetSession,
           beforeValue,
@@ -1899,9 +1830,12 @@ export function createEditor(
           beforeSel,
           curSel,
           targetSession.storedMarks,
-          steps,
+          prepared,
           meta ?? {},
-          markCommitted
+          () => {
+            ids?.commit();
+            markCommitted();
+          }
         );
       }
     );
@@ -1930,24 +1864,32 @@ export function createEditor(
   let liveEditorRef: Editor | undefined;
   const createPreparedTx = (
     targetSession: InternalSession,
-    onReplaceNode: StepNodeObserver,
-    stateFields: Map<object, unknown>
+    onReplaceNode: StagedNodeTracker | typeof noop,
+    stateFields: Map<object, unknown>,
+    ids?: ElementIdDraft,
+    readSource?: Editor
   ) => {
-    const beforeValue = targetSession.valueRef;
-    const beforeSel = targetSession.selection;
-    const txProjector = resolveActiveTxProjector();
+    const beforeValue = readSource
+      ? readSource.read.value()
+      : targetSession.valueRef;
+    const beforeSel = readSource
+      ? readSource.read.selection()
+      : targetSession.selection;
+    const txProjector = readSource ? undefined : resolveActiveTxProjector();
+    const txEditor = readSource ?? txProjector?.txEditor ?? editor;
+    const txKeySession = isFunction(onReplaceNode)
+      ? targetSession
+      : onReplaceNode;
     const runner = createTransactionHandle({
       beforeSel,
-      beforeStoredMarks: targetSession.storedMarks,
+      beforeStoredMarks: readSource
+        ? readSource.read.marks()
+        : targetSession.storedMarks,
       beforeValue,
-      editor: liveEditorRef,
-      getNodeKey:
-        typeof onReplaceNode === 'object' &&
-        onReplaceNode !== null &&
-        'getNodeKey' in onReplaceNode &&
-        typeof onReplaceNode.getNodeKey === 'function'
-          ? (onReplaceNode.getNodeKey as typeof targetSession.getNodeKey)
-          : targetSession.getNodeKey,
+      editor: readSource ?? liveEditorRef,
+      maxLength: options?.maxLength,
+      ids,
+      getNodeKey: txKeySession.getNodeKey,
       isNonEditableElement: (type: string) => {
         const behavior = activeKit.schema.getElementBehavior?.(type);
         if (
@@ -1985,7 +1927,7 @@ export function createEditor(
             )
         : undefined,
       resolvePlugin: (handle) => {
-        const inst = (txProjector?.txEditor ?? editor).plugin(handle);
+        const inst = txEditor.plugin(handle);
         const { api, commands, do: d, update } = inst;
         const rawHandle =
           handle &&
@@ -1997,33 +1939,43 @@ export function createEditor(
         const spec = rawHandle?.spec as unknown as
           | Record<string, unknown>
           | undefined;
-        const specNode = spec?.node as { readonly type?: unknown } | undefined;
-        const specSchemaElement = (
-          spec?.schema as
-            | { readonly element?: { readonly type?: unknown } }
-            | undefined
-        )?.element;
-        const nodeType =
-          (typeof specNode?.type === 'string' ? specNode.type : undefined) ??
-          (typeof specSchemaElement?.type === 'string'
-            ? specSchemaElement.type
-            : undefined) ??
-          inst.schema?.type ??
-          rawHandle?.key;
-        const updateMethods =
-          typeof spec?.update === 'function'
-            ? ((
-                spec.update as (
-                  ctx: Record<string, unknown>
-                ) => Record<string, unknown>
-              )({
-                editor: txProjector?.txEditor ?? editor,
-                options: inst.options,
-                schema: { type: nodeType ?? '' },
-                store: inst.store,
-                tx: runner.txHandle,
-              }) ?? {})
-            : {};
+        const nodeType = inst.schema?.type ?? rawHandle?.key;
+        const updateMethods = isFunction(spec?.update)
+          ? ((
+              spec.update as (
+                ctx: Record<string, unknown>
+              ) => Record<string, unknown>
+            )({
+              editor: txEditor,
+              options: inst.options,
+              schema: { type: nodeType ?? '' },
+              store: inst.store,
+              tx: activeUpdateTx ?? runner.txHandle,
+            }) ?? {})
+          : {};
+        for (const [command, fn] of Object.entries(updateMethods)) {
+          if (!isFunction(fn)) continue;
+          const name = `${rawHandle.key}.${command}`;
+          updateMethods[command] = (...args: unknown[]) => {
+            const result = pluginRuntime.hasCommandMiddleware(name)
+              ? pluginRuntime.runWithCommandMiddleware(
+                  name,
+                  args[0],
+                  (input) =>
+                    Reflect.apply(
+                      fn,
+                      updateMethods,
+                      input === args[0] ? args : [input, ...args.slice(1)]
+                    ),
+                  txEditor
+                )
+              : Reflect.apply(fn, updateMethods, args);
+            if (result && isFunction(result.then)) {
+              throw new TypeError('Transaction authors must be synchronous');
+            }
+            return result;
+          };
+        }
         const merged: Record<string, unknown> = {
           ...api,
           ...commands,
@@ -2033,15 +1985,11 @@ export function createEditor(
           do: d,
           ...(!('update' in updateMethods) ? { update } : {}),
         };
-        const isInlineNode =
-          (specNode as { readonly inline?: unknown } | undefined)?.inline ===
-            true ||
-          (typeof nodeType === 'string' && activeKit.schema.isInline(nodeType));
         if (
-          typeof merged.insert !== 'function' &&
-          typeof nodeType === 'string' &&
-          nodeType.length > 0 &&
-          !isInlineNode
+          !isFunction(merged.insert) &&
+          isString(nodeType) &&
+          activeKit.schema.element(nodeType) &&
+          !activeKit.schema.isInline(nodeType)
         ) {
           merged.insert = (
             props?: Record<string, unknown>,
@@ -2053,7 +2001,7 @@ export function createEditor(
             }
           ) => {
             const txH = runner.txHandle;
-            const nodeProps = props && typeof props === 'object' ? props : {};
+            const nodeProps = asObject(props) ?? {};
             const resolveDefaultChildren = (): readonly Descendant[] => {
               const { schema } = activeKit;
               if (
@@ -2089,71 +2037,10 @@ export function createEditor(
                 : resolveDefaultChildren(),
               type: nodeType,
             };
-            const curSel = txH.selection();
-            const root =
-              opts?.root ??
-              (curSel && 'root' in curSel && typeof curSel.root === 'string'
-                ? curSel.root
-                : undefined);
-            if (Array.isArray(opts?.at) && opts.at.length > 0) {
-              const parentPath = opts.at.slice(0, -1);
-              const idx = opts.at.at(-1) ?? 0;
-              txH.insertNodes(parentPath, idx, [newNode], root);
-              const insertedPath = [...parentPath, idx];
-              if (opts?.select) {
-                const pt = txH.points.start(insertedPath, root);
-                if (pt) txH.selection.set(pt);
-              }
-              return insertedPath;
-            }
-            if (curSel?.kind === 'text' && curSel.anchor.path.length > 0) {
-              const blockPath =
-                curSel.anchor.path.length > 1
-                  ? curSel.anchor.path.slice(0, -1)
-                  : [curSel.anchor.path[0]];
-              const parentPath = blockPath.slice(0, -1);
-              const blockIdx = blockPath.at(-1) ?? 0;
-              const curBlock = txH.nodes.get(blockPath, root)?.[0];
-              const isEmptyParagraph =
-                curBlock &&
-                isElementNode(curBlock) &&
-                (curBlock.type === 'paragraph' || curBlock.type === 'p') &&
-                curBlock.children.length === 1 &&
-                isTextNode(curBlock.children[0]) &&
-                curBlock.children[0].text.length === 0;
-              if (isEmptyParagraph) {
-                txH.insertNodes(parentPath, blockIdx, [newNode], root);
-                txH.removeNodes(parentPath, blockIdx + 1, 1, root);
-                const insertedPath = [...parentPath, blockIdx];
-                if (opts?.select) {
-                  const pt = txH.points.start(insertedPath, root);
-                  if (pt) txH.selection.set(pt);
-                }
-                return insertedPath;
-              }
-              const insertIdx = blockIdx + 1;
-              txH.insertNodes(parentPath, insertIdx, [newNode], root);
-              const insertedPath = [...parentPath, insertIdx];
-              if (opts?.select) {
-                const pt = txH.points.start(insertedPath, root);
-                if (pt) txH.selection.set(pt);
-              }
-              return insertedPath;
-            }
-            const insertIdx = txH.children(root).length;
-            txH.insertNodes([], insertIdx, [newNode], root);
-            const insertedPath = [insertIdx];
-            if (opts?.select) {
-              const pt = txH.points.start(insertedPath, root);
-              if (pt) txH.selection.set(pt);
-            }
-            return insertedPath;
+            return txH.blocks.insert(newNode, opts);
           };
         }
-        if (
-          typeof merged.upsert !== 'function' &&
-          typeof merged.insert === 'function'
-        ) {
+        if (!isFunction(merged.upsert) && isFunction(merged.insert)) {
           const insertFn = merged.insert as (
             props?: Record<string, unknown>,
             opts?: {
@@ -2176,17 +2063,16 @@ export function createEditor(
             const curSel = txH.selection();
             const root =
               opts?.root ??
-              (curSel && 'root' in curSel && typeof curSel.root === 'string'
+              (curSel && 'root' in curSel && isString(curSel.root)
                 ? curSel.root
                 : undefined);
             if (
               !opts?.at &&
-              typeof nodeType === 'string' &&
+              isString(nodeType) &&
               nodeType.length > 0 &&
               curSel?.kind === 'text' &&
               curSel.anchor.path.length > 0 &&
-              props &&
-              typeof props === 'object'
+              isObj(props)
             ) {
               const blockPath =
                 curSel.anchor.path.length > 1
@@ -2214,18 +2100,6 @@ export function createEditor(
       schema: activeKit.schema,
       stateFields,
     });
-    const txKeySession: Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'> =
-      typeof onReplaceNode === 'object' &&
-      onReplaceNode !== null &&
-      'getNodeKey' in onReplaceNode &&
-      typeof onReplaceNode.getNodeKey === 'function' &&
-      'hasNodeKey' in onReplaceNode &&
-      typeof onReplaceNode.hasNodeKey === 'function'
-        ? (onReplaceNode as unknown as Pick<
-            InternalSession,
-            'getNodeKey' | 'hasNodeKey'
-          >)
-        : targetSession;
     const userTx = txProjector
       ? applyProjectedTxWrapper(
           runner.txHandle,
@@ -2260,6 +2134,47 @@ export function createEditor(
     return out;
   };
 
+  const runTransactionBody = (
+    targetSession: InternalSession,
+    runner: ReturnType<typeof createTransactionHandle>,
+    userTx: Transaction,
+    fn: (tx: Transaction) => void,
+    bypassInterceptOrigins: boolean,
+    dryRun = false
+  ) =>
+    withActiveUpdateTx(userTx, () => {
+      const interceptors: Array<(t: Transaction, next: () => void) => void> =
+        [];
+      if (!bypassInterceptOrigins) {
+        forEachCapHook(targetSession, HOOK_INTERCEPT_TX, (inst) => {
+          if (inst.interceptTx) interceptors.push(inst.interceptTx);
+        });
+      }
+      let idx = 0;
+      const dispatch = (): void => {
+        if (idx < interceptors.length) {
+          const cur = interceptors[idx];
+          idx += 1;
+          cur(runner.txHandle, dispatch);
+        } else fn(userTx);
+      };
+      dispatch();
+      const pureReplacement = !dryRun && runner.isPureReplacement();
+      runPluginCorrections(
+        runner,
+        editor,
+        pluginRuntime.getCorrections(),
+        !dryRun && runner.isRepairRequested()
+      );
+      if (!bypassInterceptOrigins) {
+        runner.repairEmptyElements();
+        runner.repairInlineBoundaries();
+        runner.repairRootPrefix();
+      }
+      runner.gcOrphanedChildRoots();
+      return pureReplacement;
+    });
+
   function runTxNow(
     fn: (t: Transaction) => void,
     meta: CommitMeta
@@ -2275,13 +2190,18 @@ export function createEditor(
     return runLockedCommit(
       'Nested editor.tx()',
       (targetSession, stagedTracker, markCommitted) => {
+        const ids = beginIds(targetSession, meta.origin);
         const { beforeSel, beforeValue, runner, userTx } = createPreparedTx(
           targetSession,
           stagedTracker,
-          targetSession.stateFields
+          targetSession.stateFields,
+          ids
         );
         runnerRef = runner;
         activeTxRunner = runner;
+        if (activeKit.inputRules.length) {
+          inputSteps.set(targetSession, runner.getSteps);
+        }
         const bypassInterceptOrigins =
           meta.origin === 'authored:remap' ||
           meta.origin === 'authored:accept' ||
@@ -2290,38 +2210,29 @@ export function createEditor(
           meta.origin === 'history:undo' ||
           meta.origin === 'history:redo' ||
           meta.origin === 'read:invalidate';
-        withActiveUpdateTx(userTx, () => {
-          const interceptors: Array<
-            (t: Transaction, next: () => void) => void
-          > = [];
-          if (!bypassInterceptOrigins) {
-            forEachCapHook(targetSession, HOOK_INTERCEPT_TX, (inst) => {
-              if (inst.interceptTx) interceptors.push(inst.interceptTx);
-            });
-          }
-          let idx = 0;
-          const dispatch = (): void => {
-            if (idx < interceptors.length) {
-              const cur = interceptors[idx];
-              idx += 1;
-              cur(runner.txHandle, dispatch);
-            } else fn(userTx);
-          };
-          dispatch();
-          runPluginCorrections(
-            runner,
-            editor,
-            pluginRuntime.getCorrections(),
-            runner.isRepairRequested()
-          );
-          if (!bypassInterceptOrigins) {
-            runner.repairEmptyElements();
-            runner.repairInlineBoundaries();
-            runner.repairRootPrefix();
-          }
-          runner.gcOrphanedChildRoots();
-        });
+        const pureReplacement = runTransactionBody(
+          targetSession,
+          runner,
+          userTx,
+          fn,
+          bypassInterceptOrigins
+        );
         activeTxRunner = null;
+
+        const change = runner.getReconfiguration();
+        if (change) {
+          if (
+            runner.getSteps().length ||
+            runner.hasFieldChanges() ||
+            runner.getEffects().length
+          ) {
+            throw new Error(
+              'A plugin configuration change requires its own transaction.'
+            );
+          }
+          runner.seal();
+          return reconfigurePlugins(...change, markCommitted) ?? null;
+        }
 
         const runnerFlags = runner.getHistoryFlags();
         const rawHistoryPolicy = (meta as { readonly history?: unknown })
@@ -2390,15 +2301,18 @@ export function createEditor(
           effectiveMeta,
           () => {
             runner.applyStagedFields();
+            ids?.commit();
             markCommitted();
           },
           beforePublishTx,
           extraTags,
-          runner.isValueReplace()
+          runner.isValueReplace(),
+          pureReplacement
         );
       },
       () => {
         activeTxRunner = null;
+        inputSteps.delete(session);
         runnerRef?.seal();
       }
     );
@@ -2419,6 +2333,7 @@ export function createEditor(
   }
 
   const pluginRuntime = createPluginRuntime({
+    lifecycleErrorSink: options?.lifecycleErrorSink,
     clonePluginOptions: options?.clonePluginOptions,
     getActiveKit: () => activeKit,
     getActiveUpdateTx: () => activeUpdateTx ?? activeTxRunner?.txHandle ?? null,
@@ -2438,6 +2353,7 @@ export function createEditor(
   const getLastCommit = () => lastCommitRef;
 
   const surface: EditorSurfaceRuntime = {
+    canAnnotate,
     getDocValue: () => {
       getProjectedRead();
       return readCache?.doc ?? session.valueRef;
@@ -2491,31 +2407,18 @@ export function createEditor(
 
   const read = createEditorRead(surface);
   let cachedUpdate: EditorUpdateHelper | null = null;
-  const getEditorUpdate = (): EditorUpdateHelper => {
-    if (!cachedUpdate) {
-      const nextUpdate = createEditorUpdate(surface, read);
-      const selUpdate = nextUpdate.selection as Record<string, unknown>;
-      if (typeof selUpdate.move !== 'function') {
-        selUpdate.move = (opts?: Record<string, unknown>) =>
-          isWriteBlocked() ? null : tx((t) => t.selection.move(opts));
-      }
-      if (typeof selUpdate.collapse !== 'function') {
-        selUpdate.collapse = (opts?: Record<string, unknown>) =>
-          isWriteBlocked() ? null : tx((t) => t.selection.collapse(opts));
-      }
-      cachedUpdate = nextUpdate;
-    }
-    return cachedUpdate;
-  };
+  const getEditorUpdate = (): EditorUpdateHelper =>
+    (cachedUpdate ??= createEditorUpdate(surface, read));
   let cachedApi: EditorApi | null = null;
   const getEditorApi = (): EditorApi =>
     (cachedApi ??= createEditorApi(surface, read));
   let cachedCan: Editor['can'] | null = null;
   const getEditorCan = (): Editor['can'] =>
     (cachedCan ??= Object.assign(
-      (fn: (tx: Transaction) => void) => {
+      (fn: (tx: Transaction) => unknown) => {
         if (!isSessionOwned(session)) return false;
         dryRunDepth += 1;
+        let result: unknown;
         const prevDryRunner = activeDryRunner;
         const prevDryUserTx = activeDryUserTx;
         try {
@@ -2527,32 +2430,16 @@ export function createEditor(
           activeDryRunner = dryRunner;
           activeDryUserTx = dryUserTx;
           try {
-            withActiveUpdateTx(dryUserTx, () => {
-              const interceptors: Array<
-                (t: Transaction, next: () => void) => void
-              > = [];
-              forEachCapHook(session, HOOK_INTERCEPT_TX, (inst) => {
-                if (inst.interceptTx) interceptors.push(inst.interceptTx);
-              });
-              let idx = 0;
-              const dispatch = (): void => {
-                if (idx < interceptors.length) {
-                  const cur = interceptors[idx];
-                  idx += 1;
-                  cur(dryRunner.txHandle, dispatch);
-                } else fn(dryUserTx);
-              };
-              dispatch();
-              runPluginCorrections(
-                dryRunner,
-                editor,
-                pluginRuntime.getCorrections()
-              );
-              dryRunner.repairEmptyElements();
-              dryRunner.repairInlineBoundaries();
-              dryRunner.repairRootPrefix();
-              dryRunner.gcOrphanedChildRoots();
-            });
+            runTransactionBody(
+              session,
+              dryRunner,
+              dryUserTx,
+              (draftTx) => {
+                result = fn(draftTx);
+              },
+              false,
+              true
+            );
           } finally {
             activeDryRunner = null;
             activeDryUserTx = null;
@@ -2566,7 +2453,7 @@ export function createEditor(
           const hasFieldOrMarks = Boolean(
             dryMeta.__hasFieldChanges || dryMeta.__hasStoredMarksChange
           );
-          if (steps.length === 0 && !hasFieldOrMarks) return false;
+          if (steps.length === 0 && !hasFieldOrMarks) return result === true;
           const afterValue = dryRunner.getCurValue();
           const docChanged =
             steps.some(isMeaningfulDocStep) && afterValue !== session.valueRef;
@@ -2584,7 +2471,14 @@ export function createEditor(
             docChanged || hasFieldOrMarks,
             true
           );
-        } catch {
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.name === 'EditorRefusalError' &&
+            'refusal' in error
+          ) {
+            lastAdmissionRefusal = error.refusal;
+          }
           return false;
         } finally {
           if (!inCommitLock && dryRunDepth === 1) {
@@ -2648,14 +2542,24 @@ export function createEditor(
           ) {
             return false;
           }
+          if (
+            cmdName === 'insertBreak' &&
+            pluginRuntime.hasCommandMiddleware(cmdName)
+          ) {
+            return editor.can((dryTx) =>
+              pluginRuntime.runWithCommandMiddleware(
+                cmdName,
+                input,
+                () => dryTx.break.insert(),
+                editor
+              )
+            );
+          }
           if (cmdName === 'undo' || cmdName === 'redo') {
-            if (attachedCoordinator) {
-              return cmdName === 'undo'
-                ? attachedCoordinator.canUndo()
-                : attachedCoordinator.canRedo();
-            }
-            const h = getHistoryPort();
-            return (cmdName === 'undo' ? h?.canUndo() : h?.canRedo()) ?? false;
+            const history = attachedCoordinator ?? getHistoryPort();
+            return (
+              history?.[cmdName === 'undo' ? 'canUndo' : 'canRedo']() ?? false
+            );
           }
           if (
             BUILTIN_EDITOR_COMMANDS.has(cmdName) ||
@@ -2666,8 +2570,8 @@ export function createEditor(
           for (const entry of activeKit.pluginsOrdered) {
             const { spec } = entry.handle;
             if (
-              typeof spec.commands !== 'function' &&
-              typeof spec.update !== 'function' &&
+              !isFunction(spec.commands) &&
+              !isFunction(spec.update) &&
               getPluginExtendFns(entry.handle).length === 0
             ) {
               continue;
@@ -2680,10 +2584,7 @@ export function createEditor(
               inst.do as Record<string, unknown>,
               inst.update as Record<string, unknown>,
             ]) {
-              if (
-                typeof bag[cmdName] === 'function' ||
-                typeof bag[sub] === 'function'
-              ) {
+              if (isFunction(bag[cmdName]) || isFunction(bag[sub])) {
                 return true;
               }
             }
@@ -2713,15 +2614,15 @@ export function createEditor(
     _runtimeShortcuts: pluginRuntime.runtimeShortcuts,
     anchor: <T = any>(target: any) => {
       let released = false;
-      const isObj = Boolean(target && typeof target === 'object');
+      const isObject = Boolean(target && typeof target === 'object');
       const anchorVal =
-        isObj && 'anchor' in target && 'focus' in target
+        isObject && 'anchor' in target && 'focus' in target
           ? session.anchors.createRange(
               target.anchor,
               target.focus,
               target.root
             )
-          : isObj && 'path' in target
+          : isObject && 'path' in target
             ? session.anchors.createPoint(target, target.root)
             : null;
       return {
@@ -2742,94 +2643,12 @@ export function createEditor(
     attach: (lazyPlugins) => {
       if (!isSessionOwned(session) || lazyPlugins.length === 0) return;
       if (inCommitLock) fail('editor.attach() in tx');
-      const reconfiguredCapIds = new Set<symbol>();
-      const prevKit = activeKit;
-      const prevOverrides = new Map(optionOverrides);
-      const prevCapIds = new Set(session.capabilityInstances.keys());
-      const replacedReconfiguredIds = new Set<symbol>();
+      const applyKit = prepareKitChange();
       const nextKit = createKit(
-        [...kitToPluginInputs(activeKit), ...lazyPlugins],
+        [...activeKit.pluginsOrdered.map(pluginInput), ...lazyPlugins],
         activeKit.schemaConfig ? { schema: activeKit.schemaConfig } : undefined
       );
-      try {
-        for (const lp of lazyPlugins) {
-          if (!isConfiguredPlugin(lp)) continue;
-          const { handle } = lp;
-          mergeOptionOverride(handle.key, lp.options);
-          const { capabilities: caps } = handle.spec;
-          if (!caps) continue;
-          const list =
-            typeof caps === 'function'
-              ? caps({
-                  ...(handle.defaultOptions as Record<string, unknown>),
-                  ...optionOverrides.get(handle.key),
-                })
-              : caps;
-          for (const c of list) reconfiguredCapIds.add(c.id);
-        }
-        activeKit = nextKit;
-        clearReadCache();
-        session.mountCapabilities(
-          activeKit.capabilities.filter((c) => !prevCapIds.has(c.id)),
-          sessionHost,
-          false
-        );
-        pluginRuntime.activateKitLifecyclePlugins(activeKit);
-        for (const cap of activeKit.capabilities) {
-          if (reconfiguredCapIds.has(cap.id) && prevCapIds.has(cap.id)) {
-            session.mountCapabilities([cap], sessionHost, true);
-            replacedReconfiguredIds.add(cap.id);
-          }
-        }
-      } catch (error) {
-        activeKit = prevKit;
-        optionOverrides.clear();
-        for (const [k, v] of prevOverrides) optionOverrides.set(k, v);
-        clearReadCache();
-        for (const capId of [...session.capabilityInstances.keys()]) {
-          if (!prevCapIds.has(capId)) session.removeCapability(capId);
-        }
-        const prevReconfigured = prevKit.capabilities.filter((c) =>
-          replacedReconfiguredIds.has(c.id)
-        );
-        if (prevReconfigured.length > 0) {
-          try {
-            session.mountCapabilities(prevReconfigured, sessionHost, true);
-          } catch {
-            // best-effort restore of reconfigured capabilities
-          }
-        }
-        throw error;
-      }
-
-      const affectedSet = new Set<string>();
-      for (const [type, fn] of activeKit.domElementSpecs) {
-        if (prevKit.domElementSpecs.get(type) !== fn) affectedSet.add(type);
-      }
-      for (const [type, entry] of activeKit.renderStaticByType) {
-        if (prevKit.renderStaticByType.get(type)?.render !== entry.render) {
-          affectedSet.add(type);
-        }
-      }
-      for (const entry of activeKit.pluginsOrdered) {
-        if (prevKit.pluginsByKey.get(entry.key)?.handle !== entry.handle) {
-          affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
-        }
-      }
-      const hasGlobalSpecRefresh =
-        arrChanged(activeKit.domLeafSpecs, prevKit.domLeafSpecs) ||
-        arrChanged(activeKit.injects, prevKit.injects);
-
-      deliverCommit(
-        session,
-        makeCommit('kit:attach', {
-          kitChanged: {
-            affectedNodeTypes: [...affectedSet],
-            ...(hasGlobalSpecRefresh ? { hasNewLeafSpecs: true } : {}),
-          },
-        }),
-        true
-      );
+      applyKit(nextKit, lazyPlugins);
     },
     get can() {
       return getEditorCan();
@@ -2838,16 +2657,19 @@ export function createEditor(
     createRangeAnchor: (anchor, focus, root) =>
       session.anchors.createRange(anchor, focus, root),
     destroy: () => {
-      if (destroyed) return;
-      destroyed = true;
+      if (destroyed || destroying) return;
+      destroying = true;
       detachCoordinatorSub?.();
       detachCoordinatorSub = null;
       attachedCoordinator = null;
       HISTORY_COORDINATORS.delete(editor);
       pluginRuntime.cleanupAll();
+      destroyed = true;
       clearReadCache();
       lastCommitRef = null;
       listeners.clear();
+      changeListeners.nodeChange.clear();
+      changeListeners.textChange.clear();
       viewStateListeners.clear();
       pendingDeliveries.length = 0;
       if (!session.detached && session.getActiveHost() === sessionHost) {
@@ -2862,14 +2684,23 @@ export function createEditor(
         .flat()
         .flat()
         .filter(
-          (p) =>
-            p &&
-            typeof p === 'object' &&
-            (typeof p.key === 'string' ||
-              (p.__configured && p.handle && typeof p.handle.key === 'string'))
+          (plugin) =>
+            plugin &&
+            typeof plugin === 'object' &&
+            (isString(plugin.key) ||
+              (plugin.__configured && isString(plugin.handle?.key)))
         );
       if (flat.length > 0) editor.attach(flat);
-      return () => {};
+      const installed = flat.map((plugin) => {
+        const key = plugin.handle?.key ?? plugin.key;
+        return [key, activeKit.pluginsByKey.get(key)] as const;
+      });
+      return () => {
+        const current = installed.filter(
+          ([key, entry]) => entry && activeKit.pluginsByKey.get(key) === entry
+        );
+        for (const [key] of current) reconfigurePlugins(key, []);
+      };
     },
     key: editorKey,
     get kit() {
@@ -2881,7 +2712,22 @@ export function createEditor(
     root: (name = 'main') =>
       createRootScope({ api: getEditorApi(), read, tx }, name),
     subscribe,
-    subscribeCommit: subscribe,
+    subscribeCommit: (listener, opts) => {
+      const unsubscribe = subscribe((commit) => listener(commit));
+      if (
+        opts &&
+        lastCommitRef &&
+        lastCommitRef.version > opts.catchUpFromVersion
+      ) {
+        try {
+          listener(lastCommitRef);
+        } catch (error) {
+          unsubscribe();
+          throw error;
+        }
+      }
+      return unsubscribe;
+    },
     swapSession: (next) => {
       if (destroyed) return session;
       if (inCommitLock) fail('editor.swapSession() in tx');
@@ -2954,6 +2800,11 @@ export function createEditor(
     userId: resolvedUserId,
   };
 
+  Object.defineProperty(editor, 'userId', {
+    configurable: false,
+    writable: false,
+  });
+
   HISTORY_COORDINATOR_BINDERS.set(editor, (binding) => {
     detachCoordinatorSub?.();
     detachCoordinatorSub = null;
@@ -2986,15 +2837,20 @@ export function createEditor(
 
   EDITOR_PLUGIN_RUNTIMES.set(editor, pluginRuntime);
   EDITOR_INTERNALS.set(editor, {
+    admitStandaloneChange,
     admissionChecks,
     getLastRefusal: () => lastAdmissionRefusal,
     getRawSession: getSession,
+    activeEffectCount: () => activeTxRunner?.getEffects().length,
+    getActiveTransaction: () =>
+      activeUpdateTx ?? activeTxRunner?.txHandle ?? null,
+    queuedCommits: () => pendingDeliveries.map((d) => d.commit),
     getStoredMarks: () =>
       activeTxRunner !== null
         ? activeTxRunner.getCurStoredMarks()
         : session.storedMarks,
     getViewFlags: () => ({ ...viewFlags }),
-    isDestroyed,
+    isDestroyed: () => destroying || isDestroyed(),
     isDryRun,
     isReadOnly: isEditorReadOnlyNow,
     isReadOnlyGuarded: () => readOnlyGuardDepth > 0,
@@ -3005,6 +2861,37 @@ export function createEditor(
       isDestroyed()
         ? DESTROYED_READ_VIEW
         : projectReadView(session.valueRef, skipCapIds),
+    runReadTransaction: <T>(source: Editor, fn: (tx: Transaction) => T): T => {
+      const { runner, userTx } = createPreparedTx(
+        session,
+        session.createStagedTracker(),
+        new Map(session.stateFields),
+        undefined,
+        source
+      );
+      const previousRunner = activeDryRunner;
+      const previousTx = activeDryUserTx;
+      dryRunDepth += 1;
+      activeDryRunner = runner;
+      activeDryUserTx = userTx;
+      try {
+        return withActiveUpdateTx(userTx, () => {
+          const value = fn(userTx);
+          if (
+            value &&
+            typeof (value as { then?: unknown }).then === 'function'
+          ) {
+            throw new TypeError('Transaction authors must be synchronous');
+          }
+          return value;
+        });
+      } finally {
+        runner.seal();
+        activeDryRunner = previousRunner;
+        activeDryUserTx = previousTx;
+        dryRunDepth -= 1;
+      }
+    },
     runReadOnlyGuarded: <T>(fn: () => T): T => {
       readOnlyGuardDepth += 1;
       try {
@@ -3036,23 +2923,15 @@ export function createEditor(
         viewFlags.focused = patch.focused;
         changed = true;
       }
-      if ('readOnly' in patch) {
-        if (Boolean(viewFlags.readOnly) !== Boolean(patch.readOnly)) {
-          changed = true;
+      for (const key of ['readOnly', 'viewing'] as const) {
+        if (key in patch) {
+          if (Boolean(viewFlags[key]) !== Boolean(patch[key])) changed = true;
+          viewFlags[key] = patch[key];
         }
-        viewFlags.readOnly = patch.readOnly;
-      }
-      if ('viewing' in patch) {
-        if (Boolean(viewFlags.viewing) !== Boolean(patch.viewing)) {
-          changed = true;
-        }
-        viewFlags.viewing = patch.viewing;
       }
       if ('root' in patch) {
         const nextRoot =
-          typeof patch.root === 'string' &&
-          patch.root.length > 0 &&
-          patch.root !== 'main'
+          isString(patch.root) && patch.root.length > 0 && patch.root !== 'main'
             ? patch.root
             : undefined;
         if (viewFlags.root !== nextRoot) {
@@ -3068,24 +2947,203 @@ export function createEditor(
         }
       }
     },
+    subscribeChange: (event, listener) =>
+      makeSub(changeListeners[event])(listener),
     subscribeViewState: makeSub(viewStateListeners),
   });
 
-  const reconfigurePlugins = (slotOrPlugin: unknown, next?: unknown): void => {
-    if (!isSessionOwned(session) || next === undefined) return;
-    if (inCommitLock) fail('editor.reconfigure() in tx');
+  const prepareKitChange = () => {
+    const prevKit = activeKit;
+    const prevOverrides = new Map(optionOverrides);
+    const prevCapIds = new Set(session.capabilityInstances.keys());
+
+    return (
+      nextKit: CompiledKit,
+      plugins: readonly AnyPlugin[],
+      removedKeys?: ReadonlySet<string>
+    ) => {
+      const removedEntries = removedKeys
+        ? prevKit.pluginsOrdered.filter((entry) => {
+            const nextEntry = nextKit.pluginsByKey.get(entry.key);
+            return (
+              !nextEntry ||
+              getPluginLineage(nextEntry.handle) !==
+                getPluginLineage(entry.handle)
+            );
+          })
+        : [];
+      const removedCapIds: symbol[] = [];
+      if (removedKeys) {
+        const nextCapIds = new Set(nextKit.capabilities.map((c) => c.id));
+        for (const id of prevCapIds) {
+          if (!nextCapIds.has(id)) removedCapIds.push(id);
+        }
+      }
+      const reconfiguredCapIds = new Set<symbol>();
+      const replacedReconfiguredIds = new Set<symbol>();
+
+      try {
+        if (removedKeys) for (const k of removedKeys) optionOverrides.delete(k);
+        for (const lp of plugins) {
+          if (!isConfiguredPlugin(lp)) continue;
+          const { handle } = lp;
+          mergeOptionOverride(handle.key, lp.options);
+          const { capabilities: caps } = handle.spec;
+          if (!caps) continue;
+          const list =
+            typeof caps === 'function'
+              ? caps({
+                  ...(handle.defaultOptions as Record<string, unknown>),
+                  ...optionOverrides.get(handle.key),
+                })
+              : caps;
+          for (const c of list) reconfiguredCapIds.add(c.id);
+        }
+
+        for (const oldEntry of removedEntries) {
+          pluginRuntime.resolvePlugin(
+            '__compartment_deactivate__',
+            createDeactivationHandle(getPluginLineage(oldEntry.handle))
+          );
+        }
+        for (const capId of removedCapIds) {
+          session.removeCapability(capId);
+        }
+
+        activeKit = nextKit;
+        clearReadCache();
+        session.mountCapabilities(
+          activeKit.capabilities.filter((c) => !prevCapIds.has(c.id)),
+          sessionHost,
+          false
+        );
+        pluginRuntime.activateKitLifecyclePlugins(activeKit);
+        for (const cap of activeKit.capabilities) {
+          if (reconfiguredCapIds.has(cap.id) && prevCapIds.has(cap.id)) {
+            session.mountCapabilities([cap], sessionHost, true);
+            replacedReconfiguredIds.add(cap.id);
+          }
+        }
+      } catch (error) {
+        activeKit = prevKit;
+        optionOverrides.clear();
+        for (const [k, v] of prevOverrides) optionOverrides.set(k, v);
+        clearReadCache();
+        for (const capId of [...session.capabilityInstances.keys()]) {
+          if (!prevCapIds.has(capId)) session.removeCapability(capId);
+        }
+        const restoreCaps = prevKit.capabilities.filter(
+          (c) =>
+            removedCapIds.includes(c.id) || replacedReconfiguredIds.has(c.id)
+        );
+        if (restoreCaps.length > 0) {
+          try {
+            session.mountCapabilities(restoreCaps, sessionHost, true);
+          } catch {
+            // best-effort restore of previous capabilities
+          }
+        }
+        if (removedKeys) {
+          try {
+            pluginRuntime.activateKitLifecyclePlugins(prevKit);
+          } catch {
+            // best-effort restore of previous plugin lifecycles
+          }
+        }
+        throw error;
+      }
+
+      const affectedSet = new Set<string>();
+      for (const [type, fn] of activeKit.domElementSpecs) {
+        if (prevKit.domElementSpecs.get(type) !== fn) affectedSet.add(type);
+      }
+      if (removedKeys) {
+        for (const [type] of prevKit.domElementSpecs) {
+          if (!activeKit.domElementSpecs.has(type)) affectedSet.add(type);
+        }
+      }
+      for (const [type, entry] of activeKit.renderStaticByType) {
+        if (prevKit.renderStaticByType.get(type)?.render !== entry.render) {
+          affectedSet.add(type);
+        }
+      }
+      for (const entry of activeKit.pluginsOrdered) {
+        if (prevKit.pluginsByKey.get(entry.key)?.handle !== entry.handle) {
+          affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
+        }
+      }
+      for (const entry of removedEntries) {
+        affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
+      }
+      if (removedKeys) {
+        const schemaNodeChanged = (
+          prevNode: NodeSchema | undefined,
+          nextNode: NodeSchema | undefined
+        ): boolean => {
+          if (!prevNode || !nextNode) return prevNode !== nextNode;
+          return (
+            Boolean(prevNode.void) !== Boolean(nextNode.void) ||
+            Boolean(prevNode.inline) !== Boolean(nextNode.inline) ||
+            Boolean(prevNode.readOnly) !== Boolean(nextNode.readOnly) ||
+            (prevNode.selectable !== false) !==
+              (nextNode.selectable !== false) ||
+            !sameValue(prevNode.content, nextNode.content) ||
+            !sameValue(prevNode.contentRoots, nextNode.contentRoots)
+          );
+        };
+        for (const [type, nextNode] of activeKit.schema.nodes) {
+          if (schemaNodeChanged(prevKit.schema.nodes.get(type), nextNode)) {
+            affectedSet.add(type);
+          }
+        }
+        for (const [type] of prevKit.schema.nodes) {
+          if (!activeKit.schema.nodes.has(type)) {
+            affectedSet.add(type);
+          }
+        }
+      }
+      const hasGlobalSpecRefresh =
+        arrChanged(activeKit.domLeafSpecs, prevKit.domLeafSpecs) ||
+        arrChanged(activeKit.injects, prevKit.injects);
+
+      const commit = makeCommit(
+        removedKeys ? 'kit:reconfigure' : 'kit:attach',
+        {
+          kitChanged: {
+            affectedNodeTypes: [...affectedSet],
+            ...(hasGlobalSpecRefresh ? { hasNewLeafSpecs: true } : {}),
+          },
+        }
+      );
+      if (removedKeys) lastCommitRef = commit;
+      deliverCommit(session, commit, true);
+      return commit;
+    };
+  };
+
+  const reconfigurePlugins = (
+    slotOrPlugin: unknown,
+    next?: unknown,
+    admit?: () => void
+  ): Commit | undefined => {
+    if (!isSessionOwned(session) || next === undefined) return undefined;
+    if (inCommitLock && !admit) fail('editor.reconfigure() in tx');
+    if (!admitStandaloneChange({ origin: 'kit:reconfigure', save: false })) {
+      abortCapabilities(session);
+      return undefined;
+    }
+    admit?.();
 
     const normalizeNext = (input: unknown): AnyPlugin[] => {
       const out: AnyPlugin[] = [];
       const visit = (item: unknown): void => {
-        if (!item || typeof item !== 'object') return;
+        if (!isObj(item)) return;
         if (Array.isArray(item)) {
           for (const child of item) visit(child);
           return;
         }
-        const rec = item as Record<string, unknown>;
         if (
-          typeof rec.key === 'string' ||
+          isString(item.key) ||
           (isConfiguredPlugin(item as AnyPlugin) &&
             typeof (item as { readonly handle: { readonly key?: unknown } })
               .handle.key === 'string')
@@ -3098,56 +3156,33 @@ export function createEditor(
     };
 
     const validNext = normalizeNext(next);
-    let compartmentKey: string | null = null;
-    let targetPluginKey: string | null = null;
-
-    if (typeof slotOrPlugin === 'string' && slotOrPlugin.length > 0) {
-      if (slotOrPlugin.startsWith('compartment:')) {
-        compartmentKey = slotOrPlugin;
-      } else if (
-        activeKit.pluginsByKey.has(`compartment:${slotOrPlugin}`) ||
-        !activeKit.pluginsByKey.has(slotOrPlugin)
-      ) {
-        compartmentKey = `compartment:${slotOrPlugin}`;
-      } else {
-        targetPluginKey = slotOrPlugin;
-      }
-    } else if (slotOrPlugin && typeof slotOrPlugin === 'object') {
-      const rec = slotOrPlugin as Record<string, unknown>;
-      if (typeof rec.key === 'string' && rec.key.length > 0) {
-        if (rec.key.startsWith('compartment:')) {
-          compartmentKey = rec.key;
-        } else if (typeof rec.of === 'function' && !('spec' in rec)) {
-          compartmentKey = `compartment:${rec.key}`;
-        } else {
-          targetPluginKey = rec.key;
-        }
-      }
-    }
-
-    const anchorKey = compartmentKey ?? targetPluginKey;
-    if (!anchorKey) {
+    const slot = asObject(slotOrPlugin);
+    const key = asString(slotOrPlugin) ?? asString(slot?.key);
+    if (!key) {
       if (validNext.length > 0) editor.attach(validNext);
-      return;
+      return undefined;
     }
+    const named = `compartment:${key}`;
+    const prefixed = key.startsWith('compartment:');
+    const compartment =
+      prefixed ||
+      (slot
+        ? isFunction(slot.of) && !('spec' in slot)
+        : activeKit.pluginsByKey.has(named) ||
+          !activeKit.pluginsByKey.has(key));
+    const anchorKey = compartment && !prefixed ? named : key;
 
+    const applyKit = prepareKitChange();
     const prevKit = activeKit;
-    const prevOverrides = new Map(optionOverrides);
-    const prevCapIds = new Set(session.capabilityInstances.keys());
-    const removedKeys = new Set<string>();
-
-    if (compartmentKey) {
-      removedKeys.add(compartmentKey);
-      for (const ownedKey of prevKit.compartmentPlugins?.get(compartmentKey) ??
-        []) {
+    const removedKeys = new Set([anchorKey]);
+    if (compartment) {
+      for (const ownedKey of prevKit.compartmentPlugins?.get(anchorKey) ?? []) {
         removedKeys.add(ownedKey);
       }
-    } else if (targetPluginKey) {
-      removedKeys.add(targetPluginKey);
     }
 
-    const replacementInputs: AnyPlugin[] = compartmentKey
-      ? [definePlugin({ key: compartmentKey, options: { input: validNext } })]
+    const replacementInputs: AnyPlugin[] = compartment
+      ? [definePlugin({ key: anchorKey, options: { input: validNext } })]
       : validNext;
 
     const nextInputs: AnyPlugin[] = [];
@@ -3158,11 +3193,7 @@ export function createEditor(
         inserted = true;
       }
       if (removedKeys.has(entry.key)) continue;
-      nextInputs.push(
-        Object.keys(entry.options).length > 0
-          ? entry.handle.configure(entry.options)
-          : entry.handle
-      );
+      nextInputs.push(pluginInput(entry));
     }
     if (!inserted) {
       nextInputs.push(...replacementInputs);
@@ -3189,143 +3220,9 @@ export function createEditor(
       }
     }
 
-    const removedEntries = prevKit.pluginsOrdered.filter((entry) => {
-      const nextEntry = nextKit.pluginsByKey.get(entry.key);
-      return (
-        !nextEntry ||
-        getPluginLineage(nextEntry.handle) !== getPluginLineage(entry.handle)
-      );
-    });
-    const nextCapIds = new Set(nextKit.capabilities.map((c) => c.id));
-    const removedCapIds = [...prevCapIds].filter((id) => !nextCapIds.has(id));
-    const reconfiguredCapIds = new Set<symbol>();
-    const replacedReconfiguredIds = new Set<symbol>();
-
-    try {
-      for (const k of removedKeys) optionOverrides.delete(k);
-      for (const lp of validNext) {
-        if (!isConfiguredPlugin(lp)) continue;
-        const { handle } = lp;
-        mergeOptionOverride(handle.key, lp.options);
-        const { capabilities: caps } = handle.spec;
-        if (!caps) continue;
-        const list =
-          typeof caps === 'function'
-            ? caps({
-                ...(handle.defaultOptions as Record<string, unknown>),
-                ...optionOverrides.get(handle.key),
-              })
-            : caps;
-        for (const c of list) reconfiguredCapIds.add(c.id);
-      }
-
-      for (const oldEntry of removedEntries) {
-        pluginRuntime.resolvePlugin(
-          '__compartment_deactivate__',
-          createDeactivationHandle(getPluginLineage(oldEntry.handle))
-        );
-      }
-      for (const capId of removedCapIds) {
-        session.removeCapability(capId);
-      }
-
-      activeKit = nextKit;
-      clearReadCache();
-      session.mountCapabilities(
-        activeKit.capabilities.filter((c) => !prevCapIds.has(c.id)),
-        sessionHost,
-        false
-      );
-      pluginRuntime.activateKitLifecyclePlugins(activeKit);
-      for (const cap of activeKit.capabilities) {
-        if (reconfiguredCapIds.has(cap.id) && prevCapIds.has(cap.id)) {
-          session.mountCapabilities([cap], sessionHost, true);
-          replacedReconfiguredIds.add(cap.id);
-        }
-      }
-    } catch (error) {
-      activeKit = prevKit;
-      optionOverrides.clear();
-      for (const [k, v] of prevOverrides) optionOverrides.set(k, v);
-      clearReadCache();
-      for (const capId of [...session.capabilityInstances.keys()]) {
-        if (!prevCapIds.has(capId)) session.removeCapability(capId);
-      }
-      const restoreCaps = prevKit.capabilities.filter(
-        (c) => removedCapIds.includes(c.id) || replacedReconfiguredIds.has(c.id)
-      );
-      if (restoreCaps.length > 0) {
-        try {
-          session.mountCapabilities(restoreCaps, sessionHost, true);
-        } catch {
-          // best-effort restore of previous capabilities
-        }
-      }
-      try {
-        pluginRuntime.activateKitLifecyclePlugins(prevKit);
-      } catch {
-        // best-effort restore of previous plugin lifecycles
-      }
-      throw error;
-    }
-
-    const affectedSet = new Set<string>();
-    for (const [type, fn] of activeKit.domElementSpecs) {
-      if (prevKit.domElementSpecs.get(type) !== fn) affectedSet.add(type);
-    }
-    for (const [type] of prevKit.domElementSpecs) {
-      if (!activeKit.domElementSpecs.has(type)) affectedSet.add(type);
-    }
-    for (const [type, entry] of activeKit.renderStaticByType) {
-      if (prevKit.renderStaticByType.get(type)?.render !== entry.render) {
-        affectedSet.add(type);
-      }
-    }
-    for (const entry of activeKit.pluginsOrdered) {
-      if (prevKit.pluginsByKey.get(entry.key)?.handle !== entry.handle) {
-        affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
-      }
-    }
-    for (const entry of removedEntries) {
-      affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
-    }
-    const schemaNodeChanged = (
-      prevNode: NodeSchema | undefined,
-      nextNode: NodeSchema | undefined
-    ): boolean => {
-      if (!prevNode || !nextNode) return prevNode !== nextNode;
-      return (
-        Boolean(prevNode.void) !== Boolean(nextNode.void) ||
-        Boolean(prevNode.inline) !== Boolean(nextNode.inline) ||
-        Boolean(prevNode.readOnly) !== Boolean(nextNode.readOnly) ||
-        (prevNode.selectable !== false) !== (nextNode.selectable !== false) ||
-        !sameValue(prevNode.content, nextNode.content) ||
-        !sameValue(prevNode.contentRoots, nextNode.contentRoots)
-      );
-    };
-    for (const [type, nextNode] of activeKit.schema.nodes) {
-      if (schemaNodeChanged(prevKit.schema.nodes.get(type), nextNode)) {
-        affectedSet.add(type);
-      }
-    }
-    for (const [type] of prevKit.schema.nodes) {
-      if (!activeKit.schema.nodes.has(type)) {
-        affectedSet.add(type);
-      }
-    }
-    const hasGlobalSpecRefresh =
-      arrChanged(activeKit.domLeafSpecs, prevKit.domLeafSpecs) ||
-      arrChanged(activeKit.injects, prevKit.injects);
-
-    const reconfigureCommit = makeCommit('kit:reconfigure', {
-      kitChanged: {
-        affectedNodeTypes: [...affectedSet],
-        ...(hasGlobalSpecRefresh ? { hasNewLeafSpecs: true } : {}),
-      },
-    });
-    lastCommitRef = reconfigureCommit;
-    deliverCommit(session, reconfigureCommit, true);
+    return applyKit(nextKit, validNext, removedKeys);
   };
+
   liveEditorRef = editor;
   RECONFIGURE_PLUGINS.set(editor, reconfigurePlugins);
 
@@ -3473,7 +3370,10 @@ export interface Editor<_T = any, _U = any, _V = any> {
   readonly read: EditorRead;
   readonly root: (name?: string) => RootScope;
   readonly subscribe: (listener: (commit: Commit) => void) => () => void;
-  readonly subscribeCommit: (listener: (commit: Commit) => void) => () => void;
+  readonly subscribeCommit: (
+    listener: (commit: Commit) => void,
+    options?: { readonly catchUpFromVersion: number }
+  ) => () => void;
   readonly swapSession: (next: DocumentSession) => DocumentSession;
   readonly tx: (
     fn: (tx: Transaction) => void,

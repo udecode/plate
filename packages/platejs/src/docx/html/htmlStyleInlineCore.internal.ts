@@ -1,15 +1,3 @@
-import { stripCssComments } from './cssLexer.internal';
-import { isResourceBearingCss } from './cssSafety.internal';
-import {
-  type AttrMatcher,
-  type CompoundSelector,
-  type ParsedSelector,
-  type ParsedStyleRule,
-  WHITESPACE_RE,
-  parseDeclarations,
-  parseStyleSheets,
-  shouldInlineStyleElement,
-} from './htmlCssParser.internal';
 import {
   domFirstChild,
   domGetAttribute,
@@ -22,7 +10,19 @@ import {
   domSetAttribute,
   domTagName,
   domTextContent,
-} from './htmlDom.internal';
+} from '../../core/html-dom.internal';
+import { stripCssComments } from './cssLexer.internal';
+import { isResourceBearingCss } from './cssSafety.internal';
+import {
+  type AttrMatcher,
+  type CompoundSelector,
+  type ParsedSelector,
+  type ParsedStyleRule,
+  WHITESPACE_RE,
+  parseDeclarations,
+  parseStyleSheets,
+  shouldInlineStyleElement,
+} from './htmlCssParser.internal';
 import {
   DEFAULT_TEXT_PARSE_LIMITS,
   type HtmlParseLimits,

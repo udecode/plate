@@ -19,6 +19,7 @@ import type {
   TextQuoteAnchor,
   TextQuoteRelocation,
 } from '../core/tree-api';
+import type { InterchangeUrlRole } from '../core/url-policy';
 
 type JsonEditorValue = EditorDocumentValue;
 
@@ -201,18 +202,10 @@ export type ResolvedInterchangeLimits = Readonly<{
   maxNodes: number;
 }>;
 
-/** URL security sink role governing allowed schemes and normalization. */
-export type InterchangeUrlRole =
-  | 'embed'
-  | 'file'
-  | 'image'
-  | 'media'
-  | 'navigation';
-
-/** Outcome of evaluating a URL against an `InterchangeUrlRole`. */
-export type InterchangeUrlDecision =
-  | Readonly<{ ok: true; url: string }>
-  | Readonly<{ ok: false; reason: 'empty' | 'malformed' | 'scheme' }>;
+export type {
+  InterchangeUrlDecision,
+  InterchangeUrlRole,
+} from '../core/url-policy';
 
 /**
  * Declarative allowlist sanitization policy operating on `InterchangeTree`.

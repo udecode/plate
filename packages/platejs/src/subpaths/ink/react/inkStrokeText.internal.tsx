@@ -466,6 +466,7 @@ function InkStrokeTextWidget({
 
 /** Build the `decorate` source installed on `InkPlugin` for stroke-backed editable text. */
 export const createInkStrokeTextDecoration = () => ({
+  inlineReplacements: true,
   observe: ({
     editor,
     refresh,

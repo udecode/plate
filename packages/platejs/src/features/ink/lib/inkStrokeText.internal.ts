@@ -353,6 +353,7 @@ export const assertValidInkStrokePayload = (
   return valid;
 };
 
+/** Validate stroke playback data and encode it as UTF-8 JSON. */
 export const encodeInkStrokePayload = (
   payload: InkStrokePlaybackPayload
 ): Uint8Array =>

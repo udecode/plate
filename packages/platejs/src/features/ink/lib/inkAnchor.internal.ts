@@ -8,6 +8,7 @@ import {
   mapCopySpan,
   stretchAt,
 } from './inkDiff.internal';
+import { inkWorkMetrics } from './inkWork.internal';
 
 export { INK_VOID, type InkText };
 
@@ -430,6 +431,7 @@ export const matchMarkBlock = (
   block: InkMarkBlock,
   now: InkText
 ): InkMatchedBlock => {
+  inkWorkMetrics.matchCalls += 1;
   if (inkHolds(copy, now)) {
     return {
       kind: 'exact',

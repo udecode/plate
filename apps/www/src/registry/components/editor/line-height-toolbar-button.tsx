@@ -1,10 +1,8 @@
 'use client';
 
 import { WrapText } from 'lucide-react';
-import { ElementApi } from 'platejs';
+import { BaseLineHeightPlugin, BasePageFlowPlugin, ElementApi } from 'platejs';
 import {
-  LineHeightPlugin,
-  PageFlowPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
@@ -51,8 +49,8 @@ const parsePtInputToPx = (raw: string): number | null | undefined => {
 export function LineHeightToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { installed } = editor.plugin(LineHeightPlugin);
-  const pageFlowInstalled = editor.plugin(PageFlowPlugin).installed;
+  const { installed } = editor.plugin(BaseLineHeightPlugin);
+  const pageFlowInstalled = editor.plugin(BasePageFlowPlugin).installed;
   const beforeInputId = React.useId();
   const afterInputId = React.useId();
 
@@ -115,7 +113,7 @@ export function LineHeightToolbarButton() {
 
     if (before === undefined || after === undefined) return;
 
-    editor.plugin(LineHeightPlugin).update.setSpacing({ after, before });
+    editor.plugin(BaseLineHeightPlugin).update.setSpacing({ after, before });
     setOpen(false);
     editor.api.dom.focus();
   };
@@ -123,7 +121,7 @@ export function LineHeightToolbarButton() {
   const handleResetSpacing = () => {
     if (editor.read.view.isReadOnly()) return;
 
-    editor.plugin(LineHeightPlugin).update.clearSpacing();
+    editor.plugin(BaseLineHeightPlugin).update.clearSpacing();
     setDraftBefore('');
     setDraftAfter('');
     setOpen(false);
@@ -160,7 +158,7 @@ export function LineHeightToolbarButton() {
           onValueChange={(newValue) => {
             if (editor.read.view.isReadOnly()) return;
 
-            const lineHeight = editor.plugin(LineHeightPlugin);
+            const lineHeight = editor.plugin(BaseLineHeightPlugin);
 
             if (newValue === 'default') lineHeight.update.clear();
             else lineHeight.update.set(Number(newValue));
@@ -186,7 +184,7 @@ export function LineHeightToolbarButton() {
           onSelect={() => {
             if (editor.read.view.isReadOnly()) return;
 
-            editor.plugin(LineHeightPlugin).update.setSpacing({
+            editor.plugin(BaseLineHeightPlugin).update.setSpacing({
               before: hasSpaceBefore ? null : DEFAULT_PARAGRAPH_SPACING_PX,
             });
           }}
@@ -199,7 +197,7 @@ export function LineHeightToolbarButton() {
           onSelect={() => {
             if (editor.read.view.isReadOnly()) return;
 
-            editor.plugin(LineHeightPlugin).update.setSpacing({
+            editor.plugin(BaseLineHeightPlugin).update.setSpacing({
               after: hasSpaceAfter ? null : DEFAULT_PARAGRAPH_SPACING_PX,
             });
           }}
@@ -218,7 +216,7 @@ export function LineHeightToolbarButton() {
                 if (editor.read.view.isReadOnly()) return;
 
                 editor
-                  .plugin(PageFlowPlugin)
+                  .plugin(BasePageFlowPlugin)
                   .update.setKeepWithNext(checked ? true : null);
               }}
             >

@@ -44,7 +44,7 @@ export function readShadowAwareSelectionPoints(
   selection: globalThis.Selection | null,
   extraShadowRoots?: readonly ShadowRoot[]
 ): ShadowAwareSelectionPoints | null {
-  if (!selection || selection.rangeCount === 0) return null;
+  if (!selection) return null;
   const selWithComposed = selection as globalThis.Selection & {
     readonly getComposedRanges?: (options?: {
       readonly shadowRoots?: readonly ShadowRoot[];
@@ -71,6 +71,7 @@ export function readShadowAwareSelectionPoints(
       // Fall through to standard selection points when composed ranges are unavailable.
     }
   }
+  if (selection.rangeCount === 0) return null;
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
   if (!anchorNode || !focusNode) return null;
   if (

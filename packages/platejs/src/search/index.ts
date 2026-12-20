@@ -135,11 +135,7 @@ function expandCaptureTemplate(
       const close = template.indexOf('>', i + 2);
       if (close !== -1) {
         const name = template.slice(i + 2, close);
-        if (
-          name.length > 0 &&
-          namedGroups &&
-          Object.hasOwn(namedGroups, name)
-        ) {
+        if (namedGroups) {
           hasDynamicCapture = true;
           out += namedGroups[name] ?? '';
           i = close + 1;
@@ -264,7 +260,8 @@ function parseRegexQuantifierAt(
  * (`(a+)+`, `(.*)*`), quantified alternations (`(a|aa)+`), quantified lookarounds, and
  * adjacent unbounded wildcard quantifiers (`.*.*`).
  */
-function assertSafeSearchRegex(pattern: string): void {
+/** Checks a search expression before compiling it for an editor text run. */
+export function assertSafeSearchRegex(pattern: string): void {
   if (pattern.length > MAX_REGEX_PATTERN_LENGTH) {
     throw new RangeError(
       `Unsafe search regex pattern: length (${pattern.length}) exceeds ${MAX_REGEX_PATTERN_LENGTH}.`

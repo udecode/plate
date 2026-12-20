@@ -542,6 +542,42 @@ function readComboboxQuery(
   return isComboboxQuery(run.query, policy) ? run.query : null;
 }
 
+const vetoElements = new WeakMap<Editor['kit'], Set<string>>();
+
+function getVetoElements(editor: Editor) {
+  const cached = vetoElements.get(editor.kit);
+  if (cached) return cached;
+
+  const types = new Set(DEFAULT_VETO_ELEMENT_TYPES);
+  for (const { handle } of editor.kit.pluginsOrdered) {
+    for (const item of editor.plugin(handle).contributions) {
+      if (
+        !item ||
+        typeof item !== 'object' ||
+        !('point' in item) ||
+        !('value' in item)
+      ) {
+        continue;
+      }
+      const { point, value } = item;
+      if (
+        point &&
+        (typeof point === 'function' || typeof point === 'object') &&
+        'id' in point &&
+        point.id === 'input-rules.veto' &&
+        value &&
+        typeof value === 'object' &&
+        'element' in value &&
+        typeof value.element === 'string'
+      ) {
+        types.add(value.element);
+      }
+    }
+  }
+  vetoElements.set(editor.kit, types);
+  return types;
+}
+
 function hasComboboxVetoAt(
   editor: Editor,
   start: Point,
@@ -552,7 +588,7 @@ function hasComboboxVetoAt(
   for (let depth = 1; depth <= parentPath.length; depth += 1) {
     const anc = editor.read.node(parentPath.slice(0, depth), root);
     if (!anc || !isElementNode(anc)) continue;
-    if (DEFAULT_VETO_ELEMENT_TYPES.has(anc.type)) return true;
+    if (getVetoElements(editor).has(anc.type)) return true;
     const behavior = editor.read.schema.getElementBehavior(anc);
     if (behavior.readOnly) return true;
     if ((anc as Record<string, unknown>).locked === true) return true;
@@ -1512,9 +1548,8 @@ export function useCombobox({
   const syncPopup = useCallback((next: ComboboxPopupState) => {
     const prev = popupStateRef.current;
     const open = next.open === undefined ? prev.open : next.open;
-    const activeOptionId = !open
-      ? null
-      : next.activeOptionId === undefined
+    const activeOptionId =
+      next.activeOptionId === undefined
         ? prev.activeOptionId
         : next.activeOptionId;
     const changed =

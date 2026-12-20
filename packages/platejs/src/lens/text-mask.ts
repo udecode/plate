@@ -84,13 +84,13 @@ export function createRegexMaskFn(
 export function redactUnknownValue(
   value: unknown,
   re: RegExp,
-  replacement: string,
+  replacement: () => string,
   memo = new WeakMap<object, unknown>(),
   active = new WeakSet<object>()
 ): unknown {
   if (typeof value === 'string') {
     re.lastIndex = 0;
-    return value.replace(re, () => replacement);
+    return value.replace(re, replacement);
   }
   if (value === null || typeof value !== 'object') {
     return value;
@@ -105,7 +105,7 @@ export function redactUnknownValue(
     return value;
   }
   if (active.has(value)) {
-    return replacement;
+    return replacement();
   }
   if (memo.has(value)) {
     return memo.get(value);
@@ -138,7 +138,7 @@ export function redactUnknownValue(
     for (const k of Object.keys(src)) {
       if (!isSafeObjectKey(k)) continue;
       re.lastIndex = 0;
-      const redactedKey = k.replace(re, () => replacement);
+      const redactedKey = k.replace(re, replacement);
       if (!isSafeObjectKey(redactedKey)) continue;
       out[redactedKey] = redactUnknownValue(
         src[k],
@@ -155,7 +155,7 @@ export function redactUnknownValue(
   return result;
 }
 
-function mergeDisjointSpans(
+export function mergeDisjointSpans(
   rawSpans: readonly EditorLensTextMask[],
   maxLen: number,
   defaultReplacement: string
@@ -189,16 +189,17 @@ function mergeDisjointSpans(
   return merged;
 }
 
-function isInlineFlowElement(node: ElementNode): boolean {
-  return !BLOCK_ELEMENT_TYPES.has(node.type);
+export function isInlineFlowNode(node: Descendant): boolean {
+  return isTextNode(node) || !BLOCK_ELEMENT_TYPES.has(node.type);
 }
 
-function isInlineRun(children: readonly Descendant[]): boolean {
-  for (const child of children) {
-    if (isTextNode(child)) return true;
-    if (!BLOCK_ELEMENT_TYPES.has(child.type)) return true;
-  }
-  return false;
+export function inlineRunEnd(
+  nodes: readonly Descendant[],
+  start: number
+): number {
+  let end = start;
+  while (end < nodes.length && isInlineFlowNode(nodes[end])) end += 1;
+  return end;
 }
 
 function redactTextNodeProps(
@@ -258,7 +259,7 @@ function collectRunLeaves(
   for (const node of nodes) {
     if (isTextNode(node)) {
       leaves.push(node);
-    } else if (isInlineFlowElement(node)) {
+    } else if (isInlineFlowNode(node)) {
       collectRunLeaves(node.children, leaves);
     }
   }
@@ -285,7 +286,7 @@ function rebuildRunNodes(
         recordProjectedNodeOrigin(nextLeaf, node);
         out.push(nextLeaf);
       }
-    } else if (isInlineFlowElement(node)) {
+    } else if (isInlineFlowNode(node)) {
       const nextChildren = rebuildRunNodes(
         node.children,
         maskedTexts,
@@ -319,26 +320,11 @@ export function maskInlineLeavesInNodes(
   defaultReplacement: string,
   propRedactor?: (value: unknown) => unknown
 ): Descendant[] {
-  if (!isInlineRun(children)) {
-    return children.map((child) => {
-      if (isTextNode(child)) {
-        return redactTextNodeProps(child, propRedactor);
-      }
-      const nextChildren = maskInlineLeavesInNodes(
-        child.children,
-        maskFn,
-        defaultReplacement,
-        propRedactor
-      );
-      return redactElementOwnProps(child, nextChildren, propRedactor);
-    });
-  }
-
   const out: Descendant[] = [];
   let i = 0;
   while (i < children.length) {
     const child = children[i];
-    if (!isTextNode(child) && !isInlineFlowElement(child)) {
+    if (!isTextNode(child) && !isInlineFlowNode(child)) {
       const nextChildren = maskInlineLeavesInNodes(
         child.children,
         maskFn,
@@ -350,15 +336,9 @@ export function maskInlineLeavesInNodes(
       continue;
     }
 
-    const runNodes: Descendant[] = [];
-    while (
-      i < children.length &&
-      (isTextNode(children[i]) ||
-        isInlineFlowElement(children[i] as ElementNode))
-    ) {
-      runNodes.push(children[i]);
-      i += 1;
-    }
+    const end = inlineRunEnd(children, i);
+    const runNodes = children.slice(i, end);
+    i = end;
 
     const leaves: TextNode[] = [];
     collectRunLeaves(runNodes, leaves);

@@ -10,20 +10,15 @@ import {
   type Node as EditorNode,
 } from 'platejs';
 import { history } from 'platejs/history';
-import {
-  EditorContent,
-  type RenderElementProps,
-  EditorRoot,
-  useCreateEditor,
-} from 'platejs/react';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
 import type {
   BulletedListElement,
-  CustomElement,
   CustomElementType,
   CustomValue,
   NumberedListItemElement,
 } from './custom-types.d';
+import { RichTextBlock } from './rich-text-dom';
 
 const SHORTCUTS: Record<string, CustomElementType> = {
   '+': 'list-item',
@@ -93,7 +88,7 @@ const MarkdownShortcutsExample = () => {
       <EditorContent
         autoFocus
         placeholder="Write some markdown..."
-        renderElement={renderElement}
+        renderElement={RichTextBlock}
         spellCheck
       />
     </EditorRoot>
@@ -285,52 +280,6 @@ const markdownShortcuts = () =>
       }),
     ],
   });
-
-const renderElement = ({
-  attributes,
-  children,
-  element,
-}: RenderElementProps<CustomElement>) => {
-  switch (element.type) {
-    case 'block-quote': {
-      return <blockquote {...attributes}>{children}</blockquote>;
-    }
-    case 'bulleted-list': {
-      return <ul {...attributes}>{children}</ul>;
-    }
-    case 'heading-five': {
-      return <h5 {...attributes}>{children}</h5>;
-    }
-    case 'heading-four': {
-      return <h4 {...attributes}>{children}</h4>;
-    }
-    case 'heading-one': {
-      return <h1 {...attributes}>{children}</h1>;
-    }
-    case 'heading-six': {
-      return <h6 {...attributes}>{children}</h6>;
-    }
-    case 'heading-three': {
-      return <h3 {...attributes}>{children}</h3>;
-    }
-    case 'heading-two': {
-      return <h2 {...attributes}>{children}</h2>;
-    }
-    case 'list-item': {
-      return <li {...attributes}>{children}</li>;
-    }
-    case 'numbered-list': {
-      return (
-        <ol start={element.start} {...attributes}>
-          {children}
-        </ol>
-      );
-    }
-    default: {
-      return <p {...attributes}>{children}</p>;
-    }
-  }
-};
 
 const isListElement = (node: EditorNode): node is EditorElement =>
   NodeApi.isElement(node) &&

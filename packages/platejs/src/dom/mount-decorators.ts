@@ -1,6 +1,75 @@
 import type { Descendant, Editor, Path } from '../core';
 import type { DOMSpec, MountedBlockSlotView } from './types';
 
+export function buildRuntimeDecoratorPluginCtx(
+  editor: Editor,
+  pluginKey: string | undefined
+): Record<string, unknown> {
+  if (!pluginKey) return {};
+  const entry = editor.kit.pluginsByKey.get(pluginKey);
+  if (!entry) return {};
+  try {
+    const inst = editor.plugin(entry.handle);
+    return {
+      api: inst.api,
+      options: inst.options,
+      plugin: entry.handle,
+      read: inst.read,
+      store: inst.store,
+      viewStore: inst.viewStore,
+    };
+  } catch {
+    return {};
+  }
+}
+
+type RuntimeRead = {
+  version: number;
+  values: WeakMap<Descendant, Map<string, readonly unknown[]>>;
+};
+const runtimeReads = new WeakMap<Editor, WeakMap<object, RuntimeRead>>();
+export function invalidateRuntimeItems(editor: Editor, decorate: object) {
+  runtimeReads.get(editor)?.delete(decorate);
+}
+export function readRuntimeItems(
+  editor: Editor,
+  pluginKey: string | undefined,
+  decorate: unknown,
+  node: Descendant,
+  path: Path,
+  cache = true
+): readonly unknown[] {
+  if (
+    !decorate ||
+    (typeof decorate !== 'object' && typeof decorate !== 'function')
+  ) {
+    return [];
+  }
+  let sources = runtimeReads.get(editor);
+  if (!sources && cache) runtimeReads.set(editor, (sources = new WeakMap()));
+  const version = editor.read.version();
+  let source = sources?.get(decorate);
+  if (sources && source?.version !== version) {
+    sources.set(decorate, (source = { version, values: new WeakMap() }));
+  }
+  let paths = source?.values.get(node);
+  if (source && !paths) source.values.set(node, (paths = new Map()));
+  const key = `${pluginKey}:${path.join(',')}`;
+  const cached = paths?.get(key);
+  if (cached) return cached;
+  const ctx = { ...buildRuntimeDecoratorPluginCtx(editor, pluginKey), editor };
+  const items =
+    typeof decorate === 'function'
+      ? decorate(node, path, ctx)
+      : (decorate as { read?: (ctx: unknown) => unknown }).read?.({
+          ...ctx,
+          entry: [node, path],
+        });
+  const result = Array.isArray(items) ? items : [];
+  paths?.set(key, result);
+  return result;
+}
+
 const PROTECTED_NODE_DECO_ATTRS = new Set([
   'contenteditable',
   'data-editor',
@@ -183,7 +252,10 @@ export function createRuntimeDecorateTextLeaf(
 export function createRuntimeNodeDecoratorSync(params: {
   readonly editor: Editor;
   readonly root: string | undefined;
-  readonly runtimeDecorators: ReadonlyArray<{ readonly decorate: unknown }>;
+  readonly runtimeDecorators: ReadonlyArray<{
+    readonly decorate: unknown;
+    readonly pluginKey?: string;
+  }>;
   readonly slotView: MountedBlockSlotView;
 }): { readonly clear: () => void; readonly sync: () => void } {
   const { editor, root, runtimeDecorators, slotView } = params;
@@ -203,21 +275,16 @@ export function createRuntimeNodeDecoratorSync(params: {
         if (!block) continue;
         const blockPath: Path = [i];
         for (const entry of runtimeDecorators) {
-          const dec = entry.decorate as
-            | ((node: Descendant, p: Path, ctx: unknown) => readonly unknown[])
-            | {
-                readonly read?: (ctx: {
-                  readonly editor: Editor;
-                  readonly entry: readonly [Descendant, Path];
-                }) => readonly unknown[];
-              };
-          let rawItems: readonly unknown[] | undefined;
+          let rawItems: readonly unknown[];
           try {
-            if (typeof dec === 'function') {
-              rawItems = dec(block, blockPath, { editor });
-            } else if (dec && typeof dec.read === 'function') {
-              rawItems = dec.read({ editor, entry: [block, blockPath] });
-            }
+            rawItems = readRuntimeItems(
+              editor,
+              entry.pluginKey,
+              entry.decorate,
+              block,
+              blockPath,
+              false
+            );
           } catch {
             continue;
           }

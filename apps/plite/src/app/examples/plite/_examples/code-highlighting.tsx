@@ -17,7 +17,6 @@ import {
   EditorRoot,
   type Decoration,
   type DecorationSource,
-  type RenderElementProps,
   useCreateEditor,
   useEditor,
 } from 'platejs/react';
@@ -34,7 +33,6 @@ import { Button, Icon, Toolbar } from './components';
 import type {
   CodeBlockElement,
   CustomEditor,
-  CustomElement,
   CustomText,
   CustomValue,
 } from './custom-types.d';
@@ -170,44 +168,21 @@ const App = () => {
 
           return true;
         }}
-        renderElement={ElementWrapper}
+        domSpec={{
+          element: (node) => ({
+            tag: 'div',
+            className: cn(
+              'editor-code-highlighting-positioned',
+              node.type === CodeBlockType && 'editor-code-highlighting-block'
+            ),
+            ...(node.type === CodeBlockType
+              ? { attrs: { spellcheck: 'false' } }
+              : {}),
+          }),
+        }}
       />
       <style>{prismThemeStyles}</style>
     </EditorRoot>
-  );
-};
-
-const ElementWrapper = (props: RenderElementProps<CustomElement>) => {
-  const { attributes, children, element } = props;
-  const editor = useEditor();
-
-  if (element.type === CodeBlockType) {
-    const setLanguage = (language: string) => {
-      editor.update.nodes.set({ language }, { at: element });
-    };
-
-    return (
-      <div
-        {...attributes}
-        className="editor-code-highlighting-block editor-code-highlighting-positioned"
-        spellCheck={false}
-      >
-        <LanguageSelect
-          onChange={(e) => {
-            setLanguage(e.target.value);
-          }}
-          value={element.language}
-        />
-        {children}
-      </div>
-    );
-  }
-
-  const Tag = editor.read.schema.isInline(element) ? 'span' : 'div';
-  return (
-    <Tag {...attributes} className="editor-code-highlighting-positioned">
-      {children}
-    </Tag>
   );
 };
 
@@ -367,14 +342,32 @@ const collectCodeTextRanges = (
 
 const codeHighlightingSource = {
   id: 'code-highlighting',
-  read: ({ entry: [node, path] }) =>
-    NodeApi.isElement(node) && node.type === CodeBlockType
-      ? collectCodeTextRanges(
-          NodeApi.string(node),
-          [...path, 0],
-          (node as CodeBlockElement).language
-        )
-      : [],
+  read: ({ editor, entry: [node, path] }) => {
+    if (!NodeApi.isElement(node) || node.type !== CodeBlockType) return [];
+    const { language } = node as CodeBlockElement;
+    const textPath = [...path, 0];
+    return [
+      {
+        at: path,
+        block: true,
+        key: `language:${path.join('.')}:${language}`,
+        kind: 'widget',
+        render: () => (
+          <LanguageSelect
+            onChange={(e) => {
+              editor.update.nodes.set(
+                { language: e.target.value },
+                { at: node }
+              );
+            }}
+            value={language}
+          />
+        ),
+        side: -1,
+      },
+      ...collectCodeTextRanges(NodeApi.string(node), textPath, language),
+    ];
+  },
 } satisfies DecorationSource<CustomEditor>;
 
 type CodeIndentAction = 'indent' | 'outdent';

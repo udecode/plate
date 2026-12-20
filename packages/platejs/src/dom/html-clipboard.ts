@@ -1,7 +1,10 @@
 import {
   type Descendant,
   type Editor,
+  type ElementNode,
+  type Path,
   escapeHtmlAttr,
+  HtmlCodecPort,
   isElementNode,
   isTextNode,
   renderLeafToHtml,
@@ -11,9 +14,19 @@ import {
 import { getDomRichModule } from './input-rich-registry';
 import { getDomTableModule } from './input-table-registry';
 
-export function encodeEditorFragment(payload: unknown): string {
-  const encoded = encodeURIComponent(JSON.stringify(payload));
-  return typeof globalThis.btoa === 'function' ? globalThis.btoa(encoded) : '';
+export { encodeEditorFragment } from '../core/transfer-formats';
+
+export function renderClipboardElement(
+  editor: Editor,
+  el: ElementNode,
+  path: Path
+): string {
+  return renderNodeToHtml(el, path, {
+    includeEditorAttrs: false,
+    kit: editor.kit,
+    sanitizeCustomHtml: sanitizeHtmlFragment,
+    schema: editor.kit.schema,
+  }).replaceAll('\uFEFF', '');
 }
 
 /**
@@ -23,24 +36,18 @@ export function encodeEditorFragment(payload: unknown): string {
 export function serializeClipboardSliceHtml(
   editor: Editor,
   nodes: readonly Descendant[],
-  options?: { readonly inlineOnly?: boolean }
+  basePath: Path = []
 ): string {
   const richMod = getDomRichModule();
   if (richMod) {
-    const richHtml = richMod.serializeRichClipboardSliceHtml(
-      editor,
-      nodes,
-      options
-    );
-    if (richHtml !== null) return richHtml;
+    return richMod.serializeRichClipboardSliceHtml(editor, nodes, basePath);
   }
-  const renderList = (
-    list: readonly Descendant[],
-    basePath: readonly number[]
-  ): string =>
+  const codec = !basePath.length && editor.getPort(HtmlCodecPort);
+  if (codec && nodes.some(hasClipboardIndent)) return codec.serialize(nodes);
+  const renderList = (list: readonly Descendant[], parentPath: Path): string =>
     list
       .map((node, i) => {
-        const path = [...basePath, i];
+        const path = [...parentPath, i];
         if (isTextNode(node)) {
           return renderLeafToHtml(node, path, {
             includeEditorAttrs: false,
@@ -53,26 +60,19 @@ export function serializeClipboardSliceHtml(
           renderList
         );
         if (tableHtml !== null && tableHtml !== undefined) return tableHtml;
-        return renderNodeToHtml(node, path, {
-          includeEditorAttrs: false,
-          kit: editor.kit,
-          sanitizeCustomHtml: sanitizeHtmlFragment,
-          schema: editor.kit.schema,
-        }).replaceAll('\uFEFF', '');
+        return renderClipboardElement(editor, node, path);
       })
       .join('');
-  if (
-    options?.inlineOnly &&
-    nodes.length === 1 &&
-    isElementNode(nodes[0]) &&
-    (nodes[0].type === 'paragraph' || nodes[0].type === 'p') &&
-    typeof nodes[0].listType !== 'string' &&
-    typeof nodes[0].listStyleType !== 'string'
-  ) {
-    return renderList(nodes[0].children, [0]);
-  }
-  return renderList(nodes, []);
+  return renderList(nodes, basePath);
 }
+
+export const hasClipboardIndent = (node: Descendant) =>
+  isElementNode(node) &&
+  (node.indent !== undefined ||
+    node.indentStart !== undefined ||
+    node.indentEnd !== undefined ||
+    node.firstLineIndent !== undefined ||
+    node.listType !== undefined);
 
 const OPENING_HTML_TAG_RE = /<([a-z][a-z0-9-]*)(\s[^>]*?)?(\s*\/?)>/i;
 

@@ -75,28 +75,33 @@ export const resolveMarkdownReferences = (
   };
 
   const definitions = new Map<string, Definition>();
-  let hasFootnoteDefinition = false;
+  const footnotes = new Map<string, string>();
 
   walkMdast(
     tree,
     (node): node is Definition | FootnoteDefinition =>
       node.type === 'definition' || node.type === 'footnoteDefinition',
     (node) => {
+      const key = keyOf(node.identifier);
       if (node.type === 'definition') {
-        const key = keyOf(node.identifier);
-
         if (!definitions.has(key)) {
           definitions.set(key, node);
         }
-      } else {
-        hasFootnoteDefinition = true;
+      } else if (!footnotes.has(key)) {
+        footnotes.set(key, node.label ?? node.identifier);
       }
     }
   );
-  if (definitions.size > 0 || hasFootnoteDefinition) {
+  if (definitions.size > 0 || footnotes.size > 0) {
     rootsWithDefinitions.add(tree);
   }
-  if (definitions.size === 0 && !options?.unwrapUnresolved) return;
+  if (
+    definitions.size === 0 &&
+    footnotes.size === 0 &&
+    !options?.unwrapUnresolved
+  ) {
+    return;
+  }
 
   const rewrite = (parent: { children: Parent['children'] }): void => {
     if (characterLimitExceeded) return;
@@ -105,6 +110,10 @@ export const resolveMarkdownReferences = (
     for (const child of parent.children) {
       if (characterLimitExceeded) return;
       if (child.type === 'definition') continue;
+      if (child.type === 'footnoteReference') {
+        const label = footnotes.get(keyOf(child.identifier));
+        if (label !== undefined) child.label = label;
+      }
       if (child.type === 'linkReference') {
         rewrite(child);
         if (characterLimitExceeded) return;

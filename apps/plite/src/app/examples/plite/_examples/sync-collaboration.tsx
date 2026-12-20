@@ -555,6 +555,9 @@ const Element = ({ attributes, children, element }: RenderElementProps) => {
   }
 };
 
+Element.domSpec = ({ element }: { element: { readonly type: string } }) =>
+  element.type === 'paragraph' ? { tag: 'p' } : null;
+
 const Leaf = ({
   attributes,
   children: initialChildren,

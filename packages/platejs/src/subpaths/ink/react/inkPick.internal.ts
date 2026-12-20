@@ -13,6 +13,7 @@ import {
   type Point2D,
   pointToSegment,
 } from '../../../features/ink/lib/inkGeometry.internal';
+import { inkPickWork } from '../../../features/ink/lib/inkWork.internal';
 import {
   segmentGap,
   windsAround,
@@ -109,8 +110,6 @@ const LOOP_ATTRS = {
   'stroke-dasharray': '4 4',
   'stroke-width': '1',
 };
-const metrics = { boxChecks: 0, sampleTests: 0, segmentTests: 0 };
-
 const shiftClip = (
   clip: InkClipRect | undefined,
   dx: number,
@@ -131,7 +130,7 @@ const touchesPolygon = (
   radius: number,
   localClip?: InkClipRect
 ) => {
-  metrics.segmentTests += 1;
+  inkPickWork.segmentTests += 1;
   if (!localClip) {
     return (
       windsAround(points, a) ||
@@ -196,7 +195,7 @@ const strokesMostlyInside = (
 
       if (len === 0) continue;
       totalLen += len;
-      metrics.sampleTests += 1;
+      inkPickWork.sampleTests += 1;
       if (
         windsAround(loop, {
           x: (seg[0].x + seg[1].x) / 2,
@@ -215,7 +214,7 @@ const strokesMostlyInside = (
   return (
     pts.length > 0 &&
     pts.filter(([x, y]) => {
-      metrics.sampleTests += 1;
+      inkPickWork.sampleTests += 1;
 
       return windsAround(loop, { x: x + dx, y: y + dy });
     }).length >
@@ -465,7 +464,7 @@ const createInkPickController = ({
     let added = false;
 
     for (const { clip, digitized, dx, dy, mark, strokes } of painted()) {
-      metrics.boxChecks += 1;
+      inkPickWork.boxChecks += 1;
       if (
         digitized ||
         pendingIds.has(mark.id) ||
@@ -518,7 +517,7 @@ const createInkPickController = ({
     if (!loopBounds) return;
     const { maxX: right, maxY: bottom, minX: left, minY: top } = loopBounds;
     const picks = painted().filter(({ clip, dx, dy, mark, strokes }) => {
-      metrics.boxChecks += 1;
+      inkPickWork.boxChecks += 1;
       if (!(mark.brush.size > 0 && mark.brush.opacity > 0)) return false;
       if (
         clip &&
@@ -548,7 +547,7 @@ const createInkPickController = ({
 
       return (
         mark.samples.filter(([x, y]) => {
-          metrics.sampleTests += 1;
+          inkPickWork.sampleTests += 1;
 
           return windsAround(loop, { x: x + dx, y: y + dy });
         }).length >

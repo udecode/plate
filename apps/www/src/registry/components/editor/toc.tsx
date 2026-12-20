@@ -70,10 +70,12 @@ const sidebarRowVariants = cva(
   }
 );
 
+type OutlineHeading = Pick<Heading, 'key' | 'level' | 'title'>;
+
 type HeadingOutlineEntry = Readonly<{
   foldStartIndex: number;
   id: string | null;
-  item: Heading;
+  item: OutlineHeading;
 }>;
 
 const sameHeadingOutlineEntries = (
@@ -286,7 +288,7 @@ type TocOutlineRowSharedProps = {
   foldable: boolean;
   hasFoldable: boolean;
   isHoisted: boolean;
-  item: Heading;
+  item: OutlineHeading;
 };
 
 type TocOutlineRowProps = TocOutlineRowSharedProps &
@@ -552,7 +554,8 @@ export function TocSidebar({
     headingEntries.length > 0
       ? Math.min(...headingEntries.map(({ item }) => item.level))
       : 1;
-  const depthOf = (item: Heading) => sidebarDepths[item.level - minLevel] ?? 2;
+  const depthOf = (item: OutlineHeading) =>
+    sidebarDepths[item.level - minLevel] ?? 2;
   const itemsWithOutline = buildItemsWithOutline(
     headingEntries,
     foldSnapshot,

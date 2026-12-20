@@ -1,4 +1,4 @@
-import { chunkedToArray, getDocMainChunks } from './chunk-list';
+import { snapshotReader } from './chunk-list';
 import {
   getProjectedNodeOrigin,
   isSafeObjectKey,
@@ -22,6 +22,7 @@ import { getNodeAtDoc, mapPath } from './steps';
 import type { createTransactionHandle, Transaction } from './transaction';
 import type {
   Commit,
+  CommitDraft,
   CommitMeta,
   Descendant,
   DocumentValue,
@@ -88,6 +89,12 @@ export interface TxProjectorContext {
 }
 
 export interface EditorInternalControls {
+  retiring?: boolean;
+  readonly retireView?: () => void;
+  readonly activeEffectCount?: () => number | undefined;
+  readonly getActiveProjectionMode?: () => 'accepted' | 'proposed' | undefined;
+  readonly getActiveTransaction?: () => Transaction | null;
+  readonly queuedCommits?: () => readonly Commit[];
   readonly admissionChecks: Set<EditorAdmissionCheck>;
   readonly getLastRefusal?: () => unknown;
   readonly getRawSession: () => InternalSession;
@@ -103,6 +110,10 @@ export interface EditorInternalControls {
   readonly projectRawReadView: (skipCapIds?: ReadonlySet<symbol>) => ReadView;
   readonly registerAdmissionCheck?: (check: EditorAdmissionCheck) => () => void;
   readonly runReadOnlyGuarded: <T>(fn: () => T) => T;
+  readonly runReadTransaction: <T>(
+    source: Editor,
+    fn: (tx: Transaction) => T
+  ) => T;
   readonly runWithAdmissionCheck: <T>(
     check: EditorAdmissionCheck,
     fn: () => T
@@ -112,10 +123,23 @@ export interface EditorInternalControls {
     fn: () => T
   ) => T;
   readonly setViewFlags: (patch: EditorViewStatePatch) => void;
+  readonly subscribeChange: (
+    event: 'nodeChange' | 'textChange',
+    listener: (commit: Commit) => void
+  ) => () => void;
   readonly subscribeViewState: (listener: () => void) => () => void;
 }
 
+/** Sessions whose caller handles admission refusals through update.result. */
+export const resultSessions = new WeakSet<object>();
+
+export const localAnnotationChecks = new WeakMap<
+  Editor,
+  (draft: CommitDraft) => boolean
+>();
+
 export interface EditorSurfaceRuntime {
+  readonly canAnnotate?: () => boolean;
   readonly allowReadOnlyLensTx?: boolean;
   readonly getDocValue: () => DocumentValue;
   readonly getEditor: () => Editor;
@@ -160,6 +184,12 @@ export interface EditorSurfaceRuntime {
   readonly withoutMerging?: (fn: () => void) => void;
   readonly withoutSaving?: (fn: () => void) => void;
 }
+
+// Command callbacks may replay against a transaction that already has pending effects.
+export const commandTransactions = new WeakMap<
+  Transaction['effects'],
+  (tx: Transaction) => void
+>();
 
 export const EDITOR_INTERNALS = new WeakMap<Editor, EditorInternalControls>();
 
@@ -212,8 +242,8 @@ const nextSiblingPath = (path: Path): Path => [
   (path.at(-1) ?? 0) + 1,
 ];
 
-function getDocRootNodes(
-  doc: DocumentValue,
+export function getDocRootNodes(
+  doc: Pick<DocumentValue, 'children' | 'roots'>,
   root: string | undefined
 ): readonly Descendant[] {
   if (root === undefined) return doc.children;
@@ -230,7 +260,7 @@ export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
   Object.defineProperty(wrapped, 'children', {
     configurable: true,
     enumerable: true,
-    get: () => doc.children,
+    get: snapshotReader(() => doc.children),
   });
   if (doc.roots !== undefined) wrapped.roots = doc.roots;
   if (doc.records !== undefined) wrapped.records = doc.records;
@@ -280,20 +310,29 @@ export function applyDocumentPropertyDefaults(
   ) {
     return initial;
   }
-  if (Array.isArray(initial)) {
-    return applyTreePropertyDefaults(initial as readonly Descendant[], schema);
-  }
+  return mapInitialTrees(initial, (nodes) =>
+    applyTreePropertyDefaults(nodes, schema)
+  );
+}
+
+export function mapInitialTrees(
+  initial: DocumentValue | readonly Descendant[],
+  transform: (nodes: readonly Descendant[]) => readonly Descendant[],
+  skipInvalidRoots = false
+): DocumentValue | readonly Descendant[] {
+  if (Array.isArray(initial)) return transform(initial);
   if (!initial || typeof initial !== 'object' || !('children' in initial)) {
     return initial;
   }
   const doc = initial;
-  const nextChildren = applyTreePropertyDefaults(doc.children, schema);
+  const nextChildren = transform(doc.children);
   let nextRoots: Record<string, readonly Descendant[]> | undefined;
   if (doc.roots && typeof doc.roots === 'object') {
     for (const rKey of Object.keys(doc.roots)) {
       if (!Object.hasOwn(doc.roots, rKey)) continue;
       const prevList = doc.roots[rKey];
-      const defaultedList = applyTreePropertyDefaults(prevList, schema);
+      if (skipInvalidRoots && !Array.isArray(prevList)) continue;
+      const defaultedList = transform(prevList);
       if (defaultedList !== prevList) {
         if (!nextRoots) nextRoots = { ...doc.roots };
         nextRoots[rKey] = defaultedList;
@@ -308,25 +347,48 @@ export function applyDocumentPropertyDefaults(
   };
 }
 
-function validateTreeProperties(
+export function findElement<T>(
   nodes: readonly Descendant[],
-  validate: (node: ElementNode) => boolean,
-  seen: Set<ElementNode>
-): boolean {
+  visit: (node: ElementNode) => T | null
+): T | null {
   for (const node of nodes) {
     if (!isElementNode(node)) continue;
-    if (!seen.has(node)) {
-      seen.add(node);
-      if (!validate(node)) return false;
-    }
-    if (
-      node.children.length > 0 &&
-      !validateTreeProperties(node.children, validate, seen)
-    ) {
-      return false;
+    const match = visit(node);
+    if (match !== null) return match;
+    if (node.children.length) {
+      const nested = findElement(node.children, visit);
+      if (nested !== null) return nested;
     }
   }
-  return true;
+  return null;
+}
+
+export function findRootOwner(
+  doc: Pick<DocumentValue, 'children' | 'roots'>,
+  rootName: string,
+  slotsByType?: ReadonlyMap<string, ReadonlySet<string>>
+) {
+  const match = (node: ElementNode) => {
+    const slots = slotsByType?.get(node.type);
+    if (slotsByType && !slots) return null;
+    const roots = node.childRoots;
+    if (roots && typeof roots === 'object') {
+      for (const slot of slots ?? Object.keys(roots)) {
+        if (Object.hasOwn(roots, slot) && roots[slot] === rootName) {
+          return { ownerType: node.type, slot };
+        }
+      }
+    }
+    return null;
+  };
+  const main = findElement(doc.children, match);
+  if (main || !doc.roots) return main;
+  for (const name of Object.keys(doc.roots)) {
+    if (name === rootName || !Object.hasOwn(doc.roots, name)) continue;
+    const owner = findElement(doc.roots[name], match);
+    if (owner) return owner;
+  }
+  return null;
 }
 
 type ScopedPath = [path: Path, root: string | undefined];
@@ -500,11 +562,17 @@ function collectDirtyTargetsFromSteps(
 export function validateStepsSchemaProps(
   steps: readonly Step[],
   afterValue: DocumentValue,
-  schema: CompiledSchema
+  schema: CompiledSchema,
+  report?: (property: string) => void
 ): boolean {
   if (!schema.hasPropertyValidators || !schema.validateNodeProps) return true;
-  const validate = schema.validateNodeProps;
+  const validator = schema.validateNodeProps;
   const seen = new Set<ElementNode>();
+  const invalid = (node: ElementNode) => {
+    if (seen.has(node)) return null;
+    seen.add(node);
+    return validator(node, report) ? null : node;
+  };
   for (const [path, root, subtree] of collectDirtyTargetsFromSteps(
     steps,
     0,
@@ -512,24 +580,15 @@ export function validateStepsSchemaProps(
     false
   )) {
     if (path.length === 0) {
-      if (
-        !validateTreeProperties(
-          getDocRootNodes(afterValue, root),
-          validate,
-          seen
-        )
-      ) {
-        return false;
-      }
+      if (findElement(getDocRootNodes(afterValue, root), invalid)) return false;
       continue;
     }
     const node = getNodeAtDoc(afterValue, path, root);
-    if (!node || !isElementNode(node)) continue;
-    if (subtree) {
-      if (!validateTreeProperties([node], validate, seen)) return false;
-    } else if (!seen.has(node)) {
-      seen.add(node);
-      if (!validate(node)) return false;
+    if (
+      isElementNode(node) &&
+      (invalid(node) || (subtree && findElement(node.children, invalid)))
+    ) {
+      return false;
     }
   }
   return true;
@@ -688,11 +747,10 @@ export function projectSessionReadView(
     (hookMask & HOOK_PROJECT_READ) === 0 ||
     !caps.some((c) => isProjectCap(c, skipCapIds))
   ) {
-    const mainChunks = getDocMainChunks(rawValue);
     return Object.defineProperty(baseView as ReadView, 'children', {
       configurable: true,
       enumerable: true,
-      get: () => chunkedToArray(mainChunks),
+      get: () => rawValue.children,
     });
   }
   const view = runReadProjectionCaps(
@@ -735,23 +793,6 @@ export function applyProjectedTxWrapper(
   ...args: Parameters<ProjectedTxWrapper>
 ): Transaction {
   return projectedTxWrapper ? projectedTxWrapper(...args) : args[0];
-}
-
-export function makeChangedSet(
-  docChanged: boolean,
-  selectionChanged: boolean,
-  changedNodeKeys: readonly NodeKey[] = []
-) {
-  const has = (k: string) =>
-    (k === 'document' && docChanged) || (k === 'selection' && selectionChanged);
-  const frozenNodeKeys = Object.freeze([...changedNodeKeys]);
-  return {
-    document: docChanged,
-    has,
-    hasAny: (...ks: string[]) => ks.some(has),
-    nodeKeys: () => frozenNodeKeys,
-    selection: selectionChanged,
-  };
 }
 
 export function collectChangedNodeKeys(
@@ -861,8 +902,12 @@ export function runPluginCorrections(
   forceFullRepair = false
 ): void {
   const allSteps = runner.getSteps();
-  const hasMeaningful = (from: number) =>
-    allSteps.slice(from).some(isMeaningfulDocStep);
+  const hasMeaningful = (from: number) => {
+    for (let i = from; i < allSteps.length; i++) {
+      if (isMeaningfulDocStep(allSteps[i])) return true;
+    }
+    return false;
+  };
   if (corrections.length === 0 || (!forceFullRepair && !hasMeaningful(0))) {
     return;
   }

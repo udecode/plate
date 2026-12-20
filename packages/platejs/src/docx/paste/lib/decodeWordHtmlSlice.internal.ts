@@ -925,7 +925,10 @@ export const decodeWordHtmlSlice = (
         const rawSrc = el.getAttribute('src')?.trim() ?? '';
         const alt = el.getAttribute('alt') ?? '';
         if (rawSrc) {
-          const decision = decideUrl('image', rawSrc);
+          const decision =
+            plugins.has('upload') && /^blob:https?:\/\/[^\s]+$/i.test(rawSrc)
+              ? { ok: true, url: rawSrc }
+              : decideUrl('image', rawSrc);
           if (!decision.ok) {
             report?.({
               impact: 'lossy',

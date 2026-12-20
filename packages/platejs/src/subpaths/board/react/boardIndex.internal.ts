@@ -1069,9 +1069,10 @@ export const createBoardIndex = ({
       }
     },
     drawnTo,
-    dropUnmountedHeights: () => {
+    dropUnmountedHeights: (visible: (key: NodeKey) => boolean) => {
       if (stamps.size === 0) return false;
-      for (const id of stamps.keys()) {
+      for (const [id, stamp] of stamps) {
+        if (visible(stamp.key)) continue;
         measuredSizes.delete(id);
         measuredStamps.delete(id);
       }

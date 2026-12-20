@@ -420,6 +420,14 @@ const createPluginFormatModelView = (
     };
 
     const known = findKnown();
+    if (
+      input.key === 'indent' &&
+      input.type &&
+      !known &&
+      !compiledSchema.property(input.type, input.key)
+    ) {
+      return null;
+    }
     const direct = compiledSchema.property?.(input) as
       | (Partial<SchemaPropertyDescriptor> & { readonly key?: string })
       | null
@@ -1178,9 +1186,7 @@ const buildKnownPropertyMap = (
   const allBlockTypes = [...kit.schema.nodes.keys()].filter(
     (t) => !kit.schema.isInline(t)
   );
-  const paragraphDisabled = isExplicitlyDisabledEntry(
-    kit.pluginsByKey.get('paragraph')
-  );
+  const paragraphDisabled = kit.disabledPluginKeys?.includes('paragraph');
   if (!paragraphDisabled && !allBlockTypes.includes('paragraph')) {
     allBlockTypes.push('paragraph');
   }
@@ -1200,29 +1206,21 @@ const buildKnownPropertyMap = (
     add('link', 'title', 'element', ['link'], { kind: 'string' });
     add('link', 'target', 'element', ['link'], { kind: 'string' });
   }
+  const targetTypes = (key: string) => {
+    const configured = kit.pluginsByKey.get(key)?.options?.targetPlugins;
+    if (Array.isArray(configured)) {
+      return configured.flatMap((p) => {
+        const name = resolvePluginKey(p);
+        return name ? [resolvePluginElementType(kit, name) ?? name] : [];
+      });
+    }
+    return [resolvePluginElementType(kit, 'paragraph') ?? 'paragraph'];
+  };
   if (has('list')) {
-    const listEntry = kit.pluginsByKey.get('list') as
-      | { readonly options?: { readonly targetPlugins?: readonly unknown[] } }
-      | undefined;
-    const configuredTargets = Array.isArray(listEntry?.options?.targetPlugins)
-      ? listEntry.options.targetPlugins
-          .map((p) => {
-            const k = resolvePluginKey(p);
-            return k ? (resolvePluginElementType(kit, k) ?? k) : undefined;
-          })
-          .filter((t): t is string => typeof t === 'string' && t.length > 0)
-      : [];
-    const listTargets = textBlockTypes.filter(
-      (t) => t === 'paragraph' || t === 'p' || t === 'heading'
-    );
-    const targetSet = new Set<string>([
-      ...(listTargets.length > 0 ? listTargets : ['paragraph']),
-      ...(has('image')
-        ? [resolvePluginElementType(kit, 'image') ?? 'image']
-        : []),
-      ...configuredTargets,
-    ]);
-    const targets = [...targetSet];
+    const targets = targetTypes('list');
+    if (has('image')) {
+      targets.push(resolvePluginElementType(kit, 'image') ?? 'image');
+    }
     add('list', 'listType', 'element', targets, {
       kind: 'enum',
       values: ['bulleted', 'numbered', 'task'],
@@ -1232,10 +1230,12 @@ const buildKnownPropertyMap = (
     add('list', 'listRestart', 'element', targets, { kind: 'number' });
     add('list', 'listStyle', 'element', targets, { kind: 'string' });
     add('list', 'checked', 'element', targets, { kind: 'boolean' });
-    add('list', 'indent', 'element', ['*'], { kind: 'number' });
+    add('list', 'indent', 'element', targets, { kind: 'number' });
   }
   if (has('indent')) {
-    add('indent', 'indent', 'element', ['*'], { kind: 'number' });
+    add('indent', 'indent', 'element', targetTypes('indent'), {
+      kind: 'number',
+    });
   }
   if (has('textAlign')) {
     add('textAlign', 'textAlign', 'element', textBlockTypes, {
@@ -1455,27 +1455,12 @@ const buildKnownPropertyMap = (
   return map;
 };
 
-const isExplicitlyDisabledEntry = (entry: unknown): boolean => {
-  if (!entry || typeof entry !== 'object') return false;
-  const opts = (entry as { readonly options?: unknown }).options;
-  return Boolean(
-    opts &&
-    typeof opts === 'object' &&
-    (opts as { readonly enabled?: unknown }).enabled === false
-  );
-};
-
 const augmentImplicitSubPlugins = (
   kit: CompiledKit
 ): ReadonlyMap<string, unknown> => {
   const map = new Map<string, unknown>();
-  let paragraphExplicitlyDisabled = false;
   let anotherPluginOwnsParagraphType = false;
   for (const [key, entry] of kit.pluginsByKey) {
-    if (isExplicitlyDisabledEntry(entry)) {
-      if (key === 'paragraph') paragraphExplicitlyDisabled = true;
-      continue;
-    }
     if (key !== 'paragraph') {
       const rec = entry as {
         readonly handle?: {
@@ -1500,7 +1485,7 @@ const augmentImplicitSubPlugins = (
     map.set(key, entry);
   }
   if (
-    !paragraphExplicitlyDisabled &&
+    !kit.disabledPluginKeys?.includes('paragraph') &&
     !anotherPluginOwnsParagraphType &&
     !map.has('paragraph')
   ) {
@@ -1526,10 +1511,13 @@ const resolvePluginElementType = (
   activePlugins?: ReadonlyMap<string, unknown>
 ): string | undefined => {
   if (activePlugins && !activePlugins.has(pluginKey)) return undefined;
+  if (kit.disabledPluginKeys?.includes(pluginKey)) return undefined;
   const overrideType = readSchemaOverrideElementTypes(kit.schemaConfig).get(
     pluginKey
   );
   if (overrideType) return overrideType;
+  const elementType = kit.pluginsByKey.get(pluginKey)?.elementType;
+  if (elementType) return elementType;
   const entry = kit.pluginsByKey.get(pluginKey) as
     | {
         readonly handle?: {
@@ -1541,7 +1529,6 @@ const resolvePluginElementType = (
             };
           };
         };
-        readonly options?: { readonly enabled?: boolean };
         readonly spec?: {
           readonly node?: { readonly type?: string };
           readonly schema?: {
@@ -1551,7 +1538,6 @@ const resolvePluginElementType = (
         };
       }
     | undefined;
-  if (entry && isExplicitlyDisabledEntry(entry)) return undefined;
   if (!entry) {
     if (
       pluginKey === 'paragraph' &&

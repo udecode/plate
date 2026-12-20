@@ -253,6 +253,12 @@ export const attachBoardClipboard = (
   // the view they are for.
   const clipboardTarget = (rawTarget: EventTarget | null) => {
     if (isBridgeTarget(rawTarget)) return core.focusTarget.current;
+    if (
+      isDOMNode(rawTarget) &&
+      rawTarget.parentElement?.closest('[data-board-toolbar]')
+    ) {
+      return null;
+    }
 
     const active = activeElementOf(host);
 
@@ -278,7 +284,7 @@ export const attachBoardClipboard = (
     // native-override: write selected board shapes to clipboardData instead of letting the browser copy an empty DOM range
     event.preventDefault();
     event.stopPropagation();
-    writeSelectionToClipboard(core.mounted, event.clipboardData);
+    writeSelectionToClipboard(editor, event.clipboardData);
     return true;
   };
   const onCut = (
@@ -304,7 +310,7 @@ export const attachBoardClipboard = (
     if (ids.length === 0 || !event.clipboardData || !core.canRemove(ids)) {
       return true;
     }
-    writeSelectionToClipboard(core.mounted, event.clipboardData);
+    writeSelectionToClipboard(editor, event.clipboardData);
     core.commit({ ids, kind: 'remove' });
     return true;
   };
@@ -565,11 +571,24 @@ export const attachBoardClipboard = (
     const data = event.clipboardData;
     const rawRead = readSliceFromClipboard(editor, data);
     const boardHtmlSlice =
-      rawRead.kind !== 'slice' ? decodeBoardHtmlSlice(data) : undefined;
+      rawRead.kind !== 'slice' && !data.files.length
+        ? decodeBoardHtmlSlice(data)
+        : undefined;
     const read = boardHtmlSlice
       ? ({ kind: 'slice', slice: boardHtmlSlice } as const)
       : rawRead;
-    const holdsFiles = data.files.length > 0 && read.kind !== 'slice';
+    const holdsFiles = data.files.length > 0;
+    if (
+      holdsFiles &&
+      read.kind === 'slice' &&
+      !data.getData('application/x-editor-fragment')
+    ) {
+      if (!onTarget) return false;
+      // native-override: mixed file and embedded HTML cannot safely replace a shape selection.
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
 
     if (holdsFiles && !onTarget) return false;
 
@@ -600,13 +619,15 @@ export const attachBoardClipboard = (
         ? core.land(read.slice, hover ? core.boardPointAt(hover) : undefined)
         : onTarget &&
           !holdsFiles &&
-          ((core.selectedShapes().length > 0 && core.paste(data)) ||
-            (open &&
-              data.getData('text/plain').trim() !== '' &&
-              core.pasteNote(data, point)));
+          ((open &&
+            data.getData('text/plain').trim() !== '' &&
+            core.pasteNote(data, point)) ||
+            (core.selectedShapes().length > 0 && core.paste(data)));
 
-    if (!(pasted || onTarget)) return false;
-    // native-override: board already landed pasted content or owns focusTarget so paste must not leak into the outer document
+    if (!pasted && !onTarget && (!open || editor.read.selection())) {
+      return false;
+    }
+    // native-override: a hovered board without a text caret has no document paste target.
     event.preventDefault();
     event.stopPropagation();
     return true;

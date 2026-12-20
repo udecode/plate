@@ -1,4 +1,10 @@
-import type { Descendant, ElementNode, Path, TextNode } from './types';
+import type {
+  Descendant,
+  DocumentValue,
+  ElementNode,
+  Path,
+  TextNode,
+} from './types';
 import { isElementNode, isTextNode } from './types';
 
 /** Property names blocked during cloning to prevent prototype pollution. */
@@ -51,34 +57,25 @@ function readDescriptorGetter<T>(
   return fallback;
 }
 
+function objectTag(value: object) {
+  return Object.prototype.toString.call(value);
+}
+
 function getViewSliceInfo(view: ArrayBufferView): {
   readonly buffer: ArrayBufferLike;
   readonly byteLength: number;
   readonly byteOffset: number;
 } {
   const proto =
-    Object.prototype.toString.call(view) === '[object DataView]'
+    objectTag(view) === '[object DataView]'
       ? DataView.prototype
       : TYPED_ARRAY_PROTO;
+  const read = <K extends keyof ArrayBufferView>(key: K) =>
+    readDescriptorGetter(proto, key, view, view[key]);
   return {
-    buffer: readDescriptorGetter<ArrayBufferLike>(
-      proto,
-      'buffer',
-      view,
-      view.buffer
-    ),
-    byteLength: readDescriptorGetter<number>(
-      proto,
-      'byteLength',
-      view,
-      view.byteLength
-    ),
-    byteOffset: readDescriptorGetter<number>(
-      proto,
-      'byteOffset',
-      view,
-      view.byteOffset
-    ),
+    buffer: read('buffer'),
+    byteLength: read('byteLength'),
+    byteOffset: read('byteOffset'),
   };
 }
 
@@ -86,18 +83,18 @@ const VIEW_CTORS: Record<
   string,
   new (buf: ArrayBufferLike) => ArrayBufferView
 > = {
-  '[object BigInt64Array]': BigInt64Array,
-  '[object BigUint64Array]': BigUint64Array,
-  '[object DataView]': DataView,
-  '[object Float32Array]': Float32Array,
-  '[object Float64Array]': Float64Array,
-  '[object Int16Array]': Int16Array,
-  '[object Int32Array]': Int32Array,
-  '[object Int8Array]': Int8Array,
-  '[object Uint16Array]': Uint16Array,
-  '[object Uint32Array]': Uint32Array,
-  '[object Uint8Array]': Uint8Array,
-  '[object Uint8ClampedArray]': Uint8ClampedArray,
+  BigInt64Array,
+  BigUint64Array,
+  DataView,
+  Float32Array,
+  Float64Array,
+  Int16Array,
+  Int32Array,
+  Int8Array,
+  Uint16Array,
+  Uint32Array,
+  Uint8Array,
+  Uint8ClampedArray,
 };
 
 function cloneArrayBufferView(view: ArrayBufferView): ArrayBufferView {
@@ -114,11 +111,16 @@ function cloneArrayBufferView(view: ArrayBufferView): ArrayBufferView {
   if (NodeBuffer && NodeBuffer.isBuffer(view)) {
     return NodeBuffer.from(sliced);
   }
-  const Ctor = VIEW_CTORS[Object.prototype.toString.call(view)] ?? Uint8Array;
+  const name = objectTag(view).slice('[object '.length, -1);
+  const Ctor = Object.hasOwn(VIEW_CTORS, name) ? VIEW_CTORS[name] : Uint8Array;
   return new Ctor(sliced);
 }
 
-function cloneInternal<T>(value: T, seen: WeakMap<object, unknown>): T {
+function cloneInternal<T>(
+  value: T,
+  seen: WeakMap<object, unknown>,
+  state?: 'draft' | 'snapshot'
+): T {
   if (value === null || typeof value !== 'object') return value;
   const obj = value as object;
   if (seen.has(obj)) return seen.get(obj) as T;
@@ -136,14 +138,14 @@ function cloneInternal<T>(value: T, seen: WeakMap<object, unknown>): T {
   if (value instanceof Set) {
     const out = new Set<unknown>();
     seen.set(obj, out);
-    for (const item of value) out.add(cloneInternal(item, seen));
+    for (const item of value) out.add(cloneInternal(item, seen, state));
     return out as unknown as T;
   }
   if (value instanceof Map) {
     const out = new Map<unknown, unknown>();
     seen.set(obj, out);
     for (const [k, v] of value) {
-      out.set(cloneInternal(k, seen), cloneInternal(v, seen));
+      out.set(cloneInternal(k, seen, state), cloneInternal(v, seen, state));
     }
     return out as unknown as T;
   }
@@ -151,12 +153,20 @@ function cloneInternal<T>(value: T, seen: WeakMap<object, unknown>): T {
     const out = new Array<unknown>(value.length);
     seen.set(obj, out);
     for (let i = 0; i < value.length; i += 1) {
-      out[i] = cloneInternal(value[i], seen);
+      out[i] = cloneInternal(value[i], seen, state);
     }
+    if (state === 'snapshot') Object.freeze(out);
     return out as unknown as T;
   }
   const src = value as Record<string, unknown>;
   const isNullProto = Object.getPrototypeOf(src) === null;
+  if (
+    state &&
+    !isNullProto &&
+    Object.getPrototypeOf(src) !== Object.prototype
+  ) {
+    return value;
+  }
   const dst: Record<string, unknown> = isNullProto
     ? (Object.create(null) as Record<string, unknown>)
     : {};
@@ -165,10 +175,10 @@ function cloneInternal<T>(value: T, seen: WeakMap<object, unknown>): T {
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       continue;
     }
-    if (!isNullProto && !isSafeObjectKey(key)) continue;
-    dst[key] = cloneInternal(src[key], seen);
+    if (!state && !isNullProto && !isSafeObjectKey(key)) continue;
+    dst[key] = cloneInternal(src[key], seen, state);
   }
-  return dst as T;
+  return (state === 'snapshot' ? Object.freeze(dst) : dst) as T;
 }
 
 // Hermes-safe deep value clone preserving Date, RegExp, Set, Map, ArrayBuffer, typed arrays, null-proto, and cycles.
@@ -178,15 +188,62 @@ export function cloneValue<T>(value: T): T {
   return cloneInternal(value, new WeakMap<object, unknown>());
 }
 
+// Record IDs are opaque data, including names inherited from Object.prototype.
+// Keep property filtering for collection names and for fields inside each record.
+type Records = NonNullable<DocumentValue['records']>;
+export function cloneRecordSet(rows: Records[string]): Records[string] {
+  return (
+    rows &&
+    Object.fromEntries(
+      Object.entries(rows).map(([id, row]) => [id, cloneValue(row)])
+    )
+  );
+}
+
+export function cloneRecords(records: Records) {
+  const copy = createNullProtoRecord<(typeof records)[string]>();
+  for (const [name, rows] of Object.entries(records)) {
+    if (!isSafeObjectKey(name)) continue;
+    copy[name] = cloneRecordSet(rows);
+  }
+  return copy;
+}
+
+export function cloneDocument(doc: DocumentValue): DocumentValue {
+  if (!doc.records) return cloneValue(doc);
+  const { records, ...body } = doc;
+  return { ...cloneValue(body), records: cloneRecords(records) };
+}
+
+/** Preserve opaque plugin handles while copying mutable state containers. */
+export function cloneStateValue<T>(value: T, mode: 'draft' | 'snapshot'): T {
+  return cloneInternal(value, new WeakMap(), mode);
+}
+
 function sameBytes(a: ArrayBufferView, b: ArrayBufferView): boolean {
   if (a.byteLength !== b.byteLength) return false;
-  if (Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) {
+  if (objectTag(a) !== objectTag(b)) {
     return false;
   }
   const ua = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
   const ub = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
   for (let i = 0; i < ua.length; i += 1) {
     if (ua[i] !== ub[i]) return false;
+  }
+  return true;
+}
+
+function sameUnordered<T>(
+  left: Iterable<T>,
+  right: T[],
+  equal: (item: T, other: T) => boolean
+): boolean {
+  const matched = new Array<boolean>(right.length).fill(false);
+  for (const item of left) {
+    let i = 0;
+    while (i < right.length && (matched[i] || !equal(item, right[i]))) i += 1;
+    if (i === right.length) return false;
+    matched[i] = true;
   }
   return true;
 }
@@ -240,43 +297,20 @@ function sameInternal(
   const bSet = b instanceof Set;
   if (aSet || bSet) {
     if (!aSet || !bSet || a.size !== b.size) return false;
-    const bItems = [...b];
-    const matched = new Array<boolean>(bItems.length).fill(false);
-    for (const item of a) {
-      let found = false;
-      for (let i = 0; i < bItems.length; i += 1) {
-        if (!matched[i] && sameInternal(item, bItems[i], seen)) {
-          matched[i] = true;
-          found = true;
-          break;
-        }
-      }
-      if (!found) return false;
-    }
-    return true;
+    return sameUnordered(a, [...b], (item, other) =>
+      sameInternal(item, other, seen)
+    );
   }
   const aMap = a instanceof Map;
   const bMap = b instanceof Map;
   if (aMap || bMap) {
     if (!aMap || !bMap || a.size !== b.size) return false;
-    const bEntries = [...b.entries()];
-    const matched = new Array<boolean>(bEntries.length).fill(false);
-    for (const [k, v] of a) {
-      let found = false;
-      for (let i = 0; i < bEntries.length; i += 1) {
-        if (
-          !matched[i] &&
-          sameInternal(k, bEntries[i][0], seen) &&
-          sameInternal(v, bEntries[i][1], seen)
-        ) {
-          matched[i] = true;
-          found = true;
-          break;
-        }
-      }
-      if (!found) return false;
-    }
-    return true;
+    return sameUnordered(
+      a,
+      [...b.entries()],
+      ([k, v], other) =>
+        sameInternal(k, other[0], seen) && sameInternal(v, other[1], seen)
+    );
   }
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
@@ -308,11 +342,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
 
 /** Returns true when two node paths have identical indices. */
 export function pathEquals(a: Path, b: Path): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
+  return a.length === b.length && pathStartsWith(a, b);
 }
 
 /** Compares two node paths lexicographically (-1, 0, or 1). */
@@ -329,11 +359,9 @@ export function pathCompare(a: Path, b: Path): -1 | 0 | 1 {
 
 /** Returns true when the first path is a strict ancestor of the second. */
 export function pathIsAncestor(ancestor: Path, descendant: Path): boolean {
-  if (ancestor.length >= descendant.length) return false;
-  for (let i = 0; i < ancestor.length; i += 1) {
-    if (ancestor[i] !== descendant[i]) return false;
-  }
-  return true;
+  return (
+    ancestor.length < descendant.length && pathStartsWith(descendant, ancestor)
+  );
 }
 
 /** Returns true when a path begins with the given prefix. */
@@ -350,21 +378,20 @@ export function getNodeAt(
   children: readonly Descendant[],
   path: Path
 ): Descendant | null {
-  if (path.length === 0) return null;
-  const idx0 = path[0];
-  if (!Number.isInteger(idx0) || idx0 < 0 || idx0 >= children.length) {
-    return null;
-  }
-  let cur: Descendant | undefined = children[idx0];
-  for (let i = 1; i < path.length; i += 1) {
-    if (!cur || !isElementNode(cur)) return null;
-    const idx = path[i];
-    if (!Number.isInteger(idx) || idx < 0 || idx >= cur.children.length) {
+  let current: Descendant | undefined;
+  let nodes = children;
+  for (let i = 0; i < path.length; i += 1) {
+    const index = path[i];
+    if (!Number.isInteger(index) || index < 0 || index >= nodes.length) {
       return null;
     }
-    cur = cur.children[idx];
+    current = nodes[index];
+    if (i + 1 < path.length) {
+      if (!isElementNode(current)) return null;
+      nodes = current.children;
+    }
   }
-  return cur ?? null;
+  return current ?? null;
 }
 
 /** Returns the ElementNode at a path, or null when missing or not an element. */
@@ -502,4 +529,19 @@ function getPlainTextInternal(
 /** Extracts newline-delimited plain text from a list of descendant nodes. */
 export function getPlainText(nodes: readonly Descendant[]): string {
   return getPlainTextInternal(nodes, new WeakSet<object>());
+}
+
+/** Returns true when two text leaves have identical non-undefined mark entries. */
+export function hasSameLeafMarks(a: Descendant, b: Descendant): boolean {
+  if (!isTextNode(a) || !isTextNode(b)) return false;
+  let aCount = 0;
+  for (const k of Object.keys(a)) {
+    if (k === 'text' || a[k] === undefined) continue;
+    aCount += 1;
+    if (!Object.hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
+  }
+  for (const k of Object.keys(b)) {
+    if (k !== 'text' && b[k] !== undefined) aCount -= 1;
+  }
+  return aCount === 0;
 }

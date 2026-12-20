@@ -1,5 +1,4 @@
 import { cn } from 'cn';
-import { LockIcon } from 'lucide-react';
 import type { DropdownChipTone } from 'platejs/format-blocks';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
@@ -65,7 +64,14 @@ export function DropdownChipStatic(
         />
         {chip.selected?.label ?? formatDropdownChipText(chip)}
         {chip.locked && (
-          <LockIcon aria-label="Org preset" className="size-2.5 opacity-70" />
+          <span
+            aria-label="Org preset"
+            className="inline-flex flex-col items-center opacity-70"
+            role="img"
+          >
+            <span className="h-1 w-1.5 rounded-t-full border border-b-0 border-current" />
+            <span className="h-1.5 w-2.5 rounded-xs border border-current" />
+          </span>
         )}
       </span>
     </EditorElement>

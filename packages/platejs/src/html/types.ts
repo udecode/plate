@@ -224,6 +224,10 @@ export type HtmlApi = Readonly<{
     source: string,
     options?: HtmlEditorParseOptions
   ) => HtmlDocumentParseResult;
+  parseDocument: (
+    source: string,
+    options?: HtmlEditorParseOptions
+  ) => HtmlDocumentParseResult;
   parseSlice: (
     source: string,
     options?: HtmlEditorParseOptions

@@ -348,59 +348,10 @@ export const createBoardNode = (
 };
 
 export const getBoardMemberTypes = (editor: Editor): readonly string[] => {
-  const out = new Set<string>();
-  const boardEntry = editor.kit.pluginsByKey.get('board');
-  const rawTargets = (
-    boardEntry?.handle.spec as
-      | { readonly targetPlugins?: readonly unknown[] }
-      | undefined
-  )?.targetPlugins;
-
-  if (Array.isArray(rawTargets)) {
-    for (const target of rawTargets) {
-      if (typeof target === 'string') {
-        if (editor.kit.pluginsByKey.has(target)) out.add(target);
-      } else if (target && typeof target === 'object') {
-        const rec = target as {
-          readonly handle?: {
-            readonly key?: string;
-            readonly spec?: { readonly node?: { readonly type?: string } };
-          };
-          readonly key?: string;
-          readonly spec?: { readonly node?: { readonly type?: string } };
-        };
-        const key = rec.handle?.key ?? rec.key;
-        const entry = key ? editor.kit.pluginsByKey.get(key) : undefined;
-
-        if (entry) {
-          const type = entry.handle.spec.node?.type ?? entry.handle.key;
-
-          if (type) out.add(type);
-        }
-      }
-    }
-  }
-
-  for (const entry of editor.kit.pluginsOrdered) {
-    const spec = entry.handle.spec as {
-      readonly __isBoardShape?: boolean;
-      readonly node?: { readonly type?: string };
-    };
-    const type = spec.node?.type ?? entry.handle.key;
-
-    if (
-      spec.__isBoardShape ||
-      type === 'boardNote' ||
-      type === 'boardGeo' ||
-      type === 'boardText' ||
-      type === 'boardArrow' ||
-      type === 'boardFrame' ||
-      type === 'boardStroke' ||
-      type === 'boardImage'
-    ) {
-      out.add(type);
-    }
-  }
-
-  return [...out];
+  const board = editor.kit.pluginsByKey.get('board');
+  if (!board) return [];
+  return editor.plugin(board.handle).targetPlugins.flatMap(({ name }) => {
+    const entry = editor.kit.pluginsByKey.get(name);
+    return entry ? [editor.plugin(entry.handle).schema.type] : [];
+  });
 };

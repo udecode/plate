@@ -346,29 +346,26 @@ const defaultNonPrintingOptions: BaseNonPrintingPluginOptions = {};
 
 /** Headless plugin toggling visible non-printing whitespace and break marks. */
 export const BaseNonPrintingPlugin = definePlugin({
-  api: ({ state }) => ({
-    isEnabled: (): boolean => Boolean(state.get('enabled')),
-    setEnabled: (enabled: boolean): boolean => {
-      state.set('enabled', enabled);
+  api: ({ editor, state }) => {
+    const view = () => editor.plugin(BaseNonPrintingPlugin).viewStore;
+    const isEnabled = (): boolean =>
+      Boolean(view().get('enabled') ?? state.get('defaultEnabled'));
+    const setEnabled = (enabled: boolean): boolean => {
+      view().set({ enabled });
       return enabled;
-    },
-    toggle: (): boolean => {
-      const next = !state.get('enabled');
-      state.set('enabled', next);
-      return next;
-    },
+    };
+    return {
+      isEnabled,
+      setEnabled,
+      toggle: (): boolean => setEnabled(!isEnabled()),
+    };
+  },
+  commands: ({ editor }) => ({
+    setEnabled: (enabled: boolean): boolean =>
+      editor.plugin(BaseNonPrintingPlugin).api.setEnabled(enabled),
+    toggle: (): boolean => editor.plugin(BaseNonPrintingPlugin).api.toggle(),
   }),
-  commands: ({ state }) => ({
-    setEnabled: (enabled: boolean): boolean => {
-      state.set('enabled', enabled);
-      return enabled;
-    },
-    toggle: (): boolean => {
-      const next = !state.get('enabled');
-      state.set('enabled', next);
-      return next;
-    },
-  }),
+  initialViewState: (): NonPrintingViewState => ({ enabled: null }),
   decorate: {
     observe: ({
       editor,
@@ -377,14 +374,14 @@ export const BaseNonPrintingPlugin = definePlugin({
       readonly editor: Editor;
       readonly refresh: (opts?: unknown) => void;
     }) => {
-      const plugin = editor.plugin({ key: 'non_printing' }) as unknown as {
-        readonly installed?: boolean;
-        readonly state?: { readonly subscribe: (fn: () => void) => () => void };
+      const plugin = editor.plugin(BaseNonPrintingPlugin);
+      const sync = () => refresh({ nodeKeys: 'all' });
+      const stopView = plugin.viewStore.subscribe(sync);
+      const stopSymbols = plugin.state.subscribe(sync);
+      return () => {
+        stopView();
+        stopSymbols();
       };
-      if (!plugin?.installed || !plugin.state) return () => {};
-      return plugin.state.subscribe(() => {
-        refresh({ nodeKeys: 'all' });
-      });
     },
     read: ({
       editor,
@@ -393,16 +390,9 @@ export const BaseNonPrintingPlugin = definePlugin({
       readonly editor: Editor;
       readonly entry: readonly [Descendant, Path];
     }) => {
-      const plugin = editor.plugin({ key: 'non_printing' }) as unknown as {
-        readonly installed?: boolean;
-        readonly state?: { readonly get: (k: string) => unknown };
-      };
-      if (!plugin?.installed || !plugin.state?.get('enabled')) {
-        return EMPTY_DECORATIONS;
-      }
-      const symbols = resolveNonPrintingSymbols(
-        plugin.state.get('symbols') as Partial<NonPrintingSymbols> | undefined
-      );
+      const plugin = editor.plugin(BaseNonPrintingPlugin);
+      if (!plugin.api.isEnabled()) return EMPTY_DECORATIONS;
+      const symbols = resolveNonPrintingSymbols(plugin.state.get('symbols'));
       return collectNonPrintingEntryDecorations(editor, entry, symbols);
     },
     static: false,
@@ -416,12 +406,8 @@ export const BaseNonPrintingPlugin = definePlugin({
   options: defaultNonPrintingOptions,
   shortcuts: {
     toggle: {
-      handler: ({ editor }: { readonly editor: Editor }): boolean => {
-        const plugin = editor.plugin({ key: 'non_printing' }) as unknown as {
-          readonly api?: { readonly toggle?: () => boolean };
-        };
-        return Boolean(plugin?.api?.toggle?.());
-      },
+      handler: ({ editor }: { readonly editor: Editor }): boolean =>
+        editor.plugin(BaseNonPrintingPlugin).api.toggle(),
       keys: ['mod+shift+p', 'mod+shift+8'],
       readOnly: true,
     },

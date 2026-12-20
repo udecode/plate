@@ -1,3 +1,4 @@
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import {
   getInternalEditorRuntimeOwner,
   readShownPreview,
@@ -80,6 +81,7 @@ export const registerInkLayerHost = (
     modelEditor,
     ownerKeyOf(view),
     ownerKeyOf(modelEditor),
+    ...(EDITOR_INTERNALS.get(view)?.getViewScopeChain?.() ?? []),
   ]);
 
   if (host) {
@@ -120,7 +122,11 @@ export const registerInkLayerHost = (
 export const resolveInkHost = (editor: Editor): InkLayerHost => {
   const ownerKey = ownerKeyOf(editor);
   const registered =
-    pickConnectedHost(editor, editor, true) ??
+    pickConnectedHost(
+      EDITOR_INTERNALS.get(editor)?.getViewScopeChain?.().at(-1) ?? editor,
+      editor,
+      true
+    ) ??
     (editor === ownerKey ? pickConnectedHost(ownerKey, editor, false) : null);
 
   if (registered?.layer?.isConnected) {

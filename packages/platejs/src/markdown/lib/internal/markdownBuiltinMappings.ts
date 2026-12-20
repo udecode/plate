@@ -1,3 +1,14 @@
+import { getEditorPluginRuntime } from '../../../core/editor-plugins';
+import { isUnsafeStyleAttr } from '../../../core/html';
+import {
+  encodeParagraphStyle,
+  decodeParagraphStyle,
+  parseInlineStyleDecls,
+} from '../../../core/paragraph-style';
+import {
+  encodeReferenceComponent,
+  decodeReferenceComponent,
+} from '../../../core/reference-uri';
 import { decideInterchangeUrl, isScriptUrl } from '../../../interchange';
 import type {
   Blockquote,
@@ -55,7 +66,7 @@ const isValidReferenceString = (value: unknown): value is string =>
   !value.includes('\u0000');
 
 const normalizeReferenceQuote = (value: string): string =>
-  value.replace(/\s+/g, ' ').trim();
+  value.replace(/\r\n?/g, '\n');
 
 const decodeUriComponentSafe = (raw: string): string | null => {
   try {
@@ -487,6 +498,12 @@ const collectCustomPluginMappings = (
         formatEntries.push({ formats: rec });
       }
     };
+    const handle = host.kit.pluginsByKey.get(key)?.handle;
+    if (host.editor && handle) {
+      pushRawFormatEntry(
+        getEditorPluginRuntime(host.editor)?.extensionFormats(handle)
+      );
+    }
     pushRawFormatEntry(rawFormats);
 
     for (const fmtEntry of formatEntries) {
@@ -537,10 +554,11 @@ const collectCustomPluginMappings = (
             }
           | undefined
       )?.element?.properties;
-      const ownedPropertyKeys =
-        rawSchemaProps && typeof rawSchemaProps === 'object'
-          ? Object.keys(rawSchemaProps)
-          : [];
+      const ownedPropertyKeys = Object.keys({
+        ...host.kit.pluginsByKey.get(targetPlugin)?.handle.spec.node
+          ?.properties,
+        ...rawSchemaProps,
+      });
       const list = Array.isArray(rawMd) ? rawMd : [rawMd];
       const targetKind: 'element' | 'mark' = resolvedTargetType
         ? 'element'
@@ -614,6 +632,84 @@ export const collectPlateMarkdownMappings = (
       });
     }
   };
+
+  if (has('paragraphBorder') || has('paragraphShading')) {
+    const type = typeOf(PLUGINS.paragraph) ?? 'paragraph';
+    const owner = has('paragraphBorder')
+      ? 'paragraphBorder'
+      : 'paragraphShading';
+    pushElement(owner, type, ['paragraphBorder', 'paragraphShading'], {
+      tag: 'p',
+      priority: 20,
+      decode: ({ node, readTagAttributes, report, decode, caption }) => {
+        const { attributes, properties } = readTagAttributes();
+        const raw =
+          typeof attributes.style === 'string' ? attributes.style : undefined;
+        const between = attributes['data-border-between'] === 'true';
+        const stroke = attributes['data-paragraph-border'];
+        if (!raw && !between && !stroke) return undefined;
+        if (raw && isUnsafeStyleAttr(raw)) {
+          report({
+            key: 'paragraphShading',
+            message: 'Unsafe paragraph style was omitted.',
+            reason: 'invalid',
+          });
+        }
+        const style = decodeParagraphStyle(
+          parseInlineStyleDecls(raw),
+          host.pluginsByKey,
+          between,
+          typeof stroke === 'string' ? stroke : undefined
+        );
+        const children = caption(decode(node.children));
+        if (!children) return undefined;
+        return {
+          ...properties,
+          ...style,
+          type,
+          children: children.length ? [...children] : [{ text: '' }],
+        };
+      },
+      encode: ({ node, encodePhrasing, preserve }) => {
+        const { declarations, between, stroke } = encodeParagraphStyle(
+          node,
+          host.pluginsByKey
+        );
+        if (!declarations.length && !between) return undefined;
+        const attributes = [];
+        if (declarations.length) {
+          attributes.push({
+            type: 'mdxJsxAttribute' as const,
+            name: 'style',
+            value: declarations.join('; '),
+          });
+        }
+        if (between) {
+          attributes.push({
+            type: 'mdxJsxAttribute' as const,
+            name: 'data-border-between',
+            value: 'true',
+          });
+          if (stroke && !declarations.some((d) => d.startsWith('border-'))) {
+            attributes.push({
+              type: 'mdxJsxAttribute' as const,
+              name: 'data-paragraph-border',
+              value: stroke,
+            });
+          }
+        }
+        if (has('paragraphBorder')) preserve('paragraphBorder');
+        if (has('paragraphShading')) preserve('paragraphShading');
+        const children = encodePhrasing(node.children);
+        return {
+          type: 'mdxJsxFlowElement',
+          name: 'p',
+          attributes,
+          children: children.length ? [{ type: 'paragraph', children }] : [],
+        };
+      },
+    });
+  }
 
   if (has(PLUGINS.heading)) {
     const type = typeOf(PLUGINS.heading) ?? 'heading';
@@ -1081,7 +1177,32 @@ export const collectPlateMarkdownMappings = (
 
   if (has(PLUGINS.column)) {
     const type = typeOf(PLUGINS.column) ?? 'column';
-    pushElement(PLUGINS.column, type, ['width'], { tag: type });
+    pushElement(PLUGINS.column, type, ['width'], {
+      tag: type,
+      encode: ({ encodeFlow, encodeNodeAttributes, node }) => ({
+        attributes: encodeNodeAttributes(),
+        children: encodeFlow(node.children),
+        name: type,
+        type: 'mdxJsxFlowElement',
+      }),
+      decode: ({
+        decode,
+        isBlock,
+        isInline,
+        marks,
+        node,
+        readTagAttributes,
+        registry,
+      }) => ({
+        ...readTagAttributes().properties,
+        children: groupMarkdownInlineRuns(decode(node.children, marks), {
+          defaultEmpty: true,
+          isBlock: (child) => !isInline(child) && isBlock(child),
+          paragraphType: getMarkdownParagraphType(registry),
+        }),
+        type,
+      }),
+    });
   }
   if (has(PLUGINS.columnGroup)) {
     const type = typeOf(PLUGINS.columnGroup) ?? 'columnGroup';
@@ -1357,7 +1478,18 @@ export const collectPlateMarkdownMappings = (
     pushElement(
       PLUGINS.image,
       type,
-      ['url', 'width', 'alt', 'naturalHeight', 'title', 'align', 'caption'],
+      [
+        'url',
+        'width',
+        'alt',
+        'naturalHeight',
+        'title',
+        'align',
+        'caption',
+        'crop',
+        'wrap',
+        'wrapMargin',
+      ],
       [
         {
           decode: ({ node }) => ({
@@ -1773,12 +1905,12 @@ export const collectPlateMarkdownMappings = (
             const rawQuery =
               queryIndex === -1 ? undefined : beforeHash.slice(queryIndex + 1);
 
-            const ref = decodeUriComponentSafe(rawRef);
+            const ref = decodeReferenceComponent(rawRef);
             if (ref === null || !isValidReferenceString(ref)) return undefined;
 
             let blockId: string | undefined;
             if (rawFragment !== undefined && rawFragment.length > 0) {
-              const decodedFragment = decodeUriComponentSafe(rawFragment);
+              const decodedFragment = decodeReferenceComponent(rawFragment);
               if (decodedFragment === null) return undefined;
               if (isValidReferenceString(decodedFragment)) {
                 blockId = decodedFragment;
@@ -1799,8 +1931,8 @@ export const collectPlateMarkdownMappings = (
                 const eqIndex = pair.indexOf('=');
                 const rawKey = eqIndex === -1 ? pair : pair.slice(0, eqIndex);
                 const rawVal = eqIndex === -1 ? '' : pair.slice(eqIndex + 1);
-                const k = decodeUriComponentSafe(rawKey);
-                const v = decodeUriComponentSafe(rawVal);
+                const k = decodeReferenceComponent(rawKey);
+                const v = decodeReferenceComponent(rawVal);
                 if (k === null || v === null) return undefined;
                 switch (k) {
                   case 'root': {
@@ -1979,15 +2111,15 @@ export const collectPlateMarkdownMappings = (
             const params: string[] = [];
             if (node.root) {
               preserve('root');
-              params.push(`root=${encodeRefComponent(node.root)}`);
+              params.push(`root=${encodeReferenceComponent(node.root)}`);
             }
             if (node.revision) {
               preserve('revision');
-              params.push(`rev=${encodeRefComponent(node.revision)}`);
+              params.push(`rev=${encodeReferenceComponent(node.revision)}`);
             }
             if (node.heading) {
               preserve('heading');
-              params.push(`heading=${encodeRefComponent(node.heading)}`);
+              params.push(`heading=${encodeReferenceComponent(node.heading)}`);
             }
             if (node.embed) {
               preserve('embed');
@@ -1998,20 +2130,26 @@ export const collectPlateMarkdownMappings = (
               params.push('alias=1');
               if (node.label) {
                 preserve('label');
-                params.push(`label=${encodeRefComponent(node.label)}`);
+                params.push(`label=${encodeReferenceComponent(node.label)}`);
               }
             } else if (node.label) {
               preserve('label');
+              if (node.label === node.ref) {
+                params.push(`label=${encodeReferenceComponent(node.label)}`);
+              }
             }
             let title: string | undefined;
             if (node.quote) {
               preserve('quote');
-              title = node.quote;
+              const quote = normalizeReferenceQuote(node.quote);
+              if (quote.includes('\n')) {
+                params.push(`quote=${encodeReferenceComponent(quote)}`);
+              } else title = quote;
             }
-            const encodedRef = encodeRefComponent(node.ref);
+            const encodedRef = encodeReferenceComponent(node.ref);
             const query = params.length > 0 ? `?${params.join('&')}` : '';
             const fragment = node.blockId
-              ? `#${encodeRefComponent(node.blockId)}`
+              ? `#${encodeReferenceComponent(node.blockId)}`
               : '';
             if (node.blockId) preserve('blockId');
             const text = node.alias ?? node.label ?? node.ref;

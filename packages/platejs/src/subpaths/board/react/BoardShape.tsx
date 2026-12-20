@@ -176,8 +176,8 @@ const WRAPPER_STYLE: React.CSSProperties = {
   gridTemplateColumns: '100%',
   gridTemplateRows: '100%',
   margin: 0,
-  pointerEvents: 'none',
   position: 'absolute',
+  translate: '',
 };
 
 const rootStyle = (

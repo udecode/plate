@@ -14,7 +14,9 @@ import {
   type Selection,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { editOnly } from '../core/edit-only';
 import { getEditorRuntimePluginSlots } from '../core/editor-plugins';
+import { isObj, isString } from '../core/plugin-utils';
 import type {
   DOMSpec,
   HighlightRange,
@@ -308,6 +310,16 @@ export const PlateViewRenderersContext =
   /*#__PURE__*/
   React.createContext<PlateViewRenderersContextValue>({});
 
+export const ViewAttributesContext = createContext<ReadonlyMap<
+  NodeKey,
+  Record<string, unknown>
+> | null>(null);
+
+export const viewRangeDecorations = new WeakMap<
+  Editor,
+  NonNullable<DOMSpec['decorateTextLeaf']>
+>();
+
 export interface CompiledMarkSpan {
   readonly anchorOffset: number;
   readonly attrs?: Readonly<Record<string, string | undefined>>;
@@ -401,6 +413,7 @@ export function comparePoints(a: Point, b: Point): number {
 }
 
 export interface ContentRootSlotOptions {
+  readonly rootComponent?: typeof import('./cross-root-runtime').NestedContentRootSlot;
   readonly ariaLabel?: string;
   readonly autoFocus?: boolean;
   readonly className?: string;
@@ -461,7 +474,7 @@ export function readProjectedViewSelection(
   const raw = getViewSelectionBus().get(
     unwrapModelEditorForRootFocus(editor)
   )?.value;
-  if (!raw || typeof raw !== 'object') return null;
+  if (!isObj(raw)) return null;
   const rec = raw as {
     readonly anchor?: ProjectedViewSelectionEndpoint;
     readonly focus?: ProjectedViewSelectionEndpoint;
@@ -610,19 +623,24 @@ export const LAST_FOCUSED_ROOT_EDITABLE =
     Editor,
     { readonly editable: HTMLElement; readonly rootKey: string }
   >();
-let LAST_FOCUSED_MODEL_EDITOR: Editor | null = null;
+const LAST_FOCUSED_MODEL_EDITOR = new WeakMap<Document, Editor>();
 const LAST_FOCUSED_MODEL_EDITOR_LISTENERS =
   /*#__PURE__*/
   new Set<() => void>();
 
-export function getLastFocusedModelEditor(): Editor | null {
-  return LAST_FOCUSED_MODEL_EDITOR;
+export function getLastFocusedModelEditor(doc?: Document): Editor | null {
+  return doc ? (LAST_FOCUSED_MODEL_EDITOR.get(doc) ?? null) : null;
 }
 
-export function setLastFocusedModelEditor(editor: Editor | null): void {
+export function setLastFocusedModelEditor(
+  editor: Editor | null,
+  doc?: Document
+): void {
+  if (!doc) return;
   const model = editor ? unwrapModelEditorForRootFocus(editor) : null;
-  if (LAST_FOCUSED_MODEL_EDITOR === model) return;
-  LAST_FOCUSED_MODEL_EDITOR = model;
+  if (getLastFocusedModelEditor(doc) === model) return;
+  if (model) LAST_FOCUSED_MODEL_EDITOR.set(doc, model);
+  else LAST_FOCUSED_MODEL_EDITOR.delete(doc);
   for (const listener of LAST_FOCUSED_MODEL_EDITOR_LISTENERS) listener();
 }
 
@@ -679,7 +697,7 @@ export function recordFocusedRootEditable(
   } else {
     focusedContentRootCopyHook?.(model, rootKey, editable);
   }
-  setLastFocusedModelEditor(model);
+  setLastFocusedModelEditor(model, editable.ownerDocument);
 }
 
 export function saveRootSelection(
@@ -810,20 +828,7 @@ export function isInjectEntryDisabledInReadOnly(
   editor: Editor,
   pluginKey: string
 ): boolean {
-  const entry = editor.kit.pluginsByKey.get(pluginKey);
-  if (!entry) return false;
-  const optEditOnly = (
-    entry.options as { readonly editOnly?: unknown } | undefined
-  )?.editOnly;
-  const specEditOnly = (
-    entry.handle.spec as { readonly editOnly?: unknown } | undefined
-  )?.editOnly;
-  const editOnly = optEditOnly !== undefined ? optEditOnly : specEditOnly;
-  if (editOnly === true) return true;
-  if (editOnly && typeof editOnly === 'object') {
-    return (editOnly as { readonly inject?: unknown }).inject === true;
-  }
-  return false;
+  return editOnly(editor.kit.pluginsByKey.get(pluginKey), 'inject');
 }
 
 export function isSingleEmptyDefaultBlock(
@@ -831,19 +836,30 @@ export function isSingleEmptyDefaultBlock(
   root: string | undefined
 ): boolean {
   const children = editor.read.children(root);
-  const first = children.length === 1 ? children[0] : null;
+  let first = children.length === 1 ? children[0] : null;
+  while (
+    first &&
+    isElementNode(first) &&
+    first.children.length === 1 &&
+    isElementNode(first.children[0]) &&
+    !editor.kit.schema.isVoid(first.type) &&
+    !first.childRoots &&
+    !first.contentRoots &&
+    !first.childRoot
+  ) {
+    first = first.children[0];
+  }
   if (!first || !isElementNode(first) || editor.kit.schema.isVoid(first.type)) {
     return false;
   }
   const rec = first as Record<string, unknown>;
-  if (typeof rec.childRoot === 'string' && rec.childRoot) return false;
+  if (isString(rec.childRoot) && rec.childRoot) return false;
   for (const field of ['childRoots', 'contentRoots'] as const) {
     const map = rec[field];
     if (
-      map &&
-      typeof map === 'object' &&
+      isObj(map) &&
       !Array.isArray(map) &&
-      Object.values(map).some((v) => typeof v === 'string' && v)
+      Object.values(map).some((v) => isString(v) && v)
     ) {
       return false;
     }
@@ -889,15 +905,12 @@ export function isStaticSsrFallbackNode(node: ChildNode): boolean {
 export function isStruckAuthoredNode(
   n: Descendant | null | undefined
 ): boolean {
-  if (!n || typeof n !== 'object') return false;
+  if (!isObj(n)) return false;
   const raw = (n as Record<string, unknown>).authored;
   return (
     Array.isArray(raw) &&
     raw.some(
-      (m) =>
-        m &&
-        typeof m === 'object' &&
-        (m as { readonly kind?: unknown }).kind === 'delete'
+      (m) => isObj(m) && (m as { readonly kind?: unknown }).kind === 'delete'
     )
   );
 }
@@ -1032,6 +1045,30 @@ export const ElementContext =
   /*#__PURE__*/
   createContext<ElementContextValue | null>(null);
 
+export class MissingElementError extends Error {
+  override name = 'MissingElementError';
+}
+export const ElementIdentity = createContext<Pick<
+  ElementContextValue,
+  'nodeKey' | 'root'
+> | null>(null);
+
+export function ElementProvider({
+  value,
+  children,
+}: {
+  value: ElementContextValue;
+  children?: React.ReactNode;
+}) {
+  const { nodeKey, root } = value;
+  const identity = React.useMemo(() => ({ nodeKey, root }), [nodeKey, root]);
+  return React.createElement(
+    ElementIdentity.Provider,
+    { value: identity },
+    React.createElement(ElementContext.Provider, { value }, children)
+  );
+}
+
 export interface PortalViewDispatcher {
   readonly subscribeFocus: (listener: () => void) => () => void;
   readonly subscribeKey: (key: NodeKey, listener: () => void) => () => void;
@@ -1066,26 +1103,32 @@ export const TABLE_INLINE_CHILD_TYPES =
     )
   );
 
+type RenderElementDomSpec = (ctx: {
+  readonly editor: Editor;
+  readonly element: ElementNode;
+  readonly path: Path;
+}) => DOMElementSpecHint | null | undefined;
+
 export function getRenderElementDomSpecFn(
-  renderElement: ((props: any) => React.ReactNode) | undefined
-):
-  | ((ctx: {
-      readonly editor: Editor;
-      readonly element: ElementNode;
-      readonly path: Path;
-    }) => DOMElementSpecHint | null | undefined)
-  | null {
-  if (typeof renderElement !== 'function') return null;
-  const domSpecFn = (
-    renderElement as {
-      readonly domSpec?: (ctx: {
-        readonly editor: Editor;
-        readonly element: ElementNode;
-        readonly path: Path;
-      }) => DOMElementSpecHint | null | undefined;
-    }
-  ).domSpec;
-  return typeof domSpecFn === 'function' ? domSpecFn : null;
+  renderElement: unknown
+): RenderElementDomSpec | null {
+  if (!isValidReactComponent(renderElement)) return null;
+  const component = renderElement as {
+    readonly $$typeof?: symbol;
+    readonly domSpec?: RenderElementDomSpec | null;
+    readonly render?: unknown;
+    readonly type?: unknown;
+  };
+  if ('domSpec' in component) {
+    return typeof component.domSpec === 'function' ? component.domSpec : null;
+  }
+  if (component.$$typeof === Symbol.for('react.memo')) {
+    return getRenderElementDomSpecFn(component.type);
+  }
+  if (component.$$typeof === Symbol.for('react.forward_ref')) {
+    return getRenderElementDomSpecFn(component.render);
+  }
+  return null;
 }
 
 export function isValidReactComponent(
@@ -1114,12 +1157,16 @@ export interface NodeWrapperDescriptor {
 
 export function collectNodeWrapperDescriptors(
   editor: Editor,
-  slotName: 'wrapNode' | 'wrapNodeChildren'
+  slotName: 'wrapNode' | 'wrapNodeChildren',
+  readOnly = editor.read.view.isReadOnly()
 ): readonly NodeWrapperDescriptor[] {
   const out: NodeWrapperDescriptor[] = [];
   const seen = new Set<unknown>();
   const addRaw = (raw: unknown, pluginKey: string) => {
     if (!raw) return;
+    if (readOnly && editOnly(editor.kit.pluginsByKey.get(pluginKey), 'slots')) {
+      return;
+    }
     const isDirect = isValidReactComponent(raw);
     const comp = isDirect
       ? raw
@@ -1225,53 +1272,12 @@ export function clearAttrs(el: Element, names: readonly string[]): void {
   for (const name of names) syncAttr(el, name, null);
 }
 
-function somePluginRawSchema(
-  editor: Editor,
-  pred: (rawSchema: Record<string, unknown>) => boolean
-): boolean {
-  for (const entry of editor.kit.pluginsOrdered) {
-    const rawSchema = entry.handle.spec.schema as
-      | Record<string, unknown>
-      | undefined;
-    if (rawSchema && typeof rawSchema === 'object' && pred(rawSchema)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function hasUnknownPreservePolicy(editor: Editor): boolean {
-  const schemaRec = editor.kit.schema as Record<string, unknown> | undefined;
-  const schemaConfig = (editor.kit as unknown as Record<string, unknown>)
-    .schemaConfig as Record<string, unknown> | undefined;
-  return (
-    schemaRec?.unknown === 'preserve' ||
-    schemaConfig?.unknown === 'preserve' ||
-    somePluginRawSchema(editor, (s) => s.unknown === 'preserve')
-  );
-}
-
-function isDeclaredSchemaElement(editor: Editor, type: string): boolean {
-  return (
-    Boolean(editor.kit.schema.element(type)) ||
-    somePluginRawSchema(
-      editor,
-      (s) =>
-        Boolean(s.elements) &&
-        typeof s.elements === 'object' &&
-        Object.hasOwn(s.elements as object, type)
-    )
-  );
-}
-
 export function isUnknownPreservedElement(
   editor: Editor,
   el: ElementNode
 ): boolean {
-  return (
-    hasUnknownPreservePolicy(editor) &&
-    !isDeclaredSchemaElement(editor, el.type)
-  );
+  const { schema } = editor.kit;
+  return schema.unknown === 'preserve' && !schema.nodes.has(el.type);
 }
 
 const VOID_HISTORY_TEXT_INPUT_TYPES =
@@ -1284,9 +1290,7 @@ export function isNativeTextControlElement(el: HTMLElement): boolean {
   if (tag === 'INPUT') {
     const rawType = (el as HTMLInputElement).type;
     const type =
-      typeof rawType === 'string' && rawType.length > 0
-        ? rawType.toLowerCase()
-        : 'text';
+      isString(rawType) && rawType.length > 0 ? rawType.toLowerCase() : 'text';
     return VOID_HISTORY_TEXT_INPUT_TYPES.has(type);
   }
   return false;
@@ -1297,32 +1301,8 @@ export function isSetContentRootSlot(
   ownerType: string,
   slotName: string
 ): boolean {
-  const isSlotSet = (cr: unknown): boolean =>
-    Boolean(
-      cr &&
-      typeof cr === 'object' &&
-      !Array.isArray(cr) &&
-      (
-        cr as Record<
-          string,
-          { readonly structure?: { readonly kind?: unknown } }
-        >
-      )[slotName]?.structure?.kind === 'set'
-    );
-  return (
-    isSlotSet(editor.kit.schema.element(ownerType)?.contentRoots) ||
-    isSlotSet(editor.kit.schema.getElementContentRoots?.(ownerType)) ||
-    somePluginRawSchema(editor, (s) => {
-      const els = s.elements as
-        | Record<string, { readonly contentRoots?: unknown }>
-        | undefined;
-      return Boolean(
-        els &&
-        Object.hasOwn(els, ownerType) &&
-        isSlotSet(els[ownerType]?.contentRoots)
-      );
-    })
-  );
+  const slot = editor.kit.schema.getElementContentRoots(ownerType)[slotName];
+  return isObj(slot) && isObj(slot.structure) && slot.structure.kind === 'set';
 }
 
 export function matchesInjectTargetPlugin(
@@ -1331,7 +1311,7 @@ export function matchesInjectTargetPlugin(
 ): boolean {
   if (!Array.isArray(targetPlugins) || targetPlugins.length === 0) return true;
   return targetPlugins.some((target) => {
-    if (typeof target === 'string') return target === nodeType;
+    if (isString(target)) return target === nodeType;
     if (target && typeof target === 'object') {
       const rec = target as {
         readonly key?: unknown;

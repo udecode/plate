@@ -27,6 +27,7 @@ import {
   getEditorViewAuthored,
   isEditorViewProposeOnly,
 } from '../../core/editor-view';
+import { getActiveViewCaretActor } from '../../core/view-carets';
 
 export { ElementApi, NodeApi, PathApi, RangeApi, TextApi };
 
@@ -123,10 +124,13 @@ export const getActiveEditorUpdateId = (
   _editor: RuntimeAnyEditor
 ): string | undefined => undefined;
 
+const inkActor = (editor: RuntimeAnyEditor) =>
+  editor === getInternalEditorRuntimeOwner(editor)
+    ? getActiveViewCaretActor(editor)
+    : editor;
+
 export const readEditorAuthor = (editor: RuntimeAnyEditor): string =>
-  (typeof editor.userId === 'string' && editor.userId.length > 0
-    ? editor.userId
-    : undefined) ?? 'local';
+  inkActor(editor).userId || 'local';
 
 export const getInternalEditorRuntimeOwner = (
   editor: RuntimeAnyEditor
@@ -232,11 +236,7 @@ export const readCommitPaths = (
   const out: Path[] = [];
 
   for (const step of commit.steps ?? []) {
-    if (
-      'root' in step &&
-      step.root !== root &&
-      !(root === 'main' && step.root === undefined)
-    ) {
+    if ((('root' in step && step.root) || 'main') !== (root || 'main')) {
       continue;
     }
     if (
@@ -284,10 +284,13 @@ function findElementByIdInNodes(
 
 export const readShownDocument = (
   editor: RuntimeAnyEditor
-): EditorDocumentValue =>
-  isInStoredAuthoredRead(editor)
-    ? getRawDocumentValue(getInternalEditorRuntimeOwner(editor))
-    : editor.read.value();
+): EditorDocumentValue | undefined => {
+  if (isInStoredAuthoredRead(editor)) return undefined;
+  const shown = editor.read.value();
+  return shown === getRawDocumentValue(getInternalEditorRuntimeOwner(editor))
+    ? undefined
+    : shown;
+};
 
 export const readShownRecords = (
   editor: RuntimeAnyEditor
@@ -310,7 +313,13 @@ export const readShownElementById = (
   if (isInStoredAuthoredRead(editor)) {
     const owner = getInternalEditorRuntimeOwner(editor);
     const rawDoc = getRawDocumentValue(owner);
-    const hit = findElementByIdInNodes(rawDoc.children, id);
+    let hit = findElementByIdInNodes(rawDoc.children, id);
+    if (!hit) {
+      for (const nodes of Object.values(rawDoc.roots ?? {})) {
+        hit = findElementByIdInNodes(nodes, id);
+        if (hit) break;
+      }
+    }
     if (!hit) return undefined;
     const shown = editor.read.nodes.byId(id);
     const key =
@@ -322,7 +331,13 @@ export const readShownElementById = (
       path: hit.path,
     };
   }
-  const found = editor.read.nodes.byId(id);
+  let found = editor.read.nodes.byId(id);
+  if (!found) {
+    for (const root of Object.keys(editor.read.value().roots ?? {})) {
+      found = editor.read.nodes.byId(id, root);
+      if (found) break;
+    }
+  }
 
   if (!found || !isElementNode(found.node)) return undefined;
 
@@ -364,7 +379,7 @@ export const readShownPreview = (
 
 export const isProposeOnlyView = (editor: RuntimeAnyEditor): boolean => {
   try {
-    return isEditorViewProposeOnly(editor);
+    return isEditorViewProposeOnly(inkActor(editor));
   } catch {
     return false;
   }

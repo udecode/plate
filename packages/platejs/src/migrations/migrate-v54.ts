@@ -1,5 +1,4 @@
 import {
-  cloneValue,
   type Descendant,
   type DocumentValue,
   ElementApi,
@@ -21,7 +20,10 @@ import type {
   DocumentMigrationStepResult,
   DocumentMigrationTarget,
 } from './document-migrations';
-import { getDocumentMigrationAuthoredCapability } from './documentMigrationAuthored.internal';
+import {
+  getDocumentMigrationAuthoredCapability,
+  registerDocumentMigrationAuthoredCapability,
+} from './documentMigrationAuthored.internal';
 import {
   historicalSelectionGeometry,
   landSelectionMarks,
@@ -53,12 +55,7 @@ import {
   readDocumentRootChildren,
   type StructuralDocumentChange,
 } from './migration-schema.internal';
-import {
-  applyV4ChangeJsonToDocument,
-  applyV4StepsToDocument,
-  type V4ChangeJson,
-  type V4Step,
-} from './v4-lowering';
+import { replayPendingV4, type V4ChangeJson, type V4Step } from './v4-lowering';
 
 type PlateV54Shape = Readonly<{
   document: DocumentValue;
@@ -297,27 +294,6 @@ export const migrateV54: DocumentMigration &
 
   const baseDoc: DocumentValue = input.document;
   const v4Input = input as MigrateV54Input;
-  const applyPendingV4 = (doc: DocumentValue): DocumentValue => {
-    if (
-      !v4Input.pendingChanges &&
-      (!v4Input.pendingSteps || v4Input.pendingSteps.length === 0)
-    ) {
-      return doc;
-    }
-    let replayed: DocumentValue = cloneValue(doc);
-
-    if (v4Input.pendingChanges) {
-      for (const change of v4Input.pendingChanges) {
-        replayed = applyV4ChangeJsonToDocument(replayed, change);
-      }
-    }
-    if (v4Input.pendingSteps && v4Input.pendingSteps.length > 0) {
-      replayed = applyV4StepsToDocument(replayed, v4Input.pendingSteps);
-    }
-
-    return replayed;
-  };
-
   let target: DocumentMigrationTarget;
   let schema: CompiledMigrationSchema;
 
@@ -338,6 +314,9 @@ export const migrateV54: DocumentMigration &
     });
     target = Object.freeze({ schema });
     registerMigrationBindings(target, schema.modelBindings, schema);
+    if (schema.hasAuthored) {
+      registerDocumentMigrationAuthoredCapability(target, schema);
+    }
   } else {
     const standalone = getDefaultStandaloneTarget();
 
@@ -353,69 +332,72 @@ export const migrateV54: DocumentMigration &
   const shapedSource = shapeDocument(stageContext, source);
   const { stages } = shapedSource;
 
-  const mapThroughStages = (
-    document: DocumentValue,
+  const finish = (
+    base: DocumentValue,
     toDocument?: (
       selection: Selection,
       association: StageAssociation
     ) => Selection | null
-  ): Pick<DocumentMigrationStepResult, 'mapRanges' | 'mapSelection'> => ({
-    mapRanges: ({ ranges }) =>
-      ranges.map((range) => {
-        let current: Range | null = range;
+  ): DocumentMigrationStepResult => {
+    const { document, map } = replayPendingV4(
+      base,
+      v4Input.pendingChanges,
+      v4Input.pendingSteps
+    );
+    const result: DocumentMigrationStepResult = {
+      document,
+      mapRanges: ({ ranges }) =>
+        ranges.map((range) => {
+          let current: Range | null = range;
+
+          for (const stage of stages) {
+            if (!current) return null;
+            current = stage.mapRange ? stage.mapRange(current) : current;
+          }
+          if (!current) return null;
+          const selection = { ...current, kind: 'text' as const };
+          const mapped = map(
+            toDocument ? toDocument(selection, 'inward') : selection,
+            true
+          );
+
+          return RangeApi.isRange(mapped)
+            ? { anchor: mapped.anchor, focus: mapped.focus }
+            : null;
+        }),
+      mapSelection: ({ selection: original }) => {
+        const selection = historicalSelectionGeometry(original);
+        let current: Selection | null = selection;
 
         for (const stage of stages) {
-          if (!current) return null;
-          current = stage.mapRange ? stage.mapRange(current) : current;
+          if (!current) break;
+          current = stage.mapSelection ? stage.mapSelection(current) : current;
         }
-        if (!current) return null;
-        if (!toDocument) return current;
-
-        const mapped = toDocument(
-          { ...current, kind: 'text' as const },
-          'inward'
+        const mapped = map(
+          current && toDocument ? toDocument(current, 'backward') : current,
+          false
         );
+        const marks = retainedSelectionMarks(target, original);
+        const unmoved =
+          mapped === selection ||
+          (RangeApi.isRange(mapped) &&
+            RangeApi.isRange(selection) &&
+            RangeApi.equals(mapped, selection));
 
-        return RangeApi.isRange(mapped)
-          ? { anchor: mapped.anchor, focus: mapped.focus }
-          : null;
-      }),
-    mapSelection: ({ selection: original }) => {
-      const selection = historicalSelectionGeometry(original);
-      let current: Selection | null = selection;
+        if (unmoved) {
+          return isTextSelection(original) && marks !== original.marks
+            ? { ...original, marks }
+            : original;
+        }
 
-      for (const stage of stages) {
-        if (!current) break;
-        current = stage.mapSelection ? stage.mapSelection(current) : current;
-      }
-      const mapped =
-        current && toDocument ? toDocument(current, 'backward') : current;
-      const marks = retainedSelectionMarks(target, original);
-      const unmoved =
-        mapped === selection ||
-        (RangeApi.isRange(mapped) &&
-          RangeApi.isRange(selection) &&
-          RangeApi.equals(mapped, selection));
-
-      if (unmoved) {
-        return isTextSelection(original) && marks !== original.marks
-          ? { ...original, marks }
-          : original;
-      }
-
-      return landSelectionMarks(schema, mapped, marks, document);
-    },
-  });
+        return landSelectionMarks(schema, mapped, marks, document);
+      },
+    };
+    return Object.freeze(result);
+  };
 
   if (!legacy) {
-    const document = applyPendingV4(
-      assignPlateV54ListIdentity(target, shapedSource.document)
-    );
-
-    return Object.freeze({
-      document,
-      ...mapThroughStages(document),
-    });
+    return finish(assignPlateV54ListIdentity(target, shapedSource.document));
   }
 
   // Asserts the target installs the authored plugin, whose schema keeps marks.
@@ -447,11 +429,8 @@ export const migrateV54: DocumentMigration &
     );
   }
 
-  return Object.freeze({
+  return finish(
     document,
-    ...mapThroughStages(
-      document,
-      createStageMapper(schema, shapedSource.document, document)
-    ),
-  });
+    createStageMapper(schema, shapedSource.document, document)
+  );
 };

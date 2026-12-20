@@ -1450,9 +1450,7 @@ export function FindToolbarButton(
 function MountedFindToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
 ) {
-  const editor = useEditor();
-  const presentation = React.useContext(FindPresentationContext);
-  const barEditor = presentation?.editor ?? editor;
+  const { editor: barEditor } = useFindPresentation();
   const open = useViewStore(
     barEditor,
     FindBarPlugin,
@@ -2053,14 +2051,25 @@ function FindBar({
   );
 }
 
-function FindRootContextProvider({ children }: { children: React.ReactNode }) {
+const findPresentations = new WeakMap<
+  object,
+  NonNullable<React.ContextType<typeof FindPresentationContext>>
+>();
+
+function useFindPresentation() {
   const editor = useEditor();
-  const parentPresentation = React.useContext(FindPresentationContext);
-  const [editables] = React.useState(() => new Map<string, HTMLElement>());
-  const presentation = React.useMemo(
-    () => parentPresentation ?? { editables, editor },
-    [editables, editor, parentPresentation]
-  );
+  const { presentation } = useEditorRootAreas(editor);
+  const key = presentation ?? editor;
+  let current = findPresentations.get(key);
+  if (!current) {
+    current = { editables: new Map(), editor };
+    findPresentations.set(key, current);
+  }
+  return current;
+}
+
+function FindRootContextProvider({ children }: { children: React.ReactNode }) {
+  const presentation = useFindPresentation();
   const barEditor = presentation.editor;
   const commands = React.useMemo<FindContextValue>(
     () => ({

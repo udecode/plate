@@ -54,15 +54,18 @@ export class PostgresSyncLogStore {
     this.dedupLookback = Math.max(0, Math.floor(dedupLookback));
   }
 
-  async append(roomId: string, envelope: WireEnvelopeV4): Promise<void> {
+  async append(
+    roomId: string,
+    envelope: WireEnvelopeV4 & { readonly revision: number }
+  ): Promise<void> {
+    if (!Number.isSafeInteger(envelope.revision) || envelope.revision <= 0) {
+      throw new Error(
+        'Expected a positive safe integer revision for a committed envelope.'
+      );
+    }
     await this.db.query(
       `INSERT INTO ${this.table} (room_id, revision, actor_id, payload) VALUES ($1, $2, $3, $4)`,
-      [
-        roomId,
-        envelope.revision ?? 0,
-        envelope.actorId,
-        JSON.stringify(envelope),
-      ]
+      [roomId, envelope.revision, envelope.actorId, JSON.stringify(envelope)]
     );
   }
 

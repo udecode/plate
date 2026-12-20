@@ -75,6 +75,7 @@ export type WordDroppedFeature =
   | 'subscript'
   | 'superscript'
   | 'text-color'
+  | 'text-direction'
   | 'underline';
 
 type WordColor =

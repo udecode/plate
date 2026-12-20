@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { createKit } from '../../../core';
 import { BaseBoardPlugin } from '../../../features/board';
 import {
   arrowEndsOf,
@@ -807,31 +808,6 @@ const measuredTextSize = (
   };
 };
 
-const collectKitTypes = (kit: readonly BasePluginInput[]): Set<string> => {
-  const types = new Set<string>();
-
-  for (const item of kit) {
-    if (!item || typeof item !== 'object') continue;
-    const rec = item as {
-      readonly key?: string;
-      readonly node?: { readonly type?: string };
-      readonly render?: { readonly node?: unknown };
-      readonly spec?: { readonly node?: { readonly type?: string } };
-      readonly component?: unknown;
-    };
-    const hasRenderer =
-      typeof rec.component === 'function' ||
-      typeof rec.render?.node === 'function';
-
-    if (!hasRenderer) continue;
-    const type = rec.spec?.node?.type ?? rec.node?.type ?? rec.key;
-
-    if (typeof type === 'string') types.add(type);
-  }
-
-  return types;
-};
-
 export const drawBoardPicture = async (
   view: Pick<BoardView, 'pictureSource'>,
   selected: readonly string[],
@@ -849,7 +825,7 @@ export const drawBoardPicture = async (
     ...(projection ? { projection } : {}),
   });
   const shapes = createEditorView(picture, { root });
-  const kitTypes = collectKitTypes(kit);
+  const presentation = createKit(kit);
   const missing = new Map<string, Set<string>>();
   const types = boardTypesOf(picture);
   const arrowType = types.arrow();
@@ -945,11 +921,20 @@ export const drawBoardPicture = async (
     if (id) nodesById.set(id, node);
   }
 
-  // Flag editor plugins that have React components but no static renderer in `kit`.
-  if (kitTypes.size > 0 && editor.kit.components) {
-    for (const [elType] of editor.kit.components.entries()) {
-      if (!kitTypes.has(elType) && elType !== 'p') {
-        missing.set(elType, new Set(['node']));
+  for (const [key] of editor.kit.components) {
+    if (presentation.components.has(key)) continue;
+    const plugin = editor.kit.pluginsByKey.get(key);
+    const type = plugin?.handle.spec.node?.type ?? key;
+    missing.set(type, new Set(['node']));
+  }
+  for (const name of ['afterNodeChildren', 'wrapNodeChildren']) {
+    for (const slot of editor.kit.slots.get(name) ?? []) {
+      if (
+        !presentation.slots
+          .get(name)
+          ?.some((peer) => peer.pluginKey === slot.pluginKey)
+      ) {
+        missing.set(slot.pluginKey, new Set(['slots']));
       }
     }
   }

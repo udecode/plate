@@ -1722,7 +1722,7 @@ export function applyDeckLayoutPlan(
   });
   const blocks = compileSlidePlanToPlateBlocks(plan, { allowLiveBlock });
 
-  if (blocks.length === 0) {
+  if (!blocks.length || !ElementApi.isElementList(blocks)) {
     return {
       appliedMode: options.mode ?? 'propose',
       blockCount: 0,

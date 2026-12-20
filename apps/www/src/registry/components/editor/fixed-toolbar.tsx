@@ -2,7 +2,13 @@
 
 import { cn } from 'cn';
 import { MoreHorizontalIcon } from 'lucide-react';
-import { useComposedRef, useIsomorphicLayoutEffect } from 'platejs/react';
+import {
+  type Editor,
+  useComposedRef,
+  useIsomorphicLayoutEffect,
+  useOptionalEditor,
+  useRootEditor,
+} from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -58,6 +64,14 @@ function syncObserved(
       resizeObserver.unobserve(target);
     }
   }
+}
+
+export const FixedToolbarPage = React.createContext<Editor | null>(null);
+
+function FixedToolbarScope({ children }: React.PropsWithChildren) {
+  const page = useRootEditor();
+
+  return <FixedToolbarPage value={page}>{children}</FixedToolbarPage>;
 }
 
 export function FixedToolbar({
@@ -306,7 +320,8 @@ export function FixedToolbar({
     };
   }, [layout, overflowContainer]);
 
-  return (
+  const editor = useOptionalEditor();
+  const content = (
     // z-50 keeps the toolbar above Base UI modal menu backdrops so touch swipes reach it while staying below Find's z-60.
     <Toolbar
       data-editor-keep-selection-visible=""
@@ -383,4 +398,6 @@ export function FixedToolbar({
       )}
     </Toolbar>
   );
+
+  return editor ? <FixedToolbarScope>{content}</FixedToolbarScope> : content;
 }

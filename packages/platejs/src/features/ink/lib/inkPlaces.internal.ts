@@ -363,21 +363,26 @@ export const advanceInkPlaces = (
   }
 
   const moved = changed.hasAny('structure') || changed.hasAny('properties');
-  const dirty: string[] = moved
-    ? [...places.blocks.keys()]
-    : [
-        ...new Set(
-          readCommitNodeKeys(commit).flatMap((key) => {
-            const block = places.blockOfKey.get(key);
-
-            return block === undefined ? [] : [block];
-          })
-        ),
-      ];
+  const dirty = new Set(moved ? places.blocks.keys() : []);
+  if (!moved) {
+    const trackKey = (key: NodeKey) => {
+      const block = places.blockOfKey.get(key);
+      if (block !== undefined) dirty.add(block);
+    };
+    for (const key of readCommitNodeKeys(commit)) trackKey(key);
+    // Text steps can name only the leaf. The placement index keys its block.
+    for (const step of commit.steps) {
+      if (step.kind !== 'spliceText' && step.kind !== 'setLeafMarks') continue;
+      for (let depth = 1; depth < step.path.length; depth++) {
+        const key = editor.read.key(step.path.slice(0, depth), step.root);
+        if (key) trackKey(key);
+      }
+    }
+  }
 
   let anyBlockChanged = false;
 
-  if (dirty.length > 0) {
+  if (dirty.size > 0) {
     withStoredAuthoredRead(editor, () => {
       for (const blockId of dirty) {
         const entry = places.blocks.get(blockId);

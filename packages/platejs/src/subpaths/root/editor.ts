@@ -1,25 +1,38 @@
 import {
   type AnyPlugin,
-  type CapabilitySlot,
   type CompiledSchema,
   createEditor as _createCoreEditor,
   createKit as _createCoreKit,
   definePlugin as _defineCorePlugin,
   type Descendant,
   type DocumentValue,
+  EditorSchemaValidationError,
   type Editor,
-  type ElementNode,
+  type Point,
   getNodeAtDoc,
-  HOOK_INTERCEPT_TX,
+  isTextNode,
   isElementNode,
-  mapPath,
-  type Path,
-  pathStartsWith,
+  SelectionApi,
   type Selection as CoreSelection,
   setEditorReadOnly,
+  runNormalizedCommandMiddleware,
   type Transaction,
 } from '../../core';
+import { assertAuthoringKit } from '../../core/authoring-kit';
+import { isSnapshotReader } from '../../core/chunk-list';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { getEditorPluginRuntime } from '../../core/editor-plugins';
+import { elementIdServices } from '../../core/element-ids';
+import {
+  assertEnvelopeSchema,
+  isStoredSchemaIdentity,
+} from '../../core/persistence';
+import {
+  isPlainRecord,
+  isSafeStructuredValue,
+  isValidSelectionValue,
+} from '../../core/step-validate';
+import { getActiveViewCaretActor } from '../../core/view-carets';
 import {
   type HistoryOptions,
   HistoryPlugin as _HistoryPlugin,
@@ -35,87 +48,175 @@ export {
 } from '../../core';
 export { HistoryPlugin } from '../../history';
 
-const DEFAULT_PARAGRAPH = () => [
-  { children: [{ text: '' }], type: 'paragraph' },
-];
-
-const validateSharedStateRecords = (doc: unknown): void => {
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return;
-  const { records } = doc as Readonly<Record<string, unknown>>;
-  if (!records || typeof records !== 'object' || Array.isArray(records)) return;
-  const sharedState = (records as Readonly<Record<string, unknown>>)[
-    'shared-state'
-  ];
-  if (sharedState === undefined) return;
-  if (
-    !sharedState ||
-    typeof sharedState !== 'object' ||
-    Array.isArray(sharedState)
+function initialChildren(kit: ReturnType<typeof _createCoreKit>) {
+  const root = kit.schemaConfig?.root;
+  const count = kit.schema.rootMin ?? 1;
+  const rule = isPlainRecord(root) ? root : {};
+  const seed = isPlainRecord(rule.default) ? rule.default : {};
+  let { allowed } = rule;
+  while (
+    isPlainRecord(allowed) &&
+    allowed.kind === 'not' &&
+    isPlainRecord(allowed.rule) &&
+    allowed.rule.kind === 'not'
   ) {
-    throw new Error('Invalid records["shared-state"] map.');
+    allowed = allowed.rule.rule;
   }
-  for (const [key, entry] of Object.entries(
-    sharedState as Readonly<Record<string, unknown>>
-  )) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      throw new Error(
-        `Invalid records["shared-state"]["${key}"] register entry.`
-      );
-    }
-    const rec = entry as Readonly<Record<string, unknown>>;
-    if ('encoded' in rec) {
-      throw new Error(
-        `Retired encoded register shape in records["shared-state"]["${key}"].`
-      );
-    }
-    if (
-      !('value' in rec) ||
-      ('writeId' in rec &&
-        (typeof rec.writeId !== 'string' || rec.writeId.trim().length === 0))
-    ) {
-      throw new Error(
-        `Malformed register in records["shared-state"]["${key}"]: expected value and valid writeId.`
-      );
-    }
-  }
-};
+  const target =
+    seed.type ??
+    (isPlainRecord(allowed)
+      ? (allowed.type ??
+        (Array.isArray(allowed.types) ? allowed.types[0] : undefined))
+      : undefined);
+  const type =
+    typeof target === 'string'
+      ? (kit.pluginsByKey.get(target)?.elementType ?? target)
+      : 'paragraph';
+  const prefix = kit.schema.rootConstraint?.prefix ?? [];
+  return Array.from({ length: count }, (_, index) => {
+    const slot = prefix[index];
+    return kit.schema.create(
+      slot?.type ?? type,
+      slot?.properties ??
+        (isPlainRecord(seed.properties) ? seed.properties : {})
+    );
+  });
+}
 
-const assertInitialEnvelopeSchemaMatches = (
-  rawInit: unknown,
-  targetSchema: import('../../core').SchemaIdentityConfig | undefined
-): void => {
-  if (!rawInit || typeof rawInit !== 'object' || Array.isArray(rawInit)) return;
-  const rec = rawInit as Readonly<Record<string, unknown>>;
-  if (!('document' in rec) || !('schema' in rec)) return;
-  const rawSchema = rec.schema as Readonly<Record<string, unknown>> | undefined;
-  if (!rawSchema || typeof rawSchema !== 'object') return;
-  if (!targetSchema) return;
-  if (
-    rawSchema.kind === 'named' &&
-    (rawSchema.id !== targetSchema.id ||
-      rawSchema.version !== targetSchema.version)
+function checkInitialFields(input: unknown) {
+  if (!isPlainRecord(input)) return;
+  if ('children' in input) {
+    for (const [key, descriptor] of Object.entries(
+      Object.getOwnPropertyDescriptors(input)
+    )) {
+      if (
+        key === 'children' &&
+        descriptor.enumerable &&
+        isSnapshotReader(descriptor.get)
+      ) {
+        continue;
+      }
+      if (
+        key === 'metadata' &&
+        !descriptor.enumerable &&
+        'value' in descriptor &&
+        descriptor.value !== undefined &&
+        descriptor.value ===
+          Object.getOwnPropertyDescriptor(input, 'meta')?.value
+      ) {
+        continue;
+      }
+      if (!descriptor.enumerable || !('value' in descriptor)) {
+        throw new TypeError(
+          'Plate initialValue must encode to JSON-compatible data.'
+        );
+      }
+      if (key === 'selection') {
+        throw new TypeError(
+          'Plate initialValue field "selection" is not supported. Pass the initialSelection option instead.'
+        );
+      }
+      if (key === 'document') {
+        throw new TypeError(
+          'Plate initialValue field "document" is not supported.'
+        );
+      }
+    }
+  } else if (
+    'document' in input &&
+    'schema' in input &&
+    !isStoredSchemaIdentity(input.schema)
   ) {
-    throw new Error(
-      `Schema mismatch: persisted document schema (${String(rawSchema.id)}@${String(rawSchema.version)}) does not match editor schema (${targetSchema.id}@${targetSchema.version}).`
+    throw new TypeError('Persisted document schema is not a schema identity.');
+  }
+}
+
+function fitSelection(editor: Editor, input: unknown) {
+  if (!isSafeStructuredValue(input, 64, 100_000, false)) {
+    throw new TypeError(
+      'editor selection must encode to JSON-compatible data.'
     );
   }
-};
+  const kind = isPlainRecord(input) ? input.kind : undefined;
+  if (!isValidSelectionValue(input)) {
+    if (kind === 'node') throw new TypeError('Invalid node editor selection.');
+    if (kind === 'text') throw new TypeError('Invalid text editor selection.');
+    throw new TypeError('Invalid editor selection.');
+  }
+  if (!input || !('anchor' in input)) return input;
+  if (input.anchor.root !== input.focus.root) {
+    throw new TypeError('Cannot target multiple editor roots in one range.');
+  }
+  const root = SelectionApi.root(input);
+  const doc = editor.read.value();
+  if (root && root !== 'main' && !Object.hasOwn(doc.roots ?? {}, root)) {
+    if (root in Object.prototype) {
+      throw new TypeError('Invalid text editor selection.');
+    }
+    throw new TypeError(
+      'Initial selection cannot be mapped through schema fitting.'
+    );
+  }
+  const fit = (point: Point) => {
+    const node = getNodeAtDoc(
+      doc,
+      point.path,
+      root === 'main' ? undefined : root
+    );
+    if (node && isTextNode(node)) {
+      return { ...point, offset: Math.min(point.offset, node.text.length) };
+    }
+    return editor.read.points.start(point.path, root);
+  };
+  const anchor = fit(input.anchor);
+  const focus = fit(input.focus);
+  return anchor && focus ? { ...input, anchor, focus } : null;
+}
 
 const assertClosedSchemaElementsMatch = (
   doc: DocumentValue | readonly Descendant[],
   kit: ReturnType<typeof _createCoreKit>,
   targetSchema: import('../../core').SchemaIdentityConfig | undefined
 ): void => {
-  if (targetSchema?.unknown !== 'reject') return;
-  const checkNodes = (nodes: readonly Descendant[]) => {
-    for (const node of nodes) {
+  const closed = targetSchema?.unknown === 'reject';
+  if (!closed && (targetSchema?.unknown || !kit.pluginsByKey.has('override'))) {
+    return;
+  }
+  const checkNodes = (
+    nodes: readonly Descendant[],
+    parent: readonly number[] = [],
+    root: string | null = null
+  ) => {
+    for (const [index, node] of nodes.entries()) {
       if (!isElementNode(node)) continue;
-      if (!kit.schema.element(node.type)) {
-        throw new Error(
-          `Persisted document does not match current schema: unknown element type "${node.type}".`
+      if (
+        (closed || node.type !== 'paragraph') &&
+        !kit.schema.element(node.type)
+      ) {
+        const path = [...parent, index];
+        const hint =
+          node.type === 'p'
+            ? ' Use "paragraph" instead of "p" (renamed in v54; migrate legacy values with migrateV54).'
+            : node.type === 'paragraph'
+              ? ' Ensure ParagraphPlugin (or a "paragraph" element) is registered in the editor schema.'
+              : '';
+        const message = `Unknown editor element type "${node.type}" at [${path.join(',')}].${hint}`;
+        throw new EditorSchemaValidationError(
+          `Persisted document does not match current schema: ${message}`,
+          [
+            {
+              code: 'unknown-element',
+              message,
+              nodeType: node.type,
+              path,
+              root,
+            },
+          ]
         );
       }
-      if (node.children.length > 0) checkNodes(node.children);
+      if (node.children.length > 0) {
+        checkNodes(node.children, [...parent, index], root);
+      }
     }
   };
   if (Array.isArray(doc)) {
@@ -125,8 +226,8 @@ const assertClosedSchemaElementsMatch = (
   const docVal = doc as DocumentValue;
   checkNodes(docVal.children);
   if (docVal.roots) {
-    for (const rootNodes of Object.values(docVal.roots)) {
-      if (Array.isArray(rootNodes)) checkNodes(rootNodes);
+    for (const [root, rootNodes] of Object.entries(docVal.roots)) {
+      if (Array.isArray(rootNodes)) checkNodes(rootNodes, [], root);
     }
   }
 };
@@ -142,461 +243,16 @@ const normalizeInitialDocValue = (
     ? (raw as { document: DocumentValue }).document
     : (raw as DocumentValue | readonly Descendant[] | undefined);
 
-const ELEMENT_ID_ALPHABET =
-  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-';
-const ELEMENT_ID_CAPABILITY_ID = Symbol.for('platejs.vnext.elementIdStamp');
-
-const generateElementId = (claimed?: ReadonlySet<string>): string => {
-  for (let attempt = 0; attempt < 32; attempt += 1) {
-    let id = '';
-    if (
-      globalThis.crypto !== undefined &&
-      typeof globalThis.crypto.getRandomValues === 'function'
-    ) {
-      const bytes = new Uint8Array(10);
-      globalThis.crypto.getRandomValues(bytes);
-      for (const byte of bytes) {
-        id += ELEMENT_ID_ALPHABET[byte & 63];
-      }
-    } else {
-      for (let i = 0; i < 10; i += 1) {
-        id += ELEMENT_ID_ALPHABET[Math.floor(Math.random() * 64)];
-      }
-    }
-    if (!claimed || !claimed.has(id)) return id;
-  }
-  return `el_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-};
-
-const ELEMENT_ID_OPT_IN_KEYS = new Set([
-  '__elementIdStamp',
-  'ai',
-  'authored',
-  'blockMenu',
-  'blockSelection',
-  'bookmark',
-  'comment',
-  'comments',
-  'discussion',
-  'dnd',
-  'footnote',
-  'ink',
-  'nodeId',
-  'reference',
-  'smartChip',
-  'synced-block',
-  'syncedBlock',
-  'synced_block',
-  'table',
-  'toc',
-]);
-
-const INLINE_ELEMENT_TYPES_NO_ID = new Set([
-  'a',
-  'comment',
-  'date',
-  'inline_equation',
-  'link',
-  'mention',
-  'mention_input',
-  'tag',
-]);
-
-const hasElementIdOptIn = (plugins: readonly AnyPlugin[]): boolean => {
-  for (const rawPlugin of plugins) {
-    const p = rawPlugin as
-      | {
-          readonly handle?: { readonly key?: string };
-          readonly key?: string;
-          readonly name?: string;
-          readonly plugins?: readonly AnyPlugin[];
-        }
-      | undefined;
-    if (!p) continue;
-    const key = p.handle?.key ?? p.key ?? p.name;
-    if (typeof key === 'string' && ELEMENT_ID_OPT_IN_KEYS.has(key)) {
-      return true;
-    }
-    if (Array.isArray(p.plugins) && hasElementIdOptIn(p.plugins)) {
-      return true;
-    }
-  }
-  return false;
-};
-
-const isClosedSchemaWithoutId = (schema: CompiledSchema | undefined): boolean =>
-  Boolean(
-    schema &&
-    schema.unknown === 'reject' &&
-    schema.property?.('id') === undefined
-  );
-
-const shouldSkipElementId = (
-  node: ElementNode,
-  schema?: CompiledSchema
-): boolean =>
-  Boolean(schema?.isInline(node.type)) ||
-  INLINE_ELEMENT_TYPES_NO_ID.has(node.type);
-
-const createInitialIdAllocator = (
-  claimed: ReadonlySet<string>,
-  reserved?: ReadonlySet<string>
-): (() => string) => {
-  let next = 1;
-  return () => {
-    while (true) {
-      const id = `el_${next}`;
-      next += 1;
-      if (!claimed.has(id) && (!reserved || !reserved.has(id))) {
-        return id;
-      }
-    }
-  };
-};
-
-const collectExistingElementIds = (
-  nodes: readonly Descendant[],
-  out: Set<string>
-): void => {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    if (typeof node.id === 'string' && node.id.length > 0) {
-      out.add(node.id);
-    }
-    if (node.children.length > 0) {
-      collectExistingElementIds(node.children, out);
-    }
-  }
-};
-
-const stampElementIdsInNodes = (
-  nodes: readonly Descendant[],
-  claimed: Set<string>,
-  allocateId: () => string,
-  schema?: CompiledSchema
-): Descendant[] =>
-  nodes.map((node) => {
-    if (!isElementNode(node)) return node;
-    const rawId = node.id;
-    const skipSelf = shouldSkipElementId(node, schema);
-    let nextId: unknown = rawId;
-    if (!skipSelf) {
-      if (
-        typeof rawId === 'string' &&
-        rawId.length > 0 &&
-        !claimed.has(rawId)
-      ) {
-        nextId = rawId;
-      } else {
-        nextId = allocateId();
-      }
-      claimed.add(nextId as string);
-    }
-    const nextChildren = stampElementIdsInNodes(
-      node.children,
-      claimed,
-      allocateId,
-      schema
-    );
-    if (nextId === rawId && nextChildren === node.children) return node;
-    return {
-      ...node,
-      children: nextChildren,
-      ...(skipSelf ? {} : { id: nextId as string }),
-    };
-  });
-
-const stampMissingElementIdsInDocValue = (
-  val: DocumentValue | readonly Descendant[] | undefined,
-  schema?: CompiledSchema
-): DocumentValue | readonly Descendant[] | undefined => {
-  if (!val) return val;
-  const reserved = new Set<string>();
-  const claimed = new Set<string>();
-  const allocateId = createInitialIdAllocator(claimed, reserved);
-  if (Array.isArray(val)) {
-    collectExistingElementIds(val, reserved);
-    return stampElementIdsInNodes(val, claimed, allocateId, schema);
-  }
-  const doc = val as DocumentValue;
-  collectExistingElementIds(doc.children, reserved);
-  if (doc.roots) {
-    for (const rNodes of Object.values(doc.roots)) {
-      if (Array.isArray(rNodes)) collectExistingElementIds(rNodes, reserved);
-    }
-  }
-  const nextChildren = stampElementIdsInNodes(
-    doc.children,
-    claimed,
-    allocateId,
-    schema
-  );
-  let nextRoots: Record<string, readonly Descendant[]> | undefined;
-  if (doc.roots) {
-    nextRoots = {};
-    for (const [rKey, rNodes] of Object.entries(doc.roots)) {
-      nextRoots[rKey] = Array.isArray(rNodes)
-        ? stampElementIdsInNodes(rNodes, claimed, allocateId, schema)
-        : rNodes;
-    }
-  }
-  return {
-    ...doc,
-    children: nextChildren,
-    ...(nextRoots ? { roots: nextRoots } : {}),
-  };
-};
-
-const collectDocElementNodes = (doc: DocumentValue): ElementNode[] => {
-  const out: ElementNode[] = [];
-  const walk = (list: readonly Descendant[]): void => {
-    for (const n of list) {
-      if (!isElementNode(n)) continue;
-      out.push(n);
-      if (
-        n.children.length > 0 &&
-        !(n.children.length === 1 && !isElementNode(n.children[0]))
-      ) {
-        walk(n.children);
-      }
-    }
-  };
-  walk(doc.children);
-  if (doc.roots) {
-    for (const rNodes of Object.values(doc.roots)) {
-      if (Array.isArray(rNodes)) walk(rNodes);
-    }
-  }
-  return out;
-};
-
-const createElementIdStampCapability = (): CapabilitySlot<
-  { activeTxDepth: number },
-  Record<string, never>
-> => ({
-  createSessionState: (host) => {
-    const state = { activeTxDepth: 0 };
-    return {
-      api: {},
-      interceptTx: (tx, next) => {
-        const isOutermost = state.activeTxDepth === 0;
-        state.activeTxDepth += 1;
-        const beforeDoc = isOutermost ? tx.getValue() : null;
-        try {
-          next();
-          if (!isOutermost || !beforeDoc) return;
-          const schema = (host.getEditor?.() as Editor | undefined)?.kit.schema;
-          if (isClosedSchemaWithoutId(schema)) return;
-          const { steps } = tx;
-          const structuralIndices: number[] = [];
-          let hasSpliceInsert = false;
-          for (let si = 0; si < steps.length; si += 1) {
-            const step = steps[si];
-            if (step.kind === 'spliceChildren' && step.insert.length > 0) {
-              structuralIndices.push(si);
-              hasSpliceInsert = true;
-            } else if (
-              step.kind === 'splitNode' ||
-              (step.kind === 'rootOp' && step.op === 'create')
-            ) {
-              structuralIndices.push(si);
-            }
-          }
-          if (structuralIndices.length === 0) return;
-
-          const doc = tx.getValue();
-          const candidateMap = new Map<
-            string,
-            {
-              readonly node: ElementNode;
-              readonly path: Path;
-              readonly root?: string;
-            }
-          >();
-          const addSubtreeCandidates = (
-            node: Descendant,
-            path: Path,
-            root: string | undefined
-          ): void => {
-            if (!isElementNode(node)) return;
-            const key = `${root ?? ''}:${path.join(',')}`;
-            if (!candidateMap.has(key)) {
-              candidateMap.set(
-                key,
-                root === undefined ? { node, path } : { node, path, root }
-              );
-            }
-            if (
-              node.children.length > 0 &&
-              !(node.children.length === 1 && !isElementNode(node.children[0]))
-            ) {
-              for (let i = 0; i < node.children.length; i += 1) {
-                addSubtreeCandidates(node.children[i], [...path, i], root);
-              }
-            }
-          };
-
-          const mapPathThroughTail = (
-            initialPath: Path,
-            initialRoot: string | undefined,
-            fromStepIdx: number
-          ): { readonly path: Path; readonly root?: string } | null => {
-            let curPath: Path | null = initialPath;
-            let curRoot = initialRoot;
-            for (let j = fromStepIdx; j < steps.length; j += 1) {
-              const s = steps[j];
-              if (s.kind === 'moveNode') {
-                if (
-                  (s.fromRoot ?? undefined) === curRoot &&
-                  pathStartsWith(curPath, s.from)
-                ) {
-                  curPath = [...s.to, ...curPath.slice(s.from.length)];
-                  curRoot = s.toRoot;
-                  continue;
-                }
-                const mapped = mapPath(curPath, s, curRoot);
-                if (mapped === null) return null;
-                curPath = mapped;
-                continue;
-              }
-              const stepRoot =
-                'root' in s && typeof s.root === 'string' ? s.root : undefined;
-              if (stepRoot !== curRoot) continue;
-              const mapped = mapPath(curPath, s, curRoot);
-              if (mapped === null) return null;
-              curPath = mapped;
-            }
-            return curRoot === undefined
-              ? { path: curPath }
-              : { path: curPath, root: curRoot };
-          };
-
-          for (const si of structuralIndices) {
-            const step = steps[si];
-            if (step.kind === 'spliceChildren') {
-              for (let k = 0; k < step.insert.length; k += 1) {
-                if (!isElementNode(step.insert[k])) continue;
-                const mapped = mapPathThroughTail(
-                  [...step.path, step.index + k],
-                  step.root,
-                  si + 1
-                );
-                if (!mapped) continue;
-                const live = getNodeAtDoc(doc, mapped.path, mapped.root);
-                if (live) addSubtreeCandidates(live, mapped.path, mapped.root);
-              }
-            } else if (step.kind === 'splitNode') {
-              const last = step.path.at(-1);
-              if (last !== undefined) {
-                const rightPath = [...step.path.slice(0, -1), last + 1];
-                const mapped = mapPathThroughTail(rightPath, step.root, si + 1);
-                if (mapped) {
-                  const live = getNodeAtDoc(doc, mapped.path, mapped.root);
-                  if (live) {
-                    addSubtreeCandidates(live, mapped.path, mapped.root);
-                  }
-                }
-              }
-            } else if (step.kind === 'rootOp' && step.op === 'create') {
-              const rNodes =
-                doc.roots && Object.hasOwn(doc.roots, step.root)
-                  ? doc.roots[step.root]
-                  : undefined;
-              if (Array.isArray(rNodes)) {
-                for (let k = 0; k < rNodes.length; k += 1) {
-                  addSubtreeCandidates(rNodes[k], [k], step.root);
-                }
-              }
-            }
-          }
-
-          if (candidateMap.size === 0) return;
-
-          let needsCollisionCheck = false;
-          for (const { node } of candidateMap.values()) {
-            if (
-              !shouldSkipElementId(node, schema) &&
-              typeof node.id === 'string' &&
-              node.id.length > 0
-            ) {
-              needsCollisionCheck = true;
-              break;
-            }
-          }
-
-          const claimed = new Set<string>();
-          let existingElements: WeakSet<ElementNode> | null = null;
-          if (needsCollisionCheck) {
-            if (hasSpliceInsert) {
-              existingElements = new WeakSet<ElementNode>(
-                collectDocElementNodes(beforeDoc)
-              );
-            }
-            const candidateNodes = new Set<ElementNode>();
-            for (const { node } of candidateMap.values()) {
-              candidateNodes.add(node);
-            }
-            const collectClaimed = (list: readonly Descendant[]): void => {
-              for (const n of list) {
-                if (!isElementNode(n)) continue;
-                if (
-                  !candidateNodes.has(n) &&
-                  typeof n.id === 'string' &&
-                  n.id.length > 0
-                ) {
-                  claimed.add(n.id);
-                }
-                if (
-                  n.children.length > 0 &&
-                  !(n.children.length === 1 && !isElementNode(n.children[0]))
-                ) {
-                  collectClaimed(n.children);
-                }
-              }
-            };
-            collectClaimed(doc.children);
-            if (doc.roots) {
-              for (const rNodes of Object.values(doc.roots)) {
-                if (Array.isArray(rNodes)) collectClaimed(rNodes);
-              }
-            }
-          }
-
-          for (const { node, path, root } of candidateMap.values()) {
-            if (existingElements?.has(node)) continue;
-            if (shouldSkipElementId(node, schema)) continue;
-            const rawId = node.id;
-            const hasValidId = typeof rawId === 'string' && rawId.length > 0;
-            if (!hasValidId || claimed.has(rawId)) {
-              const nextId = generateElementId(claimed);
-              claimed.add(nextId);
-              tx.setNodeProps(path, { id: nextId }, root);
-            } else {
-              claimed.add(rawId);
-            }
-          }
-        } finally {
-          state.activeTxDepth = Math.max(0, state.activeTxDepth - 1);
-        }
-      },
-      state,
-    };
-  },
-  hookMask: HOOK_INTERCEPT_TX,
-  id: ELEMENT_ID_CAPABILITY_ID,
-  priority: 5,
-});
-
 const _ElementIdStampPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
-    capabilities: () => [createElementIdStampCapability()],
     key: '__elementIdStamp',
+    options: elementIdServices,
   });
 
 const TX_COMMAND_HANDLER = Symbol.for('platejs.txCommand');
 
-function dispatchTransactionCommand(
+export function dispatchTransactionCommand(
   editor: Editor,
   tx: Transaction,
   cmd: unknown,
@@ -605,11 +261,10 @@ function dispatchTransactionCommand(
   const cmdName =
     typeof cmd === 'string'
       ? cmd
-      : cmd &&
-          typeof cmd === 'object' &&
-          typeof (cmd as { readonly key?: unknown }).key === 'string'
-        ? (cmd as { readonly key: string }).key
-        : null;
+      : isPlainRecord(cmd)
+        ? (cmd.key ?? cmd.name)
+        : undefined;
+  if (typeof cmdName !== 'string') return false;
   if (!cmdName) return false;
 
   const pluginsOrdered = editor.kit?.pluginsOrdered ?? [];
@@ -639,22 +294,32 @@ function dispatchTransactionCommand(
       tx.marks.add(key, input.value ?? true);
       return true;
     }
+    case 'insertBreak':
+    case 'deleteSlice':
     case 'delete': {
-      const direction = input.direction === 'forward' ? 'forward' : 'backward';
-      if (direction === 'forward') {
-        tx.text.deleteForward(input);
-      } else {
-        tx.text.deleteBackward(input);
-      }
-      return true;
+      const execute = (resolved: unknown) => {
+        const options = isPlainRecord(resolved) ? resolved : input;
+        if (cmdName === 'insertBreak') tx.break.insert(options);
+        else if (cmdName === 'deleteSlice') tx.slice.delete(options);
+        else if (options.direction === 'forward' || options.reverse === false) {
+          tx.text.deleteForward(options);
+        } else tx.text.deleteBackward(options);
+        return true;
+      };
+      const runtime = getEditorPluginRuntime(editor);
+      return runtime
+        ? runNormalizedCommandMiddleware(
+            runtime.runWithCommandMiddleware,
+            cmdName,
+            input,
+            execute,
+            editor
+          )
+        : execute(input);
     }
-    case 'deleteSlice': {
-      tx.slice.delete(input);
-      return true;
-    }
-    case 'insertBreak': {
-      tx.break.insert(input);
-      return true;
+    case 'insertData': {
+      tx.tags.add('paste');
+      return Boolean(editor.update.command(cmdName, rawInput));
     }
     case 'insertText': {
       const text = typeof input.text === 'string' ? input.text : '';
@@ -662,7 +327,8 @@ function dispatchTransactionCommand(
         input.options && typeof input.options === 'object'
           ? (input.options as Record<string, unknown>)
           : undefined;
-      tx.text.insert(text, opts);
+      if (editor.kit.inputRules.length) editor.update.text.insert(text, opts);
+      else tx.text.insert(text, opts);
       return true;
     }
     case 'removeMark': {
@@ -672,9 +338,22 @@ function dispatchTransactionCommand(
       return true;
     }
     case 'replaceSlice': {
-      if (input.slice === undefined) return false;
-      tx.slice.replace(input.slice, input);
-      return true;
+      const replace = (value: unknown) => {
+        if (
+          !value ||
+          typeof value !== 'object' ||
+          !('slice' in value) ||
+          value.slice === undefined
+        ) {
+          return false;
+        }
+        tx.slice.replace(value.slice, value);
+        return true;
+      };
+      const runtime = getEditorPluginRuntime(editor);
+      return runtime
+        ? runtime.runWithCommandMiddleware(cmdName, input, replace, editor)
+        : replace(input);
     }
     case 'toggleMark': {
       const key = typeof input.key === 'string' ? input.key : null;
@@ -683,7 +362,15 @@ function dispatchTransactionCommand(
       return true;
     }
     default: {
-      return false;
+      const runtime = getEditorPluginRuntime(editor);
+      return (
+        runtime?.runWithCommandMiddleware(
+          cmdName,
+          input,
+          () => false,
+          editor
+        ) ?? false
+      );
     }
   }
 }
@@ -694,7 +381,12 @@ function bindTransactionCommandProxy(editor: Editor): void {
       get(target, prop, receiver) {
         if (prop === 'command') {
           return (cmd: unknown, input?: unknown) =>
-            dispatchTransactionCommand(editor, target, cmd, input);
+            dispatchTransactionCommand(
+              getActiveViewCaretActor(editor),
+              receiver,
+              cmd,
+              input
+            );
         }
         return Reflect.get(target, prop, receiver);
       },
@@ -725,8 +417,8 @@ function bindTransactionCommandProxy(editor: Editor): void {
         apply(fn, thisArg, args) {
           const nextArgs = args.map((arg) =>
             typeof arg === 'function'
-              ? (rawTx: Transaction) =>
-                  (arg as (tx: Transaction) => unknown)(wrapTx(rawTx))
+              ? (rawTx: Transaction, context: unknown) =>
+                  Reflect.apply(arg, undefined, [wrapTx(rawTx), context])
               : arg
           );
           return Reflect.apply(
@@ -759,7 +451,61 @@ function bindTransactionCommandProxy(editor: Editor): void {
   });
 }
 
+type InstalledApi<P> = P extends { readonly handle: infer H }
+  ? InstalledApi<H>
+  : P extends { readonly of: (editor: any) => { readonly api: infer A } }
+    ? A
+    : never;
+
+type Dependencies<P> =
+  | (P extends { readonly dependencies: ReadonlyArray<infer D> } ? D : never)
+  | (P extends {
+      readonly __pluginConfig?: {
+        readonly dependencies: ReadonlyArray<infer D>;
+      };
+    }
+      ? D
+      : never);
+type ApiFields<A> = { [K in keyof A as string extends K ? never : K]: A[K] };
+type ApiName<H> = H extends { readonly key: infer K extends string }
+  ? string extends K
+    ? never
+    : keyof ApiFields<InstalledApi<H>> extends never
+      ? never
+      : K
+  : never;
+/** Editor API namespaces contributed by the installed handles. */
+export type EditorWithPlugins<P extends readonly unknown[]> = Omit<
+  Editor,
+  'api'
+> & {
+  readonly api: {
+    [
+      K in keyof Editor['api'] as string extends K ? never : K
+    ]: Editor['api'][K];
+  } & {
+    readonly [
+      H in P[number] | Dependencies<P[number]> as ApiName<H>
+    ]: InstalledApi<H>;
+  };
+};
+export function createEditor<const P extends readonly unknown[]>(options: {
+  readonly plugins: P;
+  readonly [key: string]: unknown;
+}): EditorWithPlugins<P>;
 /** Creates a headless Plate editor instance configured with plugins and initial content. */
+export function createEditor(
+  kitOrOptions?: any,
+  initialValue?: DocumentValue | readonly Descendant[],
+  opts?: {
+    readonly id?: string;
+    readonly lifecycleErrorSink?: (error: unknown) => void;
+    readonly readOnly?: boolean;
+    readonly schema?: import('../../core').SchemaIdentityConfig;
+    readonly unknownRecords?: 'omit' | 'reject';
+    readonly userId?: string;
+  }
+): Editor;
 export function createEditor(
   kitOrOptions: any = {},
   initialValue?: DocumentValue | readonly Descendant[],
@@ -780,7 +526,8 @@ export function createEditor(
     | {
         readonly history?: boolean | HistoryOptions;
         readonly id?: string;
-        readonly initialSelection?: CoreSelection | null;
+        readonly initialSelection?: CoreSelection | 'start' | 'end' | null;
+        readonly maxLength?: number;
         readonly initialValue?:
           | DocumentValue
           | readonly Descendant[]
@@ -799,11 +546,45 @@ export function createEditor(
         readonly value?: DocumentValue | readonly Descendant[];
       }
     | undefined;
-  const hasFnInit =
-    !isKit && o?.value === undefined && typeof o?.initialValue === 'function';
-  const rawInit = isKit
-    ? initialValue
-    : (o?.value ?? (hasFnInit ? undefined : o?.initialValue));
+  if (!isKit && o) {
+    for (const key of [
+      'editor',
+      'enabled',
+      'shouldNormalizeEditor',
+      'skipInitialization',
+    ]) {
+      if (key in o) throw new TypeError(`Unknown editor option "${key}".`);
+    }
+    if ('value' in o && 'initialValue' in o) {
+      throw new TypeError(
+        'Unknown editor option "value". Use "initialValue" to set the document.'
+      );
+    }
+    if (o.schema) {
+      if ((o.schema.id === undefined) !== (o.schema.version === undefined)) {
+        throw new TypeError(
+          'Editor schema lineage requires both id and version.'
+        );
+      }
+      const { root } = o.schema;
+      if (
+        root !== undefined &&
+        (!isPlainRecord(root) ||
+          (!(
+            Array.isArray(root.prefix) &&
+            root.prefix.length &&
+            root.min === undefined
+          ) &&
+            (!Number.isSafeInteger(root.min) || Number(root.min) < 1)))
+      ) {
+        throw new TypeError(
+          'Editor application schema root min must be a positive integer.'
+        );
+      }
+    }
+  }
+  const init = isKit ? initialValue : (o?.value ?? o?.initialValue);
+  const rawInit = typeof init === 'function' ? undefined : init;
   const kit = isKit
     ? kitOrOptions
     : (() => {
@@ -820,7 +601,6 @@ export function createEditor(
           const key = p?.handle?.key ?? p?.key;
           return key === '__elementIdStamp';
         });
-        const wantsElementIds = hasElementIdOptIn(basePlugins);
         const pluginsWithHistory =
           o?.history === false || hasExplicitHistory
             ? basePlugins
@@ -833,57 +613,64 @@ export function createEditor(
         const pluginsWithHtml = hasExplicitHtml
           ? pluginsWithHistory
           : [...pluginsWithHistory, _HtmlPlugin];
-        const finalPlugins =
-          !wantsElementIds || hasElementIdStamp
-            ? pluginsWithHtml
-            : [...pluginsWithHtml, _ElementIdStampPlugin];
+        const finalPlugins = hasElementIdStamp
+          ? pluginsWithHtml
+          : [...pluginsWithHtml, _ElementIdStampPlugin];
         return _createCoreKit(
           finalPlugins,
           o?.schema ? { schema: o.schema } : undefined
         );
       })();
-  const shouldStampElementIds =
-    (Array.isArray(kit.pluginsOrdered)
-      ? kit.pluginsOrdered.some((p: any) => ELEMENT_ID_OPT_IN_KEYS.has(p.key))
-      : false) && !isClosedSchemaWithoutId(kit.schema);
-  assertInitialEnvelopeSchemaMatches(rawInit, o?.schema);
-  const rawInitialDoc =
-    normalizeInitialDocValue(rawInit) ?? DEFAULT_PARAGRAPH();
-  validateSharedStateRecords(rawInitialDoc);
+  assertAuthoringKit(kit);
+  checkInitialFields(rawInit);
+  assertEnvelopeSchema(rawInit, kit.schema.identity());
+  let rawInitialDoc = normalizeInitialDocValue(rawInit) ?? initialChildren(kit);
+  if (Array.isArray(rawInitialDoc)) {
+    if (!rawInitialDoc.length && kit.schema.rootMin !== 0) {
+      throw new TypeError(
+        'initialValue must contain at least one primary-root element'
+      );
+    }
+    if (
+      rawInitialDoc.length &&
+      isTextNode(rawInitialDoc[0]) &&
+      rawInitialDoc.every(isTextNode)
+    ) {
+      rawInitialDoc = [{ type: 'paragraph', children: rawInitialDoc }];
+    }
+  }
+  if (Array.isArray(rawInitialDoc) && rawInitialDoc.length === 0) {
+    rawInitialDoc = { children: [] };
+  }
   assertClosedSchemaElementsMatch(rawInitialDoc, kit, o?.schema);
-  const initialDoc = shouldStampElementIds
-    ? (stampMissingElementIdsInDocValue(rawInitialDoc, kit.schema) ??
-      rawInitialDoc)
-    : rawInitialDoc;
   const editor = _createCoreEditor(
     kit,
-    initialDoc,
+    rawInitialDoc,
     o?.id ||
       o?.userId ||
-      o?.schema ||
+      (isKit && o?.schema) ||
       o?.lifecycleErrorSink ||
+      o?.maxLength !== undefined ||
       o?.unknownRecords
       ? {
           ...(o.id ? { id: o.id } : {}),
+          ...(o.maxLength !== undefined ? { maxLength: o.maxLength } : {}),
           ...(o.lifecycleErrorSink
             ? { lifecycleErrorSink: o.lifecycleErrorSink }
             : {}),
-          ...(o.schema ? { schema: o.schema } : {}),
+          ...(isKit && o.schema ? { schema: o.schema } : {}),
           ...(o.unknownRecords ? { unknownRecords: o.unknownRecords } : {}),
           ...(o.userId ? { userId: o.userId } : {}),
         }
       : undefined
   );
   const initTxOpts = { origin: 'editor:init', save: false } as const;
-  if (hasFnInit && typeof o?.initialValue === 'function') {
+  if (typeof init === 'function') {
     const rawFnDoc = normalizeInitialDocValue(
-      o.initialValue({ editor, schema: editor.kit.schema })
+      init({ editor, schema: editor.kit.schema })
     );
-    const normalized = shouldStampElementIds
-      ? stampMissingElementIdsInDocValue(rawFnDoc, editor.kit.schema)
-      : rawFnDoc;
-    if (normalized !== undefined) {
-      editor.tx((t) => t.value.replace(normalized), initTxOpts);
+    if (rawFnDoc !== undefined) {
+      editor.tx((t) => t.value.replace(rawFnDoc), initTxOpts);
     }
   }
   const envelopeSelection =
@@ -898,11 +685,31 @@ export function createEditor(
           }>
         ).selection
       : undefined;
-  const initSel = !isKit
-    ? (o?.initialSelection ?? o?.selection ?? envelopeSelection)
-    : undefined;
-  if (initSel !== undefined) {
-    editor.tx((t) => t.setSelection(initSel), initTxOpts);
+  const initSel = isKit
+    ? undefined
+    : o?.initialSelection !== undefined
+      ? o.initialSelection
+      : o?.selection !== undefined
+        ? o.selection
+        : envelopeSelection;
+  if (initSel === 'start' || initSel === 'end') {
+    const point = editor.read.points[initSel]([]);
+    if (point) {
+      editor.tx(
+        (t) => t.setSelection({ kind: 'text', anchor: point, focus: point }),
+        initTxOpts
+      );
+    }
+  } else if (initSel !== undefined) {
+    const fitted = fitSelection(editor, initSel);
+    editor.tx((t) => {
+      const runtime = getEditorPluginRuntime(editor);
+      if (runtime?.hasCommandMiddleware('initializeSelection')) {
+        runtime.runWithCommandMiddleware('initializeSelection', fitted, () =>
+          t.setSelection(fitted)
+        );
+      } else t.setSelection(fitted);
+    }, initTxOpts);
   }
   if (o?.readOnly !== undefined) setEditorReadOnly(editor, o.readOnly);
   bindTransactionCommandProxy(editor);

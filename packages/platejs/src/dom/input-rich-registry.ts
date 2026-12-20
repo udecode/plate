@@ -18,7 +18,7 @@ import type {
   InputPointerDragContext,
   InputPointerState,
 } from './input-pointer-drag';
-import type { EditorDomElement, MountedBlockSlotView } from './types';
+import type { MountedBlockSlotView } from './types';
 
 export type PendingBottomPaddingClick =
   | Readonly<{ eligible: true; x: number; y: number }>
@@ -59,23 +59,9 @@ export interface RichDragDropCtx {
   readonly doc: Document;
   readonly editable: HTMLElement;
   readonly editor: Editor;
-  readonly findEnclosingBlockEl: (
-    editable: HTMLElement,
-    node: Node,
-    hintIdx?: number
-  ) => EditorDomElement | null;
   readonly findEnclosingVoidEl: (
     target: EventTarget | null
   ) => HTMLElement | null;
-  readonly findFirstLeafPath: (
-    nodes: readonly Descendant[],
-    prefix: Path
-  ) => Path;
-  readonly findPathByNodeKeyInRoot: (
-    targetEditor: Editor,
-    key: unknown,
-    targetRoot: string | undefined
-  ) => Path | null;
   readonly getAttr: (el: Element, k: string) => string | null;
   readonly getBlock: (index: number) => Descendant | null;
   readonly getSelectionHintIdx: () => number | undefined;
@@ -94,10 +80,6 @@ export interface RichDragDropCtx {
     | null;
   readonly inEditable: (node: Node | null) => boolean;
   readonly isForeignClipboardTarget: (target: EventTarget | null) => boolean;
-  readonly isInlineTypeName: (
-    t: string,
-    pred?: (t: string) => boolean
-  ) => boolean;
   readonly isReadOnly: () => boolean;
   readonly isSchemaInline: (t: string) => boolean;
   readonly isSessionBound: (sess: object | null, ep: number) => boolean;
@@ -105,9 +87,7 @@ export interface RichDragDropCtx {
   readonly resolveCaretPointFromCoords: (x: number, y: number) => Point | null;
   readonly resolveVoidElementPath: (el: HTMLElement) => Path | null;
   readonly root: string | undefined;
-  readonly sameTextMarks: (a: unknown, b: unknown) => boolean;
   readonly slotView: MountedBlockSlotView;
-  readonly stripReviewMarks: (node: Descendant) => Descendant;
   readonly syncSelectionToDOM: () => void;
   readonly writeSliceToClipboardData: (
     dt: Pick<DataTransfer, 'setData'> | null | undefined,
@@ -128,7 +108,6 @@ export interface RichAutoScrollState {
 }
 
 export interface RichSetRootArrowCtx {
-  readonly comparePoints: (a: Point, b: Point) => -1 | 0 | 1;
   readonly editable: HTMLElement;
   readonly fromDOMPoint: (
     editable: HTMLElement,
@@ -213,17 +192,6 @@ export interface DomRichFeaturesModule {
         isInline?: (t: string) => boolean,
         isVoid?: (t: string) => boolean
       ) => boolean;
-      readonly comparePoints: (a: Point, b: Point) => -1 | 0 | 1;
-      readonly findFirstLeafPath: (
-        children: readonly Descendant[],
-        prefix?: Path
-      ) => Path;
-      readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
-      readonly isInlineTypeName: (
-        type: string,
-        isInline?: (t: string) => boolean
-      ) => boolean;
-      readonly sameTextLeafMarks: (a: TextNode, b: TextNode) => boolean;
     }
   ) => Point;
   readonly deleteVoidPathsRich: (
@@ -280,11 +248,6 @@ export interface DomRichFeaturesModule {
       }
     | null
     | undefined;
-  readonly extractSingleUrlMatchingHtml: (
-    doc: Document,
-    html: string,
-    text: string
-  ) => string | null;
   readonly executeInsertParagraphRich: (
     ctx: any,
     activeSel: TextSelection | null,
@@ -354,9 +317,7 @@ export interface DomRichFeaturesModule {
     docVal: ReturnType<Transaction['getValue']>,
     pt: Point,
     root: string | undefined,
-    isInlineTypeName: (t: string, pred?: (t: string) => boolean) => boolean,
-    isSchemaInline: (t: string) => boolean,
-    findLastLeafPoint: (node: Descendant, prefix: Path) => Point
+    isSchemaInline: (t: string) => boolean
   ) => {
     readonly afterLinkPath: Path;
     readonly linkIdx: number;
@@ -424,13 +385,7 @@ export interface DomRichFeaturesModule {
   readonly handleCodeBlockPointerDown: (
     ctx: InputPointerDragContext,
     event: Event,
-    mouseEv: MouseEvent,
-    resolveCodeBlockLineClickPoint: (
-      x: number,
-      y: number,
-      blockIdx: number,
-      blockNode: ElementNode
-    ) => Point | null
+    mouseEv: MouseEvent
   ) => boolean;
   readonly handleDragOverTextRich: (
     ctx: InputPointerDragContext,
@@ -540,16 +495,7 @@ export interface DomRichFeaturesModule {
     ctx: {
       readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
       readonly editor: Editor;
-      readonly findFirstLeafPath: (
-        nodes: readonly Descendant[],
-        prefix: Path
-      ) => Path;
-      readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
       readonly isCodeBlockType: (t: string) => boolean;
-      readonly isInlineTypeName: (
-        t: string,
-        pred?: (t: string) => boolean
-      ) => boolean;
       readonly isIsolatingBlock: (el: Descendant | null | undefined) => boolean;
       readonly isSchemaInline: (t: string) => boolean;
       readonly isTableCellNode: (node: Descendant | null) => boolean;
@@ -563,8 +509,6 @@ export interface DomRichFeaturesModule {
         origin: string,
         merge?: boolean
       ) => unknown;
-      readonly sameTextMarks: (a: TextNode, b: TextNode) => boolean;
-      readonly stripReviewMarks: (node: Descendant) => Descendant;
     },
     params: {
       readonly canJoin: boolean;
@@ -580,13 +524,7 @@ export interface DomRichFeaturesModule {
   readonly handleRichCharDeletePre: (
     ctx: {
       readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
-      readonly comparePoints: (a: Point, b: Point) => -1 | 0 | 1;
       readonly editor: Editor;
-      readonly findFirstLeafPath: (
-        nodes: readonly Descendant[],
-        prefix: Path
-      ) => Path;
-      readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
       readonly isTableCellNode: (node: Descendant | null) => boolean;
       readonly isTableGridNode: (node: Descendant | null) => boolean;
       readonly isTableRowNode: (node: Descendant | null) => boolean;
@@ -632,31 +570,13 @@ export interface DomRichFeaturesModule {
   readonly handleRichSelectionChangeClamps: (
     ctx: {
       readonly applyClampedSelection: (anchor: Point, focus: Point) => void;
-      readonly comparePoints: (a: Point, b: Point) => -1 | 0 | 1;
       readonly editable: HTMLElement;
       readonly editor: Editor;
-      readonly findEnclosingBlockEl: (
-        editable: HTMLElement,
-        node: Node,
-        hintIdx?: number
-      ) => EditorDomElement | null;
-      readonly findFirstLeafPath: (
-        nodes: readonly Descendant[],
-        prefix: Path
-      ) => Path;
       readonly getBlock: (index: number) => Descendant | null;
       readonly getMemberEdgePoint: (
         memberIdx: number,
         fromEnd: boolean
       ) => Point | null;
-      readonly isInlineTypeName: (
-        t: string,
-        pred?: (t: string) => boolean
-      ) => boolean;
-      readonly isInsideNestedEditorRoot: (
-        editable: HTMLElement,
-        target: EventTarget | null
-      ) => HTMLElement | null;
       readonly isSchemaInline: (t: string) => boolean;
       readonly isSetRoot: () => boolean;
       readonly isVoidBlock: (el: ElementNode) => boolean;
@@ -701,19 +621,7 @@ export interface DomRichFeaturesModule {
       readonly target?: EventTarget | null;
     }
   ) => void;
-  readonly handleVoidDragStart: (
-    ctx: RichDragDropCtx,
-    event: DragEvent,
-    rawTarget: Node,
-    voidEl: HTMLElement,
-    setDragState: (
-      voidBlockDrag: {
-        readonly boundEpoch: number;
-        readonly boundSession: object;
-        readonly fromIdx: number;
-      } | null
-    ) => void
-  ) => boolean;
+  readonly markDragging: typeof import('./drag-session-runtime').markDragging;
   readonly handleTripleClickRich: (
     ctx: InputPointerDragContext,
     mouseEv: MouseEvent,
@@ -746,11 +654,6 @@ export interface DomRichFeaturesModule {
     params: {
       readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
       readonly editor: Editor;
-      readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
-      readonly isInlineTypeName: (
-        t: string,
-        pred?: (t: string) => boolean
-      ) => boolean;
       readonly isSchemaInline: (t: string) => boolean;
       readonly root: string | undefined;
     }
@@ -835,9 +738,7 @@ export interface DomRichFeaturesModule {
   readonly relocateCompositionSelection: (
     commit: Commit,
     nextSel: TextSelection,
-    root: string | undefined,
-    findFirstLeafPath: (nodes: readonly Descendant[], prefix: Path) => Path,
-    findLastLeafPoint: (node: Descendant, prefix: Path) => Point
+    root: string | undefined
   ) => Point | null;
   readonly relocateDraggedTextRich: (
     ctx: InputPointerDragContext,
@@ -857,10 +758,6 @@ export interface DomRichFeaturesModule {
     root: string | undefined,
     params: {
       readonly getDefaultParagraphType: () => string;
-      readonly isInlineTypeName: (
-        t: string,
-        pred?: (t: string) => boolean
-      ) => boolean;
       readonly isSchemaInline: (t: string) => boolean;
       readonly isTableGridNode: (node: Descendant | null) => boolean;
       readonly isVoidBlock: (el: ElementNode) => boolean;
@@ -874,33 +771,17 @@ export interface DomRichFeaturesModule {
     opts?: { readonly exactMatch?: boolean }
   ) => any;
   readonly resolveRangeToDOMRich: (ctx: any, range: unknown) => Range | null;
-  readonly resolveBeforeInputTargetRangeRich: (
-    ctx: any,
-    event: InputEvent,
-    cachedActiveSel?: TextSelection | null
-  ) => TextSelection | null;
   readonly resolveCaretPointFromCoordsRich: (
     ctx: InputPointerDragContext,
     x: number,
     y: number
   ) => Point | null;
-  readonly resolveCodeBlockLineClickPoint: (params: {
-    readonly blockIdx: number;
-    readonly blockNode: ElementNode;
-    readonly doc: Document;
-    readonly getBlock: (index: number) => Descendant | null;
-    readonly isCodeBlockType: (t: string) => boolean;
-    readonly slotView: MountedBlockSlotView;
-    readonly x: number;
-    readonly y: number;
-  }) => Point | null;
   readonly resolveCoverageBoundaryDomPoint: (
     editable: HTMLElement,
     node: Node,
     resolveElementChain: (
       startEl: HTMLElement | null
-    ) => { domEl: HTMLElement; model: Descendant; path: number[] } | null,
-    findFirstLeafPath: (children: readonly Descendant[], prefix?: Path) => Path
+    ) => { domEl: HTMLElement; model: Descendant; path: number[] } | null
   ) => Point | null;
   readonly resolveDecoratedDOMPoint: (
     editable: HTMLElement,
@@ -920,8 +801,8 @@ export interface DomRichFeaturesModule {
   readonly serializeRichClipboardSliceHtml: (
     editor: Editor,
     nodes: readonly Descendant[],
-    options?: { readonly inlineOnly?: boolean }
-  ) => string | null;
+    basePath: Path
+  ) => string;
   readonly syncInjectedEditorAttrsInSubtreeRich: (
     domEl: HTMLElement,
     node: Descendant,
@@ -951,12 +832,20 @@ export interface DomRichFeaturesModule {
     compSelection: TextSelection
   ) => TextSelection | null;
   readonly toDOMPointRich: (
-    blockEl: any,
+    blockEl: HTMLElement,
     blockModel: Descendant | undefined,
     relPath: Path,
     offset: number,
     preferAfterBoundary: boolean,
-    helpers: any
+    descendDomPath: (
+      blockEl: HTMLElement,
+      blockModel: Descendant | undefined,
+      relPath: Path,
+      stopOnMissing: boolean
+    ) => {
+      readonly dom: HTMLElement;
+      readonly model: Descendant | undefined;
+    } | null
   ) => readonly [Node, number] | null;
   readonly toDecoratedDOMPoint: (
     decoratedRoot: HTMLElement,
@@ -964,10 +853,6 @@ export interface DomRichFeaturesModule {
     offset: number,
     preferAfterBoundary?: boolean
   ) => readonly [Node, number] | null;
-  readonly tryDecodePluginTransferFormats: (
-    ctx: RichClipboardCtx,
-    clipboardData: DataTransfer
-  ) => boolean;
   readonly tryPasteSingleUrl: (
     ctx: InputClipboardContext,
     event: ClipboardEvent,
@@ -977,15 +862,6 @@ export interface DomRichFeaturesModule {
     activeSelForPaste: TextSelection | null,
     targetPtForPaste: Point | null
   ) => boolean;
-  readonly updateDropCursor: (params: {
-    readonly clearDropCursor: () => void;
-    readonly clientX: number;
-    readonly clientY: number;
-    readonly doc: Document;
-    readonly editable: HTMLElement;
-    readonly getAttr: (el: Element, k: string) => string | null;
-    readonly targetEl: HTMLElement | null;
-  }) => void;
   readonly wrappersMatchDom: (
     domEl: HTMLElement,
     rawWrappers:

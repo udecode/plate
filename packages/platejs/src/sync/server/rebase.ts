@@ -81,7 +81,7 @@ export function rebasePipelinedPlaintextSteps(
       let remoteDelta: readonly Step[] = prev.steps;
       for (const own of activeOwn) {
         if (own.origBase >= pr) continue;
-        const pair = transformStepLists(own.steps, remoteDelta, false);
+        const pair = transformStepLists(own.steps, remoteDelta, 'pending');
         own.steps = pair.aPrime;
         remoteDelta = pair.bPrime;
       }
@@ -102,12 +102,12 @@ export function rebasePipelinedPlaintextSteps(
     }
     let remoteDelta: readonly Step[] = entry.steps;
     for (const own of ownQueue) {
-      const pair = transformStepLists(own.steps, remoteDelta, false);
+      const pair = transformStepLists(own.steps, remoteDelta, 'pending');
       own.steps = pair.aPrime;
       remoteDelta = pair.bPrime;
     }
     if (remoteDelta.length > 0) {
-      curSteps = transformStepLists(curSteps, remoteDelta, false).aPrime;
+      curSteps = transformStepLists(curSteps, remoteDelta, 'pending').aPrime;
     }
   }
   return { ok: true, steps: curSteps };

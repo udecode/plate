@@ -7,6 +7,8 @@ import {
   type SyncAdmitCallOptions,
   type SyncAdmitResult,
   type SyncGrant,
+  type SyncPeerConnection,
+  type SyncServerConnection,
   type SyncServer,
   type SyncServerCallOptions,
   type SyncServerOptions,
@@ -241,7 +243,7 @@ export class SyncRoomHost<
   readonly #allowedOrigins?: SyncRoomHostOptions<TServer>['allowedOrigins'];
   readonly #authBySocket = new Map<RoomSocket, SocketAuthState>();
   readonly #closedSockets = new WeakSet<RoomSocket>();
-  readonly #disconnectBySocket = new Map<RoomSocket, () => void>();
+  readonly #connectionBySocket = new Map<RoomSocket, SyncServerConnection>();
   readonly #maxMessageBytes: number;
   readonly #onOutboxPending?: SyncRoomHostOptions<TServer>['onOutboxPending'];
   readonly #peerIdBySocket = new Map<RoomSocket, string>();
@@ -569,13 +571,13 @@ export class SyncRoomHost<
     this.#peerIdBySocket.set(socket, auth.peerId);
     this.#authBySocket.set(socket, auth);
     if (typeof this.server?.connect !== 'function') return;
-    const disconnect = this.server.connect({
+    const peer: SyncPeerConnection = {
       close: () => {
         this.#closedSockets.add(socket);
         this.#deletePeerGrant(auth.room, auth.peerId);
         this.#clearAttachment(socket);
         this.#authBySocket.delete(socket);
-        this.#disconnectBySocket.delete(socket);
+        this.#connectionBySocket.delete(socket);
         this.#peerIdBySocket.delete(socket);
         try {
           socket.close();
@@ -613,8 +615,13 @@ export class SyncRoomHost<
           this.#closeSocket(socket);
         }
       },
+    };
+    const connection = this.server.connect(peer, {
+      grant: auth.grant,
+      peerId: auth.peerId,
+      room: auth.room,
     });
-    this.#disconnectBySocket.set(socket, disconnect);
+    this.#connectionBySocket.set(socket, connection);
   }
 
   #broadcastRawToOtherSockets(
@@ -643,7 +650,7 @@ export class SyncRoomHost<
 
   #dropSocket(socket: RoomSocket): void {
     this.#closedSockets.add(socket);
-    const disconnect = this.#disconnectBySocket.get(socket);
+    const connection = this.#connectionBySocket.get(socket);
     const cachedAuth = this.#authBySocket.get(socket);
     let peerId = this.#peerIdBySocket.get(socket) ?? cachedAuth?.peerId;
     let room = cachedAuth?.room ?? this.#state?.id?.name;
@@ -667,18 +674,18 @@ export class SyncRoomHost<
     }
     this.#deletePeerGrant(room, peerId);
     this.#authBySocket.delete(socket);
-    this.#disconnectBySocket.delete(socket);
+    this.#connectionBySocket.delete(socket);
     this.#peerIdBySocket.delete(socket);
-    if (room && peerId) {
+    if (!connection && room && peerId) {
       this.#broadcastRawToOtherSockets(
         socket,
         room,
         `p:${JSON.stringify({ kind: 'peer:leave', peer: peerId, selection: null })}`
       );
     }
-    if (disconnect) {
+    if (connection) {
       try {
-        disconnect();
+        connection.close();
       } catch {
         // Ignore disconnect callback errors.
       }
@@ -848,32 +855,7 @@ export class SyncRoomHost<
     }
 
     if (data.startsWith('p:')) {
-      let presenceObj: Record<string, unknown> | null = null;
-      try {
-        const parsedPresence = JSON.parse(data.slice(2)) as unknown;
-        if (
-          parsedPresence &&
-          typeof parsedPresence === 'object' &&
-          !Array.isArray(parsedPresence)
-        ) {
-          presenceObj = parsedPresence as Record<string, unknown>;
-        }
-      } catch {
-        return;
-      }
-      if (!presenceObj) return;
-      const authoritativeActor =
-        auth.actorId ??
-        auth.grant?.actor ??
-        (typeof presenceObj.actor === 'string' && presenceObj.actor.length > 0
-          ? presenceObj.actor
-          : auth.peerId);
-      const outFrame = `p:${JSON.stringify({
-        ...presenceObj,
-        actor: authoritativeActor,
-        peer: auth.peerId,
-      })}`;
-      this.#broadcastRawToOtherSockets(socket, room, outFrame);
+      await this.#connectionBySocket.get(socket)?.receive(data);
       return;
     }
 

@@ -18,6 +18,10 @@ export interface EditorLensBlockContext<TPrepared = undefined> {
 
 /** Structured block selection and write-confinement specification. */
 export interface EditorLensBlocksSpec<TPrepared = undefined> {
+  /** Expose the block children of one uniquely identified top-level element. */
+  readonly hoist?: string;
+  /** Transform inserted blocks before the normal visibility and grant checks. */
+  readonly prepareInsert?: (node: Descendant) => Descendant;
   readonly canInsert?: (
     node: Descendant,
     ctx: EditorLensBlockContext<TPrepared>

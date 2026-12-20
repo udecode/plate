@@ -1,8 +1,8 @@
+import type { PersistedDocument, Value } from '../root';
 import {
+  hasDocumentEnvelope,
   isPersistedDocument,
-  type PersistedDocument,
-  type Value,
-} from '../root';
+} from '../root/document-envelope.internal';
 import {
   deriveDocumentValue,
   readAttachedDocumentRecords,
@@ -216,7 +216,7 @@ const sanitizeRecordValue = (
     const trimmed = value.trim();
     if (
       UNSAFE_LOCAL_SCHEME_RE.test(trimmed) ||
-      hasBlockedPathPrefix(trimmed, blockedPathPrefixes)
+      hasBlockedPathPrefix(trimmed.split(/[?#]/, 1)[0], blockedPathPrefixes)
     ) {
       stats.strippedMedia = true;
       return undefined;
@@ -381,12 +381,13 @@ export const sanitizeImportDocument = (
           if (sanitized === null && value.trim().length > 0) {
             stats.strippedMedia = true;
           }
-          next[field] = sanitized;
+          if (sanitized === null) delete next[field];
+          else next[field] = sanitized;
         } else if (isAllowedMediaUrl(value)) {
           next[field] = value.trim();
         } else {
           stats.strippedMedia = true;
-          next[field] = null;
+          delete next[field];
         }
       }
 
@@ -437,7 +438,12 @@ export const sanitizeImportDocument = (
     };
   }
 
-  if (!isPersistedDocument(raw)) {
+  // Guest exports can predate versioned shared-state registers. Validate the
+  // envelope before cleaning their record maps, never by opening an editor.
+  const acceptsEnvelope = options.preserveExtendedEnvelope
+    ? hasDocumentEnvelope
+    : isPersistedDocument;
+  if (!acceptsEnvelope(raw)) {
     return { document: null, strippedMedia: false };
   }
 

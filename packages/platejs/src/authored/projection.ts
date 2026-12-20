@@ -12,6 +12,8 @@ import {
   type TextNode,
 } from '../core';
 import {
+  cloneRecords,
+  cloneRecordSet,
   getProjectedCoalescedLeaves,
   getProjectedNodeOrigin,
   recordProjectedCoalescedLeaves,
@@ -291,13 +293,13 @@ function collectInlineMarkKinds(
   readonly hasInsert: boolean;
   readonly hasJoin: boolean;
   readonly hasSplit: boolean;
-  readonly updatePrevs: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  readonly revertEntries: ReadonlyArray<Readonly<Record<string, unknown>>>;
 } {
   let hasInsert = false;
   let hasDelete = false;
   let hasJoin = false;
   let hasSplit = false;
-  const updatePrevs: Array<Readonly<Record<string, unknown>>> = [];
+  const revertEntries: Array<Readonly<Record<string, unknown>>> = [];
 
   const { authored } = node;
   if (Array.isArray(authored)) {
@@ -308,8 +310,8 @@ function collectInlineMarkKinds(
       else if (entry.kind === 'delete') hasDelete = true;
       else if (entry.kind === 'join') hasJoin = true;
       else if (entry.kind === 'split') hasSplit = true;
-      else if (entry.kind === 'update' && isPlainRec(entry.prev)) {
-        updatePrevs.push(entry.prev);
+      else if (entry.kind === 'update' || entry.kind === 'format') {
+        revertEntries.push(entry);
       }
       if (
         entry.kind === 'insert' ||
@@ -367,23 +369,43 @@ function collectInlineMarkKinds(
     anonCount.value += 1;
   }
 
-  return { hasDelete, hasInsert, hasJoin, hasSplit, updatePrevs };
+  return { hasDelete, hasInsert, hasJoin, hasSplit, revertEntries };
 }
 
-function applyAcceptedUpdateReverts(
-  cleaned: Record<string, unknown>,
-  updatePrevs: ReadonlyArray<Readonly<Record<string, unknown>>>
+function applyAcceptedReverts(
+  target: Record<string, unknown>,
+  revertEntries: ReadonlyArray<Readonly<Record<string, unknown>>>
 ): void {
-  for (let i = updatePrevs.length - 1; i >= 0; i -= 1) {
-    const prev = updatePrevs[i];
-    for (const key of Object.keys(prev)) {
-      if (!isSafeObjectKey(key) || !Object.hasOwn(prev, key)) continue;
-      if (key === 'children' || key === 'text') continue;
-      const prevVal = prev[key];
+  for (let i = revertEntries.length - 1; i >= 0; i -= 1) {
+    const entry = revertEntries[i];
+    if (typeof entry.key === 'string' && isSafeObjectKey(entry.key)) {
+      if (entry.key === 'children' || entry.key === 'text') continue;
+      const prevVal = Object.hasOwn(entry, 'before')
+        ? entry.before
+        : isPlainRec(entry.prev) && Object.hasOwn(entry.prev, entry.key)
+          ? entry.prev[entry.key]
+          : undefined;
       if (prevVal === undefined) {
-        delete cleaned[key];
+        delete target[entry.key];
       } else {
-        cleaned[key] = cloneValue(prevVal);
+        target[entry.key] = cloneValue(prevVal);
+      }
+    } else if (isPlainRec(entry.prev)) {
+      for (const k of Object.keys(entry.prev)) {
+        if (
+          !isSafeObjectKey(k) ||
+          !Object.hasOwn(entry.prev, k) ||
+          k === 'children' ||
+          k === 'text'
+        ) {
+          continue;
+        }
+        const prevVal = entry.prev[k];
+        if (prevVal === undefined) {
+          delete target[k];
+        } else {
+          target[k] = cloneValue(prevVal);
+        }
       }
     }
   }
@@ -506,10 +528,14 @@ interface CachedInlineResolution {
 }
 
 const RESOLVED_INLINE_NODE_CACHE: Readonly<
-  Record<AuthoredFormatProjection, WeakMap<Descendant, CachedInlineResolution>>
+  Record<
+    AuthoredFormatProjection | 'proposedWithoutSchema',
+    WeakMap<Descendant, CachedInlineResolution>
+  >
 > = {
   accepted: new WeakMap(),
   proposed: new WeakMap(),
+  proposedWithoutSchema: new WeakMap(),
 };
 
 const EMPTY_STRING_ARRAY: readonly string[] = Object.freeze([]);
@@ -519,9 +545,12 @@ function resolveInlineAuthoredNodesInternal(
   mode: AuthoredFormatProjection,
   namedPendingIds: Set<string>,
   anonCount: { value: number },
-  verdicts?: Readonly<Record<string, unknown>>
+  verdicts?: Readonly<Record<string, unknown>>,
+  schemaLess = false
 ): Descendant[] {
-  const modeCache = verdicts ? null : RESOLVED_INLINE_NODE_CACHE[mode];
+  const cacheKey =
+    schemaLess && mode === 'proposed' ? 'proposedWithoutSchema' : mode;
+  const modeCache = verdicts ? null : RESOLVED_INLINE_NODE_CACHE[cacheKey];
   const out: Descendant[] = [];
   for (const node of nodes) {
     const cached = modeCache?.get(node);
@@ -550,7 +579,7 @@ function resolveInlineAuthoredNodesInternal(
 
     const localNamed = new Set<string>();
     const localAnon = { value: 0 };
-    const { hasDelete, hasInsert, hasJoin, hasSplit, updatePrevs } =
+    const { hasDelete, hasInsert, hasJoin, hasSplit, revertEntries } =
       ownProps || (isElementNode(node) && node.type === 'suggestion')
         ? collectInlineMarkKinds(node, localNamed, localAnon, verdicts)
         : {
@@ -558,7 +587,9 @@ function resolveInlineAuthoredNodesInternal(
             hasInsert: false,
             hasJoin: false,
             hasSplit: false,
-            updatePrevs: [] as ReadonlyArray<Readonly<Record<string, unknown>>>,
+            revertEntries: [] as ReadonlyArray<
+              Readonly<Record<string, unknown>>
+            >,
           };
 
     const emitLocalPending = (): readonly string[] => {
@@ -582,20 +613,30 @@ function resolveInlineAuthoredNodesInternal(
           verdicts
         );
       }
+      const retained =
+        schemaLess &&
+        mode === 'proposed' &&
+        isTableCell(node) &&
+        getExtendedAuthoredEntries(node).some(
+          (entry) => entry.kind === 'delete'
+        )
+          ? resolveExtendedInlineProjectionNodes([node], mode, true)[0]
+          : null;
+      if (retained) out.push(retained);
       const pendingList = emitLocalPending();
       modeCache?.set(node, {
         anonymousPendingCount: localAnon.value,
         namedPendingIds: pendingList,
-        omitted: true,
-        resolved: null,
+        omitted: !retained,
+        resolved: retained ?? null,
       });
       continue;
     }
 
     if (isTextNode(node)) {
       const cleaned = stripInlineAuthoredProps(node);
-      if (mode === 'accepted' && updatePrevs.length > 0) {
-        applyAcceptedUpdateReverts(cleaned, updatePrevs);
+      if (mode === 'accepted' && revertEntries.length > 0) {
+        applyAcceptedReverts(cleaned, revertEntries);
       }
       const nextLeaf = cleaned as unknown as TextNode;
       recordProjectedNodeOrigin(nextLeaf, node);
@@ -619,7 +660,8 @@ function resolveInlineAuthoredNodesInternal(
         mode,
         localNamed,
         localAnon,
-        verdicts
+        verdicts,
+        schemaLess
       );
       if (node.children.length > 0 && nextChildren.length === 0) {
         if (hadInlineChild) {
@@ -672,8 +714,8 @@ function resolveInlineAuthoredNodesInternal(
       }
 
       const cleaned = stripInlineAuthoredProps(node, true);
-      if (mode === 'accepted' && updatePrevs.length > 0) {
-        applyAcceptedUpdateReverts(cleaned, updatePrevs);
+      if (mode === 'accepted' && revertEntries.length > 0) {
+        applyAcceptedReverts(cleaned, revertEntries);
       }
       cleaned.children = nextChildren;
       const nextEl = cleaned as unknown as ElementNode;
@@ -693,12 +735,48 @@ function resolveInlineAuthoredNodesInternal(
   return coalesceProjectedTextLeaves(out);
 }
 
+export function movedElementIds(
+  nodes: readonly Descendant[],
+  accepts: (mark: Record<string, unknown>) => boolean
+) {
+  const donors = new Map<string, ElementNode>();
+  const destinations = new Map<string, ElementNode>();
+  const collect = (list: readonly Descendant[]) => {
+    for (const node of list) {
+      if (!isElementNode(node)) continue;
+      const move =
+        Array.isArray(node.authored) &&
+        node.authored.find((m) => typeof m?.move === 'string' && accepts(m));
+      if (move) {
+        const key = JSON.stringify([move.author, move.change, move.move]);
+        (move.kind === 'delete' ? donors : destinations).set(key, node);
+      } else collect(node.children);
+    }
+  };
+  collect(nodes);
+  const ids = new Map<string, string>();
+  const pair = (from: ElementNode, to: ElementNode) => {
+    if (from.type !== to.type) return;
+    if (from.id && to.id) ids.set(to.id, from.id);
+    for (const [i, child] of from.children.entries()) {
+      const target = to.children[i];
+      if (isElementNode(child) && isElementNode(target)) pair(child, target);
+    }
+  };
+  for (const [key, destination] of destinations) {
+    const source = donors.get(key);
+    if (source) pair(source, destination);
+  }
+  return ids;
+}
+
 export function resolveInlineAuthoredNodes(
   nodes: readonly Descendant[],
   mode: AuthoredFormatProjection,
   pendingIds: Set<string>,
   counter: { value: number },
-  verdicts?: Readonly<Record<string, unknown>>
+  verdicts?: Readonly<Record<string, unknown>>,
+  schemaLess = false
 ): Descendant[] {
   const anonCount = { value: 0 };
   const result = resolveInlineAuthoredNodesInternal(
@@ -706,13 +784,28 @@ export function resolveInlineAuthoredNodes(
     mode,
     pendingIds,
     anonCount,
-    verdicts
+    verdicts,
+    schemaLess
   );
   for (let i = 0; i < anonCount.value; i += 1) {
     pendingIds.add(`authored:#${counter.value}`);
     counter.value += 1;
   }
-  return result;
+  if (mode !== 'proposed') return result;
+  const ids = movedElementIds(nodes, () => true);
+  if (!ids.size) return result;
+  const restore = (node: Descendant): Descendant => {
+    if (!isElementNode(node)) return node;
+    const id = node.id && ids.get(node.id);
+    const children = node.children.map(restore);
+    if (!id && children.every((child, i) => child === node.children[i])) {
+      return node;
+    }
+    const next = { ...node, children, ...(id ? { id } : {}) };
+    recordProjectedNodeOrigin(next, getProjectedNodeOrigin(node) ?? node);
+    return next;
+  };
+  return result.map(restore);
 }
 
 function clonePathAndApplyLeafText(
@@ -824,17 +917,58 @@ function stripAuthoredRecords(
   for (const col of Object.keys(records)) {
     if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
     if (col === 'suggestions' || col.startsWith('authored-')) continue;
-    next[col] = cloneValue(records[col]);
+    next[col] = cloneRecordSet(records[col]);
     count += 1;
   }
   return count > 0 ? next : undefined;
+}
+
+function collectChildRoots(nodes: readonly Descendant[], names: Set<string>) {
+  for (const node of nodes) {
+    if (!isElementNode(node)) continue;
+    if (node.childRoots) {
+      for (const name of Object.values(node.childRoots)) {
+        if (typeof name === 'string') names.add(name);
+      }
+    }
+    collectChildRoots(node.children, names);
+  }
+}
+
+function pruneHiddenRoots(
+  original: DocumentValue,
+  children: readonly Descendant[],
+  roots: Record<string, readonly Descendant[]>
+) {
+  const names = Object.keys(roots);
+  if (!original.roots || !names.length) return;
+  const owned = new Set<string>();
+  collectChildRoots(original.children, owned);
+  for (const name of names) {
+    if (Object.hasOwn(original.roots, name)) {
+      collectChildRoots(original.roots[name], owned);
+    }
+  }
+  if (!owned.size) return;
+
+  // Independent named roots are entry points alongside the main document.
+  // A shared root stays visible through any surviving chain of owners.
+  const visible = new Set(names.filter((name) => !owned.has(name)));
+  collectChildRoots(children, visible);
+  for (const name of visible) {
+    if (Object.hasOwn(roots, name)) collectChildRoots(roots[name], visible);
+  }
+  for (const name of owned) {
+    if (!visible.has(name)) delete roots[name];
+  }
 }
 
 export function projectDocumentAuthored(
   value: DocumentValue,
   suggestions: readonly SuggestionRecord[],
   mode: AuthoredFormatProjection,
-  stripAuthored = true
+  stripAuthored = true,
+  schemaLess = false
 ): { readonly document: DocumentValue; readonly inlinePending: number } {
   const pendingIds = new Set<string>();
   const counter = { value: 1 };
@@ -857,7 +991,8 @@ export function projectDocumentAuthored(
     mode,
     pendingIds,
     counter,
-    verdicts
+    verdicts,
+    schemaLess
   );
 
   let nextRoots: Record<string, readonly Descendant[]> | undefined;
@@ -876,14 +1011,16 @@ export function projectDocumentAuthored(
         mode,
         pendingIds,
         counter,
-        verdicts
+        verdicts,
+        schemaLess
       );
     }
+    pruneHiddenRoots(value, children, nextRoots);
   }
   const nextRecords = stripAuthored
     ? stripAuthoredRecords(value.records)
     : value.records
-      ? cloneValue(value.records)
+      ? cloneRecords(value.records)
       : undefined;
   const nextMeta = value.meta ? cloneValue(value.meta) : undefined;
 
@@ -977,9 +1114,18 @@ function countExtendedPendingInlineIds(
   }
 }
 
+function isTableCell(node: Descendant): boolean {
+  return (
+    isElementNode(node) &&
+    (node.type === 'tableCell' || node.type === 'td' || node.type === 'th')
+  );
+}
+
 function resolveExtendedInlineProjectionNodes(
   nodes: readonly Descendant[],
-  mode: AuthoredFormatProjection
+  mode: AuthoredFormatProjection,
+  schemaLess: boolean,
+  withinDeletedCell = false
 ): Descendant[] {
   const out: Descendant[] = [];
   for (const node of nodes) {
@@ -991,9 +1137,17 @@ function resolveExtendedInlineProjectionNodes(
     const hasJoin = entries.some((m) => m.kind === 'join');
     const hasSplit = entries.some((m) => m.kind === 'split');
 
+    // Without a table schema, preserve the ancestor chain of a peer's
+    // inserted text even when the enclosing cell is marked for deletion.
+    const retainInserts =
+      schemaLess &&
+      mode === 'proposed' &&
+      !hasInsert &&
+      (withinDeletedCell || (hasDelete && isTableCell(node)));
     if (
       (mode === 'accepted' && hasInsert) ||
-      (mode === 'proposed' && hasDelete)
+      (mode === 'proposed' && hasDelete && !retainInserts) ||
+      (retainInserts && isTextNode(node))
     ) {
       continue;
     }
@@ -1002,45 +1156,11 @@ function resolveExtendedInlineProjectionNodes(
       mode === 'accepted'
         ? entries.filter((m) => m.kind === 'format' || m.kind === 'update')
         : [];
-    const applyAcceptedReverts = (target: Record<string, unknown>) => {
-      for (let i = revertEntries.length - 1; i >= 0; i -= 1) {
-        const entry = revertEntries[i];
-        if (typeof entry.key === 'string' && isSafeObjectKey(entry.key)) {
-          if (entry.key === 'children' || entry.key === 'text') continue;
-          const prevVal = Object.hasOwn(entry, 'before')
-            ? entry.before
-            : isPlainRec(entry.prev) && Object.hasOwn(entry.prev, entry.key)
-              ? entry.prev[entry.key]
-              : undefined;
-          if (prevVal === undefined) {
-            delete target[entry.key];
-          } else {
-            target[entry.key] = cloneValue(prevVal);
-          }
-        } else if (isPlainRec(entry.prev)) {
-          for (const k of Object.keys(entry.prev)) {
-            if (
-              !isSafeObjectKey(k) ||
-              !Object.hasOwn(entry.prev, k) ||
-              k === 'children' ||
-              k === 'text'
-            ) {
-              continue;
-            }
-            const prevVal = entry.prev[k];
-            if (prevVal === undefined) {
-              delete target[k];
-            } else {
-              target[k] = cloneValue(prevVal);
-            }
-          }
-        }
-      }
-    };
-
     if (isTextNode(node)) {
       const cleaned = stripInlineAuthoredProps(node);
-      if (revertEntries.length > 0) applyAcceptedReverts(cleaned);
+      if (revertEntries.length > 0) {
+        applyAcceptedReverts(cleaned, revertEntries);
+      }
       out.push(cleaned as unknown as TextNode);
       continue;
     }
@@ -1049,8 +1169,11 @@ function resolveExtendedInlineProjectionNodes(
       const hadInlineChild = node.children.some((c) => isTextNode(c));
       const nextChildren = resolveExtendedInlineProjectionNodes(
         node.children,
-        mode
+        mode,
+        schemaLess,
+        retainInserts
       );
+      if (retainInserts && !nextChildren.length) continue;
 
       // Accepted wrap lifts children; proposed unwrap lifts children.
       const shouldLift =
@@ -1094,7 +1217,9 @@ function resolveExtendedInlineProjectionNodes(
         }
         cleaned[key] = cloneValue((node as Record<string, unknown>)[key]);
       }
-      if (revertEntries.length > 0) applyAcceptedReverts(cleaned);
+      if (revertEntries.length > 0) {
+        applyAcceptedReverts(cleaned, revertEntries);
+      }
       if (mode === 'proposed') {
         for (const entry of entries) {
           if (
@@ -1127,7 +1252,8 @@ function projectBaseAuthoredDocument(
     doc,
     suggestions,
     options.projection,
-    true
+    true,
+    !options.editor
   );
   return Object.freeze({
     diagnostics: Object.freeze([]),
@@ -1163,16 +1289,12 @@ export function projectAuthoredDocument(
   doc: DocumentValue,
   options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
 ): AuthoredDocumentProjection | AuthoredProjectionRefusal {
-  const baseProjected = projectBaseAuthoredDocument(doc, options);
-  if (!baseProjected.ok) {
-    return baseProjected;
-  }
   const needsExtended =
     hasExtendedInlineMarks(doc.children) ||
     (doc.roots !== undefined &&
       Object.values(doc.roots).some((nodes) => hasExtendedInlineMarks(nodes)));
   if (!needsExtended) {
-    return baseProjected;
+    return projectBaseAuthoredDocument(doc, options);
   }
   const suggestions = readSuggestionsFromValue(doc);
   const afterMain = projectAuthoredNodes(
@@ -1182,7 +1304,8 @@ export function projectAuthoredDocument(
   );
   const children = resolveExtendedInlineProjectionNodes(
     afterMain,
-    options.projection
+    options.projection,
+    !options.editor
   );
   let nextRoots: Record<string, readonly Descendant[]> | undefined;
   if (doc.roots) {
@@ -1197,9 +1320,11 @@ export function projectAuthoredDocument(
       );
       nextRoots[rKey] = resolveExtendedInlineProjectionNodes(
         afterRoot,
-        options.projection
+        options.projection,
+        !options.editor
       );
     }
+    pruneHiddenRoots(doc, children, nextRoots);
   }
   const rawVerdicts = doc.records?.['authored-verdicts'];
   const verdicts = isPlainRec(rawVerdicts) ? rawVerdicts : undefined;
@@ -1223,10 +1348,10 @@ export function projectAuthoredDocument(
       );
     }
   }
-  const nextRecords = baseProjected.document.records;
+  const nextRecords = stripAuthoredRecords(doc.records);
   const nextMeta = doc.meta ? cloneValue(doc.meta) : undefined;
   return Object.freeze({
-    diagnostics: baseProjected.diagnostics,
+    diagnostics: Object.freeze([]),
     document: {
       children: children as readonly ElementNode[],
       ...(nextRoots

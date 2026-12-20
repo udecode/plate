@@ -1,3 +1,4 @@
+import { countWork } from './ports';
 import type { Descendant, DocumentValue } from './types';
 
 const CHUNK_TARGET = 64;
@@ -40,51 +41,34 @@ export function chunkedFromArray<T>(items: readonly T[]): ChunkedList<T> {
       offsets: EMPTY_ARRAY,
     };
   }
-  if (len <= CHUNK_MAX) {
-    return {
-      chunks: [items],
-      flatCache: items,
-      length: len,
-      offsets: [0],
-    };
+  const chunks: Array<readonly T[]> = [];
+  const offsets: number[] = [];
+  pushChunked(chunks, items, offsets);
+  return { chunks, flatCache: items, length: len, offsets };
+}
+
+function copyItems<T>(size: number, chunks: ReadonlyArray<readonly T[]>): T[] {
+  const out = new Array<T>(size);
+  let index = 0;
+  for (const chunk of chunks) {
+    for (const item of chunk) {
+      out[index] = item;
+      index += 1;
+    }
   }
-  const chunkCount = Math.ceil(len / CHUNK_TARGET);
-  const chunks = new Array<readonly T[]>(chunkCount);
-  const offsets = new Array<number>(chunkCount);
-  for (let i = 0; i < chunkCount; i += 1) {
-    const start = i * CHUNK_TARGET;
-    offsets[i] = start;
-    chunks[i] = items.slice(start, Math.min(len, start + CHUNK_TARGET));
-  }
-  return {
-    chunks,
-    flatCache: items,
-    length: len,
-    offsets,
-  };
+  return out;
 }
 
 /** Materializes and caches a flat array view of a ChunkedList on demand. */
 export function chunkedToArray<T>(list: ChunkedList<T>): readonly T[] {
   if (list.flatCache !== undefined) return list.flatCache;
-  if (list.length === 0) {
-    list.flatCache = EMPTY_ARRAY;
-    return EMPTY_ARRAY;
+  if (list.length === 0) list.flatCache = EMPTY_ARRAY;
+  else if (list.chunks.length === 1) list.flatCache = list.chunks[0];
+  else {
+    countWork('sequence.copy', list.length);
+    list.flatCache = copyItems(list.length, list.chunks);
   }
-  if (list.chunks.length === 1) {
-    list.flatCache = list.chunks[0];
-    return list.chunks[0];
-  }
-  const out = new Array<T>(list.length);
-  let w = 0;
-  for (const chunk of list.chunks) {
-    for (const item of chunk) {
-      out[w] = item;
-      w += 1;
-    }
-  }
-  list.flatCache = out;
-  return out;
+  return list.flatCache;
 }
 
 function locateChunk<T>(list: ChunkedList<T>, index: number): number {
@@ -120,6 +104,7 @@ export function chunkedSet<T>(
   const localIdx = index - list.offsets[ci];
   const oldChunk = list.chunks[ci];
   if (oldChunk[localIdx] === value) return list;
+  countWork('sequence.copy', oldChunk.length + list.chunks.length);
   const nextChunk = oldChunk.slice();
   nextChunk[localIdx] = value;
   const nextChunks = list.chunks.slice();
@@ -131,13 +116,19 @@ export function chunkedSet<T>(
   };
 }
 
-function pushChunked<T>(out: Array<readonly T[]>, items: readonly T[]): void {
+function pushChunked<T>(
+  out: Array<readonly T[]>,
+  items: readonly T[],
+  offsets?: number[]
+): void {
   if (items.length === 0) return;
   if (items.length <= CHUNK_MAX) {
+    offsets?.push(0);
     out.push(items);
     return;
   }
   for (let i = 0; i < items.length; i += CHUNK_TARGET) {
+    offsets?.push(i);
     out.push(items.slice(i, Math.min(items.length, i + CHUNK_TARGET)));
   }
 }
@@ -150,14 +141,7 @@ export function chunkedSplice<T>(
   insert: readonly T[]
 ): ChunkedList<T> {
   const nextLen = list.length - deleteCount + insert.length;
-  if (nextLen === 0) {
-    return {
-      chunks: EMPTY_ARRAY,
-      flatCache: EMPTY_ARRAY,
-      length: 0,
-      offsets: EMPTY_ARRAY,
-    };
-  }
+  if (nextLen === 0) return chunkedFromArray(EMPTY_ARRAY);
   if (list.length === 0) {
     return chunkedFromArray(insert);
   }
@@ -178,25 +162,9 @@ export function chunkedSplice<T>(
   const leftPart = list.chunks[startCi].slice(0, startLocal);
   const rightPart = list.chunks[endCi].slice(endLocal);
 
-  const midItems = new Array<T>(
-    leftPart.length + insert.length + rightPart.length
-  );
-  let w = 0;
-  for (const item of leftPart) {
-    midItems[w] = item;
-    w += 1;
-  }
-  for (const item of insert) {
-    midItems[w] = item;
-    w += 1;
-  }
-  for (const item of rightPart) {
-    midItems[w] = item;
-    w += 1;
-  }
-
-  const nextChunks: Array<readonly T[]> = [];
-  for (let i = 0; i < startCi; i += 1) nextChunks.push(list.chunks[i]);
+  const copied = leftPart.length + insert.length + rightPart.length;
+  const midItems = copyItems(copied, [leftPart, insert, rightPart]);
+  const nextChunks = list.chunks.slice(0, startCi);
   pushChunked(nextChunks, midItems);
   for (let i = endCi + 1; i < list.chunks.length; i += 1) {
     nextChunks.push(list.chunks[i]);
@@ -215,11 +183,110 @@ export function chunkedSplice<T>(
     }
   }
 
+  countWork('sequence.copy', copied + nextChunks.length);
   return {
     chunks: nextChunks,
     length: nextLen,
     offsets: buildOffsets(nextChunks),
   };
+}
+
+const childReaders = new WeakSet<() => readonly Descendant[]>();
+/** Mark a lazy children getter so snapshots can reuse it without reading the nodes. */
+export function snapshotReader(read: () => readonly Descendant[]) {
+  childReaders.add(read);
+  return read;
+}
+/** Identify a children getter registered with `snapshotReader`. */
+export function isSnapshotReader(get: PropertyDescriptor['get']) {
+  return !!get && childReaders.has(get);
+}
+
+const ownedSequences = new WeakSet<readonly Descendant[]>();
+/** Check whether the editor owns this sequence of descendants. */
+export const isOwnedSequence = (nodes: readonly Descendant[]) =>
+  ownedSequences.has(nodes);
+
+const rootChunks = new WeakMap<
+  readonly Descendant[],
+  ChunkedList<Descendant>
+>();
+
+/** Index a named root once and reuse untouched chunks across edits. */
+export function getRootChunks(nodes: readonly Descendant[]) {
+  let chunks = rootChunks.get(nodes);
+  if (!chunks) {
+    chunks = chunkedFromArray(nodes);
+    rootChunks.set(nodes, chunks);
+  }
+  return chunks;
+}
+
+/** Expose indexed reads without flattening every sibling on a point edit. */
+export function readChunkedRoot(
+  list: ChunkedList<Descendant>
+): readonly Descendant[] {
+  if (list.chunks.length <= 1) return chunkedToArray(list);
+  const target: Descendant[] = [];
+  target.length = list.length;
+  const isIndex = (key: PropertyKey) =>
+    typeof key === 'string' &&
+    Number.isInteger(+key) &&
+    +key >= 0 &&
+    +key < list.length &&
+    String(+key) === key;
+  const nodes = new Proxy(target, {
+    get: (a, key, receiver) =>
+      isIndex(key)
+        ? chunkedGet(list, Number(key))
+        : Reflect.get(a, key, receiver),
+    has: (a, key) => isIndex(key) || Reflect.has(a, key),
+    ownKeys: () => [
+      ...Array.from({ length: list.length }, (_, i) => String(i)),
+      'length',
+    ],
+    getOwnPropertyDescriptor: (a, key) =>
+      isIndex(key)
+        ? {
+            configurable: true,
+            enumerable: true,
+            value: chunkedGet(list, Number(key)),
+          }
+        : Reflect.getOwnPropertyDescriptor(a, key),
+    set: () => false,
+    deleteProperty: () => false,
+  });
+  rootChunks.set(nodes, list);
+  return nodes;
+}
+
+const snapshots = new WeakMap<DocumentValue, DocumentValue>();
+
+/** Materialize named sequences only when a consumer reads the snapshot's roots. */
+export function snapshotDocument(value: DocumentValue): DocumentValue {
+  if (!value.roots) return value;
+  const cached = snapshots.get(value);
+  if (cached) return cached;
+  const entries = Object.entries(value.roots).filter(
+    ([, nodes]) =>
+      rootChunks.get(nodes)?.flatCache !== nodes && rootChunks.has(nodes)
+  );
+  if (!entries.length) return value;
+  const roots = { ...value.roots };
+  for (const [name, nodes] of entries) {
+    Object.defineProperty(roots, name, {
+      enumerable: true,
+      get: () => chunkedToArray(getRootChunks(nodes)),
+    });
+  }
+  const doc = Object.defineProperties(
+    {},
+    Object.getOwnPropertyDescriptors(value)
+  ) as DocumentValue;
+  Object.defineProperty(doc, 'roots', { value: roots, enumerable: true });
+  snapshots.set(value, doc);
+  snapshots.set(doc, doc);
+  return doc;
 }
 
 /** Finds the tightest changed index range between two ChunkedLists by structural sharing. */
@@ -246,12 +313,9 @@ export function diffChunkedLists<T>(
     suffixChunks += 1;
   }
 
-  let start =
-    prefixChunks < pc.length ? prev.offsets[prefixChunks] : prev.length;
-  let prevEnd =
-    suffixChunks > 0 ? prev.offsets[pc.length - suffixChunks] : prev.length;
-  let nextEnd =
-    suffixChunks > 0 ? next.offsets[nc.length - suffixChunks] : next.length;
+  let start = prev.offsets[prefixChunks] ?? prev.length;
+  let prevEnd = prev.offsets[pc.length - suffixChunks] ?? prev.length;
+  let nextEnd = next.offsets[nc.length - suffixChunks] ?? next.length;
 
   // Narrow inside the boundary chunks by element reference equality
   while (
@@ -304,9 +368,11 @@ export function createChunkedDocValue(
   Object.defineProperty(doc, 'children', {
     configurable: true,
     enumerable: true,
-    get() {
-      return chunkedToArray(mainChunks);
-    },
+    get: snapshotReader(() => {
+      const nodes = chunkedToArray(mainChunks);
+      ownedSequences.add(nodes);
+      return nodes;
+    }),
   });
   if (roots !== undefined) doc.roots = roots;
   if (records !== undefined) doc.records = records;

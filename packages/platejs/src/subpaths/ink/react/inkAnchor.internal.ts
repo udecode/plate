@@ -522,8 +522,11 @@ const measureInkAnchorInternal = (
       { container, editable: host.editable }
     );
   const geometry =
-    lineBoxSnapshot?.blockGeometry ??
-    measureElementAnchorGeometry(element, { container });
+    !lineBoxSnapshot?.blockGeometry ||
+    (target.kind === 'block' &&
+      element.hasAttribute('data-editor-decorated-block'))
+      ? measureElementAnchorGeometry(element, { container })
+      : lineBoxSnapshot.blockGeometry;
   const rect = geometry.relativeRect;
 
   if (!rect || rect.width <= 0 || rect.height <= 0) return null;
@@ -572,7 +575,8 @@ const measureInkAnchorInternal = (
     };
   }
 
-  // Refuse text-anchored marks while a stroke-mode replace decoration hides the text.
+  const binding = view.plugin(BaseInkPlugin).read.strokeText(blockId);
+  if (binding?.mode === 'stroke' && !binding.textModified) return null;
   if (!measured || !inkElementSpans(element, textBlock.text)) return null;
 
   const blockBox = measured.box;

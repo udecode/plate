@@ -503,8 +503,8 @@ function AllCommentsDialog({
     <DialogContent
       className="max-h-[min(760px,calc(100dvh-2rem))] gap-0 overflow-hidden p-0 sm:max-w-xl"
       data-all-comments=""
-      onEscapeKeyDown={(event) => {
-        if (!blocked) return;
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !blocked) return;
         event.preventDefault();
         if (event.target instanceof Element) {
           const cancelButton = event.target

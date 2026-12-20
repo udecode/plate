@@ -1,5 +1,6 @@
 import {
   AuthoredPolicyPort,
+  compileHtmlToNodes,
   decodeHtmlEntities,
   type Descendant,
   definePlugin,
@@ -14,14 +15,16 @@ import {
   type Path,
   pathCompare,
   pathEquals,
-  type PluginInputRule,
+  type Range,
+  type TextNode,
   type Point,
   pluginNodeType,
   RangeApi,
-  sanitizeUrl,
+  SelectionApi,
   type Selection,
   type Transaction,
 } from '../../core';
+import { hasSameLeafMarks } from '../../core/clone';
 
 const comparePoints = (a: Point, b: Point): -1 | 0 | 1 => {
   const cmp = pathCompare(a.path, b.path);
@@ -447,16 +450,11 @@ const defineMarkPlugin = <const TKey extends string>(
     commands: ({ editor }) => ({ toggle: () => toggleMarkAt(editor, key) }),
     key,
     read: ({ editor }) => ({ isActive: () => isMarkActive(editor, key) }),
+    schema: { mark: { key } },
     ...(shortcut
       ? {
           shortcuts: {
-            toggle: {
-              handler: ({ editor }: { readonly editor: Editor }) => {
-                toggleMarkAt(editor, key);
-                return true;
-              },
-              keys: shortcut,
-            },
+            toggle: { keys: shortcut },
           },
         }
       : {}),
@@ -468,6 +466,7 @@ const clampHeadingLevel = (raw: unknown): number => {
 };
 
 interface BlockUpsertOptions {
+  readonly reuse?: boolean;
   readonly after?: Path;
   readonly at?: Path;
   readonly before?: Path;
@@ -748,39 +747,32 @@ export const ParagraphPlugin =
     node: { type: 'paragraph' },
     shortcuts: {
       toggle: {
-        handler: ({ editor }: { readonly editor: Editor }) => {
-          const sel = editor.read.selection();
-          if (!sel || sel.kind !== 'text') return false;
-          const { root } = sel;
-          const blocks = editor.read.nodes.blocks({
-            at: sel,
-            mode: 'lowest',
-            root,
-          });
-          if (blocks.length === 0) return false;
-          return (
-            editor.tx((tx) => {
-              for (const [block, path] of blocks) {
-                if (!isElementNode(block)) continue;
-                if (block.type === 'summary') {
-                  tx.setNodeProps(path, { level: undefined }, root);
-                } else {
-                  tx.setNodeProps(
-                    path,
-                    { level: undefined, type: 'paragraph' },
-                    root
-                  );
-                }
-              }
-            }) !== null
-          );
-        },
+        handler: ({ editor }) =>
+          editor.plugin({ key: 'paragraph' }).update.toggle(),
         keys: ['mod+alt+digit0', 'mod+shift+digit0'],
       },
     },
     update: (ctx) => {
       const tx = ctx.tx as Transaction;
       return {
+        toggle: () => {
+          const root = tx.selection()?.root;
+          const targets = selectedBlocks(tx).filter(
+            ([block, path]) =>
+              block.type === 'summary' || canRetype(tx, path, 'paragraph', root)
+          );
+          if (!targets.length) return false;
+          for (const [block, path] of targets) {
+            tx.setNodeProps(
+              path,
+              block.type === 'summary'
+                ? { level: undefined }
+                : { type: 'paragraph', level: undefined },
+              root
+            );
+          }
+          return true;
+        },
         upsert: (
           props?: Readonly<Record<string, unknown>>,
           opts?: BlockUpsertOptions
@@ -798,57 +790,74 @@ export const ParagraphPlugin =
     },
   });
 
-/** Headless plugin providing heading blocks, level commands, and shortcuts. */
-export const HeadingPlugin =
+type BlockEntry = readonly [ElementNode, Path];
+
+function selectedBlocks(
+  tx: Transaction,
+  at?: Path,
+  root = tx.selection()?.root
+) {
+  const sel = tx.selection();
+  if (!at && !sel) return [];
+  const targets = at ? [at] : sel?.kind === 'node' ? sel.paths : [sel];
+  const entries = new Map<string, BlockEntry>();
+  for (const target of targets) {
+    for (const entry of tx.nodes.blocks({ at: target, mode: 'lowest', root })) {
+      entries.set(entry[1].join(','), entry);
+    }
+  }
+  return [...entries.values()].sort((a, b) => pathCompare(a[1], b[1]));
+}
+
+function blockRuns(blocks: BlockEntry[]) {
+  const runs: BlockEntry[][] = [];
+  for (const entry of blocks) {
+    const previous = runs.at(-1)?.at(-1);
+    if (previous && pathEquals(nextSiblingPath(previous[1]), entry[1])) {
+      runs.at(-1)?.push(entry);
+    } else runs.push([entry]);
+  }
+  return runs;
+}
+
+function canRetype(
+  tx: Transaction,
+  path: Path,
+  type: string,
+  root?: string,
+  level?: number
+) {
+  const parent =
+    path.length > 1 ? tx.nodes.get(path.slice(0, -1), root)?.[0] : undefined;
+  if (parent && isElementNode(parent)) {
+    const prefix = tx.schema.nodes.get(parent.type)?.contentPrefix?.[
+      path.at(-1) ?? 0
+    ];
+    if (prefix) return prefix.type === type;
+    return tx.schema.canInsert(parent.type, type);
+  }
+  const slot =
+    !root || root === 'main'
+      ? tx.schema.rootConstraint?.prefix[path[0]]
+      : undefined;
+  if (slot) {
+    return (
+      slot.type === type &&
+      (slot.properties.level === undefined || slot.properties.level === level)
+    );
+  }
+  return tx.schema.canInsert('root', type, root);
+}
+
+/** Set or toggle a common heading level across the selected blocks. */
+const BaseHeading =
   /*#__PURE__*/
   definePlugin({
     commands: ({ editor }) => ({
       setHeading: (path: Path, level: 1 | 2 | 3 | 4 | 5 | 6) => {
-        editor.tx((tx) => {
-          const cur = tx.nodes.get(path)?.[0];
-          if (cur && isElementNode(cur) && cur.type === 'summary') {
-            tx.setNodeProps(path, { level: clampHeadingLevel(level) });
-          } else {
-            tx.setNodeProps(path, {
-              level: clampHeadingLevel(level),
-              type: 'heading',
-            });
-          }
-        });
-      },
-      toggle: (opts?: { readonly level?: number } | number) => {
-        const rawLevel =
-          typeof opts === 'number'
-            ? opts
-            : typeof opts?.level === 'number'
-              ? opts.level
-              : 1;
-        const level = clampHeadingLevel(rawLevel || 1);
-        editor.tx((tx) => {
-          const sel = tx.selection();
-          const root = sel?.root;
-          const blocks =
-            sel?.kind === 'text'
-              ? tx.nodes.blocks({ at: sel, mode: 'lowest', root })
-              : tx.nodes.blocks({ at: [0], mode: 'lowest', root });
-          for (const [block, path] of blocks) {
-            if (block.type === 'summary') {
-              tx.setNodeProps(
-                path,
-                { level: block.level === level ? undefined : level },
-                root
-              );
-            } else if (block.type === 'heading' && block.level === level) {
-              tx.setNodeProps(
-                path,
-                { level: undefined, type: 'paragraph' },
-                root
-              );
-            } else {
-              tx.setNodeProps(path, { level, type: 'heading' }, root);
-            }
-          }
-        });
+        editor.tx((tx) =>
+          tx.plugin({ key: 'heading' }).setLevel(level, { at: path })
+        );
       },
     }),
     dom: {
@@ -864,6 +873,8 @@ export const HeadingPlugin =
     key: 'heading',
     node: { type: 'heading' },
     read: ({ editor }) => ({
+      canSetLevel: (level: number) =>
+        editor.can((tx) => tx.plugin({ key: 'heading' }).setLevel(level)),
       isActive: (opts?: { readonly level?: number }) => {
         const sel = editor.read.selection();
         if (!sel || sel.kind !== 'text') return false;
@@ -916,231 +927,261 @@ export const HeadingPlugin =
     }),
     update: (ctx) => {
       const tx = ctx.tx as Transaction;
-      return {
-        setLevel: (
-          level: number,
-          opts?: { readonly at?: Path; readonly root?: string }
-        ): boolean => {
-          const nextLevel = clampHeadingLevel(level);
-          const sel = tx.selection();
-          const root = opts?.root ?? sel?.root;
-          if (Array.isArray(opts?.at) && opts.at.length > 0) {
-            const cur = tx.nodes.get(opts.at, root)?.[0];
-            if (cur && isElementNode(cur) && cur.type === 'summary') {
-              tx.setNodeProps(opts.at, { level: nextLevel }, root);
-            } else {
-              tx.setNodeProps(
-                opts.at,
-                { level: nextLevel, type: 'heading' },
-                root
-              );
-            }
-            return true;
-          }
-          const resolveSelectedBlocks = (
-            activeSel: Selection | null,
-            targetRoot: string | undefined
-          ): Array<readonly [ElementNode, Path]> => {
-            if (!activeSel) return [];
-            if (activeSel.kind === 'node') {
-              const seen = new Set<string>();
-              const collected: Array<readonly [ElementNode, Path]> = [];
-              for (const p of activeSel.paths) {
-                const nested = tx.nodes.blocks({
-                  at: p,
-                  mode: 'lowest',
-                  root: targetRoot,
-                });
-                if (nested.length > 0) {
-                  for (const entry of nested) {
-                    const key = entry[1].join(',');
-                    if (seen.has(key)) continue;
-                    seen.add(key);
-                    collected.push(entry);
-                  }
-                } else {
-                  const direct = tx.nodes.get(p, targetRoot)?.[0];
-                  if (direct && isElementNode(direct)) {
-                    const key = p.join(',');
-                    if (!seen.has(key)) {
-                      seen.add(key);
-                      collected.push([direct, p]);
-                    }
-                  }
-                }
-              }
-              return collected;
-            }
-            return tx.nodes.blocks({
-              at: activeSel,
-              mode: 'lowest',
-              root: targetRoot,
-            });
-          };
-          const blocks = resolveSelectedBlocks(sel, root);
-          if (blocks.length === 0) return false;
-          let changed = false;
-          for (const [block, path] of blocks) {
-            if (isElementNode(block) && tx.schema.isVoid(block.type)) continue;
-            if (isElementNode(block) && block.type === 'summary') {
-              tx.setNodeProps(path, { level: nextLevel }, root);
-            } else {
-              tx.setNodeProps(
-                path,
-                { level: nextLevel, type: 'heading' },
-                root
-              );
-            }
-            changed = true;
-          }
-          return changed;
-        },
-        toggle: (opts?: { readonly level?: number } | number): boolean => {
-          const rawLevel =
-            typeof opts === 'number'
-              ? opts
-              : typeof opts?.level === 'number'
-                ? opts.level
-                : 1;
-          const level = clampHeadingLevel(rawLevel || 1);
-          const sel = tx.selection();
-          const root = sel?.root;
-          const blocks: Array<readonly [ElementNode, Path]> = !sel
-            ? []
-            : sel.kind === 'node'
-              ? (() => {
-                  const seen = new Set<string>();
-                  const collected: Array<readonly [ElementNode, Path]> = [];
-                  for (const p of sel.paths) {
-                    const nested = tx.nodes.blocks({
-                      at: p,
-                      mode: 'lowest',
-                      root,
-                    });
-                    if (nested.length > 0) {
-                      for (const entry of nested) {
-                        const key = entry[1].join(',');
-                        if (seen.has(key)) continue;
-                        seen.add(key);
-                        collected.push(entry);
-                      }
-                    } else {
-                      const direct = tx.nodes.get(p, root)?.[0];
-                      if (direct && isElementNode(direct)) {
-                        const key = p.join(',');
-                        if (!seen.has(key)) {
-                          seen.add(key);
-                          collected.push([direct, p]);
-                        }
-                      }
-                    }
-                  }
-                  return collected;
-                })()
-              : tx.nodes.blocks({ at: sel, mode: 'lowest', root });
-          if (blocks.length === 0) return false;
-          let changed = false;
-          for (const [block, path] of blocks) {
-            if (!isElementNode(block) || tx.schema.isVoid(block.type)) continue;
-            if (block.type === 'summary') {
-              tx.setNodeProps(
-                path,
-                { level: block.level === level ? undefined : level },
-                root
-              );
-            } else if (block.type === 'heading' && block.level === level) {
-              tx.setNodeProps(
-                path,
-                { level: undefined, type: 'paragraph' },
-                root
-              );
-            } else {
-              tx.setNodeProps(path, { level, type: 'heading' }, root);
-            }
-            changed = true;
-          }
-          return changed;
-        },
-        upsert: (
-          props?: {
-            readonly level?: number;
-            readonly [key: string]: unknown;
-          },
-          opts?: BlockUpsertOptions
-        ): boolean => {
-          const level = clampHeadingLevel(props?.level ?? 1);
-          const node: ElementNode = {
+      const editor = ctx.editor as Editor;
+      const instance = editor.plugin({ key: 'heading' });
+      const { type } = instance.schema;
+      const allowed = (level: number) =>
+        instance.state.get('levels').includes(level);
+      const change = (
+        level: number,
+        toggle: boolean,
+        opts?: { at?: Path; root?: string }
+      ) => {
+        if (!allowed(level)) return false;
+        const selection = tx.selection();
+        const root =
+          opts?.root ?? (selection ? SelectionApi.root(selection) : undefined);
+        const targets = selectedBlocks(tx, opts?.at, root).filter(
+          ([block]) => !tx.schema.isVoid(block.type)
+        );
+        const reset =
+          toggle &&
+          targets.every(
+            ([block]) =>
+              (block.type === type || block.type === 'summary') &&
+              block.level === level
+          );
+        const nextType = reset ? 'paragraph' : type;
+        const nextLevel = reset ? undefined : level;
+        const editable = targets.filter(
+          ([block, path]) =>
+            block.type === 'summary' ||
+            canRetype(tx, path, nextType, root, nextLevel)
+        );
+        if (
+          !editable.length ||
+          (!reset && editable.length !== targets.length)
+        ) {
+          return false;
+        }
+        for (const [block, path] of editable) {
+          tx.setNodeProps(
+            path,
+            block.type === 'summary'
+              ? { level: nextLevel }
+              : { level: nextLevel, type: nextType },
+            root
+          );
+        }
+        return true;
+      };
+      type HeadingInsertProps = {
+        readonly level?: number;
+        readonly [key: string]: unknown;
+      };
+      const insert = (
+        props?: HeadingInsertProps,
+        opts?: BlockUpsertOptions
+      ) => {
+        const level = props?.level ?? 1;
+        if (!allowed(level)) return false;
+        return upsertBlockInTx(
+          tx,
+          {
             ...props,
             children: Array.isArray(props?.children)
-              ? (props.children as readonly Descendant[])
+              ? props.children
               : [{ text: '' }],
             level,
-            type: 'heading',
-          };
-          return upsertBlockInTx(tx, node, opts);
-        },
+            type,
+          },
+          opts
+        );
+      };
+      return {
+        setLevel: (level: number, opts?: { at?: Path; root?: string }) =>
+          change(level, false, opts),
+        toggle: (opts?: { readonly level?: number } | number) =>
+          change(typeof opts === 'number' ? opts : (opts?.level ?? 1), true),
+        insert: (props?: HeadingInsertProps, opts?: BlockUpsertOptions) =>
+          insert(props, {
+            reuse: tx.nodes.block()?.[0].level !== (props?.level ?? 1),
+            ...opts,
+          }),
+        upsert: insert,
       };
     },
   });
 
-const toggleBlockquoteInTx = (editor: Editor, tx: Transaction): boolean => {
-  const sel = tx.selection();
-  if (!sel || sel.kind !== 'text') return false;
-  const { root } = sel;
-  const above = tx.nodes.above({
-    at: sel.anchor.path,
-    root,
-    type: 'blockquote',
-  });
-  if (above) {
-    const [quoteNode, quotePath] = above;
-    const parentPath = quotePath.slice(0, -1);
-    const idx = quotePath.at(-1) ?? 0;
-    const hasBlockChildren =
-      isElementNode(quoteNode) &&
-      quoteNode.children.length > 0 &&
-      quoteNode.children.some((c) => isElementNode(c));
-    if (hasBlockChildren) {
-      const extracted = quoteNode.children;
-      tx.removeNodes(parentPath, idx, 1, root);
-      tx.insertNodes(parentPath, idx, extracted, root);
-      const pt = tx.points.start([...parentPath, idx], root);
-      if (pt) tx.selection.set(pt);
-    } else {
-      tx.setNodeProps(quotePath, { type: 'paragraph' }, root);
-    }
-    return true;
-  }
-  const block = tx.nodes.block({ root });
-  if (!block) return false;
-  const [blockNode, blockPath] = block;
-  const parentPath = blockPath.slice(0, -1);
-  if (parentPath.length > 0) {
-    const parentEntry = tx.nodes.get(parentPath, root);
-    if (
-      parentEntry &&
-      isElementNode(parentEntry[0]) &&
-      !editor.read.schema.canInsert(parentEntry[0].type, 'blockquote')
-    ) {
-      return false;
-    }
-  } else if (
-    root === undefined &&
-    !editor.read.schema.canInsert('root', 'blockquote')
+/** Edit heading levels and handle deletion at heading boundaries. */
+export const HeadingPlugin =
+  /*#__PURE__*/
+  BaseHeading.extend(() => ({
+    commands: ({ around }) => [
+      around('delete', ({ editor, tx, input, next }) => {
+        const sel = tx.selection();
+        if (
+          input?.direction === 'forward' ||
+          sel?.kind !== 'text' ||
+          comparePoints(sel.anchor, sel.focus) ||
+          sel.anchor.offset ||
+          sel.anchor.path.at(-1)
+        ) {
+          return next();
+        }
+        const block = tx.nodes.block();
+        if (!block) return next();
+        const [node, path] = block;
+        if (
+          editor
+            .getPort(AuthoredPolicyPort)
+            ?.reviewOf?.(node)
+            ?.marks?.some((mark) => mark.kind === 'join')
+        ) {
+          return next();
+        }
+        if (
+          path.length === 1 &&
+          path[0] > 0 &&
+          tx.schema.rootConstraint?.prefix[path[0] - 1]?.type === 'heading'
+        ) {
+          const prev = tx.nodes.get([path[0] - 1], sel.root)?.[0];
+          if (
+            prev &&
+            isElementNode(prev) &&
+            !getPlainText(prev.children) &&
+            tx.children(sel.root).length > (tx.schema.rootMin ?? 0)
+          ) {
+            tx.removeNodes([], path[0], 1, sel.root);
+            tx.removeNodes([path[0] - 1], 0, prev.children.length, sel.root);
+            tx.insertNodes([path[0] - 1], 0, node.children, sel.root);
+            tx.selection.set(tx.points.start([path[0] - 1], sel.root));
+            return true;
+          }
+        }
+        if (
+          node.type !== 'heading' ||
+          !canRetype(tx, path, 'paragraph', sel.root)
+        ) {
+          return next();
+        }
+        tx.setNodeProps(
+          path,
+          { level: undefined, type: 'paragraph' },
+          sel.root
+        );
+        return true;
+      }),
+    ],
+  }));
+
+function wrapQuote(tx: Transaction, opts?: { at?: Path; root?: string }) {
+  const selection = tx.selection();
+  const root =
+    opts?.root ?? (selection ? SelectionApi.root(selection) : undefined);
+  const blocks = selectedBlocks(tx, opts?.at, root).filter(
+    ([, path]) => !tx.nodes.above({ at: path, type: 'blockquote', root })
+  );
+  if (
+    !blocks.length ||
+    blocks.some(
+      ([block, path]) =>
+        block.locked || !canRetype(tx, path, 'blockquote', root)
+    )
   ) {
     return false;
   }
-  const idx = blockPath.at(-1) ?? 0;
-  const quoteNode: ElementNode = {
-    children: [blockNode],
-    type: 'blockquote',
-  };
-  tx.removeNodes(parentPath, idx, 1, root);
-  tx.insertNodes(parentPath, idx, [quoteNode], root);
-  const pt = tx.points.start([...parentPath, idx, 0], root);
-  if (pt) tx.selection.set(pt);
+  for (const run of blockRuns(blocks).reverse()) {
+    const path = run[0][1];
+    const parent = path.slice(0, -1);
+    const index = path.at(-1) ?? 0;
+    tx.removeNodes(parent, index, run.length, root);
+    tx.insertNodes(
+      parent,
+      index,
+      [{ type: 'blockquote', children: run.map(([node]) => node) }],
+      root
+    );
+    const pt = tx.points.start([...path, 0], root);
+    if (pt) tx.selection.set(pt);
+  }
   return true;
-};
+}
+
+function liftQuote(tx: Transaction, editor: Editor) {
+  const root = tx.selection()?.root;
+  const authored = editor.getPort(AuthoredPolicyPort);
+  const blocks = selectedBlocks(tx).filter(([block, path]) => {
+    if (path.length < 2 || block.type === 'codeBlock') return false;
+    const parent = tx.nodes.get(path.slice(0, -1), root)?.[0];
+    return parent && isElementNode(parent) && parent.type === 'blockquote';
+  });
+  if (!blocks.length) return false;
+  for (const run of blockRuns(blocks).reverse()) {
+    const path = run[0][1];
+    const quotePath = path.slice(0, -1);
+    const parent = quotePath.slice(0, -1);
+    const quote = tx.nodes.get(quotePath, root)?.[0];
+    if (!quote || !isElementNode(quote)) return false;
+    const index = quotePath.at(-1) ?? 0;
+    const start = path.at(-1) ?? 0;
+    if (authored) {
+      let first = -1;
+      let lines = 0;
+      let selected = 0;
+      for (const [i, child] of quote.children.entries()) {
+        const marks = authored.reviewOf?.(child)?.marks;
+        if (marks?.some((mark) => mark.kind === 'delete')) continue;
+        if (first < 0 || !marks?.some((mark) => mark.kind === 'join')) {
+          lines += 1;
+        }
+        if (first < 0) first = i;
+        if (i >= start && i < start + run.length && lines === selected + 1) {
+          selected = lines;
+        }
+      }
+      if (first >= 0 && selected === lines) {
+        if (
+          !parent.length &&
+          tx.schema.rootMax !== undefined &&
+          tx.children(root).length - 1 + lines > tx.schema.rootMax
+        ) {
+          return false;
+        }
+        if (!tx.nodes.unwrap({ at: quotePath, root })) return false;
+        const pending =
+          tx.nodes.get(quotePath, root)?.[0]?.type === 'blockquote';
+        const pt = tx.points.start(
+          pending ? [...quotePath, first] : [...parent, index + first],
+          root
+        );
+        if (pt) tx.selection.set(pt);
+        continue;
+      }
+    }
+    const before = quote.children.slice(0, start);
+    const after = quote.children.slice(start + run.length);
+    const replacement: Descendant[] = [];
+    if (before.length) replacement.push({ ...quote, children: before });
+    replacement.push(...run.map(([block]) => block));
+    if (after.length) replacement.push({ ...quote, children: after });
+    if (
+      !parent.length &&
+      tx.schema.rootMax !== undefined &&
+      tx.children(root).length - 1 + replacement.length > tx.schema.rootMax
+    ) {
+      return false;
+    }
+    tx.removeNodes(parent, index, 1, root);
+    tx.insertNodes(parent, index, replacement, root);
+    const pt = tx.points.start(
+      [...parent, index + (before.length ? 1 : 0)],
+      root
+    );
+    if (pt) tx.selection.set(pt);
+  }
+  return true;
+}
 
 const normalizeBlockquoteChildren = (
   node: ElementNode,
@@ -1226,21 +1267,12 @@ const normalizeBlockquotesInEditor = (editor: Editor): void => {
 };
 
 /** Headless plugin providing blockquote container blocks and toggle commands. */
-export const BlockquotePlugin =
+const QuotePlugin =
   /*#__PURE__*/
   definePlugin({
     activate: ({ editor }) => {
       normalizeBlockquotesInEditor(editor as Editor);
     },
-    commands: ({ editor }) => ({
-      toggle: () => {
-        let applied = false;
-        const committed = editor.tx((tx) => {
-          applied = toggleBlockquoteInTx(editor, tx);
-        });
-        return committed !== null && applied;
-      },
-    }),
     corrections: [
       {
         correct: ({
@@ -1289,10 +1321,20 @@ export const BlockquotePlugin =
       },
     ],
     dom: { element: () => ({ tag: 'blockquote' }) },
+    dependencies: [ParagraphPlugin],
     key: 'blockquote',
+    shortcuts: {
+      untab: {
+        keys: 'shift+tab',
+        priority: -1,
+        handler: ({ editor }) =>
+          editor.plugin({ key: 'blockquote' }).update.untab(),
+      },
+    },
     node: { content: 'block+', type: 'blockquote' },
     update: (ctx) => {
       const tx = ctx.tx as Transaction;
+      const editor = ctx.editor as Editor;
       const upsert = (
         props?: Readonly<Record<string, unknown>>,
         opts?: BlockUpsertOptions
@@ -1315,11 +1357,49 @@ export const BlockquotePlugin =
       };
       return {
         insert: upsert,
-        toggle: (): boolean => toggleBlockquoteInTx(ctx.editor as Editor, tx),
+        toggle: (): boolean => liftQuote(tx, editor) || wrapQuote(tx),
+        wrap: (opts?: { at?: Path; root?: string }) => wrapQuote(tx, opts),
+        untab: () => liftQuote(tx, editor),
         upsert,
       };
     },
   });
+
+/** Wrap blocks in quotes and exit the quote on an empty line. */
+export const BlockquotePlugin =
+  /*#__PURE__*/
+  QuotePlugin.extend(() => ({
+    commands: ({ around }) => [
+      around('insertBreak', ({ editor, tx, next }) => {
+        const block = tx.nodes.block();
+        if (
+          !block ||
+          getPlainText(block[0].children) ||
+          !tx.nodes.above({
+            at: block[1],
+            type: 'blockquote',
+            root: tx.selection()?.root,
+          })
+        ) {
+          return next();
+        }
+        return liftQuote(tx, editor) || next();
+      }),
+      around('delete', ({ editor, tx, input, next }) => {
+        const sel = tx.selection();
+        if (
+          input?.direction === 'forward' ||
+          sel?.kind !== 'text' ||
+          comparePoints(sel.anchor, sel.focus) ||
+          sel.anchor.offset ||
+          sel.anchor.path.at(-1)
+        ) {
+          return next();
+        }
+        return liftQuote(tx, editor) || next();
+      }),
+    ],
+  }));
 
 const isCodeBlockElement = (node: Descendant): node is ElementNode =>
   isElementNode(node) &&
@@ -1361,6 +1441,144 @@ const pointToCodeBlockOffset = (codeBlock: ElementNode, pt: Point): number => {
   return offset + pt.offset;
 };
 
+function indentCode(tx: Transaction, reverse = false) {
+  const sel = tx.selection();
+  if (sel?.kind !== 'text') return false;
+  const { root, anchor, focus } = sel;
+  const path = anchor.path.slice(0, -1);
+  if (!pathEquals(path, focus.path.slice(0, -1))) return false;
+  const block = tx.nodes.get(path, root)?.[0];
+  if (!block || !isCodeBlockElement(block)) return false;
+  const a = pointToCodeBlockOffset(block, anchor);
+  const b = pointToCodeBlockOffset(block, focus);
+  if (a === b && !reverse) {
+    tx.text.insert('  ', { root });
+    return true;
+  }
+  const text = getPlainText(block.children);
+  const start = Math.min(a, b);
+  const end = Math.max(a, b);
+  const edits: number[] = [];
+  let line = start ? text.lastIndexOf('\n', start - 1) + 1 : 0;
+  do {
+    edits.push(line);
+    line = text.indexOf('\n', line) + 1;
+  } while (line > 0 && line < end);
+  let changed = false;
+  for (const offset of edits.reverse()) {
+    let remaining = offset;
+    for (const [i, leaf] of block.children.entries()) {
+      if (!isTextNode(leaf)) continue;
+      if (
+        remaining > leaf.text.length ||
+        (remaining === leaf.text.length && i < block.children.length - 1)
+      ) {
+        remaining -= leaf.text.length;
+        continue;
+      }
+      const target = [...path, i];
+      if (reverse) {
+        const count = leaf.text
+          .slice(remaining)
+          .match(/^(?: {1,2}|\t)/)?.[0].length;
+        if (!count) break;
+        tx.deleteText(target, remaining, count, root);
+      } else tx.insertText(target, remaining, '  ', root);
+      changed = true;
+      break;
+    }
+  }
+  return changed;
+}
+
+function toggleCode(tx: Transaction) {
+  const sel = tx.selection();
+  if (!sel) return false;
+  const { root } = sel;
+  const blocks = selectedBlocks(tx).filter(
+    ([block]) => !tx.schema.isVoid(block.type)
+  );
+  if (!blocks.length) return false;
+  const reset = blocks.every(([block]) => isCodeBlockElement(block));
+  const type = reset ? 'paragraph' : 'codeBlock';
+  if (
+    blocks.some(
+      ([node, path]) =>
+        !canRetype(
+          tx,
+          node.type === 'summary' ? path.slice(0, -1) : path,
+          type,
+          root
+        )
+    )
+  ) {
+    return false;
+  }
+  const runs = blockRuns(blocks);
+  const selected: Path[] = [];
+  for (const run of runs.reverse()) {
+    const [, path] = run[0];
+    const parent = path.slice(0, -1);
+    const index = path.at(-1) ?? 0;
+    const text = run.map(([node]) => getPlainText(node.children)).join('\n');
+    const lines = reset ? text.split('\n') : [text];
+    if (run.length === 1 && lines.length === 1) {
+      tx.setNodeProps(
+        path,
+        { type, level: undefined, language: undefined, lang: undefined },
+        root
+      );
+    } else {
+      tx.removeNodes(parent, index, run.length, root);
+      tx.insertNodes(
+        parent,
+        index,
+        lines.map((line) => ({ type, children: [{ text: line }] })),
+        root
+      );
+      const delta = lines.length - run.length;
+      for (let j = 0; j < selected.length; j++) {
+        const other = selected[j];
+        if (pathEquals(parent, other.slice(0, -1))) {
+          selected[j] = nextSiblingPath(other, delta);
+        }
+      }
+      if (sel.kind === 'text') {
+        const mapPoint = (point: Point) => {
+          const at = run.findIndex(([, p]) =>
+            pathEquals(p, point.path.slice(0, -1))
+          );
+          if (at === -1) return point;
+          const offset =
+            pointToCodeBlockOffset(run[at][0], point) +
+            run
+              .slice(0, at)
+              .reduce(
+                (n, [node]) => n + getPlainText(node.children).length + 1,
+                0
+              );
+          const parts = reset
+            ? text.slice(0, offset).split('\n')
+            : [text.slice(0, offset)];
+          return {
+            ...point,
+            path: [...parent, index + parts.length - 1, 0],
+            offset: parts.at(-1)?.length ?? 0,
+          };
+        };
+        tx.setSelection({
+          ...sel,
+          anchor: mapPoint(sel.anchor),
+          focus: mapPoint(sel.focus),
+        });
+      }
+    }
+    selected.unshift(...lines.map((_, i) => [...parent, index + i]));
+  }
+  if (sel.kind === 'node') tx.setSelection({ ...sel, paths: selected });
+  return true;
+}
+
 const BaseCodeBlockPlugin =
   /*#__PURE__*/
   definePlugin({
@@ -1382,25 +1600,84 @@ const BaseCodeBlockPlugin =
       lowlight: null as unknown,
     }),
     key: 'codeBlock',
-    node: { content: 'text*', type: 'codeBlock' },
+    dependencies: [],
+    node: {
+      content: 'text*',
+      type: 'codeBlock',
+      marks: [],
+      slice: { plainText: true, preserveContext: true },
+    },
     shortcuts: {
-      Tab: ({ editor: scEditor }) => {
-        const sel = scEditor.read.selection();
-        if (!sel || sel.kind !== 'text') return false;
-        const found = findEnclosingCodeBlockForTextSelection(scEditor, sel);
-        if (!found) return false;
-        scEditor.tx((tx) => {
-          tx.text.insert(
-            '  ',
-            sel.root !== undefined ? { root: sel.root } : undefined
-          );
-        });
-        return true;
+      tab: {
+        keys: 'tab',
+        handler: ({ editor }) =>
+          editor.plugin({ key: 'codeBlock' }).update.tab(),
+      },
+      untab: {
+        keys: 'shift+tab',
+        handler: ({ editor }) =>
+          editor.plugin({ key: 'codeBlock' }).update.untab(),
+      },
+      selectAll: {
+        keys: 'mod+a',
+        handler: ({ editor }) =>
+          editor.plugin({ key: 'codeBlock' }).update.selectAll(),
       },
     },
     update: (ctx) => {
       const tx = ctx.tx as Transaction;
       return {
+        selectAll: () => {
+          const sel = tx.selection();
+          if (sel?.kind !== 'text') return false;
+          const found = tx.nodes.above({
+            at: sel.anchor.path,
+            type: 'codeBlock',
+            root: sel.root,
+          });
+          if (!found) return false;
+          const anchor = tx.points.start(found[1], sel.root);
+          const focus = tx.points.end(found[1], sel.root);
+          if (
+            !anchor ||
+            !focus ||
+            (!comparePoints(anchor, sel.anchor) &&
+              !comparePoints(focus, sel.focus))
+          ) {
+            return false;
+          }
+          tx.setSelection({ ...sel, anchor, focus });
+          return true;
+        },
+        tab: (opts?: { reverse?: boolean }) => indentCode(tx, opts?.reverse),
+        untab: () => indentCode(tx, true),
+        insert: (
+          props?: Readonly<Record<string, unknown>>,
+          opts?: BlockUpsertOptions
+        ) => {
+          const sel = tx.selection();
+          const last =
+            sel?.kind === 'text' &&
+            comparePoints(sel.anchor, sel.focus) !== 0 &&
+            !opts?.at &&
+            !opts?.before &&
+            !opts?.after
+              ? selectedBlocks(tx).at(-1)?.[1]
+              : undefined;
+          const block = tx.nodes.block();
+          return (
+            tx.blocks.insert(
+              { ...props, type: 'codeBlock', children: [{ text: '' }] },
+              {
+                select: true,
+                replaceEmpty:
+                  block?.[0].type === 'paragraph' && !last && !opts?.at,
+                ...(last ? { after: last } : {}),
+                ...opts,
+              }
+            ) !== false
+          );
+        },
         set: (
           patch: Readonly<Record<string, unknown>>,
           opts?: { readonly at?: Path; readonly root?: string }
@@ -1438,70 +1715,7 @@ const BaseCodeBlockPlugin =
           tx.setNodeProps(targetPath, patch, root);
           return true;
         },
-        toggle: (): boolean => {
-          const sel = tx.selection();
-          if (!sel) return false;
-          const { root } = sel;
-          if (sel.kind === 'node') {
-            const seen = new Set<string>();
-            const blocks: Array<readonly [ElementNode, Path]> = [];
-            for (const p of sel.paths) {
-              const nested = tx.nodes.blocks({ at: p, mode: 'lowest', root });
-              if (nested.length > 0) {
-                for (const entry of nested) {
-                  const key = entry[1].join(',');
-                  if (seen.has(key)) continue;
-                  seen.add(key);
-                  blocks.push(entry);
-                }
-              } else {
-                const direct = tx.nodes.get(p, root)?.[0];
-                if (direct && isElementNode(direct)) {
-                  const key = p.join(',');
-                  if (!seen.has(key)) {
-                    seen.add(key);
-                    blocks.push([direct, p]);
-                  }
-                }
-              }
-            }
-            const targets = blocks.filter(
-              ([block]) => isElementNode(block) && !tx.schema.isVoid(block.type)
-            );
-            if (targets.length === 0) return false;
-            const allCodeBlocks = targets.every(([block]) =>
-              isCodeBlockElement(block)
-            );
-            for (const [, path] of targets) {
-              tx.setNodeProps(
-                path,
-                allCodeBlocks
-                  ? { lang: undefined, language: undefined, type: 'paragraph' }
-                  : { type: 'codeBlock' },
-                root
-              );
-            }
-            return true;
-          }
-          if (sel.kind !== 'text') return false;
-          const above = tx.nodes.above({
-            at: sel.anchor.path,
-            root,
-            type: 'codeBlock',
-          });
-          if (above) {
-            tx.setNodeProps(
-              above[1],
-              { lang: undefined, language: undefined, type: 'paragraph' },
-              root
-            );
-            return true;
-          }
-          const block = tx.nodes.block();
-          if (!block) return false;
-          tx.setNodeProps(block[1], { type: 'codeBlock' }, root);
-          return true;
-        },
+        toggle: () => toggleCode(tx),
         upsert: (
           props?: Readonly<Record<string, unknown>>,
           opts?: BlockUpsertOptions
@@ -1519,11 +1733,160 @@ const BaseCodeBlockPlugin =
     },
   });
 
+function codeSliceText(nodes: readonly Descendant[]): string {
+  return nodes
+    .map((node) =>
+      isTextNode(node)
+        ? node.text
+        : node.children.some(
+              (child) =>
+                isElementNode(child) &&
+                ['tableCell', 'tableRow', 'paragraph'].includes(child.type)
+            )
+          ? codeSliceText(node.children)
+          : getPlainText(node.children)
+    )
+    .join(nodes.some(isElementNode) ? '\n' : '');
+}
+
+function codeTarget(editor: Editor, at?: Point) {
+  const selection = editor.read.selection();
+  const point =
+    at ?? (selection?.kind === 'text' ? selection.anchor : undefined);
+  if (!point) return undefined;
+  const path = point.path.slice(0, -1);
+  if (
+    !at &&
+    selection?.kind === 'text' &&
+    !pathEquals(path, selection.focus.path.slice(0, -1))
+  ) {
+    return undefined;
+  }
+  const root = point.root ?? selection?.root;
+  const node = editor.read.node(path, root);
+  if (node && isElementNode(node)) return { node, path, root };
+  return undefined;
+}
+
 /** Headless plugin providing code blocks with language metadata and codecs. */
 export const CodeBlockPlugin =
   /*#__PURE__*/
   BaseCodeBlockPlugin.extend(() => ({
     commands: ({ around }) => [
+      around('insertData', ({ editor, input, next }) => {
+        const target = codeTarget(editor);
+        if (!target || !input?.getData) return next();
+        const { node, path, root } = target;
+        const plain = input.getData('text/plain');
+        const vscode = input.getData('vscode-editor-data');
+        let language: string | undefined;
+        if (node.type !== 'codeBlock') {
+          if (
+            !plain ||
+            !vscode ||
+            node.type !== 'paragraph' ||
+            getPlainText(node.children) ||
+            !editor.kit.schema.canInsert('root', 'codeBlock', root)
+          ) {
+            return next();
+          }
+          try {
+            const data = JSON.parse(vscode);
+            if (typeof data?.mode === 'string') language = data.mode;
+          } catch {
+            return next();
+          }
+          if (
+            !language ||
+            (language === 'markdown' && editor.kit.pluginsByKey.has('markdown'))
+          ) {
+            return next();
+          }
+        }
+        const parsed = editor.api.dom.clipboard.readSlice(input);
+        let text = plain;
+        if (parsed.kind === 'slice') text = codeSliceText(parsed.slice.content);
+        else if (parsed.kind === 'html' && (!plain || plain === parsed.html)) {
+          text = codeSliceText(compileHtmlToNodes(parsed.html));
+        }
+        if (!text) return parsed.kind === 'slice' ? false : next();
+        editor.tx((tx) => {
+          tx.tags.add('paste');
+          if (language) {
+            tx.setNodeProps(path, { type: 'codeBlock', language }, root);
+          }
+          tx.text.insert(text.replaceAll(/\r\n?/g, '\n'));
+        });
+        return true;
+      }),
+      around('replaceSlice', ({ editor, tx, input, next }) => {
+        if (input?.at && !Array.isArray(input.at.path)) return next();
+        const target = codeTarget(editor, input?.at);
+        if (
+          !target ||
+          !isCodeBlockElement(target.node) ||
+          !input?.slice?.content
+        ) {
+          return next();
+        }
+        const text = codeSliceText(input.slice.content);
+        if (!text) return false;
+        const selection = tx.selection();
+        if (input.at) tx.selection.set(input.at);
+        tx.text.insert(text);
+        if (input.select === false) tx.setSelection(selection);
+        return true;
+      }),
+      around('delete', ({ tx, next, input }) => {
+        if (input?.direction === 'forward') return next();
+        const block = tx.nodes.block();
+        if (
+          !block ||
+          !isCodeBlockElement(block[0]) ||
+          getPlainText(block[0].children)
+        ) {
+          return next();
+        }
+        tx.setNodeProps(
+          block[1],
+          { type: 'paragraph', language: undefined, lang: undefined },
+          tx.selection()?.root
+        );
+        return true;
+      }),
+      around('delete', ({ tx, next, input }) => {
+        if (input?.direction !== 'forward') return next();
+        const sel = tx.selection();
+        if (
+          sel?.kind !== 'text' ||
+          comparePoints(sel.anchor, sel.focus) !== 0
+        ) {
+          return next();
+        }
+        const block = tx.nodes.block();
+        if (
+          !block ||
+          comparePoints(tx.points.end(block[1], sel.root), sel.focus) !== 0
+        ) {
+          return next();
+        }
+        const nextPath = nextSiblingPath(block[1]);
+        const sibling = tx.nodes.get(nextPath, sel.root)?.[0];
+        if (!sibling || !isCodeBlockElement(sibling)) return next();
+        const first = sibling.children[0];
+        if (!first || !isTextNode(first)) return next();
+        const split = first.text.indexOf('\n');
+        if (split === -1) return next();
+        tx.deleteText([...nextPath, 0], 0, split + 1, sel.root);
+        tx.insertText(
+          sel.focus.path,
+          sel.focus.offset,
+          first.text.slice(0, split),
+          sel.root
+        );
+        tx.setSelection(sel);
+        return true;
+      }),
       around('insertBreak', ({ editor: cmdEditor, next }) => {
         const sel = cmdEditor.read.selection();
         if (!sel || sel.kind !== 'text') return next();
@@ -1562,128 +1925,6 @@ export interface LinkElement extends ElementNode {
   readonly url: string;
 }
 
-const PASTE_BARE_URL_RE = /^\s*(https?:\/\/\S+|mailto:\S+)\s*$/i;
-
-const LINK_PASTE_INPUT_RULE: PluginInputRule = {
-  match: PASTE_BARE_URL_RE,
-  ...{ on: 'paste' as const },
-  run: (editor, match, point) => {
-    if (editor.read.readOnly() || editor.read.view.isReadOnly()) {
-      return false;
-    }
-    const rawUrl = match[1]?.trim();
-    if (!rawUrl) return false;
-    const safeUrl = sanitizeUrl(rawUrl);
-    if (!safeUrl) return false;
-
-    let applied = false;
-    const outerSel = editor.read.selection();
-    const explicitRoot =
-      (point as Point & { readonly root?: string }).root ??
-      (outerSel?.kind === 'text' ? outerSel.root : undefined);
-    const lockPort = editor.getPort(LockPolicyPort);
-
-    editor.tx(
-      (tx) => {
-        const txSel = tx.selection();
-        let targetPoint = txSel?.kind === 'text' ? txSel.anchor : point;
-        const targetRoot =
-          explicitRoot ?? (txSel?.kind === 'text' ? txSel.root : undefined);
-        const { path } = targetPoint;
-        if (!Array.isArray(path) || path.length < 2) return;
-        if (lockPort?.isPathLocked(path, targetRoot)) return;
-
-        for (let len = path.length - 1; len >= 1; len -= 1) {
-          const anc = tx.nodes.get(path.slice(0, len), targetRoot)?.[0];
-          if (!isElementNode(anc)) continue;
-          if (
-            anc.type === 'codeBlock' ||
-            anc.type === 'code_block' ||
-            anc.type === 'code-block' ||
-            anc.type === 'link' ||
-            anc.type === 'a'
-          ) {
-            return;
-          }
-        }
-
-        if (txSel?.kind === 'text' && !RangeApi.isCollapsed(txSel)) {
-          const [start, end] = RangeApi.edges(txSel);
-          if (!pathEquals(start.path, end.path)) return;
-          if (end.offset > start.offset) {
-            tx.deleteText(
-              start.path,
-              start.offset,
-              end.offset - start.offset,
-              targetRoot
-            );
-          }
-          targetPoint = start;
-        }
-        const leafEntry = tx.nodes.get(targetPoint.path, targetRoot);
-        if (!leafEntry || !isTextNode(leafEntry[0])) return;
-        const leaf = leafEntry[0];
-        const parentPath = targetPoint.path.slice(0, -1);
-        const leafIdx = targetPoint.path.at(-1) ?? 0;
-        const offset = Math.max(
-          0,
-          Math.min(targetPoint.offset, leaf.text.length)
-        );
-        const parentNode = tx.nodes.get(parentPath, targetRoot)?.[0];
-        let textBeforeCaret = leaf.text.slice(0, offset);
-        if (parentNode && isElementNode(parentNode) && leafIdx > 0) {
-          let prefix = '';
-          for (let i = 0; i < leafIdx; i += 1) {
-            const sib = parentNode.children[i];
-            if (sib) prefix += getPlainText([sib]);
-          }
-          textBeforeCaret = prefix + textBeforeCaret;
-        }
-        if (/\[[^\]\n]+\]\($/.test(textBeforeCaret)) {
-          tx.insertText(targetPoint.path, offset, safeUrl, targetRoot);
-          tx.setSelection({
-            anchor: { offset: offset + safeUrl.length, path: targetPoint.path },
-            focus: { offset: offset + safeUrl.length, path: targetPoint.path },
-            kind: 'text',
-            ...(targetRoot ? { root: targetRoot } : {}),
-          });
-          applied = true;
-          return;
-        }
-        const marks: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(leaf)) {
-          if (k !== 'text' && v !== undefined) marks[k] = v;
-        }
-        const afterText = leaf.text.slice(offset);
-        const linkNode: LinkElement = {
-          children: [{ ...marks, text: safeUrl }],
-          type: 'link',
-          url: safeUrl,
-        };
-        if (afterText.length > 0) {
-          tx.deleteText(targetPoint.path, offset, afterText.length, targetRoot);
-        }
-        tx.insertNodes(
-          parentPath,
-          leafIdx + 1,
-          [linkNode, { ...marks, text: afterText }],
-          targetRoot
-        );
-        tx.setSelection({
-          anchor: { offset: 0, path: [...parentPath, leafIdx + 2] },
-          focus: { offset: 0, path: [...parentPath, leafIdx + 2] },
-          kind: 'text',
-          ...(targetRoot ? { root: targetRoot } : {}),
-        });
-        applied = true;
-      },
-      { merge: false, origin: 'paste', tags: ['paste'] }
-    );
-
-    return applied;
-  },
-};
-
 const hasAuthoredDeleteMark = (node: Descendant): boolean => {
   const marks = (node as { readonly authored?: unknown }).authored;
   if (
@@ -1708,6 +1949,144 @@ const isEmptyLinkNode = (node: ElementNode): boolean =>
 const isPathWithinPrefix = (path: Path, prefix: Path): boolean =>
   path.length >= prefix.length && prefix.every((seg, i) => path[i] === seg);
 
+function editLinkRange(
+  tx: Transaction,
+  range: Range,
+  root: string | undefined,
+  options:
+    | { url: string; target?: string; text?: string; select: boolean }
+    | { split?: boolean }
+) {
+  const [start, end] = RangeApi.edges(range);
+  const expanded = !RangeApi.isCollapsed(range);
+  const blocks = tx.nodes.blocks({ at: { ...range, kind: 'text' }, root });
+  const wrapping = 'url' in options;
+  let changed = false;
+  for (const [block, path] of blocks) {
+    if (wrapping && !tx.schema.canInsert(block.type, 'link')) continue;
+    const first = isPathWithinPrefix(start.path, path)
+      ? start.path[path.length]
+      : 0;
+    const last = isPathWithinPrefix(end.path, path)
+      ? end.path[path.length]
+      : block.children.length - 1;
+    const before: Descendant[] = [];
+    const selected: TextNode[] = [];
+    const after: Descendant[] = [];
+    let touchedLink = false;
+    let blocked = false;
+    for (let i = first; i <= last; i++) {
+      const child = block.children[i];
+      const link = isElementNode(child) && child.type === 'link' ? child : null;
+      if (!link && !isTextNode(child)) {
+        blocked = true;
+        break;
+      }
+      const prefix: TextNode[] = [];
+      const suffix: TextNode[] = [];
+      const leaves = link?.children ?? [child];
+      const whole = !wrapping && link && (!options.split || !expanded);
+      for (let j = 0; j < leaves.length; j++) {
+        const leaf = leaves[j];
+        if (!isTextNode(leaf)) {
+          blocked = true;
+          break;
+        }
+        const leafPath = link ? [...path, i, j] : [...path, i];
+        const from = whole
+          ? 0
+          : pathEquals(leafPath, start.path)
+            ? start.offset
+            : pathCompare(leafPath, start.path) < 0
+              ? leaf.text.length
+              : 0;
+        const to = whole
+          ? leaf.text.length
+          : pathEquals(leafPath, end.path)
+            ? end.offset
+            : pathCompare(leafPath, end.path) > 0
+              ? 0
+              : leaf.text.length;
+        if (from) prefix.push({ ...leaf, text: leaf.text.slice(0, from) });
+        if (to > from) {
+          if (link) touchedLink = true;
+          const part = leaf.text.slice(from, to);
+          const previous = selected.at(-1);
+          if (previous && hasSameLeafMarks(previous, leaf)) {
+            selected[selected.length - 1] = {
+              ...previous,
+              text: previous.text + part,
+            };
+          } else selected.push({ ...leaf, text: part });
+        }
+        if (to < leaf.text.length) {
+          suffix.push({ ...leaf, text: leaf.text.slice(to) });
+        }
+      }
+      if (prefix.length) {
+        before.push(...(link ? [{ ...link, children: prefix }] : prefix));
+      }
+      if (suffix.length) {
+        if (link && prefix.length) {
+          const { id: _id, ...rest } = link;
+          after.push({ ...rest, children: suffix });
+        } else after.push(...(link ? [{ ...link, children: suffix }] : suffix));
+      }
+    }
+    if (blocked || !selected.length || (!wrapping && !touchedLink)) continue;
+    const replacement: Descendant[] = [...before];
+    if (wrapping) {
+      const children =
+        options.text && blocks.length === 1
+          ? [{ ...selected[0], text: options.text }]
+          : selected;
+      replacement.push({
+        type: 'link',
+        url: options.url,
+        ...(options.target ? { target: options.target } : {}),
+        children,
+      });
+    } else replacement.push(...selected);
+    replacement.push(...after);
+    const nodes: Descendant[] = [];
+    let linkIndex = first;
+    for (const child of replacement) {
+      const prev = nodes.at(-1) ?? block.children[first - 1];
+      if (isElementNode(child)) {
+        if (!isTextNode(prev)) nodes.push({ text: '' });
+        if (wrapping && child === replacement[before.length]) {
+          linkIndex = first + nodes.length;
+        }
+      }
+      nodes.push(child);
+    }
+    if (isElementNode(nodes.at(-1)) && !isTextNode(block.children[last + 1])) {
+      nodes.push({ text: '' });
+    }
+    tx.removeNodes(path, first, last - first + 1, root);
+    tx.insertNodes(path, first, nodes, root);
+    if (!wrapping) {
+      for (
+        let index = first + nodes.length;
+        index >= Math.max(1, first);
+        index--
+      ) {
+        const right = tx.nodes.get([...path, index], root)?.[0];
+        const left = tx.nodes.get([...path, index - 1], root)?.[0];
+        if (right && left && hasSameLeafMarks(left, right)) {
+          tx.joinNodes([...path, index], root);
+        }
+      }
+    }
+    if (wrapping && options.select && blocks.length === 1) {
+      const inserted = tx.ranges.get([...path, linkIndex], undefined, root);
+      if (inserted) tx.setSelection({ ...inserted, kind: 'text', root });
+    }
+    changed = true;
+  }
+  return changed;
+}
+
 /** Headless plugin providing inline hyperlinks, paste rules, and URL sanitization. */
 export const LinkPlugin =
   /*#__PURE__*/
@@ -1726,7 +2105,15 @@ export const LinkPlugin =
           typeof link.target === 'string' && link.target.length > 0
             ? link.target
             : undefined;
+        const attrs = state.get('defaultLinkAttributes');
+        const defaults =
+          attrs && typeof attrs === 'object'
+            ? Object.fromEntries(
+                Object.entries(attrs).filter(([key]) => key !== 'href')
+              )
+            : {};
         return {
+          ...defaults,
           ...(href ? { href } : {}),
           ...(target ? { rel: 'noopener noreferrer', target } : {}),
           ...(typeof link.title === 'string' ? { title: link.title } : {}),
@@ -1765,7 +2152,13 @@ export const LinkPlugin =
           readonly tx: Transaction;
         }) => {
           if (!isElementNode(node) || node.type !== 'link') return;
-          if (!isEmptyLinkNode(node)) return;
+          if (
+            !isEmptyLinkNode(node) ||
+            editor.plugin({ key: 'link' }).rules.normalize?.removeEmpty ===
+              false
+          ) {
+            return;
+          }
           if (
             tx.tags.has?.('historic') ||
             tx.tags.has?.('collaboration') ||
@@ -1844,7 +2237,6 @@ export const LinkPlugin =
     initialState: () => ({
       allowedSchemes: DEFAULT_LINK_ALLOWED_SCHEMES,
     }),
-    inputRules: [LINK_PASTE_INPUT_RULE],
     key: 'link',
     node: { inline: true, type: 'link' },
     update: (ctx) => {
@@ -1854,24 +2246,18 @@ export const LinkPlugin =
         unwrap: (opts?: {
           readonly at?: Path | Point | Selection;
           readonly root?: string;
+          readonly split?: boolean;
         }): boolean => {
-          const sel = tx.selection();
-          const atLoc = opts?.at;
-          const locRoot =
+          const at = opts?.at ?? tx.selection();
+          if (!at) return false;
+          const root =
             opts?.root ??
-            (atLoc &&
-            typeof atLoc === 'object' &&
-            !Array.isArray(atLoc) &&
-            'root' in atLoc &&
-            typeof atLoc.root === 'string'
-              ? atLoc.root
-              : sel?.root);
-          return Boolean(
-            tx.nodes.unwrap({
-              ...(atLoc !== undefined ? { at: atLoc } : {}),
-              ...(locRoot !== undefined ? { root: locRoot } : {}),
-              type: 'link',
-            })
+            ('root' in at ? at.root : undefined) ??
+            tx.selection()?.root ??
+            undefined;
+          const range = tx.ranges.get(at, undefined, root);
+          return (
+            !!range && editLinkRange(tx, range, root, { split: opts?.split })
           );
         },
         upsert: (options: {
@@ -1879,13 +2265,13 @@ export const LinkPlugin =
           readonly target?: string | null;
           readonly text?: string;
           readonly url: string;
-        }): boolean => {
+        }): boolean | undefined => {
           const { at, target, text, url: rawUrl } = options;
           const hasTarget = 'target' in options;
           const normalizedTarget = target ?? undefined;
           const curSel = tx.selection();
           const targetLoc = at ?? curSel;
-          if (!targetLoc) return false;
+          if (!targetLoc) return undefined;
           const locRoot =
             typeof targetLoc === 'object' &&
             !Array.isArray(targetLoc) &&
@@ -1939,7 +2325,7 @@ export const LinkPlugin =
               rawUrl === linkNode.url
                 ? linkNode.url
                 : admitLinkUrl(rawUrl, allowedSchemes);
-            if (!nextUrl) return false;
+            if (!nextUrl) return undefined;
 
             const patch: Record<string, unknown> = {};
             let changed = false;
@@ -2007,209 +2393,40 @@ export const LinkPlugin =
                 }
               }
             }
-            return changed;
+            return changed || undefined;
           }
 
           const safe = admitLinkUrl(rawUrl, allowedSchemes);
-          if (!safe) return false;
+          if (!safe) return undefined;
           const nextText =
             text !== undefined && text.length > 0 ? text : undefined;
 
-          const isExpandedTextRange =
-            !Array.isArray(targetLoc) &&
-            'anchor' in targetLoc &&
-            'focus' in targetLoc &&
-            targetLoc.anchor &&
-            targetLoc.focus &&
-            (!pathEquals(targetLoc.anchor.path, targetLoc.focus.path) ||
-              targetLoc.anchor.offset !== targetLoc.focus.offset);
-
-          if (isExpandedTextRange && at === undefined) {
-            const sameLeaf = pathEquals(
-              targetLoc.anchor.path,
-              targetLoc.focus.path
+          const range = tx.ranges.get(targetLoc, undefined, locRoot);
+          if (!range) return undefined;
+          if (!RangeApi.isCollapsed(range)) {
+            return (
+              editLinkRange(tx, range, locRoot, {
+                url: safe,
+                target: normalizedTarget,
+                text: nextText,
+                select: at === undefined,
+              }) || undefined
             );
-            if (sameLeaf) {
-              const wrapped = tx.nodes.wrap(
-                {
-                  children: [],
-                  ...(normalizedTarget !== undefined
-                    ? { target: normalizedTarget }
-                    : {}),
-                  type: 'link',
-                  url: safe,
-                },
-                {
-                  replace: true,
-                  ...(locRoot !== undefined ? { root: locRoot } : {}),
-                  split: true,
-                }
-              );
-              if (wrapped) {
-                if (nextText !== undefined) {
-                  const afterSel = tx.selection();
-                  const probePath =
-                    afterSel?.kind === 'text' ? afterSel.anchor.path : null;
-                  if (probePath) {
-                    for (let len = probePath.length; len >= 1; len -= 1) {
-                      const candidate = probePath.slice(0, len);
-                      const node = tx.nodes.get(candidate, locRoot)?.[0];
-                      if (node && isElementNode(node) && node.type === 'link') {
-                        if (getPlainText([node]) !== nextText) {
-                          const firstLeaf = node.children.find(isTextNode);
-                          const inheritedMarks: Record<string, unknown> = {};
-                          if (firstLeaf) {
-                            for (const [k, v] of Object.entries(firstLeaf)) {
-                              if (k !== 'text' && v !== undefined) {
-                                inheritedMarks[k] = v;
-                              }
-                            }
-                          }
-                          if (node.children.length > 0) {
-                            tx.removeNodes(
-                              candidate,
-                              0,
-                              node.children.length,
-                              locRoot
-                            );
-                          }
-                          tx.insertNodes(
-                            candidate,
-                            0,
-                            [{ ...inheritedMarks, text: nextText }],
-                            locRoot
-                          );
-                          const endPt: Point = {
-                            offset: nextText.length,
-                            path: [...candidate, 0],
-                            ...(locRoot !== undefined ? { root: locRoot } : {}),
-                          };
-                          tx.setSelection({
-                            anchor: endPt,
-                            focus: endPt,
-                            kind: 'text',
-                            ...(locRoot !== undefined ? { root: locRoot } : {}),
-                          });
-                        }
-                        break;
-                      }
-                    }
-                  }
-                }
-                return true;
-              }
-            }
-
-            // Expanded range crossing leaves or partial inline links: delete the selected slice
-            // (preserving unselected tails of partially-selected links) and insert one link.
-            const selectedText = (() => {
-              const [startPt, endPt] =
-                comparePoints(targetLoc.anchor, targetLoc.focus) <= 0
-                  ? [targetLoc.anchor, targetLoc.focus]
-                  : [targetLoc.focus, targetLoc.anchor];
-              const leaves = collectLeafPathsInBlockRange(
-                (idx) => tx.children(locRoot)[idx] ?? null,
-                startPt.path,
-                endPt.path,
-                false,
-                false
-              );
-              let out = '';
-              for (const lp of leaves) {
-                const leafNode = tx.nodes.get(lp, locRoot)?.[0];
-                if (!leafNode || !isTextNode(leafNode)) continue;
-                const from = pathEquals(lp, startPt.path) ? startPt.offset : 0;
-                const to = pathEquals(lp, endPt.path)
-                  ? endPt.offset
-                  : leafNode.text.length;
-                out += leafNode.text.slice(from, to);
-              }
-              return out;
-            })();
-
-            tx.slice.delete();
-            const collapsed = tx.selection();
-            if (!collapsed || collapsed.kind !== 'text') return false;
-            let pt = collapsed.anchor;
-            const survivingLink = findLinkAncestor(pt.path);
-            if (survivingLink) {
-              const [, linkPath] = survivingLink;
-              const linkParent = linkPath.slice(0, -1);
-              const linkIdx = linkPath.at(-1) ?? 0;
-              const atStart = pt.offset === 0 && (pt.path.at(-1) ?? 0) === 0;
-              const targetSiblingIdx = atStart ? linkIdx - 1 : linkIdx + 1;
-              const siblingNode = tx.nodes.get(
-                [...linkParent, targetSiblingIdx],
-                locRoot
-              )?.[0];
-              if (siblingNode && isTextNode(siblingNode)) {
-                pt = {
-                  offset: atStart ? siblingNode.text.length : 0,
-                  path: [...linkParent, targetSiblingIdx],
-                  ...(locRoot !== undefined ? { root: locRoot } : {}),
-                };
-              }
-            }
-            const caretLeaf = tx.nodes.get(pt.path, locRoot)?.[0];
-            if (!caretLeaf || !isTextNode(caretLeaf)) return false;
-            const linkText =
-              nextText ?? (selectedText.length > 0 ? selectedText : safe);
-            const linkElement: LinkElement = {
-              children: [{ text: linkText }],
-              ...(normalizedTarget !== undefined
-                ? { target: normalizedTarget }
-                : {}),
-              type: 'link',
-              url: safe,
-            };
-            const parentPath = pt.path.slice(0, -1);
-            const leafIdx = pt.path.at(-1) ?? 0;
-            if (pt.offset === 0) {
-              tx.insertNodes(
-                parentPath,
-                leafIdx,
-                [{ text: '' }, linkElement],
-                locRoot
-              );
-            } else if (pt.offset >= caretLeaf.text.length) {
-              tx.insertNodes(
-                parentPath,
-                leafIdx + 1,
-                [linkElement, { text: '' }],
-                locRoot
-              );
-            } else {
-              tx.splitLeaf(pt.path, pt.offset, locRoot);
-              tx.insertNodes(parentPath, leafIdx + 1, [linkElement], locRoot);
-            }
-            const nextPt: Point = {
-              offset: 0,
-              path: [...parentPath, leafIdx + 2],
-              ...(locRoot !== undefined ? { root: locRoot } : {}),
-            };
-            tx.setSelection({
-              anchor: nextPt,
-              focus: nextPt,
-              kind: 'text',
-              ...(locRoot !== undefined ? { root: locRoot } : {}),
-            });
-            return true;
+          }
+          const insertPoint: Point = range.anchor;
+          const parent = tx.nodes.get(
+            insertPoint.path.slice(0, -1),
+            locRoot
+          )?.[0];
+          if (
+            !isElementNode(parent) ||
+            !tx.schema.canInsert(parent.type, 'link')
+          ) {
+            return undefined;
           }
 
-          const insertPoint: Point | null =
-            !Array.isArray(targetLoc) &&
-            'path' in targetLoc &&
-            'offset' in targetLoc
-              ? targetLoc
-              : !Array.isArray(targetLoc) &&
-                  'anchor' in targetLoc &&
-                  targetLoc.anchor
-                ? targetLoc.anchor
-                : null;
-          if (!insertPoint || insertPoint.path.length < 2) return false;
-
           const leaf = tx.nodes.get(insertPoint.path, locRoot)?.[0];
-          if (!leaf || !isTextNode(leaf)) return false;
+          if (!leaf || !isTextNode(leaf)) return undefined;
 
           const inheritedMarks: Record<string, unknown> = {};
           for (const [k, v] of Object.entries(leaf)) {
@@ -2250,17 +2467,62 @@ export const LinkPlugin =
             path: [...parentPath, linkIdx, 0],
             ...(locRoot !== undefined ? { root: locRoot } : {}),
           };
-          tx.setSelection({
-            anchor: nextPt,
-            focus: nextPt,
-            kind: 'text',
-            ...(locRoot !== undefined ? { root: locRoot } : {}),
-          });
+          if (at === undefined) {
+            tx.setSelection({
+              anchor: nextPt,
+              focus: nextPt,
+              kind: 'text',
+              ...(locRoot !== undefined ? { root: locRoot } : {}),
+            });
+          }
           return true;
         },
       };
     },
-  });
+  }).extend(() => ({
+    commands: ({ around }) => [
+      around('insertText', ({ input, tx, next }) => {
+        const sel = tx.selection();
+        if (
+          !input?.text ||
+          sel?.kind !== 'text' ||
+          !RangeApi.isCollapsed(sel)
+        ) {
+          return next();
+        }
+        const point = sel.focus;
+        if (point.path.length < 3) return next();
+        const path = point.path.slice(0, -1);
+        const link = tx.nodes.get(path, sel.root)?.[0];
+        if (
+          !isElementNode(link) ||
+          link.type !== 'link' ||
+          comparePoints(tx.points.end(path, sel.root), point) !== 0
+        ) {
+          return next();
+        }
+        const after = nextSiblingPath(path);
+        const sibling = tx.nodes.get(after, sel.root)?.[0];
+        if (!isTextNode(sibling)) {
+          tx.insertNodes(
+            path.slice(0, -1),
+            after.at(-1) ?? 0,
+            [{ text: '' }],
+            sel.root
+          );
+        }
+        const caret = { path: after, offset: 0 };
+        tx.setSelection({
+          anchor: caret,
+          focus: caret,
+          kind: 'text',
+          root: sel.root,
+        });
+        tx.text.insert(input.text);
+        return true;
+      }),
+    ],
+  }));
 
 /** Headless plugin providing horizontal rule divider void blocks. */
 export const HorizontalRulePlugin =
@@ -2286,6 +2548,27 @@ export const HorizontalRulePlugin =
             !opts?.after && !opts?.before && !opts?.at
               ? tx.nodes.block()
               : undefined;
+          if (!tx.selection() && !opts?.at && !opts?.before && !opts?.after) {
+            return false;
+          }
+          const defaultType = (
+            editor?.kit.schemaConfig?.root as { default?: { type: string } }
+          )?.default?.type;
+          if (
+            currentBlock &&
+            (tx.schema.rootMax === 1 ||
+              (defaultType &&
+                tx.schema.getElementBehavior(defaultType).readOnly)) &&
+            currentBlock[1].length === 1
+          ) {
+            if (getPlainText(currentBlock[0].children)) return false;
+            tx.setNodeProps(
+              currentBlock[1],
+              { ...props, type: 'horizontalRule' },
+              opts?.root
+            );
+            return true;
+          }
           const inserted = tx.blocks.insert(node, {
             ...(currentBlock ? { after: currentBlock[1] } : {}),
             replaceEmpty: true,
@@ -2315,6 +2598,7 @@ export const HorizontalRulePlugin =
           const isEmptyReplaceableTextBlock = Boolean(
             nextNode &&
             isElementNode(nextNode) &&
+            !nextNode.locked &&
             !tx.schema.isVoid(nextNode) &&
             !tx.schema.getElementBehavior(nextNode).readOnly &&
             !editor

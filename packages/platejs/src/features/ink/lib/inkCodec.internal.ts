@@ -30,6 +30,7 @@ import type {
 } from '../types';
 import { isInkBrushStyle } from './inkBrushStyle.internal';
 import { INK_VOID } from './inkDiff.internal';
+import { inkDecodeWork } from './inkWork.internal';
 
 export const COPIES = 'ink-copies';
 export const DIGITIZED = 'ink-digitized';
@@ -71,11 +72,11 @@ class InkRefusalError extends TypeError {
 export const isInkRefusal = (error: unknown) =>
   error instanceof InkRefusalError;
 
-const refuse = (message: string): never => {
+export const refuse = (message: string): never => {
   throw new InkRefusalError(`Ink mark refused: ${message}.`);
 };
 
-const readSaved = <T>(read: () => T): T | undefined => {
+export const readSaved = <T>(read: () => T): T | undefined => {
   try {
     return read();
   } catch (error) {
@@ -133,6 +134,9 @@ export const isVoidOrObjectBlock = (
   !schema.isInline(node) &&
   (schema.isVoid(node) || Boolean(schema.isObject?.(node)));
 
+export const isLeafInkBlock = (schema: InkBlockSchema, node: Node): boolean =>
+  isVoidOrObjectBlock(schema, node) || isTextBlock(schema, node);
+
 export const isLiveVoidBlock = (
   schema: InkBlockSchema,
   node: Node | null | undefined,
@@ -142,8 +146,6 @@ export const isLiveVoidBlock = (
   Boolean(node) &&
   isVoidOrObjectBlock(schema, node as Node) &&
   (savedVoids === undefined || liveVoids() === savedVoids);
-
-const decodes = { copies: 0, marks: 0 };
 
 // cyrb53's mixing (public domain, bryc).
 export const digest = (text: string) => {
@@ -512,7 +514,7 @@ const validateRun = (
   };
 };
 
-const validateInkMarkInput = (
+export const validateInkMarkInput = (
   input: unknown,
   voidsOf: (block: string, text: string) => string | undefined
 ) => {
@@ -652,7 +654,7 @@ const decodedMarks = new WeakMap<
 
 const decodeCopy = (id: string, record: SavedRecord): InkCopy | undefined =>
   readSaved(() => {
-    decodes.copies += 1;
+    inkDecodeWork.copies += 1;
 
     const nums = savedNumbers(record.lines, 'lines', 5);
     const parsedLines: InkLine[] = [];
@@ -691,7 +693,7 @@ const decodeMark = (
   copyOf: (id: string) => InkCopy | undefined
 ): InkMark | undefined =>
   readSaved(() => {
-    decodes.marks += 1;
+    inkDecodeWork.marks += 1;
 
     const copyIds = savedList(record.copies, 'copies');
 
@@ -912,10 +914,10 @@ export const canRemoveMarkAuthor = (
   editor: RuntimeAnyEditor,
   author: unknown
 ): boolean => {
-  const access = !isProposeOnlyView(editor) && readEditorSyncAccess(editor);
-
+  const access = readEditorSyncAccess(editor);
+  if (access === 'read') return false;
   return (
-    (access !== false && access !== 'suggest' && access !== 'read') ||
+    (!isProposeOnlyView(editor) && access !== 'suggest') ||
     (typeof author === 'string' && author === readEditorAuthor(editor))
   );
 };

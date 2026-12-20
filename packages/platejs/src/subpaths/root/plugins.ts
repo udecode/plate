@@ -1,6 +1,7 @@
 import {
   type Commit,
   compileHtmlToNodes,
+  countWork,
   decodeHtmlEntities,
   definePlugin as _defineCorePlugin,
   type Descendant,
@@ -8,31 +9,56 @@ import {
   type DOMElementSpecHint,
   type Editor,
   type ElementNode,
+  escapeHtmlAttr,
   getNodeAtDoc,
+  getPluginLineage,
   getPlainText,
   HtmlCodecPort,
   type HtmlCodecPortApi,
   isElementNode,
   isTextNode,
+  LockPolicyPort,
   type NodeKey,
   type Path,
   pathCompare,
   pathEquals,
   type Point,
+  sameValue,
   sanitizeUrl,
   type Selection as CoreSelection,
   SelectionApi,
   type TextNode,
   type Transaction,
 } from '../../core';
+import { htmlInlineMarks } from '../../core/html-inline-style';
 import {
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
   VOID_HTML_TAGS,
 } from '../../core/html-scan';
+import {
+  BlockquotePlugin,
+  ParagraphPlugin,
+  HeadingPlugin,
+  CodeBlockPlugin,
+} from '../../features/basic';
+import {
+  changeLanes,
+  changedListMarkers,
+  countAll,
+  createLanes,
+  readAncestorEntries,
+  type ListEntry,
+  type ListFacts,
+  type ListLanes,
+} from '../../features/list/lib/listNumbering.internal';
+import { transferList } from '../../features/list/lib/listTransfer';
 import { parseHtml as _parseHtmlWithCodecs } from '../../html';
-import { isSafeStyleValue } from '../../interchange/css-safety';
+import {
+  parseInlineCssDeclarations,
+  isSafeStyleValue,
+} from '../../interchange/css-safety';
 
 export {
   BlockquotePlugin,
@@ -100,6 +126,7 @@ export interface BookmarkEntry {
 }
 /** Adapter interface for lowlight syntax highlighting instances. */
 export interface CodeHighlightLowlight {
+  readonly listLanguages?: () => readonly string[];
   readonly highlight: (
     lang: string,
     code: string
@@ -486,32 +513,36 @@ const getSelectionRoot = (
   return SelectionApi.root(sel);
 };
 
+type BlockStyleTarget = {
+  at?: Path | { id: string };
+  match?: (node: ElementNode, path: Path) => boolean;
+};
 function setBlockProps(
   editor: Editor,
   props:
     | Readonly<Record<string, unknown>>
-    | ((block: ElementNode) => Readonly<Record<string, unknown>>)
+    | ((block: ElementNode) => Readonly<Record<string, unknown>>),
+  opts?: BlockStyleTarget
 ): boolean {
+  const at = opts?.at;
+  const byId = at && 'id' in at ? editor.read.nodes.byId(at.id) : undefined;
+  if (at && 'id' in at && !byId) return false;
   const sel = editor.read.selection();
-  const root = getSelectionRoot(sel);
-  const targets: Array<readonly [ElementNode, Path]> = sel
-    ? editor.read.nodes.blocks({
-        at: sel,
-        mode: 'lowest',
-        ...(root !== undefined ? { root } : {}),
-      })
-    : [];
-  if (targets.length === 0) {
-    const block = editor.read.blockAt(0, root);
-    if (block && isElementNode(block)) targets.push([block, [0]]);
-  }
+  const root = byId?.root ?? getSelectionRoot(sel);
+  const target = byId?.path ?? (at && !('id' in at) ? at : (sel ?? [0]));
+  const blocks = editor.read.nodes.blocks({ at: target, mode: 'lowest', root });
   return (
-    targets.length > 0 &&
     editor.tx((tx) => {
-      for (const [block, path] of targets) {
+      for (const [node, path] of blocks) {
+        if (
+          !writableFormatTarget(editor, tx.getValue(), path, root) ||
+          (opts?.match && !opts.match(node, path))
+        ) {
+          continue;
+        }
         tx.setNodeProps(
           path,
-          typeof props === 'function' ? props(block) : props,
+          typeof props === 'function' ? props(node) : props,
           root
         );
       }
@@ -856,6 +887,10 @@ const defineStyleMarkPlugin = <const TKey extends string>(
           : {};
       },
     },
+    inject: { nodeProps: { nodeKey: key, styleKey: key } },
+    schema: {
+      mark: { key, property: { kind: 'string', validate: isSafeStyleValue } },
+    },
     key,
     read: ({ editor }) => ({
       isActive: () => Boolean(readSelectionMarkValue(editor, key)),
@@ -891,6 +926,9 @@ interface CodeHighlightDecoration {
 
 interface CachedCodeBlockHighlight {
   readonly all: readonly CodeHighlightDecoration[];
+  readonly text: string;
+  readonly tokens: readonly CodeHighlightToken[];
+  readonly shape: string;
   readonly byLeafPath: ReadonlyMap<string, readonly CodeHighlightDecoration[]>;
   readonly language: string | null;
   readonly lowlight: CodeHighlightLowlight;
@@ -899,8 +937,9 @@ interface CachedCodeBlockHighlight {
 
 const CODE_HIGHLIGHT_BLOCK_CACHE = new WeakMap<
   Editor,
-  WeakMap<ElementNode, CachedCodeBlockHighlight>
+  Map<string, CachedCodeBlockHighlight>
 >();
+const highlightObservers = new WeakMap<Editor, number>();
 
 const isCodeBlockElementType = (type: string): boolean =>
   type === 'codeBlock' || type === 'code_block' || type === 'code-block';
@@ -993,109 +1032,140 @@ function computeCodeBlockDecorations(
 ): CachedCodeBlockHighlight {
   let editorCache = CODE_HIGHLIGHT_BLOCK_CACHE.get(editor);
   if (!editorCache) {
-    editorCache = new WeakMap();
+    editorCache = new Map();
     CODE_HIGHLIGHT_BLOCK_CACHE.set(editor, editorCache);
   }
   const pathKey = blockPath.join(',');
-  const existing = editorCache.get(block);
-  if (
-    existing &&
-    existing.language === language &&
-    existing.lowlight === lowlight &&
-    existing.pathKey === pathKey
-  ) {
-    return existing;
+  const { leaves, text } = collectCodeBlockLeaves(block, blockPath);
+  const shape = leaves.map((leaf) => leaf.end).join(',');
+  const key = String(editor.key(block) ?? pathKey);
+  const prev = editorCache.get(key) ?? editorCache.get(`path:${pathKey}`);
+  const existing =
+    prev?.language === language && prev.lowlight === lowlight
+      ? prev
+      : undefined;
+  const reusable = existing?.text === text ? existing : undefined;
+  if (reusable?.pathKey === pathKey && reusable.shape === shape) {
+    return reusable;
   }
+  let tokens: readonly CodeHighlightToken[] = reusable?.tokens ?? [];
 
   const all: CodeHighlightDecoration[] = [];
   const byLeafPath = new Map<string, CodeHighlightDecoration[]>();
 
-  if (language && language !== 'plaintext') {
-    const { leaves, text } = collectCodeBlockLeaves(block, blockPath);
-    if (text.length > 0 && leaves.length > 0) {
-      let highlightedChildren: readonly HighlightHastNode[] = [];
+  if (
+    language &&
+    language !== 'plaintext' &&
+    text.length > 0 &&
+    leaves.length > 0
+  ) {
+    if (!reusable) {
       try {
-        if (
-          typeof lowlight.registered !== 'function' ||
-          lowlight.registered(language)
-        ) {
-          const res = lowlight.highlight(language, text);
-          if (Array.isArray(res?.children)) {
-            highlightedChildren = res.children as readonly HighlightHastNode[];
-          }
+        const result = lowlight.highlight(language, text);
+        if (Array.isArray(result?.children)) {
+          tokens = parseHighlightHastNodes(result.children);
         }
-      } catch {
-        highlightedChildren = [];
+      } catch (error) {
+        const debug = editor.plugin({ key: 'debug' }).api;
+        if (!lowlight.registered(language)) {
+          debug.warn?.(
+            `Language "${language}" is not registered. Falling back to plaintext`
+          );
+        } else {
+          debug.warn?.(
+            `Could not highlight with Highlight.js for language "${language}". Falling back to plaintext`,
+            'CODE_HIGHLIGHT',
+            error
+          );
+        }
       }
+    }
+    if (tokens.length > 0) {
+      const attrsByClass = new Map<
+        string,
+        CodeHighlightDecoration['attributes']
+      >();
+      let cursor = 0;
+      let leafIdx = 0;
+      let tokenOrdinal = 0;
+      for (const token of tokens) {
+        const tokenStart = cursor;
+        const tokenEnd = tokenStart + token.text.length;
+        cursor = tokenEnd;
+        if (tokenEnd <= tokenStart || token.classes.length === 0) continue;
 
-      if (highlightedChildren.length > 0) {
-        const attrsByClass = new Map<
-          string,
-          CodeHighlightDecoration['attributes']
-        >();
-        let cursor = 0;
-        let leafIdx = 0;
-        let tokenOrdinal = 0;
-        for (const token of parseHighlightHastNodes(highlightedChildren)) {
-          const tokenStart = cursor;
-          const tokenEnd = tokenStart + token.text.length;
-          cursor = tokenEnd;
-          if (tokenEnd <= tokenStart || token.classes.length === 0) continue;
+        const className = token.classes.join(' ').trim();
+        if (!className) continue;
+        let attributes = attrsByClass.get(className);
+        if (!attributes) {
+          attributes = Object.freeze({
+            className,
+            'data-code-block-syntax': '' as const,
+          });
+          attrsByClass.set(className, attributes);
+        }
 
-          const className = token.classes.join(' ').trim();
-          if (!className) continue;
-          let attributes = attrsByClass.get(className);
-          if (!attributes) {
-            attributes = Object.freeze({
-              className,
-              'data-code-block-syntax': '' as const,
-            });
-            attrsByClass.set(className, attributes);
+        while (leafIdx < leaves.length && leaves[leafIdx].end <= tokenStart) {
+          leafIdx += 1;
+        }
+        for (
+          let li = leafIdx;
+          li < leaves.length && leaves[li].start < tokenEnd;
+          li += 1
+        ) {
+          const leaf = leaves[li];
+          const sliceStart = Math.max(tokenStart, leaf.start);
+          const sliceEnd = Math.min(tokenEnd, leaf.end);
+          if (sliceEnd <= sliceStart) continue;
+          const prior = existing?.all[tokenOrdinal];
+          const start = sliceStart - leaf.start;
+          const end = sliceEnd - leaf.start;
+          const path = Object.freeze(leaf.path);
+          const deco: CodeHighlightDecoration =
+            prior &&
+            prior.className === className &&
+            prior.range.anchor.offset === start &&
+            prior.range.focus.offset === end &&
+            pathEquals(prior.range.anchor.path, path)
+              ? prior
+              : Object.freeze({
+                  attributes,
+                  className,
+                  key: `${leaf.pathKey}:${tokenOrdinal}`,
+                  range: Object.freeze({
+                    anchor: Object.freeze({ offset: start, path }),
+                    focus: Object.freeze({ offset: end, path }),
+                  }),
+                });
+          tokenOrdinal += 1;
+          all.push(deco);
+          let bucket = byLeafPath.get(leaf.pathKey);
+          if (!bucket) {
+            bucket = [];
+            byLeafPath.set(leaf.pathKey, bucket);
           }
-
-          while (leafIdx < leaves.length && leaves[leafIdx].end <= tokenStart) {
-            leafIdx += 1;
-          }
-          for (
-            let li = leafIdx;
-            li < leaves.length && leaves[li].start < tokenEnd;
-            li += 1
-          ) {
-            const leaf = leaves[li];
-            const sliceStart = Math.max(tokenStart, leaf.start);
-            const sliceEnd = Math.min(tokenEnd, leaf.end);
-            if (sliceEnd <= sliceStart) continue;
-            const deco: CodeHighlightDecoration = {
-              attributes,
-              className,
-              key: `${leaf.pathKey}:${tokenOrdinal}`,
-              range: {
-                anchor: { offset: sliceStart - leaf.start, path: leaf.path },
-                focus: { offset: sliceEnd - leaf.start, path: leaf.path },
-              },
-            };
-            tokenOrdinal += 1;
-            all.push(deco);
-            let bucket = byLeafPath.get(leaf.pathKey);
-            if (!bucket) {
-              bucket = [];
-              byLeafPath.set(leaf.pathKey, bucket);
-            }
-            bucket.push(deco);
-          }
+          bucket.push(deco);
         }
       }
     }
   }
 
   const computed: CachedCodeBlockHighlight = {
-    all,
+    all: Object.freeze(all),
+    tokens,
+    text,
+    shape,
     byLeafPath,
     language,
     lowlight,
     pathKey,
   };
-  editorCache.set(block, computed);
+  if (editorCache.size >= 512) {
+    const oldest = editorCache.keys().next();
+    if (!oldest.done) editorCache.delete(oldest.value);
+  }
+  editorCache.set(key, computed);
+  editorCache.set(`path:${pathKey}`, computed);
   return computed;
 }
 
@@ -1115,7 +1185,11 @@ export const BaseCodeHighlightPlugin =
         readonly refresh: (opts?: unknown) => void;
       }) => {
         const inst = editor.plugin(BaseCodeHighlightPlugin);
-        return inst.state.subscribe(() => {
+        highlightObservers.set(
+          editor,
+          (highlightObservers.get(editor) ?? 0) + 1
+        );
+        const unsubscribe = inst.state.subscribe(() => {
           CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
           const nodeKeys: NodeKey[] = [];
           const collectSubtreeKeys = (node: Descendant): void => {
@@ -1148,6 +1222,12 @@ export const BaseCodeHighlightPlugin =
             refresh({ nodeKeys });
           }
         });
+        return () => {
+          unsubscribe();
+          const left = (highlightObservers.get(editor) ?? 1) - 1;
+          if (left === 0) CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
+          highlightObservers.set(editor, left);
+        };
       },
       read: ({
         editor,
@@ -1237,6 +1317,7 @@ export const BaseCodeHighlightPlugin =
             }
           : {},
     },
+    dependencies: [CodeBlockPlugin],
     key: 'code-highlight',
     stateFields: (): CodeHighlightPluginState => ({
       defaultLanguage: null,
@@ -1307,7 +1388,8 @@ export const BaseBookmarkPlugin =
           return false;
         }
         const allowed = resolveBookmarkTargetTypes(editor, options);
-        return resolveBookmarkBlock(editor, opts?.at, allowed) !== null;
+        const block = resolveBookmarkBlock(editor, opts?.at, allowed);
+        return !!block && !block.node.locked;
       };
       const jump = (
         targetSlug: string,
@@ -1331,6 +1413,19 @@ export const BaseBookmarkPlugin =
               });
             });
           }
+        }
+        const point = findFirstTextPointInNode(
+          entry.node,
+          entry.path,
+          entry.root
+        );
+        if (point && editor.api.dom?.scrollIntoView) {
+          editor.api.dom.focus?.();
+          editor.api.dom.scrollIntoView(point, {
+            block: 'start',
+            scrollMode: 'always',
+          });
+          return true;
         }
         const domApi = (
           editor.api as {
@@ -1422,30 +1517,17 @@ export const BaseBookmarkPlugin =
         }
         const dupPaths: Array<{ readonly path: Path; readonly root?: string }> =
           [];
-        for (const step of commit.steps) {
-          if (step.kind !== 'splitNode' || step.path.length === 0) continue;
-          const stepRoot =
-            typeof step.root === 'string' && step.root !== 'main'
-              ? step.root
-              : undefined;
-          const leftNode = editor.read.node(step.path, stepRoot);
-          const rightPath: Path = [
-            ...step.path.slice(0, -1),
-            (step.path.at(-1) ?? 0) + 1,
-          ];
-          const rightNode = editor.read.node(rightPath, stepRoot);
-          if (
-            leftNode &&
-            rightNode &&
-            isElementNode(leftNode) &&
-            isElementNode(rightNode) &&
-            isValidBookmarkSlug(leftNode.bookmark) &&
-            rightNode.bookmark === leftNode.bookmark
-          ) {
-            dupPaths.push({
-              path: rightPath,
-              ...(stepRoot ? { root: stepRoot } : {}),
-            });
+        for (const root of new Set(
+          commit.steps.map((step) => ('root' in step ? step.root : undefined))
+        )) {
+          const seen = new Set<string>();
+          for (const entry of collectBookmarkEntries(
+            editor.read.children(root),
+            root
+          )) {
+            const slug = entry.slug.toLowerCase();
+            if (seen.has(slug)) dupPaths.push({ path: entry.path, root });
+            seen.add(slug);
           }
         }
         if (dupPaths.length > 0) {
@@ -1510,7 +1592,8 @@ export const BaseBookmarkPlugin =
           return false;
         }
         const allowed = resolveBookmarkTargetTypes(editor, options);
-        return resolveBookmarkBlock(editor, opts?.at, allowed) !== null;
+        const block = resolveBookmarkBlock(editor, opts?.at, allowed);
+        return !!block && !block.node.locked;
       };
       return {
         atSelection: (): BookmarkEntry | null => current() ?? null,
@@ -1643,7 +1726,7 @@ export const BaseBookmarkPlugin =
           const clean = stripBookmarkHash(slug);
           if (!isValidBookmarkSlug(clean)) return false;
           const resolved = resolveTxBlock(opts?.at);
-          if (!resolved) return false;
+          if (!resolved || resolved.node.locked) return false;
           const cleanLower = clean.toLowerCase();
           const existing = collectBookmarkEntries(
             rootChildren(resolved.root),
@@ -1690,6 +1773,9 @@ const CLEARABLE_BLOCK_FORMAT_KEYS = [
   'indentEnd',
   'indentStart',
   'lineHeight',
+  'keepWithNext',
+  'paragraphBorder',
+  'paragraphShading',
   'shading',
   'spaceAfter',
   'spaceBefore',
@@ -1708,149 +1794,443 @@ function isClearableTextMarkKey(key: string): boolean {
   );
 }
 
-function clearFormattingInTx(tx: Transaction, editor: Editor): boolean {
-  const sel = tx.selection() ?? editor.read.selection();
-  if (!sel || sel.kind !== 'text') return false;
-  const { anchor, focus, root } = sel;
-  const cmp = pathCompare(anchor.path, focus.path);
+type FormatOptions = {
+  readonly at?: {
+    readonly anchor: Point;
+    readonly focus: Point;
+    readonly root?: string;
+  };
+};
+type FormatValues = Readonly<Record<string, unknown>>;
+type CapturedFormat = {
+  readonly text: FormatValues;
+  readonly block?: FormatValues;
+};
+type FormatTarget = {
+  kind: string;
+  type?: string;
+  targets?: FormatTarget[];
+  inner?: FormatTarget;
+};
+type FormatProperty = {
+  key: string;
+  placement: string;
+  role?: string;
+  target?: FormatTarget;
+  exclusive?: ReadonlyArray<{ id: string }>;
+  value?: { kind: string; values?: readonly unknown[]; required?: boolean };
+};
 
-  // Collapsed caret: set explicit empty/falsy overrides on stored marks so upcoming typing is plain.
-  if (cmp === 0 && anchor.offset === focus.offset) {
-    const leaf = getNodeAtDoc(tx.getValue(), anchor.path, root);
+function formatTargetMatches(
+  target: FormatTarget | undefined,
+  type: string,
+  parent?: string
+): boolean {
+  switch (target?.kind) {
+    case 'type': {
+      return target.type === type;
+    }
+    case 'and': {
+      return !!target.targets?.every((t) =>
+        formatTargetMatches(t, type, parent)
+      );
+    }
+    case 'or': {
+      return !!target.targets?.some((t) =>
+        formatTargetMatches(t, type, parent)
+      );
+    }
+    case 'parent': {
+      return !!parent && formatTargetMatches(target.inner, parent);
+    }
+    default: {
+      return true;
+    }
+  }
+}
+
+function formattingPolicy(editor: Editor) {
+  const properties = (editor.kit.schemaConfig?.properties ??
+    []) as readonly FormatProperty[];
+  const blockKeys = new Set<string>(CLEARABLE_BLOCK_FORMAT_KEYS);
+  const vetoes: Array<(write: { kind: string; node: ElementNode }) => boolean> =
+    [];
+  for (const entry of editor.kit.pluginsOrdered) {
+    for (const contribution of entry.handle.spec.contributions ?? []) {
+      const { point, value } = contribution as {
+        point?: { id: string };
+        value?: unknown;
+      };
+      if (point?.id === 'formatting') {
+        const keys = (value as { block?: readonly string[] })?.block;
+        for (const key of keys ?? []) blockKeys.add(key);
+      }
+      if (point?.id === 'node.write.veto' && typeof value === 'function') {
+        vetoes.push(value as (typeof vetoes)[number]);
+      }
+    }
+  }
+  const descriptor = (key: string, type: string, placement: string) =>
+    properties.find(
+      (p) =>
+        p.placement === placement &&
+        p.key === key &&
+        formatTargetMatches(p.target, type)
+    );
+  const content = (key: string, type: string) =>
+    isClearableTextMarkKey(key) &&
+    descriptor(key, type, 'text')?.role !== 'metadata';
+  const fits = (
+    key: string,
+    value: unknown,
+    type: string,
+    placement: string,
+    leaf?: TextNode
+  ) => {
+    const property = descriptor(key, type, placement);
+    if (!property) {
+      return !properties.some(
+        (p) => p.placement === placement && p.key === key
+      );
+    }
+    if (
+      leaf &&
+      property.exclusive?.some((group) =>
+        Object.keys(leaf).some(
+          (k) =>
+            k !== key &&
+            descriptor(k, type, 'text')?.exclusive?.some(
+              (g) => g.id === group.id
+            )
+        )
+      )
+    ) {
+      return false;
+    }
+    const field = property.value;
+    if (field?.kind === 'enum') return field.values?.includes(value);
+    if (
+      field?.kind === 'number' ||
+      field?.kind === 'string' ||
+      field?.kind === 'boolean'
+    ) {
+      return typeof value === field.kind;
+    }
+    return true;
+  };
+  return { blockKeys, content, fits, properties, vetoes };
+}
+
+function writableFormatTarget(
+  editor: Editor,
+  doc: DocumentValue,
+  path: Path,
+  root?: string
+) {
+  if (editor.getPort(LockPolicyPort)?.isPathLocked(path, root)) return false;
+  for (let i = path.length; i > 0; i--) {
+    const n = getNodeAtDoc(doc, path.slice(0, i), root);
+    if (!n || !isElementNode(n)) continue;
+    const def = editor.kit.schema.nodes.get(n.type);
+    if (n.locked || def?.readOnly || (def?.void && !def.markableVoid)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function formatRange(sel: NonNullable<FormatOptions['at']>) {
+  const cmp =
+    pathCompare(sel.anchor.path, sel.focus.path) ||
+    sel.anchor.offset - sel.focus.offset;
+  return {
+    start: cmp > 0 ? sel.focus : sel.anchor,
+    end: cmp > 0 ? sel.anchor : sel.focus,
+    root: SelectionApi.root({ ...sel, kind: 'text' }),
+    backward: cmp > 0,
+    collapsed: cmp === 0,
+  };
+}
+
+function coversBlock(node: ElementNode, path: Path, start: Point, end: Point) {
+  const leaves = collectBlockTextLeaves(node, path);
+  const first = leaves[0];
+  const last = node.children.some(
+    (child) => isElementNode(child) && child.type === 'link'
+  )
+    ? (leaves.findLast(([n]) => n.text.length) ?? leaves.at(-1))
+    : leaves.at(-1);
+  if (!first || !last) return false;
+  return (
+    (pathCompare(start.path, first[1]) < 0 ||
+      (pathEquals(start.path, first[1]) && start.offset === 0)) &&
+    (pathCompare(end.path, last[1]) > 0 ||
+      (pathEquals(end.path, last[1]) && end.offset >= last[0].text.length))
+  );
+}
+
+function captureFormat(
+  editor: Editor,
+  opts?: FormatOptions
+): CapturedFormat | undefined {
+  const selection = editor.read.selection();
+  const sel = opts?.at ?? (selection?.kind === 'text' ? selection : null);
+  if (!sel) return undefined;
+  const { start, end, root, collapsed } = formatRange(sel);
+  if (collapsed) return undefined;
+  const policy = formattingPolicy(editor);
+  const blocks = editor.read.nodes.blocks({
+    at: { kind: 'text', anchor: start, focus: end, root },
+    mode: 'lowest',
+    root,
+  });
+  for (const [block, path] of blocks) {
+    const first = collectBlockTextLeaves(block, path).find(
+      ([leaf, p]) =>
+        leaf.text.length &&
+        (pathCompare(p, start.path) > 0 ||
+          (pathEquals(p, start.path) && start.offset < leaf.text.length)) &&
+        (pathCompare(p, end.path) < 0 ||
+          (pathEquals(p, end.path) && end.offset > 0))
+    );
+    if (!first) continue;
+    const text = Object.fromEntries(
+      Object.entries(first[0]).filter(([key]) =>
+        policy.content(key, block.type)
+      )
+    );
+    if (!coversBlock(block, path, start, end)) return { text };
+    const settings: Record<string, unknown> = {};
+    for (const key of policy.blockKeys) {
+      if (block[key] !== undefined) settings[key] = block[key];
+    }
+    if (!block.listType && !block.listStyleType) {
+      if (block.indent !== undefined) settings.indent = block.indent;
+      if (block.type === 'heading' || block.type === 'paragraph') {
+        settings.type = block.type;
+        settings.level = block.level;
+      }
+    }
+    return { text, block: settings };
+  }
+  return undefined;
+}
+
+function applyFormat(
+  tx: Transaction,
+  editor: Editor,
+  format?: CapturedFormat,
+  opts?: FormatOptions
+): boolean {
+  const selection = tx.selection();
+  const sel = opts?.at ?? (selection?.kind === 'text' ? selection : null);
+  const doc = tx.getValue();
+  if (!sel) {
+    if (selection?.kind !== 'node') return false;
+    let changed = false;
+    for (const path of selection.paths.toSorted((a, b) => pathCompare(b, a))) {
+      const anchor = tx.points.start(path, selection.root);
+      const focus = tx.points.end(path, selection.root);
+      if (!anchor || !focus) continue;
+      changed =
+        applyFormatRange(
+          tx,
+          editor,
+          { anchor, focus, root: selection.root },
+          format,
+          true
+        ) || changed;
+    }
+    tx.setSelection(selection);
+    return changed;
+  }
+  const { start, root, collapsed } = formatRange(sel);
+  if (collapsed) {
+    if (
+      format ||
+      selection?.kind !== 'text' ||
+      !pathEquals(selection.anchor.path, start.path) ||
+      selection.anchor.offset !== start.offset
+    ) {
+      return false;
+    }
+    const policy = formattingPolicy(editor);
+    const block = getNodeAtDoc(doc, start.path.slice(0, -1), root);
+    if (!block || !isElementNode(block)) return false;
+    const keys = {
+      ...getNodeAtDoc(doc, start.path, root),
+      ...editor.read.marks(),
+    };
     const overrides: Record<string, unknown> = {};
-    if (leaf && isTextNode(leaf)) {
-      for (const [k, v] of Object.entries(leaf)) {
-        if (isClearableTextMarkKey(k) && v !== undefined && v !== false) {
-          overrides[k] = false;
-        }
+    for (const [key, value] of Object.entries(keys)) {
+      if (key !== 'text') {
+        overrides[key] = policy.content(key, block.type) ? false : value;
       }
     }
     tx.setStoredMarks(overrides);
     return true;
   }
+  return applyFormatRange(tx, editor, sel, format, false);
+}
 
-  const backward = cmp > 0 || (cmp === 0 && anchor.offset > focus.offset);
-  const start = backward ? focus : anchor;
-  const end = backward ? anchor : focus;
-  const docBefore = tx.getValue();
+function applyFormatRange(
+  tx: Transaction,
+  editor: Editor,
+  sel: NonNullable<FormatOptions['at']>,
+  format: CapturedFormat | undefined,
+  nodeSelection: boolean
+) {
+  const { start, end, root, backward } = formatRange(sel);
+  const policy = formattingPolicy(editor);
+  const doc = tx.getValue();
   const startParent = start.path.slice(0, -1);
   const endParent = end.path.slice(0, -1);
-  const startFlat = calcFlatOffsetInParent(docBefore, startParent, start, root);
-  const endFlat = calcFlatOffsetInParent(docBefore, endParent, end, root);
-
-  const leafEntries: Array<readonly [TextNode, Path]> = [];
-  for (const [node, path] of editor.read.nodes({ root })) {
-    if (!isTextNode(node)) continue;
-    if (pathCompare(path, start.path) < 0) continue;
-    if (pathCompare(path, end.path) > 0) break;
-    leafEntries.push([node, path]);
-  }
-  if (leafEntries.length === 0) return false;
-
-  const touchedParents = new Map<string, Path>();
-  let firstTarget: Path | null = null;
-  let lastTarget: Path | null = null;
-  let lastTargetLen = 0;
-
-  for (let i = leafEntries.length - 1; i >= 0; i -= 1) {
-    const [leaf, path] = leafEntries[i];
-    const len = leaf.text.length;
-    const from =
-      pathCompare(path, start.path) === 0
-        ? Math.max(0, Math.min(start.offset, len))
-        : 0;
-    const to =
-      pathCompare(path, end.path) === 0
-        ? Math.max(from, Math.min(end.offset, len))
-        : len;
-    if (from === to && len > 0) continue;
-    if (to < len) tx.splitLeaf(path, to, root);
-    if (from > 0) tx.splitLeaf(path, from, root);
-    const target: Path =
-      from > 0 ? [...path.slice(0, -1), (path.at(-1) ?? 0) + 1] : path;
-    const clearPatch: Record<string, undefined> = {};
-    for (const k of Object.keys(leaf)) {
-      if (isClearableTextMarkKey(k)) clearPatch[k] = undefined;
-    }
-    if (Object.keys(clearPatch).length > 0) {
-      tx.setLeafMarks(target, clearPatch, root);
-    }
-    const parent = target.slice(0, -1);
-    touchedParents.set(parent.join(','), parent);
-    if (lastTarget === null) {
-      lastTarget = target;
-      lastTargetLen = to - from;
-    }
-    firstTarget = target;
-  }
-
-  // Clear block formatting on fully covered blocks while preserving list/indent on list items.
-  const blocks = editor.read.nodes.blocks({
-    at: { anchor: start, focus: end, kind: 'text', ...(root ? { root } : {}) },
-    mode: 'lowest',
+  const startFlat = calcFlatOffsetInParent(doc, startParent, start, root);
+  const endFlat = calcFlatOffsetInParent(doc, endParent, end, root);
+  let changed = false;
+  const blocks = tx.nodes.blocks({
+    at: { kind: 'text', anchor: start, focus: end, root },
+    mode: 'all',
     root,
   });
-  for (const [block, blockPath] of blocks) {
-    if (!isElementNode(block)) continue;
-    const blockLeaves = collectBlockTextLeaves(block, blockPath);
-    if (blockLeaves.length === 0) continue;
-    const firstLeaf = blockLeaves[0];
-    const lastLeaf = blockLeaves.at(-1);
-    if (!lastLeaf) continue;
-    const coversStart =
-      pathCompare(start.path, firstLeaf[1]) < 0 ||
-      (pathEquals(start.path, firstLeaf[1]) && start.offset === 0);
-    const coversEnd =
-      pathCompare(end.path, lastLeaf[1]) > 0 ||
-      (pathEquals(end.path, lastLeaf[1]) &&
-        end.offset >= lastLeaf[0].text.length);
-    if (!coversStart || !coversEnd) continue;
-
-    const isList =
-      block.listType !== undefined ||
-      block.listStyleType !== undefined ||
-      block.type === 'list';
-    const blockPatch: Record<string, undefined> = {};
-    for (const key of CLEARABLE_BLOCK_FORMAT_KEYS) {
-      if (block[key] !== undefined) blockPatch[key] = undefined;
+  const parents = new Map<string, Path>();
+  const leaves = new Map<string, readonly [TextNode, Path, string]>();
+  for (const [block, path] of blocks) {
+    if (!writableFormatTarget(editor, doc, path, root)) continue;
+    let { type } = block;
+    if (
+      (!format ||
+        (format.block &&
+          block.children.every(
+            (child) => !isElementNode(child) || tx.schema.isInline(child.type)
+          ))) &&
+      coversBlock(block, path, start, end)
+    ) {
+      const parent =
+        path.length > 1
+          ? getNodeAtDoc(doc, path.slice(0, -1), root)
+          : undefined;
+      const parentType = parent && isElementNode(parent) ? parent.type : 'root';
+      const index = path.at(-1) ?? 0;
+      const slot =
+        parentType === 'root'
+          ? tx.schema.rootConstraint?.prefix[index]
+          : tx.schema.nodes.get(parentType)?.contentPrefix?.[index];
+      const siblings =
+        parent && isElementNode(parent) ? parent.children : tx.children(root);
+      const previous = siblings[index - 1];
+      const list = block.listType || block.listStyleType;
+      const continuation =
+        previous &&
+        isElementNode(previous) &&
+        previous.listType &&
+        Number(previous.indent) < Number(block.indent);
+      const patch: Record<string, unknown> = {};
+      const next = format?.block?.type;
+      if (
+        !list &&
+        !slot &&
+        (type === 'paragraph' || type === 'heading') &&
+        typeof next === 'string' &&
+        tx.schema.canInsert(parentType, next) &&
+        (type === next ||
+          !policy.vetoes.some((veto) =>
+            veto({ kind: 'retype', node: block })
+          )) &&
+        !policy.properties.some(
+          (p) =>
+            p.placement === 'element' &&
+            p.value?.required &&
+            formatTargetMatches(p.target, next, parentType) &&
+            block[p.key] === undefined
+        )
+      ) {
+        type = next;
+        patch.type = next;
+        patch.level = format?.block?.level;
+      }
+      for (const key of [...policy.blockKeys, 'indent']) {
+        if (key === 'indent' && (list || continuation)) continue;
+        if (slot && Object.hasOwn(slot.properties, key)) continue;
+        const value = format?.block?.[key];
+        const accepted = policy.fits(key, value, type, 'element')
+          ? value
+          : undefined;
+        if (block[key] !== accepted) patch[key] = accepted;
+      }
+      if (Object.keys(patch).length) {
+        tx.setNodeProps(path, patch, root);
+        changed = true;
+      }
     }
-    if (!isList && block.indent !== undefined) {
-      blockPatch.indent = undefined;
-    }
-    if (Object.keys(blockPatch).length > 0) {
-      tx.setNodeProps(blockPath, blockPatch, root);
+    for (const [leaf, p] of collectBlockTextLeaves(block, path)) {
+      if (pathCompare(p, start.path) < 0 || pathCompare(p, end.path) > 0) {
+        continue;
+      }
+      if (!writableFormatTarget(editor, doc, p.slice(0, -1), root)) continue;
+      leaves.set(p.join(','), [leaf, p, type]);
     }
   }
-
-  for (const parentPath of touchedParents.values()) {
-    mergeAdjacentEqualMarkLeaves(tx, parentPath, root);
+  for (const [leaf, path, type] of [...leaves.values()].reverse()) {
+    let from = pathEquals(path, start.path) ? start.offset : 0;
+    let to = pathEquals(path, end.path) ? end.offset : leaf.text.length;
+    if (from >= to && leaf.text.length) continue;
+    const patch: Record<string, unknown> = {};
+    for (const key of Object.keys(leaf)) {
+      if (policy.content(key, type)) patch[key] = undefined;
+    }
+    for (const [key, value] of Object.entries(format?.text ?? {})) {
+      if (
+        policy.content(key, type) &&
+        policy.fits(key, value, type, 'text', leaf)
+      ) {
+        patch[key] = value;
+      }
+    }
+    if (!Object.keys(patch).length) continue;
+    if (tx.schema.nodes.get(type)?.contentMax === 1) {
+      from = 0;
+      to = leaf.text.length;
+    }
+    if (to < leaf.text.length) tx.splitLeaf(path, to, root);
+    if (from > 0) tx.splitLeaf(path, from, root);
+    const parent = path.slice(0, -1);
+    tx.setLeafMarks(
+      from ? [...parent, (path.at(-1) ?? 0) + 1] : path,
+      patch,
+      root
+    );
+    parents.set(parent.join(','), parent);
   }
-
-  tx.setStoredMarks(null);
-
-  if (firstTarget && lastTarget) {
-    const nextStart = resolveFlatOffsetInParent(
-      tx.getValue(),
-      startParent,
-      startFlat,
-      'start',
-      root
-    ) ?? { offset: 0, path: firstTarget };
-    const nextEnd = resolveFlatOffsetInParent(
-      tx.getValue(),
-      endParent,
-      endFlat,
-      'end',
-      root
-    ) ?? { offset: lastTargetLen, path: lastTarget };
+  for (const path of parents.values()) {
+    mergeAdjacentEqualMarkLeaves(tx, path, root);
+  }
+  if (!changed && !parents.size) return false;
+  if (!nodeSelection && !format) {
+    const a =
+      resolveFlatOffsetInParent(
+        tx.getValue(),
+        startParent,
+        startFlat,
+        'start',
+        root
+      ) ?? start;
+    const b =
+      resolveFlatOffsetInParent(
+        tx.getValue(),
+        endParent,
+        endFlat,
+        'end',
+        root
+      ) ?? end;
     tx.setSelection({
-      anchor: backward ? nextEnd : nextStart,
-      focus: backward ? nextStart : nextEnd,
       kind: 'text',
-      ...(root !== undefined ? { root } : {}),
+      anchor: backward ? b : a,
+      focus: backward ? a : b,
+      root,
     });
+    tx.setStoredMarks(null);
   }
-
   return true;
 }
 
@@ -2045,6 +2425,10 @@ function capitalizeInTx(
 
   if (blocks.length === 0) return false;
 
+  const doc = tx.getValue();
+  blocks = blocks.filter(([, path]) =>
+    writableFormatTarget(editor, doc, path, root)
+  );
   const edits = blocks.flatMap(([block, blockPath]) =>
     collectCapitalizeEdits(block, blockPath, {
       blockSelection,
@@ -2093,51 +2477,21 @@ function capitalizeInTx(
 export const BaseFormattingPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
-    commands: ({ editor }) => {
-      const capitalize = (
-        mode: FormattingCapitalizeMode,
-        options?: Readonly<{
-          at?: {
-            readonly anchor: Point;
-            readonly focus: Point;
-            readonly root?: string;
-          };
-          locales?: Intl.LocalesArgument;
-        }>
-      ) => {
-        let ok = false;
-        const committed = editor.tx((tx) => {
-          ok = capitalizeInTx(tx, editor, mode, options);
-        });
-        return committed !== null && ok;
-      };
-      const clearFormatting = () => {
-        let ok = false;
-        const committed = editor.tx((tx) => {
-          ok = clearFormattingInTx(tx, editor);
-        });
-        return committed !== null && ok;
-      };
-      return {
-        capitalize,
-        clear: clearFormatting,
-        clearFormatting,
-      };
-    },
     key: 'formatting',
+    read: ({ editor }) => ({
+      capture: (opts?: FormatOptions) => captureFormat(editor, opts),
+    }),
     shortcuts: {
       clear: {
-        handler: ({ editor }: { readonly editor: Editor }): boolean => {
-          let ok = false;
-          const committed = editor.tx((tx) => {
-            ok = clearFormattingInTx(tx, editor);
-          });
-          return committed !== null && ok;
-        },
-        keys: 'mod+backslash',
+        keys: 'mod+\\',
+        handler: ({ editor }) =>
+          editor.plugin({ key: 'formatting' }).update.clear(),
       },
     },
     update: ({ editor, tx }) => ({
+      apply: (format: CapturedFormat | undefined, opts?: FormatOptions) =>
+        !!format &&
+        applyFormat(tx as Transaction, editor as Editor, format, opts),
       capitalize: (
         mode: FormattingCapitalizeMode,
         options?: Readonly<{
@@ -2150,10 +2504,10 @@ export const BaseFormattingPlugin =
         }>
       ): boolean =>
         capitalizeInTx(tx as Transaction, editor as Editor, mode, options),
-      clear: (): boolean =>
-        clearFormattingInTx(tx as Transaction, editor as Editor),
+      clear: (opts?: FormatOptions): boolean =>
+        applyFormat(tx as Transaction, editor as Editor, undefined, opts),
       clearFormatting: (): boolean =>
-        clearFormattingInTx(tx as Transaction, editor as Editor),
+        applyFormat(tx as Transaction, editor as Editor),
     }),
   });
 
@@ -2231,6 +2585,13 @@ export function normalizeParagraphTabStops(
   return merged.slice(0, PARAGRAPH_TAB_STOP_MAX).map(({ stop }) => stop);
 }
 
+type BlockCorrection = {
+  editor: Editor;
+  node: Descendant;
+  path: Path;
+  tx: Transaction;
+  root?: string;
+};
 type IndentCommandOptions = Readonly<{
   readonly at?: unknown;
   readonly mode?: 'all' | 'highest' | 'lowest';
@@ -2243,8 +2604,10 @@ type ParagraphIndentPatch = Readonly<{
   readonly indentStart?: number | null;
 }>;
 
-const isIndentListBlock = (block: ElementNode): boolean =>
-  block.listType !== undefined || block.listStyleType !== undefined;
+const isIndentListBlock = (block: ElementNode): boolean => {
+  countWork('indent.listScan');
+  return block.listType !== undefined || block.listStyleType !== undefined;
+};
 
 const resolveIndentOptions = (options: unknown) => {
   const rec =
@@ -2255,27 +2618,17 @@ const resolveIndentOptions = (options: unknown) => {
     rec?.initialState && typeof rec.initialState === 'object'
       ? (rec.initialState as Record<string, unknown>)
       : undefined;
-  const rawIndentMax =
-    typeof rec?.indentMax === 'number'
-      ? rec.indentMax
-      : typeof initialState?.indentMax === 'number'
-        ? initialState.indentMax
-        : 8;
-  const indentMax = Number.isFinite(rawIndentMax)
-    ? Math.trunc(rawIndentMax)
-    : 8;
+  const settings = { ...rec, ...initialState };
+  const indentMax =
+    typeof settings.indentMax === 'number' &&
+    Number.isFinite(settings.indentMax)
+      ? Math.max(0, Math.trunc(settings.indentMax))
+      : Number.MAX_SAFE_INTEGER;
   const offset =
-    typeof rec?.offset === 'number'
-      ? rec.offset
-      : typeof initialState?.offset === 'number'
-        ? initialState.offset
-        : 24;
-  const unit =
-    typeof rec?.unit === 'string'
-      ? rec.unit
-      : typeof initialState?.unit === 'string'
-        ? initialState.unit
-        : 'px';
+    typeof settings.offset === 'number' && settings.offset > 0
+      ? settings.offset
+      : 24;
+  const unit = typeof settings.unit === 'string' ? settings.unit : 'px';
   return { indentMax, offset, unit };
 };
 
@@ -2312,138 +2665,220 @@ const resolveIndentTargets = (
       (entry): entry is readonly [ElementNode, Path] => isElementNode(entry[0])
     );
     if (targets.length > 0 || opts?.at !== undefined) {
-      return { root, targets };
+      return {
+        root,
+        targets: targets.map((entry) => {
+          const [node, path] = entry;
+          if (node.type === 'summary' && path.length > 1) {
+            const parent = tx.nodes.get(path.slice(0, -1), root);
+            if (
+              parent &&
+              isElementNode(parent[0]) &&
+              parent[0].type === 'details'
+            ) {
+              return [parent[0], parent[1]] as const;
+            }
+          }
+          return entry;
+        }),
+      };
     }
-  }
-  const first = tx.nodes.get([0], root);
-  if (first && isElementNode(first[0])) {
-    return { root, targets: [[first[0], [0]]] };
   }
   return { root, targets: [] };
 };
 
-const createIndentTxActions = (tx: Transaction, options: unknown) => {
-  const { indentMax } = resolveIndentOptions(options);
+const indentSiblings = (tx: Transaction, path: Path, root?: string) => {
+  if (path.length === 1) return tx.children(root);
+  const parent = tx.nodes.get(path.slice(0, -1), root)?.[0];
+  return parent && isElementNode(parent) ? parent.children : [];
+};
+const inListFamily = (
+  tx: Transaction,
+  node: ElementNode,
+  path: Path,
+  root?: string
+) => {
+  if (isIndentListBlock(node)) return true;
+  let depth = num(node.indent);
+  if (depth <= 1) return false;
+  const siblings = indentSiblings(tx, path, root);
+  for (let i = (path.at(-1) ?? 0) - 1; i >= 0; i--) {
+    const previous = siblings[i];
+    if (!isElementNode(previous)) break;
+    const level = num(previous.indent);
+    if (level >= depth) continue;
+    if (isIndentListBlock(previous)) return true;
+    if (level <= 1) break;
+    depth = level;
+  }
+  return false;
+};
+const lockedIndentTarget = (node: Descendant): boolean =>
+  isElementNode(node) &&
+  (node.locked === true || node.children.some(lockedIndentTarget));
+const indentTargetTypes = (options: Record<string, unknown>) =>
+  Array.isArray(options.targetPlugins)
+    ? options.targetPlugins.map((t) => (typeof t === 'string' ? t : t.key))
+    : ['paragraph'];
+const indentSchemaTargets = (
+  options: Record<string, unknown>,
+  listOptions?: Record<string, unknown>
+) => {
+  if (options.targetPlugins || !listOptions) return indentTargetTypes(options);
+  return listOptions.targetPlugins
+    ? indentTargetTypes(listOptions)
+    : ['paragraph', 'image'];
+};
+const listExitProps = {
+  checked: undefined,
+  indent: undefined,
+  listId: undefined,
+  listLevels: undefined,
+  listRestart: undefined,
+  listStart: undefined,
+  listStyle: undefined,
+  listStyleType: undefined,
+  listType: undefined,
+};
+const siblingListStyle = (
+  node: ElementNode,
+  siblings: readonly Descendant[],
+  at: number,
+  depth: number
+) => {
+  for (let distance = 1; distance < siblings.length; distance++) {
+    for (const i of [at - distance, at + distance]) {
+      const sibling = siblings[i];
+      if (
+        sibling &&
+        isElementNode(sibling) &&
+        sibling.listType === node.listType &&
+        sibling.listId === node.listId &&
+        num(sibling.indent, 1) === depth
+      ) {
+        return sibling.listStyle;
+      }
+    }
+  }
+  return undefined;
+};
 
+const createIndentTxActions = (tx: Transaction, options: unknown) => {
+  const settings = () =>
+    resolveIndentOptions(typeof options === 'function' ? options() : options);
+  const set = (level: number, opts?: IndentCommandOptions): boolean => {
+    if (!Number.isSafeInteger(level)) return false;
+    const { root, targets } = resolveIndentTargets(tx, opts);
+    const indent =
+      Math.min(settings().indentMax, Math.max(0, level)) || undefined;
+    let changed = false;
+    for (const [block, path] of targets) {
+      if (lockedIndentTarget(block) || inListFamily(tx, block, path, root)) {
+        continue;
+      }
+      if (block.indent === indent && block.indentStart === undefined) continue;
+      tx.setNodeProps(path, { indent, indentStart: undefined }, root);
+      changed = true;
+    }
+    return changed;
+  };
   const clear = (opts?: IndentCommandOptions): boolean => {
     const { root, targets } = resolveIndentTargets(tx, opts);
-    if (targets.length === 0) return false;
     let changed = false;
     for (const [block, path] of targets) {
-      const inList = isIndentListBlock(block);
+      if (lockedIndentTarget(block)) continue;
+      const inList = inListFamily(tx, block, path, root);
       if (
-        block.firstLineIndent !== undefined ||
-        (!inList && block.indent !== undefined) ||
-        block.indentEnd !== undefined ||
-        block.indentStart !== undefined
+        block.firstLineIndent === undefined &&
+        (inList || block.indent === undefined) &&
+        block.indentEnd === undefined &&
+        block.indentStart === undefined
       ) {
-        tx.setNodeProps(
-          path,
-          {
-            firstLineIndent: undefined,
-            ...(inList ? {} : { indent: undefined }),
-            indentEnd: undefined,
-            indentStart: undefined,
-          },
-          root
-        );
-        changed = true;
+        continue;
       }
+      tx.setNodeProps(
+        path,
+        {
+          firstLineIndent: undefined,
+          ...(inList ? {} : { indent: undefined }),
+          indentEnd: undefined,
+          indentStart: undefined,
+        },
+        root
+      );
+      changed = true;
     }
     return changed;
   };
-
-  const increase = (opts?: IndentCommandOptions): boolean => {
+  const shift = (delta: 1 | -1, opts?: IndentCommandOptions): boolean => {
     const { root, targets } = resolveIndentTargets(tx, opts);
-    if (targets.length === 0) return false;
+    const { indentMax, offset } = settings();
+    const seen = new Set<string>();
     let changed = false;
     for (const [block, path] of targets) {
-      const cur = num(block.indent);
-      const next = Math.min(indentMax, cur + 1);
-      if (next !== cur) {
-        tx.setNodeProps(path, { indent: next }, root);
-        changed = true;
+      if (seen.has(path.join(',')) || lockedIndentTarget(block)) continue;
+      const listed = isIndentListBlock(block);
+      const current =
+        typeof block.indentStart === 'number'
+          ? (delta === 1 ? Math.floor : Math.ceil)(block.indentStart / offset)
+          : Math.max(listed ? 1 : 0, num(block.indent));
+      if (!listed && current === 0 && delta < 0) continue;
+      if (
+        !listed &&
+        delta > 0 &&
+        current >= indentMax &&
+        inListFamily(tx, block, path, root)
+      ) {
+        continue;
       }
-    }
-    return changed;
-  };
-
-  const decrease = (opts?: IndentCommandOptions): boolean => {
-    const { root, targets } = resolveIndentTargets(tx, opts);
-    if (targets.length === 0) return false;
-
-    const seenPaths = new Set<string>();
-    let changed = false;
-
-    for (const [block, path] of targets) {
-      const key = path.join(',');
-      if (seenPaths.has(key) || path.length === 0) continue;
-      const curIndent = num(block.indent);
-      const isList = isIndentListBlock(block);
-      if (curIndent <= 0 && !isList) continue;
-
-      seenPaths.add(key);
-      if (isList) {
-        const itemIndent = Math.max(1, curIndent);
-        const parentPath = path.slice(0, -1);
-        const siblings =
-          parentPath.length === 0
-            ? tx.children(root)
-            : (() => {
-                const parent = getNodeAtDoc(tx.getValue(), parentPath, root);
-                return parent && isElementNode(parent) ? parent.children : [];
-              })();
-        const startIdx = path.at(-1) ?? 0;
-
-        if (curIndent <= 1) {
-          tx.setNodeProps(
-            path,
-            {
-              checked: undefined,
-              indent: undefined,
-              listId: undefined,
-              listLevels: undefined,
-              listRestart: undefined,
-              listStart: undefined,
-              listStyle: undefined,
-              listStyleType: undefined,
-              listType: undefined,
-            },
-            root
-          );
-        } else {
-          tx.setNodeProps(path, { indent: curIndent - 1 }, root);
+      const family: Array<readonly [ElementNode, Path, number]> = [
+        [block, path, current],
+      ];
+      const siblings = indentSiblings(tx, path, root);
+      if (listed) {
+        for (let i = (path.at(-1) ?? 0) + 1; i < siblings.length; i++) {
+          countWork('list.siblingWalk');
+          const child = siblings[i];
+          if (!isElementNode(child) || num(child.indent) <= current) break;
+          family.push([child, [...path.slice(0, -1), i], num(child.indent)]);
         }
-        changed = true;
-
-        for (let idx = startIdx + 1; idx < siblings.length; idx += 1) {
-          const sibling = siblings[idx];
-          if (!isElementNode(sibling)) break;
-          const siblingIndent = num(sibling.indent);
-          if (siblingIndent <= itemIndent) break;
-          const siblingPath: Path = [...parentPath, idx];
-          const siblingKey = siblingPath.join(',');
-          if (seenPaths.has(siblingKey)) continue;
-          seenPaths.add(siblingKey);
-          tx.setNodeProps(
-            siblingPath,
-            { indent: siblingIndent > 1 ? siblingIndent - 1 : undefined },
-            root
-          );
-        }
-      } else {
-        tx.setNodeProps(
-          path,
-          { indent: curIndent > 1 ? curIndent - 1 : undefined },
-          root
+      }
+      for (const [, p] of family) seen.add(p.join(','));
+      if (
+        listed &&
+        family.some(
+          ([member, , level]) =>
+            lockedIndentTarget(member) || (delta > 0 && level >= indentMax)
+        )
+      ) {
+        continue;
+      }
+      for (const [member, p, level] of family) {
+        const next = Math.max(
+          0,
+          delta === 1 ? Math.min(indentMax, level + 1) : level - 1
         );
+        if (next === level && member.indentStart === undefined) continue;
+        const patch: Record<string, unknown> =
+          next === 0 && isIndentListBlock(member)
+            ? listExitProps
+            : { indent: next || undefined, indentStart: undefined };
+        if (next && isIndentListBlock(member) && !member.listLevels) {
+          patch.listStyle = siblingListStyle(
+            member,
+            siblings,
+            p.at(-1) ?? 0,
+            next
+          );
+        }
+        tx.setNodeProps(p, patch, root);
         changed = true;
       }
     }
-
     return changed;
   };
-
+  const increase = (opts?: IndentCommandOptions) => shift(1, opts);
+  const decrease = (opts?: IndentCommandOptions) => shift(-1, opts);
   const setParagraphIndent = (
     patch: ParagraphIndentPatch,
     opts?: IndentCommandOptions
@@ -2556,6 +2991,7 @@ const createIndentTxActions = (tx: Transaction, options: unknown) => {
     increase,
     indent: increase,
     outdent: decrease,
+    set,
     setParagraphIndent,
     setTabStops,
   };
@@ -2565,7 +3001,7 @@ const createIndentTxActions = (tx: Transaction, options: unknown) => {
 export const BaseIndentPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
-    commands: ({ editor, options }) => {
+    commands: ({ editor, state }) => {
       const run =
         <TArgs extends readonly unknown[]>(
           pick: (
@@ -2575,7 +3011,7 @@ export const BaseIndentPlugin =
         (...args: TArgs): boolean => {
           let ok = false;
           const committed = editor.tx((tx) => {
-            ok = pick(createIndentTxActions(tx, options))(...args);
+            ok = pick(createIndentTxActions(tx, state.snapshot()))(...args);
           });
           return committed !== null && ok;
         };
@@ -2586,80 +3022,202 @@ export const BaseIndentPlugin =
         increase: run((a) => a.increase),
         indent: run((a) => a.indent),
         outdent: run((a) => a.outdent),
+        set: run((a) => a.set),
         setParagraphIndent: run((a) => a.setParagraphIndent),
         setTabStops: run((a) => a.setTabStops),
       };
     },
     inject: {
       nodeProps: {
-        transformProps: ({
-          element,
-          options,
+        nodeKey: 'indent',
+        styleKey: 'marginInlineStart',
+        transformNodeValue: ({
+          nodeValue,
+          store,
         }: {
-          readonly element?: ElementNode;
-          readonly options?: Record<string, unknown>;
+          nodeValue: number;
+          store: { get: () => unknown };
         }) => {
-          if (!element) return undefined;
-          const { offset, unit } = resolveIndentOptions(options);
-          const indentLevel =
-            typeof element.indent === 'number' && element.indent > 0
-              ? element.indent
-              : 0;
-          const indentStart =
-            typeof element.indentStart === 'number' &&
-            Number.isFinite(element.indentStart)
-              ? element.indentStart
-              : undefined;
-          const indentEnd =
-            typeof element.indentEnd === 'number' &&
-            Number.isFinite(element.indentEnd)
-              ? element.indentEnd
-              : undefined;
-          const firstLineIndent =
-            typeof element.firstLineIndent === 'number' &&
-            Number.isFinite(element.firstLineIndent) &&
-            element.firstLineIndent !== 0
-              ? element.firstLineIndent
-              : undefined;
-          if (
-            indentLevel === 0 &&
-            indentStart === undefined &&
-            indentEnd === undefined &&
-            firstLineIndent === undefined
-          ) {
-            return undefined;
-          }
-          const startPx =
-            indentStart !== undefined
-              ? `${indentStart}${unit}`
-              : indentLevel > 0
-                ? `${indentLevel * offset}${unit}`
-                : undefined;
-          return {
-            ...(indentLevel > 0 ? { 'data-indent': String(indentLevel) } : {}),
-            style: {
-              ...(startPx
-                ? {
-                    '--editor-indent-start': startPx,
-                    marginInlineStart: startPx,
-                  }
-                : {}),
-              ...(indentEnd !== undefined
-                ? { marginInlineEnd: `${indentEnd}${unit}` }
-                : {}),
-              ...(firstLineIndent !== undefined
-                ? { textIndent: `${firstLineIndent}${unit}` }
-                : {}),
-            },
-          };
+          const { unit, offset } = resolveIndentOptions(store.get());
+          return String(nodeValue * offset) + unit;
         },
       },
     },
+    nodeProps: {
+      transformProps: ({
+        element,
+        options,
+      }: {
+        readonly element?: ElementNode;
+        readonly options?: Record<string, unknown>;
+      }) => {
+        if (!element) return undefined;
+        const { offset, unit } = resolveIndentOptions(options);
+        const indentLevel =
+          typeof element.indent === 'number' && element.indent > 0
+            ? element.indent
+            : 0;
+        const indentStart =
+          typeof element.indentStart === 'number' &&
+          Number.isFinite(element.indentStart)
+            ? element.indentStart
+            : undefined;
+        const indentEnd =
+          typeof element.indentEnd === 'number' &&
+          Number.isFinite(element.indentEnd)
+            ? element.indentEnd
+            : undefined;
+        const firstLineIndent =
+          typeof element.firstLineIndent === 'number' &&
+          Number.isFinite(element.firstLineIndent) &&
+          element.firstLineIndent !== 0
+            ? element.firstLineIndent
+            : undefined;
+        if (
+          indentLevel === 0 &&
+          indentStart === undefined &&
+          indentEnd === undefined &&
+          firstLineIndent === undefined
+        ) {
+          return undefined;
+        }
+        const startPx =
+          indentStart !== undefined
+            ? `${indentStart}${unit}`
+            : indentLevel > 0
+              ? `${indentLevel * offset}${unit}`
+              : undefined;
+        return {
+          ...(indentLevel > 0 ? { 'data-indent': String(indentLevel) } : {}),
+          style: {
+            ...(startPx
+              ? {
+                  marginInlineStart: startPx,
+                }
+              : {}),
+            ...(indentEnd !== undefined
+              ? { marginInlineEnd: `${indentEnd}${unit}` }
+              : {}),
+            ...(firstLineIndent !== undefined &&
+            !element.children.some(isElementNode)
+              ? { textIndent: `${firstLineIndent}${unit}` }
+              : {}),
+          },
+        };
+      },
+    },
     key: 'indent',
-    options: { indentMax: 8, offset: 24, unit: 'px' },
-    update: ({ options, tx }) =>
-      createIndentTxActions(tx as Transaction, options),
-  });
+    activate: ({ editor }) => {
+      const ed = editor as Editor;
+      if (ed.kit.pluginsByKey.has('list')) return undefined;
+      return activateListHtml(ed);
+    },
+    initialState: { indentMax: null, offset: 24, unit: 'px' },
+    targetPlugins: ['paragraph'],
+    schema: ({
+      options,
+      plugins,
+    }: {
+      options: Record<string, unknown>;
+      plugins: {
+        options: (key: string) => Record<string, unknown> | undefined;
+      };
+    }) => ({
+      properties: {
+        indent: {
+          placement: 'element',
+          target: {
+            kind: 'types',
+            types: indentSchemaTargets(options, plugins.options('list')),
+          },
+          value: {
+            kind: 'number',
+            validate: (v: number) => Number.isSafeInteger(v) && v > 0,
+          },
+        },
+        indentStart: { kind: 'number' },
+        indentEnd: { kind: 'number' },
+        firstLineIndent: { kind: 'number' },
+        tabStops: {
+          kind: 'array',
+          validate: (v: unknown[]) =>
+            normalizeParagraphTabStops(v).length === v.length,
+        },
+      },
+    }),
+    corrections: [
+      {
+        correct: ({ editor, node, path, tx, root }: BlockCorrection) => {
+          if (
+            !isElementNode(node) ||
+            typeof node.indent !== 'number' ||
+            lockedIndentTarget(node)
+          ) {
+            return;
+          }
+          const { indentMax } = resolveIndentOptions(
+            editor.kit.pluginsByKey.get('indent')?.options
+          );
+          if (
+            node.indent <= indentMax ||
+            !indentTargetTypes(
+              editor.kit.pluginsByKey.get('indent')?.options ?? {}
+            ).includes(node.type)
+          ) {
+            return;
+          }
+          const name = typeof root === 'string' ? root : undefined;
+          if (!inListFamily(tx, node, path, name)) {
+            tx.setNodeProps(path, { indent: indentMax || undefined }, name);
+          }
+        },
+      },
+    ],
+    shortcuts: {
+      Tab: ({ editor }: { editor: Editor }) => handleIndentKey(editor, false),
+      'Shift+Tab': ({ editor }: { editor: Editor }) =>
+        handleIndentKey(editor, true),
+    },
+    update: ({ store, tx }) =>
+      createIndentTxActions(tx as Transaction, () =>
+        (store as { get: () => unknown }).get()
+      ),
+  }).extend(() => ({
+    commands: ({ around }) => [
+      around('delete', ({ editor, input, next }) => {
+        const sel = editor.read.selection();
+        if (
+          input?.direction === 'forward' ||
+          sel?.kind !== 'text' ||
+          sel.anchor.offset ||
+          sel.focus.offset ||
+          !pathEquals(sel.anchor.path, sel.focus.path)
+        ) {
+          return next();
+        }
+        const path = sel.anchor.path.slice(0, -1);
+        const block = editor.read.node(path, sel.root);
+        if (
+          !block ||
+          !isElementNode(block) ||
+          isIndentListBlock(block) ||
+          (!block.indent && !block.indentStart) ||
+          !pathEquals(
+            editor.read.points.start(path, sel.root)?.path ?? [],
+            sel.anchor.path
+          )
+        ) {
+          return next();
+        }
+        return editor.tx((tx) =>
+          createIndentTxActions(
+            tx,
+            editor.kit.pluginsByKey.get('indent')?.options
+          ).decrease()
+        );
+      }),
+    ],
+  }));
 
 /** Core plugin for inline keyboard shortcut marks. */
 export const BaseKbdPlugin =
@@ -2680,66 +3238,88 @@ export const BaseLineHeightPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => ({
-      clear: () => setBlockProps(editor, { lineHeight: undefined }),
-      clearSpacing: () =>
-        setBlockProps(editor, {
-          spaceAfter: undefined,
-          spaceBefore: undefined,
-        }),
-      set: (lineHeight: number | string | undefined) =>
-        setBlockProps(editor, { lineHeight }),
+      clear: (opts?: BlockStyleTarget) =>
+        setBlockProps(editor, { lineHeight: undefined }, opts),
+      clearSpacing: (opts?: BlockStyleTarget) =>
+        setBlockProps(
+          editor,
+          {
+            spaceAfter: undefined,
+            spaceBefore: undefined,
+          },
+          opts
+        ),
+      set: (lineHeight: number | string | undefined, opts?: BlockStyleTarget) =>
+        setBlockProps(editor, { lineHeight }, opts),
       setLineHeight: (lineHeight: number | string | undefined) =>
         setBlockProps(editor, { lineHeight }),
-      setSpacing: (spacing: {
-        readonly after?: number | null;
-        readonly before?: number | null;
-      }) =>
-        setBlockProps(editor, {
-          ...('after' in spacing
-            ? {
-                spaceAfter:
-                  typeof spacing.after === 'number' &&
-                  Number.isFinite(spacing.after)
-                    ? spacing.after
-                    : undefined,
-              }
-            : {}),
-          ...('before' in spacing
-            ? {
-                spaceBefore:
-                  typeof spacing.before === 'number' &&
-                  Number.isFinite(spacing.before)
-                    ? spacing.before
-                    : undefined,
-              }
-            : {}),
-        }),
-    }),
-    inject: {
-      nodeProps: {
-        transformProps: ({ element }: { readonly element?: ElementNode }) => {
-          if (!element) return undefined;
-          const style: Record<string, string> = {};
-          if (
-            typeof element.lineHeight === 'number' ||
-            typeof element.lineHeight === 'string'
-          ) {
-            style.lineHeight = String(element.lineHeight);
-          }
-          if (
-            typeof element.spaceBefore === 'number' &&
-            Number.isFinite(element.spaceBefore)
-          ) {
-            style.marginTop = `${element.spaceBefore}px`;
-          }
-          if (
-            typeof element.spaceAfter === 'number' &&
-            Number.isFinite(element.spaceAfter)
-          ) {
-            style.marginBottom = `${element.spaceAfter}px`;
-          }
-          return Object.keys(style).length > 0 ? { style } : undefined;
+      setSpacing: (
+        spacing: {
+          readonly after?: number | null;
+          readonly before?: number | null;
         },
+        opts?: BlockStyleTarget
+      ) =>
+        setBlockProps(
+          editor,
+          {
+            ...('after' in spacing
+              ? {
+                  spaceAfter:
+                    typeof spacing.after === 'number' &&
+                    Number.isFinite(spacing.after)
+                      ? spacing.after
+                      : undefined,
+                }
+              : {}),
+            ...('before' in spacing
+              ? {
+                  spaceBefore:
+                    typeof spacing.before === 'number' &&
+                    Number.isFinite(spacing.before)
+                      ? spacing.before
+                      : undefined,
+                }
+              : {}),
+          },
+          opts
+        ),
+    }),
+    schema: {
+      properties: {
+        lineHeight: { placement: 'element', value: { kind: 'number' } },
+        spaceBefore: { kind: 'number' },
+        spaceAfter: { kind: 'number' },
+      },
+    },
+    targetPlugins: ['paragraph', 'heading'],
+    inject: {
+      isBlock: true,
+      nodeProps: { nodeKey: 'lineHeight', styleKey: 'lineHeight' },
+    },
+    nodeProps: {
+      transformProps: ({ element }: { readonly element?: ElementNode }) => {
+        if (!element) return undefined;
+        const style: Record<string, string> = {};
+        if (
+          typeof element.lineHeight === 'number' ||
+          typeof element.lineHeight === 'string'
+        ) {
+          style.lineHeight = String(element.lineHeight);
+        }
+        if (
+          typeof element.spaceBefore === 'number' &&
+          Number.isFinite(element.spaceBefore)
+        ) {
+          style.marginTop = `${element.spaceBefore}px`;
+        }
+        if (
+          typeof element.spaceAfter === 'number' &&
+          Number.isFinite(element.spaceAfter)
+        ) {
+          style.marginBottom = `${element.spaceAfter}px`;
+        }
+        return Object.keys(style).length > 0 ? { style } : undefined;
       },
     },
     key: 'lineHeight',
@@ -2926,11 +3506,13 @@ const normalizeElementListKind = (
       ? el.listType
       : typeof el.listStyleType === 'string'
         ? el.listStyleType
-        : typeof el.listStyle === 'string'
-          ? el.listStyle
-          : undefined;
+        : undefined;
   if (!rawType && el.type !== 'list') return undefined;
-  if (rawType === 'task' || rawType === 'todo' || el.checked !== undefined) {
+  if (
+    rawType === 'task' ||
+    rawType === 'todo' ||
+    (!rawType && el.checked !== undefined)
+  ) {
     return 'task';
   }
   if (
@@ -2978,7 +3560,10 @@ const buildMarkerFromOrdinal = (
       cssStyle: 'none',
       label: undefined,
       ordinal: undefined,
-      style: 'none',
+      style:
+        el.listStyle === 'no-strikethrough'
+          ? 'no-strikethrough'
+          : 'strikethrough',
       type: 'task',
     };
   }
@@ -3038,7 +3623,7 @@ const buildMarkerFromOrdinal = (
         if (refDepth === depth) {
           return formatListOrdinalValue(ordinal, effectiveStyle);
         }
-        const anc = ancestors.get(refDepth);
+        const anc = refDepth < depth ? ancestors.get(refDepth) : undefined;
         const refOrdinal = anc?.ordinal ?? levels?.[rawDepth]?.start ?? 1;
         const ancExplicit = anc
           ? resolveExplicitListStyle(anc.element)
@@ -3068,11 +3653,6 @@ const buildMarkerFromOrdinal = (
   };
 };
 
-const listMarkerCache = new WeakMap<
-  readonly Descendant[],
-  Map<ElementNode, ResolvedListMarker>
->();
-
 const isStruckListElement = (el: ElementNode): boolean => {
   const raw = (el as Readonly<Record<string, unknown>>).authored;
   if (
@@ -3089,140 +3669,221 @@ const isStruckListElement = (el: ElementNode): boolean => {
   return false;
 };
 
-const computeDocumentListMarkers = (
-  children: readonly Descendant[]
-): Map<ElementNode, ResolvedListMarker> => {
-  const cached = listMarkerCache.get(children);
-  if (cached) return cached;
-
-  interface ListDocEntry {
-    readonly deleted: boolean;
-    readonly element: ElementNode;
-    readonly id: string;
-    readonly kind: 'bulleted' | 'numbered' | 'task';
-    readonly level: number;
-    readonly levels: ResolvedListLevels | undefined;
-    readonly restart: number | undefined;
-    readonly start: number | undefined;
-  }
-
-  const byListId = new Map<string, ListDocEntry[]>();
-  const visit = (nodes: readonly Descendant[]): void => {
-    for (const n of nodes) {
-      if (!isElementNode(n)) continue;
-      const kind = normalizeElementListKind(n);
-      if (kind) {
-        const id = typeof n.listId === 'string' ? n.listId : '';
-        const level =
-          typeof n.indent === 'number' && n.indent > 0
-            ? Math.floor(n.indent)
-            : 1;
-        const entry: ListDocEntry = {
-          deleted: isStruckListElement(n),
-          element: n,
-          id,
-          kind,
-          level,
-          levels: readListLevelsObj(n.listLevels),
-          restart: isSafeListOrdinal(n.listRestart) ? n.listRestart : undefined,
-          start: isSafeListOrdinal(n.listStart) ? n.listStart : undefined,
-        };
-        const bucket = byListId.get(id);
-        if (bucket) bucket.push(entry);
-        else byListId.set(id, [entry]);
+type RankedListNode = { element: ElementNode; rank: number };
+type NumberedEntry = ListEntry<RankedListNode>;
+type ListIndex = {
+  entries: Map<ElementNode, NumberedEntry>;
+  lanes: Map<string, ListLanes<RankedListNode>>;
+  ranks: Map<Descendant, number>;
+  flat: boolean;
+  markers: Map<ElementNode, ResolvedListMarker>;
+};
+const listMarkerCache = new WeakMap<readonly Descendant[], ListIndex>();
+const compareRank = (a: NumberedEntry, b: NumberedEntry) =>
+  a.key.rank - b.key.rank;
+const makeListEntry = (
+  element: ElementNode,
+  rank: number
+): NumberedEntry | undefined => {
+  const kind = normalizeElementListKind(element);
+  if (!kind || isStruckListElement(element)) return undefined;
+  return {
+    key: { element, rank },
+    ordinal: undefined,
+    facts: {
+      id: typeof element.listId === 'string' ? element.listId : '',
+      level: Math.max(1, num(element.indent, 1)),
+      levels: readListLevelsObj(element.listLevels),
+      numbered: kind === 'numbered',
+      restart: isSafeListOrdinal(element.listRestart)
+        ? element.listRestart
+        : undefined,
+      start: isSafeListOrdinal(element.listStart)
+        ? element.listStart
+        : undefined,
+      style: resolveExplicitListStyle(element),
+    },
+  };
+};
+const buildListIndex = (children: readonly Descendant[]): ListIndex => {
+  countWork('list.full');
+  const index: ListIndex = {
+    entries: new Map(),
+    lanes: new Map(),
+    ranks: new Map(),
+    flat: true,
+    markers: new Map(),
+  };
+  const groups = new Map<string, NumberedEntry[]>();
+  let rank = 0;
+  const visit = (nodes: readonly Descendant[], nested: boolean) => {
+    countWork('list.visited', nodes.length);
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (nested) index.flat = false;
+      rank += 1;
+      index.ranks.set(node, rank);
+      const entry = makeListEntry(node, rank);
+      if (entry) {
+        index.entries.set(node, entry);
+        const group = groups.get(entry.facts.id);
+        if (group) group.push(entry);
+        else groups.set(entry.facts.id, [entry]);
       }
-      if (n.children.length > 0) visit(n.children);
+      visit(node.children, true);
     }
   };
-  visit(children);
+  visit(children, false);
+  for (const [id, entries] of groups) {
+    countAll(entries);
+    index.lanes.set(id, createLanes(entries));
+  }
+  listMarkerCache.set(children, index);
+  return index;
+};
 
-  const markerMap = new Map<ElementNode, ResolvedListMarker>();
-  for (const entries of byListId.values()) {
-    const lastNumbered = new Map<number, number>();
-    const ancestors: Array<{ readonly index: number; readonly level: number }> =
-      [];
-    const ordinals = new Array<number | undefined>(entries.length);
-
-    for (let i = 0; i < entries.length; i += 1) {
-      const entry = entries[i];
-      let ordinal: number | undefined;
-      if (entry.kind === 'numbered' && !entry.deleted) {
-        const restartAfter = entry.levels?.[String(entry.level)]?.restartAfter;
-        const limit =
-          restartAfter === 0
-            ? Number.NEGATIVE_INFINITY
-            : Math.min(entry.level - 1, restartAfter ?? entry.level - 1);
-        let latestCloser = -1;
-        for (let a = ancestors.length - 1; a >= 0; a -= 1) {
-          if (ancestors[a].level <= limit) {
-            latestCloser = ancestors[a].index;
-            break;
-          }
-        }
-        const prevIdx = lastNumbered.get(entry.level);
-        const continued =
-          prevIdx !== undefined && latestCloser < prevIdx
-            ? ordinals[prevIdx]
-            : undefined;
-        ordinal =
-          entry.restart ??
-          (continued === undefined
-            ? (entry.start ?? entry.levels?.[String(entry.level)]?.start ?? 1)
-            : continued + 1);
-        ordinals[i] = ordinal;
-        lastNumbered.set(entry.level, i);
-      } else {
-        ordinals[i] = undefined;
+// A flat edit preserves the order of every sibling outside its replaced range.
+// Allocate ranks in that gap and rebuild if two ranks can no longer be separated.
+const advanceListIndex = (commit: Commit) => {
+  const before = commit.before.children;
+  const after = commit.after.children;
+  const index = listMarkerCache.get(before);
+  if (!index?.flat || before === after || listMarkerCache.has(after)) return;
+  let from = Infinity;
+  let to = 0;
+  let delta = 0;
+  for (const step of commit.steps) {
+    if (step.kind === 'setSelection') continue;
+    if (!('path' in step) || step.root) return;
+    if (step.path.length === 0) {
+      if (step.kind !== 'spliceChildren') return;
+      from = Math.min(from, step.index);
+      to = Math.max(to, step.index + step.removed.length - delta);
+      delta += step.insert.length - step.removed.length;
+    } else {
+      from = Math.min(from, step.path[0]);
+      to = Math.max(to, step.path[0] + 1 - delta);
+      if (step.path.length === 1 && step.kind === 'splitNode') delta += 1;
+      if (step.path.length === 1 && step.kind === 'joinNodes') return;
+    }
+  }
+  if (
+    !Number.isFinite(from) ||
+    before.length + delta !== after.length ||
+    to - from > 128
+  ) {
+    return;
+  }
+  const count = to + delta - from;
+  const lower = index.ranks.get(before[from - 1]) ?? 0;
+  const upper = index.ranks.get(before[to]) ?? lower + count + 1;
+  const gap = (upper - lower) / (count + 1);
+  if (
+    lower + gap <= lower ||
+    upper - gap >= upper ||
+    after
+      .slice(from, to + delta)
+      .some((n) => !isElementNode(n) || n.children.some(isElementNode))
+  ) {
+    return;
+  }
+  const changes = new Map<
+    string,
+    { removed: Map<NumberedEntry, ListFacts>; placed: NumberedEntry[] }
+  >();
+  const group = (id: string) => {
+    let change = changes.get(id);
+    if (!change) {
+      change = { removed: new Map(), placed: [] };
+      changes.set(id, change);
+    }
+    return change;
+  };
+  const dirty = new Set<ElementNode>();
+  listMarkerCache.delete(before);
+  for (let i = from; i < to; i++) {
+    const node = before[i];
+    if (!isElementNode(node)) continue;
+    index.ranks.delete(node);
+    index.markers.delete(node);
+    const entry = index.entries.get(node);
+    if (entry) {
+      group(entry.facts.id).removed.set(entry, entry.facts);
+      index.entries.delete(node);
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    const node = after[from + i];
+    if (!isElementNode(node)) continue;
+    const rank = lower + (i + 1) * gap;
+    index.ranks.set(node, rank);
+    const entry = makeListEntry(node, rank);
+    if (entry) {
+      group(entry.facts.id).placed.push(entry);
+      index.entries.set(node, entry);
+    }
+  }
+  for (const [id, { removed, placed }] of changes) {
+    const lanes = changeLanes(
+      index.lanes.get(id) ?? createLanes<RankedListNode>([]),
+      removed,
+      placed,
+      compareRank,
+      compareRank,
+      (entry) => {
+        index.markers.delete(entry.key.element);
+        dirty.add(entry.key.element);
       }
+    );
+    if (lanes.size) index.lanes.set(id, lanes);
+    else index.lanes.delete(id);
+  }
+  changedListMarkers.set(after, dirty);
+  listMarkerCache.set(after, index);
+};
 
-      const activeAncestors = new Map<
-        number,
-        { readonly element: ElementNode; readonly ordinal: number }
-      >();
-      for (const a of ancestors) {
-        if (a.level < entry.level) {
-          const ancOrd = ordinals[a.index];
-          if (ancOrd !== undefined) {
-            activeAncestors.set(a.level, {
-              element: entries[a.index].element,
-              ordinal: ancOrd,
-            });
-          }
+const readListMarker = (children: readonly Descendant[], node: ElementNode) => {
+  const index = listMarkerCache.get(children) ?? buildListIndex(children);
+  const marker = index.markers.get(node);
+  if (marker) return marker;
+  const kind = normalizeElementListKind(node);
+  const entry = index.entries.get(node);
+  if (!kind || (!entry && !index.ranks.has(node))) return undefined;
+  const ancestors = new Map<
+    number,
+    { element: ElementNode; ordinal: number }
+  >();
+  if (
+    entry &&
+    (entry.facts.levels || entry.facts.style === 'decimal-outline')
+  ) {
+    const lanes = index.lanes.get(entry.facts.id);
+    if (lanes) {
+      for (const [level, parent] of readAncestorEntries(
+        lanes,
+        entry,
+        compareRank
+      )) {
+        if (parent.ordinal !== undefined) {
+          ancestors.set(level, {
+            element: parent.key.element,
+            ordinal: parent.ordinal,
+          });
         }
-      }
-
-      markerMap.set(
-        entry.element,
-        buildMarkerFromOrdinal(
-          entry.element,
-          entry.kind,
-          ordinal,
-          activeAncestors
-        )
-      );
-
-      if (!entry.deleted) {
-        while (ancestors.length > 0) {
-          const top = ancestors.at(-1);
-          if (!top || top.level < entry.level) break;
-          ancestors.pop();
-        }
-        ancestors.push({ index: i, level: entry.level });
       }
     }
   }
-
-  listMarkerCache.set(children, markerMap);
-  return markerMap;
+  const value = buildMarkerFromOrdinal(node, kind, entry?.ordinal, ancestors);
+  index.markers.set(node, value);
+  return value;
 };
-
 let parsedHtmlListIdSeq = 0;
 
 type HtmlAstNode =
-  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'text'; text: string }
   | {
       readonly attrs: Record<string, string>;
-      readonly children: HtmlAstNode[];
+      children: HtmlAstNode[];
       readonly kind: 'element';
       readonly tag: string;
     };
@@ -3293,7 +3954,9 @@ const parseHtmlToAst = (html: string): HtmlAstNode[] => {
 };
 
 const AST_SKIP_RAW_TAGS: ReadonlySet<string> = new Set(
-  [...RAW_SKIP_HTML_TAGS].filter((t) => t !== 'iframe')
+  [...RAW_SKIP_HTML_TAGS].filter(
+    (t) => !['iframe', 'math', 'noscript'].includes(t)
+  )
 );
 
 const SAFE_HTML_LINK_TARGETS: ReadonlySet<string> = new Set([
@@ -3305,6 +3968,12 @@ const SAFE_HTML_LINK_TARGETS: ReadonlySet<string> = new Set([
 
 interface BaseHtmlCodecDescriptor {
   readonly __isMark?: boolean;
+  readonly createsElement?: boolean;
+  readonly prepareDocument?: unknown;
+  readonly continuation?: (ctx: {
+    block: ElementNode;
+    preserve: (...keys: string[]) => void;
+  }) => Record<string, unknown> | undefined;
   readonly __key?: string;
   readonly decode?: (ctx: Record<string, unknown>) => unknown;
   readonly deserialize?: (input: unknown, ctx?: unknown) => unknown;
@@ -3379,6 +4048,17 @@ const createSyntheticHtmlAstElement = (
   }
   return {
     attributes: attrs,
+    className: attrs.class ?? '',
+    dataset: Object.fromEntries(
+      Object.entries(attrs)
+        .filter(([key]) => key.startsWith('data-'))
+        .map(([key, v]) => [
+          key
+            .slice(5)
+            .replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase()),
+          v,
+        ])
+    ),
     getAttribute: (name: string) => {
       const lower = name.toLowerCase();
       return Object.hasOwn(attrs, lower) ? attrs[lower] : null;
@@ -3396,6 +4076,12 @@ const matchesHtmlCodecRule = (
   attrs: Readonly<Record<string, string>>,
   styleMap: Readonly<Record<string, string>>
 ): boolean => {
+  if (
+    typeof rule.className === 'string' &&
+    !attrs.class?.split(/\s+/).includes(rule.className)
+  ) {
+    return false;
+  }
   if (typeof rule.tag === 'string' && rule.tag.toLowerCase() !== tag) {
     return false;
   }
@@ -3577,11 +4263,47 @@ const parseSafeIntAttr = (raw: string | undefined): number | undefined => {
   return Number.isSafeInteger(n) ? n : undefined;
 };
 
+type ListHtmlDiagnostic = {
+  action: 'dropped' | 'replaced' | 'unwrapped';
+  code: 'html-unsupported-content';
+  kind: 'attribute' | 'element';
+  message: string;
+  severity: 'warning' | 'error';
+  source: { kind: 'tree'; tag: string; attribute?: string };
+};
 const decodeListAwareHtml = (
   html: string,
   editor: Editor,
-  parseOptions?: Record<string, unknown>
+  parseOptions?: Record<string, unknown>,
+  diagnostics: ListHtmlDiagnostic[] = []
 ): readonly Descendant[] => {
+  const loss = (
+    action: ListHtmlDiagnostic['action'],
+    tag: string,
+    message: string,
+    attribute?: string
+  ) => {
+    diagnostics.push({
+      action,
+      code: 'html-unsupported-content',
+      kind: attribute ? 'attribute' : 'element',
+      message,
+      severity:
+        parseOptions?.lossPolicy === 'allow' ||
+        (attribute && parseOptions?.lossPolicy !== 'reject')
+          ? 'warning'
+          : 'error',
+      source: { kind: 'tree', tag, ...(attribute ? { attribute } : {}) },
+    });
+  };
+  const listOptions = editor.kit.pluginsByKey.get('list')?.options ?? {};
+  const listTargets = new Set(indentTargetTypes(listOptions));
+  const indentOptions = editor.kit.pluginsByKey.get('indent')?.options ?? {};
+  const continuationTargets = new Set(
+    indentTargetTypes(indentOptions.targetPlugins ? indentOptions : listOptions)
+  );
+  if (!Array.isArray(listOptions.targetPlugins)) listTargets.add('image');
+
   const schemaNodes = editor.kit.schema.nodes;
   const useHeadingLevel = schemaNodes.has('heading') && !schemaNodes.has('h1');
   const useTableCell =
@@ -3590,11 +4312,16 @@ const decodeListAwareHtml = (
   const useTableRow =
     (schemaNodes.has('tableRow') || schemaNodes.has('table')) &&
     !schemaNodes.has('tr');
-  const useImageName = schemaNodes.has('image') && !schemaNodes.has('img');
+  const imageType = schemaNodes.has('img')
+    ? 'img'
+    : schemaNodes.has('image')
+      ? 'image'
+      : undefined;
 
   const adaptFallback = (nodes: readonly Descendant[]): Descendant[] =>
-    nodes.map((node) => {
+    nodes.flatMap<Descendant>((node) => {
       if (!isElementNode(node)) return node;
+      if (node.type === 'img' && !imageType) return [];
       const children = adaptFallback(node.children);
       if (useHeadingLevel && /^h[1-6]$/.test(node.type)) {
         return {
@@ -3615,7 +4342,7 @@ const decodeListAwareHtml = (
       if (useTableRow && node.type === 'tr') {
         return { ...node, children, type: 'tableRow' };
       }
-      if (useImageName && node.type === 'img') {
+      if (imageType === 'image' && node.type === 'img') {
         return { ...node, children, type: 'image' };
       }
       return children === node.children ? node : { ...node, children };
@@ -3636,7 +4363,7 @@ const decodeListAwareHtml = (
       ) {
         continue;
       }
-      if (desc.__isMark) {
+      if (desc.__isMark && !desc.createsElement) {
         markCodecs.push([desc.__key ?? k, desc]);
       } else {
         elementCodecs.push([desc.__key ?? k, desc]);
@@ -3659,7 +4386,8 @@ const decodeListAwareHtml = (
       !html.includes('data-indent') &&
       !html.includes('text-align') &&
       !html.includes('line-height') &&
-      !html.includes('margin-inline-start') &&
+      !html.includes('margin-') &&
+      !html.includes('text-indent') &&
       !html.includes('editor-image') &&
       !html.includes('editor-media-embed') &&
       !html.includes('<colgroup') &&
@@ -3701,19 +4429,28 @@ const decodeListAwareHtml = (
     knownMarkKeys.has('textAlign') || knownMarkKeys.has('align');
   const hasLineHeightPlugin = knownMarkKeys.has('lineHeight');
   const hasIndentPlugin = knownMarkKeys.has('indent');
-  const indentPluginOpts = editor.kit?.pluginsByKey?.get('indent')?.options as
-    | {
-        readonly initialState?: { readonly offset?: unknown };
-        readonly offset?: unknown;
-      }
-    | undefined;
-  const indentOffset =
-    typeof indentPluginOpts?.offset === 'number' && indentPluginOpts.offset > 0
-      ? indentPluginOpts.offset
-      : typeof indentPluginOpts?.initialState?.offset === 'number' &&
-          indentPluginOpts.initialState.offset > 0
-        ? indentPluginOpts.initialState.offset
-        : 24;
+  const {
+    offset: indentOffset,
+    unit: indentUnit,
+    indentMax,
+  } = resolveIndentOptions(editor.kit.pluginsByKey.get('indent')?.options);
+  const cssLength = (value?: string) => {
+    const m = value?.trim().match(/^(-?\d*\.?\d+)(px|em|rem|pt|in|cm|mm)?$/i);
+    if (!m) return 0;
+    const px: Record<string, number> = {
+      px: 1,
+      em: 16,
+      rem: 16,
+      pt: 96 / 72,
+      in: 96,
+      cm: 96 / 2.54,
+      mm: 96 / 25.4,
+    };
+    const amount =
+      (Number(m[1]) * (px[m[2]?.toLowerCase() ?? 'px'] ?? 1)) /
+      (px[indentUnit] ?? 1);
+    return Number.isFinite(amount) ? amount : 0;
+  };
   const validTextAligns = new Set([
     'center',
     'end',
@@ -3744,21 +4481,51 @@ const decodeListAwareHtml = (
       }
     }
     if (includeIndent && hasIndentPlugin) {
-      const dataIndent = parseSafeIntAttr(el.attrs['data-indent']);
-      if (dataIndent !== undefined && dataIndent > 0) {
-        out.indent = dataIndent;
-      } else {
-        const marginStartPx = parseCssPxNumber(styleMap['margin-inline-start']);
-        if (marginStartPx !== undefined && marginStartPx > 0) {
-          const level = Math.round(marginStartPx / indentOffset);
-          if (level > 0) out.indent = level;
-        }
+      const rtl = el.attrs.dir?.toLowerCase() === 'rtl';
+      const margin =
+        cssLength(styleMap['margin-inline-start']) ||
+        cssLength(styleMap[rtl ? 'margin-right' : 'margin-left']);
+      const end =
+        cssLength(styleMap['margin-inline-end']) ||
+        cssLength(styleMap[rtl ? 'margin-left' : 'margin-right']);
+      const line = cssLength(styleMap['text-indent']);
+      const start = Number(el.attrs['data-editor-html-indent-start']);
+      const level =
+        parseSafeIntAttr(
+          el.attrs['data-editor-html-indent'] ?? el.attrs['data-indent']
+        ) ?? Math.round(margin / indentOffset);
+      if (Number.isFinite(start) && start > 0) out.indentStart = start;
+      else if (Number.isSafeInteger(level) && level > 0 && indentMax > 0) {
+        out.indent = Math.min(level, indentMax);
       }
+      if (end > 0) out.indentEnd = end;
+      if (line) out.firstLineIndent = line;
     }
     return out;
   };
 
   const ast = parseHtmlToAst(html);
+  const preformatted = new WeakSet<HtmlAstNode>();
+  const inheritStyles = (
+    nodes: readonly HtmlAstNode[],
+    dir?: string,
+    pre = false
+  ) => {
+    for (const node of nodes) {
+      if (node.kind === 'element') {
+        if (dir && !node.attrs.dir) node.attrs.dir = dir;
+        const space = parseHtmlStyleDeclarations(node.attrs.style)[
+          'white-space'
+        ];
+        inheritStyles(
+          node.children,
+          node.attrs.dir,
+          space ? space.startsWith('pre') : pre
+        );
+      } else if (pre) preformatted.add(node);
+    }
+  };
+  inheritStyles(ast);
   const remappedListIds = new Map<string, string>();
   const resolveListId = (
     rawId: string | undefined,
@@ -3776,33 +4543,20 @@ const decodeListAwareHtml = (
     return fallbackId;
   };
 
+  const docs = /id=["']docs-internal-guid/i.test(html);
   const applyInlineStyleMarks = (
     base: Record<string, unknown>,
-    style: string | undefined
-  ): Record<string, unknown> => {
-    if (!style) return base;
-    const extra: Record<string, unknown> = { ...base };
-    if (/font-weight\s*:\s*(?:bold|[6-9]\d\d)/i.test(style)) extra.bold = true;
-    if (/font-style\s*:\s*italic/i.test(style)) extra.italic = true;
-    if (/text-decoration[^;]*underline/i.test(style)) extra.underline = true;
-    if (/text-decoration[^;]*line-through/i.test(style)) {
-      extra.strikethrough = true;
-    }
-    const styleMap = parseHtmlStyleDeclarations(style);
-    if (knownMarkKeys.has('fontSize') && styleMap['font-size']) {
-      extra.fontSize = styleMap['font-size'];
-    }
-    if (knownMarkKeys.has('color') && styleMap.color) {
-      extra.color = styleMap.color;
-    }
-    if (knownMarkKeys.has('backgroundColor') && styleMap['background-color']) {
-      extra.backgroundColor = styleMap['background-color'];
-    }
-    if (knownMarkKeys.has('fontFamily') && styleMap['font-family']) {
-      extra.fontFamily = styleMap['font-family'];
-    }
-    return extra;
-  };
+    style?: string,
+    heading = 0
+  ) =>
+    htmlInlineMarks(
+      base,
+      'span',
+      undefined,
+      parseInlineCssDeclarations(style ?? '').styles,
+      knownMarkKeys,
+      { docs, heading, clipboard: true }
+    ).marks;
 
   const decodeMatchedMarkCodecs = (
     n: HtmlAstNode & { kind: 'element' }
@@ -3817,7 +4571,12 @@ const decodeListAwareHtml = (
       let decoded: unknown;
       try {
         decoded = codec.decode
-          ? codec.decode({ element: synthEl, html, tag: n.tag })
+          ? codec.decode({
+              element: synthEl,
+              html,
+              tag: n.tag,
+              preserve: () => undefined,
+            })
           : codec.deserialize?.(synthEl, { html, tag: n.tag });
       } catch {
         decoded = undefined;
@@ -3843,14 +4602,16 @@ const decodeListAwareHtml = (
   const decodeInline = (
     nodes: readonly HtmlAstNode[],
     marks: Record<string, unknown>,
-    inCodeBlock = false
+    inCodeBlock = false,
+    heading = 0
   ): Descendant[] => {
     const out: Descendant[] = [];
     for (const n of nodes) {
       if (n.kind === 'text') {
-        const text = inCodeBlock
-          ? n.text
-          : n.text.replace(/\s*[\r\n]\s*/g, ' ');
+        const text =
+          inCodeBlock || preformatted.has(n)
+            ? n.text
+            : n.text.replace(/[ \t\r\n]+/g, ' ');
         if (text.length > 0) out.push({ ...marks, text });
         continue;
       }
@@ -3901,11 +4662,12 @@ const decodeListAwareHtml = (
         continue;
       }
       if (n.tag === 'span') {
-        const extra = applyInlineStyleMarks(marks, n.attrs.style);
+        const extra = applyInlineStyleMarks(marks, n.attrs.style, heading);
         out.push(...decodeInline(n.children, extra, inCodeBlock));
         continue;
       }
       if (n.tag === 'img') {
+        if (!imageType) continue;
         const src = sanitizeImageHtmlSrc(n.attrs.src);
         if (src) {
           const widthNum = parseSafePositiveNumber(n.attrs.width);
@@ -3914,7 +4676,7 @@ const decodeListAwareHtml = (
             ...(n.attrs.alt ? { alt: n.attrs.alt } : {}),
             children: [{ text: '' }],
             ...(heightNum !== undefined ? { height: heightNum } : {}),
-            type: useImageName ? 'image' : 'img',
+            type: imageType,
             url: src,
             ...(widthNum !== undefined ? { width: widthNum } : {}),
           });
@@ -3923,7 +4685,19 @@ const decodeListAwareHtml = (
       }
       out.push(...decodeInline(n.children, marks, inCodeBlock));
     }
-    return out;
+    const merged: Descendant[] = [];
+    for (const leaf of out) {
+      const prev = merged.at(-1);
+      if (
+        prev &&
+        isTextNode(prev) &&
+        isTextNode(leaf) &&
+        sameValue({ ...prev, text: '' }, { ...leaf, text: '' })
+      ) {
+        merged[merged.length - 1] = { ...prev, text: prev.text + leaf.text };
+      } else merged.push(leaf);
+    }
+    return merged;
   };
 
   const extractListProps = (
@@ -3945,7 +4719,9 @@ const decodeListAwareHtml = (
       Object.hasOwn(liEl.attrs, 'data-editor-html-checked') ||
       Object.hasOwn(liEl.attrs, 'data-editor-html-indent');
 
-    const rawChecked = liEl.attrs['data-editor-html-checked'];
+    if (!knownMarkKeys.has('list')) return extractBlockStyleProps(liEl);
+    const rawChecked =
+      liEl.attrs['data-editor-html-checked'] ?? liEl.attrs['data-checked'];
     const checked =
       rawChecked === 'true' ? true : rawChecked === 'false' ? false : undefined;
     const rawListType = liEl.attrs['data-editor-html-list-type'];
@@ -3959,23 +4735,20 @@ const decodeListAwareHtml = (
           : listEl.tag === 'ol'
             ? 'numbered'
             : 'bulleted';
-    const parsedIndent = parseSafeIntAttr(
-      liEl.attrs['data-editor-html-indent']
-    );
     const ariaLevel = !hasEditorMarkers
       ? parseSafeIntAttr(liEl.attrs['aria-level'])
       : undefined;
-    const indent =
-      parsedIndent !== undefined && parsedIndent > 0
-        ? parsedIndent
-        : ariaLevel !== undefined && ariaLevel > 0
-          ? ariaLevel
-          : depth;
+    const parsedIndent =
+      ariaLevel !== undefined && ariaLevel > 0
+        ? ariaLevel
+        : (parseSafeIntAttr(liEl.attrs['data-editor-html-indent']) ??
+          Number(extractBlockStyleProps(liEl).indent));
+    const indent = parsedIndent > 0 ? parsedIndent : depth;
     const explicitStart = parseSafeIntAttr(
       liEl.attrs['data-editor-html-list-start']
     );
     const olStart =
-      !hasEditorMarkers && isFirstInList && listEl.tag === 'ol'
+      !rawListId && isFirstInList && listEl.tag === 'ol'
         ? parseSafeIntAttr(listEl.attrs.start)
         : undefined;
     const listStart = explicitStart ?? (olStart !== 1 ? olStart : undefined);
@@ -3984,7 +4757,9 @@ const decodeListAwareHtml = (
     );
     const rawLevels =
       liEl.attrs['data-editor-html-list-levels'] ??
-      listEl.attrs['data-editor-html-list-levels'];
+      (listEl.attrs['data-editor-html-list-id'] === rawListId
+        ? listEl.attrs['data-editor-html-list-levels']
+        : undefined);
     let listLevels: ResolvedListLevels | undefined;
     if (rawLevels) {
       try {
@@ -3998,7 +4773,12 @@ const decodeListAwareHtml = (
     const liStyleMap = parseHtmlStyleDeclarations(liEl.attrs.style);
     const cssListStyle =
       !hasEditorMarkers && !rawStyleAttr
-        ? liStyleMap['list-style-type']?.trim().toLowerCase()
+        ? (
+            liStyleMap['list-style-type'] ??
+            parseHtmlStyleDeclarations(listEl.attrs.style)['list-style-type']
+          )
+            ?.trim()
+            .toLowerCase()
         : undefined;
     const normalizedCssListStyle =
       cssListStyle &&
@@ -4012,7 +4792,9 @@ const decodeListAwareHtml = (
         ? typeof rawStyleAttr === 'string' && rawStyleAttr.length > 0
           ? rawStyleAttr
           : normalizedCssListStyle
-        : undefined;
+        : rawStyleAttr === 'no-strikethrough'
+          ? rawStyleAttr
+          : undefined;
 
     return {
       ...(checked !== undefined ? { checked } : {}),
@@ -4112,7 +4894,7 @@ const decodeListAwareHtml = (
     const captionChildren = captionEl
       ? decodeInline(captionEl.children, {})
       : [];
-    if (classSet.has('editor-image')) {
+    if (imageType && classSet.has('editor-image')) {
       const imgEl = findFirstAstElementByTag(node.children, 'img');
       const src = sanitizeImageHtmlSrc(imgEl?.attrs.src);
       if (src && imgEl) {
@@ -4124,7 +4906,7 @@ const decodeListAwareHtml = (
             captionChildren.length > 0 ? captionChildren : [{ text: '' }],
           ...(naturalHeight !== undefined ? { naturalHeight } : {}),
           ...(naturalWidth !== undefined ? { naturalWidth } : {}),
-          type: useImageName ? 'image' : 'img',
+          type: imageType,
           url: src,
           ...(figWidth !== undefined ? { width: figWidth } : {}),
         };
@@ -4170,7 +4952,8 @@ const decodeListAwareHtml = (
     children: readonly Descendant[],
     baseType = 'paragraph',
     firstBlockProps?: Record<string, unknown> | null,
-    emitEmptyParagraph = false
+    emitEmptyParagraph = false,
+    preserveSpaces = false
   ): ElementNode[] => {
     const hasBlock = children.some(isBlockDecodedChild);
     if (!hasBlock) {
@@ -4196,7 +4979,7 @@ const decodeListAwareHtml = (
       const nonWs = inlineRun.some(
         (n) => !(isTextNode(n) && /^\s+$/.test(n.text))
       );
-      if (nonWs) {
+      if (nonWs || preserveSpaces) {
         blocks.push(
           attachFirstProps({
             children: inlineRun,
@@ -4211,6 +4994,15 @@ const decodeListAwareHtml = (
         flushRun();
         blocks.push(attachFirstProps(child));
       } else {
+        if (
+          !preserveSpaces &&
+          blocks.length &&
+          !inlineRun.length &&
+          isTextNode(child) &&
+          !child.text.trim()
+        ) {
+          continue;
+        }
         inlineRun.push(child);
       }
     }
@@ -4220,7 +5012,9 @@ const decodeListAwareHtml = (
 
   const isInlineAstElement = (n: HtmlAstNode & { kind: 'element' }): boolean =>
     Object.hasOwn(HTML_MARK_TAGS, n.tag) ||
-    n.tag === 'span' ||
+    ['ruby', 'rt', 'rp', 'slot', 'datalist', 'noscript', 'span'].includes(
+      n.tag
+    ) ||
     n.tag === 'a' ||
     n.tag === 'br' ||
     n.tag === 'img' ||
@@ -4236,6 +5030,18 @@ const decodeListAwareHtml = (
     return false;
   };
 
+  const withMarks = (
+    block: ElementNode,
+    marks: Record<string, unknown>
+  ): ElementNode =>
+    Object.keys(marks).length
+      ? {
+          ...block,
+          children: block.children.map((c) =>
+            isTextNode(c) ? { ...marks, ...c } : withMarks(c, marks)
+          ),
+        }
+      : block;
   const decodeListContainer = (
     listEl: HtmlAstNode & { kind: 'element' },
     depth: number,
@@ -4253,7 +5059,12 @@ const decodeListAwareHtml = (
       containerFallbackId = `list_${parsedHtmlListIdSeq}`;
     }
     let liIndex = 0;
-    for (const child of listEl.children) {
+    const listChildren: readonly HtmlAstNode[] = listEl.children.some(
+      (c) => c.kind === 'element' && ['li', 'ul', 'ol'].includes(c.tag)
+    )
+      ? listEl.children
+      : [{ ...listEl, tag: 'li' }];
+    for (const child of listChildren) {
       if (child.kind !== 'element') continue;
       if (child.tag === 'ul' || child.tag === 'ol') {
         out.push(
@@ -4268,6 +5079,41 @@ const decodeListAwareHtml = (
       }
       if (child.tag !== 'li') continue;
       const liEl = child;
+      const lead = liEl.children.find(
+        (c) => c.kind === 'element' || c.text.trim()
+      );
+      const control =
+        lead?.kind === 'element' && lead.tag === 'label'
+          ? lead.children[0]
+          : lead;
+      if (
+        control?.kind === 'element' &&
+        (control.attrs.type === 'checkbox' ||
+          control.attrs.class?.split(' ').includes('checkbox'))
+      ) {
+        liEl.attrs['data-checked'] = String(
+          Object.hasOwn(control.attrs, 'checked') ||
+            Boolean(control.attrs.class?.includes('checkbox-on'))
+        );
+        if (lead?.kind === 'element' && lead.tag === 'label') {
+          lead.children = lead.children.slice(1);
+        } else liEl.children = liEl.children.filter((c) => c !== control);
+        const first =
+          lead?.kind === 'element' && lead.tag === 'label'
+            ? lead.children[0]
+            : liEl.children[0];
+        if (first?.kind === 'text') first.text = first.text.trimStart();
+      }
+      const text =
+        lead?.kind === 'element' && lead.tag === 'p' ? lead.children[0] : lead;
+      if (
+        listEl.tag === 'ul' &&
+        text?.kind === 'text' &&
+        /^\s*\[[ xX]\](?:\s+|$)/.test(text.text)
+      ) {
+        liEl.attrs['data-checked'] = String(/^\s*\[[xX]\]/.test(text.text));
+        text.text = text.text.replace(/^\s*\[[ xX]\](?:\s+|$)/, '');
+      }
       const isFirstInList = liIndex === 0;
       liIndex += 1;
       const listProps = extractListProps(
@@ -4299,7 +5145,8 @@ const decodeListAwareHtml = (
         const children = decodeInline(
           inlineNodes,
           {},
-          hostBase.inCodeBlock === true
+          hostBase.inCodeBlock === true,
+          Number(hostBase.extra?.level) || 0
         );
         out.push({
           ...hostBase.extra,
@@ -4335,7 +5182,16 @@ const decodeListAwareHtml = (
       let inlineRun: HtmlAstNode[] = [];
       const flushLiInline = () => {
         if (inlineRun.length === 0) return;
-        if (!inlineRun.every(isWhitespaceAst)) {
+        const ignorable = (n: HtmlAstNode | undefined) =>
+          n && isWhitespaceAst(n) && !preformatted.has(n);
+        while (inlineRun.length && ignorable(inlineRun.at(-1))) {
+          inlineRun.pop();
+        }
+        if (inlineRun.length) {
+          const first = inlineRun[0];
+          if (first.kind === 'text' && !preformatted.has(first)) {
+            first.text = first.text.trimStart();
+          }
           const decoded = decodeInline(inlineRun, {});
           for (const blk of splitInlineIntoBlocks(decoded, 'paragraph')) {
             entries.push({ block: blk, kind: 'direct' });
@@ -4358,7 +5214,19 @@ const decodeListAwareHtml = (
           });
           continue;
         }
-        if (hasBlockChildren && ch.kind === 'element' && ch.tag === 'br') {
+        if (
+          ch.kind === 'element' &&
+          ch.tag === 'br' &&
+          ch.attrs.class === 'Apple-interchange-newline'
+        ) {
+          continue;
+        }
+        if (
+          !inlineRun.length &&
+          hasBlockChildren &&
+          ch.kind === 'element' &&
+          ch.tag === 'br'
+        ) {
           flushLiInline();
           entries.push({
             block: { children: [{ text: '' }], type: 'paragraph' },
@@ -4371,10 +5239,37 @@ const decodeListAwareHtml = (
           (!isInlineAstElement(ch) || hasBlockDescendant(ch))
         ) {
           flushLiInline();
+          const wrapped = findSingleListWrapper(ch.children);
+          if (
+            wrapped &&
+            !schemaNodes.has(ch.tag) &&
+            !['blockquote', 'pre', 'p'].includes(ch.tag)
+          ) {
+            entries.push({
+              kind: 'nested',
+              blocks: decodeListContainer(
+                wrapped,
+                liIndent + 1,
+                undefined,
+                nestedListId
+              ),
+            });
+            continue;
+          }
           const decoded = decodeBlocks([ch]);
+          const marks = decodeMatchedMarkCodecs(ch);
           for (const d of decoded) {
             if (isElementNode(d)) {
-              entries.push({ block: d, kind: 'direct' });
+              const block = editor.read.schema.isInline(d.type)
+                ? {
+                    type: 'paragraph',
+                    children: [{ text: '' }, d, { text: '' }],
+                  }
+                : d;
+              entries.push({
+                block: marks ? withMarks(block, marks) : block,
+                kind: 'direct',
+              });
             }
           }
           continue;
@@ -4397,19 +5292,62 @@ const decodeListAwareHtml = (
       for (const entry of entries) {
         if (entry.kind === 'nested') {
           out.push(...entry.blocks);
-        } else if (!emittedFirstDirect) {
-          emittedFirstDirect = true;
-          out.push({
-            ...liStyleProps,
-            ...entry.block,
-            ...listProps,
-          });
-        } else {
-          out.push({
-            ...entry.block,
-            indent: liIndent + 1,
-          });
+          continue;
         }
+        let block = withMarks(
+          entry.block,
+          applyInlineStyleMarks({}, liEl.attrs.style)
+        );
+        if (!emittedFirstDirect) {
+          emittedFirstDirect = true;
+          if (!listTargets.has(block.type)) {
+            if (block.type === 'heading' && listTargets.has('paragraph')) {
+              loss(
+                'replaced',
+                `h${num(block.level, 1)}`,
+                'The list cannot hold a heading. Its text was preserved in a paragraph.'
+              );
+              block = { type: 'paragraph', children: block.children };
+            } else {
+              if (block.type !== 'details' || listEl.attrs.class !== 'toggle') {
+                loss(
+                  'unwrapped',
+                  'li',
+                  `The list cannot hold "${block.type}". Its content was unwrapped.`
+                );
+              }
+              out.push(block);
+              continue;
+            }
+          }
+          const props = { ...listProps };
+          if (!continuationTargets.has(block.type)) delete props.indent;
+          out.push({ ...liStyleProps, ...block, ...props });
+          continue;
+        }
+        const accepts = continuationTargets.has(block.type);
+        if (!accepts) {
+          for (const key of Object.keys(liStyleProps)) {
+            loss('dropped', 'li', `Omitted "${key}" on "${block.type}".`, key);
+          }
+          out.push(block);
+          continue;
+        }
+        if (!Number.isSafeInteger(liIndent + 1)) {
+          loss(
+            'dropped',
+            'li',
+            'List continuation indent exceeds the supported range.',
+            'indent'
+          );
+          out.push(block);
+          continue;
+        }
+        out.push({
+          ...liStyleProps,
+          ...block,
+          indent: Math.max(liIndent + 1, num(block.indent)),
+        });
       }
     }
     return out;
@@ -4465,9 +5403,13 @@ const decodeListAwareHtml = (
           if (!matchesBaseHtmlCodec(codec, tag, node.attrs, styleMap)) continue;
           synthEl ??= createSyntheticHtmlAstElement(tag, node.attrs, styleMap);
           let decoded: unknown;
+          const claimed = new Set<string>();
+          const preserve = (...keys: string[]) => {
+            for (const key of keys) claimed.add(key);
+          };
           try {
             decoded = codec.decode
-              ? codec.decode({ element: synthEl, html, tag })
+              ? codec.decode({ element: synthEl, html, tag, preserve })
               : codec.deserialize?.(synthEl, { html, tag });
           } catch {
             decoded = undefined;
@@ -4478,9 +5420,60 @@ const decodeListAwareHtml = (
             !Array.isArray(decoded)
           ) {
             const decodedRec = decoded as Record<string, unknown>;
+            if (codec.createsElement) {
+              const props = extractBlockStyleProps(node);
+              if (props.indent) claimed.add('data-editor-html-indent');
+              const blocks = decodeBlocks(node.children).filter(isElementNode);
+              const first = blocks[0];
+              const useFirst =
+                !Array.isArray(decodedRec.children) &&
+                first?.type === 'paragraph' &&
+                !Object.keys(decodedRec).some((key) =>
+                  Object.hasOwn(first, key)
+                );
+              const children = Array.isArray(decodedRec.children)
+                ? decodedRec.children
+                : useFirst
+                  ? first.children
+                  : [{ text: '' }];
+              out.push({
+                ...(useFirst ? first : {}),
+                ...props,
+                ...decodedRec,
+                type: 'paragraph',
+                children,
+              });
+              for (const block of blocks.slice(useFirst ? 1 : 0)) {
+                const continuationClaims = new Set<string>();
+                const extra = codec.continuation?.({
+                  block,
+                  preserve: (...keys) => {
+                    for (const key of keys) continuationClaims.add(key);
+                  },
+                });
+                if (extra && continuationTargets.has(block.type)) {
+                  preserve(...continuationClaims);
+                  out.push({ ...extra, ...block });
+                } else out.push(block);
+              }
+              for (const key of Object.keys(node.attrs)) {
+                if (key.startsWith('data-editor-html-') && !claimed.has(key)) {
+                  loss(
+                    'dropped',
+                    tag,
+                    `No HTML mapping represents attribute "${key}" on <${tag}>; it was omitted.`,
+                    key
+                  );
+                }
+              }
+              handledByCodec = true;
+              break;
+            }
             const innerChildren = Array.isArray(decodedRec.children)
               ? (decodedRec.children as Descendant[])
-              : decodeInline(node.children, {});
+              : hasBlockDescendant(node)
+                ? decodeBlocks(node.children)
+                : decodeInline(node.children, {});
             out.push({
               ...decodedRec,
               ...blockListProps,
@@ -4499,6 +5492,29 @@ const decodeListAwareHtml = (
         if (handledByCodec) continue;
       }
 
+      if (tag === 'audio' && schemaNodes.has('audio')) {
+        const url = sanitizeUrl(node.attrs.src ?? '');
+        if (url) out.push({ type: 'audio', url, children: [{ text: '' }] });
+        continue;
+      }
+      if (tag === 'details' && schemaNodes.has('details')) {
+        const summary = node.children.find(
+          (c) => c.kind === 'element' && c.tag === 'summary'
+        );
+        const title =
+          summary?.kind === 'element' ? decodeInline(summary.children, {}) : [];
+        out.push({
+          type: 'details',
+          children: [
+            {
+              type: 'summary',
+              children: title.length ? title : [{ text: '' }],
+            },
+            ...decodeBlocks(node.children.filter((c) => c !== summary)),
+          ],
+        });
+        continue;
+      }
       if (tag === 'figure') {
         const decodedFigure = decodeFigureBlock(node);
         if (decodedFigure) {
@@ -4523,8 +5539,59 @@ const decodeListAwareHtml = (
         continue;
       }
 
+      if (tag === 'li') {
+        const style = parseHtmlStyleDeclarations(node.attrs.style)[
+          'list-style-type'
+        ];
+        out.push(
+          ...decodeListContainer(
+            {
+              kind: 'element',
+              attrs: {},
+              children: [node],
+              tag: NUMBERED_ONLY_LIST_STYLES.has(style) ? 'ol' : 'ul',
+            },
+            1
+          )
+        );
+        continue;
+      }
       if (tag === 'ul' || tag === 'ol') {
-        out.push(...decodeListContainer(node, 1));
+        const items = decodeListContainer(node, 1);
+        const first = items[0];
+        if (
+          first?.listType === 'numbered' &&
+          first.listStart &&
+          node.attrs.start &&
+          !node.attrs['data-editor-html-list-id']
+        ) {
+          const previous = out.findLast(
+            (n): n is ElementNode =>
+              isElementNode(n) &&
+              n.listType === 'numbered' &&
+              n.indent === first.indent
+          );
+          if (
+            previous &&
+            readListMarker(out, previous)?.ordinal === num(first.listStart) - 1
+          ) {
+            const id = first.listId;
+            for (const [index, item] of items.entries()) {
+              if (item.listId !== id) continue;
+              const props: Record<string, unknown> = {
+                ...item,
+                listId: previous.listId,
+              };
+              if (index === 0) delete props.listStart;
+              items[index] = {
+                ...props,
+                type: item.type,
+                children: item.children,
+              };
+            }
+          }
+        }
+        out.push(...items);
         continue;
       }
       if (tag === 'hr') {
@@ -4536,6 +5603,7 @@ const decodeListAwareHtml = (
         continue;
       }
       if (tag === 'img') {
+        if (!imageType) continue;
         const src = sanitizeImageHtmlSrc(node.attrs.src);
         if (src) {
           const widthNum = parseSafePositiveNumber(node.attrs.width);
@@ -4545,7 +5613,7 @@ const decodeListAwareHtml = (
             ...blockListProps,
             children: [{ text: '' }],
             ...(heightNum !== undefined ? { height: heightNum } : {}),
-            type: useImageName ? 'image' : 'img',
+            type: imageType,
             url: src,
             ...(widthNum !== undefined ? { width: widthNum } : {}),
           });
@@ -4565,13 +5633,23 @@ const decodeListAwareHtml = (
         if (wrappedList) {
           out.push(...decodeListContainer(wrappedList, 1, hostBase));
         } else {
-          const children = decodeInline(node.children, {});
-          out.push({
-            ...hostBase.extra,
-            ...blockListProps,
-            children: children.length > 0 ? children : [{ text: '' }],
-            type: hostBase.type,
-          });
+          const children = decodeInline(
+            node.children,
+            {},
+            false,
+            useHeadingLevel ? level : -1
+          );
+          out.push(
+            ...splitInlineIntoBlocks(
+              children,
+              hostBase.type,
+              {
+                ...hostBase.extra,
+                ...blockListProps,
+              },
+              true
+            )
+          );
         }
         continue;
       }
@@ -4725,6 +5803,16 @@ const decodeListAwareHtml = (
               hasBlockDescendant(c))
         );
         if (hasBlockChild) {
+          for (const key of Object.keys(node.attrs)) {
+            if (key.startsWith('data-editor-html-') && !blockListProps) {
+              loss(
+                'dropped',
+                tag,
+                `No HTML mapping represents attribute "${key}" on <${tag}>; it was omitted.`,
+                key
+              );
+            }
+          }
           out.push(...decodeBlocks(node.children));
         } else {
           const blockStyleProps =
@@ -4744,7 +5832,8 @@ const decodeListAwareHtml = (
               children,
               'paragraph',
               mergedProps,
-              tag === 'p' || blockListProps !== null
+              tag === 'p' || blockListProps !== null,
+              node.children.some((n) => preformatted.has(n))
             )
           );
         }
@@ -4760,17 +5849,6 @@ const decodeListAwareHtml = (
   return decoded.length > 0
     ? decoded
     : [{ children: [{ text: '' }], type: 'paragraph' }];
-};
-
-const getMarkerOverflowPx = (
-  label: string | undefined,
-  indent: unknown
-): number => {
-  if (!label) return 0;
-  const depth = typeof indent === 'number' && indent > 0 ? indent : 1;
-  return label.length <= depth * 3
-    ? 0
-    : Math.ceil((label.length - depth * 3) * 8);
 };
 
 const exitListOnBackwardDelete = (editor: Editor): boolean => {
@@ -4802,366 +5880,652 @@ const exitListOnBackwardDelete = (editor: Editor): boolean => {
   }
   if (blockPath.length === 0) return false;
   const startPt = editor.read.points.start(blockPath, root);
-  if (!startPt || !pathEquals(startPt.path, sel.anchor.path)) {
+  if (
+    !startPt ||
+    (!pathEquals(startPt.path, sel.anchor.path) &&
+      (sel.anchor.path.length === blockPath.length + 1 ||
+        editor.read.text.string({
+          anchor: startPt,
+          focus: sel.anchor,
+          kind: 'text',
+          root,
+        }) !== ''))
+  ) {
     return false;
   }
   const block = editor.read.node(blockPath, root);
   if (!block || !isElementNode(block) || !normalizeElementListKind(block)) {
     return false;
   }
-  const commit = editor.tx(
-    (tx) => {
+  const siblings =
+    blockPath.length > 1
+      ? editor.read.node(blockPath.slice(0, -1), root)
+      : null;
+  const nodes = isElementNode(siblings)
+    ? siblings.children
+    : editor.read.children(root);
+  for (let i = (blockPath.at(-1) ?? 0) + 1; i < nodes.length; i += 1) {
+    const child = nodes[i];
+    if (!isElementNode(child) || num(child.indent) <= num(block.indent)) break;
+    if (lockedIndentTarget(child)) return true;
+  }
+  return editor
+    .plugin(BaseIndentPlugin)
+    .update.decrease({ at: blockPath, root });
+};
+
+const handleIndentKey = (editor: Editor, backwards: boolean) => {
+  const sel = editor.read.selection();
+  if (!sel || sel.kind !== 'text') return false;
+  const root = getSelectionRoot(sel);
+  const blocks = editor.read.nodes.blocks({ at: sel, mode: 'lowest', root });
+  if (
+    blocks.some(([node]) => isElementNode(node) && node.type === 'codeBlock')
+  ) {
+    return false;
+  }
+  const targets = indentTargetTypes(
+    editor.kit.pluginsByKey.get('indent')?.options ?? {}
+  );
+  const quote = editor.kit.pluginsByKey.get('blockquote');
+  const canLift =
+    quote &&
+    getPluginLineage(quote.handle) === getPluginLineage(BlockquotePlugin);
+  const selected = blocks.filter(
+    ([node]) =>
+      isElementNode(node) &&
+      (targets.includes(node.type) ||
+        node.type === 'summary' ||
+        isIndentListBlock(node))
+  );
+  if (!selected.length) return false;
+  editor.tx((tx) => {
+    const actions = createIndentTxActions(
+      tx,
+      editor.plugin(BaseIndentPlugin).store.get()
+    );
+    const lifted = new Map<string, Path>();
+    const visited = new Set<string>();
+    for (const [block, path] of selected) {
+      if (!isElementNode(block) || visited.has(path.join(','))) continue;
+      const listed = isIndentListBlock(block);
+      const depth = Math.max(1, num(block.indent));
+      const parentPath = path.slice(0, -1);
+      const parent = parentPath.length
+        ? tx.nodes.get(parentPath, root)?.[0]
+        : undefined;
+      const lift =
+        backwards &&
+        canLift &&
+        parent &&
+        isElementNode(parent) &&
+        parent.type === 'blockquote' &&
+        depth === 1;
+      if (lift) lifted.set(parentPath.join(','), parentPath);
+      if (backwards && listed && depth === 1 && !lift) continue;
+      if (listed) {
+        const siblings = indentSiblings(tx, path, root);
+        for (let i = (path.at(-1) ?? 0) + 1; i < siblings.length; i++) {
+          const child = siblings[i];
+          if (!isElementNode(child) || num(child.indent) <= depth) break;
+          visited.add([...parentPath, i].join(','));
+        }
+      }
+      if (backwards) actions.decrease({ at: path, root });
+      else actions.increase({ at: path, root });
+    }
+    for (const at of [...lifted.values()].reverse()) {
+      tx.nodes.unwrap({ at, root });
+    }
+  });
+  return true;
+};
+function activateListHtml(ed: Editor) {
+  type SessionPortHost = {
+    readonly getPort?: <T>(token: typeof HtmlCodecPort) => T | undefined;
+    readonly replacePort?: <T>(token: typeof HtmlCodecPort, impl: T) => void;
+    readonly unregisterPort?: <T>(
+      token: typeof HtmlCodecPort,
+      expectedImpl?: T
+    ) => void;
+  };
+  const portHost = ed.getSession() as unknown as SessionPortHost;
+  const preparedTypes = new Set<string>();
+  for (const [key, codec] of ed.kit.codecs.get('html') ?? []) {
+    if ((codec as BaseHtmlCodecDescriptor)?.prepareDocument) {
+      preparedTypes.add(key);
+    }
+  }
+  const usesRoots = ed.kit.pluginsOrdered.some(
+    ({ handle }) => handle.spec.node?.contentRoots
+  );
+  const hasPreparedElement = (items: readonly Descendant[]): boolean =>
+    items.some(
+      (item) =>
+        isElementNode(item) &&
+        (preparedTypes.has(item.type) || hasPreparedElement(item.children))
+    );
+  const parsePrepared = (html: string, options?: Record<string, unknown>) => {
+    if (!preparedTypes.size && !usesRoots) return undefined;
+    const result = _parseHtmlWithCodecs(html, {
+      ...options,
+      plugins: ed.kit.pluginsOrdered,
+    });
+    return !result.ok ||
+      result.document.roots ||
+      hasPreparedElement(result.document.children)
+      ? result
+      : undefined;
+  };
+  const deserialize = (html = '') => {
+    const source = typeof html === 'string' ? html : '';
+    const result = parsePrepared(source);
+    return result?.ok
+      ? [...result.document.children]
+      : [...decodeListAwareHtml(source, ed)];
+  };
+  const priorCodec = ed.getPort(HtmlCodecPort);
+  let unregisterCodec: (() => void) | undefined;
+  if (
+    typeof portHost?.replacePort === 'function' &&
+    typeof portHost?.unregisterPort === 'function'
+  ) {
+    const listHtmlCodec: HtmlCodecPortApi = {
+      parse: deserialize,
+      serialize: (nodes) => {
+        const serialize = (items: readonly Descendant[]) =>
+          priorCodec
+            ? priorCodec.serialize(items)
+            : ed.api.html.serialize({ children: items }).data;
+        portHost.unregisterPort?.(HtmlCodecPort, listHtmlCodec);
+        try {
+          const { offset, unit } = resolveIndentOptions(
+            ed.kit.pluginsByKey.get('indent')?.options
+          );
+          return nodes
+            .map((node) => {
+              const body = serialize([node]);
+              if (!isElementNode(node)) return body;
+              const attrs: string[] = [];
+              const css: string[] = [];
+              const attr = (name: string, value: unknown) => {
+                if (
+                  typeof value === 'number' ||
+                  typeof value === 'boolean' ||
+                  typeof value === 'string'
+                ) {
+                  attrs.push(
+                    `data-editor-html-${name}="${escapeHtmlAttr(String(value))}"`
+                  );
+                }
+              };
+              const length = (key: string, value: unknown) => {
+                if (
+                  typeof value === 'number' &&
+                  Number.isFinite(value) &&
+                  /^[a-z%]+$/i.test(unit)
+                ) {
+                  css.push(`${key}: ${value}${unit}`);
+                }
+              };
+              attr('indent', node.indent);
+              attr('indent-start', node.indentStart);
+              length(
+                'margin-left',
+                node.indentStart ??
+                  (node.indent ? num(node.indent) * offset : undefined)
+              );
+              length('margin-right', node.indentEnd);
+              length('text-indent', node.firstLineIndent);
+              const marker = readListMarker(nodes, node);
+              if (marker) {
+                const tag = marker.type === 'numbered' ? 'ol' : 'ul';
+                attr('list-type', marker.type);
+                attr('list-id', node.listId ?? 'default');
+                attr('list-start', node.listStart);
+                attr('list-restart', node.listRestart);
+                attr('checked', node.checked);
+                attr('list-style', node.listStyle);
+                if (node.listLevels) {
+                  attr('list-levels', JSON.stringify(node.listLevels));
+                }
+                const start =
+                  marker.ordinal === undefined
+                    ? ''
+                    : ` start="${marker.ordinal}"`;
+                if (isSafeStyleValue(marker.cssStyle)) {
+                  css.push(`list-style-type: ${marker.cssStyle}`);
+                }
+                return `<${tag}${start}><li ${attrs.join(
+                  ' '
+                )} style="${escapeHtmlAttr(css.join('; '))}">${body}</li></${
+                  tag
+                }>`;
+              }
+              if (css.length) {
+                attrs.push(`style="${escapeHtmlAttr(css.join('; '))}"`);
+              }
+              return attrs.length
+                ? body.replace(
+                    /^<([a-z0-9]+)/i,
+                    (_, tag: string) => `<${tag} ${attrs.join(' ')}`
+                  )
+                : body;
+            })
+            .join('');
+        } finally {
+          portHost.replacePort?.(HtmlCodecPort, listHtmlCodec);
+        }
+      },
+    };
+    portHost.replacePort(HtmlCodecPort, listHtmlCodec);
+    unregisterCodec = () => {
+      if (ed.getPort(HtmlCodecPort) === listHtmlCodec) {
+        if (priorCodec) {
+          portHost.replacePort?.(HtmlCodecPort, priorCodec);
+        } else {
+          portHost.unregisterPort?.(HtmlCodecPort, listHtmlCodec);
+        }
+      }
+    };
+  }
+  const htmlApi = ed.api.html as unknown as Record<string, unknown>;
+  if (htmlApi && typeof htmlApi === 'object') {
+    (htmlApi as Record<symbol, unknown>)[
+      Symbol.for('platejs.vnext.listAwareHtml')
+    ] = true;
+    const parse = (html = '', parseOptions?: Record<string, unknown>) => {
+      const parsed = parsePrepared(html, parseOptions);
+      if (parsed) {
+        return parsed.ok ? { ...parsed, data: parsed.document } : parsed;
+      }
+      const diagnostics: ListHtmlDiagnostic[] = [];
+      const document = {
+        children: decodeListAwareHtml(html, ed, parseOptions, diagnostics),
+      };
+      return diagnostics.some((d) => d.severity === 'error')
+        ? { ok: false, diagnostics }
+        : { data: document, diagnostics, document, ok: true };
+    };
+    htmlApi.deserialize = deserialize;
+    htmlApi.parse = parse;
+    htmlApi.parseDocument = parse;
+    htmlApi.parseSlice = (
+      html = '',
+      parseOptions?: Record<string, unknown>
+    ) => {
+      const parsed = parse(html, parseOptions);
+      if (!parsed.ok || !parsed.document) return parsed;
+      const slice = {
+        content: parsed.document.children,
+        ...('roots' in parsed.document ? { roots: parsed.document.roots } : {}),
+        openEnd: 0,
+        openStart: 0,
+      };
+      return { data: slice, diagnostics: parsed.diagnostics, ok: true, slice };
+    };
+  }
+  return unregisterCodec;
+}
+type BlockRelease = {
+  apply: (tx: Transaction) => boolean;
+  block: ElementNode;
+  container: readonly [ElementNode, Path];
+  fit: readonly Descendant[];
+};
+type ReleaseBlock = (
+  tx: Transaction,
+  entry: readonly [ElementNode, Path],
+  root?: string
+) => BlockRelease | null;
+function prepareListReleases(
+  editor: Editor,
+  tx: Transaction,
+  targets: ReadonlyArray<readonly [ElementNode, Path]>,
+  root?: string
+) {
+  const handlers: ReleaseBlock[] = [];
+  for (const entry of editor.kit.pluginsOrdered) {
+    for (const raw of (
+      editor.plugin(entry.handle) as { contributions?: readonly unknown[] }
+    ).contributions ?? []) {
+      const handler = raw as { point?: { id: string }; value?: ReleaseBlock };
+      if (handler.point?.id === 'block-release' && handler.value) {
+        handlers.push(handler.value);
+      }
+    }
+  }
+  const releases: Array<BlockRelease & { depth: number; count: number }> = [];
+  if (!handlers.length) return releases;
+  const listTargets = indentTargetTypes(
+    editor.kit.pluginsByKey.get('list')?.options ?? {}
+  );
+  const indentTargets = indentTargetTypes(
+    editor.kit.pluginsByKey.get('indent')?.options ?? {}
+  );
+  const { indentMax } = resolveIndentOptions(
+    editor.plugin(BaseIndentPlugin).store.get()
+  );
+  const byParent = new Map<string, BlockRelease[]>();
+  for (const entry of [...targets].sort((a, b) => pathCompare(a[1], b[1]))) {
+    for (const handler of handlers) {
+      const release = handler(tx, entry, root);
+      if (!release) continue;
+      const {
+        block,
+        container: [container, path],
+        fit,
+      } = release;
+      if (!listTargets.includes(block.type) || lockedIndentTarget(container)) {
+        return null;
+      }
+      const ancestors = releases.filter(
+        (r) =>
+          r.container[1].length < path.length &&
+          r.container[1].every((v, i) => v === path[i])
+      );
+      const depth = Math.max(
+        1,
+        num(block.indent),
+        (ancestors.at(-1)?.depth ?? 0) + 1
+      );
+      if (
+        depth > indentMax ||
+        fit
+          .slice(1)
+          .some(
+            (n) =>
+              !isElementNode(n) ||
+              (!indentTargets.includes(n.type) &&
+                !listTargets.includes(n.type)) ||
+              depth + Math.max(1, num(n.indent)) > indentMax
+          )
+      ) {
+        return null;
+      }
+      for (const ancestor of ancestors) ancestor.count += fit.length - 1;
+      const group = path.slice(0, -1).join(',');
+      const entries = byParent.get(group) ?? [];
+      entries.push(release);
+      byParent.set(group, entries);
+      releases.push({ ...release, depth, count: fit.length });
+      break;
+    }
+  }
+  for (const group of byParent.values()) {
+    const parentPath = group[0].container[1].slice(0, -1);
+    const parent = parentPath.length
+      ? tx.nodes.get(parentPath, root)?.[0]
+      : undefined;
+    const children =
+      parent && isElementNode(parent) ? parent.children : tx.children(root);
+    const fits = group.flatMap((r) => r.fit);
+    if (parent && isElementNode(parent)) {
+      if (
+        !editor.kit.schema.canPlace(fits, {
+          parent: { ...parent, children: children.slice(group.length) },
+        })
+      ) {
+        return null;
+      }
+    } else if (
+      fits.some(
+        (n) =>
+          isElementNode(n) &&
+          !editor.kit.schema.allowsElementType('root', n.type)
+      ) ||
+      children.length - group.length + fits.length >
+        (editor.kit.schema.rootMax ?? Infinity)
+    ) {
+      return null;
+    }
+  }
+  return releases.reverse();
+}
+
+function applyListReleases(
+  tx: Transaction,
+  releases: NonNullable<ReturnType<typeof prepareListReleases>>,
+  listType: string,
+  allocateBatchListId: () => string,
+  root?: string
+) {
+  for (const release of releases) {
+    const [, path] = release.container;
+    if (!release.apply(tx)) {
+      throw new Error('Failed to release list item');
+    }
+    tx.setNodeProps(
+      path,
+      {
+        listType,
+        listId: allocateBatchListId(),
+        indent: release.depth,
+        ...(listType === 'task' ? { checked: false } : {}),
+      },
+      root
+    );
+    const parent = path.slice(0, -1);
+    const index = path.at(-1) ?? 0;
+    for (let i = 1; i < release.count; i++) {
+      const childPath = [...parent, index + i];
+      const child = tx.nodes.get(childPath, root)?.[0];
+      if (child && isElementNode(child)) {
+        const original = release.fit[i];
+        const depth =
+          original && isElementNode(original) && original.type === child.type
+            ? release.depth + Math.max(1, num(original.indent))
+            : Math.max(release.depth + 1, num(child.indent));
+        tx.setNodeProps(childPath, { indent: depth }, root);
+      }
+    }
+  }
+}
+function listPrefixRule(
+  listType: 'bulleted' | 'numbered' | 'task',
+  pattern: RegExp,
+  options?: Record<string, unknown>
+): import('./index').BaseInputRule {
+  return {
+    ...options,
+    target: 'insertText',
+    trigger: [' ', '\u00A0'],
+    resolve: (context) => {
+      const entry = context.getBlockEntry();
+      const prefix = context.getBlockStartText();
+      if (
+        !entry ||
+        !pattern.test(prefix) ||
+        !context.editor.read.selection() ||
+        context.point.offset !== prefix.length
+      ) {
+        return undefined;
+      }
+      const selection = context.editor.read.selection();
+      if (
+        selection?.kind !== 'text' ||
+        !pathEquals(selection.anchor.path, selection.focus.path) ||
+        selection.anchor.offset !== selection.focus.offset
+      ) {
+        return undefined;
+      }
+      if (
+        listType === 'numbered' &&
+        !Number.isSafeInteger(Number.parseInt(prefix, 10))
+      ) {
+        return undefined;
+      }
+      return { entry, prefix, point: context.point };
+    },
+    apply: (
+      { tx, editor, decline },
+      {
+        entry,
+        prefix,
+        point,
+      }: { entry: readonly [ElementNode, Path]; prefix: string; point: Point }
+    ) => {
+      const root =
+        tx.selection()?.root ?? point.root ?? editor.read.view.root();
+      const [node, path] = entry;
+      if (lockedIndentTarget(node)) {
+        decline();
+        return;
+      }
+      const releases = prepareListReleases(editor, tx, [entry], root);
+      if (
+        !releases ||
+        (!releases.length &&
+          !indentTargetTypes(
+            editor.kit.pluginsByKey.get('list')?.options ?? {}
+          ).includes(node.type))
+      ) {
+        decline();
+        return;
+      }
+      const at = releases[0]?.container[1] ?? path;
+      const siblings = indentSiblings(tx, at, root);
+      const start =
+        listType === 'numbered' ? Number.parseInt(prefix, 10) : undefined;
+      const level =
+        releases[0]?.depth ??
+        Math.max(1, num(node.indent) + (node.listType ? 0 : 1));
+      let { listId } = node;
+      let levels = node.listLevels;
+      let joined = !!node.listType;
+      const index = at.at(-1) ?? 0;
+      for (let i = index - 1; i >= 0 && !joined; i--) {
+        const previous = siblings[i];
+        if (!isElementNode(previous)) break;
+        if (!previous.listType) {
+          if (start === undefined || previous.children.some(isElementNode)) {
+            break;
+          }
+          continue;
+        }
+        if (
+          previous.listType !== listType ||
+          num(previous.indent, 1) !== level
+        ) {
+          break;
+        }
+        if (
+          i === index - 1 ||
+          (start !== undefined &&
+            readListMarker(editor.read.children(root), previous)?.ordinal ===
+              start - 1)
+        ) {
+          ({ listId } = previous);
+          levels = previous.listLevels;
+          joined = true;
+        }
+        break;
+      }
+      if (!joined) listId = crypto.randomUUID();
+      tx.deleteText(point.path, 0, prefix.length, root);
+      applyListReleases(
+        tx,
+        releases,
+        listType,
+        () => (typeof listId === 'string' ? listId : crypto.randomUUID()),
+        root
+      );
       tx.setNodeProps(
-        blockPath,
+        at,
         {
-          checked: undefined,
-          indent: undefined,
-          listId: undefined,
-          listLevels: undefined,
-          listRestart: undefined,
-          listStart: undefined,
-          listStyle: undefined,
-          listStyleType: undefined,
-          listType: undefined,
-          ...(block.type === 'list' ? { type: 'paragraph' } : {}),
+          listId,
+          listType,
+          indent: level,
+          listLevels: levels,
+          listStart: start,
+          checked: listType === 'task' ? /^\[x/i.test(prefix) : undefined,
         },
         root
       );
+      const caret = tx.points.start(at, root);
+      if (caret) {
+        tx.setSelection({
+          kind: 'text',
+          anchor: caret,
+          focus: caret,
+          ...(root ? { root } : {}),
+        });
+      }
     },
-    { origin: 'list:backspace-exit' }
-  );
-  return commit !== null;
-};
+  };
+}
+/** Markdown input rule for bulleted items. */
+export const BulletedListRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (options?: Record<string, unknown>) =>
+      listPrefixRule(
+        'bulleted',
+        options?.variant === '*'
+          ? /^\*$/
+          : options?.variant === '-'
+            ? /^-$/
+            : /^[-*+]$/,
+        options
+      ),
+  });
+/** Markdown input rule for numbered items. */
+export const OrderedListRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (options?: Record<string, unknown>) =>
+      listPrefixRule('numbered', /^\d+\.$/, options),
+  });
+/** Markdown input rule for task items. */
+export const TaskListRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (options?: Record<string, unknown>) =>
+      listPrefixRule('task', /^\[[ xX]?\]$/, options),
+  });
 
-const readBlockNumericIndent = (node: ElementNode): number =>
-  typeof node.indent === 'number' && Number.isFinite(node.indent)
-    ? Math.max(0, node.indent)
-    : 0;
-
-const collectListFamilyTargets = (
-  editor: Editor,
-  entries: ReadonlyArray<readonly [ElementNode, Path]>,
-  root: string | undefined
-): Array<Array<readonly [ElementNode, Path]>> => {
-  const families: Array<Array<readonly [ElementNode, Path]>> = [];
-  const seenPaths = new Set<string>();
-  const pathKey = (path: Path): string => path.join(',');
-
-  for (const [node, path] of entries) {
-    const key = pathKey(path);
-    if (seenPaths.has(key) || path.length === 0) continue;
-    const itemIndent = Math.max(1, readBlockNumericIndent(node));
-    const parentPath = path.slice(0, -1);
-    const siblings =
-      parentPath.length === 0
-        ? editor.read.children(root)
-        : (() => {
-            const parent = editor.read.node(parentPath, root);
-            return parent && isElementNode(parent) ? parent.children : [];
-          })();
-    const startIdx = path.at(-1) ?? 0;
-    const family: Array<readonly [ElementNode, Path]> = [[node, path]];
-    seenPaths.add(key);
-
-    for (let idx = startIdx + 1; idx < siblings.length; idx += 1) {
-      const sibling = siblings[idx];
-      if (!isElementNode(sibling)) break;
-      const siblingIndent = readBlockNumericIndent(sibling);
-      if (siblingIndent <= itemIndent) break;
-      const siblingPath: Path = [...parentPath, idx];
-      const siblingKey = pathKey(siblingPath);
-      if (seenPaths.has(siblingKey)) continue;
-      seenPaths.add(siblingKey);
-      family.push([sibling, siblingPath]);
-    }
-
-    families.push(family);
-  }
-
-  return families;
-};
-
-/** Core plugin for nested bulleted, numbered, and checklist blocks. */
+/** Manage list indentation, numbering, and task state on blocks. */
 export const BaseListPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
-    dependencies: [BaseIndentPlugin],
-    activate: ({ editor }) => {
-      const ed = editor as Editor;
-      type SessionPortHost = {
-        readonly getPort?: <T>(token: typeof HtmlCodecPort) => T | undefined;
-        readonly replacePort?: <T>(
-          token: typeof HtmlCodecPort,
-          impl: T
-        ) => void;
-        readonly unregisterPort?: <T>(
-          token: typeof HtmlCodecPort,
-          expectedImpl?: T
-        ) => void;
-      };
-      const portHost = ed.getSession() as unknown as SessionPortHost;
-      const priorCodec = ed.getPort(HtmlCodecPort);
-      let unregisterCodec: (() => void) | undefined;
-      if (
-        typeof portHost?.replacePort === 'function' &&
-        typeof portHost?.unregisterPort === 'function'
-      ) {
-        const listHtmlCodec: HtmlCodecPortApi = {
-          parse: (html) =>
-            decodeListAwareHtml(typeof html === 'string' ? html : '', ed),
-          serialize: (nodes) => {
-            if (priorCodec) return priorCodec.serialize(nodes);
-            portHost.unregisterPort?.(HtmlCodecPort, listHtmlCodec);
-            try {
-              return ed.api.html.serialize({ children: nodes }).data;
-            } finally {
-              portHost.replacePort?.(HtmlCodecPort, listHtmlCodec);
-            }
-          },
-        };
-        portHost.replacePort(HtmlCodecPort, listHtmlCodec);
-        unregisterCodec = () => {
-          if (ed.getPort(HtmlCodecPort) === listHtmlCodec) {
-            if (priorCodec) {
-              portHost.replacePort?.(HtmlCodecPort, priorCodec);
-            } else {
-              portHost.unregisterPort?.(HtmlCodecPort, listHtmlCodec);
-            }
-          }
-        };
-      }
-      const htmlApi = ed.api.html as unknown as Record<string, unknown>;
-      if (htmlApi && typeof htmlApi === 'object') {
-        (htmlApi as Record<symbol, unknown>)[
-          Symbol.for('platejs.vnext.listAwareHtml')
-        ] = true;
-        htmlApi.deserialize = (html = '') => [
-          ...decodeListAwareHtml(typeof html === 'string' ? html : '', ed),
-        ];
-        htmlApi.parse = (html = '', parseOptions?: Record<string, unknown>) => {
-          const document = {
-            children: decodeListAwareHtml(
-              typeof html === 'string' ? html : '',
-              ed,
-              parseOptions
-            ),
-          };
-          return {
-            data: document,
-            diagnostics: [],
-            document,
-            ok: true as const,
-          };
-        };
-        htmlApi.parseDocument = (
-          html = '',
-          parseOptions?: Record<string, unknown>
-        ) => {
-          const document = {
-            children: decodeListAwareHtml(
-              typeof html === 'string' ? html : '',
-              ed,
-              parseOptions
-            ),
-          };
-          return {
-            data: document,
-            diagnostics: [],
-            document,
-            ok: true as const,
-          };
-        };
-        htmlApi.parseSlice = (
-          html = '',
-          parseOptions?: Record<string, unknown>
-        ) => {
-          const slice = {
-            content: decodeListAwareHtml(
-              typeof html === 'string' ? html : '',
-              ed,
-              parseOptions
-            ),
-            openEnd: 0,
-            openStart: 0,
-          };
-          return { data: slice, diagnostics: [], ok: true as const, slice };
-        };
-      }
-      return unregisterCodec;
+    dependencies: [BaseIndentPlugin, ParagraphPlugin],
+    schema: {
+      elements: { list: {} },
+      properties: {
+        listStart: { kind: 'number', validate: isSafeListOrdinal },
+        listRestart: { kind: 'number', validate: isSafeListOrdinal },
+      },
     },
-    afterPublish: ({ commit, editor }) => {
-      if (
-        !commit ||
-        !(commit as { readonly docChanged?: boolean }).docChanged
-      ) {
-        return;
-      }
-      const ed = editor as Editor;
-      const editable = ed.api?.dom?.editable?.() as
-        | {
-            readonly ownerDocument?: {
-              readonly querySelectorAll?: (
-                selector: string
-              ) => Iterable<unknown>;
-            };
-          }
-        | null
-        | undefined;
-      const ownerDoc = editable?.ownerDocument;
-      if (!ownerDoc?.querySelectorAll) return;
-
-      const markerMap = computeDocumentListMarkers(ed.read.children());
-      if (markerMap.size === 0) return;
-
-      type DomElLike = {
-        readonly __edNode?: ElementNode;
-        readonly children?: Iterable<DomElLike>;
-        readonly getAttribute?: (name: string) => string | null;
-        readonly parentElement?: DomElLike | null;
-        readonly removeAttribute?: (name: string) => void;
-        readonly setAttribute?: (name: string, value: string) => void;
-        readonly style?: Record<string, string>;
-        readonly tagName?: string;
-      };
-
-      const findOwnedDescendant = (
-        rootEl: DomElLike,
-        pred: (el: DomElLike) => boolean
-      ): DomElLike | null => {
-        const queue: DomElLike[] = [];
-        if (rootEl.children) {
-          for (const child of rootEl.children) queue.push(child);
-        }
-        while (queue.length > 0) {
-          const cur = queue.shift();
-          if (!cur) continue;
-          if (cur.getAttribute?.('data-editor-node') === 'element') continue;
-          if (pred(cur)) return cur;
-          if (cur.children) {
-            for (const child of cur.children) queue.push(child);
-          }
-        }
-        return null;
-      };
-
-      const findWrappingOl = (rootEl: DomElLike): DomElLike | null => {
-        let cur = rootEl.parentElement ?? null;
-        for (let depth = 0; cur && depth < 6; depth += 1) {
-          if (
-            cur.getAttribute?.('data-editor') === 'true' ||
-            cur.getAttribute?.('data-editor-node') === 'element'
-          ) {
-            break;
+    corrections: [
+      {
+        correct: ({ node, path, tx, root }: BlockCorrection) => {
+          if (!isElementNode(node)) return;
+          const kind = normalizeElementListKind(node);
+          const patch: Record<string, unknown> = {};
+          if (node.checked !== undefined && kind !== 'task') {
+            patch.checked = undefined;
           }
           if (
-            cur.tagName?.toLowerCase() === 'li' &&
-            cur.parentElement?.tagName?.toLowerCase() === 'ol'
+            node.listStyle !== undefined &&
+            (!kind ||
+              (kind === 'task' && node.listStyle !== 'no-strikethrough'))
           ) {
-            return cur.parentElement;
+            patch.listStyle = undefined;
           }
-          cur = cur.parentElement ?? null;
-        }
-        return null;
-      };
-
-      const findListItemEl = (rootEl: DomElLike): DomElLike | null => {
-        if (rootEl.getAttribute?.('role') === 'listitem') return rootEl;
-        const desc = findOwnedDescendant(
-          rootEl,
-          (el) => el.getAttribute?.('role') === 'listitem'
-        );
-        if (desc) return desc;
-        let cur = rootEl.parentElement ?? null;
-        for (let depth = 0; cur && depth < 6; depth += 1) {
-          if (
-            cur.getAttribute?.('data-editor') === 'true' ||
-            cur.getAttribute?.('data-editor-node') === 'element'
-          ) {
-            break;
+          if (Object.keys(patch).length) {
+            tx.setNodeProps(
+              path,
+              patch,
+              typeof root === 'string' ? root : undefined
+            );
           }
-          if (cur.getAttribute?.('role') === 'listitem') return cur;
-          cur = cur.parentElement ?? null;
-        }
-        return null;
-      };
-
-      const resolveDomNode = ed.api?.dom?.resolveNode as
-        | ((
-            domNode: unknown
-          ) => Descendant | readonly [Descendant, Path] | null | undefined)
-        | undefined;
-      for (const rawEl of ownerDoc.querySelectorAll(
-        '[data-editor-node="element"]'
-      )) {
-        const domEl = rawEl as DomElLike;
-        let node = domEl.__edNode;
-        let marker = node ? markerMap.get(node) : undefined;
-        if (!marker && typeof resolveDomNode === 'function') {
-          const resolved = resolveDomNode(rawEl);
-          const resolvedNode = Array.isArray(resolved) ? resolved[0] : resolved;
-          if (resolvedNode && isElementNode(resolvedNode)) {
-            node = resolvedNode;
-            marker = markerMap.get(node);
-          }
-        }
-        if (!node || !marker) continue;
-
-        if (marker.type === 'numbered') {
-          const olEl =
-            findOwnedDescendant(
-              domEl,
-              (el) => el.tagName?.toLowerCase() === 'ol'
-            ) ?? findWrappingOl(domEl);
-          if (!olEl) continue;
-
-          const nextStart =
-            marker.ordinal !== undefined ? String(marker.ordinal) : null;
-          if (nextStart !== null) {
-            if (olEl.getAttribute?.('start') !== nextStart) {
-              olEl.setAttribute?.('start', nextStart);
-            }
-          } else if (olEl.getAttribute?.('start') !== null) {
-            olEl.removeAttribute?.('start');
-          }
-          if (marker.label !== undefined) {
-            if (olEl.getAttribute?.('data-list-marker') !== marker.label) {
-              olEl.setAttribute?.('data-list-marker', marker.label);
-            }
-          } else if (olEl.getAttribute?.('data-list-marker') !== null) {
-            olEl.removeAttribute?.('data-list-marker');
-          }
-          const nextCss =
-            marker.ordinal === undefined ? 'none' : marker.cssStyle;
-          if (olEl.style && olEl.style.listStyleType !== nextCss) {
-            olEl.style.listStyleType = nextCss;
-          }
-          const overflowPx = getMarkerOverflowPx(marker.label, node.indent);
-          if (olEl.style) {
-            const nextPad = overflowPx > 0 ? `${overflowPx}px` : '';
-            if (olEl.style.paddingInlineStart !== nextPad) {
-              olEl.style.paddingInlineStart = nextPad;
-            }
-          }
-        } else if (marker.type === 'bulleted') {
-          const listItemEl = findListItemEl(domEl);
-          if (!listItemEl) continue;
-          if (marker.label !== undefined) {
-            if (
-              listItemEl.getAttribute?.('data-list-marker') !== marker.label
-            ) {
-              listItemEl.setAttribute?.('data-list-marker', marker.label);
-            }
-          } else if (listItemEl.getAttribute?.('data-list-marker') !== null) {
-            listItemEl.removeAttribute?.('data-list-marker');
-          }
-          if (
-            listItemEl.style &&
-            listItemEl.style.listStyleType !== marker.cssStyle
-          ) {
-            listItemEl.style.listStyleType = marker.cssStyle;
-          }
-        }
-      }
+        },
+      },
+    ],
+    activate: ({ editor }) => activateListHtml(editor as Editor),
+    afterPublish: ({ commit }) => {
+      const change = commit as Commit;
+      if (change?.docChanged) advanceListIndex(change);
     },
     commands: ({ editor }) => {
       const normalizeListTypeArg = (
@@ -5192,7 +6556,10 @@ export const BaseListPlugin =
                 }
               : {}
           ),
-        toggle: (opts?: { readonly type?: string }) => {
+        toggle: (opts?: {
+          readonly type?: string;
+          readonly at?: Path | CoreSelection;
+        }) => {
           const listType = normalizeListTypeArg(opts?.type);
           let batchListId: string | undefined;
           const getBatchListId = (): string => {
@@ -5275,14 +6642,15 @@ export const BaseListPlugin =
       }),
     },
     key: 'list',
-    node: { type: 'list' },
-    read: ({ editor }) => {
+
+    read: ({ editor, store, state }) => {
       const computeMarkerForTarget = (
-        at: unknown
+        at: unknown,
+        root?: string
       ): ResolvedListMarker | undefined => {
         let targetEl: ElementNode | null = null;
         if (Array.isArray(at)) {
-          const n = editor.read.node(at as Path);
+          const n = editor.read.node(at as Path, root);
           if (n && isElementNode(n)) targetEl = n;
         } else if (at && typeof at === 'object' && isElementNode(at)) {
           targetEl = at;
@@ -5291,24 +6659,31 @@ export const BaseListPlugin =
         const kind = normalizeElementListKind(targetEl);
         if (!kind) return undefined;
 
-        const markerMap = computeDocumentListMarkers(editor.read.children());
-        const hit = markerMap.get(targetEl);
-        if (hit) return hit;
-
-        const fallbackOrdinal =
-          kind === 'numbered'
-            ? isSafeListOrdinal(targetEl.listRestart)
-              ? targetEl.listRestart
-              : isSafeListOrdinal(targetEl.listStart)
-                ? targetEl.listStart
-                : 1
-            : undefined;
-        return buildMarkerFromOrdinal(
-          targetEl,
-          kind,
-          fallbackOrdinal,
-          new Map()
-        );
+        const children = editor.read.children(root);
+        if (!listMarkerCache.has(children)) {
+          const commit = editor.read.lastCommit?.();
+          if (commit?.after.children === children) advanceListIndex(commit);
+        }
+        const marker = readListMarker(children, targetEl);
+        if (!marker || resolveExplicitListStyle(targetEl) || marker.label) {
+          return marker;
+        }
+        const depth = Math.max(1, num(targetEl.indent));
+        const styles = (
+          (store ?? state) as
+            | {
+                get: () => { defaultLevelStyles?: Record<string, string[]> };
+              }
+            | undefined
+        )?.get()?.defaultLevelStyles?.[marker.type];
+        if (
+          !styles?.length ||
+          readListLevelsObj(targetEl.listLevels)?.[depth]?.style
+        ) {
+          return marker;
+        }
+        const style = styles[(depth - 1) % styles.length];
+        return { ...marker, style, cssStyle: style };
       };
       return {
         isActive: (opts?: { readonly type?: string }) => {
@@ -5332,139 +6707,45 @@ export const BaseListPlugin =
           if (t === 'numbered' || t === 'decimal') return kind === 'numbered';
           return (block.listStyleType ?? block.listType) === t;
         },
-        marker: (at: unknown) => computeMarkerForTarget(at),
+        marker: computeMarkerForTarget,
         ordinal: (at: unknown) => computeMarkerForTarget(at)?.ordinal,
       };
     },
     shortcuts: {
       Backspace: ({ editor }: { readonly editor: Editor }) =>
         exitListOnBackwardDelete(editor),
-      'Mod+Enter': ({ editor }: { readonly editor: Editor }) => {
-        const sel = editor.read.selection();
-        if (!sel || sel.kind !== 'text') return false;
-        const { root } = sel;
-        const blocks = editor.read.nodes.blocks({
-          at: sel,
-          mode: 'lowest',
-          root,
-        });
-        const taskEntries = blocks.filter(
-          (entry): entry is readonly [ElementNode, Path] =>
-            isElementNode(entry[0]) &&
-            normalizeElementListKind(entry[0]) === 'task'
-        );
-        if (taskEntries.length === 0) return false;
-        const nextChecked = taskEntries.some(([node]) => node.checked !== true);
-        editor.tx((tx) => {
-          for (const [, path] of taskEntries) {
-            tx.setNodeProps(path, { checked: nextChecked }, root);
-          }
-        });
-        return true;
-      },
-      'Shift+Tab': ({ editor }: { readonly editor: Editor }) => {
-        const sel = editor.read.selection();
-        if (!sel || sel.kind !== 'text') return false;
-        const { root } = sel;
-        const blocks = editor.read.nodes.blocks({
-          at: sel,
-          mode: 'lowest',
-          root,
-        });
-        const listEntries = blocks.filter(
-          (entry): entry is readonly [ElementNode, Path] =>
-            isElementNode(entry[0]) &&
-            Boolean(normalizeElementListKind(entry[0]))
-        );
-        if (listEntries.length === 0) return false;
-        const outdentable = listEntries.filter(
-          ([node]) => typeof node.indent === 'number' && node.indent > 1
-        );
-        if (outdentable.length > 0) {
-          const families = collectListFamilyTargets(editor, outdentable, root);
-          const updates: Array<readonly [Path, number]> = [];
-          for (const family of families) {
-            for (const [member, memberPath] of family) {
-              const currentIndent = readBlockNumericIndent(member);
-              updates.push([memberPath, Math.max(1, currentIndent - 1)]);
-            }
-          }
-          if (updates.length > 0) {
-            editor.tx((tx) => {
-              for (const [path, nextIndent] of updates) {
-                tx.setNodeProps(path, { indent: nextIndent }, root);
-              }
-            });
-          }
-        }
-        return true;
-      },
-      Tab: ({ editor }: { readonly editor: Editor }) => {
-        const sel = editor.read.selection();
-        if (!sel || sel.kind !== 'text') return false;
-        const { root } = sel;
-        const blocks = editor.read.nodes.blocks({
-          at: sel,
-          mode: 'lowest',
-          root,
-        });
-        if (
-          blocks.some(
-            ([node]) =>
-              isElementNode(node) &&
-              (node.type === 'codeBlock' ||
-                node.type === 'code_block' ||
-                node.type === 'code-block')
-          )
-        ) {
-          return false;
-        }
-        const listEntries = blocks.filter(
-          (entry): entry is readonly [ElementNode, Path] =>
-            isElementNode(entry[0]) &&
-            Boolean(normalizeElementListKind(entry[0]))
-        );
-        if (listEntries.length === 0) return false;
-        const indentPluginEntry = editor.kit?.pluginsByKey?.get('indent');
-        const rawIndentMax = (
-          indentPluginEntry?.options as
-            | { readonly indentMax?: unknown }
-            | undefined
-        )?.indentMax;
-        const maxIndent =
-          typeof rawIndentMax === 'number' &&
-          Number.isFinite(rawIndentMax) &&
-          rawIndentMax > 0
-            ? rawIndentMax
-            : 8;
-        const families = collectListFamilyTargets(editor, listEntries, root);
-        const updates: Array<readonly [Path, number]> = [];
-        for (const family of families) {
-          if (
-            family.some(
-              ([member]) =>
-                Math.max(1, readBlockNumericIndent(member)) + 1 > maxIndent
-            )
-          ) {
-            continue;
-          }
-          for (const [member, memberPath] of family) {
-            const currentIndent = Math.max(1, readBlockNumericIndent(member));
-            const nextIndent = Math.min(maxIndent, currentIndent + 1);
-            if (nextIndent !== member.indent) {
-              updates.push([memberPath, nextIndent]);
-            }
-          }
-        }
-        if (updates.length > 0) {
+      'Mod+Enter': {
+        keys: 'mod+enter',
+        priority: 100,
+        handler: ({ editor }: { readonly editor: Editor }) => {
+          const sel = editor.read.selection();
+          if (!sel || sel.kind !== 'text') return false;
+          const { root } = sel;
+          const blocks = editor.read.nodes.blocks({
+            at: sel,
+            mode: 'lowest',
+            root,
+          });
+          const taskEntries = blocks.filter(
+            (entry): entry is readonly [ElementNode, Path] =>
+              isElementNode(entry[0]) &&
+              normalizeElementListKind(entry[0]) === 'task'
+          );
+          if (taskEntries.length === 0) return false;
+          const nextChecked = taskEntries.some(
+            ([node]) => node.checked !== true
+          );
           editor.tx((tx) => {
-            for (const [path, nextIndent] of updates) {
-              tx.setNodeProps(path, { indent: nextIndent }, root);
+            for (const [, path] of taskEntries) {
+              tx.setNodeProps(path, { checked: nextChecked }, root);
             }
           });
-        }
-        return true;
+          return true;
+        },
       },
+      'Shift+Tab': ({ editor }: { editor: Editor }) =>
+        handleIndentKey(editor, true),
+      Tab: ({ editor }: { editor: Editor }) => handleIndentKey(editor, false),
     },
     update: (ctx) => {
       const tx = ctx.tx as import('../../core').Transaction;
@@ -5647,12 +6928,14 @@ export const BaseListPlugin =
               !(typeof cand.listId === 'string' && cand.listId.length > 0)
             );
           for (let i = seedIdx - 1; i >= 0; i -= 1) {
+            countWork('list.siblingWalk');
             const sib = siblings[i];
             if (!matchesAnon(sib)) break;
             const p = [...parentPath, i];
             byPathKey.set(p.join(','), [sib, p]);
           }
           for (let i = seedIdx + 1; i < siblings.length; i += 1) {
+            countWork('list.siblingWalk');
             const sib = siblings[i];
             if (!matchesAnon(sib)) break;
             const p = [...parentPath, i];
@@ -5662,11 +6945,14 @@ export const BaseListPlugin =
         return [...byPathKey.values()];
       };
       return {
-        clear: () => {
+        ordinal: (node: ElementNode) =>
+          readListMarker(tx.children(), node)?.ordinal,
+        clear: (options?: { at?: unknown }) => {
           const sel = tx.selection();
           const root = getSelectionRoot(sel);
-          const blocks = resolveListTargetBlocks(sel, root);
+          const blocks = resolveListTargetBlocks(options?.at ?? sel, root);
           for (const [node, path] of blocks) {
+            if (lockedIndentTarget(node)) continue;
             const el = node;
             if (
               el.listStyleType !== undefined ||
@@ -5704,6 +6990,37 @@ export const BaseListPlugin =
           for (const [node, path] of blocks) {
             if (!isElementNode(node)) continue;
             if (normalizeElementListKind(node) !== 'numbered') continue;
+            const siblings = indentSiblings(tx, path, root);
+            const idx = path.at(-1) ?? 0;
+            for (let i = idx - 1; i >= 0; i--) {
+              const prev = siblings[i];
+              if (
+                !isElementNode(prev) ||
+                normalizeElementListKind(prev) !== 'numbered' ||
+                prev.indent !== node.indent
+              ) {
+                continue;
+              }
+              if (prev.listId !== node.listId) {
+                for (let j = idx; j < siblings.length; j++) {
+                  const next = siblings[j];
+                  if (
+                    !isElementNode(next) ||
+                    next.listId !== node.listId ||
+                    !next.listType
+                  ) {
+                    break;
+                  }
+                  tx.setNodeProps(
+                    [...path.slice(0, -1), j],
+                    { listId: prev.listId },
+                    root
+                  );
+                }
+                changed = true;
+              }
+              break;
+            }
             if (
               node.listRestart !== undefined ||
               node.listStart !== undefined
@@ -5726,7 +7043,10 @@ export const BaseListPlugin =
             readonly [key: string]: unknown;
           },
           opts?: {
+            readonly after?: Path;
             readonly at?: Path;
+            readonly before?: Path;
+            readonly replaceEmpty?: boolean;
             readonly root?: string;
             readonly select?: boolean;
           }
@@ -5747,71 +7067,24 @@ export const BaseListPlugin =
             listType,
             type: 'paragraph',
           };
-          const curSel = tx.selection();
-          const root = opts?.root ?? getSelectionRoot(curSel);
-          if (curSel?.kind === 'text' && curSel.anchor.path.length > 0) {
-            const blockPath =
-              curSel.anchor.path.length > 1
-                ? curSel.anchor.path.slice(0, -1)
-                : [curSel.anchor.path[0]];
-            const parentPath = blockPath.slice(0, -1);
-            const blockIdx = blockPath.at(-1) ?? 0;
-            const curBlock = tx.nodes.get(blockPath, root)?.[0];
-            const isEmptyParagraph =
-              curBlock &&
-              isElementNode(curBlock) &&
-              curBlock.type === 'paragraph' &&
-              curBlock.children.length === 1 &&
-              isTextNode(curBlock.children[0]) &&
-              curBlock.children[0].text.length === 0;
-            if (isEmptyParagraph) {
-              tx.insertNodes(parentPath, blockIdx, [newNode], root);
-              tx.removeNodes(parentPath, blockIdx + 1, 1, root);
-              const insertedPath = [...parentPath, blockIdx];
-              if (opts?.select) {
-                const pt = tx.points.start(insertedPath, root);
-                if (pt) {
-                  tx.setSelection({
-                    anchor: pt,
-                    focus: pt,
-                    kind: 'text',
-                    ...(root !== undefined ? { root } : {}),
-                  });
-                }
-              }
-              return insertedPath;
-            }
-            const insertIdx = blockIdx + 1;
-            tx.insertNodes(parentPath, insertIdx, [newNode], root);
-            const insertedPath = [...parentPath, insertIdx];
-            if (opts?.select) {
-              const pt = tx.points.start(insertedPath, root);
-              if (pt) {
-                tx.setSelection({
-                  anchor: pt,
-                  focus: pt,
-                  kind: 'text',
-                  ...(root !== undefined ? { root } : {}),
-                });
-              }
-            }
-            return insertedPath;
-          }
-          const insertIdx = tx.children(root).length;
-          tx.insertNodes([], insertIdx, [newNode], root);
-          const insertedPath = [insertIdx];
-          if (opts?.select) {
-            const pt = tx.points.start(insertedPath, root);
-            if (pt) {
-              tx.setSelection({
-                anchor: pt,
-                focus: pt,
-                kind: 'text',
-                ...(root !== undefined ? { root } : {}),
-              });
-            }
-          }
-          return insertedPath;
+          const root = opts?.root ?? getSelectionRoot(tx.selection());
+          const path = tx.blocks.insert(newNode, {
+            replaceEmpty: true,
+            ...opts,
+            root,
+            reuse: false,
+          });
+          if (!Array.isArray(path)) return false;
+          const siblings = indentSiblings(tx, path, root);
+          const previous = siblings[(path.at(-1) ?? 0) - 1];
+          const id =
+            previous &&
+            isElementNode(previous) &&
+            previous.listType === listType
+              ? previous.listId
+              : crypto.randomUUID();
+          if (id !== undefined) tx.setNodeProps(path, { listId: id }, root);
+          return true;
         },
         restart: (opts?: {
           readonly at?: unknown;
@@ -5828,6 +7101,22 @@ export const BaseListPlugin =
           for (const [node, path] of blocks) {
             if (!isElementNode(node)) continue;
             if (normalizeElementListKind(node) !== 'numbered') continue;
+            if (
+              (ctx.editor as Editor).kit.pluginsOrdered.some(({ handle }) =>
+                handle.spec.contributions?.some((raw) => {
+                  const contribution = raw as {
+                    point?: { id: string };
+                    value?: (node: ElementNode) => boolean;
+                  };
+                  return (
+                    contribution.point?.id === 'content.non-writable' &&
+                    contribution.value?.(node)
+                  );
+                })
+              )
+            ) {
+              return false;
+            }
             if (node.listRestart !== startVal) {
               tx.setNodeProps(path, { listRestart: startVal }, root);
               changed = true;
@@ -5845,21 +7134,49 @@ export const BaseListPlugin =
         }) => {
           const sel = tx.selection();
           const root = getSelectionRoot(sel);
-          const rawBlocks = resolveListTargetBlocks(sel, root);
+          const rawBlocks = resolveListTargetBlocks(props?.at ?? sel, root);
           const currentTargetsAreTask = rawBlocks.some(
             ([el]) =>
               isElementNode(el) && normalizeElementListKind(el) === 'task'
           );
           const targets =
+            (!props?.at &&
+              sel?.kind === 'text' &&
+              pathEquals(sel.anchor.path, sel.focus.path) &&
+              props?.style !== undefined) ||
             props?.levels !== undefined ||
             props?.style === 'decimal-outline' ||
             ((props?.type === 'task' || currentTargetsAreTask) &&
               props?.style !== undefined)
               ? collectSameListTargets(rawBlocks, root)
               : rawBlocks;
-          if (targets.length === 0) return false;
+          const splitIds = new Map<unknown, string>();
+          if (props?.levels) {
+            for (const [block, path] of targets) {
+              const siblings = indentSiblings(tx, path, root);
+              const next = siblings[(path.at(-1) ?? 0) + 1];
+              if (
+                next &&
+                isElementNode(next) &&
+                next.listType &&
+                block.listType !== next.listType &&
+                next.listId === block.listId
+              ) {
+                splitIds.set(block.listId, crypto.randomUUID());
+              }
+            }
+          }
+          let changed = false;
           for (const [el, path] of targets) {
+            if (
+              (props?.type !== undefined || props?.indent !== undefined) &&
+              !tx.schema.property(el.type, 'indent')
+            ) {
+              continue;
+            }
+            if (lockedIndentTarget(el)) continue;
             const patch: Record<string, unknown> = {};
+            if (splitIds.has(el.listId)) patch.listId = splitIds.get(el.listId);
             const effectiveType = props?.type ?? normalizeElementListKind(el);
             if (props?.type !== undefined) {
               patch.listType = props.type;
@@ -5875,7 +7192,8 @@ export const BaseListPlugin =
                     : undefined
                   : props.style === null ||
                       (effectiveType === 'numbered' &&
-                        props.style === 'decimal') ||
+                        props.style === 'decimal' &&
+                        !el.listLevels) ||
                       (effectiveType === 'bulleted' && props.style === 'disc')
                     ? undefined
                     : props.style;
@@ -5904,15 +7222,28 @@ export const BaseListPlugin =
             ) {
               patch.checked = undefined;
             }
-            if (Object.keys(patch).length > 0) {
+            if (
+              Object.entries(patch).some(
+                ([key, value]) => !sameValue(el[key], value)
+              )
+            ) {
+              changed = true;
               tx.setNodeProps(path, patch, root);
             }
           }
-          return true;
+          return changed;
         },
-        toggle: (opts?: { readonly type?: string }) => {
+        toggle: (opts?: {
+          readonly type?: string;
+          readonly at?: Path | CoreSelection;
+        }) => {
           const sel = tx.selection();
-          const root = getSelectionRoot(sel);
+          const root =
+            opts?.at && 'kind' in opts.at
+              ? (getSelectionRoot(opts.at) ??
+                (ctx.editor as Editor).read.view.root())
+              : (getSelectionRoot(sel) ??
+                (ctx.editor as Editor).read.view.root());
           const rawType = opts?.type ?? 'bulleted';
           const listType =
             rawType === 'task' || rawType === 'todo'
@@ -5920,67 +7251,10 @@ export const BaseListPlugin =
               : rawType === 'numbered' || rawType === 'decimal'
                 ? 'numbered'
                 : 'bulleted';
-          const blocks = resolveListTargetBlocks(sel, root);
-          const ed = ctx.editor as Editor | undefined;
-          const allowedIndentTypes = (() => {
-            const indentEntry = ed?.kit?.pluginsByKey?.get('indent');
-            const rawTargets = (
-              indentEntry?.options as
-                | { readonly targetPlugins?: unknown }
-                | undefined
-            )?.targetPlugins;
-            if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
-              return null;
-            }
-            const allowed = new Set<string>();
-            for (const item of rawTargets) {
-              if (typeof item === 'string' && item.length > 0) {
-                allowed.add(item);
-              } else if (item && typeof item === 'object') {
-                const rec = item as {
-                  readonly handle?: { readonly key?: string };
-                  readonly key?: string;
-                  readonly node?: { readonly type?: string };
-                  readonly spec?: {
-                    readonly node?: { readonly type?: string };
-                  };
-                };
-                const t =
-                  rec.spec?.node?.type ??
-                  rec.node?.type ??
-                  rec.handle?.key ??
-                  rec.key;
-                if (typeof t === 'string' && t.length > 0) allowed.add(t);
-              }
-            }
-            return allowed.size > 0 ? allowed : null;
-          })();
-          const isBlockedDetailsSummary = (
-            node: ElementNode,
-            path: Path
-          ): boolean => {
-            if (node.type !== 'summary' || path.length < 2) return false;
-            const parent = getNodeAtDoc(tx.getValue(), path.slice(0, -1), root);
-            if (
-              !parent ||
-              !isElementNode(parent) ||
-              parent.type !== 'details'
-            ) {
-              return false;
-            }
-            for (let i = 1; i < parent.children.length; i += 1) {
-              const child = parent.children[i];
-              if (!isElementNode(child)) continue;
-              if (
-                allowedIndentTypes
-                  ? !allowedIndentTypes.has(child.type)
-                  : child.type === 'table'
-              ) {
-                return true;
-              }
-            }
-            return false;
-          };
+          const blocks = resolveListTargetBlocks(opts?.at ?? sel, root);
+          const ed = ctx.editor as Editor;
+          const releases = prepareListReleases(ed, tx, blocks, root);
+          if (!releases) return false;
           let batchListId: string | undefined;
           const allocateBatchListId = (): string => {
             if (!batchListId) {
@@ -5991,17 +7265,66 @@ export const BaseListPlugin =
             }
             return batchListId;
           };
+          if (!opts?.at && blocks.length === 1) {
+            const [node, path] = blocks[0];
+            const current = normalizeElementListKind(node);
+            const heading = ed?.kit.pluginsByKey.get('heading');
+            const realHeading =
+              heading &&
+              getPluginLineage(heading.handle) ===
+                getPluginLineage(HeadingPlugin);
+            if (
+              current &&
+              current !== listType &&
+              !(realHeading && node.type === 'heading')
+            ) {
+              const siblings = indentSiblings(tx, path, root);
+              const at = path.at(-1) ?? 0;
+              for (const dir of [-1, 1]) {
+                for (
+                  let i = at + dir;
+                  i >= 0 && i < siblings.length;
+                  i += dir
+                ) {
+                  const sib = siblings[i];
+                  if (
+                    !isElementNode(sib) ||
+                    normalizeElementListKind(sib) !== current ||
+                    sib.listId !== node.listId ||
+                    sib.indent !== node.indent ||
+                    (realHeading && sib.type === 'heading')
+                  ) {
+                    break;
+                  }
+                  const boundary = dir === 1 ? sib : siblings[i + 1];
+                  if (
+                    isElementNode(boundary) &&
+                    (boundary.listRestart !== undefined ||
+                      boundary.listStart !== undefined)
+                  ) {
+                    break;
+                  }
+                  blocks.push([sib, [...path.slice(0, -1), i]]);
+                }
+              }
+            }
+          }
           let converted = false;
           for (const [node, path] of blocks) {
-            if (!isElementNode(node)) continue;
-            if (isBlockedDetailsSummary(node, path)) continue;
+            if (!tx.schema.property(node.type, 'indent')) continue;
+            if (
+              releases.some((r) => isAncestorOrEqualPath(r.container[1], path))
+            ) {
+              continue;
+            }
             const curKind = normalizeElementListKind(node);
             if (curKind === listType) {
               tx.setNodeProps(
                 path,
                 {
                   checked: undefined,
-                  indent: undefined,
+                  indent:
+                    num(node.indent) > 1 ? num(node.indent) - 1 : undefined,
                   listId: undefined,
                   listLevels: undefined,
                   listRestart: undefined,
@@ -6031,6 +7354,7 @@ export const BaseListPlugin =
                     ? (parent.children as readonly Descendant[])
                     : [];
                 for (const sibIdx of [idx - 1, idx + 1]) {
+                  countWork('list.adopt');
                   const sib = siblings[sibIdx];
                   if (
                     sib &&
@@ -6052,7 +7376,7 @@ export const BaseListPlugin =
                     : { checked: undefined }),
                   indent:
                     typeof node.indent === 'number' && node.indent > 0
-                      ? node.indent
+                      ? node.indent + (curKind ? 0 : 1)
                       : 1,
                   listId: resolvedListId ?? allocateBatchListId(),
                   listType,
@@ -6062,7 +7386,8 @@ export const BaseListPlugin =
             }
             converted = true;
           }
-          return converted;
+          applyListReleases(tx, releases, listType, allocateBatchListId, root);
+          return converted || releases.length > 0;
         },
         upsert: (
           props?: {
@@ -6118,8 +7443,53 @@ export const BaseListPlugin =
       };
     },
   }).extend(() => ({
+    readMiddleware: ({ around }) => [
+      around('transfer.nodes', ({ editor, input, next }) => {
+        const keys = next() as NodeKey[];
+        const result = new Set<NodeKey>();
+        const root =
+          input?.root ??
+          editor.read.view.root() ??
+          editor.read.selection()?.root;
+        for (const key of keys) {
+          result.add(String(key));
+          const path = editor.read.nodes.path(key, root);
+          if (!path) continue;
+          const node = editor.read.node(path, root);
+          if (!node || !isElementNode(node) || !node.listType) continue;
+          const siblings = editor.read.nodes.children(path.slice(0, -1), root);
+          for (
+            let index = (path.at(-1) ?? 0) + 1;
+            index < siblings.length;
+            index++
+          ) {
+            const child = siblings[index];
+            if (
+              !isElementNode(child) ||
+              num(child.indent) <= num(node.indent, 1)
+            ) {
+              break;
+            }
+            const childKey = editor.read.key(child, root);
+            if (childKey) result.add(String(childKey));
+          }
+        }
+        return [...result];
+      }),
+    ],
     commands: ({ around }) => [
-      around('deleteBackward', ({ editor: cmdEditor, next }) => {
+      around(
+        'transfer.copy',
+        ({ editor, input, next }) =>
+          transferList(editor, input, 'copy', next) ?? next()
+      ),
+      around(
+        'transfer.move',
+        ({ editor, input, next }) =>
+          transferList(editor, input, 'move', next) ?? next()
+      ),
+      around('delete', ({ editor: cmdEditor, next, input }) => {
+        if (input?.direction === 'forward') return next();
         if (exitListOnBackwardDelete(cmdEditor)) {
           return true;
         }
@@ -6127,51 +7497,26 @@ export const BaseListPlugin =
       }),
       around('insertBreak', ({ editor: cmdEditor, next }) => {
         const selBefore = cmdEditor.read.selection();
-        let wasCheckedTask = false;
-        let splitBlockPath: Path | null = null;
-        let splitRoot: string | undefined;
-        if (selBefore?.kind === 'text' && selBefore.anchor.path.length > 0) {
-          splitRoot = selBefore.root;
-          const blockPath =
-            selBefore.anchor.path.length > 1
-              ? selBefore.anchor.path.slice(0, -1)
-              : [selBefore.anchor.path[0]];
-          const block = cmdEditor.read.node(blockPath, splitRoot);
+        if (
+          selBefore?.kind === 'text' &&
+          selBefore.anchor.offset === 0 &&
+          selBefore.focus.offset === 0 &&
+          pathEquals(selBefore.anchor.path, selBefore.focus.path)
+        ) {
+          const node = cmdEditor.read.node(
+            selBefore.anchor.path.slice(0, -1),
+            selBefore.root
+          );
           if (
-            block &&
-            isElementNode(block) &&
-            normalizeElementListKind(block) === 'task' &&
-            block.checked === true
+            node &&
+            isElementNode(node) &&
+            normalizeElementListKind(node) &&
+            getPlainText([node]) === ''
           ) {
-            wasCheckedTask = true;
-            splitBlockPath = blockPath;
+            return cmdEditor.plugin(BaseIndentPlugin).update.decrease();
           }
         }
-
-        const result = next();
-        if (result === false || !wasCheckedTask || !splitBlockPath) {
-          return result;
-        }
-
-        const nextSiblingPath: Path = [
-          ...splitBlockPath.slice(0, -1),
-          (splitBlockPath.at(-1) ?? 0) + 1,
-        ];
-        const nextBlock = cmdEditor.read.node(nextSiblingPath, splitRoot);
-        if (
-          nextBlock &&
-          isElementNode(nextBlock) &&
-          normalizeElementListKind(nextBlock) === 'task' &&
-          nextBlock.checked === true
-        ) {
-          cmdEditor.tx(
-            (tx) => {
-              tx.setNodeProps(nextSiblingPath, { checked: false }, splitRoot);
-            },
-            { merge: true, origin: 'list:split-task-reset' }
-          );
-        }
-        return result;
+        return next();
       }),
     ],
   }));
@@ -6376,6 +7721,15 @@ export const BasePageFlowPlugin =
       },
     },
     key: 'pageFlow',
+    schema: {
+      properties: {
+        keepLinesTogether: { kind: 'boolean' },
+        keepWithNext: { kind: 'boolean' },
+        pageBreakAfter: { kind: 'boolean' },
+        pageBreakBefore: { kind: 'boolean' },
+        widowControl: { kind: 'boolean' },
+      },
+    },
     options: {
       keepLinesTogether: false,
       keepWithNext: false,
@@ -6423,21 +7777,32 @@ export const BaseParagraphBorderPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => ({
-      clear: () =>
-        setBlockProps(editor, {
-          border: undefined,
-          paragraphBorder: undefined,
-        }),
+      clear: (opts?: BlockStyleTarget) =>
+        setBlockProps(
+          editor,
+          {
+            border: undefined,
+            paragraphBorder: undefined,
+          },
+          opts
+        ),
       clearBorder: () =>
         setBlockProps(editor, {
           border: undefined,
           paragraphBorder: undefined,
         }),
-      set: (border: ParagraphBorder | null | undefined) =>
-        setBlockProps(editor, {
-          paragraphBorder:
-            border == null ? undefined : normalizeParagraphBorder(border),
-        }),
+      set: (
+        border: ParagraphBorder | null | undefined,
+        opts?: BlockStyleTarget
+      ) =>
+        setBlockProps(
+          editor,
+          {
+            paragraphBorder:
+              border == null ? undefined : normalizeParagraphBorder(border),
+          },
+          opts
+        ),
       setBorder: (border: ParagraphBorder) =>
         setBlockProps(editor, {
           paragraphBorder: normalizeParagraphBorder(border),
@@ -6445,7 +7810,17 @@ export const BaseParagraphBorderPlugin =
     }),
     inject: {
       nodeProps: {
-        transformProps: ({ element }: { readonly element?: ElementNode }) => {
+        dependsOnPath: true,
+        dependsOnSiblings: true,
+        transformProps: ({
+          editor,
+          element,
+          path,
+        }: {
+          readonly editor?: Editor;
+          readonly element?: ElementNode;
+          readonly path?: Path;
+        }) => {
           if (!element) return undefined;
           const b = normalizeParagraphBorder(
             (element.paragraphBorder ?? element.border) as
@@ -6461,8 +7836,33 @@ export const BaseParagraphBorderPlugin =
           const color = b.color?.trim() || DEFAULT_PARAGRAPH_BORDER_COLOR;
           const stroke = `${width}px ${borderStyle} ${color}`;
           const style: Record<string, string> = {};
-          if (b.top) style.borderTop = stroke;
-          if (b.bottom) style.borderBottom = stroke;
+          const matches = (offset: number) => {
+            if (!editor || !path?.length) return false;
+            const index = (path.at(-1) ?? 0) + offset;
+            if (index < 0) return false;
+            const other = editor.read.node([...path.slice(0, -1), index]);
+            if (
+              !other ||
+              !isElementNode(other) ||
+              other.type !== element.type ||
+              (other.paragraphShading ?? other.shading) !==
+                (element.paragraphShading ?? element.shading)
+            ) {
+              return false;
+            }
+            const border = normalizeParagraphBorder(
+              (other.paragraphBorder ?? other.border) as
+                | ParagraphBorder
+                | undefined
+            );
+            return border && JSON.stringify(border) === JSON.stringify(b);
+          };
+          if (matches(-1)) {
+            style.marginTop = '0px';
+            if (b.between) style.borderTop = stroke;
+          } else if (b.top) style.borderTop = stroke;
+          if (matches(1)) style.marginBottom = '0px';
+          else if (b.bottom) style.borderBottom = stroke;
           if (b.left) style.borderLeft = stroke;
           if (b.right) style.borderRight = stroke;
           if (b.padding !== undefined) {
@@ -6486,11 +7886,15 @@ export const BaseParagraphShadingPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => ({
-      clear: () =>
-        setBlockProps(editor, {
-          paragraphShading: undefined,
-          shading: undefined,
-        }),
+      clear: (opts?: BlockStyleTarget) =>
+        setBlockProps(
+          editor,
+          {
+            paragraphShading: undefined,
+            shading: undefined,
+          },
+          opts
+        ),
       clearShading: () =>
         setBlockProps(editor, {
           paragraphShading: undefined,
@@ -6604,15 +8008,39 @@ export const BaseTextAlignPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => ({
-      clear: () =>
-        setBlockProps(editor, { align: undefined, textAlign: undefined }),
-      set: (align: string | undefined) =>
-        setBlockProps(editor, { textAlign: align }),
+      clear: (opts?: BlockStyleTarget) =>
+        setBlockProps(editor, { align: undefined, textAlign: undefined }, opts),
+      set: (align: string | undefined, opts?: BlockStyleTarget) =>
+        setBlockProps(editor, { textAlign: align }, opts),
       setAlign: (align: string | undefined) =>
         setBlockProps(editor, { textAlign: align }),
     }),
+    schema: ({
+      targetElementTypes,
+    }: {
+      targetElementTypes: readonly string[];
+    }) => ({
+      properties: {
+        textAlign: {
+          placement: 'element',
+          target: {
+            kind: 'types',
+            types: targetElementTypes,
+          },
+          typeChange: 'preserve-if-allowed',
+          value: {
+            kind: 'enum',
+            values: ['left', 'center', 'right', 'justify', 'start', 'end'],
+          },
+        },
+      },
+    }),
+    targetPlugins: ['paragraph', 'heading'],
     inject: {
+      isBlock: true,
       nodeProps: {
+        nodeKey: 'textAlign',
+        styleKey: 'textAlign',
         transformProps: ({ element }: { readonly element?: ElementNode }) => {
           if (!element) return undefined;
           const align =

@@ -10,6 +10,7 @@ import {
   isElementNode,
   isTextNode,
 } from '../../core';
+import { withParsedIds } from '../../core/element-ids';
 import {
   assertDetachedPlugins,
   assertOptionsObject,
@@ -731,20 +732,8 @@ export function serializeMarkdown(
   options?: MarkdownSerializeOptions
 ): string | MarkdownSerializeResult {
   if (options === undefined) {
-    const rawDoc = isLiveEditorLike(source)
-      ? (source.read.value() as EditorDocumentValue)
-      : normalizeStandaloneDocumentForSerialize(source);
-    const runtime = isLiveEditorLike(source)
-      ? buildEditorRuntime(source)
-      : getStandaloneMarkdownRuntime();
-    const res = serializeMarkdownWithRuntime(
-      runtime,
-      rawDoc,
-      { lossPolicy: 'allow' },
-      [],
-      { skipAssertDocument: true }
-    );
-    return res.ok ? res.data : '';
+    const result = serializeMarkdown(source, { lossPolicy: 'allow' });
+    return result.ok ? result.data : '';
   }
 
   assertOptionsObject('Markdown serialize', options);
@@ -930,6 +919,7 @@ const markdownDataTransferFormats = Object.freeze([
       return serializeMarkdownDataTransferSlice(runtime, ctx.slice);
     },
     mimeType: 'text/markdown',
+    scope: 'document',
     priority: 20,
   },
   {
@@ -971,6 +961,7 @@ const markdownDataTransferFormats = Object.freeze([
       );
     },
     mimeType: 'text/plain',
+    scope: 'document',
     priority: -10,
   },
 ]);
@@ -1062,7 +1053,12 @@ export const MarkdownPlugin = definePlugin({
         assertOptionsObject('Markdown parse', options, true);
         resolveLossPolicy(options?.lossPolicy);
         resolveTextParseLimits('Markdown', options?.limits);
-        return parseMarkdownDocumentWithRuntime(getRuntime(), source, options);
+        const parsed = parseMarkdownDocumentWithRuntime(
+          getRuntime(),
+          source,
+          options
+        );
+        return parsed.ok ? withParsedIds(editor, parsed) : parsed;
       },
       parseInline: (source: string, options?: MarkdownParsePolicy) => {
         assertOptionsObject('Markdown inline parse', options, true);

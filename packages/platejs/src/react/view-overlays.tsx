@@ -35,6 +35,11 @@ import {
   type MountedEditorHandle,
   type WidgetHoleInfo,
 } from '../dom';
+import {
+  buildRuntimeDecoratorPluginCtx,
+  readRuntimeItems,
+  invalidateRuntimeItems,
+} from '../dom/mount-decorators';
 import { toDOMPoint } from '../dom/reconciler';
 import { writeDOMSelectionPoints } from '../dom/selection-writes';
 import type { ExternalTextDecoration } from './external-text-host';
@@ -219,28 +224,6 @@ function formatCssStyleObject(
     .join(';');
 }
 
-function buildRuntimeDecoratorPluginCtx(
-  editor: Editor,
-  pluginKey: string | undefined
-): Record<string, unknown> {
-  if (!pluginKey) return {};
-  const entry = editor.kit.pluginsByKey.get(pluginKey);
-  if (!entry) return {};
-  try {
-    const inst = editor.plugin(entry.handle);
-    return {
-      api: inst.api,
-      options: inst.options,
-      plugin: entry.handle,
-      read: inst.read,
-      store: inst.store,
-      viewStore: inst.viewStore,
-    };
-  } catch {
-    return {};
-  }
-}
-
 function readMergedRuntimeLeafDecorations(
   editor: Editor,
   leaf: TextNode,
@@ -293,28 +276,13 @@ function readMergedRuntimeLeafDecorations(
             readonly entry: readonly [Descendant, Path];
           }) => readonly unknown[];
         };
-    const pluginCtx = buildRuntimeDecoratorPluginCtx(editor, entry.pluginKey);
-    const evalEntry = (
-      targetNode: Descendant,
-      targetPath: Path
-    ): readonly unknown[] | undefined => {
+    const evalEntry = (node: Descendant, targetPath: Path) => {
       try {
-        if (typeof dec === 'function') {
-          return dec(targetNode, targetPath, { ...pluginCtx, editor });
-        }
-        if (dec && typeof dec.read === 'function') {
-          return dec.read({
-            ...pluginCtx,
-            editor,
-            entry: [targetNode, targetPath],
-          });
-        }
+        return readRuntimeItems(editor, entry.pluginKey, dec, node, targetPath);
       } catch {
         return undefined;
       }
-      return undefined;
     };
-
     const rawBatches: Array<readonly unknown[]> = [];
     const leafRanges = evalEntry(leaf, path);
     if (Array.isArray(leafRanges) && leafRanges.length > 0) {
@@ -564,38 +532,45 @@ export function adaptRuntimeBlockDecorator(
   const hasRead = typeof dec === 'function' || typeof dec.read === 'function';
   if (!hasRead) return null;
   const adapted: StructuralDecorationSource = {
-    ...(typeof dec === 'object' && typeof dec.observe === 'function'
+    ...(typeof dec === 'object' && (dec.observe || dec.subscribe)
       ? {
-          observe: ({ editor, refresh }) =>
-            dec.observe?.({
+          observe: ({ editor, refresh }) => {
+            const invalidate = (opts?: unknown) => {
+              invalidateRuntimeItems(editor, decorate);
+              refresh(opts);
+            };
+            const cleanup = dec.observe?.({
               ...buildRuntimeDecoratorPluginCtx(editor, pluginKey),
               editor,
-              refresh,
-            }),
+              refresh: invalidate,
+            });
+            const unsubscribe = dec.subscribe?.(invalidate);
+            return () => {
+              cleanup?.();
+              unsubscribe?.();
+            };
+          },
         }
       : {}),
     read: ({ editor, entry }) => {
-      if (entry[1].length !== 1) return undefined;
-      const pluginCtx = buildRuntimeDecoratorPluginCtx(editor, pluginKey);
-      const items =
-        typeof dec === 'function'
-          ? dec(entry[0], entry[1], { ...pluginCtx, editor })
-          : dec.read?.({ ...pluginCtx, editor, entry });
-      if (!Array.isArray(items) || items.length === 0) return undefined;
+      const items = readRuntimeItems(
+        editor,
+        pluginKey,
+        decorate,
+        entry[0],
+        entry[1]
+      );
       const blockItems = items.filter(
         (item): item is StructuralDecorationItem =>
           Boolean(
             item &&
             typeof item === 'object' &&
-            item.block === true &&
-            (item.kind === 'replace' || item.kind === 'widget')
+            'kind' in item &&
+            (item.kind === 'widget' || item.kind === 'replace')
           )
       );
       return blockItems.length > 0 ? blockItems : undefined;
     },
-    ...(typeof dec === 'object' && typeof dec.subscribe === 'function'
-      ? { subscribe: dec.subscribe }
-      : {}),
   };
   if (!byPlugin) {
     byPlugin = new Map();

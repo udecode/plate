@@ -1,12 +1,19 @@
-import { pathEquals, pathIsAncestor } from './clone';
+import { pathEquals, pathIsAncestor, pathStartsWith } from './clone';
 import type { Path, Point, Selection, Step } from './types';
 
-function hasPathPrefix(path: Path, prefix: Path): boolean {
-  if (path.length <= prefix.length) return false;
-  for (let i = 0; i < prefix.length; i += 1) {
-    if (path[i] !== prefix[i]) return false;
+function shiftSibling(path: Path, at: Path, delta: -1 | 1): Path {
+  if (!at.length) return path;
+  const parent = at.slice(0, -1);
+  const depth = parent.length;
+  if (
+    !pathIsAncestor(parent, path) ||
+    !(delta < 0 ? path[depth] > at[depth] : path[depth] >= at[depth])
+  ) {
+    return path;
   }
-  return true;
+  const next = path.slice();
+  next[depth] += delta;
+  return next;
 }
 
 /** Maps a node path forward across a canonical Step, or null if removed/invalidated. */
@@ -26,7 +33,7 @@ export function mapPath(path: Path, step: Step, root?: string): Path | null {
       if (step.root !== root) return path;
       if (!Number.isSafeInteger(step.index) || step.index < 0) return path;
       const pLen = step.path.length;
-      if (!hasPathPrefix(path, step.path)) return path;
+      if (!pathIsAncestor(step.path, path)) return path;
       const idx = path[pLen];
       const removedLen = step.removed.length;
       const insertLen = step.insert.length;
@@ -41,67 +48,20 @@ export function mapPath(path: Path, step: Step, root?: string): Path | null {
 
     case 'moveNode': {
       // Moved node or its descendants follow the move directly (including cross-root moves).
-      if (step.fromRoot === root) {
-        if (pathEquals(path, step.from)) {
-          return step.to.slice();
-        }
-        if (pathIsAncestor(step.from, path)) {
-          return [...step.to, ...path.slice(step.from.length)];
-        }
+      if (step.fromRoot === root && pathStartsWith(path, step.from)) {
+        return path.length === step.from.length
+          ? step.to.slice()
+          : [...step.to, ...path.slice(step.from.length)];
       }
 
-      // Decompose remaining paths into (1) removal at fromRoot/from then (2) insertion at toRoot/to.
-      let cur: Path = path;
-      if (step.fromRoot === root && step.from.length > 0) {
-        const fp = step.from.slice(0, -1);
-        const fromIdx = step.from[fp.length];
-        if (hasPathPrefix(cur, fp) && cur[fp.length] > fromIdx) {
-          const next = cur.slice();
-          next[fp.length] -= 1;
-          cur = next;
-        }
-      }
-      if (step.toRoot === root && step.to.length > 0) {
-        const tp = step.to.slice(0, -1);
-        const toIdx = step.to[tp.length];
-        if (hasPathPrefix(cur, tp) && cur[tp.length] >= toIdx) {
-          const next = cur.slice();
-          next[tp.length] += 1;
-          cur = next;
-        }
-      }
-      return cur;
+      const afterRemoval =
+        step.fromRoot === root ? shiftSibling(path, step.from, -1) : path;
+      return step.toRoot === root
+        ? shiftSibling(afterRemoval, step.to, 1)
+        : afterRemoval;
     }
 
-    case 'splitNode': {
-      if (step.root !== root) return path;
-      if (!Number.isSafeInteger(step.position) || step.position < 0) {
-        return path;
-      }
-      const parentLen = step.path.length - 1;
-      if (parentLen < 0 || path.length <= parentLen) return path;
-      for (let i = 0; i < parentLen; i += 1) {
-        if (path[i] !== step.path[i]) return path;
-      }
-      const splitIdx = step.path[parentLen];
-      const curIdx = path[parentLen];
-      if (curIdx > splitIdx) {
-        const next = path.slice();
-        next[parentLen] = curIdx + 1;
-        return next;
-      }
-      if (curIdx === splitIdx && path.length > step.path.length) {
-        const childIdx = path[step.path.length];
-        if (childIdx >= step.position) {
-          const next = path.slice();
-          next[parentLen] = splitIdx + 1;
-          next[step.path.length] = childIdx - step.position;
-          return next;
-        }
-      }
-      return path;
-    }
-
+    case 'splitNode':
     case 'joinNodes': {
       if (step.root !== root) return path;
       if (!Number.isSafeInteger(step.position) || step.position < 0) {
@@ -112,22 +72,23 @@ export function mapPath(path: Path, step: Step, root?: string): Path | null {
       for (let i = 0; i < parentLen; i += 1) {
         if (path[i] !== step.path[i]) return path;
       }
-      const joinIdx = step.path[parentLen];
-      const curIdx = path[parentLen];
-      if (curIdx > joinIdx) {
-        const next = path.slice();
-        next[parentLen] = curIdx - 1;
-        return next;
+      const split = step.kind === 'splitNode';
+      const index = step.path[parentLen];
+      const current = path[parentLen];
+      const sameNode = current === index;
+      const shifts =
+        current > index ||
+        (sameNode &&
+          (!split ||
+            (path.length > step.path.length &&
+              path[step.path.length] >= step.position)));
+      if (!shifts) return path;
+      const next = path.slice();
+      next[parentLen] += split ? 1 : -1;
+      if (sameNode && next.length > step.path.length) {
+        next[step.path.length] += split ? -step.position : step.position;
       }
-      if (curIdx === joinIdx) {
-        const next = path.slice();
-        next[parentLen] = joinIdx - 1;
-        if (next.length > step.path.length) {
-          next[step.path.length] += step.position;
-        }
-        return next;
-      }
-      return path;
+      return next;
     }
 
     default: {
@@ -136,8 +97,7 @@ export function mapPath(path: Path, step: Step, root?: string): Path | null {
   }
 }
 
-/** Maps a document Point forward across a canonical Step, or null if removed. */
-function normalizeMappedRoot(root: unknown): string | undefined {
+export function normalizeMappedRoot(root: unknown): string | undefined {
   return typeof root === 'string' && root.length > 0 && root !== 'main'
     ? root
     : undefined;
@@ -153,6 +113,18 @@ function withMappedPointRoot(point: Point, root: string | undefined): Point {
     : { offset: point.offset, path: point.path };
 }
 
+export function mapSpliceOffset(
+  offset: number,
+  at: number,
+  removed: number,
+  inserted: number,
+  assoc: -1 | 1 = 1
+): number {
+  if (assoc === -1 ? offset <= at : offset < at) return offset;
+  if (offset >= at + removed) return offset - removed + inserted;
+  return assoc === -1 ? at : at + inserted;
+}
+
 /** Maps a document point across a single transformation step. */
 export function mapPoint(
   point: Point,
@@ -165,53 +137,40 @@ export function mapPoint(
   if (step.kind === 'spliceText') {
     if (step.root !== root || !pathEquals(point.path, step.path)) return point;
     if (!Number.isSafeInteger(step.offset) || step.offset < 0) return point;
-    const remLen = step.removed.length;
-    const insLen = step.insert.length;
-    if (
-      assoc === -1 ? point.offset <= step.offset : point.offset < step.offset
-    ) {
-      return point;
-    }
-    if (point.offset >= step.offset + remLen) {
-      const nextOffset = point.offset - remLen + insLen;
-      return nextOffset === point.offset
-        ? point
-        : { offset: nextOffset, path: point.path, ...rootProp };
-    }
-    const nextOffset = assoc === -1 ? step.offset : step.offset + insLen;
+    const nextOffset = mapSpliceOffset(
+      point.offset,
+      step.offset,
+      step.removed.length,
+      step.insert.length,
+      assoc
+    );
     return nextOffset === point.offset
       ? point
       : { offset: nextOffset, path: point.path, ...rootProp };
   }
 
   if (
-    step.kind === 'splitNode' &&
+    (step.kind === 'splitNode' || step.kind === 'joinNodes') &&
     step.root === root &&
     pathEquals(point.path, step.path)
   ) {
     if (!Number.isSafeInteger(step.position) || step.position < 0) return point;
-    if (point.offset > step.position) {
-      const nextPath = point.path.slice();
-      nextPath[nextPath.length - 1] += 1;
-      return {
-        offset: point.offset - step.position,
-        path: nextPath,
-        ...rootProp,
-      };
+    const split = step.kind === 'splitNode';
+    if (
+      split &&
+      !(
+        point.offset > step.position ||
+        (assoc === 1 && point.offset === step.position)
+      )
+    ) {
+      return point;
     }
-    return point;
-  }
-
-  if (
-    step.kind === 'joinNodes' &&
-    step.root === root &&
-    pathEquals(point.path, step.path)
-  ) {
-    if (!Number.isSafeInteger(step.position) || step.position < 0) return point;
     const nextPath = point.path.slice();
-    nextPath[nextPath.length - 1] -= 1;
+    nextPath[nextPath.length - 1] += split ? 1 : -1;
     return {
-      offset: point.offset + step.position,
+      offset: split
+        ? point.offset - step.position
+        : point.offset + step.position,
       path: nextPath,
       ...rootProp,
     };
@@ -223,12 +182,16 @@ export function mapPoint(
   return { offset: point.offset, path: nextPath, ...rootProp };
 }
 
-function isCrossRootMovedPath(path: Path, step: Step, root?: string): boolean {
+export function isCrossRootMovedPath(
+  path: Path,
+  step: Step,
+  root?: string
+): boolean {
   return (
     step.kind === 'moveNode' &&
     step.fromRoot === root &&
     step.fromRoot !== step.toRoot &&
-    (pathEquals(path, step.from) || pathIsAncestor(step.from, path))
+    pathStartsWith(path, step.from)
   );
 }
 
@@ -270,13 +233,12 @@ export function mapSelection(
     const anchor = mapPoint(selection.anchor, step, selection.root, assoc);
     const focus = mapPoint(selection.focus, step, selection.root, assoc);
     if (!anchor || !focus) return null;
-    const nextRoot =
-      anchorMovedCross && focusMovedCross && step.kind === 'moveNode'
-        ? normalizeMappedRoot(step.toRoot)
-        : anchorMovedCross !== focusMovedCross
-          ? null
-          : normalizeMappedRoot(selection.root);
-    if (nextRoot === null) return null;
+    if (anchorMovedCross !== focusMovedCross) return null;
+    const nextRoot = normalizeMappedRoot(
+      anchorMovedCross && step.kind === 'moveNode'
+        ? step.toRoot
+        : selection.root
+    );
     const syncedAnchor = withMappedPointRoot(anchor, nextRoot);
     const syncedFocus = withMappedPointRoot(focus, nextRoot);
     if (
@@ -299,13 +261,11 @@ export function mapSelection(
     for (const r of selection.ranges) {
       const anchor = mapPoint(r.anchor, step, selection.root, assoc);
       const focus = mapPoint(r.focus, step, selection.root, assoc);
-      if (anchor && focus) {
-        if (anchor !== r.anchor || focus !== r.focus) changed = true;
-        ranges.push(
-          anchor === r.anchor && focus === r.focus ? r : { anchor, focus }
-        );
+      if (anchor === r.anchor && focus === r.focus && anchor && focus) {
+        ranges.push(r);
       } else {
         changed = true;
+        if (anchor && focus) ranges.push({ anchor, focus });
       }
     }
     if (ranges.length === 0) return null;
@@ -322,12 +282,8 @@ export function mapSelection(
     const mappedPaths: Path[] = [];
     for (const p of selection.paths) {
       const nextP = mapPath(p, step, selection.root ?? undefined);
-      if (nextP) {
-        if (nextP !== p) changed = true;
-        mappedPaths.push(nextP);
-      } else {
-        changed = true;
-      }
+      if (!nextP || nextP !== p) changed = true;
+      if (nextP) mappedPaths.push(nextP);
     }
     if (mappedPaths.length === 0) return null;
     return changed ? { ...selection, paths: mappedPaths } : selection;
@@ -367,116 +323,59 @@ export function transformSpliceInterval(
   const bStart = bOffset;
   const bEnd = bOffset + bRemove;
 
-  // 1. b strictly before a (or touching at boundary with b first)
+  const splice = (
+    offset: number,
+    removeCount: number,
+    insertCount = aInsert,
+    removedOffset = baseRemovedOffset
+  ): SpliceIntervalOp => ({ insertCount, offset, removeCount, removedOffset });
+
   if (
     bEnd < aStart ||
     (bEnd === aStart &&
       (bRemove > 0 || aRemove > 0 || (bRemove === 0 && !aWinsTie)))
   ) {
-    return [
-      {
-        insertCount: aInsert,
-        offset: aStart - bRemove + bInsert,
-        removeCount: aRemove,
-        removedOffset: baseRemovedOffset,
-      },
-    ];
+    return [splice(aStart - bRemove + bInsert, aRemove)];
   }
-
-  // 2. a strictly before b (or touching at boundary with a first)
   if (
     aEnd < bStart ||
     (aEnd === bStart &&
       (aRemove > 0 || bRemove > 0 || (aRemove === 0 && aWinsTie)))
   ) {
-    return [
-      {
-        insertCount: aInsert,
-        offset: aStart,
-        removeCount: aRemove,
-        removedOffset: baseRemovedOffset,
-      },
-    ];
+    return [splice(aStart, aRemove)];
   }
 
-  // 3. a contained within b (bStart <= aStart && aEnd <= bEnd)
   if (aStart >= bStart && aEnd <= bEnd) {
-    if (aInsert === 0) return [];
-    return [
-      {
-        insertCount: aInsert,
-        offset: aWinsTie ? bStart : bStart + bInsert,
-        removeCount: 0,
-        removedOffset: baseRemovedOffset,
-      },
-    ];
+    return aInsert === 0
+      ? []
+      : [splice(aWinsTie ? bStart : bStart + bInsert, 0)];
   }
 
-  // 4. a strictly contains b (aStart <= bStart && aEnd >= bEnd, strictly wider)
+  const rightRemovedOffset = baseRemovedOffset + (bEnd - aStart);
   if (aStart <= bStart && aEnd >= bEnd) {
     const leftLen = bStart - aStart;
     const rightLen = aEnd - bEnd;
-    const rightRemovedOffset = baseRemovedOffset + (bEnd - aStart);
     const ops: SpliceIntervalOp[] = [];
-    if (aWinsTie) {
-      if (leftLen > 0 || aInsert > 0) {
-        ops.push({
-          insertCount: aInsert,
-          offset: aStart,
-          removeCount: leftLen,
-          removedOffset: baseRemovedOffset,
-        });
-      }
-      if (rightLen > 0) {
-        ops.push({
-          insertCount: 0,
-          offset: aStart + aInsert + bInsert,
-          removeCount: rightLen,
-          removedOffset: rightRemovedOffset,
-        });
-      }
-    } else {
-      if (leftLen > 0) {
-        ops.push({
-          insertCount: 0,
-          offset: aStart,
-          removeCount: leftLen,
-          removedOffset: baseRemovedOffset,
-        });
-      }
-      if (rightLen > 0 || aInsert > 0) {
-        ops.push({
-          insertCount: aInsert,
-          offset: aStart + bInsert,
-          removeCount: rightLen,
-          removedOffset: rightRemovedOffset,
-        });
-      }
+    const leftInsert = aWinsTie ? aInsert : 0;
+    const rightInsert = aWinsTie ? 0 : aInsert;
+    if (leftLen > 0 || leftInsert > 0) {
+      ops.push(splice(aStart, leftLen, leftInsert));
+    }
+    if (rightLen > 0 || rightInsert > 0) {
+      ops.push(
+        splice(
+          aStart + leftInsert + bInsert,
+          rightLen,
+          rightInsert,
+          rightRemovedOffset
+        )
+      );
     }
     return ops;
   }
-
-  // 5. Partial overlap: a starts left of b (aStart < bStart < aEnd < bEnd)
-  if (aStart < bStart) {
-    return [
-      {
-        insertCount: aInsert,
-        offset: aStart,
-        removeCount: bStart - aStart,
-        removedOffset: baseRemovedOffset,
-      },
-    ];
-  }
-
-  // 6. Partial overlap: a starts inside b (bStart < aStart < bEnd < aEnd)
-  return [
-    {
-      insertCount: aInsert,
-      offset: bStart + bInsert,
-      removeCount: aEnd - bEnd,
-      removedOffset: baseRemovedOffset + (bEnd - aStart),
-    },
-  ];
+  return aStart < bStart
+    ? [splice(aStart, bStart - aStart)]
+    : [splice(bStart + bInsert, aEnd - bEnd, aInsert, rightRemovedOffset)];
 }
 
 /** Transforms a concurrent text splice against another preserving TP-1 convergence. */

@@ -215,11 +215,11 @@ export class XmlStreamParser {
     }
 
     const stack: SaxesTagNS[] = [];
-    const baseNs: Record<string, string> = {
+    const baseNs: Record<string, string> = Object.assign(Object.create(null), {
       '': '',
       xml: XML_NS,
       xmlns: XMLNS_NS,
-    };
+    });
     let sawRoot = false;
     let sawContentBeforeDecl = false;
 
@@ -537,7 +537,7 @@ export class XmlStreamParser {
       let copiedNs = false;
       const ensureNsCopy = () => {
         if (!copiedNs) {
-          ns = { ...parentNs };
+          ns = Object.assign(Object.create(null), parentNs);
           copiedNs = true;
         }
       };
@@ -582,7 +582,7 @@ export class XmlStreamParser {
         return;
       }
 
-      const attributes: Record<string, SaxesAttributeNS> = {};
+      const attributes: Record<string, SaxesAttributeNS> = Object.create(null);
       const seenExpandedAttrs = new Set<string>();
       for (const attr of rawAttrs) {
         if (attr.name === 'xmlns') {

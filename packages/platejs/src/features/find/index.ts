@@ -1,4 +1,17 @@
 import {
+  type CapabilitySlot,
+  type Commit,
+  type StateStore,
+  type Transaction,
+  type DocumentValue,
+  type Step,
+  type NodeKey,
+  NodeApi,
+  getNodeAt,
+  createPortToken,
+  HOOK_INTERCEPT_TX,
+  LockPolicyPort,
+  mapPoint,
   definePlugin,
   type Descendant,
   type Editor,
@@ -13,9 +26,9 @@ import {
   SelectionApi,
 } from '../../core';
 import {
+  assertSafeSearchRegex,
   expandSearchReplacement,
   findTextMatches,
-  replaceAllMatches,
 } from '../../search';
 
 /** Query matching options for literal, whole-word, or regular-expression search. */
@@ -86,207 +99,10 @@ function comparePoints(
   return p !== 0 ? p : a.offset - b.offset;
 }
 
-function toCorePoint(
-  point: Readonly<{ offset: number; path: Path; root?: RootKey }>
-): Point {
-  return typeof point.root === 'string'
-    ? { offset: point.offset, path: point.path, root: point.root }
-    : { offset: point.offset, path: point.path };
-}
-
 function normalizeRootKey(root?: RootKey | null): string | undefined {
   return typeof root === 'string' && root.length > 0 && root !== 'main'
     ? root
     : undefined;
-}
-
-function collectSearchRoots(
-  editor: Editor
-): ReadonlyArray<readonly [string | undefined, readonly Descendant[]]> {
-  const out: Array<readonly [string | undefined, readonly Descendant[]]> = [
-    [undefined, editor.read.children('main')],
-  ];
-  const seen = new Set<string>(['main']);
-  const namedRoots =
-    typeof editor.read.roots === 'function' ? editor.read.roots() : [];
-  for (const entry of namedRoots) {
-    const rootName = entry?.root;
-    if (!rootName || seen.has(rootName)) continue;
-    seen.add(rootName);
-    const nodes = editor.read.children(rootName);
-    if (nodes && nodes.length > 0) {
-      out.push([rootName, nodes]);
-    }
-  }
-  return out;
-}
-
-function tagPointWithRoot(point: Point, root: string | undefined): Point {
-  return root !== undefined
-    ? Object.freeze({ offset: point.offset, path: point.path, root })
-    : Object.freeze({ offset: point.offset, path: point.path });
-}
-
-function computeRootMatches(
-  nodes: readonly Descendant[],
-  query: string,
-  options: FindOptions,
-  root?: string,
-  startIndex = 0
-): { readonly error: Error | null; readonly matches: readonly FindMatch[] } {
-  if (!query) return { error: null, matches: [] };
-  const normRoot = normalizeRootKey(root);
-  try {
-    const raw = findTextMatches(nodes, query, {
-      caseSensitive: options.caseSensitive,
-      regexp: options.regexp,
-      wholeWord: options.wholeWord,
-    });
-    return {
-      error: null,
-      matches: Object.freeze(
-        raw.map((m, idx) => {
-          const anchor = tagPointWithRoot(m.anchor, normRoot);
-          const focus = tagPointWithRoot(m.focus, normRoot);
-          return Object.freeze({
-            id: `find:${startIndex + idx}`,
-            range: Object.freeze(
-              normRoot !== undefined
-                ? { anchor, focus, root: normRoot }
-                : { anchor, focus }
-            ),
-          });
-        })
-      ),
-    };
-  } catch (error) {
-    return {
-      error: error instanceof Error ? error : new Error(String(error)),
-      matches: [],
-    };
-  }
-}
-
-interface ChildRootRef {
-  readonly ownerPath: Path;
-  readonly rootName: string;
-}
-
-function collectChildRootRefs(
-  nodes: readonly Descendant[],
-  prefix: Path = [],
-  out: ChildRootRef[] = []
-): readonly ChildRootRef[] {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (!isElementNode(node)) continue;
-    const path: Path = [...prefix, i];
-    const rec = node as Readonly<Record<string, unknown>>;
-    for (const field of ['childRoots', 'contentRoots'] as const) {
-      const map = rec[field];
-      if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
-      for (const value of Object.values(map as Record<string, unknown>)) {
-        if (typeof value === 'string' && value.length > 0 && value !== 'main') {
-          out.push({ ownerPath: path, rootName: value });
-        }
-      }
-    }
-    if (node.children.length > 0) {
-      collectChildRootRefs(node.children, path, out);
-    }
-  }
-  return out;
-}
-
-function computeAllRootMatches(
-  editor: Editor,
-  query: string,
-  options: FindOptions
-): { readonly error: Error | null; readonly matches: readonly FindMatch[] } {
-  if (!query) return { error: null, matches: [] };
-  const allMatches: FindMatch[] = [];
-  const visited = new Set<string>(['main']);
-
-  const scanRoot = (
-    rootName: string | undefined,
-    nodes: readonly Descendant[]
-  ): Error | null => {
-    const normRoot = normalizeRootKey(rootName);
-    let raw: ReturnType<typeof findTextMatches>;
-    try {
-      raw = findTextMatches(nodes, query, {
-        caseSensitive: options.caseSensitive,
-        regexp: options.regexp,
-        wholeWord: options.wholeWord,
-      });
-    } catch (error) {
-      return error instanceof Error ? error : new Error(String(error));
-    }
-
-    const emitMatch = (m: (typeof raw)[number]): void => {
-      const anchor = tagPointWithRoot(m.anchor, normRoot);
-      const focus = tagPointWithRoot(m.focus, normRoot);
-      allMatches.push(
-        Object.freeze({
-          id: `find:${allMatches.length}`,
-          range: Object.freeze(
-            normRoot !== undefined
-              ? { anchor, focus, root: normRoot }
-              : { anchor, focus }
-          ),
-        })
-      );
-    };
-
-    const childRefs = collectChildRootRefs(nodes);
-    let matchIdx = 0;
-
-    for (const ref of childRefs) {
-      while (matchIdx < raw.length) {
-        const mPath = raw[matchIdx].anchor.path;
-        if (
-          comparePaths(mPath, ref.ownerPath) > 0 &&
-          !pathStartsWith(mPath, ref.ownerPath)
-        ) {
-          break;
-        }
-        emitMatch(raw[matchIdx]);
-        matchIdx += 1;
-      }
-      if (visited.has(ref.rootName)) continue;
-      visited.add(ref.rootName);
-      const childNodes = editor.read.children(ref.rootName);
-      if (childNodes && childNodes.length > 0) {
-        const err = scanRoot(ref.rootName, childNodes);
-        if (err) return err;
-      }
-    }
-
-    while (matchIdx < raw.length) {
-      emitMatch(raw[matchIdx]);
-      matchIdx += 1;
-    }
-
-    return null;
-  };
-
-  const mainErr = scanRoot(undefined, editor.read.children('main'));
-  if (mainErr) return { error: mainErr, matches: [] };
-
-  const namedRoots =
-    typeof editor.read.roots === 'function' ? editor.read.roots() : [];
-  for (const entry of namedRoots) {
-    const rootName = entry?.root;
-    if (!rootName || visited.has(rootName)) continue;
-    visited.add(rootName);
-    const nodes = editor.read.children(rootName);
-    if (nodes && nodes.length > 0) {
-      const err = scanRoot(rootName, nodes);
-      if (err) return { error: err, matches: [] };
-    }
-  }
-
-  return { error: null, matches: Object.freeze(allMatches) };
 }
 
 type MatchVisibility =
@@ -478,540 +294,709 @@ function revealActiveMatch(editor: Editor, match: FindMatch | null): void {
   }
 }
 
-interface FindMatchCacheEntry {
-  readonly caseSensitive: boolean;
-  readonly matches: readonly FindMatch[];
-  readonly query: string;
-  readonly regexp: boolean;
-  readonly root: string | undefined;
-  readonly wholeWord: boolean;
-}
+type Query = Required<FindOptions>;
+type Hit = {
+  range: Range;
+  text: string;
+  groups?: ReadonlyArray<string | undefined>;
+  namedGroups?: Readonly<Record<string, string | undefined>>;
+};
+type Result = Hit & { key: NodeKey; match: FindMatch };
+type Scan = { hits: Result[]; index: number };
 
-const findMatchCache = new WeakMap<
-  readonly Descendant[],
-  FindMatchCacheEntry
->();
-
-function readCachedRootFindMatches(
-  children: readonly Descendant[],
-  root: string | undefined,
-  query: string,
-  caseSensitive: boolean,
-  regexp: boolean,
-  wholeWord: boolean
-): readonly FindMatch[] {
-  if (!query) return [];
-  const normRoot = normalizeRootKey(root);
-  const cached = findMatchCache.get(children);
-  if (
-    cached &&
-    cached.root === normRoot &&
-    cached.query === query &&
-    cached.caseSensitive === caseSensitive &&
-    cached.regexp === regexp &&
-    cached.wholeWord === wholeWord
-  ) {
-    return cached.matches;
+const word = String.raw`[\p{L}\p{N}\p{M}_]`;
+function pattern(options: Query) {
+  const { query, caseSensitive, regexp, wholeWord } = options;
+  let flags = caseSensitive ? 'g' : 'gi';
+  let source = query;
+  if (regexp) {
+    // Use the shared pattern safety check before compiling boundary assertions.
+    assertSafeSearchRegex(query);
+    try {
+      ({ source } = new RegExp(query, 'u'));
+      flags += 'u';
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  } else {
+    flags += 'u';
+    source = query.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   }
-  const { matches } = computeRootMatches(
-    children,
-    query,
-    {
-      caseSensitive,
-      regexp,
-      wholeWord,
-    },
-    normRoot
-  );
-  findMatchCache.set(children, {
-    caseSensitive,
-    matches,
-    query,
-    regexp,
-    root: normRoot,
-    wholeWord,
-  });
-  return matches;
+  if (wholeWord) {
+    const edge = flags.includes('u') ? word : '[a-zA-Z0-9_]';
+    // Symbol edges need no boundary on their side of the match.
+    source = `(?:(?<!${edge})|(?!${edge}))(?:${source})(?:(?!${edge})|(?<!${
+      edge
+    }))`;
+  }
+  return new RegExp(source, flags);
 }
 
-/** Headless plugin providing multi-root find, match navigation, and replace commands. */
-export const BaseFindPlugin = definePlugin({
-  api: ({ editor, state }) => {
-    const readMatches = (filterRoot?: RootKey): readonly FindMatch[] => {
-      const query = state.get('query');
-      if (!query) return [];
-      const all = computeAllRootMatches(editor, query, {
-        caseSensitive: state.get('caseSensitive'),
-        regexp: state.get('regexp'),
-        wholeWord: state.get('wholeWord'),
-      }).matches;
-      if (filterRoot === undefined) return all;
-      const targetRoot = normalizeRootKey(filterRoot);
-      return all.filter(
-        (m) => normalizeRootKey(SelectionApi.root(m.range)) === targetRoot
-      );
-    };
-
-    const syncMatchSelection = (
-      matches: readonly FindMatch[],
-      nextIndex: number,
-      reveal = false
-    ) => {
-      const bounded =
-        matches.length === 0
-          ? -1
-          : ((nextIndex % matches.length) + matches.length) % matches.length;
-      const active = bounded >= 0 ? matches[bounded] : null;
-      state.set('activeIndex', bounded);
-      state.set('activeMatch', active);
-      state.set('count', matches.length);
-      if (reveal && active) {
-        revealActiveMatch(editor, active);
+function scanBlock(
+  editor: Editor,
+  block: Descendant,
+  at: Path | undefined,
+  re: RegExp
+): Hit[] {
+  const matches: RegExpExecArray[] = [];
+  const ranges = NodeApi.findTextRanges(
+    block,
+    (text) => {
+      const found = [];
+      for (const m of text.matchAll(re)) {
+        if (!m[0]) continue;
+        matches.push(m);
+        found.push({ start: m.index, end: m.index + m[0].length });
       }
-    };
-
-    return {
-      find: (query: string, opts?: FindOptions) => {
-        const out: Array<{
-          readonly anchor: Point;
-          readonly focus: Point;
-          readonly text: string;
-        }> = [];
-        for (const [rootName, nodes] of collectSearchRoots(editor)) {
-          const hits = findTextMatches(nodes, query, {
-            caseSensitive: opts?.caseSensitive,
-            regexp: opts?.regexp,
-            wholeWord: opts?.wholeWord,
-          });
-          for (const h of hits) {
-            out.push({
-              anchor: tagPointWithRoot(h.anchor, rootName),
-              focus: tagPointWithRoot(h.focus, rootName),
-              text: h.text,
-            });
-          }
-        }
-        return out;
-      },
-      getQuery: (): string => state.get('query'),
-      matchAt: (
-        point: Readonly<{ offset: number; path: Path; root?: RootKey }>
-      ): FindMatchLocation | null => {
-        const list = readMatches();
-        const ptRoot = normalizeRootKey(point.root);
-        for (let i = 0; i < list.length; i += 1) {
-          const match = list[i];
-          if (normalizeRootKey(SelectionApi.root(match.range)) !== ptRoot) {
-            continue;
-          }
-          if (
-            comparePoints(point, match.range.anchor) >= 0 &&
-            comparePoints(point, match.range.focus) <= 0
-          ) {
-            return { index: i, match };
-          }
-        }
-        return null;
-      },
-      matches: (options?: Readonly<{ root?: RootKey }>): readonly FindMatch[] =>
-        readMatches(options?.root),
-      move: (delta: -1 | 1): void => {
-        const list = readMatches();
-        if (list.length === 0) {
-          syncMatchSelection(list, -1);
-          return;
-        }
-        const cur = state.get('activeIndex');
-        const next = cur < 0 ? (delta > 0 ? 0 : list.length - 1) : cur + delta;
-        const bounded = ((next % list.length) + list.length) % list.length;
-        const visibleIdx = skipHiddenMatchIndex(editor, list, bounded, delta);
-        syncMatchSelection(list, visibleIdx, true);
-      },
-      search: (query: string, options?: FindOptions): void => {
-        const caseSensitive = Boolean(options?.caseSensitive);
-        const regexp = Boolean(options?.regexp);
-        const wholeWord = Boolean(options?.wholeWord);
-        const { error, matches } = computeAllRootMatches(editor, query, {
-          caseSensitive,
-          regexp,
-          wholeWord,
-        });
-        state.set('query', query);
-        state.set('caseSensitive', caseSensitive);
-        state.set('regexp', regexp);
-        state.set('wholeWord', wholeWord);
-        state.set('error', error);
-        state.set('version', state.get('version') + 1);
-        const initialIdx = pickFirstVisibleMatchBelowViewportTop(
-          editor,
-          matches
-        );
-        syncMatchSelection(matches, initialIdx, true);
-      },
-      setActiveIndex: (index: number): boolean => {
-        const list = readMatches();
-        if (!Number.isInteger(index) || index < 0 || index >= list.length) {
-          return false;
-        }
-        syncMatchSelection(list, index, true);
-        return true;
-      },
-    };
-  },
-  commands: ({ editor, state }) => ({
-    replace: (replacement: string, options?: FindReplaceOptions): boolean => {
-      const match = state.get('activeMatch');
-      if (!match) return false;
-      const query = state.get('query');
-      const searchOpts: FindOptions = {
-        caseSensitive: Boolean(state.get('caseSensitive')),
-        regexp: Boolean(state.get('regexp')),
-        wholeWord: Boolean(state.get('wholeWord')),
-      };
-      const matchRoot = normalizeRootKey(SelectionApi.root(match.range));
-      const targetRoot = matchRoot ?? 'main';
-      const len = match.range.focus.offset - match.range.anchor.offset;
-      const leaf = editor.read.node(match.range.anchor.path, targetRoot);
-      const matchedText =
-        leaf && isTextNode(leaf)
-          ? leaf.text.slice(
-              match.range.anchor.offset,
-              match.range.anchor.offset + len
-            )
-          : '';
-      let groups: ReadonlyArray<string | undefined> | undefined;
-      let namedGroups: Readonly<Record<string, string | undefined>> | undefined;
-      if (searchOpts.regexp && options?.expandCaptures && query) {
-        try {
-          const re = new RegExp(query, searchOpts.caseSensitive ? 'u' : 'iu');
-          const m = re.exec(matchedText);
-          if (m) {
-            if (m.length > 1) groups = m.slice(1);
-            if (m.groups) namedGroups = m.groups;
-          }
-        } catch {
-          // ignore invalid regex
-        }
-      }
-      const nextText = expandSearchReplacement(
-        { groups, namedGroups, text: matchedText },
-        replacement,
-        {
-          expandCaptures: options?.expandCaptures,
-          preserveCase: options?.preserveCase,
-          regexp: searchOpts.regexp,
-        }
-      );
-
-      const advanceSkipped = () => {
-        const { matches } = computeAllRootMatches(editor, query, searchOpts);
-        if (matches.length === 0) return;
-        const prevIdx = state.get('activeIndex');
-        const nextIdx = (Math.max(0, prevIdx) + 1) % matches.length;
-        state.set('activeIndex', nextIdx);
-        state.set('activeMatch', matches[nextIdx]);
-        state.set('count', matches.length);
-        state.set('version', state.get('version') + 1);
-      };
-
-      if (nextText === matchedText) {
-        advanceSkipped();
-        return false;
-      }
-
-      const commit = editor.tx(
-        (tx) => {
-          if (len > 0) {
-            tx.deleteText(
-              match.range.anchor.path,
-              match.range.anchor.offset,
-              len,
-              targetRoot
-            );
-          }
-          if (nextText.length > 0) {
-            tx.insertText(
-              match.range.anchor.path,
-              match.range.anchor.offset,
-              nextText,
-              targetRoot
-            );
-          }
-        },
-        { merge: false, origin: 'find:replace' }
-      );
-      if (!commit) {
-        advanceSkipped();
-        return false;
-      }
-      const { matches } = computeAllRootMatches(editor, query, searchOpts);
-      const afterOffset = match.range.anchor.offset + nextText.length;
-      const comparePoint = (
-        aRoot: string | undefined,
-        aPath: Path,
-        aOff: number,
-        bRoot: string | undefined,
-        bPath: Path,
-        bOff: number
-      ): number => {
-        const ra = aRoot ?? 'main';
-        const rb = bRoot ?? 'main';
-        if (ra !== rb) {
-          if (ra === 'main') return -1;
-          if (rb === 'main') return 1;
-          return ra < rb ? -1 : 1;
-        }
-        const pCmp = comparePaths(aPath, bPath);
-        return pCmp !== 0 ? pCmp : aOff - bOff;
-      };
-      let nextIdx = -1;
-      if (matches.length > 0) {
-        nextIdx = matches.findIndex((m) => {
-          const mRoot = normalizeRootKey(SelectionApi.root(m.range));
-          return (
-            comparePoint(
-              mRoot,
-              m.range.anchor.path,
-              m.range.anchor.offset,
-              matchRoot,
-              match.range.anchor.path,
-              afterOffset
-            ) >= 0
-          );
-        });
-        if (nextIdx === -1) nextIdx = 0;
-      }
-      state.set('activeIndex', nextIdx);
-      state.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
-      state.set('count', matches.length);
-      state.set('version', state.get('version') + 1);
-      return true;
+      return found;
     },
-    replaceAll: (replacement: string, options?: FindReplaceOptions): number => {
-      const query = state.get('query');
-      if (!query) return 0;
-      const opts = {
-        caseSensitive: Boolean(state.get('caseSensitive')),
-        expandCaptures: options?.expandCaptures,
-        preserveCase: options?.preserveCase,
-        regexp: Boolean(state.get('regexp')),
-        wholeWord: Boolean(state.get('wholeWord')),
-      };
-      const roots = collectSearchRoots(editor);
-      if (roots.length <= 1) {
-        const replaced = replaceAllMatches(editor, query, replacement, opts);
-        const { matches } = computeAllRootMatches(editor, query, opts);
-        const nextIdx = matches.length === 0 ? -1 : 0;
-        state.set('version', state.get('version') + 1);
-        state.set('activeIndex', nextIdx);
-        state.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
-        state.set('count', matches.length);
-        return replaced;
-      }
-      const perRoot = roots.map(([rootName, nodes]) => ({
-        hits: findTextMatches(nodes, query, opts)
-          .map((m) => ({
-            match: m,
-            nextText: expandSearchReplacement(m, replacement, opts),
-          }))
-          .filter((item) => item.nextText !== item.match.text),
-        rootName,
-      }));
-      const total = perRoot.reduce((sum, item) => sum + item.hits.length, 0);
-      if (total === 0) return 0;
-      const commit = editor.tx(
-        (tx) => {
-          for (const { hits, rootName } of perRoot) {
-            const targetRoot = rootName ?? 'main';
-            for (let i = hits.length - 1; i >= 0; i -= 1) {
-              const { match: m, nextText } = hits[i];
-              const len = m.focus.offset - m.anchor.offset;
-              if (len > 0) {
-                tx.deleteText(m.anchor.path, m.anchor.offset, len, targetRoot);
+    { at, schema: editor.read.schema }
+  );
+  return ranges.map((range, i) => {
+    const m = matches[i];
+    return { range, text: m[0], groups: m.slice(1), namedGroups: m.groups };
+  });
+}
+function stamp(point: Point, prefix: Path, root: string): Point {
+  return Object.freeze({
+    offset: point.offset,
+    path: Object.freeze([...prefix, ...point.path]),
+    ...(root === 'main' ? {} : { root }),
+  });
+}
+function mapped(point: Point, steps: readonly Step[]): Point | null {
+  let next: Point | null = point;
+  for (const step of steps) {
+    next = mapPoint(next, step, next.root);
+    if (!next) return null;
+  }
+  return next;
+}
+function address(pt: Point) {
+  return JSON.stringify([pt.root, pt.path, pt.offset]);
+}
+function sameRange(a: Range, b: Range) {
+  return (
+    a.anchor.root === b.anchor.root &&
+    !comparePoints(a.anchor, b.anchor) &&
+    !comparePoints(a.focus, b.focus)
+  );
+}
+function createController(host: import('../../core').SessionHost) {
+  let stop: (() => void) | undefined;
+  let options: Query = {
+    query: '',
+    caseSensitive: false,
+    wholeWord: false,
+    regexp: false,
+  };
+  let state: FindPluginState = {
+    ...options,
+    activeIndex: -1,
+    activeMatch: null,
+    count: 0,
+    version: 0,
+    error: null,
+  };
+  let list: readonly FindMatch[] = Object.freeze([]);
+  let current: Scan = { hits: [], index: -1 };
+  let cache = new WeakMap<Descendant, Hit[]>();
+  let seq = 0;
+  // Detached cycles remain searchable, but losing a last visible owner hides its former child root.
+  const owned = new Set<string>();
+  let transaction: Transaction | undefined;
+  let draftSteps: number | undefined;
+  let pendingIndex: number | undefined;
+  let replaceFrom: { at: Point; steps: number } | undefined;
+  let held = false;
+  const observers = new Set<{
+    root: string;
+    refresh: (opts: { nodeKeys: NodeKey[] | 'all' }) => void;
+  }>();
+
+  function scan(
+    editor: Editor,
+    doc: DocumentValue,
+    steps: readonly Step[],
+    reset = false,
+    full = false
+  ): Scan {
+    if (!options.query) return { hits: [], index: -1 };
+    const re = pattern(options);
+    if (full) cache = new WeakMap();
+    const previous = new Map<string, Result>();
+    const prior = reset ? [] : current.hits;
+    for (const hit of prior) {
+      const pt = mapped(hit.range.anchor, steps);
+      if (pt) previous.set(address(pt), hit);
+    }
+    const hits: Result[] = [];
+    const roots = doc.roots ?? {};
+    const seen = new Set<string>();
+    const { schema } = editor.read;
+    const searchRoot = (root: string) => {
+      if (seen.has(root)) return;
+      seen.add(root);
+      const children =
+        root === 'main'
+          ? doc.children
+          : Object.hasOwn(roots, root)
+            ? roots[root]
+            : undefined;
+      if (!children) return;
+      const visit = (node: Descendant, path: Path) => {
+        if (isElementNode(node)) {
+          if (!schema.isVoid(node.type)) {
+            if (
+              node.children.some(
+                (child) => isElementNode(child) && !schema.isInline(child.type)
+              )
+            ) {
+              node.children.forEach((child, i) => visit(child, [...path, i]));
+            } else {
+              let local = cache.get(node);
+              if (!local) {
+                local = scanBlock(editor, node, full ? undefined : path, re);
+                cache.set(node, local);
               }
-              if (nextText.length > 0) {
-                tx.insertText(
-                  m.anchor.path,
-                  m.anchor.offset,
-                  nextText,
-                  targetRoot
-                );
+              for (const hit of local) {
+                const anchor = stamp(hit.range.anchor, path, root);
+                const focus = stamp(hit.range.focus, path, root);
+                const leaf = getNodeAt(children, anchor.path);
+                if (!leaf) continue;
+                const key: NodeKey | null = transaction
+                  ? transaction.key(leaf)
+                  : editor.read.key(leaf, root);
+                if (!key) continue;
+                const old = previous.get(address(anchor));
+                const range = Object.freeze({ anchor, focus });
+                const id =
+                  old?.key === key ? old.match.id : `${key}:${(seq += 1)}`;
+                const match =
+                  old?.match.id === id && sameRange(range, old.range)
+                    ? old.match
+                    : Object.freeze({ id, range });
+                hits.push({ ...hit, range, key, match });
               }
             }
           }
-        },
-        { merge: false, origin: 'find:replace-all' }
-      );
-      if (!commit) return 0;
-      const { matches } = computeAllRootMatches(editor, query, opts);
-      const nextIdx = matches.length === 0 ? -1 : 0;
-      state.set('version', state.get('version') + 1);
-      state.set('activeIndex', nextIdx);
-      state.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
-      state.set('count', matches.length);
-      return total;
-    },
-    select: (): boolean => {
-      const match = state.get('activeMatch');
-      if (!match) return false;
-      const matchRoot = normalizeRootKey(SelectionApi.root(match.range));
-      editor.tx((tx) => {
-        tx.setSelection({
-          anchor: toCorePoint(match.range.anchor),
-          focus: toCorePoint(match.range.focus),
-          kind: 'text',
-          ...(matchRoot !== undefined ? { root: matchRoot } : {}),
-        });
-      });
-      return true;
-    },
-    setQuery: (query: string): void => {
-      state.set('query', query);
-    },
-  }),
-  decorate: {
-    observe: ({
-      editor,
-      refresh,
-    }: {
-      readonly editor: Editor;
-      readonly refresh: (opts?: unknown) => void;
-    }) => {
-      const plugin = editor.plugin(BaseFindPlugin);
-      if (!plugin.installed) return () => {};
-      return plugin.state.subscribe(() => {
-        refresh({ nodeKeys: 'all' });
-      });
-    },
-    read: ({
-      editor,
-      entry,
-    }: {
-      readonly editor: Editor;
-      readonly entry: readonly [Descendant, Path];
-    }) => {
-      const [node, path] = entry;
-      if (!isTextNode(node) || node.text.length === 0) return [];
-      const plugin = editor.plugin(BaseFindPlugin);
-      if (!plugin.installed) return [];
-      const query = plugin.state.get('query');
-      if (!query) return [];
-
-      const viewRoot = normalizeRootKey(editor.read.view?.root?.());
-      const matches = readCachedRootFindMatches(
-        editor.read.children(viewRoot),
-        viewRoot,
-        query,
-        Boolean(plugin.state.get('caseSensitive')),
-        Boolean(plugin.state.get('regexp')),
-        Boolean(plugin.state.get('wholeWord'))
-      );
-      if (matches.length === 0) return [];
-
-      const activeMatch = plugin.state.get('activeMatch');
-      const activeRoot = activeMatch
-        ? normalizeRootKey(SelectionApi.root(activeMatch.range))
-        : undefined;
-      const out: Array<{
-        readonly attributes: Readonly<Record<string, string | undefined>>;
-        readonly key: string;
-        readonly range: Range;
-      }> = [];
-
-      for (const match of matches) {
-        const aCmp = comparePaths(path, match.range.anchor.path);
-        const fCmp = comparePaths(path, match.range.focus.path);
-        if (aCmp < 0 || fCmp > 0) continue;
-
-        const startOffset =
-          aCmp === 0
-            ? Math.max(0, Math.min(match.range.anchor.offset, node.text.length))
-            : 0;
-        const endOffset =
-          fCmp === 0
-            ? Math.max(
-                startOffset,
-                Math.min(match.range.focus.offset, node.text.length)
-              )
-            : node.text.length;
-        if (endOffset <= startOffset) continue;
-
-        const isActive =
-          activeMatch !== null &&
-          activeRoot === viewRoot &&
-          pathEquals(activeMatch.range.anchor.path, match.range.anchor.path) &&
-          activeMatch.range.anchor.offset === match.range.anchor.offset &&
-          pathEquals(activeMatch.range.focus.path, match.range.focus.path) &&
-          activeMatch.range.focus.offset === match.range.focus.offset;
-
-        out.push({
-          attributes: {
-            ...(isActive ? { 'data-find-active': '' } : {}),
-            'data-find-id': match.id,
-            'data-find-match': '',
-          },
-          key: viewRoot ? `${viewRoot}:${match.id}` : match.id,
-          range: {
-            anchor: {
-              offset: startOffset,
-              path,
-              ...(viewRoot !== undefined ? { root: viewRoot } : {}),
-            },
-            focus: {
-              offset: endOffset,
-              path,
-              ...(viewRoot !== undefined ? { root: viewRoot } : {}),
-            },
-          },
-        });
-      }
-
-      return out;
-    },
-    static: false,
-  },
-  key: 'find',
-  on: {
-    commit: ({
-      commit,
-      editor,
-      state,
-    }: {
-      readonly commit: { readonly docChanged?: boolean };
-      readonly editor: Editor;
-      readonly state: {
-        readonly get: <K extends keyof FindPluginState>(
-          key: K
-        ) => FindPluginState[K];
-        readonly set: <K extends keyof FindPluginState>(
-          key: K,
-          value: FindPluginState[K]
-        ) => void;
+          for (const name of Object.values(node.childRoots ?? {})) {
+            if (typeof name === 'string') {
+              if (!transaction && (root === 'main' || owned.has(root))) {
+                owned.add(name);
+              }
+              searchRoot(name);
+            }
+          }
+        }
       };
-    }) => {
-      if (!commit.docChanged) return;
-      const query = state.get('query');
-      if (!query) return;
-      const { error, matches } = computeAllRootMatches(editor, query, {
-        caseSensitive: Boolean(state.get('caseSensitive')),
-        regexp: Boolean(state.get('regexp')),
-        wholeWord: Boolean(state.get('wholeWord')),
-      });
-      const prevIdx = state.get('activeIndex');
-      const nextIdx =
-        matches.length === 0
-          ? -1
-          : prevIdx < 0
-            ? 0
-            : Math.min(prevIdx, matches.length - 1);
-      state.set('error', error);
-      state.set('activeIndex', nextIdx);
-      state.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
-      state.set('count', matches.length);
-      state.set('version', state.get('version') + 1);
+      children.forEach((node, i) => visit(node, [i]));
+    };
+    searchRoot('main');
+    const detached = Object.keys(roots)
+      .filter((name) => !seen.has(name) && !owned.has(name))
+      .sort();
+    if (detached.length) {
+      const owners = new Map<string, string>();
+      const collect = (nodes: readonly Descendant[], root: string) => {
+        for (const node of nodes) {
+          if (!isElementNode(node)) continue;
+          for (const name of Object.values(node.childRoots ?? {})) {
+            if (typeof name === 'string' && !owners.has(name)) {
+              owners.set(name, root);
+            }
+          }
+          collect(node.children, root);
+        }
+      };
+      for (const root of detached) {
+        if (Object.hasOwn(roots, root)) collect(roots[root], root);
+      }
+      for (const root of detached) {
+        const path = new Set<string>();
+        let name = root;
+        while (owners.has(name) && !path.has(name)) {
+          path.add(name);
+          name = owners.get(name) ?? name;
+        }
+        searchRoot(name);
+        searchRoot(root);
+      }
+    }
+    if (!hits.length) return { hits, index: -1 };
+    if (reset) {
+      return {
+        hits,
+        index: pickFirstVisibleMatchBelowViewportTop(
+          editor,
+          hits.map((hit) => hit.match)
+        ),
+      };
+    }
+    const last = prior[current.index];
+    const anchor = replaceFrom
+      ? mapped(replaceFrom.at, steps.slice(replaceFrom.steps))
+      : last && mapped(last.range.anchor, steps);
+    let index = anchor
+      ? hits.findIndex(
+          (hit) =>
+            hit.range.anchor.root === anchor.root &&
+            comparePoints(hit.range.focus, anchor) > 0
+        )
+      : -1;
+    const exact =
+      anchor &&
+      hits.findIndex(
+        (hit) =>
+          hit.range.anchor.root === anchor.root &&
+          !comparePoints(hit.range.anchor, anchor)
+      );
+    if (typeof exact === 'number' && exact >= 0) index = exact;
+    if (
+      index < 0 ||
+      (anchor && hits[index]?.range.anchor.path[0] !== anchor.path[0])
+    ) {
+      const byId = new Map(hits.map((hit, i) => [hit.match.id, i]));
+      for (let i = current.index + 1; i < prior.length; i++) {
+        const next = byId.get(prior[i].match.id);
+        if (next !== undefined) {
+          index = next;
+          break;
+        }
+      }
+    }
+    return { hits, index: Math.max(index, 0) };
+  }
+
+  function publish(
+    store: StateStore<FindPluginState>,
+    next: Scan,
+    error: Error | null = null,
+    reset = false
+  ) {
+    const before = current;
+    const changed =
+      reset ||
+      state.error !== error ||
+      before.hits.length !== next.hits.length ||
+      next.hits.some(
+        (h, i) =>
+          h.match !== before.hits[i].match || h.text !== before.hits[i].text
+      );
+    if (changed) list = Object.freeze(next.hits.map((hit) => hit.match));
+    current = next;
+    const activeMatch = list[next.index] ?? null;
+    const moved = state.activeMatch !== activeMatch;
+    state = {
+      ...options,
+      count: list.length,
+      error,
+      activeIndex: next.index,
+      activeMatch,
+      version: state.version + Number(changed),
+    };
+    if (transaction) held ||= changed || moved;
+    else if (held || changed || moved) {
+      const all = held;
+      held = false;
+      for (const observer of observers) {
+        if (all) {
+          observer.refresh({ nodeKeys: 'all' });
+          continue;
+        }
+        const paint = (snap: Scan) => {
+          const keys = new Map<NodeKey, string>();
+          snap.hits.forEach(({ range, match, text, key }, i) => {
+            if ((range.anchor.root ?? 'main') !== observer.root) return;
+            keys.set(
+              key,
+              (keys.get(key) ?? '') +
+                JSON.stringify([
+                  match.id,
+                  range.anchor.offset,
+                  range.focus.offset,
+                  text,
+                  snap.index === i,
+                ])
+            );
+          });
+          return keys;
+        };
+        const old = paint(before);
+        const now = paint(next);
+        const keys = [...new Set([...old.keys(), ...now.keys()])].filter(
+          (key) => now.get(key) !== old.get(key)
+        );
+        if (keys.length) observer.refresh({ nodeKeys: keys });
+      }
+    }
+    if (
+      changed ||
+      moved ||
+      (Object.keys(state) as Array<keyof FindPluginState>).some(
+        (k) => k !== 'activeMatch' && store.get(k) !== state[k]
+      )
+    ) {
+      store.set(state);
+    }
+  }
+
+  function rescan(
+    editor: Editor,
+    store: StateStore<FindPluginState>,
+    steps: readonly Step[],
+    reset = false,
+    retry = false
+  ) {
+    const doc = transaction?.value() ?? editor.read.value();
+    let next: Scan;
+    try {
+      try {
+        next = scan(
+          editor,
+          doc,
+          steps,
+          reset,
+          steps.filter((step) => step.kind === 'spliceText').length > 1
+        );
+      } catch (error) {
+        if (!retry) throw error;
+        next = scan(editor, doc, steps, reset, true);
+      }
+    } catch (error) {
+      cache = new WeakMap();
+      publish(
+        store,
+        { hits: [], index: -1 },
+        error instanceof Error ? error : new Error(String(error))
+      );
+      return;
+    }
+    if (pendingIndex !== undefined && next.hits.length) {
+      next.index = pendingIndex % next.hits.length;
+    }
+    pendingIndex = undefined;
+    publish(store, next, null, reset);
+  }
+  function search(
+    editor: Editor,
+    store: StateStore<FindPluginState>,
+    query: string,
+    opts?: FindOptions
+  ) {
+    // Kit reconfiguration bypasses plugin commit hooks.
+    const owner = (host.getEditor?.() as Editor | undefined) ?? editor;
+    stop ??= owner.subscribeCommit((commit) => {
+      if (commit.kitChanged && options.query) {
+        cache = new WeakMap();
+        rescan(owner, store, []);
+      }
+    });
+    const next = {
+      query,
+      caseSensitive: Boolean(opts?.caseSensitive),
+      wholeWord: Boolean(opts?.wholeWord),
+      regexp: Boolean(opts?.regexp),
+    };
+    const reset = (Object.keys(next) as Array<keyof Query>).some(
+      (key) => options[key] !== next[key]
+    );
+    if (reset) {
+      options = next;
+      cache = new WeakMap();
+    }
+    const steps = transaction?.steps ?? [];
+    if (!reset && !state.error && !steps.length && draftSteps === undefined) {
+      publish(store, current);
+      return;
+    }
+    draftSteps = steps.length || undefined;
+    rescan(editor, store, steps, reset);
+  }
+  function choose(store: StateStore<FindPluginState>, index: number) {
+    if (!Number.isInteger(index) || index < 0 || index >= list.length) {
+      return false;
+    }
+    if (transaction?.steps.length && index !== current.index) {
+      pendingIndex = index;
+    }
+    publish(store, { ...current, index }, state.error);
+    return true;
+  }
+  function draft(
+    editor: Editor,
+    store: StateStore<FindPluginState>,
+    tx: Transaction
+  ) {
+    if ((draftSteps !== undefined && !tx.steps.length) || state.error) {
+      draftSteps = undefined;
+      rescan(editor, store, [], false);
+    }
+    return tx.steps.length
+      ? scan(editor, tx.value(), tx.steps.slice(draftSteps ?? 0))
+      : current;
+  }
+  function replace(
+    editor: Editor,
+    store: StateStore<FindPluginState>,
+    replacement: string,
+    opts: FindReplaceOptions | undefined,
+    all: boolean
+  ) {
+    let changed = 0;
+    editor.tx(
+      (viewTx) => {
+        const tx = transaction ?? viewTx;
+        const snap = draft(editor, store, tx);
+        const active = snap.hits[snap.index];
+        if (!active) return;
+        const targets = all ? snap.hits.toReversed() : [active];
+        for (const hit of targets) {
+          const { anchor, focus } = hit.range;
+          const text = expandSearchReplacement(hit, replacement, {
+            ...opts,
+            regexp: options.regexp,
+          });
+          if (text === hit.text || !writable(editor, tx, hit.range)) continue;
+          if (pathEquals(anchor.path, focus.path)) {
+            tx.deleteText(
+              anchor.path,
+              anchor.offset,
+              focus.offset - anchor.offset,
+              anchor.root
+            );
+            if (text) {
+              tx.insertText(anchor.path, anchor.offset, text, anchor.root);
+            }
+          } else {
+            tx.text.insert(text, { at: hit.range, root: anchor.root });
+          }
+          changed += 1;
+          if (!all) {
+            replaceFrom = {
+              at: { ...anchor, offset: anchor.offset + text.length },
+              steps: tx.steps.length,
+            };
+          }
+        }
+        if (!changed && !all) {
+          choose(store, (snap.index + 1) % snap.hits.length);
+        }
+      },
+      { merge: false, origin: 'find:replace' }
+    );
+    return changed;
+  }
+  return {
+    dispose: () => {
+      stop?.();
+      stop = undefined;
     },
+    api(editor: Editor, store: StateStore<FindPluginState>) {
+      return {
+        find: (query: string, opts?: FindOptions) => {
+          const doc = editor.read.value();
+          return Object.entries({ main: doc.children, ...doc.roots }).flatMap(
+            ([root, nodes]) =>
+              findTextMatches(nodes, query, opts).map((hit) => ({
+                text: hit.text,
+                anchor: stamp(hit.anchor, [], root),
+                focus: stamp(hit.focus, [], root),
+              }))
+          );
+        },
+        getQuery: () => options.query,
+        matchAt: (point: Point): FindMatchLocation | null => {
+          const index = list.findIndex(
+            ({ range }) =>
+              range.anchor.root === normalizeRootKey(point.root) &&
+              comparePoints(point, range.anchor) >= 0 &&
+              comparePoints(point, range.focus) <= 0
+          );
+          return index === -1 ? null : { index, match: list[index] };
+        },
+        matches: (opts?: { root?: RootKey }) =>
+          opts?.root === undefined
+            ? list
+            : Object.freeze(
+                list.filter(
+                  (hit) => hit.range.anchor.root === normalizeRootKey(opts.root)
+                )
+              ),
+        move: (delta: -1 | 1) => {
+          if (!list.length) return;
+          const index = (current.index + delta + list.length) % list.length;
+          choose(store, skipHiddenMatchIndex(editor, list, index, delta));
+          revealActiveMatch(editor, state.activeMatch);
+        },
+        search: (query: string, opts?: FindOptions) =>
+          search(editor, store, query, opts),
+        setActiveIndex: (index: number) => {
+          const ok = choose(store, index);
+          if (ok) revealActiveMatch(editor, state.activeMatch);
+          return ok;
+        },
+      };
+    },
+    commands(editor: Editor, store: StateStore<FindPluginState>) {
+      return {
+        replace: (replacement: string, opts?: FindReplaceOptions) =>
+          replace(editor, store, replacement, opts, false) > 0,
+        replaceAll: (replacement: string, opts?: FindReplaceOptions) =>
+          replace(editor, store, replacement, opts, true),
+        select: () => {
+          let selected = false;
+          editor.tx((tx) => {
+            const snap = draft(editor, store, tx);
+            const hit = snap.hits[snap.index];
+            if (!hit) return;
+            tx.setSelection({
+              ...hit.range,
+              kind: 'text',
+              root: SelectionApi.root(hit.range) ?? 'main',
+            });
+            selected = true;
+          });
+          return selected;
+        },
+        setQuery: (query: string) => search(editor, store, query),
+      };
+    },
+    interceptTx(this: void, tx: Transaction, next: () => void) {
+      transaction = tx;
+      try {
+        next();
+      } catch (error) {
+        pendingIndex = undefined;
+        replaceFrom = undefined;
+        throw error;
+      } finally {
+        transaction = undefined;
+      }
+    },
+    commit(editor: Editor, store: StateStore<FindPluginState>, commit: Commit) {
+      if (
+        (options.query && commit.docChanged) ||
+        draftSteps !== undefined ||
+        held
+      ) {
+        const steps = commit.steps.slice(draftSteps ?? 0);
+        draftSteps = undefined;
+        rescan(editor, store, steps, false, true);
+      }
+      replaceFrom = undefined;
+    },
+    observe(
+      editor: Editor,
+      refresh: (opts: { nodeKeys: NodeKey[] | 'all' }) => void
+    ) {
+      const observer = { root: editor.read.view.root() ?? 'main', refresh };
+      observers.add(observer);
+      return () => {
+        observers.delete(observer);
+      };
+    },
+    read(editor: Editor, [node, path]: readonly [Descendant, Path]) {
+      if (!isTextNode(node)) return [];
+      const root = normalizeRootKey(editor.read.view.root());
+      const key = editor.read.key(node);
+      return current.hits.flatMap(({ key: owner, match, range }) =>
+        owner === key &&
+        range.anchor.root === root &&
+        pathEquals(path, range.anchor.path)
+          ? [
+              {
+                key: match.id,
+                range,
+                attributes: {
+                  ...(state.activeMatch === match
+                    ? { 'data-find-active': '' }
+                    : {}),
+                  'data-find-id': match.id,
+                  'data-find-match': '',
+                },
+              },
+            ]
+          : []
+      );
+    },
+  };
+}
+
+function writable(editor: Editor, tx: Transaction, { anchor, focus }: Range) {
+  if (editor.getPort(LockPolicyPort)?.isPathLocked(anchor.path, anchor.root)) {
+    return false;
+  }
+  const checks = editor.kit.pluginsOrdered.flatMap(
+    ({ handle }) => handle.spec.contributions ?? []
+  );
+  const nodes = tx.children(anchor.root ?? 'main');
+  function visit(node: Descendant, path: Path): boolean {
+    if (
+      comparePaths(path, focus.path) > 0 ||
+      (comparePaths(path, anchor.path) < 0 &&
+        !pathStartsWith(anchor.path, path))
+    ) {
+      return true;
+    }
+    if (
+      Array.isArray(node.authored) &&
+      node.authored.some((mark) => mark.kind === 'delete')
+    ) {
+      return false;
+    }
+    if (isElementNode(node)) {
+      for (const rule of checks) {
+        if (
+          rule &&
+          typeof rule === 'object' &&
+          'point' in rule &&
+          rule.point &&
+          typeof rule.point === 'object' &&
+          'id' in rule.point &&
+          rule.point.id === 'content.non-writable' &&
+          'value' in rule &&
+          typeof rule.value === 'function' &&
+          rule.value(node)
+        ) {
+          return false;
+        }
+      }
+      return node.children.every((child, i) => visit(child, [...path, i]));
+    }
+    return true;
+  }
+  return visit(nodes[anchor.path[0]], [anchor.path[0]]);
+}
+
+const port = createPortToken<ReturnType<typeof createController>>('find');
+function controller(editor: Editor) {
+  const instance = editor.getPort(port);
+  if (!instance) {
+    throw new Error('Find requires an installed search controller.');
+  }
+  return instance;
+}
+const capability: CapabilitySlot = {
+  id: port.id,
+  hookMask: HOOK_INTERCEPT_TX,
+  createSessionState(host) {
+    const instance = createController(host);
+    host.registerPort(port, instance);
+    return {
+      state: instance,
+      interceptTx: instance.interceptTx,
+      onDestroy: instance.dispose,
+      onDetach: instance.dispose,
+    };
   },
+};
+
+/** Document-wide search, navigation and replacement with view-local highlights. */
+export const BaseFindPlugin = definePlugin({
+  key: 'find',
   options: DEFAULT_FIND_OPTIONS,
+  capabilities: [capability],
   stateFields: (): FindPluginState => ({
     activeIndex: -1,
     activeMatch: null,
@@ -1023,86 +1008,34 @@ export const BaseFindPlugin = definePlugin({
     version: 0,
     wholeWord: false,
   }),
-  update: (rawCtx: Record<string, unknown>) => {
-    const editor = rawCtx.editor as Editor;
-    const store = rawCtx.store as {
-      readonly get: <K extends keyof FindPluginState>(
-        key: K
-      ) => FindPluginState[K];
-      readonly set: <K extends keyof FindPluginState>(
-        key: K,
-        value: FindPluginState[K]
-      ) => void;
-    };
-    const tx = rawCtx.tx as import('../../core').Transaction;
-    return {
-      replaceAll: (
-        replacement: string,
-        options?: FindReplaceOptions
-      ): number => {
-        const query = store.get('query');
-        if (!query) return 0;
-        const opts = {
-          caseSensitive: Boolean(store.get('caseSensitive')),
-          expandCaptures: options?.expandCaptures,
-          preserveCase: options?.preserveCase,
-          regexp: Boolean(store.get('regexp')),
-          wholeWord: Boolean(store.get('wholeWord')),
-        };
-        const roots = collectSearchRoots(editor);
-        if (roots.length <= 1) {
-          const replaced = replaceAllMatches(
-            editor,
-            query,
-            replacement,
-            opts,
-            tx
-          );
-          const { matches } = computeAllRootMatches(editor, query, opts);
-          const nextIdx = matches.length === 0 ? -1 : 0;
-          store.set('version', store.get('version') + 1);
-          store.set('activeIndex', nextIdx);
-          store.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
-          store.set('count', matches.length);
-          return replaced;
-        }
-        const perRoot = roots.map(([rootName, nodes]) => ({
-          hits: findTextMatches(nodes, query, opts)
-            .map((m) => ({
-              match: m,
-              nextText: expandSearchReplacement(m, replacement, opts),
-            }))
-            .filter((item) => item.nextText !== item.match.text),
-          rootName,
-        }));
-        const total = perRoot.reduce((sum, item) => sum + item.hits.length, 0);
-        if (total === 0) return 0;
-        for (const { hits, rootName } of perRoot) {
-          const targetRoot = rootName ?? 'main';
-          for (let i = hits.length - 1; i >= 0; i -= 1) {
-            const { match: m, nextText } = hits[i];
-            const len = m.focus.offset - m.anchor.offset;
-            if (len > 0) {
-              tx.deleteText(m.anchor.path, m.anchor.offset, len, targetRoot);
-            }
-            if (nextText.length > 0) {
-              tx.insertText(
-                m.anchor.path,
-                m.anchor.offset,
-                nextText,
-                targetRoot
-              );
-            }
-          }
-        }
-        const { matches } = computeAllRootMatches(editor, query, opts);
-        const nextIdx = matches.length === 0 ? -1 : 0;
-        store.set('version', store.get('version') + 1);
-        store.set('activeIndex', nextIdx);
-        store.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
-        store.set('count', matches.length);
-        return total;
-      },
-    };
+  api: ({ editor, state }) => controller(editor).api(editor, state),
+  commands: ({ editor, state }) => controller(editor).commands(editor, state),
+  on: {
+    commit: ({
+      editor,
+      state,
+      commit,
+    }: {
+      editor: Editor;
+      state: StateStore<FindPluginState>;
+      commit: Commit;
+    }) => editor.getPort(port)?.commit(editor, state, commit),
+  },
+  decorate: {
+    static: false,
+    read: ({
+      editor,
+      entry,
+    }: {
+      editor: Editor;
+      entry: readonly [Descendant, Path];
+    }) => editor.getPort(port)?.read(editor, entry) ?? [],
+    observe: ({
+      editor,
+      refresh,
+    }: {
+      editor: Editor;
+      refresh: (opts: { nodeKeys: NodeKey[] | 'all' }) => void;
+    }) => controller(editor).observe(editor, refresh),
   },
 });

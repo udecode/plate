@@ -402,7 +402,7 @@ export const BaseRecordsQueryPlugin = definePlugin(RECORDS_QUERY_TYPE, {
           };
         },
         encode: ({ content, node, pluginState, preserve }) => {
-          const source = node.source ?? '';
+          const source = typeof node.source === 'string' ? node.source : '';
           const result = evaluateQueryForExport(source, pluginState);
           const table = projectRecordsExportTable(result);
           const textCells = (cells: readonly string[], tag: 'td' | 'th') =>

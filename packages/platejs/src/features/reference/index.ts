@@ -10,20 +10,13 @@ import {
   type TextNode,
   type Transaction,
 } from '../../core';
+import {
+  encodeReferenceComponent,
+  decodeReferenceComponent,
+} from '../../core/reference-uri';
 
 const MAIN_ROOT_KEY = 'main';
 const REFERENCE_URL_PREFIX = 'ref:';
-
-const encodeUriComponentSafe = (value: string): string =>
-  encodeURIComponent(value);
-
-const decodeUriComponentSafe = (value: string): string | null => {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return null;
-  }
-};
 
 const getLeafMarkEntries = (
   leaf: TextNode
@@ -246,6 +239,7 @@ function findElementByIdAcrossRoots(
   const search = (nodes: readonly Descendant[]): ElementNode | null => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
+      if (hasAuthoredDeleteMark(node)) continue;
       if (node.id === blockId) return node;
       const nested = search(node.children);
       if (nested) return nested;
@@ -273,6 +267,7 @@ function extractReferencePlainText(
   let out = '';
   for (let i = 0; i < nodes.length; i += 1) {
     const n = nodes[i];
+    if (hasAuthoredDeleteMark(n)) continue;
     if (isTextNode(n)) {
       out += n.text;
     } else if (isElementNode(n)) {
@@ -579,6 +574,20 @@ const rawBaseReferencePlugin = definePlugin({
     },
   }),
   formats: {
+    plainText: {
+      encode: (context) => {
+        if (
+          !context ||
+          typeof context !== 'object' ||
+          !('node' in context) ||
+          !isElementNode(context.node)
+        ) {
+          return undefined;
+        }
+        const { alias, label, ref } = context.node;
+        return alias ?? label ?? ref;
+      },
+    },
     html: {
       decode: ({
         element,
@@ -661,10 +670,7 @@ const rawBaseReferencePlugin = definePlugin({
         const display = node.alias ?? node.label ?? node.ref ?? '';
         return {
           attributes: serializeReferenceHtmlAttributes(node),
-          children:
-            content !== undefined
-              ? [content, { text: display }]
-              : [{ text: display }],
+          children: content ?? [{ text: display }],
           tag: 'span',
         };
       },
@@ -713,12 +719,12 @@ const rawBaseReferencePlugin = definePlugin({
           const rawQuery =
             queryIndex === -1 ? undefined : beforeHash.slice(queryIndex + 1);
 
-          const ref = decodeUriComponentSafe(rawRef);
+          const ref = decodeReferenceComponent(rawRef);
           if (ref === null || !isValidReferenceString(ref)) return undefined;
 
           let blockId: string | undefined;
           if (rawFragment !== undefined && rawFragment.length > 0) {
-            const decodedFragment = decodeUriComponentSafe(rawFragment);
+            const decodedFragment = decodeReferenceComponent(rawFragment);
             if (decodedFragment === null) return undefined;
             if (isValidReferenceString(decodedFragment)) {
               blockId = decodedFragment;
@@ -739,8 +745,8 @@ const rawBaseReferencePlugin = definePlugin({
               const eqIndex = pair.indexOf('=');
               const rawKey = eqIndex === -1 ? pair : pair.slice(0, eqIndex);
               const rawVal = eqIndex === -1 ? '' : pair.slice(eqIndex + 1);
-              const key = decodeUriComponentSafe(rawKey);
-              const val = decodeUriComponentSafe(rawVal);
+              const key = decodeReferenceComponent(rawKey);
+              const val = decodeReferenceComponent(rawVal);
 
               if (key === null || val === null) return undefined;
 
@@ -959,42 +965,42 @@ const rawBaseReferencePlugin = definePlugin({
 
           const params: string[] = [];
           if (node.root !== undefined) {
-            params.push(`root=${encodeUriComponentSafe(node.root)}`);
+            params.push(`root=${encodeReferenceComponent(node.root)}`);
           }
           if (node.revision !== undefined) {
-            params.push(`rev=${encodeUriComponentSafe(node.revision)}`);
+            params.push(`rev=${encodeReferenceComponent(node.revision)}`);
           }
           if (node.embed) {
             params.push('embed=1');
           }
           if (node.heading !== undefined) {
-            params.push(`heading=${encodeUriComponentSafe(node.heading)}`);
+            params.push(`heading=${encodeReferenceComponent(node.heading)}`);
           }
           if (node.alias !== undefined) {
             if (node.label !== undefined) {
-              params.push(`label=${encodeUriComponentSafe(node.label)}`);
+              params.push(`label=${encodeReferenceComponent(node.label)}`);
             }
             params.push('alias=1');
           } else if (node.label !== undefined && node.label === node.ref) {
-            params.push(`label=${encodeUriComponentSafe(node.label)}`);
+            params.push(`label=${encodeReferenceComponent(node.label)}`);
           }
 
           let title: string | undefined;
           if (node.quote !== undefined) {
             const normalizedQuote = normalizeReferenceQuote(node.quote);
             if (normalizedQuote.includes('\n')) {
-              params.push(`quote=${encodeUriComponentSafe(normalizedQuote)}`);
+              params.push(`quote=${encodeReferenceComponent(normalizedQuote)}`);
             } else {
               title = normalizedQuote;
             }
           }
 
-          const encodedRef = encodeUriComponentSafe(node.ref);
+          const encodedRef = encodeReferenceComponent(node.ref);
           const query = params.length > 0 ? `?${params.join('&')}` : '';
           const fragment =
             node.blockId === undefined
               ? ''
-              : `#${encodeUriComponentSafe(node.blockId)}`;
+              : `#${encodeReferenceComponent(node.blockId)}`;
           const text = node.alias ?? node.label ?? node.ref;
           const baseLeaf = leaf && isTextNode(leaf) ? leaf : { text: '' };
           const children = encodePhrasing([{ ...baseLeaf, text }]);
@@ -1044,7 +1050,7 @@ const rawBaseReferencePlugin = definePlugin({
     ] as any,
   },
   key: 'reference',
-  node: { inline: true, type: 'reference', void: true },
+  node: { inline: true, markableVoid: true, type: 'reference', void: true },
   options: defaultReferenceOptions,
   stateFields: () => ({
     markdownFormat: 'ref' as ReferenceMarkdownFormat,

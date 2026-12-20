@@ -22,7 +22,7 @@ import {
   useEditorSelector,
   useElementSelected,
 } from 'platejs/react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -270,6 +270,18 @@ const ReviewLeaf = ({ attributes, children, leaf }: RenderLeafProps) => {
 };
 const renderLeaf = (props: RenderLeafProps) => <ReviewLeaf {...props} />;
 
+const reviewBlock = ({ element }: Pick<RenderElementProps, 'element'>) => {
+  if (element.type === 'quote') {
+    return {
+      tag: 'blockquote',
+      className: cn('my-2 border-l-2 pl-3', splitJoinMark(element)),
+    };
+  }
+  return element.type === 'paragraph'
+    ? { tag: 'div', className: splitJoinMark(element) }
+    : null;
+};
+
 const ReviewElement = ({
   external,
   label,
@@ -309,16 +321,6 @@ const ReviewElement = ({
         </a>
       );
     }
-    case 'quote': {
-      return (
-        <blockquote
-          {...attributes}
-          className={cn('my-2 border-l-2 pl-3', splitJoinMark(element))}
-        >
-          {slots.children()}
-        </blockquote>
-      );
-    }
     case 'table': {
       return (
         <table {...attributes} className="w-full border-collapse">
@@ -353,10 +355,14 @@ const ReviewEditable = ({
   external?: 'codemirror' | 'textarea';
   label: string;
 }) => {
-  const renderElement = useCallback(
-    (props: RenderElementProps) => (
-      <ReviewElement external={external} label={label} props={props} />
-    ),
+  const renderElement = useMemo(
+    () =>
+      Object.assign(
+        (props: RenderElementProps) => (
+          <ReviewElement external={external} label={label} props={props} />
+        ),
+        { domSpec: reviewBlock }
+      ),
     [external, label]
   );
 

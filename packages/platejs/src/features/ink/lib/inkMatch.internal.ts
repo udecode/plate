@@ -130,6 +130,9 @@ const elementContentJson = (
       Object.entries(element).filter(
         ([key]) =>
           !skipKeys.has(key) &&
+          key !== 'authored' &&
+          key !== 'suggestion' &&
+          !key.startsWith('suggestion_') &&
           schema.property?.({ key, placement: 'element', type })?.role !==
             'metadata'
       )
@@ -573,16 +576,16 @@ export const placeMark = ({
     const sx = now.box.width / copy.width;
     const sy = now.box.height / copy.height;
     const scaled: InkSample[] = mark.samples.map(([x, y, p, t]) => [
-      now.box.left + (x - block.left) * sx,
-      now.box.top + (y - block.top) * sy,
+      block.left + (x - block.left) * sx,
+      block.top + (y - block.top) * sy,
       p,
       t,
     ]);
 
     return {
       ...(voidChanged && { drifted: true as const }),
-      dx: 0,
-      dy: 0,
+      dx: now.box.left - block.left,
+      dy: now.box.top - block.top,
       strokes: [scaled],
       type: 'ink',
     };

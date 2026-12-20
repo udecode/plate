@@ -5,6 +5,7 @@ import {
   createEditor,
   createKit,
   type Descendant,
+  type CompiledSchema,
   type DocumentValue,
   type Editor,
   type EditorLensPort,
@@ -19,7 +20,13 @@ import {
   type Step,
   type Transaction,
 } from '../../core';
+import { cloneDocument } from '../../core/clone';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { registerEditorAdmissionCheck } from '../../core/editor';
+import {
+  allowSuggestedInk,
+  isPluginDigitization,
+} from '../../core/ink-admission';
 import type {
   SyncPresenceMeta,
   SyncRemoteCursor,
@@ -41,6 +48,12 @@ import { buildDocumentDiffSteps } from '../ot-primitives';
 import type { WireEnvelopeV4 } from '../wire';
 import { canonicalAuditChange, resolveDelegatedActorGrant } from './audit';
 import {
+  parsePresence,
+  type PresencePayload,
+  projectPresenceSelection,
+} from './presence';
+import {
+  bindServerDigitizations,
   isTrustedSyncRoomGrant,
   redactWireEnvelope,
   type SyncAdmitResult,
@@ -353,6 +366,7 @@ export interface StoredRoom {
   readonly room: string;
   readonly schema: string;
   readonly schemaIdentity: SchemaIdentity | null;
+  readonly schemaIdentityState?: 'corrupt';
   readonly version?: number;
 }
 
@@ -488,6 +502,7 @@ export interface SyncServerOptions extends SyncServerRoomOptions {
   readonly onBeforeCompact?: (
     context: SyncBeforeCompactContext
   ) => Promise<boolean | void> | boolean | void;
+  readonly onError?: (error: unknown) => void;
   readonly onRefused?: (event: SyncRefusedEvent) => Promise<void> | void;
   readonly onSettled?: (event: SyncSettledEvent) => Promise<void> | void;
   readonly projectRead?: (
@@ -606,7 +621,7 @@ export function memoryStorage(): SyncStorage {
     const raw = typeof create === 'function' ? create() : create;
     return {
       at: Date.now(),
-      document: cloneValue(raw?.document ?? { children: [] }),
+      document: cloneDocument(raw?.document ?? { children: [] }),
       epoch: typeof raw?.epoch === 'string' ? raw.epoch : 'epoch-1',
       log: Array.isArray(raw?.log) ? cloneValue(raw.log) : [],
       revision: typeof raw?.revision === 'number' ? raw.revision : 0,
@@ -619,7 +634,7 @@ export function memoryStorage(): SyncStorage {
   };
   const normalizeRoom = (found: StoredRoom): StoredRoom => ({
     at: found.at ?? found.log.at(-1)?.timestamp ?? 0,
-    document: cloneValue(found.document),
+    document: cloneDocument(found.document),
     epoch: found.epoch ?? 'epoch-1',
     log: cloneValue(found.log),
     revision: found.revision,
@@ -666,7 +681,7 @@ export function memoryStorage(): SyncStorage {
         room,
         typeof create === 'function' ? await create() : create
       );
-      rooms.set(room, cloneValue(created));
+      rooms.set(room, normalizeRoom(created));
       return normalizeRoom(created);
     },
     loadRoom: (room) => {
@@ -682,7 +697,7 @@ export function memoryStorage(): SyncStorage {
       if (!found) return Promise.resolve(null);
       const normalized = normalizeRoom(found);
       return Promise.resolve({
-        document: cloneValue(normalized.document ?? { children: [] }),
+        document: cloneDocument(normalized.document ?? { children: [] }),
         room: normalized,
         version: normalized.version ?? normalized.revision,
       });
@@ -692,7 +707,7 @@ export function memoryStorage(): SyncStorage {
         room,
         typeof create === 'function' ? await create() : create
       );
-      rooms.set(room, cloneValue(created));
+      rooms.set(room, normalizeRoom(created));
       return {
         ok: true,
         revision: created.revision,
@@ -710,7 +725,9 @@ export function memoryStorage(): SyncStorage {
       }
       const next: StoredRoom = {
         ...existing,
-        ...(update?.document ? { document: cloneValue(update.document) } : {}),
+        ...(update?.document
+          ? { document: cloneDocument(update.document) }
+          : {}),
         ...(typeof update?.schema === 'string'
           ? { schema: update.schema }
           : {}),
@@ -744,10 +761,7 @@ interface RegisteredPeer {
   lastProjectedDoc?: DocumentValue;
   lastProjectionToken?: string;
   pendingGrantUpdates?: PendingGrantUpdate[];
-  presenceIdIndex?: {
-    readonly doc: DocumentValue;
-    readonly idToIdx: ReadonlyMap<string, number>;
-  };
+  pendingAuthorization?: { retry: boolean };
 }
 
 function liftProjectedOffset(
@@ -956,6 +970,14 @@ function isGrantScopeActive(
     return false;
   }
   return true;
+}
+
+function isActivePeer(peer: RegisteredPeer, roomName: string): boolean {
+  return (
+    peer.authorized &&
+    !peer.closed &&
+    isGrantScopeActive(peer.grant, roomName, Date.now())
+  );
 }
 
 function safeCloseConn(
@@ -1559,114 +1581,71 @@ export function createSyncServer<TEditor = unknown>(
       Readonly<{
         readonly actor: string;
         readonly leaseId: string;
-        readonly payload: Record<string, unknown>;
+        readonly payload: PresencePayload;
       }>
     >
   >();
 
-  const resolvePresenceSelectionForDoc = (
-    sel: unknown,
-    doc: DocumentValue
-  ):
-    | {
-        readonly anchor: { readonly offset: number; readonly path: Path };
-        readonly focus: { readonly offset: number; readonly path: Path };
-      }
-    | null
-    | undefined => {
-    if (sel === null || sel === undefined) return sel;
-    if (typeof sel !== 'object') return null;
-    const rec = sel as {
-      readonly anchor?: {
-        readonly id?: unknown;
-        readonly offset?: unknown;
-        readonly path?: unknown;
-      };
-      readonly focus?: {
-        readonly id?: unknown;
-        readonly offset?: unknown;
-        readonly path?: unknown;
-      };
-    };
-    if (!rec.anchor || !rec.focus) return null;
-    const idToIdx = new Map<string, number>();
-    for (let i = 0; i < doc.children.length; i += 1) {
-      const child = doc.children[i] as Record<string, unknown>;
-      if (typeof child?.id === 'string') {
-        idToIdx.set(child.id, i);
-      }
+  // The snapshot is shared only within one broadcast. Recheck each grant and
+  // resolve its lens again on the next frame, even when the revision is unchanged.
+  const presenceViews = new WeakMap<
+    DocumentValue,
+    WeakMap<EditorLensPort, DocumentValue>
+  >();
+  const presenceView = (value: DocumentValue, lens?: EditorLensPort | null) => {
+    if (!lens) return value;
+    let views = presenceViews.get(value);
+    if (!views) {
+      views = new WeakMap();
+      presenceViews.set(value, views);
     }
-    const resolvePt = (pt: {
-      readonly id?: unknown;
-      readonly offset?: unknown;
-      readonly path?: unknown;
-    }): { readonly offset: number; readonly path: Path } | null => {
-      const offset = typeof pt.offset === 'number' ? pt.offset : 0;
-      if (typeof pt.id === 'string') {
-        const idx = idToIdx.get(pt.id);
-        if (idx === undefined) return null;
-        return { offset, path: [idx, 0] };
-      }
-      if (Array.isArray(pt.path)) {
-        return { offset, path: pt.path as Path };
-      }
-      return null;
-    };
-    const anchor = resolvePt(rec.anchor);
-    const focus = resolvePt(rec.focus);
-    if (!anchor || !focus) return null;
-    return { anchor, focus };
+    const cached = views.get(lens);
+    if (cached) return cached;
+    const projected = lens.projectValue(cloneDocument(value));
+    views.set(lens, projected);
+    return projected;
   };
 
-  const deliverServerPresenceToPeer = (
+  const deliverPresenceToPeer = (
     roomName: string,
     peer: RegisteredPeer,
-    rawDoc: DocumentValue,
-    revision: number,
-    entry: Readonly<{
-      readonly actor: string;
-      readonly leaseId: string;
-      readonly payload: Record<string, unknown> | null;
-    }>
+    entry: { actor: string; leaseId: string; payload: PresencePayload | null },
+    snapshot: () => { value: DocumentValue; revision: number },
+    sender?: { lens: EditorLensPort | null }
   ): void => {
-    if (!peer.authorized || peer.closed) return;
-    const peerRes = resolvePeerLens(peer, roomName);
-    if (!peerRes.allowed) return;
-    if (entry.payload === null) {
-      try {
-        peer.conn.send(
-          `p:${JSON.stringify({
-            actor: entry.actor,
-            peer: entry.leaseId,
-            removed: true,
-            selection: null,
-          })}`
-        );
-      } catch {
-        evictPeer(roomName, peer, false);
+    if (!isActivePeer(peer, roomName)) return;
+    const resolved = resolvePeerLens(peer, roomName);
+    if (!resolved.allowed) return;
+
+    const { actor, leaseId, payload } = entry;
+    const projected = Boolean(sender?.lens || resolved.lens);
+    let selection = payload?.selection;
+    let version = payload?.version;
+    if (payload && (projected || !sender)) {
+      const { revision, value } = snapshot();
+      version ??= revision;
+      if (selection) {
+        try {
+          const source = presenceView(value, sender?.lens);
+          const target = presenceView(value, resolved.lens);
+          selection = projectPresenceSelection(selection, source, target);
+          if (!selection) return;
+        } catch {
+          return;
+        }
       }
-      return;
     }
-    const visibleDoc = peerRes.lens
-      ? peerRes.lens.projectValue(cloneValue(rawDoc))
-      : rawDoc;
-    const hasSelection = 'selection' in entry.payload;
-    const rawSel = entry.payload.selection;
-    const resolvedSel = hasSelection
-      ? resolvePresenceSelectionForDoc(rawSel, visibleDoc)
-      : undefined;
-    if (hasSelection && rawSel !== null && resolvedSel === null) {
-      return;
-    }
-    const framePayload: Record<string, unknown> = {
-      ...entry.payload,
-      actor: entry.actor,
-      peer: entry.leaseId,
-      ...(hasSelection ? { selection: resolvedSel ?? null } : {}),
-      version: entry.payload.version ?? revision,
-    };
+    const frame = payload
+      ? {
+          ...(projected ? {} : payload),
+          actor,
+          peer: leaseId,
+          selection: projected ? (selection ?? null) : selection,
+          version,
+        }
+      : { actor, peer: leaseId, removed: true, selection: null };
     try {
-      peer.conn.send(`p:${JSON.stringify(framePayload)}`);
+      peer.conn.send(`p:${JSON.stringify(frame)}`);
     } catch {
       evictPeer(roomName, peer, false);
     }
@@ -1760,6 +1739,7 @@ export function createSyncServer<TEditor = unknown>(
     return task;
   };
 
+  let roomSchema: CompiledSchema | undefined;
   let cachedSchemaIdentityInit = false;
   let cachedSchemaIdentityValue: SchemaIdentity | null = null;
   const getCurrentSchemaIdentity = (): SchemaIdentity | null => {
@@ -1772,6 +1752,7 @@ export function createSyncServer<TEditor = unknown>(
             readonly schema?: { readonly identity?: () => SchemaIdentity };
           };
         };
+        roomSchema = (ed as Editor).kit?.schema;
         const id = ed?.read?.schema?.identity?.();
         if (id && typeof id === 'object') {
           cachedSchemaIdentityValue = cloneValue(id);
@@ -1818,7 +1799,7 @@ export function createSyncServer<TEditor = unknown>(
   };
 
   const createInitialDocument = (): DocumentValue => {
-    if (options.initialValue) return cloneValue(options.initialValue);
+    if (options.initialValue) return cloneDocument(options.initialValue);
     if (options.editor) {
       try {
         const ed = options.editor() as Editor & {
@@ -1829,8 +1810,9 @@ export function createSyncServer<TEditor = unknown>(
             };
           };
         };
+        roomSchema = ed.kit?.schema;
         return stampMissingBlockIds(
-          cloneValue(ed.read.value()),
+          cloneDocument(ed.read.value()),
           ed.kit?.schema
         );
       } catch {
@@ -1844,11 +1826,15 @@ export function createSyncServer<TEditor = unknown>(
     const resolved = resolveRoomName(roomName);
     let r = rooms.get(resolved);
     if (!r) {
-      r = new SyncServerRoom(createInitialDocument(), {
-        ...roomOptions,
-        epoch: getRoomEpoch(resolved),
-        room: resolved,
-      });
+      r = new SyncServerRoom(
+        createInitialDocument(),
+        {
+          ...roomOptions,
+          epoch: getRoomEpoch(resolved),
+          room: resolved,
+        },
+        roomSchema
+      );
       rooms.set(resolved, r);
     }
     return r;
@@ -1907,12 +1893,24 @@ export function createSyncServer<TEditor = unknown>(
   };
 
   const hydrateRoomIfPresent = async (
-    roomName: string
+    roomName: string,
+    persistSeed = false
   ): Promise<SyncServerRoom | null> => {
     if (loadedRooms.has(roomName)) return rooms.get(roomName) ?? null;
     if (options.storage) {
-      const stored = await loadStoredRoom(roomName);
+      const stored = persistSeed
+        ? await options.storage.load(roomName, () => ({
+            document: createInitialDocument(),
+            epoch: getRoomEpoch(roomName),
+            schema: 'vnext',
+            schemaIdentity: getCurrentSchemaIdentity(),
+            version: 0,
+          }))
+        : await loadStoredRoom(roomName);
       if (stored) {
+        if (stored.schemaIdentityState === 'corrupt') {
+          throw new Error(`corrupt-schema-identity in room "${roomName}"`);
+        }
         let hydratedDoc = stored.document ?? createInitialDocument();
         const targetIdentity = getCurrentSchemaIdentity();
         if (
@@ -1921,7 +1919,7 @@ export function createSyncServer<TEditor = unknown>(
         ) {
           if (typeof options.migrate === 'function') {
             hydratedDoc = await options.migrate({
-              document: cloneValue(hydratedDoc),
+              document: cloneDocument(hydratedDoc),
               from: stored.schemaIdentity,
             });
           }
@@ -1934,13 +1932,17 @@ export function createSyncServer<TEditor = unknown>(
           }
         }
         const epoch = syncHydratedEpoch(roomName, stored.epoch);
-        const hydrated = new SyncServerRoom(hydratedDoc, {
-          ...roomOptions,
-          epoch,
-          initialLog: stored.log,
-          initialRevision: stored.revision,
-          room: roomName,
-        });
+        const hydrated = new SyncServerRoom(
+          hydratedDoc,
+          {
+            ...roomOptions,
+            epoch,
+            initialLog: stored.log,
+            initialRevision: stored.revision,
+            room: roomName,
+          },
+          roomSchema
+        );
         rooms.set(roomName, hydrated);
         loadedRooms.add(roomName);
         return hydrated;
@@ -1952,9 +1954,10 @@ export function createSyncServer<TEditor = unknown>(
   };
 
   const ensureRoomLoaded = async (
-    roomName: string
+    roomName: string,
+    persistSeed = false
   ): Promise<SyncServerRoom> => {
-    const hydrated = await hydrateRoomIfPresent(roomName);
+    const hydrated = await hydrateRoomIfPresent(roomName, persistSeed);
     if (hydrated) return hydrated;
     const created = getRoom(roomName);
     loadedRooms.add(roomName);
@@ -1987,8 +1990,7 @@ export function createSyncServer<TEditor = unknown>(
     afterDoc: DocumentValue | null,
     originPeerId?: string
   ): WireEnvelopeV4 | null => {
-    if (!peer.authorized || peer.closed) return null;
-    if (!isGrantScopeActive(peer.grant, roomName, Date.now())) return null;
+    if (!isActivePeer(peer, roomName)) return null;
 
     const resolved = resolvePeerLens(peer, roomName);
     if (!resolved.allowed) return null;
@@ -1998,8 +2000,8 @@ export function createSyncServer<TEditor = unknown>(
       return redactWireEnvelope(committed, 'foreign-redacted');
     }
     try {
-      const projBefore = peerLens.projectValue(cloneValue(beforeDoc));
-      const projAfter = peerLens.projectValue(cloneValue(afterDoc));
+      const projBefore = peerLens.projectValue(cloneDocument(beforeDoc));
+      const projAfter = peerLens.projectValue(cloneDocument(afterDoc));
       const projectedSteps = buildDocumentDiffSteps(projBefore, projAfter);
       if (projectedSteps.length > 0) {
         return {
@@ -2183,7 +2185,11 @@ export function createSyncServer<TEditor = unknown>(
         roomPresence.delete(roomName);
         if (!findActiveHold(roomName)) {
           roomHolds.delete(roomName);
-          if (options.storage) {
+          if (
+            options.storage &&
+            options.unload !== 'host' &&
+            options.unload !== 'manual'
+          ) {
             rooms.delete(roomName);
             loadedRooms.delete(roomName);
             if (!roomEpochOverrides.has(roomName)) {
@@ -2200,7 +2206,7 @@ export function createSyncServer<TEditor = unknown>(
         selection: null,
       })}`;
       for (const other of [...roomPeers.values()]) {
-        if (!other.authorized || other.closed) continue;
+        if (!isActivePeer(other, roomName)) continue;
         try {
           other.conn.send(leaveFrame);
         } catch {
@@ -2352,6 +2358,17 @@ export function createSyncServer<TEditor = unknown>(
           type: 'refused',
         });
         for (const peer of [...roomPeers.values()]) {
+          // The authorizer can reset the room when its owner changes. A pending
+          // handshake must obtain a fresh grant for the replacement room.
+          if (
+            !peer.authorized &&
+            peer.pendingAuthorization &&
+            !peer.pendingAuthorization.retry &&
+            !peer.pendingGrantUpdates
+          ) {
+            peer.pendingAuthorization.retry = true;
+            continue;
+          }
           let sendFailed = false;
           try {
             peer.conn.send(frame);
@@ -2496,9 +2513,9 @@ export function createSyncServer<TEditor = unknown>(
           : undefined;
         peer.lastProjectionToken = rotatedToken;
         if (isProjected && resolved.lens && persisted) {
-          peer.lastCanonicalDoc = cloneValue(persisted.value);
+          peer.lastCanonicalDoc = cloneDocument(persisted.value);
           peer.lastProjectedDoc = resolved.lens.projectValue(
-            cloneValue(persisted.value)
+            cloneDocument(persisted.value)
           );
         } else {
           peer.lastCanonicalDoc = undefined;
@@ -2532,6 +2549,30 @@ export function createSyncServer<TEditor = unknown>(
       }
     }
     return Promise.resolve(updated);
+  };
+
+  const resolveHandshakeGrant = async (
+    peer: RegisteredPeer,
+    request: SyncRequest,
+    result = resolveAuthorizedGrant(request.room, request)
+  ): Promise<SyncGrant | null> => {
+    const pending = { retry: false };
+    peer.pendingAuthorization = pending;
+    try {
+      const initial = await result;
+      if (
+        peer.closed ||
+        !isValidGrant(initial) ||
+        !isGrantScopeActive(initial, request.room, Date.now())
+      ) {
+        return null;
+      }
+      if (!pending.retry) return initial;
+      const fresh = await resolveAuthorizedGrant(request.room, request);
+      return fresh?.actor === initial.actor ? fresh : null;
+    } finally {
+      peer.pendingAuthorization = undefined;
+    }
   };
 
   const registerPeerConnWithEntry = (
@@ -2592,7 +2633,11 @@ export function createSyncServer<TEditor = unknown>(
           const authResult = options.authorize(req);
           if (isThenable(authResult)) {
             registerPeer(conn.room, entry);
-            entry.authPromise = Promise.resolve(authResult).then(
+            entry.authPromise = resolveHandshakeGrant(
+              entry,
+              req,
+              authResult
+            ).then(
               (resolved) => {
                 if (
                   entry.closed ||
@@ -2673,7 +2718,7 @@ export function createSyncServer<TEditor = unknown>(
     }
 
     if (options.storage && !loadedRooms.has(conn.room)) {
-      void enqueueRoom(conn.room, () => ensureRoomLoaded(conn.room)).catch(
+      void enqueueRoom(conn.room, () => hydrateRoomIfPresent(conn.room)).catch(
         () => {}
       );
     }
@@ -3043,7 +3088,7 @@ export function createSyncServer<TEditor = unknown>(
           type: 'event',
         });
         for (const peer of [...roomPeers.values()]) {
-          if (!peer.authorized || peer.closed) continue;
+          if (!isActivePeer(peer, roomName)) continue;
           const resolvedPeer = resolvePeerLens(peer, roomName);
           if (!resolvedPeer.allowed) continue;
           const isProjectedPeer = Boolean(resolvedPeer.lens);
@@ -3139,6 +3184,7 @@ export function createSyncServer<TEditor = unknown>(
           ...(headers ? { headers } : {}),
           id: peerId,
           ...(optLens !== undefined ? { lens: optLens } : {}),
+          onGrantUpdate: connOrSocket.onGrantUpdate,
           room: roomName,
           send: (msg) => {
             if (typeof connOrSocket?.send === 'function') {
@@ -3180,132 +3226,32 @@ export function createSyncServer<TEditor = unknown>(
               if (!assertGrantActive()) return;
               const roomPeers = connections.get(roomName);
               if (!roomPeers) return;
-              let presenceObj: Record<string, unknown> | null = null;
-              try {
-                const parsedP = JSON.parse(frame.slice(2)) as unknown;
-                if (
-                  parsedP &&
-                  typeof parsedP === 'object' &&
-                  !Array.isArray(parsedP)
-                ) {
-                  presenceObj = parsedP as Record<string, unknown>;
-                }
-              } catch {
-                return;
-              }
-              if (!presenceObj) return;
-              const sel = presenceObj.selection as
-                | {
-                    anchor?: { id?: string; offset?: number; path?: number[] };
-                    focus?: { id?: string; offset?: number; path?: number[] };
-                  }
-                | null
-                | undefined;
-
-              let loadedRoom: SyncServerRoom | null = null;
-              const ensureLoadedRoom = async (): Promise<SyncServerRoom> => {
-                if (!loadedRoom) {
-                  loadedRoom = await enqueueRoom(roomName, () =>
-                    ensureRoomLoaded(roomName)
-                  );
-                }
-                return loadedRoom;
+              const payload = parsePresence(frame.slice(2));
+              if (!payload) return;
+              const room = loadedRooms.has(roomName)
+                ? getRoom(roomName)
+                : await enqueueRoom(roomName, () => ensureRoomLoaded(roomName));
+              if (entry.closed || !assertGrantActive()) return;
+              const sender = resolvePeerLens(entry, roomName);
+              if (!sender.allowed) return;
+              const presence = {
+                actor: entry.grant?.actor ?? payload.actor ?? peerId,
+                leaseId: peerId,
+                payload,
               };
-
+              let snapshot:
+                | ReturnType<SyncServerRoom['getRawSnapshot']>
+                | undefined;
+              const getSnapshot = () => (snapshot ??= room.getRawSnapshot());
               for (const peer of [...roomPeers.values()]) {
-                if (peer === entry || !peer.authorized || peer.closed) continue;
-                const peerRes = resolvePeerLens(peer, roomName);
-                if (!peerRes.allowed) continue;
-                const peerLens = peerRes.lens;
-
-                if (!peerLens) {
-                  const enrichedFrame = `p:${JSON.stringify({
-                    ...presenceObj,
-                    actor:
-                      entry.grant?.actor ??
-                      (typeof presenceObj.actor === 'string'
-                        ? presenceObj.actor
-                        : peerId),
-                    peer: peerId,
-                  })}`;
-                  try {
-                    peer.conn.send(enrichedFrame);
-                  } catch {
-                    evictPeer(roomName, peer, false);
-                  }
-                  continue;
-                }
-
-                let projectedDoc = peer.lastProjectedDoc;
-                if (!projectedDoc) {
-                  const r = await ensureLoadedRoom();
-                  projectedDoc = peerLens.projectValue(
-                    cloneValue(r.getPersistedState().value)
+                if (peer !== entry) {
+                  deliverPresenceToPeer(
+                    roomName,
+                    peer,
+                    presence,
+                    getSnapshot,
+                    sender
                   );
-                  peer.lastProjectedDoc = projectedDoc;
-                }
-                let idToIdx =
-                  peer.presenceIdIndex?.doc === projectedDoc
-                    ? peer.presenceIdIndex.idToIdx
-                    : undefined;
-                if (!idToIdx) {
-                  const nextMap = new Map<string, number>();
-                  for (let i = 0; i < projectedDoc.children.length; i += 1) {
-                    const child = projectedDoc.children[i] as Record<
-                      string,
-                      unknown
-                    >;
-                    if (typeof child?.id === 'string') {
-                      nextMap.set(child.id, i);
-                    }
-                  }
-                  peer.presenceIdIndex = {
-                    doc: projectedDoc,
-                    idToIdx: nextMap,
-                  };
-                  idToIdx = nextMap;
-                }
-                const anchorId = sel?.anchor?.id;
-                const focusId = sel?.focus?.id;
-                if (
-                  (anchorId && !idToIdx.has(anchorId)) ||
-                  (focusId && !idToIdx.has(focusId))
-                ) {
-                  continue;
-                }
-                const remappedSelection = sel
-                  ? {
-                      anchor: anchorId
-                        ? {
-                            offset: sel.anchor?.offset ?? 0,
-                            path: [idToIdx.get(anchorId) ?? 0, 0],
-                          }
-                        : sel.anchor,
-                      focus: focusId
-                        ? {
-                            offset: sel.focus?.offset ?? 0,
-                            path: [idToIdx.get(focusId) ?? 0, 0],
-                          }
-                        : sel.focus,
-                    }
-                  : null;
-                let version =
-                  presenceObj.version ??
-                  (loadedRoom ?? rooms.get(roomName))?.getRevision();
-                if (version == null) {
-                  const ensuredRoom = await ensureLoadedRoom();
-                  version = ensuredRoom.getRevision();
-                }
-                const outFrame = `p:${JSON.stringify({
-                  actor: entry.grant?.actor ?? peerId,
-                  peer: peerId,
-                  selection: remappedSelection,
-                  version,
-                })}`;
-                try {
-                  peer.conn.send(outFrame);
-                } catch {
-                  evictPeer(roomName, peer, false);
                 }
               }
               return;
@@ -3327,17 +3273,13 @@ export function createSyncServer<TEditor = unknown>(
                 options.authorize &&
                 (!entry.authorized || typeof msg.token === 'string')
               ) {
-                let resolvedGrant: SyncGrant | null = null;
-                try {
-                  resolvedGrant = await options.authorize({
-                    room: roomName,
-                    ...(headers ? { headers } : {}),
-                    ...(helloToken !== undefined ? { token: helloToken } : {}),
-                    ...(grant ? { actor: grant.actor, grant } : {}),
-                  });
-                } catch {
-                  resolvedGrant = null;
-                }
+                if (entry.pendingAuthorization) return;
+                const resolvedGrant = await resolveHandshakeGrant(entry, {
+                  room: roomName,
+                  ...(headers ? { headers } : {}),
+                  ...(helloToken !== undefined ? { token: helloToken } : {}),
+                  ...(grant ? { actor: grant.actor, grant } : {}),
+                });
                 if (
                   entry.closed ||
                   !isValidGrant(resolvedGrant) ||
@@ -3356,9 +3298,24 @@ export function createSyncServer<TEditor = unknown>(
                 evictPeer(roomName, entry, true, 4401, 'unauthorized');
                 return;
               }
-              const r = await enqueueRoom(roomName, () =>
-                ensureRoomLoaded(roomName)
-              );
+              if (!assertGrantActive()) return;
+              let r: SyncServerRoom;
+              try {
+                r = await enqueueRoom(roomName, () =>
+                  ensureRoomLoaded(roomName, true)
+                );
+              } catch (error) {
+                try {
+                  wrapped.send(
+                    JSON.stringify({ reason: 'unservable', type: 'refused' })
+                  );
+                } finally {
+                  evictPeer(roomName, entry, true, 1011, 'unservable');
+                  options.onError?.(error);
+                }
+                return;
+              }
+              if (entry.closed || !assertGrantActive()) return;
               const serverSchema = getCurrentSchemaIdentity();
               const clientSchema =
                 msg.schema && typeof msg.schema === 'object'
@@ -3401,19 +3358,19 @@ export function createSyncServer<TEditor = unknown>(
               let isProjected = false;
               if (peerLens) {
                 projectedDoc = peerLens.projectValue(
-                  cloneValue(persisted.value)
+                  cloneDocument(persisted.value)
                 );
                 isProjected = true;
               } else {
-                projectedDoc = cloneValue(persisted.value);
+                projectedDoc = cloneDocument(persisted.value);
               }
               const projectionToken = isProjected
                 ? nextProjectionToken(epoch, persisted.revision, peerId)
                 : undefined;
               entry.lastProjectionToken = projectionToken;
               if (isProjected) {
-                entry.lastCanonicalDoc = cloneValue(persisted.value);
-                entry.lastProjectedDoc = cloneValue(projectedDoc);
+                entry.lastCanonicalDoc = cloneDocument(persisted.value);
+                entry.lastProjectedDoc = cloneDocument(projectedDoc);
               } else {
                 entry.lastCanonicalDoc = undefined;
                 entry.lastProjectedDoc = undefined;
@@ -3482,12 +3439,11 @@ export function createSyncServer<TEditor = unknown>(
               const activePresence = roomPresence.get(roomName);
               if (activePresence && activePresence.size > 0) {
                 for (const presenceEntry of activePresence.values()) {
-                  deliverServerPresenceToPeer(
+                  deliverPresenceToPeer(
                     roomName,
                     entry,
-                    persisted.value,
-                    persisted.revision,
-                    presenceEntry
+                    presenceEntry,
+                    () => persisted
                   );
                 }
               }
@@ -3792,11 +3748,11 @@ export function createSyncServer<TEditor = unknown>(
           : { ...grantOrOptions, ...extraOpts };
       const view = options.editor
         ? options.editor()
-        : createEditor(createKit([]), cloneValue(snap.value));
+        : createEditor(createKit([]), cloneDocument(snap.value));
       if (options.editor) {
         view.tx(
           (t) => {
-            t.value.replace(cloneValue(snap.value));
+            t.value.replace(cloneDocument(snap.value));
           },
           { origin: 'sync:server-run-init', save: false }
         );
@@ -3811,11 +3767,41 @@ export function createSyncServer<TEditor = unknown>(
         authoredPort?.setAuthor?.(grant.actor);
         authoredPort?.setMode?.('suggesting');
       }
+      let refusedInk = false;
+      const removeInkGuard =
+        grant?.access === 'suggest'
+          ? registerEditorAdmissionCheck(view, (draft) => {
+              if (
+                !allowSuggestedInk(
+                  view.kit.schema,
+                  draft.before,
+                  draft.steps,
+                  grant.actor,
+                  (step) => isPluginDigitization(draft.after, step)
+                )
+              ) {
+                refusedInk = true;
+                return {
+                  allow: false,
+                  reason: 'suggest-grant-direct-edit-denied',
+                };
+              }
+              return true;
+            })
+          : undefined;
+      const proofs = new Map<string, Step>();
       const recordedSteps: Step[] = [];
       const unsub = view.subscribeCommit((commit) => {
         if (commit.meta.origin === 'sync:server-run-init') return;
         for (const step of commit.steps) {
           if (step.kind !== 'setSelection') {
+            if (
+              grant?.access === 'suggest' &&
+              step.kind === 'recordOp' &&
+              isPluginDigitization(commit.after, step)
+            ) {
+              proofs.set(step.id, cloneValue(step));
+            }
             recordedSteps.push(step);
           }
         }
@@ -3824,6 +3810,7 @@ export function createSyncServer<TEditor = unknown>(
       try {
         value = await fn(view);
       } finally {
+        removeInkGuard?.();
         unsub();
       }
       const epoch = getRoomEpoch(resolvedRoom);
@@ -3848,6 +3835,7 @@ export function createSyncServer<TEditor = unknown>(
         return {
           epoch,
           ok: true,
+          ...(refusedInk ? { receipt: null } : {}),
           value,
           version: snap.revision,
         };
@@ -3893,6 +3881,9 @@ export function createSyncServer<TEditor = unknown>(
         timestamp: Date.now(),
         version: 4,
       };
+      if (grant?.access === 'suggest') {
+        bindServerDigitizations(envelope, proofs);
+      }
       const receipt = await server.admit(resolvedRoom, envelope, {
         ...callOpts,
         ...(grant ? { grant: trustSyncRoomGrant(grant) } : {}),
@@ -3925,15 +3916,20 @@ export function createSyncServer<TEditor = unknown>(
         typeof presenceOptions?.leaseId === 'string'
           ? presenceOptions.leaseId
           : actor;
+      let clonedPayload: PresencePayload | null = null;
+      if (payload != null) {
+        try {
+          clonedPayload = parsePresence(JSON.stringify(payload));
+        } catch {
+          return;
+        }
+        if (!clonedPayload) return;
+      }
       let map = roomPresence.get(resolvedRoom);
       if (!map) {
         map = new Map();
         roomPresence.set(resolvedRoom, map);
       }
-      const clonedPayload =
-        payload === null || payload === undefined
-          ? null
-          : (cloneValue(payload) as Record<string, unknown>);
       if (clonedPayload === null) {
         map.delete(leaseId);
         if (map.size === 0) roomPresence.delete(resolvedRoom);
@@ -3948,14 +3944,13 @@ export function createSyncServer<TEditor = unknown>(
               ensureRoomLoaded(resolvedRoom)
             )
           : getRoom(resolvedRoom);
-      const persisted = r.getPersistedState();
+      const persisted = r.getRawSnapshot();
       for (const peer of [...roomPeers.values()]) {
-        deliverServerPresenceToPeer(
+        deliverPresenceToPeer(
           resolvedRoom,
           peer,
-          persisted.value,
-          persisted.revision,
-          { actor, leaseId, payload: clonedPayload }
+          { actor, leaseId, payload: clonedPayload },
+          () => persisted
         );
       }
     },
@@ -4002,11 +3997,11 @@ export function createSyncServer<TEditor = unknown>(
           : { ...grantOrOptions, ...extraOpts };
       const tempEditor = options.editor
         ? options.editor()
-        : createEditor(createKit([]), cloneValue(snap.value));
+        : createEditor(createKit([]), cloneDocument(snap.value));
       if (options.editor) {
         tempEditor.tx(
           (t) => {
-            t.value.replace(cloneValue(snap.value));
+            t.value.replace(cloneDocument(snap.value));
           },
           { origin: 'sync:server-update-init', save: false }
         );

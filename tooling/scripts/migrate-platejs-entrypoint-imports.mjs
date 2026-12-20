@@ -91,15 +91,28 @@ const resolveLocalModule = (filename, specifier) => {
   );
 };
 
-const declarationNames = (declaration) => {
-  if (!declaration) return [];
-  if (declaration.type === 'VariableDeclaration') {
-    return declaration.declarations.flatMap(({ id }) =>
-      id.type === 'Identifier' ? [id.name] : []
-    );
+const elementType = (node) => {
+  if (
+    node?.type !== 'TSInterfaceDeclaration' ||
+    !node.extends?.some(({ expression }) => expression.name === 'ElementNode')
+  ) {
+    return undefined;
   }
+  return node.body.body.find((member) => member.key?.name === 'type')
+    ?.typeAnnotation?.typeAnnotation.literal?.value;
+};
 
-  return declaration.id?.type === 'Identifier' ? [declaration.id.name] : [];
+const isReactPlugin = (node) => {
+  let call = node?.init;
+  while (
+    call?.type === 'CallExpression' &&
+    call.callee.type === 'MemberExpression'
+  ) {
+    call = call.callee.object;
+  }
+  return (
+    call?.type === 'CallExpression' && call.callee.name === 'toReactPlugin'
+  );
 };
 
 const exportName = (node) =>
@@ -111,7 +124,7 @@ const createExportCollector = () => {
   const exportCache = new Map();
   const collectExports = (filename, stack = new Set()) => {
     if (exportCache.has(filename)) return exportCache.get(filename);
-    if (stack.has(filename)) return new Set();
+    if (stack.has(filename)) return new Map();
 
     const nextStack = new Set(stack).add(filename);
     const source = fs.readFileSync(filename, 'utf-8');
@@ -119,7 +132,19 @@ const createExportCollector = () => {
       plugins: ['jsx', 'typescript'],
       sourceType: 'module',
     });
-    const names = new Set();
+    const names = new Map();
+    const imports = new Map();
+    for (const statement of program.body) {
+      if (statement.type !== 'ImportDeclaration') continue;
+      for (const specifier of statement.specifiers) {
+        if (specifier.type === 'ImportSpecifier') {
+          imports.set(specifier.local.name, {
+            name: exportName(specifier.imported),
+            source: statement.source.value,
+          });
+        }
+      }
+    }
 
     for (const statement of program.body) {
       if (statement.type === 'ExportAllDeclaration') {
@@ -131,17 +156,29 @@ const createExportCollector = () => {
             `Cannot resolve ${statement.source.value} from ${filename}`
           );
         }
-        for (const name of collectExports(target, nextStack)) names.add(name);
+        for (const [name, binding] of collectExports(target, nextStack)) {
+          names.set(name, binding);
+        }
         continue;
       }
       if (statement.type !== 'ExportNamedDeclaration') continue;
 
-      for (const name of declarationNames(statement.declaration)) {
-        names.add(name);
+      const { declaration } = statement;
+      const declarations =
+        declaration?.type === 'VariableDeclaration'
+          ? declaration.declarations
+          : [declaration];
+      for (const node of declarations) {
+        if (node?.id?.type === 'Identifier') names.set(node.id.name, { node });
       }
       for (const specifier of statement.specifiers) {
         const name = exportName(specifier.exported);
-        if (name) names.add(name);
+        if (!name) continue;
+        const local = exportName(specifier.local);
+        const binding = statement.source
+          ? { name: local, source: statement.source.value }
+          : imports.get(local);
+        names.set(name, { ...binding, filename });
       }
     }
 
@@ -149,7 +186,25 @@ const createExportCollector = () => {
     return names;
   };
 
-  return collectExports;
+  const sharesOwner = (binding, symbol, headlessFile) => {
+    if (isReactPlugin(binding.node)) return true;
+    const type = elementType(binding.node);
+    if (type) {
+      return (
+        type === elementType(collectExports(headlessFile).get(symbol)?.node)
+      );
+    }
+    if (binding?.name !== symbol || !binding.source.startsWith('.')) {
+      return false;
+    }
+    const target = resolveLocalModule(binding.filename, binding.source);
+    return (
+      target === headlessFile ||
+      (target && isReactPlugin(collectExports(target).get(symbol)?.node))
+    );
+  };
+
+  return { collectExports, sharesOwner };
 };
 
 const addOwner = (owners, symbol, specifier) => {
@@ -163,7 +218,7 @@ const addOwner = (owners, symbol, specifier) => {
 };
 
 export const checkPlatejsEntrypointOwners = (root = repoRoot) => {
-  const collectExports = createExportCollector();
+  const { collectExports, sharesOwner } = createExportCollector();
   const subpathMap = JSON.parse(
     fs.readFileSync(
       path.join(root, 'packages/platejs/scripts/subpath-source-map.json'),
@@ -179,7 +234,7 @@ export const checkPlatejsEntrypointOwners = (root = repoRoot) => {
   for (const name of Object.keys(publicFeatureDependencies)) {
     const file = resolveSubpath(`./${name}`);
     if (!file) continue;
-    for (const symbol of collectExports(file)) {
+    for (const symbol of collectExports(file).keys()) {
       addOwner(headlessOwners, symbol, `platejs/${name}`);
     }
   }
@@ -191,9 +246,13 @@ export const checkPlatejsEntrypointOwners = (root = repoRoot) => {
   ]) {
     const file = resolveSubpath(`./${name}/react`);
     if (!file) continue;
-    const headlessSpecifier = `platejs/${name}`;
-    for (const symbol of collectExports(file)) {
-      if (headlessOwners.get(symbol) === headlessSpecifier) continue;
+    for (const [symbol, binding] of collectExports(file)) {
+      if (
+        headlessOwners.get(symbol) === `platejs/${name}` &&
+        sharesOwner(binding, symbol, resolveSubpath(`./${name}`))
+      ) {
+        continue;
+      }
       addOwner(reactOwners, symbol, `platejs/${name}/react`);
     }
   }

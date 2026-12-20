@@ -2,6 +2,7 @@ import {
   applyStepsToValue,
   cloneValue,
   type Descendant,
+  type CompiledSchema,
   type DocumentValue,
   type EditorLensPort,
   getNodeAtDoc,
@@ -12,6 +13,10 @@ import {
   sameValue,
   type Step,
 } from '../../core';
+import { cloneDocument } from '../../core/clone';
+import { decisionRepairs } from '../../core/element-ids';
+import { allowSuggestedInk, isInkWrite } from '../../core/ink-admission';
+import { validateRecordSets } from '../../core/schema';
 import {
   isEncryptedEnvelope,
   validateWireSteps,
@@ -35,9 +40,17 @@ const VALID_SYNC_ACCESS = new Set<SyncAccess>(['edit', 'read', 'suggest']);
 const SUGGEST_ALLOWED_COLLECTIONS = new Set([
   'authored-changes',
   'comments',
-  'ink-marks',
   'suggestions',
 ]);
+const serverDigitizations = new WeakMap<WireEnvelopeV4, Map<string, Step>>();
+
+export function bindServerDigitizations(
+  envelope: WireEnvelopeV4,
+  proofs: Map<string, Step>
+) {
+  if (proofs.size) serverDigitizations.set(envelope, proofs);
+}
+
 const TRUSTED_ROOM_GRANTS = new WeakSet<SyncGrant>();
 
 function deepFreezeGrant<T>(value: T): T {
@@ -68,7 +81,7 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
-function getRootBlocks(
+export function getRootBlocks(
   doc: DocumentValue,
   rootOpt: string | undefined
 ): readonly Descendant[] {
@@ -229,11 +242,21 @@ function isPlainObjectRecord(
 
 function getAuthoredArray(
   node: unknown
-): ReadonlyArray<Readonly<Record<string, unknown>>> {
-  if (!isPlainObjectRecord(node)) return [];
+): ReadonlyArray<Readonly<Record<string, unknown>>> | null {
+  if (!isPlainObjectRecord(node)) return null;
   const raw = node.authored;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(isPlainObjectRecord);
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return null;
+  for (const entry of raw) {
+    if (
+      !isPlainObjectRecord(entry) ||
+      typeof entry.kind !== 'string' ||
+      !entry.kind
+    ) {
+      return null;
+    }
+  }
+  return raw;
 }
 
 function isAuthoredEntryOwnedBy(
@@ -251,20 +274,23 @@ function isAuthoredEntryOwnedBy(
 function isNodeAuthoredProposalBy(
   node: Descendant,
   actor: string,
-  allowedKinds?: ReadonlySet<string>
+  allowedKinds: ReadonlySet<string>,
+  requireMark = true
 ): boolean {
   const entries = getAuthoredArray(node);
-  if (entries.length === 0) return false;
-  const hasActorEntry = entries.some(
-    (entry) =>
-      isAuthoredEntryOwnedBy(entry, actor) &&
-      typeof entry.kind === 'string' &&
-      (!allowedKinds || allowedKinds.has(entry.kind))
+  if (!entries || (requireMark && entries.length === 0)) return false;
+  return (
+    entries.every(
+      (entry) =>
+        isAuthoredEntryOwnedBy(entry, actor) &&
+        typeof entry.kind === 'string' &&
+        allowedKinds.has(entry.kind)
+    ) &&
+    (!isElementNode(node) ||
+      node.children.every((child) =>
+        isNodeAuthoredProposalBy(child, actor, allowedKinds, false)
+      ))
   );
-  if (!hasActorEntry) return false;
-  // For an element with children, if it is a newly inserted block/inline, the element itself
-  // carries the authored insert mark. Ensure no forged foreign entry was introduced on pure insert.
-  return true;
 }
 
 const PROPOSE_INSERT_OR_DELETE_KINDS = new Set(['delete', 'insert']);
@@ -274,7 +300,7 @@ function isSuggestAllowedStep(
   step: Step,
   grant: SyncGrant,
   doc: DocumentValue,
-  allSteps: readonly Step[] = [step]
+  deletionBalance: Map<string, number>
 ): boolean {
   if (step.kind === 'setSelection') return true;
   if (step.kind === 'recordOp') {
@@ -285,6 +311,14 @@ function isSuggestAllowedStep(
       return grant.decide === true;
     }
     if (!SUGGEST_ALLOWED_COLLECTIONS.has(step.collection)) {
+      return false;
+    }
+    if (
+      step.collection === 'comments' &&
+      isPlainObjectRecord(step.next) &&
+      'generation' in step.next &&
+      step.next.generation !== doc.records?.comments?.[step.id]?.generation
+    ) {
       return false;
     }
     if (grant.decide === true) return true;
@@ -325,13 +359,22 @@ function isSuggestAllowedStep(
       )
     );
     if (!allInsertsAuthored) return false;
+    for (const node of step.insert) {
+      if (
+        isTextNode(node) &&
+        getAuthoredArray(node)?.every((entry) => entry.kind === 'delete')
+      ) {
+        const key = JSON.stringify([step.root, step.path, node.text]);
+        deletionBalance.set(key, (deletionBalance.get(key) ?? 0) + 1);
+      }
+    }
     if (step.removed.length === 0) return true;
     const allRemovedOwnInserts = step.removed.every((node) =>
       isNodeAuthoredProposalBy(node, grant.actor, PROPOSE_INSERT_ONLY_KINDS)
     );
     if (allRemovedOwnInserts) return true;
     if (grant.decide === true) {
-      return step.removed.every((node) => getAuthoredArray(node).length > 0);
+      return step.removed.every((node) => getAuthoredArray(node)?.length);
     }
     return false;
   }
@@ -342,67 +385,109 @@ function isSuggestAllowedStep(
     const hasAuthoredKey =
       nextKeys.includes('authored') || prevKeys.includes('authored');
     const targetNode = getNodeAtDoc(doc, step.path, step.root);
+    if (!targetNode) return false;
+    const prevEntries = getAuthoredArray(targetNode);
+    if (!prevEntries) return false;
     if (!hasAuthoredKey) {
       // Allow setting props (e.g. NodeId normalization) on a node that is already
       // an insert-authored proposal owned exclusively by grant.actor.
-      if (targetNode) {
-        const entries = getAuthoredArray(targetNode);
-        if (
-          entries.some(
-            (e) => isAuthoredEntryOwnedBy(e, grant.actor) && e.kind === 'insert'
-          ) &&
-          entries.every((e) => isAuthoredEntryOwnedBy(e, grant.actor))
-        ) {
-          return true;
-        }
-      }
+      return (
+        prevEntries.some((entry) => entry.kind === 'insert') &&
+        prevEntries.every((entry) => isAuthoredEntryOwnedBy(entry, grant.actor))
+      );
+    }
+    const nextEntries = getAuthoredArray(step.next);
+    if (!nextEntries || !getAuthoredArray(step.prev)) return false;
+    if (grant.decide === true) return true;
+
+    const added = nextEntries.filter(
+      (entry) => !prevEntries.some((prev) => sameValue(entry, prev))
+    );
+    if (!added.every((entry) => isAuthoredEntryOwnedBy(entry, grant.actor))) {
       return false;
     }
-    const prevEntries = Array.isArray(step.prev.authored)
-      ? step.prev.authored.filter(isPlainObjectRecord)
-      : [];
-    const nextEntries = Array.isArray(step.next.authored)
-      ? step.next.authored.filter(isPlainObjectRecord)
-      : [];
-    if (grant.decide !== true) {
-      // Every pre-existing foreign authored entry must remain intact.
-      for (const prevEntry of prevEntries) {
-        if (
-          !isAuthoredEntryOwnedBy(prevEntry, grant.actor) &&
-          !nextEntries.some((ne) => sameValue(ne, prevEntry))
-        ) {
-          return false;
-        }
+    if (!added.length && nextEntries.length >= prevEntries.length) return false;
+    const isEmptyTextTarget = isTextNode(targetNode) && targetNode.text === '';
+    if (added.some((entry) => entry.kind === 'insert' && !isEmptyTextTarget)) {
+      return false;
+    }
+
+    const props = new Set([...nextKeys, ...prevKeys]);
+    props.delete('authored');
+    const normalize = (value: unknown) =>
+      isTextNode(targetNode) && value === false ? undefined : value;
+
+    // Clearing an insertion or property mark keeps the proposed edit.
+    for (const entry of prevEntries) {
+      if (nextEntries.some((next) => sameValue(next, entry))) continue;
+      if (!isAuthoredEntryOwnedBy(entry, grant.actor)) return false;
+      if (entry.kind === 'delete') continue;
+      if (
+        (entry.kind === 'end' || entry.kind === 'split') &&
+        props.size === 0
+      ) {
+        continue;
       }
-      // Every newly added authored entry must belong to grant.actor.
-      let addedActorEntry = false;
-      for (const nextEntry of nextEntries) {
-        if (!prevEntries.some((pe) => sameValue(pe, nextEntry))) {
-          if (!isAuthoredEntryOwnedBy(nextEntry, grant.actor)) return false;
-          addedActorEntry = true;
-        }
-      }
-      if (!addedActorEntry && nextEntries.length >= prevEntries.length) {
+      const { key } = entry;
+      if (
+        (entry.kind !== 'format' && entry.kind !== 'update') ||
+        typeof key !== 'string' ||
+        !props.has(key)
+      ) {
         return false;
       }
-      // Non-authored prop mutations are only allowed when paired with an actor-owned format/update mark
-      // (or initializing an empty leaf as an actor-owned insert leaf).
-      const otherKeys = new Set(
-        [...nextKeys, ...prevKeys].filter((k) => k !== 'authored')
+
+      const value = normalize(step.next[key]);
+      const rawBefore = Object.hasOwn(entry, 'before')
+        ? entry.before
+        : entry.prev &&
+            typeof entry.prev === 'object' &&
+            Object.hasOwn(entry.prev, key)
+          ? (entry.prev as Record<string, unknown>)[key]
+          : undefined;
+      const entryBefore = normalize(rawBefore);
+      const hasReplacementForKey = added.some(
+        (next) =>
+          (next.kind === 'format' || next.kind === 'update') && next.key === key
       );
-      if (otherKeys.size > 0) {
-        const isEmptyTextTarget =
-          Boolean(targetNode) &&
-          isTextNode(targetNode) &&
-          targetNode.text.length === 0;
-        const hasFormatOrUpdate = nextEntries.some(
-          (ne) =>
-            isAuthoredEntryOwnedBy(ne, grant.actor) &&
-            (ne.kind === 'format' ||
-              ne.kind === 'update' ||
-              (isEmptyTextTarget && ne.kind === 'insert'))
-        );
-        if (!hasFormatOrUpdate) return false;
+      if (!hasReplacementForKey && sameValue(value, entryBefore)) {
+        props.delete(key);
+        continue;
+      }
+
+      // The editor revises the pending write (and may refresh change ID on table layout marks), keeping the original before value.
+      const write =
+        value === undefined ? { kind: 'unset' } : { kind: 'set', value };
+      const matchesRevision = added.some(
+        (next) =>
+          sameValue(next, { ...entry, write }) ||
+          (typeof next.change === 'string' &&
+            sameValue(next, { ...entry, change: next.change, write }))
+      );
+      if (!matchesRevision) return false;
+      props.delete(key);
+    }
+
+    if (
+      isEmptyTextTarget &&
+      nextEntries.some(
+        (entry) =>
+          entry.kind === 'insert' && isAuthoredEntryOwnedBy(entry, grant.actor)
+      )
+    ) {
+      return true;
+    }
+    for (const key of props) {
+      const before = normalize(targetNode[key]);
+      if (
+        !added.some(
+          (entry) =>
+            (entry.kind === 'format' || entry.kind === 'update') &&
+            entry.key === key &&
+            sameValue(normalize(entry.before), before)
+        )
+      ) {
+        return false;
       }
     }
     return true;
@@ -410,7 +495,13 @@ function isSuggestAllowedStep(
 
   if (step.kind === 'splitNode') {
     const targetNode = getNodeAtDoc(doc, step.path, step.root);
-    if (!targetNode || !isTextNode(targetNode)) return false;
+    if (
+      !targetNode ||
+      !isTextNode(targetNode) ||
+      !getAuthoredArray(targetNode)
+    ) {
+      return false;
+    }
     const targetProps: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(targetNode)) {
       if (k !== 'text' && v !== undefined) targetProps[k] = v;
@@ -435,38 +526,187 @@ function isSuggestAllowedStep(
     ) {
       return true;
     }
-    // Proposing a text deletion splices out the deleted span from the base leaf and
-    // inserts an adjacent delete-marked leaf carrying the exact removed text in the same commit.
-    if (step.insert === '' && step.removed.length > 0) {
-      const parentPath = step.path.slice(0, -1);
-      const hasMatchingDeleteLeaf = allSteps.some(
-        (other) =>
-          other.kind === 'spliceChildren' &&
-          other.root === step.root &&
-          sameValue(other.path, parentPath) &&
-          other.insert.some(
-            (n) =>
-              isTextNode(n) &&
-              n.text === step.removed &&
-              isNodeAuthoredProposalBy(n, grant.actor, new Set(['delete']))
-          )
-      );
-      if (hasMatchingDeleteLeaf) return true;
-    }
-    return false;
+    if (step.insert !== '' || !step.removed) return false;
+    const key = JSON.stringify([
+      step.root,
+      step.path.slice(0, -1),
+      step.removed,
+    ]);
+    deletionBalance.set(key, (deletionBalance.get(key) ?? 0) - 1);
+    return true;
   }
 
   return false;
 }
 
+// A suggester can create one range thread and its first message atomically.
+// A message row alone has no author field and cannot establish ownership.
+function isInitialComment(
+  steps: readonly Step[],
+  actor: string,
+  doc: DocumentValue
+): boolean {
+  const [thread, row] = steps;
+  if (
+    steps.length !== 2 ||
+    thread?.kind !== 'recordOp' ||
+    row?.kind !== 'recordOp' ||
+    thread.collection !== 'comments' ||
+    row.collection !== 'commentMessages' ||
+    thread.prev !== undefined ||
+    row.prev !== undefined ||
+    doc.records?.comments?.[thread.id] !== undefined ||
+    doc.records?.commentMessages?.[row.id] !== undefined ||
+    doc.records?.commentMessageData?.[row.id] !== undefined ||
+    !isPlainObjectRecord(thread.next) ||
+    !isPlainObjectRecord(row.next)
+  ) {
+    return false;
+  }
+  const { generation, createdAt, anchor, excerpt } = thread.next;
+  const { message } = row.next;
+  if (
+    typeof generation !== 'string' ||
+    !generation ||
+    typeof createdAt !== 'string' ||
+    !Number.isFinite(Date.parse(createdAt)) ||
+    !isPlainObjectRecord(message) ||
+    message.id !== `${thread.id}-msg-0` ||
+    row.id !== JSON.stringify([generation, message.id]) ||
+    !sameValue(thread.next, {
+      id: thread.id,
+      generation,
+      createdAt,
+      anchor,
+      excerpt,
+      userId: actor,
+      authorId: actor,
+      resolved: false,
+      target: { type: 'range' },
+    }) ||
+    !sameValue(row.next, {
+      threadId: thread.id,
+      generation,
+      order: 0,
+      message,
+    }) ||
+    !sameValue(message, {
+      id: message.id,
+      body: message.body,
+      createdAt,
+      userId: actor,
+    }) ||
+    !Array.isArray(message.body) ||
+    !message.body.length ||
+    !message.body.every(
+      (block) =>
+        isPlainObjectRecord(block) &&
+        block.type === 'paragraph' &&
+        Array.isArray(block.children) &&
+        block.children.length &&
+        block.children.every(
+          (leaf: unknown) =>
+            isPlainObjectRecord(leaf) &&
+            typeof leaf.text === 'string' &&
+            !('children' in leaf)
+        )
+    ) ||
+    !message.body.some((block) =>
+      block.children.some((leaf: { text: string }) => leaf.text.trim())
+    ) ||
+    !isPlainObjectRecord(anchor) ||
+    !isPlainObjectRecord(anchor.start) ||
+    !isPlainObjectRecord(anchor.end) ||
+    !isPlainObjectRecord(anchor.quote) ||
+    !sameValue(anchor, {
+      start: anchor.start,
+      end: anchor.end,
+      quote: anchor.quote,
+      revision: anchor.revision,
+    }) ||
+    typeof anchor.revision !== 'string' ||
+    !anchor.revision ||
+    Object.entries(anchor.quote).some(
+      ([key, value]) =>
+        !['exact', 'prefix', 'suffix'].includes(key) ||
+        typeof value !== 'string'
+    ) ||
+    anchor.quote.exact !== excerpt ||
+    typeof excerpt !== 'string' ||
+    !excerpt
+  ) {
+    return false;
+  }
+  const { start, end } = anchor;
+  if (
+    !sameValue(start, { elementId: start.elementId, offset: start.offset }) ||
+    !sameValue(end, { elementId: end.elementId, offset: end.offset }) ||
+    typeof start.elementId !== 'string' ||
+    !start.elementId ||
+    start.elementId !== end.elementId ||
+    typeof start.offset !== 'number' ||
+    typeof end.offset !== 'number' ||
+    !Number.isSafeInteger(start.offset) ||
+    start.offset < 0 ||
+    end.offset !== start.offset + excerpt.length
+  ) {
+    return false;
+  }
+  const block = doc.children.find((node) => node.id === start.elementId);
+  if (
+    !block ||
+    !isElementNode(block) ||
+    !block.children.every(isTextNode) ||
+    block.children
+      .map((leaf) => leaf.text)
+      .join('')
+      .slice(start.offset, end.offset) !== excerpt
+  ) {
+    return false;
+  }
+  return ![
+    ...Object.values(doc.records?.comments ?? {}),
+    ...Object.values(doc.records?.commentMessages ?? {}),
+  ].some(
+    (entry) => isPlainObjectRecord(entry) && entry.generation === generation
+  );
+}
+
 function areSuggestStepsAllowed(
   steps: readonly Step[],
   grant: SyncGrant,
-  initialDoc: DocumentValue
+  initialDoc: DocumentValue,
+  schema: CompiledSchema | undefined,
+  proofs: Map<string, Step> | undefined,
+  lens?: EditorLensPort | null
 ): boolean {
+  if (
+    steps.some(
+      (step) =>
+        step.kind === 'recordOp' && step.collection === 'commentMessages'
+    )
+  ) {
+    return !lens && isInitialComment(steps, grant.actor, initialDoc);
+  }
+  if (
+    !allowSuggestedInk(
+      schema,
+      initialDoc,
+      steps,
+      grant.actor,
+      (step) =>
+        step.kind === 'recordOp' && sameValue(proofs?.get(step.id), step)
+    )
+  ) {
+    return false;
+  }
+  const deletionBalance = new Map<string, number>();
   let curDoc = initialDoc;
   for (const step of steps) {
-    if (!isSuggestAllowedStep(step, grant, curDoc, steps)) {
+    if (
+      !isInkWrite(step) &&
+      !isSuggestAllowedStep(step, grant, curDoc, deletionBalance)
+    ) {
       return false;
     }
     if (step.kind !== 'setSelection') {
@@ -477,7 +717,7 @@ function areSuggestStepsAllowed(
       }
     }
   }
-  return true;
+  return [...deletionBalance.values()].every((count) => count === 0);
 }
 
 function decisionRejection(
@@ -587,8 +827,15 @@ export class SyncServerRoom {
   private readonly seenByActor = new Map<string, Map<number, WireEnvelopeV4>>();
   private value: DocumentValue;
 
-  constructor(initialValue: DocumentValue, options?: SyncServerRoomOptions) {
-    this.value = cloneValue(initialValue);
+  private readonly schema?: CompiledSchema;
+  constructor(
+    initialValue: DocumentValue,
+    options?: SyncServerRoomOptions,
+    schema?: CompiledSchema
+  ) {
+    validateRecordSets(initialValue.records, schema?.validateRecord);
+    this.schema = schema;
+    this.value = cloneDocument(initialValue);
     this.admitHook = options?.admit;
     this.defaultEpoch = options?.epoch ?? 'epoch-1';
     this.lensResolver = options?.lens;
@@ -800,7 +1047,7 @@ export class SyncServerRoom {
     return {
       log: cloneValue(this.activeLogSlice()),
       revision: this.revision,
-      value: cloneValue(this.value),
+      value: cloneDocument(this.value),
     };
   }
 
@@ -871,7 +1118,7 @@ export class SyncServerRoom {
   } {
     return {
       revision: this.revision,
-      value: cloneValue(this.value),
+      value: cloneDocument(this.value),
     };
   }
 
@@ -886,7 +1133,7 @@ export class SyncServerRoom {
     if (!resolved.ok) {
       return { revision: this.revision, value: { children: [] } };
     }
-    const cloned = cloneValue(this.value);
+    const cloned = cloneDocument(this.value);
     if (!resolved.lens) {
       return { revision: this.revision, value: cloned };
     }
@@ -953,7 +1200,7 @@ export class SyncServerRoom {
     }
 
     if (grant?.access === 'read') {
-      const snap = cloneValue(this.value);
+      const snap = cloneDocument(this.value);
       return {
         kind: 'plan',
         plan: {
@@ -1010,7 +1257,7 @@ export class SyncServerRoom {
         }
       }
       const restricted = lens !== null || grant?.access === 'suggest';
-      const snap = cloneValue(this.value);
+      const snap = cloneDocument(this.value);
       return {
         kind: 'plan',
         plan: {
@@ -1052,7 +1299,7 @@ export class SyncServerRoom {
       if (envelope.baseRevision !== this.revision) {
         return reject('e2ee-cas-conflict');
       }
-      const snap = cloneValue(this.value);
+      const snap = cloneDocument(this.value);
       return {
         kind: 'plan',
         plan: {
@@ -1114,14 +1361,25 @@ export class SyncServerRoom {
       logFloor
     );
     if (!rebased.ok) return reject(rebased.reason);
-    const rebasedSteps = rebased.steps;
+    let rebasedSteps = rebased.steps;
 
-    const beforeClone = cloneValue(this.value);
+    if (this.schema?.validateRecord) {
+      try {
+        for (const step of rebasedSteps) {
+          if (step.kind === 'recordOp') {
+            this.schema.validateRecord(step.collection, step.next);
+          }
+        }
+      } catch {
+        return reject(lens ? 'lens-write-denied' : 'invalid-record');
+      }
+    }
+    const beforeClone = cloneDocument(this.value);
 
     const buildPlaintextCommitPlan = (nextValue: DocumentValue) => ({
       kind: 'plan' as const,
       plan: {
-        after: cloneValue(nextValue),
+        after: cloneDocument(nextValue),
         before: beforeClone,
         commit: (entryMeta?: Readonly<Record<string, unknown>>) => {
           if (this.encryptedMode === null) this.encryptedMode = false;
@@ -1157,10 +1415,31 @@ export class SyncServerRoom {
       },
     });
 
-    const isSuggestDenied = (): boolean =>
-      grant?.access === 'suggest' &&
-      (!areSuggestStepsAllowed(validatedSteps, grant, this.value) ||
-        !areSuggestStepsAllowed(rebasedSteps, grant, this.value));
+    const isSuggestDenied = (): boolean => {
+      if (grant?.access !== 'suggest') return false;
+      const proofs =
+        effectiveSource === 'server'
+          ? serverDigitizations.get(envelope)
+          : undefined;
+      return (
+        !areSuggestStepsAllowed(
+          validatedSteps,
+          grant,
+          this.value,
+          this.schema,
+          proofs,
+          lens
+        ) ||
+        !areSuggestStepsAllowed(
+          rebasedSteps,
+          grant,
+          this.value,
+          this.schema,
+          proofs,
+          lens
+        )
+      );
+    };
 
     // Under a lens, enforce visible-block confinement BEFORE applying steps, never call
     // lens.checkWrite with after=beforeClone on apply failure, and run lens record checks
@@ -1178,7 +1457,7 @@ export class SyncServerRoom {
         return reject('lens-write-denied');
       }
 
-      const afterClone = cloneValue(nextValue);
+      const afterClone = cloneDocument(nextValue);
       let writeCheck: { readonly allow: boolean; readonly reason?: string };
       try {
         writeCheck = lens.checkWrite({
@@ -1221,6 +1500,13 @@ export class SyncServerRoom {
     let nextValue: DocumentValue;
     try {
       nextValue = applyStepsToValue(this.value, rebasedSteps);
+      if (this.schema) {
+        const repairs = decisionRepairs(nextValue, rebasedSteps, this.schema);
+        if (repairs.length) {
+          nextValue = applyStepsToValue(nextValue, repairs);
+          rebasedSteps = [...rebasedSteps, ...repairs];
+        }
+      }
     } catch (error) {
       return reject(error instanceof Error ? error.message : 'apply-failed');
     }
@@ -1266,6 +1552,7 @@ export class SyncServerRoom {
     envelope: WireEnvelopeV4,
     options?: SyncAdmitCallOptions
   ): SyncAdmitResult {
+    const startRev = this.revision;
     const prep = this.buildAdmitPlan(envelope, options);
     if (prep.kind === 'done') return prep.result;
     const { plan } = prep;
@@ -1284,6 +1571,13 @@ export class SyncServerRoom {
       const checked = validateAdmitDecisionShape(raw, this.revision);
       if (!checked.allow) return checked.result;
       ({ entryMeta } = checked);
+    }
+    if (this.revision !== startRev) {
+      return {
+        accepted: false,
+        reason: 'admit-contention',
+        revision: this.revision,
+      };
     }
     return plan.commit(entryMeta);
   }

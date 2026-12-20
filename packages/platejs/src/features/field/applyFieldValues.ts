@@ -618,11 +618,26 @@ const buildFilledDocument = <D extends DocumentValue | Value>(
 };
 
 /** Replays role field submissions onto a template document and returns the result. */
-export function applyFieldValues<D extends DocumentValue | Value>(
-  template: D,
+export function applyFieldValues(
+  template: Value,
   submissions: readonly FieldSubmission[],
   options?: Readonly<{ type?: string }>
-): FieldApplyResult<D> {
+): FieldApplyResult<Value>;
+export function applyFieldValues(
+  template: DocumentValue,
+  submissions: readonly FieldSubmission[],
+  options?: Readonly<{ type?: string }>
+): FieldApplyResult<DocumentValue>;
+export function applyFieldValues(
+  template: DocumentValue | Value,
+  submissions: readonly FieldSubmission[],
+  options?: Readonly<{ type?: string }>
+): FieldApplyResult<DocumentValue | Value>;
+export function applyFieldValues(
+  template: DocumentValue | Value,
+  submissions: readonly FieldSubmission[],
+  options?: Readonly<{ type?: string }>
+): FieldApplyResult<DocumentValue | Value> {
   const replayed = replaySubmissions(
     template,
     submissions,
@@ -645,12 +660,30 @@ export function applyFieldValues<D extends DocumentValue | Value>(
 }
 
 /** Applies a partial in-progress role submission on top of settled submissions. */
-export function startFieldValues<D extends DocumentValue | Value>(
-  template: D,
+export function startFieldValues(
+  template: Value,
   submissions: readonly FieldSubmission[],
   start: FieldSubmission,
   options?: Readonly<{ type?: string }>
-): FieldApplyResult<D> {
+): FieldApplyResult<Value>;
+export function startFieldValues(
+  template: DocumentValue,
+  submissions: readonly FieldSubmission[],
+  start: FieldSubmission,
+  options?: Readonly<{ type?: string }>
+): FieldApplyResult<DocumentValue>;
+export function startFieldValues(
+  template: DocumentValue | Value,
+  submissions: readonly FieldSubmission[],
+  start: FieldSubmission,
+  options?: Readonly<{ type?: string }>
+): FieldApplyResult<DocumentValue | Value>;
+export function startFieldValues(
+  template: DocumentValue | Value,
+  submissions: readonly FieldSubmission[],
+  start: FieldSubmission,
+  options?: Readonly<{ type?: string }>
+): FieldApplyResult<DocumentValue | Value> {
   const replayed = replaySubmissions(
     template,
     submissions,

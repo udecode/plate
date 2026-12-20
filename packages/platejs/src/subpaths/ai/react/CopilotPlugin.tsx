@@ -7,7 +7,6 @@ import {
   type Descendant,
   type ElementNode,
   getNodeAtDoc,
-  LockPolicyPort,
   NodeApi,
   type NodeKey,
   PathApi,
@@ -21,6 +20,7 @@ import {
 } from '../../../core';
 import { isEditorViewComposing } from '../../../core/editor-view';
 import { ContentSlice } from '../../../core/tree-api';
+import { hasNonWritableAt } from '../../../features/ai/aiDraftRuntime.internal';
 import {
   type AIVisibilityLens,
   isAIPathNonWritable,
@@ -105,20 +105,6 @@ function debounce<TArgs extends unknown[]>(
   };
   return debounced;
 }
-
-const hasNonWritableAt = (editor: Editor, selection: unknown): boolean => {
-  const lockPort = editor.getPort(LockPolicyPort);
-  if (!lockPort || !selection || typeof selection !== 'object') return false;
-  const root = editor.read.view.root();
-  if (RangeApi.isRange(selection)) {
-    const [start, end] = RangeApi.edges(selection);
-    return (
-      lockPort.isPathLocked(start.path, root) ||
-      lockPort.isPathLocked(end.path, root)
-    );
-  }
-  return false;
-};
 
 const nonSpaceRegex = /^\s*(\S)/;
 const cjkCharRegex =

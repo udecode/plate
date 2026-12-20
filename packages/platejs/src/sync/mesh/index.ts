@@ -8,13 +8,14 @@ export interface MeshPeer {
 
 /** In-memory deduplicating broadcast hub connecting mesh sync peers. */
 export class SyncMeshHub {
-  private readonly peers = new Map<string, MeshPeer>();
+  private readonly peers = new Map<string, { peer: MeshPeer }>();
   private readonly seenKeys = new Set<string>();
 
   join(peer: MeshPeer): () => void {
-    this.peers.set(peer.id, peer);
+    const registration = { peer };
+    this.peers.set(peer.id, registration);
     return () => {
-      this.peers.delete(peer.id);
+      if (this.peers.get(peer.id) === registration) this.peers.delete(peer.id);
     };
   }
 
@@ -22,7 +23,7 @@ export class SyncMeshHub {
     const key = `${envelope.actorId}:${envelope.clientSeq}:${envelope.baseRevision}`;
     if (this.seenKeys.has(key)) return;
     this.seenKeys.add(key);
-    for (const [id, peer] of this.peers) {
+    for (const [id, { peer }] of this.peers) {
       if (id !== fromId) peer.receive(envelope);
     }
   }

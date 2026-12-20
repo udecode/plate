@@ -236,8 +236,11 @@ const normalizeWithIndexMap = (
       pendingSpace = false;
     }
 
-    chars.push(ch.toLowerCase());
-    map.push(index);
+    const lower = ch.toLowerCase();
+    chars.push(lower);
+    for (let remaining = lower.length; remaining > 0; remaining -= 1) {
+      map.push(index);
+    }
   }
 
   return { map, normalized: chars.join('') };
@@ -1008,8 +1011,8 @@ export const createAIDraftSession = (
       tx.plugin(AuthoredPlugin).withdraw([previous])
     );
 
-    if (result.status !== 'committed' || result.value.status !== 'applied') {
-      return result.status === 'committed' && result.value.status === 'stale'
+    if (result.status !== 'committed' || result.value?.status !== 'applied') {
+      return result.status === 'committed' && result.value?.status === 'stale'
         ? 'stale'
         : 'refused';
     }
@@ -1576,11 +1579,11 @@ export const createAIDraftSession = (
           .plugin(AuthoredPlugin)
           .withdraw([previousChange]);
 
-        if (withdrawOutcome.status !== 'applied') {
+        if (withdrawOutcome?.status !== 'applied') {
           throw new EditorRefusalError(
             {
               reason:
-                withdrawOutcome.status === 'stale'
+                withdrawOutcome?.status === 'stale'
                   ? AI_INTERNAL_REFUSAL_STALE
                   : AI_INTERNAL_REFUSAL_WITHDRAW,
             },
@@ -1770,11 +1773,11 @@ export const createAIDraftSession = (
           .plugin(AuthoredPlugin)
           .withdraw([previousChange]);
 
-        if (withdrawOutcome.status !== 'applied') {
+        if (withdrawOutcome?.status !== 'applied') {
           throw new EditorRefusalError(
             {
               reason:
-                withdrawOutcome.status === 'stale'
+                withdrawOutcome?.status === 'stale'
                   ? AI_INTERNAL_REFUSAL_STALE
                   : AI_INTERNAL_REFUSAL_WITHDRAW,
             },

@@ -21,7 +21,11 @@ import {
   RangeApi,
   type Selection,
 } from '../../../core';
-import { clearDOMSelection, writeDOMSelectionRange } from '../../../dom';
+import {
+  clearDOMSelection,
+  usesAppleDOMHotkeys,
+  writeDOMSelectionRange,
+} from '../../../dom';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
@@ -41,6 +45,10 @@ import {
   type TableSortDirection,
   UNLOCKED_TABLE_LOCK_STATE,
 } from '../../../features/table';
+import {
+  getPendingColumnWidthsBefore,
+  isTableGridLocked,
+} from '../../../features/table/presentation.internal';
 import {
   toReactPlugin,
   useEditorEditableElement,
@@ -165,6 +173,7 @@ type AppliedTableSelectionAttrs = Readonly<{
   blockSelected?: boolean;
   caretColor?: boolean;
   cellSelected?: boolean;
+  gridSelected?: boolean;
   edges?: string;
   expandedSelection?: boolean;
   multiRowSelection?: boolean;
@@ -211,6 +220,12 @@ function syncAppliedTableAttrs(
     'data-table-cell-selected',
     prev?.cellSelected,
     next?.cellSelected
+  );
+  syncBooleanDataAttr(
+    element,
+    'data-editor-grid-cell-selected',
+    prev?.gridSelected,
+    next?.gridSelected
   );
   if (prev?.edges !== next?.edges) {
     if (next?.edges) {
@@ -410,8 +425,14 @@ function resolveTableDomNode(
     (node ? editor.api?.dom?.resolveDOMNode?.(node) : null) ??
     editor.api?.dom?.resolveDOMNode?.(nodeKey) ??
     null;
-  if (resolved instanceof HTMLElement && resolved.isConnected) {
-    return !editable || editable.contains(resolved) ? resolved : null;
+  // While a cell portal remounts, the DOM resolver can return its table widget.
+  if (
+    resolved instanceof HTMLElement &&
+    resolved.isConnected &&
+    resolved.getAttribute('data-editor-node-key') === nodeKey &&
+    (!editable || editable.contains(resolved))
+  ) {
+    return resolved;
   }
   if (editable) {
     const escaped = escapeTableAttrValue(String(nodeKey));
@@ -519,63 +540,205 @@ function selectAllInTable(editor: Editor): boolean {
       }
     }
 
-    const allCellPaths = collectAllTableCellPaths(
-      tableNode as TableElement,
-      tablePath
-    );
-    if (allCellPaths.length === 0) return false;
-    const firstCellPath = allCellPaths[0];
-    const lastCellPath = allCellPaths.at(-1) ?? firstCellPath;
-    editor.tx((tx) => {
-      tx.setSelection(
-        buildGridSelection(
-          tablePath,
-          allCellPaths,
-          firstCellPath,
-          lastCellPath,
-          root
-        )
-      );
-    });
-    const editable =
-      (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ?? null;
-    clearNativeSelectionPreservingFocus(editable);
-    return true;
+    return selectTableCells(editor, tableNode as TableElement, tablePath, root);
   }
 
-  if (sel.kind === 'node' || sel.kind === 'grid') {
-    const tableSel = readActiveTableSelection(editor);
-    if (!tableSel) return false;
-    const allCellPaths = collectAllTableCellPaths(
-      tableSel.table[0],
-      tableSel.table[1]
-    );
-    if (
-      allCellPaths.length === 0 ||
-      tableSel.cells.length >= allCellPaths.length
-    ) {
-      return false;
+  const tableSel = readActiveTableSelection(editor);
+  if (!tableSel) return false;
+  const [table, path] = tableSel.table;
+  if (tableSel.cells.length < TableMap.get(table).cellCount) {
+    return selectTableCells(editor, table, path, root);
+  }
+  for (let depth = path.length - 1; depth > 0; depth--) {
+    const parent = path.slice(0, depth);
+    const node = editor.read.node(parent, root);
+    if (node && isElementNode(node) && node.type === 'table') {
+      return selectTableCells(editor, node as TableElement, parent, root);
     }
-    const firstCellPath = allCellPaths[0];
-    const lastCellPath = allCellPaths.at(-1) ?? firstCellPath;
-    editor.tx((tx) => {
-      tx.setSelection(
-        buildGridSelection(
-          tableSel.table[1],
-          allCellPaths,
-          firstCellPath,
-          lastCellPath,
-          tableSel.root
-        )
-      );
-    });
-    const editable =
-      (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ?? null;
-    clearNativeSelectionPreservingFocus(editable);
+  }
+  const anchor = editor.read.points.start([], root);
+  const focus = editor.read.points.end([], root);
+  if (!anchor || !focus) return false;
+  editor.update.selection.set({
+    anchor,
+    focus,
+    kind: 'text',
+    ...(root ? { root } : {}),
+  });
+  return true;
+}
+
+function selectTableCells(
+  editor: Editor,
+  table: TableElement,
+  path: Path,
+  root?: string
+) {
+  const paths = collectAllTableCellPaths(table, path);
+  const last = paths.at(-1);
+  if (!last) return false;
+  editor.tx(
+    (tx) =>
+      tx.setSelection(buildGridSelection(path, paths, paths[0], last, root)),
+    { save: false }
+  );
+  clearNativeSelectionPreservingFocus(editor.api.dom.editable(root));
+  return true;
+}
+
+function isImeProcessKey(event: object) {
+  return (
+    Reflect.get(event, 'keyCode') === 229 || Reflect.get(event, 'which') === 229
+  );
+}
+
+function navigateTable(
+  editor: Editor,
+  event: Pick<KeyboardEvent, 'shiftKey'>,
+  key: string
+) {
+  const selection = editor.read.selection();
+  const view = readActiveTableSelection(editor);
+  if (!selection || !view || !view.cells.length) return undefined;
+  const [table, path] = view.table;
+  const { root, cells } = view;
+  if (
+    selection.kind === 'node' &&
+    selection.paths.some((p) => PathApi.equals(path, p))
+  ) {
+    return undefined;
+  }
+  const anchor =
+    cells.find(([node]) => editor.read.key(node, root) === view.anchor)?.[1] ??
+    cells[0][1];
+  const focus =
+    cells.find(([node]) => editor.read.key(node, root) === view.focus)?.[1] ??
+    cells.at(-1)?.[1] ??
+    anchor;
+  const pick = selection.kind === 'grid' || selection.kind === 'node';
+  const move = (target: Path, end = false) => {
+    const point = end
+      ? editor.read.points.end(target, root)
+      : editor.read.points.start(target, root);
+    if (!point) return false;
+    editor.tx(
+      (tx) =>
+        tx.setSelection({
+          anchor: point,
+          focus: point,
+          kind: 'text',
+          ...(root ? { root } : {}),
+        }),
+      { save: false }
+    );
+    const editable = editor.api.dom.editable(root);
+    const domSelection = editable?.ownerDocument.defaultView?.getSelection();
+    if (
+      domSelection?.anchorNode &&
+      editable?.contains(domSelection.anchorNode)
+    ) {
+      const range = editor.api.dom.resolveDOMRange({
+        anchor: point,
+        focus: point,
+      });
+      if (range) writeDOMSelectionRange(domSelection, range);
+    }
+    return true;
+  };
+  if (isImeProcessKey(event)) {
+    if (pick || cells.length > 1) move(focus, true);
+    return false;
+  }
+  if (key === 'Tab') {
+    const step = event.shiftKey ? -1 : 1;
+    let rowIndex = anchor[path.length];
+    let column = anchor[path.length + 1] + step;
+    while (rowIndex >= 0 && rowIndex < table.children.length) {
+      const row = table.children[rowIndex];
+      if (!isElementNode(row)) return undefined;
+      if (column >= 0 && column < row.children.length) {
+        return move([...path, rowIndex, column], event.shiftKey);
+      }
+      rowIndex += step;
+      const next = table.children[rowIndex];
+      column =
+        event.shiftKey && isElementNode(next) ? next.children.length - 1 : 0;
+    }
+    if (event.shiftKey) return move(anchor);
+    editor
+      .plugin(BaseTablePlugin)
+      .update.insertRow({ at: anchor, select: true });
     return true;
   }
-
-  return false;
+  if (key === 'Enter' && pick) return move(anchor, true);
+  if (key === 'Escape' && pick) return move(focus, true);
+  if (key === 'ArrowLeft' && pick) return move(cells[0][1]);
+  if (key === 'ArrowRight' && pick) {
+    return move(cells.at(-1)?.[1] ?? focus, true);
+  }
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return undefined;
+  const up = key === 'ArrowUp';
+  let x: number | undefined;
+  if (!pick) {
+    if (selection.kind !== 'text' || !RangeApi.isCollapsed(selection)) {
+      return undefined;
+    }
+    const point = selection.focus;
+    const edge = up
+      ? editor.read.points.start(anchor, root)
+      : editor.read.points.end(anchor, root);
+    if (
+      !edge ||
+      !PathApi.equals(point.path.slice(0, -1), edge.path.slice(0, -1))
+    ) {
+      return undefined;
+    }
+    const caret = Array.from(
+      editor.api.dom.resolveDOMRange(selection)?.getClientRects?.() ?? []
+    ).findLast((rect) => rect.height > 0);
+    const block = editor.read.ranges.get(point.path.slice(0, -1));
+    const rects = Array.from<DOMRect>(
+      block
+        ? (editor.api.dom.resolveDOMRange(block)?.getClientRects?.() ?? [])
+        : []
+    ).filter((rect) => rect.height > 0);
+    if (caret && rects.length) {
+      if (
+        up
+          ? caret.top > Math.min(...rects.map((rect) => rect.top)) + 1
+          : caret.bottom < Math.max(...rects.map((rect) => rect.bottom)) - 1
+      ) {
+        return undefined;
+      }
+    } else if (!PointApi.equals(point, edge)) return undefined;
+    x = caret?.left;
+  }
+  const cell = editor.plugin(BaseTablePlugin).api.cell(anchor);
+  if (!cell) return undefined;
+  const targetRow = cell.row + (up ? -1 : cell.rowSpan);
+  const entries = getRowEntriesFromMap(table, path, targetRow);
+  if (!entries.length) {
+    const index = (path.at(-1) ?? 0) + (up ? -1 : 1);
+    const outside = [...path.slice(0, -1), index];
+    if (index >= 0 && editor.read.node(outside, root)) {
+      return move(outside, up);
+    }
+    return pick && move(anchor, !up);
+  }
+  const hit =
+    cell.colSpan > 1 && x !== undefined
+      ? entries.find((entry) => {
+          const node = editor.read.node(entry.path, root);
+          const rect =
+            node &&
+            editor.api.dom.resolveDOMNode(node)?.getBoundingClientRect();
+          return rect && x !== undefined && rect.left <= x && rect.right >= x;
+        })
+      : null;
+  const target =
+    hit ??
+    entries.find((e) => e.col <= cell.col && cell.col < e.col + e.colSpan);
+  return target && move(target.path, up && pick);
 }
 
 const DRAG_IGNORE_SELECTOR =
@@ -800,6 +963,7 @@ function TableSelectionAttributesSync({
 
       nextApplied.set(cellEl, {
         cellSelected: true,
+        gridSelected: selection.kind === 'grid',
         ...(edges ? { edges } : {}),
       });
     }
@@ -1315,69 +1479,190 @@ export const TableCellPlugin = toReactPlugin(BaseTableCellPlugin);
 
 /** React plugin for table row elements with selection attribute syncing. */
 export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin).extend({
+  dependencies: [TableCellPlugin],
   slots: {
     afterEditable: TableSelectionAttributesSync,
   },
 });
 
+function writeSelectedCells({
+  editor,
+  event,
+}: {
+  editor: Editor;
+  event: ClipboardEvent;
+}) {
+  if (event.defaultPrevented || !event.clipboardData) return undefined;
+  const selection = editor.read.selection();
+  if (selection?.kind !== 'grid' && selection?.kind !== 'node') {
+    return undefined;
+  }
+  const view = readActiveTableSelection(editor);
+  if (
+    !view ||
+    !view.cells.length ||
+    (selection.kind === 'node' &&
+      selection.paths.some((p) => p.length !== view.table[1].length + 2))
+  ) {
+    return undefined;
+  }
+  const cut = event.type === 'cut';
+  if (
+    !view.rectangular ||
+    (cut &&
+      (editor.read.view.isReadOnly() ||
+        readAuthoredViewState(editor).authoredPreview))
+  ) {
+    return true;
+  }
+  const { minRow, maxRow, minCol, maxCol } = view.bounds;
+  const map = TableMap.get(view.table[0]);
+  const allCells = view.table[0].children.flatMap((row) =>
+    isElementNode(row) ? row.children : []
+  );
+  const lines: string[] = [];
+  for (let r = minRow; r <= maxRow; r++) {
+    const fields: string[] = [];
+    for (let c = minCol; c <= maxCol; c++) {
+      const ordinal = map.ordinalAt(r, c);
+      const cell =
+        ordinal >= 0 &&
+        map.cellRows[ordinal] === r &&
+        map.cellCols[ordinal] === c
+          ? allCells[ordinal]
+          : null;
+      const text =
+        cell && isElementNode(cell) ? getPlainText(cell.children) : '';
+      fields.push(
+        /^"|[\t\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+      );
+    }
+    lines.push(fields.join('\t'));
+  }
+  editor.api.dom.clipboard.writeSelection(event.clipboardData);
+  event.clipboardData.setData('text/plain', `${lines.join('\n')}\n`);
+  if (cut) editor.plugin(BaseTablePlugin).update.clearCells();
+  return true;
+}
+
 /** React plugin for table blocks with keyboard navigation and cell selection. */
 export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
+  dependencies: [TableRowPlugin],
+  shortcuts: {
+    tab: {
+      keys: 'tab',
+      priority: 10,
+      handler: ({ editor }) =>
+        navigateTable(editor, { shiftKey: false }, 'Tab') ?? false,
+    },
+    untab: {
+      keys: 'shift+tab',
+      priority: 10,
+      handler: ({ editor }) =>
+        navigateTable(editor, { shiftKey: true }, 'Tab') ?? false,
+    },
+  },
   on: {
+    paste: ({
+      editor,
+      event,
+      onPasteResult,
+    }: {
+      editor: Editor;
+      event: ClipboardEvent;
+      onPasteResult?: (result: {
+        diagnostics: readonly unknown[];
+        inserted: boolean;
+      }) => void;
+    }) => {
+      if (
+        event.defaultPrevented ||
+        !event.clipboardData ||
+        editor.read.view.isReadOnly()
+      ) {
+        return undefined;
+      }
+      const result = editor
+        .plugin(BaseTablePlugin)
+        .api.pasteCells(event.clipboardData);
+      if (!result) return undefined;
+      onPasteResult?.(result);
+      return true;
+    },
+    copy: writeSelectedCells,
+    cut: writeSelectedCells,
+    compositionKeyDown: ({
+      editor,
+      event,
+    }: {
+      editor: Editor;
+      event: KeyboardEvent;
+    }) => {
+      if (
+        !editor.read.view.isReadOnly() &&
+        !event.isComposing &&
+        isImeProcessKey(event)
+      ) {
+        navigateTable(editor, event, event.key);
+      }
+    },
     keyDown: ({
       editor,
       event,
     }: Readonly<{ editor: Editor; event: KeyboardEvent }>) => {
-      if (event.defaultPrevented) return undefined;
+      if (
+        event.defaultPrevented ||
+        editor.read.view.isReadOnly() ||
+        event.isComposing ||
+        ('nativeEvent' in event &&
+          (event.nativeEvent as KeyboardEvent).isComposing)
+      ) {
+        return undefined;
+      }
+      const apple = usesAppleDOMHotkeys(event.currentTarget);
+      const horizontal =
+        event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+      const table = horizontal
+        ? readActiveTableSelection(editor)?.table[0]
+        : null;
+      const rtl =
+        table && isRtlDomElement(editor.api.dom.resolveDOMNode(table));
+      const key = rtl
+        ? event.key === 'ArrowLeft'
+          ? 'ArrowRight'
+          : 'ArrowLeft'
+        : event.key;
       if (
         !event.metaKey &&
         !event.ctrlKey &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key === 'Escape'
+        (!event.shiftKey || key === 'Tab') &&
+        (!event.altKey ||
+          (apple && (key === 'ArrowUp' || key === 'ArrowDown'))) &&
+        (key === 'Tab' ||
+          key === 'Enter' ||
+          key === 'Escape' ||
+          horizontal ||
+          key === 'ArrowUp' ||
+          key === 'ArrowDown' ||
+          isImeProcessKey(event))
       ) {
-        const sel = editor.read.selection();
-        if (sel && (sel.kind === 'grid' || sel.kind === 'node')) {
-          const tableSel = readActiveTableSelection(editor);
-          if (tableSel || sel.kind === 'grid') {
-            const focusPath: Path | null =
-              'focusPath' in sel && Array.isArray(sel.focusPath)
-                ? (sel.focusPath as Path)
-                : sel.kind === 'grid'
-                  ? [...sel.tablePath, sel.focusCell[0], sel.focusCell[1]]
-                  : (tableSel?.cells.at(-1)?.[1] ?? null);
-            const root =
-              'root' in sel && typeof sel.root === 'string'
-                ? sel.root
-                : tableSel?.root;
-            const endPt = focusPath
-              ? editor.read.points.end(focusPath, root)
-              : null;
-            if (endPt) {
-              editor.tx((tx) => {
-                tx.setSelection({
-                  anchor: endPt,
-                  focus: endPt,
-                  kind: 'text',
-                  ...(root ? { root } : {}),
-                });
-              });
-              // native-override: collapse table grid selection to focus cell end and keep editor focus on Escape
-              event.preventDefault();
-              event.stopPropagation();
-              return true;
-            }
-          }
+        const handled = navigateTable(editor, event, key);
+        if (handled) {
+          // native-override: keep the DOM caret at the table navigation target.
+          event.preventDefault();
+          event.stopPropagation();
         }
+        return handled;
       }
       if (
         event.shiftKey &&
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
-        (event.key === 'ArrowUp' ||
-          event.key === 'ArrowDown' ||
-          event.key === 'ArrowLeft' ||
-          event.key === 'ArrowRight')
+        (key === 'ArrowUp' ||
+          key === 'ArrowDown' ||
+          key === 'ArrowLeft' ||
+          key === 'ArrowRight')
       ) {
         const sel = editor.read.selection();
         let gridContext: {
@@ -1470,8 +1755,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
             const rowIdx = onlyCellPath?.[depth];
             const colIdx = onlyCellPath?.[depth + 1];
             if (onlyCellPath && rowIdx !== undefined && colIdx !== undefined) {
-              const movingForward =
-                event.key === 'ArrowRight' || event.key === 'ArrowDown';
+              const movingForward = key === 'ArrowRight' || key === 'ArrowDown';
               const boundaryPt = movingForward
                 ? editor.read.points.end(onlyCellPath, tableSel.root)
                 : editor.read.points.start(onlyCellPath, tableSel.root);
@@ -1480,18 +1764,9 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
                 boundaryPt.offset === sel.focus.offset &&
                 PathApi.equals(boundaryPt.path, sel.focus.path)
               );
-              const dr =
-                event.key === 'ArrowUp'
-                  ? -1
-                  : event.key === 'ArrowDown'
-                    ? 1
-                    : 0;
+              const dr = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
               const dc =
-                event.key === 'ArrowLeft'
-                  ? -1
-                  : event.key === 'ArrowRight'
-                    ? 1
-                    : 0;
+                key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0;
               const nextRow = rowIdx + dr;
               const targetRow =
                 nextRow >= 0 && nextRow < tableNode.children.length
@@ -1518,10 +1793,8 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
           }
         }
         if (gridContext) {
-          const dr =
-            event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
-          const dc =
-            event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+          const dr = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
+          const dc = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0;
           const { anchorCell, focusCell, root, tableNode, tablePath } =
             gridContext;
           const nextRow = Math.max(
@@ -1586,46 +1859,37 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
         !event.shiftKey &&
         (event.key.toLowerCase() === 'c' || event.key.toLowerCase() === 'x')
       ) {
-        const sel = editor.read.selection();
-        if (sel?.kind === 'grid') {
-          const gridPaths: readonly Path[] =
-            'paths' in sel &&
-            Array.isArray((sel as Readonly<{ paths?: readonly Path[] }>).paths)
-              ? (sel as Readonly<{ paths: readonly Path[] }>).paths
-              : [
-                  [
-                    ...sel.tablePath,
-                    Math.min(sel.anchorCell[0], sel.focusCell[0]),
-                    Math.min(sel.anchorCell[1], sel.focusCell[1]),
-                  ],
-                  [
-                    ...sel.tablePath,
-                    Math.max(sel.anchorCell[0], sel.focusCell[0]),
-                    Math.max(sel.anchorCell[1], sel.focusCell[1]),
-                  ],
-                ];
+        const selected = readActiveTableSelection(editor);
+        if (selected?.rectangular && selected.cells.length > 1) {
+          const gridPaths = selected.cells
+            .map(([, path]) => path)
+            .sort(PathApi.compare);
           const editable =
             (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ??
             null;
           const doc = editable?.ownerDocument ?? null;
           const win = doc?.defaultView ?? null;
           const winSel = win?.getSelection?.() ?? null;
-          if (gridPaths.length > 0 && editable && doc && winSel) {
+          if (
+            editable &&
+            doc &&
+            editable.contains(doc.activeElement) &&
+            winSel &&
+            winSel.isCollapsed
+          ) {
             const firstPath = gridPaths[0];
             const lastPath = gridPaths.at(-1);
             let firstCellEl =
               firstPath !== undefined
-                ? (editor.api?.dom?.resolveDOMNode?.(firstPath) as
-                    | HTMLElement
-                    | null
-                    | undefined)
+                ? (editor.api?.dom?.resolveDOMNode?.(
+                    editor.read.node(firstPath, selected.root)
+                  ) as HTMLElement | null | undefined)
                 : null;
             let lastCellEl =
               lastPath !== undefined
-                ? (editor.api?.dom?.resolveDOMNode?.(lastPath) as
-                    | HTMLElement
-                    | null
-                    | undefined)
+                ? (editor.api?.dom?.resolveDOMNode?.(
+                    editor.read.node(lastPath, selected.root)
+                  ) as HTMLElement | null | undefined)
                 : null;
             if (!firstCellEl || !lastCellEl) {
               const selectedEls = editable.querySelectorAll<HTMLElement>(
@@ -1652,14 +1916,19 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
                   doc.removeEventListener('cut', onClipDone, false);
                   doc.removeEventListener('keyup', cleanup, true);
                   clearTimeout(timer);
-                  if (editor.read.selection()?.kind === 'grid') {
+                  if (
+                    winSel.anchorNode === domRange.startContainer &&
+                    winSel.anchorOffset === domRange.startOffset &&
+                    winSel.focusNode === domRange.endContainer &&
+                    winSel.focusOffset === domRange.endOffset
+                  ) {
                     clearNativeSelectionPreservingFocus(editable);
                   }
                 };
                 const onClipDone = () => {
                   cleanup();
                 };
-                const timer = setTimeout(cleanup, 0);
+                const timer = setTimeout(cleanup, 150);
                 doc.addEventListener('copy', onClipDone, false);
                 doc.addEventListener('cut', onClipDone, false);
                 doc.addEventListener('keyup', cleanup, true);
@@ -1671,9 +1940,9 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
         }
       }
       if (
-        (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
         !event.shiftKey &&
+        (apple ? event.metaKey : event.ctrlKey) &&
         event.key.toLowerCase() === 'a' &&
         selectAllInTable(editor)
       ) {
@@ -2146,13 +2415,6 @@ function notifyPassiveTableRemount(editor: Editor, force = true): void {
   notifyAllPassiveTableDomMounts(editor);
 }
 
-interface AuthoredMarkLike {
-  readonly before?: unknown;
-  readonly change?: unknown;
-  readonly key?: unknown;
-  readonly kind?: unknown;
-}
-
 function readAuthoredViewState(editor: Editor | null | undefined): {
   readonly authoredPreview: boolean;
   readonly previewMode: string | null;
@@ -2198,50 +2460,6 @@ function readAuthoredViewState(editor: Editor | null | undefined): {
   }
 }
 
-function getNodeAuthoredMarks(node: unknown): readonly AuthoredMarkLike[] {
-  if (!node || typeof node !== 'object') return [];
-  const raw = (node as { readonly authored?: unknown }).authored;
-  if (!Array.isArray(raw) || raw.length === 0) return [];
-  return raw as readonly AuthoredMarkLike[];
-}
-
-function isPositiveWidthArray(value: unknown): value is readonly number[] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every((w) => typeof w === 'number' && Number.isFinite(w) && w > 0)
-  );
-}
-
-function getPendingColumnWidthsBefore(
-  element: TableElement,
-  renderedColumnCount: number
-): readonly number[] | null {
-  const marks = getNodeAuthoredMarks(element);
-  if (marks.length === 0) return null;
-  let fallback: readonly number[] | null = null;
-  for (const mark of marks) {
-    if (
-      mark.kind !== 'format' ||
-      (mark.key !== 'columnWidths' && mark.key !== 'colSizes')
-    ) {
-      continue;
-    }
-    if (isPositiveWidthArray(mark.before)) {
-      if (
-        renderedColumnCount > 0 &&
-        mark.before.length === renderedColumnCount
-      ) {
-        return mark.before;
-      }
-      if (fallback === null) {
-        fallback = mark.before;
-      }
-    }
-  }
-  return fallback;
-}
-
 function resolveDisplayTableColumnWidths(
   element: TableElement | null | undefined,
   editor?: Editor | null,
@@ -2271,52 +2489,9 @@ function resolveDisplayTableColumnWidths(
       return beforeWidths;
     }
   }
-  return stored;
-}
-
-function isTableGridLocked(table: TableElement | null | undefined): boolean {
-  if (!table) return false;
-  const tableMarks = getNodeAuthoredMarks(table);
-  const own = new Set<string>();
-  for (const mark of tableMarks) {
-    if (mark.kind === 'delete') return true;
-    if (mark.kind === 'insert' && typeof mark.change === 'string') {
-      own.add(mark.change);
-    }
-  }
-  for (const mark of tableMarks) {
-    if (
-      mark.kind === 'format' &&
-      (typeof mark.change !== 'string' || !own.has(mark.change))
-    ) {
-      return true;
-    }
-  }
-  const hasForeignPendingMark = (node: unknown): boolean => {
-    const marks = getNodeAuthoredMarks(node);
-    for (const mark of marks) {
-      if (
-        mark.kind !== 'insert' &&
-        mark.kind !== 'delete' &&
-        mark.kind !== 'format'
-      ) {
-        continue;
-      }
-      if (typeof mark.change !== 'string' || !own.has(mark.change)) {
-        return true;
-      }
-    }
-    return false;
-  };
-  for (const row of table.children) {
-    if (!isElementNode(row)) continue;
-    if (hasForeignPendingMark(row)) return true;
-    for (const cell of row.children) {
-      if (!isElementNode(cell)) continue;
-      if (hasForeignPendingMark(cell)) return true;
-    }
-  }
-  return false;
+  return stored?.every((width): width is number => width !== null)
+    ? stored
+    : undefined;
 }
 
 function sameWidthArrays(
@@ -3964,26 +4139,29 @@ export function useTableFloatingToolbar(
     };
   }, [barRef, editor, handleMenuOpen, ownedOverlayOpen, tableNodeKey]);
 
-  return useMemo(() => {
-    const open = Boolean(
-      hasToolbarAccess &&
-      (selected ||
-        (selectedCellCount ?? 0) > 0 ||
-        handleMenuOpen ||
-        ownedOverlayOpen)
-    );
-    return {
-      isOpen: open,
-      showContent: open,
-      singleCell: (selectedCellCount ?? 1) <= 1,
-    };
-  }, [
-    handleMenuOpen,
-    hasToolbarAccess,
-    ownedOverlayOpen,
-    selected,
-    selectedCellCount,
-  ]);
+  const isOpen = Boolean(
+    hasToolbarAccess &&
+    (selected ||
+      (selectedCellCount ?? 0) > 0 ||
+      handleMenuOpen ||
+      ownedOverlayOpen)
+  );
+  const singleCell = (selectedCellCount ?? 1) <= 1;
+  const pending = useMemo(
+    () => (isOpen && !singleCell ? { tableNodeKey } : null),
+    [isOpen, singleCell, tableNodeKey]
+  );
+  const [ready, setReady] = useState<typeof pending>(null);
+  useEffect(() => {
+    if (!pending) return undefined;
+    const timer = setTimeout(() => setReady(pending), 150);
+    return () => clearTimeout(timer);
+  }, [pending]);
+  return {
+    isOpen,
+    singleCell,
+    showContent: isOpen && (singleCell || ready === pending),
+  };
 }
 
 /** Manages row and column counts and executes cell split commands. */
@@ -4458,9 +4636,224 @@ function canMoveTableColumn(
   return true;
 }
 
+type ResizeHandle =
+  | { colIndex: number; rowIndex?: never }
+  | { rowIndex: number; colIndex?: never };
+type TableResizeOptions = {
+  containerRef?: React.RefObject<HTMLElement | null>;
+  element: TableElement;
+  tableRef: React.RefObject<HTMLTableElement | null>;
+  onResize: (resize: TableResize) => void;
+  onResizeEnd: () => void;
+};
+type TableControlsOptions = TableResizeOptions & {
+  wrapperRef: React.RefObject<HTMLDivElement | null>;
+  controlColumnWidth?: number;
+  deferColumnResize?: boolean;
+  isAxisLocked?: (axis: 'row' | 'column', index: number) => boolean;
+  onColumnHandleClick?: (event: TableControlsColumnClickEvent) => void;
+};
+
+/** Previews a pointer resize and commits the last position in one undo step. */
+export function useTableResize(options: TableResizeOptions) {
+  return useResizeGesture(options);
+}
+
+function useResizeGesture({
+  containerRef,
+  element,
+  tableRef,
+  onResize,
+  onResizeEnd,
+}: Omit<TableResizeOptions, 'element'> & { element: TableElement | null }) {
+  const editor = useOptionalEditor();
+  const readOnly = useEditorReadOnly();
+  const key = element && editor?.read.key(element);
+  const intent = useEditorSelector(
+    (ed) => {
+      const state = readAuthoredViewState(ed);
+      return state.previewMode ?? (state.suggesting ? 'suggesting' : 'editing');
+    },
+    { dependsOn: ['authored'] }
+  );
+  const cancel = useRef<(() => void) | null>(null);
+  useIsomorphicLayoutEffect(
+    () => () => cancel.current?.(),
+    [editor, key, readOnly, intent, tableRef]
+  );
+  return useCallback(
+    (event: React.PointerEvent<HTMLElement>, handle: ResizeHandle) => {
+      const table = tableRef.current;
+      const container = containerRef?.current ?? table;
+      const win = table?.ownerDocument.defaultView;
+      if (
+        !editor ||
+        !key ||
+        readOnly ||
+        editor.read.view.isReadOnly() ||
+        event.defaultPrevented ||
+        !event.isPrimary ||
+        event.button !== 0 ||
+        !table?.isConnected ||
+        !win ||
+        !container?.contains(event.currentTarget)
+      ) {
+        return false;
+      }
+      const entry = findTablePathByKeyOrElement(editor, key);
+      if (
+        !entry ||
+        isTableGridLocked(entry[0]) ||
+        readAuthoredViewState(editor).authoredPreview
+      ) {
+        return false;
+      }
+      const [current, path] = entry;
+      const plugin = editor.plugin(BaseTablePlugin);
+      const isRow = handle.rowIndex !== undefined;
+      const height = isRow
+        ? getContentTableRowsDom(table)[
+            handle.rowIndex
+          ]?.getBoundingClientRect().height
+        : 0;
+      if (isRow && !height) return false;
+      const widths = !isRow
+        ? measureTableWidths(table, TableMap.get(current).width)
+        : null;
+      const resize = plugin.api.createResize(
+        current,
+        isRow
+          ? { height, rowIndex: handle.rowIndex }
+          : { colIndex: handle.colIndex, widths: widths ?? undefined }
+      );
+      const rtl = !isRow && isRtlDomElement(table);
+      const start = isRow ? event.clientY : event.clientX;
+      const value = (ev: PointerEvent): TableResize => {
+        const delta =
+          ((isRow ? ev.clientY : ev.clientX) - start) * (rtl ? -1 : 1);
+        const next = resize(delta);
+        if (next.columns && widths && !current.columnWidths) {
+          const used = new Set(next.columns.map((c) => c.colIndex));
+          return {
+            columns: [
+              next.columns[0],
+              ...next.columns.slice(1),
+              ...widths.flatMap((width, colIndex) =>
+                used.has(colIndex) ? [] : [{ colIndex, width }]
+              ),
+            ],
+          };
+        }
+        return next;
+      };
+      const valid = () =>
+        tableRef.current === table &&
+        table.isConnected &&
+        !editor.read.view.isReadOnly() &&
+        editor.read.node(path) === current &&
+        !readAuthoredViewState(editor).authoredPreview;
+      const { pointerId } = event;
+      const move = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        if (valid()) onResize(value(ev));
+        else finish();
+      };
+      const end = (ev: PointerEvent) => {
+        if (ev.pointerId === pointerId) {
+          finish(ev.type === 'pointerup' ? ev : undefined);
+        }
+      };
+      const blur = () => finish();
+      const escape = (ev: KeyboardEvent) => {
+        if (ev.key !== 'Escape') return;
+        // native-override: cancel the active drag before Escape closes the surrounding UI.
+        ev.preventDefault();
+        ev.stopPropagation();
+        finish();
+      };
+      const finish = (ev?: PointerEvent) => {
+        win.removeEventListener('pointermove', move);
+        win.removeEventListener('pointerup', end);
+        win.removeEventListener('pointercancel', end);
+        win.removeEventListener('blur', blur);
+        win.removeEventListener('keydown', escape, true);
+        cancel.current = null;
+        try {
+          if (ev && valid() && (isRow ? ev.clientY : ev.clientX) !== start) {
+            plugin.update.resize({ at: path, ...value(ev) });
+          }
+        } finally {
+          onResizeEnd();
+        }
+      };
+      cancel.current?.();
+      cancel.current = blur;
+      win.addEventListener('pointermove', move);
+      win.addEventListener('pointerup', end);
+      win.addEventListener('pointercancel', end);
+      win.addEventListener('blur', blur);
+      win.addEventListener('keydown', escape, true);
+      // native-override: dragging a resize handle must not move the text selection.
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    },
+    [containerRef, editor, key, onResize, onResizeEnd, readOnly, tableRef]
+  );
+}
+
+function measureTableWidths(table: HTMLTableElement, count: number) {
+  const cols = Array.from(
+    table.querySelectorAll('colgroup > col:not([data-table-control-col])')
+  );
+  if (cols.length === count) {
+    const widths = cols.map((col) => col.getBoundingClientRect().width);
+    if (widths.every((width) => width > 0)) return widths;
+  }
+  return measureDomColumnWidths(table, count);
+}
+
+/** Binds table handles to a custom table and wrapper rendered by the caller. */
+export function useTableControls(
+  options: TableControlsOptions
+): TableControlsResult {
+  const editor = useOptionalEditor();
+  const [hosts, setHosts] = useState<{
+    tableEl: HTMLTableElement;
+    wrapperEl: HTMLDivElement;
+  }>();
+  useIsomorphicLayoutEffect(() => {
+    const tableEl = options.tableRef.current;
+    const wrapperEl = options.wrapperRef.current;
+    if (
+      tableEl &&
+      wrapperEl &&
+      (hosts?.tableEl !== tableEl || hosts.wrapperEl !== wrapperEl)
+    ) {
+      setHosts({ tableEl, wrapperEl });
+    }
+  });
+  return useSurface(
+    {
+      ...hosts,
+      element: options.element,
+      tableNodeKey: editor?.read.key(options.element) ?? undefined,
+      controlColumnWidth: options.controlColumnWidth,
+    },
+    options
+  ).controls;
+}
+
 /** Provides interactive row/column handles, resize grips, and menus for a table. */
 export function useTableSurface(
   options?: TableSurfaceOptions
+): TableSurfaceResult {
+  return useSurface(options);
+}
+
+function useSurface(
+  options?: Partial<TableSurfaceOptions>,
+  custom?: TableControlsOptions
 ): TableSurfaceResult {
   const editor = useOptionalEditor();
   const readOnly = useEditorReadOnly();
@@ -4495,8 +4888,9 @@ export function useTableSurface(
   const rowCount = map?.height ?? 0;
   const columnCount = map?.width ?? 0;
   const deferColumnResize =
-    rowCount > TABLE_SURFACE_DEFERRED_ROW_COUNT ||
-    rowCount * columnCount > TABLE_SURFACE_DEFERRED_CELL_COUNT;
+    custom?.deferColumnResize ??
+    (rowCount > TABLE_SURFACE_DEFERRED_ROW_COUNT ||
+      rowCount * columnCount > TABLE_SURFACE_DEFERRED_CELL_COUNT);
 
   const {
     authoredPreview,
@@ -4540,11 +4934,6 @@ export function useTableSurface(
         tableLockStateEqual(a.lockState, b.lockState),
     }
   );
-  const authoredViewKey = previewMode
-    ? `preview:${previewMode}`
-    : suggesting
-      ? 'propose'
-      : 'edit';
   const effectiveGridLocked = readOnly || tableGridLocked;
 
   const baseColSizes = useMemo(() => {
@@ -4591,8 +4980,6 @@ export function useTableSurface(
   const pointerInsideRef = useRef(false);
   const resizingRef = useRef(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelResizeRef = useRef<(() => void) | null>(null);
-  const activeResizeAxisRef = useRef<'column' | 'row' | null>(null);
   const resizedRowsRef = useRef<Set<HTMLTableRowElement>>(new Set());
   const columnDragRef = useRef<{
     admitted: boolean;
@@ -4638,8 +5025,6 @@ export function useTableSurface(
   useEffect(
     () => () => {
       onBusyChange?.(false);
-      cancelResizeRef.current?.();
-      cancelResizeRef.current = null;
       clearHeldRef.current?.();
       clearHeldRef.current = null;
       if (closeTimerRef.current !== null) {
@@ -4756,25 +5141,9 @@ export function useTableSurface(
     !readOnly && !tableGridLocked && !authoredPreview && rowCount > 0;
   const columnsResizable = rowsResizable && !suggesting && columnCount > 0;
 
-  useIsomorphicLayoutEffect(() => {
-    if (
-      (activeResizeAxisRef.current === 'column' && !columnsResizable) ||
-      (activeResizeAxisRef.current === 'row' && !rowsResizable)
-    ) {
-      cancelResizeRef.current?.();
-    }
-  }, [columnsResizable, rowsResizable]);
-
-  useIsomorphicLayoutEffect(
-    () => () => {
-      cancelResizeRef.current?.();
-    },
-    [authoredViewKey, editor, element, readOnly, tableEl]
-  );
-
   const getRenderedWidths = useCallback((): number[] => {
     const t = tableRef.current;
-    const measured = t ? measureDomColumnWidths(t, columnCount) : null;
+    const measured = t ? measureTableWidths(t, columnCount) : null;
     return measured ?? baseColSizes;
   }, [baseColSizes, columnCount]);
 
@@ -5227,53 +5596,67 @@ export function useTableSurface(
     [editor, getTableLocation, readOnly]
   );
 
+  const resizeWidths = useRef<number[]>([]);
+  const startGesture = useResizeGesture({
+    containerRef: wrapperRef,
+    tableRef,
+    element,
+    onResize: (resize) => {
+      custom?.onResize(resize);
+      if (!tableEl || !wrapperEl || !element) return;
+      if (resize.rowIndex !== undefined) {
+        const row = getContentTableRowsDom(tableEl)[resize.rowIndex];
+        if (row) {
+          resizedRowsRef.current.add(row);
+          row.style.setProperty(
+            '--tableRowMinHeight',
+            `${Math.max(
+              TABLE_SURFACE_MIN_ROW_HEIGHT,
+              Math.round(resize.height)
+            )}px`
+          );
+        }
+        return;
+      }
+      const { colIndex, width } = resize.columns[0];
+      paintLogicalTableIndicator(
+        deferColumnResize
+          ? dragIndicatorRef.current
+          : hoverIndicatorRef.current,
+        tableEl,
+        wrapperEl,
+        controlColumnWidth +
+          sumColumnWidths(resizeWidths.current, colIndex) +
+          width
+      );
+      if (!deferColumnResize) {
+        syncPassiveTableColumnWidths(
+          tableEl,
+          wrapperEl,
+          element,
+          resizeWidths.current,
+          null,
+          new Map(resize.columns.map((c) => [c.colIndex, c.width])),
+          editor
+        );
+      }
+    },
+    onResizeEnd: () => {
+      resizingRef.current = false;
+      setIsResizing(false);
+      paintTableIndicatorLine(dragIndicatorRef.current, null);
+      paintTableIndicatorLine(hoverIndicatorRef.current, null);
+      restoreCommittedResizeDom();
+      setRefreshTick((v) => v + 1);
+      custom?.onResizeEnd();
+    },
+  });
   const startResizeSession = useCallback(
-    (
-      event: React.PointerEvent<HTMLElement>,
-      handle:
-        | { colIndex: number; rowIndex?: never }
-        | { colIndex?: never; rowIndex: number }
-    ): boolean => {
-      const t = tableRef.current;
-      const w = wrapperRef.current;
-      const ownerWin = t?.ownerDocument.defaultView;
-      if (
-        event.defaultPrevented ||
-        readOnly ||
-        event.button !== 0 ||
-        !event.isPrimary ||
-        !t?.isConnected ||
-        !w?.isConnected ||
-        !ownerWin
-      ) {
-        return false;
-      }
-      const isRow = handle.rowIndex !== undefined;
-      if (isRow && !rowsResizable) return false;
-      if (!isRow && !columnsResizable) return false;
-
-      cancelResizeRef.current?.();
-      if (closeTimerRef.current !== null) {
-        clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-
-      const startWidths = getRenderedWidths().slice();
-      const startRowEl = isRow
-        ? getContentTableRowsDom(t)[handle.rowIndex]
-        : null;
-      const startRowHeight = startRowEl
-        ? startRowEl.getBoundingClientRect().height
-        : 0;
-      if (isRow && startRowHeight <= 0) return false;
-
-      const rtl = !isRow && isRtlDomElement(t);
-      const startPos = isRow ? event.clientY : event.clientX;
-      const { pointerId } = event;
-      let lastDelta = 0;
-
+    (event: React.PointerEvent<HTMLElement>, handle: ResizeHandle) => {
+      if (!startGesture(event, handle)) return;
+      if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
       resizingRef.current = true;
-      activeResizeAxisRef.current = isRow ? 'row' : 'column';
       heldRef.current = false;
       setIsResizing(true);
       insertGapRef.current = { column: null, row: null };
@@ -5281,166 +5664,20 @@ export function useTableSurface(
       placeTableControlBox(columnInsertRef.current, null);
       placeTableControlBox(rowInsertRef.current, null);
       paintTableIndicatorLine(hoverIndicatorRef.current, null);
-
-      if (!isRow) {
+      if (handle.colIndex !== undefined) {
+        resizeWidths.current = getRenderedWidths();
         paintLogicalTableIndicator(
           deferColumnResize
             ? dragIndicatorRef.current
             : hoverIndicatorRef.current,
-          t,
-          w,
-          controlColumnWidth + sumColumnWidths(startWidths, handle.colIndex + 1)
+          tableRef.current,
+          wrapperRef.current,
+          controlColumnWidth +
+            sumColumnWidths(resizeWidths.current, handle.colIndex + 1)
         );
       }
-
-      const deltaFor = (ev: Pick<PointerEvent, 'clientX' | 'clientY'>) => {
-        const raw = (isRow ? ev.clientY : ev.clientX) - startPos;
-        return rtl ? -raw : raw;
-      };
-
-      const isResizeStillAllowed = (): boolean => {
-        if (!editor || readOnly || !t.isConnected || tableRef.current !== t) {
-          return false;
-        }
-        const viewState = readAuthoredViewState(editor);
-        if (viewState.authoredPreview) return false;
-        if (!isRow && viewState.suggesting) return false;
-        const liveTable = getTableLocation()?.element;
-        if (liveTable && isTableGridLocked(liveTable)) return false;
-        return true;
-      };
-
-      const finish = (commit: boolean, finalEvent?: PointerEvent) => {
-        ownerWin.removeEventListener('pointermove', onMove);
-        ownerWin.removeEventListener('pointerup', onUp);
-        ownerWin.removeEventListener('pointercancel', onCancel);
-        ownerWin.removeEventListener('blur', onBlur);
-        ownerWin.removeEventListener('keydown', onKeyDown, true);
-        cancelResizeRef.current = null;
-        activeResizeAxisRef.current = null;
-
-        try {
-          if (commit && isResizeStillAllowed()) {
-            const delta = finalEvent ? deltaFor(finalEvent) : lastDelta;
-            if (delta !== 0) {
-              if (isRow) {
-                commitRowHeight(handle.rowIndex, startRowHeight + delta);
-              } else {
-                commitColumnWidths(
-                  computeResizedColumnWidths(
-                    startWidths,
-                    handle.colIndex,
-                    delta
-                  )
-                );
-              }
-            }
-          }
-        } finally {
-          resizingRef.current = false;
-          setIsResizing(false);
-          paintTableIndicatorLine(dragIndicatorRef.current, null);
-          paintTableIndicatorLine(hoverIndicatorRef.current, null);
-          restoreCommittedResizeDom();
-          setRefreshTick((v) => v + 1);
-        }
-      };
-
-      const onMove = (ev: PointerEvent) => {
-        if (ev.pointerId !== pointerId) return;
-        if (!isResizeStillAllowed()) {
-          finish(false);
-          return;
-        }
-        const delta = deltaFor(ev);
-        lastDelta = delta;
-        if (isRow) {
-          if (startRowEl) {
-            const h = Math.max(
-              TABLE_SURFACE_MIN_ROW_HEIGHT,
-              Math.round(startRowHeight + delta)
-            );
-            resizedRowsRef.current.add(startRowEl);
-            startRowEl.style.setProperty('--tableRowMinHeight', `${h}px`);
-          }
-          return;
-        }
-        const { colIndex } = handle;
-        const previewWidths = computeResizedColumnWidths(
-          startWidths,
-          colIndex,
-          delta
-        );
-        const nextW = previewWidths[colIndex] ?? startWidths[colIndex] ?? 120;
-        paintLogicalTableIndicator(
-          deferColumnResize
-            ? dragIndicatorRef.current
-            : hoverIndicatorRef.current,
-          t,
-          w,
-          controlColumnWidth + sumColumnWidths(startWidths, colIndex) + nextW
-        );
-        if (!deferColumnResize && element) {
-          const overrides = new Map<number, number>(
-            previewWidths.map((width, index) => [index, width])
-          );
-          syncPassiveTableColumnWidths(
-            t,
-            w,
-            element,
-            startWidths,
-            null,
-            overrides,
-            editor
-          );
-        }
-      };
-
-      const onUp = (ev: PointerEvent) => {
-        if (ev.pointerId !== pointerId) return;
-        finish(true, ev);
-      };
-      const onCancel = (ev: PointerEvent) => {
-        if (ev.pointerId !== pointerId) return;
-        finish(false);
-      };
-      const onBlur = () => finish(false);
-      const onKeyDown = (ev: KeyboardEvent) => {
-        if (ev.key === 'Escape') {
-          // native-override: cancel active table resize drag on Escape without letting Escape trigger outer UI
-          ev.preventDefault();
-          ev.stopPropagation();
-          finish(false);
-        }
-      };
-
-      ownerWin.addEventListener('pointermove', onMove);
-      ownerWin.addEventListener('pointerup', onUp);
-      ownerWin.addEventListener('pointercancel', onCancel);
-      ownerWin.addEventListener('blur', onBlur);
-      ownerWin.addEventListener('keydown', onKeyDown, true);
-      cancelResizeRef.current = () => finish(false);
-
-      // native-override: suppress native text selection and browser drag while resizing table columns or rows
-      event.preventDefault();
-      event.stopPropagation();
-      return true;
     },
-    [
-      columnsResizable,
-      commitColumnWidths,
-      commitRowHeight,
-      computeResizedColumnWidths,
-      controlColumnWidth,
-      deferColumnResize,
-      editor,
-      element,
-      getRenderedWidths,
-      getTableLocation,
-      readOnly,
-      restoreCommittedResizeDom,
-      rowsResizable,
-    ]
+    [controlColumnWidth, deferColumnResize, getRenderedWidths, startGesture]
   );
 
   const autoFitColumn = useCallback(
@@ -6349,49 +6586,79 @@ export function useTableSurface(
       if (!loc) return false;
       activeEdgeRef.current = null;
       hideControls();
-      const cmds = editor.use(BaseTablePlugin).do;
-      const count = Math.abs(Math.trunc(delta));
-      let changed = false;
-      for (let i = 0; i < count; i += 1) {
-        const currentTable = editor.read.node(loc.tablePath);
-        if (!currentTable || !isElementNode(currentTable)) break;
-        const m = TableMap.get(currentTable);
-        const ok =
-          axis === 'row'
-            ? delta > 0
-              ? cmds.insertRow(loc.tablePath, m.height)
-              : cmds.deleteRow(loc.tablePath, m.height - 1)
-            : delta > 0
-              ? cmds.insertColumn(loc.tablePath, m.width)
-              : cmds.deleteColumn(loc.tablePath, m.width - 1);
-        if (ok) changed = true;
+      if (authoredPreview || tableGridLocked || !Number.isFinite(delta)) {
+        return false;
       }
-      if (changed && delta > 0) {
-        const updatedTable = editor.read.node(loc.tablePath);
-        if (updatedTable && isElementNode(updatedTable)) {
-          const rowIndex =
-            axis === 'row' ? Math.max(0, updatedTable.children.length - 1) : 0;
-          const rowNode = updatedTable.children[rowIndex];
-          if (
-            rowNode &&
-            isElementNode(rowNode) &&
-            rowNode.children.length > 0
-          ) {
-            const colIndex =
-              axis === 'column' ? Math.max(0, rowNode.children.length - 1) : 0;
-            const cellPath: Path = [...loc.tablePath, rowIndex, colIndex];
-            const point = editor.read.points.start(cellPath);
-            if (point) {
-              editor.tx((tx) => {
-                tx.setSelection({ anchor: point, focus: point, kind: 'text' });
-              });
+      const count = Math.abs(Math.trunc(delta));
+      const { tablePath } = loc;
+      const committed = editor.tx(
+        (tx) => {
+          const cmds = tx.plugin(BaseTablePlugin);
+          for (let i = 0; i < count; i++) {
+            const table = tx.nodes.get(tablePath)?.[0];
+            if (!table || !isElementNode(table)) break;
+            const grid = TableMap.get(table);
+            const size = axis === 'row' ? grid.height : grid.width;
+            if (delta < 0) {
+              if (size <= 1 || custom?.isAxisLocked?.(axis, size - 1)) break;
+              const entries = (
+                axis === 'row' ? getRowEntriesFromMap : getColumnEntriesFromMap
+              )(table as TableElement, tablePath, size - 1);
+              if (
+                entries.some((entry) => {
+                  const cell = tx.nodes.get(entry.path)?.[0];
+                  return (
+                    entry.colSpan > 1 ||
+                    entry.rowSpan > 1 ||
+                    !cell ||
+                    !isElementNode(cell) ||
+                    cell.locked ||
+                    cell.children.some(
+                      (block) =>
+                        !isElementNode(block) ||
+                        block.type !== 'paragraph' ||
+                        block.children.some(
+                          (leaf) => isElementNode(leaf) || leaf.text !== ''
+                        )
+                    )
+                  );
+                })
+              ) {
+                break;
+              }
+            }
+            const ok =
+              axis === 'row'
+                ? delta > 0
+                  ? cmds.insertRow(tablePath, size)
+                  : cmds.deleteRow(tablePath, size - 1)
+                : delta > 0
+                  ? cmds.insertColumn(tablePath, size)
+                  : cmds.deleteColumn(tablePath, size - 1);
+            if (!ok) break;
+            if (delta > 0) {
+              const point = tx.points.start([
+                ...tablePath,
+                axis === 'row' ? size : 0,
+                axis === 'column' ? size : 0,
+              ]);
+              if (point) tx.selection.set(point);
             }
           }
-        }
-      }
-      return changed;
+        },
+        { merge: false }
+      );
+      return committed !== null;
     },
-    [editor, getTableLocation, hideControls, readOnly]
+    [
+      authoredPreview,
+      custom,
+      editor,
+      getTableLocation,
+      hideControls,
+      readOnly,
+      tableGridLocked,
+    ]
   );
 
   const setOverlayNode = useCallback((node: HTMLDivElement | null) => {
@@ -6563,6 +6830,19 @@ export function useTableSurface(
           }
           if (editor) {
             setDismissedTableToolbar(editor, null);
+          }
+          if (custom?.onColumnHandleClick) {
+            custom.onColumnHandleClick({
+              anchor: getAxisAnchor('column', colIndex),
+              cellPaths: controls.getColumnCellPaths(colIndex),
+              colIndex,
+              deleteTarget: controls.getColumnDeleteTarget(colIndex),
+              insertAfter: controls.getColumnInsertTarget(colIndex, false),
+              insertBefore: controls.getColumnInsertTarget(colIndex, true),
+              rtl: isRtlDomElement(tableRef.current),
+              setMenuOpen,
+            });
+            return;
           }
           const nextOpen = !columnMenuOpen;
           setColumnMenuOpen(nextOpen);
@@ -6860,6 +7140,7 @@ export function useTableSurface(
     [
       activeColIndex,
       activeRowIndex,
+      custom,
       authoredPreview,
       autoFitColumn,
       columnCount,
@@ -7175,10 +7456,17 @@ export function useTableToolbarState(
 
   const runSingleCellAction = useCallback(
     (action: () => void) => {
-      if (isDisabled || !tableSelected) return;
+      if (
+        isDisabled ||
+        !tableSelected ||
+        !editor ||
+        (readActiveTableSelection(editor)?.cells.length ?? 0) !== 1
+      ) {
+        return;
+      }
       action();
     },
-    [isDisabled, tableSelected]
+    [editor, isDisabled, tableSelected]
   );
 
   return {

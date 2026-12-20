@@ -24,6 +24,7 @@ import {
   parseNextRouteInitialJs,
   parseSpaceDocumentPreloads,
   parseTanstackDocumentPreloads,
+  plateConsumerDistEntries,
   readHeadCommit,
   REPO_ROOT,
   round1,
@@ -175,51 +176,23 @@ export async function collectConsumerBundleMetrics(
     ? buildSourceTsconfig(resolvedRoot)
     : { compilerOptions: { moduleResolution: 'bundler' } };
 
-  const resolveEntry = (...candidates) =>
-    candidates
-      .map((rel) => path.join(resolvedRoot, rel))
-      .find((candidate) => existsSync(candidate)) ??
-    path.join(resolvedRoot, candidates[0]);
-  const pliteIndex = fromSource
-    ? resolveEntry(
-        'packages/plitejs/src/index.ts',
-        'packages/platejs/src/core/index.ts'
-      )
-    : resolveEntry(
-        'packages/plitejs/dist/index.js',
-        'packages/platejs/dist/core/index.js'
-      );
-  const pliteReactIndex = fromSource
-    ? resolveEntry(
-        'packages/plitejs/src/react/index.ts',
-        'packages/platejs/src/subpaths/react/index.ts'
-      )
-    : resolveEntry(
-        'packages/plitejs/dist/react/index.js',
-        'packages/platejs/dist/react/index.js'
-      );
-  const pliteOutlineIndex = fromSource
-    ? resolveEntry(
-        'packages/plitejs/src/outline/index.ts',
-        'packages/platejs/src/outline/index.ts'
-      )
-    : resolveEntry(
-        'packages/plitejs/dist/outline/index.js',
-        'packages/platejs/dist/outline/index.js'
-      );
-  const plateStaticIndex = fromSource
-    ? resolveEntry(
-        'packages/platejs/src/vnext/static/index.ts',
-        'packages/platejs/src/static/index.ts'
-      )
-    : path.join(resolvedRoot, 'packages/platejs/dist/static/index.js');
-  const plateReactIndex = fromSource
-    ? resolveEntry(
-        'packages/platejs/src/vnext/subpaths/react/index.ts',
-        'packages/platejs/src/subpaths/react/index.ts',
-        'packages/platejs/src/react/index.tsx'
-      )
-    : path.join(resolvedRoot, 'packages/platejs/dist/react/index.js');
+  const src = path.join(resolvedRoot, 'packages/platejs/src');
+  const reactSource = path.join(src, 'subpaths/react/index.ts');
+  const {
+    core: pliteIndex,
+    outline: pliteOutlineIndex,
+    react: plateReactIndex,
+    static: plateStaticIndex,
+  } = fromSource
+    ? {
+        core: path.join(src, 'core/index.ts'),
+        outline: path.join(src, 'outline/index.ts'),
+        react: existsSync(reactSource)
+          ? reactSource
+          : path.join(src, 'react/index.tsx'),
+        static: path.join(src, 'static/index.ts'),
+      }
+    : plateConsumerDistEntries(resolvedRoot);
 
   const staleArtifacts = fromSource
     ? []
@@ -243,9 +216,9 @@ export async function collectConsumerBundleMetrics(
           tsconfig,
         })
       : null,
-    existsSync(pliteReactIndex)
+    existsSync(plateReactIndex)
       ? measureConsumerEntryAsync({
-          entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(pliteReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
+          entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(plateReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
           forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
           name: 'plite-react',
           repoRoot: resolvedRoot,
@@ -266,9 +239,7 @@ export async function collectConsumerBundleMetrics(
       : null,
     existsSync(pliteOutlineIndex)
       ? measureConsumerEntryAsync({
-          entryCode: pliteOutlineIndex.includes('/packages/plitejs/')
-            ? `import { createFoldController } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(createFoldController);\n`
-            : `import { extractOutline } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(extractOutline);\n`,
+          entryCode: `import { extractOutline } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(extractOutline);\n`,
           forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
           name: 'plite-outline-fold',
           repoRoot: resolvedRoot,
@@ -562,7 +533,7 @@ async function main() {
   if (shouldWrite) {
     if (result.details.staleArtifacts.length > 0) {
       console.error(
-        `Refusing --write: stale dist detected (rebuild packages/plitejs, packages/platejs, and private-apps/{space,paper,agent} first):`
+        `Refusing --write: stale dist detected (rebuild packages/platejs and private-apps/{space,paper,agent} first):`
       );
       for (const item of result.details.staleArtifacts) {
         console.error(
@@ -655,12 +626,12 @@ async function main() {
     console.log(
       `Consumer bundle & app route preload metrics (${result.details.mode}, fingerprint ${m.distFingerprint}):`
     );
-    console.log(`  plitejs core gzip:        ${m.pliteCoreGzipKb ?? 'n/a'} KB`);
+    console.log(`  platejs/core gzip:        ${m.pliteCoreGzipKb ?? 'n/a'} KB`);
     console.log(
-      `  plitejs/outline fold gz:  ${m.pliteOutlineFoldGzipKb ?? 'n/a'} KB`
+      `  platejs/outline gzip:     ${m.pliteOutlineFoldGzipKb ?? 'n/a'} KB`
     );
     console.log(
-      `  plitejs/react gzip:       ${m.pliteReactGzipKb ?? 'n/a'} KB`
+      `  platejs/react (Plite):    ${m.pliteReactGzipKb ?? 'n/a'} KB`
     );
     console.log(
       `  platejs/react gzip:       ${m.plateReactGzipKb ?? 'n/a'} KB`
@@ -714,7 +685,7 @@ async function main() {
         }
         for (const item of budget.missing ?? []) {
           console.error(
-            `  MISSING ${item.key}: baseline ${item.baseline} (build packages/plitejs, packages/platejs, and private-apps/{space,paper,agent} first)`
+            `  MISSING ${item.key}: baseline ${item.baseline} (build packages/platejs and private-apps/{space,paper,agent} first)`
           );
         }
         for (const { details, label } of [

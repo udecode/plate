@@ -1457,8 +1457,11 @@ export const readWordStory = (
         continue;
       }
 
-      // Unwrap w:customXml and w:smartTag while keeping all visible content.
+      const directional =
+        isWordElement(child, 'dir') || isWordElement(child, 'bdo');
+      if (directional) dropProperty('text-direction');
       if (
+        directional ||
         isWordElement(child, 'customXml') ||
         isWordElement(child, 'smartTag')
       ) {
@@ -1982,7 +1985,6 @@ export const readWordStory = (
               ? {
                   ...item,
                   marks: {},
-                  text: item.text.replaceAll('\u00A0', ' '),
                 }
               : item
           );

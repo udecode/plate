@@ -123,13 +123,6 @@ export const createBoardLanding = ({
 
     if (!host || files.length === 0) return;
     pendingPictures.load(host, files, (sizes) => {
-      let pendingFill:
-        | Readonly<{
-            fill: (keys: readonly NodeKey[]) => void;
-            keys: readonly NodeKey[];
-          }>
-        | undefined;
-
       const ids = write((tx) => {
         const upload = uploadDraftsOf(editor, tx);
         let taken = files;
@@ -163,14 +156,11 @@ export const createBoardLanding = ({
           return (draft && tx.key(draft)) || [];
         });
 
-        pendingFill = { fill: batch.fill, keys: draftKeys };
+        if (draftKeys.length > 0) batch.fill(draftKeys);
 
         return landed;
       });
 
-      if (pendingFill && pendingFill.keys.length > 0) {
-        pendingFill.fill(pendingFill.keys);
-      }
       if (ids && ids.length > 0) selectIds(ids);
       else refused?.();
     });

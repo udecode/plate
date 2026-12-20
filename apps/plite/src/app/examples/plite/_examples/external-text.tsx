@@ -357,6 +357,8 @@ const renderExternal = ({ attributes, element, slots }: RenderElementProps) =>
   ) : (
     <p {...attributes}>{slots.children()}</p>
   );
+renderExternal.__platePureSpec = true;
+
 const renderNative = ({ attributes, element, slots }: RenderElementProps) =>
   element.type === 'external-text' ? (
     <pre

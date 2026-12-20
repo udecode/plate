@@ -1,5 +1,7 @@
 import {
-  applyStepsToValue,
+  applyStep,
+  AuthoredPolicyPort,
+  type AuthoredPolicyPortApi,
   type CapabilitySlot,
   cloneValue,
   type Commit,
@@ -22,16 +24,25 @@ import {
   invertSteps,
   isSafeObjectKey,
   isTextNode,
+  LockPolicyPort,
   mapPath,
   mapSelection,
   pathEquals,
   pathIsAncestor,
   type Selection,
-  SelectionApi,
+  type StateStore,
   type Step,
   transformSpliceInterval,
-  transformTextSplice,
 } from '../core';
+import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import {
+  isString,
+  asObject,
+  asString,
+  isObj,
+  nonEmptyString,
+} from '../core/plugin-utils';
+import { explicitRootOf, trySelectionRoot } from '../core/selection-root';
 import {
   isDenseArrayOf,
   isNonNegativeSafeInt,
@@ -113,28 +124,25 @@ function isThenable(value: unknown): value is Promise<unknown> {
 }
 
 function normalizeReplayOutcome(raw: unknown): ReplayOutcome {
-  if (raw === null || raw === undefined || raw === true) {
-    return { status: 'applied' };
-  }
   if (raw === false) {
     return { status: 'blocked' };
   }
   if (raw === 'applied' || raw === 'blocked' || raw === 'skipped') {
     return { status: raw };
   }
-  if (typeof raw === 'object') {
-    const rec = raw as Record<string, unknown>;
+  if (isObj(raw)) {
+    const { status } = raw;
     if (
-      rec.status === 'applied' ||
-      rec.status === 'blocked' ||
-      rec.status === 'failed' ||
-      rec.status === 'skipped'
+      status === 'applied' ||
+      status === 'blocked' ||
+      status === 'failed' ||
+      status === 'skipped'
     ) {
       return {
-        ...(typeof rec.cascade === 'boolean' ? { cascade: rec.cascade } : {}),
-        ...(typeof rec.reason === 'string' ? { reason: rec.reason } : {}),
-        status: rec.status,
-        ...('value' in rec ? { value: rec.value } : {}),
+        cascade: typeof raw.cascade === 'boolean' ? raw.cascade : undefined,
+        reason: asString(raw.reason),
+        status,
+        value: raw.value,
       };
     }
   }
@@ -144,6 +152,7 @@ function normalizeReplayOutcome(raw: unknown): ReplayOutcome {
 let nextHistoryEntryId = 1;
 
 interface HistoryEntry {
+  readonly visible?: (editor: Editor) => boolean | 'unavailable';
   readonly effects: RecordedEffect[];
   firstWriteBlockedReason?: string;
   firstWriteSettled?: boolean;
@@ -151,6 +160,9 @@ interface HistoryEntry {
   readonly origin?: string;
   provisional?: boolean;
   rebased?: boolean;
+  replayGuard?: ReturnType<
+    NonNullable<AuthoredPolicyPortApi['captureReplayGuard']>
+  >;
   selectionAfter: Selection | null;
   selectionBefore: Selection | null;
   /** Steps to apply directly when this entry is replayed (already inverted on undoStack). */
@@ -168,7 +180,6 @@ interface FlushRegistration {
 export interface HistoryState {
   readonly effectHandlers: Map<unknown, HistoryEffectRegistration>;
   readonly flushHandlers: Set<FlushRegistration>;
-  frozenRedos: HistoryEntry[] | null;
   readonly maxDepth: number;
   readonly mergeWindowMs: number;
   pendingDirection: 'redo' | 'undo' | null;
@@ -200,8 +211,8 @@ export type { HistoryJSON, HistorySnapshot } from './snapshot-types';
 const isNonNegFinite = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
-const hasSafeKeys = (rec: Record<string, unknown>): boolean =>
-  Object.keys(rec).every(isSafeObjectKey);
+const isHistoryRecord = (value: unknown): value is Record<string, unknown> =>
+  isPlainRecord(value) && Object.keys(value).every(isSafeObjectKey);
 
 const hasEntryContent = (entry: HistoryEntry): boolean =>
   entry.steps.length > 0 || entry.effects.length > 0;
@@ -209,17 +220,10 @@ const hasEntryContent = (entry: HistoryEntry): boolean =>
 function extractAuthorFilter(
   options?: Readonly<Record<string, unknown>>
 ): ReadonlySet<string> | null {
-  const filter =
-    options?.filter && typeof options.filter === 'object'
-      ? (options.filter as { readonly authors?: unknown })
-      : null;
-  const rawAuthors = filter?.authors;
-  if (!Array.isArray(rawAuthors) || rawAuthors.length === 0) return null;
-  const set = new Set<string>();
-  for (const author of rawAuthors) {
-    if (typeof author === 'string' && author.length > 0) set.add(author);
-  }
-  return set.size > 0 ? set : null;
+  const authors = asObject(options?.filter)?.authors;
+  if (!Array.isArray(authors) || !authors.length) return null;
+  const set = new Set<string>(authors.filter(nonEmptyString));
+  return set.size ? set : null;
 }
 
 function findNextEntryIndex(
@@ -246,16 +250,15 @@ const nextSibPath = (p: readonly number[]): number[] => [
   (p.at(-1) ?? 0) + 1,
 ];
 
+function effectInvert(effect: unknown): RecordedEffect['invert'] {
+  const invert = asObject(effect)?.invert;
+  return typeof invert === 'function'
+    ? (invert as NonNullable<RecordedEffect['invert']>)
+    : undefined;
+}
+
 function getEffectKey(effect: unknown): string | undefined {
-  if (typeof effect === 'string') return effect;
-  if (
-    effect &&
-    typeof effect === 'object' &&
-    typeof (effect as { key?: unknown }).key === 'string'
-  ) {
-    return (effect as { key: string }).key;
-  }
-  return undefined;
+  return asString(effect) ?? asString(asObject(effect)?.key);
 }
 
 function pushBoundedEntry(
@@ -272,11 +275,15 @@ const isPrimitivePropValue = (v: unknown): boolean =>
   v === null ||
   v === undefined ||
   typeof v === 'number' ||
-  typeof v === 'string' ||
+  isString(v) ||
   typeof v === 'boolean';
 
 const isPrimitiveArray = (v: unknown): v is readonly unknown[] =>
   Array.isArray(v) && v.every(isPrimitivePropValue);
+
+function propKeys(step: { prev: object; next: object }) {
+  return new Set([...Object.keys(step.prev), ...Object.keys(step.next)]);
+}
 
 function filterPropStep<
   T extends Extract<Step, { kind: 'setLeafMarks' | 'setMeta' | 'setProps' }>,
@@ -284,10 +291,7 @@ function filterPropStep<
   const prev: Record<string, unknown> = {};
   const next: Record<string, unknown> = {};
   let hasChanges = false;
-  for (const k of new Set([
-    ...Object.keys(local.prev),
-    ...Object.keys(local.next),
-  ])) {
+  for (const k of propKeys(local)) {
     if (Object.hasOwn(remote.next, k) || Object.hasOwn(remote.prev, k)) {
       const lPrev = local.prev[k];
       const lNext = Object.hasOwn(local.next, k) ? local.next[k] : undefined;
@@ -302,18 +306,14 @@ function filterPropStep<
         lPrev.length === rPrev.length &&
         lPrev.length === rNext.length
       ) {
-        const nextPrevArr: unknown[] = new Array(lPrev.length);
-        const nextNextArr: unknown[] = new Array(lPrev.length);
+        const nextPrevArr = [...lPrev];
+        const nextNextArr = [...lNext];
         let anyDiff = false;
-        for (let i = 0; i < lPrev.length; i += 1) {
+        for (let i = 0; i < lPrev.length; i++) {
           if (!Object.is(rPrev[i], rNext[i])) {
             nextPrevArr[i] = rNext[i];
             nextNextArr[i] = rNext[i];
-          } else {
-            nextPrevArr[i] = lPrev[i];
-            nextNextArr[i] = lNext[i];
-            if (!Object.is(lPrev[i], lNext[i])) anyDiff = true;
-          }
+          } else if (!Object.is(lPrev[i], lNext[i])) anyDiff = true;
         }
         if (anyDiff) {
           prev[k] = nextPrevArr;
@@ -330,67 +330,68 @@ function filterPropStep<
   return hasChanges ? [{ ...local, next, prev }] : [];
 }
 
-function updateRemovedChildForRemote(
+function rebaseRemovedChildren(
   local: Extract<Step, { kind: 'spliceChildren' }>,
   remote: Step
-): {
-  readonly absorbed: boolean;
-  readonly step: Extract<Step, { kind: 'spliceChildren' }>;
-} {
+): typeof local | undefined {
   if (
-    local.removed.length === 0 ||
+    !local.removed.length ||
     !('path' in remote) ||
     !Array.isArray(remote.path) ||
-    ('root' in remote ? remote.root : undefined) !== local.root ||
-    remote.path.length <= local.path.length ||
-    (local.path.length > 0 && !pathIsAncestor(local.path, remote.path))
+    remote.root !== local.root ||
+    !pathIsAncestor(local.path, remote.path)
   ) {
-    return { absorbed: false, step: local };
+    return undefined;
   }
-  const childIdx = remote.path[local.path.length];
+  const depth = local.path.length;
+  const index = remote.path[depth] - local.index;
   if (
-    childIdx < local.index ||
-    childIdx >= local.index + local.removed.length
+    remote.kind === 'joinNodes' &&
+    remote.position === 0 &&
+    remote.path.length === depth + 1 &&
+    index > 0
   ) {
-    return { absorbed: false, step: local };
-  }
-  const localIdx = childIdx - local.index;
-  const relCopy: Record<string, unknown> = {
-    ...(remote as Record<string, unknown>),
-    path: [0, ...remote.path.slice(local.path.length + 1)],
-  };
-  delete relCopy.root;
-  try {
-    const updated = applyStepsToValue(
-      { children: [cloneValue(local.removed[localIdx])] },
-      [relCopy as Step]
-    );
-    if (updated.children[0]) {
+    const left = local.removed[index - 1];
+    if (
+      left &&
+      isTextNode(left) &&
+      left.text === '' &&
+      Object.keys(left).length === 1
+    ) {
       return {
-        absorbed: true,
-        step: {
-          ...local,
-          removed: local.removed.map((n, idx) =>
-            idx === localIdx ? updated.children[0] : n
-          ),
-        },
+        ...local,
+        removed: local.removed.filter((_, i) => i !== index - 1),
+      };
+    }
+  }
+  if (index < 0 || index >= local.removed.length) return undefined;
+  const { root: _root, ...relative } = remote;
+  try {
+    const updated = applyStep(
+      { children: [cloneValue(local.removed[index])] },
+      { ...relative, path: [0, ...remote.path.slice(depth + 1)] }
+    ).children[0];
+    if (updated) {
+      return {
+        ...local,
+        removed: local.removed.map((node, i) => (i === index ? updated : node)),
       };
     }
   } catch {
-    // Keep original removed node if relative replay does not apply cleanly
+    // Relative replay can fail when a removed subtree has changed.
   }
-  return { absorbed: false, step: local };
+  return undefined;
 }
 
 function stripNodeIdsForComparison(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(stripNodeIdsForComparison);
   }
-  if (value && typeof value === 'object') {
+  if (isObj(value)) {
     const out: Record<string, unknown> = {};
     for (const k of Object.keys(value).sort()) {
       if (k === 'id') continue;
-      out[k] = stripNodeIdsForComparison((value as Record<string, unknown>)[k]);
+      out[k] = stripNodeIdsForComparison(value[k]);
     }
     return out;
   }
@@ -429,7 +430,7 @@ function hasDivergedRootDelete(
 function mapHistoryStepOverRemote(local: Step, remote: Step): Step[] {
   const rk = remote.kind;
   const lk = local.kind;
-  if (rk === 'setSelection') return [local];
+
   if (rk === 'recordOp') {
     return lk === 'recordOp' &&
       local.collection === remote.collection &&
@@ -451,54 +452,36 @@ function mapHistoryStepOverRemote(local: Step, remote: Step): Step[] {
       : [local];
   }
 
-  if (lk === 'spliceText' && rk === 'spliceText' && sameTarget(local, remote)) {
-    return transformTextSplice(
-      {
-        insert: local.insert,
-        offset: local.offset,
-        remove: local.removed.length,
-      },
-      {
-        insert: remote.insert,
-        offset: remote.offset,
-        remove: remote.removed.length,
-      },
-      false
-    ).map((t) => {
-      const start = t.removedOffset ?? 0;
-      return {
-        ...local,
-        insert: t.insert,
-        offset: t.offset,
-        removed: local.removed.slice(start, start + t.remove),
-      };
-    });
-  }
-
   if (
-    lk === 'spliceChildren' &&
-    rk === 'spliceChildren' &&
+    (lk === 'spliceText' || lk === 'spliceChildren') &&
+    rk === lk &&
     sameTarget(local, remote)
   ) {
     return transformSpliceInterval(
-      local.index,
+      lk === 'spliceText' ? local.offset : local.index,
       local.removed.length,
       local.insert.length,
-      remote.index,
+      remote.kind === 'spliceText' ? remote.offset : remote.index,
       remote.removed.length,
       remote.insert.length,
       false
-    ).map((op) => ({
-      ...local,
-      index: op.offset,
-      insert: op.insertCount > 0 ? local.insert : [],
-      removed: local.removed.slice(
-        op.removedOffset,
-        op.removedOffset + op.removeCount
-      ),
-    }));
+    ).map(({ offset, insertCount, removedOffset, removeCount }) => {
+      const end = removedOffset + removeCount;
+      return lk === 'spliceText'
+        ? {
+            ...local,
+            offset,
+            insert: insertCount ? local.insert : '',
+            removed: local.removed.slice(removedOffset, end),
+          }
+        : {
+            ...local,
+            index: offset,
+            insert: insertCount ? local.insert : [],
+            removed: local.removed.slice(removedOffset, end),
+          };
+    });
   }
-
   if (
     (lk === 'setProps' || lk === 'setLeafMarks') &&
     rk === lk &&
@@ -506,124 +489,99 @@ function mapHistoryStepOverRemote(local: Step, remote: Step): Step[] {
   ) {
     return filterPropStep(local, remote);
   }
+  if (lk === 'moveNode') {
+    const nextFrom = mapPath(local.from, remote, local.fromRoot);
+    const nextTo = mapPath(local.to, remote, local.toRoot);
+    if (
+      !nextFrom ||
+      !nextTo ||
+      (local.fromRoot === local.toRoot && pathEquals(nextFrom, nextTo))
+    ) {
+      return [];
+    }
+    return [{ ...local, from: nextFrom, to: nextTo }];
+  }
 
-  switch (lk) {
-    case 'spliceText': {
-      const mapped = mapPath(local.path, remote, local.root);
-      if (!mapped) return [];
-      if (rk === 'splitNode' && sameTarget(local, remote)) {
-        const sPos = remote.position;
-        const start = local.offset;
-        const end = start + local.removed.length;
-        const rightPath = nextSibPath(local.path);
-        if (end <= sPos) return [local];
-        if (start >= sPos) {
-          return [{ ...local, offset: start - sPos, path: rightPath }];
-        }
-        const leftRemLen = sPos - start;
+  if (!('path' in local)) return [local];
+  const mapped = mapPath(local.path, remote, local.root);
+  if (!mapped) return [];
+  if (lk === 'spliceText') {
+    if (rk === 'splitNode' && sameTarget(local, remote)) {
+      const sPos = remote.position;
+      const start = local.offset;
+      const end = start + local.removed.length;
+      const rightPath = nextSibPath(local.path);
+      if (end <= sPos) return [local];
+      if (start >= sPos) {
+        return [{ ...local, offset: start - sPos, path: rightPath }];
+      }
+      const leftRemLen = sPos - start;
+      return [
+        { ...local, removed: local.removed.slice(0, leftRemLen) },
+        {
+          ...local,
+          insert: '',
+          offset: 0,
+          path: rightPath,
+          removed: local.removed.slice(leftRemLen),
+        },
+      ];
+    }
+    if (rk === 'joinNodes' && sameTarget(local, remote)) {
+      return [
+        { ...local, offset: local.offset + remote.position, path: mapped },
+      ];
+    }
+  }
+  if (lk === 'splitNode' && rk === 'splitNode' && sameTarget(local, remote)) {
+    if (local.position === remote.position) return [];
+    if (local.position > remote.position) {
+      return [
+        {
+          ...local,
+          path: nextSibPath(local.path),
+          position: local.position - remote.position,
+        },
+      ];
+    }
+    return [local];
+  }
+  if (lk === 'joinNodes' && rk === 'joinNodes' && sameTarget(local, remote)) {
+    return [];
+  }
+  if (
+    lk === 'joinNodes' &&
+    (rk === 'spliceChildren' || rk === 'spliceText') &&
+    remote.root === local.root
+  ) {
+    const lastIdx = local.path.at(-1) ?? 0;
+    if (lastIdx > 0) {
+      const parentPath = local.path.slice(0, -1);
+      if (
+        rk === 'spliceChildren' &&
+        pathEquals(remote.path, parentPath) &&
+        ((remote.index <= lastIdx - 1 &&
+          remote.index + remote.removed.length > lastIdx - 1) ||
+          (remote.index === lastIdx && remote.insert.length > 0))
+      ) {
+        return [];
+      }
+      if (pathEquals(remote.path, [...parentPath, lastIdx - 1])) {
         return [
-          { ...local, removed: local.removed.slice(0, leftRemLen) },
           {
             ...local,
-            insert: '',
-            offset: 0,
-            path: rightPath,
-            removed: local.removed.slice(leftRemLen),
+            path: mapped,
+            position: Math.max(
+              0,
+              local.position - remote.removed.length + remote.insert.length
+            ),
           },
         ];
       }
-      if (rk === 'joinNodes' && sameTarget(local, remote)) {
-        return [
-          { ...local, offset: local.offset + remote.position, path: mapped },
-        ];
-      }
-      return [{ ...local, path: mapped }];
-    }
-    case 'setLeafMarks':
-    case 'setProps':
-    case 'splitNode':
-    case 'joinNodes': {
-      const mapped = mapPath(local.path, remote, local.root);
-      if (!mapped) return [];
-      if (
-        lk === 'splitNode' &&
-        rk === 'splitNode' &&
-        sameTarget(local, remote)
-      ) {
-        if (local.position === remote.position) return [];
-        if (local.position > remote.position) {
-          return [
-            {
-              ...local,
-              path: nextSibPath(local.path),
-              position: local.position - remote.position,
-            },
-          ];
-        }
-        return [local];
-      }
-      if (
-        lk === 'joinNodes' &&
-        rk === 'joinNodes' &&
-        sameTarget(local, remote)
-      ) {
-        return [];
-      }
-      if (
-        lk === 'joinNodes' &&
-        (rk === 'spliceChildren' || rk === 'spliceText') &&
-        remote.root === local.root
-      ) {
-        const lastIdx = local.path.at(-1) ?? 0;
-        if (lastIdx > 0) {
-          const parentPath = local.path.slice(0, -1);
-          if (
-            rk === 'spliceChildren' &&
-            pathEquals(remote.path, parentPath) &&
-            ((remote.index <= lastIdx - 1 &&
-              remote.index + remote.removed.length > lastIdx - 1) ||
-              (remote.index === lastIdx && remote.insert.length > 0))
-          ) {
-            return [];
-          }
-          if (pathEquals(remote.path, [...parentPath, lastIdx - 1])) {
-            return [
-              {
-                ...local,
-                path: mapped,
-                position: Math.max(
-                  0,
-                  local.position - remote.removed.length + remote.insert.length
-                ),
-              },
-            ];
-          }
-        }
-      }
-      return [{ ...local, path: mapped }];
-    }
-    case 'spliceChildren': {
-      const mapped = mapPath(local.path, remote, local.root);
-      if (!mapped) return [];
-      const updated = updateRemovedChildForRemote(local, remote);
-      return [{ ...updated.step, path: mapped }];
-    }
-    case 'moveNode': {
-      const nextFrom = mapPath(local.from, remote, local.fromRoot);
-      const nextTo = mapPath(local.to, remote, local.toRoot);
-      if (
-        !nextFrom ||
-        !nextTo ||
-        (local.fromRoot === local.toRoot && pathEquals(nextFrom, nextTo))
-      ) {
-        return [];
-      }
-      return [{ ...local, from: nextFrom, to: nextTo }];
-    }
-    default: {
-      return [local];
     }
   }
+
+  return [{ ...local, path: mapped }];
 }
 
 function rebaseHistoryStepsOverRemote(
@@ -634,65 +592,24 @@ function rebaseHistoryStepsOverRemote(
   for (const remote of remoteSteps) {
     if (remote.kind === 'setSelection') continue;
     const next: Step[] = [];
-    let activeRemote: Step | null = remote;
+    let absorbed = false;
     for (const local of out) {
-      if (activeRemote === null) {
-        next.push(local);
-        continue;
-      }
-      if (
+      if (absorbed) next.push(local);
+      else if (
         local.kind === 'spliceChildren' &&
-        !(
-          activeRemote.kind === 'spliceChildren' &&
-          activeRemote.root === local.root &&
-          pathEquals(local.path, activeRemote.path)
-        )
+        !(remote.kind === 'spliceChildren' && sameTarget(local, remote))
       ) {
-        const mapped = mapPath(local.path, activeRemote, local.root);
-        if (!mapped) continue;
-        if (
-          activeRemote.kind === 'joinNodes' &&
-          activeRemote.root === local.root &&
-          activeRemote.position === 0 &&
-          activeRemote.path.length === local.path.length + 1 &&
-          pathEquals(activeRemote.path.slice(0, -1), local.path)
-        ) {
-          const joinIdx = activeRemote.path[local.path.length];
-          const prevIdx = joinIdx - 1;
-          if (
-            prevIdx >= local.index &&
-            prevIdx < local.index + local.removed.length
-          ) {
-            const localIdx = prevIdx - local.index;
-            const remNode = local.removed[localIdx];
-            if (
-              remNode &&
-              isTextNode(remNode) &&
-              remNode.text === '' &&
-              Object.keys(remNode).length === 1
-            ) {
-              const nextRemoved = local.removed.filter(
-                (_, idx) => idx !== localIdx
-              );
-              activeRemote = null;
-              if (local.insert.length > 0 || nextRemoved.length > 0) {
-                next.push({ ...local, path: mapped, removed: nextRemoved });
-              }
-              continue;
-            }
-          }
+        const path = mapPath(local.path, remote, local.root);
+        if (!path) continue;
+        const updated = rebaseRemovedChildren(local, remote);
+        absorbed = updated !== undefined;
+        if (!updated || updated.insert.length || updated.removed.length) {
+          next.push({ ...(updated ?? local), path });
         }
-        const res = updateRemovedChildForRemote(local, activeRemote);
-        next.push({ ...res.step, path: mapped });
-        if (res.absorbed) {
-          activeRemote = null;
-        }
-        continue;
-      }
-      next.push(...mapHistoryStepOverRemote(local, activeRemote));
+      } else next.push(...mapHistoryStepOverRemote(local, remote));
     }
     out = next;
-    if (out.length === 0) break;
+    if (!out.length) break;
   }
   return out;
 }
@@ -710,13 +627,24 @@ function mapSelectionsOverSteps(
   }
 }
 
+function rebaseEntry(entry: HistoryEntry, steps: readonly Step[]) {
+  entry.steps = rebaseHistoryStepsOverRemote(entry.steps, steps);
+  mapSelectionsOverSteps(entry, steps);
+}
+
 function rebaseStack(
   stack: HistoryEntry[],
   remoteSteps: readonly Step[]
 ): void {
   let write = 0;
   for (const entry of stack) {
-    entry.steps = rebaseHistoryStepsOverRemote(entry.steps, remoteSteps);
+    const rebased = rebaseHistoryStepsOverRemote(entry.steps, remoteSteps);
+    // Keep a displaced review entry on the stack so replay can explain the
+    // conflict instead of silently undoing the preceding edit.
+    const adjusted = entry.replayGuard
+      ? entry.replayGuard.rebase(remoteSteps, rebased)
+      : rebased;
+    if (adjusted) entry.steps = adjusted;
     entry.rebased = true;
     mapSelectionsOverSteps(entry, remoteSteps);
     if (hasEntryContent(entry)) {
@@ -727,75 +655,48 @@ function rebaseStack(
   stack.length = write;
 }
 
-function mergeUndoSpliceText(
-  prev: Extract<Step, { kind: 'spliceText' }>,
-  cur: Extract<Step, { kind: 'spliceText' }>
-): Extract<Step, { kind: 'spliceText' }> | null {
-  if (!sameTarget(prev, cur)) return null;
-  // Forward inserts have undo = pure delete (insert === '', removed.length > 0)
-  if (!prev.insert && prev.removed && cur.insert && !cur.removed) {
-    return prev.offset + prev.removed.length === cur.offset
-      ? { ...prev, removed: prev.removed + cur.insert }
-      : null;
-  }
-  // Forward deletes have undo = pure insert (insert.length > 0, removed === '')
-  if (prev.insert && !prev.removed && cur.removed && !cur.insert) {
-    if (cur.offset + cur.removed.length === prev.offset) {
-      return {
-        ...prev,
-        insert: cur.removed + prev.insert,
-        offset: cur.offset,
-      };
+function mergeUndoText(
+  previous: Step,
+  current: Extract<Step, { kind: 'spliceText' }>
+): Step | null {
+  const { insert, removed, offset } = current;
+  if (previous.kind === 'spliceChildren') {
+    const [leaf] = previous.removed;
+    if (
+      !insert ||
+      removed ||
+      previous.insert.length ||
+      previous.removed.length !== 1 ||
+      !isTextNode(leaf) ||
+      previous.root !== current.root ||
+      offset !== leaf.text.length ||
+      !pathEquals([...previous.path, previous.index], current.path)
+    ) {
+      return null;
     }
-    if (cur.offset === prev.offset) {
-      return { ...prev, insert: prev.insert + cur.removed };
+    return { ...previous, removed: [{ ...leaf, text: leaf.text + insert }] };
+  }
+  if (previous.kind !== 'spliceText' || !sameTarget(previous, current)) {
+    return null;
+  }
+  if (
+    !previous.insert &&
+    previous.removed &&
+    insert &&
+    !removed &&
+    previous.offset + previous.removed.length === offset
+  ) {
+    return { ...previous, removed: previous.removed + insert };
+  }
+  if (previous.insert && !previous.removed && removed && !insert) {
+    if (offset + removed.length === previous.offset) {
+      return { ...previous, insert: removed + previous.insert, offset };
+    }
+    if (offset === previous.offset) {
+      return { ...previous, insert: previous.insert + removed };
     }
   }
   return null;
-}
-
-function mergeUndoSpliceChildrenWithSpliceText(
-  prev: Extract<Step, { kind: 'spliceChildren' }>,
-  cur: Extract<Step, { kind: 'spliceText' }>
-): Extract<Step, { kind: 'spliceChildren' }> | null {
-  if (
-    !cur.insert ||
-    cur.removed ||
-    prev.insert.length !== 0 ||
-    prev.removed.length !== 1
-  ) {
-    return null;
-  }
-  const leaf = prev.removed[0];
-  if (
-    !leaf ||
-    typeof leaf !== 'object' ||
-    !('text' in leaf) ||
-    typeof leaf.text !== 'string'
-  ) {
-    return null;
-  }
-  if (
-    prev.root !== cur.root ||
-    !pathEquals([...prev.path, prev.index], cur.path) ||
-    cur.offset !== leaf.text.length
-  ) {
-    return null;
-  }
-  return {
-    ...prev,
-    removed: [{ ...leaf, text: leaf.text + cur.insert }],
-  };
-}
-
-function sortedSetPropsKeys(
-  step: Extract<Step, { kind: 'setProps' }>
-): string[] {
-  const keys = new Set<string>([
-    ...Object.keys(step.prev),
-    ...Object.keys(step.next),
-  ]);
-  return [...keys].sort();
 }
 
 function mergeUndoSetProps(
@@ -803,23 +704,55 @@ function mergeUndoSetProps(
   cur: Extract<Step, { kind: 'setProps' }>
 ): Extract<Step, { kind: 'setProps' }> | null {
   if (!sameTarget(prev, cur)) return null;
-  const prevKeys = sortedSetPropsKeys(prev);
-  const curKeys = sortedSetPropsKeys(cur);
-  if (prevKeys.length === 0 || prevKeys.length !== curKeys.length) return null;
-  for (let i = 0; i < prevKeys.length; i += 1) {
-    if (prevKeys[i] !== curKeys[i]) return null;
-  }
+  const prevKeys = propKeys(prev);
+  const curKeys = propKeys(cur);
+  if (!prevKeys.size || prevKeys.size !== curKeys.size) return null;
+  for (const key of prevKeys) if (!curKeys.has(key)) return null;
   return { ...prev, prev: { ...cur.next } };
+}
+
+function mergeEntrySteps(
+  entry: HistoryEntry,
+  steps: Step[],
+  hasEffects: boolean,
+  force: boolean
+) {
+  // Undo steps run in reverse, so the first undo matches the latest edit.
+  const current = steps[0];
+  if (steps.length === 1 && current.kind === 'spliceText') {
+    const merged = mergeUndoText(entry.steps[0], current);
+    if (!merged) return false;
+    entry.steps[0] = merged;
+    return true;
+  }
+  if (
+    !hasEffects &&
+    !entry.effects.length &&
+    steps.length === entry.steps.length &&
+    steps.every((s) => s.kind === 'setProps') &&
+    entry.steps.every((s) => s.kind === 'setProps')
+  ) {
+    const merged = entry.steps.map((step, index) =>
+      mergeUndoSetProps(step, steps[steps.length - 1 - index])
+    );
+    if (merged.every((step) => step !== null)) {
+      Object.assign(entry.steps, merged);
+      return true;
+    }
+  }
+  if (!force) return false;
+  entry.steps = [...invertSteps(steps), ...entry.steps];
+  return true;
 }
 
 /** Creates the undo/redo history capability slot for an editor session. */
 export function createHistoryCapability(
   options: HistoryOptions = {}
 ): CapabilitySlot<HistoryState, HistoryReplayPortApi> {
-  const maxDepth = isNonNegFinite(options.maxDepth)
+  const defaultMaxDepth = isNonNegFinite(options.maxDepth)
     ? Math.floor(options.maxDepth)
     : 100;
-  const mergeWindowMs = isNonNegFinite(options.mergeWindowMs)
+  const defaultMergeWindow = isNonNegFinite(options.mergeWindowMs)
     ? options.mergeWindowMs
     : 500;
 
@@ -832,9 +765,14 @@ export function createHistoryCapability(
       const state: HistoryState = {
         effectHandlers,
         flushHandlers: new Set(),
-        frozenRedos: null,
-        maxDepth,
-        mergeWindowMs,
+        get maxDepth() {
+          const value = liveConfig.get(api)?.get('maxDepth');
+          return isNonNegFinite(value) ? Math.floor(value) : defaultMaxDepth;
+        },
+        get mergeWindowMs() {
+          const value = liveConfig.get(api)?.get('newBatchDelay');
+          return isNonNegFinite(value) ? value : defaultMergeWindow;
+        },
         pendingDirection: null,
         pendingEffects,
         provisionalEntries: new Set(),
@@ -844,6 +782,7 @@ export function createHistoryCapability(
         writeGeneration: 0,
       };
 
+      const { flushHandlers, provisionalEntries, replayHandlers } = state;
       const registeredEffectDefs = new Map<
         string,
         { readonly invert?: (v: unknown) => unknown }
@@ -865,33 +804,34 @@ export function createHistoryCapability(
       let deferredReactiveDirection: 'redo' | 'undo' | null = null;
       let deferredReactiveEpoch = -1;
       let deferredTailUnsub: (() => void) | null = null;
-      const historyListeners = new Set<() => void>();
-      const replayOutcomeListeners = new Set<
-        (event: HistoryReplayOutcomeEvent) => void
-      >();
       let mergeBreak = false;
-
-      const notifyHistoryChange = (): void => {
-        if (destroyed || historyListeners.size === 0) return;
-        for (const listener of [...historyListeners]) {
-          try {
-            listener();
-          } catch (error) {
-            host.reportError?.(error);
-          }
-        }
+      const listeners = <Args extends unknown[]>() => {
+        const callbacks = new Set<(...args: Args) => void>();
+        return {
+          clear: () => callbacks.clear(),
+          subscribe: (listener: (...args: Args) => void) => {
+            if (destroyed) return NOOP_EFFECT;
+            callbacks.add(listener);
+            return () => {
+              callbacks.delete(listener);
+            };
+          },
+          notify: (...args: Args) => {
+            if (destroyed || !callbacks.size) return;
+            for (const listener of [...callbacks]) {
+              try {
+                listener(...args);
+              } catch (error) {
+                host.reportError?.(error);
+              }
+            }
+          },
+        };
       };
-
-      const notifyReplayOutcome = (event: HistoryReplayOutcomeEvent): void => {
-        if (destroyed || replayOutcomeListeners.size === 0) return;
-        for (const listener of [...replayOutcomeListeners]) {
-          try {
-            listener(event);
-          } catch (error) {
-            host.reportError?.(error);
-          }
-        }
-      };
+      const historyListeners = listeners<[]>();
+      const replayOutcomeListeners = listeners<[HistoryReplayOutcomeEvent]>();
+      const notifyHistoryChange = historyListeners.notify;
+      const notifyReplayOutcome = replayOutcomeListeners.notify;
 
       const setPendingDirection = (next: 'redo' | 'undo' | null): void => {
         if (state.pendingDirection === next) return;
@@ -907,8 +847,7 @@ export function createHistoryCapability(
       const resetStacks = () => {
         undoStack.length = 0;
         redoStack.length = 0;
-        state.frozenRedos = null;
-        state.provisionalEntries.clear();
+        provisionalEntries.clear();
         mergeBreak = false;
         clearPending();
       };
@@ -955,7 +894,7 @@ export function createHistoryCapability(
       };
 
       const flushRegisteredEffects = (): void => {
-        for (const reg of [...state.flushHandlers]) {
+        for (const reg of [...flushHandlers]) {
           try {
             reg.flush();
           } catch (error) {
@@ -967,21 +906,21 @@ export function createHistoryCapability(
       const resolveReplayHandler = (
         effect: unknown
       ): HistoryEffectRegistration['replay'] | undefined => {
-        const direct = state.replayHandlers.get(effect);
+        const direct = replayHandlers.get(effect);
         if (direct) return direct;
         const key = getEffectKey(effect);
         if (key !== undefined) {
-          const byKey = state.replayHandlers.get(key);
+          const byKey = replayHandlers.get(key);
           if (byKey) return byKey;
         }
-        const directReg = effectHandlers.get(effect);
-        if (directReg && typeof directReg.replay === 'function') {
-          return directReg.replay;
-        }
-        const keyReg = key !== undefined ? effectHandlers.get(key) : undefined;
-        return keyReg && typeof keyReg.replay === 'function'
-          ? keyReg.replay
-          : undefined;
+        const registered = (id: unknown) => {
+          const replay = effectHandlers.get(id)?.replay;
+          return typeof replay === 'function' ? replay : undefined;
+        };
+        return (
+          registered(effect) ??
+          (key === undefined ? undefined : registered(key))
+        );
       };
 
       const resolveTrustedInvert = (
@@ -993,24 +932,16 @@ export function createHistoryCapability(
         if (typeof regInvert === 'function') return regInvert;
         if (eff.trusted !== true) return undefined;
         if (typeof eff.invert === 'function') return eff.invert;
-        const effectDesc =
-          eff.type && typeof eff.type === 'object'
-            ? (eff.type as { readonly invert?: (v: unknown) => unknown })
-            : null;
-        return typeof effectDesc?.invert === 'function'
-          ? effectDesc.invert
-          : undefined;
+        return effectInvert(eff.type);
       };
 
-      const applyEffectValueUpdate = (
+      const replayValue = (
         eff: RecordedEffect,
         isUndo: boolean,
         value: unknown
-      ): void => {
-        if (value === undefined) return;
-        const invertFn = resolveTrustedInvert(eff);
-        eff.value =
-          isUndo && typeof invertFn === 'function' ? invertFn(value) : value;
+      ) => {
+        const invert = resolveTrustedInvert(eff);
+        return isUndo && invert ? invert(value) : value;
       };
 
       const invokeSingleEffect = (
@@ -1047,71 +978,34 @@ export function createHistoryCapability(
         if (!replayFn) {
           return eff.registered ? { status: 'skipped' } : { status: 'applied' };
         }
-        const invertFn = resolveTrustedInvert(eff);
-        const payload =
-          isUndo && typeof invertFn === 'function'
-            ? invertFn(eff.value)
-            : eff.value;
-        try {
-          const raw = replayFn(payload, {
-            direction: isUndo ? 'undo' : 'redo',
-            editor: host.getEditor?.() ?? host,
-            firstWrite: eff.firstWrite ?? null,
-          });
-          if (isThenable(raw)) {
-            return raw.then(
-              (resolved) => {
-                const outcome = normalizeReplayOutcome(resolved);
-                if (outcome.status === 'applied') {
-                  applyEffectValueUpdate(eff, isUndo, outcome.value);
-                  appliedEffectsOut.push({
-                    type: eff.type,
-                    value:
-                      outcome.value !== undefined ? outcome.value : payload,
-                  });
-                }
-                return outcome;
-              },
-              (error: unknown) => {
-                host.reportError?.(error);
-                return { status: 'failed' as const };
-              }
-            );
-          }
+        const payload = replayValue(eff, isUndo, eff.value);
+        const finish = (raw: unknown) => {
           const outcome = normalizeReplayOutcome(raw);
           if (outcome.status === 'applied') {
-            applyEffectValueUpdate(eff, isUndo, outcome.value);
+            if (outcome.value !== undefined) {
+              eff.value = replayValue(eff, isUndo, outcome.value);
+            }
             appliedEffectsOut.push({
               type: eff.type,
               value: outcome.value !== undefined ? outcome.value : payload,
             });
           }
           return outcome;
-        } catch (error) {
+        };
+        const failed = (error: unknown): ReplayOutcome => {
           host.reportError?.(error);
           return { status: 'failed' };
+        };
+        try {
+          const raw = replayFn(payload, {
+            direction: isUndo ? 'undo' : 'redo',
+            editor: host.getEditor?.() ?? host,
+            firstWrite: eff.firstWrite ?? null,
+          });
+          return isThenable(raw) ? raw.then(finish, failed) : finish(raw);
+        } catch (error) {
+          return failed(error);
         }
-      };
-
-      const emitHistoricEffects = (
-        isUndo: boolean,
-        appliedEffects: ReadonlyArray<{
-          readonly type: unknown;
-          readonly value: unknown;
-        }>
-      ): void => {
-        if (appliedEffects.length === 0) return;
-        host.emitEffectCommit?.({
-          effects: appliedEffects.map((item) => ({
-            type: item.type,
-            value: item.value,
-          })),
-          meta: {
-            origin: isUndo ? 'history:undo' : 'history:redo',
-            save: false,
-          },
-          tags: ['historic'],
-        });
       };
 
       const runEntryEffects = (
@@ -1119,77 +1013,53 @@ export function createHistoryCapability(
         isUndo: boolean,
         expectedEpoch: number
       ): ReplayOutcome | Promise<ReplayOutcome> => {
-        if (!Array.isArray(entry.effects) || entry.effects.length === 0) {
+        if (!Array.isArray(entry.effects) || !entry.effects.length) {
           return { status: 'applied' };
         }
-        const effects = isUndo
-          ? entry.effects.slice().reverse()
-          : entry.effects;
-        const appliedEffects: Array<{
-          readonly type: unknown;
-          readonly value: unknown;
-        }> = [];
-        const emitIfNeeded = (outcome: ReplayOutcome): ReplayOutcome => {
-          if (
-            !destroyed &&
-            replayEpoch === expectedEpoch &&
-            outcome.status === 'applied' &&
-            appliedEffects.length > 0
-          ) {
-            emitHistoricEffects(isUndo, appliedEffects);
-          }
-          return outcome;
-        };
-        for (let i = 0; i < effects.length; i += 1) {
-          if (destroyed || replayEpoch !== expectedEpoch) {
-            return { status: 'applied' };
-          }
-          const eff = effects[i];
-          const res = invokeSingleEffect(eff, isUndo, appliedEffects);
-          if (isThenable(res)) {
-            const remaining = effects.slice(i + 1);
-            return (async (): Promise<ReplayOutcome> => {
-              let current = await res;
-              if (current.status !== 'applied') return current;
-              for (const nextEff of remaining) {
-                if (destroyed || replayEpoch !== expectedEpoch) {
-                  return { status: 'applied' };
-                }
-                const nextRes = invokeSingleEffect(
-                  nextEff,
-                  isUndo,
-                  appliedEffects
-                );
-                current = isThenable(nextRes) ? await nextRes : nextRes;
-                if (current.status !== 'applied') return current;
+        let effects = isUndo ? entry.effects.slice().reverse() : entry.effects;
+        const applied: Array<{ type: unknown; value: unknown }> = [];
+        let index = 0;
+        const advance = (): ReplayOutcome | Promise<ReplayOutcome> => {
+          while (true) {
+            if (destroyed || replayEpoch !== expectedEpoch) break;
+            if (index >= effects.length) {
+              if (applied.length) {
+                host.emitEffectCommit?.({
+                  effects: applied,
+                  meta: {
+                    origin: isUndo ? 'history:undo' : 'history:redo',
+                    save: false,
+                  },
+                  tags: ['historic'],
+                });
               }
-              return emitIfNeeded({ status: 'applied' });
-            })();
+              break;
+            }
+            const result = invokeSingleEffect(effects[index], isUndo, applied);
+            index += 1;
+            if (isThenable(result) || result.status !== 'applied') {
+              return result;
+            }
           }
-          if (res.status !== 'applied') return res;
-        }
-        return emitIfNeeded({ status: 'applied' });
+          return { status: 'applied' };
+        };
+        const first = advance();
+        if (!isThenable(first)) return first;
+        effects = effects.slice(index);
+        index = 0;
+        return (async () => {
+          let result = await first;
+          while (result.status === 'applied') {
+            const next = advance();
+            if (!isThenable(next)) return next;
+            result = await next;
+          }
+          return result;
+        })();
       };
 
-      const getSelectionRoot = (sel: Selection | null | undefined): string => {
-        if (!sel) return 'main';
-        if (
-          'root' in sel &&
-          typeof sel.root === 'string' &&
-          sel.root.length > 0
-        ) {
-          return sel.root;
-        }
-        try {
-          const resolved = SelectionApi.root(sel);
-          if (typeof resolved === 'string' && resolved.length > 0) {
-            return resolved;
-          }
-        } catch {
-          // Cross-root selections fall back to the main root key.
-        }
-        return 'main';
-      };
+      const getSelectionRoot = (sel: Selection | null | undefined) =>
+        explicitRootOf(sel) || trySelectionRoot(sel) || 'main';
 
       const collectStepRoots = (steps: readonly Step[]): Set<string> => {
         const roots = new Set<string>();
@@ -1197,98 +1067,93 @@ export function createHistoryCapability(
           if (s.kind === 'moveNode') {
             roots.add(s.fromRoot ?? 'main');
             roots.add(s.toRoot ?? 'main');
-          } else if (
-            'root' in s &&
-            typeof s.root === 'string' &&
-            s.root.length > 0
-          ) {
-            roots.add(s.root);
-          } else if (
-            s.kind !== 'setSelection' &&
-            s.kind !== 'recordOp' &&
-            s.kind !== 'setMeta'
-          ) {
-            roots.add('main');
+          } else {
+            const root = explicitRootOf(s);
+            if (root) roots.add(root);
+            else if (
+              s.kind !== 'setSelection' &&
+              s.kind !== 'recordOp' &&
+              s.kind !== 'setMeta'
+            ) {
+              roots.add('main');
+            }
           }
         }
         return roots;
       };
 
-      const isSetChildRootSlot = (
-        elType: string | undefined,
-        slot: string,
-        schema: CompiledSchema | undefined
-      ): boolean => {
-        if (!elType || !schema) return false;
-        const declared = schema.getElementContentRoots?.(elType);
-        const slotSpec =
-          declared && Object.hasOwn(declared, slot)
-            ? declared[slot]
-            : undefined;
-        const structure =
-          slotSpec && typeof slotSpec === 'object'
-            ? (slotSpec as { readonly structure?: unknown }).structure
-            : undefined;
-        return (
-          structure === 'set' ||
-          (Boolean(structure) &&
-            typeof structure === 'object' &&
-            (structure as { readonly kind?: unknown }).kind === 'set')
-        );
+      const sameRootScope = (
+        previous: readonly Step[],
+        steps: readonly Step[]
+      ) => {
+        const roots = collectStepRoots(previous);
+        if (!roots.size) return true;
+        for (const root of collectStepRoots(steps)) {
+          if (!roots.has(root)) return false;
+        }
+        return true;
       };
-
-      const collectReferencedTextChildRoots = (
+      const referencesTextRoot = (
         doc: DocumentValue,
-        schema?: CompiledSchema
-      ): Set<string> => {
-        const out = new Set<string>();
-        const walk = (nodes: readonly Descendant[] | undefined): void => {
-          if (!Array.isArray(nodes)) return;
-          for (const node of nodes) {
-            if (!node || typeof node !== 'object' || !('children' in node)) {
-              continue;
-            }
-            const elType =
-              typeof (node as { readonly type?: unknown }).type === 'string'
-                ? (node as { readonly type: string }).type
-                : undefined;
-            const cr = (node as { readonly childRoots?: unknown }).childRoots;
-            if (cr && typeof cr === 'object' && !Array.isArray(cr)) {
-              for (const [slot, val] of Object.entries(
-                cr as Record<string, unknown>
-              )) {
+        schema: CompiledSchema | undefined,
+        liveRoot: string,
+        targetRoot: string
+      ) => {
+        const walk = (nodes: readonly Descendant[]): boolean =>
+          nodes.some((node) => {
+            if (!isObj(node) || !('children' in node)) return false;
+            const roots = node.childRoots;
+            if (isObj(roots) && !Array.isArray(roots)) {
+              for (const [slot, value] of Object.entries(roots)) {
+                if (value !== liveRoot && value !== targetRoot) continue;
+                const type = nonEmptyString(node.type);
+                const slots = type && schema?.getElementContentRoots?.(type);
+                const structure =
+                  slots && Object.hasOwn(slots, slot)
+                    ? asObject(slots[slot])?.structure
+                    : undefined;
                 if (
-                  typeof val === 'string' &&
-                  val.length > 0 &&
-                  !isSetChildRootSlot(elType, slot, schema)
+                  structure !== 'set' &&
+                  asObject(structure)?.kind !== 'set'
                 ) {
-                  out.add(val);
+                  return true;
                 }
               }
             }
-            if (Array.isArray(node.children)) {
-              walk(node.children);
-            }
-          }
-        };
-        walk(doc.children);
-        if (doc.roots) {
-          for (const rootNodes of Object.values(doc.roots)) {
-            walk(rootNodes);
-          }
-        }
-        return out;
+            return Array.isArray(node.children) && walk(node.children);
+          });
+        return (
+          (Array.isArray(doc.children) && walk(doc.children)) ||
+          Object.values(doc.roots ?? {}).some(
+            (nodes) => Array.isArray(nodes) && walk(nodes)
+          )
+        );
       };
 
+      const refusalReason = () => {
+        const editor = host.getEditor?.() as Editor | undefined;
+        const refusal =
+          editor && EDITOR_INTERNALS.get(editor)?.getLastRefusal?.();
+        return isPlainRecord(refusal) && isString(refusal.reason)
+          ? refusal.reason
+          : undefined;
+      };
       const replayEntrySteps = (
         entry: HistoryEntry,
         isUndo: boolean,
         reactiveBuf: Step[]
       ): {
+        readonly blocked?: string;
         readonly committedCommit: Commit | null;
         readonly published: boolean;
       } => {
         const direction: 'redo' | 'undo' = isUndo ? 'undo' : 'redo';
+        const guard =
+          entry.replayGuard ??
+          host.getPort(AuthoredPolicyPort)?.captureReplayGuard?.();
+        if (guard && !guard.allow(host.getValue(), entry.steps, isUndo)) {
+          return { committedCommit: null, published: false };
+        }
         const targetSel = isUndo ? entry.selectionBefore : entry.selectionAfter;
         const liveSel =
           (
@@ -1298,32 +1163,17 @@ export function createHistoryCapability(
           null;
         const liveRoot = getSelectionRoot(liveSel);
         const targetRoot = getSelectionRoot(targetSel);
-        let hasRootOp = false;
-        let allStepsMatchLiveRoot = true;
-        for (const s of entry.steps) {
-          if (s.kind === 'rootOp') {
-            hasRootOp = true;
-            allStepsMatchLiveRoot = false;
-            break;
-          }
-          const sRoot = (s as { readonly root?: string }).root ?? 'main';
-          if (sRoot !== liveRoot) {
-            allStepsMatchLiveRoot = false;
-          }
-        }
+        const changesRoot = targetSel !== null && liveRoot !== targetRoot;
         let needsCrossRootCheck = false;
         if (
           liveSel !== null &&
-          !hasRootOp &&
-          (!allStepsMatchLiveRoot ||
-            (targetSel !== null && liveRoot !== targetRoot))
+          !entry.steps.some((s) => s.kind === 'rootOp') &&
+          (changesRoot ||
+            entry.steps.some((s) => (explicitRootOf(s) ?? 'main') !== liveRoot))
         ) {
-          const stepRoots = collectStepRoots(entry.steps);
+          const roots = collectStepRoots(entry.steps);
           needsCrossRootCheck =
-            (targetSel !== null &&
-              liveRoot !== targetRoot &&
-              !stepRoots.has(liveRoot)) ||
-            (stepRoots.size > 0 && !stepRoots.has(liveRoot));
+            (changesRoot || roots.size > 0) && !roots.has(liveRoot);
         }
         let suppressCrossRootRestore = false;
         if (needsCrossRootCheck && liveSel !== null) {
@@ -1335,15 +1185,19 @@ export function createHistoryCapability(
                 }
               ).getSchema?.() ??
               (host.getEditor?.() as Editor | undefined)?.kit?.schema;
-            const textChildRoots = collectReferencedTextChildRoots(
+            suppressCrossRootRestore = !referencesTextRoot(
               host.getValue(),
-              hostSchema
+              hostSchema,
+              liveRoot,
+              targetRoot
             );
-            const involvesTextChildRoot =
-              textChildRoots.has(liveRoot) || textChildRoots.has(targetRoot);
-            suppressCrossRootRestore = !involvesTextChildRoot;
           } else {
-            suppressCrossRootRestore = true;
+            // An object selection has no live caret to preserve across roots.
+            suppressCrossRootRestore = !(
+              liveSel.kind === 'node' &&
+              liveSel.mode === 'object' &&
+              targetSel?.kind === 'text'
+            );
           }
         }
         const shouldRestoreSelection =
@@ -1360,6 +1214,20 @@ export function createHistoryCapability(
               },
             ]
           : entry.steps;
+        const editor = host.getEditor?.() as Editor | undefined;
+        if (
+          entry.effects.some((effect) => effect.registered) &&
+          editor &&
+          !editor.can((tx) => {
+            for (const step of allSteps) tx.pushStep(step);
+          })
+        ) {
+          return {
+            blocked: refusalReason() ?? 'blocked',
+            committedCommit: null,
+            published: false,
+          };
+        }
         let committedCommit: Commit | null = null;
         let published = false;
         inReplay = true;
@@ -1381,7 +1249,11 @@ export function createHistoryCapability(
           pendingReactiveSteps = null;
           inReplay = false;
         }
-        return { committedCommit, published };
+        return {
+          blocked: published ? undefined : refusalReason(),
+          committedCommit,
+          published,
+        };
       };
 
       const commitEntryToOppositeStack = (
@@ -1396,197 +1268,66 @@ export function createHistoryCapability(
           rebased: true,
           steps: invertSteps(entry.steps),
         };
-        if (reactiveBuf && reactiveBuf.length > 0) {
-          inverted.steps = rebaseHistoryStepsOverRemote(
-            inverted.steps,
-            reactiveBuf
-          );
-          mapSelectionsOverSteps(inverted, reactiveBuf);
-        }
+        if (reactiveBuf?.length) rebaseEntry(inverted, reactiveBuf);
         if (!hasEntryContent(inverted)) return;
-        if (isUndo) {
-          if (state.writeGeneration === startWriteGen) {
-            pushBoundedEntry(state.redoStack, inverted, maxDepth);
-            if (maxDepth > 0) notifyHistoryChange();
-          }
-        } else {
-          const idx = Math.min(targetInsertIdx, state.undoStack.length);
-          state.undoStack.splice(idx, 0, inverted);
-          while (state.undoStack.length > state.maxDepth) {
-            state.undoStack.shift();
-          }
-          if (state.maxDepth > 0) notifyHistoryChange();
+        if (
+          isUndo &&
+          (state.writeGeneration !== startWriteGen || state.maxDepth <= 0)
+        ) {
+          return;
         }
+        const stack = isUndo ? redoStack : undoStack;
+        if (isUndo) stack.push(inverted);
+        else stack.splice(targetInsertIdx, 0, inverted);
+        while (stack.length > state.maxDepth) stack.shift();
+        if (state.maxDepth > 0) notifyHistoryChange();
       };
 
       const executeDirection = (
         isUndo: boolean,
         replayOptions?: Readonly<Record<string, unknown>>
       ): HistoryResult => {
-        if (destroyed || (host.canMutate && !host.canMutate())) {
-          return { status: 'empty' };
-        }
-        const authorFilter =
-          replayOptions === undefined
-            ? null
-            : extractAuthorFilter(replayOptions);
+        if (!canMutate()) return { status: 'empty' };
+        const authorFilter = extractAuthorFilter(replayOptions);
         const direction: 'redo' | 'undo' = isUndo ? 'undo' : 'redo';
         if (
           state.pendingDirection !== null ||
           inReplay ||
           deferredReactiveDirection !== null ||
-          (!isUndo && state.provisionalEntries.size > 0)
+          (!isUndo && provisionalEntries.size > 0)
         ) {
-          if (replayOutcomeListeners.size > 0) {
-            notifyReplayOutcome({ direction, status: 'busy' });
-          }
+          notifyReplayOutcome({ direction, status: 'busy' });
           return { status: 'busy' };
         }
-        if (state.flushHandlers.size > 0) flushRegisteredEffects();
-        const sourceStack = isUndo ? state.undoStack : state.redoStack;
-        const targetStack = isUndo ? state.redoStack : state.undoStack;
+        if (flushHandlers.size > 0) flushRegisteredEffects();
+        const sourceStack = isUndo ? undoStack : redoStack;
+        const targetStack = isUndo ? redoStack : undoStack;
         const targetInsertIdx = targetStack.length;
         const startWriteGen = state.writeGeneration;
         const startEpoch = replayEpoch;
 
-        // Fast path for the common single-entry synchronous doc undo/redo without effects.
-        if (authorFilter === null && sourceStack.length > 0) {
-          const top = sourceStack.at(-1);
-          if (
-            top &&
-            !top.provisional &&
-            top.effects.length === 0 &&
-            top.steps.length > 0 &&
-            top.firstWriteBlockedReason === undefined &&
-            !(isUndo && hasDivergedRootDelete(top, () => host.getValue()))
-          ) {
-            sourceStack.pop();
-            mergeBreak = true;
-            state.pendingDirection = direction;
-            const reactiveBuf: Step[] = [];
-            const { committedCommit, published } = replayEntrySteps(
-              top,
-              isUndo,
-              reactiveBuf
-            );
-            if (!published) {
-              if (!destroyed && replayEpoch === startEpoch) {
-                if (reactiveBuf.length > 0) {
-                  top.steps = rebaseHistoryStepsOverRemote(
-                    top.steps,
-                    reactiveBuf
-                  );
-                }
-                if (hasEntryContent(top)) {
-                  sourceStack.push(top);
-                }
-              }
-              if (deferredReactiveDirection === null) {
-                state.pendingDirection = null;
-              }
-              if (historyListeners.size > 0) notifyHistoryChange();
-              if (replayOutcomeListeners.size > 0) {
-                notifyReplayOutcome({ direction, status: 'failed' });
-              }
-              return { status: 'failed' };
-            }
-            if (committedCommit !== null && !replayCommitted) {
-              deferredReplayCommits.set(committedCommit, {
-                direction,
-                epoch: startEpoch,
-              });
-            }
-            if (!destroyed && replayEpoch === startEpoch) {
-              commitEntryToOppositeStack(
-                top,
-                isUndo,
-                targetInsertIdx,
-                startWriteGen,
-                reactiveBuf
-              );
-              if (replayOutcomeListeners.size > 0) {
-                notifyReplayOutcome({ direction, status: 'applied' });
-              }
-            }
-            if (deferredReactiveDirection === null) {
-              state.pendingDirection = null;
-              if (historyListeners.size > 0) notifyHistoryChange();
-            }
-            return { status: 'applied' };
-          }
-        }
-
-        return executeDirectionSlow(
-          isUndo,
-          direction,
-          sourceStack,
-          targetInsertIdx,
-          startWriteGen,
-          startEpoch,
-          authorFilter
-        );
-      };
-
-      const executeDirectionSlow = (
-        isUndo: boolean,
-        direction: 'redo' | 'undo',
-        sourceStack: HistoryEntry[],
-        targetInsertIdx: number,
-        startWriteGen: number,
-        startEpoch: number,
-        authorFilter: ReadonlySet<string> | null
-      ): HistoryResult => {
-        let cascadeFloor = sourceStack.length;
-
-        const rebaseInterveningBeforeReplay = (
-          entry: HistoryEntry,
-          idx: number
-        ): void => {
-          for (let j = idx; j < sourceStack.length; j += 1) {
-            const forwardAbove = invertSteps(sourceStack[j].steps);
-            if (forwardAbove.length === 0) continue;
-            entry.steps = rebaseHistoryStepsOverRemote(
-              entry.steps,
-              forwardAbove
-            );
-            mapSelectionsOverSteps(entry, forwardAbove);
-          }
+        const current = () => !destroyed && replayEpoch === startEpoch;
+        const report = (result: HistorySettlement) => {
+          notifyReplayOutcome({ direction, ...result });
+          return result;
         };
+        const blocked = (reason: string) =>
+          report({ reason, status: 'blocked' });
+        let cascadeFloor = sourceStack.length;
+        const top = authorFilter ? undefined : sourceStack.at(-1);
 
-        const rebaseInterveningAfterReplay = (
-          idx: number,
-          appliedSteps: readonly Step[],
-          reactiveBuf: readonly Step[]
-        ): void => {
-          if (idx >= sourceStack.length) return;
-          const allApplied =
-            reactiveBuf.length > 0
-              ? [...appliedSteps, ...reactiveBuf]
-              : appliedSteps;
-          if (allApplied.length === 0) return;
-          const aboveSlice = sourceStack.splice(idx);
-          rebaseStack(aboveSlice, allApplied);
-          sourceStack.push(...aboveSlice);
+        const restore = (entry: HistoryEntry) => {
+          sourceStack.splice(cascadeFloor, 0, entry);
         };
 
         const finishEntry = (
           entry: HistoryEntry,
           outcome: ReplayOutcome,
-          reactiveBuf?: readonly Step[]
-        ): HistorySettlement | 'cascade' => {
-          if (destroyed || replayEpoch !== startEpoch) {
-            return { status: 'applied' };
-          }
+          reactiveBuf: readonly Step[]
+        ): HistorySettlement | undefined => {
+          if (!current()) return { status: 'applied' };
           if (entry.firstWriteBlockedReason !== undefined) {
-            notifyReplayOutcome({
-              direction,
-              reason: entry.firstWriteBlockedReason,
-              status: 'blocked',
-            });
-            return {
-              reason: entry.firstWriteBlockedReason,
-              status: 'blocked',
-            };
+            return blocked(entry.firstWriteBlockedReason);
           }
           if (outcome.status === 'applied') {
             commitEntryToOppositeStack(
@@ -1596,250 +1337,210 @@ export function createHistoryCapability(
               startWriteGen,
               reactiveBuf
             );
-            notifyReplayOutcome({ direction, status: 'applied' });
-            return { status: 'applied' };
+            return report({ status: 'applied' });
           }
-          if (outcome.status === 'blocked') {
-            if (!entry.provisional || !entry.firstWriteBlockedReason) {
-              const restoreIdx = Math.min(cascadeFloor, sourceStack.length);
-              sourceStack.splice(restoreIdx, 0, entry);
-            }
+          if (outcome.status === 'skipped') {
+            if (outcome.cascade !== false) return undefined;
             notifyHistoryChange();
-            const reason = outcome.reason ?? 'blocked';
-            notifyReplayOutcome({ direction, reason, status: 'blocked' });
-            return {
-              reason,
-              status: 'blocked',
-            };
-          }
-          if (outcome.status === 'failed') {
-            const restoreIdx = Math.min(cascadeFloor, sourceStack.length);
-            sourceStack.splice(restoreIdx, 0, entry);
-            notifyHistoryChange();
-            notifyReplayOutcome({ direction, status: 'failed' });
-            return { status: 'failed' };
-          }
-          // status === 'skipped': entry stays dropped
-          if (outcome.cascade === false) {
-            notifyHistoryChange();
-            notifyReplayOutcome({
-              direction,
-              ...(outcome.reason !== undefined
-                ? { reason: outcome.reason }
-                : {}),
-              status: 'skipped',
-            });
-            return { status: 'empty' };
-          }
-          return 'cascade';
-        };
-
-        const runAsyncCascade = async (
-          firstEntry: HistoryEntry,
-          firstPromise: Promise<ReplayOutcome>,
-          firstReactiveBuf: readonly Step[]
-        ): Promise<HistorySettlement> => {
-          try {
-            let outcome = await firstPromise;
-            let settled = finishEntry(firstEntry, outcome, firstReactiveBuf);
-            if (settled !== 'cascade') return settled;
-
-            while (cascadeFloor > 0) {
-              if (destroyed || replayEpoch !== startEpoch) {
-                return { status: 'applied' };
-              }
-              const nextIdx = findNextEntryIndex(
-                sourceStack,
-                cascadeFloor,
-                authorFilter
-              );
-              if (nextIdx < 0) break;
-              cascadeFloor = nextIdx;
-              const entry = sourceStack.splice(cascadeFloor, 1)[0];
-              if (!entry) break;
-              mergeBreak = true;
-              const hasIntervening =
-                authorFilter !== null && cascadeFloor < sourceStack.length;
-              const savedSteps = hasIntervening ? entry.steps : null;
-              const savedSelBefore = hasIntervening
-                ? entry.selectionBefore
-                : null;
-              const savedSelAfter = hasIntervening
-                ? entry.selectionAfter
-                : null;
-              if (hasIntervening) {
-                rebaseInterveningBeforeReplay(entry, cascadeFloor);
-              }
-              if (!hasEntryContent(entry)) continue;
-              const reactiveBuf: Step[] = [];
-              if (entry.steps.length > 0) {
-                const { committedCommit, published } = replayEntrySteps(
-                  entry,
-                  isUndo,
-                  reactiveBuf
-                );
-                if (!published) {
-                  if (!destroyed && replayEpoch === startEpoch) {
-                    if (savedSteps !== null) {
-                      entry.steps = savedSteps;
-                      entry.selectionBefore = savedSelBefore;
-                      entry.selectionAfter = savedSelAfter;
-                    }
-                    if (reactiveBuf.length > 0) {
-                      entry.steps = rebaseHistoryStepsOverRemote(
-                        entry.steps,
-                        reactiveBuf
-                      );
-                    }
-                    if (hasEntryContent(entry)) {
-                      const restoreIdx = Math.min(
-                        cascadeFloor,
-                        sourceStack.length
-                      );
-                      sourceStack.splice(restoreIdx, 0, entry);
-                    }
-                    notifyHistoryChange();
-                  }
-                  notifyReplayOutcome({ direction, status: 'failed' });
-                  return { status: 'failed' };
-                }
-                if (hasIntervening) {
-                  rebaseInterveningAfterReplay(
-                    cascadeFloor,
-                    entry.steps,
-                    reactiveBuf
-                  );
-                }
-                if (committedCommit !== null && !replayCommitted) {
-                  deferredReplayCommits.set(committedCommit, {
-                    direction,
-                    epoch: startEpoch,
-                  });
-                }
-              }
-              const effRes = runEntryEffects(entry, isUndo, startEpoch);
-              outcome = isThenable(effRes) ? await effRes : effRes;
-              settled = finishEntry(entry, outcome, reactiveBuf);
-              if (settled !== 'cascade') return settled;
-            }
-            return { status: 'empty' };
-          } finally {
-            if (deferredReactiveDirection === null) {
-              setPendingDirection(null);
-            }
-          }
-        };
-
-        while (cascadeFloor > 0) {
-          const nextIdx = findNextEntryIndex(
-            sourceStack,
-            cascadeFloor,
-            authorFilter
-          );
-          if (nextIdx < 0) break;
-          cascadeFloor = nextIdx;
-          const entry = sourceStack.splice(cascadeFloor, 1)[0];
-          if (!entry) break;
-          mergeBreak = true;
-          const hasIntervening =
-            authorFilter !== null && cascadeFloor < sourceStack.length;
-          const savedSteps = hasIntervening ? entry.steps : null;
-          const savedSelBefore = hasIntervening ? entry.selectionBefore : null;
-          const savedSelAfter = hasIntervening ? entry.selectionAfter : null;
-          if (hasIntervening) {
-            rebaseInterveningBeforeReplay(entry, cascadeFloor);
-          }
-          if (!hasEntryContent(entry)) continue;
-          state.pendingDirection = direction;
-          const reactiveBuf: Step[] = [];
-          if (entry.steps.length > 0) {
-            if (isUndo && hasDivergedRootDelete(entry, () => host.getValue())) {
-              if (savedSteps !== null) {
-                entry.steps = savedSteps;
-                entry.selectionBefore = savedSelBefore;
-                entry.selectionAfter = savedSelAfter;
-              }
-              const restoreIdx = Math.min(cascadeFloor, sourceStack.length);
-              sourceStack.splice(restoreIdx, 0, entry);
-              state.pendingDirection = null;
-              notifyHistoryChange();
-              notifyReplayOutcome({
-                direction,
-                reason: 'root-content-diverged',
-                status: 'blocked',
-              });
-              return {
-                reason: 'root-content-diverged',
-                status: 'blocked',
-              };
-            }
-            const { committedCommit, published } = replayEntrySteps(
-              entry,
-              isUndo,
-              reactiveBuf
+            report(
+              outcome.reason === undefined
+                ? { status: 'skipped' }
+                : { reason: outcome.reason, status: 'skipped' }
             );
-            if (!published) {
-              if (!destroyed && replayEpoch === startEpoch) {
-                if (savedSteps !== null) {
-                  entry.steps = savedSteps;
-                  entry.selectionBefore = savedSelBefore;
-                  entry.selectionAfter = savedSelAfter;
-                }
-                if (reactiveBuf.length > 0) {
-                  entry.steps = rebaseHistoryStepsOverRemote(
-                    entry.steps,
-                    reactiveBuf
-                  );
-                }
-                if (hasEntryContent(entry)) {
-                  const restoreIdx = Math.min(cascadeFloor, sourceStack.length);
-                  sourceStack.splice(restoreIdx, 0, entry);
-                }
+            return { status: 'empty' };
+          }
+          restore(entry);
+          notifyHistoryChange();
+          if (outcome.status === 'blocked') {
+            return blocked(outcome.reason ?? 'blocked');
+          }
+          const reason = refusalReason();
+          return reason ? blocked(reason) : report({ status: 'failed' });
+        };
+
+        const effectRefusal = (entry: HistoryEntry) => {
+          if (
+            entry.steps.length ||
+            !entry.effects.some((effect) => effect.registered)
+          ) {
+            return undefined;
+          }
+          const editor = host.getEditor?.() as Editor | undefined;
+          if (!editor) return undefined;
+          const admitted = EDITOR_INTERNALS.get(
+            editor
+          )?.admitStandaloneChange?.({
+            effects: entry.effects.map(({ type, value }) => ({ type, value })),
+            origin: isUndo ? 'history:undo' : 'history:redo',
+            save: false,
+            tags: ['historic'],
+          });
+          return admitted === false
+            ? blocked(refusalReason() ?? 'blocked')
+            : undefined;
+        };
+
+        type Pending = {
+          entry: HistoryEntry;
+          effects: Promise<ReplayOutcome>;
+          reactiveBuf: Step[];
+        };
+
+        // Pause only at an asynchronous effect. Resuming must use the same
+        // stack position even if another write arrived while waiting.
+        const advance = (resuming: boolean): HistorySettlement | Pending => {
+          while (cascadeFloor > 0) {
+            if (resuming && !current()) return { status: 'applied' };
+            const nextIdx = findNextEntryIndex(
+              sourceStack,
+              cascadeFloor,
+              authorFilter
+            );
+            if (nextIdx < 0) break;
+            const refusal = effectRefusal(sourceStack[nextIdx]);
+            if (refusal) return refusal;
+            cascadeFloor = nextIdx;
+            const entry =
+              nextIdx === sourceStack.length - 1
+                ? sourceStack.pop()
+                : sourceStack.splice(nextIdx, 1)[0];
+            if (!entry) break;
+            mergeBreak = true;
+            const saved =
+              authorFilter && nextIdx < sourceStack.length
+                ? {
+                    steps: entry.steps,
+                    selectionBefore: entry.selectionBefore,
+                    selectionAfter: entry.selectionAfter,
+                  }
+                : null;
+            if (saved) {
+              for (let i = nextIdx; i < sourceStack.length; i++) {
+                const steps = invertSteps(sourceStack[i].steps);
+                if (steps.length) rebaseEntry(entry, steps);
               }
-              if (deferredReactiveDirection === null) {
+            }
+            if (!hasEntryContent(entry)) continue;
+            if (!resuming) state.pendingDirection = direction;
+            const reactiveBuf: Step[] = [];
+            if (entry.steps.length) {
+              if (
+                !resuming &&
+                isUndo &&
+                hasDivergedRootDelete(entry, () => host.getValue())
+              ) {
+                if (saved) Object.assign(entry, saved);
+                restore(entry);
                 state.pendingDirection = null;
+                notifyHistoryChange();
+                return blocked('root-content-diverged');
               }
-              notifyHistoryChange();
-              notifyReplayOutcome({ direction, status: 'failed' });
-              return { status: 'failed' };
+              const {
+                blocked: reason,
+                committedCommit,
+                published,
+              } = replayEntrySteps(entry, isUndo, reactiveBuf);
+              if (!published) {
+                const active = current();
+                if (active) {
+                  if (saved) Object.assign(entry, saved);
+                  if (reactiveBuf.length) {
+                    entry.steps = rebaseHistoryStepsOverRemote(
+                      entry.steps,
+                      reactiveBuf
+                    );
+                  }
+                  if (hasEntryContent(entry)) {
+                    if (
+                      entry === top &&
+                      !entry.provisional &&
+                      !entry.effects.length &&
+                      entry.firstWriteBlockedReason === undefined
+                    ) {
+                      sourceStack.push(entry);
+                    } else restore(entry);
+                  }
+                }
+                if (!resuming && deferredReactiveDirection === null) {
+                  state.pendingDirection = null;
+                }
+                if (!resuming || active) notifyHistoryChange();
+                return reason ? blocked(reason) : report({ status: 'failed' });
+              }
+              if (saved && nextIdx < sourceStack.length) {
+                const above = sourceStack.splice(nextIdx);
+                rebaseStack(
+                  above,
+                  reactiveBuf.length
+                    ? [...entry.steps, ...reactiveBuf]
+                    : entry.steps
+                );
+                sourceStack.push(...above);
+              }
+              if (committedCommit !== null && !replayCommitted) {
+                deferredReplayCommits.set(committedCommit, {
+                  direction,
+                  epoch: startEpoch,
+                });
+              }
             }
-            if (hasIntervening) {
-              rebaseInterveningAfterReplay(
-                cascadeFloor,
-                entry.steps,
-                reactiveBuf
-              );
-            }
-            if (committedCommit !== null && !replayCommitted) {
-              deferredReplayCommits.set(committedCommit, {
-                direction,
-                epoch: startEpoch,
-              });
+            const effects = runEntryEffects(entry, isUndo, startEpoch);
+            if (isThenable(effects)) return { entry, effects, reactiveBuf };
+            const settled = finishEntry(entry, effects, reactiveBuf);
+            if (settled) {
+              if (!resuming) clearDirection();
+              return settled;
             }
           }
-          const effRes = runEntryEffects(entry, isUndo, startEpoch);
-          if (isThenable(effRes)) {
-            notifyHistoryChange();
-            return {
-              settled: runAsyncCascade(entry, effRes, reactiveBuf),
-              status: 'pending',
-            };
-          }
-          const settled = finishEntry(entry, effRes, reactiveBuf);
-          if (settled !== 'cascade') {
-            if (deferredReactiveDirection === null) {
-              setPendingDirection(null);
+          if (!resuming) clearDirection();
+          return { status: 'empty' };
+        };
+
+        const clearDirection = () => {
+          if (deferredReactiveDirection === null) setPendingDirection(null);
+        };
+        const resume = async (pending: Pending): Promise<HistorySettlement> => {
+          try {
+            let next: Pending | HistorySettlement = pending;
+            while ('effects' in next) {
+              next =
+                finishEntry(next.entry, await next.effects, next.reactiveBuf) ??
+                advance(true);
             }
-            return settled;
+            return next;
+          } finally {
+            clearDirection();
           }
+        };
+        const result = advance(false);
+        if ('effects' in result) {
+          notifyHistoryChange();
+          return { settled: resume(result), status: 'pending' };
         }
-        if (deferredReactiveDirection === null) {
-          setPendingDirection(null);
-        }
-        return { status: 'empty' };
+        return result;
       };
 
       const getPending = () => state.pendingDirection;
+      const nextIndex = (
+        stack: HistoryEntry[],
+        replayOptions?: Readonly<Record<string, unknown>>
+      ) =>
+        findNextEntryIndex(
+          stack,
+          stack.length,
+          extractAuthorFilter(replayOptions)
+        );
+      const clearHistory = () => {
+        replayEpoch += 1;
+        clearDeferredState();
+        resetStacks();
+        state.writeGeneration += 1;
+        notifyHistoryChange();
+      };
+      const discardRedos = () => {
+        redoStack.length = 0;
+        state.writeGeneration += 1;
+      };
 
       const api: HistoryReplayPortApi &
         HistoryReplayExtensions & {
@@ -1847,40 +1548,25 @@ export function createHistoryCapability(
             listener: (event: HistoryReplayOutcomeEvent) => void
           ) => () => void;
         } = {
-        canRedo: (replayOptions?: Readonly<Record<string, unknown>>) => {
-          if (!canMutate() || state.provisionalEntries.size > 0) return false;
-          const authorFilter = extractAuthorFilter(replayOptions);
+        allowsReplay: (editor, direction, replayOptions) => {
+          const stack = direction === 'undo' ? undoStack : redoStack;
           return (
-            findNextEntryIndex(
-              state.redoStack,
-              state.redoStack.length,
-              authorFilter
-            ) >= 0
+            stack[nextIndex(stack, replayOptions)]?.visible?.(editor) ?? true
           );
         },
-        canUndo: (replayOptions?: Readonly<Record<string, unknown>>) => {
-          if (!canMutate()) return false;
-          const authorFilter = extractAuthorFilter(replayOptions);
-          return (
-            findNextEntryIndex(
-              state.undoStack,
-              state.undoStack.length,
-              authorFilter
-            ) >= 0
-          );
-        },
+        canRedo: (replayOptions) =>
+          canMutate() &&
+          !provisionalEntries.size &&
+          nextIndex(redoStack, replayOptions) >= 0,
+        canUndo: (replayOptions) =>
+          canMutate() && nextIndex(undoStack, replayOptions) >= 0,
         clear: () => {
-          if (!canMutate()) return;
-          replayEpoch += 1;
-          clearDeferredState();
-          resetStacks();
-          state.writeGeneration += 1;
-          notifyHistoryChange();
+          if (canMutate()) clearHistory();
         },
         getSnapshot: (): HistoryReadSnapshot => ({
           pending: getPending,
-          redos: toEntryViews(state.redoStack),
-          undos: toEntryViews(state.undoStack),
+          redos: toEntryViews(redoStack),
+          undos: toEntryViews(undoStack),
         }),
         pending: getPending,
         record: (effect, value, recordOpts): HistoryRecordResult => {
@@ -1892,13 +1578,7 @@ export function createHistoryCapability(
           if (inReplay || !canMutate()) {
             return { status: 'skipped' };
           }
-          const effectDesc =
-            effect && typeof effect === 'object'
-              ? (effect as {
-                  readonly invert?: (v: unknown) => unknown;
-                  readonly key?: string;
-                })
-              : null;
+          const invert = effectInvert(effect);
           const label = getEffectKey(effect) ?? 'effect';
           const firstWrite =
             recordOpts && isThenable(recordOpts.firstWrite)
@@ -1906,9 +1586,7 @@ export function createHistoryCapability(
               : undefined;
           const recorded: RecordedEffect = {
             ...(firstWrite ? { firstWrite } : {}),
-            ...(typeof effectDesc?.invert === 'function'
-              ? { invert: effectDesc.invert }
-              : {}),
+            ...(invert ? { invert } : {}),
             label,
             redo: NOOP_EFFECT,
             registered: true,
@@ -1917,10 +1595,33 @@ export function createHistoryCapability(
             undo: NOOP_EFFECT,
             value,
           };
+          const update = recordOpts?.update;
+          if (typeof update === 'function') {
+            const editor = host.getEditor?.() as Editor | undefined;
+            if (!editor) return { status: 'skipped' };
+            pendingEffects.push(recorded);
+            try {
+              const commit = editor.tx((tx) => update(tx), { merge: false });
+              if (!commit) {
+                const reason = refusalReason();
+                return reason
+                  ? { status: 'blocked', reason }
+                  : { status: 'skipped' };
+              }
+              return {
+                status:
+                  state.maxDepth > 0 &&
+                  undoStack.at(-1)?.effects.includes(recorded)
+                    ? 'recorded'
+                    : 'skipped',
+              };
+            } finally {
+              const index = pendingEffects.indexOf(recorded);
+              if (index !== -1) pendingEffects.splice(index, 1);
+            }
+          }
           if (state.maxDepth === 0) {
-            state.redoStack.length = 0;
-            state.frozenRedos = null;
-            state.writeGeneration += 1;
+            discardRedos();
             notifyHistoryChange();
             return { status: 'skipped' };
           }
@@ -1928,6 +1629,9 @@ export function createHistoryCapability(
           nextHistoryEntryId += 1;
           const entry: HistoryEntry = {
             effects: [recorded],
+            ...(typeof recordOpts?.visible === 'function'
+              ? { visible: recordOpts.visible as (editor: Editor) => boolean }
+              : {}),
             id: entryId,
             origin: 'history:effect',
             ...(firstWrite ? { provisional: true } : {}),
@@ -1937,40 +1641,34 @@ export function createHistoryCapability(
             timestamp: Date.now(),
             userId: host.userId,
           };
-          state.undoStack.push(entry);
+          undoStack.push(entry);
           mergeBreak = true;
-          if (state.undoStack.length > state.maxDepth) {
-            const evicted = state.undoStack.shift();
+          if (undoStack.length > state.maxDepth) {
+            const evicted = undoStack.shift();
             if (evicted) {
-              state.provisionalEntries.delete(evicted);
+              provisionalEntries.delete(evicted);
             }
           }
           if (firstWrite) {
-            if (state.frozenRedos === null) {
-              state.frozenRedos = state.redoStack.slice();
-            }
-            state.provisionalEntries.add(entry);
+            // Undo can finish while the save is pending. Only redos that
+            // predate this write belong to the branch it replaces.
+            const previousRedo = redoStack.at(-1);
+            provisionalEntries.add(entry);
             const settleProvisional = (
               blocked: boolean,
               reason?: string
             ): void => {
               entry.firstWriteSettled = true;
-              state.provisionalEntries.delete(entry);
+              provisionalEntries.delete(entry);
               if (blocked) {
                 entry.firstWriteBlockedReason = reason ?? 'blocked';
-                const idx = state.undoStack.indexOf(entry);
-                if (idx !== -1) state.undoStack.splice(idx, 1);
-                if (
-                  state.provisionalEntries.size === 0 &&
-                  state.frozenRedos !== null
-                ) {
-                  state.redoStack.length = 0;
-                  state.redoStack.push(...state.frozenRedos);
-                  state.frozenRedos = null;
+                // Undo can already have moved an inverted copy to redo.
+                for (const stack of [undoStack, redoStack]) {
+                  const idx = stack.findIndex((item) => item.id === entry.id);
+                  if (idx !== -1) stack.splice(idx, 1);
                 }
-              } else if (state.provisionalEntries.size === 0) {
-                state.redoStack.length = 0;
-                state.frozenRedos = null;
+              } else if (previousRedo) {
+                redoStack.splice(0, redoStack.indexOf(previousRedo) + 1);
               }
               notifyHistoryChange();
             };
@@ -1991,9 +1689,7 @@ export function createHistoryCapability(
               }
             );
           } else {
-            state.redoStack.length = 0;
-            state.frozenRedos = null;
-            state.writeGeneration += 1;
+            discardRedos();
           }
           notifyHistoryChange();
           return { status: 'recorded' };
@@ -2021,14 +1717,15 @@ export function createHistoryCapability(
           let flushEntry: FlushRegistration | null = null;
           if (typeof registration.flush === 'function') {
             flushEntry = { effect, flush: registration.flush };
-            state.flushHandlers.add(flushEntry);
+            flushHandlers.add(flushEntry);
           }
+          const keys = effectKey === undefined ? [effect] : [effect, effectKey];
           if (typeof registration.replay === 'function') {
-            state.replayHandlers.set(effect, registration.replay);
-            state.effectHandlers.set(effect, registration);
+            for (const key of keys) {
+              replayHandlers.set(key, registration.replay);
+              effectHandlers.set(key, registration);
+            }
             if (effectKey !== undefined) {
-              state.replayHandlers.set(effectKey, registration.replay);
-              state.effectHandlers.set(effectKey, registration);
               registeredEffectDefs.set(
                 effectKey,
                 effect as { readonly invert?: (v: unknown) => unknown }
@@ -2036,59 +1733,79 @@ export function createHistoryCapability(
             }
           }
           return () => {
-            if (flushEntry) {
-              state.flushHandlers.delete(flushEntry);
-            }
-            if (typeof registration.replay === 'function') {
-              if (state.replayHandlers.get(effect) === registration.replay) {
-                state.replayHandlers.delete(effect);
+            if (flushEntry) flushHandlers.delete(flushEntry);
+            if (typeof registration.replay !== 'function') return;
+            for (const key of keys) {
+              if (replayHandlers.get(key) === registration.replay) {
+                replayHandlers.delete(key);
               }
-              if (state.effectHandlers.get(effect) === registration) {
-                state.effectHandlers.delete(effect);
-              }
-              if (effectKey !== undefined) {
-                if (
-                  state.replayHandlers.get(effectKey) === registration.replay
-                ) {
-                  state.replayHandlers.delete(effectKey);
-                }
-                if (state.effectHandlers.get(effectKey) === registration) {
-                  state.effectHandlers.delete(effectKey);
+              if (effectHandlers.get(key) === registration) {
+                effectHandlers.delete(key);
+                if (effectKey !== undefined && key === effectKey) {
                   registeredEffectDefs.delete(effectKey);
                 }
               }
             }
           };
         },
+        revert: (target) => {
+          if (
+            !isPlainRecord(target) ||
+            target.kind !== 'author' ||
+            !isString(target.author) ||
+            !target.author
+          ) {
+            return { status: 'empty' };
+          }
+          return executeDirection(true, {
+            filter: { authors: [target.author] },
+          });
+        },
         restore: (snapshot: unknown): boolean => {
           if (!canMutate()) return false;
           const ok = restoreHistoryIntoState(state, snapshot);
           if (ok) {
+            for (const stack of [undoStack, redoStack]) {
+              const copies = new Set(
+                Object.keys(host.getValue().records?.['ink-copies'] ?? {})
+              );
+              for (let i = stack.length - 1; i >= 0; i--) {
+                const { steps } = stack[i];
+                for (const step of steps) {
+                  if (
+                    step.kind !== 'recordOp' ||
+                    step.collection !== 'ink-copies'
+                  ) {
+                    continue;
+                  }
+                  if (step.next === undefined) copies.delete(step.id);
+                  else copies.add(step.id);
+                }
+                if (
+                  steps.some(
+                    (step) =>
+                      step.kind === 'recordOp' &&
+                      step.collection === 'ink-marks' &&
+                      isPlainRecord(step.next) &&
+                      isString(step.next.copies) &&
+                      step.next.copies.split(' ').some((id) => !copies.has(id))
+                  )
+                ) {
+                  stack.splice(0, i + 1);
+                  break;
+                }
+              }
+            }
             replayEpoch += 1;
             clearDeferredState();
-            state.frozenRedos = null;
-            state.provisionalEntries.clear();
+            provisionalEntries.clear();
             state.writeGeneration += 1;
             notifyHistoryChange();
           }
           return ok;
         },
-        subscribe: (listener: () => void): (() => void) => {
-          if (destroyed) return NOOP_EFFECT;
-          historyListeners.add(listener);
-          return () => {
-            historyListeners.delete(listener);
-          };
-        },
-        subscribeReplayOutcome: (
-          listener: (event: HistoryReplayOutcomeEvent) => void
-        ): (() => void) => {
-          if (destroyed) return NOOP_EFFECT;
-          replayOutcomeListeners.add(listener);
-          return () => {
-            replayOutcomeListeners.delete(listener);
-          };
-        },
+        subscribe: historyListeners.subscribe,
+        subscribeReplayOutcome: replayOutcomeListeners.subscribe,
         toJSON: (): HistoryJSON => makeHistoryJSON(state),
         undo: (replayOptions?: Readonly<Record<string, unknown>>) => {
           const res = executeDirection(true, replayOptions);
@@ -2125,48 +1842,75 @@ export function createHistoryCapability(
             }
             return;
           }
-          const docSteps = commit.steps.filter(
-            (s) => s.kind !== 'setSelection'
-          );
-          const deferredDir = deferredReactiveStepArrays.get(commit.steps);
-          if (deferredDir !== undefined) {
-            deferredReactiveStepArrays.delete(commit.steps);
-            clearPending();
-            rebaseBothStacks(docSteps);
-            if (!destroyed) armDeferred(deferredDir, replayEpoch, api);
+          if ('replaced' in commit && commit.replaced === true) {
+            clearHistory();
             return;
           }
-          if (inReplay) {
+          const { meta, steps, tags, selectionAfter } = commit;
+          const { origin, merge } = meta;
+          const docSteps = steps.filter((step) => {
+            if (step.kind === 'setSelection') return false;
+            if (step.kind !== 'recordOp') return true;
+            if (
+              step.collection === 'ink-rounds' ||
+              (step.collection === 'ink-copies' && step.prev === undefined)
+            ) {
+              return false;
+            }
+            const records = (host.getEditor?.() as Editor | undefined)?.kit
+              .schemaConfig?.records;
+            if (!isPlainRecord(records)) return true;
+            const collection = records[step.collection];
+            return (
+              !isPlainRecord(collection) || collection.history !== 'retain'
+            );
+          });
+          const userId = meta.userId ?? host.userId;
+          const deferredDir = deferredReactiveStepArrays.get(steps);
+          if (deferredDir !== undefined || inReplay) {
+            if (deferredDir !== undefined) {
+              deferredReactiveStepArrays.delete(steps);
+            }
             clearPending();
             rebaseBothStacks(docSteps);
-            if (docSteps.length > 0 && pendingReactiveSteps !== null) {
-              pendingReactiveSteps.push(...docSteps);
-            }
+            if (deferredDir !== undefined) {
+              if (!destroyed) armDeferred(deferredDir, replayEpoch, api);
+            } else if (docSteps.length) pendingReactiveSteps?.push(...docSteps);
             return;
           }
           const isTrustedRemote =
-            commit.meta.origin === 'sync:remote' && isTrustedRemoteActive(host);
-          const rawMeta = commit.meta as Record<string, unknown>;
+            origin === 'sync:remote' && isTrustedRemoteActive(host);
+          const rawMeta = meta as Record<string, unknown>;
+          // A lock command inside an existing update inherits its history
+          // metadata. Keep standalone lock changes out of the undo stack.
+          const lockOnly =
+            pendingEffects.length === 0 &&
+            docSteps.length > 0 &&
+            docSteps.every(
+              (step) =>
+                step.kind === 'setProps' &&
+                Object.hasOwn(step.next, 'locked') &&
+                Object.keys(step.next).length === 1 &&
+                Object.keys(step.prev).every((key) => key === 'locked')
+            ) &&
+            host.getPort(LockPolicyPort) !== undefined;
           const skipHistory =
-            commit.meta.save === false ||
+            lockOnly ||
+            meta.save === false ||
             rawMeta.skipHistory === true ||
+            tags.includes('history-skip') ||
             rawMeta.history === 'skip' ||
             rawMeta.history === false ||
             isTrustedRemote;
-          if (skipHistory) {
+          if (skipHistory || !docSteps.length) {
             clearPending();
-            rebaseBothStacks(docSteps);
+            if (skipHistory) rebaseBothStacks(docSteps);
             return;
           }
-          if (docSteps.length === 0) {
+          if (state.maxDepth === 0) {
+            undoStack.length = 0;
             clearPending();
-            return;
-          }
-          if (maxDepth === 0) {
-            clearPending();
-            redoStack.length = 0;
-            state.frozenRedos = null;
-            state.writeGeneration += 1;
+            discardRedos();
             notifyHistoryChange();
             return;
           }
@@ -2174,95 +1918,33 @@ export function createHistoryCapability(
           const now = Date.now();
           const effects = pendingEffects.splice(0);
           const prev = undoStack.at(-1);
-          const curStep = docSteps[0];
-          const prevFirst = prev?.steps[0];
-          const prevRoots = prev ? collectStepRoots(prev.steps) : null;
-          const curRoots = collectStepRoots(docSteps);
-          const sameRootScope =
-            prevRoots === null ||
-            prevRoots.size === 0 ||
-            curRoots.size === 0 ||
-            [...curRoots].every((r) => prevRoots.has(r));
           const isNormalizeMerge =
-            commit.meta.merge === true &&
-            typeof commit.meta.origin === 'string' &&
-            commit.meta.origin.startsWith('normalize:');
+            merge === true &&
+            isString(origin) &&
+            origin.startsWith('normalize:');
+          const isolate = tags.includes('history-isolate');
           const canMergeMeta =
             !mergeBreak &&
+            !isolate &&
+            !tags.includes('history-push') &&
             state.pendingDirection === null &&
             rawMeta.history !== 'new-batch' &&
-            commit.meta.merge !== false &&
+            merge !== false &&
             prev !== undefined &&
             !prev.rebased &&
-            sameRootScope &&
-            (commit.meta.merge === true ||
-              now - prev.timestamp <= mergeWindowMs) &&
+            (merge === true ||
+              (state.mergeWindowMs > 0 &&
+                now - prev.timestamp <= state.mergeWindowMs)) &&
             (isNormalizeMerge ||
-              (prev.userId === commit.meta.userId &&
-                prev.origin === commit.meta.origin)) &&
-            prev.steps.length > 0;
-          const canMergeBase = canMergeMeta && docSteps.length === 1;
-          const canMergeEntry = canMergeBase && curStep.kind === 'spliceText';
-          // Undo steps are stored in reverse forward order, so prev.steps[0] is the undo of the latest forward step.
-          const mergedText =
-            canMergeEntry && prevFirst?.kind === 'spliceText'
-              ? mergeUndoSpliceText(prevFirst, curStep)
-              : null;
-          const mergedLeaf =
-            !mergedText && canMergeEntry && prevFirst?.kind === 'spliceChildren'
-              ? mergeUndoSpliceChildrenWithSpliceText(prevFirst, curStep)
-              : null;
-          let mergedPropsSteps: Step[] | null = null;
+              (prev.userId === userId && prev.origin === origin)) &&
+            prev.steps.length > 0 &&
+            sameRootScope(prev.steps, docSteps);
           if (
             canMergeMeta &&
-            effects.length === 0 &&
-            prev.effects.length === 0 &&
-            prev.steps.length === docSteps.length &&
-            docSteps.every((s) => s.kind === 'setProps') &&
-            prev.steps.every((s) => s.kind === 'setProps')
+            mergeEntrySteps(prev, docSteps, effects.length > 0, merge === true)
           ) {
-            const nextSteps: Step[] = new Array(prev.steps.length);
-            let allMerged = true;
-            for (let i = 0; i < prev.steps.length; i += 1) {
-              const prevStep = prev.steps[i];
-              const curForwardStep = docSteps[docSteps.length - 1 - i];
-              const merged = mergeUndoSetProps(prevStep, curForwardStep);
-              if (!merged) {
-                allMerged = false;
-                break;
-              }
-              nextSteps[i] = merged;
-            }
-            if (allMerged) {
-              mergedPropsSteps = nextSteps;
-            }
-          }
-
-          if (mergedText && prev) {
-            prev.steps[0] = mergedText;
             prev.effects.push(...effects);
-            prev.selectionAfter = commit.selectionAfter;
-            prev.timestamp = now;
-          } else if (mergedLeaf && prev) {
-            prev.steps[0] = mergedLeaf;
-            prev.effects.push(...effects);
-            prev.selectionAfter = commit.selectionAfter;
-            prev.timestamp = now;
-          } else if (mergedPropsSteps && prev) {
-            for (let i = 0; i < mergedPropsSteps.length; i += 1) {
-              prev.steps[i] = mergedPropsSteps[i];
-            }
-            prev.selectionAfter = commit.selectionAfter;
-            prev.timestamp = now;
-          } else if (
-            commit.meta.merge === true &&
-            canMergeMeta &&
-            !canMergeEntry &&
-            prev
-          ) {
-            prev.steps = [...invertSteps(docSteps), ...prev.steps];
-            prev.effects.push(...effects);
-            prev.selectionAfter = commit.selectionAfter;
+            prev.selectionAfter = selectionAfter;
             prev.timestamp = now;
           } else {
             const entryId = nextHistoryEntryId;
@@ -2272,22 +1954,23 @@ export function createHistoryCapability(
               {
                 effects,
                 id: entryId,
-                origin: commit.meta.origin,
-                selectionAfter: commit.selectionAfter,
+                origin,
+                replayGuard: host
+                  .getPort(AuthoredPolicyPort)
+                  ?.captureReplayGuard?.(commit),
+                selectionAfter,
                 selectionBefore: commit.selectionBefore,
                 steps: invertSteps(docSteps),
                 timestamp: now,
-                userId: commit.meta.userId,
+                userId,
               },
-              maxDepth
+              state.maxDepth
             );
             if (state.pendingDirection === null) {
-              mergeBreak = false;
+              mergeBreak = isolate;
             }
           }
-          redoStack.length = 0;
-          state.frozenRedos = null;
-          state.writeGeneration += 1;
+          discardRedos();
           notifyHistoryChange();
         },
         onDestroy: () => {
@@ -2299,8 +1982,8 @@ export function createHistoryCapability(
           HISTORY_STATE_BY_PORT.delete(api);
           SUBSCRIBE_BY_PORT.delete(api);
           effectHandlers.clear();
-          state.replayHandlers.clear();
-          state.flushHandlers.clear();
+          replayHandlers.clear();
+          flushHandlers.clear();
           registeredEffectDefs.clear();
           resetStacks();
           state.pendingDirection = null;
@@ -2335,7 +2018,7 @@ function getEditorHistoryPort(editor: unknown):
         ) => () => void;
       })
   | undefined {
-  if (!editor || typeof editor !== 'object') return undefined;
+  if (!isObj(editor)) return undefined;
   return (
     editor as {
       readonly getPort?: (token: typeof HistoryReplayPort) =>
@@ -2353,36 +2036,73 @@ function getEditorHistoryPort(editor: unknown):
 const runShortcutRedo = ({ editor }: { readonly editor: Editor }) =>
   getEditorHistoryPort(editor)?.redo() ?? false;
 
+const liveConfig = new WeakMap<
+  HistoryReplayPortApi,
+  StateStore<Record<string, unknown>>
+>();
+
+function historyReads(
+  getPort: () => (HistoryReplayPortApi & HistoryReplayExtensions) | undefined
+) {
+  const canRedo = (options?: Readonly<Record<string, unknown>>) =>
+    getPort()?.canRedo(options) ?? false;
+  const canUndo = (options?: Readonly<Record<string, unknown>>) =>
+    getPort()?.canUndo(options) ?? false;
+  return {
+    canRedo,
+    canUndo,
+    hasRedo: canRedo,
+    hasUndo: canUndo,
+    pending: () => getPort()?.pending?.() ?? null,
+  };
+}
+
 /** Core editor plugin providing undo, redo, batching, and history snapshots. */
 export const HistoryPlugin =
   /*#__PURE__*/
   definePlugin({
+    initialState: {
+      ignoredOrigins: null,
+      maxDepth: 100,
+      newBatchDelay: 500,
+      trackedOrigins: null,
+    },
     activate: (ctx) => {
       const editor = ctx.editor as Editor;
       const port = getEditorHistoryPort(editor);
       if (!port) return;
+      const store = ctx.state as StateStore<Record<string, unknown>>;
+      const options = ctx.options as HistoryOptions & {
+        initialState?: Record<string, unknown>;
+      };
+      if (
+        options.maxDepth !== undefined &&
+        options.initialState?.maxDepth === undefined
+      ) {
+        store.set({ maxDepth: options.maxDepth });
+      }
+      if (
+        options.mergeWindowMs !== undefined &&
+        options.initialState?.newBatchDelay === undefined
+      ) {
+        store.set({ newBatchDelay: options.mergeWindowMs });
+      }
+      liveConfig.set(port, store);
       const sub = (listener: (commit: Commit) => void) =>
         editor.subscribe(listener);
       SUBSCRIBE_BY_PORT.set(port, sub);
       (ctx.onCleanup as (fn: () => void) => void)(() => {
+        if (liveConfig.get(port) === store) liveConfig.delete(port);
         if (SUBSCRIBE_BY_PORT.get(port) === sub) SUBSCRIBE_BY_PORT.delete(port);
       });
     },
     api: ({ editor }) => {
       const getPort = () => getEditorHistoryPort(editor);
       return {
-        canRedo: (options?: Readonly<Record<string, unknown>>) =>
-          getPort()?.canRedo(options) ?? false,
-        canUndo: (options?: Readonly<Record<string, unknown>>) =>
-          getPort()?.canUndo(options) ?? false,
+        ...historyReads(getPort),
         clear: () => {
           getPort()?.clear();
         },
-        hasRedo: (options?: Readonly<Record<string, unknown>>) =>
-          getPort()?.canRedo(options) ?? false,
-        hasUndo: (options?: Readonly<Record<string, unknown>>) =>
-          getPort()?.canUndo(options) ?? false,
-        pending: () => getPort()?.pending?.() ?? null,
         record: (
           effect: unknown,
           value: unknown,
@@ -2440,22 +2160,7 @@ export const HistoryPlugin =
       maxDepth: 100,
       mergeWindowMs: 500,
     },
-    read: ({ editor }) => {
-      const getPort = ():
-        | (HistoryReplayPortApi & HistoryReplayExtensions)
-        | undefined => editor.getPort(HistoryReplayPort);
-      return {
-        canRedo: (options?: Readonly<Record<string, unknown>>) =>
-          getPort()?.canRedo(options) ?? false,
-        canUndo: (options?: Readonly<Record<string, unknown>>) =>
-          getPort()?.canUndo(options) ?? false,
-        hasRedo: (options?: Readonly<Record<string, unknown>>) =>
-          getPort()?.canRedo(options) ?? false,
-        hasUndo: (options?: Readonly<Record<string, unknown>>) =>
-          getPort()?.canUndo(options) ?? false,
-        pending: () => getPort()?.pending?.() ?? null,
-      };
-    },
+    read: ({ editor }) => historyReads(() => editor.getPort(HistoryReplayPort)),
     shortcuts: {
       'Mod+Shift+z': runShortcutRedo,
       'Mod+y': runShortcutRedo,
@@ -2472,11 +2177,29 @@ export type History = HistoryReplayPortApi & {
   readonly undos?: readonly HistoryEntry[];
 };
 
-const entryMeta = (entry: HistoryEntry) => ({
-  ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
-  timestamp: entry.timestamp,
-  ...(entry.userId !== undefined ? { userId: entry.userId } : {}),
+const entryMeta = ({
+  origin,
+  timestamp,
+  userId,
+}: Pick<HistoryEntry, 'origin' | 'timestamp' | 'userId'>) => ({
+  ...(origin !== undefined ? { origin } : {}),
+  timestamp,
+  ...(userId !== undefined ? { userId } : {}),
 });
+
+function snapshotSteps(entry: {
+  readonly rebased?: boolean;
+  readonly selectionAfter?: Selection | null;
+  readonly selectionBefore?: Selection | null;
+  readonly steps: Step[];
+}) {
+  return {
+    ...(entry.rebased !== undefined ? { rebased: entry.rebased } : {}),
+    selectionAfter: cloneValue(entry.selectionAfter ?? null),
+    selectionBefore: cloneValue(entry.selectionBefore ?? null),
+    steps: cloneValue(entry.steps),
+  };
+}
 
 const ENTRY_VIEW_CACHE = new WeakMap<
   HistoryEntry,
@@ -2520,12 +2243,11 @@ function serializeHistoryStack(stack: readonly HistoryEntry[]): unknown[] {
   return stack.map((entry) => ({
     effects: entry.effects.map((eff) => {
       const key = getEffectKey(eff.type);
-      const serializedType =
-        typeof eff.type === 'string'
-          ? eff.type
-          : key !== undefined
-            ? { key }
-            : undefined;
+      const serializedType = isString(eff.type)
+        ? eff.type
+        : key !== undefined
+          ? { key }
+          : undefined;
       return {
         label: eff.label,
         ...(serializedType !== undefined ? { type: serializedType } : {}),
@@ -2533,10 +2255,7 @@ function serializeHistoryStack(stack: readonly HistoryEntry[]): unknown[] {
       };
     }),
     ...entryMeta(entry),
-    ...(entry.rebased !== undefined ? { rebased: entry.rebased } : {}),
-    selectionAfter: cloneValue(entry.selectionAfter),
-    selectionBefore: cloneValue(entry.selectionBefore),
-    steps: cloneValue(entry.steps),
+    ...snapshotSteps(entry),
   }));
 }
 
@@ -2564,8 +2283,7 @@ function normalizeDense<T>(
 
 function normalizeSerializedEffect(raw: unknown): RecordedEffect | null {
   if (
-    !isPlainRecord(raw) ||
-    !hasSafeKeys(raw) ||
+    !isHistoryRecord(raw) ||
     !isSafeNonEmptyKey(raw.label) ||
     (raw.undo !== undefined && raw.undo !== NOOP_EFFECT) ||
     (raw.redo !== undefined && raw.redo !== NOOP_EFFECT)
@@ -2600,15 +2318,14 @@ function normalizeSerializedEffect(raw: unknown): RecordedEffect | null {
 
 function normalizeHistoryEntry(raw: unknown): HistoryEntry | null {
   if (
-    !isPlainRecord(raw) ||
-    !hasSafeKeys(raw) ||
+    !isHistoryRecord(raw) ||
     !isDenseArrayOf(raw.steps, isValidStep) ||
     (raw.timestamp !== undefined &&
       (typeof raw.timestamp !== 'number' || !Number.isFinite(raw.timestamp))) ||
     !isValidSelectionValue(raw.selectionBefore) ||
     !isValidSelectionValue(raw.selectionAfter) ||
-    (raw.origin !== undefined && typeof raw.origin !== 'string') ||
-    (raw.userId !== undefined && typeof raw.userId !== 'string') ||
+    (raw.origin !== undefined && !isString(raw.origin)) ||
+    (raw.userId !== undefined && !isString(raw.userId)) ||
     (raw.rebased !== undefined && typeof raw.rebased !== 'boolean')
   ) {
     return null;
@@ -2626,76 +2343,71 @@ function normalizeHistoryEntry(raw: unknown): HistoryEntry | null {
     effects,
     id: entryId,
     ...(raw.origin !== undefined ? { origin: raw.origin } : {}),
-    ...(raw.rebased !== undefined ? { rebased: raw.rebased } : {}),
-    selectionAfter: raw.selectionAfter ? cloneValue(raw.selectionAfter) : null,
-    selectionBefore: raw.selectionBefore
-      ? cloneValue(raw.selectionBefore)
-      : null,
-    steps: cloneValue(raw.steps as Step[]),
+    ...snapshotSteps({
+      rebased: raw.rebased,
+      selectionAfter: raw.selectionAfter,
+      selectionBefore: raw.selectionBefore,
+      steps: raw.steps as Step[],
+    }),
     timestamp: raw.timestamp ?? 0,
     ...(raw.userId !== undefined ? { userId: raw.userId } : {}),
   };
 }
 
+const historyErrors = {
+  payload: 'requires a history JSON object',
+  version: 'requires version 9',
+  schema: 'requires a plain schema object',
+  stacks: 'requires "undos" and "redos" arrays',
+  revision: 'requires a non-negative integer revision',
+  entry: 'encountered malformed history entry',
+};
+
+// Live restores also accept unversioned snapshots and retain only the bounded tail.
 function parseHistoryPayload(
   raw: unknown,
-  opts: { readonly limit?: number; readonly requireVersion: boolean }
+  limit?: number
 ):
+  | keyof typeof historyErrors
   | {
-      readonly ok: true;
-      readonly redos: HistoryEntry[];
-      readonly revision: number;
-      readonly schema: Record<string, unknown>;
-      readonly undos: HistoryEntry[];
-    }
-  | { readonly error: string; readonly ok: false } {
-  const fail = (msg: string) => ({
-    error: `History.fromJSON ${msg}`,
-    ok: false as const,
-  });
-  if (!isPlainRecord(raw) || !hasSafeKeys(raw)) {
-    return fail('requires a history JSON object');
-  }
-  if (
-    opts.requireVersion
-      ? raw.version !== 9
-      : raw.version !== undefined && raw.version !== 9
-  ) {
-    return fail('requires version 9');
+      redos: HistoryEntry[];
+      revision: number;
+      schema: Record<string, unknown>;
+      undos: HistoryEntry[];
+    } {
+  if (!isHistoryRecord(raw)) return 'payload';
+  if (raw.version !== 9 && (limit === undefined || raw.version !== undefined)) {
+    return 'version';
   }
   if (
     raw.schema !== undefined &&
     (!isPlainRecord(raw.schema) || !isSafeStructuredValue(raw.schema))
   ) {
-    return fail('requires a plain schema object');
+    return 'schema';
   }
-  if (!Array.isArray(raw.undos) || !Array.isArray(raw.redos)) {
-    return fail('requires "undos" and "redos" arrays');
-  }
+  if (!Array.isArray(raw.undos) || !Array.isArray(raw.redos)) return 'stacks';
   if (raw.revision !== undefined && !isNonNegativeSafeInt(raw.revision)) {
-    return fail('requires a non-negative integer revision');
+    return 'revision';
   }
-  const { limit } = opts;
-  const sliceToLimit = (arr: readonly unknown[]) =>
-    limit === undefined ? arr : limit <= 0 ? [] : arr.slice(-limit);
-  const undos = normalizeDense(sliceToLimit(raw.undos), normalizeHistoryEntry);
-  const redos = normalizeDense(sliceToLimit(raw.redos), normalizeHistoryEntry);
-  if (!undos || !redos) return fail('encountered malformed history entry');
+  const stack = (items: readonly unknown[]) =>
+    normalizeDense(
+      limit === undefined ? items : limit <= 0 ? [] : items.slice(-limit),
+      normalizeHistoryEntry
+    );
+  const undos = stack(raw.undos);
+  const redos = stack(raw.redos);
+  if (!undos || !redos) return 'entry';
   return {
-    ok: true,
     redos,
-    revision: typeof raw.revision === 'number' ? raw.revision : 0,
-    schema: raw.schema !== undefined ? cloneValue(raw.schema) : {},
+    revision: raw.revision ?? 0,
+    schema: cloneValue(raw.schema ?? {}),
     undos,
   };
 }
 
 function restoreHistoryIntoState(st: HistoryState, snapshot: unknown): boolean {
-  const parsed = parseHistoryPayload(snapshot, {
-    limit: Math.max(0, st.maxDepth),
-    requireVersion: false,
-  });
-  if (!parsed.ok) return false;
+  const parsed = parseHistoryPayload(snapshot, Math.max(0, st.maxDepth));
+  if (isString(parsed)) return false;
   st.undoStack.length = 0;
   st.redoStack.length = 0;
   st.pendingEffects.length = 0;
@@ -2713,14 +2425,11 @@ export const History =
       json: unknown,
       _options?: Readonly<Record<string, unknown>>
     ): HistorySnapshot {
-      const parsed = parseHistoryPayload(json, { requireVersion: true });
-      if (!parsed.ok) throw new TypeError(parsed.error);
-      return {
-        redos: parsed.redos,
-        revision: parsed.revision,
-        schema: parsed.schema,
-        undos: parsed.undos,
-      };
+      const parsed = parseHistoryPayload(json);
+      if (isString(parsed)) {
+        throw new TypeError(`History.fromJSON ${historyErrors[parsed]}`);
+      }
+      return parsed;
     },
     isHistory(value: unknown): value is HistorySnapshot {
       return (

@@ -518,7 +518,7 @@ export const createDocxStoryRuntime = (
             keyView.read((state) => {
               let direct: string | undefined;
               try {
-                const raw = state.key(target);
+                const raw = state.key(loc?.path ?? target);
                 direct =
                   raw !== null && raw !== undefined ? String(raw) : undefined;
               } catch {

@@ -9,6 +9,7 @@ import {
   extractSlice,
   getNodeAtDoc,
   HistoryReplayPort,
+  HtmlCodecPort,
   isElementNode,
   isProtectedEditorAttr,
   isTextNode,
@@ -16,14 +17,11 @@ import {
   type Path,
   pathEquals,
   type Point,
-  renderNodeToHtml,
   resolveSanitizedAttrs,
-  sanitizeHtmlFragment,
   sanitizeStyleString,
   sanitizeTag,
   sanitizeUrl,
   type Selection,
-  SelectionApi,
   serializeAttrs,
   serializeStyle,
   type TextNode,
@@ -32,15 +30,60 @@ import {
   VOID_TAGS,
 } from '../core';
 import { EDITOR_INTERNALS, getRawSession } from '../core/commit-pipeline';
+import { getTransferFormats } from '../core/editor-plugins';
 import { getEditorViewAuthored } from '../core/editor-view';
+import { resolveSelectionRoot } from '../core/selection-root';
+import { mapPoint } from '../core/step-mapping';
+import { reportTransferError } from '../core/transfer-formats';
+import {
+  ATTR_NODE,
+  ATTR_WIDGET_KEY,
+  ATTR_WIDGET_PORTAL,
+  ATTR_WIDGET_CONTENT,
+  ATTR_DECORATED_BLOCK,
+  ATTR_DECORATION_WIDGET,
+  ATTR_DECORATION_REPLACE,
+  ATTR_LEAF_SLICE,
+  ATTR_FOREIGN,
+  getAttr,
+  hasAttr,
+  isElDom,
+  getDirectEditorElements,
+  isReparentedCellContent,
+  isEditorElementHost,
+  isDecorationChrome,
+  resolveTextHostPoint,
+  resolveContainerPoint,
+  collectTextNodesInSubtree,
+} from './dom-tree';
 import type { MountedViewEntry } from './drag-registry';
 import {
   type ActiveDragSession,
-  beginDragSession,
   endActiveDragSession,
   isCopyModifierActive,
+  readMatchingDragSession,
+  recordDragOverCoordinates,
+  resolveDropCoordinates,
+  readActiveDragSession,
 } from './drag-session';
+import { markDragging } from './drag-session-runtime';
+import { hasClipboardIndent, renderClipboardElement } from './html-clipboard';
 import type { InputClipboardContext } from './input-clipboard';
+import {
+  stripReviewMarks,
+  readPointRoot,
+  nextSiblingPath,
+  comparePoints,
+  orderedSelectionPoints,
+  isCollapsedSelection,
+  codePointStep,
+  sameTextLeafMarks,
+  findFirstLeafPath,
+  findLastLeafPoint,
+  findEnclosingBlockEl,
+  isInlineTypeName,
+  isInsideNestedEditorRoot,
+} from './input-helpers';
 import type { InputKeydownAdvancedContext } from './input-keydown-advanced';
 import type { InputPointerDragContext } from './input-pointer-drag';
 import type {
@@ -55,7 +98,10 @@ import { getDomTableModule } from './input-table-registry';
 import {
   collectDirectChildElements,
   collectOwnLeafTextNodes,
+  computeTextDiff,
   getContentContainer,
+  resolveLeafTextNode,
+  isSelfHostWrapper,
   toDOMPoint,
 } from './reconciler';
 import {
@@ -65,228 +111,7 @@ import {
   readDOMSelectionRange,
   writeDOMSelectionPoints,
 } from './selection-writes';
-import type { EditorDomElement } from './types';
-
-function buildTransferRegistry(editor: Editor) {
-  return {
-    type: (pluginRef: unknown): string | undefined => {
-      if (!pluginRef) return undefined;
-      if (typeof pluginRef === 'string') return pluginRef;
-      try {
-        const inst = editor.plugin(pluginRef as any);
-        if (inst?.schema?.type) return inst.schema.type;
-      } catch {
-        // Fallback to spec inspection below.
-      }
-      const rec = pluginRef as Record<string, unknown>;
-      const spec = (rec.spec ?? rec) as Record<string, unknown>;
-      const node = spec.node as { readonly type?: string } | undefined;
-      const schemaEl = (
-        spec.schema as
-          | { readonly element?: { readonly type?: string } }
-          | undefined
-      )?.element;
-      return (
-        node?.type ??
-        schemaEl?.type ??
-        (typeof rec.key === 'string' ? rec.key : undefined)
-      );
-    },
-  };
-}
-
-function readPluginStateForEntry(
-  editor: Editor,
-  entry: { readonly handle: { readonly spec: unknown } }
-): unknown {
-  try {
-    const inst = editor.plugin(entry.handle as any);
-    if (inst?.store && typeof inst.store.get === 'function') {
-      return inst.store.get();
-    }
-  } catch {
-    // Fallback to initialState below.
-  }
-  return (entry.handle.spec as { readonly initialState?: unknown })
-    .initialState;
-}
-
-interface CollectedTransferFormat {
-  readonly entry: { readonly handle: { readonly spec: unknown } };
-  readonly fmt: {
-    readonly accept?: (ctx: Record<string, unknown>) => boolean;
-    readonly decode?: (ctx: Record<string, unknown>) => unknown;
-    readonly encode?: (ctx: Record<string, unknown>) => unknown;
-    readonly mimeType?: string;
-    readonly priority?: number;
-  };
-  readonly order: number;
-}
-
-function collectPluginTransferFormatEntries(
-  editor: Editor
-): CollectedTransferFormat[] {
-  const out: CollectedTransferFormat[] = [];
-  let order = 0;
-  const addList = (
-    entry: { readonly handle: { readonly spec: unknown } },
-    raw: unknown
-  ) => {
-    if (!Array.isArray(raw)) return;
-    for (const item of raw) {
-      if (item && typeof item === 'object') {
-        const currentOrder = order;
-        order += 1;
-        out.push({
-          entry,
-          fmt: item as CollectedTransferFormat['fmt'],
-          order: currentOrder,
-        });
-      }
-    }
-  };
-  for (const entry of editor.kit.pluginsOrdered) {
-    const spec = entry.handle.spec as unknown as Record<string, unknown>;
-    const entryOpts = (
-      entry as unknown as { readonly options?: Record<string, unknown> }
-    ).options;
-    const specOpts =
-      spec.options && typeof spec.options === 'object'
-        ? (spec.options as Record<string, unknown>)
-        : undefined;
-    addList(entry, spec.dataTransferFormats);
-    addList(entry, spec.formats);
-    if (
-      entryOpts?.dataTransferFormats !== undefined &&
-      entryOpts.dataTransferFormats !== spec.dataTransferFormats
-    ) {
-      addList(entry, entryOpts.dataTransferFormats);
-    }
-    if (
-      specOpts?.dataTransferFormats !== undefined &&
-      specOpts.dataTransferFormats !== spec.dataTransferFormats &&
-      specOpts.dataTransferFormats !== entryOpts?.dataTransferFormats
-    ) {
-      addList(entry, specOpts.dataTransferFormats);
-    }
-    if (Array.isArray(spec.dependencies)) {
-      for (const dep of spec.dependencies) {
-        if (dep && typeof dep === 'object' && 'formats' in dep) {
-          addList(entry, (dep as { readonly formats?: unknown }).formats);
-        }
-      }
-    }
-  }
-  out.sort((a, b) => {
-    const pa = typeof a.fmt.priority === 'number' ? a.fmt.priority : 0;
-    const pb = typeof b.fmt.priority === 'number' ? b.fmt.priority : 0;
-    if (pb !== pa) return pb - pa;
-    return a.order - b.order;
-  });
-  return out;
-}
-
-function reportTransferError(err: unknown): void {
-  if (typeof globalThis.reportError === 'function') {
-    globalThis.reportError(err);
-  } else {
-    console.error(err);
-  }
-}
-
-function tryDecodePluginTransferFormats(
-  ctx: RichClipboardCtx,
-  clipboardData: DataTransfer
-): boolean {
-  const specs = collectPluginTransferFormatEntries(ctx.editor).filter(
-    (item) => typeof item.fmt.decode === 'function'
-  );
-  if (specs.length === 0) return false;
-  const registry = buildTransferRegistry(ctx.editor);
-  for (const { entry, fmt } of specs) {
-    const mime = fmt.mimeType;
-    if (!mime) continue;
-    let data = '';
-    try {
-      data = clipboardData.getData(mime);
-    } catch {
-      continue;
-    }
-    if (!data) continue;
-    const pluginState = readPluginStateForEntry(ctx.editor, entry);
-    const diagnostics: unknown[] = [];
-    const formatCtx = {
-      data,
-      editor: ctx.editor,
-      pluginState,
-      registry,
-      report: (diagnostic: unknown) => {
-        diagnostics.push(diagnostic);
-      },
-      snapshot: clipboardData,
-    };
-    if (typeof fmt.accept === 'function') {
-      try {
-        if (!fmt.accept(formatCtx)) continue;
-      } catch (error) {
-        reportTransferError(error);
-        continue;
-      }
-    }
-    let decoded: unknown = null;
-    try {
-      decoded = fmt.decode?.(formatCtx);
-    } catch (error) {
-      reportTransferError(error);
-      continue;
-    }
-    if (decoded && typeof decoded === 'object') {
-      const normalizedSlice =
-        typeof (decoded as { readonly toJSON?: () => unknown }).toJSON ===
-        'function'
-          ? (decoded as { readonly toJSON: () => unknown }).toJSON()
-          : decoded;
-      const sliceContent = (
-        normalizedSlice as { readonly content?: readonly unknown[] }
-      )?.content;
-      const hasContent = Array.isArray(sliceContent) && sliceContent.length > 0;
-      if (!hasContent) {
-        ctx.getOnPasteResult()?.({ diagnostics, inserted: false });
-        return true;
-      }
-      ctx.editor.tx(
-        () => {
-          ctx.runCmdMw(
-            'replaceSlice',
-            { slice: normalizedSlice },
-            (resolved) => {
-              const rec = resolved as { readonly slice?: any } & Record<
-                string,
-                unknown
-              >;
-              const nextSlice =
-                rec && 'slice' in rec ? rec.slice : normalizedSlice;
-              return ctx.editor.tx(
-                (tx) => {
-                  tx.slice.replace(
-                    nextSlice,
-                    ctx.root !== undefined ? { root: ctx.root } : undefined
-                  );
-                },
-                { merge: false, origin: ctx.ORIGIN_PASTE, tags: ['paste'] }
-              );
-            }
-          );
-        },
-        { merge: false, origin: ctx.ORIGIN_PASTE, tags: ['paste'] }
-      );
-      ctx.syncSelectionToDOM();
-      ctx.getOnPasteResult()?.({ diagnostics, inserted: true });
-      return true;
-    }
-  }
-  return false;
-}
+import type { EditorDomElement, MountedBlockSlotView } from './types';
 
 function encodePluginTransferFormats(
   editor: Editor,
@@ -299,16 +124,12 @@ function encodePluginTransferFormats(
   }
 ): void {
   const writtenMimes = new Set<string>();
-  const registry = buildTransferRegistry(editor);
-  for (const { entry, fmt } of collectPluginTransferFormatEntries(editor)) {
+  for (const { format: fmt, context } of getTransferFormats(editor)) {
     if (typeof fmt.encode !== 'function' || !fmt.mimeType) continue;
     if (writtenMimes.has(fmt.mimeType)) continue;
     try {
-      const pluginState = readPluginStateForEntry(editor, entry);
       const result = fmt.encode({
-        editor,
-        pluginState,
-        registry,
+        ...context,
         slice: slicePayload,
       });
       if (typeof result === 'string' && result.length > 0) {
@@ -366,11 +187,7 @@ function handleDroppedFilesUpload(
         ? rawEvent.target
         : null;
   let blockEl = targetNode
-    ? ctx.findEnclosingBlockEl(
-        ctx.editable,
-        targetNode,
-        ctx.getSelectionHintIdx()
-      )
+    ? findEnclosingBlockEl(ctx.editable, targetNode, ctx.getSelectionHintIdx())
     : null;
   if (!blockEl) {
     const fromPoint = ctx.doc.elementFromPoint?.(
@@ -378,7 +195,7 @@ function handleDroppedFilesUpload(
       coords.clientY
     );
     if (fromPoint && ctx.inEditable(fromPoint)) {
-      blockEl = ctx.findEnclosingBlockEl(
+      blockEl = findEnclosingBlockEl(
         ctx.editable,
         fromPoint,
         ctx.getSelectionHintIdx()
@@ -783,27 +600,31 @@ function serializeRichElementHtml(
   if (type === 'blockquote' || type === 'block-quote') {
     return `<blockquote>${renderChildren(el.children, path)}</blockquote>`;
   }
-  return renderNodeToHtml(el, path, {
-    includeEditorAttrs: false,
-    kit: editor.kit,
-    sanitizeCustomHtml: sanitizeHtmlFragment,
-    schema: editor.kit.schema,
-  }).replaceAll('\uFEFF', '');
+  return renderClipboardElement(editor, el, path);
 }
 
 function serializeRichNodesList(
   editor: Editor,
   nodes: readonly Descendant[],
   basePath: Path,
-  encoders: ReadonlyMap<string, PluginHtmlFormatEncoder>
+  encoders = collectPluginHtmlEncoders(editor)
 ): string {
   const parts: string[] = [];
   let i = 0;
+  const codec = !basePath.length && editor.getPort(HtmlCodecPort);
   while (i < nodes.length) {
     const node = nodes[i];
     if (isTextNode(node)) {
       parts.push(serializeRichLeafHtml(node, encoders));
       i += 1;
+      continue;
+    }
+    if (codec && hasClipboardIndent(node)) {
+      const start = i;
+      do {
+        i += 1;
+      } while (i < nodes.length && hasClipboardIndent(nodes[i]));
+      parts.push(codec.serialize(nodes.slice(start, i)));
       continue;
     }
     if (isModernListBlock(node)) {
@@ -864,251 +685,250 @@ function serializeRichNodesList(
   return parts.join('');
 }
 
-function serializeRichClipboardSliceHtml(
-  editor: Editor,
-  nodes: readonly Descendant[],
-  options?: { readonly inlineOnly?: boolean }
-): string {
-  const encoders = collectPluginHtmlEncoders(editor);
-  if (
-    options?.inlineOnly &&
-    nodes.length === 1 &&
-    isElementNode(nodes[0]) &&
-    (nodes[0].type === 'paragraph' || nodes[0].type === 'p') &&
-    !isModernListBlock(nodes[0])
-  ) {
-    return serializeRichNodesList(editor, nodes[0].children, [0], encoders);
-  }
-  return serializeRichNodesList(editor, nodes, [], encoders);
-}
-
-const resolveCodeBlockLineClickPoint: DomRichFeaturesModule['resolveCodeBlockLineClickPoint'] =
-  ({ blockIdx, blockNode, doc, getBlock, isCodeBlockType, slotView, x, y }) => {
-    if (!isCodeBlockType(blockNode.type)) return null;
-    let leafPath: Path | null = null;
-    let leafText = '';
-    const findMultilineLeaf = (node: Descendant, path: Path): boolean => {
-      if (isTextNode(node)) {
-        if (node.text.includes('\n')) {
-          leafPath = path;
-          leafText = node.text;
-          return true;
-        }
-        return false;
-      }
-      for (let i = 0; i < node.children.length; i += 1) {
-        if (findMultilineLeaf(node.children[i], [...path, i])) return true;
+const resolveCodeBlockLineClickPoint: (params: {
+  readonly blockIdx: number;
+  readonly blockNode: ElementNode;
+  readonly doc: Document;
+  readonly getBlock: (index: number) => Descendant | null;
+  readonly isCodeBlockType: (t: string) => boolean;
+  readonly slotView: MountedBlockSlotView;
+  readonly x: number;
+  readonly y: number;
+}) => Point | null = ({
+  blockIdx,
+  blockNode,
+  doc,
+  getBlock,
+  isCodeBlockType,
+  slotView,
+  x,
+  y,
+}) => {
+  if (!isCodeBlockType(blockNode.type)) return null;
+  let leafPath: Path | null = null;
+  let leafText = '';
+  const findMultilineLeaf = (node: Descendant, path: Path): boolean => {
+    if (isTextNode(node)) {
+      if (node.text.includes('\n')) {
+        leafPath = path;
+        leafText = node.text;
+        return true;
       }
       return false;
-    };
-    if (!findMultilineLeaf(blockNode, [blockIdx]) || !leafPath) return null;
-    const blockEl = slotView.getBlockElement(blockIdx);
-    const textHost =
-      blockEl?.querySelector<HTMLElement>(
-        '[data-editor-text-flow-host="true"], [data-editor-node="text"]'
-      ) ?? null;
-    const domNodes: globalThis.Text[] = [];
-    const domStarts: number[] = [];
-    let totalDomLen = 0;
-    let combinedDomText = '';
-    if (textHost) {
-      const walker = doc.createTreeWalker(textHost, 4);
-      for (
-        let cur = walker.nextNode() as globalThis.Text | null;
-        cur;
-        cur = walker.nextNode() as globalThis.Text | null
-      ) {
-        if (cur.data.length === 0) continue;
-        domNodes.push(cur);
-        domStarts.push(totalDomLen);
-        totalDomLen += cur.data.length;
-        combinedDomText += cur.data;
+    }
+    for (let i = 0; i < node.children.length; i += 1) {
+      if (findMultilineLeaf(node.children[i], [...path, i])) return true;
+    }
+    return false;
+  };
+  if (!findMultilineLeaf(blockNode, [blockIdx]) || !leafPath) return null;
+  const blockEl = slotView.getBlockElement(blockIdx);
+  const textHost =
+    blockEl?.querySelector<HTMLElement>(
+      '[data-editor-text-flow-host="true"], [data-editor-node="text"]'
+    ) ?? null;
+  const domNodes: globalThis.Text[] = [];
+  const domStarts: number[] = [];
+  let totalDomLen = 0;
+  let combinedDomText = '';
+  if (textHost) {
+    const walker = doc.createTreeWalker(textHost, 4);
+    for (
+      let cur = walker.nextNode() as globalThis.Text | null;
+      cur;
+      cur = walker.nextNode() as globalThis.Text | null
+    ) {
+      if (cur.data.length === 0) continue;
+      domNodes.push(cur);
+      domStarts.push(totalDomLen);
+      totalDomLen += cur.data.length;
+      combinedDomText += cur.data;
+    }
+  }
+  if (domNodes.length === 0) {
+    const startDom = toDOMPoint(
+      slotView,
+      { offset: 0, path: leafPath },
+      null,
+      getBlock
+    );
+    if (!startDom || startDom[0].nodeType !== 3) return null;
+    const single = startDom[0] as globalThis.Text;
+    domNodes.push(single);
+    domStarts.push(0);
+    totalDomLen = single.data.length;
+    combinedDomText = single.data;
+  }
+  const domPointAt = (
+    offset: number,
+    preferEnd = false
+  ): [globalThis.Text, number] => {
+    const clamped = Math.max(0, Math.min(offset, totalDomLen));
+    let lo = 0;
+    let hi = domNodes.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      const startAtMid = domStarts[mid];
+      if (preferEnd ? startAtMid < clamped : startAtMid <= clamped) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
       }
     }
-    if (domNodes.length === 0) {
-      const startDom = toDOMPoint(
-        slotView,
-        { offset: 0, path: leafPath },
-        null,
-        getBlock
-      );
-      if (!startDom || startDom[0].nodeType !== 3) return null;
-      const single = startDom[0] as globalThis.Text;
-      domNodes.push(single);
-      domStarts.push(0);
-      totalDomLen = single.data.length;
-      combinedDomText = single.data;
+    const targetNode = domNodes[lo];
+    const localOff = Math.max(
+      0,
+      Math.min(clamped - domStarts[lo], targetNode.data.length)
+    );
+    return [targetNode, localOff];
+  };
+  const lines: Array<{ readonly end: number; readonly start: number }> = [];
+  let lineStart = 0;
+  for (let i = 0; i <= leafText.length; i += 1) {
+    if (i === leafText.length || leafText[i] === '\n') {
+      lines.push({ end: i, start: lineStart });
+      lineStart = i + 1;
     }
-    const domPointAt = (
-      offset: number,
-      preferEnd = false
-    ): [globalThis.Text, number] => {
-      const clamped = Math.max(0, Math.min(offset, totalDomLen));
-      let lo = 0;
-      let hi = domNodes.length - 1;
-      while (lo < hi) {
-        const mid = Math.ceil((lo + hi) / 2);
-        const startAtMid = domStarts[mid];
-        if (preferEnd ? startAtMid < clamped : startAtMid <= clamped) {
-          lo = mid;
-        } else {
-          hi = mid - 1;
+  }
+  const measured: Array<{
+    readonly bottom: number;
+    readonly end: number;
+    readonly isBlank: boolean;
+    readonly right: number;
+    readonly start: number;
+    readonly top: number;
+  } | null> = [];
+  let lastMeasuredBottom = Number.NEGATIVE_INFINITY;
+  for (const line of lines) {
+    try {
+      const r = doc.createRange();
+      const s = Math.min(line.start, totalDomLen);
+      const e = Math.min(line.end, totalDomLen);
+      if (s < e) {
+        const [startNode, startOff] = domPointAt(s, false);
+        const [endNode, endOff] = domPointAt(e, true);
+        r.setStart(startNode, startOff);
+        r.setEnd(endNode, endOff);
+        const rects = Array.from(r.getClientRects()).filter(
+          (rc) => rc.height > 0 || rc.width > 0
+        );
+        const rowRects = rects.filter(
+          (rc) => y >= rc.top - 2 && y <= rc.bottom + 2
+        );
+        if (rowRects.length > 0) {
+          let minTop = Number.POSITIVE_INFINITY;
+          let maxBottom = Number.NEGATIVE_INFINITY;
+          let maxRight = Number.NEGATIVE_INFINITY;
+          for (const rc of rowRects) {
+            if (rc.top < minTop) minTop = rc.top;
+            if (rc.bottom > maxBottom) maxBottom = rc.bottom;
+            if (rc.right > maxRight) maxRight = rc.right;
+          }
+          measured.push({
+            bottom: maxBottom,
+            end: line.end,
+            isBlank: false,
+            right: maxRight,
+            start: line.start,
+            top: minTop,
+          });
+          lastMeasuredBottom = maxBottom;
+          continue;
         }
-      }
-      const targetNode = domNodes[lo];
-      const localOff = Math.max(
-        0,
-        Math.min(clamped - domStarts[lo], targetNode.data.length)
-      );
-      return [targetNode, localOff];
-    };
-    const lines: Array<{ readonly end: number; readonly start: number }> = [];
-    let lineStart = 0;
-    for (let i = 0; i <= leafText.length; i += 1) {
-      if (i === leafText.length || leafText[i] === '\n') {
-        lines.push({ end: i, start: lineStart });
-        lineStart = i + 1;
-      }
-    }
-    const measured: Array<{
-      readonly bottom: number;
-      readonly end: number;
-      readonly isBlank: boolean;
-      readonly right: number;
-      readonly start: number;
-      readonly top: number;
-    } | null> = [];
-    let lastMeasuredBottom = Number.NEGATIVE_INFINITY;
-    for (const line of lines) {
-      try {
-        const r = doc.createRange();
-        const s = Math.min(line.start, totalDomLen);
-        const e = Math.min(line.end, totalDomLen);
-        if (s < e) {
+        const fallbackRect = rects.at(-1);
+        if (fallbackRect) {
+          measured.push({
+            bottom: fallbackRect.bottom,
+            end: line.end,
+            isBlank: false,
+            right: fallbackRect.right,
+            start: line.start,
+            top: fallbackRect.top,
+          });
+          lastMeasuredBottom = fallbackRect.bottom;
+          continue;
+        }
+      } else {
+        let blankRect: DOMRect | null = null;
+        if (s < totalDomLen && combinedDomText[s] === '\n') {
           const [startNode, startOff] = domPointAt(s, false);
-          const [endNode, endOff] = domPointAt(e, true);
+          const [endNode, endOff] = domPointAt(s + 1, true);
           r.setStart(startNode, startOff);
           r.setEnd(endNode, endOff);
-          const rects = Array.from(r.getClientRects()).filter(
-            (rc) => rc.height > 0 || rc.width > 0
-          );
-          const rowRects = rects.filter(
-            (rc) => y >= rc.top - 2 && y <= rc.bottom + 2
-          );
-          if (rowRects.length > 0) {
-            let minTop = Number.POSITIVE_INFINITY;
-            let maxBottom = Number.NEGATIVE_INFINITY;
-            let maxRight = Number.NEGATIVE_INFINITY;
-            for (const rc of rowRects) {
-              if (rc.top < minTop) minTop = rc.top;
-              if (rc.bottom > maxBottom) maxBottom = rc.bottom;
-              if (rc.right > maxRight) maxRight = rc.right;
-            }
-            measured.push({
-              bottom: maxBottom,
-              end: line.end,
-              isBlank: false,
-              right: maxRight,
-              start: line.start,
-              top: minTop,
-            });
-            lastMeasuredBottom = maxBottom;
-            continue;
-          }
-          const fallbackRect = rects.at(-1);
-          if (fallbackRect) {
-            measured.push({
-              bottom: fallbackRect.bottom,
-              end: line.end,
-              isBlank: false,
-              right: fallbackRect.right,
-              start: line.start,
-              top: fallbackRect.top,
-            });
-            lastMeasuredBottom = fallbackRect.bottom;
-            continue;
-          }
-        } else {
-          let blankRect: DOMRect | null = null;
-          if (s < totalDomLen && combinedDomText[s] === '\n') {
-            const [startNode, startOff] = domPointAt(s, false);
-            const [endNode, endOff] = domPointAt(s + 1, true);
-            r.setStart(startNode, startOff);
-            r.setEnd(endNode, endOff);
-            const br = r.getClientRects()[0] ?? r.getBoundingClientRect();
-            if (
-              br &&
-              br.height > 0 &&
-              (lastMeasuredBottom === Number.NEGATIVE_INFINITY ||
-                br.top >= lastMeasuredBottom - 2)
-            ) {
-              blankRect = br;
-            }
-          }
-          if (!blankRect) {
-            const [startNode, startOff] = domPointAt(s, false);
-            r.setStart(startNode, startOff);
-            r.collapse(true);
-            const cr = r.getClientRects()[0] ?? r.getBoundingClientRect();
-            if (
-              cr &&
-              cr.height > 0 &&
-              (lastMeasuredBottom === Number.NEGATIVE_INFINITY ||
-                cr.top >= lastMeasuredBottom - 2)
-            ) {
-              blankRect = cr;
-            }
-          }
-          if (blankRect) {
-            measured.push({
-              bottom: blankRect.bottom,
-              end: line.end,
-              isBlank: true,
-              right: blankRect.right,
-              start: line.start,
-              top: blankRect.top,
-            });
-            lastMeasuredBottom = blankRect.bottom;
-            continue;
+          const br = r.getClientRects()[0] ?? r.getBoundingClientRect();
+          if (
+            br &&
+            br.height > 0 &&
+            (lastMeasuredBottom === Number.NEGATIVE_INFINITY ||
+              br.top >= lastMeasuredBottom - 2)
+          ) {
+            blankRect = br;
           }
         }
-      } catch {
-        // Ignore range measurement errors.
+        if (!blankRect) {
+          const [startNode, startOff] = domPointAt(s, false);
+          r.setStart(startNode, startOff);
+          r.collapse(true);
+          const cr = r.getClientRects()[0] ?? r.getBoundingClientRect();
+          if (
+            cr &&
+            cr.height > 0 &&
+            (lastMeasuredBottom === Number.NEGATIVE_INFINITY ||
+              cr.top >= lastMeasuredBottom - 2)
+          ) {
+            blankRect = cr;
+          }
+        }
+        if (blankRect) {
+          measured.push({
+            bottom: blankRect.bottom,
+            end: line.end,
+            isBlank: true,
+            right: blankRect.right,
+            start: line.start,
+            top: blankRect.top,
+          });
+          lastMeasuredBottom = blankRect.bottom;
+          continue;
+        }
       }
-      measured.push(null);
+    } catch {
+      // Ignore range measurement errors.
     }
-    for (let i = 0; i < lines.length; i += 1) {
-      const m = measured[i];
-      if (m) {
-        if (y >= m.top - 2 && y <= m.bottom + 2) {
-          if (m.isBlank) return { offset: m.start, path: leafPath };
-          if (x >= m.right + 1) return { offset: m.end, path: leafPath };
-          return null;
-        }
-      } else if (lines[i].start === lines[i].end) {
-        let prevIdx = i - 1;
-        while (prevIdx >= 0 && !measured[prevIdx]) prevIdx -= 1;
-        let nextIdx = i + 1;
-        while (nextIdx < measured.length && !measured[nextIdx]) nextIdx += 1;
-        const prevM = prevIdx >= 0 ? measured[prevIdx] : null;
-        const nextM = nextIdx < measured.length ? measured[nextIdx] : null;
-        const gapCount = nextIdx - prevIdx - 1;
-        if (prevM && nextM && gapCount > 0) {
-          const totalGap = nextM.top - prevM.bottom;
-          if (totalGap > 0) {
-            const slotH = totalGap / gapCount;
-            const slotIdx = i - prevIdx - 1;
-            const bandTop = prevM.bottom + slotIdx * slotH;
-            const bandBottom = bandTop + slotH;
-            if (y >= bandTop - 1 && y <= bandBottom + 1) {
-              return { offset: lines[i].start, path: leafPath };
-            }
+    measured.push(null);
+  }
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = measured[i];
+    if (m) {
+      if (y >= m.top - 2 && y <= m.bottom + 2) {
+        if (m.isBlank) return { offset: m.start, path: leafPath };
+        if (x >= m.right + 1) return { offset: m.end, path: leafPath };
+        return null;
+      }
+    } else if (lines[i].start === lines[i].end) {
+      let prevIdx = i - 1;
+      while (prevIdx >= 0 && !measured[prevIdx]) prevIdx -= 1;
+      let nextIdx = i + 1;
+      while (nextIdx < measured.length && !measured[nextIdx]) nextIdx += 1;
+      const prevM = prevIdx >= 0 ? measured[prevIdx] : null;
+      const nextM = nextIdx < measured.length ? measured[nextIdx] : null;
+      const gapCount = nextIdx - prevIdx - 1;
+      if (prevM && nextM && gapCount > 0) {
+        const totalGap = nextM.top - prevM.bottom;
+        if (totalGap > 0) {
+          const slotH = totalGap / gapCount;
+          const slotIdx = i - prevIdx - 1;
+          const bandTop = prevM.bottom + slotIdx * slotH;
+          const bandBottom = bandTop + slotH;
+          if (y >= bandTop - 1 && y <= bandBottom + 1) {
+            return { offset: lines[i].start, path: leafPath };
           }
         }
       }
     }
-    return null;
-  };
+  }
+  return null;
+};
 
 function normalizeInlineBlockChildren(
   ctx: RichDragDropCtx,
@@ -1127,7 +947,7 @@ function normalizeInlineBlockChildren(
       cur &&
       isTextNode(prev) &&
       isTextNode(cur) &&
-      ctx.sameTextMarks(prev, cur)
+      sameTextLeafMarks(prev, cur)
     ) {
       if (cur.text.length > 0) {
         tx.insertText(
@@ -1149,7 +969,7 @@ function normalizeInlineBlockChildren(
     if (
       !child ||
       !isElementNode(child) ||
-      !ctx.isInlineTypeName(child.type, ctx.isSchemaInline)
+      !isInlineTypeName(child.type, ctx.isSchemaInline)
     ) {
       continue;
     }
@@ -1162,110 +982,6 @@ function normalizeInlineBlockChildren(
       tx.insertNodes(blockPath, i, [{ text: '' }], ctx.root);
     }
   }
-}
-
-function handleVoidDragStart(
-  ctx: RichDragDropCtx,
-  event: DragEvent,
-  rawTarget: Node,
-  voidEl: HTMLElement,
-  setDragState: (
-    voidBlockDrag: {
-      readonly boundEpoch: number;
-      readonly boundSession: object;
-      readonly fromIdx: number;
-    } | null
-  ) => void
-): boolean {
-  const voidPath = ctx.resolveVoidElementPath(voidEl);
-  const voidNode = voidPath ? ctx.readNode(voidPath) : null;
-  const isInlineVoidDrag = Boolean(
-    voidPath &&
-    voidPath.length >= 2 &&
-    voidNode &&
-    isElementNode(voidNode) &&
-    ctx.isInlineTypeName(voidNode.type, ctx.isSchemaInline)
-  );
-  if (!isInlineVoidDrag && ctx.isForeignClipboardTarget(rawTarget)) {
-    return true;
-  }
-  if (!voidPath || !voidNode || !isElementNode(voidNode)) return false;
-  const content = [ctx.stripReviewMarks(voidNode)];
-  const roots = ctx.collectReferencedRoots(
-    content,
-    ctx.editor.read.value().roots
-  );
-  const slicePayload = {
-    content,
-    openEnd: 0,
-    openStart: 0,
-    ...(roots ? { roots } : {}),
-  };
-  ctx.writeSliceToClipboardData(event.dataTransfer, slicePayload);
-  const isInlineVoid =
-    voidPath.length >= 2 &&
-    ctx.isInlineTypeName(voidNode.type, ctx.isSchemaInline);
-  const labelPlain =
-    (typeof voidNode.label === 'string' && voidNode.label) ||
-    (typeof voidNode.value === 'string' && voidNode.value) ||
-    (voidEl.textContent ?? '').replaceAll('\uFEFF', '').trim();
-  if (isInlineVoid && labelPlain && event.dataTransfer) {
-    try {
-      event.dataTransfer.setData('text/plain', labelPlain);
-    } catch {
-      // Ignore DataTransfer restrictions.
-    }
-  }
-  try {
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copyMove';
-  } catch {
-    // Ignore environments disallowing effectAllowed writes.
-  }
-  if (
-    voidPath.length === 1 &&
-    !ctx.isInlineTypeName(voidNode.type, ctx.isSchemaInline)
-  ) {
-    const curSession = ctx.editor.getSession();
-    setDragState({
-      boundEpoch: curSession.epoch,
-      boundSession: curSession,
-      fromIdx: voidPath[0],
-    });
-  } else {
-    setDragState(null);
-    if (isInlineVoid) {
-      const voidKey = ctx.editor.read.key(voidNode, ctx.root);
-      const voidTextPt: Point = {
-        offset: 0,
-        path: ctx.findFirstLeafPath(voidNode.children, voidPath),
-      };
-      ctx.editor.tx(
-        (tx) => {
-          ctx.commitCollapsedSelection(tx, voidTextPt);
-        },
-        { merge: false, origin: 'dom:selection', save: false }
-      );
-      const dtHtml = event.dataTransfer?.getData('text/html') ?? '';
-      const dtFrag =
-        event.dataTransfer?.getData('application/x-editor-fragment') ?? null;
-      beginDragSession({
-        dataTransfer: event.dataTransfer,
-        document: ctx.doc,
-        draggedElements: [voidEl],
-        fragment: dtFrag,
-        html: dtHtml,
-        kind: 'inline-void',
-        nodeKeys: voidKey !== null ? [voidKey] : [],
-        plainText:
-          event.dataTransfer?.getData('text/plain') || labelPlain || '',
-        slicePayload,
-        sourceEditable: ctx.editable,
-        sourceEditor: ctx.editor,
-        sourceRoot: ctx.root,
-      });
-    }
-  }
-  return true;
 }
 
 function handleVoidBlockDrop(
@@ -1297,11 +1013,7 @@ function handleVoidBlockDrop(
         ? rawEvent.target
         : null;
   const blockEl = targetNode
-    ? ctx.findEnclosingBlockEl(
-        ctx.editable,
-        targetNode,
-        ctx.getSelectionHintIdx()
-      )
+    ? findEnclosingBlockEl(ctx.editable, targetNode, ctx.getSelectionHintIdx())
     : null;
   if (!blockEl || typeof blockEl.__edBlockIdx !== 'number') return;
   const targetIdx = blockEl.__edBlockIdx;
@@ -1372,7 +1084,7 @@ function handleInlineVoidDrop(
     hitVoidPath.length >= 2 &&
     hitVoidNode &&
     isElementNode(hitVoidNode) &&
-    ctx.isInlineTypeName(hitVoidNode.type, ctx.isSchemaInline)
+    isInlineTypeName(hitVoidNode.type, ctx.isSchemaInline)
   );
   if (!isInlineVoidHit && ctx.isForeignClipboardTarget(rawEvent.target)) {
     endActiveDragSession(ctx.doc);
@@ -1382,22 +1094,20 @@ function handleInlineVoidDrop(
     getRawSession(activeSession.sourceEditor) !== getRawSession(ctx.editor) ||
     isCopyModifierActive(ctx.doc, event);
   const fromKey = activeSession.nodeKeys[0];
-  const fromPath =
+  const source =
     fromKey !== undefined
-      ? ctx.findPathByNodeKeyInRoot(
-          activeSession.sourceEditor,
+      ? activeSession.sourceEditor.read.nodes.get(
           fromKey,
-          activeSession.sourceRoot
+          activeSession.sourceRoot ?? 'main'
         )
-      : null;
-  const fromNode = fromPath
-    ? activeSession.sourceEditor.read.node(fromPath, activeSession.sourceRoot)
-    : (activeSession.slicePayload?.content[0] ?? null);
+      : undefined;
+  const fromPath = source?.[1] ?? null;
+  const fromNode = source?.[0] ?? activeSession.slicePayload?.content[0];
   if (!fromNode || !isElementNode(fromNode)) {
     endActiveDragSession(ctx.doc);
     return;
   }
-  const draggedClone = ctx.stripReviewMarks(fromNode);
+  const draggedClone = stripReviewMarks(fromNode);
 
   // native-override: move or copy dragged inline-void node via model transaction instead of native DOM drop
   event.preventDefault();
@@ -1546,83 +1256,6 @@ function handleInlineVoidDrop(
   ctx.editable.focus({ preventScroll: true });
   ctx.syncSelectionToDOM();
 }
-
-const updateDropCursor: DomRichFeaturesModule['updateDropCursor'] = ({
-  clearDropCursor,
-  clientX,
-  clientY,
-  doc,
-  editable,
-  getAttr,
-  targetEl,
-}) => {
-  if (!targetEl) {
-    clearDropCursor();
-    return;
-  }
-  const targetRect = targetEl.getBoundingClientRect();
-  if (targetRect.width <= 0 || targetRect.height <= 0) {
-    clearDropCursor();
-    return;
-  }
-  const rootRect = editable.getBoundingClientRect();
-  const rawScaleX =
-    editable.offsetWidth > 0 ? rootRect.width / editable.offsetWidth : 1;
-  const rawScaleY =
-    editable.offsetHeight > 0 ? rootRect.height / editable.offsetHeight : 1;
-  const scaleX = Number.isFinite(rawScaleX) && rawScaleX > 0 ? rawScaleX : 1;
-  const scaleY = Number.isFinite(rawScaleY) && rawScaleY > 0 ? rawScaleY : 1;
-  const localX = (value: number) =>
-    (value - rootRect.left) / scaleX +
-    editable.scrollLeft -
-    editable.clientLeft;
-  const localY = (value: number) =>
-    (value - rootRect.top) / scaleY + editable.scrollTop - editable.clientTop;
-  const isInlineVoid = getAttr(targetEl, 'data-editor-inline') === 'true';
-  const thickness = 2 / (isInlineVoid ? scaleX : scaleY);
-  const isBefore = isInlineVoid
-    ? clientX - targetRect.left < targetRect.right - clientX
-    : clientY - targetRect.top < targetRect.bottom - clientY;
-
-  const rect = isInlineVoid
-    ? {
-        height: targetRect.height / scaleY,
-        left:
-          localX(isBefore ? targetRect.left : targetRect.right) - thickness / 2,
-        top: localY(targetRect.top),
-        width: thickness,
-      }
-    : {
-        height: thickness,
-        left: localX(targetRect.left),
-        top:
-          localY(isBefore ? targetRect.top : targetRect.bottom) - thickness / 2,
-        width: targetRect.width / scaleX,
-      };
-
-  let cursor = editable.querySelector<HTMLElement>('[data-editor-drop-cursor]');
-  if (!cursor) {
-    cursor = doc.createElement('span');
-    cursor.setAttribute('aria-hidden', 'true');
-    cursor.setAttribute('contenteditable', 'false');
-    cursor.setAttribute('data-editor-drop-cursor', 'true');
-    cursor.setAttribute('data-editor-root-chrome-ignore', 'true');
-    editable.appendChild(cursor);
-  }
-  Object.assign(cursor.style, {
-    backgroundColor: 'rgb(37, 99, 235)',
-    borderRadius: '2px',
-    display: 'block',
-    height: `${rect.height}px`,
-    left: `${rect.left}px`,
-    margin: '0',
-    pointerEvents: 'none',
-    position: 'absolute',
-    top: `${rect.top}px`,
-    width: `${rect.width}px`,
-    zIndex: '2',
-  });
-};
 
 function findActiveDragScrollContainer(
   doc: Document,
@@ -1941,7 +1574,7 @@ function handleSetRootMemberArrow(
   const memberIdx = liveAnchor.path[0];
   const memberStart = ctx.getMemberEdgePoint(memberIdx, false);
   const memberEnd = ctx.getMemberEdgePoint(memberIdx, true);
-  const collapsed = ctx.comparePoints(liveAnchor, liveFocus) === 0;
+  const collapsed = comparePoints(liveAnchor, liveFocus) === 0;
   const isBackwardKey =
     event.key === 'ArrowUp' ||
     event.key === 'ArrowLeft' ||
@@ -1953,7 +1586,7 @@ function handleSetRootMemberArrow(
   if (
     memberStart &&
     isBackwardKey &&
-    ctx.comparePoints(liveFocus, memberStart) <= 0 &&
+    comparePoints(liveFocus, memberStart) <= 0 &&
     (event.shiftKey || collapsed)
   ) {
     // native-override: clamp backward arrow navigation at isolated member start boundary
@@ -1964,7 +1597,7 @@ function handleSetRootMemberArrow(
   if (
     memberEnd &&
     isForwardKey &&
-    ctx.comparePoints(liveFocus, memberEnd) >= 0 &&
+    comparePoints(liveFocus, memberEnd) >= 0 &&
     (event.shiftKey || collapsed)
   ) {
     // native-override: clamp forward arrow navigation at isolated member end boundary
@@ -2058,7 +1691,6 @@ function handleBottomPaddingPointerUp(
     compLease,
     editable,
     editor,
-    findLastLeafPoint,
     getBlock,
     getDefaultParagraphType,
     getDomSel,
@@ -2202,26 +1834,18 @@ function handleBottomPaddingPointerUp(
 function handleCodeBlockPointerDown(
   ctx: InputPointerDragContext,
   event: Event,
-  mouseEv: MouseEvent,
-  resolveCodeBlockLineClickPointFn: (
-    x: number,
-    y: number,
-    blockIdx: number,
-    blockNode: ElementNode
-  ) => Point | null
+  mouseEv: MouseEvent
 ): boolean {
   const {
     commitCollapsedSelection,
     editable,
     editor,
-    findEnclosingBlockEl,
     foreignSurfaces,
     getBlock,
     getDomSel,
     getSelectionHintIdx,
     inEditable,
     isCodeBlockType,
-    isInsideNestedEditorRoot,
     ps,
     syncSelectionToDOM,
   } = ctx;
@@ -2281,12 +1905,16 @@ function handleCodeBlockPointerDown(
   ) {
     return false;
   }
-  const snappedCodePt = resolveCodeBlockLineClickPointFn(
-    mouseEv.clientX,
-    mouseEv.clientY,
-    codeBlockIdx,
-    codeBlockNode
-  );
+  const snappedCodePt = resolveCodeBlockLineClickPoint({
+    blockIdx: codeBlockIdx,
+    blockNode: codeBlockNode,
+    doc: ctx.doc,
+    getBlock,
+    isCodeBlockType,
+    slotView: ctx.slotView,
+    x: mouseEv.clientX,
+    y: mouseEv.clientY,
+  });
   if (!snappedCodePt) return false;
   ps.pointerDownInEditable = true;
   ps.pendingKeyNavClamp = null;
@@ -2313,21 +1941,15 @@ function handleObjectBlockPointerDown(
   resolveVoidElementPath: (el: HTMLElement) => Path | null
 ): boolean {
   const {
-    ATTR_NODE,
-    ATTR_WIDGET_KEY,
     commitObjectNodeSelection,
     doc,
     editable,
     editor,
-    findEnclosingBlockEl,
     foreignSurfaces,
-    getAttr,
     getBlock,
     getDomSel,
     getSelectionHintIdx,
-    hasAttr,
     inEditable,
-    isInsideNestedEditorRoot,
     isObjectBlock,
     ps,
     readNode,
@@ -2453,13 +2075,9 @@ function handleTrailingInlinePointerDown(
     commitCollapsedSelection,
     editable,
     editor,
-    findEnclosingBlockEl,
-    getAttr,
     getBlock,
     getSelectionHintIdx,
-    isElOrWidgetDom,
     isForeign,
-    isInlineTypeName,
     isSchemaInline,
     ps,
     syncSelectionToDOM,
@@ -2583,12 +2201,9 @@ function extendDragOntoBlockVoid(
     applyClampedSelection,
     doc,
     editable,
-    findEnclosingBlockEl,
-    findFirstLeafPath,
     getBlock,
     getSelectionHintIdx,
     inEditable,
-    isInlineTypeName,
     isSchemaInline,
     isSetRoot,
     isVoidBlock,
@@ -2651,7 +2266,6 @@ function handleDraggableInlineVoidPointerUp(
     commitCollapsedSelection,
     editable,
     editor,
-    findFirstLeafPath,
     ps,
     readNode,
     syncSelectionToDOM,
@@ -2719,19 +2333,15 @@ function handleBeforeInputTranspose(
   let splitOff: number;
   let secondEnd: number;
   if (pt.offset < leaf.text.length) {
-    const backStep = ctx.codePointStep(leaf.text, pt.offset, false);
-    const fwdStep = ctx.codePointStep(leaf.text, pt.offset, true);
+    const backStep = codePointStep(leaf.text, pt.offset, false);
+    const fwdStep = codePointStep(leaf.text, pt.offset, true);
     if (backStep <= 0 || fwdStep <= 0) return;
     firstStart = pt.offset - backStep;
     splitOff = pt.offset;
     secondEnd = pt.offset + fwdStep;
   } else {
-    const secondStep = ctx.codePointStep(leaf.text, pt.offset, false);
-    const firstStep = ctx.codePointStep(
-      leaf.text,
-      pt.offset - secondStep,
-      false
-    );
+    const secondStep = codePointStep(leaf.text, pt.offset, false);
+    const firstStep = codePointStep(leaf.text, pt.offset - secondStep, false);
     if (secondStep <= 0 || firstStep <= 0) return;
     secondEnd = pt.offset;
     splitOff = pt.offset - secondStep;
@@ -2768,7 +2378,7 @@ function handleMacOpenLine(
     if (
       voidBlockPath &&
       voidBlockPath.length === 1 &&
-      !ctx.isInlineTypeName(
+      !isInlineTypeName(
         (ctx.readNode(voidBlockPath) as ElementNode | null)?.type ?? '',
         ctx.isSchemaInline
       )
@@ -2804,9 +2414,7 @@ function handleMacOpenLine(
     ctx.runTx((tx) => {
       const pt = ctx.deleteSelectionInTx(tx, sel, 'replace');
       tx.splitNode(pt.path, pt.offset, undefined, ctx.root);
-      const nextBlockPath = ctx.nextSiblingPath(
-        ctx.resolveBlockPathForPoint(pt)
-      );
+      const nextBlockPath = nextSiblingPath(ctx.resolveBlockPathForPoint(pt));
       const nextBlock = getNodeAtDoc(tx.getValue(), nextBlockPath, ctx.root);
       if (
         nextBlock &&
@@ -2899,8 +2507,8 @@ function handleBidiHomeEnd(
           domSel.focusNode !== beforeNode ||
           domSel.focusOffset !== beforeOffset ||
           !activeSel ||
-          ctx.comparePoints(activeSel.anchor, nextAnchor) !== 0 ||
-          ctx.comparePoints(activeSel.focus, nextFocus) !== 0
+          comparePoints(activeSel.anchor, nextAnchor) !== 0 ||
+          comparePoints(activeSel.focus, nextFocus) !== 0
         ) {
           ctx.editor.tx(
             (tx) => {
@@ -2929,14 +2537,10 @@ function handleRichShiftArrowKeyDown(
   sel: { readonly anchor: Point; readonly focus: Point }
 ): { readonly handled: boolean; readonly nextFocus: Point | null } {
   const {
-    comparePoints,
     doc,
     editor,
     findEnclosingVoidPath,
-    findFirstLeafPath,
-    findLastLeafPoint,
     getBlock,
-    isInlineTypeName,
     isPathInsideHiddenSkipBoundary,
     isSchemaInline,
     isSetRoot,
@@ -3228,21 +2832,16 @@ function handleRichArrowKeyDown(
   const {
     commitCollapsedSelection,
     commitObjectNodeSelection,
-    comparePoints,
     doc,
     editable,
     editor,
     findEnclosingVoidPath,
-    findFirstLeafPath,
-    findLastLeafPoint,
     getActiveSelection,
     getBlock,
-    isInlineTypeName,
     isObjectBlock,
     isSchemaInline,
     isSetRoot,
     isVoidBlock,
-    nextSiblingPath,
     readNode,
     resolveBlockPathForPoint,
     root,
@@ -3909,13 +3508,7 @@ function serializeCopyPlainText(
   allRoots: Readonly<Record<string, readonly Descendant[]>> | undefined,
   activeRootName: string = ctx.root ?? 'main'
 ): string {
-  const {
-    editor,
-    isInlineTypeName,
-    isSchemaInline,
-    isTableGridNode,
-    isTableRowNode,
-  } = ctx;
+  const { editor, isSchemaInline, isTableGridNode, isTableRowNode } = ctx;
   type PlainTextEncodeCtx = {
     readonly document: {
       readonly children: readonly Descendant[];
@@ -4149,13 +3742,7 @@ function extractCoverageFilteredCopySlice(
     allRoots: Readonly<Record<string, readonly Descendant[]>> | undefined
   ) => Record<string, readonly Descendant[]> | undefined
 ) {
-  const {
-    editor,
-    findFirstLeafPath,
-    findLastLeafPoint,
-    slotView,
-    stripReviewMarks,
-  } = ctx;
+  const { editor, slotView } = ctx;
   const isExcludedCoverageBlock = (blockIdx: number): boolean => {
     const blockEl = slotView.getBlockElement(blockIdx);
     if (!blockEl) return false;
@@ -4341,7 +3928,6 @@ function applyParsedHtmlSlice(
     doc,
     editor,
     getDefaultParagraphType,
-    isInlineTypeName,
     isSchemaInline,
     root,
     runCmdMw,
@@ -4586,18 +4172,8 @@ const deleteSelectedRangeRich: DomRichFeaturesModule['deleteSelectedRangeRich'] 
     isSuggesting,
     helpers
   ) => {
-    const {
-      canJoinElements,
-      comparePoints,
-      findFirstLeafPath,
-      findLastLeafPoint,
-      isInlineTypeName,
-      sameTextLeafMarks,
-    } = helpers;
-    let [from, to] =
-      comparePoints(sel.anchor, sel.focus) <= 0
-        ? [sel.anchor, sel.focus]
-        : [sel.focus, sel.anchor];
+    const { canJoinElements } = helpers;
+    let [from, to] = orderedSelectionPoints(sel);
     const getCurNode = (path: Path) => getNodeAtDoc(tx.getValue(), path, root);
     const isVoidBranch = (node: Descendant | null): boolean =>
       Boolean(node && isElementNode(node) && isVoidPred?.(node.type) === true);
@@ -5074,7 +4650,7 @@ const deleteSelectedRangeRich: DomRichFeaturesModule['deleteSelectedRangeRich'] 
   };
 
 const resolveCoverageBoundaryDomPoint: DomRichFeaturesModule['resolveCoverageBoundaryDomPoint'] =
-  (editable, node, resolveElementChain, findFirstLeafPath) => {
+  (editable, node, resolveElementChain) => {
     const boundaryStartEl =
       node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
     const coverageBoundaryEl = boundaryStartEl?.closest<HTMLElement>(
@@ -5344,9 +4920,7 @@ const findInlineLinkEndExit: DomRichFeaturesModule['findInlineLinkEndExit'] = (
   docVal,
   pt,
   root,
-  isInlineTypeName,
-  isSchemaInline,
-  findLastLeafPoint
+  isSchemaInline
 ) => {
   if (
     !editor.kit.pluginsByKey.has('link') &&
@@ -5385,9 +4959,7 @@ const insertTextExitingInlineLink: DomRichFeaturesModule['insertTextExitingInlin
       tx.getValue(),
       pt,
       params.root,
-      params.isInlineTypeName,
-      params.isSchemaInline,
-      params.findLastLeafPoint
+      params.isSchemaInline
     );
     if (!exit) return null;
     const nextSib = getNodeAtDoc(
@@ -5604,10 +5176,7 @@ const handleRichCharDeletePre: DomRichFeaturesModule['handleRichCharDeletePre'] 
   (ctx, activeSel, origin) => {
     const {
       commitCollapsedSelection,
-      comparePoints,
       editor,
-      findFirstLeafPath,
-      findLastLeafPoint,
       isTableCellNode,
       isTableGridNode,
       isTableRowNode,
@@ -5688,10 +5257,7 @@ const handleRichCharDeleteJoin: DomRichFeaturesModule['handleRichCharDeleteJoin'
     const {
       commitCollapsedSelection,
       editor,
-      findFirstLeafPath,
-      findLastLeafPoint,
       isCodeBlockType,
-      isInlineTypeName,
       isIsolatingBlock,
       isSchemaInline,
       isTableCellNode,
@@ -5700,8 +5266,6 @@ const handleRichCharDeleteJoin: DomRichFeaturesModule['handleRichCharDeleteJoin'
       isVoidBlock,
       root,
       runTx,
-      sameTextMarks,
-      stripReviewMarks,
     } = ctx;
     const {
       canJoin,
@@ -5767,7 +5331,7 @@ const handleRichCharDeleteJoin: DomRichFeaturesModule['handleRichCharDeleteJoin'
                 lastTargetChild &&
                 isTextNode(lastTargetChild) &&
                 isTextNode(rightChildren[0]) &&
-                sameTextMarks(lastTargetChild, rightChildren[0])
+                sameTextLeafMarks(lastTargetChild, rightChildren[0])
               ) {
                 if (rightChildren[0].text.length > 0) {
                   tx.insertText(
@@ -5907,15 +5471,10 @@ const handleRichSelectionChangeClamps: DomRichFeaturesModule['handleRichSelectio
   (ctx, params) => {
     const {
       applyClampedSelection,
-      comparePoints,
       editable,
       editor,
-      findEnclosingBlockEl,
-      findFirstLeafPath,
       getBlock,
       getMemberEdgePoint,
-      isInlineTypeName,
-      isInsideNestedEditorRoot,
       isSchemaInline,
       isSetRoot,
       isVoidBlock,
@@ -6136,7 +5695,7 @@ const mergeCompositionStartHistory: DomRichFeaturesModule['mergeCompositionStart
   };
 
 const relocateCompositionSelection: DomRichFeaturesModule['relocateCompositionSelection'] =
-  (commit, nextSel, root, findFirstLeafPath, findLastLeafPoint) => {
+  (commit, nextSel, root) => {
     const afterDoc = commit.after;
     const rootChildren = root
       ? afterDoc.roots && Object.hasOwn(afterDoc.roots, root)
@@ -6185,7 +5744,6 @@ const relocateDraggedTextRich: DomRichFeaturesModule['relocateDraggedTextRich'] 
   (ctx, from, to, dropPt, draggedSlice, movedText) => {
     const {
       commitCollapsedSelection,
-      comparePoints,
       deleteSelectionInTx,
       resolveBlockPathForPoint,
       root,
@@ -6423,7 +5981,7 @@ const resetWholeRootAfterDelete: DomRichFeaturesModule['resetWholeRootAfterDelet
         params.isTableGridNode(top) ||
         top.children.length !== 1 ||
         !isElementNode(top.children[0]) ||
-        params.isInlineTypeName(top.children[0].type, params.isSchemaInline) ||
+        isInlineTypeName(top.children[0].type, params.isSchemaInline) ||
         params.isVoidBlock(top.children[0])
       ) {
         break;
@@ -6514,8 +6072,6 @@ const splitObjectBlockOnEnter: DomRichFeaturesModule['splitObjectBlockOnEnter'] 
 const ATTR_DECORATED_CONTENT_R = 'data-editor-decorated-content';
 const ATTR_LEAF_SLICE_R = 'data-editor-leaf-slice';
 const ATTR_LEAF_REL_PATH_R = 'data-editor-leaf-rel-path';
-const ATTR_DECORATION_WIDGET_R = 'data-editor-decoration-widget';
-const ATTR_DECORATION_REPLACE_R = 'data-editor-decoration-replace';
 
 function parseSliceRangeR(
   raw: string | null
@@ -6648,7 +6204,7 @@ const resolveDecoratedDOMPoint: DomRichFeaturesModule['resolveDecoratedDOMPoint'
       }
     }
     const replaceEl = startEl.closest<HTMLElement>(
-      `[${ATTR_DECORATION_REPLACE_R}="true"]`
+      `[${ATTR_DECORATION_REPLACE}="true"]`
     );
     if (replaceEl && decoratedRoot.contains(replaceEl)) {
       const rStart = Number(
@@ -6666,7 +6222,7 @@ const resolveDecoratedDOMPoint: DomRichFeaturesModule['resolveDecoratedDOMPoint'
       }
     }
     const widgetEl = startEl.closest<HTMLElement>(
-      `[${ATTR_DECORATION_WIDGET_R}="true"]`
+      `[${ATTR_DECORATION_WIDGET}="true"]`
     );
     if (widgetEl && decoratedRoot.contains(widgetEl)) {
       const wOff = Number(
@@ -6866,8 +6422,6 @@ const resolveCaretPointFromCoordsRich: DomRichFeaturesModule['resolveCaretPointF
       doc,
       editable,
       editor,
-      findFirstLeafPath,
-      findLastLeafPoint,
       fromDOMPoint,
       getBlock,
       getSelectionHintIdx,
@@ -6996,7 +6550,7 @@ const insertDroppedRichPayload: DomRichFeaturesModule['insertDroppedRichPayload'
         .map((line) => line.trim())
         .find((line) => line.length > 0 && !line.startsWith('#')) ?? '';
     const droppedUrl =
-      ctx.extractSingleUrlMatchingHtml(html, text) ??
+      extractSingleUrlMatchingHtml(ctx.doc, html, text) ??
       (uriListUrl && /^https?:\/\/\S+$/i.test(uriListUrl) ? uriListUrl : null);
     if (droppedUrl && ctx.runInputRules(dropPt, 'paste', droppedUrl)) {
       ctx.editable.focus({ preventScroll: true });
@@ -7104,8 +6658,9 @@ const probeDomLineStartForBackwardDelete: DomRichFeaturesModule['probeDomLineSta
         );
         if (
           cand &&
-          ctx.isPathInsidePrefix(cand.path, blockPath) &&
-          ctx.comparePoints(cand, pt) < 0
+          cand.path.length >= blockPath.length &&
+          blockPath.every((part, idx) => cand.path[idx] === part) &&
+          comparePoints(cand, pt) < 0
         ) {
           lineStartPt =
             pathEquals(cand.path, pt.path) && cand.offset < softLineStartInLeaf
@@ -7162,10 +6717,10 @@ const handleWordAndParagraphArrowKeyDown: DomRichFeaturesModule['handleWordAndPa
     const basePt =
       !event.shiftKey && !isCollapsed
         ? isForward
-          ? ctx.comparePoints(sel.anchor, sel.focus) >= 0
+          ? comparePoints(sel.anchor, sel.focus) >= 0
             ? sel.anchor
             : sel.focus
-          : ctx.comparePoints(sel.anchor, sel.focus) <= 0
+          : comparePoints(sel.anchor, sel.focus) <= 0
             ? sel.anchor
             : sel.focus
         : sel.focus;
@@ -7267,32 +6822,32 @@ const handleWordAndParagraphArrowKeyDown: DomRichFeaturesModule['handleWordAndPa
               ? {
                   offset: 0,
                   path: isElementNode(adjBlock)
-                    ? ctx.findFirstLeafPath(adjBlock.children, [adjIdx])
+                    ? findFirstLeafPath(adjBlock.children, [adjIdx])
                     : [adjIdx],
                 }
-              : ctx.findLastLeafPoint(adjBlock, [adjIdx]);
+              : findLastLeafPoint(adjBlock, [adjIdx]);
           }
         }
       }
     } else {
       const edgePt: Point = isForward
-        ? ctx.findLastLeafPoint(blockNode, blockPath)
+        ? findLastLeafPoint(blockNode, blockPath)
         : {
             offset: 0,
-            path: ctx.findFirstLeafPath(blockNode.children, blockPath),
+            path: findFirstLeafPath(blockNode.children, blockPath),
           };
-      if (ctx.comparePoints(basePt, edgePt) !== 0) {
+      if (comparePoints(basePt, edgePt) !== 0) {
         nextFocus = edgePt;
       } else if (!ctx.isSetRoot()) {
         const adjIdx = (basePt.path[0] ?? 0) + (isForward ? 1 : -1);
         const adjBlock = adjIdx >= 0 ? ctx.getBlock(adjIdx) : null;
         if (!ctx.findEnclosingTableCellPath(basePt.path) && adjBlock) {
           nextFocus = isForward
-            ? ctx.findLastLeafPoint(adjBlock, [adjIdx])
+            ? findLastLeafPoint(adjBlock, [adjIdx])
             : {
                 offset: 0,
                 path: isElementNode(adjBlock)
-                  ? ctx.findFirstLeafPath(adjBlock.children, [adjIdx])
+                  ? findFirstLeafPath(adjBlock.children, [adjIdx])
                   : [adjIdx],
               };
         }
@@ -7478,18 +7033,6 @@ const getStrippedMarksAtLeafEnd: DomRichFeaturesModule['getStrippedMarksAtLeafEn
     return { hadNonInclusive, keptMarks };
   };
 
-const sameTextLeafMarksRich = (a: TextNode, b: TextNode): boolean => {
-  const keysA = Object.keys(a).filter(
-    (k) => k !== 'text' && a[k] !== undefined && a[k] !== false
-  );
-  const keysB = Object.keys(b).filter(
-    (k) => k !== 'text' && b[k] !== undefined && b[k] !== false
-  );
-  return (
-    keysA.length === keysB.length && keysA.every((k) => Object.is(a[k], b[k]))
-  );
-};
-
 const insertNonInclusiveLeafEndSplit: DomRichFeaturesModule['insertNonInclusiveLeafEndSplit'] =
   (tx, editor, pt, text, root, commitCollapsedSelection) => {
     const leaf = getNodeAtDoc(tx.getValue(), pt.path, root);
@@ -7514,7 +7057,7 @@ const insertNonInclusiveLeafEndSplit: DomRichFeaturesModule['insertNonInclusiveL
     if (
       nextSib &&
       isTextNode(nextSib) &&
-      sameTextLeafMarksRich(nextSib, probeLeaf)
+      sameTextLeafMarks(nextSib, probeLeaf)
     ) {
       tx.insertText(nextLeafPath, 0, text, root);
     } else {
@@ -7525,19 +7068,77 @@ const insertNonInclusiveLeafEndSplit: DomRichFeaturesModule['insertNonInclusiveL
     return caretAfter;
   };
 
+const isCrossCellSelection = (
+  ctx: Pick<InputKeydownAdvancedContext, 'findEnclosingTableCellPath'>,
+  sel: TextSelection | null
+): boolean => {
+  if (!sel || isCollapsedSelection(sel)) return false;
+  const aCell = ctx.findEnclosingTableCellPath(sel.anchor.path);
+  const fCell = ctx.findEnclosingTableCellPath(sel.focus.path);
+  if (!aCell && !fCell) return false;
+  return !(aCell && fCell && pathEquals(aCell, fCell));
+};
+const removeInlineAndMergeSiblings = (
+  { root }: Pick<InputKeydownAdvancedContext, 'root'>,
+  tx: Transaction,
+  enclosingPath: Path,
+  inlineIdx: number,
+  fallbackPt: Point,
+  fallbackFirstLeaf = false
+): Point => {
+  tx.removeNodes(enclosingPath, inlineIdx, 1, root);
+  const afterBlock = getNodeAtDoc(tx.getValue(), enclosingPath, root);
+  if (afterBlock && isElementNode(afterBlock)) {
+    const prevIdx = inlineIdx - 1;
+    const prevSib = prevIdx >= 0 ? afterBlock.children[prevIdx] : undefined;
+    const nextSib = afterBlock.children[inlineIdx];
+    if (
+      prevSib &&
+      nextSib &&
+      isTextNode(prevSib) &&
+      isTextNode(nextSib) &&
+      sameTextLeafMarks(prevSib, nextSib)
+    ) {
+      const mergeOff = prevSib.text.length;
+      if (nextSib.text.length > 0) {
+        tx.insertText(
+          [...enclosingPath, prevIdx],
+          mergeOff,
+          nextSib.text,
+          root
+        );
+      }
+      tx.removeNodes(enclosingPath, inlineIdx, 1, root);
+      return { offset: mergeOff, path: [...enclosingPath, prevIdx] };
+    }
+    if (prevSib && isTextNode(prevSib)) {
+      return {
+        offset: prevSib.text.length,
+        path: [...enclosingPath, prevIdx],
+      };
+    }
+    if (nextSib && isTextNode(nextSib)) {
+      return { offset: 0, path: [...enclosingPath, inlineIdx] };
+    }
+    if (fallbackFirstLeaf) {
+      return {
+        offset: 0,
+        path: findFirstLeafPath(afterBlock.children, enclosingPath),
+      };
+    }
+  }
+  return fallbackPt;
+};
+
 const handleRichCharDeleteBoundary: DomRichFeaturesModule['handleRichCharDeleteBoundary'] =
   (ctx, { forward, origin, parentNode, parentPath, pt }) => {
     const {
-      codePointStep,
       commitCollapsedSelection,
       commitObjectNodeSelection,
       deleteTextTx,
       deleteVoidPaths,
       editor,
-      findFirstLeafPath,
-      findLastLeafPoint,
       hasHiddenCoverageBoundary,
-      isInlineTypeName,
       isIsolatingBlock,
       isObjectBlock,
       isReadOnlyElement,
@@ -7547,7 +7148,6 @@ const handleRichCharDeleteBoundary: DomRichFeaturesModule['handleRichCharDeleteB
       isTableRowNode,
       isVoidBlock,
       readNode,
-      removeInlineAndMergeSiblings,
       root,
       runTx,
       syncSelectionToDOM,
@@ -7571,7 +7171,7 @@ const handleRichCharDeleteBoundary: DomRichFeaturesModule['handleRichCharDeleteB
       runTx((tx: Transaction) => {
         commitCollapsedSelection(
           tx,
-          removeInlineAndMergeSiblings(tx, enclosingPath, inlineIdx, {
+          removeInlineAndMergeSiblings(ctx, tx, enclosingPath, inlineIdx, {
             offset: 0,
             path: [...enclosingPath, inlineIdx],
           })
@@ -7618,6 +7218,7 @@ const handleRichCharDeleteBoundary: DomRichFeaturesModule['handleRichCharDeleteB
             commitCollapsedSelection(
               tx,
               removeInlineAndMergeSiblings(
+                ctx,
                 tx,
                 containerPath,
                 sibIdx,
@@ -7822,7 +7423,8 @@ const handleRichSelectionChangePre: DomRichFeaturesModule['handleRichSelectionCh
         const rawSelRoot = (rawMarqueeSel as { readonly root?: string }).root;
         if (
           (rawSelRoot === 'main' ? undefined : rawSelRoot) === root &&
-          domSel
+          domSel &&
+          (inEditable(domSel.anchorNode) || inEditable(domSel.focusNode))
         ) {
           ps.suppressSelectionSync = true;
           try {
@@ -7865,16 +7467,7 @@ const handleRichSelectionChangePre: DomRichFeaturesModule['handleRichSelectionCh
 
 const trackCompositionCommit: DomRichFeaturesModule['trackCompositionCommit'] =
   (ctx, commit, compSelection) => {
-    const {
-      compLease,
-      findFirstLeafPath,
-      findLastLeafPoint,
-      mapPoint,
-      readPointRoot,
-      root,
-      slotView,
-      withRoot,
-    } = ctx;
+    const { compLease, root, slotView, withRoot } = ctx;
     const isRemoteCommit =
       commit.meta.origin === 'remote' ||
       commit.meta.origin === 'sync:remote' ||
@@ -7935,13 +7528,7 @@ const trackCompositionCommit: DomRichFeaturesModule['trackCompositionCommit'] =
           };
           continue;
         }
-        const relocated = relocateCompositionSelection(
-          commit,
-          nextSel,
-          root,
-          findFirstLeafPath,
-          findLastLeafPoint
-        );
+        const relocated = relocateCompositionSelection(commit, nextSel, root);
         nextSel = relocated
           ? {
               anchor: withRoot(relocated),
@@ -7974,6 +7561,11 @@ const trackCompositionCommit: DomRichFeaturesModule['trackCompositionCommit'] =
     return nextSel;
   };
 
+const isElOrWidgetDom = (el: Element): boolean =>
+  isElDom(el) ||
+  hasAttr(el, ATTR_WIDGET_KEY) ||
+  getAttr(el, 'data-editor-widget') === 'element' ||
+  getAttr(el, 'data-editor-hidden-slot') === 'true';
 const fromDOMPointRich: DomRichFeaturesModule['fromDOMPointRich'] = (
   editable,
   getBlock,
@@ -7982,21 +7574,7 @@ const fromDOMPointRich: DomRichFeaturesModule['fromDOMPointRich'] = (
   hintIdx,
   h
 ) => {
-  const {
-    ATTR_NODE,
-    ATTR_WIDGET_CONTENT,
-    ATTR_WIDGET_KEY,
-    ATTR_WIDGET_PORTAL,
-    findEnclosingBlockEl,
-    findFirstLeafPath,
-    findLastLeafPoint,
-    fromDOMPoint,
-    getAttr,
-    hasAttr,
-    isElOrWidgetDom,
-    isReparentedCellContent,
-    isSelfHostWrapper,
-  } = h;
+  const { fromDOMPoint } = h;
   const decoratedPt = resolveDecoratedDOMPoint(editable, node, offset);
   if (decoratedPt) return decoratedPt;
   const blockEl = findEnclosingBlockEl(editable, node, hintIdx);
@@ -8067,10 +7645,8 @@ const fromDOMPointRich: DomRichFeaturesModule['fromDOMPointRich'] = (
         for (const ch of parent.children as unknown as Iterable<HTMLElement>) {
           if (
             hasAttr(ch, ATTR_WIDGET_PORTAL) ||
-            hasAttr(ch, 'data-foreign-surface') ||
             hasAttr(ch, 'data-editor-root') ||
-            hasAttr(ch, 'data-editor-decoration-widget') ||
-            hasAttr(ch, 'data-editor-decoration-replace')
+            isDecorationChrome(ch)
           ) {
             continue;
           }
@@ -8155,7 +7731,7 @@ const fromDOMPointRich: DomRichFeaturesModule['fromDOMPointRich'] = (
     if (!direct) return 0;
     let count = 0;
     for (let sib = direct.previousSibling; sib; sib = sib.previousSibling) {
-      if (sib.nodeType === 1 && isElOrWidgetDom(sib)) {
+      if (sib.nodeType === 1 && isElOrWidgetDom(sib as Element)) {
         count += 1;
       }
     }
@@ -8165,8 +7741,7 @@ const fromDOMPointRich: DomRichFeaturesModule['fromDOMPointRich'] = (
   const covPt = resolveCoverageBoundaryDomPoint(
     editable,
     node,
-    resolveElementChain,
-    findFirstLeafPath
+    resolveElementChain
   );
   if (covPt) return covPt;
 
@@ -8281,7 +7856,7 @@ const fromDOMPointRich: DomRichFeaturesModule['fromDOMPointRich'] = (
       const limit = Math.min(childOffset, kids.length);
       for (let i = 0; i < limit; i += 1) {
         const kid = kids[i];
-        if (kid.nodeType === 1 && isElOrWidgetDom(kid)) {
+        if (kid.nodeType === 1 && isElOrWidgetDom(kid as Element)) {
           elemBefore += 1;
         }
       }
@@ -8340,9 +7915,9 @@ const fromDOMPointRich: DomRichFeaturesModule['fromDOMPointRich'] = (
         }
         if (
           prev?.nodeType === 1 &&
-          isElOrWidgetDom(prev) &&
+          isElOrWidgetDom(prev as Element) &&
           at.nodeType === 1 &&
-          isElOrWidgetDom(at)
+          isElOrWidgetDom(at as Element)
         ) {
           const betweenInlines = resolveContainerBoundaryAfterInline(offset);
           if (betweenInlines) return betweenInlines;
@@ -8350,9 +7925,7 @@ const fromDOMPointRich: DomRichFeaturesModule['fromDOMPointRich'] = (
         if (
           at.nodeType === 1 &&
           (at as HTMLElement).tagName !== 'BR' &&
-          !hasAttr(at, 'data-foreign-surface') &&
-          !hasAttr(at, 'data-editor-decoration-widget') &&
-          !hasAttr(at, 'data-editor-decoration-replace')
+          !isDecorationChrome(at as Element)
         ) {
           return recurse(at, 0);
         }
@@ -8383,26 +7956,72 @@ const fromDOMPointRich: DomRichFeaturesModule['fromDOMPointRich'] = (
   };
 };
 
+function collectDomTextSegments(container: HTMLElement): globalThis.Text[][] {
+  const segments: globalThis.Text[][] = [[]];
+  const visit = (parent: HTMLElement) => {
+    for (const child of parent.childNodes as unknown as Iterable<Node>) {
+      if (child.nodeType === 3) {
+        segments.at(-1)?.push(child as globalThis.Text);
+      } else if (child.nodeType === 1) {
+        const el = child as HTMLElement;
+        if (
+          hasAttr(el, ATTR_WIDGET_PORTAL) ||
+          hasAttr(el, 'data-editor-root') ||
+          isDecorationChrome(el)
+        ) {
+          continue;
+        }
+        if (isReparentedCellContent(el)) {
+          visit(el);
+          continue;
+        }
+        if (isEditorElementHost(el)) {
+          segments.push([]);
+          continue;
+        }
+        if (getAttr(el, 'data-editor-void') === 'true') {
+          continue;
+        }
+        const currentSeg = segments.at(-1);
+        if (currentSeg) {
+          collectTextNodesInSubtree(el, currentSeg);
+        }
+      }
+    }
+  };
+  visit(container);
+  return segments;
+}
+
+function walkTextNodesToOffset(
+  nodes: readonly globalThis.Text[],
+  charOffset: number,
+  preferBeforeBoundary: boolean
+): readonly [Node, number] | null {
+  let rem = charOffset;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const candidate = nodes[i];
+    if (
+      rem < candidate.data.length ||
+      (rem === candidate.data.length &&
+        (i === nodes.length - 1 || preferBeforeBoundary))
+    ) {
+      return [candidate, Math.max(0, rem)];
+    }
+    rem -= candidate.data.length;
+  }
+  const last = nodes.at(-1);
+  return last ? [last, last.data.length] : null;
+}
+
 const toDOMPointRich: DomRichFeaturesModule['toDOMPointRich'] = (
   blockEl,
   blockModel,
   relPath,
   offset,
   preferAfterBoundary,
-  h
+  descendDomPath
 ) => {
-  const {
-    ATTR_DECORATED_BLOCK,
-    ATTR_LEAF_SLICE,
-    collectDomTextSegments,
-    collectTextNodesInSubtree,
-    descendDomPath,
-    getDirectEditorElements,
-    hasAttr,
-    resolveLeafTextNode,
-    resolveTextHostPoint,
-    walkTextNodesToOffset,
-  } = h;
   const isDecoratedBlock = hasAttr(blockEl, ATTR_DECORATED_BLOCK);
   if (isDecoratedBlock) {
     const decoratedRoot = findDecoratedContentContainer(blockEl);
@@ -8591,43 +8210,7 @@ const toDOMPointRich: DomRichFeaturesModule['toDOMPointRich'] = (
       }
     }
   }
-  const directTextHost = finalContainer.querySelector<HTMLElement>(
-    ':scope > [data-editor-node="text"]'
-  );
-  if (directTextHost) {
-    const hit = resolveTextHostPoint(
-      directTextHost,
-      offset,
-      true,
-      finalContainer
-    );
-    if (hit) return hit;
-  }
-  const fallbackTexts: globalThis.Text[] = [];
-  collectTextNodesInSubtree(finalContainer, fallbackTexts, true);
-  if (fallbackTexts.length > 0) {
-    const tn = offset === 0 ? fallbackTexts[0] : fallbackTexts.at(-1);
-    if (tn) {
-      if (
-        tn.parentElement &&
-        hasAttr(tn.parentElement, 'data-editor-zero-width') &&
-        tn.data.length > 0
-      ) {
-        return [tn, 1];
-      }
-      return [tn, Math.max(0, Math.min(offset, tn.data.length))];
-    }
-  }
-  const fallbackBr = finalContainer.querySelector('br');
-  if (
-    fallbackBr &&
-    !fallbackBr.closest(
-      '[data-editor-root], [data-foreign-surface], [data-editor-void="true"]'
-    )
-  ) {
-    return [fallbackBr, 0];
-  }
-  return [finalContainer, offset === 0 ? 0 : finalContainer.childNodes.length];
+  return resolveContainerPoint(finalContainer, offset);
 };
 
 const deleteRangeTxRich: DomRichFeaturesModule['deleteRangeTxRich'] = (
@@ -8638,25 +8221,18 @@ const deleteRangeTxRich: DomRichFeaturesModule['deleteRangeTxRich'] = (
   const {
     cleanupEmptiedLeaf,
     commitCollapsedSelection,
-    comparePoints,
     deleteSelectionInTx,
-    findFirstLeafPath,
-    findLastLeafPoint,
     getDefaultParagraphType,
-    isCrossCellSelection,
-    isInlineTypeName,
     isReadOnlyElement,
     isSchemaInline,
     isTableGridNode,
     isVoidBlock,
-    pathCompare,
-    removeInlineAndMergeSiblings,
     root,
     runTx,
     setCachedDomSel,
     syncSelectionToDOM,
   } = ctx;
-  const wasCrossCell = isCrossCellSelection(sel);
+  const wasCrossCell = isCrossCellSelection(ctx, sel);
   runTx((tx: Transaction) => {
     const valBefore = tx.getValue();
     const rootNodesBefore = root
@@ -8682,9 +8258,9 @@ const deleteRangeTxRich: DomRichFeaturesModule['deleteRangeTxRich'] = (
           lastTopIdx,
         ]);
         if (
-          pathCompare(fromPt.path, firstPath) === 0 &&
+          pathEquals(fromPt.path, firstPath) &&
           fromPt.offset === 0 &&
-          pathCompare(toPt.path, lastPt.path) === 0 &&
+          pathEquals(toPt.path, lastPt.path) &&
           toPt.offset >= lastPt.offset
         ) {
           wasWholeRoot = true;
@@ -8705,6 +8281,7 @@ const deleteRangeTxRich: DomRichFeaturesModule['deleteRangeTxRich'] = (
         parentNode.children.every((c) => isTextNode(c) && c.text.length === 0)
       ) {
         nextPt = removeInlineAndMergeSiblings(
+          ctx,
           tx,
           parentPath.slice(0, -1),
           parentPath.at(-1) ?? 0,
@@ -8719,7 +8296,6 @@ const deleteRangeTxRich: DomRichFeaturesModule['deleteRangeTxRich'] = (
     if (wasWholeRoot) {
       const res = resetWholeRootAfterDelete(tx, root, {
         getDefaultParagraphType,
-        isInlineTypeName,
         isSchemaInline,
         isTableGridNode,
         isVoidBlock,
@@ -8750,8 +8326,6 @@ const handleRichCompositionStart: DomRichFeaturesModule['handleRichCompositionSt
       commitCollapsedSelection,
       deleteSelectionInTx,
       getActiveSelection,
-      hasEqualTextMarks,
-      isCollapsedSelection,
       ps,
       root,
       runTx,
@@ -8783,7 +8357,7 @@ const handleRichCompositionStart: DomRichFeaturesModule['handleRichCompositionSt
             nextLeaf &&
             isTextNode(curLeaf) &&
             isTextNode(nextLeaf) &&
-            hasEqualTextMarks(curLeaf, nextLeaf)
+            sameTextLeafMarks(curLeaf, nextLeaf)
           ) {
             if (nextLeaf.text.length > 0) {
               tx.insertText(pt.path, curLeaf.text.length, nextLeaf.text, root);
@@ -8850,7 +8424,6 @@ const handleRichCompositionEnd: DomRichFeaturesModule['handleRichCompositionEnd'
   (ctx, rawEvent) => {
     const {
       commitInsertText,
-      comparePoints,
       deleteSelectionInTx,
       editor,
       getActiveSelection,
@@ -8859,7 +8432,6 @@ const handleRichCompositionEnd: DomRichFeaturesModule['handleRichCompositionEnd'
       getExplicitStoredMarks,
       hasCmdMw,
       insertTextWithStoredMarks,
-      isCollapsedSelection,
       maybeScrollForSoftKeyboard,
       resyncBlock,
       runCmdMwInTx,
@@ -9055,7 +8627,7 @@ const focusDomHostRich: DomRichFeaturesModule['focusDomHostRich'] = (
       ) ?? mountedViewEntry;
   } else {
     if (preFocusSel) {
-      const rawSelRoot = SelectionApi.root(preFocusSel);
+      const rawSelRoot = resolveSelectionRoot(preFocusSel);
       const selRoot = normalizeTargetRoot(rawSelRoot);
       if (selRoot !== root) {
         targetView =
@@ -9252,7 +8824,6 @@ const handleNonTextSyncSelectionRich: DomRichFeaturesModule['handleNonTextSyncSe
       getEditableActiveElement,
       getNodeSelectionFocus,
       inEditable,
-      isInsideNestedEditorRoot,
       ps,
       resolveNodeSelectionFocusTarget,
       root,
@@ -9322,7 +8893,7 @@ const handleNonTextSyncSelectionRich: DomRichFeaturesModule['handleNonTextSyncSe
           focusTarget.isConnected &&
           activeEl !== focusTarget &&
           !hasExternalFocus &&
-          !ctx.hasActiveDragSession(doc) &&
+          !readActiveDragSession(doc) &&
           !gridFocusBlocked
         ) {
           setLastInteractedEditable(editable);
@@ -9341,10 +8912,8 @@ const handleOnInputFallbackRich: DomRichFeaturesModule['handleOnInputFallbackRic
       clearNonTextDomSelection,
       commitCollapsedSelection,
       compLease,
-      computeTextDiff,
       editable,
       editor,
-      findEnclosingBlockEl,
       findEnclosingVoidPath,
       getActiveSelection,
       getActiveTextPoint,
@@ -9354,12 +8923,10 @@ const handleOnInputFallbackRich: DomRichFeaturesModule['handleOnInputFallbackRic
       getSelectionHintIdx,
       hasCmdMw,
       inEditable,
-      isCollapsedSelection,
       isForeign,
       isPointOrSelectionReadOnly,
       isSessionBound,
       maybeScrollForSoftKeyboard,
-      repairRejectedInputDom,
       resyncBlock,
       root,
       runCmdMwInTx,
@@ -9369,6 +8936,27 @@ const handleOnInputFallbackRich: DomRichFeaturesModule['handleOnInputFallbackRic
       setCachedDomSel,
       syncSelectionToDOM,
     } = ctx;
+    const repairRejectedInputDom = (
+      primaryBlockIdx: number | null,
+      sel?: TextSelection | null,
+      forceSelectionSync = false
+    ) => {
+      const repaired = new Set<number>();
+      const repairIdx = (idx: number | null | undefined) => {
+        if (typeof idx === 'number' && !repaired.has(idx)) {
+          repaired.add(idx);
+          resyncBlock(idx);
+        }
+      };
+      repairIdx(primaryBlockIdx);
+      repairIdx(sel?.anchor.path[0]);
+      repairIdx(sel?.focus.path[0]);
+      if (repaired.size > 0) {
+        if (forceSelectionSync) setCachedDomSel(null, 0, null, 0);
+        syncSelectionToDOM(undefined, forceSelectionSync);
+      }
+    };
+
     if (pendingNonCancel) {
       if (
         !compLease.active &&
@@ -9551,9 +9139,6 @@ const handleTripleClickRich: DomRichFeaturesModule['handleTripleClickRich'] = (
   const {
     editable,
     editor,
-    findEnclosingBlockEl,
-    findFirstLeafPath,
-    findLastLeafPoint,
     fromDOMPoint,
     getBlock,
     getSelectionHintIdx,
@@ -9642,9 +9227,7 @@ const commitMultilinePlainTextPasteRich: DomRichFeaturesModule['commitMultilineP
       deleteSelectionInTx,
       editor,
       insertTextWithStoredMarks,
-      isInlineTypeName,
       isSchemaInline,
-      nextSiblingPath,
       root,
       runTx,
     } = ctx;
@@ -9718,7 +9301,6 @@ const normalizeBuiltInPasteSliceRich: DomRichFeaturesModule['normalizeBuiltInPas
   (ctx, builtInSlice, targetPtForPaste, text, commitPlainTextPaste) => {
     const {
       hasCmdMw,
-      isInlineTypeName,
       isSchemaInline,
       isTableCellNode,
       isTextOnlyCellNode,
@@ -10043,84 +9625,6 @@ const revealMountRich: DomRichFeaturesModule['revealMountRich'] = (
   return shouldScroll || didReveal;
 };
 
-const resolveBeforeInputTargetRangeRich: DomRichFeaturesModule['resolveBeforeInputTargetRangeRich'] =
-  (ctx, event, cachedActiveSel) => {
-    const ranges =
-      typeof event.getTargetRanges === 'function'
-        ? event.getTargetRanges()
-        : [];
-    if (!ranges || ranges.length === 0) return null;
-    const tr = ranges[0];
-    if (!tr) return null;
-    const isCollapsedRange =
-      tr.startContainer === tr.endContainer && tr.startOffset === tr.endOffset;
-    const { aNode, aOff, fNode } = ctx.getCachedDomSel();
-    if (
-      cachedActiveSel &&
-      ctx.isCollapsedSelection(cachedActiveSel) &&
-      aNode !== null &&
-      aNode === fNode &&
-      tr.startContainer === aNode &&
-      tr.endContainer === aNode
-    ) {
-      if (isCollapsedRange && tr.startOffset === aOff) return cachedActiveSel;
-      if (
-        !isCollapsedRange &&
-        aNode.nodeType === 3 &&
-        tr.endOffset === aOff &&
-        tr.startOffset < tr.endOffset &&
-        cachedActiveSel.anchor.offset === aOff
-      ) {
-        const leaf = ctx.readNode(cachedActiveSel.anchor.path);
-        if (
-          leaf &&
-          isTextNode(leaf) &&
-          leaf.text.length === (aNode as globalThis.Text).data.length
-        ) {
-          return {
-            anchor: ctx.withRoot({
-              offset: tr.startOffset,
-              path: cachedActiveSel.anchor.path,
-            }),
-            focus: cachedActiveSel.anchor,
-            kind: 'text',
-            ...(ctx.root !== undefined ? { root: ctx.root } : {}),
-          };
-        }
-      }
-    }
-    if (
-      !ctx.inEditable(tr.startContainer) ||
-      !ctx.inEditable(tr.endContainer) ||
-      ctx.isForeign(tr.startContainer) ||
-      ctx.isForeign(tr.endContainer)
-    ) {
-      return null;
-    }
-    const hintIdx = ctx.getSelectionHintIdx();
-    const startPt = ctx.resolveDOMSelectionPoint(
-      tr.startContainer,
-      tr.startOffset,
-      hintIdx,
-      isCollapsedRange
-    );
-    const endPt = isCollapsedRange
-      ? startPt
-      : ctx.resolveDOMSelectionPoint(
-          tr.endContainer,
-          tr.endOffset,
-          startPt?.path[0] ?? hintIdx,
-          false
-        );
-    if (!startPt || !endPt) return null;
-    return {
-      anchor: ctx.withRoot(startPt),
-      focus: ctx.withRoot(endPt),
-      kind: 'text',
-      ...(ctx.root !== undefined ? { root: ctx.root } : {}),
-    };
-  };
-
 const executeInsertParagraphRich: DomRichFeaturesModule['executeInsertParagraphRich'] =
   (ctx, activeSel, isRange) => {
     const {
@@ -10133,25 +9637,24 @@ const executeInsertParagraphRich: DomRichFeaturesModule['executeInsertParagraphR
       getDefaultParagraphType,
       hasCmdMw,
       insertParagraphAfterVoid,
-      isCollapsedSelection,
-      isCrossCellSelection,
-      isInlineTypeName,
       isObjectBlock,
       isSchemaInline,
       isTableCellNode,
       isTextOnlyCellNode,
       maybeScrollForSoftKeyboard,
-      nextSiblingPath,
       readNode,
       resolveBlockPathForPoint,
       root,
-      runCmdMw,
+      runCmdMwInTx,
       runInputRules,
       runTx,
       scheduleCaretReveal,
     } = ctx;
+    let handledByRule = false;
     const runDefaultInsertParagraph = () => {
-      if (isRange && activeSel && isCrossCellSelection(activeSel)) return null;
+      if (isRange && activeSel && isCrossCellSelection(ctx, activeSel)) {
+        return null;
+      }
       const basePt = getActiveTextPoint();
       if (!isRange && !basePt) return null;
       const targetPt =
@@ -10182,8 +9685,7 @@ const executeInsertParagraphRich: DomRichFeaturesModule['executeInsertParagraphR
         return null;
       }
       if (!isRange && basePt && runInputRules(basePt, 'break')) {
-        scheduleCaretReveal();
-        maybeScrollForSoftKeyboard();
+        handledByRule = true;
         return null;
       }
       const curSel = getActiveSelection();
@@ -10191,14 +9693,14 @@ const executeInsertParagraphRich: DomRichFeaturesModule['executeInsertParagraphR
       const curBasePt = getActiveTextPoint();
       if (!curIsRange && !curBasePt) return null;
       const storedMarksBeforeEnter = editor.read.marks();
-      const res = runTx((tx: Transaction) => {
+      return runTx((tx: Transaction) => {
         const pt = curIsRange
           ? deleteSelectionInTx(tx, curSel, 'replace')
           : (curBasePt as Point);
         const parentPath = pt.path.slice(0, -1);
         const parentNode = getNodeAtDoc(tx.getValue(), parentPath, root);
         const splitInline =
-          parentNode &&
+          parentNode !== null &&
           isElementNode(parentNode) &&
           isInlineTypeName(parentNode.type, isSchemaInline) &&
           parentPath.length >= 2;
@@ -10236,7 +9738,7 @@ const executeInsertParagraphRich: DomRichFeaturesModule['executeInsertParagraphR
           ) {
             tx.deleteText(pt.path, pt.offset, 1, root);
           }
-          tx.splitNode(pt.path, pt.offset, undefined, root);
+          tx.break.insert({ at: pt, root });
         }
         const nextBlockPath = nextSiblingPath(blockPath);
         const nextBlock = getNodeAtDoc(tx.getValue(), nextBlockPath, root);
@@ -10285,13 +9787,16 @@ const executeInsertParagraphRich: DomRichFeaturesModule['executeInsertParagraphR
         });
         if (carriedMarks !== null) tx.setStoredMarks(carriedMarks);
       }, 'input:insertParagraph');
+    };
+    const committed = hasCmdMw('insertBreak')
+      ? runCmdMwInTx('insertBreak', {}, runDefaultInsertParagraph, {
+          origin: 'input:insertParagraph',
+        }).committed
+      : runDefaultInsertParagraph();
+    if (committed || handledByRule) {
       scheduleCaretReveal();
       maybeScrollForSoftKeyboard();
-      return res;
-    };
-    if (hasCmdMw('insertBreak')) {
-      runCmdMw('insertBreak', {}, runDefaultInsertParagraph);
-    } else runDefaultInsertParagraph();
+    }
   };
 
 const deleteVoidPathsRich: DomRichFeaturesModule['deleteVoidPathsRich'] = (
@@ -10303,11 +9808,7 @@ const deleteVoidPathsRich: DomRichFeaturesModule['deleteVoidPathsRich'] = (
   const {
     commitCollapsedSelection,
     editor,
-    findFirstLeafPath,
-    findLastLeafPoint,
     getDefaultParagraphType,
-    hasEqualTextMarks,
-    isInlineTypeName,
     isSchemaInline,
     readNode,
     root,
@@ -10433,7 +9934,7 @@ const deleteVoidPathsRich: DomRichFeaturesModule['deleteVoidPathsRich'] = (
         if (
           isTextNode(prevSib) &&
           isTextNode(nextSib) &&
-          hasEqualTextMarks(prevSib, nextSib)
+          sameTextLeafMarks(prevSib, nextSib)
         ) {
           const joinOffset = prevSib.text.length;
           if (nextSib.text.length > 0) {
@@ -10507,7 +10008,6 @@ const handleBeforeInputWordLineDeleteRich: DomRichFeaturesModule['handleBeforeIn
     handleLineBackwardDelete
   ) => {
     const {
-      comparePoints,
       deleteRangeTx,
       deleteTextTx,
       editor,
@@ -10688,7 +10188,7 @@ const isForeignWidgetClipboardTargetRich: DomRichFeaturesModule['isForeignWidget
     const FORM_TAGS_LOCAL = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
     if (
       surfaceEntry.kind === 'foreign-widget' &&
-      !ctx.isInsideNestedEditorRoot(ctx.editable, target) &&
+      !isInsideNestedEditorRoot(ctx.editable, target) &&
       ctx.getEditableActiveElement() === ctx.editable
     ) {
       let isBlockedEl = false;
@@ -10712,7 +10212,7 @@ const isForeignWidgetClipboardTargetRich: DomRichFeaturesModule['isForeignWidget
           rawSel !== null &&
           (rawSel.kind === 'node' ||
             rawSel.kind === 'grid' ||
-            (rawSel.kind === 'text' && !ctx.isCollapsedSelection(rawSel)))
+            (rawSel.kind === 'text' && !isCollapsedSelection(rawSel)))
         ) {
           return false;
         }
@@ -10744,7 +10244,7 @@ const extractCollapsedVoidCopySliceRich: DomRichFeaturesModule['extractCollapsed
         wrapped = { ...ancestor, children: [wrapped] };
       }
     }
-    const content = [ctx.stripReviewMarks(wrapped)];
+    const content = [stripReviewMarks(wrapped)];
     const roots = collectReferencedRootsRich(
       content,
       ctx.editor.read.value().roots
@@ -10760,10 +10260,7 @@ const extractCollapsedVoidCopySliceRich: DomRichFeaturesModule['extractCollapsed
 const ensureMixedEmptyTextSpacersRich: DomRichFeaturesModule['ensureMixedEmptyTextSpacersRich'] =
   (domEl, modelNode, resolveKey, h) => {
     const {
-      ATTR_FOREIGN,
       createEmptyZeroWidthTextSpan,
-      getDirectEditorElements,
-      hasAttr,
       insertBeforeOrAppend,
       isNonLeafChromeNode,
     } = h;
@@ -11322,10 +10819,7 @@ const handleDragOverTextRich: DomRichFeaturesModule['handleDragOverTextRich'] =
   (ctx, rawEvent, h) => {
     if (ctx.isReadOnly()) return;
     const event = rawEvent as DragEvent;
-    const activeSession = h.readMatchingDragSession(
-      ctx.doc,
-      event.dataTransfer
-    );
+    const activeSession = readMatchingDragSession(ctx.doc, event.dataTransfer);
     const enclosingVoidEl = h.findEnclosingVoidEl(rawEvent.target);
     if (
       activeSession?.kind !== 'inline-void' &&
@@ -11334,12 +10828,12 @@ const handleDragOverTextRich: DomRichFeaturesModule['handleDragOverTextRich'] =
     ) {
       return;
     }
-    h.recordDragOverCoordinates(ctx.doc, event);
+    recordDragOverCoordinates(ctx.doc, event);
     if (activeSession?.kind === 'block') {
       h.clearDropCursor();
       return;
     }
-    const activeVoidBlockDrag = h.getActiveVoidBlockDrag();
+    const activeVoidBlockDrag = h.dragState.block;
     if (activeVoidBlockDrag) {
       if (
         !ctx.isSessionBound(
@@ -11347,14 +10841,14 @@ const handleDragOverTextRich: DomRichFeaturesModule['handleDragOverTextRich'] =
           activeVoidBlockDrag.boundEpoch
         )
       ) {
-        h.clearActiveVoidBlockDrag();
+        h.dragState.block = null;
         h.clearDropCursor();
         return;
       }
       const targetNode =
         rawEvent.target instanceof Node ? rawEvent.target : null;
       const blockEl = targetNode
-        ? ctx.findEnclosingBlockEl(
+        ? findEnclosingBlockEl(
             ctx.editable,
             targetNode,
             ctx.getSelectionHintIdx()
@@ -11364,7 +10858,7 @@ const handleDragOverTextRich: DomRichFeaturesModule['handleDragOverTextRich'] =
       if (cursorTarget) {
         // native-override: allow drop over void or block target and render custom drop cursor
         event.preventDefault();
-        h.updateDropCursor(cursorTarget, event.clientX, event.clientY);
+        h.showDropCursor(cursorTarget, event);
       }
       return;
     }
@@ -11383,11 +10877,11 @@ const handleDragOverTextRich: DomRichFeaturesModule['handleDragOverTextRich'] =
       event.preventDefault();
       h.setDropEffectSafe(event);
       if (enclosingVoidEl) {
-        h.updateDropCursor(enclosingVoidEl, event.clientX, event.clientY);
+        h.showDropCursor(enclosingVoidEl, event);
       }
       return;
     }
-    const activeTextDrag = h.getActiveTextDrag();
+    const activeTextDrag = h.dragState.text;
     if (activeTextDrag) {
       if (
         !ctx.isSessionBound(
@@ -11395,7 +10889,7 @@ const handleDragOverTextRich: DomRichFeaturesModule['handleDragOverTextRich'] =
           activeTextDrag.boundEpoch
         )
       ) {
-        h.clearActiveTextDrag();
+        h.dragState.text = null;
         return;
       }
       if (ctx.isForeignClipboardTarget(rawEvent.target)) return;
@@ -11407,10 +10901,11 @@ const handleDragOverTextRich: DomRichFeaturesModule['handleDragOverTextRich'] =
     if (enclosingVoidEl) {
       // native-override: allow drop over void block target and render drop indicator cursor
       event.preventDefault();
-      h.updateDropCursor(enclosingVoidEl, event.clientX, event.clientY);
+      h.showDropCursor(enclosingVoidEl, event);
       return;
     }
     const types = new Set(Array.from(event.dataTransfer?.types ?? []));
+    if (types.has('Files') && ctx.editor.kit.slots.has('dragRuntime')) return;
     if (
       (types.has('application/x-editor-fragment') ||
         types.has('text/html') ||
@@ -11432,7 +10927,7 @@ const handleDropTextRich: DomRichFeaturesModule['handleDropTextRich'] = (
   h.clearDropCursor();
   const event = rawEvent as DragEvent;
   if (event.defaultPrevented) return;
-  const activeSession = h.readMatchingDragSession(ctx.doc, event.dataTransfer);
+  const activeSession = readMatchingDragSession(ctx.doc, event.dataTransfer);
   if (activeSession?.kind === 'block') return;
   try {
     const rawBlockIdx =
@@ -11441,8 +10936,9 @@ const handleDropTextRich: DomRichFeaturesModule['handleDropTextRich'] = (
   } catch {
     // Ignore
   }
-  const coords = h.resolveDropCoordinates(ctx.doc, ctx.editable, event);
-  const voidDrag = h.takeActiveVoidBlockDrag();
+  const coords = resolveDropCoordinates(ctx.doc, ctx.editable, event);
+  const voidDrag = h.dragState.block;
+  h.dragState.block = null;
   if (voidDrag) {
     handleVoidBlockDrop(
       h.getRichDragDropCtx(),
@@ -11472,7 +10968,7 @@ const handleDropTextRich: DomRichFeaturesModule['handleDropTextRich'] = (
       coords.clientX,
       coords.clientY
     );
-    h.clearActiveTextDrag();
+    h.dragState.text = null;
     if (
       ctx.isReadOnly() ||
       ctx.isForeignClipboardTarget(rawEvent.target) ||
@@ -11512,7 +11008,8 @@ const handleDropTextRich: DomRichFeaturesModule['handleDropTextRich'] = (
     }
     return;
   }
-  const drag = h.takeActiveTextDrag();
+  const drag = h.dragState.text;
+  h.dragState.text = null;
   if (drag) {
     if (
       ctx.isReadOnly() ||
@@ -11589,7 +11086,7 @@ const handleKeyUpEditableRich: DomRichFeaturesModule['handleKeyUpEditableRich'] 
           domSel.isCollapsed &&
           domSel.anchorNode &&
           inEditable(domSel.anchorNode) &&
-          !ctx.isInsideNestedEditorRoot(editable, domSel.anchorNode) &&
+          !isInsideNestedEditorRoot(editable, domSel.anchorNode) &&
           !isForeign(domSel.anchorNode)
         ) {
           ps.suppressSelectionSync = true;
@@ -11618,7 +11115,7 @@ const handleKeyUpEditableRich: DomRichFeaturesModule['handleKeyUpEditableRich'] 
         domSel?.anchorNode &&
         domSel.focusNode &&
         inEditable(domSel.anchorNode) &&
-        !ctx.isInsideNestedEditorRoot(editable, domSel.anchorNode) &&
+        !isInsideNestedEditorRoot(editable, domSel.anchorNode) &&
         !isForeign(domSel.anchorNode) &&
         (domSel.anchorNode !== cached.aNode ||
           domSel.anchorOffset !== cached.aOff ||
@@ -11705,7 +11202,7 @@ const syncInjectedEditorAttrsInSubtreeRich: DomRichFeaturesModule['syncInjectedE
     h.syncExtraEditorSpecAttrs(domEl, injectedSpec);
     const childElements = node.children.filter(isElementNode);
     if (childElements.length === 0) return;
-    const domKids = h.getDirectEditorElements(getContentContainer(domEl));
+    const domKids = getDirectEditorElements(getContentContainer(domEl));
     if (domKids.length !== childElements.length) return;
     const childInsideInline =
       insideInline ||
@@ -11750,7 +11247,6 @@ export const domRichFeaturesModule: DomRichFeaturesModule = {
   extendDragOntoBlockVoid,
   extractCollapsedVoidCopySliceRich,
   extractCoverageFilteredCopySlice,
-  extractSingleUrlMatchingHtml,
   findDOMNodeForTargetRich,
   findDOMNodeInViewRich,
   focusDomHostRich,
@@ -11793,7 +11289,7 @@ export const domRichFeaturesModule: DomRichFeaturesModule = {
   handleTrailingInlinePointerDown,
   handleTripleClickRich,
   handleVoidBlockDrop,
-  handleVoidDragStart,
+  markDragging,
   handleWordAndParagraphArrowKeyDown,
   insertDroppedRichPayload,
   insertNonInclusiveLeafEndSplit,
@@ -11815,9 +11311,7 @@ export const domRichFeaturesModule: DomRichFeaturesModule = {
   relocateDraggedTextRich,
   resetWholeRootAfterDelete,
   resolveActiveViewForSameRootRich,
-  resolveBeforeInputTargetRangeRich,
   resolveCaretPointFromCoordsRich,
-  resolveCodeBlockLineClickPoint,
   resolveCoverageBoundaryDomPoint,
   resolveDecoratedDOMPoint,
   resolvePrimaryScrollContainerRich,
@@ -11826,14 +11320,12 @@ export const domRichFeaturesModule: DomRichFeaturesModule = {
   resolveRangeToDOMRich,
   runDeferredAndroidCtrlDelete,
   serializeCopyPlainText,
-  serializeRichClipboardSliceHtml,
+  serializeRichClipboardSliceHtml: serializeRichNodesList,
   splitObjectBlockOnEnter,
   syncInjectedEditorAttrsInSubtreeRich,
   trackCompositionCommit,
   toDOMPointRich,
   toDecoratedDOMPoint,
-  tryDecodePluginTransferFormats,
   tryPasteSingleUrl,
-  updateDropCursor,
   wrappersMatchDom,
 };

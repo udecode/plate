@@ -33,6 +33,8 @@ import {
   UnderlinePlugin,
   useEditorReadOnly,
   useEditorSelector,
+  EditorProvider,
+  useEditor,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -48,7 +50,7 @@ import {
 import { DetailsToolbarButton } from './details-toolbar-button';
 import { EmojiToolbarButton } from './emoji-toolbar-button';
 import { FindToolbarButton } from './find';
-import { FixedToolbar } from './fixed-toolbar';
+import { FixedToolbar, FixedToolbarPage } from './fixed-toolbar';
 import {
   DEFAULT_BACKGROUND_COLORS,
   DEFAULT_COLORS,
@@ -81,7 +83,10 @@ export function FixedToolbarButtons({
 }: {
   children?: React.ReactNode;
 } = {}) {
+  const editor = useEditor();
+  const page = React.useContext(FixedToolbarPage) ?? editor;
   const viewing = useEditorSelector(
+    page,
     (current) => current.read.view.isViewing(),
     { dependsOn: 'readOnly' }
   );
@@ -92,8 +97,8 @@ export function FixedToolbarButtons({
       <ToolbarGroup>
         {!viewing && (
           <>
-            <UndoToolbarButton />
-            <RedoToolbarButton />
+            <UndoToolbarButton editor={page} />
+            <RedoToolbarButton editor={page} />
           </>
         )}
         <FindToolbarButton />
@@ -224,7 +229,9 @@ export function FixedToolbarButtons({
       </ToolbarGroup>
 
       <ToolbarGroup>
-        <ModeToolbarButton />
+        <EditorProvider editor={page}>
+          <ModeToolbarButton />
+        </EditorProvider>
       </ToolbarGroup>
     </>
   );

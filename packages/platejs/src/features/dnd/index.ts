@@ -360,10 +360,12 @@ function createDndReads(editor: Editor) {
     ];
 
     const out: DndBesideTarget[] = [];
+    const lock = editor.plugin(BaseLockPlugin);
     for (const { direction, sibling, side } of candidates) {
       if (!sibling || !isElementNode(sibling)) continue;
       const key = editor.key(sibling);
       if (key === null || key === undefined) continue;
+      if (lock.installed && lock.read.isLocked(key)) continue;
       const to = { key, side } as const;
       const check = editor.read.transfer?.check?.({ nodes: keys, to });
       if (check ? check.admitted : true) {

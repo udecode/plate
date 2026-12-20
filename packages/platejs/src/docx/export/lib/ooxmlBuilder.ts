@@ -874,7 +874,6 @@ export const buildOoxmlPackage = (
     inlines: readonly CompiledInline[],
     scope: ScopeContext,
     paragraphStyle: string | undefined,
-    preserveWhitespace: boolean,
     hyperlink: boolean,
     inDeletion = false
   ): XmlRaw[] => {
@@ -888,9 +887,6 @@ export const buildOoxmlPackage = (
             (inDeletion &&
               (inline.reviewRun?.insertionsOuterFirst.length ?? 0) === 0);
           const textTag = isInsideDeletion ? 'w:delText' : 'w:t';
-          const textValue = preserveWhitespace
-            ? inline.text.replaceAll(' ', '\u00A0')
-            : inline.text;
           const look = mergeRunStyles(
             mergeRunStyles(
               scope.runLook,
@@ -901,7 +897,7 @@ export const buildOoxmlPackage = (
 
           out.push(
             buildRunXml(
-              el(textTag, { 'xml:space': 'preserve' }, textValue),
+              el(textTag, { 'xml:space': 'preserve' }, inline.text),
               inline.marks,
               look,
               hyperlink,
@@ -1003,7 +999,6 @@ export const buildOoxmlPackage = (
                 nonCommentChildren,
                 scope,
                 paragraphStyle,
-                preserveWhitespace,
                 false,
                 true
               );
@@ -1011,7 +1006,6 @@ export const buildOoxmlPackage = (
                 inline.children,
                 scope,
                 paragraphStyle,
-                preserveWhitespace,
                 true,
                 inDeletion
               );
@@ -1029,7 +1023,6 @@ export const buildOoxmlPackage = (
                 nonCommentChildren,
                 scope,
                 paragraphStyle,
-                preserveWhitespace,
                 true,
                 true
               );
@@ -1037,7 +1030,6 @@ export const buildOoxmlPackage = (
                 inline.children,
                 scope,
                 paragraphStyle,
-                preserveWhitespace,
                 false,
                 inDeletion
               );
@@ -1055,7 +1047,6 @@ export const buildOoxmlPackage = (
                 nonCommentChildren,
                 scope,
                 paragraphStyle,
-                preserveWhitespace,
                 true,
                 true
               );
@@ -1063,7 +1054,6 @@ export const buildOoxmlPackage = (
                 inline.children,
                 scope,
                 paragraphStyle,
-                preserveWhitespace,
                 true,
                 inDeletion
               );
@@ -1088,7 +1078,6 @@ export const buildOoxmlPackage = (
             inline.children,
             scope,
             paragraphStyle,
-            preserveWhitespace,
             true,
             inDeletion
           );
@@ -1706,13 +1695,7 @@ export const buildOoxmlPackage = (
           })
         : null,
       ...(leadingRuns ?? []),
-      ...buildInlinesXml(
-        block.children,
-        runScope,
-        effectiveStyle,
-        block.preserveWhitespace === true,
-        false
-      ),
+      ...buildInlinesXml(block.children, runScope, effectiveStyle, false),
       ...(trailingRuns ?? []),
       userBookmark ? el('w:bookmarkEnd', { 'w:id': userBookmark.id }) : null,
       headingBookmark

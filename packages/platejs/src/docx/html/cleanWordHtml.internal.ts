@@ -1,8 +1,3 @@
-import { decideUrl } from '../internal/listAndTableHelpers.internal';
-import {
-  parseCssDeclarationPriority,
-  splitCssDeclarations,
-} from './cssLexer.internal';
 import {
   getHtmlComments,
   isHtmlBlockElement,
@@ -12,7 +7,12 @@ import {
   removeHtmlNodesBetweenComments,
   traverseHtmlElements,
   traverseHtmlNode,
-} from './htmlDom.internal';
+} from '../../core/html-dom.internal';
+import { decideUrl } from '../internal/listAndTableHelpers.internal';
+import {
+  parseCssDeclarationPriority,
+  splitCssDeclarations,
+} from './cssLexer.internal';
 
 type RtfImage = {
   hex: string;

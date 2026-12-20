@@ -326,6 +326,10 @@ export const registryFeatures: Registry['items'] = [
         path: 'components/editor/align.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/align-config.ts',
+        type: 'registry:component',
+      },
     ],
     name: 'align',
     type: 'registry:component',

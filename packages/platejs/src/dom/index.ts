@@ -1,7 +1,9 @@
+export { DOMPlugin } from './auto-scroll';
 export type { BrowserHandleAttachOptions } from './browser-handle';
 export * from './foreign-surface';
-export { createHighlightDecorationDriver } from './highlights';
+export { default as createHighlightDecorationDriver } from './highlight-driver';
 export * from './hotkeys';
+export { writeDataTransferFragment } from './html-clipboard-write';
 export * from './html-render';
 export * from './ime-runtime';
 export * from './input';

@@ -1,6 +1,7 @@
 import {
   definePlugin,
   type Editor,
+  EditorSchemaValidationError,
   type ElementNode,
   type NodeKey,
   type Transaction,
@@ -165,7 +166,23 @@ export const BaseBoardStrokePlugin = definePlugin<
   key: BOARD_STROKE_TYPE,
   node: {
     properties: {
-      points: { kind: 'json', required: true, validate: isBoardStrokePoints },
+      points: {
+        kind: 'json',
+        required: true,
+        validate: (value: unknown) => {
+          if (
+            Array.isArray(value) &&
+            value.some(
+              (point) => typeof point === 'number' && !Number.isFinite(point)
+            )
+          ) {
+            throw new EditorSchemaValidationError(
+              'Board stroke points must be JSON-compatible finite numbers.'
+            );
+          }
+          return isBoardStrokePoints(value);
+        },
+      },
       ...boardStyleProperties(BOARD_STROKE_STYLES),
     },
     type: BOARD_STROKE_TYPE,

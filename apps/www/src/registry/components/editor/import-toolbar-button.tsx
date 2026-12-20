@@ -17,7 +17,6 @@ import {
   type EditorDocumentValue,
 } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
-import { BaseCommentsPlugin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx/import';
 import { parseHtml } from 'platejs/html';
@@ -323,7 +322,7 @@ function useDocumentImportController({
       plugins: latest.model.plugin(CommentsPlugin).installed
         ? [
             ...latest.plugins,
-            BaseCommentsPlugin.configure({
+            CommentsPlugin.configure({
               initialState: { initialComments: null },
             }),
           ]
@@ -1080,6 +1079,7 @@ function ImportToolbarButtonView({
           const file = event.currentTarget.files?.[0];
 
           event.currentTarget.value = '';
+          setOpen(false);
           void importFile(file);
         }}
       />

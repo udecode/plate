@@ -6,6 +6,11 @@ import {
   type ElementNode,
   isElementNode,
   isTextNode,
+  mapSelection,
+  type Point,
+  RangeApi,
+  type Selection,
+  SelectionApi,
   pathEquals,
   pathIsAncestor,
   sameValue,
@@ -617,20 +622,114 @@ function lowerOneV4Step(doc: DocumentValue, step: V4Step): Step[] {
 
 function lowerV4StepsInternal(
   baseDoc: DocumentValue,
-  v4Steps: ReadonlyArray<Record<string, unknown>>
+  v4Steps: ReadonlyArray<Record<string, unknown>>,
+  onLower?: (op: V4Step, step: Step) => void
 ): { readonly document: DocumentValue; readonly steps: Step[] } {
   let curDoc: DocumentValue = cloneValue(baseDoc);
   assertUniqueDocumentIds(curDoc);
   const out: Step[] = [];
 
   for (const raw of v4Steps) {
-    const lowered = lowerOneV4Step(curDoc, raw as unknown as V4Step);
+    const op = raw as V4Step;
+    const lowered = lowerOneV4Step(curDoc, op);
     if (lowered.length > 0) {
       curDoc = applyStepsToValue(curDoc, lowered);
+      if (onLower) for (const step of lowered) onLower(op, step);
       out.push(...lowered);
     }
   }
   return { document: curDoc, steps: out };
+}
+
+// Text operations replace the entire run list. Map through the operation's
+// original offset before resolving the new leaf, including mark boundaries.
+function mapPendingStep(
+  selection: Selection,
+  op: V4Step,
+  step: Step,
+  inward: boolean
+): Selection | null {
+  if (
+    !RangeApi.isRange(selection) ||
+    step.kind !== 'spliceChildren' ||
+    (op.op !== 'insert_text' &&
+      op.op !== 'delete_text' &&
+      op.op !== 'format_text')
+  ) {
+    return mapSelection(selection, step, -1);
+  }
+
+  if ((SelectionApi.root(selection) ?? 'main') !== (step.root ?? 'main')) {
+    return selection;
+  }
+  const width = (node: Descendant) => (isTextNode(node) ? node.text.length : 1);
+  const map = (point: Point, forward: boolean): Point | null => {
+    if (!pathEquals(point.path.slice(0, -1), step.path)) return point;
+    const index = point.path.at(-1) ?? 0;
+    let { offset } = point;
+    for (let i = 0; i < index; i++) offset += width(step.removed[i]);
+    if (
+      op.op === 'insert_text' &&
+      (offset > op.offset || (forward && offset === op.offset))
+    ) {
+      offset += op.text.length;
+    } else if (op.op === 'delete_text' && offset > op.offset) {
+      offset = Math.max(op.offset, offset - op.length);
+    }
+    for (const [i, node] of step.insert.entries()) {
+      const length = width(node);
+      if (
+        isTextNode(node) &&
+        (offset < length ||
+          (offset === length && (!forward || !isTextNode(step.insert[i + 1]))))
+      ) {
+        return { ...point, offset, path: [...step.path, i] };
+      }
+      offset -= length;
+    }
+    return null;
+  };
+  const backward = RangeApi.isBackward(selection);
+  const expanded = inward && !RangeApi.isCollapsed(selection);
+  const anchor = map(selection.anchor, expanded && !backward);
+  const focus = map(selection.focus, expanded && backward);
+  return anchor && focus ? { ...selection, anchor, focus } : null;
+}
+
+export function replayPendingV4(
+  base: DocumentValue,
+  changes: readonly V4ChangeJson[] = [],
+  steps: readonly V4Step[] = []
+) {
+  const mappings: Array<{ op: V4Step; step: Step }> = [];
+  let document = base;
+  const replay = (ops: readonly V4Step[]) => {
+    if (!ops.length) return;
+    ({ document } = lowerV4StepsInternal(document, ops, (op, step) =>
+      mappings.push({ op, step })
+    ));
+  };
+  for (const change of changes) {
+    replay(change.steps ?? []);
+    if (change.records) {
+      document = applyV4ChangeJsonToDocument(document, {
+        ...change,
+        steps: [],
+      });
+    }
+  }
+  replay(steps);
+  return {
+    document,
+    map: (selection: Selection | null, inward: boolean) => {
+      let current = selection;
+      for (const { op, step } of mappings) {
+        if (!current) break;
+        current = mapPendingStep(current, op, step, inward);
+      }
+      return current;
+    },
+  };
 }
 
 /**

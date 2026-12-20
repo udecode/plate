@@ -314,14 +314,17 @@ export function ResizeHandle({
     const onCancel = (pointer: PointerEvent) => {
       if (pointer.pointerId === pointerId) handleEnd(null);
     };
+    const onWindowBlur = () => handleEnd(null);
 
     const cleanup = () => {
+      ownerWindow.removeEventListener('blur', onWindowBlur);
       ownerWindow.removeEventListener('pointermove', handleMove);
       ownerWindow.removeEventListener('pointerup', onUp);
       ownerWindow.removeEventListener('pointercancel', onCancel);
       cancelRef.current = null;
     };
 
+    ownerWindow.addEventListener('blur', onWindowBlur);
     ownerWindow.addEventListener('pointermove', handleMove);
     ownerWindow.addEventListener('pointerup', onUp);
     ownerWindow.addEventListener('pointercancel', onCancel);

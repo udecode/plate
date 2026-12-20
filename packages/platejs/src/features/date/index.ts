@@ -32,19 +32,21 @@ export function formatDateValue(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-/** Parses a strict YYYY-MM-DD date string into a UTC Date or null. */
+/** Parses a strict YYYY-MM-DD date string at local noon or null. */
 export function parseCanonicalDateValue(value: string): Date | null {
   const match = CANONICAL_DATE_RE.exec(value.trim());
   if (!match) return null;
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
+  const parsed = new Date(0);
+  parsed.setFullYear(year, month - 1, day);
+  parsed.setHours(12, 0, 0, 0);
   if (
     Number.isNaN(parsed.getTime()) ||
-    parsed.getUTCFullYear() !== year ||
-    parsed.getUTCMonth() !== month - 1 ||
-    parsed.getUTCDate() !== day
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day
   ) {
     return null;
   }
@@ -52,6 +54,31 @@ export function parseCanonicalDateValue(value: string): Date | null {
 }
 
 const defaultDateOptions: BaseDatePluginOptions = {};
+
+function googleDocsDate(raw: string): string | undefined {
+  let chip: {
+    type?: string;
+    dat_df?: { dfie_ts?: { tv?: { tv_s?: number } }; dfie_dt?: string };
+  };
+  try {
+    chip = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (chip?.type !== 'date') return undefined;
+  const seconds = chip.dat_df?.dfie_ts?.tv?.tv_s;
+  if (typeof seconds === 'number') {
+    const date = new Date(seconds * 1000);
+    if (Number.isFinite(date.getTime())) return date.toISOString().slice(0, 10);
+  }
+  const label = chip.dat_df?.dfie_dt;
+  if (typeof label !== 'string') return undefined;
+  if (CANONICAL_DATE_RE.test(label)) {
+    return parseCanonicalDateValue(label) ? label : undefined;
+  }
+  const date = new Date(label);
+  return Number.isFinite(date.getTime()) ? formatDateValue(date) : undefined;
+}
 
 /** Headless plugin providing inline date elements and HTML codecs. */
 export const BaseDatePlugin = definePlugin({
@@ -84,13 +111,17 @@ export const BaseDatePlugin = definePlugin({
         }>;
         preserve?: (...attrs: string[]) => void;
       }>) => {
+        const chip = element.getAttribute('data-rich-links');
         const val =
-          element.getAttribute('data-editor-html-date-value') ??
-          element.getAttribute('datetime');
+          chip === null
+            ? (element.getAttribute('data-editor-html-date-value') ??
+              element.getAttribute('datetime'))
+            : googleDocsDate(chip);
         if (typeof val !== 'string' || val.trim().length === 0) {
           return undefined;
         }
         preserve?.(
+          'data-rich-links',
           'data-editor-html-date',
           'data-editor-html-date-value',
           'datetime'
@@ -126,7 +157,10 @@ export const BaseDatePlugin = definePlugin({
           tag: 'time',
         };
       },
-      match: [{ attributes: { 'data-editor-html-date': true }, tag: 'time' }],
+      match: [
+        { attributes: { 'data-editor-html-date': true }, tag: 'time' },
+        { attributes: { 'data-rich-links': true }, tag: 'span' },
+      ],
       priority: 8,
       serialize: (node: unknown) => {
         const val =
@@ -146,7 +180,22 @@ export const BaseDatePlugin = definePlugin({
     } as unknown as CodecEntry,
   },
   key: 'date',
-  node: { inline: true, selectable: false, type: 'date', void: true },
+  node: {
+    inline: true,
+    properties: {
+      value: {
+        placement: 'element',
+        value: {
+          kind: 'string',
+          required: true,
+          validate: (value: string) => value.trim().length > 0,
+        },
+      },
+    },
+    selectable: false,
+    type: 'date',
+    void: true,
+  },
   options: defaultDateOptions,
   renderStatic: (node) => {
     const val =

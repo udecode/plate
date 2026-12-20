@@ -1,47 +1,29 @@
 import {
   cloneValue,
+  AuthoredPolicyPort,
+  type Editor,
   type Descendant,
+  type ContentSlice,
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
   type Path,
+  SelectionApi,
   type Transaction,
 } from '../../core';
-
-export interface TableSlotCell {
-  readonly c: number;
-  readonly cellIdx: number;
-  readonly cs: number;
-  readonly id: number;
-  readonly node: ElementNode;
-  readonly r: number;
-  readonly rowIdx: number;
-  readonly rs: number;
-}
-
-export interface TableSlotRect {
-  readonly c0: number;
-  readonly c1: number;
-  readonly r0: number;
-  readonly r1: number;
-}
-
-export interface TableSlotGrid {
-  readonly byPhysical: ReadonlyMap<string, TableSlotCell>;
-  readonly cells: readonly TableSlotCell[];
-  readonly h: number;
-  readonly slots: ReadonlyArray<readonly number[]>;
-  readonly w: number;
-}
-
-const isRowNode = (node: Descendant): node is ElementNode =>
-  isElementNode(node) && (node.type === 'tableRow' || node.type === 'tr');
-
-const readSpan = (cell: ElementNode, prop: 'colSpan' | 'rowSpan'): number => {
-  const raw = (cell as Readonly<Record<string, unknown>>)[prop];
-  return typeof raw === 'number' && Number.isInteger(raw) && raw > 1 ? raw : 1;
-};
+import {
+  buildTableSlotGrid,
+  expandUncrossedTableRect,
+  isRowNode,
+  planColumnInsertion,
+  planPreparedTablePaste,
+  prepareTablePaste,
+  type TableSlotCell,
+  type TableSlotGrid,
+  type TableSlotRect,
+  withSpans,
+} from './grid-layout.internal';
 
 function inferTableCellAndRowTypes(table: ElementNode): {
   readonly cellType: 'tableCell' | 'td';
@@ -92,114 +74,6 @@ function cloneDescendantWithoutIds<T extends Descendant>(node: T): T {
     }
   }
   return copy as T;
-}
-
-export function buildTableSlotGrid(table: ElementNode): TableSlotGrid | null {
-  const rows = table.children.filter(isRowNode);
-  const h = rows.length;
-  if (h === 0) return null;
-
-  const owner: number[][] = Array.from({ length: h }, () => []);
-  const cells: TableSlotCell[] = [];
-  const byPhysical = new Map<string, TableSlotCell>();
-
-  for (let r = 0; r < h; r += 1) {
-    const row = rows[r];
-    let c = 0;
-    for (let cellIdx = 0; cellIdx < row.children.length; cellIdx += 1) {
-      const cell = row.children[cellIdx];
-      if (!isElementNode(cell)) continue;
-      while (owner[r][c] !== undefined) c += 1;
-      const cs = readSpan(cell, 'colSpan');
-      const rs = Math.min(readSpan(cell, 'rowSpan'), h - r);
-      const id = cells.length;
-      const entry: TableSlotCell = {
-        c,
-        cellIdx,
-        cs,
-        id,
-        node: cell,
-        r,
-        rowIdx: r,
-        rs,
-      };
-      cells.push(entry);
-      byPhysical.set(`${r}:${cellIdx}`, entry);
-      for (let rr = r; rr < r + rs; rr += 1) {
-        for (let cc = c; cc < c + cs; cc += 1) {
-          owner[rr][cc] = id;
-        }
-      }
-      c += cs;
-    }
-  }
-
-  let w = 0;
-  for (const row of owner) {
-    if (row.length > w) w = row.length;
-  }
-  if (w === 0) return null;
-
-  for (let r = 0; r < h; r += 1) {
-    for (let c = 0; c < w; c += 1) {
-      if (owner[r][c] === undefined) {
-        owner[r][c] = -1;
-      }
-    }
-  }
-
-  return { byPhysical, cells, h, slots: owner, w };
-}
-
-export function expandUncrossedTableRect(
-  grid: TableSlotGrid,
-  anchor: TableSlotCell,
-  focus: TableSlotCell
-): TableSlotRect {
-  let r0 = Math.min(anchor.r, focus.r);
-  let r1 = Math.max(anchor.r + anchor.rs, focus.r + focus.rs);
-  let c0 = Math.min(anchor.c, focus.c);
-  let c1 = Math.max(anchor.c + anchor.cs, focus.c + focus.cs);
-
-  for (let grown = true; grown;) {
-    grown = false;
-    for (const cell of grid.cells) {
-      const overlaps =
-        cell.r < r1 &&
-        cell.r + cell.rs > r0 &&
-        cell.c < c1 &&
-        cell.c + cell.cs > c0;
-      if (!overlaps) continue;
-      const nextR0 = Math.min(r0, cell.r);
-      const nextR1 = Math.max(r1, cell.r + cell.rs);
-      const nextC0 = Math.min(c0, cell.c);
-      const nextC1 = Math.max(c1, cell.c + cell.cs);
-      if (nextR0 !== r0 || nextR1 !== r1 || nextC0 !== c0 || nextC1 !== c1) {
-        r0 = nextR0;
-        r1 = nextR1;
-        c0 = nextC0;
-        c1 = nextC1;
-        grown = true;
-      }
-    }
-  }
-
-  return { c0, c1, r0, r1 };
-}
-
-function withSpans(cell: ElementNode, rs: number, cs: number): ElementNode {
-  const rec = { ...cell } as Record<string, unknown>;
-  if (cs > 1) {
-    rec.colSpan = cs;
-  } else {
-    delete rec.colSpan;
-  }
-  if (rs > 1) {
-    rec.rowSpan = rs;
-  } else {
-    delete rec.rowSpan;
-  }
-  return rec as ElementNode;
 }
 
 function buildRowsFromSlots(
@@ -269,13 +143,13 @@ function replaceTableRowsInTx(
   table: ElementNode,
   nextRows: readonly ElementNode[],
   root?: string,
-  nextWidths?: readonly number[] | null
+  nextWidths?: ReadonlyArray<number | null> | null
 ): void {
-  const oldLen = table.children.length;
-  tx.insertNodes(tablePath, 0, nextRows, root);
-  if (oldLen > 0) {
-    tx.removeNodes(tablePath, nextRows.length, oldLen, root);
-  }
+  tx.nodes.replaceChildren(nextRows, {
+    at: tablePath,
+    count: table.children.length,
+    root,
+  });
   if (nextWidths) {
     tx.setNodeProps(
       tablePath,
@@ -295,18 +169,40 @@ export function applySlotInsertRowInTx(
   const grid = buildTableSlotGrid(table);
   if (!grid) return false;
   const clamped = Math.max(0, Math.min(targetRow, grid.h));
-  const { cellType } = inferTableCellAndRowTypes(table);
+  const { cellType, rowType } = inferTableCellAndRowTypes(table);
+  const createCell = (col: number) => {
+    const header =
+      clamped === 0
+        ? grid.cells[grid.slots[0][col]]?.node.header === true
+        : grid.h > 1 &&
+          grid.slots.every((row) => grid.cells[row[col]]?.node.header === true);
+    const cell = makeEmptyTableCell(cellType);
+    return header ? { ...cell, header: true } : cell;
+  };
+  if (grid.cells.every((cell) => cell.rs === 1)) {
+    tx.insertNodes(
+      tablePath,
+      clamped,
+      [
+        {
+          children: Array.from({ length: grid.w }, (_, col) => createCell(col)),
+          type: rowType,
+        },
+      ],
+      root
+    );
+    return true;
+  }
 
   const insertedRow: number[] = [];
-  let nextNewId = -1;
+  const newCells: ElementNode[] = [];
   for (let c = 0; c < grid.w; c += 1) {
     const above = clamped > 0 ? grid.slots[clamped - 1][c] : -1;
     const below = clamped < grid.h ? grid.slots[clamped][c] : -1;
     if (above >= 0 && above === below) {
       insertedRow.push(above);
     } else {
-      insertedRow.push(nextNewId);
-      nextNewId -= 1;
+      insertedRow.push(-newCells.push(createCell(c)));
     }
   }
 
@@ -317,7 +213,7 @@ export function applySlotInsertRowInTx(
   ];
 
   const nextRows = buildRowsFromSlots(table, nextSlots, (id) =>
-    id >= 0 ? grid.cells[id].node : makeEmptyTableCell(cellType)
+    id >= 0 ? grid.cells[id].node : newCells[-id - 1]
   );
   replaceTableRowsInTx(tx, tablePath, table, nextRows, root);
   return true;
@@ -328,40 +224,72 @@ export function applySlotInsertColumnInTx(
   table: ElementNode,
   tablePath: Path,
   targetCol: number,
-  root?: string
+  root?: string,
+  options: { defaultTableWidth?: number; minColumnWidth?: number } = {}
 ): boolean {
   const grid = buildTableSlotGrid(table);
   if (!grid) return false;
   const clamped = Math.max(0, Math.min(targetCol, grid.w));
   const { cellType } = inferTableCellAndRowTypes(table);
 
-  let nextNewId = -1;
-  const nextSlots: number[][] = grid.slots.map((row) => {
-    const left = clamped > 0 ? row[clamped - 1] : -1;
-    const right = clamped < grid.w ? row[clamped] : -1;
-    let slotId: number;
-    if (left >= 0 && left === right) {
-      slotId = left;
-    } else {
-      slotId = nextNewId;
-      nextNewId -= 1;
-    }
-    return [...row.slice(0, clamped), slotId, ...row.slice(clamped)];
-  });
+  const insertions = planColumnInsertion(grid, clamped);
 
-  const widths = readTableWidths(table, grid.w);
-  let nextWidths: number[] | null = null;
-  if (widths) {
-    const refIdx = Math.min(clamped, widths.length - 1);
-    const refW = widths[Math.max(0, refIdx)] ?? 120;
-    nextWidths = [...widths];
-    nextWidths.splice(clamped, 0, refW);
+  const stored = table.columnWidths ?? table.colSizes;
+  let nextWidths: Array<number | null> | null = null;
+  if (Array.isArray(stored)) {
+    nextWidths = Array.from({ length: grid.w }, (_, index) => {
+      const width = stored[index];
+      return typeof width === 'number' && Number.isFinite(width) && width > 0
+        ? width
+        : null;
+    });
+    nextWidths.splice(
+      clamped,
+      0,
+      nextWidths[Math.min(clamped, grid.w - 1)] ?? null
+    );
+    const total = options.defaultTableWidth;
+    if (total && total > 0) {
+      const minimum = options.minColumnWidth ?? 48;
+      const resolved = nextWidths.map((width) => width ?? total / (grid.w + 1));
+      const sum = resolved.reduce((a, b) => a + b, 0);
+      if (sum > total && nextWidths.some((width) => width !== null)) {
+        nextWidths = resolved.map((width) =>
+          Math.max(minimum, Math.floor((width * total) / sum))
+        );
+      }
+    }
   }
 
-  const nextRows = buildRowsFromSlots(table, nextSlots, (id) =>
-    id >= 0 ? grid.cells[id].node : makeEmptyTableCell(cellType)
-  );
-  replaceTableRowsInTx(tx, tablePath, table, nextRows, root, nextWidths);
+  if (
+    grid.cells.length === grid.h * grid.w &&
+    grid.cells.every((cell) => cell.cs === 1 && cell.rs === 1)
+  ) {
+    for (const { rowIndex, column } of insertions) {
+      tx.insertNodes(
+        [...tablePath, rowIndex],
+        column,
+        [makeEmptyTableCell(cellType)],
+        root
+      );
+    }
+    if (nextWidths) {
+      tx.setNodeProps(
+        tablePath,
+        { colSizes: nextWidths, columnWidths: nextWidths },
+        root
+      );
+    }
+  } else {
+    const nextSlots = insertions.map(({ cell, column, rowIndex }) => {
+      const row = grid.slots[rowIndex];
+      return [...row.slice(0, column), cell, ...row.slice(column)];
+    });
+    const nextRows = buildRowsFromSlots(table, nextSlots, (id) =>
+      id >= 0 ? grid.cells[id].node : makeEmptyTableCell(cellType)
+    );
+    replaceTableRowsInTx(tx, tablePath, table, nextRows, root, nextWidths);
+  }
   return true;
 }
 
@@ -372,12 +300,43 @@ export function applySlotRemoveRowsInTx(
   r0: number,
   r1: number,
   root: string | undefined,
-  removeTable: () => boolean
+  removeTable: () => boolean,
+  suggesting: boolean
 ): boolean {
   const grid = buildTableSlotGrid(table);
   if (!grid || r0 < 0 || r1 > grid.h || r0 >= r1) return false;
   if (r0 === 0 && r1 === grid.h) {
     return removeTable();
+  }
+  if (!suggesting || grid.cells.every((cell) => cell.rs === 1)) {
+    const shifted: TableSlotCell[] = [];
+    const nextRow: TableSlotCell[] = [];
+    for (const cell of grid.cells) {
+      if (cell.r === r1) nextRow.push(cell);
+      const overlap = Math.min(cell.r + cell.rs, r1) - Math.max(cell.r, r0);
+      if (overlap <= 0 || overlap === cell.rs) continue;
+      const span = cell.rs - overlap;
+      tx.setNodeProps(
+        [...tablePath, cell.rowIdx, cell.cellIdx],
+        { rowSpan: span > 1 ? span : undefined },
+        root
+      );
+      if (cell.r >= r0) shifted.push(cell);
+    }
+    // Move from right to left so the original cell indices remain valid.
+    shifted.sort((a, b) => b.c - a.c);
+    let insert = nextRow.length;
+    for (const cell of shifted) {
+      while (insert > 0 && nextRow[insert - 1].c > cell.c) insert -= 1;
+      tx.moveNode(
+        [...tablePath, cell.rowIdx, cell.cellIdx],
+        [...tablePath, r1, insert],
+        root,
+        root
+      );
+    }
+    tx.removeNodes(tablePath, r0, r1 - r0, root);
+    return true;
   }
   const { cellType } = inferTableCellAndRowTypes(table);
   const nextSlots = grid.slots
@@ -390,17 +349,37 @@ export function applySlotRemoveRowsInTx(
   return true;
 }
 
+export function removeTableCellInTx(
+  tx: Transaction,
+  rowPath: Path,
+  index: number,
+  root?: string
+) {
+  const row = getNodeAtDoc(tx.getValue(), rowPath, root);
+  if (
+    !isElementNode(row) ||
+    !isRowNode(row) ||
+    !Number.isSafeInteger(index) ||
+    index < 0 ||
+    index >= row.children.length
+  ) {
+    throw new RangeError('Table cell index is outside the row');
+  }
+  tx.removeNodes(rowPath, index, 1, root);
+}
+
 export function applySlotRemoveColumnsInTx(
   tx: Transaction,
   table: ElementNode,
   tablePath: Path,
   c0: number,
-  c1: number,
+  endColumn: number,
   root: string | undefined,
   removeTable: () => boolean
 ): boolean {
   const grid = buildTableSlotGrid(table);
-  if (!grid || c0 < 0 || c1 > grid.w || c0 >= c1) return false;
+  if (!grid || c0 < 0 || c0 >= grid.w || c0 >= endColumn) return false;
+  const c1 = Math.min(grid.w, endColumn);
   if (c0 === 0 && c1 === grid.w) {
     return removeTable();
   }
@@ -417,7 +396,26 @@ export function applySlotRemoveColumnsInTx(
   return true;
 }
 
+function duplicateTableNodes(
+  editor: Editor,
+  tx: Transaction,
+  children: readonly Descendant[]
+) {
+  const authored = editor.getPort(AuthoredPolicyPort);
+  const projected =
+    authored?.project({ children }, 'proposed').children ?? children;
+  const copies = copyTableTile(tx, projected, tx.getValue().roots);
+  const unlock = (node: Descendant) => {
+    if (!isElementNode(node)) return;
+    delete (node as Record<string, unknown>).locked;
+    node.children.forEach(unlock);
+  };
+  copies.forEach(unlock);
+  return copies;
+}
+
 export function applySlotDuplicateRowInTx(
+  editor: Editor,
   tx: Transaction,
   table: ElementNode,
   tablePath: Path,
@@ -436,28 +434,18 @@ export function applySlotDuplicateRowInTx(
       return false;
     }
   }
-  const offset = grid.cells.length;
-  const copied = grid.slots
-    .slice(r0, r1 + 1)
-    .map((row) => row.map((id) => (id >= 0 ? id + offset : id)));
-  const nextSlots = [
-    ...grid.slots.slice(0, r1 + 1).map((row) => [...row]),
-    ...copied,
-    ...grid.slots.slice(r1 + 1).map((row) => [...row]),
-  ];
-  const { cellType } = inferTableCellAndRowTypes(table);
-  const nextRows = buildRowsFromSlots(table, nextSlots, (id) => {
-    if (id < 0) return makeEmptyTableCell(cellType);
-    if (id >= offset) {
-      return cloneDescendantWithoutIds(grid.cells[id - offset].node);
-    }
-    return grid.cells[id].node;
-  });
-  replaceTableRowsInTx(tx, tablePath, table, nextRows, root);
+  const copies = duplicateTableNodes(
+    editor,
+    tx,
+    table.children.slice(r0, r1 + 1)
+  );
+  if (!copies.length) return false;
+  tx.insertNodes(tablePath, r1 + 1, copies, root);
   return true;
 }
 
 export function applySlotDuplicateColumnInTx(
+  editor: Editor,
   tx: Transaction,
   table: ElementNode,
   tablePath: Path,
@@ -476,29 +464,31 @@ export function applySlotDuplicateColumnInTx(
       return false;
     }
   }
-  const offset = grid.cells.length;
-  const nextSlots = grid.slots.map((row) => [
-    ...row.slice(0, c1 + 1),
-    ...row.slice(c0, c1 + 1).map((id) => (id >= 0 ? id + offset : id)),
-    ...row.slice(c1 + 1),
-  ]);
-  const widths = readTableWidths(table, grid.w);
-  const nextWidths = widths
-    ? [
-        ...widths.slice(0, c1 + 1),
-        ...widths.slice(c0, c1 + 1),
-        ...widths.slice(c1 + 1),
-      ]
-    : null;
-  const { cellType } = inferTableCellAndRowTypes(table);
-  const nextRows = buildRowsFromSlots(table, nextSlots, (id) => {
-    if (id < 0) return makeEmptyTableCell(cellType);
-    if (id >= offset) {
-      return cloneDescendantWithoutIds(grid.cells[id - offset].node);
-    }
-    return grid.cells[id].node;
-  });
-  replaceTableRowsInTx(tx, tablePath, table, nextRows, root, nextWidths);
+  const source = grid.cells.filter((cell) => cell.c >= c0 && cell.c <= c1);
+  const copies = duplicateTableNodes(
+    editor,
+    tx,
+    source.map((cell) => cell.node)
+  );
+  if (copies.length !== source.length) return false;
+  for (let start = 0; start < source.length;) {
+    const row = source[start].rowIdx;
+    let end = start + 1;
+    while (end < source.length && source[end].rowIdx === row) end += 1;
+    tx.insertNodes(
+      [...tablePath, row],
+      source[end - 1].cellIdx + 1,
+      copies.slice(start, end),
+      root
+    );
+    start = end;
+  }
+  const widths = table.columnWidths ?? table.colSizes;
+  if (Array.isArray(widths)) {
+    const next = Array.from({ length: grid.w }, (_, i) => widths[i] ?? null);
+    next.splice(c1 + 1, 0, ...next.slice(c0, c1 + 1));
+    tx.setNodeProps(tablePath, { columnWidths: next, colSizes: next }, root);
+  }
   return true;
 }
 
@@ -531,14 +521,7 @@ export function applySlotMoveRowInTx(
   for (const cell of grid.cells) {
     if (cell.r < gap && cell.r + cell.rs > gap) return false;
   }
-  const nextSlots = grid.slots.map((row) => [...row]);
-  const [moved] = nextSlots.splice(from, 1);
-  nextSlots.splice(to, 0, moved);
-  const { cellType } = inferTableCellAndRowTypes(table);
-  const nextRows = buildRowsFromSlots(table, nextSlots, (id) =>
-    id >= 0 ? grid.cells[id].node : makeEmptyTableCell(cellType)
-  );
-  replaceTableRowsInTx(tx, tablePath, table, nextRows, root);
+  tx.moveNode([...tablePath, from], [...tablePath, to], root, root);
   return true;
 }
 
@@ -571,25 +554,48 @@ export function applySlotMoveColumnInTx(
   for (const cell of grid.cells) {
     if (cell.c < gap && cell.c + cell.cs > gap) return false;
   }
-  const nextSlots = grid.slots.map((row) => {
-    const next = [...row];
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    return next;
-  });
-  const widths = readTableWidths(table, grid.w);
-  let nextWidths: number[] | null = null;
-  if (widths) {
-    nextWidths = [...widths];
-    const [movedW] = nextWidths.splice(from, 1);
-    nextWidths.splice(to, 0, movedW);
+  // The target slot can be covered by an earlier row's span. Only anchors
+  // occupy physical child positions, and moveNode addresses the post-removal gap.
+  const positions = new Int32Array(grid.h);
+  for (const cell of grid.cells) {
+    if (cell.c < gap && cell.c !== from) positions[cell.rowIdx] += 1;
   }
-  const { cellType } = inferTableCellAndRowTypes(table);
-  const nextRows = buildRowsFromSlots(table, nextSlots, (id) =>
-    id >= 0 ? grid.cells[id].node : makeEmptyTableCell(cellType)
-  );
-  replaceTableRowsInTx(tx, tablePath, table, nextRows, root, nextWidths);
+  for (const cell of grid.cells) {
+    if (cell.c !== from || positions[cell.rowIdx] === cell.cellIdx) continue;
+    const row = [...tablePath, cell.rowIdx];
+    tx.moveNode(
+      [...row, cell.cellIdx],
+      [...row, positions[cell.rowIdx]],
+      root,
+      root
+    );
+  }
+  if (Array.isArray(table.columnWidths)) {
+    const original = table.columnWidths;
+    const widths = Array.from(
+      { length: grid.w },
+      (_, i) => original[i] ?? null
+    );
+    const [moved] = widths.splice(from, 1);
+    widths.splice(to, 0, moved);
+    tx.setNodeProps(tablePath, { columnWidths: widths }, root);
+  }
   return true;
+}
+
+export function hasDefaultCellContent(cell: ElementNode) {
+  const block = cell.children[0];
+  return (
+    cell.children.length === 1 &&
+    isElementNode(block) &&
+    block.type === 'paragraph' &&
+    Object.keys(block).every(
+      (key) => key === 'type' || key === 'id' || key === 'children'
+    ) &&
+    block.children.every(
+      (child) => child.text === '' && Object.keys(child).length === 1
+    )
+  );
 }
 
 export function applySlotMergeInTx(
@@ -621,13 +627,14 @@ export function applySlotMergeInTx(
   if (covered.length < 2) return false;
 
   const keep = covered[0];
-  const mergedChildren = covered.flatMap((cell) => cell.node.children);
+  const mergedChildren = covered.flatMap(({ node }) =>
+    hasDefaultCellContent(node) ? [] : node.children
+  );
   const mergedCell: ElementNode = {
     ...keep.node,
-    children:
-      mergedChildren.length > 0
-        ? mergedChildren
-        : [{ children: [{ text: '' }], type: 'paragraph' }],
+    children: mergedChildren.length
+      ? mergedChildren
+      : [{ children: [{ text: '' }], type: 'paragraph' }],
   };
 
   const nextSlots = grid.slots.map((row, r) =>
@@ -641,27 +648,32 @@ export function applySlotMergeInTx(
     if (id === keep.id) return mergedCell;
     return id >= 0 ? grid.cells[id].node : makeEmptyTableCell(cellType);
   });
-  replaceTableRowsInTx(tx, tablePath, table, nextRows, root);
+  tx.nodes.replaceChildren(nextRows.slice(rect.r0, rect.r1), {
+    at: tablePath,
+    index: rect.r0,
+    count: rect.r1 - rect.r0,
+    root,
+  });
 
-  // Locate merged cell in the updated table and select its full contents.
+  // Suggested merges retain the replaced rows ahead of the live band.
+  const updated = getNodeAtDoc(tx.getValue(), tablePath, root);
+  if (!updated || !isElementNode(updated) || updated === table) return false;
+  const retained = updated.children.length - table.children.length;
   const keepCellIdx = nextRows[rect.r0]?.children.findIndex(
     (child) => isElementNode(child) && child.children === mergedCell.children
   );
   const targetCellPath: Path = [
     ...tablePath,
-    rect.r0,
+    rect.r0 + retained,
     keepCellIdx !== undefined && keepCellIdx >= 0 ? keepCellIdx : keep.cellIdx,
   ];
-  const startPt = tx.points.start(targetCellPath, root);
-  const endPt = tx.points.end(targetCellPath, root);
-  if (startPt && endPt) {
-    tx.setSelection({
-      anchor: startPt,
-      focus: endPt,
-      kind: 'text',
-      ...(root ? { root } : {}),
-    });
-  }
+  tx.setSelection(
+    SelectionApi.grid({
+      anchorCellPath: targetCellPath,
+      focusCellPath: targetCellPath,
+      root,
+    })
+  );
   return true;
 }
 
@@ -737,45 +749,158 @@ function extractSliceContent(rawSlice: unknown): readonly Descendant[] {
   return [];
 }
 
-function applyPasteTableIntoCellInTx(
+// A tile is one copy scope. Resolve forward references only after all of its IDs exist.
+export function copyTableTile<T extends Descendant>(
+  tx: Transaction,
+  nodes: readonly T[],
+  roots?: ContentSlice['roots'],
+  rootCopies = new Map<string, string>()
+): T[] {
+  const copies = nodes.map((node) => cloneDescendantWithoutIds(node));
+  const renamed = new Map<string, Map<unknown, unknown>>();
+  const references: Array<() => void> = [];
+  const visit = (node: Descendant) => {
+    if (!isElementNode(node)) return;
+    const props = node as Record<string, unknown>;
+    if (roots && node.childRoots && typeof node.childRoots === 'object') {
+      const owned = node.childRoots as Record<string, string>;
+      for (const [slot, name] of Object.entries(owned)) {
+        if (!Object.hasOwn(roots, name)) continue;
+        let copy = rootCopies.get(name);
+        if (!copy) {
+          let suffix = 1;
+          while (
+            Object.hasOwn(tx.getValue().roots ?? {}, `${name}:copy:${suffix}`)
+          ) {
+            suffix += 1;
+          }
+          copy = `${name}:copy:${suffix}`;
+          rootCopies.set(name, copy);
+          tx.createRoot(
+            copy,
+            copyTableTile(tx, roots[name], roots, rootCopies)
+          );
+        }
+        owned[slot] = copy;
+      }
+    }
+    for (const key of Object.keys(node)) {
+      if (key === 'children' || key === 'type') continue;
+      const descriptor = tx.schema.property(node.type, key);
+      const generate = descriptor?.value?.opts?.generate;
+      if (descriptor?.unique && typeof generate === 'function') {
+        const ids = renamed.get(key) ?? new Map();
+        const value = generate();
+        ids.set(props[key], value);
+        renamed.set(key, ids);
+        props[key] = value;
+      }
+      const ref = descriptor?.references;
+      if (typeof ref?.map === 'function') {
+        references.push(() => {
+          props[key] = ref.map(props[key], (id: unknown) =>
+            renamed.get(ref.key)?.get(id)
+          );
+        });
+      }
+    }
+    node.children.forEach(visit);
+  };
+  copies.forEach(visit);
+  for (const resolve of references) resolve();
+  return copies;
+}
+
+export function applyTablePasteInTx(
   tx: Transaction,
   table: ElementNode,
   tablePath: Path,
   grid: TableSlotGrid,
-  targetCell: TableSlotCell,
+  rect: TableSlotRect,
   pastedTable: ElementNode,
-  root?: string
+  root?: string,
+  expand = true,
+  roots?: ContentSlice['roots']
 ): boolean {
-  const pastedGrid = buildTableSlotGrid(pastedTable);
-  if (!pastedGrid) return false;
-  const { cellType } = inferTableCellAndRowTypes(table);
-
-  const nextSlots = grid.slots.map((row, r) =>
-    row.map((id, c) =>
-      id === targetCell.id && (r !== targetCell.r || c !== targetCell.c)
-        ? -1 - (r * grid.w + c)
-        : id
-    )
-  );
-
-  const pastedOrigin = pastedGrid.cells[0];
-  const pastedBlocks: readonly Descendant[] =
-    pastedOrigin && pastedOrigin.node.children.length > 0
-      ? pastedOrigin.node.children.map((child) =>
-          cloneDescendantWithoutIds(child)
-        )
-      : [{ children: [{ text: '' }], type: 'paragraph' }];
-
-  const nextRows = buildRowsFromSlots(table, nextSlots, (id) => {
-    if (id === targetCell.id) {
-      return {
-        ...targetCell.node,
-        children: pastedBlocks,
-      };
+  const { cellType, rowType } = inferTableCellAndRowTypes(table);
+  const multiple =
+    grid.slots[rect.r0][rect.c0] !== grid.slots[rect.r1 - 1][rect.c1 - 1];
+  const source = prepareTablePaste(
+    { content: [pastedTable] },
+    {
+      createCell: () => makeEmptyTableCell(cellType),
+      createRow: () => ({ children: [], type: rowType }),
+      tableType: 'table',
+      ...(multiple
+        ? { maxHeight: rect.r1 - rect.r0, maxWidth: rect.c1 - rect.c0 }
+        : {}),
     }
-    return id >= 0 ? grid.cells[id].node : makeEmptyTableCell(cellType);
+  );
+  if (!source) return false;
+  const endRow = multiple ? rect.r1 : rect.r0 + source.height;
+  const endCol = multiple ? rect.c1 : rect.c0 + source.width;
+  const height = Math.max(grid.h, endRow);
+  const width = Math.max(grid.w, endCol);
+  if (
+    (!expand && (width > grid.w || height > grid.h)) ||
+    height * width > 250_000
+  ) {
+    return false;
+  }
+  const cells = grid.cells.map((cell) => cell.node);
+  const plan = planPreparedTablePaste(grid, tablePath, source, {
+    ...rect,
+    r1: endRow,
+    c1: endCol,
   });
-  replaceTableRowsInTx(tx, tablePath, table, nextRows, root);
+  const slots = Array.from({ length: height }, (_, r) =>
+    Array.from({ length: width }, (_column, c) => {
+      const id = grid.slots[r]?.[c] ?? -1;
+      return id < 0 ? -1 - r * width - c : id;
+    })
+  );
+  for (const { path, columns } of plan.operations) {
+    const row = path[tablePath.length];
+    for (const col of columns) slots[row][col] = -1 - row * width - col;
+  }
+  for (const { placements } of plan.placementGroups) {
+    const offset = cells.length;
+    for (const copy of copyTableTile(tx, source.cells, roots)) cells.push(copy);
+    for (const { at, sourceIndex } of placements) {
+      slots[at[tablePath.length]][at[tablePath.length + 1]] =
+        offset + sourceIndex;
+    }
+  }
+  const nextRows = buildRowsFromSlots(table, slots, (id) =>
+    id < 0 ? makeEmptyTableCell(cellType) : cells[id]
+  );
+  const widths = width > grid.w ? readTableWidths(table, grid.w) : null;
+  if (widths) {
+    const lastWidth = widths[grid.w - 1];
+    while (widths.length < width) widths.push(lastWidth);
+  }
+  replaceTableRowsInTx(tx, tablePath, table, nextRows, root, widths);
+  const nextGrid = buildTableSlotGrid({ ...table, children: nextRows });
+  if (nextGrid) {
+    const first = nextGrid.cells[nextGrid.slots[rect.r0][rect.c0]];
+    const last = nextGrid.cells[nextGrid.slots[endRow - 1][endCol - 1]];
+    const focus = tx.points.end(
+      [...tablePath, last.rowIdx, last.cellIdx],
+      root
+    );
+    const anchor =
+      first === last
+        ? focus
+        : tx.points.start([...tablePath, first.rowIdx, first.cellIdx], root);
+    if (anchor && focus) {
+      tx.setSelection({
+        kind: 'text',
+        anchor,
+        focus,
+        ...(root ? { root } : {}),
+      });
+    }
+  }
   return true;
 }
 
@@ -791,47 +916,6 @@ export function handleTableTxCommand(
     sel && 'root' in sel && typeof sel.root === 'string' && sel.root !== 'main'
       ? sel.root
       : undefined;
-
-  if (cmdName === 'insertText') {
-    const text = typeof input.text === 'string' ? input.text : '';
-    const opts = input.options as Readonly<Record<string, unknown>> | undefined;
-    const at = opts?.at as
-      | Readonly<{
-          anchor?: Readonly<{ offset: number; path: Path }>;
-          focus?: Readonly<{ offset: number; path: Path }>;
-        }>
-      | undefined;
-    if (at?.anchor?.path && at.focus?.path) {
-      const aHit = findTableAndCellAtPath(doc, at.anchor.path, root);
-      const fHit = findTableAndCellAtPath(doc, at.focus.path, root);
-      if (
-        aHit &&
-        fHit &&
-        samePath(aHit.tablePath, fHit.tablePath) &&
-        aHit.cell.id !== fHit.cell.id
-      ) {
-        const rect = expandUncrossedTableRect(aHit.grid, aHit.cell, fHit.cell);
-        for (const cell of aHit.grid.cells) {
-          const inRect =
-            cell.r >= rect.r0 &&
-            cell.r + cell.rs <= rect.r1 &&
-            cell.c >= rect.c0 &&
-            cell.c + cell.cs <= rect.c1;
-          if (!inRect) continue;
-          const cellPath: Path = [...aHit.tablePath, cell.rowIdx, cell.cellIdx];
-          replaceCellChildrenInTx(
-            tx,
-            cellPath,
-            cell.id === fHit.cell.id
-              ? [{ children: [{ text }], type: 'paragraph' }]
-              : [{ children: [{ text: '' }], type: 'paragraph' }],
-            root
-          );
-        }
-        return true;
-      }
-    }
-  }
 
   if (sel?.kind === 'node' && sel.paths.length > 0) {
     const pickedHits = sel.paths
@@ -878,28 +962,6 @@ export function handleTableTxCommand(
         }
         return true;
       }
-      if (cmdName === 'insertText') {
-        const text = typeof input.text === 'string' ? input.text : '';
-        const focusPath =
-          'focusPath' in sel && Array.isArray(sel.focusPath)
-            ? (sel.focusPath as Path)
-            : sel.paths.at(-1);
-        const focusHit = focusPath
-          ? findTableAndCellAtPath(doc, focusPath, root)
-          : null;
-        const focusId = focusHit?.cell.id ?? base.cell.id;
-        for (const cell of covered) {
-          replaceCellChildrenInTx(
-            tx,
-            [...base.tablePath, cell.rowIdx, cell.cellIdx],
-            cell.id === focusId
-              ? [{ children: [{ text }], type: 'paragraph' }]
-              : [{ children: [{ text: '' }], type: 'paragraph' }],
-            root
-          );
-        }
-        return true;
-      }
       if (cmdName === 'replaceSlice') {
         const content = extractSliceContent(input.slice);
         const pastedTable = content.find(
@@ -907,12 +969,12 @@ export function handleTableTxCommand(
             isElementNode(node) && node.type === 'table'
         );
         if (pastedTable) {
-          return applyPasteTableIntoCellInTx(
+          return applyTablePasteInTx(
             tx,
             base.table,
             base.tablePath,
             base.grid,
-            base.cell,
+            rect,
             pastedTable,
             root
           );
@@ -966,20 +1028,6 @@ export function handleTableTxCommand(
           }
           return true;
         }
-        if (cmdName === 'insertText') {
-          const text = typeof input.text === 'string' ? input.text : '';
-          for (const cell of covered) {
-            replaceCellChildrenInTx(
-              tx,
-              [...aHit.tablePath, cell.rowIdx, cell.cellIdx],
-              cell.id === fHit.cell.id
-                ? [{ children: [{ text }], type: 'paragraph' }]
-                : [{ children: [{ text: '' }], type: 'paragraph' }],
-              root
-            );
-          }
-          return true;
-        }
       } else {
         const isCollapsed =
           samePath(sel.anchor.path, sel.focus.path) &&
@@ -1006,12 +1054,12 @@ export function handleTableTxCommand(
               isElementNode(node) && node.type === 'table'
           );
           if (pastedTable) {
-            return applyPasteTableIntoCellInTx(
+            return applyTablePasteInTx(
               tx,
               aHit.table,
               aHit.tablePath,
               aHit.grid,
-              aHit.cell,
+              expandUncrossedTableRect(aHit.grid, aHit.cell, aHit.cell),
               pastedTable,
               root
             );

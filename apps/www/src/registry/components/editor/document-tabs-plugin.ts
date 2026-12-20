@@ -6,6 +6,7 @@ import {
   type EditorDocumentValue,
   type EditorUpdateTransaction,
   type Element,
+  ElementApi,
   type Value,
   definePlugin,
   property,
@@ -582,7 +583,13 @@ export function splitDocumentIntoTabs(
   }
   const doc = editor.read.value();
   const plan = planSplitDocumentIntoTabs(doc, options);
-  if (plan.manifestEntries.length <= 1) return 0;
+  const { mainChildren } = plan;
+  if (
+    plan.manifestEntries.length <= 1 ||
+    !ElementApi.isElementList(mainChildren)
+  ) {
+    return 0;
+  }
 
   editor.update((tx) => {
     const existingRoots = tx.value().roots ?? {};
@@ -591,7 +598,7 @@ export function splitDocumentIntoTabs(
         tx.roots.delete(rootName);
       }
     }
-    tx.nodes.replaceChildren(plan.mainChildren, { at: [] });
+    tx.nodes.replaceChildren(mainChildren, { at: [] });
     writeManifestRoot(tx, plan.manifestEntries);
     for (const [rootKey, nodes] of Object.entries(plan.tabRoots)) {
       tx.roots.create(rootKey, nodes);

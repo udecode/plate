@@ -1424,7 +1424,7 @@ export interface MultiBufferDecorationOptions {
 }
 
 /** Widget decoration entry anchored to a composite block inside a multibuffer. */
-export interface MultiBufferDecorationItem {
+export type MultiBufferDecorationItem = {
   readonly at: readonly [number];
   readonly attributes: Readonly<Record<string, unknown>>;
   readonly block: true;
@@ -1436,7 +1436,7 @@ export interface MultiBufferDecorationItem {
   readonly rendered?: ReactNode;
   readonly side: -1 | 1;
   readonly slot: 'footer' | 'header';
-}
+};
 
 /** Creates a decoration source rendering excerpt headers and footers for a multibuffer. */
 export function createMultiBufferDecorationSource<TCompositeEditor = Editor>(

@@ -2,7 +2,6 @@ import { definePlugin } from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
-  type RenderElementProps,
   type RenderVoidProps,
   EditorRoot,
   useEditor,
@@ -14,9 +13,9 @@ import { Input } from '@/components/ui/input';
 
 import type {
   CustomElement,
-  ParagraphElement as ParagraphElementType,
   VideoElement as VideoElementType,
 } from './custom-types.d';
+import { RichTextBlock } from './rich-text-dom';
 
 const EmbedsExample = () => {
   const editor = useCreateEditor({
@@ -49,7 +48,7 @@ const EmbedsExample = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         placeholder="Enter some text..."
-        renderElement={renderElement}
+        renderElement={RichTextBlock}
         renderVoid={renderVoid}
       />
     </EditorRoot>
@@ -61,21 +60,6 @@ const embed = () =>
     schema: { elements: { video: { void: 'block' } } },
   });
 
-const renderElement = (props: RenderElementProps<CustomElement>) => {
-  switch (props.element.type) {
-    case 'paragraph': {
-      return (
-        <ParagraphElement
-          {...(props as RenderElementProps<ParagraphElementType>)}
-        />
-      );
-    }
-    default: {
-      return <p {...props.attributes}>{props.children}</p>;
-    }
-  }
-};
-
 const renderVoid = ({ element, slots }: RenderVoidProps<CustomElement>) => {
   switch (element.type) {
     case 'video': {
@@ -86,13 +70,6 @@ const renderVoid = ({ element, slots }: RenderVoidProps<CustomElement>) => {
     }
   }
 };
-
-const ParagraphElement = ({
-  attributes,
-  children,
-}: RenderElementProps<ParagraphElementType>) => (
-  <p {...attributes}>{children}</p>
-);
 
 const allowedSchemes = new Set(['http:', 'https:']);
 

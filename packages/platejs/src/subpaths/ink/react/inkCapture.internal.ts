@@ -69,7 +69,6 @@ import {
   PathApi,
   readCommitPaths,
   readShownPreview,
-  scheduleAfterCommitNotification,
   subscribeSharedEditorViewState,
   type Editor,
   HistoryPlugin,
@@ -276,14 +275,7 @@ export const createInkCaptureController = ({
       return { kind: 'outside-void-box' as const };
     }
 
-    return {
-      hit: {
-        block: outer.block,
-        box: outer.box,
-        direction: dirOf(outer.block.element),
-      },
-      kind: 'void' as const,
-    };
+    return undefined;
   };
 
   const enter = (
@@ -351,7 +343,7 @@ export const createInkCaptureController = ({
     return best && enter(best, origin);
   };
 
-  const seal = (): boolean => {
+  const seal = (duringCommit = false): boolean => {
     clearDwell();
     onStrokeEnd?.();
     const done = epoch;
@@ -416,7 +408,7 @@ export const createInkCaptureController = ({
     const { flashRects, input, isEnclosure } = anchored;
     const by = contact.tool;
 
-    scheduleAfterCommitNotification(editor, () => {
+    const save = () => {
       let addedId: string | null = null;
 
       try {
@@ -425,7 +417,11 @@ export const createInkCaptureController = ({
         const joins = tracked && savedAt === editor.read.version();
 
         editor.update(joins ? { merge: true } : {}, (tx) => {
-          if (!input.blocks.every((block) => tx.nodes.byId(block.block))) {
+          if (
+            !input.blocks.every((block) =>
+              tx.nodes.byId(block.block, view.read.view.root())
+            )
+          ) {
             return;
           }
           addedId = tx.plugin(BaseInkPlugin).add(input) ?? null;
@@ -438,7 +434,9 @@ export const createInkCaptureController = ({
       } finally {
         if (addedId === null && pendingPreview) clearPreview();
       }
-    });
+    };
+    if (duringCommit) queueMicrotask(save);
+    else save();
 
     return true;
   };
@@ -459,14 +457,14 @@ export const createInkCaptureController = ({
     clearPreview();
   };
 
-  const sealOnChange = () => {
+  const sealOnChange = (duringCommit = false) => {
     if (!contact) return;
     if (tool() !== contact.tool) {
       cancel();
 
       return;
     }
-    seal();
+    seal(duringCommit);
     cutAt(performance.now());
     clearPreview();
   };
@@ -708,7 +706,7 @@ export const createInkCaptureController = ({
         return !path || paths.some((at) => PathApi.compare(at, path) <= 0);
       })
     ) {
-      sealOnChange();
+      sealOnChange(true);
 
       return;
     }

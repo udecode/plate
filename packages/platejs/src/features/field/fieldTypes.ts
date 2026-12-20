@@ -264,6 +264,7 @@ export type FieldPreservationViolation =
 
 /** Configuration options for the inline form field plugin. */
 export interface FieldPluginOptions {
+  readonly type?: string;
   readonly component?: unknown;
   readonly initialState?: Readonly<{ fillRole?: string | null }>;
   readonly [key: string]: unknown;

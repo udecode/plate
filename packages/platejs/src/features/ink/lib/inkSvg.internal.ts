@@ -1109,6 +1109,7 @@ export function overlayInkOnStaticHtmlFor(
         : [
             `data-editor-path=(?:"${escapeRegex(escapeXml(path))}"|'${escapeRegex(escapeXml(path))}')`,
           ]),
+      `data-editor-node-key=(?:"${idRe}"|'${idRe}')`,
       `data-block-id=(?:"${idRe}"|'${idRe}')`,
       `id=(?:"${idRe}"|'${idRe}')`,
     ];

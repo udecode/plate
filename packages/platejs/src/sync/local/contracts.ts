@@ -10,6 +10,7 @@ import {
   sameValue,
   type SessionHost,
 } from '../../core';
+import { validateSharedStateRecords } from '../../core/persistence';
 import { buildDocumentDiffSteps } from '../ot-primitives';
 import {
   BlindRelayCore,
@@ -49,6 +50,17 @@ import {
 import type { E2eeMemberRole } from './ratchet-geometry';
 
 export * from './e2ee';
+
+/** A stored oplog chunk could not be decoded or admitted. */
+export class LocalSyncError extends Error {
+  readonly code: 'invalid-payload';
+
+  constructor(code: 'invalid-payload', message: string) {
+    super(message);
+    this.code = code;
+    this.name = 'LocalSyncError';
+  }
+}
 
 /** Strategy for handling concurrent edits when importing offline oplog updates. */
 export type ColdMergeStrategy = 'auto' | 'keep-conflicts';
@@ -194,6 +206,11 @@ export interface LocalOplog {
     | { readonly document: DocumentValue; readonly status: 'loaded' }
     | { readonly status: 'empty' }
   >;
+  readonly mergeCold: (options: {
+    readonly base: DocumentValue;
+    readonly remote: DocumentValue;
+    readonly strategy?: ColdMergeStrategy;
+  }) => OplogImportResult;
   readonly versionVector: () => VersionVector;
 }
 
@@ -738,6 +755,12 @@ export function loopbackBlindRelayTransport(
   return Object.freeze(transport);
 }
 
+interface OplogState {
+  readonly counter: number;
+  readonly doc: DocumentValue;
+  readonly vv: VersionVector;
+}
+
 interface StoredOplogFrame {
   readonly doc: DocumentValue;
   readonly frontiers: Frontiers;
@@ -833,6 +856,68 @@ function sortOpChunks(chunks: readonly StorageChunk[]): StorageChunk[] {
   });
 }
 
+function mergeColdFields(
+  base: DocumentValue,
+  local: DocumentValue,
+  remote: DocumentValue,
+  conflicts: LocalSyncConflict[]
+): DocumentValue {
+  const mergeMap = <T>(
+    kind: LocalSyncConflict['kind'],
+    before: Readonly<Record<string, T>> = {},
+    here: Readonly<Record<string, T>> = {},
+    incoming: Readonly<Record<string, T>> = {},
+    collection?: string
+  ) => {
+    const result = new Map(Object.entries(here));
+    for (const key of new Set([
+      ...Object.keys(before),
+      ...Object.keys(incoming),
+    ])) {
+      const original = Object.hasOwn(before, key) ? before[key] : undefined;
+      const value = Object.hasOwn(incoming, key) ? incoming[key] : undefined;
+      const current = result.get(key);
+      if (sameValue(value, original) || sameValue(value, current)) continue;
+      if (!sameValue(current, original)) {
+        conflicts.push({
+          base: original,
+          id: JSON.stringify([kind, collection, key]),
+          kind,
+          local: current,
+          path: [],
+          remote: value,
+        });
+      } else if (value === undefined) result.delete(key);
+      else result.set(key, value);
+    }
+    return Object.fromEntries(result);
+  };
+  const meta = mergeMap('property', base.meta, local.meta, remote.meta);
+  const roots = mergeMap('root', base.roots, local.roots, remote.roots);
+  const records = new Map(Object.entries(local.records ?? {}));
+  for (const name of new Set([
+    ...Object.keys(base.records ?? {}),
+    ...Object.keys(remote.records ?? {}),
+  ])) {
+    if (!isSafeObjectKey(name)) continue;
+    const entries = mergeMap(
+      'record',
+      base.records?.[name],
+      local.records?.[name],
+      remote.records?.[name],
+      name
+    );
+    if (Object.keys(entries).length) records.set(name, entries);
+    else records.delete(name);
+  }
+  return {
+    children: local.children,
+    ...(Object.keys(meta).length ? { meta } : {}),
+    ...(records.size ? { records: Object.fromEntries(records) } : {}),
+    ...(Object.keys(roots).length ? { roots } : {}),
+  };
+}
+
 interface InternalLocalOplog extends LocalOplog {
   readonly addEpoch: (record: KeyEpochRecord) => Promise<VerifiedKeyEpochGraph>;
   readonly applyResolvedDocument: (nextDoc: DocumentValue) => void;
@@ -857,7 +942,24 @@ function createInternalLocalOplog(
         children: [{ children: [{ text: '' }], type: 'p' }],
       }
   );
-  let baseDoc: DocumentValue = cloneValue(currentDoc);
+  const validateDocument = (doc: DocumentValue) => {
+    if (!isDocumentValueLike(doc)) {
+      throw new LocalSyncError(
+        'invalid-payload',
+        'Expected an oplog document with children.'
+      );
+    }
+    validateSharedStateRecords(doc.records);
+    options.editor?.read.schema.assertDocument(doc, { unknown: 'preserve' });
+  };
+  validateDocument(currentDoc);
+  const initial: OplogState = {
+    counter: 0,
+    doc: cloneValue(currentDoc),
+    vv: {},
+  };
+  let base: Pick<OplogState, 'doc' | 'vv'> = initial;
+  let flushed = initial;
   let counter = 0;
   let storageSeq = 0;
   let localCommitCount = 0;
@@ -897,7 +999,6 @@ function createInternalLocalOplog(
     };
   };
   const enqueueOp = createQueue();
-  const enqueueFlush = createQueue();
   const allocStorageSeq = (): number => {
     storageSeq += 1;
     return storageSeq;
@@ -938,43 +1039,18 @@ function createInternalLocalOplog(
       ([p, c]) => isSafeObjectKey(p) && typeof c === 'number' && c > 0
     );
 
-  const isConcurrentVv = (
-    incomingVv: VersionVector | undefined,
-    localVv: Readonly<Record<string, number>>,
-    writer?: string,
-    writerSeq?: number
-  ): boolean => {
-    const effectiveIncoming: Record<string, number> = {
-      ...incomingVv,
-    };
-    if (
-      writer &&
-      isSafeObjectKey(writer) &&
-      typeof writerSeq === 'number' &&
-      writerSeq > 0
-    ) {
-      effectiveIncoming[writer] = Math.max(
-        getSafeVvSeq(effectiveIncoming, writer),
-        writerSeq
-      );
+  // A stable peer order gives both sides the same tie-break for overlapping auto edits.
+  const concurrentWinner = (local: VersionVector, incoming: VersionVector) => {
+    let first: 'local' | 'remote' | undefined;
+    const peers = new Set([...Object.keys(local), ...Object.keys(incoming)]);
+    for (const id of [...peers].sort()) {
+      const diff = getSafeVvSeq(local, id) - getSafeVvSeq(incoming, id);
+      if (!diff) continue;
+      const winner = diff > 0 ? 'local' : 'remote';
+      if (first && winner !== first) return first;
+      first = winner;
     }
-    let incomingHasNewer = false;
-    let localHasNewer = false;
-    for (const [p, c] of Object.entries(effectiveIncoming)) {
-      if (!isSafeObjectKey(p) || typeof c !== 'number' || c <= 0) continue;
-      if (c > getSafeVvSeq(localVv, p)) {
-        incomingHasNewer = true;
-        break;
-      }
-    }
-    for (const [p, c] of Object.entries(localVv)) {
-      if (!isSafeObjectKey(p) || typeof c !== 'number' || c <= 0) continue;
-      if (c > getSafeVvSeq(effectiveIncoming, p)) {
-        localHasNewer = true;
-        break;
-      }
-    }
-    return incomingHasNewer && localHasNewer;
+    return undefined;
   };
 
   const detectConcurrentBlockConflicts = (
@@ -985,44 +1061,50 @@ function createInternalLocalOplog(
     readonly conflicts: LocalSyncConflict[];
     readonly mergedDoc: DocumentValue;
   } => {
-    const baseChildren = mergeBase.children ?? [];
-    const localChildren = localDoc.children ?? [];
-    const remoteChildren = remoteDoc.children ?? [];
-    const getNodeId = (n: unknown): string | null =>
-      n &&
-      typeof n === 'object' &&
-      'id' in n &&
-      typeof (n as { readonly id?: unknown }).id === 'string' &&
-      (n as { readonly id: string }).id.length > 0
-        ? (n as { readonly id: string }).id
-        : null;
-
-    const baseById = new Map<string, unknown>();
-    for (const b of baseChildren) {
-      const id = getNodeId(b);
-      if (id) baseById.set(id, b);
+    type Block = DocumentValue['children'][number];
+    type BlockKey = string | number;
+    const indexBlocks = (doc: DocumentValue) => {
+      const blocks = new Map<BlockKey, Block>();
+      for (const [index, block] of doc.children.entries()) {
+        const id = 'id' in block ? block.id : undefined;
+        blocks.set(
+          typeof id === 'string' && id && !blocks.has(id) ? id : index,
+          block
+        );
+      }
+      return blocks;
+    };
+    const original = indexBlocks(mergeBase);
+    const local = indexBlocks(localDoc);
+    const remote = indexBlocks(remoteDoc);
+    const localOrder = [...local.keys()];
+    const remoteOrder = [...remote.keys()];
+    const order = sameValue(localOrder, [...original.keys()])
+      ? remoteOrder
+      : localOrder;
+    const other = order === localOrder ? remoteOrder : localOrder;
+    const primary = new Set(order);
+    // Anchor insertions to the next surviving block, even when its index shifted.
+    const before = new Map<BlockKey, BlockKey[]>();
+    let pending: BlockKey[] = [];
+    for (const key of other) {
+      if (!primary.has(key)) {
+        pending.push(key);
+      } else if (pending.length) {
+        before.set(key, pending);
+        pending = [];
+      }
     }
-    const remoteById = new Map<string, unknown>();
-    for (const r of remoteChildren) {
-      const id = getNodeId(r);
-      if (id) remoteById.set(id, r);
-    }
-
+    const keys = order
+      .flatMap((key) => [...(before.get(key) ?? []), key])
+      .concat(pending);
     const conflicts: LocalSyncConflict[] = [];
-    const maxLen = Math.max(localChildren.length, remoteChildren.length);
-    const mergedChildren: unknown[] = [];
-
-    for (let i = 0; i < maxLen; i += 1) {
-      const localNode = localChildren[i];
-      const localId = getNodeId(localNode);
-      const remoteNode =
-        localId && remoteById.has(localId)
-          ? remoteById.get(localId)
-          : remoteChildren[i];
-      const baseNode =
-        localId && baseById.has(localId)
-          ? baseById.get(localId)
-          : baseChildren[i];
+    const mergedChildren: Block[] = [];
+    for (const key of keys) {
+      const i = mergedChildren.length;
+      const localNode = local.get(key);
+      const remoteNode = remote.get(key);
+      const baseNode = original.get(key);
 
       if (sameValue(localNode, remoteNode)) {
         if (localNode !== undefined) mergedChildren.push(cloneValue(localNode));
@@ -1031,7 +1113,7 @@ function createInternalLocalOplog(
       const localChanged = !sameValue(localNode, baseNode);
       const remoteChanged = !sameValue(remoteNode, baseNode);
       if (localChanged && remoteChanged) {
-        const conflictId = `conflict:${i}:${localId ?? i}`;
+        const conflictId = `conflict:${i}:${key}`;
         conflicts.push({
           base: cloneValue(baseNode),
           branchValue: cloneValue(remoteNode),
@@ -1058,9 +1140,7 @@ function createInternalLocalOplog(
       mergedDoc: {
         ...localDoc,
         children:
-          mergedChildren.length > 0
-            ? (mergedChildren as DocumentValue['children'])
-            : localDoc.children,
+          mergedChildren.length > 0 ? mergedChildren : localDoc.children,
       },
     };
   };
@@ -1114,24 +1194,48 @@ function createInternalLocalOplog(
     });
   };
 
+  const liveState = (): OplogState => ({
+    counter,
+    doc: cloneValue(readLiveDoc() ?? currentDoc),
+    vv: { ...vv },
+  });
+
+  const exportState = (mode: OplogExportMode): OplogState => {
+    if (mode.mode === 'update' && mode.flushedOnly) return flushed;
+    const requested =
+      mode.mode === 'shallow-snapshot'
+        ? mode.frontiers
+        : mode.mode === 'updates-in-range'
+          ? mode.spans.map(({ peer: writer, start, end }) => {
+              if (start !== 1) {
+                throw new RangeError('Partial oplog spans are unavailable.');
+              }
+              return { peer: writer, counter: end };
+            })
+          : undefined;
+    if (!requested) return liveState();
+    const matches = (vector: VersionVector) =>
+      requested.length === Object.keys(vector).length &&
+      new Set(requested.map((id) => id.peer)).size === requested.length &&
+      requested.every(
+        (id) => id.counter > 0 && getSafeVvSeq(vector, id.peer) === id.counter
+      );
+    if (matches(flushed.vv)) return flushed;
+    if (matches(vv)) return liveState();
+    throw new RangeError('Requested oplog history is unavailable.');
+  };
+
   const encodeFrameBytes = async (
     kind: 'snapshot' | 'update',
-    override?: Readonly<{
-      counter: number;
-      doc: DocumentValue;
-      vv: Readonly<Record<string, number>>;
-    }>
+    override: OplogState
   ): Promise<Uint8Array> => {
-    const frameDoc = override?.doc ?? currentDoc;
-    const frameCounter = override?.counter ?? counter;
-    const frameVv = override?.vv ?? vv;
     const frame: StoredOplogFrame = {
-      doc: frameDoc,
-      frontiers: buildFrontiers(frameVv),
+      doc: override.doc,
+      frontiers: buildFrontiers(override.vv),
       kind,
       peer,
-      seq: frameCounter,
-      versionVector: { ...frameVv },
+      seq: override.counter,
+      versionVector: override.vv,
     };
     const plainBytes = UTF8_ENCODER.encode(JSON.stringify(frame));
     if (!options.e2ee) {
@@ -1206,7 +1310,17 @@ function createInternalLocalOplog(
       };
     }
 
-    if (isStoredOplogFrame(parsed)) {
+    const frame = isStoredOplogFrame(parsed);
+    try {
+      if (frame) validateDocument(parsed.doc);
+      else if (isDocumentValueLike(parsed)) validateDocument(parsed);
+    } catch (error) {
+      return {
+        message: error instanceof Error ? error.message : String(error),
+        ok: false,
+      };
+    }
+    if (frame) {
       if (e2eeWriterDeviceId !== undefined) {
         if (parsed.peer !== e2eeWriterDeviceId) {
           return {
@@ -1509,6 +1623,15 @@ function createInternalLocalOplog(
     { readonly ok: true }
   >;
 
+  const sourceVector = (decoded: DecodedFrameSuccess) => {
+    const source = { ...decoded.versionVector };
+    const writer = decoded.writerDeviceId ?? decoded.peer;
+    if (writer && isSafeObjectKey(writer) && decoded.seq) {
+      source[writer] = Math.max(getSafeVvSeq(source, writer), decoded.seq);
+    }
+    return source;
+  };
+
   const reduceDecodedFrame = (
     decoded: DecodedFrameSuccess,
     mode: 'hydrate' | 'import',
@@ -1609,17 +1732,13 @@ function createInternalLocalOplog(
       };
     }
 
+    const source = sourceVector(decoded);
     if (mode === 'import') {
-      if (
-        isDominatedOrEqualBy(incomingVv, stagedVv) ||
-        (decoded.seq === 0 && hasPositiveVvEntry(stagedVv))
-      ) {
+      if (isDominatedOrEqualBy(source, stagedVv)) {
         return { kind: 'skip' };
       }
-      const nextCounter = Math.max(getCounter() + 1, decoded.seq ?? 0);
-      setCounter(nextCounter);
-      bumpVv(peer, nextCounter);
-      mergeIncomingVv(incomingVv);
+      mergeIncomingVv(source);
+      setCounter(Math.max(getCounter(), getSafeVvSeq(stagedVv, peer)));
       return {
         doc: decoded.doc,
         kind: 'apply',
@@ -1628,20 +1747,8 @@ function createInternalLocalOplog(
       };
     }
 
-    const dominated =
-      isStrictlyDominatedBy(incomingVv, stagedVv) ||
-      (decoded.seq === 0 && hasPositiveVvEntry(stagedVv));
-    if (writer !== undefined && decoded.seq !== undefined) {
-      bumpVv(writer, decoded.seq);
-    }
-    if (
-      decoded.seq !== undefined &&
-      (writer === undefined || writer === peer) &&
-      decoded.seq > getCounter()
-    ) {
-      setCounter(decoded.seq);
-    }
-    mergeIncomingVv(incomingVv);
+    const dominated = isStrictlyDominatedBy(source, stagedVv);
+    mergeIncomingVv(source);
     const peerSeq = getSafeVvSeq(stagedVv, peer);
     if (peerSeq > getCounter()) setCounter(peerSeq);
     return {
@@ -1664,10 +1771,6 @@ function createInternalLocalOplog(
       ]);
       if (destroyed) return { hydrated: false as const };
       const sortedOps = sortOpChunks(opChunks);
-      for (const chunk of sortedOps) {
-        const chunkSeq = extractOpChunkSeq(chunk);
-        if (chunkSeq > storageSeq) storageSeq = chunkSeq;
-      }
       const payloads: Uint8Array[] = [];
       if (snap) payloads.push(snap);
       for (const chunk of sortedOps) payloads.push(chunk.data);
@@ -1681,7 +1784,9 @@ function createInternalLocalOplog(
       for (const payload of payloads) {
         const decoded = await decodePayloadBytes(payload, stagedVv);
         if (destroyed) return { hydrated: false as const };
-        if (!decoded.ok) continue;
+        if (!decoded.ok) {
+          throw new LocalSyncError('invalid-payload', decoded.message);
+        }
         const outcome = reduceDecodedFrame(
           decoded,
           'hydrate',
@@ -1697,18 +1802,22 @@ function createInternalLocalOplog(
         hydrated = true;
       }
       if (destroyed) return { hydrated: false as const };
+      for (const chunk of sortedOps) {
+        storageSeq = Math.max(storageSeq, extractOpChunkSeq(chunk));
+      }
       mergeVersionVectors(vv, deltaVv);
       counter = Math.max(counter, stagedCounter);
       if (hydrated && loadedDoc) {
+        flushed = { counter: stagedCounter, doc: loadedDoc, vv: stagedVv };
         commitStagedDoc(loadedDoc, commitsAtStart);
-        baseDoc = cloneValue(currentDoc);
+        base = flushed;
       }
       return hydrated
         ? { document: cloneValue(currentDoc), hydrated: true as const }
         : { hydrated: false as const };
     });
 
-  return {
+  const oplog: InternalLocalOplog = {
     addEpoch: async (record) => {
       if (!options.e2ee) {
         throw new Error('Cannot add key epoch without E2EE config.');
@@ -1739,12 +1848,12 @@ function createInternalLocalOplog(
     applyResolvedDocument: (nextDoc) => {
       if (destroyed) return;
       const cloned = cloneValue(nextDoc);
-      currentDoc = cloned;
-      baseDoc = cloneValue(cloned);
       adoptIntoMountedSession(cloned);
+      currentDoc = cloned;
       counter = Math.max(counter, getSafeVvSeq(vv, peer)) + 1;
       localCommitCount += 1;
       vv[peer] = Math.max(getSafeVvSeq(vv, peer), counter);
+      base = { doc: cloned, vv: { ...vv } };
     },
     compact: (compactOptions) =>
       enqueueOp(async () => {
@@ -1755,14 +1864,14 @@ function createInternalLocalOplog(
           snapshotKey,
         });
         if (destroyed) return result();
-        const live = readLiveDoc();
-        if (live) currentDoc = cloneValue(live);
+        const snapshot = liveState();
         const [existingOps, snapBytes] = await Promise.all([
           storage.loadRange(opsPrefix),
-          encodeFrameBytes('snapshot'),
+          encodeFrameBytes('snapshot', snapshot),
         ]);
         if (destroyed) return result();
         await storage.save(snapshotKey, snapBytes);
+        flushed = snapshot;
         if (destroyed) return result();
         const removedKeys: StorageKey[] = [];
         for (const chunk of existingOps) {
@@ -1778,16 +1887,14 @@ function createInternalLocalOplog(
     },
     document: () => currentDoc,
     export: async (mode) => {
-      const live = readLiveDoc();
-      if (live) currentDoc = cloneValue(live);
       const kind =
         mode.mode === 'snapshot' || mode.mode === 'shallow-snapshot'
           ? 'snapshot'
           : 'update';
-      return encodeFrameBytes(kind);
+      return encodeFrameBytes(kind, exportState(mode));
     },
     flush: () =>
-      enqueueFlush(async () => {
+      enqueueOp(async () => {
         if (destroyed) return;
         const commitsAtStart = localCommitCount;
         const live = readLiveDoc();
@@ -1797,11 +1904,8 @@ function createInternalLocalOplog(
           ...vv,
           [peer]: nextCounter,
         };
-        const bytes = await encodeFrameBytes('update', {
-          counter: nextCounter,
-          doc: nextDoc,
-          vv: nextVv,
-        });
+        const next = { counter: nextCounter, doc: nextDoc, vv: nextVv };
+        const bytes = await encodeFrameBytes('update', next);
         if (destroyed) return;
         const nextStorageSeq = allocStorageSeq();
         await storage.save(
@@ -1809,11 +1913,13 @@ function createInternalLocalOplog(
           bytes
         );
         if (destroyed) return;
+        flushed = next;
         if (localCommitCount === commitsAtStart) {
           currentDoc = nextDoc;
         }
-        counter = Math.max(counter, nextCounter);
-        vv[peer] = Math.max(getSafeVvSeq(vv, peer), nextCounter);
+        // Edits during the save must advance beyond the persisted frontier.
+        counter = nextCounter + (localCommitCount - commitsAtStart);
+        vv[peer] = counter;
         if (options.e2ee?.relay) {
           try {
             const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
@@ -1847,7 +1953,10 @@ function createInternalLocalOplog(
         let stagedDoc = localDocSnapshot;
         let stagedCounter = counter;
         let stagedDocUpdated = false;
-        let sawConcurrentFrame = false;
+        const conflicts: LocalSyncConflict[] = [];
+        let remoteDocument: DocumentValue | undefined;
+        let stagedBase = base;
+        let mergeBase = base.doc;
         let appliedCount = 0;
         const plannedWrites: Array<{
           readonly bytes: Uint8Array;
@@ -1865,11 +1974,6 @@ function createInternalLocalOplog(
             };
           }
           const preFrameVv: Record<string, number> = { ...stagedVv };
-          const frameWriter = decoded.writerDeviceId ?? decoded.peer;
-          const frameSeq = Math.max(
-            decoded.seq ?? 0,
-            frameWriter ? getSafeVvSeq(decoded.versionVector, frameWriter) : 0
-          );
           const outcome = reduceDecodedFrame(
             decoded,
             'import',
@@ -1888,21 +1992,43 @@ function createInternalLocalOplog(
           }
           if (outcome.kind === 'skip') continue;
 
-          if (
-            isConcurrentVv(
-              decoded.versionVector,
-              preFrameVv,
-              frameWriter,
-              frameSeq
-            )
-          ) {
-            sawConcurrentFrame = true;
+          if (outcome.doc) {
+            const incoming = sourceVector(decoded);
+            const winner = concurrentWinner(preFrameVv, incoming);
+            if (winner) {
+              // A prior merge is a common base only if this writer has seen it.
+              mergeBase =
+                [flushed, stagedBase].find((state) =>
+                  isDominatedOrEqualBy(state.vv, incoming)
+                )?.doc ?? initial.doc;
+              const merged =
+                strategy === 'auto' && winner === 'remote'
+                  ? detectConcurrentBlockConflicts(
+                      mergeBase,
+                      outcome.doc,
+                      stagedDoc
+                    )
+                  : detectConcurrentBlockConflicts(
+                      mergeBase,
+                      stagedDoc,
+                      outcome.doc
+                    );
+              if (strategy === 'keep-conflicts' && merged.conflicts.length) {
+                conflicts.push(...merged.conflicts);
+                remoteDocument = outcome.doc;
+              }
+              stagedDoc = merged.mergedDoc;
+            } else {
+              stagedDoc = outcome.doc;
+            }
+            stagedBase = { doc: outcome.doc, vv: incoming };
+            stagedDocUpdated = true;
           }
 
           const bytesToSave = outcome.reencodePlaintext
             ? await encodeFrameBytes('update', {
                 counter: stagedCounter,
-                doc: decoded.doc,
+                doc: stagedDoc,
                 vv: stagedVv,
               })
             : payload;
@@ -1911,9 +2037,20 @@ function createInternalLocalOplog(
             bytes: bytesToSave,
             writePeer: outcome.writePeer,
           });
-          if (outcome.doc) {
-            stagedDoc = outcome.doc;
-            stagedDocUpdated = true;
+          if (
+            options.e2ee &&
+            outcome.doc &&
+            !sameValue(stagedDoc, outcome.doc)
+          ) {
+            // Keep the signed original and checkpoint the merged state separately.
+            plannedWrites.push({
+              bytes: await encodeFrameBytes('snapshot', {
+                counter: stagedCounter,
+                doc: stagedDoc,
+                vv: stagedVv,
+              }),
+              writePeer: peer,
+            });
           }
           appliedCount += 1;
         }
@@ -1948,34 +2085,30 @@ function createInternalLocalOplog(
         mergeVersionVectors(vv, deltaVv);
         counter = Math.max(counter, stagedCounter);
 
-        if (
-          stagedDocUpdated &&
-          sawConcurrentFrame &&
-          strategy === 'keep-conflicts'
-        ) {
-          const { conflicts, mergedDoc } = detectConcurrentBlockConflicts(
-            baseDoc,
-            localDocSnapshot,
-            stagedDoc
-          );
-          if (conflicts.length > 0) {
-            currentDoc = localDocSnapshot;
+        if (stagedDocUpdated) {
+          flushed = { counter: stagedCounter, doc: stagedDoc, vv: stagedVv };
+          if (localCommitCount !== commitsAtStart) {
+            stagedDoc = detectConcurrentBlockConflicts(
+              localDocSnapshot,
+              readLiveDoc() ?? currentDoc,
+              stagedDoc
+            ).mergedDoc;
+          }
+          currentDoc = stagedDoc;
+          adoptIntoMountedSession(stagedDoc);
+          if (remoteDocument) {
             return {
               conflicts,
               document: currentDoc,
               frontiers: buildFrontiers(),
-              mergeBase: cloneValue(baseDoc),
+              mergeBase: cloneValue(mergeBase),
               pendingCount: 0,
-              remoteDocument: cloneValue(stagedDoc),
+              remoteDocument: cloneValue(remoteDocument),
               status: 'conflict' as const,
               versionVector: { ...vv },
             };
           }
-          commitStagedDoc(mergedDoc, commitsAtStart);
-          baseDoc = cloneValue(currentDoc);
-        } else if (stagedDocUpdated) {
-          commitStagedDoc(stagedDoc, commitsAtStart);
-          baseDoc = cloneValue(currentDoc);
+          base = stagedBase;
         }
 
         if (appliedCount === 0) {
@@ -1996,6 +2129,48 @@ function createInternalLocalOplog(
         ? { document: res.document, status: 'loaded' as const }
         : { status: 'empty' as const };
     },
+    mergeCold: ({
+      base: ancestor,
+      remote,
+      strategy = options.mergeStrategy,
+    }) => {
+      validateDocument(ancestor);
+      validateDocument(remote);
+      if (destroyed) return makeNoopImportResult();
+      if (sameValue(ancestor, remote) || sameValue(currentDoc, remote)) {
+        return makeNoopImportResult();
+      }
+      const { conflicts, mergedDoc } = sameValue(ancestor, currentDoc)
+        ? { conflicts: [], mergedDoc: remote }
+        : detectConcurrentBlockConflicts(ancestor, currentDoc, remote);
+      const next =
+        mergedDoc === remote
+          ? remote
+          : mergeColdFields(ancestor, mergedDoc, remote, conflicts);
+      if (strategy === 'keep-conflicts' && conflicts.length) {
+        return {
+          conflicts,
+          document: currentDoc,
+          frontiers: buildFrontiers(),
+          mergeBase: cloneValue(ancestor),
+          pendingCount: 0,
+          remoteDocument: cloneValue(remote),
+          status: 'conflict',
+          versionVector: { ...vv },
+        };
+      }
+      if (sameValue(currentDoc, next)) return makeNoopImportResult();
+      validateDocument(next);
+      oplog.applyResolvedDocument(next);
+      return {
+        appliedCount: 1,
+        document: currentDoc,
+        frontiers: buildFrontiers(),
+        pendingCount: 0,
+        status: 'imported',
+        versionVector: { ...vv },
+      };
+    },
     recordSessionCommit: (nextDoc) => {
       if (destroyed || isAdopting) return;
       currentDoc = cloneValue(nextDoc);
@@ -2005,6 +2180,7 @@ function createInternalLocalOplog(
     },
     versionVector: () => ({ ...vv }),
   };
+  return oplog;
 }
 
 /** Creates a standalone `LocalOplog` instance for a document. */

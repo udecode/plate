@@ -850,7 +850,7 @@ export function decideChange(
           : [];
     if (changes.length > 0) {
       const res = authored.commands.decide({ action: decision, changes });
-      return res.status === 'applied' && !authored.api.change(changeId);
+      return res?.status === 'applied' && !authored.api.change(changeId);
     }
   }
   const port = editor.getPort(AuthoredPolicyPort) as
@@ -1413,7 +1413,10 @@ function serializeNodesWithEditorMarkdown(
     ? (editor.plugin(mdEntry.handle).api as
         | {
             readonly serialize?: (
-              options?: Readonly<{ readonly document?: DocumentValue }>
+              options?: Readonly<{
+                readonly document?: DocumentValue;
+                projection?: 'proposed';
+              }>
             ) => unknown;
           }
         | undefined)
@@ -1426,7 +1429,10 @@ function serializeNodesWithEditorMarkdown(
     };
     if (typeof mdApi?.serialize === 'function') {
       try {
-        const res = mdApi.serialize({ document: doc }) as
+        const res = mdApi.serialize({
+          document: doc,
+          projection: 'proposed',
+        }) as
           | string
           | { readonly data?: unknown; readonly markdown?: unknown }
           | undefined;
@@ -1439,7 +1445,11 @@ function serializeNodesWithEditorMarkdown(
         // Fallback to standalone markdown serializer
       }
     }
-    return serializeMarkdown(targetNodes);
+    const result = serializeMarkdown(targetNodes, {
+      lossPolicy: 'allow',
+      projection: 'proposed',
+    });
+    return result.ok ? result.data : '';
   };
 
   const primary = serializeOne(nodes);

@@ -7,6 +7,7 @@ import {
 } from '../../compiler';
 import {
   AuthoredPolicyPort,
+  LockPolicyPort,
   SyncPolicyPort,
   type CapabilitySlot,
   captureTextQuoteAnchorInNodes,
@@ -35,18 +36,34 @@ import {
   withEditorReadOnlyGuard,
 } from '../../core';
 import { createCoreBranch } from '../../core/editor-branch';
-import { createCoreEditorView } from '../../core/editor-view';
+import { updateLocators } from '../../core/editor-plugins';
+import {
+  createCoreEditorView,
+  wrapRootScopedTransaction,
+} from '../../core/editor-view';
+import { rememberTargets } from '../../core/schema-targets';
 import { sanitizeInterchangeUrl } from '../../interchange/policy';
-import { decideInterchangeUrl } from '../../interchange/url-policy';
+import {
+  decideInterchangeUrl,
+  isStoredInterchangeUrl,
+} from '../../interchange/url-policy';
 import {
   defineLens as _defineLens,
   EditorLensError as _EditorLensError,
 } from '../../lens';
+import { affinityCommands } from './affinity';
 import {
   getEditorRuntimeOwner as _getEditorRuntimeOwnerBase,
   normalizePluginSpecInput,
 } from './base';
+import { dispatchTransactionCommand } from './editor';
+import {
+  overrideCommands,
+  removeEmpty,
+  joinKeepsPrefixOccupant,
+} from './override';
 
+export { setEditorTargetRuntime } from './override';
 export * from '../../core';
 export {
   type Descendant as Node,
@@ -60,37 +77,50 @@ export {
 export * from '../../core/sensitivity';
 export { HtmlPlugin } from '../../html';
 export * from './base';
+export * from './fragment';
 export { createEditor } from './base';
 
 /** Encode, decode, and match hooks for serializing a plugin in an external format. */
-export interface RootPluginCodecSpec {
+export interface RootPluginCodecSpec<TEncode = any> {
   readonly decode?: (ctx: any) => any;
-  readonly encode?: (ctx: any) => any;
+  readonly encode?: (ctx: TEncode) => any;
   readonly match?:
     | ((node: any, ctx?: any) => boolean)
     | ReadonlyArray<Record<string, unknown>>;
   readonly [key: string]: unknown;
 }
 
+type RootHtmlCodecSpec<TKey extends string, TState> = RootPluginCodecSpec<{
+  readonly pluginState: TState;
+  readonly preserve: (...keys: TKey[]) => void;
+  readonly content: unknown;
+  readonly node: ElementNode;
+  readonly values: Record<string, unknown>;
+  readonly value: any;
+  readonly contentRoot: (key: string) => unknown;
+  readonly [key: string]: unknown;
+}> & {
+  readonly prepareDocument?: (ctx: {
+    readonly document: Document;
+    readonly report: (diagnostic: unknown) => void;
+    readonly editor?: Editor;
+    readonly [key: string]: unknown;
+  }) => unknown;
+} & (
+    | { readonly createsElement: true; readonly unwrap?: (ctx: any) => unknown }
+    | { readonly createsElement?: false; readonly unwrap?: never }
+  );
+
 /** Map of format-specific codec definitions (HTML, Markdown, DOCX) on a root plugin. */
-export interface RootPluginFormatMap {
+export interface RootPluginFormatMap<
+  TKey extends string = string,
+  TState = unknown,
+> {
   readonly docx?: RootPluginCodecSpec;
   readonly element?: any;
-  readonly html?: RootPluginCodecSpec & {
-    readonly prepareDocument?: (ctx: {
-      readonly document: {
-        readonly querySelectorAll: <T = import('../../core').DOMElementLike>(
-          selector: string
-        ) => Iterable<T> & {
-          readonly length: number;
-          readonly [index: number]: T;
-        };
-        readonly [key: string]: unknown;
-      };
-      readonly editor?: Editor;
-      readonly [key: string]: unknown;
-    }) => any;
-  };
+  readonly html?:
+    | RootHtmlCodecSpec<TKey, TState>
+    | ReadonlyArray<RootHtmlCodecSpec<TKey, TState>>;
   readonly leaf?: any;
   readonly markdown?: RootPluginCodecSpec;
   readonly plainText?: {
@@ -125,6 +155,7 @@ export interface RootPluginRuleEntry {
 /** Core configuration fields shared by headless Plate plugin definitions. */
 export interface RootPluginSpecBase<
   TState extends object = Record<string, unknown>,
+  TKey extends string = string,
 > {
   readonly afterPublish?: (ctx: {
     readonly commit: import('../../core').Commit;
@@ -152,6 +183,7 @@ export interface RootPluginSpecBase<
           readonly [key: string]: unknown;
         };
         readonly state: {
+          readonly key: Editor['read']['key'];
           readonly nodes: import('../../core').ReadNodesHelper;
           readonly points: any;
           readonly root: (name: string) => any;
@@ -182,6 +214,7 @@ export interface RootPluginSpecBase<
         readonly editor: Editor;
         readonly input: any;
         readonly state: {
+          readonly key: Editor['read']['key'];
           readonly nodes: import('../../core').ReadNodesHelper;
           readonly points: any;
           readonly root: (name: string) => any;
@@ -259,7 +292,12 @@ export interface RootPluginSpecBase<
   readonly encode?: (ctx: Record<string, unknown>) => any;
   readonly formats?:
     | ((ctx: {
-        readonly defineFormats: (spec: RootPluginFormatMap) => any;
+        readonly defineFormats: {
+          (
+            spec: RootPluginFormatMap<TKey, TState>
+          ): RootPluginFormatMap<TKey, never>;
+          (target: unknown, spec: RootPluginFormatMap): RootPluginFormatMap;
+        };
         readonly plugins: any;
         readonly schema: any;
       }) => any)
@@ -291,6 +329,9 @@ export interface RootPluginSpecBase<
     readonly [key: string]: unknown;
   }) => any;
   readonly html?: RootPluginCodecSpec;
+  readonly dataTransferFormats?: ReadonlyArray<
+    import('../../core').PluginDataTransferFormatDeclaration<TState>
+  >;
   readonly initialState?: TState | (() => TState);
   readonly inject?: {
     readonly nodeProps?: {
@@ -364,13 +405,10 @@ export interface RootPluginSpecBase<
   readonly read?: (ctx: {
     readonly document: any;
     readonly editor: Editor;
-    readonly state: {
-      readonly nodes: import('../../core').ReadNodesHelper;
-      readonly selection: any;
-    };
+    readonly state: Editor['read'];
     readonly store: import('../../core').StateStore<TState>;
     readonly viewStore: any;
-  }) => Record<string, unknown>;
+  }) => object;
   readonly readMiddleware?: (ctx: {
     readonly around: (
       read: any,
@@ -421,7 +459,8 @@ export interface RootPluginSpecBase<
 /** Input specification accepted by definePlugin when constructing a headless plugin. */
 export interface RootPluginSpecInput<
   TState extends object = Record<string, unknown>,
-> extends RootPluginSpecBase<TState> {
+  TKey extends string = string,
+> extends RootPluginSpecBase<TState, TKey> {
   readonly [key: string]: unknown;
 }
 
@@ -478,14 +517,15 @@ export type RootPluginHandle<
   TApi extends object = Record<string, unknown>,
   TConfig = unknown,
 > = import('../../core').PluginHandle<
-  string,
+  TConfig extends { readonly key: infer K extends string } ? K : string,
   Record<string, unknown>,
   TNode,
   Record<string, (...args: any[]) => any>,
   TApi,
   TState,
   TConfig
->;
+> &
+  Pick<TConfig, Extract<keyof TConfig, 'initialState' | 'targetPlugins'>>;
 
 /** Creates a typed headless Plate plugin handle from a plugin specification. */
 export function definePlugin<
@@ -500,10 +540,24 @@ export function definePlugin<
 >;
 export function definePlugin<
   const TKey extends string,
-  const TSpec extends RootPluginSpecInput<any> = RootPluginSpecInput<any>,
+  const TProperties extends Record<string, unknown> = Record<string, unknown>,
+  const TSpec extends RootPluginSpecInput<
+    any,
+    Extract<keyof TProperties, string>
+  > = RootPluginSpecInput<any, Extract<keyof TProperties, string>>,
 >(
   key: TKey,
-  spec?: TSpec
+  spec?: TSpec & {
+    readonly schema?:
+      | ((ctx: any) => any)
+      | {
+          readonly element?: {
+            readonly properties?: TProperties;
+            readonly [key: string]: unknown;
+          };
+          readonly [key: string]: unknown;
+        };
+  }
 ): RootPluginHandle<
   InferRootSpecState<TSpec>,
   InferSchemaElementNode<TSpec>,
@@ -511,8 +565,22 @@ export function definePlugin<
   TSpec & { readonly key: TKey; readonly name: TKey }
 >;
 export function definePlugin(specOrKey: any, maybeSpec?: any): any {
+  if (typeof specOrKey === 'string') {
+    if (!/^[a-z][A-Za-z0-9]*$/.test(specOrKey)) {
+      throw new TypeError(
+        'Plugin name must be a human-readable camelCase identifier'
+      );
+    }
+    if (
+      maybeSpec !== undefined &&
+      (!maybeSpec || typeof maybeSpec !== 'object' || Array.isArray(maybeSpec))
+    ) {
+      throw new TypeError('Expected a plugin definition object');
+    }
+  }
   return _defineCorePlugin(
-    normalizePluginSpecInput(specOrKey, maybeSpec) as any
+    normalizePluginSpecInput(specOrKey, maybeSpec) as any,
+    typeof specOrKey === 'string'
   );
 }
 export {
@@ -966,8 +1034,8 @@ export type DecorationSource<TEditor = Editor, _TWidget = unknown> = {
   }) => any;
   readonly read: (ctx: {
     readonly editor: TEditor;
-    readonly entry: readonly [any, Path];
-  }) => any;
+    readonly entry: readonly [Descendant, Path];
+  }) => ReadonlyArray<Decoration<_TWidget>>;
   readonly subscribe?: (listener: () => void) => () => void;
 };
 export type { DecorationSource as DecorationSourceObject };
@@ -983,11 +1051,19 @@ export interface BaseInputRule<TMatch = any> {
   readonly apply?: (
     ctx: {
       readonly editor: Editor;
+      readonly decline: () => void;
+      readonly next: (value?: unknown) => void;
       readonly tx: import('../../core').Transaction;
       readonly [key: string]: unknown;
     },
     match: any
   ) => any;
+  readonly followUp?: (
+    this: BaseInputRule<TMatch>,
+    ctx: { readonly editor: Editor; readonly tx: Transaction },
+    match: NonNullable<TMatch>
+  ) => unknown;
+  readonly enabled?: (context: InsertDataInputRuleReadContext) => boolean;
   readonly match?: RegExp;
   readonly on?: 'break' | 'paste' | 'space' | (string & {});
   readonly resolve?: (
@@ -996,7 +1072,8 @@ export interface BaseInputRule<TMatch = any> {
   readonly run?: (
     editor: Editor,
     match: RegExpMatchArray,
-    point: Point
+    point: Point,
+    context?: ReturnType<typeof import('../../core/input-rules').inputContext>
   ) => boolean | void;
   readonly target?: string;
   readonly trigger?: string | RegExp | readonly string[];
@@ -1005,8 +1082,18 @@ export interface BaseInputRule<TMatch = any> {
 
 /** Context passed to input rules evaluating pasted or inserted data. */
 export interface InsertDataInputRuleReadContext {
+  readonly isCollapsed?: boolean;
+  readonly plugin: { readonly name: string };
+  readonly getBlockEntry: () => readonly [ElementNode, Path] | undefined;
+  readonly getBlockStartRange: () => Range;
+  readonly getBlockStartText: () => string;
+  readonly getCharBefore: () => string | undefined;
+  readonly getCharAfter: () => string | undefined;
+  readonly pointAt: (offset: number) => Point;
   readonly data: any;
-  readonly editor: Editor;
+  readonly editor: Editor & {
+    plugin(key: string): import('../../core').PluginInstanceAccess;
+  };
   readonly point: Point;
   readonly text: string;
 }
@@ -1639,6 +1726,44 @@ function hasVetoedInlineMark(leaf: TextNode): boolean {
   return leaf.code === true || leaf.kbd === true;
 }
 
+function insideCodeOpener(
+  editor: Editor,
+  block: ElementNode,
+  point: Point,
+  context?: ReturnType<typeof import('../../core/input-rules').inputContext>
+) {
+  const end = point.path.at(-1) ?? 0;
+  let open = false;
+  const text = block.children
+    .slice(0, end + 1)
+    .map((leaf, i) => {
+      if (!isTextNode(leaf) || leaf.code) return ' ';
+      const prev = block.children[i - 1];
+      const boundary =
+        i > 0 &&
+        leaf.text.startsWith('`') &&
+        (!isTextNode(prev) || !prev.text.endsWith('`'))
+          ? ' '
+          : '';
+      return (
+        boundary + (i === end ? leaf.text.slice(0, point.offset) : leaf.text)
+      );
+    })
+    .join('');
+  for (const match of text.matchAll(/`+/g)) {
+    if (open) open = false;
+    else if (!match.index || /\s/.test(text[match.index - 1])) open = true;
+  }
+  return (
+    open &&
+    editor.kit.inputRules.some(
+      (rule) =>
+        rule.plugin?.key === 'code' &&
+        (!rule.enabled || (context && rule.enabled(context)))
+    )
+  );
+}
+
 function makeInlineMarkRule(
   match: RegExp,
   marks: Readonly<Record<string, unknown>>,
@@ -1646,14 +1771,151 @@ function makeInlineMarkRule(
 ): BaseInputRule {
   return {
     match,
-    run: (editor, m, point) => {
+    inline: true,
+    run: (editor, m, point, ctx) => {
       if (isInsideCodeBlock(editor, point)) return false;
       const full = m[0];
       const inner = m[1];
       if (!full || inner === undefined) return false;
+      if (full.startsWith('*') && m.input?.[(m.index ?? 0) - 1] === '*') {
+        return false;
+      }
       const start = point.offset - full.length;
+      const parent = ctx?.getBlockEntry()?.[0];
+      if (
+        parent &&
+        !marks.code &&
+        insideCodeOpener(editor, parent, point, ctx)
+      ) {
+        return false;
+      }
+      if (
+        Object.keys(marks).length > 1 &&
+        Object.keys(marks).some((key) => !editor.kit.pluginsByKey.has(key))
+      ) {
+        return false;
+      }
+      if (start < 0 && ctx && parent) {
+        const open = ctx.pointAt(m.index ?? 0);
+        const first = open.path.at(-1) ?? 0;
+        const last = point.path.at(-1) ?? 0;
+        const opening = parent.children[first];
+        const closing = parent.children[last];
+        const width = (full.length - inner.length) / 2;
+        if (
+          !isTextNode(opening) ||
+          !isTextNode(closing) ||
+          hasVetoedInlineMark(opening) ||
+          hasVetoedInlineMark(closing) ||
+          parent.children
+            .slice(first, last + 1)
+            .some(
+              (n) => !isTextNode(n) || (marks.script && hasVetoedInlineMark(n))
+            ) ||
+          opening.text.length - open.offset < width
+        ) {
+          return false;
+        }
+        const prefix = point.path.slice(0, -1);
+        const authored = editor.getPort(AuthoredPolicyPort);
+        if (authored?.getMode() === 'suggesting') {
+          const deleted = (leaf: TextNode) =>
+            authored
+              .reviewOf?.(leaf)
+              ?.marks?.some((mark) => mark.kind === 'delete');
+          const end = ctx.pointAt((m.index ?? 0) + full.length - width);
+          const stop = end.path.at(-1) ?? 0;
+          const hidden = parent.children
+            .slice(first, last + 1)
+            .reduce(
+              (sum, leaf) =>
+                sum +
+                (isTextNode(leaf) && deleted(leaf) ? leaf.text.length : 0),
+              0
+            );
+          const length = inner.length - hidden;
+          if (length <= 0) return false;
+          editor.tx((tx) => {
+            // A proposed closing delimiter can span the original text and the newly inserted leaf.
+            for (let i = last; i >= stop; i--) {
+              const leaf = parent.children[i];
+              if (!isTextNode(leaf)) continue;
+              const from = i === stop ? end.offset : 0;
+              const to = i === last ? point.offset : leaf.text.length;
+              if (to > from) {
+                tx.deleteText([...prefix, i], from, to - from, point.root);
+              }
+            }
+            tx.deleteText(open.path, open.offset, width, point.root);
+            const block = tx.nodes.get(prefix, point.root)?.[0];
+            if (!block || !isElementNode(block)) return;
+            let remaining = length;
+            let shift = 0;
+            let caret = point;
+            for (
+              let i = first;
+              i < block.children.length && remaining > 0;
+              i++
+            ) {
+              const leaf = block.children[i];
+              if (!isTextNode(leaf)) break;
+              if (deleted(leaf)) continue;
+              const startOffset = i === first ? open.offset : 0;
+              const count = Math.min(remaining, leaf.text.length - startOffset);
+              if (count <= 0) continue;
+              if (startOffset) {
+                tx.splitLeaf([...prefix, i], startOffset, point.root);
+                shift += 1;
+              }
+              const path = [...prefix, i + shift];
+              if (startOffset + count < leaf.text.length) {
+                tx.splitLeaf(path, count, point.root);
+              }
+              tx.setLeafMarks(path, marks, point.root);
+              caret = { ...point, path, offset: count };
+              remaining -= count;
+            }
+            tx.setSelection({
+              kind: 'text',
+              anchor: caret,
+              focus: caret,
+              root: point.root,
+            });
+            tx.setStoredMarks({});
+          });
+          return true;
+        }
+        if (point.offset < width) return false;
+        editor.tx((tx) => {
+          tx.deleteText(point.path, point.offset - width, width, point.root);
+          tx.deleteText(open.path, open.offset, width, point.root);
+          if (point.offset < closing.text.length) {
+            tx.splitLeaf(point.path, point.offset - width, point.root);
+          }
+          if (open.offset) tx.splitLeaf(open.path, open.offset, point.root);
+          const shift = open.offset ? 1 : 0;
+          for (let i = first; i <= last; i++) {
+            tx.setLeafMarks([...prefix, i + shift], marks, point.root);
+          }
+          const caret = {
+            ...point,
+            path: [...prefix, last + shift],
+            offset: point.offset - width,
+          };
+          tx.setSelection({
+            kind: 'text',
+            anchor: caret,
+            focus: caret,
+            root: point.root,
+          });
+          tx.setStoredMarks({});
+        });
+        return true;
+      }
       if (start < 0) return false;
-      const leaf = editor.read.node(point.path, point.root);
+      const leaf =
+        parent?.children[point.path.at(-1) ?? 0] ??
+        editor.read.node(point.path, point.root);
       if (
         !leaf ||
         !isTextNode(leaf) ||
@@ -1714,6 +1976,23 @@ function makeInlineMarkRule(
   };
 }
 
+function canReplaceAt(editor: Editor, path: Path, root?: string) {
+  if (path.length > 1) {
+    const parent = editor.read.node(path.slice(0, -1), root);
+    return (
+      parent &&
+      isElementNode(parent) &&
+      !editor.kit.schema.nodes.get(parent.type)?.contentPrefix?.[
+        path.at(-1) ?? 0
+      ]
+    );
+  }
+  return (
+    (root && root !== 'main') ||
+    !editor.kit.schema.rootConstraint?.prefix[path[0]]
+  );
+}
+
 function makeBlockPrefixRule(
   match: RegExp,
   getProps: (m: RegExpMatchArray) => Readonly<Record<string, unknown>>,
@@ -1729,9 +2008,30 @@ function makeBlockPrefixRule(
       const start = point.offset - full.length;
       if (start < 0) return false;
       const blockPath = point.path.slice(0, -1);
+      const props = getProps(m);
+      const current = editor.read.node(blockPath, point.root);
+      if (!current || !isElementNode(current)) return false;
+      if (
+        props.type === 'heading' &&
+        (current.type === 'summary' ||
+          current.type === editor.plugin({ key: 'heading' }).schema.type)
+      ) {
+        if (current.level === props.level) return false;
+      } else if (!canReplaceAt(editor, blockPath, point.root)) return false;
+      if (
+        props.type === 'heading' &&
+        !editor.plugin({ key: 'heading' }).read.canSetLevel(props.level)
+      ) {
+        return false;
+      }
       const committed = editor.tx((tx) => {
         tx.deleteText(point.path, start, full.length, point.root);
-        tx.setNodeProps(blockPath, getProps(m), point.root);
+        if (props.type === 'heading') {
+          tx.plugin({ key: 'heading' }).setLevel(props.level, {
+            at: blockPath,
+            root: point.root,
+          });
+        } else tx.setNodeProps(blockPath, props, point.root);
         const nextPoint: Point = {
           offset: start,
           path: point.path,
@@ -1805,60 +2105,98 @@ function insertInlineLinkInTx(
   return { afterIdx, afterOffset: trailingPrefix.length };
 }
 
-function makeInlineLinkRule(
-  match: RegExp,
-  extract: (m: RegExpMatchArray) => {
-    readonly label: string;
-    readonly url: string;
-  }
-): BaseInputRule {
+function makeInlineLinkRule(): BaseInputRule {
   return {
-    match,
-    run: (editor, m, point) => {
+    inline: true,
+    match: /\)$/,
+    run: (editor, _, point, ctx) => {
       if (isInsideCodeBlock(editor, point) || isInsideLink(editor, point)) {
         return false;
       }
-      const full = m[0];
-      if (!full || point.path.length < 2) return false;
-      const { label, url } = extract(m);
-      const safeUrl = sanitizeInterchangeUrl(url);
-      if (!safeUrl) return false;
-      const start = point.offset - full.length;
-      if (start < 0) return false;
-      const leaf = editor.read.node(point.path, point.root);
-      if (
-        !leaf ||
-        !isTextNode(leaf) ||
-        start + full.length > leaf.text.length
-      ) {
-        return false;
+      const path = point.path.slice(0, -1);
+      const parent =
+        ctx?.getBlockEntry()?.[0] ?? editor.read.node(path, point.root);
+      if (!parent || !isElementNode(parent)) return false;
+      const end = point.path.at(-1) ?? -1;
+      const last = parent.children[end];
+      if (!last || !isTextNode(last)) return false;
+      let first = end;
+      let text = last.text.slice(0, point.offset);
+      while (!text.includes('[') && first > 0) {
+        const prev = parent.children[first - 1];
+        if (!isTextNode(prev)) break;
+        text = prev.text + text;
+        first -= 1;
       }
-      const parentPath = point.path.slice(0, -1);
-      const committed = editor.tx((tx) => {
-        const { afterIdx, afterOffset } = insertInlineLinkInTx(
-          tx,
-          point,
-          start,
-          full.length,
-          leaf.text.length,
-          label,
-          safeUrl
-        );
-        const nextPoint: Point = {
-          offset: afterOffset,
-          path: [...parentPath, afterIdx],
-          ...(point.root !== undefined ? { root: point.root } : {}),
-        };
-        tx.setSelection({
-          anchor: nextPoint,
-          focus: nextPoint,
-          kind: 'text',
-          ...(point.root !== undefined ? { root: point.root } : {}),
-        });
+      const match = /\[([^[\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)$/.exec(text);
+      if (!match || text[match.index - 1] === '!') return false;
+      const url = getLinkHref(match[2], {
+        allowedSchemes: editor
+          .plugin({ key: 'link' })
+          .state.get('allowedSchemes'),
       });
-      return committed !== null;
+      if (!url) return false;
+      const start = parent.children[first];
+      if (!isTextNode(start)) return false;
+      const children: TextNode[] = [];
+      let offset = 0;
+      const from = match.index + 1;
+      const to = from + match[1].length;
+      for (let i = first; i <= end; i++) {
+        const leaf = parent.children[i];
+        if (!isTextNode(leaf) || hasVetoedInlineMark(leaf)) return false;
+        const part = leaf.text.slice(
+          Math.max(0, from - offset),
+          Math.max(0, to - offset)
+        );
+        if (part) children.push({ ...leaf, text: part });
+        offset += leaf.text.length;
+      }
+      return (
+        editor.tx((tx) => {
+          tx.removeNodes(path, first, end - first + 1, point.root);
+          tx.insertNodes(
+            path,
+            first,
+            [
+              { ...start, text: start.text.slice(0, match.index) },
+              { children, type: 'link', url },
+              { ...last, text: last.text.slice(point.offset) },
+            ],
+            point.root
+          );
+          const next = { ...point, path: [...path, first + 2], offset: 0 };
+          tx.setSelection({
+            anchor: next,
+            focus: next,
+            kind: 'text',
+            root: point.root,
+          });
+        }) !== null
+      );
     },
   };
+}
+
+function trimLinkTail(token: string) {
+  const opening = '([{<';
+  const closing = ')]}>';
+  const balance = [0, 0, 0, 0];
+  for (const char of token) {
+    const open = opening.indexOf(char);
+    const close = closing.indexOf(char);
+    if (open !== -1) balance[open] += 1;
+    if (close !== -1) balance[close] -= 1;
+  }
+  let end = token.length;
+  while (end) {
+    const char = token[end - 1];
+    const close = closing.indexOf(char);
+    if (close !== -1 && balance[close] < 0) balance[close] += 1;
+    else if (!'.,;:!?"\''.includes(char)) break;
+    end -= 1;
+  }
+  return token.slice(0, end);
 }
 
 /** Markdown input rule builders for applying bold marks. */
@@ -1887,7 +2225,10 @@ export const ItalicRules =
 export const CodeRules =
   /*#__PURE__*/
   Object.freeze({
-    markdown: () => makeInlineMarkRule(/`([^`]+)`$/, { code: true }),
+    markdown: (opts?: Pick<BaseInputRule, 'enabled'>) => ({
+      ...makeInlineMarkRule(/`([^`]+)`$/, { code: true }),
+      ...opts,
+    }),
   });
 /** Markdown input rule builders for applying strikethrough marks. */
 export const StrikethroughRules =
@@ -1908,7 +2249,9 @@ export const ScriptRules =
   Object.freeze({
     markdown: (opts?: { readonly value?: ScriptValue }) =>
       makeInlineMarkRule(
-        opts?.value === 'sup' ? /\^([^^]+)\^$/ : /~([^~]+)~$/,
+        opts?.value === 'sup'
+          ? /(?<![^a-zA-Z0-9)\s])\^([a-zA-Z0-9]+[+-]?)\^$/
+          : /(?<![^a-zA-Z0-9)\s])~([a-zA-Z0-9]+[+-]?)~$/,
         {
           script: opts?.value === 'sup' ? 'sup' : 'sub',
         }
@@ -1918,8 +2261,35 @@ export const ScriptRules =
 export const MarkComboRules =
   /*#__PURE__*/
   Object.freeze({
-    markdown: (_opts?: { readonly variant?: string }) =>
-      makeInlineMarkRule(/\*\*\*([^*]+)\*\*\*$/, { bold: true, italic: true }),
+    markdown: (opts?: { readonly variant?: string }) => {
+      switch (opts?.variant) {
+        case 'boldUnderline': {
+          return makeInlineMarkRule(/__\*\*([^*]+)\*\*__$/, {
+            bold: true,
+            underline: true,
+          });
+        }
+        case 'italicUnderline': {
+          return makeInlineMarkRule(/__\*([^*]+)\*__$/, {
+            italic: true,
+            underline: true,
+          });
+        }
+        case 'boldItalicUnderline': {
+          return makeInlineMarkRule(/___\*\*\*([^*]+)\*\*\*___$/, {
+            bold: true,
+            italic: true,
+            underline: true,
+          });
+        }
+        default: {
+          return makeInlineMarkRule(/\*\*\*([^*]+)\*\*\*$/, {
+            bold: true,
+            italic: true,
+          });
+        }
+      }
+    },
   });
 /** Markdown input rule builders converting leading hash prefixes into headings. */
 export const HeadingRules =
@@ -1946,6 +2316,7 @@ export const BlockquoteRules =
         const blockPath = point.path.slice(0, -1);
         const block = editor.read.node(blockPath, point.root);
         if (!block || !isElementNode(block)) return false;
+        if (!canReplaceAt(editor, blockPath, point.root)) return false;
         let wrapped = false;
         const committed = editor.tx((tx) => {
           tx.deleteText(point.path, start, full.length, point.root);
@@ -1980,31 +2351,92 @@ export const HorizontalRuleRules =
   /*#__PURE__*/
   Object.freeze({
     markdown: (_opts?: Record<string, unknown>): BaseInputRule => ({
-      match: /^(?:---|___|\*\*\*)$/,
-      run: (editor, m, point) => {
+      match: /^(?:---|—-|___ |\*\*\* )$/,
+      inline: true,
+      run: (editor, m, point, ctx) => {
         if (isInsideCodeBlock(editor, point)) return false;
         const full = m[0];
         if (!full || point.path.length < 2) return false;
-        const start = point.offset - full.length;
-        if (start < 0) return false;
         const blockPath = point.path.slice(0, -1);
         const parentPath = blockPath.slice(0, -1);
         const blockIdx = blockPath.at(-1) ?? 0;
+        const fallback = (
+          editor.kit.schemaConfig?.root as {
+            default?: { type: string; properties?: { locked?: boolean } };
+          }
+        )?.default;
+        if (
+          !parentPath.length &&
+          fallback &&
+          (fallback.properties?.locked ||
+            editor.kit.schema.getElementBehavior(fallback.type).readOnly)
+        ) {
+          return false;
+        }
+        const variant = full.startsWith('—') ? '-' : full[0];
+        if (
+          Array.isArray(_opts?.variants) &&
+          !_opts.variants.includes(variant)
+        ) {
+          return false;
+        }
+        const block =
+          ctx?.getBlockEntry()?.[0] ?? editor.read.node(blockPath, point.root);
+        if (
+          !block ||
+          !isElementNode(block) ||
+          block.type === 'summary' ||
+          !block.children.every(isTextNode) ||
+          block.children.map((leaf) => leaf.text).join('') !== full ||
+          !canReplaceAt(editor, blockPath, point.root)
+        ) {
+          return false;
+        }
         const committed = editor.tx((tx) => {
-          tx.deleteText(point.path, start, full.length, point.root);
-          tx.setNodeProps(blockPath, { type: 'horizontalRule' }, point.root);
+          const suggesting =
+            editor.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting';
+          if (suggesting) {
+            tx.removeNodes(parentPath, blockIdx, 1, point.root);
+          } else {
+            for (let i = block.children.length - 1; i >= 0; i--) {
+              const leaf = block.children[i];
+              if (isTextNode(leaf)) {
+                tx.deleteText(
+                  [...blockPath, i],
+                  0,
+                  leaf.text.length,
+                  point.root
+                );
+              }
+            }
+            tx.setNodeProps(blockPath, { type: 'horizontalRule' }, point.root);
+          }
+          const parent = parentPath.length
+            ? tx.nodes.get(parentPath, point.root)?.[0]
+            : undefined;
+          const rootSpec = editor.kit.schemaConfig?.root as
+            | { default?: { type: string } }
+            | undefined;
+          const type =
+            parent && isElementNode(parent)
+              ? tx.schema.createDefaultChild(parent).type
+              : (tx.schema.rootConstraint?.remainderDefault?.type ??
+                rootSpec?.default?.type);
+          const following = tx.schema.create(type ?? 'paragraph');
+          const nextIndex = blockIdx + (suggesting ? 2 : 1);
           tx.insertNodes(
             parentPath,
             blockIdx + 1,
-            [{ children: [{ text: '' }], type: 'paragraph' }],
+            suggesting
+              ? [tx.schema.create('horizontalRule'), following]
+              : [following],
             point.root
           );
-          const nextPath: Path = [...parentPath, blockIdx + 1, 0];
-          const nextPoint: Point = {
-            offset: 0,
-            path: nextPath,
-            ...(point.root !== undefined ? { root: point.root } : {}),
-          };
+          const nextPoint = tx.points.start(
+            [...parentPath, nextIndex],
+            point.root
+          );
+          if (!nextPoint) return;
           tx.setSelection({
             anchor: nextPoint,
             focus: nextPoint,
@@ -2046,59 +2478,87 @@ export const CodeBlockRules =
         typeof opts?.normalizeLanguage === 'function'
           ? (opts.normalizeLanguage as (lang: string) => string | undefined)
           : undefined;
-      const toProps = (m: RegExpMatchArray) => {
-        const rawLang = m[1];
-        const resolvedLang = rawLang
-          ? (normalizeLanguage?.(rawLang) ?? rawLang)
-          : undefined;
-        return {
-          ...(resolvedLang
-            ? { lang: resolvedLang, language: resolvedLang }
-            : {}),
-          type: 'codeBlock',
-        };
+      const fence = typeof opts?.fence === 'string' ? opts.fence : '```';
+      const escaped = fence.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pattern = new RegExp(`^${escaped}([a-z0-9_+#.-]*)$`, 'i');
+      const matchFence = (value: string) => {
+        const match = pattern.exec(value);
+        if (!match) return undefined;
+        const raw = match[1];
+        const language =
+          raw && (normalizeLanguage ? normalizeLanguage(raw) : raw)?.trim();
+        return { type: 'codeBlock', ...(language ? { language } : {}) };
       };
       if (opts?.on === 'break') {
-        return makeBlockPrefixRule(/^```([a-z0-9_+#.-]*)$/i, toProps, {
-          on: 'break',
+        return defineInputRule({
+          target: 'insertBreak',
+          priority: 100,
+          resolve: (ctx) => {
+            const block = ctx.getBlockEntry();
+            if (
+              !block ||
+              block[0].type !== 'paragraph' ||
+              !block[0].children.every(isTextNode)
+            ) {
+              return undefined;
+            }
+            const props = matchFence(ctx.getBlockStartText());
+            if (
+              !props ||
+              !ctx.editor.kit.schema.canInsert('root', 'codeBlock')
+            ) {
+              return undefined;
+            }
+            return { path: block[1], range: ctx.getBlockStartRange(), props };
+          },
+          apply: ({ tx }, match) => {
+            tx.text.delete({ at: match.range });
+            tx.setNodeProps(match.path, match.props, match.range.root);
+          },
         });
       }
-      return makeBlockPrefixRule(/^```([a-z0-9_+#.-]*)\s$/i, toProps);
+      const onMatch = opts?.on === 'match';
+      const rule = makeBlockPrefixRule(
+        onMatch
+          ? new RegExp(`^${escaped}$`)
+          : new RegExp(`${pattern.source.slice(0, -1)}\\s$`, 'i'),
+        (m) => matchFence(m[0].trimEnd()) ?? { type: 'codeBlock' }
+      );
+      return {
+        ...rule,
+        priority: 100,
+        run(editor: Editor, m: RegExpMatchArray, point: Point) {
+          const block = editor.read.node(point.path.slice(0, -1), point.root);
+          if (
+            !block ||
+            !isElementNode(block) ||
+            block.type !== 'paragraph' ||
+            !block.children.every(isTextNode)
+          ) {
+            return false;
+          }
+          if (point.root) {
+            for (const node of editor.read.value().children) {
+              for (const [slot, root] of Object.entries(
+                node.childRoots ?? {}
+              )) {
+                if (
+                  root === point.root &&
+                  editor.kit.schema.findForbiddenContentRootType?.(
+                    node.type,
+                    slot,
+                    [{ type: 'codeBlock', children: [{ text: '' }] }]
+                  )
+                ) {
+                  return false;
+                }
+              }
+            }
+          }
+          return rule.run?.(editor, m, point);
+        },
+      };
     },
-  });
-/** Markdown input rule builders converting bullet prefixes into unordered lists. */
-export const BulletedListRules =
-  /*#__PURE__*/
-  Object.freeze({
-    markdown: (_opts?: Record<string, unknown>) =>
-      makeBlockPrefixRule(/^[-*+]\s$/, () => ({
-        indent: 1,
-        listType: 'bulleted',
-        type: 'paragraph',
-      })),
-  });
-/** Markdown input rule builders converting numbered prefixes into ordered lists. */
-export const OrderedListRules =
-  /*#__PURE__*/
-  Object.freeze({
-    markdown: (_opts?: Record<string, unknown>) =>
-      makeBlockPrefixRule(/^\d+\.\s$/, () => ({
-        indent: 1,
-        listType: 'numbered',
-        type: 'paragraph',
-      })),
-  });
-/** Markdown input rule builders converting checkbox prefixes into task lists. */
-export const TaskListRules =
-  /*#__PURE__*/
-  Object.freeze({
-    markdown: (_opts?: Record<string, unknown>) =>
-      makeBlockPrefixRule(/^\[([ xX])\]\s$/, (m) => ({
-        checked: m[1]?.toLowerCase() === 'x',
-        indent: 1,
-        listType: 'task',
-        type: 'paragraph',
-      })),
   });
 /** Input rule builders for automatic link detection on space, break, or paste. */
 export const LinkRules =
@@ -2115,202 +2575,254 @@ export const LinkRules =
         typeof opts?.isUrl === 'function'
           ? (opts.isUrl as (url: string) => boolean)
           : undefined;
-      const resolveAutolinkUrl = (rawUrl: string): string | null => {
-        if (customIsUrl && !customIsUrl(rawUrl)) return null;
-        return sanitizeInterchangeUrl(rawUrl);
-      };
-
-      if (variant === 'break') {
-        return {
-          match: /(?:^|[\s(])((?:https?:\/\/|mailto:|tel:)\S+)$/i,
-          on: 'break',
-          run: (editor, m, point) => {
+      const resolveAutolinkUrl = (editor: Editor, token: string) => {
+        if (customIsUrl && !customIsUrl(token)) return undefined;
+        const { state } = editor.plugin({ key: 'link' });
+        const parse = (value: string) => {
+          const www = /^www\./i.test(value);
+          const url = www ? `https://${value}` : value;
+          const scheme = /^([a-z][a-z\d+.-]*):(\S+)$/i.exec(url);
+          if (!scheme) return undefined;
+          if (!scheme[2].startsWith('//')) {
+            return /^https?$/i.test(scheme[1]) ? undefined : url;
+          }
+          const host = URL.parse(url)?.hostname;
+          if (!host || !/[^.]/.test(host)) return undefined;
+          if (www) {
+            const labels = host.split('.');
             if (
-              isInsideCodeBlock(editor, point) ||
-              isInsideLink(editor, point)
+              labels.length < 3 ||
+              labels.includes('') ||
+              !/[a-z]/i.test(labels.at(-1) ?? '')
             ) {
-              return false;
+              return undefined;
             }
-            const rawUrl = m[1];
-            if (!rawUrl || point.path.length < 2) return false;
-            const safeUrl = resolveAutolinkUrl(rawUrl);
-            if (!safeUrl) return false;
-            const urlStart = point.offset - rawUrl.length;
-            if (urlStart < 0) return false;
-            const leaf = editor.read.node(point.path, point.root);
-            if (
-              !leaf ||
-              !isTextNode(leaf) ||
-              urlStart + rawUrl.length > leaf.text.length
-            ) {
-              return false;
-            }
-            const blockPath = point.path.slice(0, -1);
-            const parentPath = blockPath.slice(0, -1);
-            const blockIdx = blockPath.at(-1) ?? 0;
-            const committed = editor.tx((tx) => {
-              const { afterIdx } = insertInlineLinkInTx(
-                tx,
-                point,
-                urlStart,
-                rawUrl.length,
-                leaf.text.length,
-                rawUrl,
-                safeUrl
-              );
-              const afterLeaf = tx.nodes.get(
-                [...blockPath, afterIdx],
-                point.root
-              )?.[0];
-              const trailingText =
-                afterLeaf && isTextNode(afterLeaf) ? afterLeaf.text : '';
-              if (trailingText.length > 0) {
-                tx.deleteText(
-                  [...blockPath, afterIdx],
-                  0,
-                  trailingText.length,
-                  point.root
-                );
-              }
-              tx.insertNodes(
-                parentPath,
-                blockIdx + 1,
-                [{ children: [{ text: trailingText }], type: 'paragraph' }],
-                point.root
-              );
-              const nextPoint: Point = {
-                offset: 0,
-                path: [...parentPath, blockIdx + 1, 0],
-                ...(point.root !== undefined ? { root: point.root } : {}),
-              };
-              tx.setSelection({
-                anchor: nextPoint,
-                focus: nextPoint,
-                kind: 'text',
-                ...(point.root !== undefined ? { root: point.root } : {}),
-              });
-            });
-            return committed !== null;
-          },
+          }
+          return url;
         };
-      }
+        const custom = state.get('parseUrl');
+        const url = custom ? custom(token, parse) : parse(token);
+        return getLinkHref(url, {
+          allowedSchemes: state.get('allowedSchemes'),
+        });
+      };
 
       if (variant === 'paste') {
         return {
-          match: /^(?:https?:\/\/|mailto:|tel:)\S+$/i,
+          match: /^(\S+)(\r\n?|\n)?$/,
           on: 'paste',
           run: (editor, m, point) => {
+            const sel = editor.read.selection();
+            const text = m[1];
+            const trailingBreak = m[2];
             if (
-              isInsideCodeBlock(editor, point) ||
-              isInsideLink(editor, point)
+              trailingBreak &&
+              (sel?.kind !== 'text' || !editor.read.selection.isCollapsed())
             ) {
               return false;
             }
-            const rawUrl = m[0];
-            if (!rawUrl || point.path.length < 2) return false;
-            const safeUrl = resolveAutolinkUrl(rawUrl);
-            if (!safeUrl) return false;
+            const url = resolveAutolinkUrl(editor, text);
+            if (
+              !url ||
+              isInsideCodeBlock(editor, point) ||
+              editor.read.readOnly() ||
+              editor.read.view.isReadOnly() ||
+              editor
+                .getPort(LockPolicyPort)
+                ?.isPathLocked(point.path, point.root)
+            ) {
+              return false;
+            }
+            if (
+              sel?.kind === 'node' &&
+              sel.mode === 'block' &&
+              sel.paths.length === 1
+            ) {
+              const range = editor.read.ranges.get(
+                sel.paths[0],
+                undefined,
+                sel.root ?? undefined
+              );
+              if (!range) return false;
+              return (
+                editor.tx((tx) => {
+                  tx.setSelection({
+                    ...range,
+                    kind: 'text',
+                    root: sel.root ?? undefined,
+                  });
+                  tx.text.insert(text);
+                  tx.tags.add('paste');
+                }) !== null
+              );
+            }
+            if (sel?.kind !== 'text') return false;
             const leaf = editor.read.node(point.path, point.root);
             if (!leaf || !isTextNode(leaf)) return false;
-            const alreadyInserted =
-              point.offset >= rawUrl.length &&
-              leaf.text.slice(point.offset - rawUrl.length, point.offset) ===
-                rawUrl;
-            const start = alreadyInserted
-              ? point.offset - rawUrl.length
-              : Math.max(0, Math.min(point.offset, leaf.text.length));
-            const parentPath = point.path.slice(0, -1);
-            const parentNode = editor.read.node(parentPath, point.root);
-            let textBeforeCaret = leaf.text.slice(0, start);
-            if (parentNode && isElementNode(parentNode)) {
-              const leafIndex = point.path.at(-1) ?? 0;
-              let prefix = '';
-              for (let i = 0; i < leafIndex; i += 1) {
-                const sib = parentNode.children[i];
-                if (isTextNode(sib)) prefix += sib.text;
-                else prefix = '';
+            const collapsed = editor.read.selection.isCollapsed();
+            if (collapsed && hasVetoedInlineMark(leaf)) return false;
+            const literal =
+              collapsed &&
+              (isInsideLink(editor, point) ||
+                /\[[^\]\n]*\]\([^)\n]*$/.test(
+                  leaf.text.slice(0, point.offset)
+                ));
+            if (literal && trailingBreak) return false;
+            const replace =
+              editor
+                .plugin({ key: 'link' })
+                .state.get('keepSelectedTextOnPaste') === false;
+            let handled = false;
+            editor.tx((tx) => {
+              if (literal) {
+                tx.text.insert(text);
+                handled = true;
+              } else {
+                const replacingBlocks =
+                  !collapsed &&
+                  replace &&
+                  sel.anchor.path[0] !== sel.focus.path[0];
+                if (replacingBlocks) {
+                  const first = tx.nodes.blocks({ at: sel, root: sel.root })[0];
+                  if (!first || !tx.schema.canInsert(first[0].type, 'link')) {
+                    return;
+                  }
+                  tx.slice.delete();
+                }
+                handled = Boolean(
+                  tx.plugin({ key: 'link' }).upsert({
+                    url,
+                    ...(replace || collapsed ? { text } : {}),
+                  })
+                );
+                if (!handled && replacingBlocks) {
+                  tx.text.insert(text);
+                  handled = true;
+                }
               }
-              textBeforeCaret = prefix + textBeforeCaret;
-            }
-            if (/\[[^\]]*\]\($/.test(textBeforeCaret)) return false;
-            const deleteLen = alreadyInserted ? rawUrl.length : 0;
-            const committed = editor.tx((tx) => {
-              const { afterIdx, afterOffset } = insertInlineLinkInTx(
-                tx,
-                point,
-                start,
-                deleteLen,
-                leaf.text.length,
-                rawUrl,
-                safeUrl
-              );
-              const nextPoint: Point = {
-                offset: afterOffset,
-                path: [...parentPath, afterIdx],
-                ...(point.root !== undefined ? { root: point.root } : {}),
-              };
-              tx.setSelection({
-                anchor: nextPoint,
-                focus: nextPoint,
-                kind: 'text',
-                ...(point.root !== undefined ? { root: point.root } : {}),
-              });
+              if (handled) {
+                if (trailingBreak) tx.break.insert();
+                tx.tags.add('paste');
+              }
             });
-            return committed !== null;
+            return handled;
           },
         };
       }
 
+      const onBreak = variant === 'break';
+      const pattern = onBreak
+        ? /(?:^|\s)[([{<'"]*([^\s([{<'"]\S*)$/
+        : /(?:^|\s)[([{<'"]*([^\s([{<'"]\S*)\s$/;
+      const resolve = (
+        editor: Editor,
+        point: Point,
+        token: string,
+        leaf: Descendant | undefined | null
+      ) => {
+        if (
+          isInsideCodeBlock(editor, point) ||
+          isInsideLink(editor, point) ||
+          !leaf ||
+          !isTextNode(leaf) ||
+          hasVetoedInlineMark(leaf)
+        ) {
+          return undefined;
+        }
+        const start = point.offset - token.length - (onBreak ? 0 : 1);
+        if (start < 0 || point.offset > leaf.text.length) return undefined;
+        const label = trimLinkTail(token);
+        if (!label) return undefined;
+        const url = resolveAutolinkUrl(editor, label);
+        if (!url) return undefined;
+        return {
+          point,
+          start,
+          label,
+          url,
+          length: leaf.text.length,
+          tail: leaf.text.slice(start + label.length, point.offset),
+        };
+      };
+      const apply = (
+        tx: Transaction,
+        {
+          point,
+          start,
+          label,
+          url,
+          length,
+          tail,
+        }: NonNullable<ReturnType<typeof resolve>>
+      ) => {
+        const { afterIdx, afterOffset } = insertInlineLinkInTx(
+          tx,
+          point,
+          start,
+          point.offset - start,
+          length,
+          label,
+          url,
+          tail
+        );
+        const next = {
+          ...point,
+          offset: afterOffset,
+          path: [...point.path.slice(0, -1), afterIdx],
+        };
+        tx.setSelection({
+          anchor: next,
+          focus: next,
+          kind: 'text',
+          root: point.root,
+        });
+      };
       return {
-        match: /(?:^|[\s(])((?:https?:\/\/|mailto:|tel:)\S+)\s$/i,
-        run: (editor, m, point) => {
-          if (isInsideCodeBlock(editor, point) || isInsideLink(editor, point)) {
-            return false;
-          }
-          const rawUrl = m[1];
-          if (!rawUrl || point.path.length < 2) return false;
-          const safeUrl = resolveAutolinkUrl(rawUrl);
-          if (!safeUrl) return false;
-          const urlStart = point.offset - 1 - rawUrl.length;
-          if (urlStart < 0) return false;
-          const leaf = editor.read.node(point.path, point.root);
-          if (!leaf || !isTextNode(leaf) || point.offset > leaf.text.length) {
-            return false;
-          }
-          const trailingSpace = leaf.text.slice(point.offset - 1, point.offset);
-          const parentPath = point.path.slice(0, -1);
-          const committed = editor.tx((tx) => {
-            const { afterIdx, afterOffset } = insertInlineLinkInTx(
-              tx,
-              point,
-              urlStart,
-              rawUrl.length + 1,
-              leaf.text.length,
-              rawUrl,
-              safeUrl,
-              trailingSpace
-            );
-            const nextPoint: Point = {
-              offset: afterOffset,
-              path: [...parentPath, afterIdx],
-              ...(point.root !== undefined ? { root: point.root } : {}),
-            };
-            tx.setSelection({
-              anchor: nextPoint,
-              focus: nextPoint,
-              kind: 'text',
-              ...(point.root !== undefined ? { root: point.root } : {}),
-            });
-          });
-          return committed !== null;
+        inline: true,
+        match: pattern,
+        ...(onBreak
+          ? {
+              on: 'break',
+              target: 'insertBreak',
+              resolve: ({
+                editor,
+                point,
+                isCollapsed,
+                getBlockStartText,
+                getBlockEntry,
+              }: InsertDataInputRuleReadContext) => {
+                const token =
+                  isCollapsed && pattern.exec(getBlockStartText())?.[1];
+                if (!token) return undefined;
+                return resolve(
+                  editor,
+                  point,
+                  token,
+                  getBlockEntry()?.[0].children[point.path.at(-1) ?? 0]
+                );
+              },
+              apply: ({ tx, next }, match) => {
+                apply(tx, match);
+                next();
+              },
+            }
+          : {}),
+        run: (editor, m, point, ctx) => {
+          const leaf =
+            ctx?.getBlockEntry()?.[0].children[point.path.at(-1) ?? 0] ??
+            editor.read.node(point.path, point.root);
+          const match = resolve(editor, point, m[1], leaf);
+          if (!match) return false;
+          return (
+            editor.tx((tx) => {
+              apply(tx, match);
+              if (onBreak) tx.break.insert();
+            }) !== null
+          );
         },
       };
     },
-    markdown: (_opts?: Record<string, unknown>) =>
-      makeInlineLinkRule(/\[([^\]]+)\]\(([^)]+)\)$/, (m) => ({
-        label: m[1] ?? m[2] ?? '',
-        url: m[2] ?? '',
-      })),
+    markdown: (_opts?: Record<string, unknown>) => makeInlineLinkRule(),
   });
 
 /** Type guard narrowing out null and undefined values. */
@@ -2318,9 +2830,18 @@ export function isDefined<T>(value: T | null | undefined): value is T {
   return value !== undefined && value !== null;
 }
 
-/** Returns whether a string is a valid, safe URL for links. */
-export function isUrl(value: string): boolean {
-  return sanitizeInterchangeUrl(value) !== null;
+/** Recognizes absolute URLs. Use getLinkHref to check a navigation target. */
+export function isUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || /\s/.test(value)) return false;
+  const url = URL.parse(value);
+  if (!url) return false;
+  if (url.protocol === 'mailto:') {
+    return /^[^@]+@[^@]+\.[^.]+$/.test(url.pathname);
+  }
+  return (
+    value.includes('://') &&
+    (url.hostname === 'localhost' || /^.+\.[^.]+$/.test(url.hostname))
+  );
 }
 
 /** Sanitizes a candidate link URL and returns undefined when invalid. */
@@ -2343,263 +2864,22 @@ export function getLinkHref(
   return sanitizeInterchangeUrl(url) ?? undefined;
 }
 
-/** Callable validator checking whether an unknown value is a safe link URL. */
+const validateLinkUrl: (url: unknown) => boolean =
+  /*#__PURE__*/
+  isStoredInterchangeUrl('navigation');
+
+/** Validates stored destinations against the navigation URL policy. */
 export const linkUrlValidation =
   /*#__PURE__*/
-  Object.assign(
-    (url: unknown): boolean =>
-      typeof url === 'string' &&
-      url.length > 0 &&
-      decideInterchangeUrl('navigation', url).ok,
-    {
-      validate: (url: unknown): boolean =>
-        typeof url === 'string' &&
-        url.length > 0 &&
-        decideInterchangeUrl('navigation', url).ok,
-    }
+  Object.freeze(
+    /*#__PURE__*/
+    Object.assign((url: unknown): boolean => validateLinkUrl(url), {
+      validate: validateLinkUrl,
+      validationVersion: 1,
+    })
   );
 
-function isPlainObjectLike(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
-const FORBIDDEN_PERSISTED_KEYS = new Set([
-  '__proto__',
-  'constructor',
-  'prototype',
-]);
-
-function hasAccessorOrForbiddenKey(
-  obj: object,
-  allowedGetters?: ReadonlySet<string>
-): boolean {
-  for (const key of Object.keys(obj)) {
-    if (FORBIDDEN_PERSISTED_KEYS.has(key)) return true;
-    const desc = Object.getOwnPropertyDescriptor(obj, key);
-    if (!desc) continue;
-    if ((desc.get || desc.set) && !allowedGetters?.has(key)) {
-      return true;
-    }
-  }
-  if (Object.hasOwn(obj, '__proto__')) return true;
-  return false;
-}
-
-function isSafePersistedJsonTree(value: unknown, depth = 0): boolean {
-  if (depth > 64) return false;
-  if (
-    value === null ||
-    typeof value === 'boolean' ||
-    typeof value === 'string'
-  ) {
-    return true;
-  }
-  if (typeof value === 'number') return Number.isFinite(value);
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i += 1) {
-      const desc = Object.getOwnPropertyDescriptor(value, i);
-      if (desc && (desc.get || desc.set)) return false;
-      if (!isSafePersistedJsonTree(value[i], depth + 1)) return false;
-    }
-    return true;
-  }
-  if (!isPlainObjectLike(value)) return false;
-  if (hasAccessorOrForbiddenKey(value)) return false;
-  for (const key of Object.keys(value)) {
-    const val = value[key];
-    if (val === undefined) continue;
-    if (!isSafePersistedJsonTree(val, depth + 1)) return false;
-  }
-  return true;
-}
-
-function isValidPersistedNodeList(nodes: unknown, depth = 0): boolean {
-  if (!Array.isArray(nodes) || depth > 64) return false;
-  for (let i = 0; i < nodes.length; i += 1) {
-    const desc = Object.getOwnPropertyDescriptor(nodes, i);
-    if (desc && (desc.get || desc.set)) return false;
-    const node = nodes[i];
-    if (!isPlainObjectLike(node) || hasAccessorOrForbiddenKey(node)) {
-      return false;
-    }
-    if (typeof node.text === 'string') {
-      continue;
-    }
-    if (typeof node.type === 'string' && Array.isArray(node.children)) {
-      if (!isValidPersistedNodeList(node.children, depth + 1)) return false;
-      continue;
-    }
-    return false;
-  }
-  return true;
-}
-
-function isValidPersistedPoint(point: unknown): boolean {
-  if (!isPlainObjectLike(point) || hasAccessorOrForbiddenKey(point)) {
-    return false;
-  }
-  return (
-    Array.isArray(point.path) &&
-    point.path.every(
-      (seg) => typeof seg === 'number' && Number.isInteger(seg) && seg >= 0
-    ) &&
-    typeof point.offset === 'number' &&
-    Number.isInteger(point.offset) &&
-    point.offset >= 0
-  );
-}
-
-function isValidPersistedSelection(selection: unknown): boolean {
-  if (selection === undefined || selection === null) return true;
-  if (!isPlainObjectLike(selection) || hasAccessorOrForbiddenKey(selection)) {
-    return false;
-  }
-  const { kind } = selection;
-  if (kind === 'text') {
-    if (
-      !isValidPersistedPoint(selection.anchor) ||
-      !isValidPersistedPoint(selection.focus)
-    ) {
-      return false;
-    }
-    if (selection.marks !== undefined && selection.marks !== null) {
-      if (
-        !isPlainObjectLike(selection.marks) ||
-        hasAccessorOrForbiddenKey(selection.marks)
-      ) {
-        return false;
-      }
-      for (const markKey of Object.keys(selection.marks)) {
-        const markVal = selection.marks[markKey];
-        if (markVal === undefined || !isSafePersistedJsonTree(markVal)) {
-          return false;
-        }
-      }
-    }
-    return true;
-  }
-  if (kind === 'node') {
-    return (
-      Array.isArray(selection.paths) &&
-      selection.paths.every(
-        (p) =>
-          Array.isArray(p) &&
-          p.every(
-            (seg) =>
-              typeof seg === 'number' && Number.isInteger(seg) && seg >= 0
-          )
-      )
-    );
-  }
-  if (kind === 'grid') {
-    return (
-      Array.isArray(selection.tablePath) &&
-      Array.isArray(selection.anchorCell) &&
-      Array.isArray(selection.focusCell)
-    );
-  }
-  return false;
-}
-
-function isValidPersistedSchemaIdentity(schema: unknown): boolean {
-  if (!isPlainObjectLike(schema) || hasAccessorOrForbiddenKey(schema)) {
-    return false;
-  }
-  if (schema.kind === 'named') {
-    return (
-      typeof schema.id === 'string' &&
-      schema.id.length > 0 &&
-      typeof schema.version === 'number' &&
-      Number.isInteger(schema.version) &&
-      schema.version >= 1 &&
-      typeof schema.fingerprint === 'string' &&
-      schema.fingerprint.length > 0
-    );
-  }
-  if (schema.kind === 'derived' || schema.kind === 'anonymous') {
-    return (
-      typeof schema.fingerprint === 'string' && schema.fingerprint.length > 0
-    );
-  }
-  return false;
-}
-
-function isValidPersistedRecords(records: unknown): boolean {
-  if (records === undefined) return true;
-  if (!isPlainObjectLike(records) || hasAccessorOrForbiddenKey(records)) {
-    return false;
-  }
-  for (const recordSet of Object.values(records)) {
-    if (!isPlainObjectLike(recordSet) || hasAccessorOrForbiddenKey(recordSet)) {
-      return false;
-    }
-    for (const entry of Object.values(recordSet)) {
-      if (!isPlainObjectLike(entry) || hasAccessorOrForbiddenKey(entry)) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-function isValidPersistedRoots(roots: unknown): boolean {
-  if (roots === undefined) return true;
-  if (!isPlainObjectLike(roots) || hasAccessorOrForbiddenKey(roots)) {
-    return false;
-  }
-  if (Object.hasOwn(roots, 'main')) return false;
-  for (const rootNodes of Object.values(roots)) {
-    if (!isValidPersistedNodeList(rootNodes)) return false;
-  }
-  return true;
-}
-
-const LIVE_DOC_ALLOWED_GETTERS = new Set([
-  'children',
-  'meta',
-  'records',
-  'roots',
-]);
-
-/** Type guard checking whether a value matches the PersistedDocument envelope. */
-export function isPersistedDocument(
-  value: unknown
-): value is PersistedDocument {
-  if (!isPlainObjectLike(value) || hasAccessorOrForbiddenKey(value)) {
-    return false;
-  }
-  if (!isPlainObjectLike(value.document)) return false;
-  const doc = value.document;
-  if (hasAccessorOrForbiddenKey(doc, LIVE_DOC_ALLOWED_GETTERS)) {
-    return false;
-  }
-  if (!isValidPersistedSchemaIdentity(value.schema)) {
-    return false;
-  }
-  if (!isValidPersistedSelection(value.selection)) {
-    return false;
-  }
-  if (!isValidPersistedNodeList(doc.children)) {
-    return false;
-  }
-  if (
-    doc.meta !== undefined &&
-    (!isPlainObjectLike(doc.meta) || !isSafePersistedJsonTree(doc.meta))
-  ) {
-    return false;
-  }
-  if (!isValidPersistedRoots(doc.roots)) {
-    return false;
-  }
-  if (!isValidPersistedRecords(doc.records)) {
-    return false;
-  }
-  return true;
-}
+export { isPersistedDocument } from './document-envelope.internal';
 
 interface ResolvedPlainTextEncoder {
   readonly encode: (ctx: {
@@ -3031,6 +3311,9 @@ export function defineEffect<TPayload = any>(
 export function defineCommand<TFn extends (...args: never[]) => unknown>(
   fn: TFn
 ): TFn;
+export function defineCommand<const Name extends string>(
+  name: Name
+): { readonly name: Name; readonly spec: undefined };
 export function defineCommand<TInput = any, TEditor = Editor>(
   name: string,
   spec: {
@@ -3070,10 +3353,7 @@ export function defineInputRule<TMatch = any>(
   plugin: { readonly key: string },
   rule: {
     readonly apply?: (
-      ctx: {
-        readonly editor: Editor;
-        readonly tx: import('../../core').Transaction;
-      },
+      ctx: Parameters<NonNullable<BaseInputRule['apply']>>[0],
       match: TMatch
     ) => any;
     readonly followUp?: (
@@ -3100,20 +3380,12 @@ export function defineInputRule<TMatch = any>(
         ? { ...maybeRule, plugin: ruleOrName }
         : { ...ruleOrName };
   if (
+    !raw.target &&
     typeof raw.run !== 'function' &&
     typeof raw.resolve === 'function' &&
     typeof raw.apply === 'function'
   ) {
-    const on =
-      typeof raw.on === 'string'
-        ? raw.on
-        : raw.target === 'insertText'
-          ? 'beforeInsert'
-          : raw.target === 'insertBreak'
-            ? 'break'
-            : raw.target === 'insertData'
-              ? 'paste'
-              : 'insert';
+    const on = typeof raw.on === 'string' ? raw.on : 'insert';
     const { match: rawMatch, trigger } = raw;
     let match: RegExp;
     if (rawMatch instanceof RegExp) {
@@ -3197,6 +3469,7 @@ export function createTextSubstitutionInputRule(
         readonly patterns?: ReadonlyArray<{
           readonly format: string | readonly [string, string];
           readonly match: string | readonly string[];
+          readonly trigger?: string;
         }>;
         readonly replace?: string;
         readonly to?: string;
@@ -3214,7 +3487,7 @@ export function createTextSubstitutionInputRule(
       const triggers = Array.isArray(entry.match) ? entry.match : [entry.match];
       for (const trigger of triggers) {
         if (typeof trigger === 'string' && trigger.length > 0) {
-          triggerMap.set(trigger, entry.format);
+          triggerMap.set(trigger + (entry.trigger ?? ''), entry.format);
         }
       }
     }
@@ -3229,6 +3502,30 @@ export function createTextSubstitutionInputRule(
         : /$^/;
     return {
       match,
+      target: 'insertText',
+      resolve: ({ editor, getBlockStartText, isCollapsed, point, text }) => {
+        // Suggestions split off the trigger character before a post-insert match can see it.
+        if (
+          !isCollapsed ||
+          !editor.kit.pluginsByKey.has('authored') ||
+          isInsideCodeBlock(editor, point)
+        ) {
+          return undefined;
+        }
+        const found = (getBlockStartText() + text).match(match)?.[0];
+        if (!found || found.length <= text.length) return undefined;
+        const replacement = triggerMap.get(found);
+        const offset = point.offset - found.length + text.length;
+        if (typeof replacement !== 'string' || offset < 0) return undefined;
+        return {
+          range: { anchor: { ...point, offset }, focus: point },
+          replacement,
+        };
+      },
+      apply: ({ tx, next }, { range, replacement }) => {
+        tx.selection.set(range);
+        next(replacement);
+      },
       run: (editor, m, point) => {
         if (isInsideCodeBlock(editor, point)) return false;
         const matched = m[0];
@@ -3237,6 +3534,7 @@ export function createTextSubstitutionInputRule(
         const len = matched.length;
         const start = Math.max(0, point.offset - len);
         let replacement: string;
+        let opener: Point | undefined;
         if (typeof fmt === 'string') {
           replacement = fmt;
         } else {
@@ -3245,11 +3543,37 @@ export function createTextSubstitutionInputRule(
           const isOpening =
             start === 0 || /[\s([{\u2014\u2013-]/.test(prevChar);
           replacement = isOpening ? fmt[0] : fmt[1];
+          if (!isOpening) {
+            const parent = editor.read.node(
+              point.path.slice(0, -1),
+              point.root
+            );
+            if (parent && isElementNode(parent)) {
+              for (let i = point.path.at(-1) ?? 0; i >= 0; i--) {
+                const leaf = parent.children[i];
+                if (!isTextNode(leaf)) break;
+                const prefix =
+                  i === point.path.at(-1)
+                    ? leaf.text.slice(0, start)
+                    : leaf.text;
+                if (prefix.includes(fmt[0])) break;
+                const offset = prefix.lastIndexOf(matched);
+                if (offset === -1) continue;
+                if (hasVetoedInlineMark(leaf)) return false;
+                opener = { offset, path: [...point.path.slice(0, -1), i] };
+                break;
+              }
+            }
+          }
         }
         const nextOffset = start + replacement.length;
         editor.tx((tx) => {
-          tx.deleteText(point.path, start, len);
-          tx.insertText(point.path, start, replacement);
+          tx.deleteText(point.path, start, len, point.root);
+          tx.insertText(point.path, start, replacement, point.root);
+          if (opener) {
+            tx.deleteText(opener.path, opener.offset, len, point.root);
+            tx.insertText(opener.path, opener.offset, fmt[0], point.root);
+          }
           tx.setSelection({
             anchor: { offset: nextOffset, path: point.path },
             focus: { offset: nextOffset, path: point.path },
@@ -3302,17 +3626,8 @@ export function matchDelimitedInline(
   readonly [key: string]: unknown;
 } | null {
   const isCtx = typeof textOrContext !== 'string';
-  const getBlockStartText =
-    isCtx &&
-    'getBlockStartText' in textOrContext &&
-    typeof (textOrContext as Record<string, unknown>).getBlockStartText ===
-      'function'
-      ? ((textOrContext as Record<string, unknown>).getBlockStartText as () =>
-          | string
-          | undefined)
-      : undefined;
   const text = isCtx
-    ? (getBlockStartText?.() ?? textOrContext.text)
+    ? (textOrContext.getBlockStartText?.() ?? textOrContext.text)
     : textOrContext;
   if (typeof text !== 'string' || text.length === 0) return null;
   const opts =
@@ -3374,8 +3689,10 @@ export function matchDelimitedInline(
   return {
     content,
     deleteRange: {
-      anchor: { offset: startIdx, path },
-      focus: { offset: endOffset, path },
+      anchor: isCtx
+        ? textOrContext.pointAt(startIdx)
+        : { offset: startIdx, path },
+      focus: isCtx ? textOrContext.point : { offset: endOffset, path },
     },
     end: endOffset,
     start: startIdx,
@@ -3422,6 +3739,7 @@ const SLICE_READ_TOKENS = Object.freeze({
 export const editorReads =
   /*#__PURE__*/
   Object.assign(<T extends Record<string, unknown>>(reads: T): T => reads, {
+    nodes: { isSelectable: 'nodes.isSelectable' },
     slice: SLICE_READ_TOKENS as any,
   });
 
@@ -3687,6 +4005,10 @@ export function createEditorView(
     const scopedTxProxy: Transaction = new Proxy(rawTx, {
       get(target, prop, receiver) {
         if (prop === 'view') return scopedViewObj;
+        if (prop === 'command') {
+          return (cmd: unknown, input?: unknown) =>
+            dispatchTransactionCommand(view, scopedTxProxy, cmd, input);
+        }
         if (prop === 'plugin') {
           return (handle: unknown) => {
             const key =
@@ -3846,6 +4168,7 @@ export function createEditorView(
   };
   mutableView.plugin = ((handle: any) => {
     const inst = basePlugin(handle);
+    if (!inst.installed) return inst;
     const resolvedKey =
       typeof handle === 'string'
         ? handle
@@ -4277,15 +4600,23 @@ export const target =
         targets: [...targets] as unknown as TTargets,
       }),
     element: <const TSource>(source: TSource) =>
-      Object.freeze({
-        kind: 'type' as const,
-        type: resolveTargetTypeName(source) as InferTargetElementType<TSource>,
-      }),
+      rememberTargets(
+        Object.freeze({
+          kind: 'type' as const,
+          type: resolveTargetTypeName(
+            source
+          ) as InferTargetElementType<TSource>,
+        }),
+        [source]
+      ),
     elements: <const TSources extends readonly any[]>(sources: TSources) =>
-      Object.freeze({
-        kind: 'types' as const,
-        types: sources.map(resolveTargetTypeName),
-      }),
+      rememberTargets(
+        Object.freeze({
+          kind: 'types' as const,
+          types: sources.map(resolveTargetTypeName),
+        }),
+        sources
+      ),
     group: <const TGroup extends string>(name: TGroup) =>
       Object.freeze({ group: name, kind: 'group' as const }),
     not: <const TInner>(inner: TInner) =>
@@ -4374,9 +4705,29 @@ export function locateAt(index: number, ..._keys: string[]) {
 
 /** Wraps a transaction callback with a target locator specification. */
 export function txLocate<TFn extends (...args: never[]) => unknown>(
-  _locator: unknown,
+  locator: unknown,
   fn: TFn
 ): TFn {
+  if (
+    locator &&
+    typeof locator === 'object' &&
+    'index' in locator &&
+    typeof locator.index === 'number'
+  ) {
+    const { index } = locator;
+    updateLocators.set(fn, (editor, tx, args) => {
+      const arg = args[index];
+      const at =
+        arg && typeof arg === 'object' && 'at' in arg ? arg.at : undefined;
+      if (typeof at !== 'string' || !editor.read.nodes.get(at)) return tx;
+      const root = editor.read.nodes.get(at, 'main')
+        ? 'main'
+        : Object.keys(editor.read.value().roots ?? {}).find((name) =>
+            editor.read.nodes.get(at, name)
+          );
+      return root ? wrapRootScopedTransaction(tx, root) : tx;
+    });
+  }
   return fn;
 }
 
@@ -4557,7 +4908,9 @@ export const content =
     choice: (...args: unknown[]) => makeContentSpec({ args, kind: 'choice' }),
     element: (source: unknown, options?: Readonly<Record<string, unknown>>) =>
       makeContentSpec(
-        { kind: 'type', type: resolveTargetTypeName(source) },
+        rememberTargets({ kind: 'type', type: resolveTargetTypeName(source) }, [
+          source,
+        ]),
         options
       ),
     elements: (
@@ -4565,11 +4918,14 @@ export const content =
       options?: Readonly<Record<string, unknown>>
     ) =>
       makeContentSpec(
-        {
-          elements: Object.freeze(sources.map(resolveTargetTypeName)),
-          kind: 'elements',
-          types: Object.freeze(sources.map(resolveTargetTypeName)),
-        },
+        rememberTargets(
+          {
+            elements: Object.freeze(sources.map(resolveTargetTypeName)),
+            kind: 'elements',
+            types: Object.freeze(sources.map(resolveTargetTypeName)),
+          },
+          sources
+        ),
         options
       ),
     group: (group: string, options?: Readonly<Record<string, unknown>>) =>
@@ -4587,8 +4943,25 @@ export const content =
       makeContentSpec({ kind: 'openBlocks' }, options),
     optional: (...args: unknown[]) =>
       makeContentSpec({ args, kind: 'optional' }),
-    prefix: (
-      slots: readonly any[],
+    prefix: <
+      const T extends ReadonlyArray<{
+        element?: unknown;
+        properties?: Record<string, unknown>;
+        type?: string;
+      }>,
+    >(
+      slots: T & {
+        readonly [K in keyof T]: T[K] extends {
+          element: { key: 'heading' };
+          properties: infer Props;
+        }
+          ? keyof Props extends 'level'
+            ? T[K] extends { properties: { level: 1 | 2 | 3 | 4 | 5 | 6 } }
+              ? T[K]
+              : never
+            : never
+          : T[K];
+      },
       remainder?: any,
       options?: Readonly<Record<string, unknown>>
     ) =>
@@ -4860,11 +5233,13 @@ export const schema =
 
 /** Structured error carrying a machine-readable code and optional detail payload. */
 export class EditorError extends Error {
+  readonly type: string;
   readonly code: string;
   readonly detail?: unknown;
   constructor(code: string, message: string, detail?: unknown) {
     super(message);
     this.name = 'EditorError';
+    this.type = code;
     this.code = code;
     this.detail = detail;
   }
@@ -4883,9 +5258,43 @@ export function setDebugValueScrubber(
 export const DebugPlugin =
   /*#__PURE__*/
   definePlugin({
-    api: () => ({
-      getScrubber: () => debugValueScrubber,
+    initialState: () => ({
+      logger: {} as Partial<
+        Record<
+          'error' | 'info' | 'log' | 'warn',
+          (message: string, type: string, detail?: unknown) => void
+        >
+      >,
+      logLevel: process.env.NODE_ENV === 'production' ? 'error' : 'warn',
+      throwErrors: true,
     }),
+    api: ({ store }) => {
+      const levels = ['error', 'warn', 'info', 'log'] as const;
+      const write =
+        (level: (typeof levels)[number]) =>
+        (message: string, type = 'DEBUG', detail?: unknown) => {
+          const formatted = `[${type}] ${message}`;
+          if (level === 'error' && store.get('throwErrors')) {
+            throw new EditorError(type, formatted, detail);
+          }
+          if (
+            levels.indexOf(level) >
+            (levels as readonly string[]).indexOf(store.get('logLevel'))
+          ) {
+            return;
+          }
+          const logger = store.get('logger')?.[level];
+          if (logger) logger(message, type, detail);
+          else console[level](formatted, detail);
+        };
+      return {
+        error: write('error'),
+        getScrubber: () => debugValueScrubber,
+        info: write('info'),
+        log: write('log'),
+        warn: write('warn'),
+      };
+    },
     key: 'debug',
   });
 
@@ -4898,8 +5307,27 @@ export interface InsertTextInputRuleReadContext {
 /** Creates a matcher descriptor targeting patterns at the start of a block. */
 export function matchBlockStart(
   pattern: RegExp | string
-): Readonly<{ kind: 'block-start'; pattern: RegExp | string }> {
-  return Object.freeze({ kind: 'block-start' as const, pattern });
+): Readonly<{ kind: 'block-start'; pattern: RegExp | string }>;
+export function matchBlockStart(
+  context: InsertDataInputRuleReadContext,
+  options: { match: RegExp | string }
+): { range: Range } | undefined;
+export function matchBlockStart(
+  pattern: RegExp | string | InsertDataInputRuleReadContext,
+  options?: { match: RegExp | string }
+) {
+  if (typeof pattern === 'string' || pattern instanceof RegExp) {
+    return Object.freeze({ kind: 'block-start' as const, pattern });
+  }
+  const text = pattern.getBlockStartText();
+  if (
+    options?.match instanceof RegExp
+      ? options.match.test(text)
+      : options?.match === text
+  ) {
+    return { range: pattern.getBlockStartRange() };
+  }
+  return undefined;
 }
 
 /** Extension point allowing plugins to veto input rule execution. */
@@ -4919,17 +5347,96 @@ export const inputRuleVeto =
   );
 
 /** Creates a descriptor for an inline mark input rule. */
-export function createMarkInputRule(
-  spec: Readonly<{ mark: string; pattern: RegExp }>
-): Readonly<{ kind: 'mark'; mark: string; pattern: RegExp }> {
-  return Object.freeze({ kind: 'mark' as const, ...spec });
+export function createMarkInputRule(spec: {
+  mark?: string | { readonly key: string };
+  trim?: 'allow' | 'reject';
+  marks?: readonly string[];
+  start?: string;
+  end?: string;
+  trigger?: string;
+  pattern?: RegExp;
+  priority?: number;
+}): BaseInputRule {
+  const marker = spec.start ?? '';
+  const trigger = spec.trigger ?? marker.at(-1) ?? '';
+  const end = spec.end ?? marker.slice(0, -trigger.length);
+  const mark = typeof spec.mark === 'string' ? spec.mark : spec.mark?.key;
+  const markNames = spec.marks ?? (mark ? [mark] : []);
+  if (spec.pattern) {
+    return makeInlineMarkRule(
+      spec.pattern,
+      Object.fromEntries(markNames.map((key) => [key, true]))
+    );
+  }
+  return defineInputRule({
+    ...spec,
+    target: 'insertText',
+    trigger,
+    resolve: (ctx) => {
+      const names = markNames.length
+        ? markNames
+        : spec.marks
+          ? []
+          : [ctx.plugin.name];
+      if (
+        !names.length ||
+        names.some((name) => !ctx.editor.kit.pluginsByKey.has(name))
+      ) {
+        return undefined;
+      }
+      const text = ctx.getBlockStartText();
+      if (!text.endsWith(end)) return undefined;
+      const block = ctx.getBlockEntry()?.[0];
+      if (
+        block &&
+        !names.includes('code') &&
+        insideCodeOpener(ctx.editor, block, ctx.point)
+      ) {
+        return undefined;
+      }
+      const start = text.lastIndexOf(
+        marker,
+        text.length - end.length - marker.length
+      );
+      if (start === -1) return undefined;
+      const inner = text.slice(start + marker.length, text.length - end.length);
+      if (!inner.trim()) return undefined;
+      return {
+        names,
+        inner,
+        range: { anchor: ctx.pointAt(start), focus: ctx.point },
+      };
+    },
+    apply: ({ tx }, match) => {
+      tx.text.delete({ at: match.range });
+      for (const name of match.names) tx.marks.add(name, true);
+      tx.text.insert(match.inner);
+      for (const name of match.names) tx.marks.remove(name);
+    },
+  });
 }
 
 /** Creates a descriptor for a fenced block input rule. */
-export function createBlockFenceInputRule(
-  spec: Readonly<{ pattern: RegExp; type: string }>
-): Readonly<{ kind: 'block-fence'; pattern: RegExp; type: string }> {
-  return Object.freeze({ kind: 'block-fence' as const, ...spec });
+export function createBlockFenceInputRule(spec: {
+  readonly pattern?: RegExp;
+  readonly type?: string;
+  readonly apply?: BaseInputRule['apply'];
+  readonly block?: { readonly key: string };
+  readonly on?: string;
+  readonly fence?: string;
+}): BaseInputRule {
+  if (!spec.fence) return { kind: 'block-fence', ...spec };
+  const { fence } = spec;
+  return defineInputRule({
+    ...spec,
+    target: 'insertText',
+    trigger: fence.at(-1),
+    resolve: (ctx) =>
+      ctx.getBlockEntry()?.[0].type === spec.block?.key &&
+      ctx.getBlockStartText() + ctx.text === fence
+        ? true
+        : undefined,
+  });
 }
 
 /** Identity wrapper annotating a transaction selection helper function. */
@@ -4950,7 +5457,7 @@ export const nodeWriteVeto =
       }),
     {
       id: 'node.write.veto',
-      of: <T = any>(handler: T) =>
+      of: (handler: (write: { kind: string; node: ElementNode }) => boolean) =>
         Object.freeze({ point: nodeWriteVeto, value: handler }),
     }
   );
@@ -5053,3 +5560,19 @@ export function speculativePromotion(
 ): Readonly<{ kind: 'speculative-promotion'; laneId: string }> {
   return Object.freeze({ kind: 'speculative-promotion' as const, laneId });
 }
+
+/** Applies mark boundary rules to arrow movement, typing, and deletion. */
+export const AffinityPlugin =
+  /*#__PURE__*/
+  definePlugin('affinity', {
+    commands: affinityCommands,
+  });
+
+/** Applies block editing rules to Enter, deletion, and empty-node normalization. */
+export const OverridePlugin =
+  /*#__PURE__*/
+  definePlugin('override', {
+    api: () => ({ joinKeepsPrefixOccupant }),
+    commands: overrideCommands,
+    corrections: [{ correct: removeEmpty }],
+  });

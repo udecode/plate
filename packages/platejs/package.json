@@ -34,6 +34,23 @@
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "imports": {
+    "#html-backend": {
+      "browser": "./dist/html/htmlBrowserBackend.internal.js",
+      "default": "./dist/html/htmlAstBackend.internal.js"
+    },
+    "#html-backend-source": {
+      "browser": "./src/html/htmlBrowserBackend.internal.ts",
+      "default": "./src/html/htmlAstBackend.internal.ts"
+    },
+    "#html-platform": {
+      "browser": "./dist/dom/html-platform.js",
+      "default": "./dist/html/platform.js"
+    },
+    "#html-platform-source": {
+      "browser": "./src/dom/html-platform.ts",
+      "bun": "./src/dom/html-platform.ts",
+      "default": "./src/html/platform.ts"
+    },
     "#html-parser": {
       "types": "./src/html/server/index.ts",
       "workerd": "./dist/html/server/index.js",
@@ -747,6 +764,24 @@
     "./package.json": "./package.json"
   },
   "publishConfig": {
+    "imports": {
+      "#html-backend": {
+        "browser": "./dist/html/htmlBrowserBackend.internal.js",
+        "default": "./dist/html/htmlAstBackend.internal.js"
+      },
+      "#html-platform": {
+        "browser": "./dist/dom/html-platform.js",
+        "default": "./dist/html/platform.js"
+      },
+      "#html-parser": {
+        "types": "./dist/html/server/index.d.ts",
+        "workerd": "./dist/html/server/index.js",
+        "worker": "./dist/html/server/index.js",
+        "node": "./dist/html/server/index.js",
+        "browser": "./dist/html/index.js",
+        "default": "./dist/html/server/index.js"
+      }
+    },
     "access": "public"
   },
   "scripts": {
@@ -770,13 +805,20 @@
     "test:partition:ai-starter": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-starter",
     "test:partition:ai-workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-workspace",
     "test:partition:approvals": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs approvals",
+    "test:partition:board": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs board",
     "test:partition:calc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs calc",
+    "test:partition:callout": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs callout",
+    "test:partition:column": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs column",
+    "test:partition:comments": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments",
     "test:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs core",
     "test:partition:database": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database",
     "test:partition:database-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-automations",
     "test:partition:database-records": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-records",
+    "test:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs date",
+    "test:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details",
     "test:partition:diagnostics": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs diagnostics",
     "test:partition:diff": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs diff",
+    "test:partition:dnd": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dnd",
     "test:partition:doc-share": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs doc-share",
     "test:partition:docx-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-core",
     "test:partition:docx-export": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-export",
@@ -786,20 +828,37 @@
     "test:partition:edge-crypto": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs edge-crypto",
     "test:partition:edge-zip": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs edge-zip",
     "test:partition:explainer": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs explainer",
+    "test:partition:field": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field",
+    "test:partition:find": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs find",
+    "test:partition:footnote": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote",
     "test:partition:format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs format-blocks",
+    "test:partition:ink": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink",
+    "test:partition:lens": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lens",
+    "test:partition:lint": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lint",
+    "test:partition:lock": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock",
     "test:partition:markdown-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-core",
     "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
     "test:partition:mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mcp-apps",
+    "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
     "test:partition:meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs meeting-docs",
+    "test:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mention",
     "test:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs migrations",
+    "test:partition:non-printing": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs non-printing",
+    "test:partition:prompt-editor": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs prompt-editor",
     "test:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react-core",
+    "test:partition:reference": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs reference",
     "test:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs root",
+    "test:partition:static": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs static",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync",
+    "test:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table",
+    "test:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc",
+    "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",
     "test:partition:workspace-blobs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-blobs",
     "test:partition:workspace-branch-inbox": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-branch-inbox",
     "test:partition:workspace-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-core",
     "test:partition:workspace-document-tabs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-document-tabs",
     "test:partition:workspace-gitsync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-gitsync",
+    "test:partition:workspace-local": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-local",
     "test:partition:workspace-migrator": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-migrator",
     "test:partition:workspace-supertags": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-supertags",
     "test:partition:workspace-synced-block": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-synced-block",
@@ -850,6 +909,7 @@
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
+    "katex": "0.16.22",
     "react": ">=19.2.0",
     "react-dom": ">=19.2.0",
     "remark-parse": "^11.0.0",
@@ -864,6 +924,9 @@
       "optional": true
     },
     "@codemirror/view": {
+      "optional": true
+    },
+    "katex": {
       "optional": true
     },
     "react": {

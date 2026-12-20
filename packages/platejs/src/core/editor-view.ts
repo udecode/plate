@@ -71,6 +71,7 @@ import {
 } from './ports';
 import type { DocumentSession, InternalSession } from './session';
 import type { Transaction } from './transaction';
+import type { Range } from './tree-api';
 import type {
   Commit,
   CommitDraft,
@@ -94,27 +95,22 @@ import {
 } from './view-carets';
 import {
   EDITOR_VIEW_PROXY_TARGET,
+  reviveEditorView,
   unwrapViewProxyTarget,
   VIEW_LOCAL_PORTS,
+  VIEW_REVIVERS,
 } from './view-local-ports';
 
-const VIEW_REVIVERS = new WeakMap<Editor, () => boolean>();
-
-/** Revives a destroyed EditorView when React `<Activity>` transitions hidden -> visible (if its parent editor is still alive). */
-export function reviveEditorView(editor: Editor): boolean {
-  const target = unwrapViewProxyTarget(editor);
-  const reviver = VIEW_REVIVERS.get(target);
-  return reviver ? reviver() : false;
-}
+export { reviveEditorView };
 
 function findMatchingBlockIndex(
   target: Descendant | undefined,
   list: readonly Descendant[],
-  session: Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>
+  session?: Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>
 ): number {
   if (!target) return -1;
   const origin = unwrapProjectionOrigin(target);
-  const key = session.hasNodeKey(target)
+  const key = session?.hasNodeKey(target)
     ? session.getNodeKey(target)
     : undefined;
   for (let i = 0; i < list.length; i += 1) {
@@ -124,7 +120,7 @@ function findMatchingBlockIndex(
       item === origin ||
       unwrapProjectionOrigin(item) === origin ||
       (key !== undefined &&
-        session.hasNodeKey(item) &&
+        session?.hasNodeKey(item) &&
         session.getNodeKey(item) === key)
     ) {
       return i;
@@ -246,26 +242,68 @@ export function wrapProjectedTransaction(
   const getRawChildren = (root?: string): readonly Descendant[] =>
     getDocChildren(getRawValue(), root);
 
-  const mapProjBlockIdxToRaw = (projIdx: number, root?: string): number =>
-    findMatchingBlockIndex(
+  const scopes = txEditor
+    ? EDITOR_INTERNALS.get(txEditor)?.getViewScopeChain?.()
+    : undefined;
+  const blockParent = scopes?.find((scope) => scope.lens?.blockParent)?.lens
+    ?.blockParent;
+  const parentPath = (root?: string): Path => {
+    if (!blockParent || root) return [];
+    const index = blockParent(getRawChildren());
+    if (index < 0) {
+      throw (
+        createLensError?.('Missing or ambiguous lens parent.') ??
+        new Error('Missing or ambiguous lens parent.')
+      );
+    }
+    return [index];
+  };
+  const hasInsertProjection =
+    blockParent || scopes?.some((scope) => scope.lens?.prepareInsert);
+  const prepareBlock = (node: Descendant) => {
+    let next = node;
+    if (scopes) {
+      for (const { lens } of scopes) {
+        if (lens?.prepareInsert) next = lens.prepareInsert(next);
+      }
+    }
+    return next;
+  };
+  const mapProjBlockIdxToRaw = (projIdx: number, root?: string): number => {
+    const raw = getRawChildren(root);
+    const index = parentPath(root)[0];
+    const parent = index === undefined ? undefined : raw[index];
+    return findMatchingBlockIndex(
       getProjChildren(root)[projIdx],
-      getDocChildren(getRawValue(), root),
+      parent && isElementNode(parent) ? parent.children : raw,
       session
     );
+  };
 
   const mapPathToRaw = (path: Path, root?: string): Path => {
     if (path.length === 0) return path;
     const rawIdx = mapProjBlockIdxToRaw(path[0], root);
-    return rawIdx === -1 ? path : [rawIdx, ...path.slice(1)];
+    if (blockParent && rawIdx < 0) {
+      throw (
+        createLensError?.('Unknown projected block.') ??
+        new Error('Unknown projected block.')
+      );
+    }
+    return [
+      ...parentPath(root),
+      rawIdx === -1 ? path[0] : rawIdx,
+      ...path.slice(1),
+    ];
   };
 
   const mapInsertIdx = (index: number, root?: string): number => {
-    const ri = mapProjBlockIdxToRaw(index, root);
-    if (ri !== -1) return ri;
+    // A gap can contain hidden blocks or an unrelated slide before the next visible footnote.
     if (index > 0) {
       const prev = mapProjBlockIdxToRaw(index - 1, root);
       if (prev !== -1) return prev + 1;
     }
+    const ri = mapProjBlockIdxToRaw(index, root);
+    if (ri !== -1) return ri;
     return index;
   };
 
@@ -362,7 +400,9 @@ export function wrapProjectedTransaction(
       return null;
     };
     const rawChildren = getRawChildren(root);
-    const rawBlockIdx = mapProjBlockIdxToRaw(projBlockIdx, root);
+    const rawBlockIdx = blockParent
+      ? parentPath(root)[0]
+      : mapProjBlockIdxToRaw(projBlockIdx, root);
     if (rawBlockIdx >= 0 && rawBlockIdx < rawChildren.length) {
       const block = rawChildren[rawBlockIdx];
       if (isElementNode(block)) {
@@ -547,7 +587,7 @@ export function wrapProjectedTransaction(
         ...next,
         at:
           insertRoot && Array.isArray(opts.at) && opts.at.length === 1
-            ? [mapInsertIdx(opts.at[0], fromR)]
+            ? [...parentPath(fromR), mapInsertIdx(opts.at[0], fromR)]
             : mapAtToRaw(opts.at, fromR),
       };
     }
@@ -1016,6 +1056,22 @@ export function wrapProjectedTransaction(
               ...a: unknown[]
             ) => unknown;
             return (...args: unknown[]) => {
+              if (p === 'insert' && hasInsertProjection) {
+                const opts = args[optIdx] as
+                  | { at?: Path; root?: string }
+                  | undefined;
+                if (opts?.at === undefined && !getProjectedView().selection) {
+                  args[optIdx] = {
+                    ...opts,
+                    at: [getProjChildren(resolveRoot(opts?.root)).length],
+                  };
+                }
+                if (!Array.isArray(opts?.at) || opts.at.length === 1) {
+                  args[0] = Array.isArray(args[0])
+                    ? args[0].map(prepareBlock)
+                    : prepareBlock(args[0] as Descendant);
+                }
+              }
               if (args[optIdx] && typeof args[optIdx] === 'object') {
                 args[optIdx] = mapOpts(
                   args[optIdx] as Record<string, unknown>,
@@ -1045,7 +1101,7 @@ export function wrapProjectedTransaction(
       const c = resolveCol(col);
       return id === undefined
         ? c
-        : c && isSafeObjectKey(id) && Object.hasOwn(c, id)
+        : c && Object.hasOwn(c, id)
           ? c[id]
           : undefined;
     },
@@ -1054,9 +1110,7 @@ export function wrapProjectedTransaction(
       id: string
     ) => {
       const c = resolveCol(col);
-      return Boolean(
-        c && isSafeObjectKey(id) && Object.hasOwn(c, id) && c[id] !== undefined
-      );
+      return Boolean(c && Object.hasOwn(c, id) && c[id] !== undefined);
     },
   });
 
@@ -1131,12 +1185,22 @@ export function wrapProjectedTransaction(
 
   const overrides: Record<PropertyKey, unknown> = {
     blocks: blocksHelper,
+    break: overlayProxy(() => rawTx.break, {
+      exit: (opts?: Record<string, unknown>) => rawTx.break.exit(mapOpts(opts)),
+      insert: (opts?: Record<string, unknown>) =>
+        rawTx.break.insert(mapOpts(opts)),
+    }),
     children: (root?: string) => getProjChildren(resolveRoot(root)),
     getValue: getProjectedDoc,
     insertNode: (path: Path, node: Descendant, root?: string) => {
       const r = resolveRoot(root);
       if (path.length === 1) {
-        rawTx.insertNodes([], mapInsertIdx(path[0], r), [node], r);
+        rawTx.insertNodes(
+          parentPath(r),
+          mapInsertIdx(path[0], r),
+          [prepareBlock(node)],
+          r
+        );
       } else {
         rawTx.insertNode(mapPathToRaw(path, r), node, r);
       }
@@ -1149,7 +1213,12 @@ export function wrapProjectedTransaction(
     ) => {
       const r = resolveRoot(root);
       if (path.length === 0) {
-        rawTx.insertNodes([], mapInsertIdx(index, r), list, r);
+        rawTx.insertNodes(
+          parentPath(r),
+          mapInsertIdx(index, r),
+          list.map(prepareBlock),
+          r
+        );
       } else {
         rawTx.insertNodes(mapPathToRaw(path, r), index, list, r);
       }
@@ -1165,7 +1234,7 @@ export function wrapProjectedTransaction(
       rawTx.moveNode(
         mapPathToRaw(from, fromRoot),
         to.length === 1
-          ? [mapInsertIdx(to[0], toRoot)]
+          ? [...parentPath(toRoot), mapInsertIdx(to[0], toRoot)]
           : mapPathToRaw(to, toRoot),
         fromRoot,
         toRoot
@@ -1218,7 +1287,7 @@ export function wrapProjectedTransaction(
           for (const ri of Array.from(new Set(rawIndices)).sort(
             (a, b) => b - a
           )) {
-            rawTx.removeNodes([], ri, 1, root);
+            rawTx.removeNodes(parentPath(root), ri, 1, root);
           }
           return;
         }
@@ -1371,7 +1440,7 @@ const ROOT_SCOPED_BLOCK_OPTS_ARG: Readonly<Record<string, number>> = {
   toggle: 0,
 };
 
-function wrapRootScopedTransaction(
+export function wrapRootScopedTransaction(
   rawTx: Transaction,
   scopedRoot: string
 ): Transaction {
@@ -1590,7 +1659,10 @@ function wrapRootScopedTransaction(
       ) => rawTx.roots.fork(root, withRootOpts(opts) as typeof opts),
     }),
     selection: new Proxy(rawTx.selection, {
-      apply: () => rawTx.selection(),
+      apply: () => {
+        const selection = rawTx.selection();
+        return (selection?.root ?? 'main') === scopedRoot ? selection : null;
+      },
       get: (_t, p) => {
         if (p === 'select' || p === 'set') return setSelection;
         if (p === 'setNodes') {
@@ -1713,11 +1785,12 @@ function clampPointOffsetInTree(
     : { offset, path };
 }
 
-function projectSelectionForLens(
+export function projectSelectionForLens(
   rawSel: Selection | null,
   rawView: ReadView,
   projDoc: DocumentValue,
-  session: InternalSession
+  session?: InternalSession,
+  parent?: number
 ): Selection | null {
   if (!rawSel) return null;
   if (rawSel.kind === 'record') {
@@ -1752,53 +1825,52 @@ function projectSelectionForLens(
         : null;
   if (!projBlocks) return null;
 
-  if (rawSel.kind === 'text') {
-    const aIdx = findMatchingBlockIndex(
-      rawBlocks[rawSel.anchor.path[0]],
-      projBlocks,
-      session
-    );
-    const fIdx = findMatchingBlockIndex(
-      rawBlocks[rawSel.focus.path[0]],
-      projBlocks,
-      session
-    );
-    if (aIdx === -1 || fIdx === -1) return null;
-    const clampedAnchor = clampPointOffsetInTree(
-      projBlocks,
-      [aIdx, ...rawSel.anchor.path.slice(1)],
-      rawSel.anchor.offset
-    );
-    const clampedFocus = clampPointOffsetInTree(
-      projBlocks,
-      [fIdx, ...rawSel.focus.path.slice(1)],
-      rawSel.focus.offset
-    );
-    return {
-      ...rawSel,
-      anchor: { ...rawSel.anchor, ...clampedAnchor },
-      focus: { ...rawSel.focus, ...clampedFocus },
-    };
-  }
-  if (rawSel.kind === 'node') {
-    const mappedPaths: Path[] = [];
-    for (const p of rawSel.paths) {
-      const idx = findMatchingBlockIndex(rawBlocks[p[0]], projBlocks, session);
-      if (idx !== -1) mappedPaths.push([idx, ...p.slice(1)]);
+  const mapPath = (path: Path): Path | null => {
+    if (
+      parent !== undefined &&
+      (selRoot !== 'main' || path[0] !== parent || parent < 0)
+    ) {
+      return null;
     }
-    return mappedPaths.length === 0 ? null : { ...rawSel, paths: mappedPaths };
+    const depth = parent === undefined ? 0 : 1;
+    const index = findMatchingBlockIndex(
+      getNodeAt(rawBlocks, path.slice(0, depth + 1)) ?? undefined,
+      projBlocks,
+      session
+    );
+    return index < 0 ? null : [index, ...path.slice(depth + 1)];
+  };
+  const mapRange = <T extends Range>(range: T): T | null => {
+    const anchor = mapPath(range.anchor.path);
+    const focus = mapPath(range.focus.path);
+    if (!anchor || !focus) return null;
+    return {
+      ...range,
+      anchor: {
+        ...range.anchor,
+        ...clampPointOffsetInTree(projBlocks, anchor, range.anchor.offset),
+      },
+      focus: {
+        ...range.focus,
+        ...clampPointOffsetInTree(projBlocks, focus, range.focus.offset),
+      },
+    };
+  };
+  if (rawSel.kind === 'node') {
+    const paths = rawSel.paths
+      .map(mapPath)
+      .filter((p): p is Path => p !== null);
+    return paths.length ? { ...rawSel, paths } : null;
   }
   if (rawSel.kind === 'grid') {
-    const idx = findMatchingBlockIndex(
-      rawBlocks[rawSel.tablePath[0]],
-      projBlocks,
-      session
-    );
-    return idx === -1
-      ? null
-      : { ...rawSel, tablePath: [idx, ...rawSel.tablePath.slice(1)] };
+    const tablePath = mapPath(rawSel.tablePath);
+    return tablePath ? { ...rawSel, tablePath } : null;
   }
-  return rawSel;
+  if (rawSel.kind !== 'multi-range') return mapRange(rawSel);
+  const ranges = rawSel.ranges
+    .map(mapRange)
+    .filter((range): range is Range => range !== null);
+  return ranges.length ? { ...rawSel, ranges } : null;
 }
 
 function collectLensCapabilityIds(
@@ -1837,7 +1909,13 @@ function applyLensToView(
     meta: lensDoc.meta ?? EMPTY_META,
     records: lensDoc.records ?? EMPTY_RECORDS,
     roots: lensDoc.roots ?? EMPTY_ROOTS,
-    selection: projectSelectionForLens(cur.selection, cur, lensDoc, session),
+    selection: projectSelectionForLens(
+      cur.selection,
+      cur,
+      lensDoc,
+      session,
+      lens.blockParent?.(cur.children)
+    ),
     storedMarks: cur.storedMarks,
   };
 }
@@ -2128,6 +2206,7 @@ export function createCoreEditorView(
   ];
 
   let destroyed = false;
+  let retired = false;
   let localReadOnly: boolean | undefined = scope.readOnly;
   let localViewing: boolean | undefined;
   let localFocused = false;
@@ -2186,20 +2265,19 @@ export function createCoreEditorView(
   }
   const isExplicitStoredAuthored = (): boolean => {
     const active = getActiveAuthoredView();
-    return (
-      active !== undefined &&
-      active.intent === 'edit' &&
-      active.preview === undefined &&
-      (localReadOnly === true || rawStaticDocument !== undefined)
-    );
+    return active?.intent !== undefined && active.preview === undefined;
   };
   const hasActiveProjection = (): boolean =>
     Boolean(
       rawStaticDocument ||
       getActiveProjectionMode() ||
-      isExplicitStoredAuthored() ||
+      (localReadOnly === true && isExplicitStoredAuthored()) ||
       ancestorLenses.length > 0
     );
+  // An explicit editing view reads stored properties even when a parent
+  // previews suggestions. It still writes and replays history on the live model.
+  const hasReadProjection = () =>
+    hasActiveProjection() || isExplicitStoredAuthored();
   const scopedUserId = explicitScopedUserId ?? parentEditor.userId;
 
   const viewAdmissionChecks = new Set<EditorAdmissionCheck>();
@@ -2238,6 +2316,7 @@ export function createCoreEditorView(
   const isViewReadOnly = (ignoreHost?: unknown): boolean => {
     if (
       destroyed ||
+      retired ||
       anyReadOnlyLens ||
       rawStaticDocument !== undefined ||
       localReadOnly === true ||
@@ -2260,6 +2339,7 @@ export function createCoreEditorView(
   const isNonLensWriteBlocked = (): boolean => {
     if (
       destroyed ||
+      retired ||
       isParentDestroyed() ||
       rawStaticDocument !== undefined ||
       localReadOnly === true ||
@@ -2512,7 +2592,7 @@ export function createCoreEditorView(
       cachedDocValue = viewToDocumentValue(projected);
       return projected;
     }
-    if (!hasActiveProjection() && rootControls) {
+    if (!hasReadProjection() && rootControls) {
       return rootControls.projectRawReadView();
     }
     if (
@@ -2573,10 +2653,32 @@ export function createCoreEditorView(
     if (!raw) return undefined;
     const { restore, subscribe, toJSON } = raw;
     const blockHistoryAdmin = () => isWriteBlocked() || hasActiveProjection();
+    const allowed = (
+      direction: 'undo' | 'redo',
+      options?: Readonly<Record<string, unknown>>
+    ) =>
+      !isWriteBlocked() &&
+      (raw.allowsReplay?.(view, direction, options) ?? true);
+    const blocked = { reason: 'read-only', status: 'blocked' } as const;
+    const replay = (
+      direction: 'undo' | 'redo',
+      opts?: Readonly<Record<string, unknown>>
+    ) => {
+      const access = allowed(direction, opts);
+      if (access === 'unavailable') {
+        return {
+          status: 'pending',
+          settled: Promise.resolve(blocked),
+        } as const;
+      }
+      if (!access) return blocked;
+      const run = direction === 'undo' ? raw.undoResult : raw.redoResult;
+      return run ? runInWriteGate(() => run(opts)) : blocked;
+    };
     return {
       ...raw,
-      canRedo: () => (isWriteBlocked() ? false : raw.canRedo()),
-      canUndo: () => (isWriteBlocked() ? false : raw.canUndo()),
+      canRedo: () => allowed('redo') === true && raw.canRedo(),
+      canUndo: () => allowed('undo') === true && raw.canUndo(),
       clear: () => {
         if (!blockHistoryAdmin()) runInWriteGate(() => raw.clear());
       },
@@ -2603,7 +2705,10 @@ export function createCoreEditorView(
           runInWriteGate(() => raw.recordEffect?.(label, undo, redo));
         }
       },
-      redo: () => (isWriteBlocked() ? false : runInWriteGate(() => raw.redo())),
+      redo: () => allowed('redo') === true && runInWriteGate(() => raw.redo()),
+      redoResult:
+        raw.redoResult &&
+        ((opts?: Readonly<Record<string, unknown>>) => replay('redo', opts)),
       register: (...args: unknown[]) =>
         blockHistoryAdmin()
           ? () => {}
@@ -2645,7 +2750,10 @@ export function createCoreEditorView(
                 : toJSON(),
           }
         : {}),
-      undo: () => (isWriteBlocked() ? false : runInWriteGate(() => raw.undo())),
+      undo: () => allowed('undo') === true && runInWriteGate(() => raw.undo()),
+      undoResult:
+        raw.undoResult &&
+        ((opts?: Readonly<Record<string, unknown>>) => replay('undo', opts)),
     };
   };
 
@@ -2769,6 +2877,22 @@ export function createCoreEditorView(
     const wrapObj = <T extends object>(target: T): T => {
       const cached = cache.get(target);
       if (cached) return cached as T;
+      if (
+        typeof target === 'object' &&
+        !Array.isArray(target) &&
+        Object.isFrozen(target)
+      ) {
+        // A proxy cannot substitute guarded methods for frozen data properties.
+        const guarded = Object.create(Object.getPrototypeOf(target)) as T;
+        for (const key of Reflect.ownKeys(target)) {
+          Object.defineProperty(guarded, key, {
+            enumerable: Object.prototype.propertyIsEnumerable.call(target, key),
+            get: () => wrapVal(Reflect.get(target, key), target),
+          });
+        }
+        cache.set(target, guarded);
+        return Object.freeze(guarded);
+      }
       const proxy = new Proxy(target, {
         ...(refuse
           ? {
@@ -2804,7 +2928,7 @@ export function createCoreEditorView(
     false
   );
   const throwReadOnlyViewWrite = (): never => {
-    throw new Error('Cannot write through a read-only editor view.');
+    throw new Error('Cannot update a read-only editor view.');
   };
   const makeThrowingUpdateProxy = () => {
     const cache = new WeakMap<object, object>();
@@ -2901,7 +3025,7 @@ export function createCoreEditorView(
     allowReadOnlyLensTx: anyReadOnlyLens,
     getDocValue: () => {
       if (destroyed || isParentDestroyed()) return DESTROYED_DOC_VALUE;
-      if (!hasActiveProjection()) return parentEditor.read.value();
+      if (!hasReadProjection()) return parentEditor.read.value();
       getProjectedRead();
       return cachedDocValue ?? DESTROYED_DOC_VALUE;
     },
@@ -2930,7 +3054,7 @@ export function createCoreEditorView(
       return localFocused || parentEditor.read.view.isFocused();
     },
     isProjected: () =>
-      hasActiveProjection() ||
+      hasReadProjection() ||
       Boolean(scopedRoot) ||
       ((parentEditor.kit.hookMask & HOOK_PROJECT_READ) !== 0 &&
         parentEditor.kit.capabilities.some(
@@ -2990,7 +3114,10 @@ export function createCoreEditorView(
       parentEditor.update.history.withoutSaving(fn),
   };
 
-  const scopedRead = createEditorRead(surface);
+  const scopedRead = createEditorRead(
+    surface,
+    hasExplicitRoot ? (scopedRoot ?? 'main') : undefined
+  );
   const rawScopedUpdate = createEditorUpdate(surface, scopedRead);
   const THROW_ON_READONLY_UPDATE_NS = new Set<PropertyKey>([
     'blocks',
@@ -3002,8 +3129,29 @@ export function createCoreEditorView(
     'value',
   ]);
   const scopedUpdate = new Proxy(rawScopedUpdate, {
+    apply(target, thisArg, args) {
+      if (
+        isNonLensWriteBlocked() &&
+        args.some((arg) => typeof arg === 'function')
+      ) {
+        throwReadOnlyViewWrite();
+      }
+      try {
+        return Reflect.apply(target, thisArg, args);
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.name === 'EditorRefusalError' &&
+          'refusal' in error
+        ) {
+          return undefined;
+        }
+        throw error;
+      }
+    },
     get(target, prop, receiver) {
       const val = Reflect.get(target, prop, receiver);
+      if (prop === 'command') return wrapThrowingUpdateObject(target.command);
       if (
         THROW_ON_READONLY_UPDATE_NS.has(prop) &&
         val &&
@@ -3106,12 +3254,14 @@ export function createCoreEditorView(
     return wrapGuardedObject(rawPort);
   };
 
-  const destroyView = (): void => {
-    if (destroyed) return;
+  // A retired host releases its subscriptions and write access. Saved plugin
+  // readers still project the live document until the model itself is destroyed.
+  const retireView = (): void => {
+    if (retired) return;
+    retired = true;
     if (VIEW_COMPOSING_MAP.get(view) === true) {
       setEditorViewComposing(view, false);
     }
-    destroyed = true;
     VIEW_LOCAL_PORTS.delete(view);
     cachedReadView = null;
     cachedDocValue = null;
@@ -3129,6 +3279,11 @@ export function createCoreEditorView(
     viewPluginCache.clear();
     viewPluginInstanceCache.clear();
     unregisterMountedView(view);
+  };
+
+  const destroyView = () => {
+    retireView();
+    destroyed = true;
   };
 
   const viewSessionFacade: DocumentSession & {
@@ -3152,7 +3307,7 @@ export function createCoreEditorView(
     subscribeFn: Editor['subscribe'],
     listener: (commit: Commit) => void
   ): (() => void) => {
-    if (destroyed || isParentDestroyed()) return () => {};
+    if (retired || isParentDestroyed()) return () => {};
     viewCommitListeners.add(listener);
     const unsub = subscribeFn((commit) => {
       if (destroyed || isParentDestroyed()) return;
@@ -3160,14 +3315,12 @@ export function createCoreEditorView(
       if (safe) listener(safe);
     });
     const cleanup = () => {
+      if (!viewCleanups.delete(cleanup)) return;
       viewCommitListeners.delete(listener);
       unsub();
     };
     viewCleanups.add(cleanup);
-    return () => {
-      viewCleanups.delete(cleanup);
-      cleanup();
-    };
+    return cleanup;
   };
 
   const notifyViewAuthoredChanged = (): void => {
@@ -3294,10 +3447,31 @@ export function createCoreEditorView(
           ? false
           : runInWriteGate(() => rootEditor.can(wrapTxFn(fn))),
       {
-        command: (...args: unknown[]) =>
-          isWriteBlocked()
-            ? false
-            : runInWriteGate(() => parentEditor.can.command(...args)),
+        command: (name: unknown, input?: unknown) => {
+          if (isWriteBlocked()) return false;
+          if (
+            typeof name === 'string' &&
+            parentPluginRuntime?.hasCommandMiddleware(name) &&
+            rootControls
+          ) {
+            return rootControls.runReadOnlyGuarded(() =>
+              Boolean(
+                parentPluginRuntime.runWithCommandMiddleware(
+                  name,
+                  input,
+                  () => true,
+                  view,
+                  (fn) =>
+                    rootControls.runReadTransaction(view, (tx) => {
+                      fn(tx);
+                      return true;
+                    })
+                )
+              )
+            );
+          }
+          return runInWriteGate(() => parentEditor.can.command(name, input));
+        },
       }
     ),
     createAnchor: (point, root) => {
@@ -3422,6 +3596,7 @@ export function createCoreEditorView(
           ? wrapGuardedObject(access.api as object)
           : access.api) as ExtractPluginApi<THandle>,
         commands: guardedCommands as ExtractPluginCommands<THandle>,
+        dataTransferFormats: resolved?.readMeta.formats ?? [],
         contributions:
           resolved?.readMeta.contributions ??
           (Array.isArray(activeHandle.spec.contributions)
@@ -3429,6 +3604,13 @@ export function createCoreEditorView(
             : []),
         do: guardedCommands as ExtractPluginCommands<THandle>,
         installed: isHandleInstalled,
+        inject: parentEditor.plugin(handle).inject,
+        targetPlugins: parentEditor.plugin(handle).targetPlugins,
+        name: pluginKey,
+        component: parentEditor.plugin(handle).component,
+        get initialState() {
+          return parentEditor.plugin(handle).initialState;
+        },
         key: pluginKey,
         on:
           resolved?.readMeta.on ??
@@ -3443,8 +3625,10 @@ export function createCoreEditorView(
             ...(access.api as Record<string, unknown>),
           }
         ) as unknown as PluginInstanceAccess<THandle>['read'],
-        rules: activeHandle.spec.rules ?? {},
-        schema: parentEditor.plugin(handle).schema,
+        rules: parentEditor.plugin(handle).rules,
+        get schema() {
+          return parentEditor.plugin(handle).schema;
+        },
         shortcuts:
           resolved?.readMeta.shortcuts ?? activeHandle.spec.shortcuts ?? {},
         slots: resolved?.readMeta.slots ?? activeHandle.spec.slots ?? {},
@@ -3493,11 +3677,17 @@ export function createCoreEditorView(
     userId: scopedUserId,
   };
 
+  Object.defineProperty(view, 'userId', {
+    configurable: false,
+    writable: false,
+  });
+
   VIEW_REVIVERS.set(view, () => {
     if (parentEditor !== view) reviveEditorView(parentEditor);
     if (!destroyed) return false;
     if (isParentDestroyed()) return false;
     destroyed = false;
+    retired = false;
     cachedReadView = null;
     cachedDocValue = null;
     return true;
@@ -3505,12 +3695,13 @@ export function createCoreEditorView(
 
   EDITOR_INTERNALS.set(view, {
     admissionChecks: viewAdmissionChecks,
+    getActiveProjectionMode,
     getRawSession: () =>
       rootControls?.getRawSession() ??
       (parentEditor.getSession() as InternalSession),
     getViewFlags: () => ({
       focused: localFocused,
-      readOnly: anyReadOnlyLens ? true : localReadOnly,
+      readOnly: retired || anyReadOnlyLens ? true : localReadOnly,
       root: getRootName(),
       viewing: localViewing,
     }),
@@ -3520,6 +3711,7 @@ export function createCoreEditorView(
     isReadOnly: isViewReadOnly,
     isReadOnlyGuarded: () => Boolean(rootControls?.isReadOnlyGuarded()),
     isView: true,
+    retireView,
     notifyViewState: () => {
       for (const l of [...viewStateListeners]) l();
     },
@@ -3548,6 +3740,12 @@ export function createCoreEditorView(
       viewCleanups.add(dispose);
       return dispose;
     },
+    runReadTransaction: <T>(source: Editor, fn: (tx: Transaction) => T): T => {
+      if (!rootControls) throw new Error('Cannot read a detached editor view');
+      return rootControls.runReadTransaction(source, (tx) =>
+        fn(scopedRoot ? wrapRootScopedTransaction(tx, scopedRoot) : tx)
+      );
+    },
     runReadOnlyGuarded: <T>(fn: () => T): T =>
       withEditorReadOnlyGuard(rootEditor, fn),
     runWithAdmissionCheck: <T>(check: EditorAdmissionCheck, fn: () => T): T =>
@@ -3575,12 +3773,19 @@ export function createCoreEditorView(
         notifyViewAuthoredChanged();
       }
     },
+    subscribeChange: (event, listener) =>
+      subscribeViewCommit(
+        (notify) => rootControls?.subscribeChange(event, notify) ?? (() => {}),
+        listener
+      ),
     subscribeViewState: (listener) => {
+      if (retired) return () => {};
       viewStateListeners.add(listener);
       const unsubParent = parentControls?.subscribeViewState(listener);
+      if (unsubParent) viewCleanups.add(unsubParent);
       return () => {
         viewStateListeners.delete(listener);
-        unsubParent?.();
+        if (unsubParent && viewCleanups.delete(unsubParent)) unsubParent();
       };
     },
   });

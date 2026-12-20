@@ -1,4 +1,4 @@
-import { type CodecEntry, escapeHtmlAttr } from '../../core';
+import type { CodecEntry } from '../../core';
 import { type BoardArrowEnd, isBoardArrowEnd } from './boardArrow.internal';
 import { isBoardFramePlace, isBoardShapePlace } from './boardFrame.internal';
 import {
@@ -241,27 +241,24 @@ type BoardHtmlDecodeContext = Readonly<{
 }>;
 
 type BoardHtmlEncodeContext = Readonly<{
-  readonly childrenHtml?: string;
+  readonly content: unknown;
+  readonly contentRoot: (slot: string) => unknown;
   readonly node: Readonly<Record<string, unknown>>;
   readonly preserve?: (...keys: readonly string[]) => void;
 }>;
 
 const noop = () => {};
 
-// Return a pre-rendered HTML string because vNext's descriptor serializer strips `data-editor-*` attributes.
 const renderBoardHtmlDiv = (
   attrs: Readonly<Record<string, number | string | undefined>>,
-  childrenHtml = ''
-): string => {
-  let out = '<div';
-
-  for (const [name, value] of Object.entries(attrs)) {
-    if (value === undefined) continue;
-    out += ` ${name}="${escapeHtmlAttr(String(value))}"`;
-  }
-
-  return `${out}>${childrenHtml}</div>`;
-};
+  children?: unknown
+) => ({
+  attributes: Object.fromEntries(
+    Object.entries(attrs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  ),
+  children,
+  tag: 'div',
+});
 
 export const createBoardHtmlCodec = (): CodecEntry =>
   ({
@@ -286,11 +283,12 @@ export const createBoardHtmlCodec = (): CodecEntry =>
 
       return {
         contentRoots: { [BOARD_SHAPES_SLOT]: element },
-        ...(valid ? { height } : {}),
+        height: valid ? height : 480,
       };
     },
     encode: ({
-      childrenHtml = '',
+      content,
+      contentRoot,
       node,
       preserve = noop,
     }: BoardHtmlEncodeContext) => {
@@ -304,7 +302,7 @@ export const createBoardHtmlCodec = (): CodecEntry =>
               ? node.height
               : undefined,
         },
-        childrenHtml
+        [content, contentRoot(BOARD_SHAPES_SLOT)]
       );
     },
     match: [{ attributes: { 'data-editor-html-board': 'board' }, tag: 'div' }],
@@ -324,17 +322,14 @@ export const createBoardNoteHtmlCodec = (): CodecEntry =>
 
       return {
         ...shape,
+        ...BOARD_NOTE_STYLES,
         ...decodeBoardStyleAttributes(element, BOARD_NOTE_STYLES, {
           preserve,
           report,
         }),
       };
     },
-    encode: ({
-      childrenHtml = '',
-      node,
-      preserve = noop,
-    }: BoardHtmlEncodeContext) => {
+    encode: ({ content, node, preserve = noop }: BoardHtmlEncodeContext) => {
       preserve('place', 'size', 'zIndex');
 
       return renderBoardHtmlDiv(
@@ -343,7 +338,7 @@ export const createBoardNoteHtmlCodec = (): CodecEntry =>
           ...encodeBoardStyleAttributes(node, BOARD_NOTE_STYLES, preserve),
           'data-editor-html-board': 'note',
         },
-        childrenHtml
+        content
       );
     },
     match: [{ attributes: { 'data-editor-html-board': 'note' }, tag: 'div' }],
@@ -368,18 +363,16 @@ export const createBoardTextHtmlCodec = (): CodecEntry =>
       preserve(...BOARD_TEXT_ATTRIBUTES);
 
       return {
+        autoSize: true,
         ...shape,
+        ...BOARD_TEXT_STYLES,
         ...decodeBoardStyleAttributes(element, BOARD_TEXT_STYLES, {
           preserve,
           report,
         }),
       };
     },
-    encode: ({
-      childrenHtml = '',
-      node,
-      preserve = noop,
-    }: BoardHtmlEncodeContext) => {
+    encode: ({ content, node, preserve = noop }: BoardHtmlEncodeContext) => {
       preserve('autoSize', 'place', 'size', 'zIndex');
 
       return renderBoardHtmlDiv(
@@ -388,7 +381,7 @@ export const createBoardTextHtmlCodec = (): CodecEntry =>
           ...encodeBoardStyleAttributes(node, BOARD_TEXT_STYLES, preserve),
           'data-editor-html-board': 'text',
         },
-        childrenHtml
+        content
       );
     },
     match: [{ attributes: { 'data-editor-html-board': 'text' }, tag: 'div' }],
@@ -419,18 +412,15 @@ export const createBoardGeoHtmlCodec = (): CodecEntry =>
 
       return {
         ...shape,
+        ...BOARD_GEO_STYLES,
         ...decodeBoardStyleAttributes(element, BOARD_GEO_STYLES, {
           preserve,
           report,
         }),
-        ...(known ? { geo } : {}),
+        geo: known ? geo : 'rectangle',
       };
     },
-    encode: ({
-      childrenHtml = '',
-      node,
-      preserve = noop,
-    }: BoardHtmlEncodeContext) => {
+    encode: ({ content, node, preserve = noop }: BoardHtmlEncodeContext) => {
       preserve('geo', 'place', 'size', 'zIndex');
 
       return renderBoardHtmlDiv(
@@ -441,7 +431,7 @@ export const createBoardGeoHtmlCodec = (): CodecEntry =>
           'data-editor-html-board-geo':
             typeof node.geo === 'string' ? node.geo : undefined,
         },
-        childrenHtml
+        content
       );
     },
     match: [{ attributes: { 'data-editor-html-board': 'geo' }, tag: 'div' }],
@@ -457,11 +447,7 @@ export const createBoardImageHtmlCodec = (): CodecEntry =>
 
       return shape;
     },
-    encode: ({
-      childrenHtml = '',
-      node,
-      preserve = noop,
-    }: BoardHtmlEncodeContext) => {
+    encode: ({ content, node, preserve = noop }: BoardHtmlEncodeContext) => {
       preserve('place', 'size', 'zIndex');
 
       return renderBoardHtmlDiv(
@@ -469,7 +455,7 @@ export const createBoardImageHtmlCodec = (): CodecEntry =>
           ...encodeBoardShapeAttributes(node),
           'data-editor-html-board': 'image',
         },
-        childrenHtml
+        content
       );
     },
     match: [{ attributes: { 'data-editor-html-board': 'image' }, tag: 'div' }],
@@ -489,17 +475,14 @@ export const createBoardArrowHtmlCodec = (): CodecEntry =>
 
       return {
         ...arrow,
+        ...BOARD_ARROW_STYLES,
         ...decodeBoardStyleAttributes(element, BOARD_ARROW_STYLES, {
           preserve,
           report,
         }),
       };
     },
-    encode: ({
-      childrenHtml = '',
-      node,
-      preserve = noop,
-    }: BoardHtmlEncodeContext) => {
+    encode: ({ content, node, preserve = noop }: BoardHtmlEncodeContext) => {
       preserve('end', 'start', 'zIndex');
 
       return renderBoardHtmlDiv(
@@ -508,7 +491,7 @@ export const createBoardArrowHtmlCodec = (): CodecEntry =>
           ...encodeBoardStyleAttributes(node, BOARD_ARROW_STYLES, preserve),
           'data-editor-html-board': 'arrow',
         },
-        childrenHtml
+        content
       );
     },
     match: [{ attributes: { 'data-editor-html-board': 'arrow' }, tag: 'div' }],
@@ -549,6 +532,7 @@ export const createBoardStrokeHtmlCodec = (): CodecEntry =>
 
       return {
         ...stroke,
+        ...BOARD_STROKE_STYLES,
         ...decodeBoardStyleAttributes(element, BOARD_STROKE_STYLES, {
           preserve,
           report,

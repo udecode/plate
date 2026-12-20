@@ -1,4 +1,5 @@
 import type { InkCopy } from '../types';
+import { inkWorkMetrics } from './inkWork.internal';
 
 export const INK_VOID = String.fromCodePoint(0xff_fc);
 
@@ -327,6 +328,7 @@ export const diffInkCopy = (
   }
   if (byNow.has(now)) return byNow.get(now) ?? null;
 
+  inkWorkMetrics.blockDiffs += 1;
   const computed = diffInkStrings(copy.text, now.text);
 
   byNow.set(now, computed);

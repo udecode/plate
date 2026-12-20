@@ -114,7 +114,7 @@ export const BaseLinkedViewPlugin = definePlugin(LINKED_VIEW_TYPE, {
           };
         },
         encode: ({ content, node, pluginState, preserve }) => {
-          const spec = node.spec ?? '';
+          const spec = typeof node.spec === 'string' ? node.spec : '';
           const grid = projectLinkedViewToGrid(spec, pluginState);
           preserve('spec');
           return {

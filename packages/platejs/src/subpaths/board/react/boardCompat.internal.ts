@@ -21,7 +21,7 @@ import {
   clearDOMSelection,
   isComposingKeyEvent,
   isHotkey,
-  usesAppleDOMHotkeys,
+  usesAppleDOMHotkeys as isApple,
   writeDOMSelectionPoints,
 } from '../../../dom';
 import {
@@ -54,7 +54,6 @@ export {
   findUniqueShapeHolder,
   HistoryPlugin,
   isComposingKeyEvent,
-  isHotkey,
   NodeApi,
   PathApi,
   SelectionApi,
@@ -66,7 +65,6 @@ export {
   useElementSelected,
   useModelEditor,
   useRootEditor,
-  usesAppleDOMHotkeys,
 };
 
 export type {
@@ -218,6 +216,9 @@ export const writeEditableDOMSelection = (
   }
 };
 
+export const usesAppleDOMHotkeys = (event: KeyboardEvent) =>
+  isApple(event.view ?? event.target);
+
 export const Hotkeys = {
   isRedo: (event: KeyboardEvent) =>
     usesAppleDOMHotkeys(event)
@@ -233,7 +234,13 @@ export const hasEditableTarget = (
   if (!isDOMNode(target)) return false;
   const el = isDOMElement(target) ? target : target.parentElement;
 
-  return Boolean(el?.closest('[data-editor="true"][contenteditable="true"]'));
+  return Boolean(
+    el &&
+    !el.closest('input, textarea, select, button, [data-board-toolbar]') &&
+    el
+      .closest('[contenteditable]')
+      ?.matches('[data-editor="true"][contenteditable="true"]')
+  );
 };
 
 export const getViewPresentation = (editor: RuntimeEditor) =>
@@ -369,7 +376,9 @@ export const hasNonWritableAt = (
     return false;
   }
 
-  return target.paths.some((path) => lock.isPathLocked(path, target.root));
+  return target.paths.some((path) =>
+    lock.isPathLocked(path, target.root, { includeDescendants: true })
+  );
 };
 
 export const subscribeEditorViewState = (
@@ -451,64 +460,65 @@ export const readImageLink = (
   const text = rawText.trim();
 
   if (!text || !IMAGE_URL_RE.test(text)) return undefined;
-  const hasImg = editor.kit.pluginsByKey.has('img');
-  const hasImage = editor.kit.pluginsByKey.has('image');
-  const type = hasImg ? 'img' : hasImage ? 'image' : undefined;
-
-  if (!type) return undefined;
+  const plugin =
+    editor.kit.pluginsByKey.get('image') ?? editor.kit.pluginsByKey.get('img');
+  if (!plugin) return undefined;
+  const image = editor.plugin(plugin.handle);
+  const api = image.api as {
+    normalizeUrl?: (url: string) => { url: string } | undefined;
+  };
+  const normalized = api.normalizeUrl?.(text);
+  if (!normalized) return undefined;
 
   return {
     children: [{ text: '' }],
-    type,
-    url: text,
+    type: image.schema.type,
+    url: normalized.url,
   };
 };
 
-export type UploadDrafts = Readonly<{
-  admit: (
-    files: readonly File[],
-    options?: Readonly<{ kind?: 'audio' | 'file' | 'image' | 'video' }>
-  ) =>
-    | Readonly<{
-        drafts: readonly ElementNode[];
-        fill: (keys: readonly NodeKey[]) => void;
-      }>
-    | Readonly<{
-        failure: Readonly<{ code: string; files: readonly File[] }>;
-      }>
-    | undefined;
-}>;
-
-export const uploadDraftsOf = (
-  editor: RuntimeEditor,
-  _tx: Transaction
-): UploadDrafts | undefined => {
-  const upload = editor.plugin(BaseUploadPlugin);
-
-  if (!upload.installed) return undefined;
-  const admitFn = (
-    upload.api as { readonly admit?: UploadDrafts['admit'] } | undefined
-  )?.admit;
-
-  return typeof admitFn === 'function' ? { admit: admitFn } : undefined;
-};
+export const uploadDraftsOf = (editor: RuntimeEditor, tx: Transaction) =>
+  editor.plugin(BaseUploadPlugin).installed
+    ? tx.plugin(BaseUploadPlugin)
+    : undefined;
 
 export const getPluginNodeClass = (type?: string): string | undefined =>
   type ? `editor-${type}` : undefined;
 
-export const announceBoardMessage = (
-  host: HTMLElement | null,
-  text: string
-): void => {
-  if (!host || !text) return;
-  const region =
-    host.querySelector<HTMLElement>(
-      ':scope > [role="status"][aria-live="polite"]'
-    ) ??
-    host.ownerDocument.querySelector<HTMLElement>(
-      '[role="status"][aria-live="polite"]'
-    );
+const liveRegions = new WeakMap<
+  Document,
+  { element: HTMLElement; count: number }
+>();
 
+export const mountBoardLiveRegion = (doc: Document) => {
+  let region = liveRegions.get(doc);
+  if (!region) {
+    const element = doc.createElement('div');
+    element.dataset.boardLive = '';
+    element.setAttribute('role', 'status');
+    element.setAttribute('aria-live', 'polite');
+    Object.assign(element.style, {
+      position: 'absolute',
+      clipPath: 'inset(50%)',
+      width: '1px',
+      height: '1px',
+    });
+    doc.body.append(element);
+    region = { element, count: 0 };
+    liveRegions.set(doc, region);
+  }
+  region.count += 1;
+  return () => {
+    region.count -= 1;
+    if (region.count === 0) {
+      region.element.remove();
+      liveRegions.delete(doc);
+    }
+  };
+};
+
+export const announceBoardMessage = (host: HTMLElement, text: string): void => {
+  const region = liveRegions.get(host.ownerDocument)?.element;
   if (!region) return;
   // Clear first if identical so screen readers and MutationObservers observe repeated utterances.
   if (region.textContent === text) region.textContent = '';

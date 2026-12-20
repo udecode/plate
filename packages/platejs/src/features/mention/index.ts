@@ -31,6 +31,9 @@ export interface BaseMentionPluginOptions {
   readonly [key: string]: unknown;
 }
 
+const isNonBlank = (value: unknown) =>
+  typeof value === 'string' && value.trim().length > 0;
+
 const defaultMentionOptions: BaseMentionPluginOptions = {};
 
 function applyMentionInsert(
@@ -42,47 +45,27 @@ function applyMentionInsert(
   if (!input) return false;
   const sel = tx.selection() ?? editor.read.selection();
   if (!sel || sel.kind !== 'text') return false;
-  const pt = sel.focus;
-  if (pt.path.length < 2) return false;
-  const parentPath = pt.path.slice(0, -1);
-  const leafIdx = pt.path.at(-1) ?? 0;
-  const leaf =
-    getNodeAtDoc(tx.getValue(), pt.path, sel.root) ??
-    editor.read.node(pt.path, sel.root);
-  if (!leaf || !isTextNode(leaf)) return false;
-
+  if (!isNonBlank(input.ref)) {
+    throw new TypeError('Mention ref must be a non-empty string');
+  }
   const mentionNode: MentionElement = {
     children: [{ text: '' }],
-    ...(input.label !== undefined ? { label: input.label } : {}),
+    ...(isNonBlank(input.label) ? { label: input.label } : {}),
     ref: input.ref,
     type: 'mention',
-    value: input.value ?? input.label ?? input.ref,
+    ...(input.value !== undefined ? { value: input.value } : {}),
   };
-  const safeOffset = Math.max(0, Math.min(pt.offset, leaf.text.length));
-  const tailText = leaf.text.slice(safeOffset);
-  const parentNode = getNodeAtDoc(tx.getValue(), parentPath, sel.root);
-  const hasContentAfter =
-    tailText.length > 0 ||
-    (isElementNode(parentNode) &&
-      parentNode.children
-        .slice(leafIdx + 1)
-        .some((sibling) =>
-          isTextNode(sibling) ? sibling.text.length > 0 : true
-        ));
-  const trailing = options?.trailingSpace && !hasContentAfter ? ' ' : '';
-  const afterLeaf = { text: trailing + tailText };
-
-  if (tailText.length > 0) {
-    tx.deleteText(pt.path, safeOffset, tailText.length, sel.root);
+  tx.nodes.insert(mentionNode);
+  if (options?.trailingSpace && options.select !== false) {
+    const caret = tx.selection();
+    if (caret?.kind !== 'text') return false;
+    const { path, offset } = caret.focus;
+    const parent = getNodeAtDoc(tx.getValue(), path.slice(0, -1), caret.root);
+    if (isElementNode(parent) && path.at(-1) === parent.children.length - 1) {
+      const tail = parent.children.at(-1);
+      if (isTextNode(tail) && tail.text.length === offset) tx.text.insert(' ');
+    }
   }
-  tx.insertNodes(parentPath, leafIdx + 1, [mentionNode, afterLeaf], sel.root);
-  const afterPath = [...parentPath, leafIdx + 2];
-  tx.setSelection({
-    anchor: { offset: trailing.length, path: afterPath },
-    focus: { offset: trailing.length, path: afterPath },
-    kind: 'text',
-    ...(sel.root ? { root: sel.root } : {}),
-  });
   return true;
 }
 
@@ -137,7 +120,7 @@ export const BaseMentionPlugin = definePlugin({
       };
     },
   },
-  formats: {
+  formats: () => ({
     html: {
       decode: ({
         element,
@@ -151,10 +134,12 @@ export const BaseMentionPlugin = definePlugin({
           return undefined;
         }
         const label = element.getAttribute('data-editor-html-mention-label');
+        const value = element.getAttribute('data-editor-html-mention-value');
         preserve?.(
           'data-editor-html-mention',
           'data-editor-html-mention-label',
-          'data-editor-html-mention-ref'
+          'data-editor-html-mention-ref',
+          'data-editor-html-mention-value'
         );
         return {
           children: [{ text: '' }],
@@ -162,9 +147,7 @@ export const BaseMentionPlugin = definePlugin({
             ? { label }
             : {}),
           ref,
-          type: 'mention',
-          value:
-            typeof label === 'string' && label.trim().length > 0 ? label : ref,
+          ...(value === null ? {} : { value }),
         };
       },
       encode: ({
@@ -176,7 +159,7 @@ export const BaseMentionPlugin = definePlugin({
         node: MentionElement;
         preserve?: (...keys: string[]) => void;
       }>) => {
-        preserve?.('label', 'ref');
+        preserve?.('label', 'ref', 'value');
         const label =
           typeof node.label === 'string' && node.label.length > 0
             ? node.label
@@ -185,11 +168,12 @@ export const BaseMentionPlugin = definePlugin({
               : node.ref;
         return {
           attributes: {
-            'data-editor-html-mention': 'true',
+            'data-editor-html-mention': true,
             ...(typeof node.label === 'string'
               ? { 'data-editor-html-mention-label': node.label }
               : {}),
             'data-editor-html-mention-ref': node.ref,
+            'data-editor-html-mention-value': node.value,
           },
           children:
             content !== undefined
@@ -202,22 +186,6 @@ export const BaseMentionPlugin = definePlugin({
         { attributes: { 'data-editor-html-mention': true }, tag: 'span' },
       ],
       priority: 10,
-      serialize: (node: unknown) => {
-        const mention = node as MentionElement;
-        const ref = typeof mention.ref === 'string' ? mention.ref : '';
-        const labelAttr =
-          typeof mention.label === 'string' ? mention.label : undefined;
-        const display =
-          labelAttr ??
-          (typeof mention.value === 'string' && mention.value
-            ? mention.value
-            : ref);
-        const labelPart =
-          labelAttr !== undefined
-            ? ` data-editor-html-mention-label="${escapeHtmlAttr(labelAttr)}"`
-            : '';
-        return `<span data-editor-html-mention="true"${labelPart} data-editor-html-mention-ref="${escapeHtmlAttr(ref)}">@${escapeHtmlText(display)}</span>`;
-      },
     } as unknown as CodecEntry,
     plainText: {
       encode: ({ node }: { readonly node: MentionElement }) => {
@@ -232,15 +200,19 @@ export const BaseMentionPlugin = definePlugin({
         return label ? `@${label}` : '';
       },
     } as unknown as CodecEntry,
-  },
+  }),
   key: 'mention',
-  node: {
-    inline: true,
-    properties: {
-      ref: { kind: 'string', required: true },
+  schema: {
+    element: {
+      inline: true,
+      properties: {
+        label: { kind: 'string', validate: isNonBlank },
+        ref: { kind: 'string', required: true, validate: isNonBlank },
+        value: { kind: 'string' },
+      },
+      type: 'mention',
+      void: 'markable-inline',
     },
-    type: 'mention',
-    void: true,
   },
   options: defaultMentionOptions,
   renderStatic: (node) => {

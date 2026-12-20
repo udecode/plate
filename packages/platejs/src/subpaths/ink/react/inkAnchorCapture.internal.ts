@@ -593,7 +593,7 @@ export const buildAnchoredCapture = ({
       }
     }
 
-    const marginEntries = spanned.length > 0 ? spanned : entered;
+    const marginEntries = spanned.includes(first) ? spanned : entered;
 
     captured = marginEntries.map((entry) => ({ entry, runs: [] }));
   } else if (entered.length > 1) {

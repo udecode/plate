@@ -1,4 +1,5 @@
 import {
+  cloneValue,
   type Descendant,
   type Editor,
   ElementApi,
@@ -19,10 +20,7 @@ import {
   getStoredDocxCommentEditor,
 } from '../../internal/docxComments';
 import { readCommentExcerpt } from '../../internal/listAndTableHelpers.internal';
-import {
-  NodeApi,
-  cloneEditorJsonValue,
-} from '../../internal/plateAdapter.internal';
+import { NodeApi } from '../../internal/plateAdapter.internal';
 import type { DocxComment, DocxCommentReaction } from '../../internal/types';
 
 export type { DocxCommentReaction, DocxCommentUser };
@@ -223,7 +221,7 @@ export const fromDocxComments = (
       const data = toCommentReactionData(comment.reactions);
 
       return {
-        body: cloneEditorJsonValue(comment.body),
+        body: cloneValue(comment.body),
         createdAt: timestamp(comment.createdAt),
         ...(data ? { data } : {}),
         id: `word:${comment.id}`,

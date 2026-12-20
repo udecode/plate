@@ -655,4 +655,9 @@ const Element = ({
   }
 };
 
+Element.domSpec = ({ element }: { element: ElementNode }) =>
+  element.type === 'paragraph'
+    ? { style: { position: 'relative' }, tag: 'div' }
+    : null;
+
 export default HiddenContentBlocksExample;

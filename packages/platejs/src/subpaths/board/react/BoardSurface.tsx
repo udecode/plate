@@ -2,6 +2,8 @@ import * as React from 'react';
 
 import { BOARD_SHAPES_SLOT } from '../../../features/board/boardShape.internal';
 import { BOARD_STROKE_WIDTHS } from '../../../features/board/boardStroke.internal';
+import { NestedContentRootSlot } from '../../../react/cross-root-runtime';
+import { PortalReadOnlyContext } from '../../../react/plate-view-shared';
 import {
   EditorElement,
   type EditorElementProps,
@@ -83,7 +85,11 @@ export function BoardSurface({
     (host: HTMLDivElement | null) => view.holdPictureHost(host),
     [view]
   );
-  const history = useEditorHistory({ editor: mounted });
+  const history = useEditorHistory({
+    editor: mounted,
+    focusPolicy: 'preserve',
+    onReplay: view.focusAfterReplay,
+  });
   const cursorRef = React.useRef<SVGSVGElement | null>(null);
   const readTool = () => view.state().tool;
   const tool = React.useSyncExternalStore(view.subscribe, readTool, readTool);
@@ -204,6 +210,7 @@ export function BoardSurface({
           >
             {props.slots?.contentRoot(BOARD_SHAPES_SLOT, {
               ariaLabel: messages.label,
+              rootComponent: BoardShapesRoot,
               nodeSelectionFocus: view.focusTarget,
               tabIndex: -1,
               viewport,
@@ -215,14 +222,7 @@ export function BoardSurface({
           instructions={messages.instructions}
           label={messages.label}
         />
-        <div
-          aria-live="polite"
-          contentEditable={false}
-          data-board-live=""
-          data-editor-root-chrome-ignore="true"
-          role="status"
-          style={WITHOUT_OWN_FOCUS_RING}
-        />
+
         <div
           aria-hidden
           contentEditable={false}
@@ -348,6 +348,25 @@ const WITHOUT_OWN_FOCUS_RING: React.CSSProperties = {
   position: 'absolute',
   width: 0,
 };
+
+function BoardShapesRoot(
+  props: React.ComponentProps<typeof NestedContentRootSlot>
+) {
+  const view = useBoardViewContext();
+  const pageReadOnly = React.useContext(PortalReadOnlyContext);
+  const readOnly = pageReadOnly || Boolean(props.rootOpts?.readOnly);
+  React.useLayoutEffect(
+    () => view.setShapesReadOnly(readOnly),
+    [readOnly, view]
+  );
+
+  return (
+    <NestedContentRootSlot
+      {...props}
+      rootOpts={{ ...props.rootOpts, readOnly }}
+    />
+  );
+}
 
 // A screen reader passes letters and arrows to a focused application, and
 // keeps its own browse keys on a plain element.

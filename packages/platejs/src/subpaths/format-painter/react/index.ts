@@ -802,10 +802,25 @@ function resolveDocumentEdgePoint(
   return last ? { offset: last[0].text.length, path: last[1] } : null;
 }
 
+const mountedHosts = new WeakMap<Editor, number>();
+
 function FormatPainterHostAttribute({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
   const armed = useViewStore(FormatPainterPlugin, (state) => state.armed);
   const readOnly = useEditorReadOnly();
+
+  useIsomorphicLayoutEffect(() => {
+    mountedHosts.set(editor, (mountedHosts.get(editor) ?? 0) + 1);
+    return () => {
+      const remaining = (mountedHosts.get(editor) ?? 1) - 1;
+      if (remaining > 0) {
+        mountedHosts.set(editor, remaining);
+      } else {
+        mountedHosts.delete(editor);
+        editor.plugin(FormatPainterPlugin).api.disarm();
+      }
+    };
+  }, [editor]);
 
   useIsomorphicLayoutEffect(() => {
     const host = editableRef.current;
@@ -820,9 +835,24 @@ function FormatPainterHostAttribute({ editableRef }: EditableSiblingProps) {
     const ownerDoc = host.ownerDocument;
     const ownerWin = ownerDoc.defaultView ?? window;
     let pointerActive = false;
+    const selectedText = () => {
+      const selection = ownerDoc.getSelection();
+      if (
+        !selection ||
+        selection.isCollapsed ||
+        !host.contains(selection.anchorNode) ||
+        !host.contains(selection.focusNode)
+      ) {
+        return null;
+      }
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+      return { anchorNode, anchorOffset, focusNode, focusOffset };
+    };
+    let touchSelection: ReturnType<typeof selectedText> = null;
     let paintTimer: ReturnType<typeof setTimeout> | null = null;
 
     const detachWindowListeners = () => {
+      touchSelection = null;
       ownerWin.removeEventListener('pointerup', onPointerUp, false);
       ownerWin.removeEventListener('pointercancel', onPointerCancel, false);
       ownerWin.removeEventListener('mouseup', onMouseUp, false);
@@ -880,13 +910,35 @@ function FormatPainterHostAttribute({ editableRef }: EditableSiblingProps) {
 
     const onPointerUp = () => finishPaint();
     const onMouseUp = () => finishPaint();
-    const onPointerCancel = () => {
+    const onPointerCancel = (event: PointerEvent) => {
+      const selection = event.pointerType === 'touch' ? selectedText() : null;
+      // Android cancels the pointer when a long press selects a word.
+      if (
+        selection &&
+        (!touchSelection ||
+          selection.anchorNode !== touchSelection.anchorNode ||
+          selection.focusNode !== touchSelection.focusNode ||
+          selection.anchorOffset !== touchSelection.anchorOffset ||
+          selection.focusOffset !== touchSelection.focusOffset)
+      ) {
+        finishPaint();
+        return;
+      }
       pointerActive = false;
       detachWindowListeners();
     };
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || readOnly) return;
+      if (
+        event.target instanceof ownerWin.Element &&
+        event.target.closest(
+          '[contenteditable="false"], input, button, select, textarea'
+        )
+      ) {
+        return;
+      }
+      touchSelection = event.pointerType === 'touch' ? selectedText() : null;
       pointerActive = true;
       // For mouse input, wait for mouseup (which runs after click-collapse of
       // an existing selection); for touch/pen, listen to pointerup.

@@ -552,7 +552,8 @@ export const auditMakerCall = ({
     );
   }
   for (const { key, property } of entries) {
-    if (!keys.has(key)) {
+    // Public examples use initialValue even when a runtime also accepts value.
+    if (key === 'value' || !keys.has(key)) {
       issues.push(
         createIssue(file, fence, property, `${label} does not accept ${key}`)
       );

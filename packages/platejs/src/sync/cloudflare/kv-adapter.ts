@@ -1,4 +1,4 @@
-import { cloneValue, type DocumentValue } from '../../core';
+import type { DocumentValue } from '../../core';
 import { utf8ByteLength } from '../local/blind-relay-core';
 import {
   type PersistedSyncRoomState,
@@ -115,8 +115,13 @@ export class CloudflareSyncRoomAdapter {
               )
             );
             const log: WireEnvelopeV4[] = [];
-            for (const chunk of chunks) {
-              if (Array.isArray(chunk)) log.push(...chunk);
+            for (const [index, chunk] of chunks.entries()) {
+              if (!Array.isArray(chunk) || chunk.length === 0) {
+                throw new Error(
+                  `Corrupted KV room "${this.storageKey}": missing or invalid log chunk ${index} at revision ${meta.revision}`
+                );
+              }
+              log.push(...chunk);
             }
             const room = new SyncServerRoom(snap ?? fallback, {
               initialLog: log,
@@ -209,8 +214,8 @@ export class CloudflareSyncRoomAdapter {
     return this.enqueue(async () => {
       const room = await this.loadInternal(fallback);
       const state = room.getPersistedState();
-      return new SyncServerRoom(cloneValue(state.value), {
-        initialLog: cloneValue(state.log),
+      return new SyncServerRoom(state.value, {
+        initialLog: state.log,
         initialRevision: state.revision,
         room: this.storageKey,
       });

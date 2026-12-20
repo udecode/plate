@@ -8,7 +8,10 @@ import type {
   TextSelection,
   Transaction,
 } from '../core';
-import type { InputPointerState } from './input-pointer-drag';
+import type {
+  InputPointerState,
+  InputPointerDragContext,
+} from './input-pointer-drag';
 import type { EditorDomElement } from './types';
 
 export interface TableClipboardCtx {
@@ -35,7 +38,10 @@ export interface TableClipboardCtx {
   readonly syncSelectionToDOM: () => void;
 }
 
-export interface TablePointerCtx {
+export interface TablePointerCtx extends Pick<
+  InputPointerDragContext,
+  'compLease' | 'foreignSurfaces' | 'inEditable' | 'isReadOnly' | 'isSetRoot'
+> {
   readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
   readonly editable: HTMLElement;
   readonly editor: Editor;

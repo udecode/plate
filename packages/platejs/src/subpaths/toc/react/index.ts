@@ -4,31 +4,18 @@ import React, {
   type RefObject,
   useCallback,
   useEffect,
-  useMemo,
-  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 
 import {
-  type AnyPluginHandle,
-  type CapabilitySlot,
-  type CommitAdmission,
-  type CommitDraft,
-  definePlugin,
   type Descendant,
-  type DocumentValue,
   type Editor,
-  type EditorLensPort,
   getPlainText,
-  HOOK_BEFORE_COMMIT,
-  HOOK_PROJECT_READ,
   isElementNode,
-  isSafeObjectKey,
   type NodeKey,
   type Path,
   type Range,
-  type ReadView,
   type RootScope,
   SelectionApi,
 } from '../../../core';
@@ -38,6 +25,7 @@ import {
   type Heading,
   type HeadingLevel,
 } from '../../../features/toc';
+import { outlineOwners } from '../../../features/toc/outline-owners';
 import type {
   FoldController,
   FoldRegionInfo,
@@ -54,7 +42,6 @@ import {
   usePageOfBlock,
 } from '../../pagination/react';
 import {
-  createEditorView,
   EditorRoot,
   NavigationFeedbackPlugin,
   type ReactPluginConfigOptions,
@@ -173,98 +160,6 @@ function resolveHoistSectionBounds(
   return [startIdx, endIdx];
 }
 
-let nextHoistLensUid = 1;
-
-function createTocHoistLens(
-  editor: Editor,
-  targetId: string,
-  readOnly: boolean
-): EditorLensPort & {
-  readonly capabilityId?: symbol;
-  readonly checkWrite: (draft: CommitDraft) => CommitAdmission;
-  readonly plugin?: AnyPluginHandle;
-  readonly projectValue: (value: DocumentValue) => DocumentValue;
-} {
-  const uid = nextHoistLensUid;
-  nextHoistLensUid += 1;
-  const lensName = `toc:hoist:${targetId}`;
-
-  const projectChildren = (
-    blocks: readonly Descendant[]
-  ): readonly Descendant[] => {
-    const bounds = resolveHoistSectionBounds(editor, blocks, targetId);
-    if (!bounds) return [];
-    return blocks.slice(bounds[0], bounds[1] + 1);
-  };
-
-  const projectValue = (value: DocumentValue): DocumentValue => {
-    const nextChildren = projectChildren(value.children);
-    let nextRoots: Record<string, readonly Descendant[]> | undefined;
-    if (value.roots) {
-      nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
-      for (const key of Object.keys(value.roots)) {
-        if (!isSafeObjectKey(key) || !Object.hasOwn(value.roots, key)) continue;
-        nextRoots[key] = value.roots[key];
-      }
-    }
-    return {
-      children: nextChildren,
-      ...(nextRoots ? { roots: nextRoots } : {}),
-      ...(value.records ? { records: value.records } : {}),
-      ...(value.meta ? { meta: value.meta } : {}),
-    };
-  };
-
-  const checkWrite = (draft: CommitDraft): CommitAdmission => {
-    if (
-      readOnly &&
-      !draft.steps.every((step) => step.kind === 'setSelection')
-    ) {
-      return { allow: false, reason: `lens-read-only:${lensName}` };
-    }
-    return { allow: true };
-  };
-
-  const capability: CapabilitySlot<Record<string, never>> = {
-    createSessionState: () => ({
-      beforeCommit: readOnly ? checkWrite : undefined,
-      projectRead: (view: ReadView): ReadView => {
-        const projected = projectValue({
-          children: view.children,
-          meta: view.meta,
-          records: view.records,
-          roots: view.roots,
-        });
-        return {
-          ...view,
-          children: projected.children,
-          meta: projected.meta ?? {},
-          records: projected.records ?? {},
-          roots: projected.roots ?? {},
-        };
-      },
-      state: {},
-    }),
-    hookMask: HOOK_PROJECT_READ | (readOnly ? HOOK_BEFORE_COMMIT : 0),
-    id: Symbol(`platejs.vnext.toc.hoist.${uid}`),
-    priority: 25,
-  };
-
-  const plugin = definePlugin({
-    capabilities: [capability],
-    key: `lens:${lensName}:${uid}`,
-  });
-
-  return {
-    capabilityId: capability.id,
-    checkWrite,
-    name: lensName,
-    plugin,
-    projectValue,
-    readOnly,
-  };
-}
-
 /** Renderer for a collapsed heading section's block-replace placeholder widget. */
 export type TocFoldPlaceholderRenderer = (
   region: FoldRegionInfo,
@@ -319,6 +214,11 @@ function TocFoldPlaceholderHost({
   readonly region: FoldRegionInfo;
 }): ReactNode {
   const toc = editor.plugin(BaseTocPlugin);
+  useSyncExternalStore(
+    toc.state.subscribe,
+    toc.state.snapshot,
+    toc.state.snapshot
+  );
   const fromState = toc.installed
     ? ((
         toc.state.get() as Readonly<{
@@ -345,47 +245,26 @@ export function TocHoistLensView({
   className: _className,
   editableRef: _editableRef,
 }: TocHoistLensViewProps): ReactNode {
-  const editor = useEditor();
+  const host = useEditor();
   const readOnly = useEditorReadOnly();
   const hoistState = useTocHoistState();
-  const targetId = hoistState?.status === 'active' ? hoistState.targetId : null;
-
-  const surfaceEditor = useMemo(() => {
-    if (!targetId) return null;
-    const lens = createTocHoistLens(editor, targetId, readOnly);
-    return createEditorView(editor, { lens, readOnly });
-  }, [editor, readOnly, targetId]);
-
-  const liveSurfaceRef = useRef<ReturnType<typeof createEditorView> | null>(
-    null
-  );
-  useEffect(() => {
-    if (!surfaceEditor) return undefined;
-    liveSurfaceRef.current = surfaceEditor;
-    return () => {
-      if (liveSurfaceRef.current === surfaceEditor) {
-        liveSurfaceRef.current = null;
-      }
-      queueMicrotask(() => {
-        if (liveSurfaceRef.current !== surfaceEditor) {
-          surfaceEditor.destroy();
-        }
-      });
-    };
-  }, [surfaceEditor]);
-
-  if (!surfaceEditor) {
-    return children ?? null;
-  }
-
+  if (!hoistState?.lens) return children;
   return React.createElement(
     EditorRoot,
-    {
-      editor: surfaceEditor,
-      readOnly,
-    },
-    children
+    { editor: host, readOnly, nested: true, lens: hoistState.lens },
+    React.createElement(SharedOutline, { host }, children)
   );
+}
+
+function SharedOutline({
+  host,
+  children,
+}: {
+  host: Editor;
+  children?: ReactNode;
+}) {
+  outlineOwners.set(useEditor(), host);
+  return children;
 }
 
 const ReactTocBase = BaseTocPlugin.extend({
@@ -408,6 +287,7 @@ const ReactTocBase = BaseTocPlugin.extend({
       const toc = editor.plugin(BaseTocPlugin);
       if (!toc.installed) return () => {};
       const foldCtrl = toc.api.foldController();
+
       const unsubFold = foldCtrl.subscribe(() => {
         refresh({ nodeKeys: 'all' });
       });
@@ -479,15 +359,19 @@ const ReactTocBase = BaseTocPlugin.extend({
       readonly entry: readonly [Descendant, Path];
     }) => {
       if (entry[1].length !== 1) return EMPTY_DECORATIONS;
+
       const toc = editor.plugin(BaseTocPlugin);
       if (!toc.installed) return EMPTY_DECORATIONS;
       const snap = toc.api.foldSnapshot();
       if (!snap || snap.collapsedIntervals.length === 0) {
         return EMPTY_DECORATIONS;
       }
+      const offset = outlineOwners.has(editor)
+        ? (toc.api.hoistState().breadcrumbs.at(-1)?.path[0] ?? 0)
+        : 0;
       const blockIdx = entry[1][0];
       const interval = snap.collapsedIntervals.find(
-        (iv) => iv.startIndex === blockIdx
+        (iv) => iv.startIndex === blockIdx + offset
       );
       if (!interval) return EMPTY_DECORATIONS;
 
@@ -511,7 +395,7 @@ const ReactTocBase = BaseTocPlugin.extend({
           attributes: { 'data-editor-outline-fold': 'true' },
           block: true,
           copyPolicy: 'model' as const,
-          from: [interval.startIndex],
+          from: [blockIdx],
           key: `toc-fold:${interval.startIndex}:${interval.endIndex}:${snap.version}`,
           kind: 'replace' as const,
           render: () =>
@@ -522,14 +406,11 @@ const ReactTocBase = BaseTocPlugin.extend({
                   region: regionInfo,
                 })
               : null,
-          to: [interval.endIndex],
+          to: [interval.endIndex - offset],
         },
       ];
     },
     static: false,
-  },
-  slots: {
-    wrapRoot: TocHoistLensView,
   },
   read: ({ editor }) => {
     const getHeadings = (): readonly Heading[] =>
@@ -675,7 +556,16 @@ export function useTocHeadings(
     (ed: Editor): readonly Heading[] => {
       const target = resolvedEditor ?? ed;
       const blocks = rootScope ? rootScope.children() : target.read.children();
-      return collectTocHeadings(target, blocks, rootScope?.name);
+      const all = collectTocHeadings(target, blocks, rootScope?.name);
+      const toc = target.plugin(BaseTocPlugin);
+      if (!toc.installed || rootScope) return all;
+      const byKey = new Map(all.map((h) => [h.key, h]));
+      return toc.read
+        .headings()
+        .flatMap((h: Pick<Heading, 'key' | 'level' | 'title'>) => {
+          const heading = byKey.get(h.key);
+          return heading ? [{ ...heading, ...h }] : [];
+        });
     },
     [resolvedEditor, rootScope]
   );
@@ -693,7 +583,53 @@ export function useTocActiveHeading(
   const fallbackHeadings = useTocHeadings(resolvedEditor ?? undefined);
   const list = headings ?? fallbackHeadings;
   const [pinnedKey, setPinnedKey] = useState<string | null>(null);
-  const activeKey = pinnedKey ?? list[0]?.key ?? null;
+  const [visibleKey, setVisibleKey] = useState<string | null>(null);
+  const activeKey = pinnedKey ?? visibleKey ?? list[0]?.key ?? null;
+  const container = options?.scrollContainer;
+  const offset = options?.topOffset ?? 80;
+  useEffect(() => {
+    if (
+      !resolvedEditor ||
+      !isFullEditor(resolvedEditor) ||
+      options?.enabled === false
+    ) {
+      return undefined;
+    }
+    const host =
+      container && 'current' in container ? container.current : container;
+    const measure = () => {
+      const limit = (host?.getBoundingClientRect().top ?? 0) + offset;
+      let active = null;
+      for (const { key } of list) {
+        const node = resolvedEditor.read.nodes.get(key)?.[0];
+        const element = node && resolvedEditor.api.dom.resolveDOMNode(node);
+        if (!element || element.closest('[hidden]')) continue;
+        const rect = element.getBoundingClientRect();
+        if (!rect.height) continue;
+        if (!active || rect.top <= limit) active = key;
+        if (rect.top > limit) break;
+      }
+      setVisibleKey(active);
+    };
+    const reset = () => {
+      setPinnedKey(null);
+      measure();
+    };
+    measure();
+    window.addEventListener('scroll', measure, true);
+    window.addEventListener('resize', measure);
+    window.addEventListener('wheel', reset, { capture: true, passive: true });
+    window.addEventListener('touchmove', reset, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      window.removeEventListener('scroll', measure, true);
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('wheel', reset, true);
+      window.removeEventListener('touchmove', reset, true);
+    };
+  }, [resolvedEditor, options?.enabled, container, offset, list]);
 
   const navigate = useCallback(
     (key: NodeKey | string, navOptions?: TocNavigationOptions): boolean => {

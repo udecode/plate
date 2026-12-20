@@ -8316,7 +8316,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       },
     ];
     const ed59 = createEditor({
-      initialValue: tableDoc as Value,
+      initialValue: tableDoc,
       plugins: [...REVIEW_PLUGINS],
     });
     const exp59 = await exportDocx(ed59, {
@@ -10192,7 +10192,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     for (const variant of variants) {
       const ed = createEditor({
-        initialValue: { children: [variant.node] } as unknown as Value,
+        initialValue: { children: [variant.node] },
         plugins: listReviewPlugins,
       });
       const exp = await exportDocx(ed, {

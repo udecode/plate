@@ -1,6 +1,5 @@
 import type { InkSample } from '../../../features/ink';
 import type { InkPlaced } from './inkPlacement.internal';
-import { getViewPresentation } from './vnextCompat.internal';
 import type { Editor } from './vnextCompat.internal';
 
 /** Options for chronological animated playback of freehand ink marks. */
@@ -23,17 +22,15 @@ export const registerInkReplayController = (
   view: Editor,
   controller: InkReplayController | null
 ): (() => void) => {
-  const key = getViewPresentation(view);
-
   if (controller) {
-    REPLAY_CONTROLLERS.set(key, controller);
+    REPLAY_CONTROLLERS.set(view, controller);
   } else {
-    REPLAY_CONTROLLERS.delete(key);
+    REPLAY_CONTROLLERS.delete(view);
   }
 
   return () => {
-    if (REPLAY_CONTROLLERS.get(key) === controller) {
-      REPLAY_CONTROLLERS.delete(key);
+    if (REPLAY_CONTROLLERS.get(view) === controller) {
+      REPLAY_CONTROLLERS.delete(view);
     }
   };
 };
@@ -41,11 +38,10 @@ export const registerInkReplayController = (
 export const startInkReplay = (
   view: Editor,
   options?: InkReplayOptions
-): boolean =>
-  REPLAY_CONTROLLERS.get(getViewPresentation(view))?.start(options) ?? false;
+): boolean => REPLAY_CONTROLLERS.get(view)?.start(options) ?? false;
 
 export const stopInkReplay = (view: Editor): void => {
-  REPLAY_CONTROLLERS.get(getViewPresentation(view))?.stop();
+  REPLAY_CONTROLLERS.get(view)?.stop();
 };
 
 const MAX_GAP_MS = 240;

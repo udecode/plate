@@ -13,6 +13,7 @@ import type {
   SchemaIdentityConfig,
 } from './schema';
 import type { Transaction } from './transaction';
+import type { PluginDataTransferFormatDeclaration } from './transfer-formats';
 import type {
   Commit,
   CommitDraft,
@@ -143,6 +144,13 @@ export interface ReadNodesHelper {
   ) => readonly [Descendant, Path] | undefined;
   readonly fragment: (at?: Path | Selection) => readonly Descendant[];
   readonly get: {
+    <T extends Descendant>(
+      at: Path | Point | Selection | NodeKey | Descendant | string | undefined,
+      opts: {
+        readonly match: (node: Descendant, path: Path) => node is T;
+        readonly root?: string;
+      }
+    ): readonly [T, Path] | undefined;
     <P extends { readonly key: string }>(
       at: Path | Selection | NodeKey | Descendant | string | undefined,
       opts: { readonly type: P; readonly [key: string]: unknown }
@@ -253,18 +261,31 @@ export type EditorUpdateResult<T> =
 type SyncUpdateNamespace = ((...args: any[]) => Commit | boolean | null) &
   Readonly<Record<string, (...args: any[]) => Commit | boolean | null>>;
 
+/** Schedule work that needs the commit produced by this update. */
+export interface UpdateContext {
+  readonly afterCommit: (callback: (commit: Commit) => void) => void;
+}
+
 /** Callable transaction runner and namespace of synchronous editor mutations. */
 export interface EditorUpdateHelper {
   <T = void>(
-    fn: (tx: Transaction) => T
+    fn: (tx: Transaction, context: UpdateContext) => T
   ): T extends void ? Commit | boolean | null : T;
   (options: CommitMeta): EditorUpdateHelper;
   <T = void>(
     options: CommitMeta,
-    fn: (tx: Transaction) => T
+    fn: (tx: Transaction, context: UpdateContext) => T
   ): T extends void ? Commit | boolean | null : T;
+  readonly authored: SyncUpdateNamespace;
+  readonly blocks: Pick<
+    Transaction['blocks'],
+    'duplicate' | 'insert' | 'reset' | 'set'
+  >;
   readonly break: SyncUpdateNamespace;
   readonly command: SyncUpdateNamespace;
+  readonly dom: {
+    readonly autoScroll: (fn: (tx: Transaction) => unknown) => unknown;
+  };
   readonly history: any;
   readonly marks: SyncUpdateNamespace;
   readonly nodes: SyncUpdateNamespace;
@@ -300,6 +321,8 @@ export interface EditorReadView extends Omit<ReadView, 'root'> {
 /** Memoized read-only facade over the active projected document session. */
 export interface EditorRead {
   <T>(fn: (state: EditorRead) => T): T;
+  /** Run a synchronous draft against this view and discard all of its writes. */
+  readonly transaction: <T>(fn: (tx: Transaction) => T) => T;
   readonly blockAt: (index: number, root?: string) => Descendant | null;
   readonly blockCount: (root?: string) => number;
   readonly children: (
@@ -365,6 +388,9 @@ export interface EditorRead {
   readonly selection: ReadSelectionHelper;
   readonly selectionVersion: () => number;
   readonly slice: {
+    readonly export: (options?: {
+      readonly at?: Selection;
+    }) => import('./tree-api').ContentSlice;
     readonly fitContent: (
       slice: any,
       options?: {
@@ -573,10 +599,23 @@ export interface PluginInstanceAccess<
   } = { readonly key: string },
 > {
   readonly api: ExtractPluginApi<THandle>;
+  readonly name: string;
+  readonly component?: unknown;
+  readonly initialState: ExtractPluginState<THandle>;
+  readonly contributions: readonly unknown[];
   readonly commands: ExtractPluginCommands<THandle>;
+  readonly dataTransferFormats: readonly PluginDataTransferFormatDeclaration[];
   readonly do: ExtractPluginCommands<THandle>;
   readonly installed: boolean;
+  readonly inject: Readonly<{
+    isBlock?: boolean;
+    isElement?: boolean;
+    isLeaf?: boolean;
+    nodeProps?: unknown;
+  }>;
+  readonly targetPlugins: ReadonlyArray<{ readonly name: string }>;
   readonly key: string;
+  readonly on: Readonly<Record<string, unknown>>;
   readonly options: ExtractPluginOptions<THandle>;
   readonly read: ExtractPluginApi<THandle> &
     Omit<
@@ -610,7 +649,6 @@ export interface PluginInstanceAccess<
   ) => ExtractPluginCommands<THandle>) &
     ExtractPluginCommands<THandle>;
   readonly viewStore: PluginStoreView<ExtractPluginState<THandle>>;
-  readonly [key: string]: unknown;
 }
 
 interface EditorHtmlDiagnosticBase {
@@ -665,7 +703,11 @@ export interface EditorDomApi {
   readonly isComposing: () => boolean;
   readonly isFocused: (...args: any[]) => boolean;
   readonly isReadOnly: () => boolean;
-  readonly resolveDOMNode: <T = ResolvedDOMElement>(node: any) => T | null;
+  readonly resolveDOMNode: {
+    <T = ResolvedDOMElement>(node: unknown): T | null;
+    (node: unknown): ResolvedDOMElement | null;
+  };
+  readonly visibleRect: (element: ResolvedDOMElement) => DOMRectLike | null;
   readonly resolveDOMPoint: (...args: any[]) => any;
   readonly resolveDOMRange: (range: any) => ResolvedDOMRange | null;
   readonly resolveEventRange: (...args: any[]) => any;
@@ -797,6 +839,7 @@ export interface CreateEditorOptions {
   readonly clonePluginOptions?: boolean;
   readonly id?: string;
   readonly lifecycleErrorSink?: (error: unknown) => void;
+  readonly maxLength?: number;
   readonly overrides?: ReadonlyArray<ConfiguredPlugin<any>>;
   readonly schema?: SchemaIdentityConfig;
   readonly skipPluginActivation?: boolean;

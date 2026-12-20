@@ -1,4 +1,9 @@
-import type { Location, NodeKey, Range } from 'platejs';
+import {
+  HistoryPlugin,
+  type Location,
+  type NodeKey,
+  type Range,
+} from 'platejs';
 import {
   type AuthoredChange,
   type AuthoredChangeGroup,
@@ -215,6 +220,7 @@ export const decideSuggestionGroup = ({
   }
 
   const result = outcomeResult.value;
+  if (!result) return { status: 'refused' };
 
   if (result.status === 'applied' || result.status === 'unchanged') {
     resolveSettledThreads();
@@ -269,7 +275,7 @@ export const decideSuggestionBatch = ({
   if (
     scope.kind === 'selection' &&
     fast.status !== 'refused' &&
-    fast.value.status === 'blocked'
+    fast.value?.status === 'blocked'
   ) {
     const touching = new Map(
       scope.places
@@ -294,7 +300,7 @@ export const decideSuggestionBatch = ({
   }
 
   if (fast.status !== 'refused') {
-    const result = fast.value;
+    const result = fast.value ?? { status: 'refused' as const };
 
     if (result.status === 'applied' || result.status === 'unchanged') {
       resolveSettledThreads();
@@ -352,7 +358,7 @@ export const decideSuggestionBatch = ({
     };
   }
 
-  const result = fallback.value;
+  const result = fallback.value ?? { status: 'refused' as const };
 
   if (result.status === 'applied' || result.status === 'unchanged') {
     resolveSettledThreads();
@@ -415,7 +421,7 @@ export const canRewindSuggestionDecision = (
   editor: Editor,
   changeId: string | undefined
 ): boolean => {
-  if (!changeId) return false;
+  if (!changeId || !editor.plugin(HistoryPlugin).installed) return false;
 
   const authored = editor.plugin(AuthoredPlugin);
 

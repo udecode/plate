@@ -79,11 +79,18 @@ export const BaseBreadcrumbBlockPlugin = definePlugin('breadcrumbBlock', {
           return { children: [{ text: '' }] };
         },
         encode: ({ content }) => ({
-          attributes: { 'aria-label': 'Breadcrumb', 'data-breadcrumb': 'true' },
+          attributes: {
+            'aria-label': 'Breadcrumb',
+            'data-breadcrumb': 'true',
+            role: 'navigation',
+          },
           children: content,
-          tag: 'nav',
+          tag: 'div',
         }),
-        match: [{ attributes: { 'data-breadcrumb': true }, tag: 'nav' }],
+        match: [
+          { attributes: { 'data-breadcrumb': true }, tag: 'div' },
+          { attributes: { 'data-breadcrumb': true }, tag: 'nav' },
+        ],
         priority: 28,
       },
       markdown: {

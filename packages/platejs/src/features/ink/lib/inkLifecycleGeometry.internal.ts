@@ -259,7 +259,7 @@ const estimateLeftTrim = (
   );
 };
 
-const sliceWorkingBlock = (
+export const sliceWorkingBlock = (
   source: WorkingBlock,
   destId: string,
   sliceStart: number,

@@ -148,7 +148,7 @@ function TodoMarkerStatic(
 
   return (
     <div className="absolute -start-6 top-0 flex h-[1lh] items-center select-none has-[+.py-1]:top-1 has-[+[data-widget-content]>.py-1]:top-1 has-[+[data-widget-content]>blockquote]:top-1 has-[+blockquote]:top-1">
-      <button
+      <span
         aria-checked={checked}
         aria-label={checked ? 'Completed task' : 'Incomplete task'}
         className={cn(
@@ -159,28 +159,20 @@ function TodoMarkerStatic(
         data-slot="checkbox"
         data-state={checked ? 'checked' : 'unchecked'}
         role="checkbox"
-        type="button"
+        aria-disabled="true"
       >
-        <div
+        <span
           className="cn-checkbox-indicator grid place-content-center text-current"
           data-slot="checkbox-indicator"
         >
           {checked && (
-            <svg
+            <span
               aria-hidden="true"
-              className="size-3.5"
-              fill="none"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              viewBox="0 0 24 24"
-            >
-              <path d="M20 6 9 17l-5-5" />
-            </svg>
+              className="mb-0.5 h-2.5 w-1.5 rotate-45 border-r-2 border-b-2 border-current"
+            />
           )}
-        </div>
-      </button>
+        </span>
+      </span>
     </div>
   );
 }

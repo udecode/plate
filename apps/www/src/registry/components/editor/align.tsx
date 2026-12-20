@@ -1,15 +1,5 @@
-import { BaseTextAlignPlugin, PLUGINS } from 'platejs';
+import { TextAlignPlugin } from 'platejs/react';
 
-export const AlignKit = [
-  BaseTextAlignPlugin.configure({
-    targetPlugins: [
-      PLUGINS.heading,
-      PLUGINS.paragraph,
-      PLUGINS.image,
-      PLUGINS.mediaEmbed,
-      PLUGINS.audio,
-      PLUGINS.upload,
-      PLUGINS.video,
-    ],
-  }),
-] as const;
+import { alignConfig } from './align-config';
+
+export const AlignKit = [TextAlignPlugin.configure(alignConfig)] as const;

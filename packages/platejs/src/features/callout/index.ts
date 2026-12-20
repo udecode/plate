@@ -1,5 +1,6 @@
 import {
   cloneValue,
+  type CodecEntry,
   definePlugin,
   type Descendant,
   type Editor,
@@ -8,6 +9,11 @@ import {
   escapeHtmlAttr,
   isElementNode,
   isTextNode,
+  LockPolicyPort,
+  pathCompare,
+  pathEquals,
+  type Point,
+  type NodeSelectionType,
   type Path,
   pluginNodeType,
   type Transaction,
@@ -36,6 +42,252 @@ export interface CalloutElement extends ElementNode {
 export interface BaseCalloutPluginOptions {
   readonly component?: unknown;
   readonly [key: string]: unknown;
+}
+
+const MAX_CALLOUT_ACTIONS = 16;
+const MAX_ACTION_ID_LENGTH = 64;
+const MAX_ACTION_LABEL_LENGTH = 120;
+const MAX_ACTION_KIND_LENGTH = 64;
+const MAX_ACTION_CONFIRM_LENGTH = 500;
+const MAX_PAYLOAD_DEPTH = 6;
+const MAX_PAYLOAD_KEYS = 64;
+const CALLOUT_ACTION_KEYS = new Set([
+  'confirm',
+  'id',
+  'kind',
+  'label',
+  'payload',
+]);
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const proto = Object.getPrototypeOf(value);
+
+  return proto === Object.prototype || proto === null;
+};
+
+const isNonEmptyBoundedString = (value: unknown, maxLength: number): boolean =>
+  typeof value === 'string' &&
+  value.trim().length > 0 &&
+  value.length <= maxLength;
+
+const isSafeJsonValue = (
+  value: unknown,
+  depth: number,
+  budget: { remainingKeys: number }
+): value is EditorJsonValue => {
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return true;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+  if (depth >= MAX_PAYLOAD_DEPTH) return false;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      budget.remainingKeys -= 1;
+      if (budget.remainingKeys < 0) return false;
+      if (!isSafeJsonValue(item, depth + 1, budget)) return false;
+    }
+
+    return true;
+  }
+  if (!isPlainObject(value)) return false;
+
+  for (const [key, entry] of Object.entries(value)) {
+    if (FORBIDDEN_JSON_KEYS.has(key)) return false;
+    budget.remainingKeys -= 1;
+    if (budget.remainingKeys < 0) return false;
+    if (!isSafeJsonValue(entry, depth + 1, budget)) return false;
+  }
+
+  return true;
+};
+
+const isSafeJsonObject = (
+  value: unknown
+): value is Readonly<Record<string, EditorJsonValue>> => {
+  if (!isPlainObject(value)) return false;
+
+  const budget = { remainingKeys: MAX_PAYLOAD_KEYS };
+
+  return isSafeJsonValue(value, 0, budget);
+};
+
+const isCalloutActions = (
+  value: unknown
+): value is readonly CalloutAction[] => {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_CALLOUT_ACTIONS
+  ) {
+    return false;
+  }
+
+  const seenIds = new Set<string>();
+
+  for (const item of value) {
+    if (!isPlainObject(item)) return false;
+
+    for (const key of Object.keys(item)) {
+      if (!CALLOUT_ACTION_KEYS.has(key) || FORBIDDEN_JSON_KEYS.has(key)) {
+        return false;
+      }
+    }
+
+    const { confirm, id, kind, label, payload } = item;
+
+    if (!isNonEmptyBoundedString(id, MAX_ACTION_ID_LENGTH)) return false;
+    const trimmedId = (id as string).trim();
+    if (id !== trimmedId || seenIds.has(trimmedId)) return false;
+    seenIds.add(trimmedId);
+
+    if (!isNonEmptyBoundedString(label, MAX_ACTION_LABEL_LENGTH)) return false;
+    if (
+      kind !== undefined &&
+      !isNonEmptyBoundedString(kind, MAX_ACTION_KIND_LENGTH)
+    ) {
+      return false;
+    }
+    if (
+      confirm !== undefined &&
+      !isNonEmptyBoundedString(confirm, MAX_ACTION_CONFIRM_LENGTH)
+    ) {
+      return false;
+    }
+    if (payload !== undefined && !isSafeJsonObject(payload)) return false;
+  }
+
+  return true;
+};
+
+type CalloutProps = Pick<
+  CalloutElement,
+  'actions' | 'backgroundColor' | 'icon' | 'variant'
+>;
+type CalloutTarget = { readonly at?: Path | Point | NodeSelectionType };
+
+const GRAPHEME_SEGMENTER = new Intl.Segmenter('en', {
+  granularity: 'grapheme',
+});
+const EMOJI_BASE_RE = /\p{Extended_Pictographic}|^\p{Regional_Indicator}{2}$/u;
+const KEYCAP_EMOJI_RE = /^[0-9#*]\uFE0F?\u20E3$/;
+const NON_EMOJI_TEXT_RE = /[\p{L}\p{N}\s]/u;
+
+const isEmojiLikeIcon = (text: string) => {
+  const trimmed = text.trim();
+
+  if (!trimmed) return false;
+
+  const segments = Array.from(GRAPHEME_SEGMENTER.segment(trimmed));
+
+  if (segments.length !== 1) return false;
+  if (KEYCAP_EMOJI_RE.test(trimmed)) return true;
+
+  return EMOJI_BASE_RE.test(trimmed) && !NON_EMOJI_TEXT_RE.test(trimmed);
+};
+
+function stripAsideEnd(block: ChildNode) {
+  let tail = block;
+  while (tail.nodeType === 1) {
+    const child = [...tail.childNodes]
+      .reverse()
+      .find((node) => node.textContent?.trim());
+    if (!child) return;
+    tail = child;
+  }
+  tail.textContent = tail.textContent?.trimEnd().slice(0, -8).trimEnd() ?? '';
+  if (!tail.textContent) {
+    const before = tail.previousSibling;
+    if ((before as Element | null)?.tagName === 'BR') before?.remove();
+    tail.remove();
+  }
+}
+
+function prepareCalloutHtmlDocument({ document }: { document: Document }) {
+  for (const start of document.querySelectorAll('p')) {
+    if (start.firstChild?.textContent?.trim() !== '<aside>') continue;
+    const blocks: ChildNode[] = [];
+    let end: ChildNode | null = start;
+    while (end && !end.textContent?.trimEnd().endsWith('</aside>')) {
+      blocks.push(end);
+      end = end.nextSibling;
+    }
+    if (!end) continue;
+    const aside = document.createElement('aside');
+    start.before(aside);
+    start.firstChild.remove();
+    if (start.children[0]?.tagName === 'BR') start.children[0].remove();
+    stripAsideEnd(end);
+    if (end.textContent?.trim()) blocks.push(end);
+    else end.remove();
+    aside.append(...blocks);
+  }
+  for (const aside of document.querySelectorAll('aside')) {
+    if (aside.hasAttribute('data-editor-html-callout')) continue;
+    aside.setAttribute('data-editor-html-callout', 'true');
+    const first = [...aside.childNodes].find((n) => n.textContent?.trim());
+    if (!first) continue;
+    const iconElement = first.nodeType === 1 ? (first as Element) : null;
+    if (iconElement?.getAttribute('class')?.split(/\s+/).includes('icon')) {
+      aside.setAttribute(
+        'data-editor-html-callout-icon',
+        iconElement.textContent?.trim() ?? ''
+      );
+      first.remove();
+      continue;
+    }
+    const text = iconElement?.tagName === 'P' ? iconElement.firstChild : first;
+    if (text?.nodeType !== 3) continue;
+    const value = text.textContent?.trimStart() ?? '';
+    const token = value.split(/\s+/, 1)[0];
+    if (isEmojiLikeIcon(token)) {
+      aside.setAttribute('data-editor-html-callout-icon', token);
+      text.textContent = value.slice(token.length).trimStart();
+      if (!text.textContent) {
+        const next = text.nextSibling;
+        if ((next as Element | null)?.tagName === 'BR') next?.remove();
+        text.remove();
+        if (!first.textContent?.trim()) first.remove();
+      }
+    }
+    if (first.nodeType === 3 && first.textContent) {
+      const p = document.createElement('p');
+      aside.append(p);
+      p.append(first);
+    }
+  }
+  for (const alert of document.querySelectorAll('div')) {
+    const classes = alert.getAttribute('class')?.split(/\s+/);
+    if (!classes?.includes('markdown-alert')) continue;
+    const variant = classes.find((name) =>
+      /^markdown-alert-(note|tip|important|warning|caution)$/.test(name)
+    );
+    if (!variant) continue;
+    alert.setAttribute('data-editor-html-callout', 'true');
+    alert.setAttribute(
+      'data-editor-html-callout-variant',
+      variant.slice('markdown-alert-'.length)
+    );
+    const title = alert.children[0];
+    if (
+      title
+        ?.getAttribute('class')
+        ?.split(/\s+/)
+        .includes('markdown-alert-title')
+    ) {
+      title.remove();
+    }
+  }
 }
 
 const defaultCalloutOptions: BaseCalloutPluginOptions = {};
@@ -97,8 +349,97 @@ export const BaseCalloutPlugin = definePlugin({
       tag: 'aside',
     }),
   },
+  formats: {
+    html: {
+      prepareDocument: prepareCalloutHtmlDocument,
+      decode: ({
+        element,
+        preserve,
+      }: {
+        element: Pick<Element, 'getAttribute'>;
+        preserve: (...attrs: string[]) => void;
+      }) => {
+        preserve(
+          'data-editor-html-callout',
+          'data-editor-html-callout-background-color',
+          'data-editor-html-callout-icon',
+          'data-editor-html-callout-variant'
+        );
+        const rawActions = element.getAttribute(
+          'data-editor-html-callout-actions'
+        );
+        let actions: readonly CalloutAction[] | undefined;
+
+        if (rawActions !== null) {
+          try {
+            const parsed: unknown = JSON.parse(rawActions);
+
+            if (isCalloutActions(parsed)) {
+              preserve('data-editor-html-callout-actions');
+              actions = parsed;
+            }
+          } catch {
+            // Malformed action JSON stays unclaimed and is omitted on decode.
+          }
+        }
+
+        const backgroundColor = element.getAttribute(
+          'data-editor-html-callout-background-color'
+        );
+        const icon = element.getAttribute('data-editor-html-callout-icon');
+        const variant = element.getAttribute(
+          'data-editor-html-callout-variant'
+        );
+
+        return {
+          ...(actions !== undefined ? { actions } : {}),
+          ...(backgroundColor !== null ? { backgroundColor } : {}),
+          ...(icon !== null ? { icon } : {}),
+          ...(variant !== null ? { variant } : {}),
+        };
+      },
+      encode: ({
+        content,
+        node,
+        preserve,
+      }: {
+        content: unknown;
+        node: CalloutElement;
+        preserve: (...keys: string[]) => void;
+      }) => {
+        preserve('actions', 'backgroundColor', 'icon', 'variant');
+
+        return {
+          attributes: {
+            'data-editor-html-callout': 'true',
+            'data-editor-html-callout-actions': node.actions
+              ? JSON.stringify(node.actions)
+              : undefined,
+            'data-editor-html-callout-background-color': node.backgroundColor,
+            'data-editor-html-callout-icon': node.icon,
+            'data-editor-html-callout-variant': node.variant,
+          },
+          children: content,
+          tag: 'div',
+        };
+      },
+      match: [
+        { attributes: { 'data-editor-html-callout': true }, tag: 'div' },
+        { attributes: { 'data-editor-html-callout': true }, tag: 'aside' },
+      ],
+      priority: 24,
+    } as unknown as CodecEntry,
+  },
   key: 'callout',
-  node: { content: 'block+', type: 'callout' },
+  node: {
+    content: 'block+',
+    type: 'callout',
+    properties: {
+      icon: { placement: 'element', value: { kind: 'string' } },
+      variant: { placement: 'element', value: { kind: 'string' } },
+      actions: { kind: 'json', validate: isCalloutActions },
+    },
+  },
   options: defaultCalloutOptions,
   renderStatic: (node, childrenHtml) => {
     const el = node as CalloutElement;
@@ -113,169 +454,156 @@ export const BaseCalloutPlugin = definePlugin({
   },
   update: (ctx) => {
     const tx = ctx.tx as Transaction;
-    const resolveWrapTargets = (
-      at?: Path
-    ): {
-      readonly endIdx: number;
-      readonly parentPath: Path;
-      readonly root: string | undefined;
-      readonly startIdx: number;
-    } | null => {
+    const editor = ctx.editor as Editor;
+    const locked = (path: Path, root?: string) =>
+      editor
+        .getPort(LockPolicyPort)
+        ?.isPathLocked(path, root, { includeDescendants: true });
+    const resolve = (at?: CalloutTarget['at']) => {
       const sel = tx.selection();
-      const root = sel && typeof sel.root === 'string' ? sel.root : undefined;
-
-      if (at && at.length > 0) {
-        const idx = at.at(-1) ?? 0;
-        return {
-          endIdx: idx,
-          parentPath: at.slice(0, -1),
-          root,
-          startIdx: idx,
-        };
-      }
-
-      if (sel?.kind === 'node' && sel.paths.length > 0) {
-        const sorted = [...sel.paths].sort((a, b) => {
-          const minLen = Math.min(a.length, b.length);
-          for (let i = 0; i < minLen; i += 1) {
-            if (a[i] !== b[i]) return a[i] - b[i];
-          }
-          return a.length - b.length;
-        });
-        const first = sorted[0];
-        const last = sorted.at(-1) ?? first;
-        let commonLen = 0;
-        const maxCommon = Math.min(first.length, last.length) - 1;
-        while (commonLen < maxCommon && first[commonLen] === last[commonLen]) {
-          commonLen += 1;
-        }
-        const parentPath = first.slice(0, commonLen);
-        const startIdx = first[commonLen] ?? 0;
-        const endIdx = last[commonLen] ?? startIdx;
-        return { endIdx, parentPath, root, startIdx };
-      }
-
-      if (sel?.kind === 'text') {
-        const a = sel.anchor.path;
-        const f = sel.focus.path;
-        const aBlock = a.slice(0, -1);
-        const fBlock = f.slice(0, -1);
-        const sameBlock =
-          aBlock.length === fBlock.length &&
-          aBlock.every((v, i) => v === fBlock[i]);
-        if (sameBlock) {
-          if (aBlock.length === 0) return null;
-          const idx = aBlock.at(-1) ?? 0;
-          return {
-            endIdx: idx,
-            parentPath: aBlock.slice(0, -1),
-            root,
-            startIdx: idx,
-          };
-        }
-        let commonLen = 0;
-        const maxCommon = Math.min(aBlock.length, fBlock.length);
-        while (
-          commonLen < maxCommon &&
-          aBlock[commonLen] === fBlock[commonLen]
-        ) {
-          commonLen += 1;
-        }
-        const parentPath = aBlock.slice(0, commonLen);
-        const aIdx = aBlock[commonLen];
-        const fIdx = fBlock[commonLen];
-        if (aIdx === undefined || fIdx === undefined) return null;
-        return {
-          endIdx: Math.max(aIdx, fIdx),
-          parentPath,
-          root,
-          startIdx: Math.min(aIdx, fIdx),
-        };
-      }
-
-      const block = tx.nodes.block();
-      if (!block) return null;
-      const [, blockPath] = block;
-      const idx = blockPath.at(-1) ?? 0;
+      const root =
+        at && 'root' in at
+          ? (at.root ?? undefined)
+          : (editor.read.view.root() ?? sel?.root ?? undefined);
+      if (at && 'path' in at) return { paths: [at.path.slice(0, -1)], root };
+      if (at && 'paths' in at) return { paths: at.paths, root };
+      if (at) return { paths: [at], root };
+      if (sel?.kind === 'node') return { paths: sel.paths, root };
+      if (sel?.kind !== 'text') return { paths: [], root };
+      const a = sel.anchor.path.slice(0, -1);
+      const b = sel.focus.path.slice(0, -1);
+      let i = 0;
+      while (i < Math.min(a.length, b.length) - 1 && a[i] === b[i]) i += 1;
+      const start = Math.min(a[i], b[i]);
       return {
-        endIdx: idx,
-        parentPath: blockPath.slice(0, -1),
+        paths: Array.from({ length: Math.abs(a[i] - b[i]) + 1 }, (_, idx) => [
+          ...a.slice(0, i),
+          start + idx,
+        ]),
         root,
-        startIdx: idx,
       };
     };
-
-    const unwrapCalloutAt = (
-      calloutPath: Path,
-      root: string | undefined
-    ): boolean => {
-      const entry = tx.nodes.get(calloutPath, root);
-      const calloutNode = entry?.[0];
-      if (!calloutNode || !isElementNode(calloutNode)) return false;
-      const parentPath = calloutPath.slice(0, -1);
-      const idx = calloutPath.at(-1) ?? 0;
-      const extracted =
-        calloutNode.children.length > 0
-          ? calloutNode.children
-          : [{ children: [{ text: '' }], type: 'paragraph' }];
-      tx.removeNodes(parentPath, idx, 1, root);
-      tx.insertNodes(parentPath, idx, extracted, root);
-      const pt = tx.points.start([...parentPath, idx], root);
-      if (pt) tx.selection.set(pt);
-      return true;
-    };
-
-    const wrap = (
-      props?: Partial<Omit<CalloutElement, 'children' | 'type'>>,
-      opts?: { readonly at?: Path }
-    ): boolean => {
-      const target = resolveWrapTargets(opts?.at);
-      if (!target) return false;
-      const { endIdx, parentPath, root, startIdx } = target;
-      const count = endIdx - startIdx + 1;
-      const children: Descendant[] = [];
-      for (let i = startIdx; i <= endIdx; i += 1) {
-        const entry = tx.nodes.get([...parentPath, i], root);
-        if (!entry) return false;
-        children.push(entry[0]);
+    const calloutAt = (path: Path, root?: string) => {
+      for (let i = path.length; i > 0; i -= 1) {
+        const p = path.slice(0, i);
+        const node = tx.nodes.get(p, root)?.[0];
+        if (isElementNode(node) && node.type === 'callout') {
+          return { path: p, node };
+        }
       }
-      if (children.length === 0) return false;
-      const callout: CalloutElement = {
-        ...props,
-        children,
-        type: 'callout',
-      };
-      tx.removeNodes(parentPath, startIdx, count, root);
-      tx.insertNodes(parentPath, startIdx, [callout], root);
-      const pt = tx.points.start([...parentPath, startIdx, 0], root);
-      if (pt) tx.selection.set(pt);
-      return true;
+      return null;
     };
-
+    const canReplace = (
+      path: Path,
+      children: readonly Descendant[],
+      root?: string
+    ) => {
+      if (path.length === 1) {
+        return children.every(
+          (child) =>
+            isElementNode(child) && tx.schema.canInsert('root', child.type)
+        );
+      }
+      const parent = tx.nodes.get(path.slice(0, -1), root)?.[0];
+      return (
+        isElementNode(parent) &&
+        (path.at(-1) ?? 0) >=
+          (tx.schema.nodes.get(parent.type)?.contentPrefix?.length ?? 0) &&
+        tx.schema.canPlace(children, { parent, replace: true })
+      );
+    };
+    const unwrap = (opts?: CalloutTarget) => {
+      const { paths, root } = resolve(opts?.at);
+      const targets = new Map<string, { path: Path; node: ElementNode }>();
+      for (const path of paths) {
+        const hit = calloutAt(path, root);
+        if (
+          !hit ||
+          locked(hit.path, root) ||
+          !canReplace(hit.path, hit.node.children, root)
+        ) {
+          return false;
+        }
+        targets.set(hit.path.join(','), hit);
+      }
+      for (const { node, path } of [...targets.values()].sort((a, b) =>
+        pathCompare(b.path, a.path)
+      )) {
+        const parent = path.slice(0, -1);
+        const idx = path.at(-1) ?? 0;
+        for (let i = node.children.length - 1; i >= 0; i -= 1) {
+          tx.moveNode([...path, i], [...parent, idx + 1], root, root);
+        }
+        tx.removeNodes(parent, idx, 1, root);
+        tx.selection.set(tx.points.start(path, root));
+      }
+      return targets.size > 0;
+    };
+    const wrap = (
+      input: CalloutProps & CalloutTarget = {},
+      opts?: CalloutTarget
+    ) => {
+      const { at, ...props } = input;
+      const { paths, root } = resolve(opts?.at ?? at);
+      const runs: Array<{ path: Path; children: ElementNode[] }> = [];
+      for (const path of [...paths].sort(pathCompare)) {
+        const node = tx.nodes.get(path, root)?.[0];
+        if (
+          !isElementNode(node) ||
+          locked(path, root) ||
+          !tx.schema.canInsert('callout', node.type) ||
+          !canReplace(path, [{ type: 'callout', children: [node] }], root)
+        ) {
+          return false;
+        }
+        const last = runs.at(-1);
+        if (
+          last &&
+          pathEquals(path.slice(0, -1), last.path.slice(0, -1)) &&
+          path.at(-1) === (last.path.at(-1) ?? 0) + last.children.length
+        ) {
+          last.children.push(node);
+        } else runs.push({ path, children: [node] });
+      }
+      for (const { path, children } of runs.reverse()) {
+        const parent = path.slice(0, -1);
+        const idx = path.at(-1) ?? 0;
+        tx.removeNodes(parent, idx, children.length, root);
+        tx.insertNodes(
+          parent,
+          idx,
+          [{ ...props, children, type: 'callout' }],
+          root
+        );
+        tx.selection.set(tx.points.start([...path, 0], root));
+      }
+      return runs.length > 0;
+    };
     return {
-      toggle: (): boolean => {
-        const sel = tx.selection();
-        const root = sel && typeof sel.root === 'string' ? sel.root : undefined;
-        if (sel?.kind === 'node' && sel.paths.length > 0) {
-          const directCallouts = sel.paths.filter((p) => {
-            const node = tx.nodes.get(p, root)?.[0];
-            return Boolean(
-              node && isElementNode(node) && node.type === 'callout'
-            );
-          });
-          if (directCallouts.length === sel.paths.length) {
-            for (const p of [...directCallouts].reverse()) {
-              unwrapCalloutAt(p, root);
-            }
-            return true;
-          }
-          return wrap();
+      insert: (
+        props: CalloutProps = {},
+        options?: Parameters<Transaction['blocks']['insert']>[1]
+      ) => {
+        if (options?.before !== undefined && options.replaceEmpty) {
+          throw new Error('replaceEmpty applies only to an after landing');
         }
-        const above = tx.nodes.above({ type: 'callout' });
-        if (above) {
-          return unwrapCalloutAt(above[1], root);
-        }
-        return wrap();
+        return Boolean(
+          tx.blocks.insert(
+            {
+              ...props,
+              children: [{ children: [{ text: '' }], type: 'paragraph' }],
+              type: 'callout',
+            },
+            options
+          )
+        );
+      },
+      unwrap,
+      toggle: (input?: CalloutProps & CalloutTarget) => {
+        const { paths, root } = resolve(input?.at);
+        return paths.every((path) => calloutAt(path, root))
+          ? unwrap(input)
+          : wrap(input);
       },
       upsert: (
         props?: Partial<Omit<CalloutElement, 'children' | 'type'>>,
@@ -288,10 +616,9 @@ export const BaseCalloutPlugin = definePlugin({
           readonly select?: boolean;
         }
       ): boolean => {
-        const currentBlock =
-          !opts?.after && !opts?.before && !opts?.at
-            ? tx.nodes.block()
-            : undefined;
+        const implicit = !opts?.after && !opts?.before && !opts?.at;
+        if (implicit && !tx.selection()) return false;
+        const currentBlock = implicit ? tx.nodes.block() : undefined;
         if (currentBlock) {
           const [curNode, curPath] = currentBlock;
           const isEmptyBlock =

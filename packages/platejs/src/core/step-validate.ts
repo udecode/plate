@@ -100,6 +100,11 @@ const isValidStepPath = (
   path.length <= maxDepth &&
   isDenseArrayOf(path, isNonNegativeSafeInt);
 
+const optionalPath = (path: unknown) =>
+  path === undefined || isValidStepPath(path);
+const validPaths = (paths: unknown) =>
+  isDenseArrayOf(paths, (p) => isValidStepPath(p));
+
 const isNonMainRoot = (root: unknown): boolean =>
   isSafeNonEmptyKey(root) && root !== 'main';
 
@@ -120,6 +125,18 @@ const isGridCell = (cell: unknown): boolean =>
   isArr(cell) &&
   cell.length === 2 &&
   isDenseArrayOf(cell, isNonNegativeSafeInt);
+
+function pushChildren(
+  stack: unknown[],
+  children: readonly unknown[],
+  depth: number
+) {
+  for (let i = children.length - 1; i >= 0; i -= 1) {
+    if (!hasOwn(children, i)) return false;
+    stack.push(children[i], depth + 1);
+  }
+  return true;
+}
 
 /**
  * Bounded iterative validator for structured values inside steps/records/meta/effects.
@@ -167,10 +184,7 @@ export function isSafeStructuredValue(
     }
 
     if (isArr(value)) {
-      for (let i = value.length - 1; i >= 0; i -= 1) {
-        if (!hasOwn(value, i)) return false;
-        stack.push(value[i], depth + 1);
-      }
+      if (!pushChildren(stack, value, depth)) return false;
       continue;
     }
     if (!isPlainRecord(value)) return false;
@@ -214,21 +228,18 @@ export function isValidSelectionValue(
         isValidStepPath(value.tablePath) &&
         isGridCell(value.anchorCell) &&
         isGridCell(value.focusCell) &&
-        (value.anchorCellPath === undefined ||
-          isValidStepPath(value.anchorCellPath)) &&
-        (value.anchorPath === undefined || isValidStepPath(value.anchorPath)) &&
-        (value.focusCellPath === undefined ||
-          isValidStepPath(value.focusCellPath)) &&
-        (value.focusPath === undefined || isValidStepPath(value.focusPath)) &&
-        (value.paths === undefined ||
-          isDenseArrayOf(value.paths, (p) => isValidStepPath(p)))
+        optionalPath(value.anchorCellPath) &&
+        optionalPath(value.anchorPath) &&
+        optionalPath(value.focusCellPath) &&
+        optionalPath(value.focusPath) &&
+        (value.paths === undefined || validPaths(value.paths))
       );
     }
     case 'node': {
       return (
-        isDenseArrayOf(value.paths, (p) => isValidStepPath(p)) &&
-        (value.anchorPath === undefined || isValidStepPath(value.anchorPath)) &&
-        (value.focusPath === undefined || isValidStepPath(value.focusPath)) &&
+        validPaths(value.paths) &&
+        optionalPath(value.anchorPath) &&
+        optionalPath(value.focusPath) &&
         (value.mode === undefined || isStr(value.mode))
       );
     }
@@ -325,12 +336,11 @@ export function validateStep(
             return false;
           }
         }
-        if (hasChildren) {
-          const children = node.children as unknown[];
-          for (let i = children.length - 1; i >= 0; i -= 1) {
-            if (!hasOwn(children, i)) return false;
-            stack.push(children[i], depth + 1);
-          }
+        if (
+          hasChildren &&
+          !pushChildren(stack, node.children as unknown[], depth)
+        ) {
+          return false;
         }
       }
       return true;

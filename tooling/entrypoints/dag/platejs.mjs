@@ -125,6 +125,7 @@ export const platejsEntrypointDag = {
           'core',
           'dom',
           'react',
+          'react-core',
           'root',
           'spatial',
           'static',
@@ -165,7 +166,7 @@ export const platejsEntrypointDag = {
       )
     ),
     column: headless(
-      directory('features/column', ['core'], [], {
+      directory('features/column', ['core', 'features-basic'], [], {
         runtimeProof: 'plate-plugin',
       })
     ),
@@ -285,7 +286,8 @@ export const platejsEntrypointDag = {
           'pagination',
           'table',
         ],
-        []
+        [],
+        { peerDependencies: ['katex'] }
       )
     ),
     'docx/import': headless(
@@ -400,7 +402,9 @@ export const platejsEntrypointDag = {
     ),
     markdown: headless(directory('subpaths/markdown', ['markdown-core'], [])),
     'markdown-core': headless(
-      privateDirectory('markdown', ['authored', 'core', 'interchange'], [])
+      privateDirectory('markdown', ['authored', 'core', 'interchange'], [], {
+        peerDependencies: ['remark-parse', 'remark-stringify', 'unified'],
+      })
     ),
     'markdown/react': client(
       directory(

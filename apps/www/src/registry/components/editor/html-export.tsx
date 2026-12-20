@@ -36,6 +36,21 @@ function useThemedHtml(html: string, serverTheme?: string) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const isDark = resolvedTheme === 'dark';
 
+    // Static fragments exclude form controls. The standalone document can
+    // use the same checkbox styling as the editor without enabling edits.
+    for (const marker of doc.querySelectorAll(
+      'li > div > span[data-slot="checkbox"][role="checkbox"]'
+    )) {
+      const checkbox = document.createElement('button');
+      for (const attr of marker.attributes) {
+        checkbox.setAttribute(attr.name, attr.value);
+      }
+      checkbox.type = 'button';
+      checkbox.disabled = true;
+      checkbox.append(...marker.childNodes);
+      marker.replaceWith(checkbox);
+    }
+
     doc.body.className = isDark
       ? document.body.className
       : stripDarkClass(document.body.className);

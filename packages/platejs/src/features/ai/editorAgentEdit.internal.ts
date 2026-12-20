@@ -2391,17 +2391,17 @@ export const runWithdrawSuggestion = (
     typeof authoredPort?.withAuthor === 'function'
       ? authoredPort.withAuthor(ctx.authorId, runWithdraw)
       : runWithdraw();
-  if (updateResult.status === 'refused') {
-    return makeError(
-      'denied',
-      `Withdrawal of suggestion "${changeId}" was refused.`,
-      preRevision
-    );
-  }
   if (updateResult.status === 'unchanged') {
     return makeError(
       'unchanged',
       `Suggestion "${changeId}" produced no changes when withdrawn.`,
+      preRevision
+    );
+  }
+  if (updateResult.status === 'refused' || !updateResult.value) {
+    return makeError(
+      'denied',
+      `Withdrawal of suggestion "${changeId}" was refused.`,
       preRevision
     );
   }

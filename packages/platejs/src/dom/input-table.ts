@@ -763,6 +763,29 @@ function handleTableSidePaddingPointerDown(
   event: Event,
   mouseEv: MouseEvent
 ): boolean {
+  const { compLease, editable, foreignSurfaces, inEditable, isSetRoot } = ctx;
+  if (
+    !(
+      mouseEv.detail === 1 &&
+      !mouseEv.shiftKey &&
+      !mouseEv.ctrlKey &&
+      !mouseEv.metaKey &&
+      !mouseEv.altKey &&
+      !ctx.isReadOnly() &&
+      !isSetRoot() &&
+      !compLease.active &&
+      event.target instanceof HTMLElement &&
+      (event.target === editable ||
+        (inEditable(event.target) &&
+          !foreignSurfaces.contains(event.target) &&
+          !ctx.isInsideNestedEditorRoot(editable, event.target) &&
+          !event.target.closest(
+            'table, button, input, textarea, select, [role="button"], [role="menuitem"], [data-toolbar], [data-table-overlay], [data-table-resize-handle], [data-table-column-handle], [data-table-row-handle-slot], [data-table-extend-bar]'
+          )))
+    )
+  ) {
+    return false;
+  }
   let sideTableBlockEl: EditorDomElement | null = null;
   if (event.target === ctx.editable) {
     const hintIdx = ctx.getSelectionHintIdx();

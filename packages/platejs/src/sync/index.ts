@@ -18,6 +18,7 @@ import {
   type Step,
   SyncPolicyPort,
 } from '../core';
+import { cloneDocument } from '../core/clone';
 import { runWithTrustedRemote } from '../core/trusted-remote';
 import type {
   SyncKeptItem,
@@ -365,8 +366,8 @@ function buildHydrateSteps(
     const nextCol = nextRecords[collection] ?? {};
     const allIds = new Set([...Object.keys(prevCol), ...Object.keys(nextCol)]);
     for (const id of allIds) {
-      const prevVal = prevCol[id];
-      const nextVal = nextCol[id];
+      const prevVal = Object.hasOwn(prevCol, id) ? prevCol[id] : undefined;
+      const nextVal = Object.hasOwn(nextCol, id) ? nextCol[id] : undefined;
       if (!sameValue(prevVal, nextVal)) {
         steps.push({
           collection,
@@ -1116,16 +1117,98 @@ export function createSyncCapability(
 
         let curRemoteSteps: Step[] = remoteSteps.slice();
         const rebasedPending: WireEnvelopeV4[] = [];
+        const conflicts: WireEnvelopeV4[] = [];
+        const staleDecisions = new Set<string>();
         for (const pending of state.pendingOutbound) {
           // Always decrypt/re-encrypt local pendingOutbound with options.cipher, never remote cipher override.
           const pendingSteps = isEncryptedEnvelope(pending)
             ? unpackWireV4(pending, options.cipher)
             : pending.steps;
+          // A verdict only covers the content the reviewer saw. Roll it back
+          // before replaying a peer's edit inside that content.
+          if (
+            pendingSteps.some(
+              (step) =>
+                step.kind === 'recordOp' &&
+                step.collection === 'authored-verdicts'
+            ) &&
+            curRemoteSteps.some(
+              (edit) =>
+                edit.kind === 'spliceText' &&
+                pendingSteps.some((step) => {
+                  if (
+                    step.kind !== 'setProps' &&
+                    step.kind !== 'spliceChildren'
+                  ) {
+                    return false;
+                  }
+                  if (
+                    step.root !== edit.root ||
+                    !step.path.every((part, i) => edit.path[i] === part)
+                  ) {
+                    return false;
+                  }
+                  if (step.kind === 'setProps') {
+                    return Array.isArray(step.prev.authored);
+                  }
+                  const index = edit.path[step.path.length] - step.index;
+                  return index >= 0 && index < step.removed.length;
+                })
+            )
+          ) {
+            staleDecisions.add(envelopeKey(pending.actorId, pending.clientSeq));
+            conflicts.push({ ...pending, steps: pendingSteps });
+            curRemoteSteps = invertSteps(pendingSteps).concat(curRemoteSteps);
+            continue;
+          }
           const { aPrime, bPrime } = transformStepLists(
             pendingSteps,
             curRemoteSteps,
-            false
+            'pending'
           );
+          if (
+            !aPrime.length &&
+            pendingSteps.some(
+              (s) =>
+                s.kind === 'recordOp' && s.collection === 'authored-verdicts'
+            )
+          ) {
+            const edits = pendingSteps.filter(
+              (s) =>
+                s.kind === 'spliceText' &&
+                s.insert.length &&
+                bPrime.some(
+                  (undo) =>
+                    undo.kind === 'spliceText' &&
+                    undo.root === s.root &&
+                    undo.offset === s.offset &&
+                    pathEquals(undo.path, s.path) &&
+                    undo.removed === s.insert
+                )
+            );
+            if (edits.length) conflicts.push({ ...pending, steps: edits });
+          }
+          if (
+            !aPrime.length &&
+            pendingSteps.some(
+              (edit) =>
+                edit.kind === 'setProps' &&
+                curRemoteSteps.some(
+                  (step) =>
+                    step.kind === 'spliceChildren' &&
+                    step.root === edit.root &&
+                    step.path.length < edit.path.length &&
+                    step.path.every(
+                      (part, index) => part === edit.path[index]
+                    ) &&
+                    edit.path[step.path.length] >= step.index &&
+                    edit.path[step.path.length] <
+                      step.index + step.removed.length
+                )
+            )
+          ) {
+            conflicts.push({ ...pending, steps: pendingSteps });
+          }
           curRemoteSteps = bPrime;
           const nextBase =
             typeof envelope.revision === 'number'
@@ -1149,6 +1232,34 @@ export function createSyncCapability(
           state.seenKeys.add(key);
           state.pendingOutbound.length = 0;
           state.pendingOutbound.push(...rebasedPending);
+          for (const conflict of conflicts) {
+            const conflictKey = envelopeKey(
+              conflict.actorId,
+              conflict.clientSeq
+            );
+            const stale = staleDecisions.has(conflictKey);
+            if (stale) {
+              const index = state.committedLog.findIndex(
+                (entry) =>
+                  envelopeKey(entry.actorId, entry.clientSeq) === conflictKey
+              );
+              if (index !== -1) state.committedLog.splice(index, 1);
+              state.seenKeys.delete(conflictKey);
+            }
+            const text = extractStepsText(conflict.steps);
+            pushKeptEntry(
+              {
+                id: `kept:${envelopeKey(conflict.actorId, conflict.clientSeq)}`,
+                preview: clipKeptPreview(text),
+                text,
+                reason: stale
+                  ? { kind: 'decision', check: 'stale' }
+                  : { kind: 'conflict' },
+                exportChange: () => cloneValue({ ...conflict }),
+              },
+              conflict.steps
+            );
+          }
           if (
             typeof envelope.revision === 'number' &&
             envelope.revision > state.revision
@@ -1720,7 +1831,7 @@ export function createSyncCapability(
                       ...(stepsCopy.length > 0
                         ? {
                             previewDocuments: () => {
-                              const before = cloneValue(host.getValue());
+                              const before = cloneDocument(host.getValue());
                               try {
                                 const after = applyStepsToValue(
                                   before,
@@ -1886,7 +1997,7 @@ export function createSyncCapability(
             typeof snap.revision === 'number' &&
             snap.revision > state.revision
           ) {
-            let merged = cloneValue(snap.value);
+            let merged = cloneDocument(snap.value);
             for (const pending of state.pendingOutbound) {
               if (pending.steps && pending.steps.length > 0) {
                 try {

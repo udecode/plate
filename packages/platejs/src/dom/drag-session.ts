@@ -322,30 +322,34 @@ export function isCopyModifierActive(
     : Boolean(event.ctrlKey || tracker?.ctrl);
 }
 
-function escapeAttrValue(value: string): string {
-  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
-}
+type DragSource =
+  | { readonly kind: 'text'; readonly draggedElements?: never }
+  | {
+      readonly kind: 'block' | 'inline-void';
+      readonly draggedElements: readonly HTMLElement[];
+      readonly markDragging: typeof import('./drag-session-runtime').markDragging;
+    };
 
-export function beginDragSession(params: {
-  readonly copyOnly?: boolean;
-  readonly dataTransfer: DataTransfer | null | undefined;
-  readonly document: Document;
-  readonly draggedElements?: readonly HTMLElement[];
-  readonly fragment?: string | null;
-  readonly html?: string;
-  readonly kind: 'block' | 'inline-void' | 'text';
-  readonly nodeKeys?: readonly NodeKey[];
-  readonly onBlockDragOver?: (doc: Document, event: DragEvent) => void;
-  readonly originX?: number;
-  readonly plainText?: string;
-  readonly slicePayload?: DragSlicePayload | null;
-  readonly sourceBlockIndex?: number;
-  readonly sourceEditable: HTMLElement;
-  readonly sourceEditor: Editor;
-  readonly sourceRoot: string | undefined;
-  readonly textAnchor?: RangeAnchorHandle | null;
-  readonly textRange?: { readonly from: Point; readonly to: Point };
-}): ActiveDragSession | null {
+export function beginDragSession(
+  params: DragSource & {
+    readonly copyOnly?: boolean;
+    readonly dataTransfer: DataTransfer | null | undefined;
+    readonly document: Document;
+    readonly fragment?: string | null;
+    readonly html?: string;
+    readonly nodeKeys?: readonly NodeKey[];
+    readonly onBlockDragOver?: (doc: Document, event: DragEvent) => void;
+    readonly originX?: number;
+    readonly plainText?: string;
+    readonly slicePayload?: DragSlicePayload | null;
+    readonly sourceBlockIndex?: number;
+    readonly sourceEditable: HTMLElement;
+    readonly sourceEditor: Editor;
+    readonly sourceRoot: string | undefined;
+    readonly textAnchor?: RangeAnchorHandle | null;
+    readonly textRange?: { readonly from: Point; readonly to: Point };
+  }
+): ActiveDragSession | null {
   const { document: doc, dataTransfer } = params;
   endActiveDragSession(doc);
 
@@ -360,54 +364,10 @@ export function beginDragSession(params: {
   }
 
   const draggedElements = params.draggedElements ?? [];
-  const markedDraggingElements: HTMLElement[] = [];
-  const seenDragging = new Set<HTMLElement>();
-  const addDraggingTarget = (target: HTMLElement | null | undefined) => {
-    if (!target || seenDragging.has(target)) return;
-    seenDragging.add(target);
-    markedDraggingElements.push(target);
-  };
-  const draggedKeySet = new Set((params.nodeKeys ?? []).map(String));
-  for (const el of draggedElements) {
-    const elKey =
-      el.getAttribute('data-editor-node-key') ??
-      el.getAttribute('data-node-key') ??
-      el.getAttribute('data-widget-key');
-    const widgetHost = el.hasAttribute('data-widget-key')
-      ? el
-      : el.closest<HTMLElement>('[data-widget-key]');
-    let markedWidgetInner = false;
-    if (widgetHost) {
-      const widgetKey = widgetHost.getAttribute('data-widget-key');
-      const ownsWidget =
-        el === widgetHost ||
-        (widgetKey !== null &&
-          (widgetKey === elKey ||
-            (elKey === null && draggedKeySet.has(widgetKey))));
-      if (ownsWidget) {
-        const portalEl = widgetHost.querySelector<HTMLElement>(
-          ':scope > [data-widget-portal="true"]'
-        );
-        if (portalEl && (el === widgetHost || portalEl.contains(el))) {
-          const primaryInner =
-            (widgetKey !== null
-              ? portalEl.querySelector<HTMLElement>(
-                  `[data-editor-node="element"][data-editor-node-key="${escapeAttrValue(widgetKey)}"], [data-editor-node="element"][data-node-key="${escapeAttrValue(widgetKey)}"]`
-                )
-              : null) ??
-            portalEl.querySelector<HTMLElement>('[data-editor-node="element"]');
-          addDraggingTarget(primaryInner ?? widgetHost);
-          markedWidgetInner = true;
-        }
-      }
-    }
-    if (!markedWidgetInner) {
-      addDraggingTarget(el);
-    }
-  }
-  for (const el of markedDraggingElements) {
-    el.setAttribute(DRAGGING_ATTR, 'true');
-  }
+  const markedDraggingElements =
+    params.kind === 'text'
+      ? []
+      : params.markDragging(draggedElements, params.nodeKeys ?? []);
 
   const curSession = params.sourceEditor.getSession();
   const state = getOrCreateDocDragState(doc);
@@ -441,7 +401,6 @@ export function beginDragSession(params: {
       curState.repaint?.repaint();
     }
   };
-  const onPointerDownEnd = () => endIfCurrent();
   const onPointerUpEnd = (ev: Event) => {
     if ((ev as PointerEvent).pointerType !== 'touch') {
       endIfCurrent();
@@ -454,16 +413,22 @@ export function beginDragSession(params: {
     }
   };
 
-  doc.addEventListener('dragend', endIfCurrent, true);
-  doc.addEventListener('keydown', onKeyDownEscape, true);
-  doc.addEventListener('dragover', onTrackDragOver, true);
-  doc.addEventListener('scroll', onScrollRepaint, {
-    capture: true,
-    passive: true,
-  });
-  doc.addEventListener('pointerdown', onPointerDownEnd, true);
-  doc.addEventListener('pointerup', onPointerUpEnd, true);
-  doc.addEventListener('pointermove', onPointerMoveEnd, true);
+  const listeners: ReadonlyArray<readonly [string, EventListener]> = [
+    ['dragend', endIfCurrent],
+    ['keydown', onKeyDownEscape],
+    ['dragover', onTrackDragOver],
+    ['scroll', onScrollRepaint],
+    ['pointerdown', endIfCurrent],
+    ['pointerup', onPointerUpEnd],
+    ['pointermove', onPointerMoveEnd],
+  ];
+  for (const [type, handler] of listeners) {
+    doc.addEventListener(
+      type,
+      handler,
+      type === 'scroll' ? { capture: true, passive: true } : true
+    );
+  }
 
   const session: ActiveDragSession = {
     cancelled: false,
@@ -481,13 +446,9 @@ export function beginDragSession(params: {
     release: () => {
       if (released) return;
       released = true;
-      doc.removeEventListener('dragend', endIfCurrent, true);
-      doc.removeEventListener('keydown', onKeyDownEscape, true);
-      doc.removeEventListener('dragover', onTrackDragOver, true);
-      doc.removeEventListener('scroll', onScrollRepaint, true);
-      doc.removeEventListener('pointerdown', onPointerDownEnd, true);
-      doc.removeEventListener('pointerup', onPointerUpEnd, true);
-      doc.removeEventListener('pointermove', onPointerMoveEnd, true);
+      for (const [type, handler] of listeners) {
+        doc.removeEventListener(type, handler, true);
+      }
       if (state.ownerId === id) {
         state.repaint = null;
         state.originX = undefined;

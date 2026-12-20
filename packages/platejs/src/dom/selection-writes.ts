@@ -1,3 +1,4 @@
+import { readShadowAwareSelectionPoints } from './foreign-surface';
 import type { ForeignSurfaceRegistry } from './types';
 
 /** Pair of browser DOM anchor and focus node-offset tuples. */
@@ -165,7 +166,28 @@ export function readEditableDOMSelectionRange(
   editable: HTMLElement,
   index = 0
 ): Range | null {
-  return readDOMSelectionRange(getSelectionForEditable(editable), index);
+  const tree = getTreeForEditable(editable);
+  const selection = getSelectionForRoot(editable, tree);
+  const range = readDOMSelectionRange(selection, index);
+  if (
+    index !== 0 ||
+    !('host' in tree) ||
+    (range && editable.contains(range.startContainer))
+  ) {
+    return range;
+  }
+  const points = readShadowAwareSelectionPoints(editable, selection, [tree]);
+  if (
+    !points ||
+    !editable.contains(points.anchor[0]) ||
+    !editable.contains(points.focus[0])
+  ) {
+    return null;
+  }
+  const composed = editable.ownerDocument.createRange();
+  composed.setStart(...points.anchor);
+  composed.setEnd(...points.focus);
+  return composed;
 }
 
 /** Clears all ranges on a browser selection and optionally records the cleared state. */
@@ -218,8 +240,7 @@ export function writeDOMSelectionPoints(
     : [anchorNode, anchorOffset, focusNode, focusOffset];
   range.setStart(startNode, startOffset);
   range.setEnd(endNode, endOffset);
-  domSel.removeAllRanges();
-  domSel.addRange(range);
+  writeDOMSelectionRange(domSel, range);
 }
 
 /** Replaces a browser selection's ranges with a single DOM `Range`. */
@@ -340,57 +361,32 @@ function canWriteEditableDOMSelection(
   }
 
   const doc = editable.ownerDocument;
-  if (rootNode.nodeType === 11) {
-    const shadowRoot = rootNode as ShadowRoot;
-    const shadowActive = shadowRoot.activeElement;
-    if (shadowActive) {
-      if (shadowActive !== editable) {
-        if (foreignSurfaces && isBlockedForeign(shadowActive)) return false;
-        if (!editable.contains(shadowActive)) return false;
-      }
-    } else if (editable.isConnected) {
-      let host: Element | null = shadowRoot.host;
-      while (host) {
-        const hostRoot = host.getRootNode();
-        if (hostRoot.nodeType === 11) {
-          const parentShadow = hostRoot as ShadowRoot;
-          const parentActive = parentShadow.activeElement;
-          if (parentActive && parentActive !== host) {
-            return false;
-          }
-          ({ host } = parentShadow);
-        } else {
-          const docActive = doc.activeElement;
-          if (
-            docActive &&
-            docActive !== doc.body &&
-            docActive !== doc.documentElement &&
-            docActive !== host
-          ) {
-            return false;
-          }
-          break;
-        }
-      }
-    }
-    return true;
+  const shadow = rootNode.nodeType === 11 ? (rootNode as ShadowRoot) : null;
+  const active = shadow ? shadow.activeElement : doc.activeElement;
+  const idleDocument = (element: Element) =>
+    element === doc.body || element === doc.documentElement;
+  if (active) {
+    if (active === editable) return true;
+    if (isBlockedForeign(active)) return false;
+    return (
+      (!shadow && (!editable.isConnected || idleDocument(active))) ||
+      editable.contains(active)
+    );
   }
-
-  const active = doc.activeElement;
-  if (active && active !== editable) {
-    if (foreignSurfaces && isBlockedForeign(active)) {
-      return false;
-    }
-    if (
-      editable.isConnected &&
-      active !== doc.body &&
-      active !== doc.documentElement &&
-      !editable.contains(active)
-    ) {
-      return false;
+  if (shadow && editable.isConnected) {
+    let host: Element | null = shadow.host;
+    while (host) {
+      const hostRoot = host.getRootNode();
+      if (hostRoot.nodeType !== 11) {
+        const docActive = doc.activeElement;
+        return !docActive || idleDocument(docActive) || docActive === host;
+      }
+      const parentShadow = hostRoot as ShadowRoot;
+      const parentActive = parentShadow.activeElement;
+      if (parentActive && parentActive !== host) return false;
+      ({ host } = parentShadow);
     }
   }
-
   return true;
 }
 
@@ -435,34 +431,30 @@ export function writeEditableDOMSelection(
   const isCollapsedTarget =
     anchorNode === focusNode && anchorOffset === focusOffset;
   let liveCollapsed: boolean | undefined;
-
-  if (
-    isCollapsedTarget &&
-    !options?.resetRanges &&
-    tree.nodeType !== 11 &&
-    domSel.rangeCount === 1 &&
-    typeof domSel.getRangeAt === 'function'
-  ) {
-    const liveRange = domSel.getRangeAt(0);
-    liveCollapsed = liveRange.collapsed;
+  if (!options?.resetRanges && domSel.rangeCount === 1) {
+    let matches: boolean;
     if (
-      liveCollapsed &&
-      liveRange.startContainer === anchorNode &&
-      liveRange.startOffset === anchorOffset
+      isCollapsedTarget &&
+      tree.nodeType !== 11 &&
+      typeof domSel.getRangeAt === 'function'
     ) {
+      const liveRange = domSel.getRangeAt(0);
+      liveCollapsed = liveRange.collapsed;
+      matches =
+        liveCollapsed &&
+        liveRange.startContainer === anchorNode &&
+        liveRange.startOffset === anchorOffset;
+    } else {
+      matches =
+        domSel.anchorNode === anchorNode &&
+        domSel.anchorOffset === anchorOffset &&
+        domSel.focusNode === focusNode &&
+        domSel.focusOffset === focusOffset;
+    }
+    if (matches) {
       recordDOMSelection(tree, writtenPoints, 'write');
       return false;
     }
-  } else if (
-    !options?.resetRanges &&
-    domSel.rangeCount === 1 &&
-    domSel.anchorNode === anchorNode &&
-    domSel.anchorOffset === anchorOffset &&
-    domSel.focusNode === focusNode &&
-    domSel.focusOffset === focusOffset
-  ) {
-    recordDOMSelection(tree, writtenPoints, 'write');
-    return false;
   }
 
   if (
@@ -470,7 +462,7 @@ export function writeEditableDOMSelection(
     domSel.rangeCount > 1 ||
     (isCollapsedTarget &&
       typeof domSel.collapse === 'function' &&
-      (liveCollapsed !== undefined ? !liveCollapsed : !domSel.isCollapsed))
+      !(liveCollapsed ?? domSel.isCollapsed))
   ) {
     domSel.removeAllRanges();
   }

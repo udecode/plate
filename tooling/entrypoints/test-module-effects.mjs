@@ -57,6 +57,22 @@ export const testModuleEffects = {
   },
   'packages/platejs/src/docx/import/lib/numbering/importDocxNumbering.spec.ts':
     { reads: ['apps/www/src/__tests__/package-integration/docx/*.docx'] },
+  ...Object.fromEntries(
+    [
+      'compiler',
+      'htmlBrowserBackend.internal',
+      'htmlLimits.internal',
+      'transfer',
+    ].map((module) => [
+      `packages/platejs/src/html/${module}.ts`,
+      {
+        runs: [
+          'packages/platejs/src/dom/html-platform.ts',
+          'packages/platejs/src/html/platform.ts',
+        ],
+      },
+    ])
+  ),
   'packages/platejs/src/html/server/index.ts':
     'loads linkedom from node_modules through createRequire',
   'packages/platejs/src/markdown/lib/internal/markdownPeers.node.internal.ts':

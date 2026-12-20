@@ -1982,7 +1982,7 @@ export function attachUnmountedBoundaryController(
       applyUnmountedTextEdit(sel, 'break', '');
       return;
     }
-    if (ev.key.length === 1) {
+    if (ev.key?.length === 1) {
       // native-override: virtualized viewport-backed selection spans unmounted blocks so model owns text replace
       ev.preventDefault();
       ev.stopImmediatePropagation();

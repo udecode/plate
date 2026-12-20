@@ -1,3 +1,5 @@
+import { sameValue } from '../../core/clone';
+import { countWork } from '../../core/ports';
 import {
   FIELD_KINDS,
   type FieldCondition,
@@ -12,6 +14,43 @@ import {
 } from './fieldTypes';
 
 export { FIELD_KINDS };
+
+export function isAuthoredFormatOnlyPropertyWrite(
+  element: Readonly<Record<string, unknown>>,
+  write: {
+    readonly key: string;
+    readonly type: string;
+    readonly value?: unknown;
+    readonly values?: unknown;
+  },
+  keys: readonly string[]
+): boolean {
+  if (write.key !== 'authored') return false;
+  const allowed = (member: unknown) => {
+    if (!member || typeof member !== 'object') return false;
+    const mark = member as { kind?: string; key?: string };
+    return (
+      mark.kind === 'format' &&
+      typeof mark.key === 'string' &&
+      keys.includes(mark.key)
+    );
+  };
+  if (write.type === 'add' || write.type === 'remove') {
+    return Array.isArray(write.values) && write.values.every(allowed);
+  }
+  if (write.type !== 'set' && write.type !== 'unset') return false;
+  const before = element.authored ?? [];
+  const after =
+    write.type === 'unset' || write.value === undefined ? [] : write.value;
+  return (
+    Array.isArray(before) &&
+    Array.isArray(after) &&
+    sameValue(
+      before.filter((mark) => !allowed(mark)),
+      after.filter((mark) => !allowed(mark))
+    )
+  );
+}
 
 function failInvariant(message: string): never {
   throw new Error(message);
@@ -590,14 +629,12 @@ export const conditionTargets = (
     .map((node) => node.fieldId);
 };
 
-const fieldLinkWork = { judgments: 0, lookups: 0, loopVisits: 0 };
-
 const conditionEdges = (
   condition: FieldCondition | undefined,
   held: Held
 ): readonly ConditionEdge[] =>
   conditionTests(condition).map((test) => {
-    fieldLinkWork.lookups += 1;
+    countWork('field.link.lookups');
 
     return { target: held(test.ref), test };
   });
@@ -624,7 +661,7 @@ export const conditionGraph = (held: Held) => {
 
     if (known !== undefined) return known;
     if (edges(start).every(({ target }) => !target || loopKnown(target))) {
-      fieldLinkWork.loopVisits += 1;
+      countWork('field.link.loopVisits');
       loopById.set(start.fieldId, false);
 
       return false;
@@ -641,7 +678,7 @@ export const conditionGraph = (held: Held) => {
     }> = [];
 
     const visit = (field: FieldElement) => {
-      fieldLinkWork.loopVisits += 1;
+      countWork('field.link.loopVisits');
       const order = { index: orders.size, low: orders.size };
 
       orders.set(field.fieldId, order);
@@ -704,7 +741,7 @@ export const conditionGraph = (held: Held) => {
     targetId: string,
     added: ReadonlySet<string>
   ): boolean => {
-    fieldLinkWork.loopVisits += 1;
+    countWork('field.link.loopVisits');
 
     const seen = new Set<string>();
     const queue: FieldElement[] = [];
@@ -719,7 +756,7 @@ export const conditionGraph = (held: Held) => {
     }
 
     for (const node of queue) {
-      fieldLinkWork.loopVisits += 1;
+      countWork('field.link.loopVisits');
 
       for (const { target } of edges(node)) {
         if (!target) continue;
@@ -778,7 +815,7 @@ const judgmentsOver = (
           ({ target, test }) => !target || conditionProblem(test, target)
         )
       ) {
-        fieldLinkWork.judgments += 1;
+        countWork('field.link.judgments');
         remember(field.fieldId, APPLIES);
 
         return;
@@ -805,7 +842,7 @@ const judgmentsOver = (
         failInvariant('A field was judged with no condition edge.');
       }
 
-      fieldLinkWork.judgments += 1;
+      countWork('field.link.judgments');
       remember(
         frame.field.fieldId,
         foldEdges(
@@ -901,7 +938,7 @@ export const fieldLinks = () => {
                 ({ value }) => value
               );
 
-        fieldLinkWork.judgments += 1;
+        countWork('field.link.judgments');
 
         const link: FieldLink = { ...result, edges, loop: false };
 
@@ -912,15 +949,13 @@ export const fieldLinks = () => {
   };
 };
 
-const fieldNameWork = { walks: 0 };
-
 export type NameIndex = Readonly<{
   byRole: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
   settingConflicts: Map<string, boolean>;
 }>;
 
 export const indexFieldNames = (fields: readonly FieldElement[]): NameIndex => {
-  fieldNameWork.walks += 1;
+  countWork('field.name.walks');
 
   const byRole = new Map<string, Map<string, string[]>>();
 

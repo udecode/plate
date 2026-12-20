@@ -445,13 +445,14 @@ export function writePackageDocs(targetName = 'platejs', { root = ROOT } = {}) {
     writeFileSync(path.join(outDir, out), markdown);
   }
 
-  const registryNames = isPlite
-    ? undefined
-    : new Set(
-        getRegistryContext()
-          .registryItems.filter((item) => item.meta?.registry !== false)
-          .map((item) => item.name)
-      );
+  const registryNames =
+    isPlite || !registryContext
+      ? undefined
+      : new Set(
+          registryContext.registryItems
+            .filter((item) => item.meta?.registry !== false)
+            .map((item) => item.name)
+        );
 
   writeFileSync(
     path.join(outDir, 'llms.txt'),

@@ -721,8 +721,19 @@ export const paginationPageField = Object.freeze({
   initial: (): PageSettings | null => null,
   key: PAGE_SETTINGS_FIELD_KEY,
   persist: Object.freeze({
-    decode: (value: unknown) =>
-      value === null ? null : pageSettingsCodec.decode(value),
+    decode: (value: unknown) => {
+      // Legacy shared registers still carry the v1 envelope in transactions.
+      const settings =
+        value &&
+        typeof value === 'object' &&
+        'version' in value &&
+        value.version === 1 &&
+        'value' in value &&
+        Object.keys(value).length === 2
+          ? value.value
+          : value;
+      return settings === null ? null : pageSettingsCodec.decode(settings);
+    },
     encode: (value: PageSettings | null) =>
       value === null ? null : pageSettingsCodec.encode(value),
     version: 1,

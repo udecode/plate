@@ -975,11 +975,19 @@ VALUES (?, ?, ?, ?, ?)`,
         prefix,
         tokenizer,
       });
-      const docs: readonly WorkspaceQueryIngestDoc[] = Array.isArray(source)
-        ? source
-        : (source as import('../client').Workspace<unknown>)
-            .list()
-            .map((summary) => ({ summary }));
+      const docs: WorkspaceQueryIngestDoc[] = [];
+      if (Array.isArray(source)) {
+        for (const item of source) docs.push(item);
+      } else {
+        const workspace = source as import('../client').Workspace<unknown>;
+        for (const summary of workspace.list()) {
+          const document = await workspace.readDocument(summary.id);
+          docs.push({
+            summary,
+            ...(document ? { document, recordSync: true } : {}),
+          });
+        }
+      }
       const statements: SqliteStatement[] = [
         { sql: `DELETE FROM ${docsTable}` },
         { sql: `DELETE FROM ${recordsTable}` },

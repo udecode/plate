@@ -3,6 +3,7 @@ import {
   type CompiledKit,
   createEditor,
   createKit,
+  createStateStore,
   type Descendant,
   type DocumentValue,
   type Editor,
@@ -10,7 +11,21 @@ import {
   getPluginExtendFns,
   isElementNode,
   isTextNode,
+  type NodeSchema,
 } from '../core';
+import { assertAuthoringKit } from '../core/authoring-kit';
+import { parseContentExpression } from '../core/content-expression';
+import {
+  computeSchemaPropertyId,
+  type SchemaPropertyKey,
+  type SchemaTarget,
+} from '../core/schema-targets';
+
+export {
+  computeSchemaPropertyId,
+  type SchemaPropertyKey,
+  type SchemaTarget,
+} from '../core/schema-targets';
 
 /** Compact intermediate representation summarizing a compiled document's structure. */
 export interface CompiledDocumentIR {
@@ -49,20 +64,6 @@ export function compileDocumentIR(
     version: 1,
   };
 }
-
-/** Predicate tree matching schema elements, groups, or document roots. */
-export type SchemaTarget =
-  | Readonly<{ kind: 'type'; type: string }>
-  | Readonly<{ kind: 'types'; types: readonly string[] }>
-  | Readonly<{ kind: 'group'; group: string }>
-  | Readonly<{ kind: 'root'; root: string }>
-  | Readonly<{ kind: 'parent' | 'not'; target: SchemaTarget }>
-  | Readonly<{ kind: 'and' | 'or'; targets: readonly SchemaTarget[] }>;
-
-/** Exact property name or prefix pattern declared in an editor schema. */
-export type SchemaPropertyKey =
-  | string
-  | Readonly<{ kind?: 'prefix'; prefix: string }>;
 
 // Constrained compiler type projections for `plate generate` materialization
 
@@ -571,73 +572,6 @@ export type CompiledPluginBinding = Readonly<{
 
 // Deterministic hashing & canonical property ID helpers
 
-const FNV_OFFSET_BASIS = 0xcb_f2_9c_e4_84_22_23_25n;
-const FNV_PRIME = 0x1_00_00_00_01_b3n;
-const FNV_MASK = 0xff_ff_ff_ff_ff_ff_ff_ffn;
-
-function fnv1a64Hex(input: string): string {
-  let hash = FNV_OFFSET_BASIS;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= BigInt(input.charCodeAt(i));
-    hash = (hash * FNV_PRIME) & FNV_MASK;
-  }
-  return hash.toString(16).padStart(16, '0');
-}
-
-function canonicalTargetKey(target: SchemaTarget | null | undefined): string {
-  if (!target || typeof target !== 'object') return 'all';
-  switch (target.kind) {
-    case 'type': {
-      return `type:${JSON.stringify(target.type)}`;
-    }
-    case 'types': {
-      return `types:${JSON.stringify([...target.types].sort())}`;
-    }
-    case 'group': {
-      return `group:${JSON.stringify(target.group)}`;
-    }
-    case 'root': {
-      return `root:${JSON.stringify(target.root)}`;
-    }
-    case 'parent': {
-      return `parent(${canonicalTargetKey(target.target)})`;
-    }
-    case 'not': {
-      return `not(${canonicalTargetKey(target.target)})`;
-    }
-    case 'and':
-    case 'or': {
-      return `${target.kind}(${target.targets
-        .map(canonicalTargetKey)
-        .sort()
-        .join(',')})`;
-    }
-    default: {
-      return 'all';
-    }
-  }
-}
-
-/** Computes a stable identifier for a schema property declaration. */
-export function computeSchemaPropertyId(declaration: {
-  readonly key: SchemaPropertyKey;
-  readonly placement: 'element' | 'text';
-  readonly target?: SchemaTarget | null;
-}): string {
-  const selector =
-    typeof declaration.key === 'string'
-      ? `exact:${declaration.key}`
-      : `prefix:${declaration.key.prefix}`;
-  const label =
-    typeof declaration.key === 'string'
-      ? declaration.key
-      : `${declaration.key.prefix}*`;
-  const hash = fnv1a64Hex(
-    `${selector}\u0000${canonicalTargetKey(declaration.target ?? null)}`
-  );
-  return `${declaration.placement}:${label}@${hash}`;
-}
-
 /** Checks whether a value is a nominal or configured Plate plugin descriptor. */
 export function isNominalPluginDescriptor(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false;
@@ -1048,32 +982,12 @@ function compileDefaultPlan(
 
 function compileContentProgram(
   rawContent: unknown,
-  env: ContentCompileEnv
+  env: ContentCompileEnv,
+  node?: NodeSchema
 ): EditorSchemaContractContentProgram {
-  if (typeof rawContent === 'string') {
-    return {
-      allowedElementTypes: [],
-      allowsText: true,
-      allowsUnknownElements: false,
-      defaultPlan: { kind: 'text' },
-      expression: rawContent,
-      max: null,
-      min: 0,
-    };
-  }
-  if (!isRecord(rawContent)) {
-    return {
-      allowedElementTypes: [],
-      allowsText: true,
-      allowsUnknownElements: false,
-      defaultPlan: { kind: 'text' },
-      max: null,
-      min: 0,
-    };
-  }
-
-  const rawPrefix = Array.isArray(rawContent.prefix)
-    ? rawContent.prefix
+  const slots = isRecord(rawContent) ? rawContent.prefix : node?.contentPrefix;
+  const rawPrefix = Array.isArray(slots)
+    ? slots
         .map((slot) => {
           if (!isRecord(slot)) return null;
           const type =
@@ -1095,6 +1009,60 @@ function compileContentProgram(
           } => slot !== null
         )
     : undefined;
+
+  if (typeof rawContent === 'string') {
+    const rule = parseContentExpression(rawContent);
+    const allowed = new Set<string>();
+    if (rule.allowBlocks) {
+      for (const type of env.blockElementTypes) allowed.add(type);
+    }
+    if (rule.allowInline) {
+      for (const type of env.groupsMap.get('inline') ?? []) allowed.add(type);
+    }
+    for (const token of rule.explicitTokens) {
+      if (env.allElementTypes.includes(token)) allowed.add(token);
+      for (const type of env.groupsMap.get(token) ?? []) allowed.add(type);
+    }
+    for (const type of node?.excludedChildren ?? []) allowed.delete(type);
+    const allowedElementTypes = [...allowed].sort();
+    const defaultType =
+      node?.defaultChild ??
+      (allowed.has('paragraph') ? 'paragraph' : undefined);
+    const program = {
+      allowedElementTypes,
+      allowsText: rule.allowText,
+      allowsUnknownElements: false,
+      defaultPlan: compileDefaultPlan(
+        defaultType && allowed.has(defaultType) && !rule.allowText
+          ? { type: defaultType }
+          : undefined,
+        allowedElementTypes,
+        rule.allowText
+      ),
+      expression: rawContent,
+      max: node?.contentMax ?? rule.max ?? null,
+      min:
+        node?.contentMin ??
+        rule.min ??
+        (rawContent.trimEnd().endsWith('+') ? 1 : 0),
+    };
+    if (!rawPrefix?.length) return program;
+    return {
+      ...program,
+      prefix: rawPrefix,
+      remainder: program,
+    };
+  }
+  if (!isRecord(rawContent)) {
+    return {
+      allowedElementTypes: [],
+      allowsText: true,
+      allowsUnknownElements: false,
+      defaultPlan: { kind: 'text' },
+      max: null,
+      min: 0,
+    };
+  }
 
   const compiledRemainder =
     rawPrefix && rawPrefix.length > 0 && rawContent.remainder !== undefined
@@ -1165,9 +1133,14 @@ function buildContractFromPlugins(
     if (
       rawRoot === null ||
       !isRecord(rawRoot) ||
-      typeof rawRoot.min !== 'number' ||
-      !Number.isSafeInteger(rawRoot.min) ||
-      rawRoot.min < 1
+      (!(
+        Array.isArray(rawRoot.prefix) &&
+        rawRoot.prefix.length > 0 &&
+        rawRoot.min === undefined
+      ) &&
+        (typeof rawRoot.min !== 'number' ||
+          !Number.isSafeInteger(rawRoot.min) ||
+          rawRoot.min < 1))
     ) {
       throw new Error(
         'Editor application schema root min must be a positive integer.'
@@ -1181,12 +1154,14 @@ function buildContractFromPlugins(
       ? { schema: schemaConfig }
       : undefined
   );
+  assertAuthoringKit(kit);
   const unknownPolicy: 'preserve' | 'reject' =
     schemaConfig?.unknown === 'reject' ? 'reject' : 'preserve';
 
   // Evaluate each plugin's `.extend(fn)` callback exactly once without activating plugins.
   const compilerEditorStub = {
     api: Object.create(null),
+    getPort: () => undefined,
     id: 'compiler',
     plugin: () => undefined,
     read: Object.create(null),
@@ -1194,44 +1169,27 @@ function buildContractFromPlugins(
   };
   const effectiveSchemas = new Map<string, Record<string, unknown>>();
   for (const entry of kit.pluginsOrdered) {
-    let rawSpecSchema: Record<string, unknown> | null = null;
-    if (typeof entry.handle.spec.schema === 'function') {
-      try {
-        const baseInitialState =
-          typeof entry.handle.spec.initialState === 'function'
-            ? entry.handle.spec.initialState()
-            : isRecord(entry.handle.spec.initialState)
-              ? entry.handle.spec.initialState
-              : {};
-        const optInitialState = isRecord(entry.options?.initialState)
-          ? entry.options.initialState
-          : {};
-        const evaluated = (
-          entry.handle.spec.schema as (ctx: Record<string, unknown>) => unknown
-        )({
-          initialState: { ...baseInitialState, ...optInitialState },
-          options: entry.options ?? {},
-          plugins: {
-            blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
-            inlineContent: () => ({ allowed: { kind: 'inline' } }),
-          },
-        });
-        if (isRecord(evaluated)) {
-          rawSpecSchema = evaluated;
-        }
-      } catch {
-        rawSpecSchema = null;
-      }
-    } else if (isRecord(entry.handle.spec.schema)) {
-      rawSpecSchema = entry.handle.spec.schema;
-    }
-    const mergedSchema: Record<string, unknown> = rawSpecSchema
-      ? { ...rawSpecSchema }
-      : {};
     const extendFns = getPluginExtendFns(entry.handle);
+    const initialState = extendFns.length
+      ? entry.handle.spec.initialState
+      : undefined;
+    const baseInitialState =
+      typeof initialState === 'function' ? initialState() : initialState;
+    const mergedState = {
+      ...(isRecord(baseInitialState) ? baseInitialState : {}),
+      ...(isRecord(entry.options?.initialState)
+        ? entry.options.initialState
+        : {}),
+    };
+    const mergedSchema: Record<string, unknown> = {
+      ...entry.schemaDeclaration,
+    };
+    const store = extendFns.length ? createStateStore(mergedState) : undefined;
     for (const fn of extendFns) {
       const extResult = fn({
         editor: compilerEditorStub,
+        state: store,
+        store,
         options: entry.options,
         plugin: entry.handle,
       });
@@ -1255,27 +1213,39 @@ function buildContractFromPlugins(
     const rawNode = isRecord(entry.handle.spec.node)
       ? (entry.handle.spec.node as Record<string, unknown>)
       : null;
-    if (!rawElement && !rawNode) continue;
-
-    const type =
-      typeof rawElement?.type === 'string'
-        ? rawElement.type
-        : typeof rawNode?.type === 'string'
-          ? rawNode.type
-          : entry.key;
-
-    if (type === 'paragraph' || entry.key === 'paragraph') {
-      hasParagraph = true;
-    }
-    if (!declaredTypes.has(type)) {
+    const declare = (
+      type: string,
+      element: Record<string, unknown> | null,
+      node: Record<string, unknown> | null
+    ) => {
+      if (declaredTypes.has(type)) return;
+      if (type === 'paragraph') hasParagraph = true;
       declaredTypes.add(type);
-      pluginElementType.set(entry.key, type);
+      if (!pluginElementType.has(entry.key)) {
+        pluginElementType.set(entry.key, type);
+      }
       elementDrafts.push({
         pluginName: entry.key,
-        rawElement,
-        rawNode,
+        rawElement: element,
+        rawNode: node,
         type,
       });
+    };
+    if (rawElement || rawNode) {
+      declare(
+        typeof rawElement?.type === 'string'
+          ? rawElement.type
+          : typeof rawNode?.type === 'string'
+            ? rawNode.type
+            : entry.key,
+        rawElement,
+        rawNode
+      );
+    }
+    if (isRecord(effSchema?.elements)) {
+      for (const [type, element] of Object.entries(effSchema.elements)) {
+        if (isRecord(element)) declare(type, element, null);
+      }
     }
   }
 
@@ -1364,7 +1334,9 @@ function buildContractFromPlugins(
       }
     }
     if (typeof rawNode?.group === 'string' && rawNode.group.length > 0) {
-      groupSet.add(rawNode.group);
+      for (const group of rawNode.group.split(/\s+/)) {
+        if (group) groupSet.add(group);
+      }
     }
     const groups = [...groupSet].sort();
     for (const g of groups) {
@@ -1447,7 +1419,13 @@ function buildContractFromPlugins(
         pluginPropertyKey.set(draft.pluginName, propKey);
       }
       const target: SchemaTarget = { kind: 'type', type: draft.type };
-      const descriptor = normalizePropertyDescriptor(rawDesc);
+      const descriptor = normalizePropertyDescriptor(
+        isRecord(rawDesc) &&
+          rawDesc.placement === 'element' &&
+          isRecord(rawDesc.value)
+          ? rawDesc.value
+          : rawDesc
+      );
       const id = computeSchemaPropertyId({
         key: propKey,
         placement: 'element',
@@ -1473,11 +1451,16 @@ function buildContractFromPlugins(
     const effSchema = effectiveSchemas.get(entry.key);
     if (!effSchema) continue;
 
-    if (effSchema.mark !== undefined) {
-      pluginPropertyKey.set(entry.key, entry.key);
-      const descriptor = normalizePropertyDescriptor(effSchema.mark);
+    if (isRecord(effSchema.mark)) {
+      const { mark } = effSchema;
+      const key =
+        typeof mark.key === 'string' && mark.key ? mark.key : entry.key;
+      pluginPropertyKey.set(entry.key, key);
+      const descriptor = normalizePropertyDescriptor(
+        mark.property ?? (mark.kind ? mark : { kind: 'boolean' })
+      );
       const id = computeSchemaPropertyId({
-        key: entry.key,
+        key,
         placement: 'text',
         target: null,
       });
@@ -1485,7 +1468,7 @@ function buildContractFromPlugins(
         descriptor,
         exclusiveGroupIds: [],
         id,
-        key: entry.key,
+        key,
         lifecycle: {},
         owner: entry.key,
         placement: 'text',
@@ -1606,7 +1589,9 @@ function buildContractFromPlugins(
     if (!meta) continue;
     const rawEl = draft.rawElement;
     const { rawNode } = draft;
-    const contentMarksDisabled = rawEl?.contentMarks === false;
+    const contentMarksDisabled =
+      rawEl?.contentMarks === false ||
+      (Array.isArray(rawNode?.marks) && rawNode.marks.length === 0);
 
     const content: EditorSchemaContractContentProgram = meta.isVoid
       ? {
@@ -1617,7 +1602,11 @@ function buildContractFromPlugins(
           max: 1,
           min: 1,
         }
-      : compileContentProgram(rawEl?.content ?? rawNode?.content, compileEnv);
+      : compileContentProgram(
+          rawEl?.content ?? rawNode?.content,
+          compileEnv,
+          kit.schema.nodes.get(draft.type)
+        );
 
     const contentRoots: Array<
       readonly [string, EditorSchemaContractContentRoot]

@@ -5,12 +5,16 @@ import {
   type Descendant,
   type DocumentValue,
   getNodeAt,
-  getPlainText,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
   type Step,
 } from '../core';
+import {
+  inlineRunEnd,
+  isInlineFlowNode,
+  mergeDisjointSpans,
+} from './text-mask';
 import type {
   EditorLensBlockContext,
   LensDefinition,
@@ -38,6 +42,56 @@ export function isRootAllowed(
     return true;
   } catch {
     return false;
+  }
+}
+
+export function findBlockParent(
+  blocks: readonly Descendant[],
+  id: string
+): number {
+  let index = -1;
+  for (const [i, node] of blocks.entries()) {
+    if (node.id !== id || !isElementNode(node)) continue;
+    if (index >= 0) return -1;
+    index = i;
+  }
+  return index;
+}
+
+function relativeStep(step: Step, parent: number): Step | null {
+  switch (step.kind) {
+    case 'recordOp':
+    case 'setMeta':
+    case 'setSelection': {
+      return step;
+    }
+    case undefined:
+    case 'rootOp': {
+      return null;
+    }
+    case 'moveNode': {
+      if (
+        step.fromRoot ||
+        step.toRoot ||
+        step.from[0] !== parent ||
+        step.to[0] !== parent ||
+        step.from.length < 2 ||
+        step.to.length < 2
+      ) {
+        return null;
+      }
+      return { ...step, from: step.from.slice(1), to: step.to.slice(1) };
+    }
+    default: {
+      if (
+        step.root ||
+        step.path[0] !== parent ||
+        (step.path.length === 1 && step.kind !== 'spliceChildren')
+      ) {
+        return null;
+      }
+      return { ...step, path: step.path.slice(1) };
+    }
   }
 }
 
@@ -162,28 +216,102 @@ function safeBlockGuard(
   }
 }
 
-function rangeOverlapsMaskedSpan(
-  definition: LensDefinition<any>,
-  leafText: string,
-  offset: number,
-  deleteLength: number
-): boolean {
-  if (!definition.text?.mask) return false;
-  try {
-    const spans = definition.text.mask(leafText);
-    for (const s of spans) {
-      if (
-        !Number.isFinite(s.start) ||
-        !Number.isFinite(s.end) ||
-        s.end <= s.start
-      ) {
+type TextPosition = {
+  readonly path: readonly number[];
+  readonly offset: number;
+  readonly gap?: boolean;
+};
+
+function collectRuns(
+  blocks: readonly Descendant[],
+  index: number,
+  range?: TextPosition,
+  rootCount?: number
+) {
+  const block = blocks[index];
+  type Run = { text: string; offset?: number };
+  const runs: Run[] = [];
+  const collect = (
+    nodes: readonly Descendant[],
+    depth: number,
+    inline?: Run,
+    start = 0,
+    end = nodes.length
+  ) => {
+    let run = inline;
+    for (let i = start; i <= end; i++) {
+      const onPath = range && depth >= 0 && range.path[depth] === i;
+      const target = onPath && depth === range.path.length - 1;
+      if (target && range.gap) {
+        if (!run) {
+          run = { text: '' };
+          runs.push(run);
+        }
+        run.offset = run.text.length;
+      }
+      if (i === end) break;
+      const node = nodes[i];
+      const next = onPath ? depth + 1 : -1;
+      if (!isTextNode(node) && !isInlineFlowNode(node)) {
+        collect(node.children, next);
+        run = inline;
         continue;
       }
-      if (deleteLength > 0) {
-        const delEnd = offset + deleteLength;
-        if (offset < s.end && delEnd > s.start) return true;
-      } else if (offset >= s.start && offset < s.end) {
-        return true;
+      if (!run) {
+        run = { text: '' };
+        runs.push(run);
+      }
+      if (target) run.offset = run.text.length + range.offset;
+      if (isTextNode(node)) run.text += node.text;
+      else collect(node.children, next, run);
+    }
+  };
+
+  if (
+    rootCount === undefined &&
+    isElementNode(block) &&
+    !isInlineFlowNode(block)
+  ) {
+    collect(block.children, 1);
+  } else {
+    let start = index;
+    while (start > 0 && isInlineFlowNode(blocks[start - 1])) start -= 1;
+    collect(
+      blocks,
+      0,
+      undefined,
+      start,
+      inlineRunEnd(blocks, index + (rootCount ?? 0))
+    );
+  }
+  return runs;
+}
+
+function overlapsSpan(
+  span: { start: number; end: number },
+  offset: number,
+  deleteLength: number
+) {
+  return deleteLength > 0
+    ? offset < span.end && offset + deleteLength > span.start
+    : offset >= span.start && offset <= span.end;
+}
+
+function rangeOverlapsMaskedSpan(
+  definition: LensDefinition<any>,
+  blocks: readonly Descendant[],
+  index: number,
+  range?: TextPosition & { readonly deleteLength: number }
+): boolean {
+  const mask = definition.text?.mask;
+  if (!mask || !blocks[index]) return false;
+  try {
+    for (const { text, offset } of collectRuns(blocks, index, range)) {
+      if (range && offset === undefined) continue;
+      const spans = mergeDisjointSpans(mask(text), text.length, '');
+      for (const span of spans) {
+        if (!range || offset === undefined) return true;
+        if (overlapsSpan(span, offset, range.deleteLength)) return true;
       }
     }
     return false;
@@ -191,20 +319,103 @@ function rangeOverlapsMaskedSpan(
     return true;
   }
 }
+
+function changesMaskedSpans(
+  definition: LensDefinition<any>,
+  before: readonly Descendant[],
+  after: readonly Descendant[],
+  step: Extract<Step, { kind: 'spliceText' | 'spliceChildren' }>
+): boolean {
+  const mask = definition.text?.mask;
+  if (!mask) return false;
+  const root = step.kind === 'spliceChildren' && step.path.length === 0;
+  const index = root ? step.index : step.path[0];
+  const range =
+    step.kind === 'spliceText'
+      ? step
+      : { path: [...step.path, step.index], offset: 0, gap: true };
+
+  const read = (
+    blocks: readonly Descendant[],
+    count: number,
+    position?: TextPosition
+  ) => {
+    const runs = collectRuns(blocks, index, position, root ? count : undefined);
+    let length = 0;
+    let offset: number | undefined;
+    const spans = [];
+    for (const run of runs) {
+      if (run.offset !== undefined) offset = length + run.offset;
+      for (const span of mergeDisjointSpans(
+        mask(run.text),
+        run.text.length,
+        definition.text?.replacement ?? '[REDACTED]'
+      )) {
+        if (
+          !root &&
+          run.offset !== undefined &&
+          overlapsSpan(span, run.offset, step.removed.length)
+        ) {
+          return null;
+        }
+        spans.push({
+          start: length + span.start,
+          end: length + span.end,
+          replacement: span.replacement,
+        });
+      }
+      length += run.text.length;
+    }
+    return { length, offset, spans };
+  };
+  try {
+    const prev = read(before, step.removed.length, range);
+    if (!prev || prev.offset === undefined) return true;
+    if (
+      prev.spans.length &&
+      !root &&
+      step.kind === 'spliceChildren' &&
+      (step.removed.length > 0 ||
+        step.insert.length === 0 ||
+        step.insert.some(
+          (node) => !isTextNode(node) || blockHasMaskedText(definition, node)
+        ))
+    ) {
+      return true;
+    }
+    const next = read(after, step.insert.length);
+    if (!next || prev.spans.length !== next.spans.length) return true;
+    if (!prev.spans.length) return false;
+    const { offset } = prev;
+    const removed = root
+      ? collectRuns(step.removed, 0, undefined, step.removed.length).reduce(
+          (length, run) => length + run.text.length,
+          0
+        )
+      : 0;
+    const delta = next.length - prev.length;
+    return prev.spans.some((span, i) => {
+      if (root && overlapsSpan(span, offset, removed)) {
+        return true;
+      }
+      const shift = span.start >= offset ? delta : 0;
+      const mapped = next.spans[i];
+      return (
+        span.start + shift !== mapped.start ||
+        span.end + shift !== mapped.end ||
+        span.replacement !== mapped.replacement
+      );
+    });
+  } catch {
+    return true;
+  }
+}
+
 export function blockHasMaskedText(
   definition: LensDefinition<any>,
   block: Descendant | undefined
 ): boolean {
-  if (!definition.text?.mask || !block) return false;
-  try {
-    const spans = definition.text.mask(getPlainText([block]));
-    return spans.some(
-      (s) =>
-        Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start
-    );
-  } catch {
-    return true;
-  }
+  return !!block && rangeOverlapsMaskedSpan(definition, [block], 0);
 }
 
 function checkStepRootAccess(
@@ -337,7 +548,7 @@ function checkRecordStep(
             reason: `lens-suggestion-block-hidden:${lensName}`,
           };
         }
-        if (blockHasMaskedText(definition, blocks[blockIdx])) {
+        if (rangeOverlapsMaskedSpan(definition, blocks, blockIdx)) {
           const leaf = getNodeAt(blocks, sug.path as readonly number[]);
           const delLen =
             sug.kind === 'delete' && typeof sug.text === 'string'
@@ -348,7 +559,11 @@ function checkRecordStep(
             isTextNode(leaf) &&
             typeof sug.offset === 'number' &&
             Number.isFinite(sug.offset) &&
-            !rangeOverlapsMaskedSpan(definition, leaf.text, sug.offset, delLen);
+            !rangeOverlapsMaskedSpan(definition, blocks, blockIdx, {
+              deleteLength: delLen,
+              offset: sug.offset,
+              path: sug.path,
+            });
           if (!safeNonOverlapping) {
             return {
               allow: false,
@@ -524,7 +739,6 @@ export function evaluateLensWriteAdmission(params: {
   const blocksReadOnly = blocksSpec?.readOnly === true;
   const effectiveCanRemove =
     blocksSpec?.canRemove ?? blocksSpec?.writable ?? undefined;
-  const effectiveCanInsert = blocksSpec?.canInsert;
   const effectiveWritable = blocksSpec?.writable;
   const isFilteredWithoutGuards = (
     blocks: readonly Descendant[],
@@ -538,12 +752,69 @@ export function evaluateLensWriteAdmission(params: {
         projectNodes(blocks, rName).length !== blocks.length));
 
   let curDoc: DocumentValue = draft.before;
-  const prepareDoc = (doc: DocumentValue): unknown =>
-    typeof definition.prepare === 'function'
-      ? definition.prepare(doc)
-      : undefined;
+  let { steps } = draft;
+  let prepareDoc = (doc: DocumentValue): unknown => definition.prepare?.(doc);
+  if (blocksSpec?.hoist !== undefined) {
+    const index = findBlockParent(curDoc.children, blocksSpec.hoist);
+    const parent = curDoc.children[index];
+    const denied = {
+      allow: false,
+      reason: `lens-outside-subtree:${lensName}`,
+    } as const;
+    if (
+      !parent ||
+      !isElementNode(parent) ||
+      isPathHiddenByElementsWhere(
+        definition,
+        curDoc.children,
+        [index],
+        'main',
+        definition.prepare?.(curDoc)
+      )
+    ) {
+      return denied;
+    }
+    const scoped: Step[] = [];
+    for (const step of steps) {
+      const inner = relativeStep(step, index);
+      if (!inner) return denied;
+      scoped.push(inner);
+    }
+    steps = scoped;
+    if (definition.prepare) {
+      // Predicates see the same enclosing document as the read projection.
+      prepareDoc = (doc) => {
+        const children = [...draft.before.children];
+        children[index] = { ...parent, children: doc.children };
+        return definition.prepare?.({ ...doc, children });
+      };
+    }
+    curDoc = { ...curDoc, children: parent.children };
+  }
 
-  for (const step of draft.steps) {
+  const canInsertBlocks = (
+    doc: DocumentValue,
+    root: string | undefined,
+    index: number,
+    count: number
+  ) => {
+    if (!count || (!definition.blocks && !definition.elements?.where)) {
+      return true;
+    }
+    const blocks = getRootBlocksByOptRoot(doc, root);
+    const name = root ?? 'main';
+    const selected = blocksSpec?.canInsert
+      ? null
+      : computeSelectedIndices(definition, blocks, name, prepareDoc(doc));
+    const guard = blocksSpec?.canInsert ?? effectiveWritable;
+    for (let i = index; i < index + count; i++) {
+      if (selected && !selected.has(i)) return false;
+      if (!safeBlockGuard(guard, blocks[i], name)) return false;
+    }
+    return true;
+  };
+
+  for (const step of steps) {
     if (step.kind === 'setSelection') continue;
 
     const preparedCur = prepareDoc(curDoc);
@@ -629,12 +900,6 @@ export function evaluateLensWriteAdmission(params: {
       }
       if (step.op === 'create') {
         for (const inserted of nextBlocks) {
-          if (!safeBlockGuard(effectiveCanInsert, inserted, step.root)) {
-            return {
-              allow: false,
-              reason: `lens-block-insert-denied:${lensName}`,
-            };
-          }
           if (blockHasMaskedText(definition, inserted)) {
             return {
               allow: false,
@@ -647,6 +912,12 @@ export function evaluateLensWriteAdmission(params: {
         curDoc = applyStep(curDoc, step);
       } catch {
         return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
+      }
+      if (
+        step.op === 'create' &&
+        !canInsertBlocks(curDoc, step.root, 0, nextBlocks.length)
+      ) {
+        return { allow: false, reason: `lens-block-insert-denied:${lensName}` };
       }
       continue;
     }
@@ -674,7 +945,16 @@ export function evaluateLensWriteAdmission(params: {
       ) {
         return { allow: false, reason: `lens-filtered-write:${lensName}` };
       }
-      if (fromSel && typeof fromIdx === 'number' && !fromSel.has(fromIdx)) {
+      if (
+        (fromSel && !fromSel.has(fromIdx)) ||
+        isPathHiddenByElementsWhere(
+          definition,
+          fromBlocks,
+          step.from,
+          fromName,
+          preparedCur
+        )
+      ) {
         return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
       }
       if (blockHasMaskedText(definition, movedRootBlock)) {
@@ -693,15 +973,18 @@ export function evaluateLensWriteAdmission(params: {
       }
 
       if (step.to.length > 1) {
-        const rawDestIdx = step.to[0];
-        const origDestIdx =
-          typeof rawDestIdx === 'number' &&
+        // Move destinations are indexed after the source has been removed.
+        const parent = step.to.slice(0, -1);
+        const depth = step.from.length - 1;
+        if (
           fromName === toName &&
-          step.from.length === 1 &&
-          typeof fromIdx === 'number' &&
-          fromIdx <= rawDestIdx
-            ? rawDestIdx + 1
-            : rawDestIdx;
+          depth < parent.length &&
+          step.from.slice(0, depth).every((idx, i) => parent[i] === idx) &&
+          step.from[depth] <= parent[depth]
+        ) {
+          parent[depth] += 1;
+        }
+        const origDestIdx = parent[0];
         const destBlock =
           typeof origDestIdx === 'number' ? toBlocks[origDestIdx] : undefined;
         const toSel = computeSelectedIndices(
@@ -711,9 +994,14 @@ export function evaluateLensWriteAdmission(params: {
           preparedCur
         );
         if (
-          toSel &&
-          typeof origDestIdx === 'number' &&
-          !toSel.has(origDestIdx)
+          (toSel && !toSel.has(origDestIdx)) ||
+          isPathHiddenByElementsWhere(
+            definition,
+            toBlocks,
+            parent,
+            toName,
+            preparedCur
+          )
         ) {
           return {
             allow: false,
@@ -760,8 +1048,20 @@ export function evaluateLensWriteAdmission(params: {
       const destBlocks = getRootBlocksByOptRoot(nextDoc, toOpt);
       const destAfter = destBlocks[step.to[0]];
       if (
+        definition.elements?.where &&
+        isPathHiddenByElementsWhere(
+          definition,
+          destBlocks,
+          step.to,
+          toName,
+          prepareDoc(nextDoc)
+        )
+      ) {
+        return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
+      }
+      if (
         step.to.length === 1 &&
-        !safeBlockGuard(effectiveCanInsert, destAfter, toName)
+        !canInsertBlocks(nextDoc, toOpt, step.to[0], 1)
       ) {
         return {
           allow: false,
@@ -822,12 +1122,6 @@ export function evaluateLensWriteAdmission(params: {
         }
       }
       for (const inserted of step.insert) {
-        if (!safeBlockGuard(effectiveCanInsert, inserted, rootName)) {
-          return {
-            allow: false,
-            reason: `lens-block-insert-denied:${lensName}`,
-          };
-        }
         if (blockHasMaskedText(definition, inserted)) {
           return {
             allow: false,
@@ -839,6 +1133,19 @@ export function evaluateLensWriteAdmission(params: {
         curDoc = applyStep(curDoc, step);
       } catch {
         return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
+      }
+      if (!canInsertBlocks(curDoc, optRoot, step.index, step.insert.length)) {
+        return { allow: false, reason: `lens-block-insert-denied:${lensName}` };
+      }
+      if (
+        changesMaskedSpans(
+          definition,
+          beforeBlocks,
+          getRootBlocksByOptRoot(curDoc, optRoot),
+          step
+        )
+      ) {
+        return { allow: false, reason: `lens-masked-block-write:${lensName}` };
       }
       continue;
     }
@@ -883,34 +1190,12 @@ export function evaluateLensWriteAdmission(params: {
         }
       }
     }
-    let allowedMaskedTextSplice = false;
-    if (blockHasMaskedText(definition, targetBefore)) {
-      const safeMaskedTextSplice =
-        (step.kind === 'spliceText' &&
-          (() => {
-            const leaf = getNodeAt(beforeBlocks, step.path);
-            return (
-              leaf !== undefined &&
-              isTextNode(leaf) &&
-              !rangeOverlapsMaskedSpan(
-                definition,
-                leaf.text,
-                step.offset,
-                step.removed.length
-              )
-            );
-          })()) ||
-        (step.kind === 'spliceChildren' &&
-          step.path.length >= 1 &&
-          step.removed.length === 0 &&
-          step.insert.length > 0 &&
-          step.insert.every(
-            (n) => isTextNode(n) && !blockHasMaskedText(definition, n)
-          ));
-      if (!safeMaskedTextSplice) {
-        return { allow: false, reason: `lens-masked-block-write:${lensName}` };
-      }
-      allowedMaskedTextSplice = true;
+    if (
+      step.kind !== 'spliceText' &&
+      step.kind !== 'spliceChildren' &&
+      rangeOverlapsMaskedSpan(definition, beforeBlocks, blockIdx)
+    ) {
+      return { allow: false, reason: `lens-masked-block-write:${lensName}` };
     }
 
     if (step.kind === 'joinNodes' && step.path.length === 1) {
@@ -958,8 +1243,9 @@ export function evaluateLensWriteAdmission(params: {
       typeof blockIdx === 'number' ? afterBlocks[blockIdx] : undefined;
 
     if (
-      blockHasMaskedText(definition, targetAfter) &&
-      !allowedMaskedTextSplice
+      step.kind === 'spliceText' || step.kind === 'spliceChildren'
+        ? changesMaskedSpans(definition, beforeBlocks, afterBlocks, step)
+        : rangeOverlapsMaskedSpan(definition, afterBlocks, blockIdx)
     ) {
       return { allow: false, reason: `lens-masked-block-write:${lensName}` };
     }
@@ -981,7 +1267,7 @@ export function evaluateLensWriteAdmission(params: {
 
     if (step.kind === 'splitNode' && step.path.length === 1) {
       const rightCreated = afterBlocks[blockIdx + 1];
-      if (!safeBlockGuard(effectiveCanInsert, rightCreated, rootName)) {
+      if (!canInsertBlocks(nextDoc, optRoot, blockIdx + 1, 1)) {
         return { allow: false, reason: `lens-block-insert-denied:${lensName}` };
       }
       if (blockHasMaskedText(definition, rightCreated)) {

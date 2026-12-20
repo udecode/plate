@@ -2,8 +2,11 @@ import {
   definePlugin,
   type ElementNode,
   escapeHtmlAttr,
+  escapeHtmlText,
   pluginNodeType,
+  type TextNode,
 } from '../../core';
+import { buildDatabaseExportTable } from './lib/databaseCalc';
 
 type OptionColor =
   | 'blue'
@@ -389,6 +392,30 @@ export const databaseWriteEffect = Object.freeze({
 
 const defaultDatabaseOptions: BaseDatabasePluginOptions = {};
 
+export function renderDatabaseStatic(
+  node: ElementNode | TextNode,
+  snapshot?: DatabaseSnapshot | null
+) {
+  const { databaseId, id, viewId } = node;
+  const resolved =
+    typeof databaseId === 'string'
+      ? databaseId
+      : typeof id === 'string'
+        ? id
+        : '';
+  const attr = `data-database-id="${escapeHtmlAttr(resolved)}"`;
+  if (!snapshot) return `<section ${attr}></section>`;
+
+  const table = buildDatabaseExportTable(
+    snapshot,
+    typeof viewId === 'string' ? viewId : null
+  );
+  const cells = (values: readonly string[], tag: 'td' | 'th') =>
+    values.map((value) => `<${tag}>${escapeHtmlText(value)}</${tag}>`).join('');
+  const rows = table.rows.map((row) => `<tr>${cells(row, 'td')}</tr>`).join('');
+  return `<section ${attr} data-status="ready"><table><caption>${escapeHtmlText(table.title)}</caption><thead><tr>${cells(table.columns, 'th')}</tr></thead><tbody>${rows}</tbody></table></section>`;
+}
+
 /** Headless database block plugin owning the `database` void block schema and state. */
 export const BaseDatabasePlugin = definePlugin({
   __nodeType: pluginNodeType<DatabaseElementNode>(),
@@ -427,19 +454,61 @@ export const BaseDatabasePlugin = definePlugin({
       },
     };
   },
+  formats: ({ schema }) => ({
+    markdown: [
+      { tag: (schema as { type: string }).type },
+      {
+        encode: ({
+          node,
+          pluginState,
+          preserve,
+        }: {
+          node: DatabaseElementNode;
+          pluginState: BaseDatabasePluginState;
+          preserve: (...keys: string[]) => void;
+        }) => {
+          const snapshots = pluginState.exportSnapshots;
+          if (!snapshots || !Object.hasOwn(snapshots, node.databaseId)) {
+            return undefined;
+          }
+          const table = buildDatabaseExportTable(
+            snapshots[node.databaseId],
+            node.viewId
+          );
+          preserve('databaseId', 'viewId');
+          return [
+            {
+              children: [{ type: 'text', value: table.title }],
+              depth: 3,
+              type: 'heading',
+            },
+            {
+              children: [table.columns, ...table.rows].map((row) => ({
+                children: row.map((value) => ({
+                  children: [{ type: 'text', value }],
+                  type: 'tableCell',
+                })),
+                type: 'tableRow',
+              })),
+              type: 'table',
+            },
+          ];
+        },
+        priority: 10,
+      },
+    ],
+  }),
   key: 'database',
-  node: { type: 'database', void: true },
-  options: defaultDatabaseOptions,
-  renderStatic: (node) => {
-    const { databaseId, id } = node as Record<string, unknown>;
-    const resolved =
-      typeof databaseId === 'string'
-        ? databaseId
-        : typeof id === 'string'
-          ? id
-          : '';
-    return `<section data-database-id="${escapeHtmlAttr(resolved)}"></section>`;
+  node: {
+    properties: {
+      databaseId: { kind: 'string' },
+      viewId: { kind: 'string' },
+    },
+    type: 'database',
+    void: true,
   },
+  options: defaultDatabaseOptions,
+  renderStatic: (node) => renderDatabaseStatic(node),
   stateFields: (): BaseDatabasePluginState => ({
     aiAutofill: null,
     exportBaseUrl: null,

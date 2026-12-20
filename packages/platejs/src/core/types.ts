@@ -448,6 +448,11 @@ export type HistoryRecordResult =
 
 /** Extended runtime methods exposed by the history port for effect replay and stack inspection. */
 export interface HistoryReplayExtensions {
+  readonly allowsReplay?: (
+    editor: import('./editor').Editor,
+    direction: 'undo' | 'redo',
+    options?: Readonly<Record<string, unknown>>
+  ) => boolean | 'unavailable';
   readonly getSnapshot?: () => HistoryReadSnapshot;
   readonly pending?: () => 'redo' | 'undo' | null;
   readonly record?: (
@@ -516,10 +521,15 @@ export interface ReadView {
 /** Result returned by beforeCommit hooks allowing or vetoing a commit. */
 export type CommitAdmission =
   | { readonly allow: true }
-  | { readonly allow: false; readonly reason: string };
+  | {
+      readonly allow: false;
+      readonly reason: string;
+      readonly refusal?: unknown;
+    };
 
 /** Pending transaction payload inspected by beforeCommit and prepareCommit hooks. */
 export interface CommitDraft {
+  readonly replaced?: boolean;
   readonly after: DocumentValue;
   readonly before: DocumentValue;
   readonly id?: string;

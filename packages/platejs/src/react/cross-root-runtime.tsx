@@ -11,7 +11,6 @@ import {
   type Descendant,
   DOMHostPort,
   type Editor,
-  type ElementNode,
   HistoryReplayPort,
   isElementNode,
   isTextNode,
@@ -23,7 +22,6 @@ import {
 } from '../core';
 import {
   createCoreEditorView,
-  getEditorViewAuthored,
   reviveEditorView,
   setEditorViewComposing,
 } from '../core/editor-view';
@@ -33,12 +31,11 @@ import {
   isComposingKeyEvent,
   type MountedEditorHandle,
 } from '../dom';
-import { writeDataTransferFragment } from '../dom/input';
 import {
   readDOMSelectionRange,
   writeDOMSelectionRange,
 } from '../dom/selection-writes';
-import { EditorContext } from './context';
+import { EditorContext, getEditorPresentation } from './context';
 import {
   acquireVirtualHideSuppress,
   clampSelectionToRoot,
@@ -69,8 +66,6 @@ import {
   isOwnFocusedEditable,
   LAST_FOCUSED_EDITABLE_BY_ROOT,
   MOUNTED_ROOT_EDITABLES,
-  NESTED_ROOT_VIEW_REFS,
-  NESTED_ROOT_VIEWS_CACHE,
   NODE_SELECTION_FOCUS_BY_EDITABLE,
   notifyRootFocusListeners,
   PENDING_HISTORY_FOCUS_RESTORE,
@@ -104,58 +99,9 @@ registerFocusedContentRootCopyHook(recordFocusedContentRootCopy);
 export {
   createCoreEditorView,
   findChildRootOwnerInEditor,
-  getEditorViewAuthored,
   reviveEditorView,
   setEditorViewComposing,
 };
-
-function getOrCreateNestedRootView(editor: Editor, rootKey: string): Editor {
-  let cache = NESTED_ROOT_VIEWS_CACHE.get(editor);
-  if (!cache) {
-    cache = new Map();
-    NESTED_ROOT_VIEWS_CACHE.set(editor, cache);
-  }
-  let view = cache.get(rootKey);
-  if (!view) {
-    view = createCoreEditorView(editor, { root: rootKey });
-    cache.set(rootKey, view);
-  } else {
-    reviveEditorView(view);
-  }
-  return view;
-}
-
-function retainNestedRootView(editor: Editor, rootKey: string): () => void {
-  let counts = NESTED_ROOT_VIEW_REFS.get(editor);
-  if (!counts) {
-    counts = new Map();
-    NESTED_ROOT_VIEW_REFS.set(editor, counts);
-  }
-  counts.set(rootKey, (counts.get(rootKey) ?? 0) + 1);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    const curCounts = NESTED_ROOT_VIEW_REFS.get(editor);
-    if (!curCounts) return;
-    const next = (curCounts.get(rootKey) ?? 1) - 1;
-    if (next > 0) {
-      curCounts.set(rootKey, next);
-      return;
-    }
-    curCounts.delete(rootKey);
-    const cache = NESTED_ROOT_VIEWS_CACHE.get(editor);
-    const view = cache?.get(rootKey);
-    cache?.delete(rootKey);
-    if (view) {
-      try {
-        view.destroy();
-      } catch {
-        // ignore already-destroyed view
-      }
-    }
-  };
-}
 
 function collectBlockTextClientRects(blockEl: HTMLElement): DOMRect[] {
   const doc = blockEl.ownerDocument;
@@ -536,10 +482,17 @@ export function NestedContentRootSlot({
   readonly slotName: string;
 }): React.ReactElement {
   const rootView = useMemo(
-    () => getOrCreateNestedRootView(editor, rootKey),
-    [editor, rootKey]
+    () =>
+      createCoreEditorView(editor, {
+        root: rootKey,
+        readOnly: rootOpts?.readOnly,
+      }),
+    [editor, rootKey, rootOpts?.readOnly]
   );
-  useEffect(() => retainNestedRootView(editor, rootKey), [editor, rootKey]);
+  useEffect(() => {
+    reviveEditorView(rootView);
+    return () => rootView.destroy();
+  }, [rootView]);
   const editableRef = useRef<HTMLDivElement | null>(null);
   const [mountSeq, setMountSeq] = useState(0);
   const handleMounted = useCallback((h: MountedEditorHandle | null) => {
@@ -637,6 +590,11 @@ export function NestedContentRootSlot({
         : {}),
       'data-editor-content-root-owner-root': ownerRoot ?? 'main',
       'data-editor-content-root-slot': slotName,
+      onMouseDown: (event: React.MouseEvent) => {
+        if (event.target === event.currentTarget && !event.defaultPrevented) {
+          getEditorPresentation(rootView)?.markNestedUsed(rootView, true);
+        }
+      },
       key: `slot-${slotName}`,
       suppressContentEditableWarning: true,
     },
@@ -1346,11 +1304,21 @@ export function attachCrossRootController(
           const ownerBlockIdx = startEp.owner.ownerPath[0] ?? 0;
           const childRootKey = startEp.owner.childRoot;
           const childEnd = tx.points.end([], childRootKey);
+          let landing = startEp.point;
           if (childEnd && comparePoints(startEp.point, childEnd) < 0) {
-            tx.text.delete({
-              at: { anchor: startEp.point, focus: childEnd },
+            txEditor.update.slice.delete({
+              at: {
+                anchor: startEp.point,
+                focus: childEnd,
+                kind: 'text',
+                root: childRootKey,
+              },
               root: childRootKey,
             });
+            const caret = tx.selection();
+            if (caret?.kind === 'text' && caret.root === childRootKey) {
+              landing = caret.anchor;
+            }
           }
           const nextStart = tx.points.start([ownerBlockIdx + 1], outerRootNorm);
           if (nextStart && comparePoints(nextStart, endEp.point) < 0) {
@@ -1361,15 +1329,15 @@ export function attachCrossRootController(
           }
           if (insertStr.length > 0) {
             tx.insertText(
-              startEp.point.path,
-              startEp.point.offset,
+              landing.path,
+              landing.offset,
               insertStr,
               childRootKey
             );
           }
           const caretAfter: Point = {
-            offset: startEp.point.offset + insertStr.length,
-            path: startEp.point.path,
+            offset: landing.offset + insertStr.length,
+            path: landing.path,
             root: childRootKey,
           };
           tx.setSelection({
@@ -1535,6 +1503,11 @@ export function attachCrossRootController(
       txMeta ?? { origin: 'input:crossRootReplace' }
     );
     writeProjectedViewSelection(editor, null);
+    if (txMeta?.origin === 'input:crossRootEnter') {
+      txEditor
+        .update({ merge: true, origin: txMeta.origin })
+        .break.insert({ root: targetFocusRootKey });
+    }
     const focusEl = getMountedRootEditable(
       editor,
       targetFocusRootKey,
@@ -2046,6 +2019,21 @@ export function attachCrossRootController(
       };
     };
 
+  const writeProjectedClipboard = (
+    data: DataTransfer,
+    selection: ProjectedViewSelection
+  ) => {
+    const text = extractCrossRootViewSelectionText(selection);
+    const content = text.split('\n').map((line) => ({
+      children: [{ text: line }],
+      type: 'paragraph',
+    }));
+    editor.api.dom.clipboard.writeSlice(data, {
+      formats: { 'text/plain': text },
+      slice: { content, openEnd: 1, openStart: 1 },
+    });
+  };
+
   const onCrossRootCopy = (rawEv: Event) => {
     if (rawEv.defaultPrevented || !isEventOwnedByThisEditable(rawEv.target)) {
       return;
@@ -2062,42 +2050,8 @@ export function attachCrossRootController(
     ev.preventDefault();
     const dt = ev.clipboardData;
     if (dt) {
-      if (selectAllVs) {
-        const domClip = (
-          editor as unknown as {
-            readonly api?: {
-              readonly dom?: {
-                readonly clipboard?: {
-                  readonly writeSelection?: (
-                    dataTransfer?: Pick<DataTransfer, 'setData'>
-                  ) => unknown;
-                };
-              };
-            };
-          }
-        ).api?.dom?.clipboard;
-        if (typeof domClip?.writeSelection === 'function') {
-          domClip.writeSelection(dt);
-        } else {
-          dt.setData('text/plain', extractCrossRootViewSelectionText(activeVs));
-        }
-      } else {
-        const text = extractCrossRootViewSelectionText(activeVs);
-        const lines = text.split('\n');
-        const content: ElementNode[] = lines.map((line) => ({
-          children: [{ text: line }],
-          type: 'paragraph',
-        }));
-        writeDataTransferFragment(editor, dt, {
-          content,
-          toJSON: () => ({
-            content,
-            openEnd: 1,
-            openStart: 1,
-          }),
-        });
-        dt.setData('text/plain', text);
-      }
+      if (selectAllVs) editor.api.dom.clipboard.writeSelection(dt);
+      else writeProjectedClipboard(dt, activeVs);
     }
     queueMicrotask(() => {
       if (getContractDisposed()) return;
@@ -2130,26 +2084,7 @@ export function attachCrossRootController(
     ev.preventDefault();
     const dt = ev.clipboardData;
     if (selectAllVs) {
-      if (dt) {
-        const domClip = (
-          editor as unknown as {
-            readonly api?: {
-              readonly dom?: {
-                readonly clipboard?: {
-                  readonly writeSelection?: (
-                    dataTransfer?: Pick<DataTransfer, 'setData'>
-                  ) => unknown;
-                };
-              };
-            };
-          }
-        ).api?.dom?.clipboard;
-        if (typeof domClip?.writeSelection === 'function') {
-          domClip.writeSelection(dt);
-        } else {
-          dt.setData('text/plain', extractCrossRootViewSelectionText(activeVs));
-        }
-      }
+      if (dt) editor.api.dom.clipboard.writeSelection(dt);
       setModelOwnedSelectAllRoot(editor, null);
       writeProjectedViewSelection(editor, null);
       editor.tx(
@@ -2174,23 +2109,7 @@ export function attachCrossRootController(
       }
       return;
     }
-    if (dt) {
-      const text = extractCrossRootViewSelectionText(activeVs);
-      const lines = text.split('\n');
-      const content: ElementNode[] = lines.map((line) => ({
-        children: [{ text: line }],
-        type: 'paragraph',
-      }));
-      writeDataTransferFragment(editor, dt, {
-        content,
-        toJSON: () => ({
-          content,
-          openEnd: 1,
-          openStart: 1,
-        }),
-      });
-      dt.setData('text/plain', text);
-    }
+    if (dt) writeProjectedClipboard(dt, activeVs);
     replaceCrossRootViewSelection(activeVs, '', { origin: 'input:cut' });
   };
 
@@ -2224,7 +2143,7 @@ export function attachCrossRootController(
     }
     if (!isEventOwnedByThisEditable(rawEv.target)) return;
     const ev = rawEv as KeyboardEvent;
-    if (isComposingKeyEvent(ev)) return;
+    if (!ev.key || isComposingKeyEvent(ev)) return;
     const { key } = ev;
 
     const curVs = readProjectedViewSelection(editor);
@@ -2418,67 +2337,9 @@ export function attachCrossRootController(
         // native-override: split block after replacing cross-root projected selection on Enter via model
         ev.preventDefault();
         ev.stopImmediatePropagation();
-        const [startEp] = curVs.segments.backward
-          ? [curVs.focus, curVs.anchor]
-          : [curVs.anchor, curVs.focus];
-        const splitRoot = startEp.owner
-          ? startEp.owner.childRoot
-          : outerRootNorm;
-        const splitRootKey = splitRoot ?? 'main';
         replaceCrossRootViewSelection(curVs, '', {
           origin: 'input:crossRootEnter',
         });
-        const splitEditor = resolveEditorForRoot(editor, splitRoot);
-        splitEditor.tx(
-          (tx) => {
-            const curSel = tx.selection();
-            const curPath =
-              curSel?.kind === 'text' ? curSel.anchor.path : startEp.point.path;
-            const blockPath = curPath.length >= 2 ? curPath.slice(0, -1) : [0];
-            const nextBlockPath: Path = [
-              ...blockPath.slice(0, -1),
-              (blockPath.at(-1) ?? 0) + 1,
-            ];
-            tx.break.insert({ root: splitRoot });
-            const nextBlockStart = tx.points.start(
-              nextBlockPath,
-              splitRoot
-            ) ?? {
-              offset: 0,
-              path: [...nextBlockPath, 0],
-            };
-            const nextPt: Point =
-              splitRoot !== undefined
-                ? { ...nextBlockStart, root: splitRoot }
-                : nextBlockStart;
-            tx.setSelection({
-              anchor: nextPt,
-              focus: nextPt,
-              kind: 'text',
-              ...(splitRoot !== undefined ? { root: splitRoot } : {}),
-            });
-          },
-          { merge: true, origin: 'input:crossRootEnter' }
-        );
-        const focusEl = getMountedRootEditable(
-          editor,
-          splitRootKey,
-          startEp.owner ?? null
-        );
-        if (focusEl) {
-          if (focusEl.ownerDocument.activeElement !== focusEl) {
-            focusEl.focus({ preventScroll: true });
-          }
-          const latestSel = splitEditor.read.selection();
-          if (latestSel) {
-            writeSelectionToMountedEditable(
-              splitEditor,
-              splitRootKey,
-              focusEl,
-              latestSel
-            );
-          }
-        }
         return;
       }
 
@@ -2705,7 +2566,13 @@ export function attachCrossRootController(
       return;
     }
 
-    const sel = editor.read.selection();
+    const focusedCopy =
+      normViewRoot === undefined ? getFocusedContentRootCopy(editor) : null;
+    const sel =
+      editor.read.selection() ??
+      (focusedCopy?.childRoot
+        ? getMountedRootView(editor, focusedCopy.childRoot)?.read.selection()
+        : null);
     if (!sel || sel.kind !== 'text') return;
     const selRoot = sel.root === 'main' ? undefined : sel.root;
 
@@ -2715,7 +2582,6 @@ export function attachCrossRootController(
     let activeEl: HTMLElement = el;
     if (selRoot !== normViewRoot) {
       if (normViewRoot === undefined && selRoot !== undefined) {
-        const focusedCopy = getFocusedContentRootCopy(editor);
         const childEl = getPreferredMountedRootEditable(
           editor,
           selRoot,
@@ -4086,7 +3952,12 @@ export function attachCrossRootController(
     const curVs = readProjectedViewSelection(editor);
     if (!curVs || curVs.viewportBacked) return;
     const ev = rawEv as InputEvent;
-    if (ev.inputType !== 'insertText' && !ev.inputType.startsWith('delete')) {
+    const enter = ev.inputType === 'insertParagraph';
+    if (
+      !enter &&
+      ev.inputType !== 'insertText' &&
+      !ev.inputType.startsWith('delete')
+    ) {
       return;
     }
     const insertStr =
@@ -4096,7 +3967,11 @@ export function attachCrossRootController(
     // native-override: replace cross-root projected view selection on beforeinput through model transaction
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    replaceCrossRootViewSelection(curVs, insertStr);
+    replaceCrossRootViewSelection(
+      curVs,
+      insertStr,
+      enter ? { origin: 'input:crossRootEnter' } : undefined
+    );
   };
 
   const onContentRootOwnerChromeMouseDown = (rawEv: Event) => {
@@ -4248,10 +4123,14 @@ export function attachCrossRootController(
 
   const handleCrossRootCommit = (
     commit: Commit,
-    selNow: ReturnType<Editor['read']['selection']>,
+    localSelection: ReturnType<Editor['read']['selection']>,
     getSavedEditableSelection: () => Selection | null,
     setSavedEditableSelection: (next: Selection | null) => void
   ) => {
+    // A root-scoped view cannot read the selection that moved to another root.
+    const selNow =
+      localSelection ??
+      (commit.selectionAfter?.kind === 'text' ? commit.selectionAfter : null);
     const commitOrigin = commit.meta?.origin ?? '';
     const isHistoryCommit =
       commitOrigin === 'history:undo' || commitOrigin === 'history:redo';
@@ -4426,10 +4305,8 @@ export function attachCrossRootController(
       }
       if (targetEl && targetEl.isConnected) {
         PENDING_HISTORY_FOCUS_RESTORE.delete(historyModel);
-        const targetEditor = resolveEditorForRoot(
-          editor,
-          targetRootKey === 'main' ? undefined : targetRootKey
-        );
+        const targetEditor =
+          getMountedRootView(editor, targetRootKey) ?? historyModel;
         const applyFocus = () => {
           if (getContractDisposed() || !targetEl.isConnected) return;
           const latestSel = targetEditor.read.selection();
@@ -4498,13 +4375,15 @@ export function attachCrossRootController(
       const activeEl = el.ownerDocument.activeElement;
       const activeIsInteractiveControl = Boolean(
         activeEl instanceof Element &&
-        activeEl.closest('button, input, textarea, select, a, [role="button"]')
+        activeEl.closest(
+          'button, input, textarea, select, a, [role="button"], [role="application"]'
+        )
       );
       const selIsNewlyCreatedRoot = createdRoots.has(selRootKey);
       if (!activeIsInteractiveControl || selIsNewlyCreatedRoot) {
         queueMicrotask(() => {
           if (getContractDisposed()) return;
-          const latestSel = editor.read.selection();
+          const latestSel = historyModel.read.selection();
           if (!latestSel || (latestSel.root ?? 'main') !== selRootKey) {
             return;
           }

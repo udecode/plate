@@ -205,9 +205,23 @@ const getListStart = (
 ) => {
   if (node.listType !== 'numbered') return undefined;
 
+  const unwrap = options.clipboardUnwrapTypes;
+  const document =
+    unwrap?.size && !node.listId
+      ? {
+          ...options.document,
+          children: options.document.children.flatMap((child) =>
+            typeof child.type === 'string' &&
+            unwrap.has(child.type) &&
+            Array.isArray(child.children)
+              ? child.children
+              : [child]
+          ),
+        }
+      : options.document;
   const start =
     getDocumentListOrdinal(
-      options.document,
+      document,
       options.modelLocation(node)?.root ?? 'main',
       node
     ) ??

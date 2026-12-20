@@ -45,6 +45,8 @@ import {
   HistoryPlugin,
   isBoardRootNonWritable,
   isDocumentView,
+  isElementFocused,
+  mountBoardLiveRegion,
   type NodeKey,
   PathApi,
   readAuthoredView,
@@ -617,11 +619,14 @@ export const createBoardView = (
   const boards = editor.plugin(BaseBoardPlugin);
   const shownBoards = mounted.plugin(BaseBoardPlugin);
 
+  let shapesReadOnly = false;
   const viewWritable = () => {
     const authored = readAuthoredView(shapes);
 
     return (
-      !shapes.read.view.isReadOnly() && !(authored && 'preview' in authored)
+      !shapesReadOnly &&
+      !shapes.read.view.isReadOnly() &&
+      !(authored && 'preview' in authored)
     );
   };
 
@@ -645,13 +650,17 @@ export const createBoardView = (
   const takesPictureFiles = () => {
     const image = editor.plugin(BaseBoardImagePlugin);
 
-    return (
-      writable() &&
-      image.installed &&
-      editor.kit.pluginsByKey.has('upload') &&
-      (editor.kit.pluginsByKey.has('img') ||
-        editor.kit.pluginsByKey.has('image'))
-    );
+    if (!writable() || !image.installed) return false;
+    const plugin = editor.kit.pluginsByKey.get(BaseBoardImagePlugin.key);
+    const targets =
+      plugin?.options.targetPlugins ?? plugin?.handle.spec.targetPlugins;
+    const holds = (key: string) =>
+      editor.kit.pluginsByKey.has(key) &&
+      (!Array.isArray(targets) ||
+        targets.some(
+          (target) => (typeof target === 'string' ? target : target.key) === key
+        ));
+    return holds('upload') && (holds('image') || holds('img'));
   };
 
   let state: BoardViewState = {
@@ -1604,6 +1613,7 @@ export const createBoardView = (
     camera.attach(host, node);
 
     const unmountPointerStyle = mountPointerStyle(host);
+    const unmountRegion = mountBoardLiveRegion(host.ownerDocument);
     const Observer =
       host.ownerDocument.defaultView?.ResizeObserver ??
       globalThis.ResizeObserver;
@@ -1660,6 +1670,7 @@ export const createBoardView = (
       camera.detach();
       textFit.detach();
       unmountPointerStyle();
+      unmountRegion();
       resizeObserver?.disconnect();
       host.removeEventListener('wheel', camera.onWheel);
       host.ownerDocument.removeEventListener(
@@ -1721,13 +1732,57 @@ export const createBoardView = (
       return key ? index.arrowPathOf(key) : undefined;
     },
     arrowType: types.arrow,
+    setShapesReadOnly: (next: boolean) => {
+      if (next === shapesReadOnly) return;
+      shapesReadOnly = next;
+      if (next) {
+        gestures?.refuseWrites();
+        landing.cancel();
+        cancelInteraction();
+      }
+      showSelection();
+    },
+    focusAfterReplay: () => {
+      const { current } = focusTarget;
+      if (!current || !isElementFocused(current)) return;
+      const selection = editor.read.selection();
+      if (!selection) return;
+      let page = parentEditable();
+      if (!page) return;
+      for (;;) {
+        const outer: HTMLElement | null | undefined =
+          page.parentElement?.closest<HTMLElement>('[data-editor="true"]');
+        if (!outer) break;
+        page = outer;
+      }
+      const name = selection.root ?? 'main';
+      const target =
+        page.dataset.editorRoot === name
+          ? page
+          : Array.from(
+              page.querySelectorAll<HTMLElement>('[data-editor="true"]')
+            ).find((el) => el.dataset.editorRoot === name);
+      if (!target) return;
+      const restore =
+        selection.kind === 'node' && selection.mode === 'object'
+          ? target
+              .closest('[data-board]')
+              ?.querySelector<HTMLElement>(':scope > [data-board-focus]')
+          : target;
+      restore?.focus({ preventScroll: true });
+    },
     attach,
     connect: () => {
       connected = true;
       let schema = editor.read.schema.identity();
       let wasWritable = writable();
       const unsubscribe = editor.subscribeCommit((commitEvent) => {
-        if (!commitHasSnapshot(commitEvent)) return;
+        if (
+          !commitHasSnapshot(commitEvent) &&
+          editor.read.schema.identity() === schema
+        ) {
+          return;
+        }
         commits += 1;
         const reshaped = commitReshaped(commitEvent);
         const nextSchema = editor.read.schema.identity();
@@ -1782,6 +1837,9 @@ export const createBoardView = (
             return;
           }
 
+          if (!commitEvent.steps.length && index.hasUnmountedHeights()) {
+            follow();
+          }
           const nodes = shownView.read.children();
           const stale = new Map<string, null>();
           const confirmIds: string[] = [];
@@ -1849,7 +1907,12 @@ export const createBoardView = (
           unsubscribeRootText();
           shownView = createEditorView(mounted, { root });
           unsubscribeRootText = subscribeRootText();
-          if (change === 'authored') index.dropUnmountedHeights();
+          if (change === 'authored') {
+            // A preview switch can detach visible portals before their new refs mount.
+            index.dropUnmountedHeights((key) =>
+              mountedKeys.has(renderedKeyOf.get(key) ?? key)
+            );
+          }
           follow();
           textFit.queueConfirm(textFit.mountedTextIds());
           showSelection();

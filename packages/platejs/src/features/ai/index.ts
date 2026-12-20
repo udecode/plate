@@ -875,7 +875,11 @@ export const AIPlugin = definePlugin({
     }): AIDraftActionResult =>
       decideActiveSuggestion('accept') ?? applyDraft(opts);
 
-    const discardDraft = (_sessionId?: number): AIDraftActionResult => {
+    const isStaleDraft = (sessionId?: number) =>
+      sessionId !== undefined && sessionId !== draftSession?.sessionId;
+
+    const discardDraft = (sessionId?: number): AIDraftActionResult => {
+      if (isStaleDraft(sessionId)) return { status: 'stale' };
       const decided = decideActiveSuggestion('reject');
       if (decided) return decided;
       draftSession = null;
@@ -1062,7 +1066,13 @@ export const AIPlugin = definePlugin({
       discard: discardDraft,
       pushTableCell,
       reject: discardDraft,
-      exportContextMarkdown: () => serializeMarkdown(ed.read.value()),
+      exportContextMarkdown: () => {
+        const result = serializeMarkdown(ed.read.value(), {
+          lossPolicy: 'allow',
+          projection: 'proposed',
+        });
+        return result.ok ? result.data : '';
+      },
       findCommentRange: (input: {
         readonly blockRef?: string;
         readonly content?: string;
@@ -1244,14 +1254,17 @@ export const AIPlugin = definePlugin({
         }
         return null;
       },
-      finish: (_sessionId?: number): AIDraftActionResult => {
+      finish: (sessionId?: number): AIDraftActionResult => {
+        if (isStaleDraft(sessionId)) return { status: 'stale' };
         if (!draftSession) return { status: 'empty' };
         draftSession.finished = true;
+        const { stream } = draftSession;
+        delete draftSession.stream;
         const hasDraft = draftSession.text.length > 0;
         const hasReview = hasDraft || draftSession.hasTableCellEdits;
         let finalNodes: readonly Descendant[] = [];
         if (hasDraft) {
-          const finished = draftSession.stream?.finish();
+          const finished = stream?.finish();
           finalNodes =
             finished && finished.ok
               ? finished.slice.content
@@ -1267,7 +1280,8 @@ export const AIPlugin = definePlugin({
       },
       getPendingProposal: () => state.get('pending'),
       isStreaming: () => state.get('streaming'),
-      set: (text: string, _sessionId?: number): AIDraftActionResult => {
+      set: (text: string, sessionId?: number): AIDraftActionResult => {
+        if (isStaleDraft(sessionId)) return { status: 'stale' };
         if (!draftSession) {
           aiSuggestSeq += 1;
           draftSession = {

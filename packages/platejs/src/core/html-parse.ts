@@ -1,10 +1,14 @@
-import { decodeHtmlEntities, sanitizeUrl } from './html';
+import { decodeHtmlEntities, sanitizeUrl, isUnsafeStyleAttr } from './html';
+import { htmlInlineMarks, canvasWhite } from './html-inline-style';
 import {
+  tagMap,
+  LEAF_MARK_TAGS,
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
   VOID_HTML_TAGS,
 } from './html-scan';
+import { isObj, isString } from './plugin-utils';
 import type { CompiledSchema } from './schema';
 import {
   type Descendant,
@@ -14,38 +18,20 @@ import {
   type TextNode,
 } from './types';
 
-const MARK_TAGS: Readonly<Record<string, string>> = {
-  b: 'bold',
-  code: 'code',
-  em: 'italic',
-  i: 'italic',
-  mark: 'highlight',
-  s: 'strikethrough',
-  strong: 'bold',
-  sub: 'subscript',
-  sup: 'superscript',
-  u: 'underline',
-};
+const MARK_TAGS: Record<string, string> = { b: 'bold', i: 'italic' };
+for (const [key, tag] of LEAF_MARK_TAGS) MARK_TAGS[tag] = key;
 
-const BLOCK_TAG_TO_TYPE: Readonly<Record<string, string>> = {
-  blockquote: 'blockquote',
-  div: 'paragraph',
-  h1: 'h1',
-  h2: 'h2',
-  h3: 'h3',
-  h4: 'h4',
-  h5: 'h5',
-  h6: 'h6',
-  li: 'li',
-  ol: 'numbered-list',
-  p: 'paragraph',
-  pre: 'codeBlock',
-  table: 'table',
-  td: 'td',
-  th: 'th',
-  tr: 'tr',
-  ul: 'bulleted-list',
-};
+const BLOCK_TAG_TO_TYPE = tagMap(
+  'blockquote h1 h2 h3 h4 h5 h6 li table td th tr',
+  {
+    aside: 'callout',
+    div: 'paragraph',
+    ol: 'numbered-list',
+    p: 'paragraph',
+    pre: 'codeBlock',
+    ul: 'bulleted-list',
+  }
+);
 
 const STRUCTURAL_CONTAINER_TAGS = new Set([
   'ol',
@@ -56,8 +42,6 @@ const STRUCTURAL_CONTAINER_TAGS = new Set([
   'tr',
   'ul',
 ]);
-
-const INLINE_ELEMENT_TYPES = new Set(['link']);
 
 const MAX_NESTING_DEPTH = 256;
 const MAX_TABLE_SPAN = 1000;
@@ -94,7 +78,9 @@ function parseStyleDeclarations(style: string): Record<string, string> {
     if (colon <= 0) continue;
     const prop = decl.slice(0, colon).trim().toLowerCase();
     const val = decl.slice(colon + 1).trim();
-    if (prop && val) map[prop] = val;
+    if (prop && val && !isUnsafeStyleAttr(decl)) {
+      map[prop] = val.replace(/\s*!important$/i, '');
+    }
   }
   return map;
 }
@@ -131,65 +117,40 @@ function matchesSingleHtmlRule(
   attrs: Readonly<Record<string, string>>,
   styleMap: Readonly<Record<string, string>>
 ): boolean {
-  if (typeof rule.tag === 'string' && rule.tag.toLowerCase() !== tag) {
+  if (isString(rule.tag) && rule.tag.toLowerCase() !== tag) {
     return false;
   }
-  if (
-    Array.isArray(rule.tags) &&
-    !rule.tags.some((t) => typeof t === 'string' && t.toLowerCase() === tag)
-  ) {
-    return false;
-  }
-  if (
-    Array.isArray(rule.nodeNames) &&
-    !rule.nodeNames.some(
-      (n) => typeof n === 'string' && n.toLowerCase() === tag
-    )
-  ) {
-    return false;
-  }
-  if (
-    rule.attributes &&
-    typeof rule.attributes === 'object' &&
-    !Array.isArray(rule.attributes)
-  ) {
-    for (const [attrKey, expected] of Object.entries(
-      rule.attributes as Record<string, unknown>
-    )) {
-      const lower = attrKey.toLowerCase();
-      const has = Object.hasOwn(attrs, lower);
-      if (expected === true) {
-        if (!has) return false;
-      } else if (expected === false) {
-        if (has) return false;
-      } else if (typeof expected === 'string') {
-        if (!has || attrs[lower] !== expected) return false;
-      } else if (expected instanceof RegExp) {
-        if (!has || !expected.test(attrs[lower])) return false;
-      } else if (
-        Array.isArray(expected) &&
-        (!has || !expected.includes(attrs[lower]))
-      ) {
-        return false;
-      }
+  for (const names of [rule.tags, rule.nodeNames]) {
+    if (
+      Array.isArray(names) &&
+      !names.some((name) => isString(name) && name.toLowerCase() === tag)
+    ) {
+      return false;
     }
   }
-  const styleRule = rule.styles ?? rule.style;
-  if (styleRule && typeof styleRule === 'object' && !Array.isArray(styleRule)) {
-    for (const [propKey, expected] of Object.entries(
-      styleRule as Record<string, unknown>
-    )) {
-      const cssProp = propKey
-        .replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
-        .toLowerCase();
-      const val = styleMap[cssProp];
-      if (expected === true) {
-        if (!val) return false;
-      } else if (expected === false) {
-        if (val) return false;
-      } else if (typeof expected === 'string') {
-        if (val !== expected) return false;
-      } else if (expected instanceof RegExp && (!val || !expected.test(val))) {
+  for (const style of [false, true]) {
+    const properties = style ? (rule.styles ?? rule.style) : rule.attributes;
+    if (!isObj(properties) || Array.isArray(properties)) {
+      continue;
+    }
+    for (const [key, expected] of Object.entries(properties)) {
+      const prop = (
+        style ? key.replace(/[A-Z]/g, (c) => `-${c}`) : key
+      ).toLowerCase();
+      const value = style ? styleMap[prop] : attrs[prop];
+      const has = style ? !!value : Object.hasOwn(attrs, prop);
+      if (typeof expected === 'boolean' && expected !== has) return false;
+      if (isString(expected) && ((!style && !has) || value !== expected)) {
+        return false;
+      }
+      if (expected instanceof RegExp && (!has || !expected.test(value))) {
+        return false;
+      }
+      if (
+        !style &&
+        Array.isArray(expected) &&
+        (!has || !expected.includes(value))
+      ) {
         return false;
       }
     }
@@ -197,7 +158,7 @@ function matchesSingleHtmlRule(
   if (Array.isArray(rule.classes) && rule.classes.length > 0) {
     const classSet = new Set((attrs.class ?? '').split(/\s+/).filter(Boolean));
     for (const cls of rule.classes) {
-      if (typeof cls === 'string' && !classSet.has(cls)) return false;
+      if (isString(cls) && !classSet.has(cls)) return false;
     }
   }
   return true;
@@ -209,75 +170,16 @@ function matchesHtmlCodec(
   attrs: Readonly<Record<string, string>>,
   styleMap: Readonly<Record<string, string>>
 ): boolean {
-  if (Array.isArray(codec.match)) {
-    return codec.match.some(
-      (rule) =>
-        Boolean(rule) &&
-        typeof rule === 'object' &&
-        matchesSingleHtmlRule(rule, tag, attrs, styleMap)
-    );
+  const { match } = codec;
+  if (!isObj(match)) {
+    return isString(codec.tag) && codec.tag.toLowerCase() === tag;
   }
-  if (codec.match && typeof codec.match === 'object') {
-    return matchesSingleHtmlRule(
-      codec.match as Record<string, unknown>,
-      tag,
-      attrs,
-      styleMap
-    );
-  }
-  if (typeof codec.tag === 'string') {
-    return codec.tag.toLowerCase() === tag;
-  }
-  return false;
-}
-
-function extractInlineStyleMarkEntries(
-  style: string,
-  knownMarkKeys?: ReadonlySet<string>
-): Array<readonly [string, unknown]> {
-  const entries: Array<readonly [string, unknown]> = [];
-  if (/font-weight\s*:\s*(?:bold|[6-9]\d\d)/i.test(style)) {
-    entries.push(['bold', true]);
-  }
-  if (/font-style\s*:\s*italic/i.test(style)) {
-    entries.push(['italic', true]);
-  }
-  if (/text-decoration[^;]*underline/i.test(style)) {
-    entries.push(['underline', true]);
-  }
-  if (/text-decoration[^;]*line-through/i.test(style)) {
-    entries.push(['strikethrough', true]);
-  }
-  if (knownMarkKeys && knownMarkKeys.size > 0) {
-    const styleMap = parseStyleDeclarations(style);
-    if (knownMarkKeys.has('fontSize') && styleMap['font-size']) {
-      entries.push(['fontSize', styleMap['font-size']]);
-    }
-    if (knownMarkKeys.has('color') && styleMap.color) {
-      entries.push(['color', styleMap.color]);
-    }
-    if (knownMarkKeys.has('backgroundColor') && styleMap['background-color']) {
-      entries.push(['backgroundColor', styleMap['background-color']]);
-    }
-    if (knownMarkKeys.has('fontFamily') && styleMap['font-family']) {
-      entries.push(['fontFamily', styleMap['font-family']]);
-    }
-  }
-  return entries;
-}
-
-function isInlineContentNode(
-  node: Descendant,
-  inlineElementTypes?: ReadonlySet<string>,
-  schema?: CompiledSchema
-): boolean {
-  return (
-    isTextNode(node) ||
-    INLINE_ELEMENT_TYPES.has(node.type) ||
-    Boolean(inlineElementTypes?.has(node.type)) ||
-    Boolean(schema?.isInline(node.type))
+  return (Array.isArray(match) ? match : [match]).some(
+    (rule) => isObj(rule) && matchesSingleHtmlRule(rule, tag, attrs, styleMap)
   );
 }
+
+type InlineCheck = (node: Descendant) => boolean;
 
 function isWhitespaceOnlyText(node: Descendant): boolean {
   return isTextNode(node) && /^\s+$/.test(node.text);
@@ -289,8 +191,7 @@ function isWhitespaceOnlyText(node: Descendant): boolean {
  */
 function flattenWrapperParagraphs(
   nodes: Descendant[],
-  inlineElementTypes?: ReadonlySet<string>,
-  schema?: CompiledSchema
+  isInlineContentNode: InlineCheck
 ): Descendant[] {
   const out: Descendant[] = [];
   for (const node of nodes) {
@@ -300,33 +201,36 @@ function flattenWrapperParagraphs(
     }
     const normalizedChildren = flattenWrapperParagraphs(
       node.children as Descendant[],
-      inlineElementTypes,
-      schema
+      isInlineContentNode
     );
+    if (
+      node.type === 'callout' &&
+      normalizedChildren.length &&
+      isTextNode(normalizedChildren[0])
+    ) {
+      const first = normalizedChildren[0];
+      const icon = first.text.match(/^(\p{Extended_Pictographic}\uFE0F?)\s+/u);
+      if (icon) {
+        normalizedChildren[0] = {
+          ...first,
+          text: first.text.slice(icon[0].length),
+        };
+      }
+      out.push({
+        ...node,
+        ...(icon ? { icon: icon[1] } : {}),
+        children: [{ type: 'paragraph', children: normalizedChildren }],
+      });
+      continue;
+    }
     const hasBlockChild = normalizedChildren.some(
-      (c) => !isInlineContentNode(c, inlineElementTypes, schema)
+      (c) => !isInlineContentNode(c)
     );
     if (
       (node.type === 'paragraph' || node.type === '__div__') &&
       hasBlockChild
     ) {
-      let inlineRun: Descendant[] = [];
-      const flushInlineRun = () => {
-        if (inlineRun.length === 0) return;
-        if (!inlineRun.every(isWhitespaceOnlyText)) {
-          out.push({ children: inlineRun, type: 'paragraph' });
-        }
-        inlineRun = [];
-      };
-      for (const child of normalizedChildren) {
-        if (isInlineContentNode(child, inlineElementTypes, schema)) {
-          inlineRun.push(child);
-        } else {
-          flushInlineRun();
-          out.push(child);
-        }
-      }
-      flushInlineRun();
+      groupBlocks(normalizedChildren, out, isInlineContentNode, false);
     } else if (node.type === '__div__') {
       out.push({ ...node, children: normalizedChildren, type: 'paragraph' });
     } else {
@@ -341,83 +245,52 @@ function flattenWrapperParagraphs(
  * orphan `tr` in `table`, orphan `li` in `bulleted-list`, and inline/text runs
  * in `paragraph` so DOM insertion into `<div contenteditable>` never drops tags.
  */
-function normalizeTopLevelBlocks(
+function groupBlocks(
   nodes: Descendant[],
-  inlineElementTypes?: ReadonlySet<string>,
-  schema?: CompiledSchema
-): Descendant[] {
-  const out: Descendant[] = [];
-  let inlineRun: Descendant[] = [];
-  let cellRun: ElementNode[] = [];
-  let rowRun: ElementNode[] = [];
-  let liRun: ElementNode[] = [];
-
-  const flushInline = () => {
-    if (inlineRun.length === 0) return;
-    if (!inlineRun.every(isWhitespaceOnlyText)) {
-      out.push({ children: inlineRun, type: 'paragraph' });
+  out: Descendant[],
+  isInlineContentNode: InlineCheck,
+  top = true
+) {
+  let type = '';
+  let run: Descendant[] = [];
+  let cells: Descendant[] | undefined;
+  const flush = () => {
+    if (type && (type !== 'paragraph' || !run.every(isWhitespaceOnlyText))) {
+      out.push({ children: run, type });
     }
-    inlineRun = [];
+    run = [];
   };
-
-  const flushCells = () => {
-    if (cellRun.length === 0) return;
-    rowRun.push({ children: cellRun, type: 'tr' });
-    cellRun = [];
-  };
-
-  const flushRows = () => {
-    flushCells();
-    if (rowRun.length === 0) return;
-    out.push({ children: rowRun, type: 'table' });
-    rowRun = [];
-  };
-
-  const flushLis = () => {
-    if (liRun.length === 0) return;
-    out.push({ children: liRun, type: 'bulleted-list' });
-    liRun = [];
-  };
-
   for (const node of nodes) {
-    if (
-      !isElementNode(node) ||
-      isInlineContentNode(node, inlineElementTypes, schema)
-    ) {
-      if (
-        (rowRun.length > 0 || cellRun.length > 0 || liRun.length > 0) &&
-        isWhitespaceOnlyText(node)
-      ) {
-        continue;
-      }
-      flushRows();
-      flushLis();
-      inlineRun.push(node);
+    const inline = (top && !isElementNode(node)) || isInlineContentNode(node);
+    if (inline && type && type !== 'paragraph' && isWhitespaceOnlyText(node)) {
       continue;
     }
-
-    flushInline();
-    if (node.type === 'td' || node.type === 'th') {
-      flushLis();
-      cellRun.push(node);
-    } else if (node.type === 'tr') {
-      flushLis();
-      flushCells();
-      rowRun.push(node);
-    } else if (node.type === 'li') {
-      flushRows();
-      liRun.push(node);
+    const cell = top && !inline && (node.type === 'td' || node.type === 'th');
+    const next = inline
+      ? 'paragraph'
+      : !top
+        ? ''
+        : cell || node.type === 'tr'
+          ? 'table'
+          : node.type === 'li'
+            ? 'bulleted-list'
+            : '';
+    if (type !== next) {
+      flush();
+      type = next;
+    }
+    if (cell) {
+      if (!cells) {
+        cells = [];
+        run.push({ children: cells, type: 'tr' });
+      }
+      cells.push(node);
     } else {
-      flushRows();
-      flushLis();
-      out.push(node);
+      cells = undefined;
+      (type ? run : out).push(node);
     }
   }
-
-  flushInline();
-  flushRows();
-  flushLis();
-  return out;
+  flush();
 }
 
 const PARSE_SKIP_RAW_TAGS: ReadonlySet<string> = new Set(
@@ -433,13 +306,20 @@ export function compileHtmlToNodes(
   const stack: Array<{
     readonly node: ElementNode;
     readonly tag: string;
+    readonly shade?: string;
+    readonly figure?: {
+      provider?: string;
+      sourceUrl?: string;
+      width?: number | string;
+    };
+    readonly marks?: Record<string, unknown>;
   }> = [{ node: root, tag: '__root__' }];
 
   const markCodecs: Array<readonly [string, HtmlCodecDescriptor]> = [];
   const elementCodecs: Array<readonly [string, HtmlCodecDescriptor]> = [];
   if (options?.htmlCodecs) {
     for (const [key, raw] of options.htmlCodecs) {
-      if (!raw || typeof raw !== 'object') continue;
+      if (!isObj(raw)) continue;
       const desc = raw as HtmlCodecDescriptor;
       if (
         typeof desc.decode !== 'function' &&
@@ -447,11 +327,10 @@ export function compileHtmlToNodes(
       ) {
         continue;
       }
-      if (desc.__isMark) {
-        markCodecs.push([desc.__key ?? key, desc]);
-      } else {
-        elementCodecs.push([desc.__key ?? key, desc]);
-      }
+      (desc.__isMark ? markCodecs : elementCodecs).push([
+        desc.__key ?? key,
+        desc,
+      ]);
     }
   }
   const knownMarkKeys = options?.knownMarkKeys;
@@ -461,6 +340,8 @@ export function compileHtmlToNodes(
   const allowImages = options?.allowImages !== false;
   const isInlineType = (type: string): boolean =>
     Boolean(inlineElementTypes?.has(type)) || schema?.isInline(type) === true;
+  const isInlineContentNode: InlineCheck = (node) =>
+    isTextNode(node) || node.type === 'link' || isInlineType(node.type);
   const isVoidType = (type: string): boolean =>
     Boolean(voidElementTypes?.has(type)) || schema?.isVoid(type) === true;
   const isVoidCodecTarget = (
@@ -477,31 +358,58 @@ export function compileHtmlToNodes(
     );
   };
 
-  const activeMarks: Record<string, unknown> = {};
-  const markStack: string[] = [];
-  const markTagAppliedStack: Array<string | null> = [];
-  const spanFrameKinds: Array<'element' | 'style'> = [];
-  const spanStyleMarksStack: Array<{
-    readonly appleSpace?: {
-      childCount: number;
-      leaf: TextNode | null;
-      parent: ElementNode;
-      parentChildIndex: number;
-    };
-    readonly entries: Array<{
-      readonly hadPrev: boolean;
-      readonly key: string;
-      readonly prev: unknown;
-      readonly pushed?: boolean;
-    }>;
+  let activeMarks: Record<string, unknown> = {};
+  const docs = /id=["']docs-internal-guid/i.test(html);
+  const inlineStack: Array<{
+    marks: Record<string, unknown>;
+    computed: number;
   }> = [];
+  const applyInlineStyle = (
+    tag: string,
+    attrs: Readonly<Record<string, string>>,
+    semantic?: string
+  ) => {
+    const top = current();
+    const heading = /^h[1-6]$/.test(top.tag)
+      ? knownMarkKeys?.has('heading')
+        ? Number(top.tag.slice(1))
+        : -1
+      : 0;
+    const inherited = inlineStack.at(-1)?.computed ?? (heading ? 700 : 400);
+    const css = parseStyleDeclarations(attrs.style ?? '');
+    const { marks, computed } = htmlInlineMarks(
+      activeMarks,
+      tag,
+      semantic,
+      css,
+      knownMarkKeys ?? new Set(),
+      {
+        docs,
+        heading,
+        inherited,
+        clipboard: true,
+        tab: attrs.class === 'Apple-tab-span',
+        shaded: !!top?.shade,
+      }
+    );
+    inlineStack.push({ marks: activeMarks, computed });
+    activeMarks = marks;
+  };
+  const popInlineStyle = () => {
+    activeMarks = inlineStack.pop()?.marks ?? activeMarks;
+  };
+  const spans: Array<
+    | 'element'
+    | {
+        parent: ElementNode;
+        index: number;
+        leaf?: TextNode;
+      }
+    | null
+  > = [];
   const codecMarkFrameStack: Array<{
-    readonly entries: Array<{
-      readonly hadPrev: boolean;
-      readonly key: string;
-      readonly prev: unknown;
-    }>;
-    readonly tag: string;
+    tag: string;
+    previous: Map<string, unknown>;
   }> = [];
   let iframeDepth = 0;
   let mediaDepth = 0;
@@ -509,36 +417,17 @@ export function compileHtmlToNodes(
   let voidCodecTag: string | null = null;
   let collapseNextLeadingSpace = false;
   let activeMediaTag: 'audio' | 'video' | null = null;
-  let activeMediaPushed = false;
-  const figureMetaByNode = new WeakMap<
-    ElementNode,
-    {
-      readonly provider?: string;
-      readonly sourceUrl?: string;
-      readonly width?: number | string;
-    }
-  >();
-
-  const restoreMarkEntries = (
-    entries: ReadonlyArray<{
-      readonly hadPrev: boolean;
-      readonly key: string;
-      readonly prev: unknown;
-    }>
-  ) => {
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      const entry = entries[i];
-      if (entry.hadPrev) activeMarks[entry.key] = entry.prev;
-      else delete activeMarks[entry.key];
-    }
+  const appendMedia = (type: string, rawAttrs: string) => {
+    const { src } = parseHtmlAttrs(rawAttrs);
+    const url = src && sanitizeUrl(src);
+    if (url) append({ children: [{ text: '' }], type, url });
+    return url;
   };
-
   const pushText = (raw: string) => {
     if (iframeDepth > 0 || mediaDepth > 0 || voidCodecDepth > 0) return;
     let text = decodeHtmlEntities(raw);
     if (text.length === 0) return;
-    const top = stack.at(-1);
-    if (!top) return;
+    const top = current();
     if (collapseNextLeadingSpace) {
       collapseNextLeadingSpace = false;
       const prev = top.node.children.at(-1);
@@ -551,26 +440,74 @@ export function compileHtmlToNodes(
       if (STRUCTURAL_CONTAINER_TAGS.has(top.tag)) return;
       if (top.tag === '__root__') {
         const prev = top.node.children.at(-1);
-        if (!prev || !isInlineContentNode(prev, inlineElementTypes, schema)) {
+        if (!prev || !isInlineContentNode(prev)) {
           return;
         }
       }
     }
     if (top.node.type === '__skip__') return;
-    const leaf: TextNode = { ...activeMarks, text };
+    const leaf: TextNode = { ...top.marks, ...activeMarks, text };
     const children = top.node.children as Descendant[];
     const parentChildIndex = children.length;
     children.push(leaf);
-    const activeSpan = spanStyleMarksStack.at(-1);
-    if (activeSpan?.appleSpace && activeSpan.appleSpace.parent === top.node) {
-      activeSpan.appleSpace.childCount += 1;
-      if (activeSpan.appleSpace.childCount === 1) {
-        activeSpan.appleSpace.leaf = leaf;
-        activeSpan.appleSpace.parentChildIndex = parentChildIndex;
+    const activeSpan = spans.at(-1);
+    if (
+      activeSpan &&
+      activeSpan !== 'element' &&
+      activeSpan.parent === top.node
+    ) {
+      if (activeSpan.leaf) {
+        spans[spans.length - 1] = null;
       } else {
-        activeSpan.appleSpace.leaf = null;
+        activeSpan.leaf = leaf;
+        activeSpan.index = parentChildIndex;
       }
     }
+  };
+
+  const current = () => stack.at(-1) ?? stack[0];
+  const append = (node: Descendant) => {
+    (current().node.children as Descendant[]).push(node);
+  };
+  const closeFrame = (tag: string) => {
+    for (let i = stack.length - 1; i > 0; i--) {
+      if (stack[i].tag === tag) {
+        const frame = stack[i];
+        stack.length = i;
+        return frame;
+      }
+    }
+    return undefined;
+  };
+  const decodeCodecs = (
+    codecs: typeof markCodecs,
+    tag: string,
+    attrs: Record<string, string>,
+    accept: (key: string, decoded: unknown) => boolean | void
+  ) => {
+    const styleMap = attrs.style ? parseStyleDeclarations(attrs.style) : {};
+    let synthEl: Record<string, unknown> | null = null;
+    for (const [key, codec] of codecs) {
+      if (!matchesHtmlCodec(codec, tag, attrs, styleMap)) continue;
+      synthEl ??= createSyntheticElement(tag, attrs, styleMap);
+      let decoded: unknown;
+      try {
+        decoded = codec.decode
+          ? codec.decode({
+              attrs,
+              attributes: attrs,
+              element: synthEl,
+              html,
+              preserve: () => {},
+              tag,
+            })
+          : codec.deserialize?.(synthEl, { html, tag });
+      } catch {
+        decoded = undefined;
+      }
+      if (accept(key, decoded)) return true;
+    }
+    return false;
   };
 
   scanHtmlTokens(html, {
@@ -581,7 +518,7 @@ export function compileHtmlToNodes(
             voidCodecDepth -= 1;
             if (voidCodecDepth === 0) {
               if (tag === 'span') {
-                spanFrameKinds.pop();
+                spans.pop();
               }
               voidCodecTag = null;
             }
@@ -592,577 +529,252 @@ export function compileHtmlToNodes(
         return;
       }
       const isMediaSelfClose = isSelfClose || hasTrailingSlash === true;
-      if (!isClose) {
-        const activeSpan = spanStyleMarksStack.at(-1);
-        if (activeSpan?.appleSpace) {
-          activeSpan.appleSpace.childCount += 1;
-          activeSpan.appleSpace.leaf = null;
-        }
+      if (!isClose && spans.length && spans.at(-1) !== 'element') {
+        spans[spans.length - 1] = null;
       }
       if (tag === 'iframe') {
-        if (isClose) {
-          iframeDepth = Math.max(0, iframeDepth - 1);
-          return;
-        }
-        if (iframeDepth === 0) {
-          const iframeAttrs = parseHtmlAttrs(rawAttrs);
-          const safeSrc = iframeAttrs.src ? sanitizeUrl(iframeAttrs.src) : null;
-          if (safeSrc) {
-            const parentFrame = stack.at(-1);
-            if (parentFrame) {
-              (parentFrame.node.children as Descendant[]).push({
-                children: [{ text: '' }],
-                type: 'mediaEmbed',
-                url: safeSrc,
-              });
-            }
-            if (!isMediaSelfClose) iframeDepth += 1;
-          }
-        } else if (!isMediaSelfClose) {
+        if (isClose) iframeDepth = Math.max(0, iframeDepth - 1);
+        else if (
+          (iframeDepth || appendMedia('mediaEmbed', rawAttrs)) &&
+          !isMediaSelfClose
+        ) {
           iframeDepth += 1;
         }
         return;
       }
-      if (iframeDepth > 0) return;
-
+      if (iframeDepth) return;
       if (tag === 'video' || tag === 'audio') {
-        if (isClose) {
-          mediaDepth = Math.max(0, mediaDepth - 1);
-          if (mediaDepth === 0) {
-            activeMediaTag = null;
-            activeMediaPushed = false;
+        if (isClose) mediaDepth = Math.max(0, mediaDepth - 1);
+        else {
+          if (!mediaDepth) {
+            activeMediaTag = appendMedia(tag, rawAttrs) ? null : tag;
           }
-          return;
-        }
-        if (mediaDepth === 0) {
-          activeMediaTag = tag;
-          activeMediaPushed = false;
-          const mediaAttrs = parseHtmlAttrs(rawAttrs);
-          const safeSrc = mediaAttrs.src ? sanitizeUrl(mediaAttrs.src) : null;
-          if (safeSrc) {
-            const parentFrame = stack.at(-1);
-            if (parentFrame) {
-              (parentFrame.node.children as Descendant[]).push({
-                children: [{ text: '' }],
-                type: tag,
-                url: safeSrc,
-              });
-              activeMediaPushed = true;
-            }
-          }
-        }
-        if (isMediaSelfClose) {
-          if (mediaDepth === 0) {
-            activeMediaTag = null;
-            activeMediaPushed = false;
-          }
-        } else {
-          mediaDepth += 1;
+          if (!isMediaSelfClose) mediaDepth += 1;
         }
         return;
       }
-      if (mediaDepth > 0) {
+      if (mediaDepth) {
         if (
           !isClose &&
           tag === 'source' &&
           mediaDepth === 1 &&
-          activeMediaTag !== null &&
-          !activeMediaPushed
+          activeMediaTag &&
+          appendMedia(activeMediaTag, rawAttrs)
         ) {
-          const sourceAttrs = parseHtmlAttrs(rawAttrs);
-          const safeSrc = sourceAttrs.src ? sanitizeUrl(sourceAttrs.src) : null;
-          if (safeSrc) {
-            const parentFrame = stack.at(-1);
-            if (parentFrame) {
-              (parentFrame.node.children as Descendant[]).push({
-                children: [{ text: '' }],
-                type: activeMediaTag,
-                url: safeSrc,
-              });
-              activeMediaPushed = true;
-            }
-          }
+          activeMediaTag = null;
         }
         return;
       }
 
-      if (
-        isClose &&
-        codecMarkFrameStack.length > 0 &&
-        codecMarkFrameStack.at(-1)?.tag === tag
-      ) {
+      if (isClose && codecMarkFrameStack.at(-1)?.tag === tag) {
         const frame = codecMarkFrameStack.pop();
-        if (frame) restoreMarkEntries(frame.entries);
+        if (frame) {
+          for (const [key, value] of frame.previous) {
+            if (value === undefined) delete activeMarks[key];
+            else activeMarks[key] = value;
+          }
+        }
         return;
       }
 
-      if (!isClose && markCodecs.length > 0) {
-        const attrs = rawAttrs.length > 0 ? parseHtmlAttrs(rawAttrs) : {};
-        const styleMap = attrs.style ? parseStyleDeclarations(attrs.style) : {};
-        const appliedEntries: Array<{
-          readonly hadPrev: boolean;
-          readonly key: string;
-          readonly prev: unknown;
-        }> = [];
-        let synthEl: Record<string, unknown> | null = null;
-        for (const [markKey, codec] of markCodecs) {
-          if (!matchesHtmlCodec(codec, tag, attrs, styleMap)) continue;
-          synthEl ??= createSyntheticElement(tag, attrs, styleMap);
-          let decoded: unknown;
-          try {
-            decoded = codec.decode
-              ? codec.decode({
-                  attrs,
-                  attributes: attrs,
-                  element: synthEl,
-                  html,
-                  preserve: () => {},
-                  tag,
-                })
-              : codec.deserialize?.(synthEl, { html, tag });
-          } catch {
-            decoded = undefined;
+      if (!isClose && markCodecs.length) {
+        const previous = new Map<string, unknown>();
+        decodeCodecs(
+          markCodecs,
+          tag,
+          parseHtmlAttrs(rawAttrs),
+          (key, decoded) => {
+            if (decoded == null || decoded === false) return;
+            if (!previous.has(key)) {
+              previous.set(
+                key,
+                Object.hasOwn(activeMarks, key) ? activeMarks[key] : undefined
+              );
+            }
+            if (!isSelfClose) activeMarks[key] = decoded;
           }
-          if (decoded !== undefined && decoded !== null && decoded !== false) {
-            appliedEntries.push({
-              hadPrev: Object.hasOwn(activeMarks, markKey),
-              key: markKey,
-              prev: activeMarks[markKey],
-            });
-            activeMarks[markKey] = decoded;
-          }
-        }
-        if (appliedEntries.length > 0) {
-          if (!isSelfClose) {
-            codecMarkFrameStack.push({ entries: appliedEntries, tag });
-          } else {
-            restoreMarkEntries(appliedEntries);
-          }
+        );
+        if (previous.size) {
+          if (!isSelfClose) codecMarkFrameStack.push({ tag, previous });
           return;
         }
       }
 
       if (Object.hasOwn(MARK_TAGS, tag)) {
         if (isSelfClose) return;
-        const markName = MARK_TAGS[tag];
-        if (isClose) {
-          const applied = markTagAppliedStack.pop();
-          const targetMark = applied === undefined ? markName : applied;
-          if (targetMark !== null) {
-            const lastIdx = markStack.lastIndexOf(targetMark);
-            if (lastIdx !== -1) markStack.splice(lastIdx, 1);
-            if (!markStack.includes(targetMark)) delete activeMarks[targetMark];
-          }
-        } else {
-          // Ignore Google Docs `<b style="font-weight:normal">` document wrapper
-          if (tag === 'b' && rawAttrs.length > 0) {
-            const bAttrs = parseHtmlAttrs(rawAttrs);
-            if (
-              bAttrs.style &&
-              /font-weight\s*:\s*(?:normal|[1-4]\d\d)\b/i.test(bAttrs.style)
-            ) {
-              markTagAppliedStack.push(null);
-              return;
-            }
-          }
-          // Do not attach inline `code` mark to text inside `<pre><code>` code blocks.
-          if (tag === 'code' && stack.some((f) => f.tag === 'pre')) {
-            markTagAppliedStack.push(null);
-            return;
-          }
-          markTagAppliedStack.push(markName);
-          markStack.push(markName);
-          activeMarks[markName] = true;
+        if (isClose) popInlineStyle();
+        else {
+          const attrs = rawAttrs ? parseHtmlAttrs(rawAttrs) : {};
+          const semantic =
+            tag === 'code' && stack.some((f) => f.tag === 'pre')
+              ? undefined
+              : MARK_TAGS[tag];
+          applyInlineStyle(tag, attrs, semantic);
         }
         return;
       }
 
-      if (!isClose && elementCodecs.length > 0 && tag === 'span') {
-        const spanCodecAttrs =
-          rawAttrs.length > 0 ? parseHtmlAttrs(rawAttrs) : {};
-        const styleMap = spanCodecAttrs.style
-          ? parseStyleDeclarations(spanCodecAttrs.style)
-          : {};
-        let synthEl: Record<string, unknown> | null = null;
-        for (const [elType, codec] of elementCodecs) {
-          if (!matchesHtmlCodec(codec, tag, spanCodecAttrs, styleMap)) continue;
-          synthEl ??= createSyntheticElement(tag, spanCodecAttrs, styleMap);
-          let decoded: unknown;
-          try {
-            decoded = codec.decode
-              ? codec.decode({
-                  attrs: spanCodecAttrs,
-                  attributes: spanCodecAttrs,
-                  element: synthEl,
-                  html,
-                  preserve: () => {},
-                  tag,
-                })
-              : codec.deserialize?.(synthEl, { html, tag });
-          } catch {
-            decoded = undefined;
+      if (isClose && tag !== 'span' && tag !== 'figure') {
+        closeFrame(tag);
+        return;
+      }
+      if (tag === 'br') {
+        pushText('\n');
+        return;
+      }
+      const attrs = isClose ? {} : parseHtmlAttrs(rawAttrs);
+      const canNest = !isSelfClose && stack.length < MAX_NESTING_DEPTH;
+      if (
+        !isClose &&
+        elementCodecs.length &&
+        tag !== 'figure' &&
+        tag !== 'figcaption' &&
+        decodeCodecs(elementCodecs, tag, attrs, (elType, decoded) => {
+          if (!isObj(decoded) || Array.isArray(decoded)) {
+            return false;
           }
-          if (
-            decoded &&
-            typeof decoded === 'object' &&
-            !Array.isArray(decoded)
-          ) {
-            const parentFrame = stack.at(-1);
-            if (!parentFrame) return;
-            collapseNextLeadingSpace = false;
-            const decodedRec = decoded as Record<string, unknown>;
-            const resolvedType =
-              typeof decodedRec.type === 'string' && decodedRec.type.length > 0
-                ? decodedRec.type
-                : elType;
-            const el: ElementNode = {
-              ...decodedRec,
-              children: Array.isArray(decodedRec.children)
-                ? (decodedRec.children as Descendant[])
-                : [],
-              type: resolvedType,
-            };
-            (parentFrame.node.children as Descendant[]).push(el);
-            if (!isSelfClose) {
-              spanFrameKinds.push('element');
-              if (isVoidCodecTarget(resolvedType, decodedRec)) {
-                voidCodecDepth = 1;
-                voidCodecTag = tag;
-              } else if (stack.length < MAX_NESTING_DEPTH) {
-                stack.push({ node: el, tag });
-              }
+          collapseNextLeadingSpace = false;
+          const decodedRec = decoded;
+          const resolvedType =
+            isString(decodedRec.type) && decodedRec.type.length > 0
+              ? decodedRec.type
+              : elType;
+          const el: ElementNode = {
+            ...decodedRec,
+            children: Array.isArray(decodedRec.children)
+              ? (decodedRec.children as Descendant[])
+              : [],
+            type: resolvedType,
+          };
+          append(el);
+          if (!isSelfClose) {
+            if (tag === 'span') spans.push('element');
+            if (isVoidCodecTarget(resolvedType, decodedRec)) {
+              voidCodecDepth = 1;
+              voidCodecTag = tag;
+            } else if (canNest) {
+              stack.push({ node: el, tag });
             }
-            return;
           }
-        }
+          return true;
+        })
+      ) {
+        return;
       }
 
       if (tag === 'span') {
         if (isClose) {
-          const kind = spanFrameKinds.pop();
-          if (kind === 'element') {
-            for (let idx = stack.length - 1; idx >= 1; idx -= 1) {
-              if (stack[idx].tag === 'span') {
-                stack.length = idx;
-                break;
-              }
-            }
+          const space = spans.pop();
+          if (space === 'element') {
+            closeFrame(tag);
             return;
           }
-          const popped = spanStyleMarksStack.pop();
-          if (popped) {
-            if (
-              popped.appleSpace &&
-              popped.appleSpace.childCount === 1 &&
-              popped.appleSpace.leaf?.text === '\u00A0'
-            ) {
-              const { leaf, parent, parentChildIndex } = popped.appleSpace;
-              const children = parent.children as Descendant[];
-              if (children[parentChildIndex] === leaf) {
-                children[parentChildIndex] = { ...leaf, text: ' ' };
-              }
-            }
-            for (let i = popped.entries.length - 1; i >= 0; i -= 1) {
-              const entry = popped.entries[i];
-              if (entry.pushed) {
-                const lastIdx = markStack.lastIndexOf(entry.key);
-                if (lastIdx !== -1) markStack.splice(lastIdx, 1);
-              }
-              if (entry.hadPrev) {
-                activeMarks[entry.key] = entry.prev;
-              } else if (!entry.pushed || !markStack.includes(entry.key)) {
-                delete activeMarks[entry.key];
-              }
+          if (space?.leaf?.text === '\u00A0') {
+            const children = space.parent.children as Descendant[];
+            if (children[space.index] === space.leaf) {
+              children[space.index] = { ...space.leaf, text: ' ' };
             }
           }
+          if (space !== undefined) popInlineStyle();
         } else if (!isSelfClose) {
-          const spanAttrs = parseHtmlAttrs(rawAttrs);
+          const spanAttrs = elementCodecs.length
+            ? parseHtmlAttrs(rawAttrs)
+            : attrs;
           const isAppleSpace = Boolean(
             Object.keys(spanAttrs).length === 0 ||
             (spanAttrs.class &&
               spanAttrs.class.split(/\s+/).includes('Apple-converted-space'))
           );
-          const styleEntries = spanAttrs.style
-            ? extractInlineStyleMarkEntries(spanAttrs.style, knownMarkKeys)
-            : [];
-          const fw =
-            spanAttrs.style && /font-weight/i.test(spanAttrs.style)
-              ? parseStyleDeclarations(spanAttrs.style)['font-weight']
-              : undefined;
-          const clearsBold = Boolean(
-            fw && /^(?:normal|[1-4]\d\d)(?:\s*!important)?$/i.test(fw.trim())
+          applyInlineStyle(tag, spanAttrs);
+          spans.push(
+            isAppleSpace ? { parent: current().node, index: -1 } : null
           );
-          const entries: Array<{
-            readonly hadPrev: boolean;
-            readonly key: string;
-            readonly prev: unknown;
-            readonly pushed?: boolean;
-          }> = [];
-          for (const [markKey, markVal] of styleEntries) {
-            if (clearsBold && markKey === 'bold') continue;
-            const pushed = markVal === true;
-            entries.push({
-              hadPrev: Object.hasOwn(activeMarks, markKey),
-              key: markKey,
-              prev: activeMarks[markKey],
-              pushed,
-            });
-            if (pushed) markStack.push(markKey);
-            activeMarks[markKey] = markVal;
-          }
-          if (clearsBold) {
-            entries.push({
-              hadPrev: Object.hasOwn(activeMarks, 'bold'),
-              key: 'bold',
-              prev: activeMarks.bold,
-              pushed: false,
-            });
-            delete activeMarks.bold;
-          }
-          const parentFrame = stack.at(-1);
-          spanFrameKinds.push('style');
-          spanStyleMarksStack.push({
-            ...(isAppleSpace && parentFrame
-              ? {
-                  appleSpace: {
-                    childCount: 0,
-                    leaf: null,
-                    parent: parentFrame.node,
-                    parentChildIndex: -1,
-                  },
-                }
-              : {}),
-            entries,
-          });
         }
         return;
       }
 
       if (tag === 'figure') {
         if (isClose) {
-          let figIdx = -1;
-          for (let i = stack.length - 1; i >= 0; i -= 1) {
-            if (stack[i].tag === 'figure') {
-              figIdx = i;
-              break;
-            }
-          }
-          if (figIdx > 0) {
-            const figFrame = stack[figIdx];
-            stack.length = figIdx;
-            const parentFrame = stack.at(-1);
-            if (parentFrame) {
-              const figMeta = figureMetaByNode.get(figFrame.node);
-              const figChildren = figFrame.node.children as Descendant[];
-              let imgNode: ElementNode | null = null;
-              let embedNode: ElementNode | null = null;
-              let captionChildren: Descendant[] = [];
-              const otherChildren: Descendant[] = [];
-              for (const child of figChildren) {
+          const figFrame = closeFrame(tag);
+          if (figFrame) {
+            const figMeta = figFrame.figure;
+            let image: ElementNode | undefined;
+            let embed: ElementNode | undefined;
+            let caption: readonly Descendant[] = [];
+            const others: Descendant[] = [];
+            for (const child of figFrame.node.children) {
+              if (isElementNode(child)) {
                 if (
-                  isElementNode(child) &&
-                  (child.type === 'img' || child.type === 'image') &&
-                  !imgNode
+                  !image &&
+                  (child.type === 'img' || child.type === 'image')
                 ) {
-                  imgNode = child;
-                } else if (
-                  isElementNode(child) &&
-                  child.type === 'mediaEmbed' &&
-                  !embedNode
-                ) {
-                  embedNode = child;
-                } else if (
-                  isElementNode(child) &&
-                  child.type === '__figcaption__'
-                ) {
-                  captionChildren = child.children as Descendant[];
-                } else {
-                  otherChildren.push(child);
+                  image = child;
+                  continue;
+                }
+                if (!embed && child.type === 'mediaEmbed') {
+                  embed = child;
+                  continue;
+                }
+                if (child.type === '__figcaption__') {
+                  caption = child.children;
+                  continue;
                 }
               }
-              const targetMedia = imgNode ?? embedNode;
-              if (targetMedia) {
-                const updated: Record<string, unknown> = {
-                  ...targetMedia,
-                  children:
-                    captionChildren.length > 0
-                      ? captionChildren
-                      : [{ text: '' }],
-                };
-                if (
-                  figMeta?.width !== undefined &&
-                  updated.width === undefined
-                ) {
-                  updated.width = figMeta.width;
+              others.push(child);
+            }
+            const media = image ?? embed;
+            if (media) {
+              const updated: ElementNode & Record<string, unknown> = {
+                ...media,
+                children: caption.length ? caption : [{ text: '' }],
+              };
+              if (figMeta?.width !== undefined && updated.width === undefined) {
+                updated.width = figMeta.width;
+              }
+              if (!image && figMeta) {
+                for (const key of ['provider', 'sourceUrl'] as const) {
+                  if (figMeta[key] && updated[key] === undefined) {
+                    updated[key] = figMeta[key];
+                  }
                 }
-                if (
-                  embedNode &&
-                  targetMedia === embedNode &&
-                  figMeta?.provider &&
-                  updated.provider === undefined
-                ) {
-                  updated.provider = figMeta.provider;
-                }
-                if (
-                  embedNode &&
-                  targetMedia === embedNode &&
-                  figMeta?.sourceUrl &&
-                  updated.sourceUrl === undefined
-                ) {
-                  updated.sourceUrl = figMeta.sourceUrl;
-                }
-                (parentFrame.node.children as Descendant[]).push(
-                  updated as unknown as ElementNode
-                );
-              } else {
-                for (const other of otherChildren) {
-                  (parentFrame.node.children as Descendant[]).push(other);
-                }
-                if (captionChildren.length > 0) {
-                  (parentFrame.node.children as Descendant[]).push({
-                    children: captionChildren,
-                    type: 'paragraph',
-                  });
-                }
+              }
+              append(updated);
+            } else {
+              for (const child of others) append(child);
+              if (caption.length) {
+                append({ children: caption, type: 'paragraph' });
               }
             }
           }
           return;
         }
-        const figAttrs = rawAttrs.length > 0 ? parseHtmlAttrs(rawAttrs) : {};
-        const figStyle = figAttrs.style
-          ? parseStyleDeclarations(figAttrs.style)
-          : {};
-        let figWidth: number | string | undefined;
-        if (typeof figStyle.width === 'string') {
-          const rawW = figStyle.width.trim();
-          const pxMatch = /^(\d+(?:\.\d+)?)px$/i.exec(rawW);
-          if (pxMatch) figWidth = Number(pxMatch[1]);
-          else if (/^\d+(?:\.\d+)?%$/.test(rawW)) figWidth = rawW;
-        }
-        const rawSourceUrl = figAttrs['data-editor-html-media-source-url'];
-        const safeSourceUrl = rawSourceUrl ? sanitizeUrl(rawSourceUrl) : null;
+        const width = parseStyleDeclarations(attrs.style ?? '').width?.trim();
+        const source = attrs['data-editor-html-media-source-url'];
         const figNode: ElementNode = { children: [], type: '__figure__' };
-        figureMetaByNode.set(figNode, {
-          ...(figAttrs['data-editor-html-media-provider']
-            ? { provider: figAttrs['data-editor-html-media-provider'] }
-            : {}),
-          ...(safeSourceUrl ? { sourceUrl: safeSourceUrl } : {}),
-          ...(figWidth !== undefined ? { width: figWidth } : {}),
-        });
-        if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
-          stack.push({ node: figNode, tag: 'figure' });
-        }
+        const figure = {
+          provider: attrs['data-editor-html-media-provider'],
+          sourceUrl: (source && sanitizeUrl(source)) || undefined,
+          width:
+            width && /^\d+(?:\.\d+)?px$/i.test(width)
+              ? Number(width.slice(0, -2))
+              : width && /^\d+(?:\.\d+)?%$/.test(width)
+                ? width
+                : undefined,
+        };
+        if (canNest) stack.push({ node: figNode, tag, figure });
         return;
-      }
-
-      if (tag === 'figcaption') {
-        if (isClose) {
-          let capIdx = -1;
-          for (let i = stack.length - 1; i >= 0; i -= 1) {
-            if (stack[i].tag === 'figcaption') {
-              capIdx = i;
-              break;
-            }
-          }
-          if (capIdx > 0) {
-            stack.length = capIdx;
-          }
-          return;
-        }
-        const parentFrame = stack.at(-1);
-        if (!parentFrame) return;
-        const capNode: ElementNode = { children: [], type: '__figcaption__' };
-        (parentFrame.node.children as Descendant[]).push(capNode);
-        if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
-          stack.push({ node: capNode, tag: 'figcaption' });
-        }
-        return;
-      }
-
-      if (isClose) {
-        for (let idx = stack.length - 1; idx >= 1; idx -= 1) {
-          if (stack[idx].tag === tag) {
-            stack.length = idx;
-            break;
-          }
-        }
-        return;
-      }
-
-      if (tag === 'br') {
-        pushText('\n');
-        return;
-      }
-
-      const attrs = parseHtmlAttrs(rawAttrs);
-
-      if (elementCodecs.length > 0) {
-        const styleMap = attrs.style ? parseStyleDeclarations(attrs.style) : {};
-        let synthEl: Record<string, unknown> | null = null;
-        for (const [elType, codec] of elementCodecs) {
-          if (!matchesHtmlCodec(codec, tag, attrs, styleMap)) continue;
-          synthEl ??= createSyntheticElement(tag, attrs, styleMap);
-          let decoded: unknown;
-          try {
-            decoded = codec.decode
-              ? codec.decode({
-                  attrs,
-                  attributes: attrs,
-                  element: synthEl,
-                  html,
-                  preserve: () => {},
-                  tag,
-                })
-              : codec.deserialize?.(synthEl, { html, tag });
-          } catch {
-            decoded = undefined;
-          }
-          if (
-            decoded &&
-            typeof decoded === 'object' &&
-            !Array.isArray(decoded)
-          ) {
-            const parentFrame = stack.at(-1);
-            if (!parentFrame) return;
-            collapseNextLeadingSpace = false;
-            const decodedRec = decoded as Record<string, unknown>;
-            const resolvedType =
-              typeof decodedRec.type === 'string' && decodedRec.type.length > 0
-                ? decodedRec.type
-                : elType;
-            const el: ElementNode = {
-              ...decodedRec,
-              children: Array.isArray(decodedRec.children)
-                ? (decodedRec.children as Descendant[])
-                : [],
-              type: resolvedType,
-            };
-            (parentFrame.node.children as Descendant[]).push(el);
-            if (!isSelfClose) {
-              if (isVoidCodecTarget(resolvedType, decodedRec)) {
-                voidCodecDepth = 1;
-                voidCodecTag = tag;
-              } else if (stack.length < MAX_NESTING_DEPTH) {
-                stack.push({ node: el, tag });
-              }
-            }
-            return;
-          }
-        }
       }
 
       if (tag === 'img') {
         if (!allowImages) {
-          const parentFrame = stack.at(-1);
-          const prev = parentFrame?.node.children.at(-1);
+          const prev = current().node.children.at(-1);
           if (prev && isTextNode(prev) && /[ \t]$/.test(prev.text)) {
             collapseNextLeadingSpace = true;
           }
           return;
         }
         collapseNextLeadingSpace = false;
-        const rawSrc = typeof attrs.src === 'string' ? attrs.src.trim() : '';
+        const rawSrc = isString(attrs.src) ? attrs.src.trim() : '';
         const safeSrc = rawSrc
           ? (sanitizeUrl(rawSrc) ??
             (/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp)(?:;[^,]*)?,/i.test(
@@ -1172,70 +784,46 @@ export function compileHtmlToNodes(
               : null))
           : null;
         if (safeSrc) {
-          const parentFrame = stack.at(-1);
-          if (parentFrame) {
-            const widthNum = Number(attrs.width);
-            const heightNum = Number(attrs.height);
-            (parentFrame.node.children as Descendant[]).push({
-              ...(typeof attrs.alt === 'string' && attrs.alt.length > 0
-                ? { alt: attrs.alt }
-                : {}),
-              children: [{ text: '' }],
-              ...(Number.isFinite(heightNum) && heightNum > 0
-                ? { height: heightNum }
-                : {}),
-              type: 'img',
-              url: safeSrc,
-              ...(Number.isFinite(widthNum) && widthNum > 0
-                ? { width: widthNum }
-                : {}),
-            });
-          }
+          const widthNum = Number(attrs.width);
+          const heightNum = Number(attrs.height);
+          append({
+            ...(isString(attrs.alt) && attrs.alt.length > 0
+              ? { alt: attrs.alt }
+              : {}),
+            children: [{ text: '' }],
+            ...(Number.isFinite(heightNum) && heightNum > 0
+              ? { height: heightNum }
+              : {}),
+            type: 'img',
+            url: safeSrc,
+            ...(Number.isFinite(widthNum) && widthNum > 0
+              ? { width: widthNum }
+              : {}),
+          });
         }
         return;
       }
 
-      if (tag === 'iframe') {
-        const safeSrc = attrs.src ? sanitizeUrl(attrs.src) : null;
-        if (safeSrc) {
-          const parentFrame = stack.at(-1);
-          if (parentFrame) {
-            (parentFrame.node.children as Descendant[]).push({
-              children: [{ text: '' }],
-              type: 'mediaEmbed',
-              url: safeSrc,
-            });
-          }
-        }
-        return;
-      }
-
-      if (tag === 'a') {
-        const safeHref = attrs.href ? sanitizeUrl(attrs.href) : null;
-        const safeTarget =
-          typeof attrs.target === 'string' &&
-          SAFE_LINK_TARGETS.has(attrs.target)
-            ? attrs.target
-            : undefined;
-        const linkEl: ElementNode = {
-          children: [],
-          ...(safeTarget ? { target: safeTarget } : {}),
-          type: 'link',
-          ...(safeHref ? { url: safeHref } : {}),
-        };
-        const parentFrame = stack.at(-1);
-        if (!parentFrame) return;
-        (parentFrame.node.children as Descendant[]).push(linkEl);
-        if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
-          stack.push({ node: linkEl, tag });
-        }
+      if (tag === 'a' || tag === 'figcaption') {
+        const url = tag === 'a' && sanitizeUrl(attrs.href);
+        const el: ElementNode =
+          tag === 'a'
+            ? {
+                children: [],
+                ...(SAFE_LINK_TARGETS.has(attrs.target)
+                  ? { target: attrs.target }
+                  : {}),
+                type: 'link',
+                ...(url ? { url } : {}),
+              }
+            : { children: [], type: '__figcaption__' };
+        append(el);
+        if (canNest) stack.push({ node: el, tag });
         return;
       }
 
       if (tag === 'hr') {
-        const parentFrame = stack.at(-1);
-        if (!parentFrame) return;
-        (parentFrame.node.children as Descendant[]).push({
+        append({
           children: [{ text: '' }],
           type: 'horizontalRule',
         });
@@ -1246,24 +834,66 @@ export function compileHtmlToNodes(
         if (tag === 'p' && stack.at(-1)?.tag === 'p') {
           stack.pop();
         }
-        const parentFrame = stack.at(-1);
-        if (!parentFrame) return;
-        const type = tag === 'div' ? '__div__' : BLOCK_TAG_TO_TYPE[tag];
+        const parentFrame = current();
+        const unsupportedList =
+          docs &&
+          !knownMarkKeys?.has('list') &&
+          ['li', 'ol', 'ul'].includes(tag);
+        const unsupportedTable =
+          docs &&
+          !knownMarkKeys?.has('table') &&
+          ['table', 'tr', 'td', 'th'].includes(tag);
+        const type =
+          (tag === 'aside' && !knownMarkKeys?.has('callout')) ||
+          tag === 'div' ||
+          unsupportedList ||
+          unsupportedTable
+            ? '__div__'
+            : BLOCK_TAG_TO_TYPE[tag];
         const extra: Record<string, unknown> = {};
-        if (tag === 'td' || tag === 'th') {
-          const cs = Number(attrs.colspan);
-          const rs = Number(attrs.rowspan);
-          if (Number.isInteger(cs) && cs > 1) {
-            extra.colSpan = Math.min(MAX_TABLE_SPAN, cs);
-          }
-          if (Number.isInteger(rs) && rs > 1) {
-            extra.rowSpan = Math.min(MAX_TABLE_SPAN, rs);
+        if (knownMarkKeys?.has('bookmark') && attrs['data-bookmark']) {
+          extra.bookmark = attrs['data-bookmark'];
+        }
+        const cell = tag === 'td' || tag === 'th';
+        if (cell) {
+          for (const key of ['colSpan', 'rowSpan']) {
+            const value = Number(attrs[key.toLowerCase()]);
+            if (Number.isInteger(value) && value > 1) {
+              extra[key] = Math.min(MAX_TABLE_SPAN, value);
+            }
           }
         }
+        const css = attrs.style ? parseStyleDeclarations(attrs.style) : {};
+        const bg = css['background-color'];
+        const shade =
+          bg && !canvasWhite(bg) && bg !== 'transparent'
+            ? bg
+            : parentFrame.shade;
+        if (shade && cell && knownMarkKeys?.has('table')) {
+          extra.backgroundColor = shade;
+        }
+        if (shade && tag === 'p' && knownMarkKeys?.has('paragraphShading')) {
+          extra.paragraphShading = shade;
+        }
+        const marks =
+          tag === 'p' && !docs && knownMarkKeys
+            ? htmlInlineMarks({}, tag, undefined, css, knownMarkKeys, {
+                clipboard: true,
+                shaded: !!shade,
+              }).marks
+            : {};
+        if (extra.paragraphShading) delete marks.backgroundColor;
         const el: ElementNode = { children: [], type, ...extra };
-        (parentFrame.node.children as Descendant[]).push(el);
+        append(el);
         if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
-          stack.push({ node: el, tag });
+          stack.push({
+            node: el,
+            tag,
+            marks,
+            ...(shade && (tag === 'p' || knownMarkKeys?.has('table'))
+              ? { shade }
+              : {}),
+          });
         }
       }
     },
@@ -1274,69 +904,35 @@ export function compileHtmlToNodes(
 
   const flattened = flattenWrapperParagraphs(
     root.children as Descendant[],
-    inlineElementTypes,
-    schema
+    isInlineContentNode
   );
-  const normalized = normalizeTopLevelBlocks(
-    flattened,
-    inlineElementTypes,
-    schema
-  );
+  const normalized: Descendant[] = [];
+  groupBlocks(flattened, normalized, isInlineContentNode);
 
-  if (schema || (inlineElementTypes && inlineElementTypes.size > 0)) {
-    const ensureInlineBoundaries = (node: ElementNode): void => {
-      if (isVoidType(node.type)) return;
-      const ch = node.children as Descendant[];
-      for (const c of ch) {
-        if (isElementNode(c)) ensureInlineBoundaries(c);
-      }
-      let hasInline = false;
-      for (const c of ch) {
-        if (isElementNode(c) && isInlineType(c.type)) {
-          hasInline = true;
-          break;
-        }
-      }
-      if (!hasInline) return;
-      const rebuilt: Descendant[] = [];
-      for (let i = 0; i < ch.length; i += 1) {
-        const c = ch[i];
-        if (isElementNode(c) && isInlineType(c.type)) {
-          if (rebuilt.length === 0 || !isTextNode(rebuilt.at(-1))) {
-            rebuilt.push({ text: '' });
-          }
-          rebuilt.push(c);
-          if (i + 1 >= ch.length || !isTextNode(ch[i + 1])) {
-            rebuilt.push({ text: '' });
-          }
-        } else {
-          rebuilt.push(c);
-        }
-      }
-      ch.splice(0, ch.length, ...rebuilt);
-    };
-    for (const top of normalized) {
-      if (isElementNode(top)) ensureInlineBoundaries(top);
+  const finish = (node: Descendant, boundaries: boolean): void => {
+    if (!isElementNode(node)) return;
+    const children = node.children as Descendant[];
+    const check = boundaries && !isVoidType(node.type);
+    for (const child of children) {
+      if (isElementNode(child)) finish(child, check);
     }
-  }
-
-  const workStack: Array<{ node: ElementNode; visited: boolean }> = [];
-  for (const top of normalized) {
-    if (isElementNode(top)) workStack.push({ node: top, visited: false });
-  }
-  while (workStack.length > 0) {
-    const item = workStack.pop();
-    if (!item) break;
-    if (!item.visited) {
-      workStack.push({ node: item.node, visited: true });
-      for (const child of item.node.children) {
-        if (isElementNode(child)) {
-          workStack.push({ node: child, visited: false });
-        }
+    if (!children.length) children.push({ text: '' });
+    else if (check) {
+      let rebuilt: Descendant[] | undefined;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (isElementNode(child) && isInlineType(child.type)) {
+          rebuilt ??= children.slice(0, i);
+          if (!isTextNode(rebuilt.at(-1))) rebuilt.push({ text: '' });
+          rebuilt.push(child);
+          if (!isTextNode(children[i + 1])) rebuilt.push({ text: '' });
+        } else rebuilt?.push(child);
       }
-    } else if (item.node.children.length === 0) {
-      (item.node.children as Descendant[]).push({ text: '' });
+      if (rebuilt) children.splice(0, children.length, ...rebuilt);
     }
+  };
+  for (const node of normalized) {
+    finish(node, !!(schema || inlineElementTypes?.size));
   }
 
   if (normalized.length === 0) {

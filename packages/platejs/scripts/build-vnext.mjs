@@ -31,8 +31,37 @@ export function subpathEntryName(exportKey) {
   return `${exportKey.slice(2)}/index`;
 }
 
+export const PLATFORM_SOURCE_MAP = {
+  'dom/html-platform': 'dom/html-platform.ts',
+  'html/htmlAstBackend.internal': 'html/htmlAstBackend.internal.ts',
+  'html/htmlBrowserBackend.internal': 'html/htmlBrowserBackend.internal.ts',
+  'html/platform': 'html/platform.ts',
+};
+
+// Separate entry points keep shell helpers out of the editor's shared chunks.
+const shellModules = [
+  'subpaths/react/shortcuts',
+  'subpaths/root/document-envelope.internal',
+  'subpaths/workspace/document-store',
+  'subpaths/workspace/home-hub',
+  'subpaths/workspace/panel-layout',
+  'subpaths/workspace/react/default-template',
+  'subpaths/workspace/react/panel-layout',
+  'subpaths/workspace/react/sidebar-tree',
+  'subpaths/workspace/session-mode',
+  'subpaths/workspace/sidebar-tree',
+];
+
 async function buildLiveVnext() {
-  const entryPoints = {};
+  const entryPoints = Object.fromEntries(
+    Object.entries(PLATFORM_SOURCE_MAP).map(([name, file]) => [
+      name,
+      resolve(PLATE_SRC_DIR, file),
+    ])
+  );
+  for (const name of shellModules) {
+    entryPoints[name] = resolve(PLATE_SRC_DIR, `${name}.ts`);
+  }
   for (const [key, rel] of Object.entries(SUBPATH_SOURCE_MAP)) {
     const abs = resolve(PLATE_SRC_DIR, rel);
     if (!existsSync(abs)) {
@@ -65,10 +94,15 @@ async function buildLiveVnext() {
   mkdirSync(STAGE_DIST_DIR, { recursive: true });
 
   await esbuild.build({
+    // Let the consumer select the HTML host when bundling the published package.
+    alias: {
+      '#html-backend-source': '#html-backend',
+      '#html-platform-source': '#html-platform',
+    },
     bundle: true,
     chunkNames: 'chunks/[name]-[hash]',
     entryPoints,
-    external: ['node:*', ...externalPkgs],
+    external: ['#html-backend', '#html-platform', 'node:*', ...externalPkgs],
     format: 'esm',
     jsx: 'automatic',
     loader: {

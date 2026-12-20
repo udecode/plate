@@ -1,5 +1,8 @@
 import {
-  cloneValue,
+  AuthoredPolicyPort,
+  pathEquals,
+  isTextNode,
+  type NodeSelectionType,
   definePlugin,
   type Descendant,
   type Editor,
@@ -13,6 +16,8 @@ import {
   pluginNodeType,
   type Transaction,
 } from '../../core';
+import { flattenNestedGroups } from '../../core/flatten-nested-groups';
+import { ParagraphPlugin } from '../basic';
 
 /** Element node representing a single column inside a column group. */
 export interface ColumnItemElement extends ElementNode {
@@ -36,7 +41,7 @@ export interface BaseColumnPluginOptions {
 
 /** Options for inserting, updating, or toggling column groups. */
 export interface ColumnMutationOptions {
-  readonly at?: ElementNode | NodeKey | Path | string;
+  readonly at?: ElementNode | NodeKey | Path | string | NodeSelectionType;
   readonly columns?: number;
   readonly count?: number;
   readonly side?: 'after' | 'before';
@@ -54,404 +59,346 @@ export interface ResizeColumnsOptions {
 
 const defaultColumnOptions: BaseColumnPluginOptions = {};
 
-function createEmptyColumn(width: number): ColumnItemElement {
+const validWidth = (width: number) => Number.isFinite(width) && width > 0;
+const widthProps = (width: number) => (width === 1 ? {} : { width });
+
+function createEmptyColumn(width = 1): ColumnItemElement {
   return {
     children: [{ children: [{ text: '' }], type: 'paragraph' }],
     type: 'column',
-    width,
+    ...widthProps(width),
   };
 }
 
-function resolveEqualWidths(count: number): number[] {
-  const safeCount = Math.max(1, Math.floor(count));
-  const base = Math.round((100 / safeCount) * 100) / 100;
-  return Array.from({ length: safeCount }, () => base);
+function resolveWidths(options?: ColumnMutationOptions) {
+  const count =
+    options?.columns ?? options?.count ?? options?.widths?.length ?? 2;
+  if (!Number.isSafeInteger(count) || count < 2 || count > 0xff_ff_ff_ff) {
+    return null;
+  }
+  const widths = options?.widths ?? Array.from({ length: count }, () => 1);
+  return widths.length === count && widths.every(validWidth) ? widths : null;
 }
 
-function resolveWidths(options?: ColumnMutationOptions): number[] {
-  if (options?.widths && options.widths.length > 0) {
-    return options.widths.map((w) => (Number.isFinite(w) && w > 0 ? w : 1));
-  }
-  const count = options?.columns ?? options?.count ?? 2;
-  return resolveEqualWidths(Math.max(2, Math.floor(count)));
-}
-
-function resolveTargetPath(
-  editor: Editor,
-  at?: ElementNode | NodeKey | Path | string,
-  tx?: Transaction
-): Path | null {
-  if (Array.isArray(at)) {
-    return at.every((n) => typeof n === 'number') ? [...at] : null;
-  }
-  if (at !== undefined) {
-    const entry = tx?.nodes?.get?.(at) ?? editor.read.nodes.get(at as any);
-    if (entry) return [...entry[1]];
-
-    const targetId =
-      typeof at === 'string'
-        ? at
-        : isElementNode(at) && typeof at.id === 'string'
-          ? at.id
-          : null;
-    const walk = (nodes: readonly Descendant[], prefix: Path): Path | null => {
-      for (let i = 0; i < nodes.length; i += 1) {
-        const node = nodes[i];
-        if (!isElementNode(node)) continue;
-        const path = [...prefix, i];
-        if (node === at || (targetId !== null && node.id === targetId)) {
-          return path;
-        }
-        const nested = walk(node.children, path);
-        if (nested) return nested;
-      }
-      return null;
-    };
-    const rootChildren = tx ? tx.getValue().children : editor.read.children();
-    return walk(rootChildren, []);
-  }
-  const sel = tx?.selection() ?? editor.read.selection();
-  if (sel?.kind === 'text') return [...sel.anchor.path];
-  if (sel?.kind === 'node' && sel.paths.length > 0) return [...sel.paths[0]];
-  return null;
-}
-
-function findNodeAtOrAbove(
-  editor: Editor,
-  startPath: Path | null,
-  type: 'column' | 'columnGroup',
-  tx?: Transaction
-): readonly [ElementNode, Path] | null {
-  if (!startPath || startPath.length === 0) return null;
-  const doc = tx ? tx.getValue() : null;
-  for (let len = startPath.length; len >= 1; len -= 1) {
-    const candidatePath = startPath.slice(0, len);
-    const node = doc
-      ? getNodeAtDoc(doc, candidatePath)
-      : editor.read.node(candidatePath);
-    if (node && isElementNode(node) && node.type === type) {
-      return [node, candidatePath];
-    }
-  }
-  return null;
+function containsGroup(node: Descendant): boolean {
+  return (
+    isElementNode(node) &&
+    (node.type === 'columnGroup' || node.children.some(containsGroup))
+  );
 }
 
 function createColumnTxOps(tx: Transaction, editor: Editor) {
-  const insert = (
-    input?: ColumnMutationOptions,
-    _options?: Readonly<Record<string, unknown>>
-  ): boolean => {
-    const targetPath = resolveTargetPath(editor, input?.at, tx);
-    if (findNodeAtOrAbove(editor, targetPath, 'column', tx)) {
-      return false;
-    }
-    const widths = resolveWidths(input);
-    const groupNode: ColumnGroupElement = {
-      children: widths.map((w) => createEmptyColumn(w)),
-      type: 'columnGroup',
-    };
-    const blockCount = tx.getValue().children.length;
-    const insertIndex =
-      targetPath && targetPath.length > 0
-        ? Math.min(blockCount, targetPath[0] + 1)
-        : blockCount;
-
-    tx.insertNodes([], insertIndex, [groupNode]);
-    const pt = tx.points.start([insertIndex, 0, 0]);
-    if (pt) tx.setSelection({ anchor: pt, focus: pt, kind: 'text' });
-    return true;
-  };
-
-  const wrapIntoColumns = (input?: ColumnMutationOptions): boolean => {
-    const widths = resolveWidths(input);
+  const lock = editor.getPort(LockPolicyPort);
+  const authored = editor.getPort(AuthoredPolicyPort);
+  const deleted = (node: Descendant) =>
+    authored?.reviewOf?.(node)?.marks?.some((mark) => mark.kind === 'delete') ??
+    false;
+  const hasDeletion = (node: Descendant): boolean =>
+    deleted(node) || (isElementNode(node) && node.children.some(hasDeletion));
+  const resolve = (at?: ColumnMutationOptions['at']) => {
     const sel = tx.selection();
-    const selRoot =
-      typeof sel?.root === 'string' && sel.root !== 'main'
-        ? sel.root
-        : undefined;
-    const targetPath = resolveTargetPath(editor, input?.at, tx);
-    if (targetPath && targetPath.length > 0) {
-      for (let len = targetPath.length - 1; len >= 1; len -= 1) {
-        const ancEntry = tx.nodes.get(targetPath.slice(0, len), selRoot);
-        if (
-          ancEntry &&
-          isElementNode(ancEntry[0]) &&
-          !editor.read.schema.canInsert(ancEntry[0].type, 'columnGroup')
-        ) {
-          return false;
-        }
+    const root = editor.read.view.root() ?? sel?.root ?? undefined;
+    if (at === undefined) {
+      if (sel?.kind === 'node') {
+        return sel.paths.length === 1 ? { path: sel.paths[0], root } : null;
       }
+      if (sel?.kind !== 'text') return null;
+      const block = tx.nodes.block({ at: sel.anchor, root });
+      return block ? { path: block[1], root } : null;
     }
+    if (Array.isArray(at)) return { path: at as Path, root };
     if (
-      selRoot === undefined &&
-      !editor.read.schema.canInsert('root', 'columnGroup')
+      typeof at === 'object' &&
+      'kind' in at &&
+      at.kind === 'node' &&
+      Array.isArray(at.paths)
     ) {
-      return false;
+      return at.paths.length === 1
+        ? {
+            path: at.paths[0] as Path,
+            root: typeof at.root === 'string' ? at.root : root,
+          }
+        : null;
     }
-    const blockIdx = targetPath && targetPath.length > 0 ? targetPath[0] : 0;
-    const existingBlock = getNodeAtDoc(tx.getValue(), [blockIdx]);
-    const firstColChildren: Descendant[] = existingBlock
-      ? [cloneValue(existingBlock)]
-      : [{ children: [{ text: '' }], type: 'paragraph' }];
-    const columns: ColumnItemElement[] = widths.map((w, idx) =>
-      idx === 0
-        ? { children: firstColChildren, type: 'column', width: w }
-        : createEmptyColumn(w)
+    if (typeof at !== 'string' && !isElementNode(at)) return null;
+    const entry = editor.read.nodes.get(at);
+    if (!entry) return null;
+    const [node, path] = entry;
+    const targetRoot = Object.keys(tx.getValue().roots ?? {}).find(
+      (name) => getNodeAtDoc(tx.getValue(), path, name) === node
     );
-    const groupNode: ColumnGroupElement = {
-      children: columns,
-      type: 'columnGroup',
-    };
-
-    if (existingBlock) {
-      tx.removeNodes([], blockIdx, 1);
-    }
-    tx.insertNodes([], blockIdx, [groupNode]);
-    const pt = tx.points.start([blockIdx, 0, 0]);
-    if (pt) tx.setSelection({ anchor: pt, focus: pt, kind: 'text' });
-    return true;
+    return { path, root: targetRoot };
   };
-
-  const unwrap = (options?: ColumnMutationOptions): boolean => {
-    const targetPath = resolveTargetPath(editor, options?.at, tx);
-    const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup', tx);
-    if (!groupEntry) return false;
-
-    const [group, groupPath] = groupEntry;
-    const parentPath = groupPath.slice(0, -1);
-    const groupIdx = groupPath.at(-1);
-    if (groupIdx === undefined) return false;
-
-    const extracted: Descendant[] = [];
-    for (const child of group.children) {
-      if (isElementNode(child) && child.type === 'column') {
-        for (const item of child.children) {
-          extracted.push(cloneValue(item));
-        }
-      } else {
-        extracted.push(cloneValue(child));
+  const above = (at: ColumnMutationOptions['at'], type: string) => {
+    const target = resolve(at);
+    if (!target) return null;
+    const { path, root } = target;
+    for (let len = path.length; len > 0; len--) {
+      const current = path.slice(0, len);
+      const node = tx.nodes.get(current, root)?.[0];
+      if (isElementNode(node) && node.type === type) {
+        return { node, path: current, root };
       }
     }
-    if (extracted.length === 0) {
-      extracted.push({ children: [{ text: '' }], type: 'paragraph' });
-    }
-
-    tx.removeNodes(parentPath, groupIdx, 1);
-    tx.insertNodes(parentPath, groupIdx, extracted);
-    const pt = tx.points.start([...parentPath, groupIdx]);
-    if (pt) tx.setSelection({ anchor: pt, focus: pt, kind: 'text' });
-    return true;
+    return null;
   };
-
-  const insertColumn = (options?: ColumnMutationOptions): boolean => {
-    const targetPath = resolveTargetPath(editor, options?.at, tx);
-    const colEntry = findNodeAtOrAbove(editor, targetPath, 'column', tx);
-    const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup', tx);
-    if (!groupEntry) return false;
-
-    const [group, groupPath] = groupEntry;
-    const existingCols = group.children.filter(
-      (c): c is ColumnItemElement => isElementNode(c) && c.type === 'column'
-    );
-    const totalWidth = existingCols.reduce(
-      (sum, c) =>
-        sum +
-        (typeof c.width === 'number' && Number.isFinite(c.width) && c.width > 0
-          ? c.width
-          : 50),
+  const locked = (path: Path, root?: string) =>
+    lock?.isPathLocked(path, root, { includeDescendants: true }) ?? false;
+  const insertColumn = (options?: ColumnMutationOptions) => {
+    const column = above(options?.at, 'column');
+    const group = above(options?.at, 'columnGroup');
+    if (!column || !group || deleted(column.node)) return false;
+    const { node, path, root } = group;
+    const active = node.children.filter((child) => !deleted(child));
+    if (active.length >= 5 || lock?.isPathLocked(path, root)) return false;
+    const weight = active.reduce(
+      (mean, col, i) =>
+        mean +
+        ((typeof col.width === 'number' ? col.width : 1) - mean) / (i + 1),
       0
     );
-    const newWidth =
-      existingCols.length > 0
-        ? Math.round((totalWidth / existingCols.length) * 100) / 100
-        : 50;
-
-    let insertIdx = options?.side === 'before' ? 0 : group.children.length;
-    if (colEntry) {
-      const colIdx = colEntry[1].at(-1) ?? 0;
-      insertIdx = options?.side === 'before' ? colIdx : colIdx + 1;
-    }
-
-    tx.insertNodes(groupPath, insertIdx, [createEmptyColumn(newWidth)]);
+    tx.insertNodes(
+      path,
+      (column.path.at(-1) ?? 0) + (options?.side === 'before' ? 0 : 1),
+      [createEmptyColumn(weight)],
+      root
+    );
     return true;
   };
-
-  const removeColumn = (options?: ColumnMutationOptions): boolean => {
-    const targetPath = resolveTargetPath(editor, options?.at, tx);
-    const colEntry = findNodeAtOrAbove(editor, targetPath, 'column', tx);
-    const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup', tx);
-    if (!colEntry || !groupEntry) return false;
-
-    const [, colPath] = colEntry;
-    const [group, groupPath] = groupEntry;
-    const colIdx = colPath.at(-1);
-    if (colIdx === undefined) return false;
-
-    if (group.children.length <= 2) {
-      const parentPath = groupPath.slice(0, -1);
-      const groupIdx = groupPath.at(-1);
-      if (groupIdx === undefined) return false;
-      const remaining: Descendant[] = [];
-      for (let i = 0; i < group.children.length; i += 1) {
-        if (i === colIdx) continue;
-        const sibling = group.children[i];
-        if (isElementNode(sibling) && sibling.type === 'column') {
-          remaining.push(...sibling.children);
-        } else {
-          remaining.push(sibling);
-        }
+  const unwrap = (options?: ColumnMutationOptions) => {
+    const group = above(options?.at, 'columnGroup');
+    if (!group || hasDeletion(group.node) || locked(group.path, group.root)) {
+      return false;
+    }
+    const { node, path, root } = group;
+    if (
+      authored?.getMode() === 'suggesting' ||
+      tx.tags.has?.('authored:propose')
+    ) {
+      for (let i = node.children.length - 1; i >= 0; i -= 1) {
+        tx.nodes.unwrap({ at: [...path, i], root });
       }
-      tx.removeNodes(parentPath, groupIdx, 1);
-      if (remaining.length > 0) {
-        tx.insertNodes(parentPath, groupIdx, remaining);
-      }
+      tx.nodes.unwrap({ at: path, root });
+      tx.selection.set(tx.points.start(path, root));
       return true;
     }
-
-    tx.removeNodes(groupPath, colIdx, 1);
+    const parent = path.slice(0, -1);
+    const idx = path.at(-1) ?? 0;
+    const children = node.children.flatMap((child) =>
+      isElementNode(child) ? child.children : [child]
+    );
+    tx.removeNodes(parent, idx, 1, root);
+    tx.insertNodes(parent, idx, children, root);
+    tx.selection.set(tx.points.start([...parent, idx], root));
     return true;
   };
-
-  const resizeColumns = (options: ResizeColumnsOptions): boolean => {
-    if (!options?.columns || !options?.widths) return false;
-    const [widthA, widthB] = options.widths;
+  const removeColumn = (options?: ColumnMutationOptions) => {
+    const column = above(options?.at, 'column');
+    const group = above(options?.at, 'columnGroup');
     if (
-      !Number.isFinite(widthA) ||
-      !Number.isFinite(widthB) ||
-      widthA <= 0 ||
-      widthB <= 0
+      !column ||
+      !group ||
+      hasDeletion(column.node) ||
+      locked(column.path, column.root)
     ) {
       return false;
     }
-    const pathA = resolveTargetPath(editor, options.columns[0], tx);
-    const pathB = resolveTargetPath(editor, options.columns[1], tx);
-    if (!pathA || !pathB) return false;
-    const doc = tx.getValue();
-    const nodeA = getNodeAtDoc(doc, pathA);
-    const nodeB = getNodeAtDoc(doc, pathB);
+    const { node, path, root } = group;
+    const idx = column.path.at(-1) ?? 0;
+    const live = node.children.flatMap((child, i) =>
+      deleted(child) ? [] : [i]
+    );
+    const target = live.findLast((i) => i < idx) ?? live.find((i) => i > idx);
+    if (target === undefined) return false;
+    const suggesting = authored?.getMode() === 'suggesting';
+    const previous = target < idx;
+    let landing: Path;
+    if (live.length <= 2 && !suggesting) {
+      if (hasDeletion(node) || locked(path, root)) return false;
+      const sibling = node.children[target];
+      if (!isElementNode(sibling)) return false;
+      const parent = path.slice(0, -1);
+      const groupIndex = path.at(-1) ?? 0;
+      tx.removeNodes(parent, groupIndex, 1, root);
+      tx.insertNodes(parent, groupIndex, sibling.children, root);
+      landing = [
+        ...parent,
+        groupIndex + (previous ? sibling.children.length - 1 : 0),
+      ];
+    } else {
+      tx.removeNodes(path, idx, 1, root);
+      landing = [...path, target - (target > idx && !suggesting ? 1 : 0)];
+    }
+    const point = previous
+      ? tx.points.end(landing, root)
+      : tx.points.start(landing, root);
+    if (point) tx.selection.set(point);
+    return true;
+  };
+  const resizeColumns = ({ columns, widths }: ResizeColumnsOptions) => {
+    const a = resolve(columns[0]);
+    const b = resolve(columns[1]);
     if (
-      !nodeA ||
-      !nodeB ||
-      !isElementNode(nodeA) ||
-      !isElementNode(nodeB) ||
-      nodeA.type !== 'column' ||
-      nodeB.type !== 'column'
+      !a ||
+      !b ||
+      a.root !== b.root ||
+      !widths.every(validWidth) ||
+      !pathEquals(a.path.slice(0, -1), b.path.slice(0, -1)) ||
+      (a.path.at(-1) ?? -1) + 1 !== b.path.at(-1)
     ) {
       return false;
     }
-
-    tx.setNodeProps(pathA, { width: widthA });
-    tx.setNodeProps(pathB, { width: widthB });
+    for (const { path, root } of [a, b]) {
+      const node = tx.nodes.get(path, root)?.[0];
+      if (node?.type !== 'column' || locked(path, root) || deleted(node)) {
+        return false;
+      }
+    }
+    tx.setNodeProps(
+      a.path,
+      { width: widths[0] === 1 ? undefined : widths[0] },
+      a.root
+    );
+    tx.setNodeProps(
+      b.path,
+      { width: widths[1] === 1 ? undefined : widths[1] },
+      b.root
+    );
     return true;
   };
-
-  const setColumns = (options?: ColumnMutationOptions): boolean => {
-    const requestedCount = options?.columns ?? options?.count;
-    const targetPath = resolveTargetPath(editor, options?.at, tx);
-    const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup', tx);
-    if (requestedCount === 1) {
-      return groupEntry ? unwrap(options) : false;
-    }
-    if (!groupEntry) {
-      return wrapIntoColumns(options);
-    }
-
-    const [group, groupPath] = groupEntry;
-    const lockPort = editor.getPort(LockPolicyPort);
-    if (lockPort?.isPathLocked(groupPath, undefined)) {
+  const setColumns = (options?: ColumnMutationOptions) => {
+    const group = above(options?.at, 'columnGroup');
+    const widths = resolveWidths(options);
+    if (!group || !widths || lock?.isPathLocked(group.path, group.root)) {
       return false;
     }
-    const targetWidths = resolveWidths(options);
-    const targetCount = targetWidths.length;
-    const currentCount = group.children.length;
-
-    const applyUnlockedWidths = (count: number): boolean => {
-      let lockedWeightSum = 0;
-      let requestedLockedSum = 0;
-      const unlocked: number[] = [];
-      for (let i = 0; i < count; i += 1) {
-        const colPath = [...groupPath, i];
-        const colLocked = Boolean(
-          lockPort?.isPathLocked(colPath, undefined, {
-            includeDescendants: true,
-          })
-        );
-        if (colLocked) {
-          const col = group.children[i];
-          const w =
-            isElementNode(col) &&
-            typeof (col as ColumnItemElement).width === 'number' &&
-            Number.isFinite((col as ColumnItemElement).width) &&
-            ((col as ColumnItemElement).width ?? 0) > 0
-              ? ((col as ColumnItemElement).width as number)
-              : 1;
-          lockedWeightSum += w;
-          requestedLockedSum += targetWidths[i];
-        } else {
-          unlocked.push(i);
-        }
-      }
-      if (unlocked.length === 0) return false;
-      const scale =
-        unlocked.length < count && requestedLockedSum > 0
-          ? lockedWeightSum / requestedLockedSum
-          : 1;
-      for (const i of unlocked) {
-        tx.setNodeProps([...groupPath, i], { width: targetWidths[i] * scale });
-      }
-      return true;
-    };
-
-    if (targetCount > currentCount) {
-      applyUnlockedWidths(currentCount);
-      const added = targetWidths
-        .slice(currentCount)
-        .map((w) => createEmptyColumn(w));
-      tx.insertNodes(groupPath, currentCount, added);
-      return true;
+    const { node, path, root } = group;
+    const live = node.children.flatMap((child, i) =>
+      deleted(child) ? [] : [i]
+    );
+    const count = widths.length;
+    if (count < live.length) {
+      if (hasDeletion(node) || locked(path, root)) return false;
+      const last = node.children[count - 1];
+      if (!isElementNode(last)) return false;
+      const overflow = node.children
+        .slice(count)
+        .flatMap((col) => (isElementNode(col) ? col.children : []));
+      tx.removeNodes(path, count, live.length - count, root);
+      tx.insertNodes(
+        [...path, count - 1],
+        last.children.length,
+        overflow,
+        root
+      );
     }
-    if (targetCount < currentCount) {
-      const lastKeptIdx = targetCount - 1;
-      const lastKept = group.children[lastKeptIdx];
-      const overflowBlocks: Descendant[] = [];
-      for (let i = targetCount; i < currentCount; i += 1) {
-        const col = group.children[i];
-        if (isElementNode(col)) {
-          overflowBlocks.push(...col.children);
-        }
+
+    const retained = live.slice(0, count);
+    let scale = 1;
+    for (const [i, index] of retained.entries()) {
+      if (locked([...path, index], root)) {
+        const weight = node.children[index].width;
+        scale = (typeof weight === 'number' ? weight : 1) / widths[i];
+        break;
       }
-      if (isElementNode(lastKept) && overflowBlocks.length > 0) {
-        tx.insertNodes(
-          [...groupPath, lastKeptIdx],
-          lastKept.children.length,
-          overflowBlocks
-        );
-      }
-      tx.removeNodes(groupPath, targetCount, currentCount - targetCount);
-      applyUnlockedWidths(targetCount);
-      return true;
     }
-    return applyUnlockedWidths(targetCount);
+    if (count > live.length) {
+      tx.insertNodes(
+        path,
+        node.children.length,
+        widths
+          .slice(live.length)
+          .map((width) => createEmptyColumn(width * scale)),
+        root
+      );
+    }
+    for (const [i, index] of retained.entries()) {
+      if (locked([...path, index], root)) continue;
+      const width = widths[i] * scale;
+      tx.setNodeProps(
+        [...path, index],
+        { width: width === 1 ? undefined : width },
+        root
+      );
+    }
+    return true;
   };
-
-  const toggle = (options?: ColumnMutationOptions): boolean => {
-    const targetPath = resolveTargetPath(editor, options?.at, tx);
-    const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup', tx);
-    const requestedCount = options?.columns ?? options?.count;
-    if (groupEntry) {
-      if (
-        typeof requestedCount === 'number' &&
-        requestedCount >= 2 &&
-        requestedCount !== groupEntry[0].children.length
-      ) {
-        return setColumns(options);
-      }
-      return unwrap(options);
+  const toggle = (options?: ColumnMutationOptions) => {
+    const target = resolve(options?.at);
+    if (!target) return false;
+    if (above(options?.at, 'columnGroup')) {
+      return options?.columns || options?.count || options?.widths
+        ? setColumns(options)
+        : unwrap(options);
     }
-    if (requestedCount === 1) return false;
-    return wrapIntoColumns(options);
+    const { path, root } = target;
+    const existing = tx.nodes.get(path, root)?.[0];
+    const widths = resolveWidths(options);
+    if (
+      !widths ||
+      !isElementNode(existing) ||
+      containsGroup(existing) ||
+      above(options?.at, 'column') ||
+      locked(path, root) ||
+      !editor.read.schema.canInsert('column', existing.type)
+    ) {
+      return false;
+    }
+    const parent = path.slice(0, -1);
+    const parentType = parent.length
+      ? tx.nodes.get(parent, root)?.[0]?.type
+      : 'root';
+    if (
+      typeof parentType !== 'string' ||
+      !editor.read.schema.canInsert(parentType, 'columnGroup')
+    ) {
+      return false;
+    }
+    const idx = path.at(-1) ?? 0;
+    const children = widths.map((width, i) =>
+      i === 0
+        ? { children: [existing], type: 'column', ...widthProps(width) }
+        : createEmptyColumn(width)
+    );
+    tx.removeNodes(parent, idx, 1, root);
+    tx.insertNodes(parent, idx, [{ children, type: 'columnGroup' }], root);
+    const pt = tx.points.start([...path, 0, 0], root);
+    if (pt) tx.selection.set(pt);
+    return true;
   };
-
+  const insert = (
+    input?: ColumnMutationOptions,
+    opts?: {
+      readonly at?: Path;
+      readonly before?: Path;
+      readonly after?: Path;
+      readonly root?: string;
+      readonly select?: boolean;
+      readonly replaceEmpty?: boolean;
+    }
+  ) => {
+    const widths = resolveWidths(input);
+    if (
+      !widths ||
+      above(opts?.at ?? opts?.before ?? opts?.after ?? input?.at, 'column')
+    ) {
+      return false;
+    }
+    const block = tx.nodes.block();
+    const inserted = tx.blocks.insert(
+      { children: widths.map(createEmptyColumn), type: 'columnGroup' },
+      {
+        ...(block && !opts?.at && !opts?.before && !opts?.after
+          ? { after: block[1] }
+          : {}),
+        ...opts,
+        replaceEmpty:
+          (!block || !locked(block[1], opts?.root)) &&
+          (opts?.replaceEmpty ?? true),
+      }
+    );
+    return Boolean(inserted);
+  };
   return {
     insert,
     insertColumn,
@@ -461,12 +408,55 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
     setColumns,
     toggle,
     unwrap,
+    upsert: insert,
   };
 }
 
 /** Headless plugin defining individual column nodes inside column groups. */
 export const BaseColumnItemPlugin = definePlugin({
   __nodeType: pluginNodeType<ColumnItemElement>(),
+  dependencies: [ParagraphPlugin],
+  update: (ctx) => {
+    const tx = ctx.tx as Transaction;
+    return {
+      insert: (
+        { width = 1 }: { width?: number } = {},
+        opts?: { at: Path; root?: string }
+      ) => {
+        if (!opts || !validWidth(width)) return false;
+        tx.insertNodes(
+          opts.at.slice(0, -1),
+          opts.at.at(-1) ?? 0,
+          [createEmptyColumn(width)],
+          opts.root
+        );
+        return true;
+      },
+      selectAll: () => {
+        const sel = tx.selection();
+        if (sel?.kind !== 'text') return false;
+        const root = sel.root ?? undefined;
+        const col = tx.nodes.above({ at: sel.anchor, root, type: 'column' });
+        if (!col) return false;
+        const start = tx.points.start(col[1], root);
+        const end = tx.points.end(col[1], root);
+        if (!start || !end) return false;
+        const matches = (a: typeof start, b: typeof end) =>
+          pathEquals(a.path, b.path) && a.offset === b.offset;
+        const full =
+          (matches(sel.anchor, start) && matches(sel.focus, end)) ||
+          (matches(sel.focus, start) && matches(sel.anchor, end));
+        const parent = col[1].slice(0, -1);
+        tx.selection.set({
+          anchor: full ? tx.points.start(parent, root) : start,
+          focus: full ? tx.points.end(parent, root) : end,
+          kind: 'text',
+          ...(root ? { root } : {}),
+        });
+        return true;
+      },
+    };
+  },
   dom: {
     element: (el) => ({
       attrs: {
@@ -477,7 +467,15 @@ export const BaseColumnItemPlugin = definePlugin({
     }),
   },
   key: 'column',
-  node: { content: 'block+', type: 'column' },
+  node: {
+    content: 'block+',
+    defaultChild: 'paragraph',
+    excludedChildren: ['columnGroup'],
+    properties: {
+      width: { kind: 'number', validate: (value: number) => value > 0 },
+    },
+    type: 'column',
+  },
   options: defaultColumnOptions,
   renderStatic: (node, childrenHtml) => {
     const { width } = node as ColumnItemElement;
@@ -492,316 +490,6 @@ export const BaseColumnItemPlugin = definePlugin({
 /** Headless plugin providing multi-column layout blocks and commands. */
 export const BaseColumnGroupPlugin = definePlugin({
   __nodeType: pluginNodeType<ColumnGroupElement>(),
-  commands: ({ editor }) => {
-    const insertImpl = (
-      input?: ColumnMutationOptions,
-      _options?: Readonly<Record<string, unknown>>
-    ): boolean => {
-      const targetPath = resolveTargetPath(editor, input?.at);
-      if (findNodeAtOrAbove(editor, targetPath, 'column')) {
-        return false;
-      }
-      const widths = resolveWidths(input);
-      const groupNode: ColumnGroupElement = {
-        children: widths.map((w) => createEmptyColumn(w)),
-        type: 'columnGroup',
-      };
-      const blockCount = editor.read.blockCount();
-      const insertIndex =
-        targetPath && targetPath.length > 0
-          ? Math.min(blockCount, targetPath[0] + 1)
-          : blockCount;
-
-      const commit = editor.tx(
-        (tx) => {
-          tx.insertNodes([], insertIndex, [groupNode]);
-          const pt = tx.points.start([insertIndex, 0, 0]);
-          if (pt) tx.setSelection({ anchor: pt, focus: pt, kind: 'text' });
-        },
-        { origin: 'column:insert' }
-      );
-      return commit !== null;
-    };
-
-    const wrapIntoColumnsImpl = (input?: ColumnMutationOptions): boolean => {
-      const widths = resolveWidths(input);
-      const targetPath = resolveTargetPath(editor, input?.at);
-      const blockIdx = targetPath && targetPath.length > 0 ? targetPath[0] : 0;
-      const existingBlock = editor.read.node([blockIdx]);
-      const firstColChildren: Descendant[] = existingBlock
-        ? [cloneValue(existingBlock)]
-        : [{ children: [{ text: '' }], type: 'paragraph' }];
-      const columns: ColumnItemElement[] = widths.map((w, idx) =>
-        idx === 0
-          ? { children: firstColChildren, type: 'column', width: w }
-          : createEmptyColumn(w)
-      );
-      const groupNode: ColumnGroupElement = {
-        children: columns,
-        type: 'columnGroup',
-      };
-
-      const commit = editor.tx(
-        (tx) => {
-          if (existingBlock) {
-            tx.removeNodes([], blockIdx, 1);
-          }
-          tx.insertNodes([], blockIdx, [groupNode]);
-          const pt = tx.points.start([blockIdx, 0, 0]);
-          if (pt) tx.setSelection({ anchor: pt, focus: pt, kind: 'text' });
-        },
-        { origin: 'column:wrap' }
-      );
-      return commit !== null;
-    };
-
-    const unwrapImpl = (options?: ColumnMutationOptions): boolean => {
-      const targetPath = resolveTargetPath(editor, options?.at);
-      const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup');
-      if (!groupEntry) return false;
-
-      const [group, groupPath] = groupEntry;
-      const parentPath = groupPath.slice(0, -1);
-      const groupIdx = groupPath.at(-1);
-      if (groupIdx === undefined) return false;
-
-      const extracted: Descendant[] = [];
-      for (const child of group.children) {
-        if (isElementNode(child) && child.type === 'column') {
-          for (const item of child.children) {
-            extracted.push(cloneValue(item));
-          }
-        } else {
-          extracted.push(cloneValue(child));
-        }
-      }
-      if (extracted.length === 0) {
-        extracted.push({ children: [{ text: '' }], type: 'paragraph' });
-      }
-
-      const commit = editor.tx(
-        (tx) => {
-          tx.removeNodes(parentPath, groupIdx, 1);
-          tx.insertNodes(parentPath, groupIdx, extracted);
-          const pt = tx.points.start([...parentPath, groupIdx]);
-          if (pt) tx.setSelection({ anchor: pt, focus: pt, kind: 'text' });
-        },
-        { origin: 'column:unwrap' }
-      );
-      return commit !== null;
-    };
-
-    const insertColumnImpl = (options?: ColumnMutationOptions): boolean => {
-      const targetPath = resolveTargetPath(editor, options?.at);
-      const colEntry = findNodeAtOrAbove(editor, targetPath, 'column');
-      const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup');
-      if (!groupEntry) return false;
-
-      const [group, groupPath] = groupEntry;
-      const existingCols = group.children.filter(
-        (c): c is ColumnItemElement => isElementNode(c) && c.type === 'column'
-      );
-      const totalWidth = existingCols.reduce(
-        (sum, c) =>
-          sum +
-          (typeof c.width === 'number' &&
-          Number.isFinite(c.width) &&
-          c.width > 0
-            ? c.width
-            : 50),
-        0
-      );
-      const newWidth =
-        existingCols.length > 0
-          ? Math.round((totalWidth / existingCols.length) * 100) / 100
-          : 50;
-
-      let insertIdx = options?.side === 'before' ? 0 : group.children.length;
-      if (colEntry) {
-        const colIdx = colEntry[1].at(-1) ?? 0;
-        insertIdx = options?.side === 'before' ? colIdx : colIdx + 1;
-      }
-
-      const commit = editor.tx(
-        (tx) => {
-          tx.insertNodes(groupPath, insertIdx, [createEmptyColumn(newWidth)]);
-        },
-        { origin: 'column:insert-column' }
-      );
-      return commit !== null;
-    };
-
-    const removeColumnImpl = (options?: ColumnMutationOptions): boolean => {
-      const targetPath = resolveTargetPath(editor, options?.at);
-      const colEntry = findNodeAtOrAbove(editor, targetPath, 'column');
-      const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup');
-      if (!colEntry || !groupEntry) return false;
-
-      const [, colPath] = colEntry;
-      const [group, groupPath] = groupEntry;
-      const colIdx = colPath.at(-1);
-      if (colIdx === undefined) return false;
-
-      if (group.children.length <= 2) {
-        const parentPath = groupPath.slice(0, -1);
-        const groupIdx = groupPath.at(-1);
-        if (groupIdx === undefined) return false;
-        const remaining: Descendant[] = [];
-        for (let i = 0; i < group.children.length; i += 1) {
-          if (i === colIdx) continue;
-          const sibling = group.children[i];
-          if (isElementNode(sibling) && sibling.type === 'column') {
-            remaining.push(...sibling.children);
-          } else {
-            remaining.push(sibling);
-          }
-        }
-        const commit = editor.tx(
-          (tx) => {
-            tx.removeNodes(parentPath, groupIdx, 1);
-            if (remaining.length > 0) {
-              tx.insertNodes(parentPath, groupIdx, remaining);
-            }
-          },
-          { origin: 'column:remove-column' }
-        );
-        return commit !== null;
-      }
-
-      const commit = editor.tx(
-        (tx) => {
-          tx.removeNodes(groupPath, colIdx, 1);
-        },
-        { origin: 'column:remove-column' }
-      );
-      return commit !== null;
-    };
-
-    const resizeColumnsImpl = (options: ResizeColumnsOptions): boolean => {
-      if (!options?.columns || !options?.widths) return false;
-      const [widthA, widthB] = options.widths;
-      if (
-        !Number.isFinite(widthA) ||
-        !Number.isFinite(widthB) ||
-        widthA <= 0 ||
-        widthB <= 0
-      ) {
-        return false;
-      }
-      const pathA = resolveTargetPath(editor, options.columns[0]);
-      const pathB = resolveTargetPath(editor, options.columns[1]);
-      if (!pathA || !pathB) return false;
-      const nodeA = editor.read.node(pathA);
-      const nodeB = editor.read.node(pathB);
-      if (
-        !nodeA ||
-        !nodeB ||
-        !isElementNode(nodeA) ||
-        !isElementNode(nodeB) ||
-        nodeA.type !== 'column' ||
-        nodeB.type !== 'column'
-      ) {
-        return false;
-      }
-
-      const commit = editor.tx(
-        (tx) => {
-          tx.setNodeProps(pathA, { width: widthA });
-          tx.setNodeProps(pathB, { width: widthB });
-        },
-        { origin: 'column:resize' }
-      );
-      return commit !== null;
-    };
-
-    const setColumnsImpl = (options?: ColumnMutationOptions): boolean => {
-      const requestedCount = options?.columns ?? options?.count;
-      const targetPath = resolveTargetPath(editor, options?.at);
-      const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup');
-      if (requestedCount === 1) {
-        return groupEntry ? unwrapImpl(options) : false;
-      }
-      if (!groupEntry) {
-        return wrapIntoColumnsImpl(options);
-      }
-
-      const [group, groupPath] = groupEntry;
-      const targetWidths = resolveWidths(options);
-      const targetCount = targetWidths.length;
-      const currentCount = group.children.length;
-
-      const commit = editor.tx(
-        (tx) => {
-          if (targetCount > currentCount) {
-            for (let i = 0; i < currentCount; i += 1) {
-              tx.setNodeProps([...groupPath, i], { width: targetWidths[i] });
-            }
-            const added = targetWidths
-              .slice(currentCount)
-              .map((w) => createEmptyColumn(w));
-            tx.insertNodes(groupPath, currentCount, added);
-          } else if (targetCount < currentCount) {
-            const lastKeptIdx = targetCount - 1;
-            const lastKept = group.children[lastKeptIdx];
-            const overflowBlocks: Descendant[] = [];
-            for (let i = targetCount; i < currentCount; i += 1) {
-              const col = group.children[i];
-              if (isElementNode(col)) {
-                overflowBlocks.push(...col.children);
-              }
-            }
-            if (isElementNode(lastKept) && overflowBlocks.length > 0) {
-              tx.insertNodes(
-                [...groupPath, lastKeptIdx],
-                lastKept.children.length,
-                overflowBlocks
-              );
-            }
-            tx.removeNodes(groupPath, targetCount, currentCount - targetCount);
-            for (let i = 0; i < targetCount; i += 1) {
-              tx.setNodeProps([...groupPath, i], { width: targetWidths[i] });
-            }
-          } else {
-            for (let i = 0; i < targetCount; i += 1) {
-              tx.setNodeProps([...groupPath, i], { width: targetWidths[i] });
-            }
-          }
-        },
-        { origin: 'column:set-columns' }
-      );
-      return commit !== null;
-    };
-
-    const toggleImpl = (options?: ColumnMutationOptions): boolean => {
-      const targetPath = resolveTargetPath(editor, options?.at);
-      const groupEntry = findNodeAtOrAbove(editor, targetPath, 'columnGroup');
-      const requestedCount = options?.columns ?? options?.count;
-      if (groupEntry) {
-        if (
-          typeof requestedCount === 'number' &&
-          requestedCount >= 2 &&
-          requestedCount !== groupEntry[0].children.length
-        ) {
-          return setColumnsImpl(options);
-        }
-        return unwrapImpl(options);
-      }
-      if (requestedCount === 1) return false;
-      return wrapIntoColumnsImpl(options);
-    };
-
-    return {
-      insert: insertImpl,
-      insertColumn: insertColumnImpl,
-      insertColumns: insertImpl,
-      removeColumn: removeColumnImpl,
-      resizeColumns: resizeColumnsImpl,
-      setColumns: setColumnsImpl,
-      toggle: toggleImpl,
-      unwrap: unwrapImpl,
-      upsert: insertImpl,
-    };
-  },
   dependencies: [BaseColumnItemPlugin],
   dom: {
     element: () => ({
@@ -810,66 +498,103 @@ export const BaseColumnGroupPlugin = definePlugin({
     }),
   },
   key: 'columnGroup',
-  node: { content: 'column+', type: 'columnGroup' },
+  node: { content: 'column+', contentMin: 2, type: 'columnGroup' },
   options: defaultColumnOptions,
   renderStatic: (_node, childrenHtml) =>
     `<div data-column-group="true">${childrenHtml}</div>`,
-  update: (ctx) => {
-    const tx = ctx.tx as Transaction;
-    const editor = ctx.editor as Editor;
-    const ops = createColumnTxOps(tx, editor);
-    return {
-      ...ops,
-      upsert: (
-        input?: ColumnMutationOptions,
-        opts?: {
-          readonly after?: Path;
-          readonly at?: Path;
-          readonly before?: Path;
-          readonly replaceEmpty?: boolean;
-          readonly root?: string;
-          readonly select?: boolean;
-        }
-      ): boolean => {
-        const targetPath = resolveTargetPath(
-          editor,
-          opts?.at ?? opts?.after ?? opts?.before ?? input?.at,
-          tx
-        );
-        if (findNodeAtOrAbove(editor, targetPath, 'column', tx)) {
-          return false;
-        }
-        const widths = resolveWidths(input);
-        const groupNode: ColumnGroupElement = {
-          children: widths.map((w) => createEmptyColumn(w)),
-          type: 'columnGroup',
-        };
-        const currentBlock =
-          !opts?.after && !opts?.before && !opts?.at
-            ? tx.nodes.block()
-            : undefined;
-        const inserted = tx.blocks.insert(groupNode, {
-          ...(currentBlock ? { after: currentBlock[1] } : {}),
-          replaceEmpty: true,
-          ...opts,
+}).extend(() => ({
+  commands: ({ around }) => [
+    around('replaceSlice', ({ tx, editor, input, next }) => {
+      const slice = input?.slice;
+      if (
+        !Array.isArray(slice?.content) ||
+        !slice.content.some(containsGroup)
+      ) {
+        return next();
+      }
+      const sel = tx?.selection() ?? editor.read.selection();
+      const at = input.at ?? (sel?.kind === 'text' ? sel.anchor : undefined);
+      const column =
+        at &&
+        (tx?.nodes ?? editor.read.nodes).above({
+          at,
+          type: 'column',
+          root: input.root ?? sel?.root,
         });
-        if (inserted === false || inserted === undefined) return false;
-        if (opts?.select && Array.isArray(inserted)) {
-          const pt = tx.points.start([...(inserted as Path), 0, 0], opts.root);
-          if (pt) {
-            tx.setSelection({
-              anchor: pt,
-              focus: pt,
-              kind: 'text',
-              ...(opts.root !== undefined ? { root: opts.root } : {}),
-            });
-          }
+      const content = flattenNestedGroups(
+        slice.content,
+        'columnGroup',
+        'column',
+        Boolean(column)
+      );
+      return next({ ...input, slice: { ...slice, content } });
+    }),
+    around('delete', ({ tx, editor, input, next }) => {
+      const sel = tx?.selection() ?? editor.read.selection();
+      if (
+        input?.direction === 'forward' ||
+        sel?.kind !== 'text' ||
+        sel.anchor.offset ||
+        sel.focus.offset ||
+        !pathEquals(sel.anchor.path, sel.focus.path)
+      ) {
+        return next();
+      }
+      const column = (tx?.nodes ?? editor.read.nodes).above({
+        at: sel.anchor,
+        type: 'column',
+        root: sel.root ?? undefined,
+      });
+      if (!column || column[0].children.length !== 1) return next();
+      const block = column[0].children[0];
+      if (
+        !isElementNode(block) ||
+        block.type !== 'paragraph' ||
+        block.listType ||
+        block.indent ||
+        !block.children.every((child) => isTextNode(child) && !child.text)
+      ) {
+        return next();
+      }
+      if (tx) {
+        return createColumnTxOps(tx, editor).removeColumn({ at: column[1] });
+      }
+      return (
+        editor.tx((writer) => {
+          createColumnTxOps(writer, editor).removeColumn({ at: column[1] });
+        }) !== null
+      );
+    }),
+  ],
+  corrections: [
+    {
+      correct: ({ entry: [node, path], tx, root: rawRoot }) => {
+        if (
+          !isElementNode(node) ||
+          node.type !== 'columnGroup' ||
+          path.length < 2
+        ) {
+          return;
         }
-        return true;
+        const root = typeof rawRoot === 'string' ? rawRoot : undefined;
+        const column = tx.nodes.above({ at: path, type: 'column', root });
+        if (!column) return;
+        const parent = path.slice(0, -1);
+        const index = path.at(-1);
+        if (index === undefined) return;
+        const children = flattenNestedGroups(
+          [node],
+          'columnGroup',
+          'column',
+          true
+        );
+        tx.removeNodes(parent, index, 1, root);
+        tx.insertNodes(parent, index, children, root);
       },
-    };
-  },
-});
+    },
+  ],
+  update: ({ tx, editor }) => createColumnTxOps(tx, editor),
+}));
 
 export {
   BaseColumnGroupPlugin as ColumnGroupPlugin,

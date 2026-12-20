@@ -27,6 +27,8 @@ import {
   type Step,
   type Transaction,
 } from '../../core';
+import { requireParsedIds } from '../../core/element-ids';
+import { EditorSchemaValidationError } from '../../core/schema';
 import { isTrustedRemoteActive } from '../../core/trusted-remote';
 import { lockWriteExemption } from '../lock';
 import {
@@ -38,6 +40,7 @@ import {
 } from './applyFieldValues';
 import {
   registerFieldAccessReader,
+  reuseFieldNames,
   sharedFieldLinksForDoc,
   sharedFieldNamesForDoc,
 } from './fieldCache.internal';
@@ -51,10 +54,12 @@ import {
   conditionTests,
   FIELD_KINDS,
   FIELD_TESTS,
+  fieldLinks,
   fieldProblems,
   fillsField,
   fitsField,
   indexFieldNames,
+  isAuthoredFormatOnlyPropertyWrite,
   isFieldCondition,
   isFieldKind,
   isFieldName,
@@ -156,6 +161,9 @@ const fieldNanoid = (size = 21): string => {
   return id;
 };
 
+// An attempted fill must reach admission even if it produced no document steps.
+const refusedFill = Symbol('field-fill:refused');
+
 const refusal = (reason: string) =>
   new TypeError(`Field write refused: ${reason}.`);
 
@@ -236,6 +244,7 @@ interface LocatedField {
 }
 
 interface DocumentFieldIndex {
+  readonly links?: ReturnType<typeof fieldLinks>;
   readonly byId: ReadonlyMap<string, LocatedField>;
   readonly entries: readonly LocatedField[];
   readonly lookup: (fieldId: string) => FieldElement | undefined;
@@ -244,11 +253,15 @@ interface DocumentFieldIndex {
 
 function collectLocatedFields(
   doc: DocumentValue,
-  fieldType = FIELD_TYPE
+  fieldType = FIELD_TYPE,
+  original?: DocumentValue
 ): DocumentFieldIndex {
+  let existing: DocumentFieldIndex | undefined;
+  const malformed = new Set<string>();
   const entries: LocatedField[] = [];
   const byId = new Map<string, LocatedField>();
   const nodes: FieldElement[] = [];
+  const roots = new Set<string>();
 
   const walk = (
     list: readonly Descendant[],
@@ -259,12 +272,32 @@ function collectLocatedFields(
       const node = list[i];
       if (!isElementNode(node)) continue;
       const path = [...prefix, i];
+      if (node.childRoots && typeof node.childRoots === 'object') {
+        for (const name of Object.values(node.childRoots)) {
+          if (typeof name === 'string') roots.add(name);
+        }
+      }
+      if (
+        original &&
+        node.type === fieldType &&
+        typeof node.fieldId === 'string' &&
+        !isFieldElementNode(node, fieldType)
+      ) {
+        malformed.add(node.fieldId);
+      }
       if (isFieldElementNode(node, fieldType)) {
         const entry: LocatedField =
           root === undefined ? { node, path } : { node, path, root };
         entries.push(entry);
         nodes.push(node);
         if (!byId.has(node.fieldId)) byId.set(node.fieldId, entry);
+        else if (original) {
+          existing ??= collectLocatedFields(original, fieldType);
+          const holder = existing.lookup(node.fieldId);
+          if (holder === node || (holder?.id && holder.id === node.id)) {
+            byId.set(node.fieldId, entry);
+          }
+        }
       }
       if (
         node.children.length > 0 &&
@@ -277,15 +310,24 @@ function collectLocatedFields(
 
   walk(doc.children, [], undefined);
   if (doc.roots) {
-    for (const [rootName, rootNodes] of Object.entries(doc.roots)) {
-      if (Array.isArray(rootNodes)) walk(rootNodes, [], rootName);
+    for (const name of Object.keys(doc.roots)) roots.add(name);
+    for (const name of roots) {
+      if (!Object.hasOwn(doc.roots, name)) continue;
+      const rootNodes = doc.roots[name];
+      if (Array.isArray(rootNodes)) walk(rootNodes, [], name);
     }
   }
 
   return {
     byId,
     entries,
-    lookup: (fieldId: string) => byId.get(fieldId)?.node,
+    links: original ? fieldLinks() : undefined,
+    lookup: (fieldId: string) => {
+      if (malformed.has(fieldId)) {
+        throw refusal(`malformed field ${JSON.stringify(fieldId)}`);
+      }
+      return byId.get(fieldId)?.node;
+    },
     nodes,
   };
 }
@@ -332,18 +374,19 @@ const fieldReadsCache = new WeakMap<
 
 function readFieldReadsFromDoc(
   doc: DocumentValue,
-  fieldType = FIELD_TYPE
+  fieldType = FIELD_TYPE,
+  draft?: DocumentFieldIndex
 ): readonly FieldRead[] {
   let byType = fieldReadsCache.get(doc);
   const cached = byType?.get(fieldType);
   if (cached) return cached;
 
-  const { lookup, nodes } = collectLocatedFields(doc, fieldType);
+  const { lookup, nodes } = draft ?? collectLocatedFields(doc, fieldType);
   let result: readonly FieldRead[];
   if (nodes.length === 0) {
     result = EMPTY_FIELD_READS;
   } else {
-    const links = sharedFieldLinksForDoc(doc);
+    const links = draft?.links ?? sharedFieldLinksForDoc(doc);
     const hasNamed = nodes.some(({ name }) => name !== undefined);
     const index = hasNamed
       ? sharedFieldNamesForDoc(doc, () => nodes)
@@ -385,7 +428,7 @@ function locateFieldById(
   const holder = editor.read.unique.holder('fieldId', fieldId);
   if (!holder) return null;
   const root = holder.root === 'main' ? undefined : holder.root;
-  const node = editor.read.node(holder.path, holder.root);
+  const node = getNodeAtDoc(editor.read.value(), holder.path, root);
   if (!isFieldElementNode(node, fieldType)) return null;
   return root === undefined
     ? { node, path: holder.path }
@@ -395,15 +438,20 @@ function locateFieldById(
 function readSingleField(
   editor: Editor,
   fieldId: string,
-  fieldType = FIELD_TYPE
+  fieldType = FIELD_TYPE,
+  draft?: { doc: DocumentValue; index: DocumentFieldIndex }
 ): { readonly located: LocatedField; readonly read: FieldRead } | null {
-  const located = locateFieldById(editor, fieldId, fieldType);
+  const located = draft
+    ? draft.index.byId.get(fieldId)
+    : locateFieldById(editor, fieldId, fieldType);
   if (!located) return null;
 
-  const doc = editor.read.value();
+  const doc = draft?.doc ?? editor.read.value();
   const { node } = located;
-  const held = (id: string) => locateFieldById(editor, id, fieldType)?.node;
-  const links = sharedFieldLinksForDoc(doc);
+  const held =
+    draft?.index.lookup ??
+    ((id: string) => locateFieldById(editor, id, fieldType)?.node);
+  const links = draft?.index.links ?? sharedFieldLinksForDoc(doc);
   const link = links.link(node, held);
   const problems = [
     ...fieldProblems(node, link),
@@ -648,7 +696,9 @@ function hasPendingDeleteValueWrite(
 }
 
 interface FieldInternalPortApi {
-  readonly bindRoleGetter: (getter: () => string | null) => () => void;
+  readonly bindRoleStore: (
+    store: StateStore<{ fillRole: string | null }>
+  ) => () => void;
   readonly getFillRole: () => string | null;
 }
 
@@ -947,10 +997,20 @@ export function createFieldCapability(
       };
 
       const portApi: FieldInternalPortApi = {
-        bindRoleGetter: (getter) => {
+        bindRoleStore: (store) => {
+          const getter = () => store.get('fillRole') ?? null;
           boundRoleGetter = getter;
           state.lastCommittedRole = getter();
+          const unsubscribe = store.subscribe((current, previous) => {
+            if (
+              (current.fillRole ?? null) !== (previous.fillRole ?? null) &&
+              host.isInTransaction?.()
+            ) {
+              state.switchedMidTx = true;
+            }
+          });
           return () => {
+            unsubscribe();
             if (boundRoleGetter === getter) boundRoleGetter = null;
           };
         },
@@ -972,6 +1032,12 @@ export function createFieldCapability(
 
           const role = getFillRole();
 
+          if (
+            Array.isArray(draft.meta.effects) &&
+            draft.meta.effects.some((effect) => effect.type === refusedFill)
+          ) {
+            return { allow: false, reason: 'field-fill' };
+          }
           if (state.switchedMidTx) {
             return { allow: false, reason: 'field-fill:role-switched' };
           }
@@ -980,7 +1046,8 @@ export function createFieldCapability(
             draft.meta.origin === 'history:undo' ||
             draft.meta.origin === 'history:redo' ||
             Boolean(draft.meta.tags?.includes('historic'));
-          const isReplace = draft.meta.origin === 'value:replace';
+          const isReplace =
+            draft.replaced || draft.meta.origin === 'value:replace';
 
           if (!isHistoric && !isReplace) {
             const authored = host.getPort(AuthoredPolicyPort);
@@ -999,6 +1066,15 @@ export function createFieldCapability(
           }
 
           if (role === null) return { allow: true };
+
+          if (
+            draft.meta.origin === 'kit:reconfigure' ||
+            (isHistoric &&
+              Array.isArray(draft.meta.effects) &&
+              draft.meta.effects.length > 0)
+          ) {
+            return { allow: false, reason: 'field-fill' };
+          }
 
           if (isReplace) {
             return { allow: false, reason: 'field-fill:replace' };
@@ -1054,7 +1130,7 @@ export function createFieldCapability(
             state.startRole = startRole;
             state.switchedMidTx = false;
             if (startRole !== state.lastCommittedRole) {
-              tx.history?.newBatch?.();
+              tx.tags.add('history-push');
             }
           }
           const origEmit =
@@ -1111,13 +1187,30 @@ export function createFieldCapability(
           state.emittedPersistedEffect = false;
           state.switchedMidTx = false;
           if (!commit.docChanged) return;
+          if (
+            commit.steps.every(
+              (step) =>
+                step.kind === 'setSelection' ||
+                (step.kind === 'setProps' &&
+                  Object.keys(step.next).every((key) => key === 'value') &&
+                  Object.keys(step.prev).every((key) => key === 'value'))
+            )
+          ) {
+            reuseFieldNames(commit.before, commit.after);
+          }
           const isHistoric =
             commit.meta.origin === 'history:undo' ||
             commit.meta.origin === 'history:redo' ||
             Boolean(commit.meta.tags?.includes('historic'));
-          const isReplace = commit.meta.origin === 'value:replace';
-          state.lastCommittedRole =
-            isHistoric || isReplace ? UNKNOWN_FILL_MODE : getFillRole();
+          if (isHistoric || commit.changed.has('replace')) {
+            state.lastCommittedRole = UNKNOWN_FILL_MODE;
+          } else if (
+            !commit.tags.includes('history-skip') &&
+            !commit.tags.includes('history-merge') &&
+            !commit.tags.includes('collaboration')
+          ) {
+            state.lastCommittedRole = getFillRole();
+          }
         },
         state,
       };
@@ -1303,6 +1396,7 @@ function applyFieldInsert(
 }
 
 function applyFieldUpdate(
+  editor: Editor,
   tx: Transaction,
   store: StateStore<{ fillRole: string | null }>,
   fieldId: string,
@@ -1315,11 +1409,23 @@ function applyFieldUpdate(
 
   const role = store.get('fillRole') ?? null;
   const isCollaboration = Boolean(tx.tags?.has?.('collaboration'));
-  const { byId, lookup } = collectLocatedFields(tx.getValue(), fieldType);
-  const located = byId.get(fieldId);
+  const before = tx.getValue();
+  const draft =
+    before === editor.read.value()
+      ? undefined
+      : collectLocatedFields(before, fieldType);
+  const lookup =
+    draft?.lookup ??
+    ((id: string) => locateFieldById(editor, id, fieldType)?.node);
+  const located = draft
+    ? draft.byId.get(fieldId)
+    : locateFieldById(editor, fieldId, fieldType);
 
   if (!located) {
-    if (role !== null && !isCollaboration) return false;
+    if (role !== null && !isCollaboration) {
+      tx.effects.emit(refusedFill, fieldId);
+      return false;
+    }
     throw refusal(`no field holds ${JSON.stringify(fieldId)}`);
   }
 
@@ -1330,7 +1436,10 @@ function applyFieldUpdate(
   const named = unfit.find((setting) => setting in patch);
 
   if (named) {
-    if (role !== null && !isCollaboration) return false;
+    if (role !== null && !isCollaboration) {
+      tx.effects.emit(refusedFill, fieldId);
+      return false;
+    }
     throw refusal(`${named} does not fit a ${next.kind} field`);
   }
 
@@ -1376,7 +1485,7 @@ function applyFieldUpdate(
       : {}),
   };
 
-  tx.setNodeProps(path, patchToApply, root);
+  tx.setNodeProps(path, patchToApply, root ?? 'main');
 
   if (!('value' in patch)) return true;
 
@@ -1385,7 +1494,11 @@ function applyFieldUpdate(
   const written = afterFields.byId.get(fieldId)?.node;
   if (!written || written.name === undefined) return true;
 
-  const nameIndex = indexFieldNames(afterFields.nodes);
+  const valueOnly = Object.keys(patchToApply).every((key) => key === 'value');
+  const nameIndex = sharedFieldNamesForDoc(
+    valueOnly ? before : afterDoc,
+    () => afterFields.nodes
+  );
   if (
     !nameProblems(written, nameIndex, afterFields.lookup).includes(
       'name-conflict'
@@ -1397,13 +1510,38 @@ function applyFieldUpdate(
       if (siblingId === fieldId) continue;
       const sibling = afterFields.byId.get(siblingId);
       if (sibling) {
-        tx.setNodeProps(sibling.path, { value: written.value }, sibling.root);
+        tx.setNodeProps(
+          sibling.path,
+          { value: written.value },
+          sibling.root ?? 'main'
+        );
       }
     }
   }
 
+  if (valueOnly) reuseFieldNames(before, tx.getValue());
   return true;
 }
+
+const fieldNode = {
+  inline: true,
+  properties: {
+    condition: { kind: 'json', validate: isFieldCondition },
+    fieldId: { kind: 'string' },
+    kind: { kind: 'enum', required: true, values: FIELD_KINDS },
+    label: { kind: 'string', required: true },
+    max: { kind: 'number', validate: isMaxCount },
+    min: { kind: 'number', validate: isMinCount },
+    name: { kind: 'string', validate: isFieldName },
+    options: { kind: 'json', validate: isFieldOptions },
+    required: { kind: 'boolean' },
+    role: { kind: 'string', required: true },
+    value: { kind: 'json', validate: isFieldValue },
+    wordInstruction: { kind: 'string' },
+  },
+  type: FIELD_TYPE,
+  void: true,
+} as const;
 
 const defaultFieldOptions: FieldPluginOptions = {};
 
@@ -1418,31 +1556,61 @@ const resolveFieldStore = (
         fillRole: string | null;
       }>);
 
-const buildFieldReads = (editor: Editor, store?: unknown) => {
+const buildFieldReads = (
+  editor: Editor,
+  store?: unknown,
+  fieldType = FIELD_TYPE,
+  tx?: Transaction
+) => {
+  let cachedDraft:
+    | { source: DocumentValue; doc: DocumentValue; index: DocumentFieldIndex }
+    | undefined;
+  const draft = () => {
+    if (!tx) return undefined;
+    const source = tx.getValue();
+    if (cachedDraft?.source !== source) {
+      // Isolate provisional judgments even if the draft has not written yet.
+      cachedDraft = {
+        source,
+        doc: { ...source },
+        index: collectLocatedFields(source, fieldType, editor.read.value()),
+      };
+    }
+    return cachedDraft;
+  };
+  const document = () => draft()?.doc ?? editor.read.value();
+  const index = () =>
+    draft()?.index ?? collectLocatedFields(editor.read.value(), fieldType);
+  const fields = () =>
+    readFieldReadsFromDoc(document(), fieldType, draft()?.index);
+  const field = (fieldId: string): FieldRead | null =>
+    readSingleField(editor, fieldId, fieldType, draft())?.read ?? null;
   const getRole = () =>
     resolveFieldStore(editor, store).get('fillRole') ?? null;
 
   return {
     conditionTargets: (fieldId: string): readonly string[] => {
-      const { lookup, nodes } = collectLocatedFields(editor.read.value());
+      const { lookup, nodes } = index();
       return conditionTargets(fieldId, nodes, lookup);
     },
     evaluateCondition: (fieldId: string): boolean | null =>
-      readSingleField(editor, fieldId)?.read.applies ?? null,
-    field: (fieldId: string): FieldRead | null =>
-      readSingleField(editor, fieldId)?.read ?? null,
-    fields: (): readonly FieldRead[] =>
-      readFieldReadsFromDoc(editor.read.value()),
+      field(fieldId)?.applies ?? null,
+    field,
+    fields: (): readonly FieldRead[] => fields(),
     isFieldEditable: (fieldId: string): boolean => {
       if (editor.read.view.isReadOnly()) return false;
-      const located = locateFieldById(editor, fieldId);
+      const located = tx
+        ? index().byId.get(fieldId)
+        : locateFieldById(editor, fieldId, fieldType);
       if (!located) return false;
       const role = getRole();
       if (role !== null && located.node.role !== role) return false;
       const authored = editor.getPort(AuthoredPolicyPort);
       if (authored) {
         if (
-          getPendingDeletedFieldIds(editor.read.value(), authored).has(fieldId)
+          getPendingDeletedFieldIds(document(), authored, fieldType).has(
+            fieldId
+          )
         ) {
           return false;
         }
@@ -1461,7 +1629,7 @@ const buildFieldReads = (editor: Editor, store?: unknown) => {
       return true;
     },
     missingRequired: (role?: string): readonly FieldRead[] =>
-      readFieldReadsFromDoc(editor.read.value()).filter(
+      fields().filter(
         ({ applies, node }) =>
           (role === undefined || node.role === role) &&
           node.required === true &&
@@ -1469,7 +1637,7 @@ const buildFieldReads = (editor: Editor, store?: unknown) => {
           !fillsField(node, node.value)
       ),
     submission: (role: string): FieldSubmission => {
-      const { lookup, nodes } = collectLocatedFields(editor.read.value());
+      const { lookup, nodes } = index();
       const values: Record<string, FieldValue> = Object.create(null);
 
       for (const node of nodes) {
@@ -1487,7 +1655,7 @@ const buildFieldReads = (editor: Editor, store?: unknown) => {
       return { role, values };
     },
     values: (role?: string): Readonly<Record<string, FieldValue>> => {
-      const { lookup, nodes } = collectLocatedFields(editor.read.value());
+      const { lookup, nodes } = index();
       const values: Record<string, FieldValue> = Object.create(null);
 
       for (const node of nodes) {
@@ -1516,17 +1684,26 @@ export const BaseFieldPlugin = definePlugin({
   __nodeType: pluginNodeType<FieldElement>(),
   activate: (ctx) => {
     const editor = ctx.editor as Editor;
+    const fieldType = (ctx.options as FieldPluginOptions).type ?? FIELD_TYPE;
     const store = resolveFieldStore(editor, ctx.store ?? ctx.state);
     const onCleanup = ctx.onCleanup as (fn: () => void) => void;
 
+    for (const node of collectDocFieldNodes(editor.read.value(), fieldType)) {
+      if (Object.hasOwn(node, 'defaultValue')) {
+        throw new EditorSchemaValidationError(
+          'Unknown element property "defaultValue" on field.'
+        );
+      }
+    }
+    onCleanup(requireParsedIds(editor, fieldType));
     const port = editor.getPort(FIELD_INTERNAL_PORT);
     if (port) {
-      onCleanup(port.bindRoleGetter(() => store.get('fillRole') ?? null));
+      onCleanup(port.bindRoleStore(store));
     }
 
     onCleanup(
       registerFieldAccessReader(editor, (reader, fieldId) => {
-        const found = readSingleField(reader, fieldId);
+        const found = readSingleField(reader, fieldId, fieldType);
         if (!found) return null;
 
         const { located, read } = found;
@@ -1539,9 +1716,11 @@ export const BaseFieldPlugin = definePlugin({
         const authored = reader.getPort(AuthoredPolicyPort);
         if (authored) {
           waitsForReview =
-            getPendingDeletedFieldIds(reader.read.value(), authored).has(
-              fieldId
-            ) ||
+            getPendingDeletedFieldIds(
+              reader.read.value(),
+              authored,
+              fieldType
+            ).has(fieldId) ||
             Boolean(
               authored
                 .reviewOf?.(located.node)
@@ -1561,13 +1740,21 @@ export const BaseFieldPlugin = definePlugin({
       })
     );
   },
-  api: ({ editor, state }) => buildFieldReads(editor, state),
-  capabilities: (options) => [createFieldCapability(options)],
-  commands: ({ editor, state }) => ({
+  api: ({ editor, state, options }) =>
+    buildFieldReads(editor, state, options.type),
+  capabilities: (options) => [createFieldCapability(options, options.type)],
+  commands: ({ editor, state, options: config }) => ({
     clearValue: (fieldId: string): boolean => {
       let ok = false;
       const committed = editor.tx((tx) => {
-        ok = applyFieldUpdate(tx, state, fieldId, { value: undefined });
+        ok = applyFieldUpdate(
+          editor,
+          tx,
+          state,
+          fieldId,
+          { value: undefined },
+          config.type
+        );
       });
       return committed !== null && ok;
     },
@@ -1582,28 +1769,35 @@ export const BaseFieldPlugin = definePlugin({
     ): string | null => {
       let fieldId: string | null = null;
       const committed = editor.tx((tx) => {
-        fieldId = applyFieldInsert(tx, settings, options);
+        fieldId = applyFieldInsert(tx, settings, options, config.type);
       });
       return committed !== null ? fieldId : null;
     },
     set: (fieldId: string, patch: FieldPatch): boolean => {
       let ok = false;
       const committed = editor.tx((tx) => {
-        ok = applyFieldUpdate(tx, state, fieldId, patch);
+        ok = applyFieldUpdate(editor, tx, state, fieldId, patch, config.type);
       });
       return committed !== null && ok;
     },
     setValue: (fieldId: string, value: FieldValue | undefined): boolean => {
       let ok = false;
       const committed = editor.tx((tx) => {
-        ok = applyFieldUpdate(tx, state, fieldId, { value });
+        ok = applyFieldUpdate(
+          editor,
+          tx,
+          state,
+          fieldId,
+          { value },
+          config.type
+        );
       });
       return committed !== null && ok;
     },
     update: (fieldId: string, patch: FieldPatch): boolean => {
       let ok = false;
       const committed = editor.tx((tx) => {
-        ok = applyFieldUpdate(tx, state, fieldId, patch);
+        ok = applyFieldUpdate(editor, tx, state, fieldId, patch, config.type);
       });
       return committed !== null && ok;
     },
@@ -1626,62 +1820,6 @@ export const BaseFieldPlugin = definePlugin({
           ctxEditor?.getPort?.(FIELD_INTERNAL_PORT)?.getFillRole() ?? null;
         if (role !== null && element.role !== role) return false;
 
-        const isAllowedAuthoredFormatMark = (entry: unknown): boolean => {
-          if (!entry || typeof entry !== 'object') return false;
-          const rec = entry as Record<string, unknown>;
-          return rec.kind === 'format' && rec.key === 'value';
-        };
-        const jsonEqual = (a: unknown, b: unknown): boolean => {
-          if (Object.is(a, b)) return true;
-          if (
-            typeof a !== 'object' ||
-            a === null ||
-            typeof b !== 'object' ||
-            b === null
-          ) {
-            return false;
-          }
-          if (Array.isArray(a) || Array.isArray(b)) {
-            if (
-              !Array.isArray(a) ||
-              !Array.isArray(b) ||
-              a.length !== b.length
-            ) {
-              return false;
-            }
-            return a.every((v, i) => jsonEqual(v, b[i]));
-          }
-          const aRec = a as Record<string, unknown>;
-          const bRec = b as Record<string, unknown>;
-          const aKeys = Object.keys(aRec);
-          const bKeys = Object.keys(bRec);
-          if (aKeys.length !== bKeys.length) return false;
-          return aKeys.every(
-            (k) => Object.hasOwn(bRec, k) && jsonEqual(aRec[k], bRec[k])
-          );
-        };
-        const isAuthoredValueFormatOnly = (nextVal: unknown): boolean => {
-          const beforeRaw = (element as Record<string, unknown>).authored;
-          const before = Array.isArray(beforeRaw) ? beforeRaw : [];
-          const after =
-            nextVal === undefined
-              ? []
-              : Array.isArray(nextVal)
-                ? nextVal
-                : null;
-          if (after === null) return false;
-          const beforeRest = before.filter(
-            (entry) => !isAllowedAuthoredFormatMark(entry)
-          );
-          const afterRest = after.filter(
-            (entry) => !isAllowedAuthoredFormatMark(entry)
-          );
-          return (
-            beforeRest.length === afterRest.length &&
-            beforeRest.every((entry, i) => jsonEqual(entry, afterRest[i]))
-          );
-        };
-
         if (Array.isArray(modifications)) {
           if (modifications.length === 0) return false;
           return modifications.every((mod) => {
@@ -1698,15 +1836,15 @@ export const BaseFieldPlugin = definePlugin({
                 (type === 'set' && fitsField(element, value))
               );
             }
-            if (role === null && key === 'authored') {
-              if (type === 'add' || type === 'remove') {
-                return (
-                  Array.isArray(values) &&
-                  values.every(isAllowedAuthoredFormatMark)
-                );
-              }
-              return isAuthoredValueFormatOnly(
-                type === 'unset' ? undefined : value
+            if (
+              role === null &&
+              key === 'authored' &&
+              typeof type === 'string'
+            ) {
+              return isAuthoredFormatOnlyPropertyWrite(
+                element,
+                { key, type, value, values },
+                ['value']
               );
             }
             return false;
@@ -1723,7 +1861,11 @@ export const BaseFieldPlugin = definePlugin({
             return value === undefined || fitsField(element, value);
           }
           if (role === null && key === 'authored') {
-            return isAuthoredValueFormatOnly(value);
+            return isAuthoredFormatOnlyPropertyWrite(
+              element,
+              { key, type: 'set', value },
+              ['value']
+            );
           }
           return false;
         });
@@ -1876,7 +2018,7 @@ export const BaseFieldPlugin = definePlugin({
         return {
           children: [{ text: '' }],
           ...(condition === undefined ? {} : { condition }),
-          ...(fieldId === null ? {} : { fieldId }),
+          fieldId: fieldId ?? fieldNanoid(),
           kind,
           label,
           ...(max === undefined ? {} : { max }),
@@ -2033,11 +2175,11 @@ export const BaseFieldPlugin = definePlugin({
         encodeAttributes: (
           attrs: Record<string, unknown>
         ) => readonly unknown[];
-        encodeNodeAttributes: () => readonly unknown[];
+        encodeNodeAttributes: () => ReadonlyArray<{ name: string }>;
         node: FieldElement;
       }>) => ({
         attributes: [
-          ...encodeNodeAttributes(),
+          ...encodeNodeAttributes().filter((attr) => attr.name !== 'fieldId'),
           ...encodeAttributes({ fieldId: node.fieldId }),
         ],
         children: [],
@@ -2054,40 +2196,44 @@ export const BaseFieldPlugin = definePlugin({
     fillRole: null as string | null,
   }),
   key: FIELD_TYPE,
-  node: {
-    inline: true,
-    properties: {
-      condition: { kind: 'json', validate: isFieldCondition },
-      fieldId: { kind: 'string' },
-      kind: { kind: 'enum', required: true, values: FIELD_KINDS },
-      label: { kind: 'string', required: true },
-      max: { kind: 'number', validate: isMaxCount },
-      min: { kind: 'number', validate: isMinCount },
-      name: { kind: 'string', validate: isFieldName },
-      options: { kind: 'json', validate: isFieldOptions },
-      required: { kind: 'boolean' },
-      role: { kind: 'string', required: true },
-      value: { kind: 'json', validate: isFieldValue },
-      wordInstruction: { kind: 'string' },
-    },
-    type: FIELD_TYPE,
-    void: true,
-  },
+  node: fieldNode,
   options: defaultFieldOptions,
-  read: ({ editor, store }) => buildFieldReads(editor, store),
+  read: ({ editor, store, options }) =>
+    buildFieldReads(editor, store, options.type),
+  schema: ({
+    options = defaultFieldOptions,
+  }: {
+    options?: FieldPluginOptions;
+  }) => ({
+    element: { ...fieldNode, type: options.type ?? FIELD_TYPE },
+  }),
   renderStatic: (node) => serializeFieldHtml(node as FieldElement),
   stateFields: () => ({
     fillRole: null as string | null,
   }),
-  update: ({ editor, store, tx }) => {
+  update: ({ editor, store, tx, options: pluginOptions }) => {
+    const config = pluginOptions as FieldPluginOptions;
     const fieldStore = resolveFieldStore(editor as Editor, store);
     const transaction = tx as Transaction;
 
     return {
+      ...buildFieldReads(
+        editor as Editor,
+        fieldStore,
+        config.type,
+        transaction
+      ),
       clearValue: (fieldId: string): boolean =>
-        applyFieldUpdate(transaction, fieldStore, fieldId, {
-          value: undefined,
-        }),
+        applyFieldUpdate(
+          editor as Editor,
+          transaction,
+          fieldStore,
+          fieldId,
+          {
+            value: undefined,
+          },
+          config.type
+        ),
       insert: (
         settings: FieldSettings,
         options?: Readonly<{
@@ -2096,13 +2242,35 @@ export const BaseFieldPlugin = definePlugin({
           select?: boolean;
           [key: string]: unknown;
         }>
-      ): string => applyFieldInsert(transaction, settings, options),
+      ): string =>
+        applyFieldInsert(transaction, settings, options, config.type),
       set: (fieldId: string, patch: FieldPatch): boolean =>
-        applyFieldUpdate(transaction, fieldStore, fieldId, patch),
+        applyFieldUpdate(
+          editor as Editor,
+          transaction,
+          fieldStore,
+          fieldId,
+          patch,
+          config.type
+        ),
       setValue: (fieldId: string, value: FieldValue | undefined): boolean =>
-        applyFieldUpdate(transaction, fieldStore, fieldId, { value }),
+        applyFieldUpdate(
+          editor as Editor,
+          transaction,
+          fieldStore,
+          fieldId,
+          { value },
+          config.type
+        ),
       update: (fieldId: string, patch: FieldPatch): boolean =>
-        applyFieldUpdate(transaction, fieldStore, fieldId, patch),
+        applyFieldUpdate(
+          editor as Editor,
+          transaction,
+          fieldStore,
+          fieldId,
+          patch,
+          config.type
+        ),
     };
   },
 });

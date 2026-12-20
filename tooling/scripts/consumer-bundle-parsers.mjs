@@ -241,6 +241,16 @@ function pickNewer(a, b) {
   return a.mtimeMs >= b.mtimeMs ? a : b;
 }
 
+export function plateConsumerDistEntries(root) {
+  const dist = path.join(root, 'packages/platejs/dist');
+  return {
+    core: path.join(dist, 'core/index.js'),
+    outline: path.join(dist, 'outline/index.js'),
+    react: path.join(dist, 'react/index.js'),
+    static: path.join(dist, 'static/index.js'),
+  };
+}
+
 /**
  * Detect built dist artifacts that are older than their non-test source files
  * so stale dist can never silently stamp HEAD or pass a bundle check.
@@ -286,7 +296,7 @@ export function detectStaleDist(
 
   checkArtifact(
     'packages/platejs/dist',
-    [path.join(resolvedRoot, 'packages/platejs/dist/react/index.js')],
+    Object.values(plateConsumerDistEntries(resolvedRoot)),
     [path.join(resolvedRoot, 'packages/platejs/src')],
     [path.join(resolvedRoot, 'packages/platejs/package.json')]
   );

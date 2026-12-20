@@ -3,7 +3,9 @@ import {
   getInternalEditorRuntimeOwner,
   getRecordSetVersion,
   getValueRecords,
+  type EditorCommit,
   type InkSchemaLike,
+  readEditorSyncAccess,
   type Node,
   type Path,
   PathApi,
@@ -196,6 +198,97 @@ const commitWorkingMark = (tx: Transaction, working: WorkingMark): void => {
     if (readRecord(marks, id)) tx.records.drop(MARKS, id);
     if (readRecord(digitized, id)) tx.records.drop(DIGITIZED, id);
   }
+};
+
+const pendingSplits = new WeakSet<RuntimeAnyEditor>();
+
+export const reconcileRemoteInk = (
+  editor: RuntimeAnyEditor,
+  commit: EditorCommit
+) => {
+  if (
+    commit.tags.includes('collaboration') &&
+    commit.after.records?.[MARKS] &&
+    (commit.meta.origin === 'sync:remote' ||
+      commit.steps.some(
+        (step) => step.kind === 'spliceChildren' && step.removed.length > 0
+      ))
+  ) {
+    pendingSplits.add(editor);
+  }
+  if (!pendingSplits.has(editor)) return;
+  queueMicrotask(() => {
+    if (
+      !pendingSplits.has(editor) ||
+      editor.read.view.isReadOnly() ||
+      readEditorSyncAccess(editor) === 'read'
+    ) {
+      return;
+    }
+    pendingSplits.delete(editor);
+    const doc = editor.read.value();
+    const marks = doc.records?.[MARKS];
+    const copies = doc.records?.[COPIES];
+    if (!marks || !copies) return;
+    const blocks = collectBlocksById(doc.children, editor.read.schema);
+    const updates: WorkingMark[] = [];
+    for (const [id, record] of Object.entries(marks)) {
+      if (
+        !canRemoveMarkAuthor(editor, record.author) ||
+        typeof record.points !== 'string'
+      ) {
+        continue;
+      }
+      const decoded = markIn(id, record, copies);
+      if (!decoded || decoded.margin) continue;
+      const working = toWorkingMark(
+        decoded,
+        copies,
+        record.points,
+        readEffectiveDigitized(editor, doc.records?.[DIGITIZED], id) !==
+          undefined
+      );
+      if (!working) continue;
+      for (const block of [...working.blocks]) {
+        const first = blocks.get(block.block);
+        if (
+          !first?.isText ||
+          !first.text.text ||
+          first.text.text.length >= block.text.length
+        ) {
+          continue;
+        }
+        const secondId = idOf(
+          getNodeAtPath(doc.children, PathApi.next(first.path))
+        );
+        const second = secondId && blocks.get(secondId);
+        if (
+          !second ||
+          !second.isText ||
+          first.text.text + second.text.text !== block.text
+        ) {
+          continue;
+        }
+        applySplitToWorkingMark(working, {
+          kind: 'split',
+          beforeFirstText: block,
+          firstId: block.block,
+          secondId: second.id,
+          splitStart: first.text.text.length,
+          splitEnd: first.text.text.length,
+        });
+      }
+      if (working.changed) updates.push(working);
+    }
+    if (updates.length) {
+      editor.tx(
+        (tx) => {
+          for (const working of updates) commitWorkingMark(tx, working);
+        },
+        { origin: 'ink:split', save: false }
+      );
+    }
+  });
 };
 
 const charOffsetOfChildIndex = (
@@ -410,11 +503,7 @@ export const reconcileVnextInkLifecycle = (
 ): void => {
   const owner = getInternalEditorRuntimeOwner(editor);
 
-  if (
-    tx.tags?.has?.('collaboration') ||
-    tx.tags?.has?.('historic') ||
-    tx.tags?.has?.('history-skip')
-  ) {
+  if (tx.tags.has?.('historic')) {
     breakNextHistoryMerge.delete(owner);
     return;
   }
@@ -425,6 +514,17 @@ export const reconcileVnextInkLifecycle = (
   const { steps } = tx;
 
   if (!steps || steps.length === 0 || !steps.some(isMeaningfulDocStep)) return;
+
+  const remote = tx.tags.has?.('collaboration');
+  if (
+    remote &&
+    !steps.some(
+      (step) =>
+        step.kind === 'spliceText' && !step.insert && step.removed.length > 0
+    )
+  ) {
+    return;
+  }
 
   if (breakNextHistoryMerge.has(owner)) {
     breakNextHistoryMerge.delete(owner);
@@ -447,6 +547,21 @@ export const reconcileVnextInkLifecycle = (
   const beforeDoc = editor.read.value();
   const beforeBlocks = collectBlocksById(beforeDoc.children, schema);
   const afterBlocks = collectBlocksById(afterDoc.children, schema);
+
+  if (
+    remote &&
+    ![...beforeBlocks].some(([id, before]) => {
+      const after = afterBlocks.get(id);
+      return (
+        before.isText &&
+        before.text.text.trim() &&
+        after?.isText &&
+        !after.text.text.trim()
+      );
+    })
+  ) {
+    return;
+  }
 
   // Detect splits and merges from steps
   const splits: Array<{
@@ -471,7 +586,8 @@ export const reconcileVnextInkLifecycle = (
       const firstId = idOf(beforeNode);
       const nextPath = PathApi.next(step.path);
       const afterSecond = getNodeAtPath(afterDoc.children, nextPath);
-      const secondId = idOf(afterSecond);
+      const secondId =
+        typeof step.props.id === 'string' ? step.props.id : idOf(afterSecond);
       const beforeSnap = firstId ? beforeBlocks.get(firstId) : undefined;
       const afterFirst = firstId ? afterBlocks.get(firstId) : undefined;
       const afterSecondSnap = secondId ? afterBlocks.get(secondId) : undefined;
@@ -484,8 +600,56 @@ export const reconcileVnextInkLifecycle = (
         afterFirst?.isText &&
         afterSecondSnap?.isText
       ) {
-        const splitAt = afterFirst.text.text.length;
+        const leafSplit = steps.find(
+          (s) =>
+            s.kind === 'splitNode' &&
+            s.path.length === step.path.length + 1 &&
+            PathApi.isAncestor(step.path, s.path)
+        );
+        const splitAt =
+          leafSplit?.kind === 'splitNode' && leafSplit.path.at(-1) === 0
+            ? leafSplit.position
+            : afterFirst.text.text.length;
 
+        // A break across paragraphs moves the surviving suffix through the first
+        // paragraph before splitting it back out under a fresh id.
+        const removed = steps.find(
+          (s) =>
+            s.kind === 'spliceChildren' &&
+            s.removed.length > 0 &&
+            PathApi.equals([...s.path, s.index], nextPath)
+        );
+        const last =
+          removed?.kind === 'spliceChildren'
+            ? removed.removed.at(-1)
+            : undefined;
+        const sourceId = idOf(last);
+        const source = sourceId ? beforeBlocks.get(sourceId) : undefined;
+        const suffix = afterSecondSnap.text.text;
+        if (
+          last &&
+          source?.isText &&
+          !afterBlocks.has(source.id) &&
+          suffix &&
+          source.text.text.endsWith(suffix) &&
+          inkText(schema, last).text === suffix
+        ) {
+          splits.push({
+            beforeFirstText: source.text,
+            firstId: source.id,
+            secondId,
+            splitEnd: source.text.text.length - suffix.length,
+            splitStart: 0,
+          });
+          splits.push({
+            beforeFirstText: beforeSnap.text,
+            firstId,
+            secondId,
+            splitEnd: beforeSnap.text.text.length,
+            splitStart: splitAt,
+          });
+          continue;
+        }
         splits.push({
           beforeFirstText: beforeSnap.text,
           firstId,
@@ -599,7 +763,7 @@ export const reconcileVnextInkLifecycle = (
         firstId &&
         secondId &&
         firstId !== secondId &&
-        !splits.some((s) => s.firstId === firstId && s.secondId === secondId)
+        !splits.some((s) => s.firstId === firstId)
       ) {
         const beforeSnap = beforeBlocks.get(firstId);
         const afterFirst = afterBlocks.get(firstId);
@@ -644,6 +808,26 @@ export const reconcileVnextInkLifecycle = (
     const working = toWorkingMark(decoded, copies, points, isDigitized);
 
     if (!working) continue;
+    if (remote) {
+      if (working.mark.margin || working.isDigitized) continue;
+      const kept = working.blocks.filter((block) => {
+        const before = beforeBlocks.get(block.block);
+        const after = afterBlocks.get(block.block);
+        return (
+          !before?.isText ||
+          !after?.isText ||
+          block.text !== before.text.text ||
+          !before.text.text.trim() ||
+          Boolean(after.text.text.trim())
+        );
+      });
+      if (kept.length !== working.blocks.length) {
+        working.blocks = kept;
+        working.changed = true;
+        commitWorkingMark(tx, working);
+      }
+      continue;
+    }
 
     // 1. Apply splits
     for (const split of splits) {
@@ -672,7 +856,11 @@ export const reconcileVnextInkLifecycle = (
           keptBlocks.push(blk);
           continue;
         }
-        if (afterSnap.isText && afterSnap.text.text.trim().length === 0) {
+        if (
+          !working.mark.margin &&
+          afterSnap.isText &&
+          afterSnap.text.text.trim().length === 0
+        ) {
           const beforeSnap = beforeBlocks.get(blk.block);
 
           if (!beforeSnap || beforeSnap.text.text.trim().length > 0) {
@@ -743,7 +931,10 @@ export const reconcileVnextInkLifecycle = (
     }
 
     if (working.dropped || working.changed) {
-      for (const cid of copiesOf(record) ?? []) supersededCopies.add(cid);
+      // A deleted mark's copy can still be placed in the review view.
+      if (!working.dropped || tx.tags.has?.('history-skip')) {
+        for (const cid of copiesOf(record) ?? []) supersededCopies.add(cid);
+      }
       commitWorkingMark(tx, working);
       didMutate = true;
     }
@@ -751,11 +942,12 @@ export const reconcileVnextInkLifecycle = (
 
   if (didMutate) {
     tx.tags?.add?.('ink:reconciled');
-    if (tx.tags?.has?.('history-skip')) {
-      if (supersededCopies.size > 0) {
-        pruneUnreferencedCopies(tx, supersededCopies);
-      }
-    } else {
+    // Dropping superseded copies in the same edit lets undo restore them
+    // alongside the previous mark, and bounds storage when history is off.
+    if (supersededCopies.size > 0) {
+      pruneUnreferencedCopies(tx, supersededCopies);
+    }
+    if (!tx.tags?.has?.('history-skip')) {
       tx.history?.newBatch?.();
       breakNextHistoryMerge.add(owner);
     }

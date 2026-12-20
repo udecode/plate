@@ -195,6 +195,9 @@ const isValidCommentAnchorEndpoint = (ep: unknown): boolean =>
 const isValidCommentAnchor = (anchor: unknown): boolean => {
   if (!isPlainRecord(anchor)) return false;
   if (
+    Object.keys(anchor).some(
+      (key) => !['start', 'end', 'quote', 'revision', 'root'].includes(key)
+    ) ||
     !isValidCommentAnchorEndpoint(anchor.start) ||
     !isValidCommentAnchorEndpoint(anchor.end) ||
     !isPlainRecord(anchor.quote) ||
@@ -276,6 +279,17 @@ export function parseCommentSyncPayload(
   const hasUpserts = Array.isArray(rec.upserts) && rec.upserts.length > 0;
   const hasDeletes = Array.isArray(rec.deletes) && rec.deletes.length > 0;
   if (!hasUpserts && !hasDeletes) return null;
+  const validated: CommentRemoteUpdate = payload;
+  if (validated.upserts?.some(({ thread }) => thread.data === null)) {
+    return {
+      ...payload,
+      upserts: validated.upserts.map((item) => {
+        if (item.thread.data !== null) return item;
+        const { data: _data, ...thread } = item.thread;
+        return { ...item, thread };
+      }),
+    };
+  }
   return payload;
 }
 

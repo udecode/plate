@@ -4,6 +4,7 @@ import {
   sameValue,
   type SchemaIdentity,
 } from '../../core';
+import { isStoredSchemaIdentity } from '../../core/persistence';
 import { utf8ByteLength } from '../local/blind-relay-core';
 import type { StoredRoom, SyncRoomUpdateResult, SyncStorage } from '../server';
 import { validateWireSteps, type WireEnvelopeV4 } from '../wire';
@@ -533,6 +534,7 @@ export function sqliteStorage(
     readonly revision: number;
     readonly schema: string;
     readonly schemaIdentity: SchemaIdentity | null;
+    readonly schemaIdentityState?: 'corrupt';
     readonly wireContract: string | null;
   } => {
     const row = sql
@@ -550,18 +552,14 @@ export function sqliteStorage(
         wireContract: cachedWireContract,
       };
     }
-    let parsedIdentity: SchemaIdentity | null = cachedSchemaIdentity;
-    if (
-      typeof row.schema_identity === 'string' &&
-      row.schema_identity.length > 0
-    ) {
+    let parsedIdentity: SchemaIdentity | null = null;
+    if (typeof row.schema_identity === 'string') {
       try {
-        parsedIdentity = JSON.parse(row.schema_identity) as SchemaIdentity;
+        const identity: unknown = JSON.parse(row.schema_identity);
+        if (isStoredSchemaIdentity(identity)) parsedIdentity = identity;
       } catch {
         parsedIdentity = null;
       }
-    } else if (row.schema_identity === null) {
-      parsedIdentity = null;
     }
     const wireContract =
       typeof row.wire_contract === 'string' && row.wire_contract.length > 0
@@ -592,6 +590,9 @@ export function sqliteStorage(
       revision,
       schema,
       schemaIdentity: parsedIdentity,
+      ...(row.schema_identity != null && !parsedIdentity
+        ? { schemaIdentityState: 'corrupt' as const }
+        : {}),
       wireContract,
     };
   };
@@ -944,6 +945,9 @@ export function sqliteStorage(
         room: targetRoom,
         schema: meta.schema,
         schemaIdentity: meta.schemaIdentity,
+        ...(meta.schemaIdentityState
+          ? { schemaIdentityState: meta.schemaIdentityState }
+          : {}),
         version: revision,
       };
     });

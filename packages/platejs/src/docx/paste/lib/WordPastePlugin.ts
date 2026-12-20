@@ -6,17 +6,17 @@ import {
   type ElementNode as EditorElement,
 } from '../../../core';
 import {
-  cleanWordHtmlDocument,
-  isWordHtml,
-  normalizeWordClipboardHtml,
-} from '../../html/cleanWordHtml.internal';
-import {
   getHtmlComments,
   isHtmlComment,
   removeHtmlNodesBetweenComments,
   traverseHtmlElements,
   traverseHtmlNode,
-} from '../../html/htmlDom.internal';
+} from '../../../core/html-dom.internal';
+import {
+  cleanWordHtmlDocument,
+  isWordHtml,
+  normalizeWordClipboardHtml,
+} from '../../html/cleanWordHtml.internal';
 import { fitsHtmlByteLimit } from '../../html/htmlLimits.internal';
 import { inlineHtmlDocumentStyleRules } from '../../html/htmlStyleInlineCore.internal';
 import { hasDocxDomParser, parseDocxHtml } from '../../index';

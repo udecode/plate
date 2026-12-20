@@ -14,24 +14,67 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
           "allowsText": true,
           "allowsUnknownElements": false,
           "defaultPlan": {
             "kind": "text"
           },
+          "expression": "inline+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:textAlign@871f1e8366351f0d",
+            "element:widowControl@b842c9ba2eca07a2",
+            "element:width@d289fcde94c1475e"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:textAlign@871f1e8366351f0d",
+          "element:widowControl@b842c9ba2eca07a2",
+          "element:width@d289fcde94c1475e"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -51,25 +94,78 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
-          "allowsText": true,
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "list",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "paragraph"
           },
           "expression": "block+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -89,25 +185,84 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
-          "allowsText": true,
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "list",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "paragraph"
           },
           "expression": "block+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:actions@057b045ae5c0d425",
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:icon@b610536939eb3f13",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:variant@7ed3805aa01a6807",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:actions@057b045ae5c0d425",
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:icon@b610536939eb3f13",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:variant@7ed3805aa01a6807",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -117,6 +272,7 @@
       {
         "behavior": {
           "atom": false,
+          "contentMarks": false,
           "inline": false,
           "isolating": false,
           "markableVoid": false,
@@ -140,12 +296,44 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -165,25 +353,75 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
-          "allowsText": true,
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "list",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "paragraph"
           },
           "expression": "block+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2",
+            "element:width@7231be0c06083662"
+          ]
         },
-        "groups": [
-          "block"
+        "groups": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2",
+          "element:width@7231be0c06083662"
         ],
-        "propertyIds": [],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -203,25 +441,60 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
-          "allowsText": true,
+          "allowedElementTypes": [
+            "column"
+          ],
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "column"
           },
           "expression": "column+",
           "max": null,
-          "min": 0
+          "min": 2
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -253,13 +526,45 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:value@498b315ffbe887a5",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "inline"
         ],
         "inline": true,
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:value@498b315ffbe887a5",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -280,25 +585,116 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
-          "allowsText": true,
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "list",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "paragraph"
           },
-          "expression": "summary block*",
+          "expression": "block*",
           "max": null,
-          "min": 0
+          "min": 0,
+          "prefix": [
+            {
+              "properties": {},
+              "type": "summary"
+            }
+          ],
+          "remainder": {
+            "allowedElementTypes": [
+              "audio",
+              "blockquote",
+              "callout",
+              "codeBlock",
+              "columnGroup",
+              "details",
+              "equation",
+              "file",
+              "footnoteDefinition",
+              "heading",
+              "horizontalRule",
+              "image",
+              "list",
+              "mediaEmbed",
+              "paragraph",
+              "table",
+              "toc",
+              "upload",
+              "video"
+            ],
+            "allowsText": false,
+            "allowsUnknownElements": false,
+            "defaultPlan": {
+              "kind": "element",
+              "type": "paragraph"
+            },
+            "expression": "block*",
+            "max": null,
+            "min": 0
+          }
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -333,14 +729,44 @@
             "element:latex@6c61d1f3c8305dce"
           ],
           "propertyIds": [
-            "element:latex@6c61d1f3c8305dce"
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:latex@6c61d1f3c8305dce",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
           ]
         },
         "groups": [
           "block"
         ],
         "propertyIds": [
-          "element:latex@6c61d1f3c8305dce"
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:latex@6c61d1f3c8305dce",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
         ],
         "slice": {
           "preserveContext": false,
@@ -362,24 +788,65 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
           "allowsText": true,
           "allowsUnknownElements": false,
           "defaultPlan": {
             "kind": "text"
           },
+          "expression": "inline+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2",
+            "element:width@b3737226e8fe3a6e"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2",
+          "element:width@b3737226e8fe3a6e"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -399,25 +866,78 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
-          "allowsText": true,
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "list",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "paragraph"
           },
           "expression": "block+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:ref@3b0dc884d77d0966",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:ref@3b0dc884d77d0966",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -449,13 +969,45 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:ref@9f1cb3043add19e8",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "inline"
         ],
         "inline": true,
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:ref@9f1cb3043add19e8",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -488,12 +1040,46 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:textAlign@871f1e8366351f0d",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:textAlign@871f1e8366351f0d",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -525,12 +1111,44 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -551,24 +1169,85 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
           "allowsText": true,
           "allowsUnknownElements": false,
           "defaultPlan": {
             "kind": "text"
           },
+          "expression": "inline+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:alt@92916bfcb7519666",
+            "element:crop@7de2160d5de7caa5",
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:focus@653fe0b82ba3d3db",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:naturalHeight@e20ef9fcaa621321",
+            "element:naturalWidth@b685fe279997758e",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:textAlign@871f1e8366351f0d",
+            "element:title@d5a05c180883db8d",
+            "element:url@c30b8cbe3fb07184",
+            "element:widowControl@b842c9ba2eca07a2",
+            "element:width@3d370e3647a01043",
+            "element:wrap@351110943a98556b",
+            "element:wrapMargin@eaef5a95d1c639d9"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:alt@92916bfcb7519666",
+          "element:crop@7de2160d5de7caa5",
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:focus@653fe0b82ba3d3db",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:naturalHeight@e20ef9fcaa621321",
+          "element:naturalWidth@b685fe279997758e",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:textAlign@871f1e8366351f0d",
+          "element:title@d5a05c180883db8d",
+          "element:url@c30b8cbe3fb07184",
+          "element:widowControl@b842c9ba2eca07a2",
+          "element:width@3d370e3647a01043",
+          "element:wrap@351110943a98556b",
+          "element:wrapMargin@eaef5a95d1c639d9"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -603,7 +1282,21 @@
             "element:latex@551cf2c0f2fc3a2d"
           ],
           "propertyIds": [
-            "element:latex@551cf2c0f2fc3a2d"
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:latex@551cf2c0f2fc3a2d",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
           ]
         },
         "groups": [
@@ -611,7 +1304,21 @@
         ],
         "inline": true,
         "propertyIds": [
-          "element:latex@551cf2c0f2fc3a2d"
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:latex@551cf2c0f2fc3a2d",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
         ],
         "slice": {
           "preserveContext": false,
@@ -645,13 +1352,43 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "inline"
         ],
         "inline": true,
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -683,12 +1420,42 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -708,24 +1475,69 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
           "allowsText": true,
           "allowsUnknownElements": false,
           "defaultPlan": {
             "kind": "text"
           },
+          "expression": "inline+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:textAlign@871f1e8366351f0d",
+            "element:url@d3baa48b6dc124c6",
+            "element:widowControl@b842c9ba2eca07a2",
+            "element:width@9adf5c8c51056453"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:textAlign@871f1e8366351f0d",
+          "element:url@d3baa48b6dc124c6",
+          "element:widowControl@b842c9ba2eca07a2",
+          "element:width@9adf5c8c51056453"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -758,7 +1570,23 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
-            "element:ref@8cc45c192237f919"
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:label@1a006ba1885943ec",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:ref@8cc45c192237f919",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:value@39ebaeaa29ca7809",
+            "element:widowControl@b842c9ba2eca07a2"
           ]
         },
         "groups": [
@@ -766,7 +1594,23 @@
         ],
         "inline": true,
         "propertyIds": [
-          "element:ref@8cc45c192237f919"
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:label@1a006ba1885943ec",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:ref@8cc45c192237f919",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:value@39ebaeaa29ca7809",
+          "element:widowControl@b842c9ba2eca07a2"
         ],
         "slice": {
           "preserveContext": false,
@@ -800,12 +1644,46 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:textAlign@871f1e8366351f0d",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:textAlign@871f1e8366351f0d",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -837,12 +1715,40 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
-        "groups": [
-          "block"
+        "groups": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
         ],
-        "propertyIds": [],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -862,25 +1768,60 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
-          "allowsText": true,
+          "allowedElementTypes": [
+            "tableRow"
+          ],
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "tableRow"
           },
           "expression": "(tableRow|tr)+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:columnWidths@ee103944498d7d99",
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:columnWidths@ee103944498d7d99",
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -900,25 +1841,80 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
-          "allowsText": true,
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "list",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "paragraph"
           },
           "expression": "block+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:borders@1161f7efe55c616d",
+            "element:colSpan@263bf74d05ba194a",
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:rowSpan@2d38017411f2ba58",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
-        "groups": [
-          "block"
+        "groups": [],
+        "propertyIds": [
+          "element:borders@1161f7efe55c616d",
+          "element:colSpan@263bf74d05ba194a",
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:rowSpan@2d38017411f2ba58",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
         ],
-        "propertyIds": [],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -938,25 +1934,56 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
-          "allowsText": true,
+          "allowedElementTypes": [
+            "tableCell"
+          ],
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "tableCell"
           },
-          "expression": "(tableCell|td|th)+",
+          "expression": "(tableCell|td|th)*",
           "max": null,
           "min": 0
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
-        "groups": [
-          "block"
+        "groups": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
         ],
-        "propertyIds": [],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -988,12 +2015,44 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -1026,12 +2085,46 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:textAlign@871f1e8366351f0d",
+            "element:widowControl@b842c9ba2eca07a2"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:textAlign@871f1e8366351f0d",
+          "element:widowControl@b842c9ba2eca07a2"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -1052,24 +2145,67 @@
           "voidKind": null
         },
         "content": {
-          "allowedElementTypes": [],
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
           "allowsText": true,
           "allowsUnknownElements": false,
           "defaultPlan": {
             "kind": "text"
           },
+          "expression": "inline+",
           "max": null,
-          "min": 0
+          "min": 1
         },
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:firstLineIndent@8f4a066321ffa983",
+            "element:indent@ba6152917c42bb11",
+            "element:indentEnd@7dad4d20d879215a",
+            "element:indentStart@88e35374c6846f1f",
+            "element:keepLinesTogether@7923ad0fd8838d83",
+            "element:keepWithNext@128e4c23fc715fe9",
+            "element:lineHeight@0feeb349e1d34cc0",
+            "element:listRestart@db6b7d96f88cf10e",
+            "element:listStart@9d2d9630c5dceb79",
+            "element:pageBreakAfter@fb6602396ce6cfb1",
+            "element:pageBreakBefore@fd3b66216c72475c",
+            "element:spaceAfter@56c6c02ae5046981",
+            "element:spaceBefore@7276c544a789aa2c",
+            "element:tabStops@492fc1aff401e7e1",
+            "element:textAlign@871f1e8366351f0d",
+            "element:widowControl@b842c9ba2eca07a2",
+            "element:width@cf5e67ed73c5a82d"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:firstLineIndent@8f4a066321ffa983",
+          "element:indent@ba6152917c42bb11",
+          "element:indentEnd@7dad4d20d879215a",
+          "element:indentStart@88e35374c6846f1f",
+          "element:keepLinesTogether@7923ad0fd8838d83",
+          "element:keepWithNext@128e4c23fc715fe9",
+          "element:lineHeight@0feeb349e1d34cc0",
+          "element:listRestart@db6b7d96f88cf10e",
+          "element:listStart@9d2d9630c5dceb79",
+          "element:pageBreakAfter@fb6602396ce6cfb1",
+          "element:pageBreakBefore@fd3b66216c72475c",
+          "element:spaceAfter@56c6c02ae5046981",
+          "element:spaceBefore@7276c544a789aa2c",
+          "element:tabStops@492fc1aff401e7e1",
+          "element:textAlign@871f1e8366351f0d",
+          "element:widowControl@b842c9ba2eca07a2",
+          "element:width@cf5e67ed73c5a82d"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -1085,7 +2221,6 @@
           "blockquote",
           "callout",
           "codeBlock",
-          "column",
           "columnGroup",
           "details",
           "equation",
@@ -1097,10 +2232,7 @@
           "list",
           "mediaEmbed",
           "paragraph",
-          "summary",
           "table",
-          "tableCell",
-          "tableRow",
           "toc",
           "upload",
           "video"
@@ -1118,7 +2250,7 @@
       }
     ]
   },
-  "fingerprint": "fnv1a64:9ee02fc45efc2eb6",
+  "fingerprint": "fnv1a64:40f9f5f6d11fcae2",
   "formatVersion": 1,
   "identity": {
     "elements": [
@@ -1127,8 +2259,8 @@
       "blockquote",
       "horizontalRule",
       "codeBlock",
-      "tableRow",
       "tableCell",
+      "tableRow",
       "table",
       "summary",
       "details",
@@ -1151,7 +2283,7 @@
       "footnoteDefinition",
       "list"
     ],
-    "fingerprint": "fnv1a64:9ee02fc45efc2eb6",
+    "fingerprint": "fnv1a64:40f9f5f6d11fcae2",
     "id": "default",
     "kind": "derived",
     "version": 1
@@ -1163,7 +2295,6 @@
         "blockquote",
         "callout",
         "codeBlock",
-        "column",
         "columnGroup",
         "details",
         "equation",
@@ -1175,10 +2306,7 @@
         "list",
         "mediaEmbed",
         "paragraph",
-        "summary",
         "table",
-        "tableCell",
-        "tableRow",
         "toc",
         "upload",
         "video"
@@ -1196,6 +2324,407 @@
   },
   "properties": {
     "byId": [
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:colSpan@263bf74d05ba194a",
+        "key": "colSpan",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:rowSpan@2d38017411f2ba58",
+        "key": "rowSpan",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:borders@1161f7efe55c616d",
+        "key": "borders",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:columnWidths@ee103944498d7d99",
+        "key": "columnWidths",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@3d370e3647a01043",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:alt@92916bfcb7519666",
+        "key": "alt",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:title@d5a05c180883db8d",
+        "key": "title",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": true,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:url@c30b8cbe3fb07184",
+        "key": "url",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:crop@7de2160d5de7caa5",
+        "key": "crop",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:focus@653fe0b82ba3d3db",
+        "key": "focus",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:naturalHeight@e20ef9fcaa621321",
+        "key": "naturalHeight",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:naturalWidth@b685fe279997758e",
+        "key": "naturalWidth",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "left",
+            "right"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:wrap@351110943a98556b",
+        "key": "wrap",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:wrapMargin@eaef5a95d1c639d9",
+        "key": "wrapMargin",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@9adf5c8c51056453",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "mediaEmbed",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mediaEmbed"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:url@d3baa48b6dc124c6",
+        "key": "url",
+        "lifecycle": {},
+        "owner": "mediaEmbed",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mediaEmbed"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@cf5e67ed73c5a82d",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "video",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "video"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@d289fcde94c1475e",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "audio",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "audio"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@b3737226e8fe3a6e",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "file",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "file"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:icon@b610536939eb3f13",
+        "key": "icon",
+        "lifecycle": {},
+        "owner": "callout",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:variant@7ed3805aa01a6807",
+        "key": "variant",
+        "lifecycle": {},
+        "owner": "callout",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:actions@057b045ae5c0d425",
+        "key": "actions",
+        "lifecycle": {},
+        "owner": "callout",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@7231be0c06083662",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "column",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "column"
+        }
+      },
       {
         "descriptor": {
           "default": "",
@@ -1239,6 +2768,40 @@
           "required": true
         },
         "exclusiveGroupIds": [],
+        "id": "element:value@498b315ffbe887a5",
+        "key": "value",
+        "lifecycle": {},
+        "owner": "date",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "date"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:label@1a006ba1885943ec",
+        "key": "label",
+        "lifecycle": {},
+        "owner": "mention",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mention"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": true
+        },
+        "exclusiveGroupIds": [],
         "id": "element:ref@8cc45c192237f919",
         "key": "ref",
         "lifecycle": {},
@@ -1248,120 +2811,747 @@
           "kind": "type",
           "type": "mention"
         }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:value@39ebaeaa29ca7809",
+        "key": "value",
+        "lifecycle": {},
+        "owner": "mention",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mention"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:ref@9f1cb3043add19e8",
+        "key": "ref",
+        "lifecycle": {},
+        "owner": "footnote",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "footnoteReference"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:ref@3b0dc884d77d0966",
+        "key": "ref",
+        "lifecycle": {},
+        "owner": "footnoteDefinition",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "footnoteDefinition"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:bold@66c11ef06c87ed62",
+        "key": "bold",
+        "lifecycle": {},
+        "owner": "bold",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:italic@4f9fcc9f4f2d32c1",
+        "key": "italic",
+        "lifecycle": {},
+        "owner": "italic",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:underline@e3a9db819714dd91",
+        "key": "underline",
+        "lifecycle": {},
+        "owner": "underline",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:code@6939885f562d0514",
+        "key": "code",
+        "lifecycle": {},
+        "owner": "code",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:strikethrough@9568299587c9032e",
+        "key": "strikethrough",
+        "lifecycle": {},
+        "owner": "strikethrough",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:highlight@b4c2a38d602e5889",
+        "key": "highlight",
+        "lifecycle": {},
+        "owner": "highlight",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:color@6093816ecb087592",
+        "key": "color",
+        "lifecycle": {},
+        "owner": "color",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:backgroundColor@cb359bb332a9fb72",
+        "key": "backgroundColor",
+        "lifecycle": {},
+        "owner": "backgroundColor",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:fontSize@5b3b0f080627a70d",
+        "key": "fontSize",
+        "lifecycle": {},
+        "owner": "fontSize",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:fontFamily@b00b412164ea3c68",
+        "key": "fontFamily",
+        "lifecycle": {},
+        "owner": "fontFamily",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:indent@ba6152917c42bb11",
+        "key": "indent",
+        "lifecycle": {},
+        "owner": "indent",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading",
+            "paragraph",
+            "blockquote",
+            "codeBlock",
+            "details",
+            "image",
+            "audio",
+            "callout",
+            "columnGroup",
+            "equation",
+            "board",
+            "file",
+            "horizontalRule",
+            "mediaEmbed",
+            "toc",
+            "upload",
+            "video"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:indentStart@88e35374c6846f1f",
+        "key": "indentStart",
+        "lifecycle": {},
+        "owner": "indent",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:indentEnd@7dad4d20d879215a",
+        "key": "indentEnd",
+        "lifecycle": {},
+        "owner": "indent",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:firstLineIndent@8f4a066321ffa983",
+        "key": "firstLineIndent",
+        "lifecycle": {},
+        "owner": "indent",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "array",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:tabStops@492fc1aff401e7e1",
+        "key": "tabStops",
+        "lifecycle": {},
+        "owner": "indent",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:listStart@9d2d9630c5dceb79",
+        "key": "listStart",
+        "lifecycle": {},
+        "owner": "list",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:listRestart@db6b7d96f88cf10e",
+        "key": "listRestart",
+        "lifecycle": {},
+        "owner": "list",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "start",
+            "end"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:textAlign@871f1e8366351f0d",
+        "key": "textAlign",
+        "lifecycle": {},
+        "owner": "textAlign",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading",
+            "paragraph",
+            "image",
+            "mediaEmbed",
+            "audio",
+            "upload",
+            "video"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:lineHeight@0feeb349e1d34cc0",
+        "key": "lineHeight",
+        "lifecycle": {},
+        "owner": "lineHeight",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:spaceBefore@7276c544a789aa2c",
+        "key": "spaceBefore",
+        "lifecycle": {},
+        "owner": "lineHeight",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:spaceAfter@56c6c02ae5046981",
+        "key": "spaceAfter",
+        "lifecycle": {},
+        "owner": "lineHeight",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:keepLinesTogether@7923ad0fd8838d83",
+        "key": "keepLinesTogether",
+        "lifecycle": {},
+        "owner": "pageFlow",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:keepWithNext@128e4c23fc715fe9",
+        "key": "keepWithNext",
+        "lifecycle": {},
+        "owner": "pageFlow",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:pageBreakAfter@fb6602396ce6cfb1",
+        "key": "pageBreakAfter",
+        "lifecycle": {},
+        "owner": "pageFlow",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:pageBreakBefore@fd3b66216c72475c",
+        "key": "pageBreakBefore",
+        "lifecycle": {},
+        "owner": "pageFlow",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:widowControl@b842c9ba2eca07a2",
+        "key": "widowControl",
+        "lifecycle": {},
+        "owner": "pageFlow",
+        "placement": "element",
+        "target": null
       }
     ],
     "textAllowedByParentType": [
       [
         "audio",
-        []
-      ],
-      [
-        "blockquote",
-        []
-      ],
-      [
-        "callout",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "codeBlock",
         []
       ],
       [
-        "column",
-        []
-      ],
-      [
-        "columnGroup",
-        []
-      ],
-      [
         "date",
-        []
-      ],
-      [
-        "details",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "equation",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "file",
-        []
-      ],
-      [
-        "footnoteDefinition",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "footnoteReference",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "heading",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "horizontalRule",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "image",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "inlineEquation",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "link",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "list",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "mediaEmbed",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "mention",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "paragraph",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "summary",
-        []
-      ],
-      [
-        "table",
-        []
-      ],
-      [
-        "tableCell",
-        []
-      ],
-      [
-        "tableRow",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "toc",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "upload",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ],
       [
         "video",
-        []
+        [
+          "text:bold@66c11ef06c87ed62",
+          "text:italic@4f9fcc9f4f2d32c1",
+          "text:underline@e3a9db819714dd91",
+          "text:code@6939885f562d0514",
+          "text:strikethrough@9568299587c9032e",
+          "text:highlight@b4c2a38d602e5889",
+          "text:color@6093816ecb087592",
+          "text:backgroundColor@cb359bb332a9fb72",
+          "text:fontSize@5b3b0f080627a70d",
+          "text:fontFamily@b00b412164ea3c68"
+        ]
       ]
     ]
   },
@@ -1373,7 +3563,6 @@
           "blockquote",
           "callout",
           "codeBlock",
-          "column",
           "columnGroup",
           "details",
           "equation",
@@ -1385,10 +3574,7 @@
           "list",
           "mediaEmbed",
           "paragraph",
-          "summary",
           "table",
-          "tableCell",
-          "tableRow",
           "toc",
           "upload",
           "video"

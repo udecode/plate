@@ -742,6 +742,32 @@ export interface RebindDocumentIdsResult {
   readonly document: DocumentValue;
 }
 
+const isTextSourceSpan = (value: unknown): value is TextSourceSpan =>
+  typeof value === 'object' &&
+  value !== null &&
+  'startOffset' in value &&
+  typeof value.startOffset === 'number' &&
+  'endOffset' in value &&
+  typeof value.endOffset === 'number';
+
+const buildSpanMap = (
+  doc: DocumentValue,
+  spans: RebindDocumentIdsOptions['nextSpans']
+): BlockIdSpanMap => {
+  const entries: Array<[string, TextSourceSpan]> = [];
+  if (!spans) return {};
+  for (const [index, child] of doc.children.entries()) {
+    if (!isElementNode(child) || typeof child.id !== 'string' || !child.id) {
+      continue;
+    }
+    const key = Array.isArray(spans) ? index : child.id;
+    if (!Object.hasOwn(spans, key)) continue;
+    const span = Reflect.get(spans, key);
+    if (isTextSourceSpan(span)) entries.push([child.id, span]);
+  }
+  return Object.fromEntries(entries);
+};
+
 /** Ensures every element in a node array has a stable block ID. */
 export function rebindDocumentIds(
   nodes: readonly Descendant[],
@@ -755,16 +781,10 @@ export function rebindDocumentIds(
   nodesOrOptions: readonly Descendant[] | RebindDocumentIdsOptions,
   idPrefix = 'blk'
 ): Descendant[] | RebindDocumentIdsResult {
-  const isOptions = !Array.isArray(nodesOrOptions);
-  const rawNext = isOptions
-    ? (nodesOrOptions as RebindDocumentIdsOptions).nextDoc
-    : (nodesOrOptions as readonly Descendant[]);
-  const nodes = Array.isArray(rawNext)
-    ? rawNext
-    : (rawNext as DocumentValue).children;
-  const mintId = isOptions
-    ? (nodesOrOptions as RebindDocumentIdsOptions).mintId
-    : undefined;
+  const isOptions = 'nextDoc' in nodesOrOptions;
+  const rawNext = isOptions ? nodesOrOptions.nextDoc : nodesOrOptions;
+  const nodes = 'children' in rawNext ? rawNext.children : rawNext;
+  const mintId = isOptions ? nodesOrOptions.mintId : undefined;
   const occupied = new Set<string>();
   let seq = 0;
   const walk = (list: readonly Descendant[]): Descendant[] =>
@@ -787,12 +807,13 @@ export function rebindDocumentIds(
     });
   const rebound = walk(nodes);
   if (isOptions) {
-    const baseDocObj = Array.isArray(rawNext)
-      ? ({ children: rebound } as DocumentValue)
-      : ({ ...(rawNext as DocumentValue), children: rebound } as DocumentValue);
+    const document =
+      'children' in rawNext
+        ? { ...rawNext, children: rebound }
+        : { children: rebound };
     return {
-      blockIdSpanMap: {},
-      document: baseDocObj,
+      blockIdSpanMap: buildSpanMap(document, nodesOrOptions.nextSpans),
+      document,
     };
   }
   return rebound;
@@ -877,20 +898,6 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
   const hashDoc = (doc: DocumentValue): string =>
     sha256Hex(UTF8_ENCODER.encode(JSON.stringify(doc)));
 
-  const buildSpanMap = (
-    doc: DocumentValue,
-    spans: readonly TextSourceSpan[]
-  ): BlockIdSpanMap => {
-    const out: Record<string, TextSourceSpan> = {};
-    for (let i = 0; i < doc.children.length && i < spans.length; i += 1) {
-      const child = doc.children[i];
-      if (isElementNode(child) && typeof child.id === 'string' && child.id) {
-        out[child.id] = spans[i];
-      }
-    }
-    return out;
-  };
-
   const reconcileOne = async (
     rawRelPath: VaultPath
   ): Promise<FileReconcileResult> => {
@@ -950,12 +957,13 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
 
     const rebound = rebindDocumentIds({
       nextDoc: parsedDoc,
+      nextSpans: blockSpans,
     });
     const finalDoc = cloneValue(rebound.document);
     await workspace.importCold(docId, finalDoc);
 
     const record: FileBridgeRecord = {
-      blockIdSpanMap: buildSpanMap(finalDoc, blockSpans),
+      blockIdSpanMap: rebound.blockIdSpanMap,
       docId,
       ...(frontmatterSpan ? { frontmatterSpan } : {}),
       lastBaseText: text,

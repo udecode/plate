@@ -716,7 +716,7 @@ export const html = () =>
 
             return ContentSlice.closed(fragment);
           },
-          key: 'paste-html-example',
+          scope: 'document',
           mimeType: 'text/html',
         },
       ]),

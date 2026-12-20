@@ -300,11 +300,23 @@ const makeBoardReader = (
         held.length > 0
           ? [...found, ...held].toSorted((a, b) => a.path[0] - b.path[0])
           : found;
-      const base = ContentSlice.fromJSON({
-        content: sources.map(({ node }) => node),
-        openEnd: 0,
-        openStart: 0,
-      });
+      const roots: Record<string, readonly Descendant[]> = Object.create(null);
+      const collect = (node: Descendant) => {
+        if (!isElementNode(node)) return;
+        for (const childRoot of Object.values(node.childRoots ?? {})) {
+          if (!childRoot || Object.hasOwn(roots, childRoot)) continue;
+          const children = viewEditor.read.root(childRoot);
+          roots[childRoot] = children;
+          children.forEach(collect);
+        }
+        node.children.forEach(collect);
+      };
+      const content = sources.map(({ node }) => node);
+      content.forEach(collect);
+      const base = ContentSlice.closed(
+        content,
+        Object.keys(roots).length ? { roots } : undefined
+      );
 
       return withSourcePaintOrder(
         base,
@@ -447,21 +459,24 @@ const makeBoardTxOps = (editor: Editor, tx: Transaction, type = 'board') => {
         id: boardId,
         type,
       };
-      const targetRoot = opts?.root;
-      const insertIdx =
-        opts?.at && opts.at.length > 0
-          ? Math.max(0, Math.min(tx.children(targetRoot).length, opts.at[0]))
-          : tx.children(targetRoot).length;
-
+      const selection = tx.selection();
+      const targetRoot =
+        opts?.root ??
+        (!opts?.at && selection?.kind === 'text' ? selection.root : undefined);
+      const path = tx.blocks.insert(boardNode, {
+        at: opts?.at,
+        root: targetRoot,
+        replaceEmpty: false,
+      });
+      if (!path) return null;
       tx.createRoot(rootName, []);
-      tx.insertNodes([], insertIdx, [boardNode], targetRoot);
-      const inserted = tx.nodes.get([insertIdx], targetRoot)?.[0];
+      const inserted = tx.nodes.get(path, targetRoot)?.[0];
       const boardKey = inserted ? (tx.key(inserted) as NodeKey) : null;
 
       if (opts?.select) {
         tx.setSelection({
           kind: 'node',
-          paths: [[insertIdx]],
+          paths: [path],
           ...(targetRoot !== undefined ? { root: targetRoot } : {}),
         });
       }
@@ -492,15 +507,48 @@ const makeBoardTxOps = (editor: Editor, tx: Transaction, type = 'board') => {
       );
       const count = readTxRootChildren(tx, root).length;
 
-      tx.insertNodes([], count, landed, root);
-      const paths = landed.map((_, offset) => [count + offset] as Path);
+      const copies = landed.map((shape) => {
+        const lists = new Map<string, string>();
+        const copy = (node: Descendant): Descendant => {
+          if (!isElementNode(node)) return node;
+          const { listId } = node;
+          if (typeof listId === 'string' && !lists.has(listId)) {
+            lists.set(listId, nanoid());
+          }
+          return {
+            ...node,
+            ...(typeof listId === 'string'
+              ? { listId: lists.get(listId) }
+              : {}),
+            children: node.children.map(copy),
+          };
+        };
+        return { ...shape, children: shape.children.map(copy) };
+      });
+      const sliceToInsert = withFreshRootShapeIds(
+        withSliceContent(normalized, copies),
+        isShape,
+        resolvedTypes
+      );
+      if (
+        !tx.slice.replace(sliceToInsert, {
+          at: { kind: 'node', paths: [], root },
+          root,
+        })
+      ) {
+        return undefined;
+      }
+      const inserted = readTxRootChildren(tx, root)
+        .slice(count)
+        .filter(isElementNode);
+      const paths = inserted.map((_, offset) => [count + offset] as Path);
 
       tx.selection.setNodes(paths, {
         mode: shapeSelectionMode(tx.schema, landed),
         root,
       });
 
-      return landed.map((node) => shapeIdOf(node));
+      return inserted.map((node) => shapeIdOf(node));
     },
     move: (ids: readonly string[], delta: BoardPlace): boolean => {
       const shift = ({ x, y }: BoardPlace) => ({
@@ -713,6 +761,16 @@ const makeBoardTxOps = (editor: Editor, tx: Transaction, type = 'board') => {
   };
 };
 
+const boardShapePlugins = [
+  BaseBoardNotePlugin,
+  BaseBoardTextPlugin,
+  BaseBoardGeoPlugin,
+  BaseBoardImagePlugin,
+  BaseBoardArrowPlugin,
+  BaseBoardFramePlugin,
+  BaseBoardStrokePlugin,
+];
+
 /**
  * A board: a void block that owns one content root (`shapes`), whose top-level
  * blocks are its shapes. Each shape holds a document-wide unique `shapeId` and
@@ -828,7 +886,6 @@ export const BaseBoardPlugin: PluginHandle<
         structure: { kind: 'set' },
       },
     },
-    object: true,
     properties: {
       height: {
         default: 480,
@@ -836,14 +893,84 @@ export const BaseBoardPlugin: PluginHandle<
         validate: (value: unknown) =>
           typeof value === 'number' && Number.isFinite(value) && value > 0,
       },
-      place: { kind: 'json', validate: isBoardShapePlace },
-      framePlace: { kind: 'json', validate: isBoardFramePlace },
-      shapeId: { kind: 'string' },
-      size: { kind: 'json', validate: isBoardSize },
-      zIndex: { kind: 'string', validate: isStackingKey },
     },
     type: 'board',
     void: true,
+  },
+  schema: ({
+    options,
+    plugins,
+  }: {
+    options: { targetPlugins?: ReadonlyArray<string | { key: string }> };
+    plugins: { targetType: (key: string) => string | undefined };
+  }) => {
+    const members = (options.targetPlugins ?? boardShapePlugins).flatMap(
+      (target) =>
+        plugins.targetType(typeof target === 'string' ? target : target.key) ??
+        []
+    );
+    const arrow = plugins.targetType('boardArrow');
+    const frame = plugins.targetType('boardFrame');
+    const boxes = members.filter((type) => type !== arrow);
+    const property = (types: readonly string[], value: unknown) => ({
+      placement: 'element',
+      target: { kind: 'types', types },
+      typeChange: 'preserve-if-allowed',
+      value,
+    });
+    return {
+      element: {
+        contentRoots: {
+          [BOARD_SHAPES_SLOT]: {
+            content: { allowed: { kind: 'types', types: members }, min: 0 },
+            ownership: 'exclusive',
+            structure: { kind: 'set' },
+          },
+        },
+      },
+      properties: {
+        place: property(
+          boxes.filter((type) => type !== frame),
+          {
+            kind: 'json',
+            required: true,
+            validate: isBoardShapePlace,
+            validationVersion: 2,
+          }
+        ),
+        ...(frame && members.includes(frame)
+          ? {
+              framePlace: {
+                ...property([frame], {
+                  kind: 'json',
+                  required: true,
+                  validate: isBoardFramePlace,
+                  validationVersion: 1,
+                }),
+                key: 'place',
+              },
+            }
+          : {}),
+        shapeId: {
+          ...property(members, { kind: 'string', generate: nanoid }),
+          landing: 'preserve',
+          role: 'metadata',
+          unique: true,
+        },
+        size: property(boxes, {
+          kind: 'json',
+          required: true,
+          validate: isBoardSize,
+          validationVersion: 1,
+        }),
+        zIndex: property(members, {
+          kind: 'string',
+          required: true,
+          validate: isStackingKey,
+          validationVersion: 1,
+        }),
+      },
+    };
   },
   options: defaultBoardOptions,
   read: ({ editor }) => makeBoardReader(editor),
@@ -925,10 +1052,45 @@ export const BaseBoardPlugin: PluginHandle<
   ],
   formats: {
     html: createBoardHtmlCodec(),
+    markdown: {
+      encode: (context: unknown) => {
+        const { contentRoot, encodeFlow, report } = context as {
+          contentRoot: (slot: string) => readonly Descendant[];
+          encodeFlow: (children: readonly Descendant[]) => unknown[];
+          report: (diagnostic: {
+            action: 'dropped';
+            kind: 'property';
+            message: string;
+            nodeType: string;
+          }) => void;
+        };
+        return contentRoot(BOARD_SHAPES_SLOT).flatMap((shape) => {
+          if (!isElementNode(shape)) return [];
+          const dropped = Object.keys(shape)
+            .filter(
+              (key) => key !== 'children' && key !== 'id' && key !== 'type'
+            )
+            .sort();
+          if (dropped.length) {
+            report({
+              action: 'dropped',
+              kind: 'property',
+              message: `Board Markdown omitted ${dropped.map((key) => `"${key}"`).join(', ')} of a "${shape.type}" shape.`,
+              nodeType: shape.type,
+            });
+          }
+          return encodeFlow(shape.children);
+        });
+      },
+    },
   },
   invariants: [
     {
       check: (ctx: {
+        readonly editor: Editor;
+        readonly after?: {
+          readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
+        };
         readonly before?: {
           readonly children?: readonly Descendant[];
           readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
@@ -942,10 +1104,70 @@ export const BaseBoardPlugin: PluginHandle<
         }>;
       }) => {
         if (!Array.isArray(ctx.steps)) return true;
+        const frameType = boardTypesOf(ctx.editor).frame();
+        if (frameType && ctx.editor.kit.pluginsByKey.has('lock')) {
+          const touched = new Set(
+            ctx.steps.flatMap((step) => (step.root ? [step.root] : []))
+          );
+          for (const root of touched) {
+            const before =
+              ctx.before?.roots && Object.hasOwn(ctx.before.roots, root)
+                ? ctx.before.roots[root]
+                : [];
+            const after =
+              ctx.after?.roots && Object.hasOwn(ctx.after.roots, root)
+                ? ctx.after.roots[root]
+                : [];
+            const held = new Set(
+              after.flatMap((node) =>
+                isElementNode(node) &&
+                node.locked === true &&
+                isBoardShapePlace(node.place) &&
+                'frame' in node.place
+                  ? [node.place.frame]
+                  : []
+              )
+            );
+            if (!held.size) continue;
+            for (const node of before) {
+              if (
+                !isElementNode(node) ||
+                node.type !== frameType ||
+                !held.has(shapeIdOf(node)) ||
+                !isBoardFramePlace(node.place)
+              ) {
+                continue;
+              }
+              const next = after.find(
+                (child) =>
+                  child.type === frameType && child.shapeId === node.shapeId
+              );
+              if (
+                !next ||
+                !isBoardFramePlace(next.place) ||
+                next.place.origin.x !== node.place.origin.x ||
+                next.place.origin.y !== node.place.origin.y
+              ) {
+                return { allow: false, reason: 'block-locked' };
+              }
+            }
+          }
+        }
         for (const step of ctx.steps) {
           if (step.kind !== 'setProps') continue;
           const nextType = step.next?.type;
-          if (typeof nextType !== 'string' || nextType === 'board') continue;
+          if (typeof nextType !== 'string') continue;
+          if (step.root && step.root !== 'main' && step.path?.length === 1) {
+            const members = getBoardMemberTypes(ctx.editor);
+            if (
+              typeof step.prev?.type === 'string' &&
+              members.includes(step.prev.type) &&
+              !members.includes(nextType)
+            ) {
+              return { allow: false, reason: 'invalid-board-member' };
+            }
+          }
+          if (nextType === 'board') continue;
           if (step.prev?.type === 'board') {
             return { allow: false, reason: 'board-type-immutable' };
           }
@@ -976,15 +1198,7 @@ export const BaseBoardPlugin: PluginHandle<
 
     return `<div data-board-id="${escapeHtmlAttr(typeof id === 'string' ? id : '')}"></div>`;
   },
-  targetPlugins: [
-    BaseBoardNotePlugin,
-    BaseBoardTextPlugin,
-    BaseBoardGeoPlugin,
-    BaseBoardImagePlugin,
-    BaseBoardArrowPlugin,
-    BaseBoardFramePlugin,
-    BaseBoardStrokePlugin,
-  ],
+  targetPlugins: boardShapePlugins,
   update: ({ editor, schema, tx }) => {
     const type =
       typeof (schema as { readonly type?: unknown } | undefined)?.type ===
@@ -1019,6 +1233,15 @@ export const BaseBoardPlugin: PluginHandle<
       }),
     ],
     commands: ({ around }: any) => [
+      around('insertData', ({ input, next }: any) => {
+        const html = input?.getData?.('text/html');
+        if (!html || !html.includes('data-editor-html-board')) return next();
+        const transfer = ed.api.dom.clipboard.readSlice(input);
+        if (transfer.kind !== 'html') return next();
+        const parsed = ed.api.html.parseSlice(html);
+        if (!parsed.ok) return false;
+        return ed.update.slice.replace(parsed.slice) !== null;
+      }),
       around('replaceSlice', ({ input, next }: any) => {
         const rawSlice = input?.slice;
 
@@ -1033,24 +1256,41 @@ export const BaseBoardPlugin: PluginHandle<
             : null;
 
         if (shapes) {
-          const sel = ed.read.selection();
-          let targetRoot: string | undefined;
-
-          if (sel && sel.kind !== 'record') {
-            const selRoot = SelectionApi.root(sel);
-
-            if (selRoot && selRoot !== 'main') {
-              const owner = ed.read
-                .roots()
-                .find((entry) => entry.root === selRoot);
-
-              if (owner) targetRoot = selRoot;
+          const at = input.at ?? ed.read.selection();
+          const resolveBoardRoot = () => {
+            if (typeof at === 'string') {
+              const target = ed.read.nodes.get(at)?.[0];
+              if (!isElementNode(target)) return undefined;
+              if (target.type === 'board') {
+                return target.childRoots?.[BOARD_SHAPES_SLOT];
+              }
+              return isShape(target)
+                ? makeBoardReader(ed).shape(shapeIdOf(target))?.root
+                : undefined;
             }
-          }
-
-          if (targetRoot) {
-            const boardRoot = targetRoot;
-
+            if (at?.kind === 'node' && at.paths.length === 1) {
+              const selected = ed.read.node(at.paths[0], at.root);
+              if (isElementNode(selected) && selected.type === 'board') {
+                return selected.childRoots?.[BOARD_SHAPES_SLOT];
+              }
+            }
+            return input.root ?? SelectionApi.root(at);
+          };
+          const boardRoot = resolveBoardRoot();
+          if (
+            boardRoot &&
+            ed.read
+              .roots()
+              .some(
+                ({ root, owners }) =>
+                  root === boardRoot &&
+                  owners.some(
+                    ({ slot, root: ownerRoot, path }) =>
+                      slot === BOARD_SHAPES_SLOT &&
+                      ed.read.node(path, ownerRoot)?.type === 'board'
+                  )
+              )
+          ) {
             ed.tx((tx) => {
               const ops = makeBoardTxOps(ed, tx);
 
@@ -1062,6 +1302,16 @@ export const BaseBoardPlugin: PluginHandle<
         }
 
         if (slice.roots) {
+          const invalidBoard = (node: Descendant): boolean => {
+            if (!isElementNode(node)) return false;
+            if (node.type !== 'board') return node.children.some(invalidBoard);
+            const root = node.childRoots?.[BOARD_SHAPES_SLOT];
+            if (!root || !slice.roots || !Object.hasOwn(slice.roots, root)) {
+              return true;
+            }
+            return slice.roots[root].some((member) => !isShape(member));
+          };
+          if (slice.content.some(invalidBoard)) return false;
           const freshened = withFreshRootShapeIds(
             slice,
             isShape,

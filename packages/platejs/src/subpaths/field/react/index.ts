@@ -62,6 +62,7 @@ export function useFieldRead(
     (fillRole !== null || isFieldLockInstalled(editor));
 
   return useEditorSelector(
+    editor,
     (current) => {
       const fromReader = readFieldWithAccess(current, fieldId);
       if (fromReader !== null) return fromReader;

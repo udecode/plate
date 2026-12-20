@@ -2,6 +2,7 @@ import {
   definePlugin,
   type Descendant,
   type Editor,
+  EditorSchemaValidationError,
   type ElementNode,
   type NodeKey,
   type Transaction,
@@ -50,6 +51,9 @@ export type BoardImageInsertInput = Readonly<{
   y?: number;
 }>;
 
+const missingMedia =
+  'Board image shapes hold an image, so install the "image" plugin, the "upload" plugin or both.';
+
 const insertImageInTx = (
   editor: Editor,
   tx: Transaction,
@@ -66,6 +70,12 @@ const insertImageInTx = (
   }: BoardImageInsertInput,
   { board }: Readonly<{ board: NodeKey | string }>
 ): string | undefined => {
+  if (
+    editor.kit.pluginsByKey.get(BOARD_IMAGE_TYPE)?.schemaDeclaration
+      ?.authoringError
+  ) {
+    throw new EditorSchemaValidationError(missingMedia);
+  }
   const root = boardShapesRootOf(tx, board);
 
   if (!root) return undefined;
@@ -134,9 +144,24 @@ export const BaseBoardImagePlugin = definePlugin<
   },
   key: BOARD_IMAGE_TYPE,
   node: {
-    content: 'img image upload',
+    contentMin: 0,
+    contentMax: 1,
     object: true,
     type: BOARD_IMAGE_TYPE,
+  },
+  schema: ({
+    plugins,
+  }: {
+    plugins: { targetType: (key: string) => string | undefined };
+  }) => {
+    const types = ['image', 'upload'].flatMap(
+      (key) => plugins.targetType(key) ?? []
+    );
+    // A standalone data kit can register the shape without a media editor.
+    return {
+      element: { content: { allowed: { kind: 'types', types } } },
+      ...(!types.length ? { authoringError: missingMedia } : {}),
+    };
   },
   options: {},
   update: ({ editor, schema, tx }) => {

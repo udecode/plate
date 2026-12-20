@@ -14,14 +14,23 @@ import type { FieldAccess, FieldElement, FieldRead } from './fieldTypes';
 
 export type { FieldAccess };
 
-const docLinks = new WeakMap<DocumentValue, ReturnType<typeof fieldLinks>>();
+const docLinks = new WeakMap<
+  DocumentValue['children'],
+  WeakMap<object, ReturnType<typeof fieldLinks>>
+>();
 const docNameIndexes = new WeakMap<DocumentValue, NameIndex>();
 
 export const sharedFieldLinksForDoc = (doc: DocumentValue) => {
-  let links = docLinks.get(doc);
+  let versions = docLinks.get(doc.children);
+  if (!versions) {
+    versions = new WeakMap();
+    docLinks.set(doc.children, versions);
+  }
+  const key = doc.roots ?? doc.children;
+  let links = versions.get(key);
   if (!links) {
     links = fieldLinks();
-    docLinks.set(doc, links);
+    versions.set(key, links);
   }
   return links;
 };
@@ -37,6 +46,11 @@ export const sharedFieldNamesForDoc = (
   }
   return index;
 };
+
+export function reuseFieldNames(before: DocumentValue, after: DocumentValue) {
+  const index = docNameIndexes.get(before);
+  if (index) docNameIndexes.set(after, index);
+}
 
 export type FieldAccessReader = (
   editor: Editor,

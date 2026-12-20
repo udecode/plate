@@ -12,6 +12,7 @@ import {
   isTextNode,
   type NodeKey,
   type Path,
+  pathEquals,
   type Point,
   registerMountedView as registerCoreMountedView,
   resolveParkedViewCaret,
@@ -38,11 +39,11 @@ import {
   subscribeDropIndicator,
 } from './drag-registry';
 import { createForeignSurfaceRegistry } from './foreign-surface';
-import { registerClosedShadowRoot } from './hotkeys';
 import { attachInputController, fromDOMPoint } from './input';
 import { registerLazyDomClipboardViews } from './input-clipboard';
 import { ensureDomRichModule, getDomRichModule } from './input-rich-registry';
 import type { MountScrollIntoViewOptions } from './mount-scroll';
+import { registerClosedShadowRoot } from './platform';
 import {
   createLinearSlotView,
   reconcileCommitToDOM,
@@ -503,7 +504,7 @@ export function mountEditor(
   let liveNodeSelectionFocus = options.nodeSelectionFocus;
   let liveOnPasteResult = options.onPasteResult;
   let liveOnSemanticClick = options.onSemanticClick;
-  let realInputController: RealInputController | null = null;
+  let inputController: RealInputController | null = null;
   let wakeParent: ParentNode | null = null;
   let docReadOnlyWakeTarget: EventTarget | null = null;
   let docSelectionWakeAttached = false;
@@ -530,32 +531,33 @@ export function mountEditor(
   const onDocReadOnlyKeyDownWake = () => {
     ensureInputController();
   };
+  const hasEditableSelection = () => {
+    const sel = doc.defaultView?.getSelection?.() ?? doc.getSelection?.();
+    return (
+      sel &&
+      ((sel.anchorNode && editable.contains(sel.anchorNode)) ||
+        (sel.focusNode && editable.contains(sel.focusNode)))
+    );
+  };
   const onDocSelectionWake = () => {
-    const domSel = doc.defaultView?.getSelection?.() ?? doc.getSelection?.();
-    if (
-      domSel &&
-      ((domSel.anchorNode && editable.contains(domSel.anchorNode)) ||
-        (domSel.focusNode && editable.contains(domSel.focusNode)))
-    ) {
-      ensureInputController();
-    }
+    if (hasEditableSelection()) ensureInputController();
   };
 
   const onDocClipboardWake = (ev: Event) => {
     const sel = editor.read.selection();
-    const domSel =
-      sel && sel.kind !== 'text'
-        ? null
-        : (doc.defaultView?.getSelection?.() ?? doc.getSelection?.());
-    if (
-      (sel && sel.kind !== 'text') ||
-      (domSel &&
-        ((domSel.anchorNode && editable.contains(domSel.anchorNode)) ||
-          (domSel.focusNode && editable.contains(domSel.focusNode))))
-    ) {
+    if ((sel && sel.kind !== 'text') || hasEditableSelection()) {
       const ctrl = ensureInputController();
       if (ev.target === doc) ctrl.onDocClip?.(ev);
     }
+  };
+
+  const removeReadOnlyWake = () => {
+    docReadOnlyWakeTarget?.removeEventListener(
+      'keydown',
+      onDocReadOnlyKeyDownWake,
+      true
+    );
+    docReadOnlyWakeTarget = null;
   };
 
   const toggleWakeListeners = (on: boolean) => {
@@ -570,14 +572,7 @@ export function mountEditor(
       }
       if (!on) wakeParent = null;
     }
-    if (!on && docReadOnlyWakeTarget) {
-      docReadOnlyWakeTarget.removeEventListener(
-        'keydown',
-        onDocReadOnlyKeyDownWake,
-        true
-      );
-      docReadOnlyWakeTarget = null;
-    }
+    if (!on) removeReadOnlyWake();
     if (on || docSelectionWakeAttached) {
       doc[fn]('selectionchange', onDocSelectionWake, true);
       for (const t of DOC_CLIP_EVENTS) doc[fn](t, onDocClipboardWake, true);
@@ -586,7 +581,7 @@ export function mountEditor(
   };
 
   const syncDocReadOnlyWakeListener = () => {
-    if (destroyed || realInputController) return;
+    if (destroyed || inputController) return;
     if (isReadOnlyState && !docReadOnlyWakeTarget) {
       docReadOnlyWakeTarget = doc.defaultView ?? doc;
       docReadOnlyWakeTarget.addEventListener(
@@ -594,13 +589,8 @@ export function mountEditor(
         onDocReadOnlyKeyDownWake,
         true
       );
-    } else if (!isReadOnlyState && docReadOnlyWakeTarget) {
-      docReadOnlyWakeTarget.removeEventListener(
-        'keydown',
-        onDocReadOnlyKeyDownWake,
-        true
-      );
-      docReadOnlyWakeTarget = null;
+    } else if (!isReadOnlyState) {
+      removeReadOnlyWake();
     }
   };
 
@@ -611,10 +601,10 @@ export function mountEditor(
   };
 
   const ensureInputController = (): RealInputController => {
-    if (realInputController) return realInputController;
+    if (inputController) return inputController;
     toggleWakeListeners(false);
     clearLazyClipboard();
-    return (realInputController = attachInputController(
+    return (inputController = attachInputController(
       editable,
       editor,
       slotView,
@@ -661,67 +651,18 @@ export function mountEditor(
     );
   }
 
-  const inputController: RealInputController = {
-    captureUnclaimedPress: () =>
-      realInputController?.captureUnclaimedPress?.() ?? false,
-    clearNonTextFocusGuard: () =>
-      realInputController?.clearNonTextFocusGuard?.(),
-    destroy: () => {
-      toggleWakeListeners(false);
-      clearLazyClipboard();
-      realInputController?.destroy();
-      realInputController = null;
-    },
-    ensureCodeBlockSelectionVisible: () =>
-      realInputController?.ensureCodeBlockSelectionVisible?.(),
-    ensurePeerTracking: () => {
-      if (realInputController || hasPeerViews(editor)) {
-        ensureInputController().ensurePeerTracking?.();
-      }
-    },
-    getCachedSelectionAnchor: () =>
-      realInputController?.getCachedSelectionAnchor() ?? null,
-    hasPendingDOMSelectionImport: () =>
-      realInputController?.hasPendingDOMSelectionImport?.() === true,
-    invalidatePendingNativeInsert: () =>
-      realInputController?.invalidatePendingNativeInsert(),
-    isCommittingNativeInsert: () =>
-      realInputController?.isCommittingNativeInsert?.() === true,
-    isComposing: () => realInputController?.isComposing() ?? false,
-    isPointerPressed: () => realInputController?.isPointerPressed?.() ?? false,
-    markDeferredCompositionBlock: (i) =>
-      realInputController?.markDeferredCompositionBlock(i),
-    onOwnCaretPreserved: () => realInputController?.onOwnCaretPreserved?.(),
-    onSessionSwapped: () => realInputController?.onSessionSwapped(),
-    syncSelectionToDOM: (track, forceResetRanges, overrideSelection) => {
-      if (!destroyed) {
-        ensureInputController().syncSelectionToDOM(
-          track,
-          forceResetRanges,
-          overrideSelection
-        );
-      }
-    },
-    updateNodeSelectionFocus: (next) => {
-      liveNodeSelectionFocus = next;
-      if (realInputController) {
-        realInputController.updateNodeSelectionFocus?.(next);
-      } else if (next) {
-        ensureInputController();
-      }
-    },
-    updatePasteResult: (h) => {
-      liveOnPasteResult = h;
-      realInputController?.updatePasteResult?.(h);
-    },
-    updateReadOnly: (next) =>
-      realInputController
-        ? realInputController.updateReadOnly(next)
-        : syncDocReadOnlyWakeListener(),
-    updateSemanticClick: (h) => {
-      liveOnSemanticClick = h;
-      realInputController?.updateSemanticClick(h);
-    },
+  const syncSelectionToDOM: RealInputController['syncSelectionToDOM'] = (
+    track,
+    forceResetRanges,
+    overrideSelection
+  ) => {
+    if (!destroyed) {
+      ensureInputController().syncSelectionToDOM(
+        track,
+        forceResetRanges,
+        overrideSelection
+      );
+    }
   };
 
   const mountedViewEntry: MountedViewEntry = {
@@ -737,8 +678,7 @@ export function mountEditor(
       reveal(target, scrollOpts as MountScrollIntoViewOptions | undefined),
     root,
     scrollContainer: scrollTarget,
-    syncSelectionToDOM: (track, forceResetRanges) =>
-      inputController.syncSelectionToDOM(track, forceResetRanges),
+    syncSelectionToDOM,
   };
   const unregisterMountedView = registerMountedView(mountedViewEntry);
   const unregisterCoreMountedView = registerCoreMountedView(editor, root);
@@ -752,26 +692,28 @@ export function mountEditor(
     );
   };
 
+  type AttachDrag = typeof import('./drag-runtime').attachDragRuntime;
+  const mountDragRuntime = (attach: AttachDrag) => {
+    if (destroyed) return null;
+    if (!dragRuntimeHandle) {
+      removeDragBootstrapListeners();
+      dragRuntimeHandle = attach(editable, editor, {
+        isReadOnly: () => isReadOnlyState,
+        root,
+        scrollContainer: scrollTarget,
+        syncSelectionToDOM,
+        view: mountedViewEntry,
+      });
+    }
+    return dragRuntimeHandle;
+  };
+
   const ensureDragRuntime = (): Promise<DragRuntimeHandle | null> => {
     if (destroyed) return Promise.resolve(null);
     if (dragRuntimeHandle) return Promise.resolve(dragRuntimeHandle);
     if (!dragRuntimePromise) {
       dragRuntimePromise = import('./drag-runtime')
-        .then((mod) => {
-          if (destroyed) return null;
-          if (!dragRuntimeHandle) {
-            removeDragBootstrapListeners();
-            dragRuntimeHandle = mod.attachDragRuntime(editable, editor, {
-              isReadOnly: () => isReadOnlyState,
-              root,
-              scrollContainer: scrollTarget,
-              syncSelectionToDOM: (track, forceResetRanges) =>
-                inputController.syncSelectionToDOM(track, forceResetRanges),
-              view: mountedViewEntry,
-            });
-          }
-          return dragRuntimeHandle;
-        })
+        .then((mod) => mountDragRuntime(mod.attachDragRuntime))
         .catch(() => {
           dragRuntimePromise = null;
           return null;
@@ -803,6 +745,11 @@ export function mountEditor(
     passive: true,
   });
 
+  // A file drag can enter from outside the document before the lazy import resolves.
+  const attachDrag = editor.kit.slots.get('dragRuntime')?.[0]?.component;
+  if (typeof attachDrag === 'function') {
+    mountDragRuntime(attachDrag as AttachDrag);
+  }
   const initRoots = editor.read.value().roots;
   if (
     DRAG_PREWARM_PLUGINS.some((key) => editor.kit.pluginsByKey.has(key)) ||
@@ -876,6 +823,14 @@ export function mountEditor(
   ): HTMLElement | null => {
     const rich = getDomRichModule();
     if (rich) return rich.findDOMNodeInViewRich(editor, view, target);
+    if (typeof target === 'string' || typeof target === 'number') {
+      const key = String(target).replace(/["\\]/g, '\\$&');
+      return (
+        view.editable.querySelector(
+          `[data-editor-node-key="${key}"],[data-node-key="${key}"]`
+        ) ?? view.editable.querySelector(`[data-widget-key="${key}"]`)
+      );
+    }
     const p = Array.isArray(target)
       ? (target as Path)
       : target && typeof target === 'object'
@@ -1122,7 +1077,9 @@ export function mountEditor(
   ): boolean => {
     const rich = getDomRichModule();
     if (rich) return rich.revealMountRich(richCtx, target, scrollOpts);
-    void ensureDomRichModule();
+    void ensureDomRichModule().then((mod) => {
+      if (!destroyed) mod?.revealMountRich(richCtx, target, scrollOpts);
+    });
     return !(
       scrollOpts &&
       typeof scrollOpts === 'object' &&
@@ -1145,7 +1102,7 @@ export function mountEditor(
       const block = children[i];
       if (!block || (shouldPatch && !shouldPatch(i, block))) return;
       if (slotView.isPinned?.(i, 'composition')) {
-        inputController.markDeferredCompositionBlock(i);
+        inputController?.markDeferredCompositionBlock(i);
         return;
       }
       slotView.patchBlock(i, block, SLOT_DIRTY_ALL, resolveKey);
@@ -1248,7 +1205,7 @@ export function mountEditor(
       if (focused) mountedViewEntry.syncSelectionToDOM(undefined, true);
       return focused;
     },
-    isComposing: () => inputController.isComposing(),
+    isComposing: () => inputController?.isComposing() ?? false,
     isFocused,
     isReadOnly: () => mountReadOnly === true,
     redrawBlocks,
@@ -1262,11 +1219,41 @@ export function mountEditor(
     resolveNode,
     resolvePoint,
     resolveRange,
-    resolveRangeRect: (range) =>
-      getDomRichModule()?.resolveRangeRectRich(richCtx, range) ??
-      resolveRangeToDOM(range)?.getBoundingClientRect?.() ??
-      null,
+    resolveRangeRect: (range) => {
+      const rich = getDomRichModule();
+      if (rich) return rich.resolveRangeRectRich(richCtx, range);
+      const rect = resolveRangeToDOM(range)?.getBoundingClientRect?.();
+      return rect && (rect.width > 0 || rect.height > 0) ? rect : null;
+    },
     resolveWindow: () => doc.defaultView ?? null,
+    visibleRect: (element) => {
+      const win = doc.defaultView;
+      if (!win || !(element instanceof win.Element)) return null;
+      const rect = element.getBoundingClientRect();
+      let top = Math.max(0, rect.top);
+      let left = Math.max(0, rect.left);
+      let right = Math.min(win.innerWidth, rect.right);
+      let bottom = Math.min(win.innerHeight, rect.bottom);
+      for (
+        let parent = element.parentElement;
+        parent;
+        parent = parent.parentElement
+      ) {
+        const { overflowX, overflowY } = win.getComputedStyle(parent);
+        const box = parent.getBoundingClientRect();
+        if (overflowX && overflowX !== 'visible') {
+          left = Math.max(left, box.left);
+          right = Math.min(right, box.right);
+        }
+        if (overflowY && overflowY !== 'visible') {
+          top = Math.max(top, box.top);
+          bottom = Math.min(bottom, box.bottom);
+        }
+      }
+      return right > left && bottom > top
+        ? new win.DOMRect(left, top, right - left, bottom - top)
+        : null;
+    },
     reveal: revealActive,
     root: () => host,
     scroll: () => resolvePrimaryScrollContainer() ?? editable,
@@ -1365,12 +1352,12 @@ export function mountEditor(
     if (
       hasPeerViews(editor) &&
       !holdsViewCaret(editor) &&
-      !inputController.isPointerPressed?.()
+      !inputController?.isPointerPressed?.()
     ) {
       const parked = resolveParkedViewCaret(editor);
       if (parked) {
         claimViewCaret(editor, parked, { origin: 'dom:selection' });
-        inputController.syncSelectionToDOM(undefined, true);
+        syncSelectionToDOM(undefined, true);
       }
     }
   };
@@ -1388,7 +1375,8 @@ export function mountEditor(
     isReadOnlyState = nextRo;
     editable.setAttribute('contenteditable', ceAttr(nextRo));
     syncWidgetContentReadOnly(nextRo);
-    inputController.updateReadOnly(nextRo);
+    if (inputController) inputController.updateReadOnly(nextRo);
+    else syncDocReadOnlyWakeListener();
     if (notify) EDITOR_INTERNALS.get(editor)?.notifyViewState?.();
   };
   if (portBoundOnInit) refreshReadOnly();
@@ -1406,11 +1394,11 @@ export function mountEditor(
       bindPort(boundSession, false);
       boundSession = editor.getSession();
       bindPort(boundSession, true);
-      inputController.onSessionSwapped();
+      inputController?.onSessionSwapped();
     }
-    inputController.invalidatePendingNativeInsert();
+    inputController?.invalidatePendingNativeInsert();
     const isNativeInsert =
-      inputController.isCommittingNativeInsert?.() &&
+      inputController?.isCommittingNativeInsert?.() &&
       !commit.sessionSwapped &&
       !commit.kitChanged &&
       commit.docChanged &&
@@ -1419,11 +1407,13 @@ export function mountEditor(
         (step) => step.kind === 'spliceText' || step.kind === 'setSelection'
       );
     const track: DOMSyncTrack = {
-      node: inputController.getCachedSelectionAnchor(),
+      node: inputController?.getCachedSelectionAnchor() ?? null,
       structural: false,
       written: false,
     };
-    inputController.ensurePeerTracking?.();
+    if (inputController || hasPeerViews(editor)) {
+      ensureInputController().ensurePeerTracking?.();
+    }
     let skippedReconcile = false;
     if (
       !slotView.isVirtualized &&
@@ -1440,32 +1430,24 @@ export function mountEditor(
         );
       };
       if (isNativeInsert) {
-        let p0 = -1;
-        let p1 = -1;
-        let leafIdx = -1;
-        let len = 0;
+        let editPath: Path | undefined;
         for (const step of commit.steps) {
           if (step.kind !== 'spliceText') continue;
-          const sl = step.path.length;
-          const li = step.path[sl - 1];
+          const { path } = step;
           if (
             normalizeTargetRoot(step.root) !== root ||
-            (sl !== 2 && sl !== 3) ||
-            (p0 !== -1 &&
-              (p0 !== step.path[0] ||
-                len !== sl ||
-                leafIdx !== li ||
-                (sl === 3 && p1 !== step.path[1])))
+            (path.length !== 2 && path.length !== 3) ||
+            (editPath && !pathEquals(editPath, path))
           ) {
-            p0 = -2;
+            editPath = undefined;
             break;
           }
-          p0 = step.path[0];
-          len = sl;
-          leafIdx = li;
-          if (sl === 3) p1 = step.path[1];
+          editPath = path;
         }
-        if (p0 >= 0) {
+        if (editPath && editPath[0] >= 0) {
+          const [p0, p1, p2] = editPath;
+          const is2 = editPath.length === 2;
+          const leafIdx = is2 ? p1 : p2;
           const blockEl = slotView.getBlockElement(p0);
           const nextBlock = editor.read.blockAt(p0, root);
           const prevBlock = blockEl?.__edNode;
@@ -1485,7 +1467,6 @@ export function mountEditor(
                 options.widgetHooks?.isCleanTextOnlyWidget?.(nextBlock) ===
                   true))
           ) {
-            const is2 = len === 2;
             const el = is2
               ? blockEl
               : ((wc ?? blockEl).children[p1] as
@@ -1663,7 +1644,7 @@ export function mountEditor(
           root,
           resolveKey,
           track,
-          (blockIdx) => inputController.markDeferredCompositionBlock(blockIdx)
+          (blockIdx) => inputController?.markDeferredCompositionBlock(blockIdx)
         );
     if (
       commit.sessionSwapped ||
@@ -1723,7 +1704,7 @@ export function mountEditor(
           root
       ) {
         claimViewCaret(editor, liveSel, { origin: 'dom:selection' });
-        inputController.onOwnCaretPreserved?.();
+        inputController?.onOwnCaretPreserved?.();
         preservedTransformedCaret = true;
       }
     }
@@ -1745,7 +1726,7 @@ export function mountEditor(
       syncLiveOrParkedSel(track, preservedTransformedCaret, true) &&
       isLocalUserCommit
     ) {
-      inputController.ensureCodeBlockSelectionVisible?.();
+      inputController?.ensureCodeBlockSelectionVisible?.();
     }
     heldViewCaret = holdsViewCaret(editor);
   });
@@ -1756,20 +1737,20 @@ export function mountEditor(
     allowUnclaimed = false
   ) => {
     if (!hasPeerViews(editor) || holdsViewCaret(editor)) {
-      inputController.syncSelectionToDOM(track, forceReset);
+      syncSelectionToDOM(track, forceReset);
       return true;
     }
     if (isViewFocused(mountedViewEntry)) {
       const parked = resolveParkedViewCaret(editor);
       if (
         parked?.kind === 'text' &&
-        (!inputController.isPointerPressed?.() ||
+        (!inputController?.isPointerPressed?.() ||
           (allowUnclaimed &&
             track?.written &&
             !track.structural &&
-            inputController.captureUnclaimedPress?.() === true))
+            inputController?.captureUnclaimedPress?.() === true))
       ) {
-        inputController.syncSelectionToDOM(track, false, parked);
+        syncSelectionToDOM(track, false, parked);
       }
     }
     return false;
@@ -1781,7 +1762,7 @@ export function mountEditor(
       : (globalThis as Record<string, unknown>);
   if (gbh?.__plateBrowserHandleInstalled === true) {
     const browserHandleOpts = {
-      clearNonTextFocusGuard: () => inputController.clearNonTextFocusGuard?.(),
+      clearNonTextFocusGuard: () => inputController?.clearNonTextFocusGuard?.(),
       domSpec,
       editable,
       editor,
@@ -1798,7 +1779,7 @@ export function mountEditor(
       },
       foreignSurfaces,
       hasPendingDOMSelectionImport: () =>
-        inputController.hasPendingDOMSelectionImport?.() === true,
+        inputController?.hasPendingDOMSelectionImport?.() === true,
       registerTextHostRepair: (fn: (() => void) | null) => {
         repairTextHosts = fn;
       },
@@ -1811,12 +1792,6 @@ export function mountEditor(
       detachBrowserHandle = (
         globalAttach as (opts: typeof browserHandleOpts) => () => void
       )(browserHandleOpts);
-    } else {
-      void import('./browser-handle').then((mod) => {
-        if (!destroyed) {
-          detachBrowserHandle = mod.attachBrowserHandle(browserHandleOpts);
-        }
-      });
     }
   }
 
@@ -1831,10 +1806,10 @@ export function mountEditor(
     const res = patchMountedBlocks(children);
     let { patched } = res;
     if (!res.matched) {
-      if (inputController.isComposing()) {
+      if (inputController?.isComposing()) {
         const curSel = editor.read.selection();
         if (curSel?.kind === 'text') {
-          inputController.markDeferredCompositionBlock(
+          inputController?.markDeferredCompositionBlock(
             curSel.anchor.path[0] ?? 0
           );
         }
@@ -1846,10 +1821,10 @@ export function mountEditor(
     if (patched) {
       syncWidgets();
       syncAfterDom();
-      if (!inputController.isComposing()) {
+      if (!inputController?.isComposing()) {
         repairTextHosts?.();
       }
-      inputController.syncSelectionToDOM();
+      syncSelectionToDOM();
     }
   };
 
@@ -1909,7 +1884,10 @@ export function mountEditor(
       unregisterCoreMountedView();
       unregisterMountedView();
       detachBrowserHandle?.();
-      inputController.destroy();
+      toggleWakeListeners(false);
+      clearLazyClipboard();
+      inputController?.destroy();
+      inputController = null;
       unsubViewState();
       unsubCommit();
       unsubViewport?.();
@@ -1955,17 +1933,21 @@ export function mountEditor(
         refreshReadOnly(true);
       }
       if ('nodeSelectionFocus' in patch) {
-        inputController.updateNodeSelectionFocus?.(
-          (patch as { readonly nodeSelectionFocus?: unknown })
-            .nodeSelectionFocus
-        );
+        liveNodeSelectionFocus = patch.nodeSelectionFocus;
+        if (inputController) {
+          inputController.updateNodeSelectionFocus?.(liveNodeSelectionFocus);
+        } else if (liveNodeSelectionFocus) {
+          ensureInputController();
+        }
       }
       applyVisualPatch(patch, false);
       if ('onPasteResult' in patch) {
-        inputController.updatePasteResult?.(patch.onPasteResult);
+        liveOnPasteResult = patch.onPasteResult;
+        inputController?.updatePasteResult?.(liveOnPasteResult);
       }
       if ('onSemanticClick' in patch) {
-        inputController.updateSemanticClick(patch.onSemanticClick);
+        liveOnSemanticClick = patch.onSemanticClick;
+        inputController?.updateSemanticClick(liveOnSemanticClick);
       }
       if ('decorations' in patch) {
         activeDecorations = patch.decorations;

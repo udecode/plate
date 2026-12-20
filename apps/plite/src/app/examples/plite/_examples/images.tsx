@@ -7,7 +7,6 @@ import { history } from 'platejs/history';
 import {
   EditorContent,
   type Editor,
-  type RenderElementProps,
   type RenderVoidProps,
   EditorRoot,
   useEditor,
@@ -21,12 +20,9 @@ import { failInvariant } from '@/lib/failInvariant';
 import { cn } from '@/utils/cn';
 
 import { Button, Icon, Toolbar } from './components';
-import type {
-  CustomElement,
-  ImageElement,
-  ParagraphElement,
-} from './custom-types.d';
+import type { CustomElement, ImageElement } from './custom-types.d';
 import { replaceQueryOptions } from './query-controls';
+import { RichTextBlock } from './rich-text-dom';
 
 const imageExampleCases = ['default', 'adjacent-voids', 'edge-voids'] as const;
 
@@ -146,7 +142,7 @@ const ImagesEditor = ({ exampleCase }: { exampleCase: ImageExampleCase }) => {
       </Toolbar>
       <EditorContent
         placeholder="Enter some text..."
-        renderElement={renderElement}
+        renderElement={RichTextBlock}
         renderVoid={renderVoid}
       />
     </EditorRoot>
@@ -205,17 +201,6 @@ const image = () => {
   });
 };
 
-const renderElement = (props: RenderElementProps<CustomElement>) => {
-  switch (props.element.type) {
-    case 'paragraph': {
-      return <Paragraph {...(props as RenderElementProps<ParagraphElement>)} />;
-    }
-    default: {
-      return <p {...props.attributes}>{props.children}</p>;
-    }
-  }
-};
-
 const renderVoid = ({ element, slots }: RenderVoidProps<CustomElement>) => {
   switch (element.type) {
     case 'image': {
@@ -233,11 +218,6 @@ const insertImage = (editor: Editor, url: string) => {
     tx.nodes.insert({ type: 'paragraph', children: [{ text: '' }] });
   });
 };
-
-const Paragraph = ({
-  attributes,
-  children,
-}: RenderElementProps<ParagraphElement>) => <p {...attributes}>{children}</p>;
 
 const Image = ({ element }: RenderVoidProps<ImageElement>) => {
   const editor = useEditor();

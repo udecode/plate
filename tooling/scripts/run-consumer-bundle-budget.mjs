@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds plitejs/platejs once, syncs Space/Paper/Agent in parallel, rebuilds
+// Builds platejs once, syncs Space/Paper/Agent in parallel, rebuilds
 // only missing or stale template apps in parallel, and enforces the shrink-only
 // consumer bundle budget.
 import { spawn, spawnSync } from 'node:child_process';
@@ -11,6 +11,7 @@ import {
   appInputStampPath,
   computeAppBuildInputHash,
   detectStaleDist,
+  plateConsumerDistEntries,
   readAppInputStamp,
   REPO_ROOT,
 } from './consumer-bundle-parsers.mjs';
@@ -112,24 +113,15 @@ export function selectAppsToBuild({
   });
 }
 
-function stalePackagesToBuild(root, force) {
-  if (force) return ['plitejs', 'platejs'];
-  const needed = new Set();
-  const pliteRequired = [
-    path.join(root, 'packages/plitejs/dist/index.js'),
-    path.join(root, 'packages/plitejs/dist/react/index.js'),
-  ];
-  const plateRequired = [
-    path.join(root, 'packages/platejs/dist/react/index.js'),
-    path.join(root, 'packages/platejs/dist/static/index.js'),
-  ];
-  if (pliteRequired.some((file) => !existsSync(file))) needed.add('plitejs');
-  if (plateRequired.some((file) => !existsSync(file))) needed.add('platejs');
-  for (const item of detectStaleDist(root, { packagesOnly: true })) {
-    if (item.artifact === 'packages/plitejs/dist') needed.add('plitejs');
-    if (item.artifact === 'packages/platejs/dist') needed.add('platejs');
-  }
-  return ['plitejs', 'platejs'].filter((pkg) => needed.has(pkg));
+function needsPlateBuild(root) {
+  return (
+    Object.values(plateConsumerDistEntries(root)).some(
+      (file) => !existsSync(file)
+    ) ||
+    detectStaleDist(root, { packagesOnly: true }).some(
+      (item) => item.artifact === 'packages/platejs/dist'
+    )
+  );
 }
 
 async function main() {
@@ -140,16 +132,10 @@ async function main() {
     process.env.PLATE_FORCE_BUILD === '1';
   const env = { ...process.env, CI: '1', LEFTHOOK: '0' };
 
-  const packagesToBuild = stalePackagesToBuild(REPO_ROOT, force);
-  if (packagesToBuild.length > 0) {
+  if (force || needsPlateBuild(REPO_ROOT)) {
     const pkgBuild = spawnSync(
       'pnpm',
-      [
-        'turbo',
-        'run',
-        'build',
-        ...packagesToBuild.map((pkg) => `--filter=${pkg}`),
-      ],
+      ['turbo', 'run', 'build', '--filter=platejs'],
       { cwd: REPO_ROOT, env, stdio: 'inherit' }
     );
     if (pkgBuild.status !== 0) {

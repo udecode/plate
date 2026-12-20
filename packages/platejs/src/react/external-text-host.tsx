@@ -807,13 +807,7 @@ export class ExternalTextRuntime {
 
     const onRootFocus = (ev: Event) => {
       if (ev.target !== el) return;
-      const pending = this.pendingTabEvent;
-      this.clearTabPending();
-      if (pending && !pending.defaultPrevented) {
-        this.rootFocusHold = this.selectedEntry();
-      } else {
-        this.rootFocusHold = null;
-      }
+      this.updateTabFocusHold();
     };
     const onRootBlur = (ev: FocusEvent) => {
       if (ev.target !== el) return;
@@ -1210,12 +1204,8 @@ export class ExternalTextRuntime {
 
   commit(commit: Commit): void {
     if (this.entries.size === 0) return;
-    if (
-      this.rootFocusHold &&
-      commit.selectionChanged &&
-      !commit.tags.includes('remote')
-    ) {
-      this.rootFocusHold = null;
+    if (commit.selectionChanged && !commit.tags.includes('remote')) {
+      this.updateTabFocusHold();
     }
 
     for (const entry of [...this.entries.values()]) {
@@ -1316,6 +1306,18 @@ export class ExternalTextRuntime {
       clearTimeout(this.tabFocusTimer);
       this.tabFocusTimer = null;
     }
+  }
+
+  private updateTabFocusHold(): void {
+    // A view can restore its caret during either focus or focusin.
+    const pending = this.pendingTabEvent;
+    this.rootFocusHold =
+      pending &&
+      !pending.defaultPrevented &&
+      this.rootElement &&
+      focusedElementOnPage(this.rootElement) === this.rootElement
+        ? this.selectedEntry()
+        : null;
   }
 
   private ensureTabListeners(doc: Document): void {

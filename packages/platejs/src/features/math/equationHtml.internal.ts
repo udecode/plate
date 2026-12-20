@@ -1156,6 +1156,20 @@ function prepareEquationHtmlTree(
     // Keep only drawn MathML text (excluding <annotation> TeX source)
     const annotations = math.queryAll((el) => el.localName === 'annotation');
     for (const ann of annotations) ann.remove();
+    for (const action of math.queryAll((el) => el.localName === 'maction')) {
+      const first = action._rawChildNodes.find(
+        (node) => node instanceof HtmlTreeElement
+      );
+      if (first) action.replaceWith(first);
+    }
+    const pre = math.closest((el) => isCodeBlockHtmlElement(el, hasCodeBlock));
+    if (
+      pre?.queryAll((el) => el.hasAttribute('data-editor-html-equation'))
+        .length &&
+      math.hasAttribute('data-editor-html-equation-latex')
+    ) {
+      continue;
+    }
     const drawnText = math.textContent;
     math.replaceWith(new HtmlTreeText(drawnText));
   }
@@ -2015,6 +2029,35 @@ function decodePreparedBodyToNodes(
 
     // Code block
     if (isCodeBlockHtmlElement(el, hasCodeBlock)) {
+      for (const carrier of el.queryAll(
+        (child) =>
+          child.hasAttribute('data-editor-html-equation') ||
+          child.hasAttribute('data-editor-html-equation-latex')
+      )) {
+        for (const attribute of [
+          'data-editor-html-equation',
+          'data-editor-html-equation-latex',
+        ]) {
+          if (!carrier.hasAttribute(attribute)) continue;
+          diagnostics.push({
+            action: 'dropped',
+            code: 'html-unsupported-content',
+            impact: 'lossy',
+            kind: 'attribute',
+            message: `No HTML mapping represents attribute "${attribute}" on <${
+              carrier.localName
+            }>; it was omitted.`,
+            owner: 'html',
+            phase: 'parse',
+            severity: 'warning',
+            source: {
+              kind: 'tree',
+              path: carrier._sourcePath,
+              tag: carrier.localName,
+            },
+          });
+        }
+      }
       return [
         {
           children: [{ text: el.textContent }],

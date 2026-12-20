@@ -310,7 +310,21 @@ const buildSpansIfMatch = (
     )
     .join('');
 
-  if (rendered !== text) return undefined;
+  if (rendered !== text) {
+    const tail = pieces.at(-1);
+    if (
+      !text.endsWith('\n') ||
+      rendered !== `${text}\n` ||
+      !tail ||
+      tail instanceof Element
+    ) {
+      return undefined;
+    }
+    return buildSpansIfMatch(
+      [...pieces.slice(0, -1), { ...tail, length: tail.length - 1 }],
+      text
+    );
+  }
 
   const spans: InkElementSpan[] = [];
 

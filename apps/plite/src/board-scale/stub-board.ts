@@ -1134,13 +1134,11 @@ export const createBoardDriver = (
 ): BoardDriver => {
   const editor = (layer === 'plite'
     ? createPliteEditor({
-        initialValue: value as never,
+        initialValue: value,
         plugins: [pliteSchema, authored({ authorId: 'board-scale' })],
       })
     : createPlateEditor({
-        initialValue: (layer === 'composed'
-          ? toShippedValue(value)
-          : value) as never,
+        initialValue: layer === 'composed' ? toShippedValue(value) : value,
         plugins: plateBoardPlugins(layer),
       })) as unknown as BoardEditor;
 

@@ -1,5 +1,5 @@
 import { chunkedFromArray, createChunkedDocValue } from './chunk-list';
-import { cloneValue } from './clone';
+import { cloneDocument, cloneRecords, cloneValue } from './clone';
 import {
   AUTHORED_CAPABILITY_ID,
   clearBranchSourceMeta,
@@ -14,6 +14,7 @@ import type {
 } from './editor-types';
 import { type AnyPlugin, createKit, createStateStore } from './plugins';
 import { HOOK_BEFORE_COMMIT, HOOK_PROJECT_READ } from './ports';
+import { validateRecordSets } from './schema';
 import { createDocumentSession, type InternalSession } from './session';
 import type { DocumentValue } from './types';
 
@@ -40,7 +41,7 @@ export function createCoreBranch(
       !raw?.children ||
       (Array.isArray(raw.children) && raw.children.length === 0);
     const initialVal: DocumentValue = raw?.children
-      ? cloneValue(raw)
+      ? cloneDocument(raw)
       : { children: [] };
     const branchSession = createDocumentSession(initialVal, {
       id: `${id}_session`,
@@ -49,7 +50,7 @@ export function createCoreBranch(
       branchSession.valueRef = createChunkedDocValue(
         chunkedFromArray([]),
         initialVal.roots ? cloneValue(initialVal.roots) : undefined,
-        initialVal.records ? cloneValue(initialVal.records) : undefined,
+        initialVal.records ? cloneRecords(initialVal.records) : undefined,
         initialVal.meta ? cloneValue(initialVal.meta) : undefined
       );
     }
@@ -78,16 +79,23 @@ export function createCoreBranch(
       srcScopeChain.some((s) => Boolean(s.lens || s.projectionMode))
     );
     const rawSession = srcControls?.getRawSession();
-    const hasExplicitChildren = Boolean(opts && Array.isArray(opts.children));
+    const explicit =
+      opts && Array.isArray(opts.children)
+        ? (opts as unknown as DocumentValue)
+        : undefined;
 
-    const initialVal: DocumentValue = hasExplicitChildren
-      ? cloneValue(opts as unknown as DocumentValue)
+    if (explicit) {
+      validateRecordSets(
+        explicit.records,
+        editorOrId.kit.schema.validateRecord
+      );
+    }
+    const initialVal: DocumentValue = explicit
+      ? cloneDocument(explicit)
       : isProjectedView
-        ? cloneValue(editorOrId.read.value() as DocumentValue)
-        : cloneValue(
-            rawSession
-              ? rawSession.valueRef
-              : (editorOrId.read.value() as DocumentValue)
+        ? cloneDocument(editorOrId.read.value())
+        : cloneDocument(
+            rawSession ? rawSession.valueRef : editorOrId.read.value()
           );
 
     const branchKitPlugins: AnyPlugin[] = [];
@@ -118,9 +126,10 @@ export function createCoreBranch(
       }
       const clonedOpts = cloneValue(entry.options);
       branchKitPlugins.push(
-        Object.keys(clonedOpts).length > 0
-          ? entry.handle.configure(clonedOpts)
-          : entry.handle
+        entry.source ??
+          (Object.keys(clonedOpts).length > 0
+            ? entry.handle.configure(clonedOpts)
+            : entry.handle)
       );
     }
 
@@ -134,7 +143,7 @@ export function createCoreBranch(
       branchSession.valueRef = createChunkedDocValue(
         chunkedFromArray([]),
         initialVal.roots ? cloneValue(initialVal.roots) : undefined,
-        initialVal.records ? cloneValue(initialVal.records) : undefined,
+        initialVal.records ? cloneRecords(initialVal.records) : undefined,
         initialVal.meta ? cloneValue(initialVal.meta) : undefined
       );
     }
@@ -170,7 +179,7 @@ export function createCoreBranch(
       skipPluginActivation: true,
       ...(userId ? { userId } : {}),
     });
-    if (!hasExplicitChildren && rawSession) {
+    if (!explicit && rawSession) {
       setBranchSourceMeta(branchEditor, {
         isProjectedView,
         sourceSessionId: rawSession.id,

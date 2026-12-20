@@ -10,6 +10,7 @@ import {
   TextApi,
   type TextNode,
 } from '../core';
+import { cloneRecordSet } from '../core/clone';
 import {
   type CompiledMigrationSchema,
   computeDocumentChange,
@@ -735,7 +736,7 @@ const stripAuthoredRecords = (
   for (const col of Object.keys(records)) {
     if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
     if (col === 'suggestions' || col.startsWith('authored-')) continue;
-    next[col] = cloneValue(records[col]);
+    next[col] = cloneRecordSet(records[col]);
     count += 1;
   }
 

@@ -1465,7 +1465,7 @@ export function VaultBridgeWorkbench({
         });
 
         decisionOk =
-          decision.status === 'applied' || decision.status === 'unchanged';
+          decision?.status === 'applied' || decision?.status === 'unchanged';
       });
       if (!decisionOk) {
         return 'Could not resolve the staged proposal';

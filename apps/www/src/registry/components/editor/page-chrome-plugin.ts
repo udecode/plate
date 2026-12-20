@@ -351,11 +351,10 @@ export const BaseSectionBreakPlugin = definePlugin(
   }
 ).extend(() => ({
   activate: ({ afterPublish, editor }) => {
-    afterPublish(() => {
-      if (!hasSectionBreak(editor.read.value().children)) return;
-
+    const clearLegacySections = () => {
       const field = tryReadPaginationPage(editor.read);
       if (!field.installed || !field.value?.sections?.length) return;
+      if (!hasSectionBreak(editor.read.value().children)) return;
 
       try {
         editor.update({ history: 'skip' }, (tx) => {
@@ -365,7 +364,9 @@ export const BaseSectionBreakPlugin = definePlugin(
       } catch {
         // Opening sync or read-only views leave legacy baked sections untouched until writable.
       }
-    });
+    };
+    clearLegacySections();
+    afterPublish(clearLegacySections);
   },
 }));
 
@@ -569,7 +570,7 @@ export const BaseCrossRefPlugin = definePlugin(PAGE_CHROME_CROSS_REF_TYPE, {
             ...(node.format
               ? { [HTML_CROSS_REF_FORMAT_ATTR]: node.format }
               : {}),
-            href: `#${node.targetId}`,
+            href: `#${String(node.targetId)}`,
           },
           children: [content, { text: String(node.label ?? node.targetId) }],
           tag: 'a',

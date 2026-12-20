@@ -7,8 +7,17 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
-import { type Editor, type PluginHandle, sameValue } from '../core';
-import { getEditorRuntimePluginSlots } from '../core/editor-plugins';
+import {
+  type Commit,
+  type Editor,
+  type PluginHandle,
+  sameValue,
+} from '../core';
+import {
+  bindPluginViewState,
+  getEditorRuntimePluginSlots,
+} from '../core/editor-plugins';
+import { EDITOR_PRESENTATIONS } from '../core/presentation-bindings';
 import { isValidReactComponent } from './plate-view-shared';
 
 export const EditorContext = createContext<Editor | null>(null);
@@ -38,10 +47,19 @@ export interface EditorPresentationStandaloneEntry {
   readonly root: string;
 }
 
+export const FollowCaretContext = createContext<boolean | 'root'>(false);
 export interface EditorPresentationStore {
+  readonly identity: object;
+  readonly resolveView: (
+    editor: Editor,
+    root?: string,
+    area?: HTMLElement | null
+  ) => Editor;
+  readonly markNestedUsed: (editor: Editor, content: boolean) => void;
   readonly getNestedView: (root: string) => Editor | null;
   readonly markStandaloneUsed: (
-    entry: EditorPresentationStandaloneEntry
+    entry: EditorPresentationStandaloneEntry,
+    content?: boolean
   ) => void;
   readonly readSnapshot: (view: Editor) => EditorPresentationAreasSnapshot;
   readonly registerNested: (editor: Editor, root: string) => () => void;
@@ -55,22 +73,27 @@ export interface EditorPresentationStore {
   readonly subscribe: (listener: () => void) => () => void;
 }
 
-const EDITOR_PRESENTATIONS = new WeakMap<Editor, EditorPresentationStore>();
 const NESTED_PRESENTATION_EDITORS = new WeakMap<Editor, number>();
 
 function normalizePresentationRoot(root: string | undefined): string {
   return !root || root === 'main' ? 'main' : root;
 }
 
-export function createEditorPresentationStore(): EditorPresentationStore {
+export function createEditorPresentationStore(
+  source?: Editor | null
+): EditorPresentationStore {
   const standaloneEntries = new Set<EditorPresentationStandaloneEntry>();
+  const viewStateByRoot = new Map<string, object>();
   const nestedViewsByRoot = new Map<
     string,
     Set<Readonly<{ readonly editor: Editor }>>
   >();
   const listeners = new Set<() => void>();
+  const interacted = new Map<string, Editor>();
+  const caret = new Map<string, Editor>();
   let orderSeq = 0;
   let useSeq = 0;
+  const lastUse = new WeakMap<Editor, number>();
 
   const notify = () => {
     for (const listener of [...listeners]) {
@@ -79,6 +102,58 @@ export function createEditorPresentationStore(): EditorPresentationStore {
   };
 
   return {
+    identity: {},
+    markNestedUsed: (editor, content) => {
+      const root = editor.read.view.root();
+      if (
+        !root ||
+        (interacted.get(root) === editor &&
+          (!content || caret.get(root) === editor))
+      ) {
+        return;
+      }
+      interacted.set(root, editor);
+      if (content) caret.set(root, editor);
+      notify();
+    },
+    resolveView: (editor, root, area) => {
+      const selection = (source ?? editor).read.selection();
+      const key =
+        root ??
+        (selection && 'root' in selection ? selection.root : undefined) ??
+        editor.read.view.root() ??
+        'main';
+      if (!area) {
+        let primary: EditorPresentationStandaloneEntry | undefined;
+        for (const entry of standaloneEntries) {
+          if (
+            entry.root === key &&
+            (!primary || entry.lastUsed > primary.lastUsed)
+          ) {
+            primary = entry;
+          }
+        }
+        if (primary) {
+          return root
+            ? (interacted.get(key) ?? primary.editor)
+            : primary.editor;
+        }
+      }
+      if (key === 'main' || key === editor.read.view.root()) return editor;
+      const views = nestedViewsByRoot.get(key);
+      const target =
+        (root ? interacted : caret).get(key) ??
+        views?.values().next().value?.editor;
+      if (!target) return editor;
+      if (area) {
+        let el = target.api.dom.editable() as Node | null;
+        while (el && el !== area) {
+          el = el.parentNode ?? (el instanceof ShadowRoot ? el.host : null);
+        }
+        if (!el) return editor;
+      }
+      return target;
+    },
     getNestedView: (root: string): Editor | null => {
       const views = nestedViewsByRoot.get(normalizePresentationRoot(root));
       if (!views || views.size === 0) return null;
@@ -86,10 +161,20 @@ export function createEditorPresentationStore(): EditorPresentationStore {
       for (const entry of views) latest = entry.editor;
       return latest;
     },
-    markStandaloneUsed: (entry: EditorPresentationStandaloneEntry): void => {
+    markStandaloneUsed: (
+      entry: EditorPresentationStandaloneEntry,
+      content = true
+    ): void => {
       if (!standaloneEntries.has(entry)) return;
+      if (!content) {
+        interacted.set(entry.root, entry.editor);
+        notify();
+        return;
+      }
+      interacted.delete(entry.root);
       useSeq += 1;
       entry.lastUsed = useSeq;
+      lastUse.set(entry.editor, useSeq);
       notify();
     },
     readSnapshot: (view: Editor): EditorPresentationAreasSnapshot => {
@@ -149,6 +234,10 @@ export function createEditorPresentationStore(): EditorPresentationStore {
       return () => {
         if (!active) return;
         active = false;
+        if (interacted.get(normalizedRoot) === editor) {
+          interacted.delete(normalizedRoot);
+        }
+        if (caret.get(normalizedRoot) === editor) caret.delete(normalizedRoot);
         const remaining = (NESTED_PRESENTATION_EDITORS.get(editor) ?? 0) - 1;
         if (remaining <= 0) {
           NESTED_PRESENTATION_EDITORS.delete(editor);
@@ -168,16 +257,24 @@ export function createEditorPresentationStore(): EditorPresentationStore {
       orderSeq += 1;
       const entry: EditorPresentationStandaloneEntry = {
         editor,
-        lastUsed: 0,
+        lastUsed: lastUse.get(editor) ?? 0,
         order: orderSeq,
         root: normalizePresentationRoot(root),
       };
+      if (![...standaloneEntries].some((other) => other.root === entry.root)) {
+        const owner = viewStateByRoot.get(entry.root) ?? {};
+        viewStateByRoot.set(entry.root, owner);
+        bindPluginViewState(editor, owner);
+      }
       standaloneEntries.add(entry);
       notify();
       return {
         entry,
         unregister: () => {
           if (standaloneEntries.delete(entry)) {
+            if (interacted.get(entry.root) === editor) {
+              interacted.delete(entry.root);
+            }
             notify();
           }
         },
@@ -195,6 +292,19 @@ export function createEditorPresentationStore(): EditorPresentationStore {
 export const EditorPresentationContext =
   createContext<EditorPresentationStore | null>(null);
 
+export function subscribeCaretView(
+  editor: Editor,
+  store: EditorPresentationStore | null,
+  notify: () => void
+) {
+  const stop = editor.subscribe(notify);
+  const detach = store?.subscribe(notify);
+  return () => {
+    stop();
+    detach?.();
+  };
+}
+
 export function useEditorPresentation(): EditorPresentationStore | null {
   return useContext(EditorPresentationContext);
 }
@@ -211,7 +321,10 @@ export function getEditorPresentation(
   editor: Editor | null | undefined
 ): EditorPresentationStore | null {
   if (!editor) return null;
-  return EDITOR_PRESENTATIONS.get(editor) ?? null;
+  return (
+    (EDITOR_PRESENTATIONS.get(editor) as EditorPresentationStore | undefined) ??
+    null
+  );
 }
 
 export function collectPluginSlotComponents(
@@ -278,13 +391,62 @@ export function collectPluginSlotComponents(
   return out;
 }
 
+type CommitGroup = {
+  matches: (commit: Commit) => boolean;
+  listeners: Set<(commit: Commit) => void>;
+};
+
+const channels = new WeakMap<
+  Editor,
+  {
+    groups: Map<string, CommitGroup>;
+    stop: () => void;
+  }
+>();
+
+// Check each dependency group once before visiting its mounted consumers.
+export function subscribeReactCommits(
+  editor: Editor,
+  key: string,
+  matches: CommitGroup['matches'],
+  notify: (commit: Commit) => void
+) {
+  let channel = channels.get(editor);
+  if (!channel) {
+    const groups = new Map<string, CommitGroup>();
+    const stop = editor.subscribe((commit) => {
+      for (const group of [...groups.values()]) {
+        if (group.matches(commit)) {
+          for (const listener of [...group.listeners]) listener(commit);
+        }
+      }
+    });
+    channel = { groups, stop };
+    channels.set(editor, channel);
+  }
+  const group = channel.groups.get(key) ?? { matches, listeners: new Set() };
+  channel.groups.set(key, group);
+  group.listeners.add(notify);
+  return () => {
+    group.listeners.delete(notify);
+    if (!group.listeners.size) channel.groups.delete(key);
+    if (!channel.groups.size) {
+      channels.delete(editor);
+      channel.stop();
+    }
+  };
+}
+
 export function useEditorKit(editor: Editor | null | undefined) {
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
       editor
-        ? editor.subscribe((commit) => {
-            if (commit.kitChanged) onStoreChange();
-          })
+        ? subscribeReactCommits(
+            editor,
+            'kit',
+            (commit) => Boolean(commit.kitChanged),
+            onStoreChange
+          )
         : () => {},
     [editor]
   );

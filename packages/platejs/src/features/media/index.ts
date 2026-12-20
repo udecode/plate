@@ -10,6 +10,7 @@ import {
   HOOK_BEFORE_COMMIT,
   isElementNode,
   isTextNode,
+  LockPolicyPort,
   mapPath,
   type NodeKey,
   type Path,
@@ -21,13 +22,25 @@ import {
   type Step,
   type Transaction,
 } from '../../core';
+import { getEditorViewAuthored } from '../../core/editor-view';
+import { SelectionApi } from '../../core/tree-api';
 import {
   decideInterchangeUrl,
   type InterchangeUrlRole,
   isCanonicalBlobUri,
   sanitizeInterchangeUrl,
 } from '../../interchange';
-import { parseInterchangeSrcset } from '../../interchange/url-policy';
+import {
+  encodeInterchangeUrlInput,
+  parseInterchangeSrcset,
+} from '../../interchange/url-policy';
+import { mediaFormats, mediaNode } from './mediaHtml.internal';
+import {
+  extractMediaEmbedInput,
+  parseMediaEmbedUrl,
+  parseExactProviderLink,
+  holdsOneLink,
+} from './parseMediaEmbedUrl.internal';
 
 /** Non-destructive crop insets in normalized percentages (`0` to `< 100`). */
 export interface ImageCrop {
@@ -176,277 +189,7 @@ export type MediaGuardPluginState = {
   urlFields?: readonly string[];
 };
 
-const YOUTUBE_HOSTS = new Set([
-  'm.youtube.com',
-  'music.youtube.com',
-  'www.youtube-nocookie.com',
-  'www.youtube.com',
-  'youtube-nocookie.com',
-  'youtube.com',
-]);
-const YOUTU_BE_HOSTS = new Set(['www.youtu.be', 'youtu.be']);
-const VIMEO_HOSTS = new Set(['player.vimeo.com', 'vimeo.com', 'www.vimeo.com']);
-const DAILYMOTION_HOSTS = new Set([
-  'dailymotion.com',
-  'geo.dailymotion.com',
-  'www.dailymotion.com',
-]);
-const DAI_LY_HOSTS = new Set(['dai.ly', 'www.dai.ly']);
-const COUB_HOSTS = new Set(['coub.com', 'www.coub.com']);
-const YOUKU_HOSTS = new Set([
-  'player.youku.com',
-  'v.youku.com',
-  'www.youku.com',
-  'youku.com',
-]);
-const TWITTER_HOSTS = new Set([
-  'mobile.twitter.com',
-  'mobile.x.com',
-  'twitter.com',
-  'www.twitter.com',
-  'www.x.com',
-  'x.com',
-]);
-
-const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{6,}$/;
-const DIGITS_RE = /^\d+$/;
-const ALNUM_RE = /^[A-Za-z0-9]+$/;
-const YOUKU_ID_RE = /^[A-Za-z0-9=_-]+$/;
-const HANDLE_RE = /^[A-Za-z0-9_]+$/;
-
-function splitPathSegments(pathname: string): string[] {
-  return pathname.split('/').filter((segment) => segment.length > 0);
-}
-
-/** Parses a supported third-party media URL into normalized embed metadata. */
-export function parseMediaEmbedUrl(url: string): ParsedMediaEmbed | null {
-  const safe = sanitizeInterchangeUrl(url, 'embed');
-  if (!safe) return null;
-
-  let parsed: URL;
-  try {
-    parsed = new URL(safe);
-  } catch {
-    return null;
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return null;
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  const segments = splitPathSegments(parsed.pathname);
-
-  if (YOUTUBE_HOSTS.has(host)) {
-    let id: string | null = null;
-    if (segments[0] === 'watch') {
-      const v = parsed.searchParams.get('v');
-      if (v && YOUTUBE_ID_RE.test(v)) id = v;
-    } else if (
-      (segments[0] === 'embed' ||
-        segments[0] === 'shorts' ||
-        segments[0] === 'live' ||
-        segments[0] === 'v') &&
-      segments[1] &&
-      YOUTUBE_ID_RE.test(segments[1])
-    ) {
-      id = segments[1];
-    }
-    if (id) {
-      return {
-        id,
-        kind: 'video',
-        provider: 'youtube',
-        sourceUrl: safe,
-        url: `https://www.youtube.com/embed/${id}`,
-      };
-    }
-    return null;
-  }
-
-  if (YOUTU_BE_HOSTS.has(host)) {
-    const id = segments[0];
-    if (id && YOUTUBE_ID_RE.test(id)) {
-      return {
-        id,
-        kind: 'video',
-        provider: 'youtube',
-        sourceUrl: safe,
-        url: `https://www.youtube.com/embed/${id}`,
-      };
-    }
-    return null;
-  }
-
-  if (VIMEO_HOSTS.has(host)) {
-    let id: string | null = null;
-    let pathHash: string | null = null;
-    if (host === 'player.vimeo.com') {
-      if (
-        segments[0] === 'video' &&
-        segments[1] &&
-        DIGITS_RE.test(segments[1])
-      ) {
-        id = segments[1];
-        if (segments[2] && ALNUM_RE.test(segments[2])) pathHash = segments[2];
-      }
-    } else if (segments[0] && DIGITS_RE.test(segments[0])) {
-      id = segments[0];
-      if (segments[1] && ALNUM_RE.test(segments[1])) pathHash = segments[1];
-    } else if (
-      segments[0] === 'video' &&
-      segments[1] &&
-      DIGITS_RE.test(segments[1])
-    ) {
-      id = segments[1];
-      if (segments[2] && ALNUM_RE.test(segments[2])) pathHash = segments[2];
-    } else if (
-      segments[0] === 'channels' &&
-      segments[2] &&
-      DIGITS_RE.test(segments[2])
-    ) {
-      id = segments[2];
-    } else if (
-      segments[0] === 'groups' &&
-      segments[2] === 'videos' &&
-      segments[3] &&
-      DIGITS_RE.test(segments[3])
-    ) {
-      id = segments[3];
-    }
-    if (id) {
-      const hashParam = parsed.searchParams.get('h') ?? pathHash;
-      const embedUrl =
-        hashParam && ALNUM_RE.test(hashParam)
-          ? `https://player.vimeo.com/video/${id}?h=${hashParam}`
-          : `https://player.vimeo.com/video/${id}`;
-      return {
-        id,
-        kind: 'video',
-        provider: 'vimeo',
-        sourceUrl: safe,
-        url: embedUrl,
-      };
-    }
-    return null;
-  }
-
-  if (DAILYMOTION_HOSTS.has(host)) {
-    let rawId: string | undefined;
-    if (segments[0] === 'video' && segments[1]) {
-      rawId = segments[1];
-    } else if (
-      segments[0] === 'embed' &&
-      segments[1] === 'video' &&
-      segments[2]
-    ) {
-      rawId = segments[2];
-    }
-    const id = rawId?.split('_')[0];
-    if (id && ALNUM_RE.test(id)) {
-      return {
-        id,
-        kind: 'video',
-        provider: 'dailymotion',
-        sourceUrl: safe,
-        url: `https://www.dailymotion.com/embed/video/${id}`,
-      };
-    }
-    return null;
-  }
-
-  if (DAI_LY_HOSTS.has(host)) {
-    const id = segments[0];
-    if (id && ALNUM_RE.test(id)) {
-      return {
-        id,
-        kind: 'video',
-        provider: 'dailymotion',
-        sourceUrl: safe,
-        url: `https://www.dailymotion.com/embed/video/${id}`,
-      };
-    }
-    return null;
-  }
-
-  if (COUB_HOSTS.has(host)) {
-    if (
-      (segments[0] === 'view' || segments[0] === 'embed') &&
-      segments[1] &&
-      ALNUM_RE.test(segments[1])
-    ) {
-      return {
-        id: segments[1],
-        kind: 'video',
-        provider: 'coub',
-        sourceUrl: safe,
-        url: `https://coub.com/embed/${segments[1]}`,
-      };
-    }
-    return null;
-  }
-
-  if (YOUKU_HOSTS.has(host)) {
-    let id: string | null = null;
-    if (segments[0] === 'v_show' && segments[1]?.startsWith('id_')) {
-      const candidate = segments[1].slice(3).replace(/\.html$/i, '');
-      if (YOUKU_ID_RE.test(candidate)) id = candidate;
-    } else if (
-      segments[0] === 'embed' &&
-      segments[1] &&
-      YOUKU_ID_RE.test(segments[1])
-    ) {
-      id = segments[1];
-    }
-    if (id) {
-      return {
-        id,
-        kind: 'video',
-        provider: 'youku',
-        sourceUrl: safe,
-        url: `https://player.youku.com/embed/${id}`,
-      };
-    }
-    return null;
-  }
-
-  if (TWITTER_HOSTS.has(host)) {
-    const tweetSegments =
-      segments.length === 0 && parsed.hash.startsWith('#!/')
-        ? splitPathSegments(parsed.hash.slice(2))
-        : segments;
-    let id: string | null = null;
-    if (
-      tweetSegments[0] === 'i' &&
-      tweetSegments[1] === 'web' &&
-      (tweetSegments[2] === 'status' || tweetSegments[2] === 'statuses') &&
-      tweetSegments[3] &&
-      DIGITS_RE.test(tweetSegments[3])
-    ) {
-      id = tweetSegments[3];
-    } else if (
-      tweetSegments[0] &&
-      HANDLE_RE.test(tweetSegments[0]) &&
-      (tweetSegments[1] === 'status' || tweetSegments[1] === 'statuses') &&
-      tweetSegments[2] &&
-      DIGITS_RE.test(tweetSegments[2])
-    ) {
-      id = tweetSegments[2];
-    }
-    if (id) {
-      return {
-        id,
-        kind: 'tweet',
-        provider: 'twitter',
-        sourceUrl: safe,
-        url: safe,
-      };
-    }
-    return null;
-  }
-
-  return null;
-}
+export { parseMediaEmbedUrl };
 
 /** Options configuring when the auto-image input rule triggers. */
 export interface AutoImageRuleOptions {
@@ -456,6 +199,7 @@ export interface AutoImageRuleOptions {
 
 /** Options configuring when the auto-embed input rule triggers. */
 export interface AutoEmbedRuleOptions {
+  readonly enabled?: (editor: Editor) => boolean;
   readonly variant?: 'paste' | (string & {});
   readonly [key: string]: unknown;
 }
@@ -508,148 +252,181 @@ function applyMediaBlockInputRule(
 const IMAGE_URL_EXT_RE =
   /^https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?\S*)?$/i;
 
-function isExpandedTextSel(
-  sel: ReturnType<Editor['read']['selection']>
-): sel is Extract<
-  NonNullable<ReturnType<Editor['read']['selection']>>,
-  { readonly kind: 'text' }
-> {
+function editsPlainly(editor: Editor) {
+  const view =
+    getEditorViewAuthored(editor) ??
+    (editor.kit.pluginsByKey.has('authored')
+      ? editor.plugin({ key: 'authored' }).api.view()
+      : undefined);
   return (
-    sel !== null &&
-    sel.kind === 'text' &&
-    (!pathEquals(sel.anchor.path, sel.focus.path) ||
-      sel.anchor.offset !== sel.focus.offset)
+    !view?.preview &&
+    view?.intent !== 'propose' &&
+    editor.getPort(AuthoredPolicyPort)?.getMode() !== 'suggesting' &&
+    !editor.read.view.isReadOnly()
   );
 }
-
-function wrapExpandedSelectionAsLinkOnPaste(
-  editor: Editor,
-  rawUrl: string
-): boolean {
-  if (!editor.kit.pluginsByKey.has('link')) return false;
-  let wrapped = false;
-  const committed = editor.tx(
-    (tx) => {
-      const linkApi = tx.plugin({ key: 'link' }) as unknown as
-        | { readonly upsert?: (opts: { readonly url: string }) => boolean }
-        | undefined;
-      if (typeof linkApi?.upsert === 'function') {
-        wrapped = Boolean(linkApi.upsert({ url: rawUrl }));
-      }
-    },
-    { merge: false, origin: 'clipboard:paste', tags: ['paste'] }
-  );
-  return committed !== null && wrapped;
-}
-
-function applyPasteMediaAboveEmptyLine(
-  editor: Editor,
-  point: Point | undefined,
-  rawUrl: string,
-  node: ElementNode
-): boolean {
-  const sel = editor.read.selection();
-  if (isExpandedTextSel(sel)) {
-    return wrapExpandedSelectionAsLinkOnPaste(editor, rawUrl);
-  }
-  const root = point?.root ?? (sel && 'root' in sel ? sel.root : undefined);
-  const leafPath =
-    point?.path ?? (sel?.kind === 'text' ? sel.anchor.path : [0, 0]);
-  if (leafPath.length < 2) return false;
-  const blockPath = leafPath.slice(0, -1);
-  const parentPath = blockPath.slice(0, -1);
-  const blockIndex = blockPath.at(-1) ?? 0;
-  const block = editor.read.node(blockPath, root);
-  const isPlainEmptyParagraph = (candidate: Descendant | null): boolean => {
-    if (
-      !candidate ||
-      !isElementNode(candidate) ||
-      candidate.type !== 'paragraph'
-    ) {
-      return false;
-    }
-    for (const key of Object.keys(candidate)) {
+function mediaPasteRule(
+  type: 'image' | 'mediaEmbed',
+  enabled?: (editor: Editor) => boolean
+): PluginInputRule {
+  return {
+    target: 'insertData',
+    priority: 100,
+    resolve({ editor, selection, text, isCollapsed, getBlockEntry, data }) {
       if (
-        key !== 'children' &&
-        key !== 'id' &&
-        key !== 'type' &&
-        (candidate as Record<string, unknown>)[key] !== undefined
+        !isCollapsed ||
+        selection?.kind !== 'text' ||
+        !editsPlainly(editor) ||
+        enabled?.(editor) === false ||
+        data?.types?.some((x) => x.startsWith('application/x-editor'))
       ) {
-        return false;
+        return undefined;
       }
-    }
-    return candidate.children.every(
-      (child) => isTextNode(child) && child.text === ''
-    );
-  };
-  if (!isPlainEmptyParagraph(block)) return false;
-
-  const hasLinkPlugin = editor.kit.pluginsByKey.has('link');
-  const firstStep = editor.tx(
-    (tx) => {
-      if (hasLinkPlugin) {
-        const linkNode: ElementNode = {
-          children: [{ text: rawUrl }],
-          type: 'link',
-          url: rawUrl,
-        };
-        if (block && isElementNode(block) && block.children.length > 0) {
-          tx.removeNodes(blockPath, 0, block.children.length, root);
-        }
-        tx.insertNodes(
-          blockPath,
-          0,
-          [{ text: '' }, linkNode, { text: '' }],
-          root
-        );
-        tx.setSelection({
-          anchor: { offset: 0, path: [...blockPath, 2] },
-          focus: { offset: 0, path: [...blockPath, 2] },
-          kind: 'text',
-          ...(root ? { root } : {}),
-        });
-      } else {
-        tx.insertText(leafPath, 0, rawUrl, root);
-      }
-    },
-    { merge: false, origin: 'clipboard:paste', tags: ['paste'] }
-  );
-  if (firstStep === null) return false;
-
-  const secondStep = editor.tx(
-    (tx) => {
-      const liveBlock = getNodeAtDoc(tx.getValue(), blockPath, root);
+      if (!/^[ \t]*https?:\/\/\S+[ \t]*$/i.test(text)) return undefined;
       if (
-        liveBlock &&
-        isElementNode(liveBlock) &&
-        liveBlock.children.length > 0
+        (SelectionApi.root(selection) ?? 'main') !==
+        (editor.read.view.root() ?? 'main')
       ) {
-        tx.removeNodes(blockPath, 0, liveBlock.children.length, root);
+        return undefined;
       }
-      tx.insertNodes(blockPath, 0, [{ text: '' }], root);
-      tx.insertNodes(parentPath, blockIndex, [node], root);
-      const nextEmptyPath: Path = [...parentPath, blockIndex + 1, 0];
-      tx.setSelection({
-        anchor: { offset: 0, path: nextEmptyPath },
-        focus: { offset: 0, path: nextEmptyPath },
-        kind: 'text',
-        ...(root ? { root } : {}),
+      const url = text.trim();
+      if (!holdsOneLink(url)) return undefined;
+      if (
+        type === 'mediaEmbed'
+          ? !parseExactProviderLink(url)
+          : !IMAGE_URL_EXT_RE.test(url) || /\/\.[^/]+$/.test(url)
+      ) {
+        return undefined;
+      }
+      const entry = getBlockEntry();
+      const paragraph = editor.kit.pluginsByKey.has('paragraph')
+        ? editor.plugin({ key: 'paragraph' }).schema.type
+        : 'paragraph';
+      const block = entry?.[0];
+      if (
+        !block ||
+        block.type !== paragraph ||
+        !block.children.every(
+          (child) => isTextNode(child) && child.text === ''
+        ) ||
+        Object.keys(block).some((k) => !['type', 'id', 'children'].includes(k))
+      ) {
+        return undefined;
+      }
+      return {
+        key: editor.key(block),
+        path: data?.getData?.('text/html') ? entry?.[1] : undefined,
+        url,
+        paragraph,
+        root: SelectionApi.root(selection),
+      };
+    },
+    followUp({ editor, tx }, raw) {
+      const {
+        key,
+        url,
+        paragraph,
+        root,
+        path: originalPath,
+      } = raw as {
+        path?: Path;
+        key: NodeKey;
+        url: string;
+        paragraph: string;
+        root?: string;
+      };
+      const entry =
+        tx.nodes.get(key, root) ??
+        (originalPath ? tx.nodes.get(originalPath, root) : undefined);
+      if (!entry || !editsPlainly(editor)) return;
+      const [line, path] = entry;
+      const lineKey = tx.key(line, root);
+      if (
+        !isElementNode(line) ||
+        line.type !== paragraph ||
+        Object.keys(line).some((k) => !['children', 'id', 'type'].includes(k))
+      ) {
+        return;
+      }
+      const selection = tx.selection();
+      if (
+        selection?.kind === 'node' &&
+        (selection.root ?? undefined) === root &&
+        selection.paths.some((p) => pathIsAncestor(path, p))
+      ) {
+        return;
+      }
+      let text = '';
+      for (const child of line.children) {
+        if (isTextNode(child) && Object.keys(child).length === 1) {
+          text += child.text;
+        } else if (
+          isElementNode(child) &&
+          child.type ===
+            (editor.kit.pluginsByKey.has('link')
+              ? editor.plugin({ key: 'link' }).schema.type
+              : 'link') &&
+          child.children.length === 1 &&
+          isTextNode(child.children[0]) &&
+          Object.keys(child.children[0]).length === 1 &&
+          Object.keys(child).every((k) =>
+            ['type', 'children', 'id', 'url'].includes(k)
+          )
+        ) {
+          text += child.children[0].text;
+        } else return;
+      }
+      if (
+        /[\r\n]/.test(text) ||
+        encodeInterchangeUrlInput(text.trim()) !==
+          encodeInterchangeUrlInput(url)
+      ) {
+        return;
+      }
+      const parsed =
+        type === 'mediaEmbed' ? parseMediaEmbedUrl(url) : undefined;
+      const input = parsed
+        ? {
+            url: parsed.url,
+            provider: parsed.provider,
+            sourceUrl: parsed.sourceUrl,
+          }
+        : { url: encodeInterchangeUrlInput(url) };
+      const inserted = tx.plugin({ key: type }).insert(input, {
+        before: path,
+        replaceEmpty: false,
+        select: false,
+        root: root ?? 'main',
       });
+      if (!inserted) return;
+      const current = lineKey && tx.nodes.get(lineKey, root);
+      if (!current) return;
+      const position = tx.selection();
+      const start = {
+        offset: 0,
+        path: [...current[1], 0],
+        ...(root ? { root } : {}),
+      };
+      const moved = (p: Point) =>
+        pathIsAncestor(current[1], p.path) ? start : p;
+      tx.nodes.replaceChildren([{ text: '' }], { at: current[1], root });
+      if (position?.kind === 'text' && SelectionApi.root(position) === root) {
+        tx.setSelection({
+          ...position,
+          anchor: moved(position.anchor),
+          focus: moved(position.focus),
+        });
+      } else if (position) tx.setSelection(position);
     },
-    { merge: false, origin: 'input-rule:media', tags: ['paste'] }
-  );
-  return secondStep !== null;
+  };
 }
 
 /** Input rule factories converting pasted URLs and markdown into image blocks. */
 export const ImageRules = Object.freeze({
   autoImage: (options?: AutoImageRuleOptions): PluginInputRule => {
-    const isPaste = options?.variant === 'paste';
+    if (options?.variant === 'paste') return mediaPasteRule('image');
     return {
-      match: isPaste
-        ? /^[ \t]*https?:\/\/\S+[ \t]*$/
-        : /https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?\S*)?$/i,
-      ...(isPaste ? { on: 'paste' as const } : { on: 'insert' as const }),
+      match: /https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?\S*)?$/i,
       run: (editor, match, point) => {
         const rawUrl = (match[0] ?? '').trim();
         const safeUrl = sanitizeInterchangeUrl(rawUrl, 'image');
@@ -673,14 +450,6 @@ export const ImageRules = Object.freeze({
           type: 'image',
           url: finalUrl,
         };
-        if (isPaste) {
-          return applyPasteMediaAboveEmptyLine(
-            editor,
-            point,
-            safeUrl,
-            imageNode
-          );
-        }
         return applyMediaBlockInputRule(editor, match, point, imageNode);
       },
     };
@@ -712,11 +481,13 @@ export const ImageRules = Object.freeze({
 /** Input rule factories converting pasted or typed URLs into media embeds. */
 export const MediaEmbedRules = Object.freeze({
   autoEmbed: (options?: AutoEmbedRuleOptions): PluginInputRule => {
-    const isPaste = options?.variant === 'paste';
+    if (options?.variant === 'paste') {
+      return mediaPasteRule('mediaEmbed', options.enabled);
+    }
     return {
-      match: isPaste ? /^[ \t]*https?:\/\/\S+[ \t]*$/ : /https?:\/\/\S+$/,
-      ...(isPaste ? { on: 'paste' as const } : { on: 'insert' as const }),
+      match: /https?:\/\/\S+$/,
       run: (editor, match, point) => {
+        if (options?.enabled && !options.enabled(editor)) return false;
         const rawUrl = (match[0] ?? '').trim();
         const parsed = parseMediaEmbedUrl(rawUrl);
         if (!parsed) return false;
@@ -727,14 +498,6 @@ export const MediaEmbedRules = Object.freeze({
           type: 'mediaEmbed',
           url: parsed.url,
         };
-        if (isPaste) {
-          return applyPasteMediaAboveEmptyLine(
-            editor,
-            point,
-            rawUrl,
-            embedNode
-          );
-        }
         return applyMediaBlockInputRule(editor, match, point, embedNode);
       },
     };
@@ -924,6 +687,14 @@ function createMediaPluginUpdate(type: string) {
         );
         if (!normalized) return false;
 
+        if (
+          !tx.selection() &&
+          !insertOptions?.at &&
+          !insertOptions?.after &&
+          !insertOptions?.before
+        ) {
+          return false;
+        }
         const { caption, ...rest } = rawInput;
         let derivedFileName: string | undefined;
         if (
@@ -952,7 +723,12 @@ function createMediaPluginUpdate(type: string) {
               ? (caption as readonly Descendant[])
               : [{ text: '' }];
         const element: ElementNode = {
-          ...rest,
+          ...Object.fromEntries(
+            Object.entries(rest).filter(([, value]) => value !== undefined)
+          ),
+          ...(type === 'mediaEmbed' && !rest.id
+            ? { id: crypto.randomUUID() }
+            : {}),
           ...(derivedFileName !== undefined ? { name: derivedFileName } : {}),
           ...(normalized.provider && rest.provider === undefined
             ? { provider: normalized.provider }
@@ -1069,6 +845,7 @@ function createMediaPluginUpdate(type: string) {
         if (!path) return false;
         const patch: Record<string, unknown> = { url: normalized.url };
         if (type === 'mediaEmbed' || type === 'media_embed') {
+          if (!tx.nodes.get(path, root)?.[0].id) patch.id = crypto.randomUUID();
           patch.provider = normalized.provider;
           patch.sourceUrl = normalized.sourceUrl;
         }
@@ -1079,15 +856,133 @@ function createMediaPluginUpdate(type: string) {
   };
 }
 
-function createMediaPluginApi({
-  options,
-  state,
-}: {
-  readonly options: BaseMediaPluginOptions;
-  readonly state?: { readonly get: () => MediaPluginState };
-}) {
-  return {
-    normalizeUrl: (rawUrl: string): { readonly url: string } | undefined => {
+type MediaUrlOptions = Readonly<{
+  after?: NodeKey | Path;
+  at?: Path;
+  before?: NodeKey | Path;
+  caption?: MediaInsertInput['caption'];
+  replaceEmpty?: boolean;
+  root?: string;
+  select?: boolean;
+}>;
+
+function captureMediaTarget(
+  editor: Editor,
+  type: string,
+  opts: MediaUrlOptions
+) {
+  if (opts.replaceEmpty !== undefined && (opts.before || opts.at)) {
+    throw new Error('replaceEmpty applies only to an after landing');
+  }
+  if (editor.read.view.isReadOnly() || editor.read.readOnly()) return undefined;
+  const sel = editor.read.selection();
+  const point = sel?.kind === 'text' ? sel.anchor : undefined;
+  let root = opts.root ?? point?.root ?? sel?.root ?? editor.read.view.root();
+  let before = opts.before !== undefined;
+  const ref = opts.after ?? opts.before;
+  let path: Path | undefined;
+  if (ref !== undefined && !Array.isArray(ref)) {
+    for (const candidate of new Set([
+      root ?? 'main',
+      ...Object.keys(editor.read.value().roots ?? {}),
+    ])) {
+      const match = editor.read.nodes.path(ref, candidate);
+      if (match) {
+        path = match;
+        root = candidate;
+        break;
+      }
+    }
+  } else if (opts.at) {
+    const index = opts.at.at(-1);
+    if (index === undefined || index < 0) return undefined;
+    const siblings =
+      opts.at.length === 1
+        ? editor.read.children(root)
+        : editor.read.node(opts.at.slice(0, -1), root)?.children;
+    if (!Array.isArray(siblings) || index > siblings.length) return undefined;
+    before = index < siblings.length;
+    path = before ? opts.at : [...opts.at.slice(0, -1), index - 1];
+  } else {
+    path = ref ?? point?.path;
+  }
+  if (!path?.length) return undefined;
+  const lock = editor.getPort(LockPolicyPort);
+  if (lock?.isRootLocked(root) || lock?.isPathLocked(path, root)) {
+    return undefined;
+  }
+  let block = editor.read.node(path, root);
+  while (block && (isTextNode(block) || editor.read.schema.isInline(block))) {
+    path = path.slice(0, -1);
+    block = editor.read.node(path, root);
+  }
+  if (!block || !isElementNode(block)) return undefined;
+  if (block.type === 'summary' && path.length > 1) {
+    const parent = path.slice(0, -1);
+    const key = editor.read.key(parent, root);
+    const details = editor.plugin({ key: 'details' });
+    if (details.installed && key && !details.api.isOpen(key)) path = parent;
+  }
+  if (path.length > 1) {
+    const parent = editor.read.node(path.slice(0, -1), root);
+    if (
+      !parent ||
+      !isElementNode(parent) ||
+      !editor.kit.schema.canInsert(parent.type, type)
+    ) {
+      return undefined;
+    }
+  }
+  const key = editor.read.key(path, root);
+  if (!key) return undefined;
+  return { key: String(key), root, before };
+}
+
+function createMediaPluginApi(type: string) {
+  return ({
+    editor,
+    options,
+    state,
+  }: {
+    readonly editor: Editor;
+    readonly options: BaseMediaPluginOptions;
+    readonly state?: { readonly get: () => MediaPluginState };
+  }) => ({
+    insertUrl: async (
+      resolve: () =>
+        | string
+        | null
+        | undefined
+        | Promise<string | null | undefined>,
+      opts: MediaUrlOptions = {}
+    ): Promise<boolean> => {
+      // Hold the block key while the user is entering a URL. Its text or position may change.
+      const target = captureMediaTarget(editor, type, opts);
+      if (!target) return false;
+      const url = await resolve();
+      if (!url || !url.trim()) return false;
+      const { key, root, before } = target;
+      const landing = before
+        ? { before: key, replaceEmpty: false }
+        : { after: key, replaceEmpty: opts.replaceEmpty ?? !opts.at };
+      const current = captureMediaTarget(editor, type, {
+        root,
+        ...(before ? { before: key } : { after: key }),
+      });
+      if (current?.key !== key) return false;
+      return (
+        editor.plugin({ key: type }).update.insert(
+          {
+            url,
+            ...(opts.caption === undefined ? {} : { caption: opts.caption }),
+          },
+          { ...landing, root, select: opts.select }
+        ) === true
+      );
+    },
+    normalizeUrl: (
+      rawUrl: string
+    ): { provider?: string; sourceUrl?: string; url: string } | undefined => {
       if (typeof rawUrl !== 'string') return undefined;
       const trimmed = rawUrl.trim();
       if (!trimmed) return undefined;
@@ -1099,19 +994,51 @@ function createMediaPluginApi({
         options.transformUrl ??
         options.initialState?.transformUrl ??
         null;
-      const transformed = transformUrl ? transformUrl(trimmed) : trimmed;
-      const safe = sanitizeInterchangeUrl(transformed, 'image');
-      if (!safe) return undefined;
-      if (isUrl ? !isUrl(safe) : !isDefaultMediaUrl(safe)) return undefined;
-      return { url: safe };
+      const normalized = normalizeMediaUrlForType(trimmed, type, {
+        isUrl,
+        transformUrl,
+      });
+      if (!normalized) return undefined;
+      const role = resolveMediaInterchangeRole(type);
+      if (
+        role !== 'embed' &&
+        editor.kit.pluginsByKey.has(MediaGuardPlugin.key)
+      ) {
+        const { isAllowedUrl } = resolveMediaGuardPolicy(
+          editor.plugin(MediaGuardPlugin).options
+        );
+        if (isAllowedUrl && !isAllowedUrl(normalized.url)) return undefined;
+      }
+      return normalized;
     },
-  };
+  });
 }
 
+type MediaCommands<Input> = Omit<
+  ReturnType<ReturnType<typeof createMediaPluginUpdate>>,
+  'insert'
+> & {
+  insert: (
+    input: Input,
+    options?: Parameters<
+      ReturnType<ReturnType<typeof createMediaPluginUpdate>>['insert']
+    >[1]
+  ) => boolean;
+};
+
+type MediaApi = ReturnType<ReturnType<typeof createMediaPluginApi>>;
+
 /** Headless plugin providing image blocks, commands, and URL sanitization. */
-export const BaseImagePlugin = definePlugin({
+export const BaseImagePlugin = definePlugin<
+  'image',
+  BaseMediaPluginOptions,
+  ImageElement,
+  MediaCommands<ImageInsertInput>,
+  MediaApi,
+  MediaPluginState
+>({
   __nodeType: pluginNodeType<ImageElement>(),
-  api: createMediaPluginApi,
+  api: createMediaPluginApi('image'),
   dom: {
     element: (el) => ({
       attrs: {
@@ -1126,12 +1053,16 @@ export const BaseImagePlugin = definePlugin({
   },
   initialState: createMediaInitialState,
   key: 'image',
-  node: { object: true, type: 'image' },
+  node: mediaNode('image'),
+  formats: mediaFormats('image'),
   options: DEFAULT_MEDIA_OPTIONS,
-  renderStatic: (node) => {
+  renderStatic: (node, childrenHtml) => {
     const el = node as ImageElement;
     const safe = sanitizeInterchangeUrl(el.url ?? '', 'image') ?? '';
-    return `<img src="${escapeHtmlAttr(safe)}" alt="${escapeHtmlAttr(el.alt ?? '')}" />`;
+    const image = `<img src="${escapeHtmlAttr(safe)}" alt="${escapeHtmlAttr(el.alt ?? '')}" />`;
+    return hasNonEmptyMediaChildren(el.children)
+      ? `<figure>${image}<figcaption>${childrenHtml}</figcaption></figure>`
+      : image;
   },
   update: createMediaPluginUpdate('image'),
 });
@@ -1157,46 +1088,81 @@ export interface FileElement extends ElementNode {
 }
 
 /** Headless plugin providing video block elements and insertion commands. */
-export const BaseVideoPlugin = definePlugin({
+export const BaseVideoPlugin = definePlugin<
+  'video',
+  BaseMediaPluginOptions,
+  VideoElement,
+  MediaCommands<ProviderMediaInsertInput>,
+  MediaApi,
+  MediaPluginState
+>({
   __nodeType: pluginNodeType<VideoElement>(),
-  api: createMediaPluginApi,
+  api: createMediaPluginApi('video'),
   initialState: createMediaInitialState,
   key: 'video',
-  node: { object: true, type: 'video' },
+  node: mediaNode('video'),
+  formats: mediaFormats('video'),
   options: DEFAULT_MEDIA_OPTIONS,
   update: createMediaPluginUpdate('video'),
 });
 
 /** Headless plugin providing audio block elements and insertion commands. */
-export const BaseAudioPlugin = definePlugin({
+export const BaseAudioPlugin = definePlugin<
+  'audio',
+  BaseMediaPluginOptions,
+  AudioElement,
+  MediaCommands<AlignedMediaInsertInput>,
+  MediaApi,
+  MediaPluginState
+>({
   __nodeType: pluginNodeType<AudioElement>(),
-  api: createMediaPluginApi,
+  api: createMediaPluginApi('audio'),
   initialState: createMediaInitialState,
   key: 'audio',
-  node: { object: true, type: 'audio' },
+  node: mediaNode('audio'),
+  formats: mediaFormats('audio'),
   options: DEFAULT_MEDIA_OPTIONS,
   update: createMediaPluginUpdate('audio'),
 });
 
 /** Headless plugin providing file attachment elements and insertion commands. */
-export const BaseFilePlugin = definePlugin({
+export const BaseFilePlugin = definePlugin<
+  'file',
+  BaseMediaPluginOptions,
+  FileElement,
+  MediaCommands<FileInsertInput>,
+  MediaApi,
+  MediaPluginState
+>({
   __nodeType: pluginNodeType<FileElement>(),
-  api: createMediaPluginApi,
+  api: createMediaPluginApi('file'),
   initialState: createMediaInitialState,
   key: 'file',
-  node: { object: true, type: 'file' },
+  node: mediaNode('file'),
+  formats: mediaFormats('file'),
   options: DEFAULT_MEDIA_OPTIONS,
   update: createMediaPluginUpdate('file'),
 });
 
 /** Headless plugin providing third-party media embed blocks and commands. */
-export const BaseMediaEmbedPlugin = definePlugin({
+export const BaseMediaEmbedPlugin = definePlugin<
+  'mediaEmbed',
+  BaseMediaPluginOptions,
+  MediaEmbedElement,
+  MediaCommands<ProviderMediaInsertInput>,
+  MediaApi,
+  MediaEmbedPluginState
+>({
   __nodeType: pluginNodeType<MediaEmbedElement>(),
-  api: createMediaPluginApi,
-  initialState: createMediaInitialState,
+  api: createMediaPluginApi('mediaEmbed'),
+  initialState: () => ({
+    ...createMediaInitialState(),
+    transformUrl: extractMediaEmbedInput,
+  }),
   key: 'mediaEmbed',
-  node: { object: true, type: 'mediaEmbed' },
-  options: DEFAULT_MEDIA_OPTIONS,
+  node: mediaNode('mediaEmbed'),
+  formats: mediaFormats('mediaEmbed'),
+  options: { ...DEFAULT_MEDIA_OPTIONS, transformUrl: extractMediaEmbedInput },
   update: createMediaPluginUpdate('mediaEmbed'),
 });
 
@@ -1850,20 +1816,16 @@ export const MediaGuardPlugin = definePlugin({
 
         applyEditUpdate((tx) => {
           for (const item of items) {
-            if (!isImageUploadDraft(tx.nodes.get(item.draftKey)?.[0])) {
-              continue;
-            }
-            tx.nodes.set(
-              {
-                ...item.properties,
-                kind: undefined,
-                type: item.elementType,
-                url: importedUrl,
-              },
-              { at: item.draftKey }
-            );
+            const target = tx.nodes.get(item.draftKey);
+            if (!target || !isImageUploadDraft(target[0])) continue;
+            tx.setNodeProps(target[1], {
+              ...item.properties,
+              kind: undefined,
+              type: item.elementType,
+              url: importedUrl,
+            });
             if (hasNonEmptyMediaChildren(item.caption)) {
-              tx.nodes.replaceChildren(item.caption, { at: item.draftKey });
+              tx.nodes.replaceChildren(item.caption, { at: target[1] });
             }
           }
         });
@@ -1961,9 +1923,13 @@ export const MediaGuardPlugin = definePlugin({
           ed.read.view.isReadOnly() || state?.view?.isReadOnly?.()
         );
         const proposing = isProposingOrPreview();
-        const canRehost =
-          Boolean(settings.rehostImage) && !closed && !readOnly && !proposing;
         const hasUploadPlugin = Boolean(ed.kit?.pluginsByKey?.has('upload'));
+        const canRehost =
+          hasUploadPlugin &&
+          Boolean(settings.rehostImage) &&
+          !closed &&
+          !readOnly &&
+          !proposing;
         const deferLocal =
           !readOnly && !proposing && insertDataDepth > 0 && hasUploadPlugin;
         const isMedia = settings.isMediaElement ?? isDefaultGuardedMediaElement;
@@ -2059,7 +2025,7 @@ export const MediaGuardPlugin = definePlugin({
         };
 
         if (contentRes.nodes.length === 0) {
-          return txHost.transaction((tx) => {
+          txHost.transaction((tx) => {
             tx.effects.emit(MEDIA_GUARD_EFFECT_TYPE, {
               droppedUrls: scan.droppedUrls,
               imports: [],
@@ -2067,6 +2033,7 @@ export const MediaGuardPlugin = definePlugin({
               overCapUrls: scan.overCapUrls,
             });
           });
+          return true;
         }
 
         const sliceArg =

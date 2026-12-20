@@ -20,40 +20,28 @@ export function sanitizeHtmlFragment(
   let out = '';
   const openStack: string[] = [];
   const tagCounts = new Map<string, number>();
-  const pushOpen = (tag: string): void => {
-    openStack.push(tag);
-    tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
-  };
-  const popOpen = (): string | undefined => {
-    const popped = openStack.pop();
-    if (popped !== undefined) {
-      const next = (tagCounts.get(popped) ?? 1) - 1;
-      if (next <= 0) tagCounts.delete(popped);
-      else tagCounts.set(popped, next);
+  const closeThrough = (tag?: string) => {
+    while (openStack.length) {
+      const current = openStack.pop();
+      if (current === undefined) break;
+      tagCounts.set(current, (tagCounts.get(current) ?? 1) - 1);
+      out += `</${current}>`;
+      if (current === tag) break;
     }
-    return popped;
   };
 
   scanHtmlTokens(html, {
     onTag: (tag, rawAttrs, isClose, isSelfClose) => {
       if (!SAFE_HTML_TAGS.has(tag)) return;
       if (isClose) {
-        if (VOID_TAGS.has(tag) || (tagCounts.get(tag) ?? 0) === 0) return;
-        const matchIdx = openStack.lastIndexOf(tag);
-        if (matchIdx === -1) return;
-        while (openStack.length > matchIdx) {
-          out += `</${popOpen()}>`;
-        }
+        if (tagCounts.get(tag)) closeThrough(tag);
         return;
       }
       const attrs = parseHtmlAttrs(rawAttrs);
       out += `<${tag}${serializeAttrs(attrs, undefined, undefined, undefined, options)}>`;
-      if (!VOID_TAGS.has(tag)) {
-        if (isSelfClose) {
-          out += `</${tag}>`;
-        } else {
-          pushOpen(tag);
-        }
+      if (!isSelfClose) {
+        openStack.push(tag);
+        tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
       }
     },
     onText: (rawText) => {
@@ -63,8 +51,6 @@ export function sanitizeHtmlFragment(
     voidTags: VOID_TAGS,
   });
 
-  while (openStack.length > 0) {
-    out += `</${popOpen()}>`;
-  }
+  closeThrough();
   return out;
 }

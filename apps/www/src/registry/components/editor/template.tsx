@@ -3130,7 +3130,7 @@ export function TemplateMailMergePanel({
   const previewEditor = React.useMemo(() => {
     if (!activePacket || !activePacket.ok) return null;
     return createEditor({
-      initialValue: activePacket.document as EditorDocumentValue,
+      initialValue: activePacket.document,
       plugins: [...plugins],
     });
   }, [activePacket, plugins]);

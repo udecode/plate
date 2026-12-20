@@ -36,6 +36,7 @@ import {
   type ViewConfig,
   type ViewConfigPatch,
 } from '../../../features/database';
+import { renderDatabaseStatic } from '../../../features/database/plugin';
 import {
   toReactPlugin,
   useEditor,
@@ -52,6 +53,8 @@ const EMPTY_DATABASES: readonly DatabaseSummary[] = [];
 const useNoDatabaseList: () => readonly DatabaseSummary[] = () =>
   useMemo(() => EMPTY_DATABASES, []);
 
+const memorySnapshot = Symbol('memoryDatabaseSnapshot');
+
 /** React plugin state supplying database data hooks and focus handoff tracking. */
 export type DatabasePluginState = BaseDatabasePluginState & {
   entering: string | null;
@@ -65,6 +68,21 @@ export type DatabasePluginState = BaseDatabasePluginState & {
  */
 export const DatabasePlugin = toReactPlugin(
   BaseDatabasePlugin.extend({
+    renderStatic: (node, _childrenHtml, options) => {
+      const { databaseId } = node;
+      const initialState = options.initialState as
+        | {
+            useDatabase?: {
+              [memorySnapshot]?: MemoryDatabaseStoreLike['getSnapshot'];
+            };
+          }
+        | undefined;
+      const snapshot =
+        typeof databaseId === 'string'
+          ? initialState?.useDatabase?.[memorySnapshot]?.(databaseId)
+          : null;
+      return renderDatabaseStatic(node, snapshot);
+    },
     stateFields: (): DatabasePluginState => ({
       aiAutofill: null,
       entering: null,
@@ -760,6 +778,7 @@ export function useMemoryDatabase(
   options?: UseMemoryDatabaseOptions
 ): DatabaseData {
   const editor = useOptionalEditor();
+  const readOnly = useEditorReadOnly();
   const notify = options?.notify ?? noop;
   const openPage = options?.openPage ?? noop;
   const notifyRef = useRef(notify);
@@ -769,11 +788,13 @@ export function useMemoryDatabase(
   }, [notify]);
 
   useEffect(() => {
-    if (!editor || typeof store.replay !== 'function') return undefined;
+    if (!editor || readOnly || typeof store.replay !== 'function') {
+      return undefined;
+    }
     return acquireMemoryDatabaseHistory(editor, store, (message) =>
       notifyRef.current(message)
     );
-  }, [editor, store]);
+  }, [editor, readOnly, store]);
 
   const snapshot = useSyncExternalStore(
     store.subscribe,
@@ -884,7 +905,10 @@ export function createMemoryDatabaseHook(
   store: MemoryDatabaseStoreLike,
   options?: UseMemoryDatabaseOptions
 ): (databaseId: string) => DatabaseData {
-  return function useBoundMemoryDatabase(databaseId: string) {
+  function useBoundMemoryDatabase(databaseId: string) {
     return useMemoryDatabase(store, databaseId, options);
-  };
+  }
+  return Object.assign(useBoundMemoryDatabase, {
+    [memorySnapshot]: store.getSnapshot,
+  });
 }

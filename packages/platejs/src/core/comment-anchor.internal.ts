@@ -1,18 +1,14 @@
 import {
-  type Descendant,
   ElementApi,
-  type ElementNode,
   type NamedRootKey,
-  type Path,
-  PathApi,
-  type Point,
-  PointApi,
   type Range,
+  PathApi,
+  PointApi,
   RangeApi,
   SelectionApi,
   TextApi,
-} from '../core';
-
+} from './tree-api';
+import type { Descendant, ElementNode, Path, Point } from './types';
 /** Sentinel character representing an inline or block void element in comment quote streams. */
 const COMMENT_VOID_SENTINEL = '\uFFFC';
 

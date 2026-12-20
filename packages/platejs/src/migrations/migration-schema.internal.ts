@@ -24,6 +24,7 @@ import {
   type TextNode,
   type TextSelection,
 } from '../core';
+import { validateSharedStateRecords } from '../core/persistence';
 import {
   BUILTIN_PLUGIN_METADATA,
   type BuiltInElementSpec,
@@ -296,6 +297,7 @@ export const assertEditorDocumentContainers = (
   if (Object.hasOwn(document, 'records') && !isPlainRecord(document.records)) {
     reject({ kind: 'records' });
   }
+  validateSharedStateRecords(document.records);
 };
 
 export const readStoredEditorDocument = (
@@ -1808,6 +1810,9 @@ export const compileMigrationSchema = (
             ? { fingerprint: schemaConfig.fingerprint }
             : {}),
           ...(schemaConfig.id !== undefined ? { id: schemaConfig.id } : {}),
+          ...(schemaConfig.root !== undefined
+            ? { root: schemaConfig.root }
+            : {}),
           ...(schemaConfig.unknown !== undefined
             ? { unknown: schemaConfig.unknown }
             : {}),
@@ -1817,11 +1822,12 @@ export const compileMigrationSchema = (
         }
       : undefined;
 
-    if (plugins && plugins.length > 0 && identityConfig?.id) {
+    if (plugins && plugins.length > 0) {
       try {
-        const kit = createKit(plugins as readonly AnyPlugin[], {
-          schema: identityConfig,
-        });
+        const kit = createKit(
+          plugins as readonly AnyPlugin[],
+          identityConfig ? { schema: identityConfig } : undefined
+        );
 
         computedFingerprint = kit.schema.identity().fingerprint;
       } catch {

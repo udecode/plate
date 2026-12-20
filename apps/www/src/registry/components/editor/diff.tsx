@@ -1283,6 +1283,20 @@ const isInlineZeroWidth = (node: Node) =>
       node.getAttribute('data-editor-node') === 'text')) &&
   (node.textContent ?? '').replaceAll('\uFEFF', '').length === 0;
 
+const inlineSiblings = (left: HTMLElement, right: HTMLElement) => {
+  const outer = (node: HTMLElement) =>
+    node.parentElement?.matches('[data-editor-node="text"]') &&
+    node.parentElement.childNodes.length === 1
+      ? node.parentElement
+      : node;
+  const target = outer(right);
+  let sibling = outer(left).nextSibling;
+  while (sibling && sibling !== target && isInlineZeroWidth(sibling)) {
+    sibling = sibling.nextSibling;
+  }
+  return sibling === target;
+};
+
 // Change IDs are joined with spaces in `data-editor-authored-change`, and a
 // caller-supplied `userId` may itself contain spaces.
 const hasChangeId = (attr: string | null, changeIds: ReadonlySet<string>) => {
@@ -1368,18 +1382,13 @@ const collectInlineHunks = (
 
     const current = hunks.at(-1);
     const previous = current?.at(-1);
-    let sibling = previous?.nextSibling ?? null;
-
-    while (sibling && sibling !== element && isInlineZeroWidth(sibling)) {
-      sibling = sibling.nextSibling;
-    }
 
     if (
       current &&
       previous &&
       !isBlockElement(previous) &&
       !isBlockElement(element) &&
-      sibling === element
+      inlineSiblings(previous, element)
     ) {
       current.push(element);
     } else {
@@ -4407,19 +4416,7 @@ const isContainedOrInlineAdjacent = (
     ) {
       return false;
     }
-    let sibling = el.nextSibling;
-
-    while (sibling && sibling !== candidate && isInlineZeroWidth(sibling)) {
-      sibling = sibling.nextSibling;
-    }
-    if (sibling === candidate) return true;
-
-    let prev = candidate.nextSibling;
-
-    while (prev && prev !== el && isInlineZeroWidth(prev)) {
-      prev = prev.nextSibling;
-    }
-    return prev === el;
+    return inlineSiblings(el, candidate) || inlineSiblings(candidate, el);
   });
 
 // Each selector picks one pane's painted elements: the two Split panes, or

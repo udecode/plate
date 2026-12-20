@@ -535,7 +535,8 @@ export const decideVoiceSuggestion = (
 
   return (
     outcome.status !== 'refused' &&
-    (outcome.value.status === 'applied' || outcome.value.status === 'unchanged')
+    (outcome.value?.status === 'applied' ||
+      outcome.value?.status === 'unchanged')
   );
 };
 

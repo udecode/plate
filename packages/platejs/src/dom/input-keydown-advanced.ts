@@ -8,33 +8,37 @@ import {
   isTextNode,
   type Path,
   pathCompare,
+  pathIsAncestor,
   pathEquals,
   type Point,
   type Selection,
-  type TextNode,
   type TextSelection,
   type Transaction,
 } from '../core';
-import { usesAppleDOMHotkeys } from './hotkeys';
+import { collectNodeText } from '../core/node-query';
+import {
+  comparePoints,
+  moveCaret,
+  isCollapsedSelection,
+  codePointStep,
+  findFirstLeafPath,
+  findLastLeafPoint,
+  isInlineTypeName,
+} from './input-helpers';
 import type { InputPointerState } from './input-pointer-drag';
 import { ensureDomRichModule, getDomRichModule } from './input-rich-registry';
 import { getDomTableModule } from './input-table-registry';
+import { usesAppleDOMHotkeys } from './platform';
 import type { DOMSyncTrack, MountedBlockSlotView } from './types';
 
 export interface InputKeydownAdvancedContext {
   readonly ORIGIN_INSERT: string;
   readonly clearNonTextDomSelection: (clearDom?: boolean) => void;
-  readonly codePointStep: (
-    text: string,
-    offset: number,
-    forward: boolean
-  ) => number;
   readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
   readonly commitObjectNodeSelection: (
     tx: Transaction,
     blockPath: Path
   ) => void;
-  readonly comparePoints: (a: Point, b: Point) => -1 | 0 | 1;
   readonly deleteRangeTx: (sel: TextSelection, origin: string) => void;
   readonly deleteSelectionInTx: (
     tx: Transaction,
@@ -79,19 +83,13 @@ export interface InputKeydownAdvancedContext {
   readonly getSelectionHintIdx: () => number | undefined;
   readonly hasActiveProjectedViewSelection: () => boolean;
   readonly hasCmdMw: (name: string) => boolean;
-  readonly hasEqualTextMarks: (a: TextNode, b: TextNode) => boolean;
   readonly inEditable: (node: Node) => boolean;
   readonly insertParagraphAfterVoid: (voidPath: Path, origin: string) => void;
   readonly isCollapsedSelection: (sel: TextSelection) => boolean;
   readonly isForeign: (target: EventTarget | null) => boolean;
   readonly isIgnoredNonTextComposition: () => boolean;
-  readonly isInlineTypeName: (
-    type: string,
-    isSchemaInline: (t: string) => boolean
-  ) => boolean;
   readonly isObjectBlock: (node: Descendant | null | undefined) => boolean;
   readonly isPathInsideHiddenSkipBoundary: (path: Path) => boolean;
-  readonly isPathInsidePrefix: (path: Path, prefix: Path) => boolean;
   readonly isPointOrSelectionReadOnly: (
     sel: TextSelection | null,
     pt?: Point | null
@@ -105,7 +103,6 @@ export interface InputKeydownAdvancedContext {
   readonly isTextOnlyCellNode: (node: ElementNode) => boolean;
   readonly isVoidBlock: (el: ElementNode) => boolean;
   readonly markBeforeInputHandled: () => void;
-  readonly nextSiblingPath: (path: Path, delta?: number) => Path;
   readonly performInsertLineBreak: (
     isRange: boolean,
     activeSel: TextSelection | null
@@ -212,6 +209,29 @@ const BIDI_RTL_RE =
 export const isKeyUpNavKey = (k: string): boolean =>
   k === 'Home' || k === 'End' || k.startsWith('Arrow') || k.startsWith('Page');
 
+function blockEdge(node: Descendant, path: Path, end: boolean): Point {
+  if (end) return findLastLeafPoint(node, path);
+  return {
+    offset: 0,
+    path: isElementNode(node) ? findFirstLeafPath(node.children, path) : path,
+  };
+}
+
+function stepInLeaf(
+  text: string,
+  path: Path,
+  offset: number,
+  forward: boolean
+): Point {
+  const step = codePointStep(text, offset, forward);
+  return {
+    offset: forward
+      ? Math.min(text.length, offset + step)
+      : Math.max(0, offset - step),
+    path,
+  };
+}
+
 function findWordBackwardStart(text: string, offset: number): number {
   let i = offset;
   while (i > 0 && /\s/.test(text[i - 1])) i -= 1;
@@ -225,18 +245,12 @@ export function createInputKeydownAdvancedController(
   const {
     ORIGIN_INSERT,
     clearNonTextDomSelection,
-    codePointStep,
     commitCollapsedSelection,
-    comparePoints,
     deleteRangeTx,
     deleteTextTx,
-    doc,
     editable,
     editor,
-    findEnclosingTableCellPath,
     findEnclosingVoidPath,
-    findFirstLeafPath,
-    findLastLeafPoint,
     fromDOMPoint,
     getActiveSelection,
     getActiveTextPoint,
@@ -244,30 +258,21 @@ export function createInputKeydownAdvancedController(
     getDefaultParagraphType,
     getDomSel,
     getSelectionHintIdx,
-    hasActiveProjectedViewSelection,
     hasCmdMw,
     inEditable,
     insertParagraphAfterVoid,
-    isCollapsedSelection,
     isForeign,
-    isInlineTypeName,
     isObjectBlock,
     isPointOrSelectionReadOnly,
     isSchemaInline,
     isSetRoot,
-    isTableCellNode,
-    isTableRowNode,
-    isVoidBlock,
     markBeforeInputHandled,
     performInsertLineBreak,
-    ps,
     readNode,
     resolveBlockPathForPoint,
     root,
     runCmdMwInTx,
     runTx,
-    scheduleCaretReveal,
-    slotView,
     syncSelectionToDOM,
     withRoot,
   } = ctx;
@@ -284,7 +289,8 @@ export function createInputKeydownAdvancedController(
     unit: 'character' | 'line' | 'word',
     origin: string,
     merge: boolean,
-    fn: () => void
+    fn: () => void,
+    syncWithoutMiddleware = false
   ) => {
     if (hasCmdMw('delete')) {
       runCmdMwInTx('delete', { direction, unit }, fn, {
@@ -292,10 +298,37 @@ export function createInputKeydownAdvancedController(
         origin,
         tags: ['semantic-command'],
       });
-      syncSelectionToDOM();
     } else {
       fn();
+      if (!syncWithoutMiddleware) return;
     }
+    syncSelectionToDOM();
+  };
+
+  const deleteWordBackward = (pt: Point, event?: KeyboardEvent) => {
+    const leaf = readNode(pt.path);
+    if (!leaf || !isTextNode(leaf) || pt.offset <= 0) return false;
+    const start = findWordBackwardStart(leaf.text, pt.offset);
+    const length = pt.offset - start;
+    if (!(length > 0)) return false;
+    const origin = 'input:deleteWordBackward';
+    const apply = () =>
+      deleteTextTx(
+        pt.path,
+        start,
+        length,
+        { offset: start, path: pt.path },
+        origin,
+        true
+      );
+    if (event) {
+      // native-override: Alt+Backspace uses the model's word boundary and command middleware
+      event.preventDefault();
+      runWithDeleteMw('backward', 'word', origin, true, apply);
+    } else {
+      apply();
+    }
+    return true;
   };
 
   const deleteLineForwardAt = (
@@ -374,24 +407,36 @@ export function createInputKeydownAdvancedController(
         commitCollapsedSelection(tx, { offset: 0, path: [0, 0] });
       } else {
         const lastIdx = valid.at(-1)?.[0] ?? 0;
+        const previous = !forward && lastIdx > 0;
         const nextIdx = Math.min(
-          !forward && lastIdx > 0 ? lastIdx - 1 : lastIdx,
+          previous ? lastIdx - 1 : lastIdx,
           rootNodes.length - 1
         );
         commitCollapsedSelection(
           tx,
-          !forward && lastIdx > 0
-            ? findLastLeafPoint(rootNodes[nextIdx], [nextIdx])
-            : {
-                offset: 0,
-                path: isElementNode(rootNodes[nextIdx])
-                  ? findFirstLeafPath(rootNodes[nextIdx].children, [nextIdx])
-                  : [nextIdx],
-              }
+          blockEdge(rootNodes[nextIdx], [nextIdx], previous)
         );
       }
     }, origin);
     return committed !== null;
+  };
+
+  const deleteSelectedObjects = (
+    event: KeyboardEvent,
+    paths: readonly Path[],
+    forward: boolean,
+    origin: string
+  ) => {
+    // native-override: Backspace and Delete remove selected objects through the model
+    event.preventDefault();
+    runWithDeleteMw(
+      forward ? 'forward' : 'backward',
+      'character',
+      origin,
+      false,
+      () => deleteVoidPaths(paths, forward, origin),
+      true
+    );
   };
 
   const handleLineBackwardDelete = (
@@ -419,14 +464,12 @@ export function createInputKeydownAdvancedController(
         : null) ?? getActiveTextPoint();
     if (!pt) return false;
     const leaf = readNode(pt.path);
-
-    // At the start of a soft-break line (immediately after '\n'), delete only that '\n'.
-    if (
-      leaf &&
-      isTextNode(leaf) &&
-      pt.offset > 0 &&
-      leaf.text[pt.offset - 1] === '\n'
-    ) {
+    const softLineStartInLeaf =
+      isTextNode(leaf) && pt.offset > 0
+        ? leaf.text.lastIndexOf('\n', pt.offset - 1) + 1
+        : 0;
+    // At the start of a soft-break line, delete only the preceding newline.
+    if (softLineStartInLeaf > 0 && softLineStartInLeaf === pt.offset) {
       deleteTextTx(
         pt.path,
         pt.offset - 1,
@@ -442,29 +485,16 @@ export function createInputKeydownAdvancedController(
     const blockNode = readNode(blockPath);
     if (!blockNode || !isElementNode(blockNode)) return false;
 
-    const softLineStartInLeaf =
-      leaf && isTextNode(leaf) && pt.offset > 0
-        ? leaf.text.lastIndexOf('\n', pt.offset - 1) + 1
-        : 0;
-
-    let lineStartPt: Point | null =
+    const lineStartPt =
       getDomRichModule()?.probeDomLineStartForBackwardDelete(
         ctx,
         pt,
         blockPath,
         softLineStartInLeaf
-      ) ?? null;
-
-    if (!lineStartPt) {
-      if (leaf && isTextNode(leaf) && softLineStartInLeaf > 0) {
-        lineStartPt = { offset: softLineStartInLeaf, path: pt.path };
-      } else {
-        lineStartPt = {
-          offset: 0,
-          path: findFirstLeafPath(blockNode.children, blockPath),
-        };
-      }
-    }
+      ) ??
+      (softLineStartInLeaf > 0
+        ? { offset: softLineStartInLeaf, path: pt.path }
+        : blockEdge(blockNode, blockPath, false));
 
     if (comparePoints(lineStartPt, pt) >= 0) return false;
     if (pathEquals(lineStartPt.path, pt.path)) {
@@ -540,7 +570,7 @@ export function createInputKeydownAdvancedController(
             selPath &&
             selNode &&
             isElementNode(selNode) &&
-            !isVoidBlock(selNode) &&
+            !ctx.isVoidBlock(selNode) &&
             parentNode &&
             isElementNode(parentNode) &&
             (!editor.kit.schema.allowsElementType(
@@ -549,27 +579,20 @@ export function createInputKeydownAdvancedController(
             ) ||
               parentNode.type === 'columnGroup' ||
               parentNode.type === 'column_group' ||
-              isTableRowNode(parentNode))
+              ctx.isTableRowNode(parentNode))
           );
           const applyNodeTextReplace = (textToInsert: string) =>
             runTx((tx) => {
+              const content = [
+                { children: [{ text: textToInsert }], type: defaultParaType },
+              ];
               if (
                 isContainerDisallowingParaInParent &&
                 selPath &&
                 selNode &&
                 isElementNode(selNode)
               ) {
-                tx.insertNodes(
-                  selPath,
-                  0,
-                  [
-                    {
-                      children: [{ text: textToInsert }],
-                      type: defaultParaType,
-                    },
-                  ],
-                  root
-                );
+                tx.insertNodes(selPath, 0, content, root);
                 if (selNode.children.length > 0) {
                   tx.removeNodes(selPath, 1, selNode.children.length, root);
                 }
@@ -581,12 +604,7 @@ export function createInputKeydownAdvancedController(
               }
               tx.slice.replace(
                 {
-                  content: [
-                    {
-                      children: [{ text: textToInsert }],
-                      type: defaultParaType,
-                    },
-                  ],
+                  content,
                   openEnd: 0,
                   openStart: 0,
                 },
@@ -665,20 +683,7 @@ export function createInputKeydownAdvancedController(
     } else if (inputType.includes('LineForward')) {
       deleteLineForwardAt(pt, origin, true);
     } else if (inputType === 'deleteWordBackward') {
-      const leaf = readNode(pt.path);
-      if (leaf && isTextNode(leaf) && pt.offset > 0) {
-        const startOff = findWordBackwardStart(leaf.text, pt.offset);
-        if (pt.offset > startOff) {
-          deleteTextTx(
-            pt.path,
-            startOff,
-            pt.offset - startOff,
-            { offset: startOff, path: pt.path },
-            origin,
-            true
-          );
-        }
-      }
+      deleteWordBackward(pt);
     }
   };
 
@@ -691,6 +696,25 @@ export function createInputKeydownAdvancedController(
         void ensureDomRichModule();
       }
     }
+  };
+
+  const selectRange = (
+    anchor: Point,
+    focus: Point,
+    origin = 'dom:selection',
+    selectionRoot = root && root !== 'main' ? root : undefined
+  ) => {
+    editor.tx(
+      (tx) => {
+        tx.setSelection({
+          anchor: withRoot(anchor),
+          focus: withRoot(focus),
+          kind: 'text',
+          ...(selectionRoot !== undefined ? { root: selectionRoot } : {}),
+        });
+      },
+      { origin, save: false }
+    );
   };
 
   const handleKeyDownPre = (
@@ -707,44 +731,26 @@ export function createInputKeydownAdvancedController(
     ) {
       return;
     }
-    if (
-      !ctx.isReadOnly() &&
-      isApple &&
-      event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key.toLowerCase() === 'o'
-    ) {
+    const lineKey =
+      isApple && !event.metaKey && !event.altKey && event.ctrlKey
+        ? event.key.toLowerCase()
+        : '';
+    if (!ctx.isReadOnly() && !event.shiftKey && lineKey === 'o') {
       const rich = getDomRichModule();
-      if (rich?.handleMacOpenLine(ctx, event)) {
-        return;
-      }
+      if (rich?.handleMacOpenLine(ctx, event)) return;
       if (!rich) void ensureDomRichModule();
     }
-    const isMacLineStart =
-      isApple &&
-      !event.metaKey &&
-      !event.altKey &&
-      event.ctrlKey &&
-      event.key.toLowerCase() === 'a';
-    const isMacLineEnd =
-      isApple &&
-      !event.metaKey &&
-      !event.altKey &&
-      event.ctrlKey &&
-      event.key.toLowerCase() === 'e';
     if (
       !event.defaultPrevented &&
       ((!event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
         (event.key === 'Home' || event.key === 'End')) ||
-        isMacLineStart ||
-        isMacLineEnd)
+        lineKey === 'a' ||
+        lineKey === 'e')
     ) {
       const domSel = getDomSel();
-      const isEnd = event.key === 'End' || isMacLineEnd;
+      const isEnd = event.key === 'End' || lineKey === 'e';
       const activeSel = getActiveSelection();
       const toPt = (
         n: Node | null | undefined,
@@ -789,68 +795,140 @@ export function createInputKeydownAdvancedController(
       ) {
         const findSoftBreakEdge = (
           node: Descendant,
-          path: Path,
-          fromEnd: boolean
+          path: Path
         ): Point | null => {
-          let hit: Point | null = null;
-          const walk = (cur: Descendant, p: Path): boolean => {
-            if (isTextNode(cur)) {
-              const cmp = pathCompare(p, effectiveFocus.path);
-              if (fromEnd) {
-                if (cmp < 0) return false;
-                const nl = cur.text.indexOf(
-                  '\n',
-                  cmp === 0 ? effectiveFocus.offset : 0
-                );
-                if (nl !== -1) {
-                  hit = { offset: nl, path: p };
-                  return true;
-                }
-              } else {
-                if (cmp > 0) return true;
-                const end = cmp === 0 ? effectiveFocus.offset : cur.text.length;
-                const nl = cur.text.lastIndexOf('\n', end - 1);
-                if (end > 0 && nl !== -1) hit = { offset: nl + 1, path: p };
-              }
-              return false;
+          if (isTextNode(node)) {
+            const cmp = pathCompare(path, effectiveFocus.path);
+            if (isEnd) {
+              if (cmp < 0) return null;
+              const offset = node.text.indexOf(
+                '\n',
+                cmp === 0 ? effectiveFocus.offset : 0
+              );
+              return offset === -1 ? null : { offset, path };
             }
-            for (let i = 0; i < cur.children.length; i += 1) {
-              if (walk(cur.children[i], [...p, i])) return true;
-            }
-            return false;
-          };
-          walk(node, path);
-          return hit;
+            if (cmp > 0) return null;
+            const end = cmp === 0 ? effectiveFocus.offset : node.text.length;
+            const offset =
+              end > 0 ? node.text.lastIndexOf('\n', end - 1) + 1 : 0;
+            return offset ? { offset, path } : null;
+          }
+          const count = node.children.length;
+          const start = pathIsAncestor(path, effectiveFocus.path)
+            ? effectiveFocus.path[path.length]
+            : isEnd
+              ? 0
+              : count - 1;
+          for (
+            let index = isEnd ? start : Math.min(start, count - 1);
+            index >= 0 && index < count;
+            index += isEnd ? 1 : -1
+          ) {
+            const hit = findSoftBreakEdge(node.children[index], [
+              ...path,
+              index,
+            ]);
+            if (hit) return hit;
+          }
+          return null;
         };
         const edgePt =
-          findSoftBreakEdge(focusBlockNode, focusBlockPath, isEnd) ??
-          (isEnd
-            ? findLastLeafPoint(focusBlockNode, focusBlockPath)
-            : {
-                offset: 0,
-                path: isElementNode(focusBlockNode)
-                  ? findFirstLeafPath(focusBlockNode.children, focusBlockPath)
-                  : focusBlockPath,
-              });
-        if (edgePt) {
-          // native-override: move caret to computed soft-break or block edge in model instead of browser line navigation
-          event.preventDefault();
-          const nextAnchor = event.shiftKey ? effectiveAnchor : edgePt;
-          editor.tx(
-            (tx) => {
-              tx.setSelection({
-                anchor: withRoot(nextAnchor),
-                focus: withRoot(edgePt),
-                kind: 'text',
-                ...(root && root !== 'main' ? { root } : {}),
-              });
-            },
-            { origin: 'dom:selection', save: false }
-          );
-          syncSelectionToDOM(undefined, true);
-        }
+          findSoftBreakEdge(focusBlockNode, focusBlockPath) ??
+          blockEdge(focusBlockNode, focusBlockPath, isEnd);
+        // native-override: move the caret to the model's soft break or block edge
+        event.preventDefault();
+        selectRange(event.shiftKey ? effectiveAnchor : edgePt, edgePt);
+        syncSelectionToDOM(undefined, true);
       }
     }
+  };
+
+  const nonSelectable = (node: Descendant) =>
+    isElementNode(node) &&
+    !editor.kit.schema.getElementBehavior(node.type).selectable;
+
+  const readStepContext = (point: Point) => {
+    const leaf = readNode(point.path);
+    const parentPath = point.path.slice(0, -1);
+    return { leaf, parentPath, parentNode: readNode(parentPath) };
+  };
+
+  // Shift only crosses into an adjacent text leaf. A collapsed caret can skip
+  // non-selectable siblings and continue into the next block.
+  const stepGrapheme = (
+    pt: Point,
+    isForward: boolean,
+    extend?: ReturnType<typeof readStepContext>
+  ): { readonly handledBoundary: boolean; readonly nextPt: Point | null } => {
+    const { leaf, parentPath, parentNode } = extend ?? readStepContext(pt);
+    const leafIdx = pt.path.at(-1) ?? 0;
+    if (
+      (!extend && findEnclosingVoidPath(pt.path)) ||
+      !leaf ||
+      !isTextNode(leaf) ||
+      !parentNode ||
+      !isElementNode(parentNode)
+    ) {
+      return { handledBoundary: false, nextPt: null };
+    }
+    if (isForward ? pt.offset < leaf.text.length : pt.offset > 0) {
+      return {
+        handledBoundary: false,
+        nextPt: stepInLeaf(leaf.text, pt.path, pt.offset, isForward),
+      };
+    }
+    const dir = isForward ? 1 : -1;
+    let skippedNonSelectable = false;
+    for (
+      let i = leafIdx + dir;
+      i >= 0 && i < parentNode.children.length;
+      i += dir
+    ) {
+      const sib = parentNode.children[i];
+      if (isTextNode(sib)) {
+        if (sib.text.length > 0) {
+          return {
+            handledBoundary: false,
+            nextPt: stepInLeaf(
+              sib.text,
+              [...parentPath, i],
+              isForward ? 0 : sib.text.length,
+              isForward
+            ),
+          };
+        }
+      } else if (!extend && nonSelectable(sib)) {
+        skippedNonSelectable = true;
+      } else {
+        return { handledBoundary: skippedNonSelectable, nextPt: null };
+      }
+      if (extend) break;
+    }
+    const atParentEdge = isForward
+      ? leafIdx === parentNode.children.length - 1
+      : leafIdx === 0;
+    if (
+      !extend &&
+      (atParentEdge || skippedNonSelectable) &&
+      !isInlineTypeName(parentNode.type, isSchemaInline) &&
+      !ctx.isTableCellNode(parentNode) &&
+      !ctx.findEnclosingTableCellPath(pt.path) &&
+      !isSetRoot()
+    ) {
+      const curBlockPath = resolveBlockPathForPoint(pt);
+      if (curBlockPath.length === 1) {
+        const adjBlockIdx = curBlockPath[0] + dir;
+        const adjBlock = adjBlockIdx >= 0 ? getBlock(adjBlockIdx) : null;
+        if (adjBlock && !nonSelectable(adjBlock)) {
+          return {
+            handledBoundary: false,
+            nextPt: blockEdge(adjBlock, [adjBlockIdx], !isForward),
+          };
+        }
+        return { handledBoundary: true, nextPt: null };
+      }
+    }
+    return { handledBoundary: skippedNonSelectable, nextPt: null };
   };
 
   const handleKeyDownPost = (
@@ -859,50 +937,29 @@ export function createInputKeydownAdvancedController(
     getLiveOrActiveTextPoint: () => Point | null
   ) => {
     if (event.defaultPrevented || event.key.length === 1) return;
+    const { key, shiftKey, altKey, ctrlKey, metaKey } = event;
+    const plain = !metaKey && !ctrlKey && !altKey;
+    const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+    const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+    const arrow = horizontal || vertical;
     if (
       !ctx.isReadOnly() &&
-      event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.shiftKey &&
-      event.key === 'Backspace'
+      altKey &&
+      !ctrlKey &&
+      !metaKey &&
+      !shiftKey &&
+      key === 'Backspace'
     ) {
       const pt = getLiveOrActiveTextPoint();
-      if (pt) {
-        const leaf = readNode(pt.path);
-        if (leaf && isTextNode(leaf) && pt.offset > 0) {
-          const startOff = findWordBackwardStart(leaf.text, pt.offset);
-          const delLen = pt.offset - startOff;
-          if (delLen > 0) {
-            // native-override: delete word backward via model transaction so marks and command middleware stay consistent
-            event.preventDefault();
-            runWithDeleteMw(
-              'backward',
-              'word',
-              'input:deleteWordBackward',
-              true,
-              () =>
-                deleteTextTx(
-                  pt.path,
-                  startOff,
-                  delLen,
-                  { offset: startOff, path: pt.path },
-                  'input:deleteWordBackward',
-                  true
-                )
-            );
-            return;
-          }
-        }
-      }
+      if (pt && deleteWordBackward(pt, event)) return;
     }
     if (
       !ctx.isReadOnly() &&
-      event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key === 'Backspace' &&
+      metaKey &&
+      !ctrlKey &&
+      !altKey &&
+      !shiftKey &&
+      key === 'Backspace' &&
       usesAppleDOMHotkeys(editable.ownerDocument)
     ) {
       // native-override: macOS Cmd+Backspace deletes to line start via model transaction instead of native DOM deletion
@@ -925,98 +982,65 @@ export function createInputKeydownAdvancedController(
     }
     if (
       isSetRoot() &&
-      isKeyUpNavKey(event.key) &&
+      isKeyUpNavKey(key) &&
       getDomRichModule()?.handleSetRootMemberArrow(ctx, event)
     ) {
       return;
     }
     if (
-      !event.altKey &&
+      !altKey &&
       !isSetRoot() &&
-      ((event.metaKey &&
-        !event.ctrlKey &&
-        (event.key === 'ArrowUp' || event.key === 'ArrowDown')) ||
-        (event.ctrlKey &&
-          !event.metaKey &&
-          (event.key === 'Home' || event.key === 'End')))
+      ((metaKey && !ctrlKey && vertical) ||
+        (ctrlKey && !metaKey && (key === 'Home' || key === 'End')))
     ) {
-      const toEnd = event.key === 'ArrowDown' || event.key === 'End';
+      const toEnd = key === 'ArrowDown' || key === 'End';
       const children = editor.read.children(root);
       if (children.length > 0) {
-        const lastChild = children.at(-1);
-        const edgePt: Point =
-          toEnd && lastChild
-            ? findLastLeafPoint(lastChild, [children.length - 1])
-            : {
-                offset: 0,
-                path: isElementNode(children[0])
-                  ? findFirstLeafPath(children[0].children, [0])
-                  : [0],
-              };
+        const index = toEnd ? children.length - 1 : 0;
+        const edgePt = blockEdge(children[index], [index], toEnd);
         const activeSel = getActiveSelection();
-        const nextAnchor =
-          event.shiftKey && activeSel ? activeSel.anchor : edgePt;
+        const nextAnchor = shiftKey && activeSel ? activeSel.anchor : edgePt;
         // native-override: jump selection to document start or end in model across virtualized or multi-block content
         event.preventDefault();
-        editor.tx(
-          (tx) => {
-            tx.setSelection({
-              anchor: withRoot(nextAnchor),
-              focus: withRoot(edgePt),
-              kind: 'text',
-              ...(root && root !== 'main' ? { root } : {}),
-            });
-          },
-          { origin: 'dom:selection', save: false }
-        );
+        selectRange(nextAnchor, edgePt);
         syncSelectionToDOM();
         return;
       }
     }
-    if (
-      !ctx.isReadOnly() &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      event.key === 'Enter'
-    ) {
+    if (!ctx.isReadOnly() && plain && key === 'Enter') {
       const rawSel = editor.read.selection();
-      if (rawSel?.kind === 'node' && rawSel.paths.length > 0) {
-        const lastPath = rawSel.paths.at(-1);
-        if (lastPath) {
-          const lastNode = readNode(lastPath);
-          if (lastPath.length === 1 || isObjectBlock(lastNode)) {
-            // native-override: Enter on selected object or block node inserts trailing paragraph through model transaction
-            event.preventDefault();
-            insertParagraphAfterVoid(
-              lastPath,
-              event.shiftKey ? 'input:insertLineBreak' : 'input:insertParagraph'
-            );
-            return;
-          }
+      const lastPath =
+        rawSel?.kind === 'node' ? rawSel.paths.at(-1) : undefined;
+      const enterAfter = (path: Path) => {
+        // native-override: insert a paragraph after a selected object or enclosing void block
+        event.preventDefault();
+        insertParagraphAfterVoid(
+          path,
+          shiftKey ? 'input:insertLineBreak' : 'input:insertParagraph'
+        );
+      };
+      if (lastPath) {
+        const lastNode = readNode(lastPath);
+        if (lastPath.length === 1 || isObjectBlock(lastNode)) {
+          enterAfter(lastPath);
+          return;
         }
       }
       const sel = getActiveSelection();
       if (sel && isCollapsedSelection(sel)) {
         const voidPath = findEnclosingVoidPath(sel.anchor.path);
         if (
-          voidPath &&
-          voidPath.length === 1 &&
+          voidPath?.length === 1 &&
           !isInlineTypeName(
             (readNode(voidPath) as ElementNode | null)?.type ?? '',
             isSchemaInline
           )
         ) {
-          // native-override: Enter inside void block inserts trailing paragraph through model instead of mutating void DOM
-          event.preventDefault();
-          insertParagraphAfterVoid(
-            voidPath,
-            event.shiftKey ? 'input:insertLineBreak' : 'input:insertParagraph'
-          );
+          enterAfter(voidPath);
           return;
         }
       }
-      if (event.shiftKey) {
+      if (shiftKey) {
         const activePt = getActiveTextPoint();
         if ((sel || activePt) && !isPointOrSelectionReadOnly(sel, activePt)) {
           // native-override: Shift+Enter inserts soft newline through model transaction on keydown
@@ -1032,284 +1056,69 @@ export function createInputKeydownAdvancedController(
     }
     if (
       !ctx.isReadOnly() &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      (event.key === 'Backspace' || event.key === 'Delete')
+      plain &&
+      !shiftKey &&
+      (key === 'Backspace' || key === 'Delete')
     ) {
-      const forward = event.key === 'Delete';
+      const forward = key === 'Delete';
       const origin = forward ? 'input:deleteForward' : 'input:deleteBackward';
       const rawSel = editor.read.selection();
       if (rawSel?.kind === 'node' && rawSel.paths.length > 0) {
-        // native-override: Backspace or Delete on node selection removes selected nodes through model transaction
-        event.preventDefault();
-        if (hasCmdMw('delete')) {
-          runCmdMwInTx(
-            'delete',
-            { direction: forward ? 'forward' : 'backward', unit: 'character' },
-            () => deleteVoidPaths(rawSel.paths, forward, origin),
-            { merge: false, origin, tags: ['semantic-command'] }
-          );
-        } else {
-          deleteVoidPaths(rawSel.paths, forward, origin);
-        }
-        syncSelectionToDOM();
+        deleteSelectedObjects(event, rawSel.paths, forward, origin);
         return;
       }
       const sel = getActiveSelection();
       if (sel && isCollapsedSelection(sel)) {
         const voidPath = findEnclosingVoidPath(sel.anchor.path);
         if (voidPath) {
-          // native-override: Backspace or Delete on collapsed selection inside void deletes void node in model
-          event.preventDefault();
-          if (hasCmdMw('delete')) {
-            runCmdMwInTx(
-              'delete',
-              {
-                direction: forward ? 'forward' : 'backward',
-                unit: 'character',
-              },
-              () => deleteVoidPaths([voidPath], forward, origin),
-              { merge: false, origin, tags: ['semantic-command'] }
-            );
-          } else {
-            deleteVoidPaths([voidPath], forward, origin);
-          }
-          syncSelectionToDOM();
+          deleteSelectedObjects(event, [voidPath], forward, origin);
           return;
         }
       }
     }
-    if (
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      event.shiftKey &&
-      (event.key === 'ArrowLeft' ||
-        event.key === 'ArrowRight' ||
-        event.key === 'ArrowUp' ||
-        event.key === 'ArrowDown')
-    ) {
+    if (plain && shiftKey && arrow) {
       const sel = getActiveSelection();
       if (sel) {
-        const isVertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
-        const isForward =
-          event.key === 'ArrowRight' || event.key === 'ArrowDown';
-        const { focus } = sel;
-        const leaf = readNode(focus.path);
-        const parentPath = focus.path.slice(0, -1);
-        const leafIdx = focus.path.at(-1) ?? 0;
-        const parentNode = readNode(parentPath);
-        let nextFocus: Point | null = null;
+        const stepContext = readStepContext(sel.focus);
         const richShift = getDomRichModule()?.handleRichShiftArrowKeyDown(
           ctx,
           event,
           sel
         );
         if (richShift?.handled) return;
-        const richNextFocus = richShift?.nextFocus;
-        if (richNextFocus) {
-          nextFocus = richNextFocus;
-        } else if (
-          !isVertical &&
+        const nextFocus =
+          richShift?.nextFocus ??
+          (horizontal &&
           !event.isTrusted &&
-          !hasActiveProjectedViewSelection() &&
-          leaf &&
-          isTextNode(leaf) &&
-          parentNode &&
-          isElementNode(parentNode)
-        ) {
-          const atEdge = isForward
-            ? focus.offset >= leaf.text.length
-            : focus.offset <= 0;
-          if (atEdge) {
-            const adjIdx = leafIdx + (isForward ? 1 : -1);
-            const adjSib = parentNode.children[adjIdx];
-            if (adjSib && isTextNode(adjSib) && adjSib.text.length > 0) {
-              const step = isForward
-                ? codePointStep(adjSib.text, 0, true)
-                : codePointStep(adjSib.text, adjSib.text.length, false);
-              nextFocus = {
-                offset: isForward ? step : adjSib.text.length - step,
-                path: [...parentPath, adjIdx],
-              };
-            }
-          } else if (
-            (isForward && focus.offset < leaf.text.length) ||
-            (!isForward && focus.offset > 0)
-          ) {
-            const step = codePointStep(leaf.text, focus.offset, isForward);
-            nextFocus = {
-              offset: isForward
-                ? Math.min(leaf.text.length, focus.offset + step)
-                : Math.max(0, focus.offset - step),
-              path: focus.path,
-            };
-          }
-        }
+          !ctx.hasActiveProjectedViewSelection()
+            ? stepGrapheme(sel.focus, key === 'ArrowRight', stepContext).nextPt
+            : null);
         if (nextFocus) {
           // native-override: apply computed Shift+Arrow selection step across grapheme or void boundaries in model
           event.preventDefault();
-          editor.tx(
-            (tx) => {
-              tx.setSelection({
-                anchor: withRoot(sel.anchor),
-                focus: withRoot(nextFocus),
-                kind: 'text',
-                ...(root !== undefined ? { root } : {}),
-              });
-            },
-            { origin: 'input:shiftArrowVoid', save: false }
-          );
+          selectRange(sel.anchor, nextFocus, 'input:shiftArrowVoid', root);
           syncSelectionToDOM();
           return;
         }
       }
     }
-    const stepCollapsedGrapheme = (
-      pt: Point,
-      isForward: boolean
-    ): { readonly handledBoundary: boolean; readonly nextPt: Point | null } => {
-      const leaf = readNode(pt.path);
-      const parentPath = pt.path.slice(0, -1);
-      const parentNode = readNode(parentPath);
-      const leafIdx = pt.path.at(-1) ?? 0;
-      if (
-        findEnclosingVoidPath(pt.path) ||
-        !leaf ||
-        !isTextNode(leaf) ||
-        !parentNode ||
-        !isElementNode(parentNode)
-      ) {
-        return { handledBoundary: false, nextPt: null };
-      }
-      if (isForward ? pt.offset < leaf.text.length : pt.offset > 0) {
-        const step = codePointStep(leaf.text, pt.offset, isForward);
-        return {
-          handledBoundary: false,
-          nextPt: {
-            offset: isForward
-              ? Math.min(leaf.text.length, pt.offset + step)
-              : Math.max(0, pt.offset - step),
-            path: pt.path,
-          },
-        };
-      }
-      const dir = isForward ? 1 : -1;
-      let adjTextIdx = -1;
-      let skippedNonSelectable = false;
-      let hitSelectableElement = false;
-      for (
-        let i = leafIdx + dir;
-        i >= 0 && i < parentNode.children.length;
-        i += dir
-      ) {
-        const sib = parentNode.children[i];
-        if (isTextNode(sib)) {
-          if (sib.text.length > 0) {
-            adjTextIdx = i;
-            break;
-          }
-        } else if (
-          isElementNode(sib) &&
-          !editor.kit.schema.getElementBehavior(sib.type).selectable
-        ) {
-          skippedNonSelectable = true;
-        } else {
-          hitSelectableElement = true;
-          break;
-        }
-      }
-      if (adjTextIdx !== -1) {
-        const adjLeaf = parentNode.children[adjTextIdx] as TextNode;
-        const step = codePointStep(
-          adjLeaf.text,
-          isForward ? 0 : adjLeaf.text.length,
-          isForward
-        );
-        return {
-          handledBoundary: false,
-          nextPt: {
-            offset: isForward
-              ? Math.min(adjLeaf.text.length, step)
-              : Math.max(0, adjLeaf.text.length - step),
-            path: [...parentPath, adjTextIdx],
-          },
-        };
-      }
-      const atParentEdge = isForward
-        ? leafIdx === parentNode.children.length - 1
-        : leafIdx === 0;
-      if (
-        (atParentEdge || (skippedNonSelectable && !hitSelectableElement)) &&
-        !isInlineTypeName(parentNode.type, isSchemaInline) &&
-        !isTableCellNode(parentNode) &&
-        !findEnclosingTableCellPath(pt.path) &&
-        !isSetRoot()
-      ) {
-        const curBlockPath = resolveBlockPathForPoint(pt);
-        if (curBlockPath.length === 1) {
-          const adjBlockIdx = curBlockPath[0] + dir;
-          const adjBlock = adjBlockIdx >= 0 ? getBlock(adjBlockIdx) : null;
-          if (
-            adjBlock &&
-            !(
-              isElementNode(adjBlock) &&
-              !editor.kit.schema.getElementBehavior(adjBlock.type).selectable
-            )
-          ) {
-            return {
-              handledBoundary: false,
-              nextPt: isForward
-                ? {
-                    offset: 0,
-                    path: isElementNode(adjBlock)
-                      ? findFirstLeafPath(adjBlock.children, [adjBlockIdx])
-                      : [adjBlockIdx],
-                  }
-                : findLastLeafPoint(adjBlock, [adjBlockIdx]),
-            };
-          }
-          return { handledBoundary: true, nextPt: null };
-        }
-      }
-      return { handledBoundary: skippedNonSelectable, nextPt: null };
-    };
     if (
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      (event.key === 'ArrowLeft' ||
-        event.key === 'ArrowRight' ||
-        event.key === 'ArrowUp' ||
-        event.key === 'ArrowDown') &&
-      getDomRichModule()?.handleRichArrowKeyDown(
-        ctx,
-        event,
-        stepCollapsedGrapheme
-      )
+      plain &&
+      !shiftKey &&
+      arrow &&
+      getDomRichModule()?.handleRichArrowKeyDown(ctx, event, stepGrapheme)
     ) {
       return;
     }
     if (getDomTableModule()?.handleTableKeyDown(ctx, event)) {
       return;
     }
-    if (
-      !ctx.isReadOnly() &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key === 'ArrowLeft'
-    ) {
+    if (!ctx.isReadOnly() && plain && !shiftKey && key === 'ArrowLeft') {
       const sel = getActiveSelection();
       if (
         sel &&
         sel.anchor.offset === 0 &&
-        pathCompare(sel.anchor.path, sel.focus.path) === 0 &&
-        sel.anchor.offset === sel.focus.offset &&
+        isCollapsedSelection(sel) &&
         sel.anchor.path.length === 2 &&
         sel.anchor.path[0] > 0 &&
         sel.anchor.path[1] === 0
@@ -1325,12 +1134,10 @@ export function createInputKeydownAdvancedController(
         ) {
           // native-override: place caret directly into empty previous block in model so zero-width span is not skipped
           event.preventDefault();
-          const targetPt: Point = { offset: 0, path: [prevIdx, 0] };
-          editor.tx(
-            (tx) => {
-              commitCollapsedSelection(tx, targetPt);
-            },
-            { origin: 'input:arrowLeftEmptyBlock', save: false }
+          moveCaret(
+            ctx,
+            { offset: 0, path: [prevIdx, 0] },
+            'input:arrowLeftEmptyBlock'
           );
           syncSelectionToDOM();
           return;
@@ -1346,44 +1153,27 @@ export function createInputKeydownAdvancedController(
     ) {
       return;
     }
-    if (
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
-    ) {
+    if (plain && !shiftKey && horizontal) {
       const sel = getActiveSelection();
       if (sel && isCollapsedSelection(sel)) {
-        const isForward = event.key === 'ArrowRight';
+        const isForward = key === 'ArrowRight';
         const pt = sel.anchor;
         const topBlock = getBlock(pt.path[0] ?? 0);
-        const collectText = (n: Descendant): string =>
-          isTextNode(n) ? n.text : n.children.map(collectText).join('');
         const blockElForDir =
-          slotView.getBlockElement(pt.path[0] ?? 0) ?? editable;
+          ctx.slotView.getBlockElement(pt.path[0] ?? 0) ?? editable;
         const isRtlOrBidi =
-          (doc.defaultView?.getComputedStyle?.(blockElForDir)?.direction ??
+          (ctx.doc.defaultView?.getComputedStyle?.(blockElForDir)?.direction ??
             'ltr') === 'rtl' ||
-          (topBlock !== null && BIDI_RTL_RE.test(collectText(topBlock)));
+          (topBlock !== null && BIDI_RTL_RE.test(collectNodeText(topBlock)));
         if (!isRtlOrBidi) {
-          const { handledBoundary, nextPt } = stepCollapsedGrapheme(
-            pt,
-            isForward
-          );
+          const { handledBoundary, nextPt } = stepGrapheme(pt, isForward);
           if (nextPt || handledBoundary) {
             // native-override: step collapsed LTR caret by full grapheme cluster in model without splitting surrogates
             event.preventDefault();
             if (nextPt) {
-              const resolvedNext = nextPt;
-              editor.tx(
-                (tx) => {
-                  commitCollapsedSelection(tx, resolvedNext);
-                },
-                { origin: 'dom:selection', save: false }
-              );
+              moveCaret(ctx, nextPt);
               syncSelectionToDOM(undefined, true);
-              scheduleCaretReveal();
+              ctx.scheduleCaretReveal();
             }
             return;
           }
@@ -1392,11 +1182,11 @@ export function createInputKeydownAdvancedController(
     }
     if (
       !ctx.isReadOnly() &&
-      event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key === 'Delete'
+      metaKey &&
+      !ctrlKey &&
+      !altKey &&
+      !shiftKey &&
+      key === 'Delete'
     ) {
       const pt = getActiveTextPoint();
       if (pt && deleteLineForwardAt(pt, 'input:deleteHardLineForward', false)) {
@@ -1407,7 +1197,7 @@ export function createInputKeydownAdvancedController(
   };
 
   const onKeyUpEditable = (rawEvent: Event) => {
-    ps.pendingKeyNavClamp = null;
+    ctx.ps.pendingKeyNavClamp = null;
     const rich = getDomRichModule();
     if (rich) {
       rich.handleKeyUpEditableRich(ctx, rawEvent);

@@ -50,7 +50,8 @@ type Point2D = Readonly<{ x: number; y: number }>;
 
 const OVERFLOW_CLIPS = /auto|clip|hidden|scroll/;
 const STICKY_OR_FIXED = /sticky|fixed/;
-const LOWEST_ELEMENT = '[data-editor-node="element"]:not([data-editor-inline])';
+export const INK_BLOCK_SELECTOR =
+  '[data-editor-node="element"]:not([data-editor-inline], span[data-editor-void="true"])';
 const AUTO = new Set(['', 'auto']);
 
 const FIXED_CONTAIN = /layout|paint|strict|content/;
@@ -112,12 +113,14 @@ export const lowestBlockElements = (
   let lowest = cache.get(element);
 
   if (!lowest) {
-    const inner = element.querySelectorAll<HTMLElement>(LOWEST_ELEMENT);
+    const inner = element.querySelectorAll<HTMLElement>(INK_BLOCK_SELECTOR);
 
     lowest =
       inner.length === 0
         ? [element]
-        : [...inner].filter((child) => !child.querySelector(LOWEST_ELEMENT));
+        : [...inner].filter(
+            (child) => !child.querySelector(INK_BLOCK_SELECTOR)
+          );
     cache.set(element, lowest);
   }
 

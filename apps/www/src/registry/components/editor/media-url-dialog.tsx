@@ -116,12 +116,20 @@ const insertMediaUrl = (
   if (range) editor.update.selection.set(range);
 
   const { replaceEmpty: _replaceEmpty, ...atOptions } = options;
-  const insertOptions =
-    range || editor.read.selection()
-      ? options
-      : { ...atOptions, at: [editor.read.children().length] };
+  const append = !range && !editor.read.selection();
+  const insertOptions = append
+    ? { ...atOptions, at: [editor.read.children().length] }
+    : options;
 
-  if (!media.update.insert({ url: trimmed }, insertOptions)) {
+  if (
+    (append &&
+      !editor.read.schema.canInsert(
+        'root',
+        target.name,
+        editor.read.view.root()
+      )) ||
+    !media.update.insert({ url: trimmed }, insertOptions)
+  ) {
     toast.error('This media cannot be inserted here.');
 
     return false;

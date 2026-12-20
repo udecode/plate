@@ -1,7 +1,7 @@
 'use client';
 
 import { MessageSquareTextIcon, PencilLineIcon } from 'lucide-react';
-import type { NodeKey, Path } from 'platejs';
+import type { NodeKey } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin, useAuthoredGroups } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -10,7 +10,6 @@ import {
   type RenderNodeWrapperProps,
   useEditor,
   useEditorSelector,
-  usePath,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -37,12 +36,10 @@ import {
   resolveDiscussionBlockBadge,
 } from '@/registry/components/editor/discussion-shared';
 import {
-  DISCUSSION_DOCUMENT_DEPENDENCIES,
   DiscussionContext,
   DiscussionRoot,
   type DiscussionStore,
   NO_IDS,
-  resolveBlockPath,
   SuggestionsInstalledContext,
   useCommentsPanelState,
   useDiscussionStore,
@@ -76,15 +73,15 @@ export {
 function DiscussionBlock({
   children,
   editor,
+  element,
 }: RenderNodeWrapperProps<typeof CommentsPlugin>) {
-  const path = usePath();
-  const blockKey = editor.key(path);
+  const blockKey = editor.key(element);
   const suggestions = React.useContext(SuggestionsInstalledContext);
 
   if (!blockKey) return children;
 
   return suggestions ? (
-    <SuggestionDiscussionBlock blockKey={blockKey} blockPath={path}>
+    <SuggestionDiscussionBlock blockKey={blockKey}>
       {children}
     </SuggestionDiscussionBlock>
   ) : (
@@ -96,11 +93,10 @@ function DiscussionBlock({
 
 function SuggestionDiscussionBlock({
   blockKey,
-  blockPath,
   children,
-}: React.PropsWithChildren<{ blockKey: NodeKey; blockPath: Path }>) {
+}: React.PropsWithChildren<{ blockKey: NodeKey }>) {
   const store = useDiscussionStore();
-  const cards = useAuthoredGroups({ anchored: true, at: blockPath });
+  const cards = useAuthoredGroups({ anchored: true, at: blockKey });
   const threads = React.useSyncExternalStore(
     store.subscribeThreads,
     store.getThreads,
@@ -139,17 +135,7 @@ function SuggestionDiscussionBlockTrigger({
   blockKey: NodeKey;
   store: DiscussionStore;
 }) {
-  const blockPath = useEditorSelector(
-    (current) => resolveBlockPath(current, blockKey),
-    {
-      dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
-      equalityFn: (left, right) => left?.[0] === right?.[0],
-    }
-  );
-  const cards = useAuthoredGroups({
-    anchored: true,
-    at: blockPath ?? blockKey,
-  });
+  const cards = useAuthoredGroups({ anchored: true, at: blockKey });
   const threads = React.useSyncExternalStore(
     store.subscribeThreads,
     store.getThreads,

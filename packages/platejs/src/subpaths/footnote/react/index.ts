@@ -16,7 +16,7 @@ import {
   type NodeKey,
   type Path,
 } from '../../../core';
-import { clearDOMSelection } from '../../../dom';
+import { clearDOMSelection, getMountedViewsForEditor } from '../../../dom';
 import {
   BaseFootnoteDefinitionPlugin,
   BaseFootnotePlugin,
@@ -240,6 +240,14 @@ function blurActiveProjectedFootnoteBand(): void {
     clearDOMSelection(domSel);
   }
   active.blur();
+}
+
+function mountedFootnoteView(editor: Editor) {
+  const views = getMountedViewsForEditor(editor);
+  const own = views.find((view) => view.editor === editor);
+  if (own) return own;
+  if (!('options' in editor)) return undefined;
+  return views.find((view) => view.editable === editor.api.dom.editable());
 }
 
 function isFootnoteHostReadOnly(
@@ -1087,12 +1095,8 @@ const ReactFootnoteBase = BaseFootnotePlugin.extend<
     }): boolean => {
       if (!ref) return false;
       const hostEditor = getPagedFootnoteHostEditor(editor);
-      if (
-        !hostEditor.api?.dom?.root?.() &&
-        !hostEditor.api?.dom?.editable?.()
-      ) {
-        return false;
-      }
+      const mount = mountedFootnoteView(hostEditor);
+      if (!mount) return false;
 
       clearExitingFootnoteBand(hostEditor);
 
@@ -1165,44 +1169,30 @@ const ReactFootnoteBase = BaseFootnotePlugin.extend<
         if (commit === null) return false;
       }
 
-      const didScroll =
-        typeof hostEditor.api?.dom?.scrollIntoView === 'function';
-      if (didScroll) {
-        hostEditor.api.dom.scrollIntoView(defPath, {
-          behavior: 'smooth',
-          block: 'center',
-          scrollMode: 'if-needed',
-        });
+      if (!isReadOnly) hostEditor.api.dom.focus();
+      if (mount.reveal) {
+        mount.reveal(
+          { path: resolveFirstTextPath(hostEditor, defPath), offset: 0 },
+          {
+            behavior: 'instant',
+            block: 'center',
+            scrollMode: 'if-needed',
+          }
+        );
       }
 
       const nav = hostEditor.plugin(NavigationFeedbackPlugin);
-      if (nav.installed && typeof nav.api?.flashTarget === 'function') {
+      if (
+        nav.installed &&
+        nav.options.enabled !== false &&
+        typeof nav.api?.flashTarget === 'function'
+      ) {
         nav.api.flashTarget({
           ...(defKey !== null && defKey !== undefined ? { key: defKey } : {}),
           path: defPath,
         });
       }
 
-      const domNode =
-        (defKey ? resolveFootnoteTargetDOMNode(hostEditor, defKey) : null) ??
-        resolveFootnoteTargetDOMNode(hostEditor, ref) ??
-        (hostEditor.api?.dom?.resolveDOMNode?.(defPath) as HTMLElement | null);
-
-      if (isReadOnly) {
-        const backBtn = domNode?.querySelector<HTMLElement>(
-          '[data-slot="footnote-backlink"], button'
-        );
-        if (backBtn && typeof backBtn.focus === 'function') {
-          backBtn.focus({ preventScroll: didScroll });
-        } else if (domNode && typeof domNode.focus === 'function') {
-          domNode.focus({ preventScroll: didScroll });
-        }
-      } else {
-        if (domNode && typeof domNode.focus === 'function') {
-          domNode.focus({ preventScroll: false });
-        }
-        hostEditor.api?.dom?.focus?.();
-      }
       return true;
     },
     focusReference: ({
@@ -1216,12 +1206,8 @@ const ReactFootnoteBase = BaseFootnotePlugin.extend<
     }): boolean => {
       if (!ref) return false;
       const hostEditor = getPagedFootnoteHostEditor(editor);
-      if (
-        !hostEditor.api?.dom?.root?.() &&
-        !hostEditor.api?.dom?.editable?.()
-      ) {
-        return false;
-      }
+      const mount = mountedFootnoteView(hostEditor);
+      if (!mount) return false;
 
       const refs = hostEditor
         .plugin(BaseFootnotePlugin)
@@ -1256,18 +1242,24 @@ const ReactFootnoteBase = BaseFootnotePlugin.extend<
         );
       }
 
-      const didScroll =
-        typeof hostEditor.api?.dom?.scrollIntoView === 'function';
-      if (didScroll) {
-        hostEditor.api.dom.scrollIntoView(refPath, {
-          behavior: 'smooth',
-          block: 'center',
-          scrollMode: 'if-needed',
-        });
+      if (!isReadOnly) hostEditor.api.dom.focus();
+      if (mount.reveal) {
+        mount.reveal(
+          { path: resolveFirstTextPath(hostEditor, refPath), offset: 0 },
+          {
+            behavior: 'instant',
+            block: 'center',
+            scrollMode: 'if-needed',
+          }
+        );
       }
 
       const nav = hostEditor.plugin(NavigationFeedbackPlugin);
-      if (nav.installed && typeof nav.api?.flashTarget === 'function') {
+      if (
+        nav.installed &&
+        nav.options.enabled !== false &&
+        typeof nav.api?.flashTarget === 'function'
+      ) {
         const key = hostEditor.read.key(refPath);
         nav.api.flashTarget({
           ...(key !== null && key !== undefined ? { key } : {}),
@@ -1275,30 +1267,6 @@ const ReactFootnoteBase = BaseFootnotePlugin.extend<
         });
       }
 
-      if (typeof document !== 'undefined') {
-        const hostDom = hostEditor.api?.dom?.editable?.() ?? document;
-        const escaped = escapeCssAttrValue(ref);
-        const matches = hostDom.querySelectorAll<HTMLElement>(
-          `[data-footnote-ref="${escaped}"], [data-footnote-id="${escaped}"]`
-        );
-        const targetDom =
-          matches[index] ??
-          matches[0] ??
-          (hostEditor.api?.dom?.resolveDOMNode?.(
-            refPath
-          ) as HTMLElement | null);
-        if (isReadOnly) {
-          if (targetDom) {
-            const btn =
-              targetDom.tagName === 'BUTTON'
-                ? targetDom
-                : targetDom.querySelector<HTMLElement>('button');
-            (btn ?? targetDom).focus?.({ preventScroll: didScroll });
-          }
-        } else {
-          hostEditor.api?.dom?.focus?.();
-        }
-      }
       return true;
     },
   }),

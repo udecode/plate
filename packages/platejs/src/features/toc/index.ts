@@ -1,4 +1,8 @@
 import {
+  type EditorRead,
+  type CapabilitySlot,
+  HOOK_PROJECT_READ,
+  type DocumentValue,
   definePlugin,
   type Descendant,
   type Editor,
@@ -11,6 +15,7 @@ import {
   type Range,
   type Transaction,
 } from '../../core';
+import { EDITOR_PRESENTATIONS } from '../../core/presentation-bindings';
 import {
   buildFoldingRegions,
   createHeadingFoldProvider,
@@ -25,6 +30,7 @@ import {
   type HoistState,
   type OutlineBreadcrumb,
 } from '../../outline';
+import { outlineOwners } from './outline-owners';
 
 type TocPageBlockLocation = Readonly<{
   displayPageNumber: number | null;
@@ -363,12 +369,6 @@ function createStatefulFoldController(editor: Editor): FoldController {
         notify();
         return true;
       }
-      if (typeof target === 'string' && target.length > 0) {
-        if (collapsedIds.has(target)) return false;
-        collapsedIds.add(target);
-        notify();
-        return true;
-      }
       return false;
     },
     foldAll: (options) => {
@@ -554,6 +554,41 @@ function buildBreadcrumbsForBlock(
   return Object.freeze(crumbs);
 }
 
+function createSectionLens({
+  name,
+  projectNodes: project,
+}: {
+  name: string;
+  projectNodes: (
+    nodes: readonly Descendant[],
+    root?: string
+  ) => readonly Descendant[];
+}): NonNullable<HoistState['lens']> {
+  const projectValue = (doc: DocumentValue) => ({
+    ...doc,
+    children: project(doc.children),
+  });
+  const capability: CapabilitySlot<Record<string, never>> = {
+    id: Symbol(name),
+    priority: 25,
+    hookMask: HOOK_PROJECT_READ,
+    createSessionState: () => ({
+      state: {},
+      projectRead: (view) => ({ ...view, children: project(view.children) }),
+    }),
+  };
+  return {
+    capability,
+    project,
+    projectValue,
+    name,
+    readOnly: false,
+    checkWrite: () => ({ allow: true }),
+    definition: { name },
+    plugin: definePlugin({ key: name, capabilities: [capability] }),
+  };
+}
+
 function createStatefulHoistController(editor: Editor): HoistController {
   const listeners = new Set<() => void>();
   let targetId: string | null = null;
@@ -643,7 +678,29 @@ function createStatefulHoistController(editor: Editor): HoistController {
     cachedState = Object.freeze({
       breadcrumbs,
       invalidationReason: null,
-      lens: null,
+      lens: createSectionLens({
+        name: `toc:hoist:${targetId}`,
+        projectNodes: (nodes, root) => {
+          if (root && root !== 'main') return nodes;
+          const start = resolveTargetBlockIndex(
+            editor,
+            nodes,
+            blockAnchor(editor, blocks[idx], idx)
+          );
+          if (start < 0) return [];
+          const level = getHeadingLevel(nodes[start]);
+          let end = start + 1;
+          if (level !== null) {
+            while (
+              end < nodes.length &&
+              (getHeadingLevel(nodes[end]) ?? 7) > level
+            ) {
+              end += 1;
+            }
+          }
+          return nodes.slice(start, end);
+        },
+      }),
       nearestValidAncestorId,
       status: 'active',
       targetId,
@@ -746,14 +803,66 @@ function createStatefulHoistController(editor: Editor): HoistController {
   };
 }
 
+const hoists = new WeakMap<object, Map<string, HoistController>>();
+
+function outlineControllers(editor: Editor): {
+  fold: FoldController;
+  hoist: HoistController;
+} {
+  const parent = outlineOwners.get(editor);
+  if (parent && parent !== editor) {
+    const { api } = parent.plugin(BaseTocPlugin);
+    return { fold: api.foldController(), hoist: api.hoistController() };
+  }
+  const owner = EDITOR_PRESENTATIONS.get(editor) ?? editor;
+  let roots = hoists.get(owner);
+  if (!roots) {
+    roots = new Map();
+    hoists.set(owner, roots);
+  }
+  const root = editor.read.view.root() ?? 'main';
+  let hoist = roots.get(root);
+  if (!hoist) {
+    hoist = createStatefulHoistController(editor);
+    roots.set(root, hoist);
+  }
+  return { fold: createStatefulFoldController(editor), hoist };
+}
 const defaultTocOptions: BaseTocPluginOptions = {};
 
 /** Headless plugin providing table of contents blocks, folding, and hoisting. */
 export const BaseTocPlugin = definePlugin({
   __nodeType: pluginNodeType<TocElement>(),
+  contributions: [
+    {
+      point: { id: 'pagination-flow-source' },
+      value: {
+        name: 'toc.pagination',
+        compute: (read: EditorRead) => {
+          const blocks = new Map<string, { layoutDependent: true }>();
+          for (const node of read.children()) {
+            if (node.type !== 'toc') continue;
+            const key = read.key(node);
+            if (key) blocks.set(key, { layoutDependent: true });
+          }
+          return { blocks };
+        },
+        equals: (
+          prev: { blocks: ReadonlyMap<string, unknown> },
+          next: { blocks: ReadonlyMap<string, unknown> }
+        ) =>
+          prev.blocks.size === next.blocks.size &&
+          [...prev.blocks.keys()].every((key) => next.blocks.has(key)),
+      },
+    },
+    { point: { id: 'dom.revealTarget' }, value: revealTocTarget },
+  ],
   api: ({ editor, state }) => {
-    const foldCtrl = createStatefulFoldController(editor);
-    const hoistCtrl = createStatefulHoistController(editor);
+    const controllers = outlineControllers(editor);
+    const resolve = () =>
+      outlineOwners.has(editor) ? outlineControllers(editor) : controllers;
+    const foldCtrl = () => resolve().fold;
+    const hoistCtrl = () => resolve().hoist;
 
     const resolvePageForEntry = (
       key: NodeKey | string,
@@ -799,19 +908,33 @@ export const BaseTocPlugin = definePlugin({
     return {
       collapseAll: (
         options?: Readonly<{ kind?: string; maxDepth?: number }>
-      ): boolean => foldCtrl.foldAll(options),
-      expandAll: (): boolean => foldCtrl.unfoldAll(),
-      foldController: (): FoldController => foldCtrl,
+      ): boolean => foldCtrl().foldAll(options),
+      expandAll: (): boolean => foldCtrl().unfoldAll(),
+      fold: (target: FoldTarget) => foldCtrl().fold(target),
+      unfold: (target: FoldTarget) => foldCtrl().unfold(target),
+      unfoldAll: () => foldCtrl().unfoldAll(),
+      hoistState: () => hoistCtrl().snapshot(),
+      zoomOut: () => hoistCtrl().zoomOut(),
+      foldController: (): FoldController => foldCtrl(),
       foldRegion: (target: FoldTarget): FoldRegionInfo | null =>
-        foldCtrl.getRegionFor(target),
-      foldSnapshot: (): FoldSnapshot | null => foldCtrl.snapshot(),
+        foldCtrl().getRegionFor(target),
+      foldSnapshot: (): FoldSnapshot | null => foldCtrl().snapshot(),
       getHeadings,
-      getHoistedId: (): string | null => hoistCtrl.snapshot().targetId,
-      headings: getHeadings,
-      hoist: (target: NodeKey | string): boolean =>
-        hoistCtrl.zoomTo(String(target)),
-      hoistController: (): HoistController => hoistCtrl,
-      isFolded: (target: FoldTarget): boolean => foldCtrl.isCollapsed(target),
+      getHoistedId: (): string | null => hoistCtrl().snapshot().targetId,
+      headings: (): TocHeading[] =>
+        readTocHeadings({
+          editor,
+          state: editor.read,
+          introspector: state.get('layoutIntrospector'),
+        }),
+      hoist: (target: NodeKey | string): boolean => {
+        if (!foldCtrl().getRegionFor(target)) return false;
+        foldCtrl().reveal(target);
+        foldCtrl().unfold(target);
+        return hoistCtrl().zoomTo(String(target));
+      },
+      hoistController: (): HoistController => hoistCtrl(),
+      isFolded: (target: FoldTarget): boolean => foldCtrl().isCollapsed(target),
       pageOfHeading: (
         key: NodeKey | string,
         introspector?: TocLayoutIntrospector | null
@@ -822,9 +945,9 @@ export const BaseTocPlugin = definePlugin({
             : introspector;
         return resolvePageForEntry(key, undefined, resolved);
       },
-      toggleFold: (target: FoldTarget): boolean => foldCtrl.toggle(target),
+      toggleFold: (target: FoldTarget): boolean => foldCtrl().toggle(target),
       unhoist: (): void => {
-        hoistCtrl.zoomRoot();
+        hoistCtrl().zoomRoot();
       },
     };
   },
@@ -922,6 +1045,14 @@ export const BaseTocPlugin = definePlugin({
         isElementNode(nextNode) &&
         !tx.schema.isVoid(nextNode.type);
       let pt = canUseNext ? tx.points.start(nextPath, root) : null;
+      if (
+        !pt &&
+        !parentPath.length &&
+        tx.schema.rootMax !== undefined &&
+        tx.children(root).length >= tx.schema.rootMax
+      ) {
+        pt = tx.points.start(insertedPath, root);
+      }
       if (!pt) {
         tx.insertNodes(
           parentPath,
@@ -1015,38 +1146,93 @@ export const BaseTocPlugin = definePlugin({
   },
 });
 
-/** Reads top-level heading entries from an editor up to maxDepth. */
+function revealTocTarget(editor: Editor, target: Range | FoldTarget): boolean {
+  const toc = editor.plugin(BaseTocPlugin).api;
+  const changed = toc.foldController().reveal(target);
+  const hoisted = toc.hoistState().targetId;
+  if (!hoisted) return changed;
+  const region = toc.foldRegion(hoisted);
+  const index =
+    typeof target === 'object' && 'anchor' in target
+      ? target.anchor.path[0]
+      : resolveTargetBlockIndex(editor, editor.read.children(), target);
+  if (
+    region &&
+    index >= 0 &&
+    (index < region.startIndex || index > region.endIndex)
+  ) {
+    toc.unhoist();
+    return true;
+  }
+  return changed;
+}
+
+type TocHeading = {
+  key: string;
+  level: HeadingLevel;
+  title: string;
+  pageNumber?: number;
+};
+
+function isDeleted(node: Descendant) {
+  return (
+    Array.isArray(node.authored) &&
+    node.authored.some((mark) => mark.kind === 'delete')
+  );
+}
+
+function titleOf(node: Descendant): string {
+  if (isDeleted(node)) return '';
+  return isElementNode(node) ? node.children.map(titleOf).join('') : node.text;
+}
+
+/** Reads the heading titles, runtime keys and optional page numbers from a document view. */
 export function readTocHeadings(
-  editor: Editor,
+  input:
+    | Editor
+    | {
+        editor: Editor;
+        state: EditorRead;
+        introspector?: TocLayoutIntrospector | null;
+      },
   options?: Readonly<{ maxDepth?: number }>
-): readonly Heading[] {
-  const maxDepth = options?.maxDepth ?? 6;
-  const children = editor.read.children();
-  const headings: Heading[] = [];
-  children.forEach((node, index) => {
-    if (!isElementNode(node)) return;
-    const rawType = String(node.type);
-    const match = /^h([1-6])$/u.exec(rawType);
-    const level = match
-      ? (Number(match[1]) as HeadingLevel)
-      : rawType === 'heading' && typeof node.level === 'number'
-        ? (Math.min(6, Math.max(1, node.level)) as HeadingLevel)
-        : null;
-    if (!level || level > maxDepth) return;
-    const title = getPlainText([node]).trim();
-    const id =
-      typeof node.id === 'string' && node.id.length > 0
-        ? node.id
-        : `heading-${index}`;
-    headings.push({
-      depth: level,
-      id,
-      key: id,
-      level,
-      path: [index],
-      title,
-      type: rawType,
-    });
-  });
-  return headings;
+): TocHeading[] {
+  const { editor, state, introspector } =
+    'state' in input && 'editor' in input
+      ? input
+      : { editor: input, state: input.read, introspector: null };
+  const entry = editor.kit.pluginsByKey.get('heading');
+  if (!entry) return [];
+  const heading = editor.plugin(entry.handle);
+  if (typeof heading.read.level !== 'function') return [];
+  const result: TocHeading[] = [];
+  const walk = (nodes: readonly Descendant[], top?: Descendant) => {
+    for (const node of nodes) {
+      if (!isElementNode(node) || isDeleted(node)) continue;
+      const level = heading.read.level(
+        node.type === entry.elementType && node.type !== 'heading'
+          ? { ...node, type: 'heading' }
+          : node
+      );
+      if (level && level <= (options?.maxDepth ?? 6)) {
+        const key = state.key(node);
+        const title = titleOf(node).trim();
+        if (title && key) {
+          const pageNumber = (
+            introspector?.getPageOfBlock(key) ??
+            (top ? introspector?.getPageOfBlock(String(state.key(top))) : null)
+          )?.displayPageNumber;
+          result.push({
+            key,
+            level: clampHeadingLevel(level),
+            title,
+            ...(pageNumber != null ? { pageNumber } : {}),
+          });
+        }
+      }
+      if (!state.schema.isVoid(node.type)) walk(node.children, top ?? node);
+    }
+  };
+  walk(state.children());
+  return result;
 }

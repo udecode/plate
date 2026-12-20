@@ -223,7 +223,7 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
         if (activeId) {
           const nextId = authored.api.groupOf(activeId)?.id ?? null;
           if (nextId !== activeId) {
-            writeActiveAuthored(editor, nextId);
+            writeActiveAuthored(editor, null);
           }
         }
         if (payload?.blocks && payload.blocks.length > 0) {

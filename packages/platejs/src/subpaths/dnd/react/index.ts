@@ -29,6 +29,7 @@ import {
   useOptionalEditor,
   useViewStore,
 } from '../../react';
+import { fileDragSlots } from '../../react/file-drag';
 
 /** The side of the editor pane an external drag can drop on. */
 export type ExternalDropEdge = 'left' | 'right';
@@ -268,6 +269,7 @@ const createInitialDndViewState = (): DndViewState => ({
 
 const ReactDndBase = BaseDndPlugin.extend({
   initialViewState: createInitialDndViewState,
+  slots: fileDragSlots,
   on: {
     dragLeave: ({ editor, event }: any) => {
       const root = editor.api?.dom?.editable?.() ?? editor.api?.dom?.root?.();
@@ -521,36 +523,24 @@ export function DndExternalDropProvider({
     if (!editor) return undefined;
     EDITOR_EXTERNAL_DROP.set(editor, resolved);
 
-    try {
-      const dnd = editor.plugin(DndPlugin);
-      if (dnd.installed) {
-        dnd.viewStore?.set?.({ externalDrop: resolved });
-      }
-    } catch {
-      // Allow provider even when DndPlugin is not installed.
+    const dnd = editor.plugin(DndPlugin);
+    if (dnd.installed) {
+      dnd.viewStore.set({ externalDrop: resolved });
     }
 
     const editable = editor.api?.dom?.editable?.();
     const hasNativeDrag =
       typeof editor.api?.dom?.drag?.resolveTarget === 'function';
+    const unregister = () => {
+      if (EDITOR_EXTERNAL_DROP.get(editor) !== resolved) return;
+      EDITOR_EXTERNAL_DROP.delete(editor);
+      if (dnd.installed) {
+        dnd.viewStore.set({ activeEdgeDrop: null, externalDrop: null });
+        editor.api?.dom?.drag?.indicate?.(null);
+      }
+    };
     if (!editable || !resolved || hasNativeDrag) {
-      return () => {
-        if (EDITOR_EXTERNAL_DROP.get(editor) === resolved) {
-          EDITOR_EXTERNAL_DROP.delete(editor);
-        }
-        try {
-          const dnd = editor.plugin(DndPlugin);
-          if (
-            dnd.installed &&
-            dnd.viewStore?.get?.('externalDrop') === resolved
-          ) {
-            dnd.viewStore.set({ activeEdgeDrop: null, externalDrop: null });
-            editor.api?.dom?.drag?.indicate?.(null);
-          }
-        } catch {
-          // Ignore.
-        }
-      };
+      return unregister;
     }
 
     const onDragOver = (event: DragEvent) => {
@@ -662,20 +652,7 @@ export function DndExternalDropProvider({
       editable.removeEventListener('dragover', onDragOver);
       editable.removeEventListener('dragleave', onDragLeave);
       editable.removeEventListener('drop', onDropEvent);
-      if (EDITOR_EXTERNAL_DROP.get(editor) === resolved) {
-        EDITOR_EXTERNAL_DROP.delete(editor);
-      }
-      try {
-        const dnd = editor.plugin(DndPlugin);
-        if (
-          dnd.installed &&
-          dnd.viewStore?.get?.('externalDrop') === resolved
-        ) {
-          dnd.viewStore.set({ activeEdgeDrop: null, externalDrop: null });
-        }
-      } catch {
-        // Ignore.
-      }
+      unregister();
     };
   }, [editor, resolved]);
 

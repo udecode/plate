@@ -1,5 +1,12 @@
-import type { UploadKind, UploadRule, UploadRules } from './index';
+import type {
+  UploadKind,
+  UploadRule,
+  UploadRules,
+  UploadPluginState,
+} from './index';
 
+/** Media and file categories available to upload rules. */
+export const UPLOAD_KINDS = ['audio', 'file', 'image', 'video'] as const;
 const MEDIA_KINDS_ORDER = ['image', 'video', 'audio'] as const;
 
 const DEFAULT_ACCEPT_BY_KIND: Readonly<Record<UploadKind, readonly string[]>> =
@@ -80,6 +87,32 @@ const FALLBACK_MIME_BY_EXT = new Map<string, string>([
   ['zip', 'application/zip'],
 ]);
 
+const EXT_TOKEN_PATTERN = /^\.[a-z0-9][a-z0-9.+-]*$/u;
+const MIME_TOKEN_PATTERN =
+  /^[a-z0-9][a-z0-9!#const resolveRuleAccept^_.+-]*\/(\*|[a-z0-9][a-z0-9!#const resolveRuleAccept^_.+-]*)$/u;
+
+export const isUploadKind = (value: unknown): value is UploadKind =>
+  typeof value === 'string' &&
+  (UPLOAD_KINDS as readonly string[]).includes(value);
+
+const assertPositiveInteger = (value: unknown, name: string) => {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new Error(`${name} must be a positive integer.`);
+  }
+};
+
+const isValidAcceptToken = (token: unknown): token is string => {
+  if (typeof token !== 'string') return false;
+  const normalized = token.trim().toLowerCase();
+
+  return (
+    normalized === '*' ||
+    normalized === '*/*' ||
+    EXT_TOKEN_PATTERN.test(normalized) ||
+    MIME_TOKEN_PATTERN.test(normalized)
+  );
+};
+
 const resolveRuleAccept = (
   rules: UploadRules,
   kind: UploadKind
@@ -91,6 +124,46 @@ const resolveRuleAccept = (
   return rule.accept
     ? rule.accept.map((token) => token.trim())
     : DEFAULT_ACCEPT_BY_KIND[kind];
+};
+
+export const validateUploadConfiguration = (
+  state: Readonly<UploadPluginState>
+) => {
+  if (state.maxFiles !== Number.POSITIVE_INFINITY) {
+    assertPositiveInteger(state.maxFiles, 'Upload maxFiles');
+  }
+
+  for (const [kind, rule] of Object.entries(state.rules)) {
+    if (rule === undefined) continue;
+    if (!isUploadKind(kind) || !rule || typeof rule !== 'object') {
+      throw new Error(`Invalid upload rule "${kind}".`);
+    }
+    if (rule.accept !== undefined) {
+      if (!Array.isArray(rule.accept) || rule.accept.length === 0) {
+        throw new Error(
+          `Upload rule "${kind}" accept must be a non-empty array of accept tokens.`
+        );
+      }
+      for (const token of rule.accept) {
+        if (!isValidAcceptToken(token)) {
+          throw new Error(
+            `Upload rule "${kind}" has an invalid accept token "${String(token)}".`
+          );
+        }
+      }
+    }
+    if (rule.maxFiles !== undefined) {
+      assertPositiveInteger(rule.maxFiles, `Upload rule "${kind}" maxFiles`);
+    }
+    if (
+      rule.maxBytes !== undefined &&
+      (!Number.isFinite(rule.maxBytes) || rule.maxBytes <= 0)
+    ) {
+      throw new Error(
+        `Upload rule "${kind}" maxBytes must be a positive finite number.`
+      );
+    }
+  }
 };
 
 const extensionOf = (name: string): string | undefined => {
@@ -211,3 +284,12 @@ export const classifyUploadFile = (
 
   return 'file';
 };
+
+export const refusedWhateverFollows = (
+  count: number,
+  rule: UploadRule,
+  maxFiles: number
+) =>
+  count > maxFiles ||
+  (maxFiles === Number.POSITIVE_INFINITY &&
+    count > (rule.maxFiles ?? Number.POSITIVE_INFINITY));

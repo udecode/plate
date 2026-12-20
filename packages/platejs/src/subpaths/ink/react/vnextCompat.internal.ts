@@ -45,6 +45,7 @@ import {
   measureLineBoxAnchors,
   measureRangeAnchors,
   type RangeAnchorGeometry,
+  readContainerFrame,
   requestMeasure,
   useEditableRef,
   useEditor,
@@ -182,15 +183,6 @@ export const subscribeSharedEditorViewState = (
   return subscribeEditorViewState(editor, listener);
 };
 
-export const scheduleAfterCommitNotification = (
-  editorOrFn: RuntimeAnyEditor | (() => void),
-  maybeFn?: () => void
-): void => {
-  const fn = typeof editorOrFn === 'function' ? editorOrFn : maybeFn;
-
-  if (fn) queueMicrotask(fn);
-};
-
 export const clearEditableDOMSelection = (
   editable: HTMLElement | null,
   _options?: Readonly<{ policy?: string }>
@@ -207,15 +199,6 @@ export const clearEditableDOMSelection = (
   }
 };
 
-export const getViewPresentation = (
-  _editor: RuntimeAnyEditor
-): Readonly<{ reducedMotion: boolean }> => ({
-  reducedMotion:
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-});
-
 export const readContainerFrameWithScale = (
   element: HTMLElement | null
 ): Readonly<{
@@ -227,32 +210,17 @@ export const readContainerFrameWithScale = (
   width: number;
 }> | null => {
   if (!element) return null;
-  const rect = element.getBoundingClientRect();
-  const style =
-    element.ownerDocument?.defaultView?.getComputedStyle?.(element) ?? null;
-  const borderLeft = style ? Number.parseFloat(style.borderLeftWidth) || 0 : 0;
-  const borderTop = style ? Number.parseFloat(style.borderTopWidth) || 0 : 0;
-  const offsetW = element.offsetWidth;
-  const offsetH = element.offsetHeight;
-  const scaleX = offsetW > 0 ? rect.width / offsetW : 1;
-  const scaleY = offsetH > 0 ? rect.height / offsetH : 1;
-
-  if (
-    !Number.isFinite(scaleX) ||
-    !Number.isFinite(scaleY) ||
-    scaleX <= 1e-4 ||
-    scaleY <= 1e-4
-  ) {
-    return null;
-  }
-
+  const frame = readContainerFrame(element);
+  if (!frame) return null;
+  const { scaleX, scaleY } = frame;
   return {
-    height: element.clientHeight || offsetH || rect.height / scaleY,
-    left: rect.left + borderLeft * scaleX,
+    height:
+      element.clientHeight || element.offsetHeight || frame.height / scaleY,
+    left: frame.paddingOriginLeft ?? frame.left,
     scaleX,
     scaleY,
-    top: rect.top + borderTop * scaleY,
-    width: element.clientWidth || offsetW || rect.width / scaleX,
+    top: frame.paddingOriginTop,
+    width: element.clientWidth || element.offsetWidth || frame.width / scaleX,
   };
 };
 

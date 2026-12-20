@@ -351,7 +351,13 @@ export const steps = [
   ...PLITE_BROWSER_SHARDS.map((shard) => ({
     name: shard.name,
     cores: 8,
-    holds: ['packages/test/dist', 'apps/plite/.next', 'apps/plite/out'],
+    // Rebuilding Plate declarations during a shard invalidates its source snapshot.
+    holds: [
+      'packages/platejs/dist',
+      'packages/test/dist',
+      'apps/plite/.next',
+      'apps/plite/out',
+    ],
     private: true,
     run: `pnpm --filter plite test:plite-browser:shard ${shard.name}`,
     optIn: '--browser',

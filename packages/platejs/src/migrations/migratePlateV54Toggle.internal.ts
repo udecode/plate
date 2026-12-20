@@ -86,6 +86,7 @@ export const splitLegacyToggleProperties = (
 
   for (const [key, value] of Object.entries(input)) {
     if (key === 'children' || key === 'type') continue;
+    if (key === 'indent' && value === 0) continue;
     if (key === 'id') {
       detailsProperties.id = value;
       continue;

@@ -98,6 +98,12 @@ const resolvePropertyWriteKey = (
     ? property.key
     : `${property.key.prefix}k${nextSuffix()}`;
 
+const gridRole = (element: EditorSchemaContractElement | null) => {
+  if (element?.structure?.kind === 'grid') return element.structure.role;
+  if (element?.type === 'table') return 'grid';
+  return element?.type === 'tableRow' ? 'row' : undefined;
+};
+
 const isDeepEqual = (left: unknown, right: unknown): boolean =>
   JSON.stringify(left) === JSON.stringify(right);
 
@@ -358,6 +364,12 @@ export const createEditorArbitrary = (
         property.descriptor.default === undefined
       ) {
         value = pickInt(state.random, 1, 6);
+      } else if (elementType === 'table' && keyLabel === 'columnWidths') {
+        value = [pickInt(state.random, 24, 480)];
+      } else if (elementType === 'tableCell' && keyLabel === 'borders') {
+        value = {
+          bottom: { style: 'solid', width: pickInt(state.random, 0, 5) },
+        };
       } else {
         value = generateDescriptorValue(
           property.descriptor,
@@ -585,10 +597,7 @@ export const createEditorArbitrary = (
 
       if (!chosenType) break;
       const nextGridColumns =
-        parentElement?.structure?.kind === 'grid' &&
-        parentElement.structure.role === 'grid'
-          ? gridColumns
-          : undefined;
+        gridRole(parentElement) === 'grid' ? gridColumns : undefined;
       const element = generateElement(
         chosenType,
         depth + 1,
@@ -655,17 +664,16 @@ export const createEditorArbitrary = (
     let fixedCount: number | undefined;
     let childGridColumns = inheritedGridColumns;
 
-    if (spec.structure?.kind === 'grid') {
-      if (spec.structure.role === 'grid') {
-        childGridColumns = pickInt(
-          state.random,
-          1,
-          Math.min(3, state.maxChildren)
-        );
-        fixedCount = pickInt(state.random, 1, Math.min(3, state.maxChildren));
-      } else if (spec.structure.role === 'row' && inheritedGridColumns) {
-        fixedCount = inheritedGridColumns;
-      }
+    const role = gridRole(spec);
+    if (role === 'grid') {
+      childGridColumns = pickInt(
+        state.random,
+        1,
+        Math.min(3, state.maxChildren)
+      );
+      fixedCount = pickInt(state.random, 1, Math.min(3, state.maxChildren));
+    } else if (role === 'row' && inheritedGridColumns) {
+      fixedCount = inheritedGridColumns;
     }
 
     node.children = generateChildrenForProgram(

@@ -329,6 +329,7 @@ export const hasNonWritableAt = (
       );
       return edges.some((p) => checkPath(p, root));
     }
+    if (Array.isArray(sel.path)) return checkPath(sel.path, root);
     if (RangeApi.isRange(target)) {
       const [start, end] = RangeApi.edges(target);
       return checkPath(start.path, root) || checkPath(end.path, root);
@@ -408,30 +409,35 @@ export const isLensPathPrunedContainer = (
   return false;
 };
 
-const countAuthoredChangeOccurrences = (
-  nodes: readonly Descendant[],
-  changeId: string
-): number => {
-  let count = 0;
-  for (const node of nodes) {
-    const { authored } = node as { readonly authored?: unknown };
-    if (Array.isArray(authored)) {
-      for (const entry of authored) {
-        if (
+const authoredChangeSpan = (nodes: readonly Descendant[], changeId: string) => {
+  const matches: Descendant[] = [];
+  let index = 0;
+  let start = 0;
+  let end = 0;
+
+  const visit = (node: Descendant) => {
+    index += 1;
+    const { authored } = node;
+    if (
+      Array.isArray(authored) &&
+      authored.some(
+        (entry) =>
           entry &&
-          typeof entry === 'object' &&
-          ((entry as { readonly id?: unknown }).id === changeId ||
-            (entry as { readonly changeId?: unknown }).changeId === changeId)
-        ) {
-          count += 1;
-        }
-      }
+          (entry.change === changeId ||
+            entry.id === changeId ||
+            entry.changeId === changeId)
+      )
+    ) {
+      if (!matches.length) start = index;
+      end = index;
+      matches.push(node);
     }
-    if (ElementApi.isElement(node)) {
-      count += countAuthoredChangeOccurrences(node.children, changeId);
-    }
-  }
-  return count;
+    if (ElementApi.isElement(node)) node.children.forEach(visit);
+  };
+  nodes.forEach(visit);
+
+  // Hidden blocks can separate two visible marks with the same change ID.
+  return { matches, span: end - start };
 };
 
 export const hasHiddenAuthoredChangeOccurrence = (
@@ -441,22 +447,19 @@ export const hasHiddenAuthoredChangeOccurrence = (
 ): boolean => {
   if (!isEditorLensView(editor)) return false;
   const rawDoc = getRawDocumentValue(editor);
-  if (!rawDoc) return false;
+  if (!rawDoc) return true;
   const normalizedRoot = root && root !== 'main' ? root : undefined;
-  const rawChildren =
-    normalizedRoot &&
-    rawDoc.roots &&
-    Object.hasOwn(rawDoc.roots, normalizedRoot)
+  const rawChildren = normalizedRoot
+    ? rawDoc.roots && Object.hasOwn(rawDoc.roots, normalizedRoot)
       ? rawDoc.roots[normalizedRoot]
-      : rawDoc.children;
-  if (!rawChildren) return false;
+      : undefined
+    : rawDoc.children;
+  if (!rawChildren) return true;
   const visibleChildren = editor.read.children(normalizedRoot);
-  const rawCount = countAuthoredChangeOccurrences(rawChildren, changeId);
-  const visibleCount = countAuthoredChangeOccurrences(
-    visibleChildren,
-    changeId
+  return !sameValue(
+    authoredChangeSpan(rawChildren, changeId),
+    authoredChangeSpan(visibleChildren, changeId)
   );
-  return rawCount > visibleCount;
 };
 
 export const getParagraphType = (editor: Editor): string => {

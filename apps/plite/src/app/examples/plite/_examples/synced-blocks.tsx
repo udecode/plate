@@ -14,12 +14,12 @@ import type { PointerEvent } from 'react';
 
 import { Button, Icon, Toolbar } from './components';
 import type {
-  BlockQuoteElement,
   CustomElement,
   CustomValue,
   ParagraphElement as ParagraphElementType,
   SyncedBlockElement,
 } from './custom-types.d';
+import { RichTextBlock } from './rich-text-dom';
 
 let syncedBlockCopyId = 0;
 
@@ -129,30 +129,15 @@ const syncedBlocks = () =>
     },
   });
 
-const renderElement = (props: RenderElementProps<CustomElement>) => {
-  switch (props.element.type) {
-    case 'block-quote': {
-      return (
-        <BlockQuote {...(props as RenderElementProps<BlockQuoteElement>)} />
-      );
-    }
-    case 'paragraph': {
-      return (
-        <ParagraphElement
-          {...(props as RenderElementProps<ParagraphElementType>)}
-        />
-      );
-    }
-    case 'synced-block': {
-      return (
-        <SyncedBlock {...(props as RenderElementProps<SyncedBlockElement>)} />
-      );
-    }
-    default: {
-      return <p {...props.attributes}>{props.children}</p>;
-    }
-  }
-};
+const renderElement = (props: RenderElementProps<CustomElement>) =>
+  props.element.type === 'synced-block' ? (
+    <SyncedBlock {...(props as RenderElementProps<SyncedBlockElement>)} />
+  ) : (
+    <RichTextBlock {...props} />
+  );
+
+renderElement.domSpec = ({ element }: { element: CustomElement }) =>
+  element.type === 'synced-block' ? null : RichTextBlock.domSpec({ element });
 
 const renderLeaf = (props: RenderLeafProps) => <Leaf {...props} />;
 
@@ -172,20 +157,6 @@ const Leaf = ({
 
   return <span {...attributes}>{children}</span>;
 };
-
-const BlockQuote = ({
-  attributes,
-  children,
-}: RenderElementProps<BlockQuoteElement>) => (
-  <blockquote {...attributes}>{children}</blockquote>
-);
-
-const ParagraphElement = ({
-  attributes,
-  children,
-}: RenderElementProps<ParagraphElementType>) => (
-  <p {...attributes}>{children}</p>
-);
 
 const SyncedBlock = ({
   attributes,

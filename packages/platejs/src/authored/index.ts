@@ -51,6 +51,7 @@ import {
   setEditorViewAuthored,
   type ViewAuthoredState,
 } from '../core/editor-view';
+import { countWork } from '../core/ports';
 import { normalizeRoot } from '../core/step-validate';
 import { invertSteps } from '../core/steps';
 import { isTrustedRemoteActive } from '../core/trusted-remote';
@@ -59,6 +60,7 @@ import {
   type AuthoredDocumentProjection,
   type AuthoredFormatProjection,
   type AuthoredProjectionDiagnostic,
+  movedElementIds,
   projectAuthoredDocument,
   projectAuthoredNodes,
   projectDocumentAuthored,
@@ -77,8 +79,10 @@ import {
 import type {
   AuthoredBlockResolutionOption,
   AuthoredChange,
+  AuthoredChangeDetails,
   AuthoredChangeGroup,
   AuthoredChangeMember,
+  AuthoredChangePart,
   AuthoredChangesDelta,
   AuthoredComparisonImportResult,
   AuthoredConflict,
@@ -306,8 +310,12 @@ export function isAuthoredRefusal(
 /** Configuration options for the authored suggestions capability and plugin. */
 export interface AuthoredOptions {
   readonly authorId?: string | (() => string | undefined);
+  readonly createChangeId?: () => string;
   readonly inlineReview?: boolean;
+  readonly intent?: 'edit' | 'propose';
   readonly mode?: 'editing' | 'suggesting';
+  readonly now?: () => number;
+  readonly vetoes?: boolean;
   readonly viewMode?: 'accepted' | 'proposed' | 'raw';
 }
 
@@ -1021,6 +1029,11 @@ function getTableGridPending(
 
   const hasStruckTable = hasKind(table, 'delete');
   const hasInsertedTable = hasKind(table, 'insert');
+  const tableInsertions = new Set(
+    activeEntries(table)
+      .filter((m) => m.kind === 'insert')
+      .map(getMarkChangeId)
+  );
   const hasPendingColumnWidths = activeEntries(table).some(
     (m) =>
       (m.kind === 'format' || m.kind === 'update') &&
@@ -1036,7 +1049,9 @@ function getTableGridPending(
   for (const row of table.children) {
     if (!isTableRowElement(row)) continue;
     const rowStruck = hasKind(row, 'delete');
-    const rowInserted = hasKind(row, 'insert');
+    const rowInserted = activeEntries(row).some(
+      (m) => m.kind === 'insert' && !tableInsertions.has(getMarkChangeId(m))
+    );
     if (rowStruck) hasStruckRow = true;
     if (rowInserted) hasInsertedRow = true;
     const rowChangeIds = new Set(
@@ -1119,136 +1134,347 @@ function collectTableGridMarkIds(table: ElementNode): Set<string> {
   return ids;
 }
 
-function hasGridHistoryReplayConflict(
-  beforeDoc: DocumentValue,
-  afterDoc: DocumentValue,
+function conflictsWithGridEdit(
+  doc: DocumentValue,
   steps: readonly Step[]
 ): boolean {
-  const touchedTables = new Map<
-    string,
-    { readonly path: Path; readonly root: string | undefined }
-  >();
-  const addTouchedTable = (path: Path, root: string | undefined) => {
-    const key = `${root ?? 'main'}:${path.join('.')}`;
-    if (!touchedTables.has(key)) {
-      touchedTables.set(key, { path, root });
-    }
-  };
-  const findTableAncestor = (
-    doc: DocumentValue,
+  const conflicts = (
     path: Path,
-    root: string | undefined
-  ): Path | null => {
-    for (let len = path.length; len >= 1; len -= 1) {
-      const prefix = path.slice(0, len);
-      const node = getNodeAtDoc(doc, prefix, root);
-      if (node && isTableElement(node)) return prefix;
+    root: string | undefined,
+    removingRows = false
+  ) => {
+    for (let depth = 0; depth <= 2 && depth < path.length; depth++) {
+      const table = getNodeAtDoc(doc, path.slice(0, path.length - depth), root);
+      if (!isTableElement(table)) continue;
+      if (removingRows && depth === 0) return false;
+      const pending = getTableGridPending(table);
+      return (
+        pending.hasPendingColumn ||
+        pending.hasPendingRow ||
+        pending.hasPendingColumnWidths ||
+        pending.hasPendingSpan ||
+        pending.hasStruckTable
+      );
     }
-    return null;
+    return false;
   };
-  const hasAnyPropKey = (
-    obj: Readonly<Record<string, unknown>> | undefined,
-    keys: readonly string[]
-  ): boolean => Boolean(obj && keys.some((k) => Object.hasOwn(obj, k)));
+  const containsDeletion = (node: Descendant): boolean =>
+    isStruckNode(node) ||
+    (isElementNode(node) && node.children.some(containsDeletion));
+  return steps.some((step) => {
+    switch (step.kind) {
+      case 'moveNode': {
+        if (isTableElement(getNodeAtDoc(doc, step.from, step.fromRoot))) {
+          return false;
+        }
+        return (
+          conflicts(step.from, step.fromRoot) || conflicts(step.to, step.toRoot)
+        );
+      }
+      case 'setProps': {
+        return conflicts(step.path, step.root);
+      }
+      case 'spliceChildren': {
+        const parent = getNodeAtDoc(doc, step.path, step.root);
+        if (isTableRowElement(parent)) {
+          if (step.removed.some(containsDeletion)) return true;
+          if (step.index === parent.children.length && !step.removed.length) {
+            const table = getNodeAtDoc(doc, step.path.slice(0, -1), step.root);
+            if (
+              isTableElement(table) &&
+              table.children.some(
+                (row) =>
+                  isTableRowElement(row) &&
+                  row.children.length >= step.index + step.insert.length
+              )
+            ) {
+              return false;
+            }
+          }
+        } else if (!isTableElement(parent)) return false;
+        return conflicts(step.path, step.root, step.insert.length === 0);
+      }
+      default: {
+        return false;
+      }
+    }
+  });
+}
 
+function gridTargets(
+  before: DocumentValue,
+  after: DocumentValue,
+  steps: readonly Step[]
+) {
+  const targets = new Map<string, { path: Path; root?: string }>();
+  const add = (path: Path, root?: string) => {
+    targets.set(JSON.stringify([root, path]), { path, root });
+  };
+  const addAncestor = (path: Path, root: string | undefined, depth: number) => {
+    for (let i = 0; i <= depth && i < path.length; i++) {
+      const prefix = path.slice(0, path.length - i);
+      if (
+        isTableElement(getNodeAtDoc(before, prefix, root)) ||
+        isTableElement(getNodeAtDoc(after, prefix, root))
+      ) {
+        add(prefix, root);
+        break;
+      }
+    }
+  };
   for (const step of steps) {
-    if (step.kind === 'spliceChildren') {
-      const stepRoot = normalizeRoot(step.root);
-      const tableBefore = findTableAncestor(beforeDoc, step.path, stepRoot);
-      const tableAfter = findTableAncestor(afterDoc, step.path, stepRoot);
-      const tablePath = tableBefore ?? tableAfter;
-      if (tablePath) {
-        if (step.path.length <= tablePath.length + 1) {
-          addTouchedTable(tablePath, stepRoot);
-        }
-      } else {
-        for (let i = 0; i < step.removed.length; i += 1) {
-          if (isTableElement(step.removed[i])) {
-            addTouchedTable([...step.path, step.index + i], stepRoot);
+    if (step.kind === 'moveNode') {
+      addAncestor(step.from, step.fromRoot, 2);
+      addAncestor(step.to, step.toRoot, 2);
+    } else if (step.kind === 'spliceChildren') {
+      addAncestor(step.path, step.root, 1);
+      for (const children of [step.removed, step.insert]) {
+        children.forEach((node, i) => {
+          if (isTableElement(node)) {
+            add([...step.path, step.index + i], step.root);
           }
-        }
-        for (let i = 0; i < step.insert.length; i += 1) {
-          if (isTableElement(step.insert[i])) {
-            addTouchedTable([...step.path, step.index + i], stepRoot);
-          }
-        }
+        });
       }
     } else if (step.kind === 'setProps') {
-      const stepRoot = normalizeRoot(step.root);
-      const tablePath =
-        findTableAncestor(beforeDoc, step.path, stepRoot) ??
-        findTableAncestor(afterDoc, step.path, stepRoot);
-      if (!tablePath) continue;
-      const depth = step.path.length - tablePath.length;
-      if (
-        depth === 0 &&
-        (hasAnyPropKey(step.next, ['columnWidths', 'colSizes', 'authored']) ||
-          hasAnyPropKey(step.prev, ['columnWidths', 'colSizes', 'authored']))
-      ) {
-        addTouchedTable(tablePath, stepRoot);
-      } else if (
-        depth === 1 &&
-        (hasAnyPropKey(step.next, ['height', 'size', 'authored']) ||
-          hasAnyPropKey(step.prev, ['height', 'size', 'authored']))
-      ) {
-        addTouchedTable(tablePath, stepRoot);
-      } else if (
-        depth === 2 &&
-        (hasAnyPropKey(step.next, ['colSpan', 'rowSpan', 'authored']) ||
-          hasAnyPropKey(step.prev, ['colSpan', 'rowSpan', 'authored']))
-      ) {
-        addTouchedTable(tablePath, stepRoot);
-      }
-    } else if (step.kind === 'moveNode') {
-      const fromRoot = normalizeRoot(step.fromRoot);
-      const toRoot = normalizeRoot(step.toRoot);
-      const fromTable = findTableAncestor(beforeDoc, step.from, fromRoot);
-      if (fromTable && step.from.length <= fromTable.length + 2) {
-        addTouchedTable(fromTable, fromRoot);
-      }
-      const toTable = findTableAncestor(afterDoc, step.to, toRoot);
-      if (toTable && step.to.length <= toTable.length + 2) {
-        addTouchedTable(toTable, toRoot);
-      }
+      addAncestor(step.path, step.root, 2);
     }
   }
+  return [...targets.values()];
+}
 
-  for (const { path, root } of touchedTables.values()) {
-    const beforeNode = getNodeAtDoc(beforeDoc, path, root);
-    const afterNode = getNodeAtDoc(afterDoc, path, root);
-    const beforeTable =
-      beforeNode && isTableElement(beforeNode) ? beforeNode : null;
-    const afterTable =
-      afterNode && isTableElement(afterNode) ? afterNode : null;
-    const beforeIds = beforeTable
-      ? collectTableGridMarkIds(beforeTable)
-      : new Set<string>();
-    const afterIds = afterTable
-      ? collectTableGridMarkIds(afterTable)
-      : new Set<string>();
+function hasPendingMarks(node: Descendant): boolean {
+  return (
+    getAuthoredEntries(node).length > 0 ||
+    (isElementNode(node) && node.children.some(hasPendingMarks))
+  );
+}
 
-    if (afterIds.size > 1) {
+function editsStruckGrid(doc: DocumentValue, steps: readonly Step[]): boolean {
+  return steps.some((step) => {
+    if (!('path' in step)) return false;
+    for (let depth = 1; depth <= step.path.length; depth++) {
+      const part = getNodeAtDoc(doc, step.path.slice(0, depth), step.root);
+      if (
+        (isTableElement(part) ||
+          isTableRowElement(part) ||
+          isTableCellElement(part)) &&
+        isStruckNode(part)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+function captureGridReplay(
+  commit: import('../core').Commit | undefined,
+  refuse: () => void
+): ReturnType<NonNullable<AuthoredPolicyPortApi['captureReplayGuard']>> {
+  const origins = commit
+    ? gridTargets(commit.before, commit.after, commit.steps).map(
+        ({ path, root }) => {
+          const before = getNodeAtDoc(commit.before, path, root);
+          const after = getNodeAtDoc(commit.after, path, root);
+          return {
+            path,
+            root,
+            before: isTableElement(before) ? before : null,
+            after: isTableElement(after) ? after : null,
+          };
+        }
+      )
+    : [];
+  const decision =
+    commit?.meta.origin === 'authored:accept' ||
+    commit?.meta.origin === 'authored:reject' ||
+    commit?.meta.origin === 'authored:decide';
+  if (commit && !decision && origins.length === 0) return undefined;
+  const restored = !commit;
+  const span = commit?.steps.flatMap((s) =>
+    'path' in s ? [s.path[0] ?? ('index' in s ? s.index : 0)] : []
+  );
+  const first =
+    span?.reduce((min, index) => Math.min(min, index), Infinity) ?? 0;
+  const last = span?.reduce((max, index) => Math.max(max, index), 0) ?? 0;
+  let changed = false;
+  let displaced = false;
+  const conflict = (
+    doc: DocumentValue,
+    steps: readonly Step[],
+    undo: boolean
+  ): boolean => {
+    if (displaced) return true;
+    if (!origins.length) {
+      if (!decision && editsStruckGrid(doc, steps)) return true;
+      if (!restored) return false;
+      return gridTargets(doc, doc, steps).some(({ path, root }) => {
+        const current = getNodeAtDoc(doc, path, root);
+        return (
+          (current && hasPendingMarks(current)) ||
+          steps.some(stepIntroducesInlineAuthored)
+        );
+      });
+    }
+    for (const { path, root, before, after } of origins) {
+      const expected = undo ? after : before;
+      const target = undo ? before : after;
+      const expectedIds = expected && collectTableGridMarkIds(expected);
+      const targetIds = target && collectTableGridMarkIds(target);
+      if (
+        target &&
+        targetIds &&
+        targetIds.size > 1 &&
+        (!expected ||
+          isStruckNode(target) ||
+          (getTableGridPending(target).hasPendingRow &&
+            getTableGridPending(target).hasPendingColumn))
+      ) {
+        return true;
+      }
+      const current = getNodeAtDoc(doc, path, root);
+      const moved =
+        path.length === 1 && expected?.id && expected.id !== current?.id
+          ? (root && doc.roots && Object.hasOwn(doc.roots, root)
+              ? doc.roots[root]
+              : doc.children
+            )?.find((n) => isTableElement(n) && n.id === expected.id)
+          : null;
+      const live = isTableElement(moved)
+        ? moved
+        : isTableElement(current)
+          ? current
+          : null;
+      if (!changed && sameValue(live, expected)) continue;
+      if (!expected && !live && path.length === 1) continue;
+      const originalHeld =
+        (before && hasPendingMarks(before)) ||
+        (after && hasPendingMarks(after));
+      if (!originalHeld && (!live || !hasPendingMarks(live))) continue;
+      const own =
+        !decision &&
+        before &&
+        after &&
+        collectTableGridMarkIds(after).size >
+          collectTableGridMarkIds(before).size;
+      if ((decision || own) && expected && sameValue(live, expected)) continue;
+      if (
+        own &&
+        undo &&
+        live &&
+        expected &&
+        expectedIds &&
+        sameValue([...collectTableGridMarkIds(live)], [...expectedIds]) &&
+        live.children.length === expected.children.length &&
+        live.children.every((row, i) => {
+          const prev = expected.children[i];
+          return (
+            isTableRowElement(row) &&
+            isTableRowElement(prev) &&
+            row.children.length === prev.children.length
+          );
+        })
+      ) {
+        const ids = new Set(
+          collectAllInlineAuthored({ children: [expected] }).map(
+            (item) => item.id
+          )
+        );
+        if (
+          steps.every(
+            (step) =>
+              step.kind !== 'spliceChildren' ||
+              step.removed.every((node) =>
+                collectAllInlineAuthored({ children: [node] }).every((item) =>
+                  ids.has(item.id)
+                )
+              )
+          )
+        ) {
+          continue;
+        }
+      }
       return true;
     }
-    if (beforeIds.size > 0) {
-      if (afterIds.size > 0) {
-        return true;
-      }
-      if (
-        !afterTable &&
-        !(
-          beforeTable &&
-          beforeIds.size === 1 &&
-          (hasAuthoredKind(beforeTable, 'delete') ||
-            hasAuthoredKind(beforeTable, 'insert'))
-        )
-      ) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+    return false;
+  };
+  return {
+    allow(doc, steps, undo) {
+      if (!conflict(doc, steps, undo)) return true;
+      refuse();
+      return false;
+    },
+    rebase(steps, rebased) {
+      if (origins.length === 0) return rebased;
+      displaced ||= rebased.length === 0;
+      changed ||= steps.some((s) => {
+        if (s.kind === 'moveNode') return true;
+        if (!('path' in s)) return false;
+        if (s.path.length) return s.path[0] >= first && s.path[0] <= last;
+        return (
+          s.kind === 'spliceChildren' &&
+          s.index <= last + 1 &&
+          s.index + s.removed.length >= first
+        );
+      });
+      if (displaced) return null;
+      if (!changed) return rebased;
+      // An absent row cannot receive peer column inserts. Restore its
+      // empty cells at the same column positions as the surviving rows.
+      return rebased.map((step) => {
+        if (
+          step.kind !== 'spliceChildren' ||
+          !step.insert.length ||
+          !step.insert.every(isTableRowElement)
+        ) {
+          return step;
+        }
+        const table = origins.find(
+          (o) => o.root === step.root && pathEquals(o.path, step.path)
+        )?.after;
+        if (!table || hasPendingMarks(table)) return step;
+        const cells = steps.filter(
+          (s): s is Extract<Step, { kind: 'spliceChildren' }> =>
+            s.kind === 'spliceChildren' &&
+            s.root === step.root &&
+            s.path.length === step.path.length + 1 &&
+            pathIsAncestor(step.path, s.path) &&
+            !s.removed.length &&
+            s.insert.length > 0 &&
+            s.insert.every(isTableCellElement)
+        );
+        const column = cells[0];
+        if (
+          !column ||
+          cells.length !== table.children.length ||
+          !cells.every(
+            (s) =>
+              s.index === column.index &&
+              s.insert.length === column.insert.length
+          ) ||
+          new Set(cells.map((s) => s.path.at(-1))).size !==
+            table.children.length
+        ) {
+          return step;
+        }
+        return {
+          ...step,
+          insert: step.insert.map((row) => {
+            const children = [...row.children];
+            children.splice(
+              column.index,
+              0,
+              ...column.insert.map((cell) => ({
+                type: isTableCellElement(cell) ? cell.type : 'tableCell',
+                children: [{ type: 'paragraph', children: [{ text: '' }] }],
+              }))
+            );
+            return { ...row, children };
+          }),
+        };
+      });
+    },
+  };
 }
 
 function getSingleInlineAuthor(
@@ -1555,7 +1781,11 @@ export function createAuthoredCapability(
   return {
     createSessionState: (host) => {
       const state: AuthoredState = {
-        mode: options.mode ?? 'editing',
+        mode: options.intent
+          ? options.intent === 'propose'
+            ? 'suggesting'
+            : 'editing'
+          : (options.mode ?? 'editing'),
         nextSugId: seedNextSuggestionId(host.getValue()),
         viewMode: options.viewMode ?? 'raw',
       };
@@ -1598,9 +1828,8 @@ export function createAuthoredCapability(
       const currentAuthorId = (): string =>
         activeAuthorOverride ??
         authorOverride ??
-        (typeof options.authorId === 'function'
-          ? (resolveConfiguredAuthorId() ?? host.userId)
-          : (host.userId ?? resolveConfiguredAuthorId())) ??
+        resolveConfiguredAuthorId() ??
+        host.userId ??
         'local';
       const resolveAuthorId = currentAuthorId;
       let lastTimestamp = 0;
@@ -1634,7 +1863,7 @@ export function createAuthoredCapability(
       const trustedRemapSteps = new WeakSet<Step>();
 
       const nextMonotonicCreatedAt = (): number => {
-        const now = Date.now();
+        const now = options.now?.() ?? Date.now();
         lastTimestamp = Math.max(now, lastTimestamp + 1);
         return lastTimestamp;
       };
@@ -1921,9 +2150,20 @@ export function createAuthoredCapability(
           const entry = findDecisionRewindEntry(target);
           return entry !== null && canApplyDecisionRewind(entry);
         },
+        captureReplayGuard: (commit) =>
+          captureGridReplay(commit, () => {
+            emitRefusal({
+              code: 'unrepresentable',
+              message: GRID_REPLAY_MESSAGE,
+              reasons: ['grid'],
+            });
+          }),
         getMode: () => effectiveMode(),
         getSuggestions: () => getVisibleLiveSuggestions(),
-        getViewMode: () => state.viewMode,
+        getViewMode: () => {
+          const active = activeViewAuthored();
+          return active ? (active.preview ?? 'raw') : state.viewMode;
+        },
         project: (value: DocumentValue, mode: 'accepted' | 'proposed') =>
           projectDocumentAuthored(
             value,
@@ -2170,21 +2410,6 @@ export function createAuthoredCapability(
               }
             }
           }
-          if (
-            !isTrustedRemote &&
-            !isTrustedRemap &&
-            !isCollaborationTag &&
-            decidingDepth === 0 &&
-            (origin === 'history:undo' || origin === 'history:redo') &&
-            hasGridHistoryReplayConflict(draft.before, draft.after, draft.steps)
-          ) {
-            emitRefusal({
-              code: 'unrepresentable',
-              message: GRID_REPLAY_MESSAGE,
-              reasons: ['grid'],
-            });
-            return { allow: false, reason: 'authored-refusal' };
-          }
           if (origin === 'normalize:trailingBlock') {
             const lastBefore = draft.before.children.at(-1);
             if (
@@ -2220,7 +2445,6 @@ export function createAuthoredCapability(
             }
             return { allow: false, reason: 'authored-preview-read-only' };
           }
-          if (effectiveMode() !== 'suggesting') return { allow: true };
           if (
             isTrustedRemote ||
             isTrustedRemap ||
@@ -2235,6 +2459,21 @@ export function createAuthoredCapability(
           ) {
             return { allow: true };
           }
+          if (effectiveMode() !== 'suggesting') {
+            if (
+              !allowInternalDecide &&
+              !allowInternalInlineAuthored &&
+              conflictsWithGridEdit(draft.before, draft.steps)
+            ) {
+              emitRefusal({
+                code: 'unrepresentable',
+                message: GRID_PENDING_MESSAGE,
+                reasons: ['grid'],
+              });
+              return { allow: false, reason: 'authored-refusal' };
+            }
+            return { allow: true };
+          }
           if (
             draft.steps.every(
               (s) => s.kind === 'setSelection' || isLockPropOnlySetProps(s)
@@ -2242,10 +2481,7 @@ export function createAuthoredCapability(
           ) {
             return { allow: true };
           }
-          if (
-            (options as { readonly vetoes?: boolean }).vetoes !== false &&
-            !allowInternalDecide
-          ) {
+          if (options.vetoes !== false && !allowInternalDecide) {
             const hostEditor = getHostEditor();
             const vetoes: Array<
               (
@@ -2474,6 +2710,7 @@ export function createAuthoredCapability(
           let txRefused = false;
           let txStoredMarks: Record<string, unknown> | null | undefined;
           let txTableWidthUpdated = false;
+          let withdrawingColumn: string | null = null;
           let interceptionMode: 'full' | 'none' | 'text-only' = 'none';
           const savedEntries = new Map<keyof MutableTx, unknown>();
           const overrideMethod = <K extends keyof MutableTx>(
@@ -2643,6 +2880,12 @@ export function createAuthoredCapability(
           const makeSugId = (actorOverride?: string): string => {
             const actor = actorOverride ?? resolveAuthorId();
             const used = collectUsedInlineAuthoredIds();
+            if (options.createChangeId) {
+              for (let attempt = 0; attempt < 16; attempt += 1) {
+                const id = options.createChangeId();
+                if (id && isSafeObjectKey(id) && !used.has(id)) return id;
+              }
+            }
             for (let attempt = 0; attempt < 16; attempt += 1) {
               const candidate = `sug_${actor}_${state.nextSugId}`;
               state.nextSugId += 1;
@@ -2898,12 +3141,8 @@ export function createAuthoredCapability(
             return {
               at: ts,
               author,
-              authorId: author,
               change: id,
-              createdAt: ts,
               ...(txProposeData ? { data: cloneValue(txProposeData) } : {}),
-              groupId: id,
-              id,
               kind,
               ...(prev ? { prev: cloneValue(prev) } : {}),
               ...(extra ? cloneValue(extra) : {}),
@@ -3051,6 +3290,15 @@ export function createAuthoredCapability(
                 docRoot
               );
             }
+            // A grid part is removed atomically. Its descendants may carry
+            // independent text, row or column decisions.
+            if (
+              isTableElement(cur) ||
+              isTableRowElement(cur) ||
+              isTableCellElement(cur)
+            ) {
+              return;
+            }
             if (isElementNode(cur)) {
               for (let i = cur.children.length - 1; i >= 0; i -= 1) {
                 markSubtreeDeleted(
@@ -3137,11 +3385,8 @@ export function createAuthoredCapability(
             const siblings = getSiblingsAtParent(doc, parentPath, docRoot);
             for (let i = startIdx; i >= 0; i -= 1) {
               const sib = siblings[i];
-              if (
-                isElementNode(sib) &&
-                !isStruckNode(sib) &&
-                !isVoidElementLike(getHostEditor(), sib)
-              ) {
+              if (isElementNode(sib) && !isStruckNode(sib)) {
+                if (isVoidElementLike(getHostEditor(), sib)) return null;
                 return [...parentPath, i];
               }
             }
@@ -3493,7 +3738,7 @@ export function createAuthoredCapability(
             const curDoc = tx.getValue();
             if (checkInsideStruckTable(curDoc, path, docRoot)) return null;
 
-            // Redirect typing/IME inside a struck block (not a joined line) to the end of the preceding live block.
+            // A struck block occupies the gap between its live neighbors.
             const blockPath = findBlockAncestorPath(curDoc, path, docRoot);
             const curBlock = getNodeAtDoc(curDoc, blockPath, docRoot);
             if (
@@ -3525,6 +3770,22 @@ export function createAuthoredCapability(
                   return pt;
                 }
               }
+              const nextPath = findNearestLiveBlockAfter(
+                curDoc,
+                blockPath,
+                docRoot
+              );
+              const start =
+                nextPath && findFirstTextPoint(curDoc, nextPath, docRoot);
+              if (start) {
+                return applyInlineInsert(
+                  start.path,
+                  start.offset,
+                  text,
+                  docRoot,
+                  proposing
+                );
+              }
               const blockParentPath = blockPath.slice(0, -1);
               const blockIdx = blockPath.at(-1) ?? 0;
               if (proposing) allowInternalInlineAuthored = true;
@@ -3542,6 +3803,7 @@ export function createAuthoredCapability(
                   }
                 : { ...leafProps, text }) as unknown as TextNode;
               const newPara: ElementNode = {
+                ...(proposing ? { authored: [makeInlineMark('insert')] } : {}),
                 children: [insLeaf],
                 type: 'paragraph',
               };
@@ -3599,7 +3861,6 @@ export function createAuthoredCapability(
             const actor = currentAuthorId();
             const struck = isStruckNode(leaf);
 
-            // Never inherit review marks (such as another author's [delete:bob]) from storedMarks or leaf.
             const activeStored = readActiveStoredMarks();
             const hasStored = activeStored !== null;
             let baseProps: Record<string, unknown> = hasStored
@@ -3634,59 +3895,30 @@ export function createAuthoredCapability(
 
             if (proposing) allowInternalInlineAuthored = true;
 
-            const otherInserts =
-              proposing && !struck
-                ? getAuthoredEntries(leaf).filter(
-                    (m) => m.kind === 'insert' && getMarkAuthor(m) !== actor
-                  )
-                : [];
-
-            const makeInsertedLeaf = (str: string): TextNode =>
+            const makeInsertedLeaf = (
+              outerInsertions: ReadonlyArray<Record<string, unknown>> = []
+            ): TextNode =>
               proposing
                 ? {
                     ...baseProps,
-                    authored: [
-                      ...otherInserts.map((m) => cloneValue(m)),
-                      makeInlineMark('insert'),
-                    ],
-                    text: str,
+                    authored: [...outerInsertions, makeInlineMark('insert')],
+                    text,
                   }
-                : { ...baseProps, text: str };
+                : { ...baseProps, text };
 
             const isOwnExtensibleInsertLeaf = (node: TextNode): boolean => {
               const entries = getAuthoredEntries(node);
               if (entries.length === 0) return false;
-              if (!entries.every((m) => m.kind === 'insert')) return false;
-              if (!entries.some((m) => getMarkAuthor(m) === actor)) {
-                return false;
-              }
-              const ownEntries = entries.filter(
-                (m) => getMarkAuthor(m) === actor
-              );
-              if (
-                ownEntries.some((m) => {
-                  if (
-                    txProposeGroupId &&
-                    getMarkChangeId(m) !== txProposeGroupId
-                  ) {
-                    return true;
-                  }
-                  const existingData = isPlainRecord(m.data)
-                    ? m.data
-                    : undefined;
-                  return !sameValue(existingData, txProposeData);
-                })
-              ) {
-                return false;
-              }
-              const sibOthers = entries.filter(
-                (m) => getMarkAuthor(m) !== actor
-              );
-              if (sibOthers.length !== otherInserts.length) return false;
-              return sibOthers.every(
-                (m, i) =>
-                  getMarkAuthor(m) === getMarkAuthor(otherInserts[i]) &&
-                  getMarkChangeId(m) === getMarkChangeId(otherInserts[i])
+              return entries.every(
+                (m) =>
+                  m.kind === 'insert' &&
+                  getMarkAuthor(m) === actor &&
+                  (!txProposeGroupId ||
+                    getMarkChangeId(m) === txProposeGroupId) &&
+                  sameValue(
+                    isPlainRecord(m.data) ? m.data : undefined,
+                    txProposeData
+                  )
               );
             };
 
@@ -3713,7 +3945,7 @@ export function createAuthoredCapability(
               origInsertNodes(
                 parentPath,
                 afterIdx,
-                [makeInsertedLeaf(text)],
+                [makeInsertedLeaf()],
                 docRoot
               );
               return { offset: text.length, path: [...parentPath, afterIdx] };
@@ -3745,7 +3977,7 @@ export function createAuthoredCapability(
               origInsertNodes(
                 parentPath,
                 beforeIdx,
-                [makeInsertedLeaf(text)],
+                [makeInsertedLeaf()],
                 docRoot
               );
               return { offset: text.length, path: [...parentPath, beforeIdx] };
@@ -3763,22 +3995,12 @@ export function createAuthoredCapability(
                 redirectedSelection = makeCollapsedTextSel(pt, docRoot);
                 return pt;
               }
-              const rightText = leaf.text.slice(clampedOff);
-              origDeleteText(
-                resolvedPath,
-                clampedOff,
-                rightText.length,
-                docRoot
-              );
-              const rightLeaf = {
-                ...cloneValue(leaf),
-                text: rightText,
-              } as unknown as TextNode;
+              origSplitLeaf(resolvedPath, clampedOff, docRoot);
               if (proposing) txEagerSplitParents.add(parentSplitKey);
               origInsertNodes(
                 parentPath,
                 leafIdx + 1,
-                [makeInsertedLeaf(text), rightLeaf],
+                [makeInsertedLeaf()],
                 docRoot
               );
               const pt: Point = {
@@ -3834,7 +4056,7 @@ export function createAuthoredCapability(
                 origInsertNodes(
                   parentPath,
                   leafIdx + 1,
-                  [makeInsertedLeaf(text), rightLeaf],
+                  [makeInsertedLeaf(), rightLeaf],
                   docRoot
                 );
                 const pt: Point = {
@@ -3899,17 +4121,15 @@ export function createAuthoredCapability(
               redirectedSelection = makeCollapsedTextSel(pt, docRoot);
               return pt;
             }
-            const rightText = leaf.text.slice(clampedOff);
-            origDeleteText(resolvedPath, clampedOff, rightText.length, docRoot);
-            const rightLeaf = {
-              ...cloneValue(leaf),
-              text: rightText,
-            } as unknown as TextNode;
+            origSplitLeaf(resolvedPath, clampedOff, docRoot);
             txEagerSplitParents.add(parentSplitKey);
+            const outerInsertions = getAuthoredEntries(leaf).filter(
+              (mark) => mark.kind === 'insert'
+            );
             origInsertNodes(
               parentPath,
               leafIdx + 1,
-              [makeInsertedLeaf(text), rightLeaf],
+              [makeInsertedLeaf(outerInsertions)],
               docRoot
             );
             const pt: Point = {
@@ -4107,90 +4327,38 @@ export function createAuthoredCapability(
               return pt;
             }
 
-            const existingMarks = getAuthoredEntries(leaf);
+            // Split in place so the proposal never removes and reinserts unchanged text.
+            const hasSuffix = end < leaf.text.length;
+            if (hasSuffix) origSplitLeaf(path, end, docRoot);
+            if (start > 0) origSplitLeaf(path, start, docRoot);
+            const struckIndex = start > 0 ? leafIdx + 1 : leafIdx;
+            const struckEnd = {
+              offset: deletedText.length,
+              path: [...parentPath, struckIndex],
+            };
             const deleteMark = makeInlineMark('delete', undefined, forcedId);
-            const struckLeaf = {
-              ...nonReviewLeafProps(leaf),
-              authored: [...existingMarks, deleteMark],
-              text: deletedText,
-            } as unknown as TextNode;
-
-            // 5. Entire leaf deleted: mark in place.
-            if (start === 0 && end === leaf.text.length) {
-              origSetNodeProps(
-                path,
-                { authored: [...existingMarks, deleteMark] },
-                docRoot
-              );
-              recordInlineDeleteRedirect(path, start, docRoot, {
-                offset: end,
-                path,
-              });
-              const pt: Point = preferForward
-                ? { offset: end, path }
-                : prevSib && isTextNode(prevSib)
-                  ? {
-                      offset: prevSib.text.length,
-                      path: [...parentPath, leafIdx - 1],
-                    }
-                  : { offset: 0, path };
-              redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-              return pt;
-            }
-
-            // 6. Suffix deleted: shrink leaf and insert struck leaf after.
-            if (end === leaf.text.length) {
-              origDeleteText(path, start, delLen, docRoot);
-              origInsertNodes(parentPath, leafIdx + 1, [struckLeaf], docRoot);
-              recordInlineDeleteRedirect(path, start, docRoot, {
-                offset: deletedText.length,
-                path: [...parentPath, leafIdx + 1],
-              });
-              const pt: Point = preferForward
-                ? {
-                    offset: deletedText.length,
-                    path: [...parentPath, leafIdx + 1],
-                  }
-                : { offset: start, path };
-              redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-              return pt;
-            }
-
-            // 7. Prefix deleted: shrink leaf and insert struck leaf before.
-            if (start === 0) {
-              origDeleteText(path, 0, delLen, docRoot);
-              origInsertNodes(parentPath, leafIdx, [struckLeaf], docRoot);
-              recordInlineDeleteRedirect(path, start, docRoot, {
-                offset: deletedText.length,
-                path,
-              });
-              const pt: Point = preferForward
-                ? { offset: 0, path: [...parentPath, leafIdx + 1] }
-                : { offset: 0, path };
-              redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-              return pt;
-            }
-
-            // 8. Middle slice deleted: split into [left, struck, right].
-            const rightText = leaf.text.slice(end);
-            origDeleteText(path, start, leaf.text.length - start, docRoot);
-            const rightLeaf = {
-              ...cloneValue(leaf),
-              text: rightText,
-            } as unknown as TextNode;
-            origInsertNodes(
-              parentPath,
-              leafIdx + 1,
-              [struckLeaf, rightLeaf],
+            origSetNodeProps(
+              struckEnd.path,
+              { authored: [...getAuthoredEntries(leaf), deleteMark] },
               docRoot
             );
-            recordInlineDeleteRedirect(path, start, docRoot, {
-              offset: deletedText.length,
-              path: [...parentPath, leafIdx + 1],
-            });
-            const pt: Point = preferForward
-              ? { offset: 0, path: [...parentPath, leafIdx + 2] }
-              : { offset: start, path };
+            recordInlineDeleteRedirect(path, start, docRoot, struckEnd);
+            let pt: Point = { offset: start, path };
+            if (preferForward) {
+              pt = hasSuffix
+                ? { offset: 0, path: [...parentPath, struckIndex + 1] }
+                : struckEnd;
+            } else if (
+              start === 0 &&
+              !hasSuffix &&
+              prevSib &&
+              isTextNode(prevSib)
+            ) {
+              pt = {
+                offset: prevSib.text.length,
+                path: [...parentPath, leafIdx - 1],
+              };
+            }
             redirectedSelection = makeCollapsedTextSel(pt, docRoot);
             return pt;
           };
@@ -4568,12 +4736,17 @@ export function createAuthoredCapability(
             }
 
             if (newBlock && isElementNode(newBlock)) {
-              // If splitting at the end of a struck leaf created an empty trailing leaf carrying inherited review marks, strip those review marks.
+              // Keep the author's insertion mark on an empty continuation of their own suggestion.
               if (
                 newBlock.children.length === 1 &&
                 isTextNode(newBlock.children[0]) &&
                 newBlock.children[0].text.length === 0 &&
-                getAuthoredEntries(newBlock.children[0]).length > 0
+                getAuthoredEntries(newBlock.children[0]).length > 0 &&
+                !getAuthoredEntries(newBlock.children[0]).some(
+                  (m) =>
+                    m.kind === 'insert' &&
+                    getMarkAuthor(m) === resolveAuthorId()
+                )
               ) {
                 origSetNodeProps(
                   [...newBlockPath, 0],
@@ -4583,7 +4756,16 @@ export function createAuthoredCapability(
               }
               const keptMarks = getAuthoredEntries(newBlock).filter(
                 (m) =>
-                  m.kind !== 'split' && m.kind !== 'join' && m.kind !== 'end'
+                  m.kind !== 'split' &&
+                  m.kind !== 'join' &&
+                  m.kind !== 'end' &&
+                  !(
+                    (m.kind === 'format' || m.kind === 'update') &&
+                    typeof m.key === 'string' &&
+                    blockNode &&
+                    Object.hasOwn(blockNode, m.key) &&
+                    !Object.hasOwn(newBlock, m.key)
+                  )
               );
               origSetNodeProps(
                 newBlockPath,
@@ -4872,8 +5054,20 @@ export function createAuthoredCapability(
                 prevPath,
                 docRoot
               );
-              origSetNodeProps(path, { authored: undefined }, docRoot);
-              origJoinNodes(path, docRoot);
+              const onlyChild = block.children[0];
+              if (
+                block.children.length === 1 &&
+                isTextNode(onlyChild) &&
+                onlyChild.text === '' &&
+                getAuthoredEntries(onlyChild).some(
+                  (m) => m.kind === 'insert' && getMarkAuthor(m) === actor
+                )
+              ) {
+                origRemoveNodes(parentPath, blockIdx, 1, docRoot);
+              } else {
+                origSetNodeProps(path, { authored: undefined }, docRoot);
+                origJoinNodes(path, docRoot);
+              }
               if (endPrev) {
                 redirectedSelection = makeCollapsedTextSel(endPrev, docRoot);
               }
@@ -5018,14 +5212,14 @@ export function createAuthoredCapability(
 
             if (!hasAuthoredKind(block, 'join')) {
               const existing = getAuthoredEntries(block);
-              const joinKey = mintBoundaryKey();
+              const groupId = forcedId ?? getTxSharedDeleteId();
               origSetNodeProps(
                 path,
                 {
                   authored: [
                     ...existing,
-                    makeInlineMark('join', undefined, forcedId, {
-                      key: joinKey,
+                    makeInlineMark('join', undefined, groupId, {
+                      key: mintBoundaryKey(),
                     }),
                   ],
                 },
@@ -5109,7 +5303,21 @@ export function createAuthoredCapability(
                 if (!cand || !isElementNode(cand)) continue;
                 if (isTableElement(cand)) {
                   const pending = getTableGridPending(cand, ignoreIds);
-                  if (pending.hasStruckTable) {
+                  if (
+                    spanStartTop !== spanEndTop &&
+                    !pending.hasStruckTable &&
+                    (pending.hasPendingColumn ||
+                      pending.hasPendingRow ||
+                      pending.hasPendingSpan ||
+                      pending.hasPendingColumnWidths)
+                  ) {
+                    emitGridRefusal(GRID_PENDING_MESSAGE);
+                    return start;
+                  }
+                  if (
+                    pending.hasStruckTable &&
+                    (bi === spanStartTop || bi === spanEndTop)
+                  ) {
                     emitGridRefusal(GRID_DELETED_MESSAGE);
                     return start;
                   }
@@ -5218,7 +5426,12 @@ export function createAuthoredCapability(
             if (isSelectAll) {
               allowInternalInlineAuthored = true;
               for (let bi = rootNodes.length - 1; bi >= 0; bi -= 1) {
-                if (!isTargetLocked([bi], docRoot)) {
+                if (
+                  !isTargetLocked([bi], docRoot) &&
+                  !(
+                    isTableElement(rootNodes[bi]) && isStruckNode(rootNodes[bi])
+                  )
+                ) {
                   markSubtreeDeleted([bi], docRoot, rangeId);
                 }
               }
@@ -5366,6 +5579,10 @@ export function createAuthoredCapability(
                 start.offset === 0 &&
                 startFirstLeaf !== null &&
                 pathEquals(start.path, startFirstLeaf) &&
+                !hasAuthoredKind(
+                  getNodeAtDoc(curDocBefore, endBlockPath, docRoot),
+                  'join'
+                ) &&
                 !isTargetLocked(startBlockPath, docRoot)
               ) {
                 const startBlock = getNodeAtDoc(
@@ -5412,6 +5629,8 @@ export function createAuthoredCapability(
               );
               if (
                 !startBlockMarkedDeleted &&
+                !startTableAnc.cellPath &&
+                !endTableAnc.cellPath &&
                 endBlock &&
                 isElementNode(endBlock) &&
                 !hasAuthoredKind(endBlock, 'join') &&
@@ -5437,7 +5656,8 @@ export function createAuthoredCapability(
           };
 
           const tryConsumeInitialSelectAll = (
-            docRoot: string | undefined
+            docRoot: string | undefined,
+            editing = false
           ): boolean => {
             if (txSelectAllConsumed) return true;
             if (tx.steps.length > 0) return false;
@@ -5476,6 +5696,39 @@ export function createAuthoredCapability(
             ) {
               return false;
             }
+            if (editing) {
+              if (
+                !rootNodes.some(
+                  (node) => isTableElement(node) && isStruckNode(node)
+                )
+              ) {
+                return false;
+              }
+              for (let i = rootNodes.length - 1; i >= 0; i--) {
+                const node = rootNodes[i];
+                if (
+                  !(isTableElement(node) && isStruckNode(node)) &&
+                  !isTargetLocked([i], docRoot)
+                ) {
+                  origRemoveNodes([], i, 1, docRoot);
+                }
+              }
+              const index = getSiblingsAtParent(
+                tx.getValue(),
+                [],
+                docRoot
+              ).length;
+              origInsertNodes(
+                [],
+                index,
+                [{ type: 'paragraph', children: [{ text: '' }] }],
+                docRoot
+              );
+              origSetSelection(
+                makeCollapsedTextSel({ path: [index, 0], offset: 0 }, docRoot)
+              );
+              return true;
+            }
             const nextPt = applyInlineRangeDelete(start, end, docRoot);
             txSelectAllConsumed = true;
             txSelectAllInsertPt = nextPt;
@@ -5509,6 +5762,18 @@ export function createAuthoredCapability(
 
             // Check table / container-around-table refusals before mutating.
             if (
+              getSiblingsAtParent(docBefore, parentPath, docRoot)
+                .slice(index, index + count)
+                .some(
+                  (node) =>
+                    isElementNode(node) &&
+                    node.children.some(containsTableElement)
+                )
+            ) {
+              emitGridRefusal(GRID_CONTAINER_MESSAGE);
+              return;
+            }
+            if (
               txCellSpanExpanded &&
               parentBefore &&
               (isTableElement(parentBefore) || isTableRowElement(parentBefore))
@@ -5526,11 +5791,17 @@ export function createAuthoredCapability(
                 hasAuthoredKind(targetRow, 'insert') &&
                 hasOtherAuthorMarksInSubtree(targetRow, actor, ignoreIds);
               if (
+                parentBefore.children
+                  .slice(index, index + count)
+                  .some(isStruckNode)
+              ) {
+                emitGridRefusal(GRID_DELETED_MESSAGE);
+                return;
+              }
+              if (
                 ownInsertedRowWithOther ||
-                pending.hasPendingColumn ||
-                pending.hasPendingColumnWidths ||
-                pending.hasPendingRow ||
-                pending.hasPendingSpan
+                pending.hasPendingSpan ||
+                (pending.hasPendingColumnWidths && !pending.hasStruckCell)
               ) {
                 emitGridRefusal(GRID_PENDING_MESSAGE);
                 return;
@@ -5540,6 +5811,17 @@ export function createAuthoredCapability(
               const tablePath = parentPath.slice(0, -1);
               const tableNode = getNodeAtDoc(docBefore, tablePath, docRoot);
               if (tableNode && isTableElement(tableNode)) {
+                const cell = parentBefore.children[index];
+                if (
+                  getSingleInlineAuthor(cell, 'insert') === actor &&
+                  !hasOtherAuthorMarksInSubtree(cell, actor)
+                ) {
+                  const id = getMarkChangeId(getAuthoredEntries(cell)[0]);
+                  if (id && !hasAuthoredKind(tableNode, 'insert')) {
+                    withdrawingColumn = id;
+                    ignoreIds.add(id);
+                  }
+                }
                 const pending = getTableGridPending(tableNode, ignoreIds);
                 if (
                   pending.hasStruckRow &&
@@ -5570,6 +5852,15 @@ export function createAuthoredCapability(
                 if (cand && isElementNode(cand)) {
                   if (isTableElement(cand)) {
                     const pending = getTableGridPending(cand, ignoreIds);
+                    if (
+                      pending.hasPendingRow ||
+                      pending.hasPendingColumn ||
+                      pending.hasPendingColumnWidths ||
+                      pending.hasPendingSpan
+                    ) {
+                      emitGridRefusal(GRID_PENDING_MESSAGE);
+                      return;
+                    }
                     if (pending.hasStruckTable) {
                       emitGridRefusal(GRID_DELETED_MESSAGE);
                       return;
@@ -5627,14 +5918,14 @@ export function createAuthoredCapability(
                 (isElementNode(curNode) &&
                   !isVoidElementLike(getHostEditor(), curNode))
               ) {
-                const requiredPrefixLen =
-                  getHostEditor()?.kit.schema.rootConstraint?.prefix.length ??
-                  0;
-                const isRequiredPrefixBlock =
-                  parentPath.length === 0 &&
-                  docRoot === undefined &&
-                  targetIdx < requiredPrefixLen;
-                if (isRequiredPrefixBlock) {
+                const schema = getHostEditor()?.kit.schema;
+                const prefix =
+                  parent && isElementNode(parent)
+                    ? schema?.element(parent.type)?.contentPrefix
+                    : docRoot === undefined
+                      ? schema?.rootConstraint?.prefix
+                      : undefined;
+                if (targetIdx < (prefix?.length ?? 0)) {
                   for (let ci = curNode.children.length - 1; ci >= 0; ci -= 1) {
                     markSubtreeDeleted(
                       [...targetPath, ci],
@@ -5779,6 +6070,7 @@ export function createAuthoredCapability(
             // while keeping live columnWidths intact so DOM column widths stay aligned while pending.
             if (
               !txTableWidthUpdated &&
+              !withdrawingColumn &&
               parentBefore &&
               isTableRowElement(parentBefore) &&
               count === 1
@@ -5974,9 +6266,49 @@ export function createAuthoredCapability(
             }
 
             // Check table structural refusals for Insert row / Insert column.
+            if (
+              nodes.some(
+                (n) => isElementNode(n) && n.children.some(containsTableElement)
+              )
+            ) {
+              emitGridRefusal(GRID_CONTAINER_MESSAGE);
+              return;
+            }
+            if (
+              (isTableElement(parentBefore) ||
+                isTableRowElement(parentBefore)) &&
+              !txSharedChangeId &&
+              !txProposeGroupId
+            ) {
+              const prior = parentBefore.children[index - 1];
+              const owner = isTableRowElement(parentBefore)
+                ? getNodeAtDoc(docBefore, parentPath.slice(0, -1), docRoot)
+                : parentBefore;
+              if (
+                isTableElement(owner) &&
+                !hasAuthoredKind(owner, 'insert') &&
+                (!isTableRowElement(parentBefore) ||
+                  (!hasAuthoredKind(parentBefore, 'insert') &&
+                    !Array.isArray(owner.columnWidths))) &&
+                getSingleInlineAuthor(prior, 'insert') === currentAuthorId()
+              ) {
+                txSharedChangeId = getMarkChangeId(
+                  getAuthoredEntries(prior)[0]
+                );
+                if (txSharedChangeId) ignoreIds.add(txSharedChangeId);
+              }
+            }
             if (parentBefore && isTableElement(parentBefore)) {
               const pending = getTableGridPending(parentBefore, ignoreIds);
-              if (pending.hasStruckTable) {
+              if (
+                pending.hasStruckTable ||
+                (txInitialSel?.kind === 'text' &&
+                  checkInsideStruckTable(
+                    docBefore,
+                    txInitialSel.anchor.path,
+                    docRoot
+                  ))
+              ) {
                 emitGridRefusal(GRID_DELETED_MESSAGE);
                 return;
               }
@@ -6047,60 +6379,6 @@ export function createAuthoredCapability(
               shouldMarkElements
             );
             origInsertNodes(parentPath, targetIdx, tagged, docRoot);
-
-            // On column insertion of a resized table, expand columnWidths once per tx and record format mark.
-            if (
-              !txTableWidthUpdated &&
-              parentBefore &&
-              isTableRowElement(parentBefore) &&
-              nodes.length === 1
-            ) {
-              const tablePath = parentPath.slice(0, -1);
-              const liveTable = getNodeAtDoc(tx.getValue(), tablePath, docRoot);
-              if (
-                liveTable &&
-                isTableElement(liveTable) &&
-                Array.isArray(liveTable.columnWidths) &&
-                liveTable.columnWidths.length > 0
-              ) {
-                txTableWidthUpdated = true;
-                const oldWidths = cloneValue(
-                  liveTable.columnWidths as readonly number[]
-                );
-                const clampedCol = Math.max(
-                  0,
-                  Math.min(targetIdx, oldWidths.length)
-                );
-                const neighborW =
-                  oldWidths[Math.min(clampedCol, oldWidths.length - 1)] ?? 120;
-                const nextWidths = [
-                  ...oldWidths.slice(0, clampedCol),
-                  neighborW,
-                  ...oldWidths.slice(clampedCol),
-                ];
-                const existingTableMarks = getAuthoredEntries(liveTable);
-                origSetNodeProps(
-                  tablePath,
-                  {
-                    authored: [
-                      ...existingTableMarks,
-                      makeInlineMark(
-                        'format',
-                        { columnWidths: oldWidths },
-                        sharedInsId,
-                        {
-                          before: oldWidths,
-                          key: 'columnWidths',
-                          write: { kind: 'set', value: nextWidths },
-                        }
-                      ),
-                    ],
-                    columnWidths: nextWidths,
-                  },
-                  docRoot
-                );
-              }
-            }
           };
 
           const buildFormatPropMarks = (
@@ -6173,6 +6451,9 @@ export function createAuthoredCapability(
                 }
                 existing[ownIdx] = {
                   ...ownMark,
+                  ...(isTableRowElement(curNode) && k === 'height'
+                    ? { change: sharedId }
+                    : {}),
                   write:
                     nextNorm === undefined
                       ? { kind: 'unset' }
@@ -6194,15 +6475,20 @@ export function createAuthoredCapability(
               }
 
               existing.push(
-                makeInlineMark('format', { [k]: prevNorm }, sharedId, {
-                  ...(priorFormatId ? { after: priorFormatId } : {}),
-                  before: prevNorm,
-                  key: k,
-                  write:
-                    nextNorm === undefined
-                      ? { kind: 'unset' }
-                      : { kind: 'set', value: cloneValue(nextNorm) },
-                })
+                makeInlineMark(
+                  'format',
+                  prevNorm === undefined ? undefined : { [k]: prevNorm },
+                  sharedId,
+                  {
+                    ...(priorFormatId ? { after: priorFormatId } : {}),
+                    ...(prevNorm === undefined ? {} : { before: prevNorm }),
+                    key: k,
+                    write:
+                      nextNorm === undefined
+                        ? { kind: 'unset' }
+                        : { kind: 'set', value: cloneValue(nextNorm) },
+                  }
+                )
               );
             }
 
@@ -6239,6 +6525,7 @@ export function createAuthoredCapability(
               fmtId
             );
             if (!changed) return;
+            redirectedSelection = null;
             allowInternalInlineAuthored = true;
             origSetLeafMarks(
               path,
@@ -6571,14 +6858,10 @@ export function createAuthoredCapability(
               return true;
             }
             if (!hasAuthoredKind(target, 'unwrap')) {
-              const unwrapId = txProposeGroupId ?? makeSugId();
               origSetNodeProps(
                 targetPath,
                 {
-                  authored: [
-                    ...entries,
-                    makeInlineMark('unwrap', undefined, unwrapId),
-                  ],
+                  authored: [...entries, makeInlineMark('unwrap')],
                 },
                 docRoot
               );
@@ -6626,6 +6909,8 @@ export function createAuthoredCapability(
               isElementNode(curNode) &&
               typeof props.type === 'string' &&
               props.type !== curNode.type &&
+              curNode.type !==
+                hostEditor?.kit.pluginsByKey.get('upload')?.elementType &&
               (isVoidElementLike(hostEditor, curNode) ||
                 hostEditor?.kit.schema.isVoid(props.type))
             ) {
@@ -6673,10 +6958,9 @@ export function createAuthoredCapability(
                 Object.hasOwn(props, 'colSizes'));
             if (touchesTableWidths) {
               if (txTableWidthUpdated) return;
-              const pending = getTableGridPending(
-                curNode,
-                getTxIgnoreGridIds()
-              );
+              const ignored = getTxIgnoreGridIds();
+              if (withdrawingColumn) ignored.add(withdrawingColumn);
+              const pending = getTableGridPending(curNode, ignored);
               if (pending.hasStruckTable) {
                 emitGridRefusal(GRID_DELETED_MESSAGE);
                 return;
@@ -6712,11 +6996,13 @@ export function createAuthoredCapability(
                   : 1;
               const colSpanValid =
                 !Object.hasOwn(props, 'colSpan') ||
+                (props.colSpan == null && curColSpan > 1) ||
                 (typeof props.colSpan === 'number' &&
                   Number.isSafeInteger(props.colSpan) &&
                   props.colSpan > curColSpan);
               const rowSpanValid =
                 !Object.hasOwn(props, 'rowSpan') ||
+                (props.rowSpan == null && curRowSpan > 1) ||
                 (typeof props.rowSpan === 'number' &&
                   Number.isSafeInteger(props.rowSpan) &&
                   props.rowSpan > curRowSpan);
@@ -6751,16 +7037,50 @@ export function createAuthoredCapability(
             }
 
             const actor = currentAuthorId();
+            if (
+              isElementNode(curNode) &&
+              curNode.type ===
+                hostEditor?.kit.pluginsByKey.get('field')?.elementType &&
+              propKeys.length === 1 &&
+              propKeys[0] === 'value'
+            ) {
+              const marks = getAuthoredEntries(curNode);
+              if (
+                marks.length &&
+                marks.every(
+                  (mark) =>
+                    mark.kind === 'insert' && getMarkAuthor(mark) === actor
+                )
+              ) {
+                allowInternalInlineAuthored = true;
+                origSetNodeProps(path, props, docRoot);
+                return;
+              }
+            }
             const fmtId =
               touchesTableWidths || touchesSpan
                 ? getTxSharedGridId()
                 : getTxSharedFormatId();
             const { changed, nextAuthored, nextProps } = buildFormatPropMarks(
               curNode,
-              props,
+              touchesTableWidths &&
+                'columnWidths' in props &&
+                'colSizes' in props
+                ? { columnWidths: props.columnWidths }
+                : props,
               actor,
               fmtId
             );
+            if (withdrawingColumn && touchesTableWidths) {
+              for (const mark of nextAuthored) {
+                if (
+                  getMarkChangeId(mark) === withdrawingColumn &&
+                  mark.key === 'columnWidths'
+                ) {
+                  mark.change = fmtId;
+                }
+              }
+            }
             if (!changed) return;
             allowInternalInlineAuthored = true;
             origSetNodeProps(
@@ -6785,20 +7105,33 @@ export function createAuthoredCapability(
             const curDoc = tx.getValue();
             const target = getNodeAtDoc(curDoc, from, docFromRoot);
             if (!target) return;
-            if (
-              isTableRowElement(target) ||
-              isTableCellElement(target) ||
-              isTableElement(target)
-            ) {
-              emitGridRefusal(GRID_UNSUPPORTED_MESSAGE);
-              return;
-            }
             const anc = findTableAncestors(curDoc, from, docFromRoot);
-            if (anc.table) {
+            const gridMove =
+              isTableRowElement(target) || isTableCellElement(target);
+            if (
+              gridMove &&
+              anc.table &&
+              docFromRoot === docToRoot &&
+              pathEquals(from.slice(0, -1), to.slice(0, -1))
+            ) {
+              const pending = getTableGridPending(
+                anc.table,
+                getTxIgnoreGridIds()
+              );
+              if (
+                pending.hasStruckTable ||
+                pending.hasPendingRow ||
+                pending.hasPendingColumn ||
+                pending.hasPendingSpan ||
+                pending.hasPendingColumnWidths
+              ) {
+                emitGridRefusal(GRID_PENDING_MESSAGE);
+                return;
+              }
+            } else if ((anc.table && !isTableElement(target)) || gridMove) {
               emitGridRefusal(GRID_UNSUPPORTED_MESSAGE);
               return;
-            }
-            if (to.length > 0) {
+            } else if (to.length > 0) {
               const toParent = to.slice(0, -1);
               if (toParent.length > 0) {
                 const toAnc = findTableAncestors(curDoc, toParent, docToRoot);
@@ -6818,7 +7151,9 @@ export function createAuthoredCapability(
             ) {
               return;
             }
-            const moveChangeId = txProposeGroupId ?? makeSugId();
+            const moveChangeId = gridMove
+              ? getTxSharedGridId()
+              : (txProposeGroupId ?? makeSugId());
             const moveId = `move_${state.nextSugId}`;
             state.nextSugId += 1;
             const cloned = cloneValue(target);
@@ -6826,7 +7161,15 @@ export function createAuthoredCapability(
               move: moveId,
             });
             allowInternalInlineAuthored = true;
-            markSubtreeDeleted(from, docFromRoot, moveChangeId, delMark);
+            if (gridMove) {
+              origSetNodeProps(
+                from,
+                { authored: [...getAuthoredEntries(target), delMark] },
+                docFromRoot
+              );
+            } else {
+              markSubtreeDeleted(from, docFromRoot, moveChangeId, delMark);
+            }
             const toParent = to.slice(0, -1);
             let toIndex = to.at(-1) ?? 0;
             if (
@@ -6851,15 +7194,98 @@ export function createAuthoredCapability(
                   ? parentAfter.children.length
                   : 0;
             const clampedIdx = Math.max(0, Math.min(toIndex, maxIdx));
-            const tagged = markPastedNodesInserted(
-              [cloned],
-              () =>
-                makeInlineMark('insert', undefined, moveChangeId, {
-                  move: moveId,
-                }),
-              true
-            );
+            const insertMark = () =>
+              makeInlineMark('insert', undefined, moveChangeId, {
+                move: moveId,
+              });
+            const tagged =
+              gridMove || isTableElement(cloned)
+                ? [
+                    {
+                      ...cloned,
+                      authored: [...getAuthoredEntries(cloned), insertMark()],
+                    },
+                  ]
+                : markPastedNodesInserted([cloned], insertMark, true);
             origInsertNodes(toParent, clampedIdx, tagged, docToRoot);
+          };
+
+          const backspaceAtReviewedBoundary = (
+            point: Point,
+            root: string | undefined,
+            proposing: boolean,
+            opts: Parameters<Transaction['text']['deleteBackward']>[0]
+          ): boolean => {
+            if (point.offset !== 0 || point.path.at(-1) !== 0) return false;
+            const doc = tx.getValue();
+            const path = point.path.slice(0, -1);
+            const parent = path.slice(0, -1);
+            const index = path.at(-1) ?? 0;
+            const siblings = getSiblingsAtParent(doc, parent, root);
+            const block = siblings[index];
+            if (
+              !block ||
+              !isElementNode(block) ||
+              isStruckNode(block) ||
+              isInlineElementNode(block) ||
+              isVoidElementLike(getHostEditor(), block)
+            ) {
+              return false;
+            }
+            let i = index - 1;
+            while (i >= 0 && isStruckNode(siblings[i])) i -= 1;
+            const previous = siblings[i];
+            if (!previous || !isElementNode(previous)) return false;
+            const previousPath = [...parent, i];
+            if (isVoidElementLike(getHostEditor(), previous)) {
+              if (i === index - 1) return false;
+              const deletion = isPlainRecord(opts) ? opts : {};
+              if (
+                (deletion.unit ?? 'character') === 'character' &&
+                (deletion.distance ?? 1) === 1 &&
+                tx.schema.getElementBehavior(previous.type).selectable
+              ) {
+                const end = tx.points.end(previousPath, root);
+                if (end) origSetSelection(makeCollapsedTextSel(end, root));
+              }
+              return true;
+            }
+            if (hasAuthoredKind(block, 'join')) {
+              const end = findLastNonStruckTextPoint(doc, previousPath, root);
+              if (!end || end.offset === 0) return true;
+              origSetSelection(makeCollapsedTextSel(end, root));
+              tx.text.deleteBackward(opts);
+              return true;
+            }
+            if (
+              !previous.children.length ||
+              !previous.children.every(
+                (child) => isTextNode(child) && isStruckNode(child)
+              )
+            ) {
+              return false;
+            }
+            if (
+              isTargetLocked(previousPath, root) ||
+              isTargetLocked(path, root)
+            ) {
+              return true;
+            }
+            if (proposing) {
+              applyInlineRemoveNodes(parent, i, 1, root);
+            } else {
+              // Keep the struck text recoverable without carrying over the empty block's type.
+              origRemoveNodes(parent, i, 1, root);
+              const kept = [...parent, index - 1];
+              origInsertNodes(kept, 0, previous.children, root);
+              origSetSelection(
+                makeCollapsedTextSel(
+                  { path: [...kept, previous.children.length], offset: 0 },
+                  root
+                )
+              );
+            }
+            return true;
           };
 
           const installSuggestInterception = (
@@ -6871,6 +7297,7 @@ export function createAuthoredCapability(
             }
             const noop = () => {};
             if (interceptionMode === 'none') {
+              countWork('command.baseline');
               overrideMethod('setSelection', (sel) => {
                 if (redirectedSelection !== null) {
                   const nextSel = redirectedSelection;
@@ -7212,6 +7639,16 @@ export function createAuthoredCapability(
                     return;
                   }
                   if (!inline) return;
+                  if (
+                    backspaceAtReviewedBoundary(
+                      curSel.anchor,
+                      selRoot,
+                      true,
+                      opts
+                    )
+                  ) {
+                    return;
+                  }
                   const anchorPath = curSel.anchor.path;
                   const leafParentPath = anchorPath.slice(0, -1);
                   const leafIdx = anchorPath.at(-1) ?? 0;
@@ -7633,7 +8070,10 @@ export function createAuthoredCapability(
                     }
                     const pt = resolvePointFromAt(opts.at, optRoot);
                     if (pt) {
+                      const savedSelection = redirectedSelection;
+                      const hasSelection = tx.selection() !== null;
                       doInsert(pt.path, pt.offset, pathOrText, pt.root);
+                      if (!hasSelection) redirectedSelection = savedSelection;
                       return;
                     }
                   }
@@ -7722,6 +8162,7 @@ export function createAuthoredCapability(
                     tx.setSelection(makeCollapsedTextSel(nextPt, docRoot));
                     return;
                   }
+                  if (curSel?.kind === 'text') return;
                   const firstPath = findFirstTextPath(rootNodes);
                   if (firstPath) {
                     doInsert(firstPath, 0, pathOrText, docRoot);
@@ -7795,6 +8236,29 @@ export function createAuthoredCapability(
                   const inline = isInlineReviewMode();
                   if (step.removed.length > 0) {
                     if (inline) {
+                      // An input rule can turn an author's pending prefix into block properties.
+                      if (
+                        !txSharedChangeId &&
+                        !txProposeGroupId &&
+                        step.offset === 0
+                      ) {
+                        const leaf = getNodeAtDoc(
+                          tx.getValue(),
+                          step.path,
+                          step.root
+                        );
+                        if (
+                          leaf &&
+                          isTextNode(leaf) &&
+                          leaf.text === step.removed &&
+                          getSingleInlineAuthor(leaf, 'insert') ===
+                            currentAuthorId()
+                        ) {
+                          txSharedChangeId = getMarkChangeId(
+                            getAuthoredEntries(leaf)[0]
+                          );
+                        }
+                      }
                       applyInlineDelete(
                         step.path,
                         step.offset,
@@ -7838,6 +8302,8 @@ export function createAuthoredCapability(
                 }
                 if (isLockPropOnlySetProps(step)) {
                   origPushStep(step);
+                } else if (step.kind === 'setProps' && isInlineReviewMode()) {
+                  applyInlineSetNodeProps(step.path, step.next, step.root);
                 }
               });
             }
@@ -7885,12 +8351,48 @@ export function createAuthoredCapability(
               overrideMethod('setStoredMarks', (marks) => {
                 applySanitizedSetStoredMarks(marks);
               });
-              overrideMethod('moveNode', (from, to, fromRoot) => {
-                applyInlineMoveNode(from, to, fromRoot);
-              });
+              overrideMethod('moveNode', applyInlineMoveNode);
               if (origNodes && typeof origNodes === 'object') {
                 overrideMethod('nodes', {
                   ...origNodes,
+                  replaceChildren: (nodes, opts) => {
+                    const table = Array.isArray(opts?.at)
+                      ? getNodeAtDoc(tx.getValue(), opts.at, opts.root)
+                      : null;
+                    if (isTableElement(table)) {
+                      const pending = getTableGridPending(
+                        table,
+                        getTxIgnoreGridIds()
+                      );
+                      if (
+                        pending.hasPendingRow ||
+                        pending.hasPendingColumn ||
+                        pending.hasPendingColumnWidths ||
+                        pending.hasPendingSpan
+                      ) {
+                        emitGridRefusal(GRID_PENDING_MESSAGE);
+                        return;
+                      }
+                      const count = opts?.count ?? table.children.length;
+                      const width = Math.max(
+                        ...table.children.map((row) =>
+                          isTableRowElement(row) ? row.children.length : 0
+                        )
+                      );
+                      if (
+                        nodes.length !== count ||
+                        nodes.some(
+                          (row) =>
+                            isTableRowElement(row) &&
+                            row.children.length > width
+                        )
+                      ) {
+                        emitGridRefusal(GRID_UNSUPPORTED_MESSAGE);
+                        return;
+                      }
+                    }
+                    origNodes.replaceChildren(nodes, opts);
+                  },
                   move: (opts?: {
                     readonly at?: Path;
                     readonly fromRoot?: string;
@@ -7976,6 +8478,34 @@ export function createAuthoredCapability(
                         return;
                       }
                     }
+                    if (
+                      !opts?.at &&
+                      tryConsumeInitialSelectAll(selRoot) &&
+                      txSelectAllInsertPt
+                    ) {
+                      const first = getNodeAtDoc(curDoc, [0], selRoot);
+                      if (
+                        first &&
+                        isElementNode(first) &&
+                        first.type === 'paragraph'
+                      ) {
+                        const {
+                          authored: _marks,
+                          children: _children,
+                          id: _id,
+                          ...props
+                        } = first;
+                        origSetNodeProps(
+                          txSelectAllInsertPt.path.slice(0, -1),
+                          props,
+                          selRoot
+                        );
+                      }
+                      origSetSelection(
+                        makeCollapsedTextSel(txSelectAllInsertPt, selRoot)
+                      );
+                      redirectedSelection = null;
+                    }
                     (origBreak.insert as (o?: unknown) => void)(opts);
                   },
                 });
@@ -8019,6 +8549,25 @@ export function createAuthoredCapability(
           };
 
           const installEditingReviewInterception = () => {
+            countWork('command.baseline');
+            if (origSlice) {
+              overrideMethod('slice', {
+                ...origSlice,
+                delete: (opts) => {
+                  if (
+                    !opts?.at &&
+                    txInitialSel?.kind === 'text' &&
+                    tryConsumeInitialSelectAll(
+                      normalizeRoot(txInitialSel.root),
+                      true
+                    )
+                  ) {
+                    return;
+                  }
+                  origSlice.delete(opts);
+                },
+              });
+            }
             overrideMethod('setSelection', (sel) => {
               if (redirectedSelection !== null) {
                 const nextSel = redirectedSelection;
@@ -8032,6 +8581,10 @@ export function createAuthoredCapability(
               applySanitizedSetStoredMarks(marks);
             });
             overrideMethod('insertText', (path, offset, text, root) => {
+              if (typeof path === 'string') {
+                origInsertText(path, offset, text, root);
+                return;
+              }
               const docRoot = normalizeRoot(root);
               const curDoc = tx.getValue();
               if (checkInsideStruckTable(curDoc, path, docRoot)) return;
@@ -8111,6 +8664,20 @@ export function createAuthoredCapability(
                 !hasAuthoredKind(blockNode, 'join')
               ) {
                 applyStruckBlockEnter(blockPath, docRoot, false);
+                return;
+              }
+              if (
+                isPaste &&
+                target &&
+                isTextNode(target) &&
+                isStruckNode(target)
+              ) {
+                origSplitNode(
+                  blockPath,
+                  (path.at(-1) ?? 0) + 1,
+                  props,
+                  docRoot
+                );
                 return;
               }
               origSplitNode(path, position, props, docRoot);
@@ -8353,6 +8920,16 @@ export function createAuthoredCapability(
                       );
                       const parentPath = curSel.anchor.path.slice(0, -1);
                       const leafIdx = curSel.anchor.path.at(-1) ?? 0;
+                      if (
+                        backspaceAtReviewedBoundary(
+                          curSel.anchor,
+                          selRoot,
+                          false,
+                          opts
+                        )
+                      ) {
+                        return;
+                      }
                       // Inside a struck leaf or right after a struck leaf: remove nearest preceding live char.
                       const prevSib =
                         leafIdx > 0
@@ -8674,6 +9251,38 @@ export function createAuthoredCapability(
                       const isCollapsed =
                         pathEquals(curSel.anchor.path, curSel.focus.path) &&
                         curSel.anchor.offset === curSel.focus.offset;
+                      // Replacing a complete leaf must not inherit the adjacent deletion.
+                      if (
+                        !isCollapsed &&
+                        leaf &&
+                        isTextNode(leaf) &&
+                        !isStruckNode(leaf) &&
+                        pathEquals(curSel.anchor.path, curSel.focus.path) &&
+                        Math.min(curSel.anchor.offset, curSel.focus.offset) ===
+                          0 &&
+                        Math.max(curSel.anchor.offset, curSel.focus.offset) ===
+                          leaf.text.length &&
+                        curBlock &&
+                        isElementNode(curBlock) &&
+                        !isStruckNode(curBlock) &&
+                        isStruckNode(
+                          curBlock.children[
+                            (curSel.anchor.path.at(-1) ?? 0) + 1
+                          ]
+                        ) &&
+                        readActiveStoredMarks() === null
+                      ) {
+                        const { path } = curSel.anchor;
+                        origDeleteText(path, 0, leaf.text.length, selRoot);
+                        origInsertText(path, 0, pathOrText, selRoot);
+                        origSetSelection(
+                          makeCollapsedTextSel(
+                            { path, offset: pathOrText.length },
+                            selRoot
+                          )
+                        );
+                        return;
+                      }
                       if (
                         isCollapsed &&
                         ((curBlock &&
@@ -8769,14 +9378,12 @@ export function createAuthoredCapability(
             overrideMethod('insertNodes', (parentPath, index, nodes, root) => {
               const docRoot = normalizeRoot(root);
               let targetIdx = index;
-              let adjustedForStruck = false;
               if (
                 suppressedSplitForPaste &&
                 pathEquals(suppressedSplitForPaste.parentPath, parentPath)
               ) {
                 targetIdx = suppressedSplitForPaste.leafIdx + 1;
                 suppressedSplitForPaste = null;
-                adjustedForStruck = true;
               }
               const cleaned = isPaste
                 ? nodes.map((n) => stripReviewMarksFromNode(n))
@@ -8793,12 +9400,7 @@ export function createAuthoredCapability(
                   docRoot,
                   endPt
                 );
-                if (
-                  mergedPt &&
-                  (adjustedForStruck ||
-                    !pathEquals(mergedPt.path, endPt.path) ||
-                    mergedPt.offset !== endPt.offset)
-                ) {
+                if (mergedPt) {
                   redirectedSelection = makeCollapsedTextSel(mergedPt, docRoot);
                 }
               }
@@ -8848,13 +9450,13 @@ export function createAuthoredCapability(
             };
             const resolvedId =
               explicit ??
-              (origAuthoredPropose
+              (origAuthoredPropose && !options.createChangeId
                 ? String(origAuthoredPropose(proposeOpts))
                 : makeSugId(proposeOpts.authorId));
-            if (origAuthoredPropose && explicit) {
+            if (origAuthoredPropose && (explicit || options.createChangeId)) {
               origAuthoredPropose({
                 ...proposeOpts,
-                id: explicit,
+                id: resolvedId,
               });
             }
             txProposeActive = true;
@@ -8888,6 +9490,49 @@ export function createAuthoredCapability(
           if (tx.authored && typeof tx.authored === 'object') {
             tx.authored = {
               ...tx.authored,
+              decide: (
+                id: string | AuthoredDecision,
+                action?: 'accept' | 'reject'
+              ): AuthoredResult | undefined => {
+                const editor = getHostEditor();
+                if (!editor) return { ids: [], status: 'invalid' };
+                if (typeof id === 'object') {
+                  return editor.plugin(AuthoredPlugin).commands.decide(id);
+                }
+                if (action !== 'accept' && action !== 'reject') {
+                  return { ids: [], status: 'invalid' };
+                }
+                const plugin = editor.plugin(AuthoredPlugin);
+                const change = plugin.api.change(id);
+                if (!change) return { ids: [], status: 'unchanged' };
+                const result = plugin.commands.decide({
+                  action,
+                  changes: [change],
+                });
+                if (result?.status !== 'applied') return result;
+                const key = JSON.stringify([id, change.createdAt]);
+                const events = tx.getValue().records?.['authored-events'];
+                if (events?.[key]) return result;
+                let clock = 1;
+                for (const event of Object.values(events ?? {})) {
+                  if (
+                    typeof event.lamport === 'number' &&
+                    Number.isSafeInteger(event.lamport)
+                  ) {
+                    clock = Math.max(clock, event.lamport + 1);
+                  }
+                }
+                origSetRecord('authored-events', key, {
+                  author: change.authorId,
+                  clock,
+                  id: key,
+                  lamport: clock,
+                  member: { at: change.createdAt, change: id },
+                  scope: 'doc',
+                  vv: { doc: clock },
+                });
+                return result;
+              },
               propose: activatePropose,
             };
           }
@@ -9508,11 +10153,11 @@ function computeAuthoredReview(
         ) {
           if (Object.hasOwn(entry, 'before')) {
             accepted[entry.key] = cloneValue(entry.before);
-          } else if (
-            isPlainRecord(entry.prev) &&
-            Object.hasOwn(entry.prev, entry.key)
-          ) {
-            accepted[entry.key] = cloneValue(entry.prev[entry.key]);
+          } else {
+            accepted[entry.key] =
+              isPlainRecord(entry.prev) && Object.hasOwn(entry.prev, entry.key)
+                ? cloneValue(entry.prev[entry.key])
+                : undefined;
           }
         }
         if (isPlainRecord(entry.prev)) {
@@ -10174,7 +10819,7 @@ export const AuthoredPlugin = definePlugin({
         ...(s.data ? { data: s.data } : {}),
         groupId,
         id: s.id,
-        incarnations: [s.id],
+        incarnations: [`at:${s.createdAt}`],
         kind: s.kind,
         path: s.path,
         ranges: [
@@ -10253,7 +10898,7 @@ export const AuthoredPlugin = definePlugin({
       ...(entry.data ? { data: entry.data } : {}),
       groupId: entry.groupId,
       id: entry.id,
-      incarnations: [entry.id],
+      incarnations: [`at:${entry.createdAt}`],
       kind: entry.move
         ? 'move'
         : entry.kind === 'update'
@@ -10554,6 +11199,7 @@ export const AuthoredPlugin = definePlugin({
     };
     type AuthoredChangesCache = {
       changes: readonly AuthoredChange[];
+      byIncarnation: Map<string, Map<string, AuthoredChange>>;
       groupByChangeId: Map<string, AuthoredChangeGroup> | null;
       groupById: Map<string, AuthoredChangeGroup> | null;
       groups: readonly AuthoredChangeGroup[] | null;
@@ -10630,10 +11276,28 @@ export const AuthoredPlugin = definePlugin({
         [...fromRecords, ...fromInlineRaw],
         preDoc
       );
+      const byIncarnation = new Map<string, Map<string, AuthoredChange>>();
+      for (const item of groupedAll) {
+        const incarnations =
+          byIncarnation.get(item.id) ?? new Map<string, AuthoredChange>();
+        byIncarnation.set(item.id, incarnations);
+        const key = item.incarnations[0];
+        const previous = incarnations.get(key);
+        incarnations.set(
+          key,
+          previous
+            ? { ...previous, ranges: [...previous.ranges, ...item.ranges] }
+            : item
+        );
+      }
       const seenIds = new Set<string>();
       const deduped: AuthoredChange[] = [];
-      for (const item of groupedAll) {
-        if (seenIds.has(item.id)) continue;
+      for (const change of groupedAll) {
+        if (seenIds.has(change.id)) continue;
+        const item = {
+          ...change,
+          incarnations: [...(byIncarnation.get(change.id)?.keys() ?? [])],
+        };
         seenIds.add(item.id);
         const leafByRoot = leafSpanByIdAndRoot.get(item.id);
         const fallbackByRoot = fallbackRangeByIdAndRoot.get(item.id);
@@ -10663,6 +11327,7 @@ export const AuthoredPlugin = definePlugin({
         }
       }
       changesCache = {
+        byIncarnation,
         changes: deduped,
         groupByChangeId: null,
         groupById: null,
@@ -10970,7 +11635,7 @@ export const AuthoredPlugin = definePlugin({
       }
       return [];
     };
-    return {
+    const review = {
       acceptAll: () => {
         const port = getPort();
         if (!port) return;
@@ -11019,8 +11684,10 @@ export const AuthoredPlugin = definePlugin({
           Object.freeze({ status: 'empty' as const })
         );
       },
-      change: (id: string): AuthoredChange | null =>
-        listAllChanges().find((c) => c.id === id) ?? null,
+      change: (id: string, incarnation?: string): AuthoredChange | null =>
+        incarnation === undefined
+          ? (listAllChanges().find((c) => c.id === id) ?? null)
+          : (getChangesCache().byIncarnation.get(id)?.get(incarnation) ?? null),
       changes: (query?: AuthoredQuery): AuthoredPage => {
         let items = listAllChanges();
         if (query?.authorId) {
@@ -11173,18 +11840,10 @@ export const AuthoredPlugin = definePlugin({
       getMode: () => getPort()?.getMode() ?? 'editing',
       getSuggestions: () => readVisibleEditorSuggestions(editor),
       getViewMode: () => getPort()?.getViewMode() ?? 'raw',
-      groupDetails: (
-        groupId: string,
-        options?: { readonly limit?: number }
-      ): AuthoredGroupDetails | null => {
-        const matches = listAllChanges().filter(
-          (c) => c.id === groupId || c.groupId === groupId
-        );
-        if (matches.length === 0) return null;
-        const limited =
-          options?.limit !== undefined
-            ? matches.slice(0, Math.max(0, options.limit))
-            : matches;
+    };
+    const inspectParts =
+      (scope: 'change' | 'group') =>
+      (limited: readonly AuthoredChange[]): AuthoredChangePart[] => {
         const { preView } = readPreAuthoredView(editor);
         const preDoc: DocumentValue = {
           children: preView.children,
@@ -11400,12 +12059,11 @@ export const AuthoredPlugin = definePlugin({
             ...before.slice(0, fromIndex),
             ...before.slice(fromIndex + count),
           ];
-          const insertAt = toIndex > fromIndex ? toIndex - count : toIndex;
-          if (insertAt < 0 || insertAt > remaining.length) return false;
+          if (toIndex < 0 || toIndex > remaining.length) return false;
           const expected = [
-            ...remaining.slice(0, insertAt),
+            ...remaining.slice(0, toIndex),
             ...moved,
-            ...remaining.slice(insertAt),
+            ...remaining.slice(toIndex),
           ];
           return sameValue(expected, after);
         };
@@ -11506,6 +12164,14 @@ export const AuthoredPlugin = definePlugin({
           readonly part: Extract<AuthoredGroupPart, { kind: 'grid' }>;
           readonly root: string | undefined;
         };
+
+        // The review tree contains both copies. Each settled tree contains only one.
+        const moveIndices = (deleted: number[], inserted: number[]) => ({
+          fromIndex:
+            deleted[0] - (inserted[0] < deleted[0] ? inserted.length : 0),
+          toIndex:
+            inserted[0] - (deleted[0] < inserted[0] ? deleted.length : 0),
+        });
 
         const classifyGridChange = (
           list: readonly CollectedInlineAuthoredEntry[]
@@ -11821,7 +12487,18 @@ export const AuthoredPlugin = definePlugin({
               }
               if (
                 splitCellKeys.size > 0 &&
-                coversAll(gridPath, 'split', splitCoverPaths, null, true)
+                coversAll(
+                  gridPath,
+                  'split',
+                  splitCoverPaths,
+                  insertedCellPaths.length
+                    ? {
+                        action: 'split',
+                        extraColumns: insertedCellPaths.length,
+                      }
+                    : null,
+                  true
+                )
               ) {
                 return {
                   memberPaths: splitCoverPaths,
@@ -11942,10 +12619,9 @@ export const AuthoredPlugin = definePlugin({
                   part: {
                     action: 'move',
                     count: deletedRowIndices.length,
-                    fromIndex: deletedRowIndices[0],
+                    ...moveIndices(deletedRowIndices, insertedRowIndices),
                     kind: 'grid',
                     path: gridPath,
-                    toIndex: insertedRowIndices[0],
                     type: gridType,
                     unit: 'row',
                   },
@@ -12008,19 +12684,15 @@ export const AuthoredPlugin = definePlugin({
               const colInfo: ColumnInfo = {
                 action: 'move',
                 count: deletedCols.length,
-                fromIndex: deletedCols[0],
-                toIndex: insertedCols[0],
+                ...moveIndices(deletedCols, insertedCols),
               };
               if (coversAll(gridPath, 'move', memberPaths, colInfo)) {
                 return {
                   memberPaths,
                   part: {
-                    action: 'move',
-                    count: deletedCols.length,
-                    fromIndex: deletedCols[0],
+                    ...colInfo,
                     kind: 'grid',
                     path: gridPath,
-                    toIndex: insertedCols[0],
                     type: gridType,
                     unit: 'column',
                   },
@@ -12119,7 +12791,7 @@ export const AuthoredPlugin = definePlugin({
             !pathIsAncestor(left.path, right.path) &&
             !pathIsAncestor(right.path, left.path));
 
-        const parts: AuthoredGroupPart[] = [];
+        const parts: AuthoredChangePart[] = [];
         const shownProps = new Set<string>();
         let lastDeleteEnd: ContentItem | null = null;
         let openRun: {
@@ -12386,12 +13058,14 @@ export const AuthoredPlugin = definePlugin({
                 const diff = effectivePropDiff(entry);
                 if (diff) {
                   const key = canonicalPropKey(diff.before, diff.after);
-                  if (!shownProps.has(key)) {
+                  if (scope === 'change' || !shownProps.has(key)) {
                     shownProps.add(key);
                     parts.push({
                       after: diff.after,
                       before: diff.before,
                       kind: 'properties',
+                      nodeKind: isTextNode(entry.node) ? 'text' : 'element',
+                      path: entry.path,
                     });
                   }
                 }
@@ -12456,7 +13130,34 @@ export const AuthoredPlugin = definePlugin({
           flushContentRun();
         }
 
-        return { changes: limited, parts };
+        return parts;
+      };
+    return {
+      ...review,
+      details: (id: string): AuthoredChangeDetails | null => {
+        const change = review.change(id);
+        return change
+          ? { change, parts: inspectParts('change')([change]) }
+          : null;
+      },
+      groupDetails: (
+        groupId: string,
+        options?: { readonly limit?: number }
+      ): AuthoredGroupDetails | null => {
+        const matches = listAllChanges().filter(
+          (c) => c.id === groupId || c.groupId === groupId
+        );
+        if (matches.length === 0) return null;
+        const changes =
+          options?.limit !== undefined
+            ? matches.slice(0, Math.max(0, options.limit))
+            : matches;
+        const parts = inspectParts('group')(changes).map((part) =>
+          part.kind === 'properties'
+            ? { after: part.after, before: part.before, kind: part.kind }
+            : part
+        );
+        return { changes, parts };
       },
       groupMembers: (
         groupId: string
@@ -12780,9 +13481,11 @@ export const AuthoredPlugin = definePlugin({
 
         return Object.freeze(filtered);
       },
-      outcome: (id: string, _incarnation?: string): AuthoredOutcome | null => {
+      outcome: (id: string, incarnation?: string): AuthoredOutcome | null => {
         const found = listAllChanges().some(
-          (s) => s.id === id || s.groupId === id
+          (s) =>
+            (s.id === id || s.groupId === id) &&
+            (incarnation === undefined || s.incarnations.includes(incarnation))
         );
         if (found) return 'pending';
         const rootEditor = resolveAuthoredOutcomeEditor(editor);
@@ -13000,7 +13703,6 @@ export const AuthoredPlugin = definePlugin({
             const touched = blocksByItem.get(item.id);
             if (!touched) continue;
             const gId = changeGroups.get(item.id) ?? item.id;
-            const membersSig = groupMembers.get(gId) ?? item.id;
             const anchorBlock = firstBlockByGroup.get(gId) ?? -1;
             for (const b of touched) {
               let list = blockEntries.get(b);
@@ -13009,7 +13711,7 @@ export const AuthoredPlugin = definePlugin({
                 blockEntries.set(b, list);
               }
               list.push(
-                `${item.id}|${gId}|${item.authorId}|${item.kind}|${anchorBlock === b ? 'A' : 'S'}|${membersSig}`
+                `${item.id}|${gId}|${item.authorId}|${item.kind}|${anchorBlock === b ? 'A' : 'S'}`
               );
             }
           }
@@ -13233,7 +13935,7 @@ export const AuthoredPlugin = definePlugin({
             }
           }
           for (const k of Object.keys(afterEl)) {
-            if (ignored.has(k)) continue;
+            if (ignored.has(k) || k === 'locked') continue;
             if (
               !Object.hasOwn(beforeEl, k) ||
               !sameValue(
@@ -13514,7 +14216,11 @@ export const AuthoredPlugin = definePlugin({
           return { conflicts: [], importedCount: 0, status: 'unchanged' };
         }
 
-        const applyOpInTx = (tx: Transaction, op: RootDiffOp): number => {
+        const applyOpInTx = (
+          tx: Transaction,
+          op: RootDiffOp,
+          nestedPath?: Path
+        ): number => {
           const idxMap = indexMaps.get(op.root ?? '');
           if (!idxMap) return 0;
           const lenBefore =
@@ -13524,7 +14230,7 @@ export const AuthoredPlugin = definePlugin({
 
           if (op.kind === 'modify') {
             const { afterBlock, beforeBlock, root } = op;
-            const index = idxMap[op.index];
+            const blockPath = nestedPath ?? [idxMap[op.index]];
             let usedInlineDiff = false;
             if (
               isElementNode(beforeBlock) &&
@@ -13541,9 +14247,52 @@ export const AuthoredPlugin = definePlugin({
                 afterBlock.children
               );
 
-              if (sameChildren) {
+              const lockPolicy = editor.getPort(LockPolicyPort);
+              if (
+                !sameChildren &&
+                lockPolicy?.isPathLocked(blockPath, root, {
+                  includeDescendants: true,
+                }) &&
+                !lockPolicy.isPathLocked(blockPath, root) &&
+                beforeBlock.children.length === afterBlock.children.length &&
+                beforeBlock.children.every((child, i) => {
+                  const next = afterBlock.children[i];
+                  return (
+                    isElementNode(child) &&
+                    isElementNode(next) &&
+                    child.type === next.type &&
+                    !editor.kit.schema.isInline(child.type)
+                  );
+                })
+              ) {
+                // A whole-container replacement would also remove its locked
+                // descendants. Diff the matching child blocks in place.
+                for (let i = beforeBlock.children.length - 1; i >= 0; i--) {
+                  const path = [...blockPath, i];
+                  const beforeChild = beforeBlock.children[i];
+                  const afterChild = afterBlock.children[i];
+                  if (
+                    !lockPolicy.isPathLocked(path, root) &&
+                    !sameNodeIgnoringId(beforeChild, afterChild)
+                  ) {
+                    applyOpInTx(
+                      tx,
+                      {
+                        ...op,
+                        beforeBlock: beforeChild,
+                        afterBlock: afterChild,
+                      },
+                      path
+                    );
+                  }
+                }
                 if (hasBlockPropDiff) {
-                  tx.setNodeProps([index], blockPropPatch, root);
+                  tx.setNodeProps(blockPath, blockPropPatch, root);
+                }
+                usedInlineDiff = true;
+              } else if (sameChildren) {
+                if (hasBlockPropDiff) {
+                  tx.setNodeProps(blockPath, blockPropPatch, root);
                 }
                 usedInlineDiff = true;
               } else if (
@@ -13643,7 +14392,7 @@ export const AuthoredPlugin = definePlugin({
                     const splitAtOffset = (targetOff: number): void => {
                       const liveBlock = getNodeAtDoc(
                         tx.getValue(),
-                        [index],
+                        blockPath,
                         root
                       );
                       if (!liveBlock || !isElementNode(liveBlock)) return;
@@ -13657,7 +14406,11 @@ export const AuthoredPlugin = definePlugin({
                         if (!isTextNode(ch)) continue;
                         const len = ch.text.length;
                         if (targetOff > acc && targetOff < acc + len) {
-                          tx.splitLeaf([index, li], targetOff - acc, root);
+                          tx.splitLeaf(
+                            [...blockPath, li],
+                            targetOff - acc,
+                            root
+                          );
                           return;
                         }
                         acc += len;
@@ -13673,7 +14426,7 @@ export const AuthoredPlugin = definePlugin({
                     }
                     const liveBlock = getNodeAtDoc(
                       tx.getValue(),
-                      [index],
+                      blockPath,
                       root
                     );
                     if (liveBlock && isElementNode(liveBlock)) {
@@ -13690,14 +14443,14 @@ export const AuthoredPlugin = definePlugin({
                           (seg) => acc >= seg.start && acc + len <= seg.end
                         );
                         if (hit && len > 0) {
-                          tx.setLeafMarks([index, li], hit.patch, root);
+                          tx.setLeafMarks([...blockPath, li], hit.patch, root);
                         }
                         acc += len;
                       }
                     }
                   }
                   if (hasBlockPropDiff) {
-                    tx.setNodeProps([index], blockPropPatch, root);
+                    tx.setNodeProps(blockPath, blockPropPatch, root);
                   }
                   usedInlineDiff = true;
                 } else if (
@@ -13743,23 +14496,28 @@ export const AuthoredPlugin = definePlugin({
                   flushPending();
 
                   // Apply hunks in reverse offset order, inserting at offset + delLen before deleting at offset
-                  // so earlier offsets on [index, 0] stay valid and deleted text precedes inserted text.
+                  // so earlier offsets on [...blockPath, 0] stay valid and deleted text precedes inserted text.
                   for (let h = hunks.length - 1; h >= 0; h -= 1) {
                     const hunk = hunks[h];
                     if (hunk.insStr.length > 0) {
                       tx.insertText(
-                        [index, 0],
+                        [...blockPath, 0],
                         hunk.offset + hunk.delLen,
                         hunk.insStr,
                         root
                       );
                     }
                     if (hunk.delLen > 0) {
-                      tx.deleteText([index, 0], hunk.offset, hunk.delLen, root);
+                      tx.deleteText(
+                        [...blockPath, 0],
+                        hunk.offset,
+                        hunk.delLen,
+                        root
+                      );
                     }
                   }
                   if (hasBlockPropDiff) {
-                    tx.setNodeProps([index], blockPropPatch, root);
+                    tx.setNodeProps(blockPath, blockPropPatch, root);
                   }
                   usedInlineDiff = true;
                 }
@@ -13863,10 +14621,14 @@ export const AuthoredPlugin = definePlugin({
                   );
                   if (inlineChildrenCompatible) {
                     for (const upd of propUpdates) {
-                      tx.setNodeProps([index, upd.childIdx], upd.patch, root);
+                      tx.setNodeProps(
+                        [...blockPath, upd.childIdx],
+                        upd.patch,
+                        root
+                      );
                     }
                     for (const u of toUnwrap) {
-                      tx.nodes.unwrap({ at: [index, u.childIdx], root });
+                      tx.nodes.unwrap({ at: [...blockPath, u.childIdx], root });
                     }
                     const sortedWraps = [...toWrap].sort(
                       (a, b) => b.start - a.start
@@ -13876,7 +14638,7 @@ export const AuthoredPlugin = definePlugin({
                       const splitAtOffset = (targetOff: number): void => {
                         const liveBlock = getNodeAtDoc(
                           tx.getValue(),
-                          [index],
+                          blockPath,
                           root
                         );
                         if (!liveBlock || !isElementNode(liveBlock)) return;
@@ -13893,7 +14655,11 @@ export const AuthoredPlugin = definePlugin({
                             targetOff > acc &&
                             targetOff < acc + len
                           ) {
-                            tx.splitLeaf([index, ci], targetOff - acc, root);
+                            tx.splitLeaf(
+                              [...blockPath, ci],
+                              targetOff - acc,
+                              root
+                            );
                             return;
                           }
                           acc += len;
@@ -13903,7 +14669,7 @@ export const AuthoredPlugin = definePlugin({
                       splitAtOffset(w.start);
                       const liveBlock = getNodeAtDoc(
                         tx.getValue(),
-                        [index],
+                        blockPath,
                         root
                       );
                       if (!liveBlock || !isElementNode(liveBlock)) {
@@ -13950,12 +14716,12 @@ export const AuthoredPlugin = definePlugin({
                           children: [],
                           type: w.node.type,
                         },
-                        { at: [index, targetCi], root }
+                        { at: [...blockPath, targetCi], root }
                       );
                     }
                     if (wrapsOk) {
                       if (hasBlockPropDiff) {
-                        tx.setNodeProps([index], blockPropPatch, root);
+                        tx.setNodeProps(blockPath, blockPropPatch, root);
                       }
                       usedInlineDiff = true;
                     }
@@ -13964,8 +14730,11 @@ export const AuthoredPlugin = definePlugin({
               }
             }
             if (!usedInlineDiff) {
-              tx.removeNodes([], index, 1, root);
-              tx.insertNodes([], index, [cloneValue(afterBlock)], root);
+              const parent = blockPath.slice(0, -1);
+              const index = blockPath.at(-1);
+              if (index === undefined) return 0;
+              tx.removeNodes(parent, index, 1, root);
+              tx.insertNodes(parent, index, [cloneValue(afterBlock)], root);
             }
           } else if (op.kind === 'delete') {
             const index = idxMap[op.index];
@@ -13996,6 +14765,7 @@ export const AuthoredPlugin = definePlugin({
         let importedCount = 0;
         if (input.granularity === 'block') {
           const ids: string[] = [];
+          let refused = false;
           for (const op of ops) {
             let opChangeId = '';
             let opDelta = 0;
@@ -14012,9 +14782,14 @@ export const AuthoredPlugin = definePlugin({
               updateIndexMap(op, opDelta);
               importedCount += 1;
               if (opChangeId) ids.push(opChangeId);
+            } else if (
+              EDITOR_INTERNALS.get(editor)?.getLastRefusal?.() !== undefined
+            ) {
+              refused = true;
             }
           }
           if (importedCount === 0) {
+            if (refused) return { status: 'blocked', reason: 'dependency' };
             return {
               conflicts: [],
               ids: [],
@@ -14374,6 +15149,7 @@ export const AuthoredPlugin = definePlugin({
       actionForMark: (
         mark: Record<string, unknown>
       ) => 'accept' | 'reject' | null,
+      intent: 'decide' | 'withdraw',
       groupIdByChangeId?: ReadonlyMap<string, string>
     ): {
       readonly appliedIds: readonly string[];
@@ -14642,6 +15418,10 @@ export const AuthoredPlugin = definePlugin({
       const runBatch = () =>
         targetEditor.tx(
           (tx) => {
+            const rejectedInsertions = new Set<string>();
+            // A cross-block move can share a change ID without replacing text in place.
+            const replacementKey = (id: string, path: Path, root?: string) =>
+              JSON.stringify([root, path.slice(0, -1), id]);
             // Phase 1: Whole-node removals (accept delete, reject insert).
             // Collect highest removable ancestors so deleting a table/row/cell removes its entire subtree once.
             const toRemove: Array<{
@@ -14650,6 +15430,19 @@ export const AuthoredPlugin = definePlugin({
               readonly root?: string;
             }> = [];
             walkDocPreOrder(tx.getValue(), (node, path, root) => {
+              if (
+                isTableElement(node) &&
+                node.children.length &&
+                node.children.every((row) =>
+                  getAuthoredEntries(row).some(
+                    (m) => m.kind === 'delete' && actionForMark(m) === 'accept'
+                  )
+                )
+              ) {
+                recordMatchedSubtree(node);
+                toRemove.push({ path, removedByAccept: true, root });
+                return true;
+              }
               const entries = getAuthoredEntries(node);
               if (entries.length === 0) return false;
               const matched = entries.filter(matchesMark);
@@ -14657,9 +15450,17 @@ export const AuthoredPlugin = definePlugin({
               const removeByAccept = matched.some(
                 (m) => actionForMark(m) === 'accept' && m.kind === 'delete'
               );
-              const removeByReject = matched.some(
-                (m) => actionForMark(m) === 'reject' && m.kind === 'insert'
-              );
+              let removeByReject = false;
+              for (const m of matched) {
+                if (m.kind !== 'insert' || actionForMark(m) !== 'reject') {
+                  continue;
+                }
+                removeByReject = true;
+                const id = getMarkChangeId(m);
+                if (intent === 'decide' && id && isTextNode(node)) {
+                  rejectedInsertions.add(replacementKey(id, path, root));
+                }
+              }
               if (removeByAccept || removeByReject) {
                 recordMatchedSubtree(node);
                 toRemove.push({
@@ -14683,6 +15484,10 @@ export const AuthoredPlugin = definePlugin({
               }
             >();
             const preRemoveDoc = tx.getValue();
+            const movedIds = movedElementIds(
+              preRemoveDoc.children,
+              (mark) => actionForMark(mark) === 'accept'
+            );
             for (const item of toRemove) {
               if (!item.removedByAccept) continue;
               if ((item.path.at(-1) ?? -1) !== 0) continue;
@@ -14780,13 +15585,16 @@ export const AuthoredPlugin = definePlugin({
                 const rootNodes = getRootList(curDoc, item.root);
                 if (rootNodes.length <= 1) {
                   tx.removeNodes([], idx, 1, item.root);
-                  const rootMin =
-                    (
-                      targetEditor.kit.schema as {
-                        readonly rootMin?: number;
-                      }
-                    ).rootMin ?? 0;
-                  if (item.removedByAccept && rootMin >= 1) {
+                  if (
+                    item.removedByAccept &&
+                    (!item.root || item.root === 'main') &&
+                    // A shared replacement line needs an identity before peers can type into it.
+                    (targetEditor.kit.schema.rootMin ??
+                      (targetEditor.kit.pluginsByKey.get('sync')?.options
+                        .transport
+                        ? 1
+                        : 0)) >= 1
+                  ) {
                     const fallbackType =
                       targetEditor.kit.schema.rootConstraint?.prefix[0]?.type ??
                       'paragraph';
@@ -14940,6 +15748,16 @@ export const AuthoredPlugin = definePlugin({
               }
             }
 
+            if (movedIds.size) {
+              walkDocPreOrder(tx.getValue(), (node, path, root) => {
+                if (!root && isElementNode(node) && node.id) {
+                  const id = movedIds.get(node.id);
+                  if (id) tx.nodes.replace({ ...node, id }, { at: path, root });
+                }
+                return false;
+              });
+            }
+
             // Donate the removed first block's id to a surviving replacement paragraph
             // inserted for a full-container delete (mirroring plitejs donateReservedIds).
             if (donatedFirstIds.size > 0) {
@@ -14970,10 +15788,9 @@ export const AuthoredPlugin = definePlugin({
                   }
                 );
                 if (!isReplacementBlock) continue;
-                tx.setNodeProps(
-                  [...donation.parentPath, 0],
-                  { id: donation.donorId },
-                  donation.root
+                tx.nodes.replace(
+                  { ...survivor, id: donation.donorId },
+                  { at: [...donation.parentPath, 0], root: donation.root }
                 );
               }
             }
@@ -15224,28 +16041,30 @@ export const AuthoredPlugin = definePlugin({
 
             // Phase 3: Enclosure resolution (accept unwrap / reject wrap lifts children).
             type LiftHit = {
-              readonly matched: ReadonlyArray<Record<string, unknown>>;
               readonly path: Path;
               readonly root?: string;
             };
+            const shouldLift = (node: Descendant) =>
+              isElementNode(node) &&
+              getAuthoredEntries(node).some(
+                (mark) =>
+                  (mark.kind === 'unwrap' &&
+                    actionForMark(mark) === 'accept') ||
+                  (mark.kind === 'wrap' && actionForMark(mark) === 'reject')
+              );
+            // Nested wrappers can require each other in the schema. Lift them together.
+            const liftChildren = (node: Descendant): Descendant[] => {
+              if (!isElementNode(node) || !shouldLift(node)) return [node];
+              for (const mark of getAuthoredEntries(node)) {
+                if (matchesMark(mark)) recordAppliedMark(mark);
+              }
+              return node.children.flatMap(liftChildren);
+            };
             const findNextLiftTarget = (doc: DocumentValue): LiftHit | null => {
               let hit: LiftHit | null = null;
-              walkDocPostOrder(doc, (node, path, root) => {
-                if (hit || !isElementNode(node) || path.length === 0) {
-                  return;
-                }
-                const matched = getAuthoredEntries(node).filter(matchesMark);
-                if (matched.length === 0) return;
-                const shouldLift =
-                  matched.some(
-                    (m) => actionForMark(m) === 'accept' && m.kind === 'unwrap'
-                  ) ||
-                  matched.some(
-                    (m) => actionForMark(m) === 'reject' && m.kind === 'wrap'
-                  );
-                if (shouldLift) {
-                  hit = { matched, path, root };
-                }
+              walkDocPreOrder(doc, (node, path, root) => {
+                if (!hit && shouldLift(node)) hit = { path, root };
+                return hit !== null;
               });
               return hit;
             };
@@ -15254,16 +16073,15 @@ export const AuthoredPlugin = definePlugin({
               const docBefore = tx.getValue();
               const liftTarget = findNextLiftTarget(docBefore);
               if (!liftTarget) break;
-              const { matched, path, root } = liftTarget;
+              const { path, root } = liftTarget;
               const target = getNodeAtDoc(docBefore, path, root);
               if (!target || !isElementNode(target)) {
                 throw DECIDE_NON_PROGRESS_ABORT;
               }
               const stepsBefore = tx.steps.length;
-              for (const m of matched) recordAppliedMark(m);
               const parentPath = path.slice(0, -1);
               const idx = path.at(-1) ?? 0;
-              const children = cloneValue(target.children);
+              const children = liftChildren(target);
               tx.removeNodes(parentPath, idx, 1, root);
               if (children.length > 0) {
                 tx.insertNodes(parentPath, idx, children, root);
@@ -15469,6 +16287,19 @@ export const AuthoredPlugin = definePlugin({
               }
 
               const nextRemaining = remainingIndexed.map((r) => r.mark);
+              // Retain the deletion half of a rejected replacement for later decisions.
+              for (const { mark } of rejectedMatched) {
+                if (
+                  mark.kind === 'delete' &&
+                  mark.move === undefined &&
+                  isTextNode(node) &&
+                  rejectedInsertions.has(
+                    replacementKey(getMarkChangeId(mark) ?? '', path, root)
+                  )
+                ) {
+                  nextRemaining.push({ ...mark, kind: 'held' });
+                }
+              }
               patch.authored =
                 nextRemaining.length > 0 ? nextRemaining : undefined;
 
@@ -15716,11 +16547,7 @@ export const AuthoredPlugin = definePlugin({
           for (const m of entries) {
             if (actionForMark(m) !== null) continue;
             if (inGrid) {
-              if (
-                m.cut !== undefined ||
-                (isGridNode(node) &&
-                  (m.kind === 'insert' || m.kind === 'delete'))
-              ) {
+              if (m.cut !== undefined) {
                 addBlocker(m);
               }
               continue;
@@ -15803,11 +16630,6 @@ export const AuthoredPlugin = definePlugin({
               if (m.cut !== undefined) {
                 addBlocker(m);
               } else if (removedByAcceptDelete && m.kind === 'end') {
-                addBlocker(m);
-              } else if (
-                inGrid &&
-                (m.kind === 'insert' || m.kind === 'delete')
-              ) {
                 addBlocker(m);
               }
             }
@@ -15902,9 +16724,10 @@ export const AuthoredPlugin = definePlugin({
       });
     };
 
-    const decide = (
-      input: AuthoredDecision | readonly AuthoredDecision[]
-    ): AuthoredResult => {
+    const resolveDecisions = (
+      input: AuthoredDecision | readonly AuthoredDecision[],
+      intent: 'decide' | 'withdraw'
+    ): AuthoredResult | undefined => {
       const decisions = Array.isArray(input) ? input : [input];
       const port = getPort();
       if (!port) return { ids: [], status: 'unchanged' };
@@ -16387,8 +17210,10 @@ export const AuthoredPlugin = definePlugin({
 
       const inlineResult = decideInlineBatch(
         makeActionForMark(actions),
+        intent,
         changeGroupById
       );
+      if (inlineResult.refused && !applied.length) return undefined;
       for (const id of inlineResult.appliedIds) {
         pushApplied(id);
         const outcome =
@@ -16637,14 +17462,17 @@ export const AuthoredPlugin = definePlugin({
     );
 
     const commandMap = {
-      decide,
+      decide: (input: AuthoredDecision | readonly AuthoredDecision[]) =>
+        resolveDecisions(input, 'decide'),
       propose: (opts?: AuthoredProposeOptions): string =>
         getPort()?.activateTxPropose?.(opts) ??
         opts?.changeId ??
         opts?.id ??
         `chg_${Date.now().toString(36)}`,
-      withdraw: (changes: readonly AuthoredChange[]): AuthoredResult =>
-        decide({ action: 'reject', changes }),
+      withdraw: (
+        changes: readonly AuthoredChange[]
+      ): AuthoredResult | undefined =>
+        resolveDecisions({ action: 'reject', changes }, 'withdraw'),
     };
     return insertDataMiddleware
       ? Object.assign([insertDataMiddleware], commandMap)

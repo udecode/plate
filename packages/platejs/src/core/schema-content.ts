@@ -1,0 +1,54 @@
+import { asObject, asString, nonEmptyString } from './plugin-utils';
+import { isNonNegativeSafeInt } from './step-validate';
+
+export const contentLimit = (value: unknown) =>
+  isNonNegativeSafeInt(value) ? value : undefined;
+
+export function contentToken(rule: Record<string, unknown>) {
+  const { kind } = rule;
+  if (kind === 'inline' || kind === 'text') return kind;
+  if (kind === 'type' || kind === 'group') return asString(rule[kind]);
+  return undefined;
+}
+
+export function contentExpression(rule: Record<string, unknown>) {
+  if (rule.kind === 'openBlocks') return 'block+';
+  if (
+    (rule.kind === 'types' || rule.kind === 'elements') &&
+    Array.isArray(rule.types)
+  ) {
+    const types = rule.types.filter(nonEmptyString);
+    return types.length ? types.join(' | ') : undefined;
+  }
+  return contentToken(rule);
+}
+
+export function contentPrefix(slots: readonly unknown[], root = false) {
+  const prefix = [];
+  for (const raw of slots) {
+    const slot = asObject(raw);
+    if (!slot) continue;
+    const element = asObject(slot.element);
+    const type =
+      nonEmptyString(slot.type) ??
+      nonEmptyString(slot.element) ??
+      asString(element?.type) ??
+      (root ? undefined : asString(element?.key));
+    if (!type) continue;
+    const properties = Object.freeze({
+      ...(root && Array.isArray(slot.properties)
+        ? undefined
+        : asObject(slot.properties)),
+    });
+    if (
+      root &&
+      type === 'heading' &&
+      'level' in properties &&
+      ![1, 2, 3, 4, 5, 6].includes(Number(properties.level))
+    ) {
+      throw new Error('Invalid heading level in schema prefix');
+    }
+    prefix.push(Object.freeze({ properties, type }));
+  }
+  return Object.freeze(prefix);
+}

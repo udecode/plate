@@ -13,25 +13,6 @@ const MOUNTED_VIEWS_SYMBOL =
 const DROP_INDICATOR_BUS_SYMBOL =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.dropIndicatorBus');
-const DRAG_SESSION_CHECK_SYMBOL =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.dragSessionState');
-
-export function hasActiveDragSession(doc: Document): boolean {
-  const store = (globalThis as Record<symbol, unknown>)[
-    DRAG_SESSION_CHECK_SYMBOL
-  ] as
-    | {
-        readonly activeGlobal?: { readonly cancelled?: boolean } | null;
-        readonly byDoc?: WeakMap<
-          Document,
-          { readonly active?: { readonly cancelled?: boolean } | null }
-        >;
-      }
-    | undefined;
-  const session = store?.byDoc?.get(doc)?.active ?? store?.activeGlobal ?? null;
-  return Boolean(session && !session.cancelled);
-}
 
 /** Registry entry describing a mounted editor view and its DOM helpers. */
 export interface MountedViewEntry {
@@ -60,16 +41,13 @@ interface MountedViewsRegistry {
 }
 
 function getMountedViewsRegistry(): MountedViewsRegistry {
-  const g = globalThis as Record<symbol, unknown>;
-  let reg = g[MOUNTED_VIEWS_SYMBOL] as MountedViewsRegistry | undefined;
-  if (!reg) {
-    reg = {
-      lastFocusedByEditor: new WeakMap<object, MountedViewEntry>(),
-      views: new Set<MountedViewEntry>(),
-    };
-    g[MOUNTED_VIEWS_SYMBOL] = reg;
-  }
-  return reg;
+  const registry = globalThis as {
+    [MOUNTED_VIEWS_SYMBOL]?: MountedViewsRegistry;
+  };
+  return (registry[MOUNTED_VIEWS_SYMBOL] ??= {
+    lastFocusedByEditor: new WeakMap(),
+    views: new Set(),
+  });
 }
 
 export function registerMountedView(entry: MountedViewEntry): () => void {
@@ -79,15 +57,13 @@ export function registerMountedView(entry: MountedViewEntry): () => void {
   return () => {
     reg.views.delete(entry);
     const currentSessionKey = getRawSession(entry.editor);
-    if (reg.lastFocusedByEditor.get(currentSessionKey) === entry) {
-      reg.lastFocusedByEditor.delete(currentSessionKey);
-    }
-    if (
-      initialSessionKey !== currentSessionKey &&
-      reg.lastFocusedByEditor.get(initialSessionKey) === entry
-    ) {
-      reg.lastFocusedByEditor.delete(initialSessionKey);
-    }
+    const forget = (key: typeof currentSessionKey) => {
+      if (reg.lastFocusedByEditor.get(key) === entry) {
+        reg.lastFocusedByEditor.delete(key);
+      }
+    };
+    forget(currentSessionKey);
+    if (initialSessionKey !== currentSessionKey) forget(initialSessionKey);
     publishDropIndicator(entry.editable, null);
   };
 }
@@ -114,22 +90,22 @@ export function getLastFocusedViewForEditor(
 export function getMountedViewsForEditor(
   editor: Editor
 ): readonly MountedViewEntry[] {
-  const targetSession = getRawSession(editor);
-  const out: MountedViewEntry[] = [];
-  for (const v of getMountedViewsRegistry().views) {
-    if (getRawSession(v.editor) === targetSession && v.editable.isConnected) {
-      out.push(v);
-    }
-  }
-  return out;
+  return connectedViews(getRawSession(editor));
 }
 
 /** Returns all connected mounted editor view entries across the document. */
 export function getAllMountedViews(): readonly MountedViewEntry[] {
+  return connectedViews();
+}
+
+function connectedViews(session?: object) {
   const out: MountedViewEntry[] = [];
-  for (const v of getMountedViewsRegistry().views) {
-    if (v.editable.isConnected) {
-      out.push(v);
+  for (const view of getMountedViewsRegistry().views) {
+    if (
+      (!session || getRawSession(view.editor) === session) &&
+      view.editable.isConnected
+    ) {
+      out.push(view);
     }
   }
   return out;
@@ -210,16 +186,13 @@ interface DropIndicatorBus {
 }
 
 function getDropIndicatorBus(): DropIndicatorBus {
-  const g = globalThis as Record<symbol, unknown>;
-  let bus = g[DROP_INDICATOR_BUS_SYMBOL] as DropIndicatorBus | undefined;
-  if (!bus) {
-    bus = {
-      entries: new WeakMap<object, DropIndicatorBusEntry>(),
-      painted: new Set<object>(),
-    };
-    g[DROP_INDICATOR_BUS_SYMBOL] = bus;
-  }
-  return bus;
+  const registry = globalThis as {
+    [DROP_INDICATOR_BUS_SYMBOL]?: DropIndicatorBus;
+  };
+  return (registry[DROP_INDICATOR_BUS_SYMBOL] ??= {
+    entries: new WeakMap(),
+    painted: new Set(),
+  });
 }
 
 function sameDropIndicator(
@@ -242,18 +215,25 @@ function sameDropIndicator(
   );
 }
 
+function ensureDropIndicator(bus: DropIndicatorBus, target: object) {
+  let entry = bus.entries.get(target);
+  if (!entry) {
+    entry = { listeners: new Set(), value: null };
+    bus.entries.set(target, entry);
+  }
+  return entry;
+}
+
 /** Publishes or clears the active drag drop indicator for a target object. */
 export function publishDropIndicator(
   target: object,
   value: DropIndicator | null
 ): void {
   const bus = getDropIndicatorBus();
-  let entry = bus.entries.get(target);
-  if (!entry) {
-    if (!value) return;
-    entry = { listeners: new Set(), value: null };
-    bus.entries.set(target, entry);
-  }
+  const entry = value
+    ? ensureDropIndicator(bus, target)
+    : bus.entries.get(target);
+  if (!entry) return;
   if (sameDropIndicator(entry.value, value)) return;
   entry.value = value;
   if (value) bus.painted.add(target);
@@ -286,12 +266,7 @@ export function subscribeDropIndicator(
   target: object,
   listener: () => void
 ): () => void {
-  const bus = getDropIndicatorBus();
-  let entry = bus.entries.get(target);
-  if (!entry) {
-    entry = { listeners: new Set(), value: null };
-    bus.entries.set(target, entry);
-  }
+  const entry = ensureDropIndicator(getDropIndicatorBus(), target);
   entry.listeners.add(listener);
   return () => {
     entry.listeners.delete(listener);

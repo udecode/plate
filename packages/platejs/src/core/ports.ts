@@ -5,6 +5,7 @@ import type {
   CommitDraft,
   CommitEffect,
   CommitMeta,
+  Descendant,
   DocumentValue,
   HistoryReadSnapshot,
   ReadView,
@@ -101,6 +102,19 @@ export function createPortToken<T>(description: string): PortToken<T> {
 
 /** API surface registered under AuthoredPolicyPort. */
 export interface AuthoredPolicyPortApi {
+  readonly captureReplayGuard?: (commit?: Commit) =>
+    | {
+        readonly allow: (
+          doc: DocumentValue,
+          steps: readonly Step[],
+          undo: boolean
+        ) => boolean;
+        readonly rebase: (
+          steps: readonly Step[],
+          rebased: Step[]
+        ) => Step[] | null;
+      }
+    | undefined;
   readonly getMode: () => 'editing' | 'suggesting';
   readonly project: (
     value: DocumentValue,
@@ -176,6 +190,7 @@ export interface DOMHostPortApi {
   readonly resolvePoint: (domNode: unknown, offset: number) => unknown;
   readonly resolveRange: (domRange: unknown) => unknown;
   readonly resolveRangeRect: (range: unknown) => unknown;
+  readonly visibleRect?: (element: unknown) => unknown;
   readonly resolveWindow: () => unknown;
   readonly reveal: (target?: unknown, options?: unknown) => boolean;
   readonly root: () => unknown;
@@ -252,12 +267,27 @@ const coreWorkCounts = new Map<string, number>();
 
 /** Snapshot of deterministic core work counters. */
 export interface CoreWorkSnapshot {
+  readonly allocatedNodes: number;
+  readonly canonicalNodes: number;
+  readonly ownerPathWalks: number;
+  readonly pathComponents: number;
+  readonly tokenRangeVisits: number;
+  readonly walkedSlots: number;
+  readonly orderedRoots: number;
+  readonly rootListCompares: number;
+  readonly generatorDraws: number;
+  readonly baselines: number;
+  readonly copiedSlots: number;
+  readonly snapshotIndexes: number;
+  readonly wholeListPasses: number;
+  readonly wholeReadNodes: number;
   readonly commitPublishes: number;
   readonly commitVetoes: number;
   readonly counters: Readonly<Record<string, number>>;
   readonly selectorVisits: number;
   readonly subscriberVisits: number;
-  readonly uniqueHolderQueries?: number;
+  readonly identityPagesExamined: number;
+  readonly uniqueHolderQueries: number;
 }
 
 /** Installs a work counter hook (or scoped mute when null) and returns an order-independent disposer. */
@@ -287,17 +317,34 @@ export function readCoreWork(): CoreWorkSnapshot {
   const counters: Record<string, number> = {};
   for (const [k, v] of coreWorkCounts) counters[k] = v;
   return {
+    allocatedNodes: counters.allocatedNodes ?? 0,
+    canonicalNodes: counters.canonicalNodes ?? 0,
+    ownerPathWalks: counters.ownerPathWalks ?? 0,
+    pathComponents: counters.pathComponents ?? 0,
+    tokenRangeVisits: counters.tokenRangeVisits ?? 0,
+    walkedSlots: counters.walkedSlots ?? 0,
+    orderedRoots: counters.orderedRoots ?? 0,
+    rootListCompares: counters.rootListCompares ?? 0,
+    generatorDraws: counters['id.generatorDraw'] ?? 0,
+    baselines: counters['command.baseline'] ?? 0,
+    copiedSlots: counters['sequence.copy'] ?? 0,
+    snapshotIndexes: counters['snapshot.index'] ?? 0,
+    wholeListPasses: counters['list.full'] ?? 0,
+    wholeReadNodes: counters['read.nodes'] ?? 0,
     commitPublishes: counters['commit.publish'] ?? 0,
     commitVetoes: counters['commit.veto'] ?? 0,
     counters,
     selectorVisits: counters['selector.visit'] ?? 0,
     subscriberVisits: counters['subscriber.visit'] ?? 0,
+    identityPagesExamined: counters['identity.pageExamined'] ?? 0,
     uniqueHolderQueries: counters['unique.holderQuery'] ?? 0,
   };
 }
 
 /** Structural lens port consumed by sync/server and workspace/server without Layer 3 cycles. */
 export interface EditorLensPort {
+  readonly blockParent?: (blocks: readonly Descendant[]) => number;
+  readonly prepareInsert?: (node: Descendant) => Descendant;
   readonly checkWrite: (draft: CommitDraft) => CommitAdmission;
   readonly createLensError?: (message: string, code?: string) => Error;
   readonly definition?: {

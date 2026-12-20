@@ -1,7 +1,9 @@
 import {
   invertStep,
+  invertSteps,
   pathEquals,
   pathIsAncestor,
+  sameValue,
   type Step,
   transformTextSplice,
 } from '../core';
@@ -167,7 +169,8 @@ function mergePropMaps(
   aNext: Readonly<Record<string, unknown>>,
   bPrev: Readonly<Record<string, unknown>>,
   bNext: Readonly<Record<string, unknown>>,
-  aWinsTie: boolean
+  aWinsTie: boolean,
+  pendingProperties: boolean
 ): {
   readonly aHasChanges: boolean;
   readonly aNextOut: Record<string, unknown>;
@@ -274,7 +277,10 @@ function mergePropMaps(
           continue;
         }
       }
+      const laterWrite =
+        pendingProperties && k === 'value' && !keys.has('authored');
       if (
+        !laterWrite &&
         isPrimitiveArray(aVal) &&
         isPrimitiveArray(bVal) &&
         aVal.length === bVal.length
@@ -319,7 +325,7 @@ function mergePropMaps(
           continue;
         }
       }
-      if (aWinsTie) {
+      if (aWinsTie || laterWrite) {
         aPrevOut[k] = bVal;
         aNextOut[k] = aVal;
         aHasChanges = true;
@@ -496,11 +502,16 @@ function transformJoinOverSplit(
   };
 }
 
+// A pending write lands after the committed remote write. Structural ties
+// still use remote-first ordering, as do concurrent authored decisions.
+type TieBreak = boolean | 'pending';
+
 function transformStepPair(
   a: Step,
   b: Step,
-  aWinsTie: boolean
+  tie: TieBreak
 ): { readonly aPrime: Step[]; readonly bPrime: Step[] } {
+  const aWinsTie = tie === true;
   // 1. spliceText vs spliceText
   if (
     a.kind === 'spliceText' &&
@@ -553,6 +564,17 @@ function transformStepPair(
     a.root === b.root &&
     pathEquals(a.path, b.path)
   ) {
+    // Concurrent undo can restore the same owner of an exclusive root twice.
+    if (
+      !a.removed.length &&
+      !b.removed.length &&
+      a.index === b.index &&
+      a.insert.length &&
+      a.insert.every((node) => node.id && node.childRoots) &&
+      sameValue(a.insert, b.insert)
+    ) {
+      return { aPrime: [], bPrime: [] };
+    }
     return {
       aPrime: transformChildrenSplice(a, b, aWinsTie),
       bPrime: transformChildrenSplice(b, a, !aWinsTie),
@@ -773,7 +795,14 @@ function transformStepPair(
       Step,
       { kind: 'setLeafMarks' | 'setMeta' | 'setProps' }
     >;
-    const m = mergePropMaps(a.prev, a.next, bProp.prev, bProp.next, aWinsTie);
+    const m = mergePropMaps(
+      a.prev,
+      a.next,
+      bProp.prev,
+      bProp.next,
+      aWinsTie,
+      tie === 'pending' && a.kind === 'setProps'
+    );
     return {
       aPrime: m.aHasChanges
         ? [{ ...a, next: m.aNextOut, prev: m.aPrevOut }]
@@ -791,11 +820,20 @@ function transformStepPair(
     a.collection === b.collection &&
     a.id === b.id
   ) {
-    return aWinsTie
+    const pendingReanchor =
+      tie === 'pending' &&
+      a.collection === 'ink-marks' &&
+      a.prev !== undefined &&
+      a.next !== undefined &&
+      b.next !== undefined;
+    return aWinsTie || pendingReanchor
       ? { aPrime: [{ ...a, prev: b.next }], bPrime: [] }
       : { aPrime: [], bPrime: [{ ...b, prev: a.next }] };
   }
   if (a.kind === 'rootOp' && b.kind === 'rootOp' && a.root === b.root) {
+    if (a.op === b.op && sameValue(a.next, b.next)) {
+      return { aPrime: [], bPrime: [] };
+    }
     return aWinsTie ? { aPrime: [a], bPrime: [] } : { aPrime: [], bPrime: [b] };
   }
 
@@ -808,7 +846,7 @@ function transformStepPair(
 function transformSingleOverList(
   aStep: Step,
   bList: readonly Step[],
-  aWinsTie: boolean
+  tie: TieBreak
 ): { readonly aPrime: Step[]; readonly bPrime: Step[] } {
   let curA: Step[] = [aStep];
   const finalB: Step[] = [];
@@ -822,8 +860,8 @@ function transformSingleOverList(
       }
       const res =
         curB.length === 1
-          ? transformStepPair(aPiece, curB[0], aWinsTie)
-          : transformSingleOverList(aPiece, curB, aWinsTie);
+          ? transformStepPair(aPiece, curB[0], tie)
+          : transformSingleOverList(aPiece, curB, tie);
       nextA.push(...res.aPrime);
       curB = res.bPrime;
     }
@@ -837,15 +875,76 @@ function transformSingleOverList(
 export function transformStepLists(
   aSteps: readonly Step[],
   bSteps: readonly Step[],
-  aWinsTie: boolean
+  tie: TieBreak
 ): { readonly aPrime: Step[]; readonly bPrime: Step[] } {
   if (aSteps.length === 0 || bSteps.length === 0) {
     return { aPrime: aSteps.slice(), bPrime: bSteps.slice() };
   }
+  // Concurrent reviews of the same change build the same replacement line.
+  // Keep the first decision once, then transform any edits made to that line.
+  const verdict = aSteps.findIndex(
+    (s) => s.kind === 'recordOp' && s.collection === 'authored-verdicts'
+  );
+  if (verdict > 0 && verdict < bSteps.length) {
+    const local = aSteps[verdict];
+    const remote = bSteps[verdict];
+    const prefix = aSteps.slice(0, verdict);
+    if (
+      local.kind === 'recordOp' &&
+      remote.kind === 'recordOp' &&
+      local.collection === remote.collection &&
+      local.id === remote.id &&
+      sameValue(local.next, remote.next) &&
+      prefix.every((s) => s.kind === 'spliceChildren') &&
+      sameValue(prefix, bSteps.slice(0, verdict))
+    ) {
+      const aTail = aSteps.slice(verdict + 1);
+      const bTail = bSteps.slice(verdict + 1);
+      const losing = tie === true ? bTail : aTail;
+      // Only a fallback inserted after an authored deletion sends the losing
+      // reviewer's typing to sync.kept(). Other insertions are shared edits.
+      const rebuilt = prefix.filter((insert, i) => {
+        const removal = prefix[i - 1];
+        return (
+          removal &&
+          removal.insert.length === 0 &&
+          insert.removed.length === 0 &&
+          insert.insert.length === 1 &&
+          removal.root === insert.root &&
+          removal.index === insert.index &&
+          pathEquals(removal.path, insert.path) &&
+          removal.removed.some((node) =>
+            toAuthoredMarkEntries(node.authored)?.some(
+              ({ id, mark }) =>
+                mark.kind === 'delete' && local.id === `${id}:accepted`
+            )
+          )
+        );
+      });
+      if (
+        losing.length &&
+        losing.every(
+          (s) =>
+            s.kind === 'spliceText' &&
+            rebuilt.some(
+              (insert) =>
+                insert.root === s.root &&
+                pathIsAncestor([...insert.path, insert.index], s.path)
+            )
+        )
+      ) {
+        const restore = invertSteps(losing);
+        return tie === true
+          ? { aPrime: [...restore, ...aTail], bPrime: [] }
+          : { aPrime: [], bPrime: [...restore, ...bTail] };
+      }
+      return transformStepLists(aTail, bTail, tie);
+    }
+  }
   let curB: Step[] = bSteps.slice();
   const finalA: Step[] = [];
   for (const aStep of aSteps) {
-    const { aPrime, bPrime } = transformSingleOverList(aStep, curB, aWinsTie);
+    const { aPrime, bPrime } = transformSingleOverList(aStep, curB, tie);
     finalA.push(...aPrime);
     curB = bPrime;
   }

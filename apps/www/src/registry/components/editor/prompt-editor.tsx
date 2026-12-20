@@ -2323,7 +2323,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (isComboboxOpen(currentEditor)) return false;
 
-                return currentEditor.plugin(CopilotPlugin).update.accept();
+                return copilot.update.accept();
               },
               keys: 'tab',
               priority: 20,
@@ -2332,9 +2332,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (isComboboxOpen(currentEditor)) return false;
 
-                return currentEditor
-                  .plugin(CopilotPlugin)
-                  .update.acceptNextWord();
+                return copilot.update.acceptNextWord();
               },
               keys: 'mod+right',
             },
@@ -2342,7 +2340,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (isComboboxOpen(currentEditor)) return false;
 
-                return currentEditor.plugin(CopilotPlugin).update.reject();
+                return copilot.update.reject();
               },
               keys: 'escape',
             },
@@ -2350,9 +2348,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (!canTriggerPromptCompletion(currentEditor)) return false;
 
-                void currentEditor
-                  .plugin(CopilotPlugin)
-                  .api.triggerSuggestion();
+                void copilot.api.triggerSuggestion();
 
                 return true;
               },
@@ -2373,7 +2369,12 @@ export function PromptEditor({
               ),
           },
         }),
-        PromptEditorUiPlugin,
+        PromptEditorUiPlugin.configure({
+          initialState: {
+            markdownReveal: Boolean(markdownReveal),
+            slots: slots ?? EMPTY_SLOTS,
+          },
+        }),
       ],
       initialValue: ({ editor: created }) =>
         toValue(value ?? '', created.plugin(MentionPlugin).schema.type),
@@ -2885,8 +2886,9 @@ export function PromptEditor({
     if (autoFocusOnMount.current) editor.api.dom.focus();
   }, [editor]);
 
+  const editableRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    const form = editor.api.dom.root()?.closest('form');
+    const form = editableRef.current?.closest('form');
 
     if (!form) return undefined;
 
@@ -2931,6 +2933,7 @@ export function PromptEditor({
         }}
       >
         <EditorContent
+          ref={editableRef}
           aria-describedby={ariaDescribedBy}
           aria-invalid={ariaInvalid}
           aria-label={ariaLabel}

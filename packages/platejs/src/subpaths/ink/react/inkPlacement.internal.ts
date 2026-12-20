@@ -19,6 +19,7 @@ import {
   type InkIndexedMark,
   readInkIndexedMark,
 } from '../../../features/ink/lib/inkPlaces.internal';
+import { inkPlacementWork } from '../../../features/ink/lib/inkWork.internal';
 import { createInkLayouts } from './inkLayout.internal';
 import {
   type InkBand,
@@ -44,6 +45,7 @@ import {
   type InkElementBoxes,
   type InkPinChain,
   type InkScrollPin,
+  INK_BLOCK_SELECTOR,
   intersectPinChains,
   lowestBlockElements,
   marginBoundsOf,
@@ -138,15 +140,6 @@ type InkInputs = Readonly<{
   keys: readonly NodeKey[];
   live: ReadonlyArray<InkLiveBlock | undefined>;
 }>;
-
-const metrics = {
-  arrivalLookups: 0,
-  decided: 0,
-  indexRebuilds: 0,
-  placeWithinCalls: 0,
-  sampleVisits: 0,
-  shownIds: 0,
-};
 
 const sameMarks = (
   a: readonly InkMark[] | undefined,
@@ -332,8 +325,6 @@ const placeInkMarks = (
   };
 };
 
-const LOWEST = '[data-editor-node="element"]:not([data-editor-inline])';
-
 type MarkIndex = Readonly<{
   byBlock: ReadonlyMap<string, readonly InkMark[]>;
   marks: readonly InkMark[];
@@ -468,7 +459,7 @@ export const createInkPlacer = ({
   const indexed = (marks: readonly InkMark[]) => {
     if (index?.marks === marks) return index;
 
-    metrics.indexRebuilds += 1;
+    inkPlacementWork.indexRebuilds += 1;
 
     const byBlock = new Map<string, InkMark[]>();
     const saved = new Set(marks.map((mark) => mark.id));
@@ -495,7 +486,7 @@ export const createInkPlacer = ({
       const radius = mark.brush.size / 2;
 
       for (const [, y] of first ? mark.samples : []) {
-        metrics.sampleVisits += 1;
+        inkPlacementWork.sampleVisits += 1;
         reachAbove = Math.max(reachAbove, first.top - y + radius);
         reachBelow = Math.max(reachBelow, y + radius - first.top);
       }
@@ -879,7 +870,7 @@ export const createInkPlacer = ({
       const everyBlockMeasured =
         live[0] !== undefined && witnesses.length === keys.length;
 
-      metrics.decided += 1;
+      inkPlacementWork.decided += 1;
       if (everyBlockMeasured) {
         held.set(mark.id, {
           bandFromFirst: { from: band.from - firstTop, to: band.to - firstTop },
@@ -944,7 +935,7 @@ export const createInkPlacer = ({
   };
 
   const placeWithin = (span: Span): InkPlaced => {
-    metrics.placeWithinCalls += 1;
+    inkPlacementWork.placeWithinCalls += 1;
 
     const pass = openPass(span, false);
 
@@ -1006,10 +997,10 @@ export const createInkPlacer = ({
 
       let before: ReadonlySet<string> | undefined;
       const shownBefore = (id: string) => {
-        metrics.arrivalLookups += 1;
+        inkPlacementWork.arrivalLookups += 1;
         if (!before) {
           before = new Set(shown.ink.map(({ mark }) => mark.id));
-          metrics.shownIds += before.size;
+          inkPlacementWork.shownIds += before.size;
         }
 
         return before.has(id);
@@ -1199,13 +1190,13 @@ export const createInkPlacer = ({
       }
       if (change !== 'words' || !within) return true;
 
-      const blockEl = within.closest<HTMLElement>(LOWEST);
+      const blockEl = within.closest<HTMLElement>(INK_BLOCK_SELECTOR);
 
       if (
         !blockEl ||
         blockEl === editable ||
         !editable.contains(blockEl) ||
-        blockEl.querySelector(LOWEST)
+        blockEl.querySelector(INK_BLOCK_SELECTOR)
       ) {
         return true;
       }

@@ -159,13 +159,15 @@ export { jsx as hjsx, jsx as jsxt };
 
 /** Creates an in-memory DataTransfer stub for clipboard and drag tests. */
 export function createDataTransfer(
-  data: Readonly<Record<string, string>> = {}
+  data: Readonly<Record<string, string>> | ReadonlyMap<string, string> = {}
 ): {
   readonly getData: (type: string) => string;
   readonly setData: (type: string, value: string) => void;
   readonly types: readonly string[];
 } {
-  const store = new Map<string, string>(Object.entries(data));
+  const store = new Map<string, string>(
+    data instanceof Map ? data : Object.entries(data)
+  );
   return {
     getData: (type: string) => store.get(type) ?? '',
     setData: (type: string, value: string) => {

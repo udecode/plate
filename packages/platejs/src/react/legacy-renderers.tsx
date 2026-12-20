@@ -8,6 +8,8 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { createPortal } from 'react-dom';
+import { jsx } from 'react/jsx-runtime';
 
 import {
   type Commit,
@@ -22,6 +24,7 @@ import {
   isTextNode,
   type NodeKey,
   type Path,
+  type Range,
   pathCompare,
   pathEquals,
   pathStartsWith,
@@ -30,19 +33,17 @@ import {
   type Selection,
   type TextNode,
 } from '../core';
-import { escapeHtmlAttr } from '../core/html';
-import {
-  type DOMSpec,
-  getMountedViewsForEditor,
-  type MountedBlockSlotView,
-  type WidgetHoleInfo,
-} from '../dom';
+import { editOnly } from '../core/edit-only';
+import { escapeHtmlAttr, forEachInjectProp, VOID_TAGS } from '../core/html';
+import { isObj, isString } from '../core/plugin-utils';
+import type { DOMSpec, MountedBlockSlotView, WidgetHoleInfo } from '../dom';
+import { getMountedViewsForEditor } from '../dom/drag-registry';
 import { toDOMPoint } from '../dom/reconciler';
 import {
   writeDOMSelectionPoints,
   writeEditableDOMSelection,
 } from '../dom/selection-writes';
-import { useEditor } from './context';
+import { subscribeReactCommits, useEditor } from './context';
 import type {
   ExternalTextAdapter,
   ExternalTextOptions,
@@ -60,6 +61,7 @@ import {
   ContentBoundaryOwnerContext,
   type ContentRootSlotOptions,
   ElementContext,
+  ElementProvider,
   EXPLICIT_CONTENT_BOUNDARY_DOMS,
   getDocumentSelection,
   getLoadedCrossRootRuntimeModule,
@@ -94,6 +96,7 @@ import {
   PortalReadOnlyContext,
   type PortalViewDispatcher,
   PortalViewDispatcherContext,
+  ViewAttributesContext,
   resolveNodePath,
   restoreDOMSelectionIfDisturbed,
   setElementDisplay,
@@ -129,7 +132,7 @@ function wrapElementContext(
   key?: string
 ): React.ReactElement {
   return createElement(
-    ElementContext.Provider,
+    ElementProvider,
     { ...(key ? { key } : {}), value: { element, nodeKey, path, root } },
     children
   );
@@ -156,20 +159,7 @@ function getHiddenTableWrapper(contentDOM: HTMLElement): HTMLElement | null {
     : null;
 }
 
-const PATH_KEY_CACHE =
-  /*#__PURE__*/
-  new Map<string, Path>();
-
-function parsePathKey(key: string): Path {
-  if (!key) return [];
-  let cached = PATH_KEY_CACHE.get(key);
-  if (!cached) {
-    if (PATH_KEY_CACHE.size >= 512) PATH_KEY_CACHE.clear();
-    cached = key.split(',').map(Number);
-    PATH_KEY_CACHE.set(key, cached);
-  }
-  return cached;
-}
+const DEFAULT_NODE_PATH: Path = [0];
 
 function getPluginInstance(editor: Editor, key: string): unknown {
   const entry = editor.kit.pluginsByKey.get(key);
@@ -182,22 +172,38 @@ function useLiveNodePath(
   node: ElementNode,
   nodeKey: NodeKey,
   root: string | undefined,
-  fallbackPath?: Path
+  fallbackPath?: Path,
+  isPathObserved?: () => boolean
 ): Path {
-  const fallbackKey = fallbackPath ? fallbackPath.join(',') : '0';
-  const livePathKey = useSyncExternalStore(
-    (onChange) =>
-      dispatcher
-        ? dispatcher.subscribePath(onChange)
-        : editor.subscribe(onChange),
-    () =>
-      (
-        resolveNodePath(editor, node, nodeKey, root) ??
-        fallbackPath ?? [0]
-      ).join(','),
-    () => fallbackKey
+  'use no memo';
+
+  // React compares snapshots by identity. Keep the path stable across unrelated edits.
+  const lastPath = useRef(fallbackPath);
+  const subscribe = React.useCallback(
+    (onChange: () => void) => {
+      const notify = () => {
+        if (!isPathObserved || isPathObserved()) onChange();
+      };
+      return dispatcher
+        ? dispatcher.subscribePath(notify)
+        : editor.subscribe(notify);
+    },
+    [dispatcher, editor, isPathObserved]
   );
-  return parsePathKey(livePathKey);
+  const fallback = fallbackPath ?? DEFAULT_NODE_PATH;
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      const known = lastPath.current;
+      if (known && editor.read.key(known, root) === nodeKey) return known;
+      const path = resolveNodePath(editor, node, nodeKey, root) ?? fallback;
+      if (known && pathEquals(known, path)) return known;
+      const snapshot = path.slice();
+      lastPath.current = snapshot;
+      return snapshot;
+    },
+    () => fallback
+  );
 }
 
 function resolveWidgetHostEl(
@@ -256,16 +262,6 @@ function recordHiddenRestore(
   linkWidgetContentDOM(contentDOM, widgetHost);
 }
 
-function setCE(el: Element, readOnly: boolean): void {
-  if (readOnly) {
-    if (el.getAttribute('contenteditable') === 'true') {
-      el.removeAttribute('contenteditable');
-    }
-  } else {
-    el.setAttribute('contenteditable', 'true');
-  }
-}
-
 function isEditableFocusedElement(editable: HTMLElement | null): boolean {
   if (!editable) return false;
   const activeEl = editable.ownerDocument.activeElement;
@@ -289,31 +285,26 @@ function syncContentDOMEditable(
   readOnly: boolean
 ): void {
   if (readOnly) {
-    setCE(contentDOM, true);
-    return;
-  }
-  if (contentDOM.hasAttribute('data-editor-spacer')) {
-    if (contentDOM.hasAttribute('contenteditable')) {
+    if (contentDOM.getAttribute('contenteditable') === 'true') {
       contentDOM.removeAttribute('contenteditable');
     }
     return;
   }
-  let insideNonEditable = false;
-  for (
-    let p = host?.parentElement ?? null;
-    p && p.getAttribute('data-editor') !== 'true';
-    p = p.parentElement
-  ) {
-    const ce = p.getAttribute('contenteditable');
-    if (ce === 'false') {
-      insideNonEditable = true;
-      break;
+  if (!contentDOM.hasAttribute('data-editor-spacer')) {
+    for (
+      let p = host?.parentElement;
+      p && p.getAttribute('data-editor') !== 'true';
+      p = p.parentElement
+    ) {
+      const ce = p.getAttribute('contenteditable');
+      if (ce === 'false') {
+        contentDOM.setAttribute('contenteditable', 'true');
+        return;
+      }
+      if (ce === 'true' || ce === '') break;
     }
-    if (ce === 'true' || ce === '') break;
   }
-  if (insideNonEditable) {
-    setCE(contentDOM, false);
-  } else if (contentDOM.hasAttribute('contenteditable')) {
+  if (contentDOM.hasAttribute('contenteditable')) {
     contentDOM.removeAttribute('contenteditable');
   }
 }
@@ -566,17 +557,14 @@ function createContentRootSlot(
     const nodeRec = node as Record<string, unknown>;
     const readMap = (field: 'childRoots' | 'contentRoots') => {
       const m = nodeRec[field] as Record<string, unknown> | undefined;
-      return m &&
-        typeof m === 'object' &&
-        Object.hasOwn(m, slotName) &&
-        typeof m[slotName] === 'string'
+      return isObj(m) && Object.hasOwn(m, slotName) && isString(m[slotName])
         ? m[slotName]
         : undefined;
     };
     const rootKey =
       readMap('childRoots') ??
       readMap('contentRoots') ??
-      (slotName === 'default' && typeof nodeRec.childRoot === 'string'
+      (slotName === 'default' && isString(nodeRec.childRoot)
         ? nodeRec.childRoot
         : undefined) ??
       slotName;
@@ -590,7 +578,8 @@ function createContentRootSlot(
         : {}),
       ...(ownerPath ? { 'data-editor-owner-path': ownerPath.join(',') } : {}),
     };
-    return createElement(LazyNestedContentRootSlot, {
+    const PlateViewComponent = getRegisteredPlateViewComponent();
+    const props = {
       attrs,
       editor,
       inheritedRenderers,
@@ -600,7 +589,10 @@ function createContentRootSlot(
       rootKey,
       rootOpts,
       slotName,
-    });
+    };
+    return rootOpts?.rootComponent && PlateViewComponent
+      ? createElement(rootOpts.rootComponent, { ...props, PlateViewComponent })
+      : createElement(LazyNestedContentRootSlot, props);
   };
 }
 
@@ -622,26 +614,18 @@ function isPathCoveredBySelectionInRoot(
 ): boolean {
   if (!isSelectionInTargetRoot(sel, root)) return false;
   if (sel.kind === 'node') return sel.paths.some((p) => pathEquals(p, path));
-  if (sel.kind === 'text') {
-    const cmp = pathCompare(sel.anchor.path, sel.focus.path);
-    const startPath = cmp <= 0 ? sel.anchor.path : sel.focus.path;
-    const endPath = cmp <= 0 ? sel.focus.path : sel.anchor.path;
+  const covers = ({ anchor, focus }: Range) => {
+    const cmp = pathCompare(anchor.path, focus.path);
+    const startPath = cmp <= 0 ? anchor.path : focus.path;
+    const endPath = cmp <= 0 ? focus.path : anchor.path;
     return (
       pathCompare(startPath.slice(0, path.length), path) <= 0 &&
       pathCompare(path, endPath.slice(0, path.length)) <= 0
     );
-  }
-  if (sel.kind === 'multi-range') {
-    return sel.ranges.some((r) =>
-      isPathCoveredBySelectionInRoot(path, root, {
-        anchor: r.anchor,
-        focus: r.focus,
-        kind: 'text',
-        ...(sel.root !== undefined ? { root: sel.root } : {}),
-      })
-    );
-  }
-  return false;
+  };
+  return sel.kind === 'text'
+    ? covers(sel)
+    : sel.kind === 'multi-range' && sel.ranges.some(covers);
 }
 
 function renderVoidWidgetBody(
@@ -791,7 +775,7 @@ const SKIP_LEAF_ATTRS =
 
 function containsLeafSentinel(node: unknown, depth = 0): boolean {
   if (node === LEAF_CHILD_SENTINEL) return true;
-  if (depth > 16 || !node || typeof node !== 'object') return false;
+  if (depth > 16 || !isObj(node)) return false;
   if (Array.isArray(node)) {
     return node.some((item) => containsLeafSentinel(item, depth + 1));
   }
@@ -804,7 +788,7 @@ function containsLeafSentinel(node: unknown, depth = 0): boolean {
     ) {
       return true;
     }
-    if (typeof node.type !== 'string') {
+    if (!isString(node.type)) {
       const unwrapped = unwrapReactElement(node, depth);
       if (unwrapped !== null && unwrapped !== undefined) {
         return containsLeafSentinel(unwrapped, depth + 1);
@@ -840,7 +824,7 @@ function unwrapReactElement(
       }
       return (elType as (p: unknown) => React.ReactNode)(el.props);
     }
-    if (elType && typeof elType === 'object') {
+    if (isObj(elType)) {
       const rec = elType as {
         readonly $$typeof?: symbol;
         readonly render?: (props: unknown, ref: unknown) => React.ReactNode;
@@ -888,7 +872,7 @@ function extractDomProps(
       continue;
     }
     if (k === 'className') {
-      if (typeof v !== 'string') {
+      if (!isString(v)) {
         if (strict) return null;
         continue;
       }
@@ -903,7 +887,7 @@ function extractDomProps(
       }
       for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
         if (sv === undefined || sv === null) continue;
-        if (typeof sv === 'string') {
+        if (isString(sv)) {
           style ??= {};
           style[sk] = sv;
         } else if (typeof sv === 'number' && (!strict || Number.isFinite(sv))) {
@@ -921,11 +905,7 @@ function extractDomProps(
       }
       continue;
     }
-    if (
-      typeof v === 'string' ||
-      typeof v === 'number' ||
-      typeof v === 'boolean'
-    ) {
+    if (isString(v) || typeof v === 'number' || typeof v === 'boolean') {
       if (strict && v === false && k !== 'spellCheck' && k !== 'draggable') {
         continue;
       }
@@ -965,7 +945,7 @@ function extractLeafChain(
     return;
   }
   if (!React.isValidElement(node)) return;
-  if (typeof node.type !== 'string') {
+  if (!isString(node.type)) {
     const unwrapped = unwrapReactElement(node, depth);
     if (unwrapped !== null && unwrapped !== undefined) {
       extractLeafChain(unwrapped, out, depth + 1);
@@ -1012,19 +992,10 @@ function extractLeafSpecFromRenderers(
   extractLeafChain(tree, chain);
   if (chain.length === 0) return {};
 
-  let className = '';
-  let style: Record<string, string | number | undefined> | undefined;
-  let attrs: Record<string, string | undefined> | undefined;
+  let outer: DOMLeafSpecHint = {};
   let i = 0;
   for (; i < chain.length && chain[i].tag === 'span'; i += 1) {
-    const layer = chain[i];
-    if (layer.className) {
-      className = className
-        ? `${className} ${layer.className}`
-        : layer.className;
-    }
-    if (layer.style) style = Object.assign(style ?? {}, layer.style);
-    if (layer.attrs) attrs = Object.assign(attrs ?? {}, layer.attrs);
+    outer = mergeLeafSpecs(outer, chain[i]);
   }
   const tags: Array<
     | string
@@ -1039,12 +1010,7 @@ function extractLeafSpecFromRenderers(
     const l = chain[j];
     tags.push(!l.attrs && !l.className && !l.style ? l.tag : l);
   }
-  return {
-    ...(attrs ? { attrs } : {}),
-    ...(className ? { className } : {}),
-    ...(style ? { style } : {}),
-    ...(tags.length > 0 ? { tags } : {}),
-  };
+  return tags.length ? { ...outer, tags } : outer;
 }
 
 const ELEMENT_CHILD_SENTINEL = Symbol('editor.element.child');
@@ -1079,8 +1045,12 @@ export function canProbeRenderElementPurely(
   renderElement: ((props: any) => React.ReactNode) | undefined
 ): renderElement is (props: any) => React.ReactNode {
   if (typeof renderElement !== 'function') return false;
-  return !(renderElement as { prototype?: { isReactComponent?: unknown } })
-    .prototype?.isReactComponent;
+  return (
+    (renderElement as { readonly __platePureSpec?: boolean })
+      .__platePureSpec === true &&
+    !(renderElement as { prototype?: { isReactComponent?: unknown } }).prototype
+      ?.isReactComponent
+  );
 }
 
 function resolveRenderElementStaticSpec(
@@ -1183,8 +1153,7 @@ function extractStaticElementSpec(
         if (
           wp.ref !== undefined ||
           wp.children !== ELEMENT_CHILD_SENTINEL ||
-          !attrObj ||
-          typeof attrObj !== 'object'
+          !isObj(attrObj)
         ) {
           return null;
         }
@@ -1197,30 +1166,28 @@ function extractStaticElementSpec(
           attrObj.className,
           wp.className,
         ]
-          .filter((c): c is string => typeof c === 'string' && c.length > 0)
+          .filter((c): c is string => isString(c) && c.length > 0)
           .join(' ');
         const asObj = (v: unknown) =>
-          v && typeof v === 'object' && !Array.isArray(v)
-            ? (v as Record<string, unknown>)
-            : undefined;
+          isObj(v) && !Array.isArray(v) ? v : undefined;
         const aStyle = asObj(attrObj.style);
         const wStyle = asObj(wp.style);
         if (aStyle || wStyle) nextProps.style = { ...aStyle, ...wStyle };
         out = createElement(
-          typeof wp.as === 'string' && wp.as ? wp.as : 'div',
+          isString(wp.as) && wp.as ? wp.as : 'div',
           nextProps,
           ELEMENT_CHILD_SENTINEL as unknown as React.ReactNode
         );
       } else {
-        const curProps = out.props;
-        out = fn(curProps);
+        if (!canProbeRenderElementPurely(fn)) return null;
+        out = fn(out.props);
       }
     }
     tree = out;
   } catch {
     return null;
   }
-  if (!React.isValidElement(tree) || typeof tree.type !== 'string') {
+  if (!React.isValidElement(tree) || !isString(tree.type)) {
     return null;
   }
   const tag = tree.type.toLowerCase();
@@ -1494,13 +1461,30 @@ interface ContentBoundarySlotProps {
   readonly selectionPolicy?: 'materialize' | 'model' | 'skip' | (string & {});
 }
 
-function getContentBoundaryBounds(
-  props: ContentBoundarySlotProps,
-  ownerCtx:
-    | import('./plate-view-shared').ContentBoundaryOwnerContextValue
-    | null
-) {
-  const ownerPath = ownerCtx?.ownerPath ?? [];
+const EMPTY_OWNER_PATH: Path = [];
+
+function ContentBoundaryHost(
+  props: ContentBoundarySlotProps
+): React.ReactElement | null {
+  // Registration follows the path and policies. Slot callbacks can read live DOM state.
+  'use no memo';
+
+  const registry = useContext(HiddenBoundaryRegistryContext);
+  const ownerCtx = useContext(ContentBoundaryOwnerContext);
+  const onMaterializeRef = useRef(props.onMaterialize);
+  useLayoutEffect(() => {
+    onMaterializeRef.current = props.onMaterialize;
+  });
+  const hidden = props.mounted === false;
+  const hiddenContentDOM = hidden ? (ownerCtx?.contentDOM ?? null) : null;
+  useLayoutEffect(
+    () =>
+      hiddenContentDOM
+        ? retainHiddenContentDOMDetach(hiddenContentDOM)
+        : undefined,
+    [hiddenContentDOM]
+  );
+  const ownerPath = ownerCtx?.ownerPath ?? EMPTY_OWNER_PATH;
   const isChildScope = (props.scope?.type ?? 'self') === 'children';
   const maxIdx = Math.max(0, (ownerCtx?.childCount ?? 0) - 1);
   const fromIdx = isChildScope
@@ -1515,69 +1499,39 @@ function getContentBoundaryBounds(
   const id =
     props.boundaryId ??
     `boundary:${ownerPath.join('.')}:${isChildScope ? `${fromIdx}-${toIdx}` : 'self'}`;
-  return { fromIdx, id, isChildScope, ownerPath, toIdx };
-}
-
-function getContentBoundaryRegKey(
-  props: ContentBoundarySlotProps,
-  ownerCtx:
-    | import('./plate-view-shared').ContentBoundaryOwnerContextValue
-    | null
-): string {
-  if (props.mounted !== false) return '';
-  const { fromIdx, id, ownerPath, toIdx } = getContentBoundaryBounds(
-    props,
-    ownerCtx
-  );
-  const cp = props.copyPolicy === 'exclude' ? 'exclude' : 'model';
-  const sp =
+  const copyPolicy = props.copyPolicy === 'exclude' ? 'exclude' : 'model';
+  const selectionPolicy =
     props.selectionPolicy === 'materialize'
       ? 'materialize'
       : props.selectionPolicy === 'model'
         ? 'model'
         : 'skip';
-  return `${id}\0${ownerPath.join(',')}\0${fromIdx ?? ''}\0${toIdx ?? ''}\0${cp}\0${sp}`;
-}
-
-function registerContentBoundaryKey(
-  registry: import('./plate-view-shared').HiddenBoundaryRegistry,
-  regKey: string,
-  onMaterializeRef: React.RefObject<HiddenBoundaryEntry['onMaterialize']>
-): () => void {
-  const [
-    boundaryId,
-    ownerPathKey,
-    fromStr,
-    toStr,
+  useLayoutEffect(() => {
+    if (!hidden || !registry) return undefined;
+    return registry.register(
+      `${id}:${ownerPath.join(',')}:${fromIdx ?? ''}:${toIdx ?? ''}`,
+      {
+        boundaryId: id,
+        copyPolicy,
+        fromPath: fromIdx === undefined ? ownerPath : [...ownerPath, fromIdx],
+        onMaterialize: (payload) => onMaterializeRef.current?.(payload),
+        ownerPath,
+        selectionPolicy,
+        toPath: toIdx === undefined ? ownerPath : [...ownerPath, toIdx],
+      }
+    );
+  }, [
     copyPolicy,
+    fromIdx,
+    hidden,
+    id,
+    ownerPath,
+    registry,
     selectionPolicy,
-  ] = regKey.split('\0');
-  const basePath = parsePathKey(ownerPathKey);
-  return registry.register(
-    `${boundaryId}:${ownerPathKey}:${fromStr}:${toStr}`,
-    {
-      boundaryId,
-      copyPolicy: copyPolicy as 'exclude' | 'model',
-      fromPath: fromStr ? [...basePath, Number(fromStr)] : basePath,
-      onMaterialize: (payload) => onMaterializeRef.current?.(payload),
-      ownerPath: basePath,
-      selectionPolicy: selectionPolicy as 'materialize' | 'model' | 'skip',
-      toPath: toStr ? [...basePath, Number(toStr)] : basePath,
-    }
-  );
-}
+    toIdx,
+  ]);
 
-function renderContentBoundaryBody(
-  props: ContentBoundarySlotProps,
-  ownerCtx:
-    | import('./plate-view-shared').ContentBoundaryOwnerContextValue
-    | null
-): React.ReactElement | null {
-  const { fromIdx, id, isChildScope, toIdx } = getContentBoundaryBounds(
-    props,
-    ownerCtx
-  );
-  if (props.mounted === false) {
+  if (hidden) {
     const slotCount =
       isChildScope && fromIdx !== undefined && toIdx !== undefined
         ? Math.max(0, toIdx - fromIdx + 1)
@@ -1622,35 +1576,6 @@ function renderContentBoundaryBody(
         }) ?? null
       )
     : (ownerCtx?.wrappedContentSlot ?? null);
-}
-
-function ContentBoundaryHost(
-  props: ContentBoundarySlotProps
-): React.ReactElement | null {
-  const registry = useContext(HiddenBoundaryRegistryContext);
-  const ownerCtx = useContext(ContentBoundaryOwnerContext);
-  const onMaterializeRef = useRef(props.onMaterialize);
-  useLayoutEffect(() => {
-    onMaterializeRef.current = props.onMaterialize;
-  });
-  const hiddenContentDOM =
-    props.mounted === false ? (ownerCtx?.contentDOM ?? null) : null;
-  useLayoutEffect(
-    () =>
-      hiddenContentDOM
-        ? retainHiddenContentDOMDetach(hiddenContentDOM)
-        : undefined,
-    [hiddenContentDOM]
-  );
-  const regKey = getContentBoundaryRegKey(props, ownerCtx);
-  useLayoutEffect(
-    () =>
-      regKey && registry
-        ? registerContentBoundaryKey(registry, regKey, onMaterializeRef)
-        : undefined,
-    [regKey, registry]
-  );
-  return renderContentBoundaryBody(props, ownerCtx);
 }
 
 function StableNodeWrapperProxy({
@@ -2003,6 +1928,7 @@ function matchesWrapperDesc(
 }
 
 interface NodeWrapperApplierProps {
+  readonly attributes: Record<string, unknown>;
   readonly children?: React.ReactElement;
   readonly descriptor: NodeWrapperDescriptor;
   readonly editor: Editor;
@@ -2013,15 +1939,57 @@ interface NodeWrapperApplierProps {
   readonly slots?: Readonly<Record<string, unknown>>;
 }
 
-function renderNodeWrapperBody(
-  props: NodeWrapperApplierProps,
-  livePath: Path
+function subscribeNode(
+  editor: Editor,
+  dispatcher: PortalViewDispatcher | null,
+  nodeKey: NodeKey,
+  notify: () => void
+) {
+  return dispatcher
+    ? dispatcher.subscribeKey(nodeKey, notify)
+    : editor.subscribe(notify);
+}
+
+function NodeWrapperApplier(
+  props: NodeWrapperApplierProps
 ): React.ReactElement {
-  const { children, descriptor, editor, node, nodeKey, root, slots } = props;
+  // A wrapper can read plugin state even when its props and path are unchanged.
+  'use no memo';
+
+  const { children, descriptor, editor, node, nodeKey, path, root, slots } =
+    props;
+  const dispatcher = useContext(PortalViewDispatcherContext);
+  const getSnapshot = () => {
+    const entry = editor.kit.pluginsByKey.get(descriptor.pluginKey);
+    return entry ? editor.use(entry.handle).state.snapshot() : null;
+  };
+  const subscribe = React.useCallback(
+    (onChange: () => void) => {
+      const entry = editor.kit.pluginsByKey.get(descriptor.pluginKey);
+      const store = entry && editor.use(entry.handle).state;
+      const unsubStore = store?.subscribe(onChange);
+      const unsubEd = subscribeNode(editor, dispatcher, nodeKey, onChange);
+      return () => {
+        unsubStore?.();
+        unsubEd();
+      };
+    },
+    [descriptor.pluginKey, dispatcher, editor, nodeKey]
+  );
+  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const livePath = useLiveNodePath(
+    editor,
+    dispatcher,
+    node,
+    nodeKey,
+    root,
+    path
+  );
   if (!children || !matchesWrapperDesc(descriptor, editor, node, livePath)) {
     return children ?? createElement(Fragment);
   }
   const wrapperProps = {
+    attributes: props.attributes,
     children,
     editor,
     element: node,
@@ -2039,7 +2007,7 @@ function renderNodeWrapperBody(
     if (typeof res === 'function') {
       const rawListType = (node as Record<string, unknown>).listType;
       const listTypeKey =
-        typeof rawListType === 'string' ||
+        isString(rawListType) ||
         typeof rawListType === 'number' ||
         typeof rawListType === 'boolean'
           ? String(rawListType)
@@ -2062,44 +2030,41 @@ function renderNodeWrapperBody(
   return wrapElementContext(node, nodeKey, livePath, root, out);
 }
 
-function NodeWrapperApplier(
-  props: NodeWrapperApplierProps
-): React.ReactElement {
-  const { descriptor, editor, node, nodeKey, path, root } = props;
-  const dispatcher = useContext(PortalViewDispatcherContext);
-  const getSnapshot = () => {
-    const entry = editor.kit.pluginsByKey.get(descriptor.pluginKey);
-    return entry ? editor.use(entry.handle).state.snapshot() : null;
-  };
-  const wrapSnapshot = useSyncExternalStore(
-    (onChange) => {
-      const entry = editor.kit.pluginsByKey.get(descriptor.pluginKey);
-      const unsubStore = entry
-        ? editor.use(entry.handle).state.subscribe(onChange)
-        : () => {};
-      const unsubEd = dispatcher
-        ? dispatcher.subscribeKey(nodeKey, onChange)
-        : editor.subscribe(onChange);
-      return () => {
-        unsubStore();
-        unsubEd();
+function mergeNodeAttrs(attrs: Record<string, unknown>, extra: unknown) {
+  if (!isObj(extra)) return;
+  for (const [k, v] of Object.entries(extra)) {
+    if (v === undefined) continue;
+    if (k === 'style' && isObj(v) && !Array.isArray(v)) {
+      attrs.style = {
+        ...(attrs.style && typeof attrs.style === 'object'
+          ? attrs.style
+          : undefined),
+        ...v,
       };
-    },
-    getSnapshot,
-    getSnapshot
-  );
-  void wrapSnapshot;
-  const livePath = useLiveNodePath(
-    editor,
-    dispatcher,
-    node,
-    nodeKey,
-    root,
-    path
-  );
-  return renderNodeWrapperBody(props, livePath);
+    } else if (k === 'className' && isString(v)) {
+      const prev = isString(attrs.className) ? attrs.className : '';
+      attrs.className = !prev
+        ? v
+        : v === prev || v.startsWith(`${prev} `)
+          ? v
+          : prev.includes(v)
+            ? prev
+            : `${prev} ${v}`;
+    } else if (
+      k === 'ref' &&
+      typeof v === 'function' &&
+      typeof attrs.ref === 'function'
+    ) {
+      const prev = attrs.ref as (node: unknown) => void;
+      attrs.ref = (node: unknown) => {
+        prev(node);
+        v(node);
+      };
+    } else {
+      attrs[k] = v;
+    }
+  }
 }
-
 function applyInjectNodeProps(
   editor: Editor,
   node: ElementNode,
@@ -2129,7 +2094,7 @@ function applyInjectNodeProps(
         }
       | undefined;
     if (typeof cfg?.transformProps !== 'function') continue;
-    const propKey = typeof cfg.nodeKey === 'string' ? cfg.nodeKey : undefined;
+    const propKey = isString(cfg.nodeKey) ? cfg.nodeKey : undefined;
     const nodeValue = propKey !== undefined ? node[propKey] : undefined;
     if (propKey !== undefined && nodeValue === undefined) continue;
     const ctx = {
@@ -2145,30 +2110,8 @@ function applyInjectNodeProps(
     try {
       if (typeof cfg.query === 'function' && !cfg.query(ctx)) continue;
       const extra = cfg.transformProps(ctx);
-      if (!extra || typeof extra !== 'object') continue;
-      for (const [k, v] of Object.entries(extra as Record<string, unknown>)) {
-        if (v === undefined) continue;
-        if (k === 'style' && v && typeof v === 'object' && !Array.isArray(v)) {
-          attrs.style = {
-            ...(attrs.style && typeof attrs.style === 'object'
-              ? attrs.style
-              : undefined),
-            ...(v as Record<string, unknown>),
-          };
-        } else if (k === 'className' && typeof v === 'string') {
-          const prev =
-            typeof attrs.className === 'string' ? attrs.className : '';
-          attrs.className = !prev
-            ? v
-            : v === prev || v.startsWith(`${prev} `)
-              ? v
-              : prev.includes(v)
-                ? prev
-                : `${prev} ${v}`;
-        } else {
-          attrs[k] = v;
-        }
-      }
+      if (!isObj(extra)) continue;
+      mergeNodeAttrs(attrs, extra);
     } catch {
       // Isolate third-party query/transformProps errors
     }
@@ -2428,15 +2371,32 @@ function getAdaptedNodeMeta(
   };
 }
 
+function getPluginRender(
+  entry: CompiledKit['pluginsOrdered'][number] | undefined
+):
+  | {
+      attributes?: unknown;
+      mark?: {
+        placement?: string;
+        textAttributes?: unknown;
+        leafAttributes?: unknown;
+      };
+    }
+  | undefined {
+  return entry?.options.render ?? entry?.handle.spec.render;
+}
+
 function renderAdaptedWidgetBody(
   TargetComponent: React.ComponentType<any>,
   sliceBlockChildren: boolean,
   props: WidgetComponentProps<any>,
   meta: AdaptedNodeMeta,
   path: Path,
+  readPath: () => Path,
   effectiveContentDOM: HTMLElement | null,
   readOnly: boolean,
-  injectTick: number,
+  _injectVersion: number,
+  viewAttributes: Record<string, unknown> | undefined,
   inheritedRenderers: PlateViewRenderersContextValue,
   placeholderConfig:
     | import('./plate-view-shared').PlaceholderSlotConfig
@@ -2475,12 +2435,28 @@ function renderAdaptedWidgetBody(
           suppressContentEditableWarning: true,
         }
       : {}),
-    'data-node-key': String(nodeKey),
-    'data-node-type': node.type,
+    'data-editor-node': 'element',
+    'data-editor-node-key': String(nodeKey),
   };
-  if (injectTick >= 0) {
-    applyInjectNodeProps(editor, node, path, baseAttrs, readOnly);
+  const entry = editor.kit.pluginsByKey.get(node.type);
+  const attributes = getPluginRender(entry)?.attributes;
+  if (attributes) {
+    mergeNodeAttrs(
+      baseAttrs,
+      typeof attributes === 'function'
+        ? attributes({
+            attributes: baseAttrs,
+            editor,
+            element: node,
+            node,
+            nodeKey,
+            path,
+          })
+        : attributes
+    );
   }
+  mergeNodeAttrs(baseAttrs, viewAttributes);
+  applyInjectNodeProps(editor, node, path, baseAttrs, readOnly);
   const plugin = getPluginInstance(editor, node.type);
   const applyWrappers = <T extends React.ReactElement | null>(
     wrappers: readonly NodeWrapperDescriptor[],
@@ -2493,6 +2469,7 @@ function renderAdaptedWidgetBody(
       out = createElement(
         NodeWrapperApplier,
         {
+          attributes: baseAttrs,
           descriptor: wrappers[i],
           editor,
           key: `${prefix}-${wrappers[i].pluginKey}-${i}`,
@@ -2518,7 +2495,7 @@ function renderAdaptedWidgetBody(
     );
   const childWrappers = isVoid
     ? []
-    : collectNodeWrapperDescriptors(editor, 'wrapNodeChildren');
+    : collectNodeWrapperDescriptors(editor, 'wrapNodeChildren', readOnly);
   const wrappedContentSlot = applyWrappers(
     childWrappers,
     'wnc',
@@ -2599,25 +2576,34 @@ function renderAdaptedWidgetBody(
           });
         })
       : wrappedContentSlot;
+  const fallback = readOnly && editOnly(entry, 'render');
   const rendered = applyWrappers(
-    collectNodeWrapperDescriptors(editor, 'wrapNode'),
+    collectNodeWrapperDescriptors(editor, 'wrapNode', readOnly),
     'wn',
     slots,
-    createElement(
-      TargetComponent,
-      {
-        attributes: baseAttrs,
-        editor,
-        element: node,
-        node,
-        nodeKey,
-        nodeProps: baseAttrs,
-        path,
-        plugin,
-        slots,
+    jsx(fallback ? DefaultPromotedElement : TargetComponent, {
+      attributes: baseAttrs,
+      children: fallback
+        ? createElement(
+            Fragment,
+            null,
+            renderedChildren,
+            ...Object.keys(node.childRoots ?? node.contentRoots ?? {}).map(
+              (name) => slots.contentRoot(name)
+            )
+          )
+        : renderedChildren,
+      editor,
+      element: node,
+      node,
+      nodeKey,
+      nodeProps: baseAttrs,
+      get path() {
+        return readPath();
       },
-      renderedChildren
-    )
+      plugin,
+      slots,
+    })
   );
   return createElement(
     ContentBoundaryOwnerContext.Provider,
@@ -2640,23 +2626,19 @@ function subscribeEmptyBlockInjects(
   nodeKey: NodeKey,
   bump: () => void
 ): () => void {
-  if (dispatcher) {
-    const u1 = dispatcher.subscribeKey(nodeKey, bump);
-    const u2 = dispatcher.subscribeFocus(bump);
-    return () => {
-      u1();
-      u2();
-    };
-  }
-  const u1 = editor.subscribe((c) => {
-    if (c.selectionChanged || c.docChanged) bump();
-  });
-  const u2 = subscribeEditorViewState(editor, bump);
-  const u3 = subscribeRootFocus(editor, bump);
+  const stopNode = dispatcher
+    ? dispatcher.subscribeKey(nodeKey, bump)
+    : editor.subscribe((commit) => {
+        if (commit.selectionChanged || commit.docChanged) bump();
+      });
+  const stopFocus = dispatcher
+    ? dispatcher.subscribeFocus(bump)
+    : subscribeEditorViewState(editor, bump);
+  const stopRoot = subscribeRootFocus(editor, bump);
   return () => {
-    u1();
-    u2();
-    u3();
+    stopNode();
+    stopFocus();
+    stopRoot();
   };
 }
 
@@ -2700,17 +2682,35 @@ export function adaptRegistryComponent(
     props
   ) => {
     const { contentDOM, editor, node, nodeKey } = props;
+    const attrs = useContext(ViewAttributesContext);
     const inheritedRenderers = useContext(PlateViewRenderersContext);
     const portalContainer = useContext(PortalContainerContext);
     const placeholderConfig = useContext(PortalPlaceholderContext);
     const readOnly = useContext(PortalReadOnlyContext);
     const dispatcher = useContext(PortalViewDispatcherContext);
+    // A sibling insertion changes every following path. Text blocks that never
+    // read their path can keep their existing render and subscribe via usePath.
+    const [access] = useState(() => {
+      let observed = false;
+      return {
+        observe: () => {
+          observed = true;
+        },
+        isObserved: () => observed,
+      };
+    });
+    const trackPath =
+      node.children.every(isTextNode) &&
+      !editor.kit.schema.isVoid(node.type) &&
+      node.type !== 'codeBlock';
     const path = useLiveNodePath(
       editor,
       dispatcher,
       node,
       nodeKey,
-      inheritedRenderers.root
+      inheritedRenderers.root,
+      undefined,
+      trackPath ? access.isObserved : undefined
     );
     const [preservedContentDOM, setPreservedContentDOM] =
       useState<HTMLElement | null>(contentDOM);
@@ -2718,7 +2718,7 @@ export function adaptRegistryComponent(
       setPreservedContentDOM(contentDOM);
     }
     const meta = getAdaptedNodeMeta(editor, node, contentDOM);
-    const [injectTick, bumpInjectTick] = useReducer((t: number) => t + 1, 0);
+    const [injectVersion, bumpInjectTick] = useReducer((t: number) => t + 1, 0);
     useLayoutEffect(
       () =>
         meta.watchEmptyInjects
@@ -2763,9 +2763,21 @@ export function adaptRegistryComponent(
       props,
       meta,
       path,
+      () => {
+        access.observe();
+        if (editor.read.key(path, inheritedRenderers.root) === nodeKey) {
+          return path;
+        }
+        return (
+          resolveNodePath(editor, node, nodeKey, inheritedRenderers.root) ??
+          path
+        );
+      },
       contentDOM ?? preservedContentDOM,
       readOnly,
-      injectTick,
+      // React Compiler must invalidate the body when only injected props change.
+      injectVersion,
+      attrs?.get(nodeKey),
       inheritedRenderers,
       placeholderConfig
     );
@@ -3035,56 +3047,73 @@ export function createPortalViewDispatcher(
       const curSel = editor.read.selection();
       prevSelKeys = collectSelectionAncestryKeys(editor, root, curSel);
       prevSelectionWasWideRange = isWideRange(curSel);
-      unsubEditor = editor.subscribe((commit) => {
-        const structural =
-          commit.sessionSwapped ||
-          (commit.docChanged &&
-            (commit.steps.length === 0 ||
-              commit.steps.some(isStructuralCommitStep)));
-        if (structural) fireSet(pathListeners);
-        if (focusListeners.size > 0) notifyFocusIfChanged();
-        if (
-          (selKeyListeners.size > 0 || keyListeners.size > 0) &&
-          (commit.selectionChanged ||
-            commit.docChanged ||
-            commit.sessionSwapped)
-        ) {
-          const cur = editor.read.selection();
-          const nextWide = isWideRange(cur);
-          const nextSelKeys = collectSelectionAncestryKeys(editor, root, cur);
-          if (commit.sessionSwapped || nextWide || prevSelectionWasWideRange) {
-            prevSelKeys = nextSelKeys;
-            prevSelectionWasWideRange = nextWide;
-            for (const map of [selKeyListeners, keyListeners]) {
-              for (const set of [...map.values()]) fireSet(set);
-            }
-            return;
-          }
-          if (selKeyListeners.size > 0) {
-            forEachDiffKey(prevSelKeys, nextSelKeys, (k) =>
-              fireSet(selKeyListeners.get(k))
-            );
-          }
-          if (keyListeners.size > 0) {
-            const notified = new Set<NodeKey>();
-            const fireKey = (k: NodeKey) => {
-              if (!notified.has(k) && keyListeners.has(k)) {
-                notified.add(k);
-                fireSet(keyListeners.get(k));
+      unsubEditor = subscribeReactCommits(
+        editor,
+        'portals',
+        () => true,
+        (commit) => {
+          const structural =
+            commit.sessionSwapped ||
+            (commit.docChanged &&
+              (commit.steps.length === 0 ||
+                commit.steps.some(isStructuralCommitStep)));
+          if (structural) fireSet(pathListeners);
+          if (focusListeners.size > 0) notifyFocusIfChanged();
+          if (
+            (selKeyListeners.size > 0 || keyListeners.size > 0) &&
+            (commit.selectionChanged ||
+              commit.docChanged ||
+              commit.sessionSwapped)
+          ) {
+            const cur = editor.read.selection();
+            const nextWide = isWideRange(cur);
+            const nextSelKeys = collectSelectionAncestryKeys(editor, root, cur);
+            if (
+              commit.sessionSwapped ||
+              nextWide ||
+              prevSelectionWasWideRange
+            ) {
+              prevSelKeys = nextSelKeys;
+              prevSelectionWasWideRange = nextWide;
+              for (const map of [selKeyListeners, keyListeners]) {
+                for (const set of [...map.values()]) fireSet(set);
               }
-            };
-            forEachDiffKey(prevSelKeys, nextSelKeys, fireKey);
-            if (commit.docChanged && commit.changed?.nodeKeys) {
-              for (const k of commit.changed.nodeKeys()) fireKey(k);
+              return;
             }
-            if (structural) {
-              for (const k of keyListeners.keys()) fireKey(k);
+            if (selKeyListeners.size > 0) {
+              if (
+                commit.selectionBefore?.kind !== commit.selectionAfter?.kind
+              ) {
+                for (const k of new Set([...prevSelKeys, ...nextSelKeys])) {
+                  fireSet(selKeyListeners.get(k));
+                }
+              } else {
+                forEachDiffKey(prevSelKeys, nextSelKeys, (k) =>
+                  fireSet(selKeyListeners.get(k))
+                );
+              }
             }
+            if (keyListeners.size > 0) {
+              const notified = new Set<NodeKey>();
+              const fireKey = (k: NodeKey) => {
+                if (!notified.has(k) && keyListeners.has(k)) {
+                  notified.add(k);
+                  fireSet(keyListeners.get(k));
+                }
+              };
+              forEachDiffKey(prevSelKeys, nextSelKeys, fireKey);
+              if (commit.docChanged && commit.changed?.nodeKeys) {
+                for (const k of commit.changed.nodeKeys()) fireKey(k);
+              }
+              if (structural) {
+                for (const k of keyListeners.keys()) fireKey(k);
+              }
+            }
+            prevSelKeys = nextSelKeys;
+            prevSelectionWasWideRange = false;
           }
-          prevSelKeys = nextSelKeys;
-          prevSelectionWasWideRange = false;
         }
-      });
+      );
     } else if (!needsEditor && unsubEditor) {
       unsubEditor();
       unsubEditor = null;
@@ -3145,15 +3174,220 @@ export function buildLegacyElementSpecFn(
   editor: Editor,
   getRenderElement: () => ((props: any) => React.ReactNode) | undefined
 ): NonNullable<DOMSpec['element']> {
-  return (elNode, path) =>
-    probeRegistryStaticElementSpec(elNode, path, editor) ??
-    resolveRenderElementStaticSpec(elNode, path, getRenderElement(), editor) ??
-    editor.kit.domElementSpecs.get(elNode.type)?.(elNode, path) ?? {
-      tag: editor.kit.schema.isInline(elNode.type) ? 'span' : 'div',
+  return (elNode, path) => {
+    const spec = probeRegistryStaticElementSpec(elNode, path, editor) ??
+      resolveRenderElementStaticSpec(
+        elNode,
+        path,
+        getRenderElement(),
+        editor
+      ) ??
+      editor.kit.domElementSpecs.get(elNode.type)?.(elNode, path) ?? {
+        tag: editor.kit.schema.isInline(elNode.type) ? 'span' : 'div',
+      };
+    const cls = `editor-${elNode.type.replaceAll('_', '-')}`;
+    return {
+      ...spec,
+      attrs: spec.attrs,
+      className: spec.className?.split(' ').includes(cls)
+        ? spec.className
+        : [cls, spec.className].filter(Boolean).join(' '),
+      style: editor.kit.schema.isInline(elNode.type)
+        ? spec.style
+        : { position: 'relative', ...spec.style },
     };
+  };
+}
+
+export function isCodeBoundary(editor: Editor, leaf: TextNode) {
+  const sel = editor.read.selection();
+  return Boolean(
+    leaf.code &&
+    sel?.kind === 'text' &&
+    sel.anchor.offset === sel.focus.offset &&
+    pathEquals(sel.anchor.path, sel.focus.path) &&
+    (sel.anchor.offset === 0 || sel.anchor.offset === leaf.text.length) &&
+    editor.read.node(sel.anchor.path, sel.root) === leaf
+  );
+}
+
+const markPlugins = new WeakMap<CompiledKit, CompiledKit['pluginsOrdered']>();
+function reactMarks(kit: CompiledKit) {
+  let marks = markPlugins.get(kit);
+  if (!marks) {
+    marks = kit.pluginsOrdered.filter((entry) => {
+      const render = getPluginRender(entry);
+      return (
+        (isObj(render) && 'mark' in render) ||
+        (isValidReactComponent(kit.components?.get(entry.key)) &&
+          !!(entry.handle.spec.schema as { mark?: unknown })?.mark)
+      );
+    });
+    markPlugins.set(kit, marks);
+  }
+  return marks;
+}
+
+export function hasReactMarks(kit: CompiledKit) {
+  return (
+    reactMarks(kit).length > 0 ||
+    kit.injects.some(({ inject }) => inject.isLeaf === true)
+  );
+}
+
+function readMarkProps(
+  editor: Editor,
+  leaf: TextNode,
+  path: Path,
+  readOnly: boolean,
+  contentDOM?: HTMLElement
+) {
+  const text: Record<string, unknown> = { 'data-editor-node': 'text' };
+  const attrs: Record<string, unknown> = { 'data-editor-leaf': true };
+  let child: React.ReactNode = contentDOM
+    ? createElement(ContentDOMHost, { contentDOM })
+    : null;
+  let authored: Record<string, string> | undefined;
+  let placement: 'custom-text' | 'custom-leaf' | undefined;
+  for (const entry of reactMarks(editor.kit)) {
+    const value = leaf[entry.key];
+    if (
+      value === undefined ||
+      value === null ||
+      value === false ||
+      (readOnly && editOnly(entry, 'render'))
+    ) {
+      continue;
+    }
+    const render = getPluginRender(entry);
+    const mark = render?.mark;
+    const atText = mark?.placement === 'text';
+    const props = { editor, leaf, text: leaf, path };
+    for (const [target, raw] of [
+      [text, mark?.textAttributes],
+      [attrs, mark?.leafAttributes],
+    ] as const) {
+      if (!raw) continue;
+      const extra =
+        typeof raw === 'function' ? raw({ ...props, attributes: target }) : raw;
+      mergeNodeAttrs(target, extra);
+      if (Object.values(target).some((v) => typeof v === 'function')) {
+        placement = target === text ? 'custom-text' : 'custom-leaf';
+      }
+    }
+    const component = editor.kit.components?.get(entry.key);
+    if (isValidReactComponent(component)) {
+      placement = atText ? 'custom-text' : 'custom-leaf';
+      if (!contentDOM) continue;
+      authored ??= Object.fromEntries(
+        [...contentDOM.attributes]
+          .filter((a) => a.name.startsWith('data-editor-authored-'))
+          .map((a) => [a.name, a.value])
+      );
+      const attributes =
+        typeof render?.attributes === 'function'
+          ? render.attributes({ ...props, attributes: {} })
+          : render?.attributes;
+      child = createElement(
+        component,
+        {
+          ...props,
+          key: entry.key,
+          attributes: { ...attributes, ...authored },
+        },
+        child
+      );
+    }
+  }
+  if (contentDOM) {
+    forEachInjectProp(
+      editor.kit,
+      leaf,
+      path,
+      false,
+      readOnly,
+      editor,
+      () => attrs,
+      (name, value) => {
+        if (typeof value === 'function') attrs[name] = value;
+      }
+    );
+  }
+  return { attrs, text, child, placement };
+}
+
+function createMarkSnapshot(editor: Editor, editable: HTMLElement) {
+  let cached: { version: number; hosts: HTMLElement[] } | undefined;
+  return () => {
+    const version = editor.read.docVersion();
+    const hosts = Array.from(
+      editable.querySelectorAll<HTMLElement>('[data-editor-dom-sync-reason]')
+    ).filter((host) => host.closest('[data-editor]') === editable);
+    if (
+      !cached ||
+      cached.version !== version ||
+      cached.hosts.length !== hosts.length ||
+      hosts.some((host, i) => host !== cached?.hosts[i])
+    ) {
+      cached = { version, hosts };
+    }
+    return cached;
+  };
+}
+export function ReactMarkPortals({
+  editor,
+  editable,
+  readOnly,
+}: {
+  editor: Editor;
+  editable: HTMLElement;
+  readOnly: boolean;
+}) {
+  const getSnapshot = React.useMemo(
+    () => createMarkSnapshot(editor, editable),
+    [editor, editable]
+  );
+  const subscribe = React.useCallback(
+    (notify: () => void) =>
+      editor.subscribeCommit((commit) => {
+        if (commit.docChanged || commit.sessionSwapped) notify();
+      }),
+    [editor]
+  );
+  const { hosts } = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return createElement(
+    Fragment,
+    null,
+    ...hosts.map((host) => {
+      const key = host.dataset.editorNodeKey;
+      if (!key) return null;
+      const entry = editor.read.nodes.get(key);
+      if (!entry || !isTextNode(entry[0])) return null;
+      const contentDOM = host.querySelector<HTMLElement>('[data-editor-leaf]');
+      if (!contentDOM) return null;
+      const {
+        attrs,
+        text,
+        child: content,
+      } = readMarkProps(editor, entry[0], entry[1], readOnly, contentDOM);
+      let child = content;
+      for (const props of [attrs, text]) {
+        const handlers = Object.entries(props).filter(
+          ([name, value]) =>
+            typeof value === 'function' &&
+            (/^on[A-Z]/.test(name) || name === 'ref')
+        );
+        if (handlers.length) {
+          child = createElement('span', Object.fromEntries(handlers), child);
+        }
+      }
+      return createPortal(child, host, key);
+    })
+  );
 }
 
 export function buildLegacyLeafSpecFn(
+  editor: Editor,
   getBaseLeaf: () => DOMSpec['leaf'] | undefined,
   getRenderLeaf: () => ((props: any) => React.ReactNode) | undefined,
   getRenderText: () => ((props: any) => React.ReactNode) | undefined
@@ -3166,9 +3400,25 @@ export function buildLegacyLeafSpecFn(
       curRenderLeaf || curRenderText
         ? extractLeafSpecFromRenderers(text, path, curRenderLeaf, curRenderText)
         : {};
-    return baseLeaf
+    const base = baseLeaf
       ? mergeLeafSpecs(baseLeaf(marks, text, path), fromReact)
       : fromReact;
+    if (!hasReactMarks(editor.kit)) return base;
+    const props = readMarkProps(
+      editor,
+      text,
+      path,
+      editor.read.view.isReadOnly()
+    );
+    return {
+      ...mergeLeafSpecs(
+        base,
+        extractDomProps(props.attrs, SKIP_LEAF_ATTRS, false) ?? {}
+      ),
+      textHost: extractDomProps(props.text, SKIP_LEAF_ATTRS, false) ?? {},
+      placement: props.placement,
+      textKey: editor.read.key(text),
+    };
   };
 }
 
@@ -3180,6 +3430,51 @@ export function isLegacyRegistryOrRenderWidgetElement(
   hasBaseElementSpec: boolean
 ): boolean {
   const regComp = editor.kit.components?.get(nodeEl.type);
+  const domSpec = getRenderElementDomSpecFn(regComp);
+  if (domSpec) {
+    try {
+      if (domSpec({ editor, element: nodeEl, path: resolvedPath }) === null) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  const entry = editor.kit.pluginsByKey.get(nodeEl.type);
+  const own = entry?.handle.spec;
+  if (
+    nodeEl.childRoots ||
+    nodeEl.contentRoots ||
+    editOnly(entry, 'render') ||
+    own?.render?.attributes ||
+    (own?.rules && 'selection' in own.rules) ||
+    editor.kit.injects.some(
+      ({ pluginKey, inject, targetPlugins }) =>
+        inject.isElement === true &&
+        matchesInjectTargetPlugin(targetPlugins, nodeEl.type) &&
+        isInjectEntryDisabledInReadOnly(editor, pluginKey)
+    )
+  ) {
+    return true;
+  }
+  if (
+    isValidReactComponent(regComp) &&
+    !domSpec &&
+    !isPureStaticRegistryComponent(editor.kit, nodeEl.type, regComp)
+  ) {
+    return true;
+  }
+  const hint = editor.kit.domElementSpecs.get(nodeEl.type)?.(
+    nodeEl,
+    resolvedPath
+  );
+  if (
+    hint &&
+    VOID_TAGS.has(hint.tag) &&
+    !editor.kit.schema.isVoid(nodeEl.type)
+  ) {
+    return true;
+  }
   if (isPureStaticRegistryComponent(editor.kit, nodeEl.type, regComp)) {
     return (
       extractStaticElementSpec(nodeEl, resolvedPath, regComp, editor) === null
@@ -3224,7 +3519,7 @@ export function probeLegacySsrExternalWidget(
         contentRoot: noop,
         externalText: (opts?: { readonly ariaLabel?: unknown }) => {
           const { ariaLabel: label } = opts ?? {};
-          if (typeof label === 'string' && label.trim()) ariaLabel = label;
+          if (isString(label) && label.trim()) ariaLabel = label;
           return null;
         },
       })
@@ -3296,33 +3591,43 @@ const PRIMARY_PORTAL_ELEMENTS =
   /*#__PURE__*/
   new WeakMap<HTMLElement, { readonly el: Element; readonly key: string }>();
 
+function syncHostNodeKey(host: HTMLElement, key: string) {
+  syncAttrs(host, [
+    ['data-editor-node', 'element'],
+    ['data-editor-node-key', key],
+    ['data-node-key', key],
+  ]);
+}
+
 export function syncWidgetHostElementAttr(
   hole: WidgetHoleInfo,
-  editor?: Editor
+  editor: Editor,
+  legacy = true,
+  readOnly?: boolean
 ): void {
   const hostEl = hole.container.parentElement;
   if (!hostEl || !hostEl.hasAttribute('data-widget-key')) return;
   const keyStr = String(hole.key);
   const nodeType = hole.node.type;
-  const isVoidHost =
-    editor !== undefined
-      ? editor.kit.schema.isVoid(nodeType)
-      : hostEl.getAttribute('data-editor-void') === 'true';
-  const isInlineHost =
-    editor !== undefined
-      ? editor.kit.schema.isInline(nodeType)
-      : hostEl.getAttribute('data-editor-inline') === 'true';
-
+  const isVoidHost = editor.kit.schema.isVoid(nodeType);
+  const isInlineHost = editor.kit.schema.isInline(nodeType);
+  if (readOnly !== undefined) {
+    syncAttr(
+      hostEl,
+      'draggable',
+      isVoidHost && !isInlineHost && !readOnly ? 'true' : null
+    );
+  }
   syncAttrs(hostEl, [
     ['data-editor-widget', 'element'],
-    ...(nodeType ? ([['data-node-type', nodeType]] as const) : []),
-    ...(isVoidHost || editor !== undefined
-      ? ([['data-editor-void', isVoidHost ? 'true' : null]] as const)
-      : []),
-    ...(isInlineHost || editor !== undefined
-      ? ([['data-editor-inline', isInlineHost ? 'true' : null]] as const)
-      : []),
+    ['data-editor-void', isVoidHost ? 'true' : null],
+    ['data-editor-inline', isInlineHost ? 'true' : null],
   ]);
+  if (nodeType) syncAttr(hostEl, 'data-node-type', nodeType);
+  if (!legacy) {
+    syncHostNodeKey(hostEl, keyStr);
+    return;
+  }
 
   let found: Element | null = null;
   let fallbackElem: Element | null = null;
@@ -3362,7 +3667,9 @@ export function syncWidgetHostElementAttr(
   }
 
   const preserveEl =
-    portalInnerEl && !(isInlineHost && isVoidHost) ? portalInnerEl : null;
+    !hostEl.dataset.virtualSlot &&
+    !(isInlineHost && isVoidHost) &&
+    portalInnerEl;
   for (const cur of visited) {
     if (cur === preserveEl) continue;
     const t = cur.getAttribute('data-editor-node');
@@ -3379,9 +3686,7 @@ export function syncWidgetHostElementAttr(
     syncAttrs(preserveEl, [
       ['data-editor-node', 'element'],
       ['data-editor-node-key', keyStr],
-      ...(isVoidHost || editor !== undefined
-        ? ([['data-editor-void', isVoidHost ? 'true' : null]] as const)
-        : []),
+      ['data-editor-void', isVoidHost ? 'true' : null],
     ]);
     clearAttrs(hostEl, [
       'data-editor-node',
@@ -3390,11 +3695,7 @@ export function syncWidgetHostElementAttr(
       ...AUTHORED_WIDGET_HOST_ATTRS,
     ]);
   } else {
-    syncAttrs(hostEl, [
-      ['data-editor-node', 'element'],
-      ['data-editor-node-key', keyStr],
-      ['data-node-key', keyStr],
-    ]);
+    syncHostNodeKey(hostEl, keyStr);
   }
 
   const innerEl =

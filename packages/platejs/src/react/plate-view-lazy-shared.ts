@@ -43,13 +43,6 @@ export const RESTORED_HISTORY_VIEW_SEL_VERSION =
   /*#__PURE__*/
   new WeakMap<Editor, number>();
 
-export const NESTED_ROOT_VIEWS_CACHE =
-  /*#__PURE__*/
-  new WeakMap<Editor, Map<string, Editor>>();
-export const NESTED_ROOT_VIEW_REFS =
-  /*#__PURE__*/
-  new WeakMap<Editor, Map<string, number>>();
-
 export interface PendingFocusRestoreRequest {
   readonly ownerPath?: readonly number[];
   readonly ownerRoot?: string;

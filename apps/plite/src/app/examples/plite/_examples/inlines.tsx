@@ -171,14 +171,21 @@ const inline = () =>
         return wrapped ? transaction : next();
       }),
       handle(editorCommands.insertText, ({ input, state }) => {
-        let handled = false;
-        const transaction = state.transaction((tx) => {
-          handled = isUrl(input.text)
-            ? insertLinkText(tx, input.text)
-            : insertLinkedTextSegments(tx, input.text);
-        });
+        const selection = state.selection();
+        if (!selection) return false;
+        const segments = isUrl(input.text)
+          ? [{ text: input.text, url: true }]
+          : RangeApi.isCollapsed(selection)
+            ? splitLinkedTextSegments(input.text)
+            : null;
+        if (!segments) return false;
 
-        return handled ? transaction : false;
+        return state.transaction((tx) => {
+          for (const segment of segments) {
+            if (segment.url) insertLinkText(tx, segment.text);
+            else tx.text.insert(segment.text);
+          }
+        });
       }),
     ],
     schema: {
@@ -257,7 +264,7 @@ const splitLinkedTextSegments = (text: string) => {
 const insertLinkText = (tx: EditorTransactionSpecBuilder, url: string) => {
   const selection = tx.selection();
 
-  if (!selection) return false;
+  if (!selection) return;
 
   const isCollapsed = RangeApi.isCollapsed(selection);
   const link: LinkElement = {
@@ -280,38 +287,10 @@ const insertLinkText = (tx: EditorTransactionSpecBuilder, url: string) => {
   } else if (tx.nodes.wrap(link, { replace: true, split: true })) {
     tx.selection.collapse({ edge: 'end' });
   } else {
-    return false;
+    tx.text.insert(url);
+    return;
   }
   tx.selection.move({ unit: 'offset' });
-
-  return true;
-};
-
-const insertLinkedTextSegments = (
-  tx: EditorTransactionSpecBuilder,
-  text: string
-) => {
-  const selection = tx.selection();
-
-  if (!selection || !RangeApi.isCollapsed(selection)) {
-    return false;
-  }
-
-  const segments = splitLinkedTextSegments(text);
-
-  if (!segments) {
-    return false;
-  }
-
-  for (const segment of segments) {
-    if (segment.url) {
-      insertLinkText(tx, segment.text);
-    } else {
-      tx.text.insert(segment.text);
-    }
-  }
-
-  return true;
 };
 
 const renderElement = (props: RenderElementProps<CustomElement>) => {

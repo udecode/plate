@@ -13,6 +13,10 @@ import {
   subscribeEditorViewState,
 } from '../../../core';
 import {
+  buildCommentRootStream,
+  resolveCommentAnchor,
+} from '../../../core/comment-anchor.internal';
+import {
   BaseCommentsPlugin,
   type CommentThread,
   isValidCommentThread,
@@ -83,7 +87,7 @@ const isInsideNestedEditableHost = (event: {
       cur.hasAttribute('data-editor-content-root-key') ||
       cur.hasAttribute('data-editor-root') ||
       cur.getAttribute('data-editor') === 'true' ||
-      cur.getAttribute('contenteditable') === 'false'
+      cur.matches('button,input,textarea,select')
     ) {
       return true;
     }
@@ -137,6 +141,13 @@ function createCommentPointerHandlers({
       }
       const native = event.nativeEvent ?? (event as unknown as Event);
       if (isLatePress(native)) {
+        if (
+          event.target instanceof Element &&
+          !event.target.textContent &&
+          !keyAt(event)
+        ) {
+          return;
+        }
         select(context);
       }
       dragStarts.set(event.currentTarget, {
@@ -449,7 +460,7 @@ export const CommentsPlugin = toReactPlugin(BaseCommentsPlugin).extend({
   shortcuts: {
     comment: {
       handler: ({ editor }: { readonly editor: Editor }) =>
-        editor.plugin(BaseCommentsPlugin).api.begin() !== null,
+        editor.plugin(BaseCommentsPlugin).api.begin(),
       keys: 'mod+shift+m',
       readOnly: true,
     },
@@ -813,6 +824,11 @@ export function useCommentThreadIndex(): CommentThreadIndex {
     }
 
     const authoredApi = getOptionalAuthoredApi(editor);
+    const anchors = commentsApi?.anchors();
+    const streams = new Map<
+      string,
+      ReturnType<typeof buildCommentRootStream>
+    >();
 
     for (const thread of threads) {
       if (!isValidCommentThread(thread)) continue;
@@ -823,11 +839,11 @@ export function useCommentThreadIndex(): CommentThreadIndex {
         for (const member of thread.target.members ?? []) {
           candidateIds.add(member.id);
         }
-        addGroupThread(thread.target.id, thread.id);
 
         let hasLiveGroup = false;
         const att = commentsApi?.attachment(thread.id);
         if (att && att.type === 'change') {
+          if (att.status === 'accepted' || att.status === 'rejected') continue;
           if (att.status === 'pending') {
             hasLiveGroup = true;
           }
@@ -889,8 +905,32 @@ export function useCommentThreadIndex(): CommentThreadIndex {
         continue;
       }
 
-      addGroupThread('range', thread.id);
-
+      const anchor = anchors?.[thread.id];
+      if (anchor) {
+        if (
+          anchor.start.elementId === anchor.end.elementId &&
+          anchor.start.offset === anchor.end.offset
+        ) {
+          continue;
+        }
+        const root = anchor.root ?? 'main';
+        let stream = streams.get(root);
+        if (!stream) {
+          stream = buildCommentRootStream(
+            editor.read.children(root),
+            editor.read.schema
+          );
+          streams.set(root, stream);
+        }
+        const match = resolveCommentAnchor(stream, anchor, {
+          root: anchor.root,
+          allowTier3: false,
+        });
+        if (match) {
+          attachThreadToRange(match.range, thread.id);
+          continue;
+        }
+      }
       if (commentsApi) {
         const att = commentsApi.attachment(thread.id);
         if (att && att.status === 'attached' && att.type === 'range') {
@@ -1188,7 +1228,7 @@ export function useOpenCommentThreadIds(): readonly string[] {
     cacheRef.current = { editor, ids, version: versionRef.current };
     return ids;
   }, [editor]);
-  return useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_STRING_IDS);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** Subscribes to the currently focused or hovered comment thread IDs. */
@@ -1221,7 +1261,7 @@ export function useActiveCommentIds(): readonly string[] {
     }
   }, [editor]);
 
-  return useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_STRING_IDS);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** Subscribes to the in-progress pending comment draft, if any. */

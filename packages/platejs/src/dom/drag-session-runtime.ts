@@ -1,7 +1,9 @@
+import type { NodeKey } from '../core';
 import {
   AUTOSCROLL_BAND_PX,
   clearDropIndicators,
   DRAG_SESSION_MIME,
+  DRAGGING_ATTR,
   getAllMountedViews,
   type MountedViewEntry,
 } from './drag-registry';
@@ -11,6 +13,66 @@ import {
   readActiveDragSession,
   stopDragAutoscroll,
 } from './drag-session';
+
+function escapeAttrValue(value: string): string {
+  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+}
+
+export function markDragging(
+  draggedElements: readonly HTMLElement[],
+  keys: readonly NodeKey[]
+): readonly HTMLElement[] {
+  const markedDraggingElements: HTMLElement[] = [];
+  const seenDragging = new Set<HTMLElement>();
+  const addDraggingTarget = (target: HTMLElement | null | undefined) => {
+    if (!target || seenDragging.has(target)) return;
+    seenDragging.add(target);
+    markedDraggingElements.push(target);
+  };
+  const draggedKeySet = new Set(keys.map(String));
+  for (const el of draggedElements) {
+    const elKey =
+      el.getAttribute('data-editor-node-key') ??
+      el.getAttribute('data-node-key') ??
+      el.getAttribute('data-widget-key');
+    const widgetHost = el.hasAttribute('data-widget-key')
+      ? el
+      : el.closest<HTMLElement>('[data-widget-key]');
+    let markedWidgetInner = false;
+    if (widgetHost) {
+      const widgetKey = widgetHost.getAttribute('data-widget-key');
+      const ownsWidget =
+        el === widgetHost ||
+        (widgetKey !== null &&
+          (widgetKey === elKey ||
+            (elKey === null && draggedKeySet.has(widgetKey))));
+      if (ownsWidget) {
+        const portalEl = widgetHost.querySelector<HTMLElement>(
+          ':scope > [data-widget-portal="true"]'
+        );
+        if (portalEl && (el === widgetHost || portalEl.contains(el))) {
+          const primaryInner =
+            (widgetKey !== null
+              ? portalEl.querySelector<HTMLElement>(
+                  `[data-editor-node="element"][data-editor-node-key="${escapeAttrValue(widgetKey)}"], [data-editor-node="element"][data-node-key="${escapeAttrValue(widgetKey)}"]`
+                )
+              : null) ??
+            portalEl.querySelector<HTMLElement>('[data-editor-node="element"]');
+          addDraggingTarget(primaryInner ?? widgetHost);
+          markedWidgetInner = true;
+        }
+      }
+    }
+    if (!markedWidgetInner) {
+      addDraggingTarget(el);
+    }
+  }
+  for (const el of markedDraggingElements) {
+    el.setAttribute(DRAGGING_ATTR, 'true');
+  }
+
+  return markedDraggingElements;
+}
 
 export function cancelDragRest(doc: Document, owner?: object): void {
   const state = getGlobalDragStore().byDoc.get(doc);

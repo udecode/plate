@@ -1,6 +1,7 @@
+import { BaseTextAlignPlugin } from 'platejs';
 import { BaseUploadPlugin } from 'platejs/upload';
 
-import { AlignKit } from './align';
+import { alignConfig } from './align-config';
 import { BaseBasicBlocksKit } from './basic-blocks-static';
 import { BaseBasicMarksKit } from './basic-marks-static';
 import { BaseCalloutKit } from './callout-static';
@@ -27,7 +28,8 @@ export const BaseEditorKit = [
   ...BaseDetailsKit,
   ...BaseTocKit,
   ...BaseMediaKit,
-  BaseUploadPlugin,
+  // Pending uploads have no published content.
+  BaseUploadPlugin.configure({ component: () => null }),
   ...BaseCalloutKit,
   ...BaseColumnKit,
   ...BaseMathKit,
@@ -38,7 +40,7 @@ export const BaseEditorKit = [
   ...BaseBasicMarksKit,
   ...BaseFontKit,
   ...BaseListKit,
-  ...AlignKit,
+  BaseTextAlignPlugin.configure(alignConfig),
   ...LineHeightKit,
   ...MarkdownKit,
 ] as const;

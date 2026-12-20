@@ -26,6 +26,7 @@ import {
   type Editor,
   type ElementNode,
   isElementNode,
+  isTextNode,
   type NodeKey,
   type Path,
   type Point,
@@ -34,24 +35,26 @@ import {
   type TextNode,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { isObj, isString } from '../core/plugin-utils';
 import { mapSelection } from '../core/step-mapping';
+import { reviveEditorView } from '../core/view-local-ports';
+import type { DOMSpec, MountedEditorHandle, WidgetHoleInfo } from '../dom';
 import {
-  BROWSER_HANDLE_KEY,
-  createForeignSurfaceRegistry,
-  type DOMSpec,
+  DRAG_INDEX_MIME,
+  DRAG_SESSION_MIME,
   getMountedViewsForEditor,
-  mountEditor,
-  type MountedEditorHandle,
-  renderNodesBatchHtml,
-  type WidgetHoleInfo,
-} from '../dom';
-import { DRAG_INDEX_MIME, DRAG_SESSION_MIME } from '../dom/drag-registry';
+} from '../dom/drag-registry';
 import { readActiveDragSession } from '../dom/drag-session';
+import { createForeignSurfaceRegistry } from '../dom/foreign-surface';
+import { renderNodesBatchHtml } from '../dom/html-render';
+import { mountEditor } from '../dom/mount';
 import { clearDOMSelection } from '../dom/selection-writes';
 import {
+  EditorContext,
   bindEditorPresentation,
   collectPluginSlotComponents,
   useEditor,
+  subscribeCaretView,
   useEditorPresentation,
   usePlateEditableRef,
 } from './context';
@@ -62,10 +65,13 @@ import type {
 } from './external-text-host';
 import {
   adaptRegistryComponent,
+  isCodeBoundary,
   adaptUnknownElementComponent,
   adaptVoidComponent,
   buildLegacyElementSpecFn,
   buildLegacyLeafSpecFn,
+  hasReactMarks,
+  ReactMarkPortals,
   buildPreRenderedLegacyHoles,
   canProbeRenderElementPurely,
   createPortalViewDispatcher,
@@ -138,9 +144,11 @@ import {
   PortalReadOnlyContext,
   type PortalViewDispatcher,
   PortalViewDispatcherContext,
+  viewRangeDecorations,
   readProjectedViewSelection,
   recordFocusedRootEditable,
   registerMountedRootEditable,
+  MissingElementError,
   registerPlateViewComponent,
   resolveNodePath,
   resolveNodeSelectionFocusElement,
@@ -230,11 +238,7 @@ function mergeDecorateTextLeaf(
   leaf: TextNode,
   path: Path
 ) {
-  const inherited = baseDeco
-    ? baseDeco(leaf, path)
-    : runtimeDeco
-      ? runtimeDeco(leaf, path)
-      : undefined;
+  const inherited = (baseDeco ?? runtimeDeco)?.(leaf, path);
   if (!markSpans || markSpans.length === 0) return inherited ?? [];
   if (!inherited || inherited.length === 0) return markSpans;
   return [...inherited, ...markSpans];
@@ -243,20 +247,20 @@ function mergeDecorateTextLeaf(
 type ViewOverlaysModule = typeof import('./view-overlays');
 
 function withViewOverlays(
-  run: (mod: ViewOverlaysModule) => void,
-  isAlive?: () => boolean
+  run: (mod: ViewOverlaysModule, wasLoaded: boolean) => void,
+  isAlive: () => boolean
 ): void {
   const loaded = getLoadedViewOverlaysMod();
   if (loaded) {
-    run(loaded);
+    run(loaded, true);
   } else {
     void loadViewOverlaysModule().then((mod) => {
-      if (!isAlive || isAlive()) run(mod);
+      if (isAlive()) run(mod, false);
     });
   }
 }
 
-function createLazyController<TMod, TCtrl>(
+function createLazyController<TMod, TCtrl extends { cleanup(): void }>(
   getLoaded: () => TMod | null,
   load: () => Promise<TMod>,
   isDisposed: () => boolean,
@@ -272,64 +276,48 @@ function createLazyController<TMod, TCtrl>(
     return ctrl;
   };
   return {
-    attachNow,
-    dispose: (cleanup?: (c: TCtrl) => void) => {
-      if (ctrl) cleanup?.(ctrl);
+    dispose: () => {
+      ctrl?.cleanup();
       ctrl = null;
     },
-    ensure: (): TCtrl | null => {
-      if (isDisposed() || ctrl) return ctrl;
-      const loaded = getLoaded();
-      if (loaded) return attachNow(loaded);
-      if (!requested) {
+    ensure: (run?: (value: TCtrl) => void): TCtrl | null => {
+      if (isDisposed()) return null;
+      const loaded = ctrl ? null : getLoaded();
+      if (loaded) attachNow(loaded);
+      if (ctrl) run?.(ctrl);
+      else if (!requested || run) {
         requested = true;
-        void load().then(attachNow);
+        void load().then((mod) => {
+          const value = attachNow(mod);
+          if (value) run?.(value);
+        });
       }
-      return null;
+      return ctrl;
     },
     get: () => ctrl,
   };
 }
 
-function isEditorViewPreviewFallback(editor: Editor): boolean {
-  const chain = EDITOR_INTERNALS.get(editor)?.getViewScopeChain?.() as
-    | ReadonlyArray<{
-        readonly authored?: { readonly preview?: unknown };
-        readonly projectionMode?: unknown;
-      }>
-    | undefined;
-  if (!chain?.length) return false;
-  for (let i = chain.length - 1; i >= 0; i -= 1) {
-    const m = chain[i].projectionMode ?? chain[i].authored?.preview;
-    if (m === 'accepted' || m === 'proposed') return true;
-  }
-  return false;
-}
-
-function useEffectWithLazy<TMod>(
+function useViewOverlayEffect(
   enabled: boolean,
-  getLoaded: () => TMod | null,
-  load: () => Promise<TMod>,
-  setup: (mod: TMod, wasLoaded: boolean) => (() => void) | void,
+  setup: (mod: ViewOverlaysModule, wasLoaded: boolean) => (() => void) | void,
   deps: readonly unknown[]
 ): void {
   useEffect(() => {
     if (!enabled) return undefined;
     let disposed = false;
     let cleanup: (() => void) | void;
-    const loaded = getLoaded();
-    if (loaded) {
-      cleanup = setup(loaded, true);
-    } else {
-      void load().then((mod) => {
-        if (!disposed) cleanup = setup(mod, false);
-      });
-    }
+    withViewOverlays(
+      (mod, wasLoaded) => {
+        cleanup = setup(mod, wasLoaded);
+      },
+      () => !disposed
+    );
     return () => {
       disposed = true;
       cleanup?.();
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Caller supplies explicit dependency array for this generic lazy-effect hook.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Caller supplies explicit dependency array for this overlay effect.
   }, deps);
 }
 
@@ -433,6 +421,13 @@ const EMPTY_ACTIVATED: ReadonlyMap<NodeKey, HTMLElement> =
 const EMPTY_REDRAW_KEY_GENS: ReadonlyMap<string, number> =
   /*#__PURE__*/
   new Map();
+const emptyPortalState = (editor: Editor) => ({
+  activatedLru: EMPTY_ACTIVATED,
+  editor,
+  map: EMPTY_HOLES,
+  redrawAllGen: 0,
+  redrawKeyGens: EMPTY_REDRAW_KEY_GENS,
+});
 export const ViewEditableContext =
   /*#__PURE__*/
   createContext<HTMLElement | null>(null);
@@ -451,7 +446,7 @@ const assignRef = (
   el: HTMLDivElement | null
 ): void => {
   if (typeof ref === 'function') ref(el);
-  else if (ref && typeof ref === 'object') ref.current = el;
+  else if (isObj(ref)) ref.current = el;
 };
 
 const isLazyWidget = (
@@ -500,12 +495,12 @@ function sameElementOwnProps(a: ElementNode, b: ElementNode): boolean {
 }
 
 function isCleanContentWidgetStable(
-  prevHole: WidgetHoleInfo,
+  prevHole: WidgetHoleInfo | undefined,
   nextHole: WidgetHoleInfo,
   liveWidgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
   hasLegacyOrOverlay: boolean
 ): boolean {
-  if (hasLegacyOrOverlay) return false;
+  if (!prevHole || hasLegacyOrOverlay) return false;
   if (
     prevHole.container !== nextHole.container ||
     prevHole.contentDOM === null ||
@@ -531,7 +526,8 @@ class WidgetErrorBoundary extends Component<
   { readonly children?: React.ReactNode },
   { readonly failed: boolean }
 > {
-  static getDerivedStateFromError() {
+  static getDerivedStateFromError(error: unknown) {
+    if (error instanceof MissingElementError) throw error;
     return { failed: true };
   }
 
@@ -613,6 +609,7 @@ function composePlateDomSpec(
     ...(hasCustomLeaf
       ? {
           leaf: buildLegacyLeafSpecFn(
+            editor,
             () => getProps().domSpec?.leaf,
             () => getProps().renderLeaf,
             () => getProps().renderText
@@ -631,8 +628,8 @@ interface PortalSlotProps {
   readonly isLegacyWidget: boolean;
   readonly isPreRendered?: boolean;
   readonly kit: CompiledKit;
-  readonly mountedPortalContainers?: WeakSet<HTMLElement>;
-  readonly onPortalMountChange?: (
+  readonly mountedPortalContainers: WeakSet<HTMLElement>;
+  readonly onPortalMountChange: (
     container: HTMLElement,
     mounted: boolean
   ) => void;
@@ -656,21 +653,51 @@ function wrapProviders(
   return out as React.ReactElement;
 }
 
-function renderPortalSlotNode(
-  props: PortalSlotProps,
-  hole: WidgetHoleInfo
-): React.ReactElement {
+function PortalSlotInner(props: PortalSlotProps) {
+  // PortalSlot already compares props. The hole store owns updates within a slot.
+  'use no memo';
+
   const {
     blockDeco,
     blockIndex,
     editor,
+    hole: initialHole,
+    holeStore,
     isLegacyWidget,
     isPreRendered,
+    mountedPortalContainers,
+    onPortalMountChange,
     placeholderConfig,
     readOnly,
     redrawGen,
     WidgetComponent,
   } = props;
+  const holeKey = initialHole.key;
+  const getHoleSnapshot = () => holeStore.getHole(holeKey, initialHole);
+  const subscribe = useCallback(
+    (notify: () => void) => holeStore.subscribe(holeKey, notify),
+    [holeKey, holeStore]
+  );
+  const hole = useSyncExternalStore(
+    subscribe,
+    getHoleSnapshot,
+    getHoleSnapshot
+  );
+  const { container } = hole;
+  useLayoutEffect(() => {
+    mountedPortalContainers.add(container);
+    onPortalMountChange(container, true);
+    return () => {
+      mountedPortalContainers.delete(container);
+      onPortalMountChange(container, false);
+    };
+  }, [container, mountedPortalContainers, onPortalMountChange]);
+  useLayoutEffect(() => {
+    if (isLegacyWidget) {
+      syncWidgetHostElementAttr(hole, editor);
+    }
+  });
+
   const viewOverlaysMod = getLoadedViewOverlaysMod();
   const widgetContent =
     blockDeco && viewOverlaysMod
@@ -723,46 +750,15 @@ function renderPortalSlotNode(
   if (isLegacyWidget || blockDeco !== undefined) {
     slotNode = createElement(
       PortalContainerContext.Provider,
-      { value: hole.container },
+      { value: container },
       slotNode
     );
   }
   return createPortal(
     slotNode,
-    hole.container,
-    `${String(props.hole.key)}:${getPortalContainerId(hole.container)}`
+    container,
+    `${String(holeKey)}:${getPortalContainerId(container)}`
   );
-}
-
-function PortalSlotInner(props: PortalSlotProps) {
-  const {
-    hole: initialHole,
-    holeStore,
-    mountedPortalContainers,
-    onPortalMountChange,
-  } = props;
-  const holeKey = initialHole.key;
-  const getHoleSnapshot = () => holeStore.getHole(holeKey, initialHole);
-  const hole = useSyncExternalStore(
-    (onStoreChange) => holeStore.subscribe(holeKey, onStoreChange),
-    getHoleSnapshot,
-    getHoleSnapshot
-  );
-  const { container } = hole;
-  useLayoutEffect(() => {
-    mountedPortalContainers?.add(container);
-    onPortalMountChange?.(container, true);
-    return () => {
-      mountedPortalContainers?.delete(container);
-      onPortalMountChange?.(container, false);
-    };
-  }, [container, mountedPortalContainers, onPortalMountChange]);
-  useLayoutEffect(() => {
-    if (props.isLegacyWidget) {
-      syncWidgetHostElementAttr(hole, props.editor);
-    }
-  });
-  return renderPortalSlotNode(props, hole);
 }
 
 const PortalSlot =
@@ -904,32 +900,11 @@ function shouldSkipTableInlineChildHole(
 function hasDynamicDomSpecRegistryComponent(kit: CompiledKit): boolean {
   if (!kit.components?.size) return false;
   for (const rawComp of kit.components.values()) {
-    if (
-      isValidReactComponent(rawComp) &&
-      getRenderElementDomSpecFn(rawComp as any) !== null
-    ) {
-      return true;
-    }
+    if (getRenderElementDomSpecFn(rawComp)) return true;
   }
   return false;
 }
 
-function isDynamicDomSpecNull(
-  editor: Editor,
-  element: ElementNode,
-  path: Path
-): boolean {
-  const regComp = editor.kit.components?.get(element.type);
-  const domSpecFn = isValidReactComponent(regComp)
-    ? getRenderElementDomSpecFn(regComp as any)
-    : null;
-  if (!domSpecFn) return false;
-  try {
-    return domSpecFn({ editor, element, path }) === null;
-  } catch {
-    return true;
-  }
-}
 function compileWidgetMap(
   kit: CompiledKit,
   widgets?: PlateViewProps['widgets']
@@ -973,22 +948,32 @@ const attachInteract = (el: HTMLElement, fn: (ev: Event) => void) => {
   };
 };
 
+function widgetOptions(
+  props: PlateViewProps,
+  decoratedBlockIndices: ReadonlySet<number>,
+  hasRenderPlaceholder: boolean,
+  hasWrapNode: boolean
+) {
+  return {
+    decoratedBlockIndices,
+    hasBaseElementSpec: Boolean(props.domSpec?.element),
+    hasRenderPlaceholder,
+    hasRenderVoid: Boolean(props.renderVoid),
+    hasUnknownRenderer: Boolean(props.renderUnknownElement),
+    hasWrapNode,
+    renderElement: props.renderElement,
+  };
+}
+
+type WidgetOptions = ReturnType<typeof widgetOptions>;
+
 function matchesWidgetElementPred(
   editor: Editor,
   root: string | undefined,
   el: ElementNode,
   path: Path,
   widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  opts: {
-    readonly decoratedBlockIndices?: ReadonlySet<number>;
-    readonly hasBaseElementSpec: boolean;
-    readonly hasDynamicDomSpec: boolean;
-    readonly hasRenderPlaceholder: boolean;
-    readonly hasRenderVoid: boolean;
-    readonly hasUnknownRenderer: boolean;
-    readonly hasWrapNode: boolean;
-    readonly renderElement?: (props: any) => React.ReactNode;
-  }
+  opts: WidgetOptions
 ): boolean {
   if (
     shouldSkipTableChildWidgetHole(
@@ -1010,12 +995,9 @@ function matchesWidgetElementPred(
       isSingleEmptyDefaultBlock(editor, root) &&
       !el.children.some(isElementNode)) ||
     (opts.hasUnknownRenderer && isUnknownPreservedElement(editor, el)) ||
-    (path.length === 1 && Boolean(opts.decoratedBlockIndices?.has(path[0]))) ||
+    (path.length === 1 && opts.decoratedBlockIndices.has(path[0])) ||
     (opts.hasWrapNode && hasMatchingNodeWrapper(editor, el, path))
   ) {
-    return true;
-  }
-  if (opts.hasDynamicDomSpec && isDynamicDomSpecNull(editor, el, path)) {
     return true;
   }
   return isLegacyRegistryOrRenderWidgetElement(
@@ -1027,58 +1009,29 @@ function matchesWidgetElementPred(
   );
 }
 
-function hasWidgetComponentPred(
-  editor: Editor,
-  el: ElementNode,
-  widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  opts: {
-    readonly hasDecoratedBlocks: boolean;
-    readonly hasRenderElement: boolean;
-    readonly hasRenderPlaceholder: boolean;
-    readonly hasRenderVoid: boolean;
-    readonly hasUnknownRenderer: boolean;
-  }
-): boolean {
-  return (
-    opts.hasRenderElement ||
-    opts.hasRenderPlaceholder ||
-    (opts.hasRenderVoid && editor.kit.schema.isVoid(el.type)) ||
-    opts.hasDecoratedBlocks ||
-    widgetMap.has(el.type) ||
-    (opts.hasUnknownRenderer && isUnknownPreservedElement(editor, el)) ||
-    isValidReactComponent(editor.kit.components?.get(el.type))
-  );
-}
+// Decoration-only portals leave the editable children in their DOM host.
+const NativeBlockContent = () => null;
 
 function buildSharedWidgetHookPreds(
   editor: Editor,
   root: string | undefined,
   getWidgetMap: () => ReadonlyMap<string, BoundWidgetConfig<any>>,
-  getOpts: () => {
-    readonly decoratedBlockIndices?: ReadonlySet<number>;
-    readonly hasBaseElementSpec: boolean;
-    readonly hasDynamicDomSpec: boolean;
-    readonly hasRenderElement: boolean;
-    readonly hasRenderPlaceholder: boolean;
-    readonly hasRenderVoid: boolean;
-    readonly hasUnknownRenderer: boolean;
-    readonly hasWrapNode: boolean;
-    readonly renderElement?: (props: any) => React.ReactNode;
-  },
+  getOpts: () => WidgetOptions,
   isFast?: () => boolean
 ) {
   return {
     hasWidgetComponent: (el: ElementNode) => {
       const m = getWidgetMap();
       if (isFast?.()) return m.has(el.type);
-      const o = getOpts();
-      return hasWidgetComponentPred(editor, el, m, {
-        hasDecoratedBlocks: Boolean(o.decoratedBlockIndices?.size),
-        hasRenderElement: o.hasRenderElement,
-        hasRenderPlaceholder: o.hasRenderPlaceholder,
-        hasRenderVoid: o.hasRenderVoid,
-        hasUnknownRenderer: o.hasUnknownRenderer,
-      });
+      const opts = getOpts();
+      return (
+        isValidReactComponent(opts.renderElement) ||
+        opts.hasRenderPlaceholder ||
+        (opts.hasRenderVoid && editor.kit.schema.isVoid(el.type)) ||
+        m.has(el.type) ||
+        (opts.hasUnknownRenderer && isUnknownPreservedElement(editor, el)) ||
+        isValidReactComponent(editor.kit.components?.get(el.type))
+      );
     },
     isWidgetElement: (el: ElementNode, path?: Path) => {
       const m = getWidgetMap();
@@ -1104,26 +1057,19 @@ function renderInitialEditableHtml(
   virtualize: boolean,
   domSpec: DOMSpec | undefined,
   widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  renderElement?: (props: any) => React.ReactNode,
-  hasBaseElementSpec = false,
-  readOnly = false,
-  hasUnknownRenderer = false,
-  decoratedBlockIndices?: ReadonlySet<number>,
-  hasRenderVoid = false,
-  hasRenderPlaceholder = false
+  hydrationKeys: Map<string, NodeKey> | undefined,
+  props: PlateViewProps,
+  readOnly: boolean,
+  decoratedBlockIndices: ReadonlySet<number>,
+  hasRenderPlaceholder: boolean
 ): { readonly __html: string } {
   if (virtualize) return { __html: '' };
-  const predOpts = {
+  const predOpts = widgetOptions(
+    props,
     decoratedBlockIndices,
-    hasBaseElementSpec,
-    hasDynamicDomSpec: hasDynamicDomSpecRegistryComponent(editor.kit),
-    hasRenderElement: isValidReactComponent(renderElement),
     hasRenderPlaceholder,
-    hasRenderVoid,
-    hasUnknownRenderer,
-    hasWrapNode: hasAnyNodeWrappers(editor),
-    renderElement,
-  };
+    hasAnyNodeWrappers(editor)
+  );
   const runtimeDecorateTextLeaf = domSpec?.decorateTextLeaf
     ? undefined
     : getLoadedViewOverlaysMod()?.createPlateRuntimeDecorateTextLeaf(
@@ -1159,7 +1105,7 @@ function renderInitialEditableHtml(
               editor,
               root,
               el,
-              renderElement,
+              props.renderElement,
               ssrExternalMarkers
             ),
           widgetTypes: () => widgetTypes,
@@ -1172,7 +1118,13 @@ function renderInitialEditableHtml(
       ? { ...domSpec, decorateTextLeaf: runtimeDecorateTextLeaf }
       : domSpec,
     widgetHooks,
-    (n: Descendant) => editor.read.key(n, root) ?? (0 as unknown as NodeKey),
+    (n: Descendant) => {
+      const key = editor.read.key(n, root) ?? '0';
+      if (!hydrationKeys) return key;
+      const token = `ssr-${hydrationKeys.size}`;
+      hydrationKeys.set(token, key);
+      return token;
+    },
     editor.kit.schema,
     editor.kit,
     readOnly,
@@ -1200,15 +1152,46 @@ function normalizeSlotRenderOutput(output: React.ReactNode): React.ReactNode {
     : output;
 }
 
+interface SlotComponentProps {
+  readonly Comp: React.ComponentType<any>;
+  readonly editableRef: React.RefObject<HTMLDivElement | null>;
+  readonly editor: Editor;
+}
+
+function CaretSlot(props: SlotComponentProps) {
+  const store = useEditorPresentation();
+  const { editor, editableRef } = props;
+  const subscribe = useCallback(
+    (notify: () => void) => subscribeCaretView(editor, store, notify),
+    [editor, store]
+  );
+  const view = useSyncExternalStore(
+    subscribe,
+    () => store?.resolveView(editor, undefined, editableRef.current) ?? editor,
+    () => editor
+  );
+  const child =
+    view === editor
+      ? props
+      : {
+          Comp: props.Comp,
+          editor: view,
+          editableRef: {
+            current: view.api.dom.editable() as HTMLDivElement | null,
+          },
+        };
+  return createElement(
+    EditorContext.Provider,
+    { value: view },
+    createElement(SlotComponentHost, child)
+  );
+}
+
 function SlotComponentHost({
   Comp,
   editableRef,
   editor,
-}: {
-  readonly Comp: React.ComponentType<any>;
-  readonly editableRef: React.RefObject<HTMLDivElement | null>;
-  readonly editor: Editor;
-}): React.ReactNode {
+}: SlotComponentProps): React.ReactNode {
   if (
     typeof Comp === 'function' &&
     !(Comp as { readonly prototype?: { readonly isReactComponent?: unknown } })
@@ -1297,28 +1280,15 @@ function classifyHoleWidget(
   return { cfg, isUnknown, isVoidNode };
 }
 
-function hasDynamicWidgetPreds(
-  editor: Editor,
-  opts: {
-    readonly decoratedBlockIndices?: ReadonlySet<number>;
-    readonly hasBaseElementSpec: boolean;
-    readonly hasDynamicDomSpec?: boolean;
-    readonly hasRenderElement: boolean;
-    readonly hasRenderPlaceholder?: boolean;
-    readonly hasRenderVoid: boolean;
-    readonly hasUnknownRenderer: boolean;
-    readonly hasWrapNode: boolean;
-  }
-): boolean {
+function hasDynamicWidgetPreds(editor: Editor, opts: WidgetOptions): boolean {
   return Boolean(
-    opts.hasRenderElement ||
+    isValidReactComponent(opts.renderElement) ||
     (!opts.hasBaseElementSpec && hasPureStaticRegistryComponent(editor.kit)) ||
-    (opts.hasDynamicDomSpec ??
-      hasDynamicDomSpecRegistryComponent(editor.kit)) ||
+    hasDynamicDomSpecRegistryComponent(editor.kit) ||
     opts.hasRenderVoid ||
     opts.hasRenderPlaceholder ||
     opts.hasUnknownRenderer ||
-    opts.decoratedBlockIndices?.size ||
+    opts.decoratedBlockIndices.size ||
     opts.hasWrapNode
   );
 }
@@ -1383,10 +1353,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       typeof window !== 'undefined' && window.matchMedia?.('print').matches
     )
   );
-  useEffectWithLazy(
+  useViewOverlayEffect(
     virtualize && typeof window !== 'undefined',
-    getLoadedViewOverlaysMod,
-    loadViewOverlaysModule,
     (mod) => mod.subscribePrintMedia(setIsPrinting),
     [virtualize]
   );
@@ -1403,25 +1371,46 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   const prevDecorationSourcesRef = useRef<
     readonly StructuralDecorationSource[]
   >([]);
-  const hasCustomLeafRenderer = Boolean(renderLeaf || renderText);
+
   const hasStaticRenderElement =
     !domSpec?.element &&
     (getRenderElementDomSpecFn(renderElement) !== null ||
       canProbeRenderElementPurely(renderElement));
   const hasRenderPlaceholder =
     typeof renderPlaceholder === 'function' ||
-    (typeof placeholder === 'string' && placeholder.length > 0);
+    (isString(placeholder) && placeholder.length > 0);
   const effectiveRenderPlaceholder =
     typeof renderPlaceholder === 'function' ? renderPlaceholder : undefined;
 
   const editor = useEditor();
+  const customMarks = hasReactMarks(editor.kit);
+  const hasCustomLeafRenderer = Boolean(
+    customMarks || renderLeaf || renderText
+  );
   const presentationStore = useEditorPresentation();
   if (isNestedContentRoot && presentationStore) {
     bindEditorPresentation(editor, presentationStore);
   }
   useLayoutEffect(() => {
     if (!isNestedContentRoot || !presentationStore || !root) return undefined;
-    return presentationStore.registerNested(editor, root);
+    const unregister = presentationStore.registerNested(editor, root);
+    const el = internalEditableRef.current;
+    const track = (event: Event) => {
+      const { target } = event;
+      if (target instanceof Element && target.closest('[data-editor]') === el) {
+        presentationStore.markNestedUsed(
+          editor,
+          !target.closest('button,input,textarea,select,a[href]')
+        );
+      }
+    };
+    el?.addEventListener('focusin', track);
+    el?.addEventListener('mousedown', track);
+    return () => {
+      unregister();
+      el?.removeEventListener('focusin', track);
+      el?.removeEventListener('mousedown', track);
+    };
   }, [editor, isNestedContentRoot, presentationStore, root]);
   const externalTextRuntime = useMemo(
     () => createLazyExternalTextBridge(editor, root),
@@ -1517,10 +1506,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     ).sort((a, b) => a - b);
   }, [isPagedVirtualized, pagedSelectionRetained, promotedPagedIndexes]);
 
-  useEffectWithLazy(
+  useViewOverlayEffect(
     isPagedVirtualized,
-    getLoadedViewOverlaysMod,
-    loadViewOverlaysModule,
     (mod) => {
       const unsub = mod.subscribePagedRetainedIndexes(
         editor,
@@ -1612,13 +1599,13 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         : null;
     }, [editor, inactiveSelectionStore, inactiveSelectionVisible, root]);
 
+  const decorationModule = getLoadedViewOverlaysMod();
   const decorationSources = useMemo<
     readonly StructuralDecorationSource[]
   >(() => {
     void renderTick;
-    const overlaysMod = getLoadedViewOverlaysMod();
-    if (overlaysMod) {
-      return overlaysMod.resolveDecorationSources(
+    if (decorationModule) {
+      return decorationModule.resolveDecorationSources(
         editor,
         rawDecorationSources,
         inactiveSelectionVisible,
@@ -1632,6 +1619,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       ? prev
       : next;
   }, [
+    decorationModule,
     editor,
     inactiveSelectionDecorationSource,
     inactiveSelectionVisible,
@@ -1674,13 +1662,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     readonly map: ReadonlyMap<NodeKey, WidgetHoleInfo>;
     readonly redrawAllGen: number;
     readonly redrawKeyGens: ReadonlyMap<string, number>;
-  }>(() => ({
-    activatedLru: EMPTY_ACTIVATED,
-    editor,
-    map: EMPTY_HOLES,
-    redrawAllGen: 0,
-    redrawKeyGens: EMPTY_REDRAW_KEY_GENS,
-  }));
+  }>(() => emptyPortalState(editor));
   const portalStateRef = useRef(portalState);
   portalStateRef.current = portalState;
   const latestSyncedHolesRef = useRef<{
@@ -1776,7 +1758,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           : EMPTY_HOLES,
     [editor]
   );
-  const activeKit = renderTick >= 0 ? editor.kit : editor.kit;
+  const activeKit = editor.kit;
   const hasNodeWrappers = useMemo(() => {
     void activeKit;
     void renderTick;
@@ -1870,10 +1852,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     hasRuntimeDecorators ||
     inactiveSelectionVisible
   );
-  useEffectWithLazy(
+  useViewOverlayEffect(
     needsViewOverlaysForDecos && !getLoadedViewOverlaysMod(),
-    getLoadedViewOverlaysMod,
-    loadViewOverlaysModule,
     () => {
       bumpDecoVersion((v) => v + 1);
     },
@@ -1898,10 +1878,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   const compiledDecorationsRef = useRef(compiledDecorations);
 
   const runtimeDecoRefreshSeqRef = useRef(0);
-  useEffectWithLazy(
+  useViewOverlayEffect(
     decorationSources.length > 0,
-    getLoadedViewOverlaysMod,
-    loadViewOverlaysModule,
     (mod, wasLoaded) => {
       const triggerRefresh = () => {
         runtimeDecoRefreshSeqRef.current += 1;
@@ -1998,7 +1976,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     renderVoid,
   ]);
 
-  const isViewEditor = Boolean(EDITOR_INTERNALS.get(editor)?.isView);
+  const controls = EDITOR_INTERNALS.get(editor);
+  const isViewEditor = Boolean(controls?.isView);
   const hasAuthoredPort = Boolean(editor.getPort(AuthoredPolicyPort));
   useLayoutEffect(
     () =>
@@ -2037,40 +2016,17 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       }),
     [editor, externalTextRuntime, hasAuthoredPort, isViewEditor]
   );
-  useEffectWithLazy(
-    (isViewEditor || hasAuthoredPort) && !getLoadedCrossRootRuntimeModule(),
-    getLoadedCrossRootRuntimeModule,
-    loadCrossRootRuntimeModule,
-    () => {
-      bumpRender((v) => v + 1);
-    },
-    [editor, hasAuthoredPort, isViewEditor]
-  );
-
-  const isAuthoredPreviewView = Boolean(
-    renderTick >= 0 &&
-    (() => {
-      if (!isViewEditor) return false;
-      const crossRootMod = getLoadedCrossRootRuntimeModule();
-      if (crossRootMod) {
-        const va = crossRootMod.getEditorViewAuthored(editor);
-        return va && 'preview' in va && va.preview !== undefined;
-      }
-      return isEditorViewPreviewFallback(editor);
-    })()
-  );
+  const isAuthoredPreviewView = Boolean(controls?.getActiveProjectionMode?.());
   const ownDomHostPortRef = useRef<unknown>(null);
   const editorIsReadOnly = getEditorIsReadOnly(
     editor,
     ownDomHostPortRef.current
   );
-  const effectiveReadOnly =
-    renderTick >= 0 &&
-    Boolean(
-      readOnly ||
-      ((editorIsReadOnly || editor.read.view.isViewing()) &&
-        !isAuthoredPreviewView)
-    );
+  const effectiveReadOnly = Boolean(
+    readOnly ||
+    ((editorIsReadOnly || editor.read.view.isViewing()) &&
+      !isAuthoredPreviewView)
+  );
   const isPreviewOnly = !effectiveReadOnly && isAuthoredPreviewView;
   const effectiveReadOnlyRef = useRef(effectiveReadOnly);
   const isPreviewOnlyRef = useRef(isPreviewOnly);
@@ -2141,25 +2097,34 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       : composed;
   };
 
-  const makeFrozen = () => ({
-    editor,
-    markup: renderInitialEditableHtml(
+  const isClientMount = useSyncExternalStore(
+    NOOP_SUBSCRIBE,
+    RETURN_TRUE,
+    RETURN_FALSE
+  );
+  const makeFrozen = () => {
+    const hydrationKeys = isClientMount
+      ? undefined
+      : new Map<string, NodeKey>();
+    return {
       editor,
+      hydrationKeys,
+      markup: renderInitialEditableHtml(
+        editor,
+        root,
+        effectiveVirtualize,
+        buildInitialDomSpec(),
+        widgetMap,
+        hydrationKeys,
+        props,
+        effectiveReadOnly,
+        compiledDecorations.decoratedBlockIndices,
+        hasRenderPlaceholder
+      ),
       root,
-      effectiveVirtualize,
-      buildInitialDomSpec(),
-      widgetMap,
-      renderElement,
-      Boolean(domSpec?.element),
-      effectiveReadOnly,
-      Boolean(unknownElementWidget),
-      compiledDecorations.decoratedBlockIndices,
-      Boolean(voidWidget),
-      hasRenderPlaceholder
-    ),
-    root,
-    virtualize: effectiveVirtualize,
-  });
+      virtualize: effectiveVirtualize,
+    };
+  };
   const [frozenMarkup, setFrozenMarkup] = useState(makeFrozen);
   if (
     frozenMarkup.editor !== editor ||
@@ -2273,6 +2238,17 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       if (sharedRef && isMainRootView) sharedRef.current = el;
       assignRef(propsRef.current.editableRef, el);
       if (!el) return undefined;
+      // SSR tokens are local to this render. Only the client session owns live keys.
+      const { hydrationKeys } = frozenMarkup;
+      if (hydrationKeys?.size) {
+        for (const host of el.querySelectorAll('[data-editor-node-key]')) {
+          const key = hydrationKeys.get(
+            host.getAttribute('data-editor-node-key') ?? ''
+          );
+          if (key !== undefined) host.setAttribute('data-editor-node-key', key);
+        }
+        hydrationKeys.clear();
+      }
       mountGenRef.current += 1;
       const mountGen = mountGenRef.current;
 
@@ -2354,49 +2330,24 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         const hostEl = hole.container.parentElement;
         if (!hostEl) return;
         const isLegacy = needsLegacyRenderersRef.current;
-        const sig = `${hole.node.type}:${String(hole.key)}:${effectiveReadOnlyRef.current ? 1 : 0}`;
+        const hostReadOnly = effectiveReadOnlyRef.current;
+        const sig = `${hole.node.type}:${String(hole.key)}:${hostReadOnly ? 1 : 0}`;
         if (!isLegacy && syncedHostSig.get(hostEl) === sig) return;
-        const isVoidNode = editor.kit.schema.isVoid(hole.node.type);
-        const isInlineNode = editor.kit.schema.isInline(hole.node.type);
-        // Fresh non-legacy widget hosts from renderNodesBatchHtml already carry
-        // data-widget-key, data-editor-widget="element", data-node-type,
-        // data-editor-node-key, and (when void) data-editor-void="true".
         if (!isLegacy && !isUpdate) {
-          if (isInlineNode) {
+          // Initial batch HTML already includes the widget identity and void flag.
+          if (editor.kit.schema.isInline(hole.node.type)) {
             hostEl.setAttribute('data-editor-inline', 'true');
-          }
-          if (isVoidNode && !isInlineNode && !effectiveReadOnlyRef.current) {
+          } else if (
+            !hostReadOnly &&
+            editor.kit.schema.isVoid(hole.node.type)
+          ) {
             hostEl.setAttribute('draggable', 'true');
           }
-          syncedHostSig.set(hostEl, sig);
-          return;
-        }
-        if (!hostEl.hasAttribute('data-widget-key')) return;
-        syncAttrs(hostEl, [
-          ['data-editor-void', isVoidNode ? 'true' : null],
-          ['data-editor-inline', isInlineNode ? 'true' : null],
-          [
-            'draggable',
-            isVoidNode && !isInlineNode && !effectiveReadOnlyRef.current
-              ? 'true'
-              : null,
-          ],
-        ]);
-        if (isLegacy) {
-          syncWidgetHostElementAttr(hole, editor);
         } else {
-          const keyStr = String(hole.key);
-          syncAttrs(hostEl, [
-            ['data-editor-widget', 'element'],
-            ...(hole.node.type
-              ? ([['data-node-type', hole.node.type]] as const)
-              : []),
-            ['data-editor-node', 'element'],
-            ['data-editor-node-key', keyStr],
-            ['data-node-key', keyStr],
-          ]);
-          syncedHostSig.set(hostEl, sig);
+          if (!hostEl.hasAttribute('data-widget-key')) return;
+          syncWidgetHostElementAttr(hole, editor, isLegacy, hostReadOnly);
         }
+        if (!isLegacy) syncedHostSig.set(hostEl, sig);
       };
 
       let detachInteract: (() => void) | null = null;
@@ -2413,12 +2364,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
               ) as HTMLElement | null)
             : null;
         if (portal && rawKey) {
-          const parsedNum = Number(rawKey);
-          const key = (Number.isFinite(parsedNum) &&
-          String(parsedNum) === rawKey
-            ? parsedNum
-            : rawKey) as unknown as NodeKey;
-          activateLazyKey(key, portal);
+          activateLazyKey(rawKey, portal);
         }
       };
       const ensureInteractAttached = () => {
@@ -2480,7 +2426,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       const hasLivePlaceholderUi = () =>
         Boolean(
           propsRef.current.renderPlaceholder ||
-          (typeof propsRef.current.placeholder === 'string' &&
+          (isString(propsRef.current.placeholder) &&
             propsRef.current.placeholder.length > 0)
         );
 
@@ -2489,6 +2435,12 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
 
       const onDecoCompositionStart = () => {
         isComposingRef.current = true;
+        if (editor.kit.injects.length) {
+          queueMicrotask(() => {
+            notifyRootFocusListeners(editor);
+            syncNativeInjectNodePropsRef.current?.(true);
+          });
+        }
         const crossRootMod = getLoadedCrossRootRuntimeModule();
         if (crossRootMod) {
           crossRootMod.setEditorViewComposing(editor, true);
@@ -2508,6 +2460,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       };
       const onDecoCompositionEnd = () => {
         isComposingRef.current = false;
+        if (editor.kit.injects.length) {
+          queueMicrotask(() => notifyRootFocusListeners(editor));
+        }
         getLoadedCrossRootRuntimeModule()?.setEditorViewComposing(
           editor,
           false
@@ -2592,6 +2547,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         !effectiveReadOnlyRef.current &&
         !isPreviewOnlyRef.current &&
         isEventOwnedByEditable(el, rawEv.target) &&
+        !getEventTargetElement(rawEv.target)?.closest(
+          '[data-foreign-surface], [role="application"]'
+        ) &&
         editor.read
           .children(root)
           .every(
@@ -2605,7 +2563,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         if (
           isComposingRef.current ||
           ie.inputType !== 'insertText' ||
-          typeof ie.data !== 'string' ||
+          !isString(ie.data) ||
           !ie.data ||
           !canHandleEmptyDocEvent(rawEv)
         ) {
@@ -2668,39 +2626,24 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         | null = () => null;
       const getNsf = () =>
         resolveNodeSelectionFocusElement(propsRef.current.nodeSelectionFocus);
-      const isNonEditableOrEmbeddedControl = (targetEl: Element): boolean => {
-        if (targetEl === el) return false;
-        if (
-          isInsideNonEditableDescendant(el, targetEl) ||
-          keepsSelectionVisibleTarget(targetEl)
-        ) {
-          return true;
-        }
-        const matched = targetEl.closest(
-          'button, input, textarea, select, [role="button"], [role="option"], [data-editor-ai-menu-host]'
-        );
-        return Boolean(
-          isFormControlTag(targetEl) ||
-          (matched && matched !== el && el.contains(matched))
-        );
-      };
       const isTargetWithinThisEditable = (
         target: EventTarget | null
       ): boolean => {
         const targetEl = getEventTargetElement(target);
         if (!targetEl) return false;
+        if (targetEl === el || isTargetInEl(getNsf(), targetEl)) return true;
         if (
-          propsRef.current.nodeSelectionFocus &&
-          isTargetInEl(getNsf(), targetEl)
+          isFormControlTag(targetEl) ||
+          !isOwnEditableActive(el, targetEl) ||
+          isInsideNonEditableDescendant(el, targetEl) ||
+          keepsSelectionVisibleTarget(targetEl)
         ) {
-          return true;
+          return false;
         }
-        return (
-          targetEl === el ||
-          (!isFormControlTag(targetEl) &&
-            isOwnEditableActive(el, targetEl) &&
-            !isNonEditableOrEmbeddedControl(targetEl))
+        const control = targetEl.closest(
+          'button, input, textarea, select, [role="button"], [role="option"], [data-editor-ai-menu-host]'
         );
+        return !control || control === el || !el.contains(control);
       };
 
       const shouldActivateCrossRoot = (): boolean =>
@@ -2778,24 +2721,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             setPromotedPagedIndexes,
           })
       );
-      const withOverlaysHost = (
-        fn: (
-          host: ReturnType<ViewOverlaysModule['createViewOverlaysHost']>
-        ) => void
-      ) => {
-        const cur = overlaysHostLazy.ensure();
-        if (cur) {
-          fn(cur);
-          return;
-        }
-        withViewOverlays(
-          (mod) => {
-            const host = overlaysHostLazy.attachNow(mod);
-            if (host) fn(host);
-          },
-          () => !contractDisposed
-        );
-      };
+      const withOverlaysHost = overlaysHostLazy.ensure;
 
       const initialRoots = editor.read.value().roots;
       if (
@@ -2815,7 +2741,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         if (overlaysHostLazy.get()?.hasDeco()) return;
         if (rawEv.defaultPrevented || effectiveReadOnlyRef.current) return;
         const ev = rawEv as KeyboardEvent;
-        if (!ev.metaKey && !ev.ctrlKey) return;
+        if ((!ev.metaKey && !ev.ctrlKey) || !ev.key) return;
         const k = ev.key.toLowerCase();
         if ((k !== 'z' && k !== 'y') || rawEv.target === el) return;
         overlaysHostLazy.ensure()?.runVoidHistoryKeyDown(rawEv);
@@ -2863,8 +2789,16 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         configurable: true,
         enumerable: true,
         get: () => {
+          const transient = viewRangeDecorations.get(editor);
+          if (transient) {
+            return (leaf: TextNode, path: Path) => [
+              ...combinedDecorateTextLeaf(leaf, path),
+              ...transient(leaf, path),
+            ];
+          }
           if (
             hasAnyDecoProp ||
+            hasRuntimeDecorators ||
             compiledDecorationsRef.current.markSpansByLeafPath.size > 0 ||
             Boolean(propsRef.current.domSpec?.decorateTextLeaf) ||
             Boolean(getRuntimeDecorateTextLeaf())
@@ -2929,7 +2863,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       if (
         preservedActivityHolesRef.current.editor === editor &&
         preservedActivityHolesRef.current.root === root &&
-        Boolean(getLoadedCrossRootRuntimeModule()?.reviveEditorView(editor))
+        reviveEditorView(editor)
       ) {
         const editorRo = getEditorIsReadOnly(editor, ownDomHostPortRef.current);
         effectiveReadOnlyRef.current = Boolean(
@@ -2958,18 +2892,13 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       const getLivePredOpts = (
         includePlaceholder = true,
         wrapNode = cachedHasLiveNodeWrappers
-      ) => ({
-        decoratedBlockIndices:
+      ) =>
+        widgetOptions(
+          propsRef.current,
           compiledDecorationsRef.current.decoratedBlockIndices,
-        hasBaseElementSpec: Boolean(propsRef.current.domSpec?.element),
-        hasDynamicDomSpec: hasDynamicDomSpecRegistryComponent(editor.kit),
-        hasRenderElement: Boolean(propsRef.current.renderElement),
-        hasRenderPlaceholder: includePlaceholder && hasLivePlaceholderUi(),
-        hasRenderVoid: Boolean(propsRef.current.renderVoid),
-        hasUnknownRenderer: Boolean(propsRef.current.renderUnknownElement),
-        hasWrapNode: wrapNode,
-        renderElement: propsRef.current.renderElement,
-      });
+          includePlaceholder && hasLivePlaceholderUi(),
+          wrapNode
+        );
 
       const isFastWidgetMode = () =>
         !hasLegacyOrOverlayState() && !propsRef.current.domSpec?.element;
@@ -2981,22 +2910,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         () => getLivePredOpts(true, true),
         isFastWidgetMode
       );
-
-      const isCleanStable = (
-        prevHole: WidgetHoleInfo | undefined,
-        nextHole: WidgetHoleInfo,
-        liveMap = getLiveWidgetMap(),
-        hasLegacyOrOverlay = hasLegacyOrOverlayState()
-      ) =>
-        Boolean(
-          prevHole &&
-          isCleanContentWidgetStable(
-            prevHole,
-            nextHole,
-            liveMap,
-            hasLegacyOrOverlay
-          )
-        );
 
       const mountedHandle = mountEditor(el, editor, {
         ...propsRef.current,
@@ -3013,7 +2926,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           : propsRef.current.placeholder,
         readOnly: effectiveReadOnlyRef.current,
         root,
-        scrollContainer: mountScrollContainer,
+        get scrollContainer() {
+          return propsRef.current.scrollContainer ?? mountScrollContainer;
+        },
         virtualize: effectiveVirtualize,
         widgetHooks: {
           ...livePreds,
@@ -3053,9 +2968,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             if (
               !dirtyStructural &&
               latestSyncedHolesRef.current.editor === editor &&
-              isCleanStable(
+              isCleanContentWidgetStable(
                 latestSyncedHolesRef.current.map.get(hole.key),
-                hole
+                hole,
+                getLiveWidgetMap(),
+                hasLegacyOrOverlayState()
               )
             ) {
               return;
@@ -3084,7 +3001,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             }
             const liveWidgetMap = getLiveWidgetMap();
             const hasLegacyOrOverlay = hasLegacyOrOverlayState();
-            if (canCheckFast && dirtyUpdatedHoles.length > 0) {
+            if (canCheckFast) {
               const allFast = dirtyUpdatedHoles.every((v) => {
                 const p = prevMap.get(v.key);
                 return (
@@ -3100,7 +3017,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
                 let needsPortalStateSync = false;
                 for (const v of dirtyUpdatedHoles.splice(0)) {
                   if (
-                    isCleanStable(
+                    isCleanContentWidgetStable(
                       liveMap.get(v.key),
                       v,
                       liveWidgetMap,
@@ -3134,7 +3051,12 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
               if (
                 p &&
                 (sameHole(p, v) ||
-                  isCleanStable(p, v, liveWidgetMap, hasLegacyOrOverlay))
+                  isCleanContentWidgetStable(
+                    p,
+                    v,
+                    liveWidgetMap,
+                    hasLegacyOrOverlay
+                  ))
               ) {
                 merged.set(k, p);
               } else {
@@ -3361,7 +3283,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       };
       if (initiallyFocused) checkKeepSelectionVisibleInDoc();
 
-      const appliedNativeNodeSelectionEls = new Set<HTMLElement>();
+      let appliedNativeNodeSelectionEls = new Set<HTMLElement>();
       const clearNativeNodeEl = (nodeEl: HTMLElement) => {
         if (!nodeEl.hasAttribute('data-editor-widget')) {
           clearAttrs(nodeEl, [
@@ -3409,15 +3331,44 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           }
         }
         for (const prevEl of appliedNativeNodeSelectionEls) {
-          if (!nextSelected.has(prevEl)) {
-            clearNativeNodeEl(prevEl);
-            appliedNativeNodeSelectionEls.delete(prevEl);
-          }
+          if (!nextSelected.has(prevEl)) clearNativeNodeEl(prevEl);
         }
-        for (const nextEl of nextSelected) {
-          appliedNativeNodeSelectionEls.add(nextEl);
+        appliedNativeNodeSelectionEls = nextSelected;
+      };
+      let boundaries: HTMLElement[] = [];
+      const clearBoundaries = () => {
+        for (const boundary of boundaries) boundary.remove();
+        boundaries = [];
+      };
+      const syncCodeBoundaries = () => {
+        clearBoundaries();
+        const sel = editor.read.selection();
+        if (
+          sel?.kind !== 'text' ||
+          normalizeRoot(sel.root) !== normalizeRoot(root)
+        ) {
+          return;
+        }
+        const leaf = editor.read.node(sel.anchor.path, root);
+        if (!leaf || !isTextNode(leaf) || !isCodeBoundary(editor, leaf)) {
+          return;
+        }
+        const host = editor.api.dom.resolveDOMNode(sel.anchor.path);
+        const code =
+          host?.closest<HTMLElement>('code') ??
+          host?.querySelector<HTMLElement>('code');
+        if (!code || !el.contains(code)) return;
+        for (const pos of ['before', 'after'] as const) {
+          const boundary = el.ownerDocument.createElement('span');
+          boundary.setAttribute('contenteditable', 'false');
+          boundary.setAttribute('data-editor-spacer', 'true');
+          boundary.textContent = '\uFEFF';
+          code[pos](boundary);
+          boundaries.push(boundary);
         }
       };
+      if (editor.kit.pluginsByKey.has('code')) syncCodeBoundaries();
+      onCleanup(clearBoundaries);
       const syncNativeInjectNodeProps = (syncKeyed = false) => {
         syncNativeNodeSelectionAttrs();
         if (!editor.kit.injects?.length) {
@@ -3430,18 +3381,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       const onOwnFocusIn = (rawEv: Event) => {
         if (!isTargetWithinThisEditable(rawEv.target)) return;
         checkKeepSelectionVisibleInDoc();
-        const focusEl = getEventTargetElement(rawEv.target);
-        if (
-          isTargetInEl(getNsf(), focusEl) ||
-          !focusEl ||
-          !isNonEditableOrEmbeddedControl(focusEl)
-        ) {
-          const curHost = overlaysHostLazy.get();
-          if (curHost) curHost.setInactiveVisible(false);
-          else inactiveSelectionStore.setVisible(false);
-          hostState.hadOwnFocus = true;
-          recordFocusedRootEditable(editor, viewRootKey, el);
-        }
+        const curHost = overlaysHostLazy.get();
+        if (curHost) curHost.setInactiveVisible(false);
+        else inactiveSelectionStore.setVisible(false);
+        hostState.hadOwnFocus = true;
+        recordFocusedRootEditable(editor, viewRootKey, el);
         notifyRootFocusListeners(editor);
         syncNativeInjectNodeProps();
       };
@@ -3472,9 +3416,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         if (docPointerUpAttached === on) return;
         docPointerUpAttached = on;
         const fn = on ? 'addEventListener' : 'removeEventListener';
-        el.ownerDocument[fn]('pointerup', onDocPointerUpTrack, true);
-        el.ownerDocument[fn]('pointercancel', onDocPointerUpTrack, true);
-        el.ownerDocument[fn]('mouseup', onDocPointerUpTrack, true);
+        for (const type of ['pointerup', 'pointercancel', 'mouseup']) {
+          el.ownerDocument[fn](type, onDocPointerUpTrack, true);
+        }
       };
       const onDocPointerUpTrack = () => {
         pointerDownInEditableRef.current = false;
@@ -3580,9 +3524,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         patchPort('focus', (origPortFocus) => (focusOpts) => {
           if (isSubView) return origPortFocus(focusOpts);
           const reqRoot =
-            focusOpts && typeof focusOpts.root === 'string'
-              ? focusOpts.root
-              : undefined;
+            focusOpts && isString(focusOpts.root) ? focusOpts.root : undefined;
           const curSel = editor.read.selection();
           const selRootKey = curSel ? (curSel.root ?? 'main') : null;
           const needsMultiRootFocus = Boolean(
@@ -3700,14 +3642,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       const elMetricsHost = el as unknown as Record<symbol, unknown>;
       const prevElExtMetrics = elMetricsHost[extMetricsSym];
       elMetricsHost[extMetricsSym] = readExternalTextMetrics;
-      const browserHandleObj = (
-        el as unknown as Record<string, Record<string, unknown> | undefined>
-      )[BROWSER_HANDLE_KEY];
-      const prevGetExternalTextMetrics =
-        browserHandleObj?.getExternalTextMetrics;
-      if (browserHandleObj && typeof browserHandleObj === 'object') {
-        browserHandleObj.getExternalTextMetrics = readExternalTextMetrics;
-      }
       onCleanup(
         editor.subscribeCommit((commit) => {
           externalTextRuntime.getReal()?.commit(commit);
@@ -3756,14 +3690,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             Boolean(selNow && !isOwnSel) ||
             (commit.sessionSwapped && shouldActivateCrossRoot())
           ) {
-            const activeCrossRoot = crossRootLazy.ensure();
-            if (activeCrossRoot) runCrossRootCommit(activeCrossRoot);
-            else {
-              void loadCrossRootRuntimeModule().then((mod) => {
-                const attached = crossRootLazy.attachNow(mod);
-                if (attached) runCrossRootCommit(attached);
-              });
-            }
+            crossRootLazy.ensure(runCrossRootCommit);
           } else {
             if (
               (commit.selectionChanged || commit.docChanged) &&
@@ -3835,6 +3762,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             }
           }
           if (commit.selectionChanged || docOrSwap || commit.kitChanged) {
+            if (boundaries.length || editor.kit.pluginsByKey.has('code')) {
+              syncCodeBoundaries();
+            }
             activateLazyWidgetsAtSelection();
             syncNativeInjectNodeProps(Boolean(docOrSwap || commit.kitChanged));
             const curUnmounted = unmountedLazy.get();
@@ -3939,9 +3869,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           getLoadedViewOverlaysMod()?.snapshotPageGaps(el) ?? null;
         contractDisposed = true;
         for (const fn of cleanups) fn();
-        crossRootLazy.dispose((c) => c.cleanup());
-        unmountedLazy.dispose((c) => c.cleanup());
-        overlaysHostLazy.dispose((c) => c.cleanup());
+        crossRootLazy.dispose();
+        unmountedLazy.dispose();
+        overlaysHostLazy.dispose();
         pointerDownInEditableRef.current = false;
         for (const owner of viewportOwners) {
           if (
@@ -3995,9 +3925,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         } else {
           elMetricsHost[extMetricsSym] = prevElExtMetrics;
         }
-        if (browserHandleObj && typeof browserHandleObj === 'object') {
-          browserHandleObj.getExternalTextMetrics = prevGetExternalTextMetrics;
-        }
         syncNativeInjectNodePropsRef.current = null;
         syncNativeNodeSelectionAttrs(true);
         const lastByRoot = LAST_FOCUSED_EDITABLE_BY_ROOT.get(
@@ -4012,10 +3939,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         mountedHandle.destroy();
         if (
           !preserveForActivity &&
-          getLastFocusedModelEditor() === modelEditorForViewport &&
+          getLastFocusedModelEditor(el.ownerDocument) ===
+            modelEditorForViewport &&
           getMountedViewsForEditor(modelEditorForViewport).length === 0
         ) {
-          setLastFocusedModelEditor(null);
+          setLastFocusedModelEditor(null, el.ownerDocument);
         }
         pagedWidgetPinsRef.current.clear();
         clearAttrs(el, [
@@ -4028,15 +3956,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         if (!preserveForActivity) {
           latestSyncedHolesRef.current = { editor, map: new Map() };
           setPortalState((prev) =>
-            mountGenRef.current === mountGen
-              ? {
-                  activatedLru: EMPTY_ACTIVATED,
-                  editor,
-                  map: EMPTY_HOLES,
-                  redrawAllGen: 0,
-                  redrawKeyGens: EMPTY_REDRAW_KEY_GENS,
-                }
-              : prev
+            mountGenRef.current === mountGen ? emptyPortalState(editor) : prev
           );
         }
       };
@@ -4047,8 +3967,10 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       editor,
       effectiveVirtualize,
       externalTextRuntime,
+      frozenMarkup,
       getCurrentHoles,
       hasCustomLeafRenderer,
+      hasRuntimeDecorators,
       hasStaticRegistryComponent,
       hasStaticRenderElement,
       hiddenBoundaryRegistry,
@@ -4090,6 +4012,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
 
   // Sync reactive props synchronously before paint (covers simultaneous editor/root + prop changes too)
   const lastUpdatedHandleRef = useRef<MountedEditorHandle | null>(null);
+  const markReadOnly = useRef(effectiveReadOnly);
   useLayoutEffect(() => {
     const handle = handleRef.current;
     if (!handle) {
@@ -4111,10 +4034,19 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       readOnly: effectiveReadOnly,
       spellCheck,
     });
+    if (
+      customMarks &&
+      markReadOnly.current !== effectiveReadOnly &&
+      !isComposingRef.current
+    ) {
+      handle.flush();
+    }
+    markReadOnly.current = effectiveReadOnly;
     syncNativeInjectNodePropsRef.current?.(true);
   }, [
     attributes,
     className,
+    customMarks,
     editor,
     effectiveReadOnly,
     effectiveVirtualize,
@@ -4137,11 +4069,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     }
   }, [widgets]);
 
-  const isClientMount = useSyncExternalStore(
-    NOOP_SUBSCRIBE,
-    RETURN_TRUE,
-    RETURN_FALSE
-  );
   const activeHoles = (() => {
     if (portalState.editor === editor && portalState.map.size > 0) {
       return portalState.map;
@@ -4196,7 +4123,14 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   const hasAnyDecorations = compiledDecorations.hasAny;
   const hasPlaceholderCheck = hasRenderPlaceholder || Boolean(placeholder);
   const hasKeyRedraws = portalState.redrawKeyGens.size > 0;
+  const mountedKeys = props.viewport?.mountedKeys;
   for (const [key, hole] of activeHoles) {
+    if (mountedKeys && !mountedKeys.has(key)) {
+      const path = resolveNodePath(editor, hole.node, key, root);
+      if (!path || path.length === 1) continue;
+      const owner = editor.read.key([path[0]], root);
+      if (!owner || !mountedKeys.has(owner)) continue;
+    }
     if (hasTableWidget && shouldSkipTableInlineChildHole(editor, hole, root)) {
       continue;
     }
@@ -4219,7 +4153,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           (isValidReactComponent(rawFallbackComp)
             ? adaptRegistryComponent(rawFallbackComp)
             : fallbackRenderElementWidget) ??
-          DefaultPromotedWidget);
+          (needsLegacyRenderers || hasPlaceholderCheck
+            ? DefaultPromotedWidget
+            : NativeBlockContent));
     if (!WidgetComponent) continue;
     const lazyWidget = isLazyWidget(cfg);
     if (lazyWidget && !portalState.activatedLru.has(key)) continue;
@@ -4417,12 +4353,15 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           createElement(
             WidgetErrorBoundary,
             { key },
-            createElement(SlotComponentHost, {
-              Comp,
-              editableRef: internalEditableRef,
-              editor,
-              key: `${key}:${getSlotComponentId(Comp)}`,
-            })
+            createElement(
+              slotName === 'caret' ? CaretSlot : SlotComponentHost,
+              {
+                Comp,
+                editableRef: internalEditableRef,
+                editor,
+                key: `${key}:${getSlotComponentId(Comp)}`,
+              }
+            )
           )
       );
 
@@ -4596,6 +4535,13 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           })
         : null,
       ...afterEditableSlots,
+      customMarks && mountedEditable
+        ? createElement(ReactMarkPortals, {
+            editor,
+            editable: mountedEditable,
+            readOnly: effectiveReadOnly,
+          })
+        : null,
       ...caretSlots,
       portalTree
     )

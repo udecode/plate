@@ -1,13 +1,49 @@
-import { cloneValue } from './clone';
+import { cloneStateValue, sameValue, createNullProtoRecord } from './clone';
+import { extractExcludedContentTypes } from './content-expression';
+import { editOnly } from './edit-only';
 import type { Editor } from './editor-types';
+import type { inputContext } from './input-rules';
+import {
+  isString,
+  isFunction,
+  asArr,
+  asObject,
+  asString,
+  getOrInit,
+  isObj,
+} from './plugin-utils';
 import type { CapabilitySlot, CodecEntry } from './ports';
 import {
   compileSchema,
+  EditorSchemaValidationError,
   type CompiledSchema,
   type NodeSchema,
   type SchemaIdentityConfig,
 } from './schema';
+import {
+  contentExpression,
+  contentLimit,
+  contentPrefix,
+  contentToken,
+} from './schema-content';
+import { formatSchema, targetSources } from './schema-targets';
+import { isPlainRecord as isPlainObject } from './step-validate';
+import type { Transaction } from './transaction';
 import type { Descendant, ElementNode, Path, Point, TextNode } from './types';
+
+type ExtensionFormat = {
+  readonly decode?: (ctx: any) => unknown;
+  readonly encode?: (ctx: any) => unknown;
+  readonly [key: string]: unknown;
+};
+type ExtensionFormatMap = {
+  readonly html?: ExtensionFormat | readonly ExtensionFormat[];
+  readonly [key: string]: unknown;
+};
+type DefinePluginFormats = {
+  (formats: ExtensionFormatMap): ExtensionFormatMap;
+  (target: unknown, formats: ExtensionFormatMap): ExtensionFormatMap;
+};
 
 /** Reactive key-value store backing per-plugin client state. */
 export interface StateStore<TState extends object> {
@@ -27,86 +63,60 @@ export interface StateStore<TState extends object> {
   ) => () => void;
 }
 
-function cloneStateValue<T>(
-  value: T,
-  seen = new WeakMap<object, unknown>()
-): T {
-  if (value === null || typeof value !== 'object') return value;
-  const obj = value as object;
-  if (seen.has(obj)) return seen.get(obj) as T;
-  if (
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value)
-  ) {
-    return cloneValue(value);
-  }
-  if (value instanceof Set) {
-    const out = new Set<unknown>();
-    seen.set(obj, out);
-    for (const item of value) out.add(cloneStateValue(item, seen));
-    return out as unknown as T;
-  }
-  if (value instanceof Map) {
-    const out = new Map<unknown, unknown>();
-    seen.set(obj, out);
-    for (const [k, v] of value) {
-      out.set(cloneStateValue(k, seen), cloneStateValue(v, seen));
-    }
-    return out as unknown as T;
-  }
-  if (Array.isArray(value)) {
-    const out = new Array<unknown>(value.length);
-    seen.set(obj, out);
-    for (let i = 0; i < value.length; i += 1) {
-      out[i] = cloneStateValue(value[i], seen);
-    }
-    return out as unknown as T;
-  }
-  const proto = Object.getPrototypeOf(obj);
-  if (proto !== Object.prototype && proto !== null) {
-    return value;
-  }
-  const src = value as Record<string, unknown>;
-  const dst: Record<string, unknown> =
-    proto === null ? (Object.create(null) as Record<string, unknown>) : {};
-  seen.set(obj, dst);
-  for (const key of Object.keys(src)) {
-    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-      continue;
-    }
-    dst[key] = cloneStateValue(src[key], seen);
-  }
-  return dst as T;
-}
-
 /** Creates an observable reactive state store initialized from a value. */
 export function createStateStore<TState extends object>(
   initial: TState
 ): StateStore<TState> {
-  let state: TState = cloneStateValue(initial);
+  let state = cloneStateValue(initial, 'snapshot');
   const listeners = new Set<
     (next: Readonly<TState>, prev: Readonly<TState>) => void
   >();
   return {
     get: ((key?: keyof TState) =>
       key === undefined ? state : state[key]) as StateStore<TState>['get'],
-    set: ((keyOrPatch: any, value?: any) => {
+    set: (
+      keyOrPatch:
+        | keyof TState
+        | Partial<TState>
+        | ((draft: TState) => Partial<TState> | void),
+      value?: TState[keyof TState]
+    ) => {
       const prev = state;
-      if (typeof keyOrPatch === 'function') {
-        const res = keyOrPatch(state);
-        if (res && typeof res === 'object') {
-          state = { ...state, ...res };
+      const update = isFunction(keyOrPatch);
+      let patch: Partial<TState>;
+      if (update) {
+        const draft = cloneStateValue(prev, 'draft');
+        patch = keyOrPatch(draft) ?? draft;
+        if (typeof patch !== 'object') {
+          throw new TypeError(
+            'Plugin state update must return an object or undefined.'
+          );
         }
-      } else if (keyOrPatch && typeof keyOrPatch === 'object') {
-        state = { ...state, ...keyOrPatch };
-      } else {
-        if (Object.is(state[keyOrPatch as keyof TState], value)) return;
-        state = { ...state, [keyOrPatch]: value };
+      } else if (typeof keyOrPatch === 'object') patch = keyOrPatch;
+      else {
+        if (Object.is(prev[keyOrPatch], value)) return;
+        patch = { [keyOrPatch]: value } as Partial<TState>;
       }
-      for (const l of listeners) l(state, prev);
-    }) as StateStore<TState>['set'],
+      const changed = createNullProtoRecord() as Partial<TState>;
+      let dirty = false;
+      for (const key in patch) {
+        if (
+          !Object.hasOwn(patch, key) ||
+          (Object.hasOwn(prev, key) &&
+            (update ? sameValue : Object.is)(prev[key], patch[key]))
+        ) {
+          continue;
+        }
+        changed[key] = patch[key];
+        dirty = true;
+      }
+      if (!dirty) return;
+      state = Object.freeze({
+        ...prev,
+        ...cloneStateValue(changed, 'snapshot'),
+      });
+      for (const listener of listeners) listener(state, prev);
+    },
     snapshot: () => state,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -173,11 +183,34 @@ export interface PluginDOMConfig {
 
 /** Regex-triggered text input rule executed after text insertion. */
 export interface PluginInputRule {
-  readonly match: RegExp;
-  readonly run: (
+  readonly inline?: boolean;
+  readonly on?: 'paste';
+  readonly target?: string;
+  readonly plugin?: { readonly name: string; readonly key: string };
+  readonly priority?: number;
+  readonly trigger?: string | RegExp | readonly string[];
+  readonly mimeTypes?: readonly string[];
+  readonly enabled?: (context: ReturnType<typeof inputContext>) => boolean;
+  readonly resolve?: (context: ReturnType<typeof inputContext>) => unknown;
+  readonly apply?: (
+    context: ReturnType<typeof inputContext> & {
+      plugin?: PluginInputRule['plugin'];
+      tx: Transaction;
+      decline: () => void;
+      next: (value?: unknown) => void;
+    },
+    match: unknown
+  ) => unknown;
+  readonly followUp?: (
+    context: { editor: Editor; tx: Transaction },
+    match: unknown
+  ) => unknown;
+  readonly match?: RegExp;
+  readonly run?: (
     editor: Editor,
     match: RegExpMatchArray,
-    point: Point
+    point: Point,
+    context?: ReturnType<typeof inputContext>
   ) => boolean | void;
 }
 
@@ -239,6 +272,7 @@ export interface PluginShortcutSpec<
 > {
   readonly handler?: PluginShortcutHandler<TOptions, TState>;
   readonly keys?: string | readonly string[] | null;
+  readonly target?: 'api' | 'update';
   readonly preventDefault?: boolean;
   readonly priority?: number;
   readonly readOnly?: boolean;
@@ -272,6 +306,7 @@ export interface PluginSpec<
   readonly capabilities?: PluginCapabilitiesInput<TOptions>;
   readonly commands?: (ctx: PluginContext<TOptions, TState>) => TCommands;
   readonly component?: unknown;
+  readonly conflicts?: readonly AnyPlugin[];
   readonly contributions?: readonly unknown[];
   readonly corrections?: readonly unknown[];
   readonly decorate?:
@@ -488,6 +523,7 @@ export interface PluginExtendResult {
   }) => any;
   readonly effectTypes?: readonly any[];
   readonly formats?:
+    | ExtensionFormatMap
     | ((ctx: any) => any)
     | {
         readonly html?: {
@@ -724,10 +760,13 @@ export interface PluginHandle<
   readonly __nodeType?: TNode;
   readonly __pluginConfig?: TConfig;
   readonly configure: (
-    options: ConfigureOptions<TOptions>
+    options:
+      | ConfigureOptions<TOptions>
+      | ((ctx: { editor: Editor }) => ConfigureOptions<TOptions>)
   ) => ConfiguredPlugin<
     PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState, TConfig>
   >;
+  readonly dependencies: readonly AnyPlugin[];
   readonly defaultOptions: TOptions;
   extend<
     TExtOptions = Record<string, never>,
@@ -763,6 +802,8 @@ export interface PluginHandle<
   extend<TExt extends PluginExtendResult>(
     ext:
       | ((ctx: {
+          readonly api: TApi;
+          readonly defineFormats: DefinePluginFormats;
           readonly editor: Editor;
           readonly plugin: PluginHandle<
             TKey,
@@ -829,17 +870,31 @@ function resolveCapabilities<TOptions>(
   options: TOptions
 ): ReadonlyArray<CapabilitySlot<any, any>> {
   if (!caps) return [];
-  return typeof caps === 'function' ? caps(options) : caps;
+  return isFunction(caps) ? caps(options) : caps;
 }
 
-const VALID_PLUGIN_SPEC_KEYS = new Set(
-  '__nodeType activate afterPublish api capabilities commands component contributions corrections dataTransferFormats decorate dependencies dom editOnly effectTypes effects formats initialState initialViewState inject inputRules invariants key node nodeProps normalize on options override placeholder read readMiddleware reads render renderStatic rules schema shortcuts slots stateFields targetPlugins update viewState'.split(
+const EXTEND_ARRAY_KEYS =
+  'contributions corrections dataTransferFormats dependencies inputRules invariants'.split(
     ' '
-  )
+  );
+const EXTEND_OBJ_KEYS = 'dom inject node slots'.split(' ');
+const EXTEND_OBJ_FN_KEYS = 'api read stateFields update'.split(' ');
+const EXTEND_OBJ_FACTORY_KEYS = 'initialState initialViewState viewState'.split(
+  ' '
 );
 
+const VALID_PLUGIN_SPEC_KEYS = new Set([
+  ...EXTEND_ARRAY_KEYS,
+  ...EXTEND_OBJ_KEYS,
+  ...EXTEND_OBJ_FN_KEYS,
+  ...EXTEND_OBJ_FACTORY_KEYS,
+  ...'__nodeType activate afterPublish capabilities commands component conflicts decorate editOnly effectTypes effects formats key nodeProps normalize on options override placeholder readMiddleware reads render renderStatic rules schema shortcuts targetPlugins'.split(
+    ' '
+  ),
+]);
+
 const VALID_SHORTCUT_SPEC_KEYS = new Set(
-  'handler keys preventDefault priority readOnly'.split(' ')
+  'handler keys preventDefault priority readOnly target'.split(' ')
 );
 const SHORTCUT_MODIFIERS: Readonly<
   Record<string, 'Alt' | 'Ctrl' | 'Meta' | 'Mod' | 'Shift'>
@@ -872,26 +927,6 @@ const SHORTCUT_KEY_ALIASES: Readonly<Record<string, string>> = {
   up: 'arrowup',
 };
 
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  Boolean(v && typeof v === 'object');
-
-const asArr = (v: unknown): readonly unknown[] => (Array.isArray(v) ? v : []);
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!isObj(value) || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
-function extractEntryCombos(rawKey: string, rawKeys: unknown): string[] | null {
-  if (rawKeys === null) return null;
-  if (typeof rawKeys === 'string') return [rawKeys];
-  if (Array.isArray(rawKeys)) {
-    return rawKeys.filter((k): k is string => typeof k === 'string');
-  }
-  return [rawKey];
-}
-
 /** Normalizes a shortcut combo to canonical Mod+Alt+Shift+<key> form. */
 export function normalizeShortcutCombo(
   combo: string,
@@ -900,43 +935,38 @@ export function normalizeShortcutCombo(
   const fail = (msg: string): never => {
     throw new TypeError(`Plugin "${pluginKey}" ${msg}`);
   };
-  if (typeof combo !== 'string' || combo.length === 0) {
+  if (!isString(combo) || combo.length === 0) {
     fail('shortcut combo must be non-empty');
   }
   // Support literal '+' key ("+" or "Mod++") matching formatShortcut()
-  const rawParts =
+  const parts =
     combo === '+'
       ? ['+']
       : combo.endsWith('++')
         ? [...combo.slice(0, -2).split('+'), '+']
         : combo.split('+');
-  const parts = rawParts.map((p, idx, arr) =>
-    idx === arr.length - 1 && p === ' ' ? ' ' : p.trim()
-  );
-  if (parts.some((p) => p.length === 0)) {
+  const key = parts.pop() ?? '';
+  const lowered = key === ' ' ? key : key.trim().toLowerCase();
+  const modifiers = parts.map((part) => part.trim());
+  if (!lowered || modifiers.includes('')) {
     fail(`has malformed shortcut combo "${combo}"`);
   }
-  const mods = new Set<'Alt' | 'Ctrl' | 'Meta' | 'Mod' | 'Shift'>();
-  let keyPart = '';
-  for (let i = 0; i < parts.length; i += 1) {
-    const raw = parts[i];
+  const mods = new Set<(typeof SHORTCUT_MODIFIER_ORDER)[number]>();
+  for (const raw of modifiers) {
     const mod = SHORTCUT_MODIFIERS[raw.toLowerCase()];
-    if (i === parts.length - 1) {
-      if (mod) fail(`shortcut "${combo}" is missing a non-modifier key`);
-      const lowered = raw.toLowerCase();
-      keyPart = SHORTCUT_KEY_ALIASES[lowered] ?? lowered;
-    } else if (mod) {
-      if (mods.has(mod)) {
-        fail(`has duplicate modifier "${mod}" in shortcut "${combo}"`);
-      }
-      mods.add(mod);
-    } else {
-      fail(`has unknown modifier "${raw}" in shortcut "${combo}"`);
+    if (!mod) fail(`has unknown modifier "${raw}" in shortcut "${combo}"`);
+    if (mods.has(mod)) {
+      fail(`has duplicate modifier "${mod}" in shortcut "${combo}"`);
     }
+    mods.add(mod);
   }
-  return [...SHORTCUT_MODIFIER_ORDER.filter((m) => mods.has(m)), keyPart].join(
-    '+'
-  );
+  if (SHORTCUT_MODIFIERS[lowered]) {
+    fail(`shortcut "${combo}" is missing a non-modifier key`);
+  }
+  return [
+    ...SHORTCUT_MODIFIER_ORDER.filter((m) => mods.has(m)),
+    SHORTCUT_KEY_ALIASES[lowered] ?? lowered,
+  ].join('+');
 }
 
 /** Parses a plugin shortcuts map into normalized keyboard shortcut entries. */
@@ -977,27 +1007,9 @@ function parseShortcuts<TOptions, TState extends object>(
     readonly priority: number;
     readonly readOnly: boolean;
   }> = [];
-  const pushCombo = (
-    rawCombo: string,
-    handler?: PluginShortcutHandler<TOptions, TState>,
-    readOnly = false,
-    priority = 0
-  ) => {
-    const combo = normalizeShortcutCombo(rawCombo, pluginKey);
-    if (seen) {
-      if (seen.has(combo)) fail(`has duplicate shortcut combo "${combo}"`);
-      seen.add(combo);
-    } else if (handler) {
-      entries.push({ combo, handler, priority, readOnly });
-    }
-  };
-
-  for (const [rawKey, binding] of Object.entries(shortcuts)) {
-    if (binding === null || binding === undefined) continue;
-    if (typeof binding === 'function') {
-      pushCombo(rawKey, binding as PluginShortcutHandler<TOptions, TState>);
-      continue;
-    }
+  for (const [rawKey, raw] of Object.entries(shortcuts)) {
+    if (raw == null) continue;
+    const binding = isFunction(raw) ? { handler: raw } : raw;
     if (!isPlainObject(binding)) {
       if (strict) {
         fail(
@@ -1016,7 +1028,7 @@ function parseShortcuts<TOptions, TState extends object>(
       }
       if (
         (!('keys' in binding) || binding.handler !== undefined) &&
-        typeof binding.handler !== 'function'
+        !isFunction(binding.handler)
       ) {
         fail(`shortcut "${rawKey}" handler must be a function`);
       }
@@ -1028,37 +1040,49 @@ function parseShortcuts<TOptions, TState extends object>(
       }
       if (
         binding.priority !== undefined &&
-        (typeof binding.priority !== 'number' ||
-          !Number.isFinite(binding.priority))
+        !Number.isFinite(binding.priority)
       ) {
         fail(`shortcut "${rawKey}" priority must be a finite number`);
       }
     }
-    const combos = extractEntryCombos(rawKey, binding.keys);
-    if (!combos) continue;
-    if (seen) {
-      for (const c of combos) pushCombo(c);
-      continue;
+    const { keys } = binding;
+    if (keys === null) continue;
+    const combos = Array.isArray(keys) ? keys : [asString(keys) ?? rawKey];
+    const handler: PluginShortcutHandler<TOptions, TState> = isFunction(
+      binding.handler
+    )
+      ? (binding.handler as PluginShortcutHandler<TOptions, TState>)
+      : (ctx) => {
+          const inst = ctx.editor.plugin({ key: pluginKey });
+          const api = (inst.api as Record<string, unknown>)[rawKey];
+          const update = inst.update[rawKey] ?? inst.commands[rawKey];
+          const cmd =
+            binding.target === 'api'
+              ? api
+              : binding.target === 'update'
+                ? update
+                : (update ?? api);
+          return isFunction(cmd) ? (cmd as () => boolean | void)() : false;
+        };
+    for (const value of combos) {
+      if (!isString(value)) continue;
+      const combo = normalizeShortcutCombo(value, pluginKey);
+      if (seen) {
+        if (seen.has(combo)) fail(`has duplicate shortcut combo "${combo}"`);
+        seen.add(combo);
+      } else {
+        const { priority, readOnly } = binding;
+        entries.push({
+          combo,
+          handler,
+          priority:
+            typeof priority === 'number' && Number.isFinite(priority)
+              ? priority
+              : 0,
+          readOnly: readOnly === true,
+        });
+      }
     }
-    const handler: PluginShortcutHandler<TOptions, TState> =
-      typeof binding.handler === 'function'
-        ? (binding.handler as PluginShortcutHandler<TOptions, TState>)
-        : (ctx) => {
-            const inst = ctx.editor.plugin({ key: pluginKey });
-            const cmd =
-              (inst.commands as Record<string, unknown>)[rawKey] ??
-              (inst.update as unknown as Record<string, unknown>)[rawKey] ??
-              (inst.api as Record<string, unknown>)[rawKey];
-            return typeof cmd === 'function'
-              ? (cmd as () => boolean | void)()
-              : false;
-          };
-    const readOnly = binding.readOnly === true;
-    const priority =
-      typeof binding.priority === 'number' && Number.isFinite(binding.priority)
-        ? binding.priority
-        : 0;
-    for (const c of combos) pushCombo(c, handler, readOnly, priority);
   }
   return entries;
 }
@@ -1080,8 +1104,8 @@ export function mergeShortcutsMaps<TOptions, TState extends object>(
   if (!base && !override) return undefined;
   const merged: Record<string, PluginShortcutBinding<TOptions, TState>> = {};
 
-  const applyMap = (src: Readonly<Record<string, unknown>> | undefined) => {
-    if (!src || !isPlainObject(src)) return;
+  for (const src of [base, override]) {
+    if (!isPlainObject(src)) continue;
     for (const [rawKey, binding] of Object.entries(src)) {
       if (binding === undefined) continue;
       if (binding === null) {
@@ -1090,25 +1114,30 @@ export function mergeShortcutsMaps<TOptions, TState extends object>(
         (merged as Record<string, unknown>)[rawKey] = null;
         continue;
       }
-      if (typeof binding === 'function') {
+      if (isFunction(binding)) {
         const combo = normalizeShortcutCombo(rawKey, pluginKey);
         merged[combo] = binding as PluginShortcutBinding<TOptions, TState>;
         continue;
       }
       if (!isPlainObject(binding)) continue;
+      const previous = Object.hasOwn(merged, rawKey)
+        ? merged[rawKey]
+        : undefined;
       const existingNamed =
-        Object.hasOwn(merged, rawKey) &&
-        isPlainObject(merged[rawKey]) &&
-        'keys' in merged[rawKey]
-          ? merged[rawKey]
-          : undefined;
+        isPlainObject(previous) && 'keys' in previous ? previous : undefined;
       if ('keys' in binding || existingNamed) {
         if (binding.keys === null) {
           delete merged[rawKey];
           continue;
         }
         merged[rawKey] = existingNamed
-          ? { ...existingNamed, ...binding }
+          ? {
+              ...existingNamed,
+              ...(binding.handler && binding.handler !== existingNamed.handler
+                ? { readOnly: undefined }
+                : {}),
+              ...binding,
+            }
           : { ...binding };
         continue;
       }
@@ -1125,18 +1154,8 @@ export function mergeShortcutsMaps<TOptions, TState extends object>(
           : binding.handler
       ) as PluginShortcutBinding<TOptions, TState>;
     }
-  };
-
-  applyMap(base);
-  applyMap(override);
+  }
   return merged;
-}
-
-function normalizeShortcutsMap<TOptions, TState extends object>(
-  shortcuts: Readonly<Record<string, unknown>> | undefined,
-  pluginKey: string
-): Record<string, PluginShortcutBinding<TOptions, TState>> | undefined {
-  return mergeShortcutsMaps<TOptions, TState>(undefined, shortcuts, pluginKey);
 }
 
 function assertClosedPluginSpec(
@@ -1147,11 +1166,18 @@ function assertClosedPluginSpec(
   if (!isPlainObject(input)) {
     throw new TypeError(`${context}() requires a plain object`);
   }
-  const label =
-    pluginKey ??
-    (typeof input.key === 'string' && input.key.length > 0
-      ? input.key
-      : '<unknown>');
+  const label = pluginKey ?? (asString(input.key) || '<unknown>');
+  if ('prepareDocument' in input) {
+    throw new TypeError(
+      'Plate plugin `prepareDocument` is unsupported. Convert persisted documents before creating or replacing an editor value.'
+    );
+  }
+  if (input.api !== undefined && !isFunction(input.api)) {
+    throw new TypeError('Plugin `api` must be a context factory');
+  }
+  if (context === 'extend' && 'name' in input) {
+    throw new TypeError('Plugin stage cannot define `name`');
+  }
   for (const k of Object.keys(input)) {
     if (context === 'extend' && k === 'key') {
       throw new TypeError(`Plugin "${label}" .extend() cannot override "key"`);
@@ -1162,10 +1188,7 @@ function assertClosedPluginSpec(
       );
     }
   }
-  if (
-    context === 'definePlugin' &&
-    (typeof input.key !== 'string' || input.key.length === 0)
-  ) {
+  if (context === 'definePlugin' && !asString(input.key)) {
     throw new TypeError('definePlugin() requires a non-empty string key');
   }
   parseShortcuts(input.shortcuts, label, true);
@@ -1176,20 +1199,11 @@ interface HandleMeta {
   extFns?: ReadonlyArray<(ctx: any) => PluginExtendResult>;
   lineage?: symbol;
   parent?: AnyPluginHandle;
-  step?: { readonly ext: unknown; readonly parent: AnyPluginHandle };
+  extension?: unknown;
 }
 
 const HANDLE_META = new WeakMap<AnyPluginHandle, HandleMeta>();
 const SPEC_LINEAGE = new WeakMap<object, symbol>();
-
-function ensureHandleMeta(handle: AnyPluginHandle): HandleMeta {
-  let meta = HANDLE_META.get(handle);
-  if (!meta) {
-    meta = {};
-    HANDLE_META.set(handle, meta);
-  }
-  return meta;
-}
 
 function readHandleMeta(handle: AnyPluginHandle): HandleMeta | undefined {
   return HANDLE_META.get(handle) ?? HANDLE_META.get(unwrapBaseHandle(handle));
@@ -1212,10 +1226,10 @@ function extractDualBundle(
   raw: unknown,
   brand: typeof MERGED_COMMANDS_BRAND | typeof MERGED_READS_BRAND
 ): DualPluginBundle {
-  if (!raw || typeof raw !== 'object') {
+  if (!isObj(raw)) {
     return { map: {}, middlewares: [] };
   }
-  const rec = raw as BrandedDualBundle;
+  const rec = raw as Record<string, unknown> & BrandedDualBundle;
   if (rec[brand] === true) {
     return { map: { ...rec.map }, middlewares: [...rec.middlewares] };
   }
@@ -1227,7 +1241,7 @@ function extractDualBundle(
     }
     return { map, middlewares: [...raw] };
   }
-  return { map: { ...(raw as Record<string, unknown>) }, middlewares: [] };
+  return { map: { ...raw }, middlewares: [] };
 }
 
 function combineDualResult(
@@ -1276,11 +1290,11 @@ function composeRecordFnMaps(
     for (const [k, v] of Object.entries(b)) {
       const prev = out[k];
       out[k] =
-        typeof prev === 'function' && typeof v === 'function'
-          ? (...args: unknown[]) => {
-              (prev as (...x: unknown[]) => unknown)(...args);
-              (v as (...x: unknown[]) => unknown)(...args);
-            }
+        isFunction(prev) && isFunction(v)
+          ? composeOptionalFns(
+              prev as (...args: unknown[]) => unknown,
+              v as (...args: unknown[]) => unknown
+            )
           : v;
     }
   }
@@ -1318,10 +1332,11 @@ function unwrapBaseHandle(handle: AnyPluginHandle): AnyPluginHandle {
 export function getPluginExtendFns(
   handle: AnyPluginHandle
 ): ReadonlyArray<(ctx: any) => PluginExtendResult> {
-  const direct = HANDLE_META.get(handle)?.extFns;
-  return direct && direct.length > 0
-    ? direct
-    : (HANDLE_META.get(unwrapBaseHandle(handle))?.extFns ?? []);
+  return (
+    HANDLE_META.get(handle)?.extFns ??
+    HANDLE_META.get(unwrapBaseHandle(handle))?.extFns ??
+    []
+  );
 }
 
 /** Returns ordered activate() functions accumulated across object-form .extend() chains. */
@@ -1331,9 +1346,7 @@ export function getPluginActivateSteps(
   const steps = readHandleMeta(handle)?.act;
   if (steps) return steps;
   const unwrapped = unwrapBaseHandle(handle);
-  return typeof unwrapped.spec.activate === 'function'
-    ? [unwrapped.spec.activate]
-    : [];
+  return isFunction(unwrapped.spec.activate) ? [unwrapped.spec.activate] : [];
 }
 
 /** Checks whether a plugin handle derives from a given ancestor handle. */
@@ -1357,26 +1370,26 @@ function mergeSiblingHandles(
   existing: AnyPluginHandle,
   incoming: AnyPluginHandle
 ): AnyPluginHandle {
-  if (incoming === existing || isDescendantHandle(existing, incoming)) {
-    return existing;
-  }
-  if (isDescendantHandle(incoming, existing)) return incoming;
-  const existingAncestors = new Set<AnyPluginHandle>();
-  let cur: AnyPluginHandle | undefined = unwrapBaseHandle(existing);
-  while (cur) {
-    existingAncestors.add(cur);
-    const parent: AnyPluginHandle | undefined = HANDLE_META.get(cur)?.parent;
-    cur = parent ? unwrapBaseHandle(parent) : undefined;
+  if (incoming === existing) return existing;
+  const base = unwrapBaseHandle(existing);
+  let walk = unwrapBaseHandle(incoming);
+  const ancestors = new Set<AnyPluginHandle>();
+  let ancestor = base;
+  while (true) {
+    if (ancestor === walk) return existing;
+    ancestors.add(ancestor);
+    const parent = HANDLE_META.get(ancestor)?.parent;
+    if (!parent) break;
+    ancestor = unwrapBaseHandle(parent);
   }
   const replaySteps: unknown[] = [];
-  let walk: AnyPluginHandle | undefined = unwrapBaseHandle(incoming);
-  while (walk && !existingAncestors.has(walk)) {
-    const step = HANDLE_META.get(walk)?.step;
-    if (!step) break;
-    replaySteps.push(step.ext);
+  while (!ancestors.has(walk)) {
+    const step = HANDLE_META.get(walk);
+    if (!step?.parent) break;
+    replaySteps.push(step.extension);
     walk = unwrapBaseHandle(step.parent);
   }
-  if (replaySteps.length === 0) return incoming;
+  if (walk === base || !replaySteps.length) return incoming;
   let merged: AnyPluginHandle = existing;
   for (let i = replaySteps.length - 1; i >= 0; i -= 1) {
     merged = merged.extend(replaySteps[i] as any);
@@ -1391,27 +1404,30 @@ export function getPluginParent(
   return readHandleMeta(handle)?.parent;
 }
 
+/** Reject attempts to disable the required debug or HTML plugin. */
+export function assertCoreEnabled(
+  key: string,
+  options: Record<string, unknown>
+) {
+  if ((key === 'debug' || key === 'html') && options.enabled === false) {
+    throw new TypeError(`Cannot disable required plugin ${key}`);
+  }
+}
+
 /** Returns the nominal lineage symbol identifying a plugin handle family. */
 export function getPluginLineage(handle: AnyPluginHandle): symbol {
-  let id = HANDLE_META.get(handle)?.lineage;
-  if (!id) {
-    const unwrapped = unwrapBaseHandle(handle);
-    if (unwrapped !== handle) {
-      id = getPluginLineage(unwrapped);
-    } else {
-      const specId =
-        unwrapped.spec && typeof unwrapped.spec === 'object'
-          ? SPEC_LINEAGE.get(unwrapped.spec)
-          : undefined;
-      id = specId ?? Symbol(handle.key);
-    }
-    ensureHandleMeta(handle).lineage = id;
-    if (handle.spec && typeof handle.spec === 'object') {
-      SPEC_LINEAGE.set(handle.spec, id);
-    }
-  }
-  return id;
+  const id = HANDLE_META.get(handle)?.lineage;
+  if (id) return id;
+  const base = unwrapBaseHandle(handle);
+  const lineage =
+    base === handle
+      ? (SPEC_LINEAGE.get(handle.spec) ?? Symbol(handle.key))
+      : getPluginLineage(base);
+  HANDLE_META.set(handle, { lineage });
+  if (isObj(handle.spec)) SPEC_LINEAGE.set(handle.spec, lineage);
+  return lineage;
 }
+
 /** Phantom type witness for declaring a plugin's element or text node type without casts. */
 export function pluginNodeType<T extends ElementNode | TextNode>():
   | T
@@ -1436,25 +1452,18 @@ export function definePlugin<
   TApi extends object = Record<string, never>,
   TState extends object = Record<string, never>,
 >(
-  spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>
+  spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>,
+  named = false
 ): PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> {
   assertClosedPluginSpec(spec, 'definePlugin');
   const normalizedSpec = spec.shortcuts
     ? {
         ...spec,
-        shortcuts: normalizeShortcutsMap(spec.shortcuts, spec.key),
+        shortcuts: mergeShortcutsMaps(undefined, spec.shortcuts, spec.key),
       }
     : spec;
-  return createPluginHandle(normalizedSpec, Symbol(spec.key));
+  return createPluginHandle(normalizedSpec, Symbol(spec.key), named);
 }
-
-const EXTEND_ARRAY_KEYS =
-  'contributions corrections dependencies inputRules invariants'.split(' ');
-const EXTEND_OBJ_KEYS = 'dom inject node slots'.split(' ');
-const EXTEND_OBJ_FN_KEYS = 'api read stateFields update'.split(' ');
-const EXTEND_OBJ_FACTORY_KEYS = 'initialState initialViewState viewState'.split(
-  ' '
-);
 
 function mergePluginSpecs(
   baseSpec: Record<string, unknown>,
@@ -1480,7 +1489,23 @@ function mergePluginSpecs(
   for (const k of EXTEND_ARRAY_KEYS) {
     const a = baseSpec[k] as readonly unknown[] | undefined;
     const b = extSpec[k] as readonly unknown[] | undefined;
-    merged[k] = a || b ? [...(a ?? []), ...(b ?? [])] : undefined;
+    const entries = a || b ? [...(a ?? []), ...(b ?? [])] : undefined;
+    merged[k] =
+      k === 'dependencies' && a && b && entries
+        ? [
+            ...new Map(
+              entries.map((item) => {
+                const handle = item as AnyPluginHandle;
+                return [
+                  getPluginLineage(
+                    isConfiguredPlugin(handle) ? handle.handle : handle
+                  ),
+                  item,
+                ];
+              })
+            ).values(),
+          ]
+        : entries;
   }
   for (const k of EXTEND_OBJ_KEYS) {
     const a = baseSpec[k] as Record<string, unknown> | undefined;
@@ -1493,35 +1518,22 @@ function mergePluginSpecs(
     merged[k] =
       a || b
         ? (...args: unknown[]) => {
-            const aRes = a ? a(...args) : undefined;
-            const aObj =
-              aRes && typeof aRes === 'object'
-                ? (aRes as Record<string, unknown>)
-                : undefined;
-            let bArgs = args;
-            if (
-              (k === 'api' || k === 'update') &&
-              b &&
-              aObj &&
-              args[0] &&
-              typeof args[0] === 'object'
-            ) {
-              const ctx = args[0] as Record<string, unknown>;
-              const prev =
-                ctx[k] && typeof ctx[k] === 'object'
-                  ? (ctx[k] as Record<string, unknown>)
-                  : undefined;
-              bArgs = [{ ...ctx, [k]: { ...prev, ...aObj } }, ...args.slice(1)];
+            const first = asObject(a ? a(...args) : undefined);
+            const ctx = args[0];
+            if (b && first && (k === 'api' || k === 'update') && isObj(ctx)) {
+              args[0] = { ...ctx, [k]: { ...asObject(ctx[k]), ...first } };
             }
-            const bRes = b ? b(...bArgs) : undefined;
-            const bObj =
-              bRes && typeof bRes === 'object'
-                ? (bRes as Record<string, unknown>)
-                : undefined;
-            return {
-              ...aObj,
-              ...bObj,
-            };
+            const second = asObject(b ? b(...args) : undefined);
+            if (k === 'api') {
+              for (const result of [first, second]) {
+                if (result && 'then' in result && isFunction(result.then)) {
+                  throw new TypeError(
+                    'Plugin API factories must be synchronous.'
+                  );
+                }
+              }
+            }
+            return { ...first, ...second };
           }
         : undefined;
   }
@@ -1534,14 +1546,12 @@ function mergePluginSpecs(
   ] as const) {
     const a = baseSpec[k];
     const b = extSpec[k];
+    const first = typeof a === 'function' ? a : undefined;
+    const second = typeof b === 'function' ? b : undefined;
     merged[k] =
-      typeof a === 'function' || typeof b === 'function'
+      first || second
         ? (ctx: unknown) =>
-            combineDualResult(
-              typeof a === 'function' ? a(ctx) : undefined,
-              typeof b === 'function' ? b(ctx) : undefined,
-              brand
-            )
+            combineDualResult(first?.(ctx), second?.(ctx), brand)
         : (b ?? a);
   }
 
@@ -1560,20 +1570,19 @@ function mergePluginSpecs(
       : undefined;
 
   const prevActSteps = getPluginActivateSteps(baseHandle);
-  const nextActSteps =
-    typeof extSpec.activate === 'function'
-      ? [
-          ...prevActSteps,
-          extSpec.activate as (c: Record<string, unknown>) => unknown,
-        ]
-      : prevActSteps;
+  const nextActSteps = isFunction(extSpec.activate)
+    ? [
+        ...prevActSteps,
+        extSpec.activate as (c: Record<string, unknown>) => unknown,
+      ]
+    : prevActSteps;
   merged.activate =
     nextActSteps.length <= 1
       ? nextActSteps[0]
       : (ctx: Record<string, unknown>) => {
           const cleanups = nextActSteps
             .map((f) => f(ctx))
-            .filter((r): r is () => void => typeof r === 'function');
+            .filter((r): r is () => void => isFunction(r));
           return cleanups.length > 0
             ? () => {
                 for (const fn of cleanups) fn();
@@ -1588,23 +1597,20 @@ function mergePluginSpecs(
     merged[k] = extSpec[k] ?? baseSpec[k];
   }
   merged.normalize =
-    typeof baseSpec.normalize === 'function' &&
-    typeof extSpec.normalize === 'function'
+    isFunction(baseSpec.normalize) && isFunction(extSpec.normalize)
       ? composeOptionalFns(baseSpec.normalize as any, extSpec.normalize as any)
       : (extSpec.normalize ?? baseSpec.normalize);
   merged.on = composeRecordFnMaps(baseSpec.on as any, extSpec.on as any);
-  merged.formats =
-    typeof extSpec.formats === 'function'
-      ? extSpec.formats
-      : baseSpec.formats || extSpec.formats
-        ? {
-            ...(isObj(baseSpec.formats) ? baseSpec.formats : {}),
-            ...(isObj(extSpec.formats) ? extSpec.formats : {}),
-          }
-        : undefined;
+  merged.formats = isFunction(extSpec.formats)
+    ? extSpec.formats
+    : baseSpec.formats || extSpec.formats
+      ? {
+          ...asObject(baseSpec.formats),
+          ...asObject(extSpec.formats),
+        }
+      : undefined;
   merged.readMiddleware =
-    typeof baseSpec.readMiddleware === 'function' &&
-    typeof extSpec.readMiddleware === 'function'
+    isFunction(baseSpec.readMiddleware) && isFunction(extSpec.readMiddleware)
       ? (ctx: unknown) => [
           ...asArr((baseSpec.readMiddleware as (c: unknown) => unknown)(ctx)),
           ...asArr((extSpec.readMiddleware as (c: unknown) => unknown)(ctx)),
@@ -1616,15 +1622,11 @@ function mergePluginSpecs(
       : baseSpec.rules || extSpec.rules
         ? Object.assign({}, baseSpec.rules, extSpec.rules)
         : undefined;
-  const pluginKey = baseSpec.key as string;
-  merged.shortcuts =
-    baseSpec.shortcuts || extSpec.shortcuts
-      ? mergeShortcutsMaps(
-          baseSpec.shortcuts as Readonly<Record<string, unknown>> | undefined,
-          extSpec.shortcuts as Readonly<Record<string, unknown>> | undefined,
-          pluginKey
-        )
-      : undefined;
+  merged.shortcuts = mergeShortcutsMaps(
+    baseSpec.shortcuts as Readonly<Record<string, unknown>> | undefined,
+    extSpec.shortcuts as Readonly<Record<string, unknown>> | undefined,
+    baseSpec.key as string
+  );
 
   return { mergedSpec: merged, nextActSteps };
 }
@@ -1638,23 +1640,53 @@ function createPluginHandle<
   TState extends object,
 >(
   spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>,
-  lineage: symbol
+  lineage: symbol,
+  named = false,
+  meta: HandleMeta = {}
 ): PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> {
   const defaultOptions = (spec.options ?? {}) as TOptions;
 
+  const rejectConfigured = () => {
+    throw new TypeError('Plugin is already configured');
+  };
+  const checkConfig = (value: unknown) => {
+    if (!isPlainObject(value)) {
+      throw new TypeError('Expected plugin configuration object');
+    }
+    if (named) {
+      if ('options' in value) {
+        throw new TypeError('Cannot configure options. Use initialState.');
+      }
+      const { enabled: _enabled, ...stage } = value;
+      assertClosedPluginSpec(stage, 'extend', spec.key);
+    }
+    return value;
+  };
+  const checkStage = (stage: unknown) => {
+    assertClosedPluginSpec(stage, 'extend', spec.key);
+    if (named && isPlainObject(stage) && 'component' in stage) {
+      throw new TypeError(
+        'Please declare the default in the constructor or replace it through terminal .configure({ component })'
+      );
+    }
+  };
   const handle: PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> = {
     configure: (options) => {
-      if (!isPlainObject(options)) {
-        throw new TypeError(
-          `Plugin "${spec.key}" .configure() requires a plain object`
-        );
-      }
+      const configured = isFunction(options)
+        ? {
+            __configure: (editor: Editor) =>
+              checkConfig(Reflect.apply(options, undefined, [{ editor }])),
+          }
+        : checkConfig(options);
       return Object.freeze({
+        ...(named
+          ? { configure: rejectConfigured, extend: rejectConfigured }
+          : {}),
         __configured: true as const,
         handle,
         key: spec.key,
         name: spec.key,
-        options: Object.freeze({ ...options }) as ConfigureOptions<TOptions>,
+        options: Object.freeze({ ...configured }) as ConfigureOptions<TOptions>,
         ...(spec.schema !== undefined ? { schema: spec.schema } : {}),
         slots: {
           ...spec.slots,
@@ -1662,6 +1694,7 @@ function createPluginHandle<
         },
       });
     },
+    dependencies: spec.dependencies ?? [],
     defaultOptions,
     extend: <
       TExtOptions = Record<string, never>,
@@ -1689,15 +1722,22 @@ function createPluginHandle<
         | ((ctx: any) => PluginExtendResult)
         | PluginExtendResult
     ) => {
-      const prevMeta = HANDLE_META.get(handle);
+      const nextMeta: HandleMeta = { ...meta, parent: handle, extension: ext };
       let nextSpec: any;
-      let nextAct = prevMeta?.act;
-      let nextExtFns = prevMeta?.extFns;
-      if (typeof ext === 'function') {
+      if (isFunction(ext)) {
         nextSpec = { ...spec };
-        nextExtFns = [...(nextExtFns ?? []), ext];
+        nextMeta.extFns = [
+          ...(meta.extFns ?? []),
+          named
+            ? (ctx) => {
+                const stage = ext(ctx);
+                checkStage(stage);
+                return stage;
+              }
+            : ext,
+        ];
       } else {
-        assertClosedPluginSpec(ext, 'extend', spec.key);
+        checkStage(ext);
         const res = mergePluginSpecs(
           spec as unknown as Record<string, unknown>,
           ext,
@@ -1705,14 +1745,9 @@ function createPluginHandle<
           defaultOptions
         );
         nextSpec = res.mergedSpec;
-        nextAct = res.nextActSteps;
+        nextMeta.act = res.nextActSteps;
       }
-      const extended = createPluginHandle(nextSpec, lineage);
-      const meta = ensureHandleMeta(extended);
-      meta.parent = handle;
-      meta.step = { ext, parent: handle };
-      if (nextAct) meta.act = nextAct;
-      if (nextExtFns && nextExtFns.length > 0) meta.extFns = nextExtFns;
+      const extended = createPluginHandle(nextSpec, lineage, named, nextMeta);
       return extended as unknown as PluginHandle<
         TKey,
         TOptions & TExtOptions,
@@ -1722,6 +1757,12 @@ function createPluginHandle<
         TState & TExtState
       >;
     },
+    ...(spec.initialState !== undefined
+      ? { initialState: spec.initialState }
+      : {}),
+    ...(spec.targetPlugins
+      ? { targetPlugins: Object.freeze([...spec.targetPlugins]) }
+      : {}),
     key: spec.key,
     name: spec.key,
     of: (editor) =>
@@ -1736,12 +1777,10 @@ function createPluginHandle<
     spec,
   };
 
-  const meta = ensureHandleMeta(handle);
   meta.lineage = lineage;
-  if (spec && typeof spec === 'object') {
-    SPEC_LINEAGE.set(spec, lineage);
-  }
-  if (typeof spec.activate === 'function' && !meta.act) {
+  HANDLE_META.set(handle, meta);
+  SPEC_LINEAGE.set(spec, lineage);
+  if (isFunction(spec.activate) && !meta.act) {
     meta.act = [spec.activate];
   }
   return Object.freeze(handle);
@@ -1749,6 +1788,10 @@ function createPluginHandle<
 
 /** Resolved plugin handle and merged options stored inside a CompiledKit. */
 export interface CompiledPluginEntry {
+  readonly formatDeclaration?: Readonly<Record<string, unknown>>;
+  readonly schemaDeclaration?: Readonly<Record<string, unknown>>;
+  readonly source?: AnyPlugin;
+  readonly elementType?: string;
   readonly handle: AnyPluginHandle;
   readonly key: string;
   readonly options: Record<string, unknown>;
@@ -1760,6 +1803,8 @@ export interface CompiledKit {
   readonly codecs: ReadonlyMap<string, ReadonlyMap<string, CodecEntry>>;
   readonly compartmentPlugins?: ReadonlyMap<string, readonly string[]>;
   readonly components: ReadonlyMap<string, unknown>;
+  /** Explicit opt-outs from implicit plugin defaults. */
+  readonly disabledPluginKeys?: readonly string[];
   readonly domElementSpecs: ReadonlyMap<
     string,
     NonNullable<PluginDOMConfig['element']>
@@ -1787,7 +1832,7 @@ export interface CompiledKit {
   readonly schemaConfig?: SchemaIdentityConfig;
   readonly shortcuts: ReadonlyMap<
     string,
-    Array<{
+    ReadonlyArray<{
       readonly handler: PluginShortcutHandler;
       readonly pluginKey: string;
       readonly priority?: number;
@@ -1842,136 +1887,111 @@ const isCompartmentKey = (key: string): boolean =>
 function extractCompartmentPlugins(
   options: Record<string, unknown>
 ): AnyPlugin[] {
-  const out: AnyPlugin[] = [];
-  const visit = (item: unknown): void => {
-    if (!item || typeof item !== 'object') return;
-    if (Array.isArray(item)) {
-      for (const child of item) visit(child);
-      return;
-    }
-    const rec = item as Record<string, unknown>;
-    if (
-      typeof rec.key === 'string' ||
-      (isConfiguredPlugin(item as AnyPlugin) &&
-        typeof (item as ConfiguredPlugin<any>).handle.key === 'string')
-    ) {
-      out.push(item as AnyPlugin);
-    }
-  };
-  visit(options.input);
-  return out;
+  return [options.input]
+    .flat(Infinity)
+    .filter(
+      (item): item is AnyPlugin =>
+        isObj(item) &&
+        (isString(item.key) ||
+          (isConfiguredPlugin(item) && isString(item.handle.key)))
+    );
 }
 
-function collectPlugins(
-  inputs: readonly AnyPlugin[],
-  seen: Map<string, CompiledPluginEntry>,
-  visiting: Set<string>,
-  visitingStack: string[],
-  ordered: CompiledPluginEntry[],
-  isDependency = false,
-  compartmentPlugins?: Map<string, string[]>
-): void {
-  for (const raw of inputs) {
-    const configured = isConfiguredPlugin(raw);
-    const handle = configured ? raw.handle : raw;
-    const { key } = handle;
-    const overrideOptions = configured
-      ? (raw.options as Record<string, unknown>)
-      : null;
-
-    const existing = seen.get(key);
-    if (existing) {
-      if (getPluginLineage(handle) !== getPluginLineage(existing.handle)) {
-        throw new Error(
-          `Plugin key collision: unrelated plugin handles share key "${key}"`
-        );
+function collectPlugins(plugins: readonly AnyPlugin[]) {
+  const seen = new Map<string, CompiledPluginEntry>();
+  const compartmentPlugins = new Map<string, string[]>();
+  const visiting = new Set<string>();
+  const collect = (inputs: readonly AnyPlugin[], isDependency = false) => {
+    for (const raw of inputs) {
+      const configured = isConfiguredPlugin(raw);
+      const handle = configured ? raw.handle : raw;
+      const { key } = handle;
+      if ('prepareDocument' in handle.spec) {
+        assertClosedPluginSpec(handle.spec, 'definePlugin', key);
       }
-      if (isDependency) {
-        // Dependencies never clobber an already-registered top-level plugin handle or its options.
+      const overrideOptions = configured
+        ? (raw.options as Record<string, unknown>)
+        : null;
+
+      const existing = seen.get(key);
+      if (existing) {
+        if (getPluginLineage(handle) !== getPluginLineage(existing.handle)) {
+          throw new Error(
+            `Plugin key collision: unrelated plugin handles share key "${key}"`
+          );
+        }
+        if (isDependency) {
+          // Dependencies never clobber an already-registered top-level plugin handle or its options.
+          continue;
+        }
+        // Never downgrade an already-registered descendant extension handle back to its base ancestor,
+        // and merge sibling extensions (same lineage, neither ancestor of the other) so neither is dropped.
+        const upgradedHandle = mergeSiblingHandles(existing.handle, handle);
+        const baseOpts =
+          upgradedHandle !== existing.handle
+            ? mergeDefinedOptions(
+                upgradedHandle.defaultOptions as Record<string, unknown>,
+                existing.options
+              )
+            : existing.options;
+        seen.set(key, {
+          ...existing,
+          handle: upgradedHandle,
+          source: raw,
+          options: mergeDefinedOptions(
+            baseOpts.enabled === false
+              ? { ...baseOpts, enabled: true }
+              : baseOpts,
+            overrideOptions
+          ),
+        });
         continue;
       }
-      // Never downgrade an already-registered descendant extension handle back to its base ancestor,
-      // and merge sibling extensions (same lineage, neither ancestor of the other) so neither is dropped.
-      const upgradedHandle = mergeSiblingHandles(existing.handle, handle);
-      const baseOpts =
-        upgradedHandle !== existing.handle
-          ? mergeDefinedOptions(
-              upgradedHandle.defaultOptions as Record<string, unknown>,
-              existing.options
-            )
-          : existing.options;
-      seen.set(key, {
-        ...existing,
-        handle: upgradedHandle,
-        options: mergeDefinedOptions(baseOpts, overrideOptions),
-      });
-      continue;
-    }
-    if (visiting.has(key)) {
-      const cycleStart = visitingStack.indexOf(key);
-      const cyclePath = [...visitingStack.slice(cycleStart), key].join(' -> ');
-      throw new Error(`Circular plugin dependency: ${cyclePath}`);
-    }
-    visiting.add(key);
-    visitingStack.push(key);
-
-    if (handle.spec.dependencies?.length) {
-      collectPlugins(
-        handle.spec.dependencies,
-        seen,
-        visiting,
-        visitingStack,
-        ordered,
-        true,
-        compartmentPlugins
-      );
-    }
-
-    const mergedOptions = mergeDefinedOptions(
-      handle.defaultOptions as Record<string, unknown>,
-      overrideOptions
-    );
-
-    const entry: CompiledPluginEntry = {
-      handle,
-      key,
-      options: mergedOptions,
-    };
-    seen.set(key, entry);
-    ordered.push(entry);
-
-    if (isCompartmentKey(key)) {
-      const inner = extractCompartmentPlugins(mergedOptions);
-      const beforeKeys = new Set(seen.keys());
-      if (inner.length > 0) {
-        collectPlugins(
-          inner,
-          seen,
-          visiting,
-          visitingStack,
-          ordered,
-          isDependency,
-          compartmentPlugins
-        );
+      if (visiting.has(key)) {
+        const path = [...visiting];
+        const cycle = [...path.slice(path.indexOf(key)), key].join(' -> ');
+        throw new Error(`Circular plugin dependency: ${cycle}`);
       }
-      if (compartmentPlugins) {
-        const owned = new Set<string>();
-        for (const innerItem of inner) {
-          const innerKey = isConfiguredPlugin(innerItem)
-            ? innerItem.handle.key
-            : innerItem.key;
-          owned.add(innerKey);
-        }
+      visiting.add(key);
+      if (handle.spec.dependencies?.length) {
+        collect(handle.spec.dependencies, true);
+      }
+
+      const mergedOptions = mergeDefinedOptions(
+        handle.defaultOptions as Record<string, unknown>,
+        overrideOptions
+      );
+
+      const entry: CompiledPluginEntry = {
+        source: raw,
+        handle,
+        key,
+        options:
+          handle.spec.inputRules && mergedOptions.inputRules === undefined
+            ? { ...mergedOptions, inputRules: handle.spec.inputRules }
+            : mergedOptions,
+      };
+      seen.set(key, entry);
+
+      if (isCompartmentKey(key)) {
+        const inner = extractCompartmentPlugins(mergedOptions);
+        const beforeKeys = new Set(seen.keys());
+        collect(inner, isDependency);
+        const owned = new Set(
+          inner.map((item) =>
+            isConfiguredPlugin(item) ? item.handle.key : item.key
+          )
+        );
         for (const seenKey of seen.keys()) {
           if (!beforeKeys.has(seenKey)) owned.add(seenKey);
         }
         compartmentPlugins.set(key, [...owned]);
       }
+      visiting.delete(key);
     }
-
-    visitingStack.pop();
-    visiting.delete(key);
-  }
+  };
+  collect(plugins);
+  return { seen, compartmentPlugins };
 }
 
 /** Optional configuration passed when compiling a plugin kit. */
@@ -1985,23 +2005,11 @@ export function createKit(
   plugins: readonly AnyPlugin[],
   options?: CreateKitOptions
 ): CompiledKit {
-  const seen = new Map<string, CompiledPluginEntry>();
-  const ordered: CompiledPluginEntry[] = [];
-  const compartmentPlugins = new Map<string, string[]>();
-  collectPlugins(
-    plugins,
-    seen,
-    new Set(),
-    [],
-    ordered,
-    false,
-    compartmentPlugins
-  );
+  const { seen, compartmentPlugins } = collectPlugins(plugins);
 
   // Apply cross-plugin `override: { [targetKey]: { ... } }` after all plugins
   // are collected so install order between source and target never matters.
-  for (const rawEntry of ordered) {
-    const entry = seen.get(rawEntry.key) ?? rawEntry;
+  for (const entry of seen.values()) {
     const specOverride = (
       entry.handle.spec as unknown as Record<string, unknown>
     ).override;
@@ -2011,22 +2019,63 @@ export function createKit(
       for (const [targetKey, targetPatch] of Object.entries(overrideMap)) {
         if (!isPlainObject(targetPatch)) continue;
         const target = seen.get(targetKey);
-        if (!target) continue;
+        if (!target) {
+          assertCoreEnabled(targetKey, targetPatch);
+          continue;
+        }
         seen.set(targetKey, {
           ...target,
-          options: mergeDefinedOptions(target.options, targetPatch),
+          options: mergeDefinedOptions(
+            mergeDefinedOptions(target.options, targetPatch),
+            target.source && isConfiguredPlugin(target.source)
+              ? target.source.options
+              : null
+          ),
         });
       }
     }
   }
 
-  const pluginsOrdered = ordered.map((e) => seen.get(e.key) ?? e);
+  for (const entry of seen.values()) {
+    assertCoreEnabled(entry.key, entry.options);
+    if (entry.options.enabled === false) continue;
+    for (const conflict of entry.handle.spec.conflicts ?? []) {
+      const other = seen.get(conflict.key);
+      if (
+        other &&
+        other.options.enabled !== false &&
+        (isConfiguredPlugin(conflict)
+          ? other.source === conflict
+          : 'spec' in conflict && isDescendantHandle(other.handle, conflict))
+      ) {
+        throw new Error(`Plugin "${entry.key}" conflicts with "${other.key}".`);
+      }
+    }
+    for (const dep of entry.handle.spec.dependencies ?? []) {
+      if (isConfiguredPlugin(dep) && seen.get(dep.key)?.source !== dep) {
+        throw new Error(
+          `Plugin "${entry.key}" requires a different configuration of "${dep.key}".`
+        );
+      }
+      const key = isConfiguredPlugin(dep) ? dep.handle.key : dep.key;
+      if (seen.get(key)?.options.enabled === false) {
+        throw new Error(
+          `Plugin "${entry.key}" requires disabled dependency "${key}".`
+        );
+      }
+    }
+  }
+  const disabledPluginKeys: string[] = [];
+  for (const [key, entry] of seen) {
+    if (entry.options.enabled !== false) continue;
+    disabledPluginKeys.push(key);
+    seen.delete(key);
+  }
+  const pluginsOrdered = [...seen.values()];
 
   const schemaDefs: NodeSchema[] = [];
   const nodeTypeOwners = new Map<string, string>();
-  const mergedSchemaDraft: Record<string, unknown> = options?.schema
-    ? { ...options.schema }
-    : {};
+  const mergedSchemaDraft: Record<string, unknown> = { ...options?.schema };
   let hasMergedSchemaConfig = options?.schema !== undefined;
   const capabilities: Array<CapabilitySlot<any, any>> = [];
   const seenCaps = new Set<symbol>();
@@ -2070,290 +2119,172 @@ export function createKit(
 
   let hookMask = 0;
 
-  const getOrInit = <V>(map: Map<string, V>, key: string, init: () => V): V => {
-    let val = map.get(key);
-    if (val === undefined) {
-      val = init();
-      map.set(key, val);
+  const extractContentRuleMeta = (raw: unknown): Partial<NodeSchema> => {
+    if (isString(raw)) return { content: raw };
+    if (!isObj(raw)) return {};
+    if (Array.isArray(raw.prefix) && raw.prefix.length) {
+      const prefix = contentPrefix(raw.prefix);
+      const rest = extractContentRuleMeta(raw.remainder);
+      return prefix.length ? { ...rest, contentPrefix: prefix } : rest;
     }
-    return val;
-  };
-
-  const extractContentRuleMeta = (
-    rawContent: unknown
-  ): {
-    readonly content?: string;
-    readonly contentMax?: number;
-    readonly contentMin?: number;
-    readonly contentPrefix?: ReadonlyArray<{
-      readonly properties: Readonly<Record<string, unknown>>;
-      readonly type: string;
-    }>;
-    readonly defaultChild?: string;
-  } => {
-    if (typeof rawContent === 'string') return { content: rawContent };
-    if (!isObj(rawContent)) return {};
-    if (Array.isArray(rawContent.prefix) && rawContent.prefix.length > 0) {
-      const prefixSlots: Array<{
-        readonly properties: Readonly<Record<string, unknown>>;
-        readonly type: string;
-      }> = [];
-      for (const rawSlot of rawContent.prefix) {
-        if (!isObj(rawSlot)) continue;
-        const slotEl = rawSlot.element;
-        const slotType =
-          (typeof rawSlot.type === 'string' && rawSlot.type.length > 0
-            ? rawSlot.type
-            : undefined) ??
-          (typeof slotEl === 'string' && slotEl.length > 0
-            ? slotEl
-            : isObj(slotEl) && typeof slotEl.type === 'string'
-              ? slotEl.type
-              : isObj(slotEl) && typeof slotEl.key === 'string'
-                ? slotEl.key
-                : undefined);
-        if (!slotType) continue;
-        const slotProps = isObj(rawSlot.properties)
-          ? Object.freeze({ ...rawSlot.properties })
-          : Object.freeze({});
-        prefixSlots.push(
-          Object.freeze({ properties: slotProps, type: slotType })
-        );
-      }
-      const remMeta =
-        rawContent.remainder !== undefined
-          ? extractContentRuleMeta(rawContent.remainder)
-          : {};
-      return {
-        ...remMeta,
-        ...(prefixSlots.length > 0
-          ? { contentPrefix: Object.freeze(prefixSlots) }
-          : {}),
-      };
-    }
-    const rawDefault = rawContent.default;
-    const defaultChild =
-      isObj(rawDefault) && typeof rawDefault.type === 'string'
-        ? rawDefault.type
-        : undefined;
-    const contentMax =
-      typeof rawContent.max === 'number' &&
-      Number.isSafeInteger(rawContent.max) &&
-      rawContent.max >= 0
-        ? rawContent.max
-        : undefined;
-    const contentMin =
-      typeof rawContent.min === 'number' &&
-      Number.isSafeInteger(rawContent.min) &&
-      rawContent.min >= 0
-        ? rawContent.min
-        : undefined;
-    const allowed = isObj(rawContent.allowed) ? rawContent.allowed : rawContent;
-    let content: string | undefined;
-    if (allowed.kind === 'text') {
-      content = 'text';
-    } else if (allowed.kind === 'inline') {
-      content = 'inline';
-    } else if (allowed.kind === 'any' && Array.isArray(allowed.rules)) {
-      const tokens: string[] = [];
-      for (const r of allowed.rules) {
-        if (!isObj(r)) continue;
-        if (r.kind === 'text') tokens.push('text');
-        else if (
-          r.kind === 'inline' ||
-          (r.kind === 'group' && r.group === 'inline')
-        ) {
-          tokens.push('inline');
-        } else if (r.kind === 'type' && typeof r.type === 'string') {
-          tokens.push(r.type);
-        } else if (r.kind === 'group' && typeof r.group === 'string') {
-          tokens.push(r.group);
-        }
-      }
-      if (tokens.length > 0) content = tokens.join(' | ');
-    } else if (allowed.kind === 'openBlocks') {
-      content = 'block+';
-    } else if (allowed.kind === 'type' && typeof allowed.type === 'string') {
-      content = allowed.type;
-    } else if (
-      (allowed.kind === 'types' || allowed.kind === 'elements') &&
-      Array.isArray(allowed.types)
-    ) {
-      const types = allowed.types.filter(
-        (t): t is string => typeof t === 'string' && t.length > 0
+    const allowed = asObject(raw.allowed) ?? raw;
+    let content = contentExpression(allowed);
+    let excludedChildren: string[] | undefined;
+    if (allowed.kind === 'all' && Array.isArray(allowed.rules)) {
+      const positive = allowed.rules.filter(
+        (rule) => isObj(rule) && rule.kind !== 'not'
       );
-      if (types.length > 0) content = types.join(' | ');
-    } else if (allowed.kind === 'group' && typeof allowed.group === 'string') {
-      content = allowed.group;
+      if (positive.length === 1) {
+        ({ content } = extractContentRuleMeta(positive[0]));
+      }
+      const excluded = extractExcludedContentTypes(allowed);
+      if (excluded.size) excludedChildren = [...excluded];
+    }
+    if (allowed.kind === 'any' && Array.isArray(allowed.rules)) {
+      const tokens: string[] = [];
+      for (const rule of allowed.rules) {
+        const token = isObj(rule) ? contentToken(rule) : undefined;
+        if (token !== undefined) tokens.push(token);
+      }
+      if (tokens.length) content = tokens.join(' | ');
     }
     return {
-      ...(content !== undefined ? { content } : {}),
-      ...(contentMax !== undefined ? { contentMax } : {}),
-      ...(contentMin !== undefined ? { contentMin } : {}),
-      ...(defaultChild !== undefined ? { defaultChild } : {}),
+      content,
+      excludedChildren,
+      contentMax: contentLimit(raw.max),
+      contentMin: contentLimit(raw.min),
+      defaultChild: asString(asObject(raw.default)?.type),
     };
   };
 
   const extractSchemaNodeDef = (
-    spec: PluginSpec<any, any, any, any, any, any>,
-    fallbackType: string,
-    opts?: Readonly<Record<string, unknown>>
+    spec: Pick<PluginSpec<string>, 'key' | 'node'>,
+    rawSchema: Record<string, unknown> | null
   ): NodeSchema | null => {
-    let rawSchema: Record<string, unknown> | null = null;
-    if (typeof spec.schema === 'function') {
-      try {
-        const baseInitialState =
-          typeof spec.initialState === 'function'
-            ? spec.initialState()
-            : spec.initialState && typeof spec.initialState === 'object'
-              ? (spec.initialState as Record<string, unknown>)
-              : {};
-        const optInitialState =
-          opts?.initialState && typeof opts.initialState === 'object'
-            ? (opts.initialState as Record<string, unknown>)
-            : {};
-        const evaluated = (
-          spec.schema as (ctx: Record<string, unknown>) => unknown
-        )({
-          initialState: { ...baseInitialState, ...optInitialState },
-          options: opts ?? {},
-          plugins: {
-            blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
-            inlineContent: () => ({ allowed: { kind: 'inline' } }),
-          },
-        });
-        if (evaluated && typeof evaluated === 'object') {
-          rawSchema = evaluated as Record<string, unknown>;
-        }
-      } catch {
-        rawSchema = null;
-      }
-    } else if (spec.schema && typeof spec.schema === 'object') {
-      rawSchema = spec.schema as Record<string, unknown>;
-    }
-    const rawElement =
-      rawSchema && rawSchema.element && typeof rawSchema.element === 'object'
-        ? (rawSchema.element as Record<string, unknown>)
-        : null;
-    if (!spec.node && !rawElement) return null;
-
-    const elVoid = rawElement?.void;
-    const elInline = rawElement?.inline;
-    const elKind = typeof rawElement?.kind === 'string' ? rawElement.kind : '';
-    const elType =
-      typeof rawElement?.type === 'string'
-        ? rawElement.type
-        : (spec.node?.type ?? fallbackType);
-
-    const isVoid =
-      spec.node?.void === true ||
-      elVoid === true ||
-      typeof elVoid === 'string' ||
-      elKind === 'void';
-    const isInline =
-      spec.node?.inline === true ||
-      elInline === true ||
-      elVoid === 'inline' ||
-      elVoid === 'markable-inline' ||
-      elKind === 'inline';
-    const contentMeta = extractContentRuleMeta(rawElement?.content);
-    const content = spec.node?.content ?? contentMeta.content;
-    const contentMax = spec.node?.contentMax ?? contentMeta.contentMax;
-    const contentMin = spec.node?.contentMin ?? contentMeta.contentMin;
-    const contentPrefix = spec.node?.contentPrefix ?? contentMeta.contentPrefix;
-    const defaultChild = spec.node?.defaultChild ?? contentMeta.defaultChild;
-    const contentRoots =
-      rawElement?.contentRoots && typeof rawElement.contentRoots === 'object'
-        ? (rawElement.contentRoots as
-            | readonly string[]
-            | Readonly<Record<string, unknown>>)
-        : spec.node?.contentRoots;
-    const group =
-      spec.node?.group ??
-      (typeof rawElement?.group === 'string' ? rawElement.group : undefined);
+    const el = asObject(rawSchema?.element);
+    const { node } = spec;
+    if (!node && !el) return null;
+    const meta = extractContentRuleMeta(el?.content);
+    const roots = rawSchema?.contentRoots;
+    const elementProps = asObject(el?.properties);
+    const schemaProps = asObject(rawSchema?.properties);
     const groups =
-      spec.node?.groups ??
-      (Array.isArray(rawElement?.groups)
-        ? rawElement.groups.filter((g): g is string => typeof g === 'string')
+      node?.groups ??
+      (Array.isArray(el?.groups)
+        ? el.groups.filter((g): g is string => isString(g))
         : undefined);
-    const rawElementProps =
-      rawElement?.properties && typeof rawElement.properties === 'object'
-        ? (rawElement.properties as Readonly<Record<string, unknown>>)
-        : undefined;
-    const rawSchemaProps =
-      rawSchema?.properties && typeof rawSchema.properties === 'object'
-        ? (rawSchema.properties as Readonly<Record<string, unknown>>)
-        : undefined;
-    const properties =
-      rawElementProps || rawSchemaProps
-        ? {
-            ...spec.node?.properties,
-            ...rawSchemaProps,
-            ...rawElementProps,
-          }
-        : spec.node?.properties;
-
-    const isObject = spec.node?.object === true || rawElement?.object === true;
-    const blockContent =
-      typeof rawElement?.blockContent === 'boolean'
-        ? rawElement.blockContent
-        : spec.node?.blockContent;
-    const slice =
-      rawElement?.slice && typeof rawElement.slice === 'object'
-        ? (rawElement.slice as NodeSchema['slice'])
-        : spec.node?.slice;
-
-    return {
-      ...spec.node,
-      ...(blockContent !== undefined ? { blockContent } : {}),
-      ...(content !== undefined ? { content } : {}),
-      ...(contentMax !== undefined ? { contentMax } : {}),
-      ...(contentMin !== undefined ? { contentMin } : {}),
-      ...(contentPrefix !== undefined ? { contentPrefix } : {}),
-      ...(contentRoots !== undefined ? { contentRoots } : {}),
-      ...(defaultChild !== undefined ? { defaultChild } : {}),
-      ...(group !== undefined ? { group } : {}),
-      ...(groups !== undefined && groups.length > 0 ? { groups } : {}),
-      ...(isInline ? { inline: true } : {}),
-      ...(elVoid === 'markable-inline' ? { markableVoid: true } : {}),
-      ...(isObject ? { object: true } : {}),
-      ...(properties !== undefined ? { properties } : {}),
-      ...(slice !== undefined ? { slice } : {}),
-      type: elType,
-      ...(isVoid ? { void: true } : {}),
+    const fields: NodeSchema = {
+      readOnly: el?.readOnly === true || undefined,
+      isolating: el?.isolating === true || undefined,
+      blockContent:
+        typeof el?.blockContent === 'boolean'
+          ? el.blockContent
+          : node?.blockContent,
+      selectable:
+        typeof el?.selectable === 'boolean' ? el.selectable : undefined,
+      ...meta,
+      contentRoots: Array.isArray(roots)
+        ? Object.fromEntries(
+            roots
+              .filter((root) => isString(root?.slot))
+              .map((root) => [root.slot, root])
+          )
+        : (asObject(el?.contentRoots) ?? node?.contentRoots),
+      group: node?.group ?? asString(el?.group),
+      groups: groups?.length ? groups : undefined,
+      inline:
+        node?.inline === true ||
+        el?.inline === true ||
+        el?.void === 'inline' ||
+        el?.void === 'markable-inline' ||
+        el?.kind === 'inline' ||
+        undefined,
+      markableVoid: el?.void === 'markable-inline' || undefined,
+      object: node?.object === true || el?.object === true || undefined,
+      properties:
+        elementProps || schemaProps
+          ? {
+              ...node?.properties,
+              ...Object.fromEntries(
+                Object.entries(schemaProps ?? {}).filter(
+                  ([, v]) => !isObj(v) || !v.placement
+                )
+              ),
+              ...elementProps,
+            }
+          : node?.properties,
+      slice: asObject(el?.slice) ?? node?.slice,
+      type: asString(el?.type) ?? node?.type ?? spec.key,
+      void:
+        node?.void === true ||
+        el?.void === true ||
+        isString(el?.void) ||
+        el?.kind === 'void' ||
+        undefined,
     };
+    const result = { ...node };
+    for (const [key, value] of Object.entries(fields)) {
+      if (
+        value !== undefined &&
+        (!(key in meta) || Reflect.get(result, key) == null)
+      ) {
+        Reflect.set(result, key, value);
+      }
+    }
+    return result as NodeSchema;
   };
 
   const evaluateRawSpecSchema = (
     spec: PluginSpec<any, any, any, any, any, any>,
     opts?: Readonly<Record<string, unknown>>
   ): Record<string, unknown> | null => {
-    if (typeof spec.schema === 'function') {
+    if (isFunction(spec.schema)) {
       try {
-        const baseInitialState =
-          typeof spec.initialState === 'function'
-            ? spec.initialState()
-            : spec.initialState && typeof spec.initialState === 'object'
-              ? (spec.initialState as Record<string, unknown>)
-              : {};
-        const optInitialState =
-          opts?.initialState && typeof opts.initialState === 'object'
-            ? (opts.initialState as Record<string, unknown>)
-            : {};
+        const baseInitialState = isFunction(spec.initialState)
+          ? spec.initialState()
+          : asObject(spec.initialState);
         const evaluated = (
           spec.schema as (ctx: Record<string, unknown>) => unknown
         )({
-          initialState: { ...baseInitialState, ...optInitialState },
+          name: spec.key,
+          initialState: {
+            ...baseInitialState,
+            ...asObject(opts?.initialState),
+          },
+          targetElementTypes: (Array.isArray(opts?.targetPlugins)
+            ? opts.targetPlugins
+            : (spec.targetPlugins ?? [])
+          ).map((plugin) => {
+            if (isString(plugin)) return plugin;
+            const { key } = plugin;
+            const target = seen.get(key)?.handle.spec ?? plugin.spec;
+            const schema = asObject(target?.schema);
+            return (
+              overrides.get(key) ??
+              asObject(schema?.element)?.type ??
+              target?.node?.type ??
+              key
+            );
+          }),
           options: opts ?? {},
           plugins: {
+            targetType: (key: string) => {
+              const installed = seen.get(key);
+              if (!installed) return undefined;
+              return (
+                overrides.get(key) ??
+                installed.handle.spec.node?.type ??
+                installed.key
+              );
+            },
+            options: (key: string) => seen.get(key)?.options,
             blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
             inlineContent: () => ({ allowed: { kind: 'inline' } }),
           },
         });
-        return evaluated && typeof evaluated === 'object'
-          ? (evaluated as Record<string, unknown>)
-          : null;
-      } catch {
+        return asObject(evaluated) ?? null;
+      } catch (error) {
+        if (error instanceof EditorSchemaValidationError) throw error;
         return null;
       }
     }
@@ -2361,16 +2292,17 @@ export function createKit(
   };
 
   const normalizeSchemaPropertiesList = (
-    rawProps: unknown
+    rawProps: unknown,
+    explicitPlacement = false
   ): readonly unknown[] | undefined => {
-    if (Array.isArray(rawProps)) return rawProps;
+    if (!explicitPlacement && Array.isArray(rawProps)) return rawProps;
     if (!isObj(rawProps)) return undefined;
     const list: unknown[] = [];
     for (const [propKey, desc] of Object.entries(rawProps)) {
-      if (!isObj(desc)) continue;
+      if (!isObj(desc) || (explicitPlacement && !desc.placement)) continue;
       if (desc.placement === 'element' || desc.placement === 'text') {
         list.push(
-          typeof desc.key === 'string' && desc.key.length > 0
+          isString(desc.key) && desc.key.length > 0
             ? desc
             : { ...desc, key: propKey }
         );
@@ -2385,188 +2317,227 @@ export function createKit(
     return list.length > 0 ? list : undefined;
   };
 
+  const overrides = new Map<string, string>();
+  const checkDescriptor = (
+    source: unknown,
+    kind: 'override' | 'relationship'
+  ) => {
+    if (!isObj(source) || !isString(source.key)) return;
+    const entry = seen.get(source.key);
+    if (!entry) {
+      if (source.key === 'paragraph') return;
+      throw new Error(
+        `Editor schema ${kind} references missing element plugin "${source.key}".`
+      );
+    }
+    const handle = isObj(source.handle) ? source.handle : source;
+    if (
+      'spec' in handle &&
+      getPluginLineage(handle as Record<string, unknown> & AnyPluginHandle) !==
+        getPluginLineage(entry.handle)
+    ) {
+      throw new Error(
+        `Editor schema ${kind} descriptor "${source.key}" does not match the installed plugin family.`
+      );
+    }
+  };
+  if (Array.isArray(mergedSchemaDraft.overrides)) {
+    for (const override of mergedSchemaDraft.overrides) {
+      if (!Array.isArray(override?.args)) continue;
+      const [source, patch] = override.args;
+      checkDescriptor(source, 'override');
+      if (isString(patch?.element?.type)) {
+        overrides.set(source.key, patch.element.type);
+      }
+    }
+  }
+  const lowerTarget = (target: unknown) => {
+    if (!isObj(target)) return target;
+    const sources = targetSources.get(target);
+    if (!sources) return target;
+    const types = sources.map((source, index) => {
+      checkDescriptor(source, 'relationship');
+      return (
+        (isObj(source) && isString(source.key)
+          ? overrides.get(source.key)
+          : undefined) ??
+        (Array.isArray(target.types) ? target.types[index] : target.type)
+      );
+    });
+    return target.kind === 'type'
+      ? { ...target, type: types[0] }
+      : {
+          ...target,
+          types,
+          ...(target.kind === 'elements' ? { elements: types } : {}),
+        };
+  };
+  if (isObj(mergedSchemaDraft.root)) {
+    mergedSchemaDraft.root = {
+      ...mergedSchemaDraft.root,
+      allowed: lowerTarget(mergedSchemaDraft.root.allowed),
+    };
+  }
+  if (mergedSchemaDraft.properties !== undefined) {
+    mergedSchemaDraft.properties = normalizeSchemaPropertiesList(
+      mergedSchemaDraft.properties
+    );
+  }
+  const owners = new Map<string, string>();
+  const recordSets: Record<string, unknown> = Object.create(null);
+  const aliases = new Map<string, string>();
   for (const entry of pluginsOrdered) {
     const { spec } = entry.handle;
-    const opts = entry.options;
-    const schemaNode = extractSchemaNodeDef(spec, spec.key, opts);
-    const nodeType = schemaNode?.type ?? spec.node?.type ?? spec.key;
+    const { key: pluginKey, options: opts } = entry;
     const rawDocSchema = evaluateRawSpecSchema(spec, opts);
+    if (rawDocSchema) Object.assign(entry, { schemaDeclaration: rawDocSchema });
+    let schemaNode = extractSchemaNodeDef(spec, rawDocSchema);
+    const rename = overrides.get(pluginKey);
+    if (schemaNode && rename) schemaNode = { ...schemaNode, type: rename };
+    if (schemaNode) aliases.set(pluginKey, schemaNode.type);
+    const nodeType = schemaNode?.type ?? spec.node?.type ?? spec.key;
 
     if (schemaNode) {
+      Object.assign(entry, { elementType: nodeType });
       const prevOwner = nodeTypeOwners.get(nodeType);
-      if (prevOwner !== undefined && prevOwner !== entry.key) {
+      if (prevOwner !== undefined && prevOwner !== pluginKey) {
         throw new Error(
-          `Duplicate node type "${nodeType}" owned by plugins "${prevOwner}" and "${entry.key}"`
+          `Duplicate node type "${nodeType}" owned by plugins "${prevOwner}" and "${pluginKey}"`
         );
       }
-      nodeTypeOwners.set(nodeType, entry.key);
+      nodeTypeOwners.set(nodeType, pluginKey);
       schemaDefs.push(schemaNode);
     }
     if (rawDocSchema) {
+      if (isObj(rawDocSchema.records)) {
+        for (const [name, set] of Object.entries(rawDocSchema.records)) {
+          if (Object.hasOwn(recordSets, name)) {
+            throw new Error(`Plugins both declare record set "${name}".`);
+          }
+          recordSets[name] = set;
+        }
+      }
+      if (isObj(rawDocSchema.roots)) {
+        for (const name of Object.keys(rawDocSchema.roots)) {
+          if (!name || name === 'main') {
+            throw new Error('Plugin declares a reserved or empty root.');
+          }
+          const owner = owners.get(`root:${name}`);
+          if (owner) {
+            throw new Error(
+              `Plugins "${owner}" and "${pluginKey}" both declare named root "${name}".`
+            );
+          }
+          owners.set(`root:${name}`, pluginKey);
+        }
+      }
       if (isObj(rawDocSchema.elements)) {
         for (const [elType, rawEl] of Object.entries(rawDocSchema.elements)) {
           if (!isObj(rawEl) || nodeTypeOwners.has(elType)) continue;
-          const elVoid = rawEl.void;
-          const elInline = rawEl.inline;
-          const elKind = typeof rawEl.kind === 'string' ? rawEl.kind : '';
-          const isVoid =
-            elVoid === true || typeof elVoid === 'string' || elKind === 'void';
-          const isInline =
-            elInline === true ||
-            elVoid === 'inline' ||
-            elVoid === 'markable-inline' ||
-            elKind === 'inline';
-          const contentMeta = extractContentRuleMeta(rawEl.content);
-          const {
-            content,
-            contentMax,
-            contentMin,
-            contentPrefix,
-            defaultChild,
-          } = contentMeta;
-          const contentRoots =
-            rawEl.contentRoots && typeof rawEl.contentRoots === 'object'
-              ? (rawEl.contentRoots as
-                  | readonly string[]
-                  | Readonly<Record<string, unknown>>)
-              : undefined;
-          const group =
-            typeof rawEl.group === 'string' ? rawEl.group : undefined;
-          const groups = Array.isArray(rawEl.groups)
-            ? rawEl.groups.filter((g): g is string => typeof g === 'string')
-            : undefined;
-          const properties =
-            rawEl.properties && typeof rawEl.properties === 'object'
-              ? (rawEl.properties as Readonly<Record<string, unknown>>)
-              : undefined;
-          const isObject = rawEl.object === true;
-          const blockContent =
-            typeof rawEl.blockContent === 'boolean'
-              ? rawEl.blockContent
-              : undefined;
-          const isReadOnly = rawEl.readOnly === true;
-          const isSelectable =
-            typeof rawEl.selectable === 'boolean'
-              ? rawEl.selectable
-              : undefined;
-          const elSlice =
-            rawEl.slice && typeof rawEl.slice === 'object'
-              ? (rawEl.slice as NodeSchema['slice'])
-              : undefined;
-          nodeTypeOwners.set(elType, entry.key);
-          schemaDefs.push({
-            ...(blockContent !== undefined ? { blockContent } : {}),
-            ...(content !== undefined ? { content } : {}),
-            ...(contentMax !== undefined ? { contentMax } : {}),
-            ...(contentMin !== undefined ? { contentMin } : {}),
-            ...(contentPrefix !== undefined ? { contentPrefix } : {}),
-            ...(contentRoots !== undefined ? { contentRoots } : {}),
-            ...(defaultChild !== undefined ? { defaultChild } : {}),
-            ...(group !== undefined ? { group } : {}),
-            ...(groups !== undefined && groups.length > 0 ? { groups } : {}),
-            ...(isInline ? { inline: true } : {}),
-            ...(elVoid === 'markable-inline' ? { markableVoid: true } : {}),
-            ...(isObject ? { object: true } : {}),
-            ...(properties !== undefined ? { properties } : {}),
-            ...(isReadOnly ? { readOnly: true } : {}),
-            ...(isSelectable !== undefined ? { selectable: isSelectable } : {}),
-            ...(elSlice !== undefined ? { slice: elSlice } : {}),
-            type: elType,
-            ...(isVoid ? { void: true } : {}),
-          });
+          const def = extractSchemaNodeDef(
+            { key: elType },
+            { element: { ...rawEl, type: elType } }
+          );
+          if (!def) continue;
+          nodeTypeOwners.set(elType, pluginKey);
+          schemaDefs.push(def);
+        }
+      }
+      if (Array.isArray(rawDocSchema.overrides)) {
+        for (const patch of rawDocSchema.overrides) {
+          if (
+            patch?.kind === 'element' &&
+            patch.type &&
+            patch.type !== patch.source
+          ) {
+            throw new TypeError(`Cannot rename plugin element ${patch.source}`);
+          }
         }
       }
       if (!schemaNode && isObj(rawDocSchema.mark)) {
         const rawMark = rawDocSchema.mark;
-        const markKey =
-          typeof rawMark.key === 'string' && rawMark.key.length > 0
-            ? rawMark.key
-            : entry.key;
-        const markValue = isObj(rawMark.property)
-          ? rawMark.property
-          : { kind: 'boolean' };
+        const markKey = asString(rawMark.key) || pluginKey;
+        const markValue =
+          asObject(rawMark.property) ??
+          (rawMark.kind ? rawMark : { kind: 'boolean' });
         const markProp = {
           key: markKey,
           lifecycle: {
             inclusive: rawMark.inclusive !== false,
-            split:
-              typeof rawMark.split === 'string' ? rawMark.split : 'preserve',
-            typeChange:
-              typeof rawMark.typeChange === 'string'
-                ? rawMark.typeChange
-                : 'preserve-if-allowed',
+            split: asString(rawMark.split) ?? 'preserve',
+            typeChange: asString(rawMark.typeChange) ?? 'preserve-if-allowed',
           },
           placement: 'text',
           value: markValue,
         };
-        const prevProps = Array.isArray(mergedSchemaDraft.properties)
-          ? (mergedSchemaDraft.properties as readonly unknown[])
-          : [];
-        mergedSchemaDraft.properties = [...prevProps, markProp];
+        mergedSchemaDraft.properties = [
+          ...asArr(mergedSchemaDraft.properties),
+          markProp,
+        ];
         hasMergedSchemaConfig = true;
       }
-      const nextProps = !schemaNode
-        ? normalizeSchemaPropertiesList(rawDocSchema.properties)
-        : undefined;
+      const nextProps = normalizeSchemaPropertiesList(
+        rawDocSchema.properties,
+        !!schemaNode
+      );
+      for (const prop of nextProps ?? []) {
+        if (
+          !isObj(prop) ||
+          prop.placement !== 'element' ||
+          !isString(prop.key)
+        ) {
+          continue;
+        }
+        const id = `prop:${prop.key}:${JSON.stringify(prop.target)}`;
+        const owner = owners.get(id);
+        if (owner) {
+          throw new Error(
+            `Element properties overlap in declarations from "${owner}" and "${pluginKey}".`
+          );
+        }
+        owners.set(id, pluginKey);
+      }
       if (
         rawDocSchema.unknown !== undefined ||
-        typeof rawDocSchema.id === 'string' ||
+        isString(rawDocSchema.id) ||
         rawDocSchema.root !== undefined ||
         rawDocSchema.roots !== undefined ||
         nextProps !== undefined
       ) {
-        const prevProps = Array.isArray(mergedSchemaDraft.properties)
-          ? (mergedSchemaDraft.properties as readonly unknown[])
-          : undefined;
-        const combinedProps =
-          prevProps && nextProps
-            ? [...nextProps, ...prevProps]
-            : (prevProps ?? nextProps);
-        if (
-          mergedSchemaDraft.id === undefined &&
-          typeof rawDocSchema.id === 'string'
-        ) {
-          mergedSchemaDraft.id = rawDocSchema.id;
-        }
-        if (
-          mergedSchemaDraft.version === undefined &&
-          typeof rawDocSchema.version === 'number'
-        ) {
-          mergedSchemaDraft.version = rawDocSchema.version;
-        }
-        if (
-          mergedSchemaDraft.unknown === undefined &&
-          rawDocSchema.unknown !== undefined
-        ) {
-          mergedSchemaDraft.unknown = rawDocSchema.unknown;
-        }
-        if (
-          mergedSchemaDraft.root === undefined &&
-          rawDocSchema.root !== undefined
-        ) {
-          mergedSchemaDraft.root = rawDocSchema.root;
+        for (const field of ['id', 'version', 'unknown', 'root']) {
+          const value = rawDocSchema[field];
+          if (
+            mergedSchemaDraft[field] !== undefined ||
+            value === undefined ||
+            (field === 'id' && !isString(value)) ||
+            (field === 'version' && typeof value !== 'number')
+          ) {
+            continue;
+          }
+          mergedSchemaDraft[field] = value;
         }
         if (isObj(rawDocSchema.roots)) {
           mergedSchemaDraft.roots = {
-            ...(isObj(mergedSchemaDraft.roots) ? mergedSchemaDraft.roots : {}),
+            ...asObject(mergedSchemaDraft.roots),
             ...rawDocSchema.roots,
           };
         }
-        if (combinedProps !== undefined) {
-          mergedSchemaDraft.properties = combinedProps;
+        if (nextProps) {
+          const prev = mergedSchemaDraft.properties;
+          mergedSchemaDraft.properties = Array.isArray(prev)
+            ? [...nextProps, ...prev]
+            : nextProps;
         }
         hasMergedSchemaConfig = true;
       }
     }
-    if (spec.capabilities) {
-      for (const cap of resolveCapabilities(spec.capabilities, opts)) {
-        if (!seenCaps.has(cap.id)) {
-          seenCaps.add(cap.id);
-          capabilities.push(cap);
-          hookMask |= cap.hookMask;
-        }
-      }
+    for (const cap of resolveCapabilities(spec.capabilities, opts)) {
+      if (seenCaps.has(cap.id)) continue;
+      seenCaps.add(cap.id);
+      capabilities.push(cap);
+      hookMask |= cap.hookMask;
     }
+    const isLeafPlugin = !schemaNode && !spec.node?.type;
     const configuredDom = opts.dom as PluginDOMConfig | undefined;
     const elSpec = configuredDom?.element ?? spec.dom?.element;
     if (elSpec) domElementSpecs.set(nodeType, elSpec);
@@ -2577,23 +2548,19 @@ export function createKit(
       spec.render?.node;
     if (resolvedComponent !== undefined) {
       components.set(nodeType, resolvedComponent);
-      if (entry.key !== nodeType) {
-        components.set(entry.key, resolvedComponent);
+      if (pluginKey !== nodeType) {
+        components.set(pluginKey, resolvedComponent);
       }
-      const isLeafPlugin = !schemaNode && !spec.node?.type;
-      let registeredComponentLeafSpec = false;
-      if (
-        typeof resolvedComponent === 'string' &&
-        resolvedComponent.length > 0
-      ) {
-        const intrinsicTag = resolvedComponent;
-        if (isLeafPlugin && !configuredDom?.leaf) {
-          const markKey = entry.key;
+      const useLeaf = isLeafPlugin && !configuredDom?.leaf;
+      const useElement = !isLeafPlugin && !configuredDom?.element;
+      const intrinsicTag = asString(resolvedComponent);
+      if (intrinsicTag) {
+        if (useLeaf) {
+          const markKey = pluginKey;
           domLeafSpecs.push((marks) =>
             marks[markKey] ? { tags: [intrinsicTag] } : {}
           );
-          registeredComponentLeafSpec = true;
-        } else if (!isLeafPlugin && !configuredDom?.element) {
+        } else if (useElement) {
           domElementSpecs.set(nodeType, () => ({ tag: intrinsicTag }));
         }
       }
@@ -2602,58 +2569,75 @@ export function createKit(
           readonly domSpec?: (ctx: Record<string, unknown>) => unknown;
         }
       ).domSpec;
-      if (typeof compDomSpec === 'function') {
-        if (isLeafPlugin && !configuredDom?.leaf) {
-          const markKey = entry.key;
+      if (isFunction(compDomSpec)) {
+        if (useLeaf) {
+          const markKey = pluginKey;
           domLeafSpecs.push((marks, leaf, path) => {
             if (!marks[markKey]) return {};
             const res = compDomSpec({ leaf, marks, path, text: leaf });
             return isObj(res) ? res : {};
           });
-          registeredComponentLeafSpec = true;
-        } else if (!isLeafPlugin && !configuredDom?.element) {
+        } else if (useElement) {
           const fallbackSpec = domElementSpecs.get(nodeType);
           domElementSpecs.set(nodeType, (el, path) => {
             const res = compDomSpec({ element: el, path });
-            return isObj(res) && typeof res.tag === 'string'
+            return isObj(res) && isString(res.tag)
               ? (res as unknown as DOMElementSpecHint)
               : (fallbackSpec?.(el, path) ?? { tag: 'div' });
           });
         }
       }
-      if (registeredComponentLeafSpec) {
+      if (useLeaf && (intrinsicTag || isFunction(compDomSpec))) {
         opts.__componentLeafSpecRegistered = true;
       }
     }
     const rawFormatsSource = opts.formats ?? spec.formats;
     let resolvedFormats: Record<string, unknown> | null = null;
-    if (typeof rawFormatsSource === 'function') {
+    if (isFunction(rawFormatsSource)) {
       try {
         const evaluated = (
           rawFormatsSource as (ctx: Record<string, unknown>) => unknown
         )({
-          defineFormats: (f: unknown) => f,
+          defineFormats: (f: unknown, formats?: unknown) =>
+            formats === undefined ? f : { target: f, formats },
           options: opts,
-          schema: {
-            key: entry.key,
-            type: nodeType,
-          },
+          schema: formatSchema(
+            schemaNode || spec.node ? nodeType : undefined,
+            rawDocSchema?.properties ?? schemaNode?.properties,
+            Boolean(rawDocSchema?.element)
+          ),
         });
         if (isObj(evaluated)) resolvedFormats = evaluated;
       } catch {
         resolvedFormats = null;
       }
+      if (!resolvedFormats) {
+        throw new TypeError(
+          `Plate plugin "${pluginKey}" formats must be a semantic mapping object.`
+        );
+      }
     } else if (isObj(rawFormatsSource)) {
       resolvedFormats = rawFormatsSource;
     }
+    const html = asObject(resolvedFormats?.html);
+    if (html?.scope === 'document') {
+      throw new TypeError(
+        'formats must be declared with the context-bound `defineFormats(...)` helper'
+      );
+    }
     if (resolvedFormats) {
-      const isMarkFormat = !schemaNode && !spec.node?.type;
-      const codecKey = isMarkFormat ? entry.key : nodeType;
+      if (isFunction(rawFormatsSource)) {
+        Object.assign(entry, { formatDeclaration: resolvedFormats });
+      }
+      if (Array.isArray(html?.match) && !html.match.length) {
+        throw new TypeError('HTML match must be a non-empty array.');
+      }
+      const codecKey = isLeafPlugin ? pluginKey : nodeType;
       for (const [format, codec] of Object.entries(resolvedFormats)) {
         if (!isObj(codec)) continue;
         getOrInit(codecs, format, () => new Map()).set(codecKey, {
           ...codec,
-          __isMark: isMarkFormat,
+          __isMark: isLeafPlugin,
           __key: codecKey,
         });
       }
@@ -2664,44 +2648,32 @@ export function createKit(
     if (renderStatic) {
       renderStaticByType.set(nodeType, { options: opts, render: renderStatic });
     }
-    const specRec = spec as unknown as Record<string, unknown>;
-    const pluginTargetPlugins =
-      (Array.isArray(opts.targetPlugins)
-        ? (opts.targetPlugins as readonly string[])
-        : undefined) ??
-      (Array.isArray(specRec.targetPlugins)
-        ? (specRec.targetPlugins as readonly string[])
-        : undefined);
-    const skipBaseDomLeaf = Boolean(opts.__componentLeafSpecRegistered);
-    const mergedShortcuts =
-      spec.shortcuts || isObj(opts.shortcuts)
-        ? mergeShortcutsMaps(
-            spec.shortcuts as Readonly<Record<string, unknown>> | undefined,
-            isObj(opts.shortcuts)
-              ? (opts.shortcuts as Readonly<Record<string, unknown>>)
-              : undefined,
-            entry.key
-          )
+    const pluginTargetPlugins = Array.isArray(opts.targetPlugins)
+      ? opts.targetPlugins
+      : Array.isArray(spec.targetPlugins)
+        ? spec.targetPlugins
         : undefined;
-    for (const item of parseShortcuts(mergedShortcuts, entry.key, false)) {
+    const skipBaseDomLeaf = Boolean(opts.__componentLeafSpecRegistered);
+    const mergedShortcuts = mergeShortcutsMaps(
+      spec.shortcuts,
+      asObject(opts.shortcuts),
+      pluginKey
+    );
+    for (const item of parseShortcuts(mergedShortcuts, pluginKey, false)) {
       getOrInit(shortcuts, item.combo, () => []).push({
         handler: item.handler,
-        pluginKey: entry.key,
+        pluginKey,
         ...(item.priority !== 0 ? { priority: item.priority } : {}),
         readOnly: item.readOnly,
       });
     }
-    const specSlots = isObj(specRec.slots) ? specRec.slots : undefined;
-    const optsSlots = isObj(opts.slots) ? opts.slots : undefined;
-    if (specSlots || optsSlots) {
-      const mergedSlots = { ...specSlots, ...optsSlots };
-      for (const [slotName, comp] of Object.entries(mergedSlots)) {
-        if (comp !== undefined && comp !== null) {
-          getOrInit(slotsMap, slotName, () => []).push({
-            component: comp,
-            pluginKey: entry.key,
-          });
-        }
+    const mergedSlots = { ...asObject(spec.slots), ...asObject(opts.slots) };
+    for (const [slotName, component] of Object.entries(mergedSlots)) {
+      if (component != null) {
+        getOrInit(slotsMap, slotName, () => []).push({
+          component,
+          pluginKey,
+        });
       }
     }
     for (const [srcIdx, src] of (
@@ -2709,33 +2681,57 @@ export function createKit(
     ).entries()) {
       const domLeaf = (src.dom as PluginDOMConfig | undefined)?.leaf;
       if (domLeaf && !(srcIdx === 0 && skipBaseDomLeaf)) {
-        domLeafSpecs.push(domLeaf);
+        domLeafSpecs.push((marks, text, path, readOnly?: boolean) => {
+          if (readOnly && editOnly(entry, 'render')) return {};
+          const result = domLeaf(marks, text, path);
+          return result.tags?.length === 0 && marks[pluginKey]
+            ? {
+                ...result,
+                className:
+                  `editor-${pluginKey} ${result.className ?? ''}`.trim(),
+              }
+            : result;
+        });
       }
-      for (const rule of asArr(src.inputRules)) {
-        for (const item of Array.isArray(rule) ? rule : [rule]) {
-          if (isObj(item)) inputRules.push(item as unknown as PluginInputRule);
+      if (srcIdx === 1 && src.inputRules !== undefined) {
+        if (!Array.isArray(src.inputRules)) {
+          throw new Error(
+            'inputRules must be an array of explicit rule instances.'
+          );
+        }
+        for (const item of src.inputRules.flat()) {
+          if (isObj(item)) {
+            inputRules.push({
+              ...item,
+              plugin:
+                entry.source && isConfiguredPlugin(entry.source)
+                  ? entry.source
+                  : entry.handle,
+            });
+          }
         }
       }
+      const addInject = (
+        inject: Record<string, unknown>,
+        targetPlugins = pluginTargetPlugins
+      ) => {
+        injects.push({
+          inject,
+          options: opts,
+          pluginKey,
+          ...(targetPlugins ? { targetPlugins } : {}),
+        });
+      };
       if (isObj(src.inject)) {
-        const injectTargets = Array.isArray(src.inject.targetPlugins)
-          ? (src.inject.targetPlugins as readonly string[])
-          : pluginTargetPlugins;
-        injects.push({
-          inject: src.inject,
-          options: opts,
-          pluginKey: entry.key,
-          ...(injectTargets ? { targetPlugins: injectTargets } : {}),
-        });
+        addInject(
+          src.inject,
+          Array.isArray(src.inject.targetPlugins)
+            ? src.inject.targetPlugins
+            : pluginTargetPlugins
+        );
       }
-      if (isObj(src.nodeProps) || typeof src.nodeProps === 'function') {
-        injects.push({
-          inject: { nodeProps: src.nodeProps },
-          options: opts,
-          pluginKey: entry.key,
-          ...(pluginTargetPlugins
-            ? { targetPlugins: pluginTargetPlugins }
-            : {}),
-        });
+      if (isObj(src.nodeProps) || isFunction(src.nodeProps)) {
+        addInject({ nodeProps: src.nodeProps });
       }
     }
   }
@@ -2745,8 +2741,22 @@ export function createKit(
     if (list.length > 1) {
       list.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
     }
+    for (const binding of list) Object.freeze(binding);
+    Object.freeze(list);
   }
 
+  if (Array.isArray(mergedSchemaDraft.properties)) {
+    mergedSchemaDraft.properties = mergedSchemaDraft.properties.map((prop) =>
+      prop?.target ? { ...prop, target: lowerTarget(prop.target) } : prop
+    );
+  }
+  if (Object.keys(recordSets).length) {
+    mergedSchemaDraft.records = {
+      ...recordSets,
+      ...(isObj(mergedSchemaDraft.records) ? mergedSchemaDraft.records : {}),
+    };
+    hasMergedSchemaConfig = true;
+  }
   const mergedSchemaConfig: SchemaIdentityConfig | undefined =
     hasMergedSchemaConfig ? mergedSchemaDraft : undefined;
 
@@ -2755,6 +2765,9 @@ export function createKit(
     codecs,
     ...(compartmentPlugins.size > 0 ? { compartmentPlugins } : {}),
     components,
+    ...(disabledPluginKeys.length
+      ? { disabledPluginKeys: Object.freeze(disabledPluginKeys) }
+      : {}),
     domElementSpecs,
     domLeafSpecs,
     ...(options?.schema !== undefined
@@ -2762,15 +2775,45 @@ export function createKit(
       : {}),
     hookMask,
     injects,
-    inputRules,
+    inputRules: inputRules.sort(
+      (a, b) => (b.priority ?? 0) - (a.priority ?? 0)
+    ),
     pluginsByKey: seen,
     pluginsOrdered,
     renderStaticByType,
-    schema: compileSchema(schemaDefs, mergedSchemaConfig),
+    schema: compileSchema(schemaDefs, mergedSchemaConfig, aliases),
     ...(mergedSchemaConfig !== undefined
       ? { schemaConfig: mergedSchemaConfig }
       : {}),
-    shortcuts,
+    shortcuts: readonlyMap(shortcuts),
     slots: slotsMap,
   });
+}
+
+function readonlyMap<K, V>(map: Map<K, V>): ReadonlyMap<K, V> {
+  const view: ReadonlyMap<K, V> = {
+    size: map.size,
+    get: map.get.bind(map),
+    has: map.has.bind(map),
+    entries: map.entries.bind(map),
+    keys: map.keys.bind(map),
+    values: map.values.bind(map),
+    [Symbol.iterator]: map.entries.bind(map),
+    forEach(callback, receiver) {
+      for (const [key, value] of map) callback.call(receiver, value, key, view);
+    },
+  };
+  return Object.freeze(view);
+}
+
+const transactionOnly = new WeakSet<object>();
+
+/** Restricts a plugin command to explicit editor transactions. */
+export function txOnly<T extends (...args: never[]) => unknown>(fn: T): T {
+  transactionOnly.add(fn);
+  return fn;
+}
+/** Check whether a command requires an explicit transaction via `txOnly`. */
+export function isTransactionOnly(fn: unknown): boolean {
+  return isFunction(fn) && transactionOnly.has(fn);
 }

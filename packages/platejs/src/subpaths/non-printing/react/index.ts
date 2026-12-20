@@ -15,7 +15,7 @@ import {
 } from '../../../core';
 import {
   BaseNonPrintingPlugin,
-  collectNonPrintingTextDecorations,
+  collectNonPrintingEntryDecorations,
   getNonPrintingBreakElementKind,
   resolveNonPrintingSymbols,
 } from '../../../features/non-printing';
@@ -147,12 +147,8 @@ function syncNonPrintingBlockWidgets(
     pilcrow.style.pointerEvents = 'none';
 
     if (isBlockEmptyForPilcrow(node)) {
-      const br = domEl.querySelector('br');
-      if (br?.parentElement) {
-        br.parentElement.insertBefore(pilcrow, br);
-      } else {
-        domEl.prepend(pilcrow);
-      }
+      // The zero-width text host is replaced when inline decorations refresh.
+      domEl.prepend(pilcrow);
     } else {
       domEl.append(pilcrow);
     }
@@ -194,19 +190,9 @@ function NonPrintingBlockWidgets({ editableRef }: EditableSiblingProps) {
 export const NonPrintingPlugin = toReactPlugin(
   BaseNonPrintingPlugin.extend({
     decorate: {
-      observe: ({
-        editor,
-        refresh,
-      }: {
-        readonly editor: Editor;
-        readonly refresh: (opts?: unknown) => void;
-      }) => {
-        const plugin = editor.plugin(BaseNonPrintingPlugin);
-        if (!plugin.installed) return () => {};
-        return plugin.state.subscribe(() => {
-          refresh({ nodeKeys: 'all' });
-        });
-      },
+      ...(typeof BaseNonPrintingPlugin.spec.decorate === 'object'
+        ? BaseNonPrintingPlugin.spec.decorate
+        : {}),
       read: ({
         editor,
         entry,
@@ -215,11 +201,20 @@ export const NonPrintingPlugin = toReactPlugin(
         readonly entry: readonly [Descendant, Path];
       }) => {
         const plugin = editor.plugin(BaseNonPrintingPlugin);
-        if (!plugin.installed || !plugin.state.get('enabled')) {
+        if (!plugin.installed || !plugin.api.isEnabled()) {
           return [];
         }
         const symbols = resolveNonPrintingSymbols(plugin.state.get('symbols'));
-        return collectNonPrintingTextDecorations(editor, entry, symbols);
+        const decorations = collectNonPrintingEntryDecorations(
+          editor,
+          entry,
+          symbols,
+          () => null
+        );
+        // NonPrintingBlockWidgets paints these without replacing the text DOM.
+        return isTextNode(entry[0])
+          ? decorations
+          : decorations.map(({ render: _render, ...widget }) => widget);
       },
       static: false,
     },
@@ -250,39 +245,35 @@ export function useNonPrinting(): UseNonPrintingResult {
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!installed || !plugin) return EMPTY_SUBSCRIBE();
-      return plugin.state.subscribe(onStoreChange);
+
+      const unsubscribeView = plugin.viewStore.subscribe(onStoreChange);
+      const unsubscribeStore = plugin.store.subscribe(onStoreChange);
+
+      return () => {
+        unsubscribeView();
+        unsubscribeStore();
+      };
     },
     [installed, plugin]
   );
 
   const getSnapshot = useCallback(
-    () => (installed && plugin ? Boolean(plugin.state.get('enabled')) : false),
+    () => (installed && plugin ? plugin.api.isEnabled() : false),
     [installed, plugin]
   );
 
   const enabled = useSyncExternalStore(subscribe, getSnapshot, RETURN_FALSE);
 
   const setEnabled = useCallback(
-    (next: boolean): boolean => {
-      if (!installed || !plugin) return false;
-      if (typeof plugin.api.setEnabled === 'function') {
-        return Boolean(plugin.api.setEnabled(next));
-      }
-      plugin.state.set('enabled', next);
-      return next;
-    },
+    (next: boolean) =>
+      installed && plugin ? plugin.api.setEnabled(next) : false,
     [installed, plugin]
   );
 
-  const toggle = useCallback((): boolean => {
-    if (!installed || !plugin) return false;
-    if (typeof plugin.api.toggle === 'function') {
-      return Boolean(plugin.api.toggle());
-    }
-    const next = !plugin.state.get('enabled');
-    plugin.state.set('enabled', next);
-    return next;
-  }, [installed, plugin]);
+  const toggle = useCallback(
+    () => (installed && plugin ? plugin.api.toggle() : false),
+    [installed, plugin]
+  );
 
   return { enabled, installed, setEnabled, toggle };
 }

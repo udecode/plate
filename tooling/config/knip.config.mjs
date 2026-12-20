@@ -1,7 +1,14 @@
-import { SUBPATH_SOURCE_MAP } from '../../packages/platejs/scripts/build-vnext.mjs';
+import {
+  PLATFORM_SOURCE_MAP,
+  SUBPATH_SOURCE_MAP,
+} from '../../packages/platejs/scripts/build-vnext.mjs';
 
 const plateSourceEntries = [
-  ...new Set(Object.values(SUBPATH_SOURCE_MAP).map((rel) => `src/${rel}!`)),
+  ...new Set(
+    Object.values({ ...PLATFORM_SOURCE_MAP, ...SUBPATH_SOURCE_MAP }).map(
+      (rel) => `src/${rel}!`
+    )
+  ),
 ].sort();
 
 export default {

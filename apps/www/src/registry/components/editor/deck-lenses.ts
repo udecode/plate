@@ -65,6 +65,19 @@ export function createDeckSlideLens(
 
   return defineLens({
     blocks: {
+      ...(slide.kind === 'document'
+        ? {
+            canInsert: (block, { root }) =>
+              block.locked !== true &&
+              selectDeckSlideRootIndices(
+                [block],
+                root,
+                { kind: 'document' },
+                options
+              ).includes(0),
+          }
+        : {}),
+      writable: (block) => block.locked !== true,
       select: (children, ctx) =>
         selectDeckSlideRootIndices(children, ctx?.root, slide, options),
     },

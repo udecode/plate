@@ -7,7 +7,12 @@ import {
   type Transaction,
 } from '../../core';
 import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
-import { boardFramesIn, boardLayerOf, placeAmong } from './boardFrame.internal';
+import {
+  boardFramesIn,
+  boardLayerOf,
+  placeAmong,
+  isBoardShapePlace,
+} from './boardFrame.internal';
 import {
   appendBoardMember,
   BOARD_GEO_DEFAULT,
@@ -163,7 +168,7 @@ export function defineBoardShape<
 >(
   name: TName,
   config: Readonly<{
-    properties: TProperties;
+    properties: TProperties & Partial<Record<keyof BoardStyles, never>>;
     size: BoardSize;
     styles: TStyles;
   }>
@@ -178,6 +183,9 @@ export function defineBoardShape<
   }
 
   const own = {
+    place: { kind: 'json', required: true, validate: isBoardShapePlace },
+    size: { kind: 'json', required: true, validate: isBoardSize },
+    zIndex: { kind: 'string', required: true, validate: isStackingKey },
     ...properties,
     ...boardStyleProperties(styles as Partial<BoardStyles>),
   };
@@ -240,13 +248,28 @@ export function defineBoardShape<
     ...(htmlCodec ? { formats: { html: htmlCodec } } : {}),
     key: name,
     node: {
-      content: 'paragraph heading',
       defaultChild: 'paragraph',
       object: true,
       properties: own,
       type: name,
     },
     options: {},
+    schema: ({
+      options,
+    }: {
+      options: { targetPlugins?: ReadonlyArray<string | { key: string }> };
+    }) => ({
+      element: {
+        content: {
+          allowed: {
+            kind: 'types',
+            types: options.targetPlugins?.map((plugin) =>
+              typeof plugin === 'string' ? plugin : plugin.key
+            ) ?? ['paragraph', 'heading'],
+          },
+        },
+      },
+    }),
     update: ({ editor, schema, tx }) => {
       const type =
         typeof (schema as { readonly type?: unknown } | undefined)?.type ===

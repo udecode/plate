@@ -1,5 +1,6 @@
 import {
   type CodecEntry,
+  ContentSlice,
   definePlugin,
   type Descendant,
   type Editor,
@@ -8,6 +9,7 @@ import {
   isElementNode,
   isTextNode,
   type Path,
+  type PluginInputRule,
   type Point,
   SelectionApi,
   type Transaction,
@@ -212,31 +214,13 @@ const isPointLike = (value: unknown): value is Point =>
 const isEditorPluginInstalled = (editor: Editor, key: string): boolean =>
   editor.kit.pluginsByKey.has(key) || editor.kit.schema.nodes.has(key);
 
-interface MathInputRule {
-  readonly __mathRule?: 'block' | 'inline';
-  readonly enabled?: (context: {
-    readonly editor: Editor;
-    readonly point: Point;
-  }) => boolean;
-  readonly fence?: string;
-  readonly match: RegExp;
-  readonly on?: 'break' | 'insert' | 'match';
-  readonly priority?: number;
-  readonly run: (
-    editor: Editor,
-    match: RegExpMatchArray,
-    point: Point
-  ) => boolean;
-  readonly target?: string;
-  readonly trigger?: string;
-}
-
 const INLINE_MATH_BOUNDARY_RE = /[\s([{'"`]/;
 const INLINE_MATH_FOLLOW_RE = /[\s)\]}:;,.!?'"`]/;
 
 const runInlineMathRuleAtPoint = (
   editor: Editor,
   point: Point,
+  block: ElementNode | undefined,
   enabled?: (context: {
     readonly editor: Editor;
     readonly point: Point;
@@ -252,9 +236,8 @@ const runInlineMathRuleAtPoint = (
   }
   if (enabled && !enabled({ editor, point })) return false;
   if (point.path.length < 2) return false;
-
   const parentPath = point.path.slice(0, -1);
-  const parent = editor.read.node(parentPath, point.root);
+  const parent = block ?? editor.read.node(parentPath, point.root);
   if (!parent || !isElementNode(parent)) return false;
 
   const leafIdx = point.path.at(-1) ?? 0;
@@ -430,86 +413,12 @@ const runInlineMathRuleAtPoint = (
   return committed !== null;
 };
 
-const runBlockMathRuleAtPoint = (
-  editor: Editor,
-  point: Point,
-  fence: string,
-  enabled?: (context: {
-    readonly editor: Editor;
-    readonly point: Point;
-  }) => boolean
-): boolean => {
-  if (!isEditorPluginInstalled(editor, 'equation')) return false;
-  if (isInsideCodeBlock(editor, point) || isInsideEquation(editor, point)) {
-    return false;
-  }
-  if (enabled && !enabled({ editor, point })) return false;
-  if (point.path.length < 2) return false;
-
-  const leaf = editor.read.node(point.path, point.root);
-  if (!leaf || !isTextNode(leaf)) return false;
-  if (leaf.text !== fence || point.offset !== fence.length) return false;
-
-  const blockPath = point.path.slice(0, -1);
-  const block = editor.read.node(blockPath, point.root);
-  if (!block || !isElementNode(block) || block.children.length !== 1) {
-    return false;
-  }
-
-  const committed = editor.tx((tx) => {
-    tx.deleteText(point.path, 0, fence.length, point.root);
-    tx.setNodeProps(blockPath, { latex: '', type: 'equation' }, point.root);
-    const nextPoint: Point = {
-      offset: 0,
-      path: point.path,
-      ...(point.root !== undefined ? { root: point.root } : {}),
-    };
-    tx.setSelection({
-      anchor: nextPoint,
-      focus: nextPoint,
-      kind: 'text',
-      ...(point.root !== undefined ? { root: point.root } : {}),
-    });
-  });
-  return committed !== null;
-};
-
-const runRegisteredMathRules = (
-  editor: Editor,
-  trigger: 'break' | 'insert',
-  insertedText?: string
-): boolean => {
-  const sel = editor.read.selection();
-  if (!sel || sel.kind !== 'text') return false;
-  const point = sel.anchor;
-
-  // Veto all input rules when selection is inside an equation
-  if (isInsideEquation(editor, point)) return false;
-
-  for (const rawRule of editor.kit.inputRules) {
-    const rule = rawRule as unknown as MathInputRule;
-    if (!rule || typeof rule !== 'object') continue;
-    if (rule.__mathRule === 'inline' && trigger === 'insert') {
-      if (insertedText !== undefined && !insertedText.endsWith('$')) continue;
-      if (runInlineMathRuleAtPoint(editor, point, rule.enabled)) return true;
-    } else if (rule.__mathRule === 'block') {
-      const fence = rule.fence ?? '$$';
-      const ruleTrigger = rule.on === 'break' ? 'break' : 'insert';
-      if (ruleTrigger !== trigger) continue;
-      if (
-        trigger === 'insert' &&
-        insertedText !== undefined &&
-        !insertedText.endsWith(fence.at(-1) ?? '$')
-      ) {
-        continue;
-      }
-      if (runBlockMathRuleAtPoint(editor, point, fence, rule.enabled)) {
-        return true;
-      }
-    }
-  }
-  return false;
-};
+const containsEquation = (nodes: readonly Descendant[]): boolean =>
+  nodes.some(
+    (node) =>
+      isElementNode(node) &&
+      (EQUATION_TYPES.has(node.type) || containsEquation(node.children))
+  );
 
 const EQUATION_HTML_TRANSFER_FORMAT = {
   accept: ({ data }: Readonly<{ data?: string }>) =>
@@ -553,6 +462,12 @@ const EQUATION_HTML_TRANSFER_FORMAT = {
       openEnd: 0,
       openStart: 0,
     };
+  },
+  encode: ({ editor, slice }: { editor: Editor; slice: unknown }) => {
+    const children = ContentSlice.isContentSlice(slice) ? slice.content : slice;
+    if (!Array.isArray(children) || !containsEquation(children)) return null;
+    const result = editor.api.html.serialize({ children });
+    return result.ok ? result.data : null;
   },
   mimeType: 'text/html',
   priority: 75,
@@ -647,28 +562,12 @@ const buildMathCommandMiddlewares = (
       }
       return next();
     }),
-    around('insertBreak', ({ editor: cmdEditor, next }) => {
-      if (runRegisteredMathRules(cmdEditor, 'break')) {
-        return true;
-      }
-      return next();
-    }),
-    around('insertText', ({ editor: cmdEditor, input, next }) => {
+    around('insertText', ({ editor: cmdEditor, next }) => {
       const sel = cmdEditor.read.selection();
       if (sel?.kind === 'text' && isInsideEquation(cmdEditor, sel.anchor)) {
         return false;
       }
-      const res = next();
-      const inserted =
-        typeof input === 'string'
-          ? input
-          : input &&
-              typeof input === 'object' &&
-              typeof (input as { readonly text?: unknown }).text === 'string'
-            ? (input as { readonly text: string }).text
-            : undefined;
-      runRegisteredMathRules(cmdEditor, 'insert', inserted);
-      return res;
+      return next();
     }),
   ];
 };
@@ -819,7 +718,7 @@ export const MathPlugin = definePlugin({
         !opts?.after && !opts?.before ? tx.nodes.block() : undefined;
       const inserted = tx.blocks.insert(node, {
         ...(currentBlock ? { after: currentBlock[1] } : {}),
-        replaceEmpty: opts?.replaceEmpty ?? false,
+        replaceEmpty: opts?.replaceEmpty ?? true,
         ...opts,
       });
       return inserted !== false && inserted !== undefined;
@@ -1149,7 +1048,7 @@ export const BaseInlineEquationPlugin = definePlugin({
 
 const createInlineMathRule = (
   opts?: Readonly<Record<string, unknown>>
-): MathInputRule => {
+): PluginInputRule => {
   const enabled =
     typeof opts?.enabled === 'function'
       ? (opts.enabled as (ctx: {
@@ -1158,18 +1057,21 @@ const createInlineMathRule = (
         }) => boolean)
       : undefined;
   return {
-    __mathRule: 'inline',
-    ...(enabled ? { enabled } : {}),
+    inline: true,
     match: /\$$/,
-    on: 'insert',
-    run: (editor: Editor, _m: RegExpMatchArray, point: Point): boolean =>
-      runInlineMathRuleAtPoint(editor, point, enabled),
+    run: (editor, _match, point, context) =>
+      runInlineMathRuleAtPoint(
+        editor,
+        point,
+        context?.getBlockEntry()?.[0],
+        enabled
+      ),
   };
 };
 
 const createBlockMathRule = (
   opts?: Readonly<Record<string, unknown>>
-): MathInputRule => {
+): PluginInputRule => {
   const fence = typeof opts?.fence === 'string' ? opts.fence : '$$';
   const enabled =
     typeof opts?.enabled === 'function'
@@ -1178,17 +1080,37 @@ const createBlockMathRule = (
           readonly point: Point;
         }) => boolean)
       : undefined;
-  const escapedFence = fence.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const onBreak = opts?.on === 'break';
   return {
-    __mathRule: 'block',
-    ...(enabled ? { enabled } : {}),
-    fence,
-    match: new RegExp(`^${escapedFence}$`),
-    ...(opts?.on === 'break'
-      ? { on: 'break' as const }
-      : { on: 'insert' as const }),
-    run: (editor: Editor, _m: RegExpMatchArray, point: Point): boolean =>
-      runBlockMathRuleAtPoint(editor, point, fence, enabled),
+    target: onBreak ? 'insertBreak' : 'insertText',
+    resolve: ({ editor, point, getBlockEntry, isCollapsed, text }) => {
+      if (!isCollapsed || point.offset + text.length !== fence.length) {
+        return false;
+      }
+      const block = getBlockEntry()?.[0];
+      const leaf = block?.children[0];
+      return (
+        block?.children.length === 1 &&
+        leaf &&
+        isTextNode(leaf) &&
+        point.offset === leaf.text.length &&
+        leaf.text + text === fence &&
+        isEditorPluginInstalled(editor, 'equation') &&
+        !isInsideCodeBlock(editor, point) &&
+        !isInsideEquation(editor, point) &&
+        (!enabled || enabled({ editor, point }))
+      );
+    },
+    apply: ({ point, selection, tx }) => {
+      const root = selection?.root ?? point.root;
+      tx.deleteText(point.path, 0, point.offset, root);
+      tx.setNodeProps(
+        point.path.slice(0, -1),
+        { latex: '', type: 'equation' },
+        root
+      );
+      tx.selection.set({ ...point, offset: 0, root });
+    },
   };
 };
 

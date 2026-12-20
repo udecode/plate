@@ -10,11 +10,9 @@ import {
   type Selection,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
-import {
-  fromDOMPoint,
-  getMountedViewsForEditor,
-  type MountedBlockSlotView,
-} from '../dom';
+import type { MountedBlockSlotView } from '../dom';
+import { getMountedViewsForEditor } from '../dom/drag-registry';
+import { fromDOMPoint } from '../dom/input';
 import { toDOMPoint } from '../dom/reconciler';
 import {
   writeDOMSelectionPoints,
@@ -123,9 +121,22 @@ export function readEditableOwnerIdentity(
   const ownerNodeKey =
     ownerNodeEl?.getAttribute('data-editor-node-key') ??
     ownerNodeEl?.getAttribute('data-widget-key');
+  const rawPath =
+    el.getAttribute('data-editor-owner-path') ??
+    el
+      .closest('[data-editor-content-root-owner-path]')
+      ?.getAttribute('data-editor-content-root-owner-path');
+  const ownerPath = (rawPath ?? '')
+    .split(',')
+    .map((part) => Number.parseInt(part, 10))
+    .filter((n) => Number.isInteger(n));
   if (ownerNodeKey) {
     const ownerEditor = resolveEditorForRoot(editor, ownerRootNorm);
-    const livePath = ownerEditor.read.nodes.path(ownerNodeKey, ownerRootNorm);
+    const livePath =
+      ownerPath.length &&
+      String(ownerEditor.read.key(ownerPath, ownerRootNorm)) === ownerNodeKey
+        ? ownerPath
+        : ownerEditor.read.nodes.path(ownerNodeKey, ownerRootNorm);
     if (livePath) {
       const liveNode = ownerEditor.read.node(livePath, ownerRootNorm);
       const matchedSlot = elementReferencesChildRoot(liveNode, childRoot);
@@ -140,16 +151,6 @@ export function readEditableOwnerIdentity(
     }
   }
 
-  const rawPath =
-    el.getAttribute('data-editor-owner-path') ??
-    el
-      .closest('[data-editor-content-root-owner-path]')
-      ?.getAttribute('data-editor-content-root-owner-path');
-  if (!rawPath) return null;
-  const ownerPath = rawPath
-    .split(',')
-    .map((part) => Number.parseInt(part, 10))
-    .filter((n) => Number.isInteger(n));
   if (ownerPath.length === 0) return null;
   return {
     childRoot,

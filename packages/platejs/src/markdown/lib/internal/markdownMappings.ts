@@ -317,7 +317,7 @@ export const compileMarkdownMappingsFromHost = (
     decodeByTag: freeze(decodeByTag),
     encodeByType,
     getClipboardUnwrapTypes: () => {
-      cachedClipboardUnwrapTypes ??= getMarkdownClipboardUnwrapTypes();
+      cachedClipboardUnwrapTypes ??= getMarkdownClipboardUnwrapTypes(host);
 
       return cachedClipboardUnwrapTypes;
     },
