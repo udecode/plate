@@ -176,6 +176,7 @@ const KEYBOARD_TOOLBAR_MIN_DOWNWARD_MENU_SPACE = 180;
 
 type KeyboardToolbarBounds = {
   dockedBottom: boolean;
+  hidden: boolean;
   insetLeft: number;
   insetRight: number;
   maxWidth: number;
@@ -303,6 +304,7 @@ function readKeyboardToolbarBounds(
   if (!view) {
     return {
       dockedBottom: true,
+      hidden: false,
       insetLeft: KEYBOARD_TOOLBAR_INSET_X,
       insetRight: KEYBOARD_TOOLBAR_INSET_X,
       maxWidth: 0,
@@ -363,13 +365,22 @@ function readKeyboardToolbarBounds(
     0,
     Math.round(viewportBottom - KEYBOARD_TOOLBAR_FLOAT_GAP)
   );
+  const canvasTop =
+    canvas && canvas.getBoundingClientRect().height > 0
+      ? canvas.getBoundingClientRect().top + clientToFixedOffset
+      : viewportTop;
+  const minTop = Math.min(
+    Math.max(viewportTop, canvasTop),
+    Math.max(viewportTop, maxBottom - barHeight - KEYBOARD_TOOLBAR_FLOAT_GAP)
+  );
   const minBottom = Math.min(
     maxBottom,
-    Math.round(viewportTop + barHeight + KEYBOARD_TOOLBAR_FLOAT_GAP)
+    Math.round(minTop + barHeight + KEYBOARD_TOOLBAR_FLOAT_GAP)
   );
 
   let top = maxBottom;
   let dockedBottom = true;
+  let hidden = false;
 
   if (anchorBottom !== null) {
     const desiredBottom = Math.round(
@@ -379,8 +390,14 @@ function readKeyboardToolbarBounds(
         barHeight
     );
 
-    top = Math.min(maxBottom, Math.max(minBottom, desiredBottom));
-    dockedBottom = desiredBottom >= maxBottom;
+    if (desiredBottom > maxBottom) {
+      top = desiredBottom;
+      dockedBottom = false;
+      hidden = true;
+    } else {
+      top = Math.max(minBottom, desiredBottom);
+      dockedBottom = false;
+    }
   }
 
   const barTop = top - barHeight;
@@ -396,6 +413,7 @@ function readKeyboardToolbarBounds(
 
   return {
     dockedBottom,
+    hidden,
     insetLeft,
     insetRight,
     maxWidth: Math.max(
@@ -415,6 +433,7 @@ function sameKeyboardToolbarBounds(
 ) {
   return (
     a.dockedBottom === b.dockedBottom &&
+    a.hidden === b.hidden &&
     a.insetLeft === b.insetLeft &&
     a.insetRight === b.insetRight &&
     a.maxWidth === b.maxWidth &&
@@ -745,16 +764,26 @@ function KeyboardToolbar({
         range && targetEditable?.contains(range.endContainer)
           ? (range.getClientRects()[0] ?? range.getBoundingClientRect())
           : null;
+      const clientToFixedOffset = Math.max(
+        0,
+        viewport.offsetTop - Math.max(0, viewport.pageTop - view.scrollY)
+      );
+      const visibleBottom =
+        viewport.offsetTop + viewport.height - clientToFixedOffset;
+      const barHeight = barRect.height || 46;
+      const maxCaretBottom =
+        visibleBottom -
+        KEYBOARD_TOOLBAR_FLOAT_GAP -
+        barHeight -
+        KEYBOARD_TOOLBAR_CARET_GAP;
 
       if (
         caretRect &&
         (caretRect.height > 0 || caretRect.width > 0) &&
-        barRect.top > 0 &&
-        caretRect.bottom > barRect.top
+        maxCaretBottom > 0 &&
+        caretRect.bottom > maxCaretBottom
       ) {
-        const delta = Math.ceil(
-          caretRect.bottom - barRect.top + KEYBOARD_TOOLBAR_CARET_GAP
-        );
+        const delta = Math.ceil(caretRect.bottom - maxCaretBottom);
         const scrollContainer = findVerticalScrollContainer(targetEditable, {
           requireOverflow: true,
         });
@@ -765,18 +794,13 @@ function KeyboardToolbar({
             range && targetEditable?.contains(range.endContainer)
               ? (range.getClientRects()[0] ?? range.getBoundingClientRect())
               : null;
-          const nextBarRect = bar.getBoundingClientRect();
 
           if (
             nextCaretRect &&
             (nextCaretRect.height > 0 || nextCaretRect.width > 0) &&
-            nextBarRect.top > 0 &&
-            nextCaretRect.bottom > nextBarRect.top
+            nextCaretRect.bottom > maxCaretBottom
           ) {
-            view.scrollBy(
-              0,
-              Math.ceil(nextCaretRect.bottom - nextBarRect.top + 8)
-            );
+            view.scrollBy(0, Math.ceil(nextCaretRect.bottom - maxCaretBottom));
           }
         } else {
           view.scrollBy(0, delta);
@@ -910,9 +934,12 @@ function KeyboardToolbar({
       <KeyboardToolbarMenuSideContext.Provider value={bounds.menuSide}>
         <Toolbar
           ref={barRef}
+          aria-hidden={bounds.hidden || undefined}
           aria-label="Formatting toolbar"
           data-editor-keep-selection-visible=""
+          data-hidden={bounds.hidden ? 'true' : undefined}
           data-slot="keyboard-toolbar"
+          inert={bounds.hidden || undefined}
           onOverlayOpenChange={setOwnedOverlayOpen}
           onPointerDownCapture={handleBarPressStart}
           onTouchStartCapture={handleBarPressStart}
@@ -922,7 +949,8 @@ function KeyboardToolbar({
             keyboardOpen || !bounds.dockedBottom
               ? '-translate-y-full'
               : '-translate-y-[calc(100%+env(safe-area-inset-bottom))]',
-            bounds.shortViewport ? 'min-h-10 py-0.5' : 'min-h-11 py-1'
+            bounds.shortViewport ? 'min-h-10 py-0.5' : 'min-h-11 py-1',
+            bounds.hidden && 'pointer-events-none invisible'
           )}
         >
           {children}

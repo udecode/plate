@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-20-hide-keyboard-toolbar-below-viewport",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-20-hide-keyboard-toolbar-below-viewport.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-20",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Hide mobile keyboard toolbar when active caret scrolls below visualViewport while preserving upward clamping",
+  "targets": [
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-20-floating-toolbar-mobile-keyboard-when-active-ccecae79",
+      "kind": "fix",
+      "summary": "Hide mobile keyboard toolbar when active caret scrolls below visualViewport while preserving upward clamping",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-20",
+          "entry": "2026-12-20-hide-keyboard-toolbar-below-viewport",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
