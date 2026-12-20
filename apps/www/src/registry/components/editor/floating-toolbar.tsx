@@ -166,12 +166,106 @@ function findVerticalScrollContainer(
   return null;
 }
 
+const KEYBOARD_TOOLBAR_INSET_X = 8;
+const KEYBOARD_TOOLBAR_FLOAT_GAP = 6;
+const KEYBOARD_TOOLBAR_MIN_BOUND_WIDTH = 200;
+const KEYBOARD_TOOLBAR_SHORT_VIEWPORT_HEIGHT = 320;
+
+type KeyboardToolbarBounds = {
+  insetLeft: number;
+  insetRight: number;
+  maxWidth: number;
+  shortViewport: boolean;
+  viewportBottom: number;
+};
+
+function findKeyboardToolbarCanvas(el: HTMLElement | null): HTMLElement | null {
+  if (!el) return null;
+
+  return el.closest<HTMLElement>('[data-slot="editor-container"]') ?? el;
+}
+
 function readViewportBottom(view: Window | null) {
   if (!view) return 0;
 
   const viewport = view.visualViewport;
 
   return viewport ? viewport.offsetTop + viewport.height : view.innerHeight;
+}
+
+function readKeyboardToolbarBounds(
+  view: Window | null,
+  canvas: HTMLElement | null
+): KeyboardToolbarBounds {
+  if (!view) {
+    return {
+      insetLeft: KEYBOARD_TOOLBAR_INSET_X,
+      insetRight: KEYBOARD_TOOLBAR_INSET_X,
+      maxWidth: 0,
+      shortViewport: false,
+      viewportBottom: 0,
+    };
+  }
+
+  const viewport = view.visualViewport;
+  const viewportLeft = viewport ? viewport.offsetLeft : 0;
+  const viewportWidth = viewport ? viewport.width : view.innerWidth;
+  const viewportRight = viewportLeft + viewportWidth;
+  const viewportHeight = viewport ? viewport.height : view.innerHeight;
+  const viewportBottom = readViewportBottom(view);
+  const layoutWidth =
+    view.document.documentElement?.clientWidth || view.innerWidth;
+  let boundLeft = viewportLeft;
+  let boundRight = viewportRight;
+
+  if (canvas) {
+    const rect = canvas.getBoundingClientRect();
+
+    if (rect.width > 0) {
+      const left = Math.max(viewportLeft, rect.left);
+      const right = Math.min(viewportRight, rect.right);
+
+      if (right - left >= KEYBOARD_TOOLBAR_MIN_BOUND_WIDTH) {
+        boundLeft = left;
+        boundRight = right;
+      }
+    }
+  }
+
+  const insetLeft = Math.max(
+    KEYBOARD_TOOLBAR_INSET_X,
+    Math.round(boundLeft + KEYBOARD_TOOLBAR_INSET_X)
+  );
+  const insetRight = Math.max(
+    KEYBOARD_TOOLBAR_INSET_X,
+    Math.round(layoutWidth - (boundRight - KEYBOARD_TOOLBAR_INSET_X))
+  );
+
+  return {
+    insetLeft,
+    insetRight,
+    maxWidth: Math.max(
+      0,
+      Math.round(boundRight - boundLeft - KEYBOARD_TOOLBAR_INSET_X * 2)
+    ),
+    shortViewport:
+      viewportHeight > 0 &&
+      viewportHeight < KEYBOARD_TOOLBAR_SHORT_VIEWPORT_HEIGHT,
+    viewportBottom,
+  };
+}
+
+function sameKeyboardToolbarBounds(
+  a: KeyboardToolbarBounds,
+  b: KeyboardToolbarBounds
+) {
+  return (
+    a.insetLeft === b.insetLeft &&
+    a.insetRight === b.insetRight &&
+    a.maxWidth === b.maxWidth &&
+    a.shortViewport === b.shortViewport &&
+    a.viewportBottom === b.viewportBottom
+  );
 }
 
 // A page cannot move the phone's own selection menu, which opens above the selection, and iOS gives it no way to hide it, so touch screens dock the toolbar above the keyboard.
@@ -241,13 +335,9 @@ function KeyboardToolbar({
       ownedOverlayOpen ||
       (!readOnly && hasNodeSelection) ||
       hasDomSelection);
-  const viewportBottom = React.useSyncExternalStore(
-    React.useCallback(
-      (onChange) => subscribeViewport(ownerView, onChange),
-      [ownerView]
-    ),
-    () => readViewportBottom(ownerView),
-    () => 0
+  const canvas = findKeyboardToolbarCanvas(editableElement);
+  const [bounds, setBounds] = React.useState<KeyboardToolbarBounds>(() =>
+    readKeyboardToolbarBounds(ownerView, canvas)
   );
   const keyboardOpen = React.useSyncExternalStore(
     React.useCallback(
@@ -257,6 +347,32 @@ function KeyboardToolbar({
     () => softKeyboardUp(ownerDoc ?? undefined),
     () => false
   );
+
+  useIsomorphicLayoutEffect(() => {
+    if (!open || !ownerView) return undefined;
+
+    const syncBounds = () => {
+      const next = readKeyboardToolbarBounds(ownerView, canvas);
+
+      setBounds((prev) =>
+        sameKeyboardToolbarBounds(prev, next) ? prev : next
+      );
+    };
+
+    syncBounds();
+
+    const unsubscribeViewport = subscribeViewport(ownerView, syncBounds);
+    const ResizeObserverCtor = ownerView.ResizeObserver ?? ResizeObserver;
+    const observer =
+      canvas && ResizeObserverCtor ? new ResizeObserverCtor(syncBounds) : null;
+
+    if (canvas && observer) observer.observe(canvas);
+
+    return () => {
+      unsubscribeViewport();
+      observer?.disconnect();
+    };
+  }, [canvas, open, ownerView]);
 
   React.useEffect(() => {
     if (!open || !ownerDoc) return undefined;
@@ -278,16 +394,27 @@ function KeyboardToolbar({
     const ResizeObserverCtor = view?.ResizeObserver ?? ResizeObserver;
     const previousRoot = style.scrollPaddingBottom;
     const previousContainer = scrollContainer?.style.scrollPaddingBottom ?? '';
+    const previousBarHeight = style.getPropertyValue(
+      '--keyboard-toolbar-height'
+    );
     const previousMenuMax = style.getPropertyValue(
       '--keyboard-toolbar-menu-max-height'
     );
     const reserve = () => {
       const barHeight = bar.getBoundingClientRect().height;
-      const heightPx = `${barHeight}px`;
+      const reservedHeight = Math.ceil(barHeight + KEYBOARD_TOOLBAR_FLOAT_GAP);
+      const heightPx = `${reservedHeight}px`;
 
       style.scrollPaddingBottom = heightPx;
+      style.setProperty('--keyboard-toolbar-height', heightPx);
       if (scrollContainer) {
-        scrollContainer.style.scrollPaddingBottom = heightPx;
+        const overhang = Math.max(
+          0,
+          scrollContainer.getBoundingClientRect().bottom -
+            readViewportBottom(view)
+        );
+
+        scrollContainer.style.scrollPaddingBottom = `${Math.ceil(overhang + reservedHeight)}px`;
       }
 
       const visibleHeight =
@@ -296,7 +423,7 @@ function KeyboardToolbar({
       if (visibleHeight > 0) {
         style.setProperty(
           '--keyboard-toolbar-menu-max-height',
-          `${Math.max(120, Math.floor(visibleHeight - barHeight - 72))}px`
+          `${Math.max(120, Math.floor(visibleHeight - reservedHeight - 72))}px`
         );
       }
     };
@@ -312,6 +439,11 @@ function KeyboardToolbar({
       style.scrollPaddingBottom = previousRoot;
       if (scrollContainer) {
         scrollContainer.style.scrollPaddingBottom = previousContainer;
+      }
+      if (previousBarHeight) {
+        style.setProperty('--keyboard-toolbar-height', previousBarHeight);
+      } else {
+        style.removeProperty('--keyboard-toolbar-height');
       }
       if (previousMenuMax) {
         style.setProperty(
@@ -346,7 +478,9 @@ function KeyboardToolbar({
         focus &&
         editor.api.dom.scrollIntoView(focus, {
           block: 'nearest',
-          scrollMargin: { bottom: Math.ceil(barRect.height) + 8 },
+          scrollMargin: {
+            bottom: Math.ceil(barRect.height) + KEYBOARD_TOOLBAR_FLOAT_GAP + 8,
+          },
           scrollMode: 'if-needed',
         });
 
@@ -508,6 +642,17 @@ function KeyboardToolbar({
 
   if (!open || !portalRoot) return null;
 
+  const dockedTop = Math.max(
+    0,
+    bounds.viewportBottom - KEYBOARD_TOOLBAR_FLOAT_GAP
+  );
+  const toolbarStyle = {
+    '--keyboard-toolbar-left': `${bounds.insetLeft}px`,
+    '--keyboard-toolbar-right': `${bounds.insetRight}px`,
+    maxWidth: bounds.maxWidth > 0 ? bounds.maxWidth : undefined,
+    top: dockedTop,
+  } as React.CSSProperties;
+
   return createPortal(
     <KeyboardToolbarContext.Provider value>
       <Toolbar
@@ -516,12 +661,13 @@ function KeyboardToolbar({
         data-editor-keep-selection-visible=""
         data-slot="keyboard-toolbar"
         onOverlayOpenChange={setOwnedOverlayOpen}
-        style={{ top: viewportBottom }}
+        style={toolbarStyle}
         className={cn(
-          'fixed inset-x-0 z-50 no-scrollbar min-h-12 -translate-y-full touch-pan-x overflow-x-auto overscroll-none border-t bg-popover pt-1 pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))] whitespace-nowrap [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden',
+          'fixed right-[max(var(--keyboard-toolbar-right,0.5rem),env(safe-area-inset-right))] left-[max(var(--keyboard-toolbar-left,0.5rem),env(safe-area-inset-left))] z-50 mx-auto no-scrollbar w-fit touch-pan-x overflow-x-auto overscroll-none rounded-xl border border-border bg-popover px-1.5 whitespace-nowrap shadow-md [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden',
           keyboardOpen
-            ? 'pb-1'
-            : 'pb-[calc(0.25rem+env(safe-area-inset-bottom))]'
+            ? '-translate-y-full'
+            : '-translate-y-[calc(100%+env(safe-area-inset-bottom))]',
+          bounds.shortViewport ? 'min-h-10 py-0.5' : 'min-h-11 py-1'
         )}
       >
         {children}
