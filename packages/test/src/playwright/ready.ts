@@ -1,39 +1,48 @@
 import { expect } from '@playwright/test';
 
-import { READY_TIMEOUT_MS } from './constants';
 import {
-  hasSelectionHandle,
-  waitForSelectionIfPresent,
-} from './selection-handle';
+  BROWSER_HANDLE_KEY,
+  FAST_POLL_INTERVALS,
+  READY_TIMEOUT_MS,
+} from './constants';
+import { waitForSelectionIfPresent } from './selection-handle';
 import type { SurfaceTarget } from './surface';
 import type { BrowserEditorHarness, EditorRoot, ReadyOptions } from './types';
 
-const hasPendingPortals = async (root: EditorRoot) =>
+type ReadyState = 'missing-handle' | 'pending-portals' | 'ready';
+
+const readEditorReadyState = async (root: EditorRoot): Promise<ReadyState> =>
   root
-    .evaluate((element: HTMLElement) => {
-      if (element.getAttribute('data-editor-portals-pending') === 'true') {
-        return true;
-      }
-      const isPlateView =
-        element.hasAttribute('data-editor-portals-ready') ||
-        element.hasAttribute('data-editor-portals-pending');
-      if (!isPlateView) {
-        return false;
-      }
-      const pendingTables = element.querySelectorAll(
-        '[data-widget-key][data-node-type="table"] > table[style*="display:contents"], [data-widget-key][data-node-type="table"] > table[style*="display: contents"]'
-      );
-      for (const table of pendingTables) {
-        const portal = table.parentElement?.querySelector(
-          ':scope > [data-widget-portal="true"]'
-        );
-        if (!portal || portal.childElementCount === 0) {
-          return true;
+    .evaluate(
+      (element: HTMLElement, { key }: { key: string }): ReadyState => {
+        if (!(element as Record<string, any>)[key]?.selectRange) {
+          return 'missing-handle';
         }
-      }
-      return false;
-    })
-    .catch(() => false);
+        if (element.getAttribute('data-editor-portals-pending') === 'true') {
+          return 'pending-portals';
+        }
+        const isPlateView =
+          element.hasAttribute('data-editor-portals-ready') ||
+          element.hasAttribute('data-editor-portals-pending');
+        if (!isPlateView) {
+          return 'ready';
+        }
+        const pendingTables = element.querySelectorAll(
+          '[data-widget-key][data-node-type="table"] > table[style*="display:contents"], [data-widget-key][data-node-type="table"] > table[style*="display: contents"]'
+        );
+        for (const table of pendingTables) {
+          const portal = table.parentElement?.querySelector(
+            ':scope > [data-widget-portal="true"]'
+          );
+          if (!portal || portal.childElementCount === 0) {
+            return 'pending-portals';
+          }
+        }
+        return 'ready';
+      },
+      { key: BROWSER_HANDLE_KEY }
+    )
+    .catch((): ReadyState => 'missing-handle');
 
 export const waitForReady = async (
   editor: BrowserEditorHarness,
@@ -49,19 +58,23 @@ export const waitForReady = async (
 ) => {
   if (editorState === 'visible') {
     await expect(editor.root).toBeVisible({ timeout: timeoutMs });
-    await expect
-      .poll(() => hasSelectionHandle(editor.root), {
-        message:
-          'browser handle not installed: import browserHandle from platejs/testing and pass inspect={browserHandle} to EditorContent',
-        timeout: timeoutMs,
-      })
-      .toBe(true);
-    await expect
-      .poll(() => hasPendingPortals(editor.root), {
-        message: 'editor eager widget portals did not finish committing',
-        timeout: timeoutMs,
-      })
-      .toBe(false);
+    let lastState: ReadyState = await readEditorReadyState(editor.root);
+    if (lastState !== 'ready') {
+      await expect
+        .poll(
+          async () => {
+            lastState = await readEditorReadyState(editor.root);
+            return lastState;
+          },
+          {
+            intervals: FAST_POLL_INTERVALS,
+            message:
+              'editor did not finish installing browserHandle or committing eager widget portals',
+            timeout: timeoutMs,
+          }
+        )
+        .toBe('ready');
+    }
   }
 
   if (placeholder) {

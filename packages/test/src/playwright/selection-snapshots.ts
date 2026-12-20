@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { BROWSER_HANDLE_KEY } from './constants';
+import { BROWSER_HANDLE_KEY, FAST_POLL_OPTIONS } from './constants';
 import type {
   EditorRoot,
   CollapsedModelDOMSelectionExpectation,
@@ -76,48 +76,29 @@ export const assertCollapsedModelDOMSelectionExpectation = async (
   root: EditorRoot,
   expected: CollapsedModelDOMSelectionExpectation
 ) => {
-  let actual: {
-    dom: DOMSelectionSnapshot | null;
-    domLocation: DOMSelectionLocationSnapshot | null;
-    domResolved: SelectionSnapshot | null;
-    inputState: unknown;
-    kernelTrace: unknown[];
-    model: SelectionSnapshot | null;
-  } | null = null;
+  const latest: {
+    actual: {
+      dom: DOMSelectionSnapshot | null;
+      domLocation: DOMSelectionLocationSnapshot | null;
+      domResolved: SelectionSnapshot | null;
+      model: SelectionSnapshot | null;
+    } | null;
+  } = { actual: null };
 
   try {
     await expect
       .poll(async () => {
-        const [model, dom, domLocation, domResolved, inputState, kernelTrace] =
-          await Promise.all([
-            takeSelectionSnapshotForRoot(root),
-            takeDOMSelectionSnapshotForRoot(root),
-            takeDOMSelectionLocationSnapshotForRoot(root),
-            takeResolvedDOMSelectionSnapshotForRoot(root),
-            root.evaluate(
-              (element: HTMLElement, { key }: { key: string }) => {
-                const handle = (element as Record<string, any>)[key];
+        const [model, dom, domLocation, domResolved] = await Promise.all([
+          takeSelectionSnapshotForRoot(root),
+          takeDOMSelectionSnapshotForRoot(root),
+          takeDOMSelectionLocationSnapshotForRoot(root),
+          takeResolvedDOMSelectionSnapshotForRoot(root),
+        ]);
 
-                return handle?.getInputState?.() ?? null;
-              },
-              { key: BROWSER_HANDLE_KEY }
-            ),
-            root.evaluate(
-              (element: HTMLElement, { key }: { key: string }) => {
-                const handle = (element as Record<string, any>)[key];
-
-                return handle?.getKernelTrace?.()?.slice(-8) ?? [];
-              },
-              { key: BROWSER_HANDLE_KEY }
-            ),
-          ]);
-
-        actual = {
+        latest.actual = {
           dom,
           domLocation,
           domResolved,
-          inputState,
-          kernelTrace,
           model,
         };
 
@@ -165,13 +146,36 @@ export const assertCollapsedModelDOMSelectionExpectation = async (
           sameOffset &&
           matchesOffsetExpectation(expected.offset, model.anchor.offset)
         );
-      })
+      }, FAST_POLL_OPTIONS)
       .toBe(true);
   } catch {
+    const [inputState, kernelTrace] = await Promise.all([
+      root
+        .evaluate(
+          (element: HTMLElement, { key }: { key: string }) =>
+            (element as Record<string, any>)[key]?.getInputState?.() ?? null,
+          { key: BROWSER_HANDLE_KEY }
+        )
+        .catch(() => null),
+      root
+        .evaluate(
+          (element: HTMLElement, { key }: { key: string }) =>
+            (element as Record<string, any>)[key]
+              ?.getKernelTrace?.()
+              ?.slice(-8) ?? [],
+          { key: BROWSER_HANDLE_KEY }
+        )
+        .catch(() => []),
+    ]);
+
     throw new Error(
       `Expected collapsed editor/DOM selection ${JSON.stringify(
         expected
-      )} but received ${JSON.stringify(actual)}`
+      )} but received ${JSON.stringify(
+        latest.actual
+          ? { ...latest.actual, inputState, kernelTrace }
+          : { inputState, kernelTrace }
+      )}`
     );
   }
 };
@@ -187,7 +191,7 @@ export const assertSelectionExpectation = async (
       .poll(async () => {
         actual = await takeSelectionSnapshotForRoot(root);
         return matchesSelectionExpectation(actual, expected);
-      })
+      }, FAST_POLL_OPTIONS)
       .toBe(true);
   } catch {
     throw new Error(
@@ -209,7 +213,7 @@ export const assertDOMSelectionExpectation = async (
       .poll(async () => {
         actual = await takeDOMSelectionSnapshotForRoot(root);
         return matchesDOMSelectionExpectation(actual, expected);
-      })
+      }, FAST_POLL_OPTIONS)
       .toBe(true);
   } catch {
     const [model, resolvedDOM, inputState, kernelTrace] = await Promise.all([
@@ -965,7 +969,7 @@ export const waitForSelectionSync = async (
     );
 
   await expect
-    .poll(() => readSyncState())
+    .poll(() => readSyncState(), FAST_POLL_OPTIONS)
     .toMatchObject({ synced: true })
     .catch(async (error: unknown) => {
       const state = await readSyncState().catch((stateError: unknown) => ({
@@ -977,16 +981,10 @@ export const waitForSelectionSync = async (
         `${error instanceof Error ? error.message : String(error)}\nSelection sync state:\n${JSON.stringify(state, null, 2)}`
       );
     });
-  await root.page().evaluate(
+  await root.evaluate(
     () =>
       new Promise<void>((resolve) => {
-        requestAnimationFrame(() => {
-          setTimeout(() => {
-            requestAnimationFrame(() => {
-              resolve();
-            });
-          }, 0);
-        });
+        requestAnimationFrame(() => resolve());
       })
   );
 };

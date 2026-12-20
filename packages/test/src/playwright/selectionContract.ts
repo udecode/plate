@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 
+import { FAST_POLL_OPTIONS } from './constants';
 import type {
   BrowserEditorHarness,
   BrowserSelectionContractExpectation,
@@ -16,7 +17,7 @@ export const assertBrowserSelectionContract = async (
 
   if (expected.selectedText !== undefined) {
     await expect
-      .poll(() => harness.get.selectedText())
+      .poll(() => harness.get.selectedText(), FAST_POLL_OPTIONS)
       .toBe(expected.selectedText);
   }
 
@@ -34,7 +35,7 @@ export const assertBrowserSelectionContract = async (
         const selection = await harness.selection.displayed();
 
         return selection.hasVisibleSelection;
-      })
+      }, FAST_POLL_OPTIONS)
       .toBe(expected.hasVisibleSelection);
   }
 
@@ -44,7 +45,7 @@ export const assertBrowserSelectionContract = async (
         const selection = await harness.selection.displayed();
 
         return selection.hasVisibleEditorSelection;
-      })
+      }, FAST_POLL_OPTIONS)
       .toBe(expected.hasVisibleEditorSelection);
   }
 

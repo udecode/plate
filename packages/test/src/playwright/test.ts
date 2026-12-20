@@ -3,9 +3,12 @@ import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
+  expect as baseExpect,
   test as base,
   type BrowserContext,
+  type BrowserContextOptions,
   type Frame,
+  type Page,
   type PlaywrightTestArgs,
   type PlaywrightTestOptions,
   type PlaywrightWorkerArgs,
@@ -14,6 +17,7 @@ import {
   type TestType,
 } from '@playwright/test';
 
+import { clearExampleRouteCache } from './example-route';
 import { type FrameRead, readFrame, readOptions } from './read-frame';
 
 const READ_DEADLINE_MS = 4000;
@@ -374,8 +378,247 @@ const saveEditorState = async (context: BrowserContext, testInfo: TestInfo) => {
   await saveWithin(text, testInfo);
 };
 
+type ListenerCallback = (...args: never[]) => unknown;
+
+type EmitterLike = {
+  eventNames(): Array<string | symbol>;
+  listeners(event: string | symbol): ListenerCallback[];
+  off(event: string | symbol, listener: ListenerCallback): unknown;
+};
+
+const asEmitter = (target: unknown): EmitterLike | null => {
+  if (!target || typeof target !== 'object') return null;
+  const candidate = target as Partial<EmitterLike>;
+  return typeof candidate.eventNames === 'function' &&
+    typeof candidate.listeners === 'function' &&
+    typeof candidate.off === 'function'
+    ? (candidate as EmitterLike)
+    : null;
+};
+
+const snapshotListeners = (target: unknown) => {
+  const snapshot = new Map<string | symbol, Set<ListenerCallback>>();
+  const emitter = asEmitter(target);
+  if (!emitter) return snapshot;
+  for (const event of emitter.eventNames()) {
+    snapshot.set(event, new Set(emitter.listeners(event)));
+  }
+  return snapshot;
+};
+
+const restoreListeners = (
+  target: unknown,
+  snapshot: Map<string | symbol, Set<ListenerCallback>>
+) => {
+  const emitter = asEmitter(target);
+  if (!emitter) return;
+  for (const event of emitter.eventNames()) {
+    const baseline = snapshot.get(event);
+    for (const listener of emitter.listeners(event)) {
+      if (!baseline?.has(listener)) {
+        emitter.off(event, listener);
+      }
+    }
+  }
+};
+
+type WarmPageEntry = {
+  context: BrowserContext;
+  contextListeners: Map<string | symbol, Set<ListenerCallback>>;
+  heldKeys: number;
+  heldMouseButtons: number;
+  key: string;
+  page: Page;
+  pageListeners: Map<string | symbol, Set<ListenerCallback>>;
+  tainted: boolean;
+};
+
+type WarmPagePool = {
+  discard: () => Promise<void>;
+  entry: WarmPageEntry | null;
+};
+
+const markOnCall = <T extends object>(
+  target: T,
+  methods: ReadonlyArray<keyof T>,
+  onCall: () => void
+) => {
+  for (const method of methods) {
+    const original = target[method];
+    if (typeof original !== 'function') continue;
+    (target as Record<PropertyKey, unknown>)[method] = function markAndInvoke(
+      this: unknown,
+      ...args: unknown[]
+    ) {
+      onCall();
+      return (original as (...inner: unknown[]) => unknown).apply(this, args);
+    };
+  }
+};
+
+const instrumentWarmEntry = (entry: WarmPageEntry) => {
+  const taint = () => {
+    entry.tainted = true;
+  };
+  markOnCall(
+    entry.context,
+    [
+      'addCookies',
+      'addInitScript',
+      'clearPermissions',
+      'exposeBinding',
+      'exposeFunction',
+      'grantPermissions',
+      'newCDPSession',
+      'newPage',
+      'route',
+      'routeFromHAR',
+      'setExtraHTTPHeaders',
+      'setGeolocation',
+      'setOffline',
+    ],
+    taint
+  );
+  markOnCall(
+    entry.page,
+    [
+      'addInitScript',
+      'emulateMedia',
+      'exposeBinding',
+      'exposeFunction',
+      'routeFromHAR',
+      'setExtraHTTPHeaders',
+      'setViewportSize',
+    ],
+    taint
+  );
+  markOnCall(entry.page.clock, ['install'], taint);
+
+  const origKeyDown = entry.page.keyboard.down.bind(entry.page.keyboard);
+  const origKeyUp = entry.page.keyboard.up.bind(entry.page.keyboard);
+  entry.page.keyboard.down = async (key: string) => {
+    entry.heldKeys += 1;
+    return origKeyDown(key);
+  };
+  entry.page.keyboard.up = async (key: string) => {
+    entry.heldKeys = Math.max(0, entry.heldKeys - 1);
+    return origKeyUp(key);
+  };
+
+  const origMouseDown = entry.page.mouse.down.bind(entry.page.mouse);
+  const origMouseUp = entry.page.mouse.up.bind(entry.page.mouse);
+  entry.page.mouse.down = async (options?: {
+    button?: 'left' | 'middle' | 'right';
+    clickCount?: number;
+  }) => {
+    entry.heldMouseButtons += 1;
+    return origMouseDown(options);
+  };
+  entry.page.mouse.up = async (options?: {
+    button?: 'left' | 'middle' | 'right';
+    clickCount?: number;
+  }) => {
+    entry.heldMouseButtons = Math.max(0, entry.heldMouseButtons - 1);
+    return origMouseUp(options);
+  };
+};
+
+const buildContextOptions = (options: {
+  acceptDownloads: boolean;
+  baseURL?: string;
+  bypassCSP: boolean;
+  colorScheme?: 'dark' | 'light' | 'no-preference' | null;
+  contextOptions: BrowserContextOptions;
+  deviceScaleFactor?: number;
+  extraHTTPHeaders?: Record<string, string>;
+  geolocation?: BrowserContextOptions['geolocation'];
+  hasTouch: boolean;
+  ignoreHTTPSErrors: boolean;
+  isMobile: boolean;
+  javaScriptEnabled: boolean;
+  locale?: string;
+  offline: boolean;
+  permissions?: string[];
+  serviceWorkers?: 'allow' | 'block';
+  storageState?: BrowserContextOptions['storageState'];
+  timezoneId?: string;
+  userAgent?: string;
+  viewport: { height: number; width: number } | null;
+}): BrowserContextOptions => {
+  const merged: BrowserContextOptions = {
+    ...options.contextOptions,
+    acceptDownloads: options.acceptDownloads,
+    bypassCSP: options.bypassCSP,
+    hasTouch: options.hasTouch,
+    ignoreHTTPSErrors: options.ignoreHTTPSErrors,
+    isMobile: options.isMobile,
+    javaScriptEnabled: options.javaScriptEnabled,
+    offline: options.offline,
+    viewport: options.viewport,
+  };
+  if (options.baseURL !== undefined) merged.baseURL = options.baseURL;
+  if (options.colorScheme !== undefined) {
+    merged.colorScheme = options.colorScheme;
+  }
+  if (options.deviceScaleFactor !== undefined) {
+    merged.deviceScaleFactor = options.deviceScaleFactor;
+  }
+  if (options.extraHTTPHeaders !== undefined) {
+    merged.extraHTTPHeaders = options.extraHTTPHeaders;
+  }
+  if (options.geolocation !== undefined) {
+    merged.geolocation = options.geolocation;
+  }
+  if (options.locale !== undefined) merged.locale = options.locale;
+  if (options.permissions !== undefined) {
+    merged.permissions = options.permissions;
+  }
+  if (options.serviceWorkers !== undefined) {
+    merged.serviceWorkers = options.serviceWorkers;
+  }
+  if (options.storageState !== undefined) {
+    merged.storageState = options.storageState;
+  }
+  if (options.timezoneId !== undefined) merged.timezoneId = options.timezoneId;
+  if (options.userAgent !== undefined) merged.userAgent = options.userAgent;
+  return merged;
+};
+
+const canReuseWarmPage = ({
+  annotations,
+  browserName,
+  screenshot,
+  storageState,
+  trace,
+  video,
+}: {
+  annotations: ReadonlyArray<{ description?: string; type: string }>;
+  browserName: string;
+  screenshot: unknown;
+  storageState: unknown;
+  trace: unknown;
+  video: unknown;
+}) =>
+  process.env.PLATE_BROWSER_REUSE_PAGE !== '0' &&
+  browserName === 'chromium' &&
+  storageState === undefined &&
+  (trace === 'off' || trace === undefined) &&
+  (video === 'off' || video === undefined) &&
+  screenshot !== 'on' &&
+  !annotations.some(
+    (annotation) =>
+      annotation.type.endsWith('-browser-profile') &&
+      (annotation.description === 'heavy' ||
+        annotation.description === 'serial' ||
+        annotation.description === 'context-heavy')
+  );
+
 /**
- * Playwright's `test` for editor specs. When a test fails or times out and
+ * Playwright's `test` for editor specs. Reuses one warm Chromium renderer per
+ * worker across clean passing tests with matching context options (navigating
+ * through `about:blank` and clearing routes, cookies, storage, and listeners
+ * between tests) so each test gets a fresh document/JS realm without paying
+ * a fresh Chromium renderer boot. When a test fails or times out and
  * `test.fail()` did not expect that outcome, its output folder also holds
  * `editor-state.json`: every editor on every page and frame of every context
  * of the test's browser, read after the test's afterEach hooks and before
@@ -384,10 +627,294 @@ const saveEditorState = async (context: BrowserContext, testInfo: TestInfo) => {
 export const test: TestType<
   PlaywrightTestArgs & PlaywrightTestOptions,
   PlaywrightWorkerArgs & PlaywrightWorkerOptions
-> = base.extend<{ _editorState: void }>({
+> = base.extend<
+  { _editorState: void; _warmContextLease: WarmPageEntry | null },
+  { _warmPagePool: WarmPagePool }
+>({
+  _warmPagePool: [
+    async ({ browserName: _browserName }, provide) => {
+      const pool: WarmPagePool = {
+        entry: null,
+        discard: async () => {
+          const current = pool.entry;
+          pool.entry = null;
+          if (current) {
+            await current.context.close().catch(() => {});
+          }
+        },
+      };
+      try {
+        await provide(pool);
+      } finally {
+        await pool.discard();
+      }
+    },
+    { scope: 'worker' },
+  ],
+  _warmContextLease: async (
+    {
+      _warmPagePool,
+      acceptDownloads,
+      actionTimeout,
+      baseURL,
+      browser,
+      browserName,
+      bypassCSP,
+      colorScheme,
+      contextOptions,
+      deviceScaleFactor,
+      extraHTTPHeaders,
+      geolocation,
+      hasTouch,
+      ignoreHTTPSErrors,
+      isMobile,
+      javaScriptEnabled,
+      locale,
+      navigationTimeout,
+      offline,
+      permissions,
+      screenshot,
+      serviceWorkers,
+      storageState,
+      timezoneId,
+      trace,
+      userAgent,
+      video,
+      viewport,
+    },
+    provide,
+    testInfo
+  ) => {
+    if (
+      !canReuseWarmPage({
+        annotations: testInfo.annotations,
+        browserName,
+        screenshot,
+        storageState,
+        trace,
+        video,
+      })
+    ) {
+      await provide(null);
+      return;
+    }
+
+    const effectiveOptions = buildContextOptions({
+      acceptDownloads,
+      baseURL,
+      bypassCSP,
+      colorScheme,
+      contextOptions,
+      deviceScaleFactor,
+      extraHTTPHeaders,
+      geolocation,
+      hasTouch,
+      ignoreHTTPSErrors,
+      isMobile,
+      javaScriptEnabled,
+      locale,
+      offline,
+      permissions,
+      serviceWorkers,
+      timezoneId,
+      userAgent,
+      viewport,
+    });
+    const key = JSON.stringify({
+      actionTimeout,
+      navigationTimeout,
+      options: effectiveOptions,
+    });
+
+    if (
+      _warmPagePool.entry &&
+      (_warmPagePool.entry.key !== key ||
+        _warmPagePool.entry.tainted ||
+        _warmPagePool.entry.page.isClosed())
+    ) {
+      await _warmPagePool.discard();
+    }
+
+    if (!_warmPagePool.entry) {
+      const context = await browser.newContext(effectiveOptions);
+      if (actionTimeout) context.setDefaultTimeout(actionTimeout);
+      if (navigationTimeout) {
+        context.setDefaultNavigationTimeout(navigationTimeout);
+      }
+      const page = await context.newPage();
+      const entry: WarmPageEntry = {
+        context,
+        contextListeners: snapshotListeners(context),
+        heldKeys: 0,
+        heldMouseButtons: 0,
+        key,
+        page,
+        pageListeners: snapshotListeners(page),
+        tainted: false,
+      };
+      instrumentWarmEntry(entry);
+      _warmPagePool.entry = entry;
+    }
+
+    const { entry } = _warmPagePool;
+    entry.heldKeys = 0;
+    entry.heldMouseButtons = 0;
+    entry.tainted = false;
+
+    try {
+      await provide(entry);
+    } finally {
+      const failed =
+        testInfo.status !== testInfo.expectedStatus &&
+        (testInfo.status === 'failed' || testInfo.status === 'timedOut');
+
+      if (
+        failed &&
+        screenshot === 'only-on-failure' &&
+        !entry.page.isClosed()
+      ) {
+        await entry.page
+          .screenshot({
+            path: testInfo.outputPath('test-failed-1.png'),
+            timeout: 5000,
+          })
+          .catch(() => {});
+      }
+
+      const reusable =
+        !failed &&
+        testInfo.status === 'passed' &&
+        !entry.tainted &&
+        entry.heldKeys === 0 &&
+        entry.heldMouseButtons === 0 &&
+        !entry.page.isClosed() &&
+        entry.context.pages().length === 1;
+
+      if (!reusable) {
+        await _warmPagePool.discard();
+      } else {
+        try {
+          restoreListeners(entry.page, entry.pageListeners);
+          restoreListeners(entry.context, entry.contextListeners);
+          await entry.page.unrouteAll({ behavior: 'ignoreErrors' });
+          clearExampleRouteCache(entry.page);
+          await entry.page
+            .evaluate(() => {
+              try {
+                window.localStorage.clear();
+              } catch {
+                // Opaque origins disallow storage access.
+              }
+              try {
+                window.sessionStorage.clear();
+              } catch {
+                // Opaque origins disallow storage access.
+              }
+            })
+            .catch(() => {});
+          await entry.context.clearCookies();
+          await entry.page.mouse.move(0, 0);
+          await entry.page.goto('about:blank', { waitUntil: 'commit' });
+        } catch {
+          await _warmPagePool.discard();
+        }
+      }
+    }
+  },
+  context: async (
+    {
+      _warmContextLease,
+      acceptDownloads,
+      actionTimeout,
+      baseURL,
+      browser,
+      bypassCSP,
+      colorScheme,
+      contextOptions,
+      deviceScaleFactor,
+      extraHTTPHeaders,
+      geolocation,
+      hasTouch,
+      ignoreHTTPSErrors,
+      isMobile,
+      javaScriptEnabled,
+      locale,
+      navigationTimeout,
+      offline,
+      permissions,
+      screenshot,
+      serviceWorkers,
+      storageState,
+      timezoneId,
+      userAgent,
+      viewport,
+    },
+    provide,
+    testInfo
+  ) => {
+    if (_warmContextLease) {
+      await provide(_warmContextLease.context);
+      return;
+    }
+    const effectiveOptions = buildContextOptions({
+      acceptDownloads,
+      baseURL,
+      bypassCSP,
+      colorScheme,
+      contextOptions,
+      deviceScaleFactor,
+      extraHTTPHeaders,
+      geolocation,
+      hasTouch,
+      ignoreHTTPSErrors,
+      isMobile,
+      javaScriptEnabled,
+      locale,
+      offline,
+      permissions,
+      serviceWorkers,
+      storageState,
+      timezoneId,
+      userAgent,
+      viewport,
+    });
+    const context = await browser.newContext(effectiveOptions);
+    if (actionTimeout) context.setDefaultTimeout(actionTimeout);
+    if (navigationTimeout) {
+      context.setDefaultNavigationTimeout(navigationTimeout);
+    }
+    try {
+      await provide(context);
+    } finally {
+      if (
+        screenshot === 'only-on-failure' &&
+        testInfo.status !== testInfo.expectedStatus &&
+        (testInfo.status === 'failed' || testInfo.status === 'timedOut')
+      ) {
+        const firstPage = context.pages()[0];
+        if (firstPage && !firstPage.isClosed()) {
+          await firstPage
+            .screenshot({
+              path: testInfo.outputPath('test-failed-1.png'),
+              timeout: 5000,
+            })
+            .catch(() => {});
+        }
+      }
+      await context.close().catch(() => {});
+    }
+  },
+  page: async ({ _warmContextLease, context }, provide) => {
+    if (_warmContextLease) {
+      await provide(_warmContextLease.page);
+      return;
+    }
+    const page = await context.newPage();
+    await provide(page);
+  },
   _editorState: [
-    async ({ context }, use, testInfo) => {
-      await use();
+    async ({ context }, provide, testInfo) => {
+      await provide();
 
       if (
         testInfo.status !== testInfo.expectedStatus &&
@@ -407,4 +934,4 @@ export const test: TestType<
 });
 
 /** Playwright's `expect`, exported beside `test` so a spec imports both from here. */
-export { expect } from '@playwright/test';
+export { baseExpect as expect };

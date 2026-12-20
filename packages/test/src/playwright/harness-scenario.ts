@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { BROWSER_HANDLE_KEY } from './constants';
+import { BROWSER_HANDLE_KEY, FAST_POLL_OPTIONS } from './constants';
 import { dropHtml } from './dom-text';
 import { clickTextOffset, mutateTextDOM } from './dom-text-actions';
 import {
@@ -221,15 +221,19 @@ export const createEditorHarnessScenario = ({
             await shell.press('Enter');
             await expect(shell).toHaveCount(0);
             await expect
-              .poll(() =>
-                root.evaluate(
-                  (element: HTMLElement, { key }: { key: string }) => {
-                    const handle = (element as Record<string, any>)[key];
+              .poll(
+                () =>
+                  root.evaluate(
+                    (element: HTMLElement, { key }: { key: string }) => {
+                      const handle = (element as Record<string, any>)[key];
 
-                    return handle?.getSelection ? handle.getSelection() : null;
-                  },
-                  { key: BROWSER_HANDLE_KEY }
-                )
+                      return handle?.getSelection
+                        ? handle.getSelection()
+                        : null;
+                    },
+                    { key: BROWSER_HANDLE_KEY }
+                  ),
+                FAST_POLL_OPTIONS
               )
               .toEqual(step.expectedSelection);
             break;
@@ -254,7 +258,7 @@ export const createEditorHarnessScenario = ({
                 }
 
                 return true;
-              })
+              }, FAST_POLL_OPTIONS)
               .toBe(true);
             break;
           }
@@ -365,8 +369,10 @@ export const createEditorHarnessScenario = ({
           }
           case 'assertModelSelectionExpanded': {
             await expect
-              .poll(async () =>
-                hasExpandedSelection(await getHarness().selection.get())
+              .poll(
+                async () =>
+                  hasExpandedSelection(await getHarness().selection.get()),
+                FAST_POLL_OPTIONS
               )
               .toBe(true);
             break;
@@ -493,7 +499,9 @@ export const createEditorHarnessScenario = ({
             break;
           }
           case 'assertLastCommit': {
-            await expect.poll(() => getHarness().get.lastCommit()).toBeTruthy();
+            await expect
+              .poll(() => getHarness().get.lastCommit(), FAST_POLL_OPTIONS)
+              .toBeTruthy();
             break;
           }
           case 'assertLastCommitIncludesTags': {
@@ -506,7 +514,7 @@ export const createEditorHarnessScenario = ({
                 return step.tags.every((tag) =>
                   lastCommit?.tags?.includes(tag)
                 );
-              })
+              }, FAST_POLL_OPTIONS)
               .toBe(true);
             break;
           }
@@ -518,13 +526,13 @@ export const createEditorHarnessScenario = ({
                 } | null;
 
                 return lastCommit?.tags;
-              })
+              }, FAST_POLL_OPTIONS)
               .toEqual(step.tags);
             break;
           }
           case 'assertModelText': {
             await expect
-              .poll(() => getHarness().get.modelText())
+              .poll(() => getHarness().get.modelText(), FAST_POLL_OPTIONS)
               .toContain(step.text);
             break;
           }
@@ -534,10 +542,12 @@ export const createEditorHarnessScenario = ({
               ((await locator.textContent()) ?? '').replace(/\uFEFF/g, '');
 
             if (step.text !== undefined) {
-              await expect.poll(getText).toBe(step.text);
+              await expect.poll(getText, FAST_POLL_OPTIONS).toBe(step.text);
             }
             if (step.contains !== undefined) {
-              await expect.poll(getText).toContain(step.contains);
+              await expect
+                .poll(getText, FAST_POLL_OPTIONS)
+                .toContain(step.contains);
             }
             break;
           }
@@ -554,13 +564,13 @@ export const createEditorHarnessScenario = ({
           }
           case 'assertSelectionLocation': {
             await expect
-              .poll(() => getHarness().selection.location())
+              .poll(() => getHarness().selection.location(), FAST_POLL_OPTIONS)
               .toMatchObject(step.location);
             break;
           }
           case 'assertSelectedText': {
             await expect
-              .poll(() => getHarness().get.selectedText())
+              .poll(() => getHarness().get.selectedText(), FAST_POLL_OPTIONS)
               .toBe(step.text);
             break;
           }
@@ -769,13 +779,13 @@ export const createEditorHarnessScenario = ({
             await getHarness().type(step.text);
             await assertDOMCaretExpectation(root, step.caretAfterType);
             await expect
-              .poll(() => getHarness().get.modelText())
+              .poll(() => getHarness().get.modelText(), FAST_POLL_OPTIONS)
               .toContain(step.expectedModelTextAfterType);
 
             await undoWithScenarioTransport();
             await assertDOMCaretExpectation(root, step.caretAfterUndo);
             await expect
-              .poll(() => getHarness().get.modelText())
+              .poll(() => getHarness().get.modelText(), FAST_POLL_OPTIONS)
               .toContain(step.expectedModelTextAfterUndo);
             break;
           }
@@ -786,7 +796,7 @@ export const createEditorHarnessScenario = ({
           case 'undo': {
             if (step.expectedModelTextBefore) {
               await expect
-                .poll(() => getHarness().get.modelText())
+                .poll(() => getHarness().get.modelText(), FAST_POLL_OPTIONS)
                 .toContain(step.expectedModelTextBefore);
             }
             await undoWithScenarioTransport();

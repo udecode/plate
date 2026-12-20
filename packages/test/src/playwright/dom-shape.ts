@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 
+import { FAST_POLL_OPTIONS } from './constants';
 import type {
   EditorRoot,
   DOMSelectionLocationSnapshot,
@@ -105,7 +106,7 @@ export const assertRenderedBlockText = async (
       const shape = await getRenderedBlockDOMShape(root, blockIndex);
 
       return shape.textContent;
-    })
+    }, FAST_POLL_OPTIONS)
     .toBe(text);
 };
 
@@ -118,7 +119,7 @@ export const assertNoUnexpectedZeroWidthBreaks = async (
       const shape = await getRenderedBlockDOMShape(root, blockIndex);
 
       return shape.unexpectedZeroWidthBreaks;
-    })
+    }, FAST_POLL_OPTIONS)
     .toEqual([]);
 };
 
@@ -130,7 +131,7 @@ export const assertRenderedDOMShape = async (
   const blockIndex = expected.blockIndex ?? 0;
 
   await expect
-    .poll(() => getRenderedBlockDOMShape(root, blockIndex))
+    .poll(() => getRenderedBlockDOMShape(root, blockIndex), FAST_POLL_OPTIONS)
     .toEqual(
       expect.objectContaining({
         ...(expected.innerText == null
@@ -180,7 +181,7 @@ export const assertRenderedDOMShape = async (
     }
 
     await expect
-      .poll(() => readDOMSelectionLocation(root))
+      .poll(() => readDOMSelectionLocation(root), FAST_POLL_OPTIONS)
       .toMatchObject(expected.domSelectionTarget);
   }
 };

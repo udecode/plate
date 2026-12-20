@@ -1,6 +1,10 @@
 import { expect, type Locator } from '@playwright/test';
 
-import { BROWSER_HANDLE_KEY, READY_TIMEOUT_MS } from './constants';
+import {
+  BROWSER_HANDLE_KEY,
+  FAST_POLL_INTERVALS,
+  READY_TIMEOUT_MS,
+} from './constants';
 import {
   scrollTextPathIntoViewAndCheckMaterialized,
   waitForTextPathMaterialized,
@@ -14,7 +18,6 @@ import {
 import { waitForSelectionSync } from './selection-snapshots';
 import type {
   SelectionPoint,
-  SelectionSnapshot,
   BrowserDOMPathOptions,
   BrowserScenarioStep,
   BrowserTextPathRangeClickOptions,
@@ -621,81 +624,77 @@ export const waitForPendingNativeTextInputRepair = async (
   root: Locator,
   { timeoutMs = READY_TIMEOUT_MS }: { timeoutMs?: number } = {}
 ) => {
-  let actual: {
-    clearSettled: boolean | null;
-    domRaw: {
-      anchorNodeText: string | null;
-      anchorOffset: number;
-      focusNodeText: string | null;
-      focusOffset: number;
-    } | null;
-    domResolved: SelectionSnapshot | null;
-    inputState: unknown;
-    kernelTrace: unknown[];
-    repairTrace: unknown[];
-    model: SelectionSnapshot | null;
-    pendingPath: string | null;
-  } | null = null;
-
   try {
     await expect
       .poll(
-        async () => {
-          actual = await root.evaluate(
+        () =>
+          root.evaluate(
             (element: HTMLElement, { key }: { key: string }) => {
               const handle = (element as Record<string, any>)[key];
-              const clearSettled =
-                handle?.clearSettledPendingNativeTextInputRepair?.() ?? null;
+              handle?.clearSettledPendingNativeTextInputRepair?.();
               const state = handle?.getInputState?.() as
                 | { pendingNativeTextInputRepairPathKey?: string | null }
                 | null
                 | undefined;
-              const kernelTrace = handle?.getKernelTrace?.() ?? [];
-              const innerRoot = element.getRootNode() as Document | ShadowRoot;
-              const selection =
-                'getSelection' in innerRoot ? innerRoot.getSelection() : null;
-
-              return {
-                clearSettled,
-                domRaw:
-                  selection && selection.rangeCount > 0
-                    ? {
-                        anchorNodeText:
-                          selection.anchorNode?.textContent?.replace(
-                            /\uFEFF/g,
-                            ''
-                          ) ?? null,
-                        anchorOffset: selection.anchorOffset,
-                        focusNodeText:
-                          selection.focusNode?.textContent?.replace(
-                            /\uFEFF/g,
-                            ''
-                          ) ?? null,
-                        focusOffset: selection.focusOffset,
-                      }
-                    : null,
-                domResolved: handle?.getDOMSelection?.() ?? null,
-                inputState: state ?? null,
-                kernelTrace: kernelTrace.slice(-8),
-                model: handle?.getSelection?.() ?? null,
-                pendingPath: state?.pendingNativeTextInputRepairPathKey ?? null,
-                repairTrace: kernelTrace
-                  .filter(
-                    (entry: { eventFamily?: unknown }) =>
-                      entry?.eventFamily === 'repair'
-                  )
-                  .slice(-8),
-              };
+              return state?.pendingNativeTextInputRepairPathKey ?? null;
             },
             { key: BROWSER_HANDLE_KEY }
-          );
-
-          return actual.pendingPath;
-        },
-        { timeout: timeoutMs }
+          ),
+        { intervals: FAST_POLL_INTERVALS, timeout: timeoutMs }
       )
       .toBe(null);
   } catch {
+    const actual = await root
+      .evaluate(
+        (element: HTMLElement, { key }: { key: string }) => {
+          const handle = (element as Record<string, any>)[key];
+          const clearSettled =
+            handle?.clearSettledPendingNativeTextInputRepair?.() ?? null;
+          const state = handle?.getInputState?.() as
+            | { pendingNativeTextInputRepairPathKey?: string | null }
+            | null
+            | undefined;
+          const kernelTrace = handle?.getKernelTrace?.() ?? [];
+          const innerRoot = element.getRootNode() as Document | ShadowRoot;
+          const selection =
+            'getSelection' in innerRoot ? innerRoot.getSelection() : null;
+
+          return {
+            clearSettled,
+            domRaw:
+              selection && selection.rangeCount > 0
+                ? {
+                    anchorNodeText:
+                      selection.anchorNode?.textContent?.replace(
+                        /\uFEFF/g,
+                        ''
+                      ) ?? null,
+                    anchorOffset: selection.anchorOffset,
+                    focusNodeText:
+                      selection.focusNode?.textContent?.replace(
+                        /\uFEFF/g,
+                        ''
+                      ) ?? null,
+                    focusOffset: selection.focusOffset,
+                  }
+                : null,
+            domResolved: handle?.getDOMSelection?.() ?? null,
+            inputState: state ?? null,
+            kernelTrace: kernelTrace.slice(-8),
+            model: handle?.getSelection?.() ?? null,
+            pendingPath: state?.pendingNativeTextInputRepairPathKey ?? null,
+            repairTrace: kernelTrace
+              .filter(
+                (entry: { eventFamily?: unknown }) =>
+                  entry?.eventFamily === 'repair'
+              )
+              .slice(-8),
+          };
+        },
+        { key: BROWSER_HANDLE_KEY }
+      )
+      .catch(() => null);
+
     throw new Error(
       `Expected pending native text input repair to settle but received ${JSON.stringify(
         actual

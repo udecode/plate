@@ -1,15 +1,47 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import type { ComponentType } from 'react';
+import { type ComponentType, useEffect, useState } from 'react';
 
 const createPliteExampleLoader = (
   loader: () => Promise<{ default: ComponentType }>
-) =>
-  dynamic(loader, {
-    loading: () => null,
-    ssr: false,
-  }) as ComponentType;
+): ComponentType => {
+  let resolved: ComponentType | null = null;
+  let pending: Promise<ComponentType> | null = null;
+
+  const load = () => {
+    pending ??= loader().then((mod) => {
+      resolved = mod.default;
+      return resolved;
+    });
+    return pending;
+  };
+
+  return function PliteExampleLazy() {
+    const [Component, setComponent] = useState<ComponentType | null>(() => {
+      if (typeof window !== 'undefined' && !resolved) {
+        void load();
+      }
+      return resolved;
+    });
+
+    useEffect(() => {
+      if (resolved) {
+        setComponent(() => resolved);
+        return undefined;
+      }
+      let active = true;
+      void load().then((Loaded) => {
+        if (active) setComponent(() => Loaded);
+      });
+      return () => {
+        active = false;
+      };
+    }, []);
+
+    return Component ? <Component /> : null;
+  };
+};
 
 export const pliteExampleComponents = {
   'authored-changes': createPliteExampleLoader(

@@ -1,6 +1,6 @@
 import { expect, type Locator } from '@playwright/test';
 
-import { BROWSER_HANDLE_KEY } from './constants';
+import { BROWSER_HANDLE_KEY, FAST_POLL_OPTIONS } from './constants';
 import type {
   RangeAnchorAssociation,
   SelectionAnchorHandle,
@@ -160,6 +160,6 @@ export const waitForHandleSelection = async (
   expected: SelectionSnapshot
 ) => {
   await expect
-    .poll(async () => handleSelectionMatches(root, expected))
+    .poll(async () => handleSelectionMatches(root, expected), FAST_POLL_OPTIONS)
     .toBe(true);
 };

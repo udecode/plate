@@ -16,6 +16,7 @@ import {
   writeClipboardHtml,
   writeClipboardText,
 } from './clipboard';
+import { FAST_POLL_INTERVALS } from './constants';
 import {
   commitSyntheticCompositionText,
   composeText,
@@ -142,7 +143,11 @@ const pasteThroughTransport = async ({
               (pasteReachedRoot === null || (await pasteReachedRoot()))
             );
           },
-          { message: `The ${transport} paste did not apply`, timeout: 2000 }
+          {
+            intervals: FAST_POLL_INTERVALS,
+            message: `The ${transport} paste did not apply`,
+            timeout: 2000,
+          }
         )
         .toBe(true);
 

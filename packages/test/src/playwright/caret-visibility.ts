@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 
+import { FAST_POLL_OPTIONS } from './constants';
 import type { EditorRoot, BrowserEditorHarness } from './types';
 
 /** Snapshot used to prove caret visibility inside a scroll container. */
@@ -138,7 +139,7 @@ export const assertCaretVisibleInScrollableParent = async (
         lastSnapshot = await takeCaretVisibilitySnapshot(root);
 
         return lastSnapshot.visible;
-      })
+      }, FAST_POLL_OPTIONS)
       .toBe(true);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -166,7 +167,7 @@ export const assertNoVisibleCaretInRoot = async (root: EditorRoot) => {
           rootContainsActiveElement: lastSnapshot.rootContainsActiveElement,
           visible: lastSnapshot.visible,
         };
-      })
+      }, FAST_POLL_OPTIONS)
       .toEqual({
         rootContainsActiveElement: false,
         visible: false,

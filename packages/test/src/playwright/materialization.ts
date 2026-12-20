@@ -1,6 +1,10 @@
 import { expect, type Locator } from '@playwright/test';
 
-import { BROWSER_HANDLE_KEY, READY_TIMEOUT_MS } from './constants';
+import {
+  BROWSER_HANDLE_KEY,
+  FAST_POLL_INTERVALS,
+  READY_TIMEOUT_MS,
+} from './constants';
 import type { BrowserDOMPathOptions } from './types';
 
 export const scrollTextPathIntoViewAndCheckMaterialized = async (
@@ -51,6 +55,7 @@ export const waitForTextPathMaterialized = async (
     .poll(
       () => scrollTextPathIntoViewAndCheckMaterialized(root, path, options),
       {
+        intervals: FAST_POLL_INTERVALS,
         timeout: options.timeoutMs ?? READY_TIMEOUT_MS,
       }
     )

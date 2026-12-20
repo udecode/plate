@@ -1,6 +1,6 @@
 import { expect, type Locator } from '@playwright/test';
 
-import { BROWSER_HANDLE_KEY } from './constants';
+import { BROWSER_HANDLE_KEY, FAST_POLL_INTERVALS } from './constants';
 import { waitForSelectionSync } from './selection-snapshots';
 import type { EditorRoot, SelectionSnapshot } from './types';
 
@@ -16,7 +16,13 @@ export const hasSelectionHandle = async (root: EditorRoot) =>
 export const waitForSelectionHandle = async (root: Locator, timeout = 2000) => {
   try {
     await root.waitFor();
-    await expect.poll(() => hasSelectionHandle(root), { timeout }).toBe(true);
+    if (await hasSelectionHandle(root)) return true;
+    await expect
+      .poll(() => hasSelectionHandle(root), {
+        intervals: FAST_POLL_INTERVALS,
+        timeout,
+      })
+      .toBe(true);
     return true;
   } catch {
     return false;
@@ -45,42 +51,38 @@ export const waitForHandleFocus = async (root: Locator, timeout = 2000) => {
           },
           { key: BROWSER_HANDLE_KEY }
         ),
-      { timeout }
+      { intervals: FAST_POLL_INTERVALS, timeout }
     )
     .toBe(true);
 };
 
 export const waitForSelectionRange = async (root: Locator) => {
   await expect
-    .poll(() =>
-      root.evaluate((element: HTMLElement) => {
-        const rootNode = element.getRootNode() as Document | ShadowRoot;
-        const rootSelection =
-          'getSelection' in rootNode
-            ? rootNode.getSelection()
-            : element.ownerDocument.getSelection();
-        const documentSelection = element.ownerDocument.getSelection();
-        const isInsideRoot = (selection: Selection | null) =>
-          !!selection?.rangeCount &&
-          !!selection.anchorNode &&
-          !!selection.focusNode &&
-          element.contains(selection.anchorNode) &&
-          element.contains(selection.focusNode);
+    .poll(
+      () =>
+        root.evaluate((element: HTMLElement) => {
+          const rootNode = element.getRootNode() as Document | ShadowRoot;
+          const rootSelection =
+            'getSelection' in rootNode
+              ? rootNode.getSelection()
+              : element.ownerDocument.getSelection();
+          const documentSelection = element.ownerDocument.getSelection();
+          const isInsideRoot = (selection: Selection | null) =>
+            !!selection?.rangeCount &&
+            !!selection.anchorNode &&
+            !!selection.focusNode &&
+            element.contains(selection.anchorNode) &&
+            element.contains(selection.focusNode);
 
-        return isInsideRoot(rootSelection) || isInsideRoot(documentSelection);
-      })
+          return isInsideRoot(rootSelection) || isInsideRoot(documentSelection);
+        }),
+      { intervals: FAST_POLL_INTERVALS }
     )
     .toBe(true);
-  await root.page().evaluate(
+  await root.evaluate(
     () =>
       new Promise<void>((resolve) => {
-        requestAnimationFrame(() => {
-          setTimeout(() => {
-            requestAnimationFrame(() => {
-              resolve();
-            });
-          }, 0);
-        });
+        requestAnimationFrame(() => resolve());
       })
   );
 };

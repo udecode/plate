@@ -4,6 +4,7 @@ import {
   assertCaretVisibleInScrollableParent,
   assertNoVisibleCaretInRoot,
 } from './caret-visibility';
+import { FAST_POLL_OPTIONS as FAST_POLL } from './constants';
 import { takeDisplayedSelectionSnapshotForRoot } from './displayed-selection';
 import {
   assertNoUnexpectedZeroWidthBreaks,
@@ -42,30 +43,31 @@ export const createEditorAssertions = (
     expectedHtml: string,
     options: HtmlNormalizationOptions = {}
   ) => {
+    const expected = await normalizeHtml(root, expectedHtml, options);
     await expect
       .poll(async () => {
         const actual = await root.evaluate((el: HTMLElement) => el.innerHTML);
 
         return {
           actual: await normalizeHtml(root, actual, options),
-          expected: await normalizeHtml(root, expectedHtml, options),
+          expected,
         };
-      })
+      }, FAST_POLL)
       .toEqual({
-        actual: await normalizeHtml(root, expectedHtml, options),
-        expected: await normalizeHtml(root, expectedHtml, options),
+        actual: expected,
+        expected,
       });
   };
 
   return {
     modelBlockText: async (index: number, text: string | null) => {
-      await expect.poll(() => get.modelBlockText(index)).toBe(text);
+      await expect.poll(() => get.modelBlockText(index), FAST_POLL).toBe(text);
     },
     modelBlockTexts: async (texts: string[]) => {
-      await expect.poll(() => get.modelBlockTexts()).toEqual(texts);
+      await expect.poll(() => get.modelBlockTexts(), FAST_POLL).toEqual(texts);
     },
     blockTexts: async (texts: string[]) => {
-      await expect.poll(() => getBlockTexts(root)).toEqual(texts);
+      await expect.poll(() => getBlockTexts(root), FAST_POLL).toEqual(texts);
     },
     html: async (
       expectedHtml: string,
@@ -75,7 +77,7 @@ export const createEditorAssertions = (
     },
     htmlContains: async (expectedFragment: string) => {
       await expect
-        .poll(() => root.evaluate((el: HTMLElement) => el.innerHTML))
+        .poll(() => root.evaluate((el: HTMLElement) => el.innerHTML), FAST_POLL)
         .toContain(expectedFragment);
     },
     htmlEquals,
@@ -85,15 +87,17 @@ export const createEditorAssertions = (
           const snapshot = await getFocusOwnerSnapshot(root);
 
           return snapshot.kind;
-        })
+        }, FAST_POLL)
         .toBe(expected);
     },
     kernelTrace: async (expected: BrowserKernelTraceExpectation) => {
       await expect
-        .poll(async () =>
-          Boolean(
-            findBrowserKernelTraceEntry(await get.kernelTrace(), expected)
-          )
+        .poll(
+          async () =>
+            Boolean(
+              findBrowserKernelTraceEntry(await get.kernelTrace(), expected)
+            ),
+          FAST_POLL
         )
         .toBe(true);
     },
@@ -111,7 +115,7 @@ export const createEditorAssertions = (
           const snapshot = await takeDisplayedSelectionSnapshotForRoot(root);
 
           return snapshot.doubleHighlighted;
-        })
+        }, FAST_POLL)
         .toBe(false);
     },
     caretVisibleInScrollableParent: async () => {
@@ -130,7 +134,7 @@ export const createEditorAssertions = (
       expected: Partial<DOMSelectionLocationSnapshot>
     ) => {
       await expect
-        .poll(() => takeDOMSelectionLocationSnapshotForRoot(root))
+        .poll(() => takeDOMSelectionLocationSnapshotForRoot(root), FAST_POLL)
         .toMatchObject(expected);
     },
     noUnexpectedZeroWidthBreaks: async (blockIndex = 0) => {
@@ -140,7 +144,9 @@ export const createEditorAssertions = (
       expected: PlaceholderShape,
       selector = '[data-editor-zero-width]'
     ) => {
-      await expect.poll(() => get.placeholderShape(selector)).toEqual(expected);
+      await expect
+        .poll(() => get.placeholderShape(selector), FAST_POLL)
+        .toEqual(expected);
     },
     renderedBlockText: async (blockIndex: number, text: string) => {
       await assertRenderedBlockText(root, blockIndex, text);

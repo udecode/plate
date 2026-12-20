@@ -33,7 +33,7 @@ import { waitForTextPathMaterialized } from './materialization';
 import { waitForReady } from './ready';
 import {
   hasDOMSelectionInRoot,
-  hasUsableKeyboardFocus,
+  readRootInteractionState,
   supportsRootScopedSelection,
 } from './root-focus';
 import {
@@ -136,9 +136,37 @@ export const createEditorHarness = (
     get,
     selection: {
       select: async (selection: SelectionSnapshot) => {
-        const selectedWithHandle =
-          (await waitForSelectionHandle(root)) &&
-          (await setSelectionWithHandle(root, selection));
+        const fastSelect = await root
+          .evaluate(
+            (
+              element: HTMLElement,
+              {
+                key,
+                nextSelection,
+              }: { key: string; nextSelection: SelectionSnapshot }
+            ) => {
+              const handle = (element as Record<string, any>)[key];
+              const rootNode = element.getRootNode() as Document | ShadowRoot;
+              const supportsRootScoped =
+                !(rootNode instanceof ShadowRoot) ||
+                typeof (rootNode as { getSelection?: unknown }).getSelection ===
+                  'function';
+
+              if (!handle?.selectRange) {
+                return { selected: false, supportsRootScoped };
+              }
+
+              handle.selectRange(nextSelection);
+              return { selected: true, supportsRootScoped };
+            },
+            { key: BROWSER_HANDLE_KEY, nextSelection: selection }
+          )
+          .catch(() => null);
+
+        const selectedWithHandle = fastSelect?.selected
+          ? true
+          : (await waitForSelectionHandle(root)) &&
+            (await setSelectionWithHandle(root, selection));
 
         if (!selectedWithHandle) {
           await setSelection(root, selection);
@@ -160,7 +188,11 @@ export const createEditorHarness = (
         if (selectedWithHandle) {
           await waitForHandleSelection(root, selection);
 
-          if (await supportsRootScopedSelection(root)) {
+          const supportsRootScoped =
+            fastSelect?.supportsRootScoped ??
+            (await supportsRootScopedSelection(root));
+
+          if (supportsRootScoped) {
             try {
               await setDOMSelection(root, selection);
               await root.evaluate((element: HTMLElement) => {
@@ -355,9 +387,38 @@ export const createEditorHarness = (
           { key: BROWSER_HANDLE_KEY }
         );
 
-      const selectionBeforeFocus = await readHandleSelection();
-      const focusedWithHandle =
-        (await waitForSelectionHandle(root)) && (await focusWithHandle(root));
+      const fastFocus = await root
+        .evaluate(
+          (element: HTMLElement, { key }: { key: string }) => {
+            const handle = (element as Record<string, any>)[key];
+            const selectionBeforeFocus = handle?.getSelection
+              ? handle.getSelection()
+              : null;
+
+            if (!handle?.selectRange || !handle?.focus) {
+              return {
+                focused: false,
+                selectionBeforeFocus,
+              };
+            }
+
+            handle.focus();
+            return {
+              focused: true,
+              selectionBeforeFocus,
+            };
+          },
+          { key: BROWSER_HANDLE_KEY }
+        )
+        .catch(() => null);
+
+      const selectionBeforeFocus =
+        fastFocus !== null
+          ? fastFocus.selectionBeforeFocus
+          : await readHandleSelection();
+      const focusedWithHandle = fastFocus?.focused
+        ? true
+        : (await waitForSelectionHandle(root)) && (await focusWithHandle(root));
 
       if (focusedWithHandle) {
         const handleFocusSucceeded = await waitForHandleFocus(root).then(
@@ -389,41 +450,41 @@ export const createEditorHarness = (
     },
     click: async () => {
       await root.click();
-      await page.waitForTimeout(0);
 
-      if (!(await hasUsableKeyboardFocus(root))) {
+      const state = await readRootInteractionState(root);
+
+      if (!state.hasUsableKeyboardFocus) {
         await harness.focus();
         return;
       }
 
-      if (await hasDOMSelectionInRoot(root)) {
+      if (state.hasDOMSelection) {
         await waitForSelectionSync(root).catch(async () => {
           await harness.focus();
         });
       }
     },
     type: async (text: string) => {
-      if (
-        !(await hasDOMSelectionInRoot(root)) ||
-        !(await hasUsableKeyboardFocus(root))
-      ) {
+      const state = await readRootInteractionState(root);
+
+      if (!state.hasDOMSelection || !state.hasUsableKeyboardFocus) {
         await harness.focus();
       }
       await page.keyboard.type(text);
     },
     press: async (key: string) => {
-      if (
-        !(await hasDOMSelectionInRoot(root)) ||
-        !(await hasUsableKeyboardFocus(root))
-      ) {
+      let state = await readRootInteractionState(root);
+
+      if (!state.hasDOMSelection || !state.hasUsableKeyboardFocus) {
         await harness.focus();
+        state = await readRootInteractionState(root);
       }
 
       const syntheticShortcut = parseSyntheticShortcut(key, process.platform);
       const shouldUseSemanticKeyTransport =
         !syntheticShortcut &&
-        !(await hasDOMSelectionInRoot(root)) &&
-        (await waitForSelectionHandle(root));
+        !state.hasDOMSelection &&
+        (state.hasSelectionHandle || (await waitForSelectionHandle(root)));
       const semanticKey = shouldUseSemanticKeyTransport
         ? parsePlainSyntheticKey(key)
         : null;
