@@ -8,10 +8,9 @@ import {
   MessageSquareTextIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { createEditorView } from 'platejs';
+import { createEditorView, NodeApi } from 'platejs';
 import type { EditorAgentAccess } from 'platejs/ai';
 import { useEditorAgent } from 'platejs/ai/react';
-import { useAuthoredGroups } from 'platejs/authored/react';
 import {
   BoldPlugin,
   CodePlugin,
@@ -19,6 +18,7 @@ import {
   EditorRoot,
   ItalicPlugin,
   UnderlinePlugin,
+  useCreateEditor,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -64,7 +64,7 @@ import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-to
 import { aiUser } from '@/registry/components/editor/use-chat';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
-import { AI_VALUE_RESULTS, aiValue } from './values/ai-value';
+import { aiValue } from './values/ai-value';
 
 const AI_DEMO_USERS = {
   local: { id: 'local', name: 'You' },
@@ -130,51 +130,75 @@ const AI_DEMO_PLUGINS = [
 
 function createSeededAIValue() {
   const seedEditor = createEditor({
-    plugins: AI_DEMO_PLUGINS,
     initialValue: aiValue,
-  });
-  const claim = 'dropped by half';
-  const from = AI_VALUE_RESULTS.indexOf(claim);
-
-  // Fixed change ids render identically on the server and client and group
-  // into one replacement edit with both delete and insert marks.
-  const aiView = createEditorView(seedEditor, { authorId: aiUser.id });
-  const reason = 'Use 48% October figure';
-
-  aiView.update((tx) => {
-    tx.history.skip();
-    tx.authored.propose({
-      changeId: 'ai-results-metric-delete',
-      data: { reason },
-    });
-    tx.text.delete({
-      at: {
-        anchor: { offset: from, path: [3, 0] },
-        focus: { offset: from + claim.length, path: [3, 0] },
-      },
-    });
-  });
-  aiView.update((tx) => {
-    tx.history.skip();
-    tx.authored.propose({
-      changeId: 'ai-results-metric-insert',
-      data: { reason },
-    });
-    // The proposed deletion splits the leaf, so [3, 1] is the struck claim.
-    tx.text.insert('fell 48% in October', {
-      at: { offset: claim.length, path: [3, 1] },
-    });
-  });
-
-  return seedEditor.read.value();
-}
-
-function createAIDemoEditor() {
-  return createEditor({
     plugins: AI_DEMO_PLUGINS,
-    initialValue: createSeededAIValue(),
   });
+  try {
+    const claim = 'dropped by half';
+    const blocks = seedEditor.read.value().children;
+    const blockIndex = blocks.findIndex((block) =>
+      NodeApi.string(block).includes(claim)
+    );
+    if (blockIndex === -1) return seedEditor.read.value();
+
+    const blockText = NodeApi.string(blocks[blockIndex]);
+    const from = blockText.indexOf(claim);
+    if (from === -1) return seedEditor.read.value();
+
+    // Fixed change ids render identically on the server and client and group
+    // into one replacement edit with both delete and insert marks.
+    const aiView = createEditorView(seedEditor, { authorId: aiUser.id });
+    const reason = 'Use 48% October figure';
+
+    aiView.update((tx) => {
+      tx.history.skip();
+      tx.authored.propose({
+        changeId: 'ai-results-metric-delete',
+        data: { reason },
+      });
+      tx.text.delete({
+        at: {
+          anchor: { offset: from, path: [blockIndex, 0] },
+          focus: { offset: from + claim.length, path: [blockIndex, 0] },
+        },
+      });
+    });
+
+    const updatedBlock = seedEditor.read.value().children[blockIndex];
+    const leafIndex =
+      updatedBlock &&
+      'children' in updatedBlock &&
+      Array.isArray(updatedBlock.children)
+        ? updatedBlock.children.findIndex(
+            (leaf) => NodeApi.string(leaf) === claim
+          )
+        : -1;
+
+    if (leafIndex !== -1) {
+      aiView.update((tx) => {
+        tx.history.skip();
+        tx.authored.propose({
+          changeId: 'ai-results-metric-insert',
+          data: { reason },
+        });
+        tx.text.insert('fell 48% in October', {
+          at: { offset: claim.length, path: [blockIndex, leafIndex] },
+        });
+      });
+    }
+
+    return seedEditor.read.value();
+  } finally {
+    seedEditor.destroy();
+  }
 }
+
+const AI_DEMO_MARK_BUTTONS = [
+  { icon: <BoldIcon />, plugin: BoldPlugin, tooltip: 'Bold' },
+  { icon: <ItalicIcon />, plugin: ItalicPlugin, tooltip: 'Italic' },
+  { icon: <UnderlineIcon />, plugin: UnderlinePlugin, tooltip: 'Underline' },
+  { icon: <Code2Icon />, plugin: CodePlugin, tooltip: 'Code' },
+] as const;
 
 function AIDemoToolbar({
   chatOpen,
@@ -186,7 +210,7 @@ function AIDemoToolbar({
   const chatLabel = chatOpen ? 'Hide agent chat' : 'Open agent chat';
 
   return (
-    <FixedToolbar className="h-11 rounded-none [&_[data-slot=fixed-toolbar-overflow]]:ms-0">
+    <FixedToolbar className="h-11 rounded-none">
       <ToolbarGroup>
         <UndoToolbarButton />
         <RedoToolbarButton />
@@ -199,18 +223,11 @@ function AIDemoToolbar({
         <TurnIntoToolbarButton />
       </ToolbarGroup>
       <ToolbarGroup>
-        <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold">
-          <BoldIcon />
-        </MarkToolbarButton>
-        <MarkToolbarButton plugin={ItalicPlugin} tooltip="Italic">
-          <ItalicIcon />
-        </MarkToolbarButton>
-        <MarkToolbarButton plugin={UnderlinePlugin} tooltip="Underline">
-          <UnderlineIcon />
-        </MarkToolbarButton>
-        <MarkToolbarButton plugin={CodePlugin} tooltip="Code">
-          <Code2Icon />
-        </MarkToolbarButton>
+        {AI_DEMO_MARK_BUTTONS.map(({ icon, plugin, tooltip }) => (
+          <MarkToolbarButton key={tooltip} plugin={plugin} tooltip={tooltip}>
+            {icon}
+          </MarkToolbarButton>
+        ))}
       </ToolbarGroup>
       <ToolbarGroup>
         <NumberedListToolbarButton />
@@ -223,7 +240,8 @@ function AIDemoToolbar({
         <AllCommentsButton />
         <ModeToolbarButton />
       </ToolbarGroup>
-      <div className="order-last ms-auto me-1 flex shrink-0 items-center">
+      <div className="in-data-[overflow=true]/fixed-toolbar:hidden grow" />
+      <div className="order-last me-1 flex shrink-0 items-center">
         <ToolbarButton
           aria-expanded={chatOpen}
           aria-label={chatLabel}
@@ -255,7 +273,6 @@ function AIDemoWorkspace({
   onChatOpenChange: (open: boolean) => void;
 }) {
   const editableRef = React.useRef<HTMLDivElement>(null);
-  const pendingSuggestionCount = useAuthoredGroups().length;
   const agent = useEditorAgent({
     access,
     authorId: aiUser.id,
@@ -266,33 +283,14 @@ function AIDemoWorkspace({
 
   return (
     <div className="relative flex h-[650px] min-w-0">
-      <EditorFrame className="h-full min-w-0 grow max-sm:[&_div:has(>[data-discussion-block-trigger])]:hidden">
+      <EditorFrame className="h-full min-w-0 grow">
         <AIDemoToolbar
           chatOpen={chatOpen}
           onChatOpenChange={onChatOpenChange}
         />
-        <SuggestionReviewBar
-          className={[
-            'flex-nowrap! max-sm:min-h-10 max-sm:px-4! max-sm:py-1',
-            'sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))]! sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]!',
-            'max-md:[&_button]:h-7 max-md:[&_button]:min-h-0 max-md:[&_button]:min-w-7',
-            '[&_.sr-only]:not-sr-only! [&_[aria-label^="Accept"]]:px-2! [&_[aria-label^="Reject"]]:px-2!',
-            '[&_[data-slot=suggestion-review-more]]:hidden',
-            '[&>div:first-child>span:first-child]:hidden',
-            pendingSuggestionCount <= 1 ? '[&>div:first-child]:hidden' : '',
-            '[&_[data-slot=suggestion-review-meta]>span:nth-child(2)]:hidden!',
-            '[&_[data-slot=suggestion-review-meta]>span:has([data-slot=suggestion-review-reason])]:block!',
-            '[&_[data-slot=suggestion-review-reason]]:block!',
-          ]
-            .filter(Boolean)
-            .join(' ')}
-          showViewToggle={false}
-        />
+        <SuggestionReviewBar align="editor" compact showViewToggle={false} />
         <EditorContainer>
-          <Editor
-            ref={editableRef}
-            className="max-sm:[&_:is(th,td)]:whitespace-nowrap [&_[data-table-scroll]]:pt-3 [&_[data-table-scroll]]:pb-2 max-sm:[&_div:has(>[data-slot=callout-body])]:pe-0! max-sm:[&_table]:table-auto!"
-          />
+          <Editor ref={editableRef} />
           <AiCaret agent={chatOpen ? agent : null} editableRef={editableRef} />
         </EditorContainer>
       </EditorFrame>
@@ -315,7 +313,11 @@ function AIDemoWorkspace({
 }
 
 export default function AIDemo() {
-  const [editor] = React.useState(createAIDemoEditor);
+  const initialValue = React.useMemo(() => createSeededAIValue(), []);
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: AI_DEMO_PLUGINS,
+  });
   const [chatOpen, setChatOpen] = React.useState(false);
   const browserWebMCPEnabled = React.useSyncExternalStore(
     subscribeNoop,
@@ -333,7 +335,7 @@ export default function AIDemo() {
 
   return (
     <UserDirectoryProvider initialUsers={AI_DEMO_USERS}>
-      <EditorRoot editor={editor} authored={{ intent: 'edit' }}>
+      <EditorRoot authored={{ intent: 'edit' }} editor={editor}>
         <AIDemoWorkspace
           access={access}
           browserWebMCPEnabled={browserWebMCPEnabled}

@@ -47,6 +47,16 @@ const demoUsers = {
   reviewer: { id: 'reviewer', name: 'Firm Reviewer' },
 };
 
+const PLAYBOOK_PLUGINS = [
+  ...BasicNodesKit,
+  ...TableKit,
+  ...ListKit,
+  ...FieldKit,
+  ...SuggestionKit,
+  ...DiscussionKit,
+  ...PlaybookKit,
+];
+
 function renderTemplateIcon(id: PlaybookTemplateId, className: string) {
   if (id === 'nda-review') {
     return <ScrollTextIcon aria-hidden="true" className={className} />;
@@ -157,17 +167,13 @@ function PlaybookWorkbench({
   preset: PlaybookSectorPreset;
 }) {
   const [panelOpen, setPanelOpen] = React.useState(true);
+  const initialValue = React.useMemo(
+    () => structuredClone(preset.value),
+    [preset]
+  );
   const editor = useCreateEditor({
-    initialValue: structuredClone(preset.value),
-    plugins: [
-      ...BasicNodesKit,
-      ...TableKit,
-      ...ListKit,
-      ...FieldKit,
-      ...SuggestionKit,
-      ...DiscussionKit,
-      ...PlaybookKit,
-    ],
+    initialValue,
+    plugins: PLAYBOOK_PLUGINS,
     userId: 'reviewer',
   });
 

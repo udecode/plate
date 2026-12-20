@@ -11,8 +11,10 @@ import {
   FileText,
   GitBranch,
   Layers,
+  ListChecks,
   Lock,
   MessageSquareText,
+  Pencil,
   Redo2,
   RefreshCw,
   Search,
@@ -26,6 +28,7 @@ import {
   type Decoration,
   type DecorationSource,
   defineLens,
+  type Editor as CoreEditor,
   type EditorDocumentValue,
   HistoryPlugin,
   type PluginReference,
@@ -104,8 +107,10 @@ export interface BranchInboxDocSnapshot {
   readonly cloudSafePrivate?: boolean;
   readonly docId: string;
   readonly headDigest?: string;
+  readonly liveRevision?: string;
   readonly locked?: boolean;
   readonly lockedBlockIds?: readonly string[];
+  readonly parentChanged?: boolean;
   readonly path: string;
   readonly readOnly?: boolean;
   /** Summary a created document lands with. */
@@ -134,6 +139,48 @@ export type RebaseApprovedResult =
 
 export type BranchInboxViewMode = 'diff' | 'multibuffer';
 
+export type BranchInboxDecisionDisposition =
+  | 'accepted'
+  | 'merged'
+  | 'pending'
+  | 'rejected';
+
+export type BranchInboxDecisionDrift = 'branch-head' | 'live-base' | null;
+
+export interface BranchInboxDecisionEvidenceContext {
+  readonly blockedFiles: readonly BranchInboxFileEntry[];
+  readonly comments: readonly BranchReviewComment[];
+  readonly decision: BranchInboxDecision;
+  readonly disposition: BranchInboxDecisionDisposition;
+  readonly drift: BranchInboxDecisionDrift;
+  readonly editOpen: boolean;
+  readonly onCloseEdit: () => void;
+  readonly onUpdateDoc: (
+    docId: string,
+    next: EditorDocumentValue,
+    options?: Readonly<{ notice?: string; rePin?: boolean }>
+  ) => void;
+  readonly snapshotsById: ReadonlyMap<string, BranchInboxDocSnapshot>;
+  readonly statusesById: ReadonlyMap<string, BranchInboxDecisionDisposition>;
+}
+
+export interface BranchInboxDecision {
+  readonly agent: string;
+  readonly docIds: readonly string[];
+  readonly editable?: boolean;
+  readonly evidenceIcon?: React.ReactNode;
+  readonly evidenceLabel: string;
+  readonly human: string;
+  readonly id: string;
+  readonly primaryPath: string;
+  readonly rank: number;
+  readonly rankingReason: string;
+  readonly renderEvidence: (
+    context: BranchInboxDecisionEvidenceContext
+  ) => React.ReactNode;
+  readonly title: string;
+}
+
 export interface WorkspaceBranchInboxProps {
   branchId: string;
   /** Trailing toolbar content, such as a start-over button. */
@@ -141,6 +188,8 @@ export interface WorkspaceBranchInboxProps {
   branchTitle?: string;
   className?: string;
   currentUserId?: string;
+  /** Optional ranked agent decision queue unified with the branch file state machine. */
+  decisions?: readonly BranchInboxDecision[];
   defaultComments?: readonly BranchReviewComment[];
   defaultPanel?: InboxPanel | null;
   defaultRefactorQuery?: Partial<WorkspaceRefactorQuery>;
@@ -161,7 +210,11 @@ export interface WorkspaceBranchInboxProps {
   onRebase?: (
     files: readonly BranchInboxFileEntry[]
   ) => Promise<RebaseApprovedResult> | RebaseApprovedResult;
+  /** Called when a decision with live-base drift clicks Refresh diff to rebase onto live. */
+  onRefreshDecision?: (decision: BranchInboxDecision) => void;
   onStageRefactor?: (plan: WorkspaceRefactorPlan) => void;
+  /** Optional host action beside the decision revision badge (e.g. simulating a live edit). */
+  onTriggerDecisionDrift?: (decisionId: string) => string | null | undefined;
 }
 
 export interface CreateBranchInboxMultiBufferOptions {
@@ -258,9 +311,24 @@ const isPrivateDoc = (
   file?.cloudSafePrivate === true ||
   file?.violationCode === 'cloud-safe-private';
 
+const canonicalizeValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonicalizeValue);
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      const prop = (value as Record<string, unknown>)[key];
+      if (prop !== undefined) out[key] = canonicalizeValue(prop);
+    }
+    return out;
+  }
+  return value;
+};
+
 /** Stable canonical digest of a document's content, used to pin reviews. */
 export function digestBranchDocument(doc: EditorDocumentValue | null): string {
-  return doc ? canonicalDocumentDigest(doc) : 'none';
+  return doc
+    ? canonicalDocumentDigest(canonicalizeValue(doc) as EditorDocumentValue)
+    : 'none';
 }
 
 const readProperty = (
@@ -309,32 +377,43 @@ export function readBranchInboxSnapshots({
       before: null,
       changeKind: 'created',
       headDigest: digestBranchDocument(after),
+      liveRevision: 'none',
+      parentChanged: false,
       summary: summary ?? undefined,
     });
   }
   for (const docId of diff.deleted) {
     const before = liveValue(docId);
     if (!before) continue;
+    const baseRevision = digestBranchDocument(before);
     snapshots.push({
       ...describe(docId, workspace.doc(docId).summary()),
       after: null,
-      baseRevision: digestBranchDocument(before),
+      baseRevision,
       before,
       changeKind: 'deleted',
       headDigest: 'deleted',
+      liveRevision: baseRevision,
+      parentChanged: false,
     });
   }
   for (const [docId, docDiff] of diff.modified) {
     if (docDiff.empty) continue;
+    const liveRevision = digestBranchDocument(liveValue(docId));
     const headDigest = digestBranchDocument(docDiff.head);
-    if (digestBranchDocument(liveValue(docId)) === headDigest) continue;
+    if (liveRevision === headDigest) continue;
+    const baseDigest = digestBranchDocument(docDiff.base);
     snapshots.push({
       ...describe(docId, workspace.doc(docId).summary()),
       after: docDiff.head,
-      baseRevision: digestBranchDocument(docDiff.base),
+      baseRevision: docDiff.parentChanged
+        ? `${baseDigest}:${liveRevision}`
+        : baseDigest,
       before: docDiff.base,
       changeKind: 'modified',
       headDigest,
+      liveRevision,
+      parentChanged: docDiff.parentChanged,
     });
   }
   return snapshots.sort((a, b) => a.path.localeCompare(b.path));
@@ -515,6 +594,48 @@ export async function executeSelectiveBranchMerge({
 }
 
 /**
+ * Rebases `branch` onto the current live `workspace` while preserving modified
+ * heads, created docs, and deleted docs. Destroys the replaced branch.
+ */
+export function rebaseBranchOntoLive<TEditor extends CoreEditor = CoreEditor>({
+  branch,
+  createdSummaries = {},
+  workspace,
+}: Readonly<{
+  branch: WorkspaceBranch<TEditor>;
+  createdSummaries?: Readonly<Record<string, DocSummaryInput>>;
+  workspace: Workspace<TEditor>;
+}>): WorkspaceBranch<TEditor> {
+  const prevDiff = branch.diff();
+  const modifiedHeads = new Map<DocId, EditorDocumentValue>();
+  for (const [docId, docDiff] of prevDiff.modified) {
+    modifiedHeads.set(docId, docDiff.head);
+  }
+  const createdDocs = prevDiff.created.map((docId) => ({
+    doc: branch.doc(docId).read.value(),
+    docId,
+  }));
+  const deletedDocIds = [...prevDiff.deleted];
+  branch.destroy();
+
+  const nextBranch = createWorkspaceBranch(workspace);
+  for (const [docId, head] of modifiedHeads) {
+    nextBranch.doc(docId).update.value.replace(head);
+  }
+  for (const { doc, docId } of createdDocs) {
+    nextBranch.create({
+      id: docId,
+      initialValue: doc,
+      summary: createdSummaries[docId],
+    });
+  }
+  for (const docId of deletedDocIds) {
+    nextBranch.delete(docId);
+  }
+  return nextBranch;
+}
+
+/**
  * Rebases `sourceBranch` onto the live workspace. Conflicts on rejected,
  * pending or blocked docs resolve to the live version; a conflict on an
  * approved doc stops the rebase so a person decides it.
@@ -592,7 +713,7 @@ const diffBranchBlocks = (
   const extraLocked = lockedBlockIds ? new Set(lockedBlockIds) : undefined;
 
   for (const block of beforeChildren) {
-    const serialized = JSON.stringify(block);
+    const serialized = JSON.stringify(canonicalizeValue(block));
     remaining.set(serialized, (remaining.get(serialized) ?? 0) + 1);
     const id = blockIdOf(block);
     if (id) beforeById.set(id, serialized);
@@ -605,7 +726,7 @@ const diffBranchBlocks = (
 
   for (let index = 0; index < afterChildren.length; index += 1) {
     const block = afterChildren[index];
-    const serialized = JSON.stringify(block);
+    const serialized = JSON.stringify(canonicalizeValue(block));
     const id = blockIdOf(block);
     const count = remaining.get(serialized) ?? 0;
 
@@ -1903,12 +2024,436 @@ function BranchMultiBufferSurface({
   );
 }
 
+type DecisionFilter = 'all' | 'decided' | 'needs-you';
+
+interface DecisionPin {
+  readonly headDigest: string;
+  readonly liveRevision: string;
+}
+
+interface DecisionHistoryEntry {
+  readonly decisionId: string;
+  readonly nextStatus: 'accepted' | 'pending' | 'rejected';
+  readonly pinKey: string;
+  readonly previousDispositions: Readonly<
+    Record<string, Exclude<BranchFileDisposition, 'blocked'>>
+  >;
+}
+
+interface ComputedDecisionItem {
+  readonly decision: BranchInboxDecision;
+  readonly disposition: BranchInboxDecisionDisposition;
+  readonly drift: BranchInboxDecisionDrift;
+  readonly pinKey: string;
+  readonly revision: DecisionPin & {
+    readonly activeDocCount: number;
+    readonly parentChanged: boolean;
+  };
+}
+
+const EMPTY_DECISIONS: readonly BranchInboxDecision[] = [];
+
+const computeDecisionRevision = (
+  decision: BranchInboxDecision,
+  snapshotById: ReadonlyMap<string, BranchInboxDocSnapshot>
+): DecisionPin & {
+  readonly activeDocCount: number;
+  readonly parentChanged: boolean;
+} => {
+  let activeDocCount = 0;
+  let parentChanged = false;
+  const liveParts: string[] = [];
+  const headParts: string[] = [];
+
+  for (const docId of decision.docIds) {
+    const snap = snapshotById.get(docId);
+    if (!snap) continue;
+    activeDocCount += 1;
+    if (snap.parentChanged) parentChanged = true;
+    liveParts.push(
+      `${docId}:${snap.liveRevision ?? snap.baseRevision ?? digestBranchDocument(snap.before)}`
+    );
+    headParts.push(
+      `${docId}:${snap.headDigest ?? digestBranchDocument(snap.after)}`
+    );
+  }
+
+  return {
+    activeDocCount,
+    headDigest: headParts.join('|'),
+    liveRevision: liveParts.join('|'),
+    parentChanged,
+  };
+};
+
+const createInitialDecisionPins = (
+  decisions: readonly BranchInboxDecision[],
+  snapshots: readonly BranchInboxDocSnapshot[]
+): Readonly<Record<string, DecisionPin>> => {
+  const byId = new Map(snapshots.map((snap) => [snap.docId, snap]));
+  const pins: Record<string, DecisionPin> = {};
+  for (const decision of decisions) {
+    const rev = computeDecisionRevision(decision, byId);
+    pins[decision.id] = {
+      headDigest: rev.headDigest,
+      liveRevision: rev.liveRevision,
+    };
+  }
+  return pins;
+};
+
+const isDecisionNeedsYou = (item: ComputedDecisionItem) =>
+  item.disposition === 'pending';
+
+const isDecisionDecided = (item: ComputedDecisionItem) =>
+  item.disposition !== 'pending';
+
+const shortRevisionHash = (value: string) => {
+  const segment = value.split(':')[1] ?? value;
+  return segment.slice(0, 6);
+};
+
+const DECISION_BADGE: Record<
+  BranchInboxDecisionDisposition | 'stale',
+  Readonly<{ className: string; label: string }>
+> = {
+  accepted: {
+    className: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
+    label: 'Accepted',
+  },
+  merged: {
+    className: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
+    label: 'Merged',
+  },
+  pending: { className: 'bg-primary/10 text-primary', label: 'Pending' },
+  rejected: {
+    className: 'bg-muted text-muted-foreground line-through',
+    label: 'Rejected',
+  },
+  stale: {
+    className: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+    label: 'Stale',
+  },
+};
+
+const applyDocDispositions = (
+  files: readonly BranchInboxFileEntry[],
+  updates: Readonly<Record<string, Exclude<BranchFileDisposition, 'blocked'>>>,
+  pinChecked = false
+): readonly BranchInboxFileEntry[] => {
+  let next = files;
+  for (const [docId, disposition] of Object.entries(updates)) {
+    const target = next.find((file) => file.docId === docId);
+    if (!target || target.disposition === 'blocked') continue;
+    next = applyFileDisposition(
+      next,
+      docId,
+      disposition,
+      pinChecked
+        ? { baseRevision: target.baseRevision, headDigest: target.headDigest }
+        : undefined
+    );
+  }
+  return next;
+};
+
+const toDocDispositionMap = (
+  docIds: readonly string[],
+  disposition: Exclude<BranchFileDisposition, 'blocked'>
+): Record<string, Exclude<BranchFileDisposition, 'blocked'>> =>
+  Object.fromEntries(docIds.map((id) => [id, disposition]));
+
+function DecisionStatusBadge({
+  disposition,
+  isStale,
+}: {
+  disposition: BranchInboxDecisionDisposition;
+  isStale: boolean;
+}) {
+  const state = isStale ? 'stale' : disposition;
+  const badge = DECISION_BADGE[state];
+  return (
+    <span
+      className={cn(
+        'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
+        badge.className
+      )}
+      data-slot="decision-status-badge"
+      data-state={state}
+    >
+      {badge.label}
+    </span>
+  );
+}
+
+export interface BranchDecisionMetricRow {
+  readonly after: string;
+  readonly before: string;
+  readonly delta: string;
+  readonly field: string;
+  readonly source: string;
+}
+
+const EMPTY_FILES: readonly BranchInboxFileEntry[] = [];
+
+export function BranchDecisionTableEvidence({
+  blockedFiles = EMPTY_FILES,
+  comments = EMPTY_COMMENTS,
+  rows,
+}: {
+  blockedFiles?: readonly BranchInboxFileEntry[];
+  comments?: readonly BranchReviewComment[];
+  rows: readonly BranchDecisionMetricRow[];
+}) {
+  return (
+    <div className="flex flex-col gap-3" data-slot="decision-evidence-table">
+      <div className="overflow-x-auto rounded-lg border border-border">
+        <table className="w-full min-w-[320px] border-collapse text-left text-xs">
+          <thead className="border-b border-border bg-muted/50 text-muted-foreground">
+            <tr>
+              <th className="px-3 py-2 font-medium">Metric</th>
+              <th className="px-3 py-2 font-medium">Live</th>
+              <th className="px-3 py-2 font-medium">Proposed</th>
+              <th className="px-3 py-2 text-right font-medium">Delta</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.map((row) => (
+              <tr key={row.field}>
+                <td className="px-3 py-2">
+                  <div className="font-medium text-foreground">{row.field}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {row.source}
+                  </div>
+                </td>
+                <td className="px-3 py-2 font-mono text-muted-foreground tabular-nums line-through">
+                  {row.before}
+                </td>
+                <td className="bg-emerald-500/8 px-3 py-2 font-mono font-medium text-emerald-700 tabular-nums dark:text-emerald-400">
+                  {row.after}
+                </td>
+                <td className="px-3 py-2 text-right font-mono font-medium text-foreground tabular-nums">
+                  {row.delta}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {(comments.length > 0 || blockedFiles.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {comments.map((comment) => (
+            <span
+              className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/8 px-2 py-1 text-amber-800 dark:text-amber-300"
+              key={comment.id}
+            >
+              {comment.authorId} requested: {comment.body}
+            </span>
+          ))}
+          {blockedFiles.map((file) => (
+            <span
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-1"
+              key={file.docId}
+            >
+              <Lock className="size-3 shrink-0" />
+              {file.path} fenced out
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BranchDecisionRedlineEvidence({
+  after,
+  before,
+  lockedBlockIds,
+  note,
+  plugins,
+}: {
+  after: EditorDocumentValue;
+  before: EditorDocumentValue;
+  lockedBlockIds?: readonly string[];
+  note?: BranchReviewComment;
+  plugins?: readonly PluginReference[];
+}) {
+  const integrity = inspectLockedBlockIntegrity(before, after, lockedBlockIds);
+  const lockedLabel = lockedBlockIds?.join(', ');
+
+  return (
+    <div
+      className="flex flex-col gap-2.5"
+      data-slot="decision-evidence-redline"
+    >
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span
+          className={cn(
+            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium',
+            integrity.ok
+              ? 'border-emerald-500/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-400'
+              : 'border-destructive/30 bg-destructive/10 text-destructive'
+          )}
+        >
+          <Lock className="size-3 shrink-0" />
+          {integrity.ok
+            ? `Locked clause intact${lockedLabel ? ` (${lockedLabel})` : ''}`
+            : 'Locked clause changed'}
+        </span>
+        {note && (
+          <span className="text-muted-foreground">
+            {note.authorId}: {note.body}
+          </span>
+        )}
+      </div>
+      <div className="overflow-hidden rounded-lg border border-border bg-background">
+        <DocumentDiff
+          after={after}
+          afterLabel="Proposed"
+          before={before}
+          beforeLabel="Live"
+          className="max-h-[260px] overflow-y-auto p-3"
+          key={`${digestBranchDocument(before)}:${digestBranchDocument(after)}`}
+          plugins={plugins}
+        />
+      </div>
+    </div>
+  );
+}
+
+export interface BranchDecisionRolloutStep {
+  readonly detail: string;
+  readonly label: string;
+  readonly state: string;
+}
+
+export interface BranchDecisionRolloutMetric {
+  readonly label: string;
+  readonly value: string;
+}
+
+export function BranchDecisionRolloutEvidence({
+  draftLabel = 'Release announcement draft',
+  editOpen,
+  metrics,
+  noteText,
+  onCancelEdit,
+  onSaveDraft,
+  steps,
+}: {
+  draftLabel?: string;
+  editOpen: boolean;
+  metrics: readonly BranchDecisionRolloutMetric[];
+  noteText: string;
+  onCancelEdit: () => void;
+  onSaveDraft: (nextText: string) => void;
+  steps: readonly BranchDecisionRolloutStep[];
+}) {
+  const [draft, setDraft] = React.useState(noteText);
+  const [seenNote, setSeenNote] = React.useState(noteText);
+  if (seenNote !== noteText) {
+    setSeenNote(noteText);
+    setDraft(noteText);
+  }
+
+  return (
+    <div
+      className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3"
+      data-slot="decision-evidence-rollout"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold tracking-tight text-foreground">
+          Review the plan
+        </span>
+        <span className="rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground">
+          {steps.length} steps
+        </span>
+      </div>
+      <ol className="flex flex-col gap-2">
+        {steps.map((step, index) => (
+          <li
+            className="flex items-start gap-2.5 rounded-md border border-border bg-background px-2.5 py-2 text-xs"
+            key={step.detail}
+          >
+            <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs font-semibold text-foreground">
+              {index + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="font-medium text-foreground">{step.label}</div>
+              <div className="text-xs text-muted-foreground">{step.detail}</div>
+            </div>
+            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+              {step.state}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {metrics.map((metric) => (
+          <div
+            className="rounded-md border border-border bg-background px-2.5 py-2"
+            key={metric.label}
+          >
+            <div className="text-xs text-muted-foreground">{metric.label}</div>
+            <div className="text-xs font-medium text-foreground tabular-nums">
+              {metric.value}
+            </div>
+          </div>
+        ))}
+      </div>
+      {editOpen ? (
+        <div className="flex flex-col gap-2 rounded-md border border-primary/30 bg-background p-2.5">
+          <label
+            className="text-xs font-medium text-foreground"
+            htmlFor="rollout-note-editor"
+          >
+            {draftLabel}
+          </label>
+          <textarea
+            className="min-h-16 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            id="rollout-note-editor"
+            onChange={(event) => setDraft(event.target.value)}
+            value={draft}
+          />
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              onClick={() => {
+                setDraft(noteText);
+                onCancelEdit();
+              }}
+              size="xs"
+              variant="ghost"
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={!draft.trim()}
+              onClick={() => onSaveDraft(draft.trim())}
+              size="xs"
+            >
+              Save draft
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-md border border-border bg-background px-2.5 py-2 text-xs">
+          <div className="mb-0.5 text-xs font-medium text-muted-foreground">
+            Release note copy
+          </div>
+          <p className="text-foreground">{noteText}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function WorkspaceBranchInbox({
   actions,
   branchId,
   branchTitle,
   className,
   currentUserId = 'reviewer',
+  decisions = EMPTY_DECISIONS,
   defaultComments = EMPTY_COMMENTS,
   defaultPanel = null,
   defaultRefactorQuery,
@@ -1921,7 +2466,9 @@ export function WorkspaceBranchInbox({
   onEditDocs,
   onMerge,
   onRebase,
+  onRefreshDecision,
   onStageRefactor,
+  onTriggerDecisionDrift,
 }: WorkspaceBranchInboxProps) {
   const evaluation = React.useMemo(
     () => evaluateBranchWriteSet(snapshots.map(toInboxEntry), policy),
@@ -1933,6 +2480,56 @@ export function WorkspaceBranchInbox({
     setSeenEvaluation(evaluation);
     setFiles(reconcileBranchFilePins(files, evaluation.files));
   }
+
+  const [decisionPins, setDecisionPins] = React.useState(() =>
+    createInitialDecisionPins(decisions, snapshots)
+  );
+  const [pendingRepinIds, setPendingRepinIds] = React.useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const [landedSnapshotsById, setLandedSnapshotsById] = React.useState<
+    ReadonlyMap<string, BranchInboxDocSnapshot>
+  >(() => new Map());
+  const [seenSnapshots, setSeenSnapshots] = React.useState(snapshots);
+  if (seenSnapshots !== snapshots) {
+    setSeenSnapshots(snapshots);
+    if (pendingRepinIds.size > 0 && decisions.length > 0) {
+      const byId = new Map(snapshots.map((snap) => [snap.docId, snap]));
+      let pinsChanged = false;
+      const nextPins: Record<string, DecisionPin> = { ...decisionPins };
+      const remaining = new Set(pendingRepinIds);
+      for (const decision of decisions) {
+        if (!remaining.has(decision.id)) continue;
+        const rev = computeDecisionRevision(decision, byId);
+        if (!rev.parentChanged || rev.activeDocCount === 0) {
+          nextPins[decision.id] = {
+            headDigest: rev.headDigest,
+            liveRevision: rev.liveRevision,
+          };
+          remaining.delete(decision.id);
+          pinsChanged = true;
+        }
+      }
+      if (pinsChanged) {
+        setDecisionPins(nextPins);
+        setPendingRepinIds(remaining);
+      }
+    }
+  }
+
+  const [selectedDecisionId, setSelectedDecisionId] = React.useState<
+    string | null
+  >(() => decisions[0]?.id ?? null);
+  const [decisionFilter, setDecisionFilter] =
+    React.useState<DecisionFilter>('all');
+  const [decisionHistory, setDecisionHistory] = React.useState<
+    readonly DecisionHistoryEntry[]
+  >([]);
+  const [decisionNotice, setDecisionNotice] =
+    React.useState<InboxNotice | null>(null);
+  const [editingDecisionId, setEditingDecisionId] = React.useState<
+    string | null
+  >(null);
 
   const [comments, setComments] = React.useState(defaultComments);
   const [filter, setFilter] = React.useState<InboxFilter>('all');
@@ -2160,11 +2757,53 @@ export function WorkspaceBranchInbox({
       });
     }
   };
-  const merge = async () => {
+  const recordMergedSnapshots = (
+    mergedDocIds: readonly string[],
+    preMergeSnapshots: readonly BranchInboxDocSnapshot[]
+  ) => {
+    if (mergedDocIds.length === 0) return;
+    const mergedSet = new Set(mergedDocIds);
+    setLandedSnapshotsById((prev) => {
+      const next = new Map(prev);
+      for (const snap of preMergeSnapshots) {
+        if (mergedSet.has(snap.docId)) next.set(snap.docId, snap);
+      }
+      return next;
+    });
+    if (decisions.length > 0) {
+      const mergedDecisionIds = new Set(
+        decisions
+          .filter((d) => d.docIds.some((id) => mergedSet.has(id)))
+          .map((d) => d.id)
+      );
+      if (mergedDecisionIds.size > 0) {
+        setDecisionHistory((prev) =>
+          prev.filter((entry) => !mergedDecisionIds.has(entry.decisionId))
+        );
+      }
+    }
+  };
+
+  const runMerge = async (
+    mergeFiles: readonly BranchInboxFileEntry[],
+    onResult: (result: SelectiveBranchMergeResult) => void
+  ) => {
     if (!onMerge) return;
+    const preMergeSnapshots = snapshots;
     setBusy(true);
     try {
-      const result = await onMerge(files);
+      const result = await onMerge(mergeFiles);
+      if (result.status === 'merged') {
+        recordMergedSnapshots(result.mergedDocIds, preMergeSnapshots);
+      }
+      onResult(result);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const merge = () =>
+    runMerge(files, (result) => {
       if (result.status === 'merged') {
         setNotice({
           message: `Merged ${result.mergedDocIds.length} approved ${result.mergedDocIds.length === 1 ? 'doc' : 'docs'} in one commit.`,
@@ -2182,13 +2821,13 @@ export function WorkspaceBranchInbox({
           tone: 'error',
         });
       }
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   const rebase = async () => {
     if (!onRebase) return;
     const result = await onRebase(files);
+    if (result.status === 'rebased') {
+      session.undoManager.clear();
+    }
     setNotice(
       result.status === 'rebased'
         ? {
@@ -2197,6 +2836,377 @@ export function WorkspaceBranchInbox({
           }
         : { message: result.message, tone: 'error' }
     );
+  };
+
+  const snapshotById = React.useMemo(
+    () => new Map(snapshots.map((snap) => [snap.docId, snap])),
+    [snapshots]
+  );
+  const evidenceSnapshotsById = React.useMemo(() => {
+    const merged = new Map(landedSnapshotsById);
+    for (const snap of snapshots) {
+      merged.set(snap.docId, snap);
+    }
+    return merged;
+  }, [landedSnapshotsById, snapshots]);
+  const fileById = React.useMemo(
+    () => new Map(files.map((file) => [file.docId, file])),
+    [files]
+  );
+  const blockedFiles = React.useMemo(
+    () => files.filter((file) => file.disposition === 'blocked'),
+    [files]
+  );
+
+  const decisionItems: readonly ComputedDecisionItem[] = React.useMemo(
+    () =>
+      decisions.map((decision) => {
+        const revision = computeDecisionRevision(decision, snapshotById);
+        const pin = decisionPins[decision.id];
+        const pinKey = `${revision.liveRevision}##${revision.headDigest}`;
+
+        if (revision.activeDocCount === 0) {
+          return {
+            decision,
+            disposition: 'merged',
+            drift: null,
+            pinKey,
+            revision,
+          };
+        }
+
+        let drift: BranchInboxDecisionDrift = null;
+        if (
+          revision.parentChanged ||
+          (pin && revision.liveRevision !== pin.liveRevision)
+        ) {
+          drift = 'live-base';
+        } else if (pin && revision.headDigest !== pin.headDigest) {
+          drift = 'branch-head';
+        }
+
+        const activeFiles = decision.docIds
+          .map((docId) => fileById.get(docId))
+          .filter((entry): entry is BranchInboxFileEntry => Boolean(entry));
+
+        let disposition: BranchInboxDecisionDisposition;
+        if (drift !== null) {
+          disposition = 'pending';
+        } else if (
+          activeFiles.some((file) => file.disposition === 'rejected')
+        ) {
+          disposition = 'rejected';
+        } else if (
+          activeFiles.length > 0 &&
+          activeFiles.every((file) => file.disposition === 'approved')
+        ) {
+          disposition = 'accepted';
+        } else {
+          disposition = 'pending';
+        }
+
+        return {
+          decision,
+          disposition,
+          drift,
+          pinKey,
+          revision,
+        };
+      }),
+    [decisionPins, decisions, fileById, snapshotById]
+  );
+
+  const decisionItemById = React.useMemo(
+    () => new Map(decisionItems.map((item) => [item.decision.id, item])),
+    [decisionItems]
+  );
+  const decisionStatusesById = React.useMemo(
+    () =>
+      new Map(
+        decisionItems.map((item) => [item.decision.id, item.disposition])
+      ),
+    [decisionItems]
+  );
+
+  const decisionCounts = {
+    accepted: decisionItems.filter((item) => item.disposition === 'accepted')
+      .length,
+    decided: decisionItems.filter(isDecisionDecided).length,
+    merged: decisionItems.filter((item) => item.disposition === 'merged')
+      .length,
+    pending: decisionItems.filter(isDecisionNeedsYou).length,
+    rejected: decisionItems.filter((item) => item.disposition === 'rejected')
+      .length,
+  };
+
+  const visibleDecisionItems = decisionItems.filter((item) => {
+    if (decisionFilter === 'needs-you') return isDecisionNeedsYou(item);
+    if (decisionFilter === 'decided') return isDecisionDecided(item);
+    return true;
+  });
+
+  const activeDecisionItem =
+    (selectedDecisionId
+      ? decisionItemById.get(selectedDecisionId)
+      : undefined) ??
+    decisionItems[0] ??
+    null;
+
+  const decideDecision = (
+    decisionId: string,
+    nextStatus: 'accepted' | 'pending' | 'rejected'
+  ) => {
+    const item = decisionItemById.get(decisionId);
+    if (!item || item.disposition === 'merged') return;
+    if (nextStatus === 'accepted' && item.drift !== null) {
+      setDecisionNotice({
+        message:
+          'Stale revision detected. Refresh the diff before approving this decision.',
+        tone: 'error',
+      });
+      return;
+    }
+
+    const activeFiles = item.decision.docIds
+      .map((docId) => fileById.get(docId))
+      .filter((entry): entry is BranchInboxFileEntry => Boolean(entry));
+    if (
+      nextStatus === 'accepted' &&
+      activeFiles.some((file) => file.disposition === 'blocked')
+    ) {
+      setDecisionNotice({
+        message: 'Blocked files in this decision cannot be approved.',
+        tone: 'error',
+      });
+      return;
+    }
+
+    if (item.disposition === nextStatus && item.drift === null) return;
+
+    const previousDispositions: Record<
+      string,
+      Exclude<BranchFileDisposition, 'blocked'>
+    > = {};
+    for (const file of activeFiles) {
+      if (file.disposition !== 'blocked') {
+        previousDispositions[file.docId] = file.disposition;
+      }
+    }
+
+    const fileDisposition: Exclude<BranchFileDisposition, 'blocked'> =
+      nextStatus === 'accepted'
+        ? 'approved'
+        : nextStatus === 'rejected'
+          ? 'rejected'
+          : 'pending';
+
+    setFiles((prev) =>
+      applyDocDispositions(
+        prev,
+        toDocDispositionMap(item.decision.docIds, fileDisposition),
+        true
+      )
+    );
+    setDecisionHistory((prev) => [
+      ...prev,
+      {
+        decisionId,
+        nextStatus,
+        pinKey: item.pinKey,
+        previousDispositions,
+      },
+    ]);
+    setDecisionNotice({
+      message:
+        nextStatus === 'accepted'
+          ? `Accepted "${item.decision.title}".`
+          : nextStatus === 'rejected'
+            ? `Rejected "${item.decision.title}".`
+            : `Restored "${item.decision.title}" to pending.`,
+      tone: 'success',
+    });
+  };
+
+  const undoDecision = (decisionId?: string) => {
+    const targetEntry = decisionId
+      ? [...decisionHistory]
+          .reverse()
+          .find((entry) => entry.decisionId === decisionId)
+      : decisionHistory.at(-1);
+
+    if (!targetEntry) {
+      if (decisionId) {
+        const item = decisionItemById.get(decisionId);
+        if (
+          item &&
+          item.disposition !== 'pending' &&
+          item.disposition !== 'merged'
+        ) {
+          setFiles((prev) =>
+            applyDocDispositions(
+              prev,
+              toDocDispositionMap(item.decision.docIds, 'pending')
+            )
+          );
+          setDecisionNotice({
+            message: `Undid decision on "${item.decision.title}".`,
+            tone: 'success',
+          });
+        }
+      }
+      return;
+    }
+
+    const idx = decisionHistory.lastIndexOf(targetEntry);
+    const item = decisionItemById.get(targetEntry.decisionId);
+    if (!item || item.disposition === 'merged') {
+      setDecisionHistory((prev) => prev.filter((_, index) => index !== idx));
+      return;
+    }
+
+    const restoresApproval = Object.values(
+      targetEntry.previousDispositions
+    ).includes('approved');
+    if (
+      restoresApproval &&
+      (item.drift !== null || targetEntry.pinKey !== item.pinKey)
+    ) {
+      setDecisionHistory((prev) =>
+        prev.filter((entry) => entry.decisionId !== targetEntry.decisionId)
+      );
+      setFiles((prev) =>
+        applyDocDispositions(
+          prev,
+          toDocDispositionMap(item.decision.docIds, 'pending')
+        )
+      );
+      setDecisionNotice({
+        message:
+          'Revision changed since that decision. Refresh the diff before approving.',
+        tone: 'error',
+      });
+      return;
+    }
+
+    setFiles((prev) =>
+      applyDocDispositions(prev, targetEntry.previousDispositions, true)
+    );
+    setDecisionHistory((prev) => prev.filter((_, index) => index !== idx));
+    setDecisionNotice({
+      message: `Undid ${targetEntry.nextStatus} on "${item.decision.title}".`,
+      tone: 'success',
+    });
+  };
+
+  const refreshDecision = (decisionId: string) => {
+    const item = decisionItemById.get(decisionId);
+    if (!item || item.disposition === 'merged') return;
+
+    setFiles((prev) =>
+      applyDocDispositions(
+        prev,
+        toDocDispositionMap(item.decision.docIds, 'pending')
+      )
+    );
+    setDecisionHistory((prev) =>
+      prev.filter((entry) => entry.decisionId !== decisionId)
+    );
+
+    if (item.revision.parentChanged && onRefreshDecision) {
+      session.undoManager.clear();
+      setPendingRepinIds((prev) => {
+        const next = new Set(prev);
+        next.add(decisionId);
+        return next;
+      });
+      onRefreshDecision(item.decision);
+    } else {
+      setDecisionPins((prev) => ({
+        ...prev,
+        [decisionId]: {
+          headDigest: item.revision.headDigest,
+          liveRevision: item.revision.liveRevision,
+        },
+      }));
+    }
+
+    setDecisionNotice({
+      message: `Refreshed "${item.decision.title}" to latest revision. Ready to review.`,
+      tone: 'success',
+    });
+  };
+
+  const triggerDecisionDrift = (decisionId: string) => {
+    if (!onTriggerDecisionDrift) return;
+    const message = onTriggerDecisionDrift(decisionId);
+    if (typeof message === 'string' && message.length > 0) {
+      setDecisionNotice({ message, tone: 'error' });
+    }
+  };
+
+  const applyAcceptedDecisions = () => {
+    const accepted = decisionItems.filter(
+      (item) => item.disposition === 'accepted'
+    );
+    if (accepted.length === 0) {
+      setDecisionNotice({
+        message: 'Accept at least one fresh decision first.',
+        tone: 'error',
+      });
+      return;
+    }
+
+    const acceptedDocIds = new Set(
+      accepted.flatMap((item) => item.decision.docIds)
+    );
+    const mergeFiles = files.map((file) =>
+      file.disposition === 'approved' && !acceptedDocIds.has(file.docId)
+        ? { ...file, disposition: 'pending' as const }
+        : file
+    );
+
+    void runMerge(mergeFiles, (result) => {
+      if (result.status === 'merged') {
+        setDecisionNotice({
+          message: `Applied ${accepted.length} accepted ${accepted.length === 1 ? 'decision' : 'decisions'} (${result.mergedDocIds.length} ${result.mergedDocIds.length === 1 ? 'doc' : 'docs'} merged).`,
+          tone: 'success',
+        });
+      } else if (result.status === 'empty') {
+        setDecisionNotice({
+          message: 'Selected decisions are already merged.',
+          tone: 'success',
+        });
+      } else {
+        setDecisionNotice({ message: result.message, tone: 'error' });
+      }
+    });
+  };
+
+  const updateDecisionDoc = (
+    decisionId: string,
+    docId: string,
+    nextDoc: EditorDocumentValue,
+    options?: Readonly<{ notice?: string; rePin?: boolean }>
+  ) => {
+    const currentSnap = snapshotById.get(docId);
+    const changed =
+      !currentSnap || digestBranchDocument(nextDoc) !== currentSnap.headDigest;
+    if (options?.rePin && changed) {
+      setPendingRepinIds((prev) => {
+        const next = new Set(prev);
+        next.add(decisionId);
+        return next;
+      });
+    }
+    setFiles((prev) => applyFileDisposition(prev, docId, 'pending'));
+    setDecisionHistory((prev) =>
+      prev.filter((entry) => entry.decisionId !== decisionId)
+    );
+    onEditDocs?.({ [docId]: nextDoc });
+    setEditingDecisionId(null);
+    if (options?.notice) {
+      setDecisionNotice({ message: options.notice, tone: 'success' });
+    }
   };
   const handleStageRefactor =
     onEditDocs || onStageRefactor
@@ -2228,7 +3238,7 @@ export function WorkspaceBranchInbox({
   const showSingleDiff =
     viewMode === 'diff' || selected?.changeKind === 'deleted';
 
-  return (
+  const inboxCard = (
     <div
       className={cn(
         'flex min-h-[560px] w-full flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-xs',
@@ -2549,6 +3559,354 @@ export function WorkspaceBranchInbox({
           )}
         </main>
       </div>
+    </div>
+  );
+
+  if (!activeDecisionItem) {
+    return inboxCard;
+  }
+
+  const activeDecision = activeDecisionItem.decision;
+  const activeDrift = activeDecisionItem.drift;
+  const activeStatus = activeDecisionItem.disposition;
+  const activeRevision = activeDecisionItem.revision;
+
+  return (
+    <div className="flex w-full flex-col gap-4">
+      <section
+        aria-label="Visual agent decision inbox"
+        className="flex shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-xs"
+        data-slot="agent-decision-inbox"
+      >
+        <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <ListChecks className="size-4 shrink-0 text-muted-foreground" />
+            <h2 className="text-sm font-semibold">Agent decision inbox</h2>
+            <span
+              className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums"
+              data-slot="decision-counts"
+            >
+              {decisionCounts.pending} pending · {decisionCounts.accepted}{' '}
+              accepted · {decisionCounts.rejected} rejected
+              {decisionCounts.merged > 0
+                ? ` · ${decisionCounts.merged} merged`
+                : ''}
+            </span>
+          </div>
+
+          <div
+            aria-label="Decision queue filter"
+            className="flex items-center gap-1"
+            role="tablist"
+          >
+            {(
+              [
+                ['all', `All (${decisionItems.length})`],
+                ['needs-you', `Needs you (${decisionCounts.pending})`],
+                ['decided', `Decided (${decisionCounts.decided})`],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                aria-selected={decisionFilter === value}
+                className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground aria-selected:bg-accent aria-selected:font-medium aria-selected:text-foreground"
+                key={value}
+                onClick={() => setDecisionFilter(value)}
+                role="tab"
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <Button
+              aria-label="Undo last decision"
+              data-slot="decision-undo-last"
+              disabled={decisionHistory.length === 0}
+              onClick={() => undoDecision()}
+              size="sm"
+              variant="outline"
+            >
+              <Undo2 />
+              Undo
+            </Button>
+            <Button
+              data-slot="decision-apply-accepted"
+              disabled={busy || decisionCounts.accepted === 0 || !onMerge}
+              onClick={applyAcceptedDecisions}
+              size="sm"
+            >
+              <GitBranch />
+              Apply accepted ({decisionCounts.accepted})
+            </Button>
+          </div>
+        </header>
+
+        {decisionNotice && (
+          <div
+            aria-live="polite"
+            className={cn(
+              'flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs',
+              decisionNotice.tone === 'success'
+                ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
+            )}
+            data-slot="decision-inbox-notice"
+            role="status"
+          >
+            <span className="min-w-0 flex-1">{decisionNotice.message}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
+          <ul
+            aria-label="Ranked pending decisions"
+            className="flex flex-col divide-y divide-border border-b border-border lg:border-r lg:border-b-0"
+            data-slot="decision-queue"
+          >
+            {visibleDecisionItems.map((item) => {
+              const isStale = item.drift !== null;
+              const isSelected = activeDecision.id === item.decision.id;
+
+              return (
+                <li key={item.decision.id}>
+                  <button
+                    aria-current={isSelected ? 'true' : undefined}
+                    className={cn(
+                      'flex w-full flex-col gap-1.5 px-3 py-2.5 text-left transition-colors hover:bg-accent/50',
+                      isSelected && 'bg-accent/70'
+                    )}
+                    data-decision-id={item.decision.id}
+                    data-slot="decision-queue-item"
+                    data-state={isStale ? 'stale' : item.disposition}
+                    onClick={() => {
+                      setSelectedDecisionId(item.decision.id);
+                      if (editingDecisionId !== item.decision.id) {
+                        setEditingDecisionId(null);
+                      }
+                    }}
+                    type="button"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm bg-muted font-mono text-xs font-semibold text-foreground">
+                        #{item.decision.rank}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                        {item.decision.title}
+                      </span>
+                      <DecisionStatusBadge
+                        disposition={item.disposition}
+                        isStale={isStale}
+                      />
+                    </div>
+                    <p
+                      className="line-clamp-1 text-xs text-muted-foreground"
+                      data-slot="decision-ranking-reason"
+                    >
+                      {item.decision.rankingReason}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 font-mono text-foreground"
+                        data-slot="decision-attribution"
+                      >
+                        {item.decision.agent} via {item.decision.human}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-muted-foreground">
+                        {item.decision.evidenceIcon}
+                        {item.decision.evidenceLabel}
+                      </span>
+                    </div>
+                  </button>
+                </li>
+              );
+            })}
+            {visibleDecisionItems.length === 0 && (
+              <li className="px-3 py-6 text-center text-xs text-muted-foreground">
+                No decisions in this filter.
+              </li>
+            )}
+          </ul>
+
+          <div
+            className="flex min-w-0 flex-col justify-between"
+            data-decision-id={activeDecision.id}
+            data-slot="decision-stage"
+          >
+            <div className="flex flex-col gap-3 p-3 sm:p-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs font-semibold">
+                      #{activeDecision.rank}
+                    </span>
+                    <h3 className="text-sm font-semibold text-foreground">
+                      {activeDecision.title}
+                    </h3>
+                    <span
+                      className="inline-flex items-center rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-foreground"
+                      data-slot="decision-stage-attribution"
+                    >
+                      {activeDecision.agent} via {activeDecision.human}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {activeDecision.rankingReason}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={cn(
+                      'rounded-md border px-2 py-0.5 font-mono text-xs',
+                      activeDrift
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                        : activeStatus === 'merged'
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                          : 'border-border bg-muted/40 text-muted-foreground'
+                    )}
+                    data-slot="decision-revision-badge"
+                    data-stale={activeDrift ? 'true' : 'false'}
+                  >
+                    {activeDrift
+                      ? 'Stale revision'
+                      : activeStatus === 'merged'
+                        ? 'Merged'
+                        : `rev ${shortRevisionHash(activeRevision.headDigest)}`}
+                  </span>
+                  {onTriggerDecisionDrift && activeStatus !== 'merged' && (
+                    <Button
+                      aria-label={`Pull live edit on ${activeDecision.title}`}
+                      data-slot="decision-trigger-drift"
+                      onClick={() => triggerDecisionDrift(activeDecision.id)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      <RefreshCw />
+                      Pull live edit
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {activeDrift && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+                  data-slot="decision-drift-banner"
+                  role="alert"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <TriangleAlert className="size-4 shrink-0" />
+                    <span>
+                      {activeDrift === 'live-base'
+                        ? 'Live base revision moved since this decision opened. Approval is blocked until you refresh.'
+                        : 'Branch draft changed since this decision opened. Approval is blocked until you refresh.'}
+                    </span>
+                  </div>
+                  <Button
+                    data-slot="decision-refresh-revision"
+                    onClick={() => refreshDecision(activeDecision.id)}
+                    size="xs"
+                    variant="outline"
+                  >
+                    <RefreshCw />
+                    Refresh diff
+                  </Button>
+                </div>
+              )}
+
+              {activeDecision.renderEvidence({
+                blockedFiles,
+                comments,
+                decision: activeDecision,
+                disposition: activeStatus,
+                drift: activeDrift,
+                editOpen: editingDecisionId === activeDecision.id,
+                onCloseEdit: () => setEditingDecisionId(null),
+                onUpdateDoc: (docId, nextDoc, options) =>
+                  updateDecisionDoc(activeDecision.id, docId, nextDoc, options),
+                snapshotsById: evidenceSnapshotsById,
+                statusesById: decisionStatusesById,
+              })}
+            </div>
+
+            <footer
+              className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-3 py-2.5 sm:px-4"
+              data-slot="decision-footer"
+            >
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                {activeDecision.editable && activeStatus !== 'merged' ? (
+                  <Button
+                    data-slot="decision-edit-plan"
+                    onClick={() =>
+                      setEditingDecisionId((current) =>
+                        current === activeDecision.id ? null : activeDecision.id
+                      )
+                    }
+                    size="sm"
+                    variant="outline"
+                  >
+                    <Pencil />
+                    Edit
+                  </Button>
+                ) : (
+                  <MiddleTruncate className="max-w-[200px] font-mono text-xs text-muted-foreground">
+                    {activeDecision.primaryPath}
+                  </MiddleTruncate>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeStatus !== 'pending' &&
+                  activeStatus !== 'merged' &&
+                  !activeDrift && (
+                    <Button
+                      data-slot="decision-undo"
+                      onClick={() => undoDecision(activeDecision.id)}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      <Undo2 />
+                      Undo
+                    </Button>
+                  )}
+                <Button
+                  data-slot="decision-reject"
+                  disabled={activeStatus === 'merged'}
+                  onClick={() => decideDecision(activeDecision.id, 'rejected')}
+                  size="sm"
+                  variant={
+                    activeStatus === 'rejected' ? 'secondary' : 'outline'
+                  }
+                >
+                  <X />
+                  {activeStatus === 'rejected' ? 'Rejected' : 'Reject'}
+                </Button>
+                <Button
+                  data-slot="decision-approve"
+                  data-stale={activeDrift ? 'true' : 'false'}
+                  disabled={activeDrift !== null || activeStatus === 'merged'}
+                  onClick={() => decideDecision(activeDecision.id, 'accepted')}
+                  size="sm"
+                  variant={
+                    activeStatus === 'accepted' ? 'secondary' : 'default'
+                  }
+                >
+                  <Check />
+                  {activeStatus === 'merged'
+                    ? 'Merged'
+                    : activeStatus === 'accepted'
+                      ? 'Approved'
+                      : 'Approve'}
+                </Button>
+              </div>
+            </footer>
+          </div>
+        </div>
+      </section>
+
+      {inboxCard}
     </div>
   );
 }

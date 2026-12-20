@@ -261,30 +261,6 @@ export const playbookCounterpartyValue: Value = [
   },
 ];
 
-/** Clean firm baseline: every clause in its preferred position. */
-export const playbookStandardValue: Value = [
-  ...agreementHeader,
-  confidentialityClause('occ-conf-std', 3),
-  clauseContainer(
-    'liability',
-    'occ-liab-std',
-    '2. Limitation of Liability',
-    LIABILITY_PREFERRED
-  ),
-  clauseContainer(
-    'governing-law',
-    'occ-law-std',
-    '3. Governing Law',
-    GOVERNING_LAW_PREFERRED
-  ),
-  clauseContainer(
-    'dpa-breach',
-    'occ-dpa-std',
-    '4. Data Protection',
-    DPA_PREFERRED
-  ),
-];
-
 const DPA_VERSION = '1.3.0';
 
 const SUBPROCESSOR_BODY_BEFORE = 'Processor shall give Controller at least ';

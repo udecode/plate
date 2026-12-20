@@ -422,6 +422,7 @@ function ActiveAuthorLabel({
 
 function ActiveSuggestionMeta({
   authorId,
+  compact = false,
   conflictLabel,
   isPreview,
   previewEditBlocked,
@@ -429,6 +430,7 @@ function ActiveSuggestionMeta({
   variant,
 }: {
   authorId: string;
+  compact?: boolean;
   conflictLabel: string | null;
   isPreview: boolean;
   previewEditBlocked: boolean;
@@ -471,9 +473,11 @@ function ActiveSuggestionMeta({
         .join(' — ')}
     >
       <ActiveAuthorLabel authorId={authorId} />
-      <span className="hidden shrink-0 whitespace-nowrap @[46rem]/bar:inline">
-        · {summary.label}
-      </span>
+      {!compact && (
+        <span className="hidden shrink-0 whitespace-nowrap @[46rem]/bar:inline">
+          · {summary.label}
+        </span>
+      )}
       {conflictLabel && (
         <span
           className="hidden shrink-0 whitespace-nowrap text-amber-600 @[40rem]/bar:inline dark:text-amber-400"
@@ -491,7 +495,12 @@ function ActiveSuggestionMeta({
         </span>
       )}
       {summary.reason && (
-        <span className="@container/reason hidden min-w-0 flex-1 @[48rem]/bar:block">
+        <span
+          className={cn(
+            '@container/reason hidden min-w-0 flex-1',
+            compact ? '@[20rem]/bar:block' : '@[48rem]/bar:block'
+          )}
+        >
           <span
             className="hidden truncate text-foreground/80 @[5.5rem]/reason:block"
             data-slot="suggestion-review-reason"
@@ -607,11 +616,17 @@ function AuthorUndoButton({
  * `Markup | Final | Original` view toggle.
  */
 export function SuggestionReviewBar({
+  align = 'default',
   className,
+  compact = false,
   scrollMargin = 72,
   showViewToggle = true,
 }: {
+  /** Align horizontal padding with the document column (`'editor'`) or full-bleed bar (`'default'`). */
+  align?: 'default' | 'editor';
   className?: string;
+  /** Compact single-row layout that omits the stepper on single-group queues and surfaces reasons earlier. */
+  compact?: boolean;
   scrollMargin?: number;
   /** Show the `Markup | Final | Original` view toggle. */
   showViewToggle?: boolean;
@@ -627,7 +642,9 @@ export function SuggestionReviewBar({
 
   return (
     <SuggestionReviewBarContent
+      align={align}
       className={className}
+      compact={compact}
       editor={editor}
       scrollMargin={scrollMargin}
       showViewToggle={showViewToggle}
@@ -636,12 +653,16 @@ export function SuggestionReviewBar({
 }
 
 function SuggestionReviewBarContent({
+  align,
   className,
+  compact,
   editor,
   scrollMargin,
   showViewToggle,
 }: {
+  align: 'default' | 'editor';
   className?: string;
+  compact: boolean;
   editor: Editor;
   scrollMargin: number;
   showViewToggle: boolean;
@@ -1176,69 +1197,91 @@ function SuggestionReviewBarContent({
         ? '@[52rem]/bar:hidden'
         : '@[34rem]/bar:hidden';
 
+  const showStepper = !compact || groups.length > 1;
+  const hasOverflowActions =
+    showViewToggle || authors.length > 1 || groups.length > 1;
+  const showMorePopover = !compact || hasOverflowActions;
+  const iconButtonClass = compact
+    ? 'extend-touch-target h-7 min-h-0 min-w-7 px-1 md:h-6 md:min-w-0 md:px-1.5'
+    : REVIEW_BAR_ICON_BUTTON;
+  const actionButtonClass = compact
+    ? 'extend-touch-target h-7 min-h-0 px-2 md:h-6'
+    : REVIEW_BAR_ACTION_BUTTON;
+
   return (
     <div
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        '@container/bar flex min-h-10 min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-border bg-background px-1.5 py-1 text-xs md:gap-x-1.5 md:px-2 md:py-1.5 @[34rem]/bar:gap-x-2 @[34rem]/bar:px-3 pointer-coarse:py-1.5 print:hidden',
+        '@container/bar flex min-h-10 min-w-0 items-center gap-x-1 gap-y-1.5 border-b border-border bg-background text-xs md:gap-x-1.5 @[34rem]/bar:gap-x-2 print:hidden',
+        compact
+          ? 'flex-nowrap py-1'
+          : 'flex-wrap py-1 md:py-1.5 pointer-coarse:py-1.5',
+        align === 'editor'
+          ? 'px-4 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]'
+          : 'px-1.5 md:px-2 @[34rem]/bar:px-3',
         className
       )}
       data-editor-keep-selection-visible=""
       data-slot="suggestion-review-bar"
       role="region"
     >
-      <div className="flex shrink-0 items-center gap-0.5 @[34rem]/bar:gap-1">
-        <span
-          aria-hidden="true"
-          className="mr-0.5 hidden size-1.5 shrink-0 rounded-full bg-emerald-700 @[26rem]/bar:inline-block dark:bg-emerald-400"
-        />
-        <Button
-          aria-label="Previous suggestion (Shift+F7)"
-          className={REVIEW_BAR_ICON_BUTTON}
-          disabled={stepDisabled}
-          onClick={() => step(-1)}
-          size="xs"
-          title={
-            isPreview
-              ? 'Switch to Markup to step through suggestions'
-              : 'Previous suggestion (Shift+F7 / Mod+Alt+[)'
-          }
-          type="button"
-          variant="outline"
-        >
-          <ChevronUpIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
-        </Button>
-        <span
-          aria-live="polite"
-          className="min-w-6 px-0.5 text-center font-medium text-muted-foreground tabular-nums md:min-w-7 md:px-0 @[34rem]/bar:min-w-12"
-          data-slot="suggestion-review-counter"
-        >
-          {effectiveIndex >= 0
-            ? `${effectiveIndex + 1} / ${groups.length}`
-            : `0 / ${groups.length}`}
-        </span>
-        <Button
-          aria-label="Next suggestion (F7)"
-          className={REVIEW_BAR_ICON_BUTTON}
-          disabled={stepDisabled}
-          onClick={() => step(1)}
-          size="xs"
-          title={
-            isPreview
-              ? 'Switch to Markup to step through suggestions'
-              : 'Next suggestion (F7 / Mod+Alt+])'
-          }
-          type="button"
-          variant="outline"
-        >
-          <ChevronDownIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
-        </Button>
-      </div>
+      {showStepper && (
+        <div className="flex shrink-0 items-center gap-0.5 @[34rem]/bar:gap-1">
+          {!compact && (
+            <span
+              aria-hidden="true"
+              className="mr-0.5 hidden size-1.5 shrink-0 rounded-full bg-emerald-700 @[26rem]/bar:inline-block dark:bg-emerald-400"
+            />
+          )}
+          <Button
+            aria-label="Previous suggestion (Shift+F7)"
+            className={iconButtonClass}
+            disabled={stepDisabled}
+            onClick={() => step(-1)}
+            size="xs"
+            title={
+              isPreview
+                ? 'Switch to Markup to step through suggestions'
+                : 'Previous suggestion (Shift+F7 / Mod+Alt+[)'
+            }
+            type="button"
+            variant="outline"
+          >
+            <ChevronUpIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
+          </Button>
+          <span
+            aria-live="polite"
+            className="min-w-6 px-0.5 text-center font-medium text-muted-foreground tabular-nums md:min-w-7 md:px-0 @[34rem]/bar:min-w-12"
+            data-slot="suggestion-review-counter"
+          >
+            {effectiveIndex >= 0
+              ? `${effectiveIndex + 1} / ${groups.length}`
+              : `0 / ${groups.length}`}
+          </span>
+          <Button
+            aria-label="Next suggestion (F7)"
+            className={iconButtonClass}
+            disabled={stepDisabled}
+            onClick={() => step(1)}
+            size="xs"
+            title={
+              isPreview
+                ? 'Switch to Markup to step through suggestions'
+                : 'Next suggestion (F7 / Mod+Alt+])'
+            }
+            type="button"
+            variant="outline"
+          >
+            <ChevronDownIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
+          </Button>
+        </div>
+      )}
 
       {activeGroup && (
         <ActiveSuggestionMeta
           authorId={activeGroup.authorId}
+          compact={compact}
           conflictLabel={conflictLabel}
           isPreview={isPreview}
           previewEditBlocked={previewEditBlocked}
@@ -1281,7 +1324,7 @@ function SuggestionReviewBarContent({
           <Button
             aria-label="Accept suggestion (Mod+Shift+Y)"
             className={cn(
-              REVIEW_BAR_ACTION_BUTTON,
+              actionButtonClass,
               'hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300'
             )}
             disabled={!canAccept}
@@ -1292,12 +1335,18 @@ function SuggestionReviewBarContent({
             variant="outline"
           >
             <CheckIcon className="size-3.5" />
-            <span className="sr-only @[26rem]/bar:not-sr-only">Accept</span>
+            <span
+              className={
+                compact ? undefined : 'sr-only @[26rem]/bar:not-sr-only'
+              }
+            >
+              Accept
+            </span>
           </Button>
           <Button
             aria-label="Reject suggestion (Mod+Shift+U)"
             className={cn(
-              REVIEW_BAR_ACTION_BUTTON,
+              actionButtonClass,
               'hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/35 dark:hover:bg-destructive/15'
             )}
             disabled={!canReject}
@@ -1308,84 +1357,92 @@ function SuggestionReviewBarContent({
             variant="outline"
           >
             <XIcon className="size-3.5" />
-            <span className="sr-only @[26rem]/bar:not-sr-only">Reject</span>
-          </Button>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                aria-label="Review options"
-                className={cn(
-                  REVIEW_BAR_ICON_BUTTON,
-                  'md:px-1.5',
-                  moreHiddenClass,
-                  (isPreview || authorFilter) &&
-                    'border-foreground/30 bg-muted text-foreground'
-                )}
-                data-slot="suggestion-review-more"
-                size="xs"
-                title="Review view, details, and bulk actions"
-                type="button"
-                variant="outline"
-              >
-                <MoreHorizontalIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              className="flex w-72 max-w-[calc(100vw-1rem)] flex-col gap-2.5 p-3 text-xs"
-              data-slot="suggestion-review-more-content"
+            <span
+              className={
+                compact ? undefined : 'sr-only @[26rem]/bar:not-sr-only'
+              }
             >
-              {activeGroup && (
-                <ActiveSuggestionMeta
-                  authorId={activeGroup.authorId}
-                  conflictLabel={conflictLabel}
-                  isPreview={isPreview}
-                  previewEditBlocked={previewEditBlocked}
-                  summary={summary}
-                  variant="popover"
-                />
-              )}
-
-              {showViewToggle && (
-                <ReviewViewToggle
-                  fullWidth
-                  onChange={setReviewView}
-                  value={reviewView}
-                />
-              )}
-
-              {authors.length > 1 && (
-                <AuthorFilterSelect
-                  allCount={allGroups.length}
-                  authorCounts={authorCounts}
-                  authors={authors}
-                  label={authorFilterLabel}
-                  onValueChange={handleAuthorFilterChange}
-                  triggerClassName="h-10 min-h-10 w-full text-xs data-[size=sm]:h-10 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-8 md:min-h-0 md:data-[size=sm]:h-8 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:data-[size=sm]:h-10"
-                  value={authorFilterValue}
-                />
-              )}
-
-              {authorFilter && filterName && (
-                <AuthorUndoButton
-                  authorId={authorFilter}
-                  authorName={filterName}
-                  className="justify-start"
-                  disabled={readOnly || isPreview}
-                />
-              )}
-
-              {groups.length > 1 && (
-                <div className="flex items-center justify-end gap-1.5 border-t border-border pt-2">
-                  <BulkDecisionButtons
-                    disabled={!canDecideAll}
-                    filterName={filterName}
-                    onDecideAll={decideAll}
+              Reject
+            </span>
+          </Button>
+          {showMorePopover && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  aria-label="Review options"
+                  className={cn(
+                    iconButtonClass,
+                    'md:px-1.5',
+                    moreHiddenClass,
+                    (isPreview || authorFilter) &&
+                      'border-foreground/30 bg-muted text-foreground'
+                  )}
+                  data-slot="suggestion-review-more"
+                  size="xs"
+                  title="Review view, details, and bulk actions"
+                  type="button"
+                  variant="outline"
+                >
+                  <MoreHorizontalIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                className="flex w-72 max-w-[calc(100vw-1rem)] flex-col gap-2.5 p-3 text-xs"
+                data-slot="suggestion-review-more-content"
+              >
+                {activeGroup && (
+                  <ActiveSuggestionMeta
+                    authorId={activeGroup.authorId}
+                    conflictLabel={conflictLabel}
+                    isPreview={isPreview}
+                    previewEditBlocked={previewEditBlocked}
+                    summary={summary}
+                    variant="popover"
                   />
-                </div>
-              )}
-            </PopoverContent>
-          </Popover>
+                )}
+
+                {showViewToggle && (
+                  <ReviewViewToggle
+                    fullWidth
+                    onChange={setReviewView}
+                    value={reviewView}
+                  />
+                )}
+
+                {authors.length > 1 && (
+                  <AuthorFilterSelect
+                    allCount={allGroups.length}
+                    authorCounts={authorCounts}
+                    authors={authors}
+                    label={authorFilterLabel}
+                    onValueChange={handleAuthorFilterChange}
+                    triggerClassName="h-10 min-h-10 w-full text-xs data-[size=sm]:h-10 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-8 md:min-h-0 md:data-[size=sm]:h-8 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:data-[size=sm]:h-10"
+                    value={authorFilterValue}
+                  />
+                )}
+
+                {authorFilter && filterName && (
+                  <AuthorUndoButton
+                    authorId={authorFilter}
+                    authorName={filterName}
+                    className="justify-start"
+                    disabled={readOnly || isPreview}
+                  />
+                )}
+
+                {groups.length > 1 && (
+                  <div className="flex items-center justify-end gap-1.5 border-t border-border pt-2">
+                    <BulkDecisionButtons
+                      disabled={!canDecideAll}
+                      filterName={filterName}
+                      onDecideAll={decideAll}
+                    />
+                  </div>
+                )}
+              </PopoverContent>
+            </Popover>
+          )}
         </div>
 
         {groups.length > 1 && (
