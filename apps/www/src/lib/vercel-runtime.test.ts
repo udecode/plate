@@ -33,4 +33,16 @@ describe('Vercel runtime packaging', () => {
       '../../content/docs/**/*'
     );
   });
+
+  it('traces raw docs into the production LLM markdown functions', async () => {
+    const { default: getNextConfig } = await import('../../next.config');
+    const nextConfig = await getNextConfig('phase-production-build');
+
+    expect(
+      nextConfig.outputFileTracingIncludes?.['/llm/\\[\\[...slug\\]\\]']
+    ).toContain('../../content/docs/**/*');
+    expect(
+      nextConfig.outputFileTracingIncludes?.['/cn/llm/\\[\\[...slug\\]\\]']
+    ).toContain('../../content/docs/**/*');
+  });
 });

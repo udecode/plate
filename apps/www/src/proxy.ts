@@ -34,7 +34,13 @@ export function proxy(request: NextRequest) {
     (!MARKDOWN_EXTENSION_REGEX.test(request.nextUrl.pathname) &&
       !isMarkdownPreferred(request))
   ) {
-    return NextResponse.next();
+    const response = NextResponse.next();
+
+    if (pathname) {
+      response.headers.append('Vary', 'Accept');
+    }
+
+    return response;
   }
 
   const url = request.nextUrl.clone();
