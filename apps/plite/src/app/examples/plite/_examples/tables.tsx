@@ -8,6 +8,7 @@ import {
   useCreateEditor,
   useEditor,
 } from 'platejs/react';
+import { tableInputSlots } from 'platejs/table/react';
 
 import { failInvariant } from '@/lib/failInvariant';
 
@@ -200,6 +201,7 @@ const TablesExample = () => {
 
 const table = () =>
   definePlugin('table', {
+    slots: tableInputSlots(),
     schema: {
       elements: {
         table: {

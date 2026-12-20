@@ -3490,19 +3490,6 @@ export function applyExternalDrop(
     curSel?.kind === 'text' && curSelRoot === normViewRoot ? curSel : null;
   const targetPt: Point = dropPt ??
     matchingTextSel?.anchor ?? { offset: 0, path: [0, 0] };
-  const boundSel =
-    dropPt !== null
-      ? {
-          anchor: dropPt,
-          focus: dropPt,
-          kind: 'text' as const,
-          ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
-        }
-      : matchingTextSel;
-  const boundSession = editor.getSession();
-  const boundEpoch = boundSession.epoch;
-  const boundDocVersion = editor.read.docVersion();
-
   const insertData = (
     editor.api as
       | {
@@ -3593,33 +3580,6 @@ export function applyExternalDrop(
     });
   };
 
-  if (html && /<[a-z!/]/i.test(html)) {
-    void import('../dom/clipboard-rich').then((mod) => {
-      const res = mod.applyRichHtmlPasteInPlace({
-        boundDocVersion,
-        boundEpoch,
-        boundSelection: boundSel,
-        boundSession,
-        deleteRange: (tx, sel, r) => {
-          tx.text.delete({
-            at: { anchor: sel.anchor, focus: sel.focus },
-            root: r,
-          });
-          const after = editor.read.selection();
-          return after?.kind === 'text' ? after.anchor : sel.anchor;
-        },
-        editor,
-        fallbackPoint: targetPt,
-        html,
-        isCancelled,
-        root: normViewRoot,
-      });
-      if (!res.applied && !res.cancelled && !res.vetoed && text) {
-        commitDropText(text);
-      }
-    });
-    return;
-  }
   commitDropText(text);
 }
 

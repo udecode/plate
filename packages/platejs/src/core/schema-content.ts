@@ -1,5 +1,22 @@
 import { asObject, asString, nonEmptyString } from './plugin-utils';
 import { isNonNegativeSafeInt } from './step-validate';
+import { type Descendant, type ElementNode, isElementNode } from './types';
+
+export function findElement<T>(
+  nodes: readonly Descendant[],
+  visit: (node: ElementNode) => T | null
+): T | null {
+  for (const node of nodes) {
+    if (!isElementNode(node)) continue;
+    const match = visit(node);
+    if (match !== null) return match;
+    if (node.children.length) {
+      const nested = findElement(node.children, visit);
+      if (nested !== null) return nested;
+    }
+  }
+  return null;
+}
 
 export const contentLimit = (value: unknown) =>
   isNonNegativeSafeInt(value) ? value : undefined;
@@ -51,4 +68,18 @@ export function contentPrefix(slots: readonly unknown[], root = false) {
     prefix.push(Object.freeze({ properties, type }));
   }
   return Object.freeze(prefix);
+}
+
+export function mapElements(
+  nodes: readonly Descendant[],
+  transform: (node: ElementNode) => ElementNode
+): readonly Descendant[] {
+  let out: Descendant[] | undefined;
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (!isElementNode(node)) continue;
+    const next = transform(node);
+    if (next !== node) (out ??= nodes.slice())[i] = next;
+  }
+  return out ?? nodes;
 }

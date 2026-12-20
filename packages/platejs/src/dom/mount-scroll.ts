@@ -1,8 +1,6 @@
 import { getCaretViewportRect } from './selection-writes';
 
-export { getCaretViewportRect };
-
-export type MountScrollRect = {
+type MountScrollRect = {
   bottom: number;
   left: number;
   right: number;
@@ -84,9 +82,7 @@ const resolveMountScrollMargin = (
   };
 };
 
-export const isUsableMountScrollRect = (
-  r: DOMRect | DOMRectReadOnly
-): boolean =>
+const isUsableMountScrollRect = (r: DOMRect | DOMRectReadOnly): boolean =>
   r.width > 0 ||
   r.height > 0 ||
   r.x !== 0 ||
@@ -96,9 +92,7 @@ export const isUsableMountScrollRect = (
   r.bottom !== 0 ||
   r.right !== 0;
 
-export const toMountScrollRect = (
-  r: DOMRect | DOMRectReadOnly
-): MountScrollRect => ({
+const toMountScrollRect = (r: DOMRect | DOMRectReadOnly): MountScrollRect => ({
   bottom: r.bottom,
   left: r.left,
   right: r.right,
@@ -596,7 +590,7 @@ const scrollMountAncestors = (
   return { alignedPrimaryX, alignedPrimaryY, cur, stopped: false };
 };
 
-export const scrollMountRectIntoView = ({
+const scrollMountRectIntoView = ({
   options,
   primaryScrollElement,
   rect,
@@ -790,7 +784,7 @@ const hasKeysLocal = (
 ): v is Readonly<Record<string, unknown>> =>
   Boolean(v && typeof v === 'object' && a in v && b in v);
 
-export function scrollTargetElementIntoView(params: {
+function scrollTargetElementIntoView(params: {
   readonly doc: Document;
   readonly resolvePointToDOM: (
     point: unknown

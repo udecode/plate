@@ -12,6 +12,7 @@ import {
   asObject,
   asString,
   getOrInit,
+  flattenPlugins,
   isObj,
 } from './plugin-utils';
 import {
@@ -35,7 +36,14 @@ import {
   contentPrefix,
   contentToken,
 } from './schema-content';
-import { formatSchema, targetSources } from './schema-targets';
+import { formatSchema, targetResolvers } from './schema-targets';
+import {
+  pluginShortcutsFor,
+  compilerOf,
+  shortcutCompiler,
+  shortcutEntries,
+  type ShortcutCompiler,
+} from './shortcut-compiler';
 import { isPlainRecord as isPlainObject } from './step-validate';
 import { linkSurfaces, type Surface } from './surfaces';
 import type { Transaction } from './tx';
@@ -885,29 +893,49 @@ function resolveCapabilities<TOptions>(
   return isFunction(caps) ? caps(options) : caps;
 }
 
-const EXTEND_ARRAY_KEYS =
-  'surfaces contributions corrections dataTransferFormats dependencies inputRules invariants'.split(
-    ' '
-  );
-const EXTEND_OBJ_KEYS = 'dom inject node slots'.split(' ');
-const EXTEND_OBJ_FN_KEYS = 'api read stateFields update'.split(' ');
-const EXTEND_OBJ_FACTORY_KEYS = 'initialState initialViewState viewState'.split(
-  ' '
-);
+const EXTEND_ARRAY_KEYS = [
+  'surfaces',
+  'contributions',
+  'corrections',
+  'dataTransferFormats',
+  'dependencies',
+  'inputRules',
+  'invariants',
+];
+const EXTEND_OBJ_KEYS = ['dom', 'inject', 'node', 'slots'];
+const EXTEND_OBJ_FN_KEYS = ['api', 'read', 'stateFields', 'update'];
+const EXTEND_OBJ_FACTORY_KEYS = [
+  'initialState',
+  'initialViewState',
+  'viewState',
+];
 
-const VALID_PLUGIN_SPEC_KEYS = new Set([
-  ...EXTEND_ARRAY_KEYS,
-  ...EXTEND_OBJ_KEYS,
-  ...EXTEND_OBJ_FN_KEYS,
-  ...EXTEND_OBJ_FACTORY_KEYS,
-  ...'__nodeType projectTransaction activate afterPublish capabilities commands component conflicts decorate editOnly effectTypes effects formats key nodeProps normalize on options override placeholder readMiddleware reads render renderStatic rules schema shortcuts targetPlugins'.split(
-    ' '
-  ),
-]);
+function pluginSpecKeys() {
+  return new Set([
+    ...EXTEND_ARRAY_KEYS,
+    ...EXTEND_OBJ_KEYS,
+    ...EXTEND_OBJ_FN_KEYS,
+    ...EXTEND_OBJ_FACTORY_KEYS,
+    ...'__nodeType projectTransaction activate afterPublish capabilities commands component conflicts decorate editOnly effectTypes effects formats key nodeProps normalize on options override placeholder readMiddleware reads render renderStatic rules schema shortcuts targetPlugins'.split(
+      ' '
+    ),
+  ]);
+}
 
-const VALID_SHORTCUT_SPEC_KEYS = new Set(
-  'handler keys preventDefault priority readOnly target'.split(' ')
-);
+const VALID_PLUGIN_SPEC_KEYS =
+  /*#__PURE__*/
+  pluginSpecKeys();
+
+const VALID_SHORTCUT_SPEC_KEYS =
+  /*#__PURE__*/
+  new Set([
+    'handler',
+    'keys',
+    'preventDefault',
+    'priority',
+    'readOnly',
+    'target',
+  ]);
 const SHORTCUT_MODIFIERS: Readonly<
   Record<string, 'Alt' | 'Ctrl' | 'Meta' | 'Mod' | 'Shift'>
 > = {
@@ -991,42 +1019,17 @@ export function extractShortcutEntries<TOptions, TState extends object>(
   readonly priority: number;
   readonly readOnly: boolean;
 }> {
-  const entries: Array<{
-    readonly combo: string;
-    readonly handler: PluginShortcutHandler<TOptions, TState>;
-    readonly priority: number;
-    readonly readOnly: boolean;
-  }> = [];
-  visitShortcuts(shortcuts, pluginKey, (rawKey, binding, combo) => {
-    const handler: PluginShortcutHandler<TOptions, TState> = isFunction(
-      binding.handler
-    )
-      ? (binding.handler as PluginShortcutHandler<TOptions, TState>)
-      : (ctx) => {
-          const inst = ctx.editor.plugin({ key: pluginKey });
-          const api = (inst.api as Record<string, unknown>)[rawKey];
-          const update = inst.update[rawKey] ?? inst.commands[rawKey];
-          const cmd =
-            binding.target === 'api'
-              ? api
-              : binding.target === 'update'
-                ? update
-                : (update ?? api);
-          return isFunction(cmd) ? (cmd as () => boolean | void)() : false;
-        };
-    const { priority, readOnly } = binding;
-    entries.push({
-      combo,
-      handler,
-      priority:
-        typeof priority === 'number' && Number.isFinite(priority)
-          ? priority
-          : 0,
-      readOnly: readOnly === true,
-    });
-  });
-  return entries;
+  return shortcutEntries<TOptions, TState>(
+    visitShortcuts,
+    shortcuts,
+    pluginKey
+  );
 }
+
+const shortcutSupport: ShortcutCompiler = {
+  merge: mergeShortcutsMaps,
+  visit: visitShortcuts,
+};
 
 // Defining a plugin validates bindings. Only compiling a kit needs to
 // resolve handlers and build the keyboard dispatch entries.
@@ -1170,6 +1173,14 @@ export function mergeShortcutsMaps<TOptions, TState extends object>(
   return merged;
 }
 
+function assertNoPrepareDocument(input: object) {
+  if ('prepareDocument' in input) {
+    throw new TypeError(
+      'Plate plugin `prepareDocument` is unsupported. Convert persisted documents before creating or replacing an editor value.'
+    );
+  }
+}
+
 function assertClosedPluginSpec(
   input: unknown,
   context: 'definePlugin' | 'extend',
@@ -1179,11 +1190,7 @@ function assertClosedPluginSpec(
     throw new TypeError(`${context}() requires a plain object`);
   }
   const label = pluginKey ?? (asString(input.key) || '<unknown>');
-  if ('prepareDocument' in input) {
-    throw new TypeError(
-      'Plate plugin `prepareDocument` is unsupported. Convert persisted documents before creating or replacing an editor value.'
-    );
-  }
+  assertNoPrepareDocument(input);
   if (input.api !== undefined && !isFunction(input.api)) {
     throw new TypeError('Plugin `api` must be a context factory');
   }
@@ -1677,7 +1684,10 @@ function createPluginHandle<
       );
     }
   };
-  const handle: PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> = {
+  const handle: PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> & {
+    readonly [shortcutCompiler]: ShortcutCompiler;
+  } = {
+    [shortcutCompiler]: shortcutSupport,
     configure: (options) => {
       const configured = isFunction(options)
         ? {
@@ -1894,19 +1904,6 @@ function mergeDefinedOptions(
 const isCompartmentKey = (key: string): boolean =>
   key.startsWith('compartment:');
 
-function extractCompartmentPlugins(
-  options: Record<string, unknown>
-): AnyPlugin[] {
-  return [options.input]
-    .flat(Infinity)
-    .filter(
-      (item): item is AnyPlugin =>
-        isObj(item) &&
-        (isString(item.key) ||
-          (isConfiguredPlugin(item) && isString(item.handle.key)))
-    );
-}
-
 function collectPlugins(plugins: readonly AnyPlugin[]) {
   const seen = new Map<string, CompiledPluginEntry>();
   const compartmentPlugins = new Map<string, string[]>();
@@ -1916,9 +1913,7 @@ function collectPlugins(plugins: readonly AnyPlugin[]) {
       const configured = isConfiguredPlugin(raw);
       const handle = configured ? raw.handle : raw;
       const { key } = handle;
-      if ('prepareDocument' in handle.spec) {
-        assertClosedPluginSpec(handle.spec, 'definePlugin', key);
-      }
+      assertNoPrepareDocument(handle.spec);
       const overrideOptions = configured
         ? (raw.options as Record<string, unknown>)
         : null;
@@ -1984,7 +1979,7 @@ function collectPlugins(plugins: readonly AnyPlugin[]) {
       seen.set(key, entry);
 
       if (isCompartmentKey(key)) {
-        const inner = extractCompartmentPlugins(mergedOptions);
+        const inner = flattenPlugins(mergedOptions.input);
         const beforeKeys = new Set(seen.keys());
         collect(inner, isDependency);
         const owned = new Set(
@@ -2375,27 +2370,15 @@ export function createKit(
       }
     }
   }
-  const lowerTarget = (target: unknown) => {
-    if (!isObj(target)) return target;
-    const sources = targetSources.get(target);
-    if (!sources) return target;
-    const types = sources.map((source, index) => {
-      checkDescriptor(source, 'relationship');
-      return (
-        (isObj(source) && isString(source.key)
-          ? overrides.get(source.key)
-          : undefined) ??
-        (Array.isArray(target.types) ? target.types[index] : target.type)
-      );
-    });
-    return target.kind === 'type'
-      ? { ...target, type: types[0] }
-      : {
-          ...target,
-          types,
-          ...(target.kind === 'elements' ? { elements: types } : {}),
-        };
-  };
+  const lowerTarget = (target: unknown) =>
+    isObj(target)
+      ? (targetResolvers.get(target)?.((source) => {
+          checkDescriptor(source, 'relationship');
+          return isObj(source) && isString(source.key)
+            ? overrides.get(source.key)
+            : undefined;
+        }) ?? target)
+      : target;
   if (isObj(mergedSchemaDraft.root)) {
     mergedSchemaDraft.root = {
       ...mergedSchemaDraft.root,
@@ -2678,12 +2661,16 @@ export function createKit(
         ? spec.targetPlugins
         : undefined;
     const skipBaseDomLeaf = Boolean(opts.__componentLeafSpecRegistered);
-    const mergedShortcuts = mergeShortcutsMaps(
+    const mergedShortcuts = pluginShortcutsFor(
+      entry.handle,
       spec.shortcuts,
-      asObject(opts.shortcuts),
-      pluginKey
+      asObject(opts.shortcuts)
     );
-    for (const item of extractShortcutEntries(mergedShortcuts, pluginKey)) {
+    for (const item of shortcutEntries(
+      compilerOf(entry.handle)?.visit,
+      mergedShortcuts,
+      pluginKey
+    )) {
       getOrInit(shortcuts, item.combo, () => []).push({
         handler: item.handler,
         pluginKey,

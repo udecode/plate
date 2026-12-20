@@ -1,3 +1,5 @@
+import type { AnyPlugin } from './plugins';
+
 export const isObj = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object');
 
@@ -33,3 +35,14 @@ export const isString = (v: unknown): v is string => typeof v === 'string';
 
 export const isNumber = (value: unknown): value is number =>
   typeof value === 'number';
+
+export function flattenPlugins(input: unknown, depth = Infinity): AnyPlugin[] {
+  return [input]
+    .flat(depth)
+    .filter(
+      (item): item is AnyPlugin =>
+        isObj(item) &&
+        (isString(item.key) ||
+          Boolean(item.__configured && isString(asObject(item.handle)?.key)))
+    );
+}

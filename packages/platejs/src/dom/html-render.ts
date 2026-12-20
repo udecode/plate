@@ -5,8 +5,6 @@ import {
   type Descendant,
   escapeHtmlAttr,
   escapeHtmlText,
-  isElementNode,
-  isTextNode,
   isUnsafeCssValue,
   type NodeKey,
   type Path,
@@ -21,7 +19,7 @@ import {
   serializeStyle,
   type TextNode,
 } from '../core';
-import type { DOMSpec, EditorDomElement, WidgetHoleHooks } from './types';
+import type { DOMSpec, WidgetHoleHooks } from './types';
 
 export {
   defaultElementSpec,
@@ -142,31 +140,10 @@ export function renderNodesBatchHtml(
   return parts.join('');
 }
 
-/** Attaches editor metadata properties onto a newly created block DOM element. */
-export function hydrateNewBlockElement(
-  el: EditorDomElement,
-  node: Descendant,
-  blockIndex: number | undefined,
-  resolveKey?: (node: Descendant) => NodeKey
-): EditorDomElement {
-  if (blockIndex !== undefined) {
-    el.__edBlockIdx = blockIndex;
-  } else {
-    el.__edBlockIdx = undefined;
-  }
-  el.__edNode = node;
-  if (resolveKey) el.__edKey = resolveKey(node);
-  if (
-    isElementNode(node) &&
-    node.children.length === 1 &&
-    isTextNode(node.children[0]) &&
-    el.childNodes.length === 1 &&
-    el.firstChild?.nodeType === 3
-  ) {
-    el.__edTextNode = el.firstChild as globalThis.Text;
-  }
-  return el;
-}
+export {
+  createBlockElement as createBlockElementFromHtml,
+  hydrateNewBlockElement,
+} from './create-dom';
 
 /** Parses an HTML fragment string into detached HTML elements. */
 export function parseHtmlElements(doc: Document, html: string): HTMLElement[] {
@@ -178,36 +155,4 @@ export function parseHtmlElements(doc: Document, html: string): HTMLElement[] {
   const fallback = doc.createElement('div');
   fallback.innerHTML = html;
   return Array.from(fallback.children) as HTMLElement[];
-}
-
-/** Renders a node to HTML, parses it into a DOM element, and hydrates its metadata. */
-export function createBlockElementFromHtml(
-  doc: Document,
-  node: Descendant,
-  blockIndex: number | undefined,
-  domSpec?: DOMSpec,
-  widgetHooks?: WidgetHoleHooks,
-  resolveKey?: (node: Descendant) => NodeKey,
-  schema?: CompiledSchema,
-  kit?: CompiledKit,
-  path?: Path,
-  readOnly?: boolean,
-  insideInline = false,
-  editor?: unknown
-): EditorDomElement {
-  const html = renderNodeHtml(
-    node,
-    path ?? (blockIndex !== undefined ? [blockIndex] : []),
-    domSpec,
-    widgetHooks,
-    resolveKey,
-    schema,
-    kit,
-    readOnly,
-    insideInline,
-    editor
-  );
-  const parsed = parseHtmlElements(doc, html);
-  const el = (parsed[0] ?? doc.createElement('p')) as EditorDomElement;
-  return hydrateNewBlockElement(el, node, blockIndex, resolveKey);
 }

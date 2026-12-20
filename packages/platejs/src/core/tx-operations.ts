@@ -1,12 +1,14 @@
 import { chunkedGet, getDocMainChunks } from './chunk-list';
 import {
+  getOwn,
   assertSafeObjectKey,
   cloneValue,
   isSafeObjectKey,
   sameValue,
 } from './clone';
+import { getDocRootNodes } from './commit-pipeline';
 import type { Editor } from './editor-types';
-import { isString, asObject } from './plugin-utils';
+import { getOrInit, isString, asObject } from './plugin-utils';
 import { countWork } from './ports';
 import {
   applyTreePropertyDefaults,
@@ -48,9 +50,7 @@ import { recordViewPlacement } from './view-carets';
 
 const rootSlot = (draft: TxDraft, elType: string, slot: string) => {
   const declared = draft.activeSchema.getElementContentRoots(elType);
-  return declared && Object.hasOwn(declared, slot)
-    ? asObject(declared[slot])
-    : undefined;
+  return asObject(getOwn(declared, slot));
 };
 
 export const isSharedChildRootSlot = (
@@ -63,23 +63,22 @@ const isSetChildRootSlot = (draft: TxDraft, elType: string, slot: string) =>
   asObject(rootSlot(draft, elType, slot)?.structure)?.kind === 'set';
 
 const getSetContentRoots = (draft: TxDraft): ReadonlySet<string> => {
-  let bySchema = setContentRootsCache.get(draft.curValue);
-  const cached = bySchema?.get(draft.activeSchema);
-  if (cached) return cached;
-  const found = new Set<string>();
-  visitAllRootRefs(
-    draft.curValue.children,
-    draft.curValue.roots,
-    (ref, node, slot) => {
-      if (ref && isSetChildRootSlot(draft, node.type, slot)) found.add(ref);
-    }
+  const bySchema = getOrInit(
+    setContentRootsCache,
+    draft.curValue,
+    () => new WeakMap()
   );
-  if (!bySchema) {
-    bySchema = new WeakMap();
-    setContentRootsCache.set(draft.curValue, bySchema);
-  }
-  bySchema.set(draft.activeSchema, found);
-  return found;
+  return getOrInit(bySchema, draft.activeSchema, () => {
+    const found = new Set<string>();
+    visitAllRootRefs(
+      draft.curValue.children,
+      draft.curValue.roots,
+      (ref, node, slot) => {
+        if (ref && isSetChildRootSlot(draft, node.type, slot)) found.add(ref);
+      }
+    );
+    return found;
+  });
 };
 
 export const isSetContentRoot = (
@@ -109,14 +108,8 @@ export const collectExclusiveChildRoots = (
 };
 
 export const gcOrphanedChildRoots = (draft: TxDraft): void => {
-  if (
-    !draft.removedChildRootCandidates ||
-    draft.removedChildRootCandidates.size === 0 ||
-    !draft.curValue.roots
-  ) {
-    return;
-  }
-  while (draft.removedChildRootCandidates.size > 0 && draft.curValue.roots) {
+  while (draft.removedChildRootCandidates?.size && draft.curValue.roots) {
+    const candidates = draft.removedChildRootCandidates;
     const referenced = new Set<string>();
     visitAllRootRefs(
       draft.curValue.children,
@@ -126,9 +119,9 @@ export const gcOrphanedChildRoots = (draft: TxDraft): void => {
       }
     );
     const toDelete: string[] = [];
-    for (const candidate of [...draft.removedChildRootCandidates]) {
+    for (const candidate of candidates) {
       if (!Object.hasOwn(draft.curValue.roots, candidate)) {
-        draft.removedChildRootCandidates.delete(candidate);
+        candidates.delete(candidate);
         continue;
       }
       if (!referenced.has(candidate)) {
@@ -139,13 +132,9 @@ export const gcOrphanedChildRoots = (draft: TxDraft): void => {
     for (const rootName of toDelete) {
       const prevNodes = readRootSafe(draft.curValue.roots, rootName);
       if (prevNodes) {
-        collectExclusiveChildRoots(
-          draft,
-          prevNodes,
-          draft.removedChildRootCandidates
-        );
+        collectExclusiveChildRoots(draft, prevNodes, candidates);
       }
-      draft.removedChildRootCandidates.delete(rootName);
+      candidates.delete(rootName);
       deleteRoot(draft, rootName);
     }
   }
@@ -166,15 +155,8 @@ export const getNode = (
 export const getRootChildren = (
   draft: TxDraft,
   root?: string
-): readonly Descendant[] => {
-  const norm = normalizeRoot(root);
-  if (norm === undefined) return draft.curValue.children;
-  return isSafeObjectKey(norm) &&
-    draft.curValue.roots &&
-    Object.hasOwn(draft.curValue.roots, norm)
-    ? draft.curValue.roots[norm]
-    : [];
-};
+): readonly Descendant[] =>
+  getDocRootNodes(draft.curValue, normalizeRoot(root));
 
 export const childrenAt = (
   draft: TxDraft,
@@ -270,7 +252,7 @@ export const findEdgeTextPoint = (
   return target ? walkNode(target, targetPath) : null;
 };
 
-export const stampElementIds = (
+export const cloneInsertedNodes = (
   draft: TxDraft,
   nodes: readonly Descendant[]
 ): Descendant[] =>
@@ -284,15 +266,13 @@ export const stampElementIds = (
     ) {
       return node;
     }
+    // Clone each occurrence independently so repeated input nodes get distinct keys.
     if (!isElementNode(node)) return cloneValue(node);
-    const cloned = cloneValue(node) as ElementNode & Record<string, unknown>;
-    const withChildren: ElementNode = {
-      ...cloned,
-      children: stampElementIds(draft, cloned.children),
+    const { children, ...props } = node;
+    return {
+      ...cloneValue(props),
+      children: cloneInsertedNodes(draft, children),
     };
-    return draft.activeSchema.applyNodePropertyDefaults
-      ? draft.activeSchema.applyNodePropertyDefaults(withChildren)
-      : withChildren;
   });
 
 export const pushStep = (draft: TxDraft, step: Step) => {
@@ -361,9 +341,7 @@ export const getRecordCollection = (
   collection: RecordCollectionRef
 ) => {
   const key = resolveCollectionKey(collection);
-  return draft.curValue.records && Object.hasOwn(draft.curValue.records, key)
-    ? draft.curValue.records[key]
-    : undefined;
+  return getOwn(draft.curValue.records, key);
 };
 
 export const canInsertNodesAt = (
@@ -414,7 +392,7 @@ export const insertNodes = (
     draft,
     {
       index,
-      insert: stampElementIds(draft, nodes),
+      insert: cloneInsertedNodes(draft, nodes),
       kind: 'spliceChildren',
       path,
       removed: [],
@@ -480,6 +458,7 @@ export const setNodeProps = (
   const normRoot = normalizeRoot(root);
   const node = getNode(draft, path, normRoot);
   if (!node) return;
+  let effectiveProps = props;
   if (
     isElementNode(node) &&
     isString(props.type) &&
@@ -498,32 +477,26 @@ export const setNodeProps = (
         return;
       }
     }
-  }
-  let effectiveProps = props;
-  if (
-    isElementNode(node) &&
-    isString(props.type) &&
-    props.type.length > 0 &&
-    props.type !== node.type &&
-    draft.activeSchema.hasPropertyDefaults &&
-    draft.activeSchema.applyNodePropertyDefaults
-  ) {
-    const candidate = { ...node, ...props } as ElementNode;
-    const defaulted = draft.activeSchema.applyNodePropertyDefaults(candidate);
-    if (defaulted !== candidate) {
-      const mergedProps: Record<string, unknown> = { ...props };
-      const defRec = defaulted as Readonly<Record<string, unknown>>;
-      for (const k of Object.keys(defRec)) {
-        if (
-          k !== 'children' &&
-          k !== 'type' &&
-          !Object.hasOwn(mergedProps, k) &&
-          !Object.hasOwn(node, k)
-        ) {
-          mergedProps[k] = defRec[k];
+    if (
+      draft.activeSchema.hasPropertyDefaults &&
+      draft.activeSchema.applyNodePropertyDefaults
+    ) {
+      const candidate = { ...node, ...props } as ElementNode;
+      const defaulted = draft.activeSchema.applyNodePropertyDefaults(candidate);
+      if (defaulted !== candidate) {
+        const mergedProps: Record<string, unknown> = { ...props };
+        const defRec = defaulted as Readonly<Record<string, unknown>>;
+        for (const k of Object.keys(defRec)) {
+          if (
+            k !== 'children' &&
+            k !== 'type' &&
+            !Object.hasOwn(candidate, k)
+          ) {
+            mergedProps[k] = defRec[k];
+          }
         }
+        effectiveProps = mergedProps;
       }
-      effectiveProps = mergedProps;
     }
   }
   const diff = diffObjectPatch(
@@ -538,20 +511,17 @@ export const setNodeProps = (
   if (!diff.hasChanges) return;
   // Validate the final draft at admission. Only a lossy clone can hide a
   // malformed property, such as a nested key stripped from an action payload.
+  const lostProperty = (key: string) =>
+    !sameValue(effectiveProps[key], diff.next[key]);
   if (
     draft.activeSchema.hasPropertyValidators &&
     isElementNode(node) &&
-    Object.keys(diff.next).some(
-      (key) => !sameValue(effectiveProps[key], diff.next[key])
-    )
+    Object.keys(diff.next).some(lostProperty)
   ) {
     draft.activeSchema.validateNodeProps?.(
       { ...node, ...effectiveProps },
       (key) => {
-        if (
-          Object.hasOwn(diff.next, key) &&
-          !sameValue(effectiveProps[key], diff.next[key])
-        ) {
+        if (Object.hasOwn(diff.next, key) && lostProperty(key)) {
           throw new EditorSchemaValidationError(
             `Editor element property "${key}" fails custom property validation.`
           );
@@ -591,28 +561,15 @@ export const createRoot = (
   const prev = readRootSafe(draft.curValue.roots, name);
   pushStep(draft, {
     kind: 'rootOp',
-    next: stampElementIds(draft, children),
+    next: cloneInsertedNodes(draft, children),
     op: 'create',
     ...(prev !== undefined ? { prev: cloneValue(prev) } : {}),
     root: name,
   });
 };
 
-export const deleteRecord = (
-  draft: TxDraft,
-  collection: string,
-  id: string
-) => {
-  const prev = readRecordSafe(draft.curValue.records, collection, id);
-  if (prev === undefined) return;
-  pushStep(draft, {
-    collection,
-    id,
-    kind: 'recordOp',
-    next: undefined,
-    prev: cloneValue(prev),
-  });
-};
+export const deleteRecord = (draft: TxDraft, collection: string, id: string) =>
+  setRecord(draft, collection, id, undefined);
 
 export const deleteRoot = (draft: TxDraft, name: string) => {
   const prev = readRootSafe(draft.curValue.roots, name);
@@ -660,8 +617,8 @@ export const setRecord = (
     collection,
     id,
     kind: 'recordOp',
-    next: value === undefined ? undefined : cloneValue(value),
-    prev: prev === undefined ? undefined : cloneValue(prev),
+    next: cloneValue(value),
+    prev: cloneValue(prev),
   });
 };
 

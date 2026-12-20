@@ -1,4 +1,5 @@
 import {
+  getOwn,
   assertSafeObjectKey,
   cloneValue,
   isSafeObjectKey,
@@ -8,7 +9,8 @@ import {
 } from './clone';
 import { isObj, isNumber, isString } from './plugin-utils';
 import { countWork } from './ports';
-import { compileSchema, type CompiledSchema } from './schema';
+import type { CompiledSchema } from './schema';
+import { normalizeMappedRoot as normalizeSelectionRoot } from './step-mapping';
 import type { RecordCollectionRef, RootVisitor } from './tx-types';
 import {
   type Descendant,
@@ -21,8 +23,6 @@ import {
 } from './types';
 
 export const EMPTY_META: Readonly<Record<string, unknown>> = Object.freeze({});
-
-export const DEFAULT_TX_SCHEMA: CompiledSchema = compileSchema([]);
 
 export const STRUCTURAL_KEYS = new Set(['children', 'text', 'type']);
 
@@ -80,12 +80,6 @@ export const TABLE_CELL_NODE_TYPES =
     'th',
   ]);
 
-function normalizeSelectionRoot(root: unknown): string | undefined {
-  return isString(root) && root.length > 0 && root !== 'main'
-    ? root
-    : undefined;
-}
-
 export function normalizeSelectionInput(
   selection: Selection | null
 ): Selection | null {
@@ -105,11 +99,7 @@ export function normalizeSelectionInput(
       path: cloned.path as Path,
       ...rootProp,
     };
-    const focusPt: Point = {
-      offset: cloned.offset,
-      path: (cloned.path as Path).slice(),
-      ...rootProp,
-    };
+    const focusPt: Point = { ...anchorPt, path: anchorPt.path.slice() };
     return {
       anchor: anchorPt,
       focus: focusPt,
@@ -133,14 +123,10 @@ export function normalizeSelectionInput(
       normalizeSelectionRoot(cloned.root) ??
       normalizeSelectionRoot(anchorRec?.root) ??
       normalizeSelectionRoot(focusRec?.root);
-    if (normRoot) {
-      cloned.root = normRoot;
-      if (anchorRec) anchorRec.root = normRoot;
-      if (focusRec) focusRec.root = normRoot;
-    } else {
-      delete cloned.root;
-      if (anchorRec) delete anchorRec.root;
-      if (focusRec) delete focusRec.root;
+    for (const point of [cloned, anchorRec, focusRec]) {
+      if (!point) continue;
+      if (normRoot) point.root = normRoot;
+      else delete point.root;
     }
   } else if (cloned.root === 'main' || cloned.root === '') {
     delete cloned.root;
@@ -173,7 +159,7 @@ export function readRootSafe(
   name: string
 ): readonly Descendant[] | undefined {
   assertSafeObjectKey(name, 'root name');
-  return roots && Object.hasOwn(roots, name) ? roots[name] : undefined;
+  return getOwn(roots, name);
 }
 
 export function readRecordSafe(
@@ -184,9 +170,7 @@ export function readRecordSafe(
   id: string
 ): unknown {
   assertSafeObjectKey(collection, 'record collection');
-  if (!records || !Object.hasOwn(records, collection)) return undefined;
-  const col = records[collection];
-  return col && Object.hasOwn(col, id) ? col[id] : undefined;
+  return getOwn(getOwn(records, collection), id);
 }
 
 export function diffObjectPatch(
@@ -205,8 +189,8 @@ export function diffObjectPatch(
   for (const k of Object.keys(patch)) {
     if (allowKey && !allowKey(k, patch[k])) continue;
     assertSafeObjectKey(k, keyLabel);
-    prev[k] = Object.hasOwn(current, k) ? cloneValue(current[k]) : undefined;
-    next[k] = patch[k] === undefined ? undefined : cloneValue(patch[k]);
+    prev[k] = cloneValue(getOwn(current, k));
+    next[k] = cloneValue(patch[k]);
     hasChanges = true;
   }
   return { hasChanges, next, prev };

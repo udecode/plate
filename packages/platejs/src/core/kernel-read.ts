@@ -1,5 +1,5 @@
 import { chunkedGet, getDocMainChunks, snapshotDocument } from './chunk-list';
-import { getNodeAt, isSafeObjectKey, pathCompare } from './clone';
+import { getOwn, getNodeAt, isSafeObjectKey, pathCompare } from './clone';
 import {
   DESTROYED_DOC_VALUE,
   EDITOR_INTERNALS,
@@ -7,12 +7,13 @@ import {
   getDocRootNodes,
 } from './commit-pipeline';
 import type { EditorRead, EditorReadView } from './editor-types';
-import { readPersistedStateField } from './persistence';
+import { persistedFieldKey, readPersistedStateField } from './persistence';
 import { withPluginProperties } from './plugin-properties';
 import { isString } from './plugin-utils';
 import { resolveSelectionRoot } from './selection-root';
 import { getNodeAtDoc } from './steps';
 import type { RecordCollectionRef } from './tx-types';
+import { resolveCollectionKey } from './tx-utils';
 import type {
   Descendant,
   DocumentValue,
@@ -21,11 +22,6 @@ import type {
   ReadView,
 } from './types';
 import { isTextNode } from './types';
-
-const getOwn = <T>(
-  o: Readonly<Record<string, T>> | undefined,
-  k: string
-): T | undefined => (o && Object.hasOwn(o, k) ? o[k] : undefined);
 
 export function extractLeafMarks(
   leaf: Descendant | null
@@ -78,9 +74,7 @@ export function createKernelRead(
   };
 
   const resolveCollection = (collection: RecordCollectionRef) => {
-    const key = isString(collection)
-      ? collection
-      : String(collection?.key ?? collection?.name ?? '');
+    const key = resolveCollectionKey(collection);
     return isSafeObjectKey(key)
       ? getOwn(rt.getProjectedRead().records, key)
       : undefined;
@@ -137,8 +131,8 @@ export function createKernelRead(
         };
       }): T => {
         if (rt.isDestroyed()) return field.initial();
-        const key = isString(field.key) ? field.key : undefined;
-        if (key && (field.persist !== undefined || field.collab === 'shared')) {
+        const key = persistedFieldKey(field);
+        if (key) {
           return readPersistedStateField(
             rt.getProjectedRead(),
             key,

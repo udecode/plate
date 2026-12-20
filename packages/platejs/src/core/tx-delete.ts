@@ -12,13 +12,19 @@ import type { Descendant, ElementNode, Path, Point, TextNode } from './types';
 import { isElementNode, isTextNode } from './types';
 
 const words = (s: string) => new Set(s.split(' '));
-const DEFAULT_INLINE_TYPES = words(
-  'a comment date inline_equation link mention span'
-);
-const DEFAULT_VOID_TYPES = words('hr image img');
-const NON_TEXT_CONTAINER_TYPES = words('ol ul');
+const DEFAULT_INLINE_TYPES =
+  /*#__PURE__*/
+  words('a comment date inline_equation link mention span');
+const DEFAULT_VOID_TYPES =
+  /*#__PURE__*/
+  words('hr image img');
+const NON_TEXT_CONTAINER_TYPES =
+  /*#__PURE__*/
+  words('ol ul');
 
-export const INVALID_ROOT = Symbol('invalidRoot');
+export const INVALID_ROOT =
+  /*#__PURE__*/
+  Symbol('invalidRoot');
 
 type SetCollapsedSelectionFn = (pt: Point, root?: string) => void;
 

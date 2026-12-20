@@ -85,7 +85,7 @@ import {
   getBoundWidget,
   Plate,
   type PlateProps,
-  PlateView,
+  PlateView as CorePlateView,
   type PlateViewProps,
   useEditorKit,
   useOptionalEditor as useCoreOptionalEditor,
@@ -190,6 +190,9 @@ import {
   setEditorViewing,
   subscribeEditorViewState,
 } from '../root/base';
+import { browserInput } from './browser-input';
+import { inputSlots } from './input-features';
+import { handleCodeBlockPointerDown } from './input/code-block-input';
 import {
   hasOpenBlockingOverlay,
   isNativeTextControlTarget,
@@ -299,6 +302,11 @@ interface EditorControllerStore {
   readonly setPrimary: (entry: EditorControllerEntry, primary: boolean) => void;
   readonly subscribe: (listener: () => void) => () => void;
   readonly unregisterRoot: (entry: EditorControllerEntry) => void;
+}
+
+/** Mount an editor view with the React browser input and rendering drivers. */
+function PlateView(props: PlateViewProps) {
+  return createElement(CorePlateView, { ...browserInput, ...props });
 }
 
 function createEditorControllerStore(): EditorControllerStore {
@@ -2336,7 +2344,9 @@ export const BlockquotePlugin =
 /** React plugin for fenced code blocks. */
 export const CodeBlockPlugin =
   /*#__PURE__*/
-  toReactPlugin(BaseCodeBlockPlugin);
+  toReactPlugin(BaseCodeBlockPlugin, {
+    slots: inputSlots({ handleCodeBlockPointerDown }),
+  });
 type FastCodeHighlightToken = Readonly<{
   readonly className: string;
   readonly end: number;

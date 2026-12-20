@@ -21,7 +21,6 @@ import {
   createStateStore,
   extractCommandBundle,
   extractReadBundle,
-  extractShortcutEntries,
   getPluginActivateSteps,
   getPluginExtendFns,
   assertCoreEnabled,
@@ -29,12 +28,17 @@ import {
   getPluginParent,
   isDescendantHandle,
   isTransactionOnly,
-  mergeShortcutsMaps,
   type PluginHandleAccess,
   type PluginShortcutHandler,
   type StateStore,
 } from './plugins';
 import type { InternalSession } from './session';
+import {
+  pluginShortcutsFor,
+  compilerOf,
+  shortcutEntries,
+} from './shortcut-compiler';
+import { isPlainRecord } from './step-validate';
 import {
   compileTransferFormats,
   snapshotTransferFormats,
@@ -148,18 +152,6 @@ interface PluginLifecycleRecord extends ActivationBucket, PluginStaticBucket {
   readonly handle: AnyPluginHandle;
   readonly opts: Record<string, unknown>;
   readonly readMeta: PluginReadMeta;
-}
-
-function shallowOptionsEqual(
-  a: Record<string, unknown>,
-  b: Record<string, unknown>
-): boolean {
-  const keysA = Object.keys(a);
-  if (keysA.length !== Object.keys(b).length) return false;
-  for (const k of keysA) {
-    if (!Object.hasOwn(b, k) || !sameValue(a[k], b[k])) return false;
-  }
-  return true;
 }
 
 function initObjectFromSpec(raw: unknown): Record<string, unknown> {
@@ -297,22 +289,16 @@ const makePluginSchemaObj = (
   type,
 });
 
-const mergeOwnKeys = (
-  ...targets: Array<object | null | undefined>
-): Array<string | symbol> => {
-  const keys = new Set<string | symbol>();
-  for (const t of targets) {
-    if (t) {
-      for (const k of Reflect.ownKeys(t)) keys.add(k);
-    }
-  }
-  return Array.from(keys);
-};
+const mergeOwnKeys = (...targets: Array<object | null | undefined>) => [
+  ...new Set(
+    targets.flatMap((target) => (target ? Reflect.ownKeys(target) : []))
+  ),
+];
 
 const normalizeMetaTags = (tags: unknown): readonly string[] | undefined => {
   if (isString(tags)) return [tags];
   if (Array.isArray(tags)) {
-    return tags.filter((t): t is string => isString(t));
+    return tags.filter(isString);
   }
   return undefined;
 };
@@ -603,7 +589,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     readonly pluginKey: string;
   }> = [];
   const registerRuntimeDecorator = (pluginKey: string, dec: unknown): void => {
-    if (!dec || (!isFunction(dec) && typeof dec !== 'object')) return;
+    if (!isFunction(dec) && !isObj(dec)) return;
     if (
       !runtimeDecorators.some(
         (d) => d.pluginKey === pluginKey && d.decorate === dec
@@ -621,10 +607,15 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     }>
   >();
   const registerRuntimeShortcuts = (
-    pluginKey: string,
+    handle: AnyPluginHandle,
     rawShortcuts: Readonly<Record<string, unknown>>
   ): void => {
-    for (const item of extractShortcutEntries(rawShortcuts, pluginKey)) {
+    const pluginKey = handle.key;
+    for (const item of shortcutEntries(
+      compilerOf(handle)?.visit,
+      rawShortcuts,
+      pluginKey
+    )) {
       const bucket = getOrInit(runtimeShortcuts, item.combo, () => []);
       if (
         !bucket.some(
@@ -722,15 +713,14 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
 
   const getViewStoreMap = (
     session: InternalSession,
-    ownerEditor?: Editor
+    target = host.getEditor()
   ): Map<symbol, StateStore<Record<string, unknown>>> => {
-    const rootEditor = host.getEditor();
-    const target = ownerEditor ?? rootEditor;
-    const isDistinctView =
-      Boolean(target) &&
-      (target !== rootEditor ||
-        Boolean(EDITOR_INTERNALS.get(target)?.parentEditor));
-    if (!isDistinctView) return session.pluginViewStores;
+    if (
+      target === host.getEditor() &&
+      !EDITOR_INTERNALS.get(target)?.parentEditor
+    ) {
+      return session.pluginViewStores;
+    }
     const byEditor = getOrInit(
       viewStoresBySession,
       session,
@@ -744,35 +734,20 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
   };
 
   const resolveViewStateSpec = (
-    handle: AnyPluginHandle
-  ):
-    | Readonly<Record<string, unknown>>
-    | (() => Readonly<Record<string, unknown>>)
-    | undefined => {
-    const stack: AnyPluginHandle[] = [handle];
-    const visited = new Set<AnyPluginHandle>();
-    while (stack.length > 0) {
-      const cur = stack.pop();
-      if (!cur || visited.has(cur)) continue;
-      visited.add(cur);
-      const spec = cur.spec as
-        | {
-            readonly initialViewState?:
-              | Readonly<Record<string, unknown>>
-              | (() => Readonly<Record<string, unknown>>);
-            readonly viewState?:
-              | Readonly<Record<string, unknown>>
-              | (() => Readonly<Record<string, unknown>>);
-          }
-        | undefined;
-      const found = spec?.initialViewState ?? spec?.viewState;
-      if (found !== undefined) return found;
-      const parent = getPluginParent(cur);
-      if (parent && !visited.has(parent)) stack.push(parent);
-      const { base } = cur as { readonly base?: AnyPluginHandle };
-      if (base && !visited.has(base)) stack.push(base);
-    }
-    return undefined;
+    handle: AnyPluginHandle,
+    visited = new Set<AnyPluginHandle>()
+  ): unknown => {
+    if (visited.has(handle)) return undefined;
+    visited.add(handle);
+    const { spec, base } = handle as AnyPluginHandle & {
+      readonly base?: AnyPluginHandle;
+    };
+    const state = spec?.initialViewState ?? spec?.viewState;
+    if (state !== undefined) return state;
+    const inherited = base && resolveViewStateSpec(base, visited);
+    if (inherited !== undefined) return inherited;
+    const parent = getPluginParent(handle);
+    return parent && resolveViewStateSpec(parent, visited);
   };
 
   const getSessionStore = (
@@ -786,22 +761,19 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       ? getViewStoreMap(session, ownerEditor)
       : session.pluginStates;
     const lineage = getPluginLineage(activeHandle);
-    let store = map.get(lineage);
-    if (!store) {
+    return getOrInit(map, lineage, () => {
       const baseInit = isView
         ? initObjectFromSpec(resolveViewStateSpec(activeHandle))
         : isFunction(activeHandle.spec.stateFields)
           ? activeHandle.spec.stateFields()
           : initObjectFromSpec(activeHandle.spec.initialState);
-      store = createStateStore({
+      return createStateStore({
         ...baseInit,
         ...initObjectFromSpec(
           isView ? entryOptions?.initialViewState : entryOptions?.initialState
         ),
       });
-      map.set(lineage, store);
-    }
-    return store;
+    });
   };
 
   const makeLiveStore = (
@@ -1340,10 +1312,10 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     const pluginOn = { ...asObject(spec.on), ...asObject(resolvedOptions.on) };
     const pluginContributions = [...asArr(spec.contributions)];
     const pluginShortcuts: Record<string, unknown> =
-      mergeShortcutsMaps(
+      pluginShortcutsFor(
+        activeHandle,
         spec.shortcuts,
-        asObject(resolvedOptions.shortcuts),
-        key
+        asObject(resolvedOptions.shortcuts)
       ) ?? {};
 
     const readMeta = buildReadProxyAndMeta(
@@ -1521,11 +1493,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         ) {
           throw new TypeError('Plugin API factories must be synchronous.');
         }
-        if (
-          !isObj(res) ||
-          (Object.getPrototypeOf(res) !== Object.prototype &&
-            Object.getPrototypeOf(res) !== null)
-        ) {
+        if (!isPlainRecord(res)) {
           throw new TypeError(
             'Plugin API factories must return a plain object.'
           );
@@ -1604,11 +1572,8 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       }
       if (!isBase && isObj(layer.shortcuts)) {
         const nextShortcuts =
-          mergeShortcutsMaps(
-            pluginShortcuts,
-            layer.shortcuts as Readonly<Record<string, unknown>>,
-            key
-          ) ?? {};
+          pluginShortcutsFor(activeHandle, pluginShortcuts, layer.shortcuts) ??
+          {};
         for (const k of Object.keys(pluginShortcuts)) {
           delete pluginShortcuts[k];
         }
@@ -1629,7 +1594,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
             asObject(resolvedOptions.render)?.contentAttributes
           );
         } else if (isObj(layer.shortcuts)) {
-          registerRuntimeShortcuts(key, layer.shortcuts);
+          registerRuntimeShortcuts(activeHandle, layer.shortcuts);
         }
         collectStaticLifecycle(key, layer, fullCtx, staged);
         if (isBase) {
@@ -1865,17 +1830,14 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     key: string
   ) => {
     let entryOptions = inputOptions;
-    if (typeof entryOptions?.__configure === 'function') {
-      let resolved = configurations.get(entryOptions);
-      if (!resolved) {
-        resolved = entryOptions.__configure(host.getEditor()) as Record<
-          string,
-          unknown
-        >;
-        configurations.set(entryOptions, resolved);
-      }
-      entryOptions = resolved;
-      assertCoreEnabled(key, resolved);
+    if (typeof inputOptions?.__configure === 'function') {
+      const configure = inputOptions.__configure;
+      entryOptions = getOrInit(
+        configurations,
+        inputOptions,
+        () => configure(host.getEditor()) as Record<string, unknown>
+      );
+      assertCoreEnabled(key, entryOptions);
     }
     const defaultOpts = activeHandle.defaultOptions as Record<string, unknown>;
     const overrideOpts = host.optionOverrides.get(key);
@@ -1884,14 +1846,14 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       ...entryOptions,
       ...overrideOpts,
     };
-    const shortcuts = mergeShortcutsMaps(
-      mergeShortcutsMaps(
+    const shortcuts = pluginShortcutsFor(
+      activeHandle,
+      pluginShortcutsFor(
+        activeHandle,
         asObject(defaultOpts?.shortcuts),
-        asObject(entryOptions?.shortcuts),
-        key
+        asObject(entryOptions?.shortcuts)
       ),
-      asObject(overrideOpts?.shortcuts),
-      key
+      asObject(overrideOpts?.shortcuts)
     );
     if (shortcuts) merged.shortcuts = shortcuts;
     return host.clonePluginOptions ? cloneValue(merged) : merged;
@@ -1927,7 +1889,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         `Plugin handle mismatch for key "${key}": unrelated handle does not match the kit's plugin lineage (different descriptor family)`
       );
     }
-    const activeHandle = entry ? entry.handle : handle;
+    const activeHandle = entry?.handle ?? handle;
     return {
       activeHandle,
       entry,
@@ -1949,9 +1911,8 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       host.getActiveKit().schema,
       entry?.elementType ?? activeHandle.spec.node?.type ?? key
     );
-    const optionsUnchanged = existingRec
-      ? shallowOptionsEqual(existingRec.opts, resolvedOptions)
-      : false;
+    const optionsUnchanged =
+      existingRec && sameValue(existingRec.opts, resolvedOptions);
     if (
       existingRec &&
       existingRec.handle === activeHandle &&
@@ -2198,12 +2159,12 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       activeHandle.spec as unknown as Record<string, unknown>,
       meta?.slots,
       meta?.shortcuts ??
-        mergeShortcutsMaps(
+        pluginShortcutsFor(
+          activeHandle,
           activeHandle.spec.shortcuts as
             | Readonly<Record<string, unknown>>
             | undefined,
-          asObject(entry.options.shortcuts),
-          pluginKey
+          asObject(entry.options.shortcuts)
         ),
       (options) => bindUpdateSurface(updateSurface, options),
       meta?.on,

@@ -48,6 +48,7 @@ import {
   VOID_TAGS,
 } from '../html/core-html';
 import { subscribeReactCommits, useEditor } from './context';
+import { NestedContentRootSlot } from './cross-root-runtime';
 import type {
   ExternalTextAdapter,
   ExternalTextOptions,
@@ -68,8 +69,6 @@ import {
   ElementProvider,
   EXPLICIT_CONTENT_BOUNDARY_DOMS,
   getDocumentSelection,
-  getLoadedCrossRootRuntimeModule,
-  getLoadedExternalTextHostModule,
   getRenderElementDomSpecFn,
   hasDOMSelectionInEl,
   HIDDEN_BOUNDARY_DETACH_COUNTS,
@@ -86,8 +85,6 @@ import {
   isValidReactComponent,
   LazyExternalTextBridgeContext,
   linkWidgetContentDOM,
-  loadCrossRootRuntimeModule,
-  loadExternalTextHostModule,
   matchesInjectTargetPlugin,
   MOUNTED_HANDLE_BY_EDITABLE,
   type NodeWrapperDescriptor,
@@ -110,7 +107,6 @@ import {
   syncAttrs,
   TABLE_INLINE_CHILD_TYPES,
   TABLE_ROW_TYPES,
-  useLazyModule,
 } from './plate-view-shared';
 import type { BoundWidgetConfig, WidgetComponentProps } from './widgets';
 
@@ -527,26 +523,6 @@ export function adaptUnknownElementComponent(
   };
 }
 
-function LazyNestedContentRootSlot(props: {
-  readonly attrs: Record<string, string | undefined>;
-  readonly editor: Editor;
-  readonly inheritedRenderers: PlateViewRenderersContextValue;
-  readonly ownerPath?: Path;
-  readonly ownerRoot?: string;
-  readonly rootKey: string;
-  readonly rootOpts?: ContentRootSlotOptions;
-  readonly slotName: string;
-}): React.ReactElement | null {
-  const mod = useLazyModule(
-    getLoadedCrossRootRuntimeModule,
-    loadCrossRootRuntimeModule
-  );
-  const { PlateViewComponent } = props.inheritedRenderers;
-  return mod && PlateViewComponent
-    ? createElement(mod.NestedContentRootSlot, { ...props, PlateViewComponent })
-    : null;
-}
-
 function createContentRootSlot(
   editor: Editor,
   node: ElementNode,
@@ -593,9 +569,12 @@ function createContentRootSlot(
       rootOpts,
       slotName,
     };
-    return rootOpts?.rootComponent && PlateViewComponent
-      ? createElement(rootOpts.rootComponent, { ...props, PlateViewComponent })
-      : createElement(LazyNestedContentRootSlot, props);
+    return PlateViewComponent
+      ? createElement(rootOpts?.rootComponent ?? NestedContentRootSlot, {
+          ...props,
+          PlateViewComponent,
+        })
+      : null;
   };
 }
 
@@ -2936,11 +2915,7 @@ function LazyEditableExternalText<TConfig = undefined>(props: {
   readonly root: string | undefined;
 }): React.ReactNode {
   const bridge = useContext(LazyExternalTextBridgeContext);
-  const mod = useLazyModule(
-    () =>
-      bridge && !bridge.getReal() ? null : getLoadedExternalTextHostModule(),
-    bridge ? bridge.ensureLoaded : loadExternalTextHostModule
-  );
+  const mod = bridge?.host ?? null;
   return renderLazyExternalTextBody(props, mod, bridge);
 }
 

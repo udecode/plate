@@ -11,15 +11,17 @@ import type {
   Editor,
   EditorAdmissionCheck,
 } from './editor-types';
+import { getOrInit, nonEmptyString, isObj } from './plugin-utils';
 import {
   type CapabilitySlot,
   type HistoryReplayPortApi,
   HOOK_PROJECT_READ,
 } from './ports';
 import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
+import { findElement } from './schema-content';
 import { type InternalSession, isDocumentSession } from './session';
 import { getNodeAtDoc, mapPath } from './steps';
-import type { createTransactionHandle, Transaction } from './tx';
+import type { Transaction, TxDraft } from './tx-types';
 import type {
   Commit,
   CommitDraft,
@@ -194,7 +196,7 @@ export const commandTransactions = new WeakMap<
 
 export const EDITOR_INTERNALS = new WeakMap<Editor, EditorInternalControls>();
 
-const internalReadOnlyBypassDepth = new WeakMap<object, number>();
+const readOnlyBypass = new WeakSet<object>();
 
 /** Executes `fn` with an unforgeable internal readOnly bypass bound to `target`'s session. */
 export function runWithInternalReadOnlyBypass<T>(
@@ -204,23 +206,19 @@ export function runWithInternalReadOnlyBypass<T>(
   const sessionKey: object = isDocumentSession(target)
     ? target
     : (EDITOR_INTERNALS.get(target)?.getRawSession() ?? target);
-  internalReadOnlyBypassDepth.set(
-    sessionKey,
-    (internalReadOnlyBypassDepth.get(sessionKey) ?? 0) + 1
-  );
+  if (readOnlyBypass.has(sessionKey)) return fn();
+  readOnlyBypass.add(sessionKey);
   try {
     return fn();
   } finally {
-    const next = (internalReadOnlyBypassDepth.get(sessionKey) ?? 1) - 1;
-    if (next <= 0) internalReadOnlyBypassDepth.delete(sessionKey);
-    else internalReadOnlyBypassDepth.set(sessionKey, next);
+    readOnlyBypass.delete(sessionKey);
   }
 }
 
 export function isInternalReadOnlyBypassActive(
   session: InternalSession
 ): boolean {
-  return (internalReadOnlyBypassDepth.get(session) ?? 0) > 0;
+  return readOnlyBypass.has(session);
 }
 
 function defineMetadataProp(
@@ -283,18 +281,13 @@ export function viewToDocumentValue(v: ReadView): DocumentValue {
 export function normalizeInitialMetadata(
   initial: DocumentValue | InternalSession | readonly Descendant[]
 ): DocumentValue | InternalSession | readonly Descendant[] {
-  if (
-    isDocumentSession(initial) ||
-    Array.isArray(initial) ||
-    !initial ||
-    typeof initial !== 'object'
-  ) {
+  if (isDocumentSession(initial) || Array.isArray(initial) || !isObj(initial)) {
     return initial;
   }
   const doc = initial as DocumentValue & {
     readonly metadata?: Readonly<Record<string, unknown>>;
   };
-  if (doc.metadata && typeof doc.metadata === 'object' && !doc.meta) {
+  if (isObj(doc.metadata) && !doc.meta) {
     return { ...doc, meta: doc.metadata };
   }
   return initial;
@@ -328,10 +321,8 @@ export function mapInitialTrees(
   const doc = initial;
   const nextChildren = transform(doc.children);
   let nextRoots: Record<string, readonly Descendant[]> | undefined;
-  if (doc.roots && typeof doc.roots === 'object') {
-    for (const rKey of Object.keys(doc.roots)) {
-      if (!Object.hasOwn(doc.roots, rKey)) continue;
-      const prevList = doc.roots[rKey];
+  if (isObj(doc.roots)) {
+    for (const [rKey, prevList] of Object.entries(doc.roots)) {
       if (skipInvalidRoots && !Array.isArray(prevList)) continue;
       const defaultedList = transform(prevList);
       if (defaultedList !== prevList) {
@@ -348,21 +339,7 @@ export function mapInitialTrees(
   };
 }
 
-export function findElement<T>(
-  nodes: readonly Descendant[],
-  visit: (node: ElementNode) => T | null
-): T | null {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    const match = visit(node);
-    if (match !== null) return match;
-    if (node.children.length) {
-      const nested = findElement(node.children, visit);
-      if (nested !== null) return nested;
-    }
-  }
-  return null;
-}
+export { findElement } from './schema-content';
 
 export function findRootOwner(
   doc: Pick<DocumentValue, 'children' | 'roots'>,
@@ -373,7 +350,7 @@ export function findRootOwner(
     const slots = slotsByType?.get(node.type);
     if (slotsByType && !slots) return null;
     const roots = node.childRoots;
-    if (roots && typeof roots === 'object') {
+    if (isObj(roots)) {
       for (const slot of slots ?? Object.keys(roots)) {
         if (Object.hasOwn(roots, slot) && roots[slot] === rootName) {
           return { ownerType: node.type, slot };
@@ -619,7 +596,7 @@ export function isMeaningfulDocStep(step: Step): boolean {
 
 function getNodeId(node: Descendant): string | null {
   const { id } = node as { readonly id?: unknown };
-  return typeof id === 'string' && id.length > 0 ? id : null;
+  return nonEmptyString(id) ?? null;
 }
 
 function preserveProjectedNodeKeys(
@@ -688,11 +665,11 @@ export function runReadProjectionCaps(
   skipCapIds?: ReadonlySet<symbol>
 ): ReadView {
   if (!isDocumentSession(session)) return view;
-  let active = activeProjectReadCaps.get(session);
-  if (!active) {
-    active = new Set<symbol>();
-    activeProjectReadCaps.set(session, active);
-  }
+  const active = getOrInit(
+    activeProjectReadCaps,
+    session,
+    () => new Set<symbol>()
+  );
   let cur = view;
   for (const cap of caps) {
     if (active.has(cap.id) || !isProjectCap(cap, skipCapIds)) continue;
@@ -715,16 +692,9 @@ export function preserveDocProjectedNodeKeys(
 ): void {
   preserveProjectedNodeKeys(rawValue.children, view.children, copyNodeKey);
   if (rawValue.roots && view.roots) {
-    for (const rKey of Object.keys(view.roots)) {
-      if (
-        Object.hasOwn(rawValue.roots, rKey) &&
-        Object.hasOwn(view.roots, rKey)
-      ) {
-        preserveProjectedNodeKeys(
-          rawValue.roots[rKey],
-          view.roots[rKey],
-          copyNodeKey
-        );
+    for (const [rKey, children] of Object.entries(view.roots)) {
+      if (Object.hasOwn(rawValue.roots, rKey)) {
+        preserveProjectedNodeKeys(rawValue.roots[rKey], children, copyNodeKey);
       }
     }
   }
@@ -885,12 +855,12 @@ function buildCorrectionQueue(
 }
 
 export function runPluginCorrections(
-  runner: ReturnType<typeof createTransactionHandle>,
+  runner: TxDraft,
   editor: Editor,
   corrections: readonly PluginCorrectionEntry[],
   forceFullRepair = false
 ): void {
-  const allSteps = runner.getSteps();
+  const allSteps = runner.recordedSteps;
   const hasMeaningful = (from: number) => {
     for (let i = from; i < allSteps.length; i++) {
       if (isMeaningfulDocStep(allSteps[i])) return true;
@@ -906,22 +876,12 @@ export function runPluginCorrections(
     const stepsBeforePass = allSteps.length;
     const dirtyTargets: DirtyTarget[] =
       pass === 0 && forceFullRepair
-        ? (() => {
-            const doc = runner.getCurValue();
-            const targets: DirtyTarget[] = [];
-            for (let i = 0; i < doc.children.length; i += 1) {
-              targets.push([[i], undefined, true]);
-            }
-            if (doc.roots) {
-              for (const [rootName, rootNodes] of Object.entries(doc.roots)) {
-                if (!Array.isArray(rootNodes)) continue;
-                for (let i = 0; i < rootNodes.length; i += 1) {
-                  targets.push([[i], rootName, true]);
-                }
-              }
-            }
-            return targets;
-          })()
+        ? [
+            [[], undefined, true],
+            ...Object.keys(runner.curValue.roots ?? {}).map(
+              (root): DirtyTarget => [[], root, true]
+            ),
+          ]
         : collectDirtyTargetsFromSteps(
             allSteps,
             dirtyStepStart,
@@ -933,7 +893,7 @@ export function runPluginCorrections(
       const stepsBeforeEntry = allSteps.length;
       if (entry.correct && dirtyTargets.length > 0) {
         const queue = buildCorrectionQueue(
-          runner.getCurValue(),
+          runner.curValue,
           dirtyTargets,
           MAX_VISITS
         );
@@ -977,7 +937,7 @@ export function runPluginCorrections(
           const [curPath, curRoot] = curItem;
           const curKey = dirtyPathKey(curRoot, curPath);
           if (visitedKeys.has(curKey)) continue;
-          const liveNode = getNodeAtDoc(runner.getCurValue(), curPath, curRoot);
+          const liveNode = getNodeAtDoc(runner.curValue, curPath, curRoot);
           if (!liveNode) continue;
           visitedKeys.add(curKey);
           visitedItems.push(curItem);

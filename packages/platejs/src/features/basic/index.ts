@@ -25,6 +25,10 @@ import {
   type Transaction,
 } from '../../core';
 import { hasSameLeafMarks } from '../../core/clone';
+import {
+  findInlineLinkEndExit,
+  insertTextExitingInlineLink,
+} from './link-input';
 
 const comparePoints = (a: Point, b: Point): -1 | 0 | 1 => {
   const cmp = pathCompare(a.path, b.path);
@@ -2239,6 +2243,9 @@ export const LinkPlugin =
     }),
     key: 'link',
     node: { inline: true, type: 'link' },
+    slots: {
+      inputHandlers: { findInlineLinkEndExit, insertTextExitingInlineLink },
+    },
     update: (ctx) => {
       const tx = ctx.tx as Transaction;
       const allowedSchemes = resolveLinkAllowedSchemes(ctx.store, ctx.options);

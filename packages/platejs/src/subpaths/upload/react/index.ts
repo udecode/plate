@@ -22,6 +22,8 @@ import {
   toReactPlugin,
 } from '../../react';
 import { fileDragSlots } from '../../react/file-drag';
+import { inputSlots } from '../../react/input-features';
+import { getUploadSubmitFn, handleDroppedFilesUpload } from './input';
 
 /** React upload plugin state indexing active upload tasks by node key. */
 export type UploadReactPluginState = Omit<UploadPluginState, 'tasks'> & {
@@ -180,7 +182,10 @@ const MULTI_CHILD_CONTENT_RE = /[+*]|\{\s*\d+\s*,\s*(?:[2-9]|\d{2,}|)\s*\}/;
 export const UploadPlugin: UploadReactPluginHandle = toReactPlugin(
   BaseUploadPlugin
 ).extend({
-  slots: fileDragSlots,
+  slots: {
+    ...fileDragSlots,
+    ...inputSlots({ getUploadSubmitFn, handleDroppedFilesUpload }),
+  },
   api: ({ editor }) => ({
     fitsAfter: (key: NodeKey): boolean => {
       if (editor.read.view.isReadOnly()) return false;

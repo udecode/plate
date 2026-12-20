@@ -231,6 +231,23 @@ export interface MountInspection {
 
 /** Configuration options for mounting an editor instance into a DOM container. */
 export interface MountOptions {
+  readonly points?: typeof import('./input/leaf-points').leafPoints;
+  readonly stages?: ReadonlyArray<import('./stages').InputStage>;
+  readonly toroidal?: typeof import('./toroidal').createToroidalSlotView;
+  readonly highlights?: typeof import('./highlights').createHighlightDecorationDriver;
+  readonly peerViews?: ReturnType<
+    typeof import('./options').peerViews
+  >['peerViews'];
+  readonly dragRuntime?: typeof import('./drag-runtime').attachDragRuntime;
+  readonly input?: {
+    readonly linear: typeof import('./reconciler').createLinearSlotView;
+    readonly stages: typeof import('./input/editing').createEditingStages;
+    readonly features: import('./input/editing').EditingFeatures;
+    readonly points: typeof import('./input/leaf-points').leafPoints;
+    readonly host: typeof import('./input/host').domHost;
+    readonly surfaces: typeof import('../core/input-surfaces').MountedSurfacesPlugin;
+    readonly patchCommit: typeof import('./input/updates').patchInputCommit;
+  };
   readonly adopt?: boolean;
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;

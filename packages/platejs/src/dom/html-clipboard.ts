@@ -11,8 +11,6 @@ import {
   renderNodeToHtml,
   sanitizeHtmlFragment,
 } from '../core';
-import { getDomRichModule } from './input-rich-registry';
-import { getDomTableModule } from './input-table-registry';
 
 export { encodeEditorFragment } from '../core/transfer-formats';
 
@@ -38,10 +36,6 @@ export function serializeClipboardSliceHtml(
   nodes: readonly Descendant[],
   basePath: Path = []
 ): string {
-  const richMod = getDomRichModule();
-  if (richMod) {
-    return richMod.serializeRichClipboardSliceHtml(editor, nodes, basePath);
-  }
   const codec = !basePath.length && editor.getPort(HtmlCodecPort);
   if (codec && nodes.some(hasClipboardIndent)) return codec.serialize(nodes);
   const renderList = (list: readonly Descendant[], parentPath: Path): string =>
@@ -54,12 +48,6 @@ export function serializeClipboardSliceHtml(
             kit: editor.kit,
           }).replaceAll('\uFEFF', '');
         }
-        const tableHtml = getDomTableModule()?.serializeTableClipboardHtml(
-          node,
-          path,
-          renderList
-        );
-        if (tableHtml !== null && tableHtml !== undefined) return tableHtml;
         return renderClipboardElement(editor, node, path);
       })
       .join('');

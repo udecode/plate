@@ -6,6 +6,7 @@ import {
   isOwnedSequence,
 } from './chunk-list';
 import { cloneRecords, cloneValue, isSafeObjectKey } from './clone';
+import { isObj, isString } from './plugin-utils';
 import type { StateStore } from './plugins';
 import { countWork } from './ports';
 import type {
@@ -116,7 +117,7 @@ function cloneDocNodesFast(
   for (let i = 0; i < len; i += 1) {
     const n = nodes[i] as Record<string, unknown>;
     let cloned: Descendant;
-    if (typeof n.text === 'string') {
+    if (isString(n.text)) {
       const keys = Object.keys(n);
       if (keys.length === 1) {
         cloned = { text: n.text };
@@ -129,7 +130,7 @@ function cloneDocNodesFast(
         liveNodes
       );
       const keys = Object.keys(n);
-      if (keys.length === 2 && typeof n.type === 'string') {
+      if (keys.length === 2 && isString(n.type)) {
         cloned = { children: kids, type: n.type };
       } else {
         const copy: Record<string, unknown> = {};
@@ -139,8 +140,7 @@ function cloneDocNodesFast(
             copy.children = kids;
             continue;
           }
-          const v = n[key];
-          copy[key] = v !== null && typeof v === 'object' ? cloneValue(v) : v;
+          copy[key] = cloneValue(n[key]);
         }
         cloned = copy as unknown as Descendant;
       }
@@ -162,11 +162,10 @@ function unwrapInitialDocumentInput(
   const rec = initial as Record<string, unknown>;
   if (
     !Array.isArray(rec.children) &&
-    rec.document &&
-    typeof rec.document === 'object' &&
+    isObj(rec.document) &&
     !Array.isArray(rec.document)
   ) {
-    return rec.document as DocumentValue;
+    return rec.document as unknown as DocumentValue;
   }
   return initial as DocumentValue;
 }
@@ -191,7 +190,7 @@ export function normalizeInitialValue(
   const rawChildren = Array.isArray(v.children) ? v.children : [];
   const kids = cloneDocNodesFast(rawChildren, liveNodes);
   let clonedRoots: Record<string, readonly Descendant[]> | undefined;
-  if (v.roots && typeof v.roots === 'object') {
+  if (isObj(v.roots)) {
     clonedRoots = {};
     for (const [rk, rv] of Object.entries(v.roots)) {
       if (!isSafeObjectKey(rk) || rk === 'main') continue;
@@ -405,20 +404,16 @@ export function createDocumentSession(
     // Session-owned indirect host delegate so resumed capabilities always route to the active editor.
     const slotHost: SessionHostWithSchema = {
       steps: sessionSteps,
-      applySteps: (steps, meta) => {
-        if (!activeHost || session.destroyed || session.detached) return null;
-        return activeHost.applySteps(steps, meta);
-      },
-      canMutate: () =>
-        !session.destroyed &&
-        !session.detached &&
-        (activeHost?.canMutate?.() ?? true),
+      applySteps: (steps, meta) =>
+        session.detached || !activeHost
+          ? null
+          : activeHost.applySteps(steps, meta),
+      canMutate: () => !session.detached && (activeHost?.canMutate?.() ?? true),
       emitEffectCommit: (payload) => {
-        if (!activeHost || session.destroyed || session.detached) return;
-        activeHost.emitEffectCommit?.(payload);
+        if (!session.detached) activeHost?.emitEffectCommit?.(payload);
       },
       getEditor: () => activeHost?.getEditor?.(),
-      getPort: (token) => session.getPort(token),
+      getPort: session.getPort,
       getSchemaIdentity: () => activeHost?.getSchemaIdentity?.(),
       getSelection: () => session.selection,
       getValue: () => session.valueRef,
@@ -433,9 +428,7 @@ export function createDocumentSession(
           ? activeHost.projectOtherReadCaps(view, skipCapabilityId)
           : view,
       registerPort: (token, impl) => registerOwnedPort(ownerId, token, impl),
-      reportError: (error) => {
-        activeHost?.reportError?.(error);
-      },
+      reportError: (error) => activeHost?.reportError?.(error),
       get userId() {
         return activeHost?.userId;
       },

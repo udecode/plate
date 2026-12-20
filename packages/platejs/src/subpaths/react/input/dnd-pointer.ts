@@ -1,28 +1,25 @@
 import {
-  type Commit,
   type Descendant,
-  type Editor,
-  type ElementNode,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
   type Path,
-  pathEquals,
   type Point,
-  type TextSelection,
   type Transaction,
-} from '../core';
-import { ATTR_NODE, ATTR_WIDGET_KEY, getAttr, hasAttr } from './dom-tree';
-import { DRAGGING_ATTR } from './drag-registry';
+} from '../../../core';
+import {
+  ATTR_NODE,
+  ATTR_WIDGET_KEY,
+  getAttr,
+  hasAttr,
+} from '../../../dom/dom-tree';
 import {
   beginDragSession,
   endActiveDragSession,
   isCopyModifierActive,
   readActiveDragSession,
-  readMatchingDragSession,
-  recordDragOverCoordinates,
-  resolveDropCoordinates,
-} from './drag-session';
+} from '../../../dom/drag-session';
+import { markDragging } from '../../../dom/drag-session-runtime';
 import {
   selectionRoot,
   stripReviewMarks,
@@ -31,232 +28,35 @@ import {
   orderedSelectionPoints,
   isCollapsedSelection,
   findFirstLeafPath,
-  findLastLeafPoint,
   findEnclosingBlockEl,
   isInlineTypeName,
   isInsideNestedEditorRoot,
-} from './input-helpers';
-import {
-  ensureDomRichModule,
-  getDomRichModule,
-  type PendingBottomPaddingClick,
-  type RichAutoScrollState,
-} from './input-rich-registry';
-import { getDomTableModule } from './input-table-registry';
-import type { ViewSelectionClaims } from './selection-claims';
+} from '../../../dom/input-helpers';
+import { inputFeatures } from '../../../dom/input/features';
 import type {
-  DOMSyncTrack,
-  EditorDomElement,
-  ForeignSurfaceRegistry,
-  MountedBlockSlotView,
-} from './types';
-
-export interface InputPointerState {
-  allowVirtualizedPointerUp: boolean;
-  focusNonTextGuardUntil: number;
-  hasDragClientPos: boolean;
-  lastDragClientX: number;
-  lastDragClientY: number;
-  lastExportedCollapsedModelPt: Point | null;
-  objectSelectPointerEvent: Event | null;
-  pendingKeyNavClamp: {
-    readonly anchor: Point;
-    readonly memberIdx: number;
-    readonly shiftKey: boolean;
-  } | null;
-  pointerAnchorMemberIdx: number | null;
-  pointerDownDragAnchor: Point | null;
-  pointerDownInDoc: boolean;
-  pointerDownInEditable: boolean;
-  pointerDownSelectedObject: boolean;
-  pointerDownShiftKey: boolean;
-  pointerDownTableAnchor: Point | null;
-  pointerUpSelectionSync: boolean;
-  pointerUpSelectionSyncTimer: ReturnType<typeof setTimeout> | null;
-  sawMarqueeDuringPointer: boolean;
-  suppressSelectionSync: boolean;
-  touchPointerDownInEditable: boolean;
-  touchPointerResetTimer: ReturnType<typeof setTimeout> | null;
-  tripleClickedBlockPath: Path | null;
-}
-
-export interface InputPointerDragContext {
-  readonly FORM_TAGS: ReadonlySet<string>;
-  readonly LEGACY_PL_FRAGMENT_MIME: string;
-  readonly applyClampedSelection: (anchor: Point, focus: Point) => void;
-  readonly clearPendingKeyboardCaretScroll: () => void;
-  readonly clearProgrammaticExportGuard: () => void;
-  readonly collectReferencedRoots: (
-    nodes: readonly Descendant[],
-    docRoots: Readonly<Record<string, readonly Descendant[]>> | undefined
-  ) => Record<string, readonly Descendant[]> | undefined;
-  readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
-  readonly commitObjectNodeSelection: (
-    tx: Transaction,
-    blockPath: Path
-  ) => void;
-  readonly compLease: { readonly active: boolean };
-  readonly decodeBuiltInClipboardSlice: (
-    clipboardData: DataTransfer | null | undefined,
-    html?: string
-  ) => {
-    readonly content: readonly Descendant[];
-    readonly openEnd: number;
-    readonly openStart: number;
-    readonly records?: Readonly<Record<string, unknown>>;
-    readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
-  } | null;
-  readonly decodeBuiltInClipboardSlicePayload: (raw: string) => {
-    readonly content: readonly Descendant[];
-    readonly openEnd: number;
-    readonly openStart: number;
-    readonly records?: Readonly<Record<string, unknown>>;
-    readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
-  } | null;
-  readonly deleteSelectedRange: (
-    tx: Transaction,
-    sel: TextSelection,
-    root?: string,
-    isTableCellNode?: (node: Descendant | null) => boolean,
-    isTableGridNode?: (node: Descendant | null) => boolean,
-    isSchemaInline?: (type: string) => boolean,
-    isVoidType?: (type: string) => boolean,
-    mode?: 'delete' | 'replace'
-  ) => Point;
-  readonly deleteSelectionInTx: (
-    tx: Transaction,
-    sel: TextSelection,
-    mode?: 'delete' | 'replace'
-  ) => Point;
-  readonly doc: Document;
-  readonly editable: HTMLElement;
-  readonly findFirstLeafPath: (
-    nodes: readonly Descendant[],
-    prefix: Path
-  ) => Path;
-  readonly editor: Editor;
-  readonly editorSupportsRichHtml: () => boolean;
-  readonly extractCopySlice: () => {
-    readonly content: readonly Descendant[];
-    readonly openEnd: number;
-    readonly openStart: number;
-    readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
-  } | null;
-  readonly findEnclosingBlockEl: (
-    editable: HTMLElement,
-    node: Node,
-    hintIdx?: number
-  ) => EditorDomElement | null;
-  readonly findEnclosingTableCellPath: (path: Path) => Path | null;
-  readonly findEnclosingVoidPath: (path: Path) => Path | null;
-  readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
-  readonly foreignSurfaces: ForeignSurfaceRegistry;
-  readonly fromDOMPoint: (
-    editable: HTMLElement,
-    getBlock: (index: number) => Descendant | null,
-    domNode: Node,
-    domOffset: number,
-    hintIdx?: number
-  ) => Point | null;
-  readonly getActiveSelection: () => TextSelection | null;
-  readonly getAttr: (el: Element, name: string) => string | null;
-  readonly getBlock: (index: number) => Descendant | null;
-  readonly getDefaultParagraphType: () => string;
-  readonly getDomSel: () => globalThis.Selection | null;
-  readonly getSelectionHintIdx: () => number | undefined;
-  readonly getUploadSubmitFn: () =>
-    | ((files: File[] | FileList, opts?: Record<string, unknown>) => unknown)
-    | null;
-  readonly inEditable: (node: Node) => boolean;
-  readonly isCodeBlockType: (type: string) => boolean;
-  readonly isCollapsedSelection: (sel: TextSelection) => boolean;
-  readonly isDestroyed: () => boolean;
-  readonly isForeign: (target: EventTarget | null) => boolean;
-  readonly isForeignClipboardTarget: (target: EventTarget | null) => boolean;
-  readonly isHardForeignTarget: (target: EventTarget | null) => boolean;
-  readonly isInsideNestedEditorRoot: (
-    editable: HTMLElement,
-    target: EventTarget | null
-  ) => HTMLElement | null;
-  readonly isObjectBlock: (node: Descendant | null | undefined) => boolean;
-  readonly isReadOnly: () => boolean;
-  readonly isSchemaInline: (type: string) => boolean;
-  readonly isSessionBound: (session: object | null, epoch: number) => boolean;
-  readonly isSetRoot: () => boolean;
-  readonly isTableCellNode: (node: Descendant | null) => boolean;
-  readonly isTableGridNode: (node: Descendant | null) => boolean;
-  readonly isVoidBlock: (el: ElementNode) => boolean;
-  readonly isVoidType: (type: string) => boolean;
-  readonly onSelectionChange: (rawEvent?: Event) => void;
-  readonly options: {
-    readonly dragRuntime?: {
-      readonly handleDragStart: (event: DragEvent) => void;
-      readonly resetDrag: () => void;
-    };
-    readonly scrollContainer?: HTMLElement | null;
-  };
-  readonly ps: InputPointerState;
-  readonly readNode: (path: Path) => Descendant | null;
-  readonly resolveBlockPathForPoint: (pt: Point) => Path;
-  readonly root: string | undefined;
-  readonly runInputRules: (
-    caretAfter: Point,
-    trigger?: 'beforeInsert' | 'break' | 'insert' | 'paste',
-    overrideText?: string
-  ) => boolean;
-  readonly runTx: (
-    fn: (tx: Transaction) => void,
-    origin: string,
-    merge?: boolean
-  ) => Commit | null;
-  readonly getSelectionClaims: () => ViewSelectionClaims | null;
-  readonly setCachedDomSel: (
-    aNode: Node | null,
-    aOff: number,
-    fNode: Node | null,
-    fOff: number
-  ) => void;
-  readonly setLastInteractedEditable: (el: HTMLElement | null) => void;
-  readonly slotView: MountedBlockSlotView;
-  readonly stripReviewMarks: (node: Descendant) => Descendant;
-  readonly syncSelectionToDOM: (
-    track?: DOMSyncTrack,
-    forceResetRanges?: boolean,
-    overrideSel?: TextSelection | null
-  ) => void;
-  readonly withRoot: (pt: Point) => Point;
-  readonly writeCopyPayloadToClipboard: (
-    clipboardData: DataTransfer | null
-  ) => boolean;
-  readonly writeSliceToClipboardData: (
-    dt: DataTransfer | null | undefined,
-    slice: {
-      readonly content: readonly Descendant[];
-      readonly openEnd: number;
-      readonly openStart: number;
-      readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
-    }
-  ) => boolean;
-}
-
-export interface InputPointerDragController {
-  readonly destroy: () => void;
-  readonly onDragEndText: () => void;
-  readonly onDragLeaveEditable: (rawEvent: Event) => void;
-  readonly onDragOverText: (rawEvent: Event) => void;
-  readonly onDragStart: (
-    rawEvent: Event,
-    preCapturedTarget?: EventTarget | null
-  ) => void;
-  readonly onDropText: (rawEvent: Event) => void;
-  readonly onPointerDownCaptureEditable: (event: Event) => void;
-  readonly onPointerDownDoc: (rawEvent: Event) => void;
-  readonly onPointerDownEditable: (event: Event) => void;
-  readonly onPointerMoveDoc: (rawEvent: Event) => void;
-  readonly onPointerUpDoc: (rawEvent: Event) => void;
-  readonly onSessionSwapped: () => void;
-  readonly stopDragAutoScroll: () => void;
-}
+  PendingBottomPaddingClick,
+  RichAutoScrollState,
+} from '../../../dom/input/handler-types';
+import { handleObjectBlockPointerDown } from '../../../dom/input/object-selection';
+import type {
+  InputPointerDragContext,
+  InputPointerDragController,
+} from '../../../dom/input/pointer-types';
+import {
+  handleTrailingInlinePointerDown,
+  extendDragOntoBlockVoid as runExtendDragOntoBlockVoid,
+  handlePointerMoveEdgeScroll,
+  handlePointerUpDocRich,
+  resolveCaretPointFromCoordsRich,
+  handleTripleClickRich,
+  captureBottomPaddingPointerDown as runCaptureBottomPaddingPointerDown,
+} from './dnd-gestures';
+import {
+  relocateDraggedTextRich,
+  handleDropTextRich,
+  handleDragOverTextRich,
+  insertDroppedRichPayload,
+} from './dnd-input';
 
 export function createInputPointerDragController(
   ctx: InputPointerDragContext
@@ -431,50 +231,8 @@ export function createInputPointerDragController(
     );
   };
 
-  const resolveCaretPointFromCoords = (x: number, y: number): Point | null => {
-    const rich = getDomRichModule();
-    if (rich) return rich.resolveCaretPointFromCoordsRich(ctx, x, y);
-    const docAny = doc as unknown as {
-      caretPositionFromPoint?: (
-        cx: number,
-        cy: number
-      ) => { readonly offset: number; readonly offsetNode: Node } | null;
-      caretRangeFromPoint?: (cx: number, cy: number) => Range | null;
-    };
-    let domNode: Node | null = null;
-    let domOff = 0;
-    if (typeof docAny.caretRangeFromPoint === 'function') {
-      const r = docAny.caretRangeFromPoint(x, y);
-      if (r) {
-        domNode = r.startContainer;
-        domOff = r.startOffset;
-      }
-    } else if (typeof docAny.caretPositionFromPoint === 'function') {
-      const p = docAny.caretPositionFromPoint(x, y);
-      if (p) {
-        domNode = p.offsetNode;
-        domOff = p.offset;
-      }
-    }
-    if (domNode && inEditable(domNode)) {
-      const resolved = fromDOMPoint(
-        editable,
-        getBlock,
-        domNode,
-        domOff,
-        getSelectionHintIdx()
-      );
-      if (resolved) return resolved;
-    }
-    const blockCount = editor.read.blockCount(root);
-    if (blockCount > 0) {
-      const lastBlock = getBlock(blockCount - 1);
-      if (lastBlock && isElementNode(lastBlock)) {
-        return findLastLeafPoint(lastBlock, [blockCount - 1]);
-      }
-    }
-    return null;
-  };
+  const resolveCaretPointFromCoords = (x: number, y: number): Point | null =>
+    resolveCaretPointFromCoordsRich(ctx, x, y);
 
   const clearDropCursor = () => {
     editable.querySelector('[data-editor-drop-cursor]')?.remove();
@@ -524,7 +282,7 @@ export function createInputPointerDragController(
         resolveVoidElementPath,
       },
       ctx
-    ) as unknown as import('./input-rich-registry').RichDragDropCtx;
+    ) as unknown as import('../../../dom/input/handler-types').RichDragDropCtx;
 
   const STANDARD_DRAG_TYPES = new Set(
     'text/plain text/html text/uri-list Files application/x-editor-fragment application/x-editor-slice application/x-slate-fragment'.split(
@@ -635,12 +393,7 @@ export function createInputPointerDragController(
           fragment: dt?.getData('application/x-editor-fragment') ?? null,
           html: dt?.getData('text/html') ?? '',
           kind: 'inline-void',
-          markDragging:
-            getDomRichModule()?.markDragging ??
-            ((elements) => {
-              voidEl.setAttribute(DRAGGING_ATTR, 'true');
-              return elements;
-            }),
+          markDragging,
           nodeKeys: key === null ? [] : [key],
           plainText,
           slicePayload,
@@ -712,7 +465,7 @@ export function createInputPointerDragController(
       return;
     }
     dragState.text = null;
-    ctx.options.dragRuntime?.handleDragStart(event);
+    ctx.options.dragSession?.handleDragStart(event);
   };
 
   const showDropCursor = (target: HTMLElement, event: DragEvent) => {
@@ -757,44 +510,7 @@ export function createInputPointerDragController(
   };
 
   const onDragOverText = (rawEvent: Event) => {
-    const rich = getDomRichModule();
-    if (rich) {
-      rich.handleDragOverTextRich(ctx, rawEvent, dragHelpers);
-      return;
-    }
-    if (ctx.isReadOnly()) return;
-    const event = rawEvent as DragEvent;
-    const activeSession = readMatchingDragSession(doc, event.dataTransfer);
-    const target = findEnclosingVoidEl(event.target);
-    if (
-      !target &&
-      activeSession?.kind !== 'inline-void' &&
-      isForeignClipboardTarget(rawEvent.target)
-    ) {
-      return;
-    }
-    recordDragOverCoordinates(doc, event);
-    if (activeSession?.kind === 'block') return;
-    if (target) {
-      // native-override: accept void drops and paint the cursor before rich input loads
-      event.preventDefault();
-      showDropCursor(target, event);
-    }
-    if (activeSession || dragState.text) {
-      // native-override: allow drop target during active internal editor text drag session
-      event.preventDefault();
-      setDropEffectSafe(event);
-      return;
-    }
-    const types = event.dataTransfer?.types ?? [];
-    if (
-      types.includes('text/plain') ||
-      types.includes('text/html') ||
-      types.includes('application/x-editor-fragment')
-    ) {
-      // native-override: allow dropping plain text, HTML, or editor fragments into editable
-      event.preventDefault();
-    }
+    handleDragOverTextRich(ctx, rawEvent, dragHelpers);
   };
 
   const setDropEffectSafe = (event: DragEvent) => {
@@ -868,9 +584,7 @@ export function createInputPointerDragController(
       focusAndSync();
       return true;
     }
-    if (
-      getDomRichModule()?.insertDroppedRichPayload(ctx, dt, html, text, dropPt)
-    ) {
+    if (insertDroppedRichPayload(ctx, dt, html, text, dropPt)) {
       return true;
     }
     if (text) {
@@ -896,53 +610,7 @@ export function createInputPointerDragController(
       return;
     }
     if (!draggedSlice && !movedText) return;
-    const rich = getDomRichModule();
-    if (rich) {
-      rich.relocateDraggedTextRich(
-        ctx,
-        from,
-        to,
-        dropPt,
-        draggedSlice,
-        movedText
-      );
-      return;
-    }
-    runTx(
-      (tx) => {
-        const sel: TextSelection = {
-          anchor: from,
-          focus: to,
-          kind: 'text',
-          ...(root !== undefined ? { root } : {}),
-        };
-        let targetPt = dropPt;
-        if (
-          comparePoints(dropPt, to) > 0 &&
-          pathEquals(from.path, to.path) &&
-          pathEquals(dropPt.path, from.path)
-        ) {
-          targetPt = {
-            offset: dropPt.offset - (to.offset - from.offset),
-            path: dropPt.path,
-          };
-        }
-        ctx.deleteSelectionInTx(tx, sel, 'delete');
-        const safeTargetPt = clampDropPoint(tx, targetPt);
-        if (draggedSlice && draggedSlice.content.length > 0) {
-          commitCollapsedSelection(tx, safeTargetPt);
-          tx.slice.replace(
-            draggedSlice,
-            root !== undefined ? { root } : undefined
-          );
-        } else if (movedText) {
-          insertDropText(tx, safeTargetPt, movedText);
-        }
-      },
-      'dom:drag-text',
-      false
-    );
-    syncSelectionToDOM();
+    relocateDraggedTextRich(ctx, from, to, dropPt, draggedSlice, movedText);
   };
 
   const dragHelpers = {
@@ -959,95 +627,7 @@ export function createInputPointerDragController(
   };
 
   const onDropText = (rawEvent: Event) => {
-    const rich = getDomRichModule();
-    if (rich) {
-      rich.handleDropTextRich(ctx, rawEvent, dragHelpers);
-      return;
-    }
-    clearDropCursor();
-    const event = rawEvent as DragEvent;
-    if (event.defaultPrevented || ctx.isReadOnly()) return;
-    const activeSession = readMatchingDragSession(doc, event.dataTransfer);
-    if (activeSession?.kind === 'block') return;
-    const coords = resolveDropCoordinates(doc, editable, event);
-    if (activeSession?.kind === 'inline-void') {
-      // native-override: keep the drop bound to its original document while loading rich input
-      event.preventDefault();
-      const session = editor.getSession();
-      const { epoch } = session;
-      const version = editor.read.docVersion();
-      endActiveDragSession(doc);
-      void ensureDomRichModule().then((mod) => {
-        if (
-          editable.isConnected &&
-          ctx.isSessionBound(session, epoch) &&
-          editor.read.docVersion() === version &&
-          !readActiveDragSession(doc)
-        ) {
-          mod?.handleInlineVoidDrop(
-            getRichDragDropCtx(),
-            rawEvent,
-            event,
-            activeSession,
-            coords
-          );
-        }
-      });
-      return;
-    }
-    if (isForeignClipboardTarget(rawEvent.target)) return;
-    const dropPt = resolveCaretPointFromCoords(coords.clientX, coords.clientY);
-    if (activeSession?.kind === 'text') {
-      dragState.text = null;
-      endActiveDragSession(doc);
-      if (!dropPt) return;
-      // native-override: apply dropped internal text drag via model transaction instead of DOM
-      event.preventDefault();
-      if (
-        activeSession.sourceEditor === editor &&
-        activeSession.sourceRoot === root &&
-        !isCopyModifierActive(doc, event) &&
-        activeSession.textRange
-      ) {
-        relocateDraggedText(
-          activeSession.textRange.from,
-          activeSession.textRange.to,
-          dropPt,
-          activeSession.slicePayload ?? null,
-          event.dataTransfer?.getData('text/plain') || activeSession.plainText
-        );
-        return;
-      }
-      if (
-        !insertDroppedFragmentOrText(event.dataTransfer, dropPt) &&
-        activeSession.plainText
-      ) {
-        insertPlainTextAtDrop(dropPt, activeSession.plainText);
-      }
-      return;
-    }
-    const drag = dragState.text;
-    dragState.text = null;
-    if (
-      drag &&
-      dropPt &&
-      ctx.isSessionBound(drag.boundSession, drag.boundEpoch)
-    ) {
-      // native-override: relocate active dragged text range through model transaction instead of DOM
-      event.preventDefault();
-      relocateDraggedText(
-        drag.from,
-        drag.to,
-        dropPt,
-        drag.slicePayload ?? null,
-        event.dataTransfer?.getData('text/plain') || drag.text
-      );
-      return;
-    }
-    if (dropPt && insertDroppedFragmentOrText(event.dataTransfer, dropPt)) {
-      // native-override: insert dropped fragment or plain text via model transaction instead of DOM
-      event.preventDefault();
-    }
+    handleDropTextRich(ctx, rawEvent, dragHelpers);
   };
 
   const resetPointerSelection = () => {
@@ -1089,7 +669,7 @@ export function createInputPointerDragController(
   const captureBottomPaddingPointerDown = (
     event: Event
   ): PendingBottomPaddingClick =>
-    getDomRichModule()?.captureBottomPaddingPointerDown(ctx, event) ?? {
+    runCaptureBottomPaddingPointerDown(ctx, event) ?? {
       eligible: false,
     };
   const onPointerDownCaptureEditable = (event: Event) => {
@@ -1148,24 +728,20 @@ export function createInputPointerDragController(
       if (
         mouseEv.button === 0 &&
         mouseEv.detail >= 3 &&
-        getDomRichModule()?.handleTripleClickRich(
-          ctx,
-          mouseEv,
-          resolveCaretPointFromCoords
-        )
+        handleTripleClickRich(ctx, mouseEv, resolveCaretPointFromCoords)
       ) {
         return;
       }
       if (
         mouseEv.button === 2 &&
-        getDomRichModule()?.handleCodeBlockPointerDown(ctx, event, mouseEv)
+        inputFeatures(editor).handleCodeBlockPointerDown?.(ctx, event, mouseEv)
       ) {
         return;
       }
       if (mouseEv.button === 0) {
         ps.tripleClickedBlockPath = null;
         if (
-          getDomRichModule()?.handleObjectBlockPointerDown(
+          handleObjectBlockPointerDown(
             ctx,
             event,
             mouseEv,
@@ -1199,12 +775,7 @@ export function createInputPointerDragController(
           return;
         }
         if (
-          getDomRichModule()?.handleCodeBlockPointerDown(ctx, event, mouseEv)
-        ) {
-          return;
-        }
-        if (
-          getDomTableModule()?.handleTableSidePaddingPointerDown(
+          inputFeatures(editor).handleCodeBlockPointerDown?.(
             ctx,
             event,
             mouseEv
@@ -1213,12 +784,15 @@ export function createInputPointerDragController(
           return;
         }
         if (
-          getDomRichModule()?.handleTrailingInlinePointerDown(
+          inputFeatures(editor).table?.handleTableSidePaddingPointerDown(
             ctx,
             event,
             mouseEv
           )
         ) {
+          return;
+        }
+        if (handleTrailingInlinePointerDown(ctx, event, mouseEv)) {
           return;
         }
       }
@@ -1292,7 +866,7 @@ export function createInputPointerDragController(
         : null;
   };
   const extendDragOntoBlockVoid = (rawEvent: Event): boolean =>
-    getDomRichModule()?.extendDragOntoBlockVoid(ctx, rawEvent) ?? false;
+    runExtendDragOntoBlockVoid(ctx, rawEvent) ?? false;
   const onPointerDownDoc = (rawEvent: Event) => {
     ps.pointerDownInDoc = true;
     ps.pendingKeyNavClamp = null;
@@ -1329,55 +903,36 @@ export function createInputPointerDragController(
     ps.lastDragClientY = mouseEv.clientY;
     ps.hasDragClientPos = true;
     extendDragOntoBlockVoid(rawEvent);
-    const rich = getDomRichModule();
-    if (rich) {
-      rich.handlePointerMoveEdgeScroll(
-        Object.assign(
-          {
-            resolveCaretPointFromCoords,
-            state: autoScrollState,
-            stopDragAutoScroll,
-          },
-          ctx
-        )
-      );
-    } else {
-      void ensureDomRichModule();
-    }
+    handlePointerMoveEdgeScroll(
+      Object.assign(
+        {
+          resolveCaretPointFromCoords,
+          state: autoScrollState,
+          stopDragAutoScroll,
+        },
+        ctx
+      )
+    );
   };
   const onPointerUpDoc = (rawEvent: Event) => {
-    const rich = getDomRichModule();
-    if (rich) {
-      rich.handlePointerUpDocRich(ctx, rawEvent, {
-        hasActiveDrag: () =>
-          Boolean(
-            dragState.text || dragState.block || readActiveDragSession(doc)
-          ),
-        resolveVoidElementPath,
-        stopDragAutoScroll,
-        takePendingInlineVoid: () => {
-          const v = pendingDraggableInlineVoidClick;
-          pendingDraggableInlineVoidClick = null;
-          return v;
-        },
-        takePendingPadding: () => {
-          const p = pendingBottomPaddingClick;
-          pendingBottomPaddingClick = null;
-          return p;
-        },
-      });
-      return;
-    }
-    stopDragAutoScroll();
-    const wasDown = ps.pointerDownInEditable;
-    ps.pointerDownInEditable = false;
-    ps.pointerDownInDoc = false;
-    ps.pointerDownDragAnchor = null;
-    ps.pointerDownTableAnchor = null;
-    ps.pointerDownShiftKey = false;
-    ps.pointerDownSelectedObject = false;
-    ps.objectSelectPointerEvent = null;
-    if (wasDown && !ctx.compLease.active) ctx.onSelectionChange();
+    handlePointerUpDocRich(ctx, rawEvent, {
+      hasActiveDrag: () =>
+        Boolean(
+          dragState.text || dragState.block || readActiveDragSession(doc)
+        ),
+      resolveVoidElementPath,
+      stopDragAutoScroll,
+      takePendingInlineVoid: () => {
+        const v = pendingDraggableInlineVoidClick;
+        pendingDraggableInlineVoidClick = null;
+        return v;
+      },
+      takePendingPadding: () => {
+        const p = pendingBottomPaddingClick;
+        pendingBottomPaddingClick = null;
+        return p;
+      },
+    });
   };
 
   const resetDragState = () => {

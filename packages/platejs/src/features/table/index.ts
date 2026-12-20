@@ -1918,9 +1918,12 @@ function clearTableCellsInTx(
     const cell = getNodeAtDoc(doc, path, root);
     if (!isCellElement(cell)) continue;
     if (hasDefaultCellContent(cell)) continue;
-    tx.nodes.replaceChildren(
+    tx.removeNodes(path, 0, cell.children.length, root);
+    tx.insertNodes(
+      path,
+      0,
       [{ children: [{ text: '' }], type: 'paragraph' }],
-      { at: path, root }
+      root
     );
     cleared = true;
   }

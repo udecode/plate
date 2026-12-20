@@ -7,13 +7,13 @@ import {
   isElementNode,
   type NodeKey,
 } from '../core';
+import { createBlockElement } from './create-dom';
 import {
   estimateBlockHeight,
   getScrollAnchor,
   HeightMap,
   scrollFix,
 } from './height-map';
-import { createBlockElementFromHtml } from './html-render';
 import {
   createDomReconcilerCore,
   createSlotPinRegistry,
@@ -454,7 +454,7 @@ export function createToroidalSlotView(
       slot.blockEl.remove();
     }
     const activeKit = options?.kit?.();
-    const blockEl = createBlockElementFromHtml(
+    const blockEl = createBlockElement(
       doc,
       node,
       blockIndex,

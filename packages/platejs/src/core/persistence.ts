@@ -1,6 +1,19 @@
+import { getOwn } from './clone';
+import { isObj, isString } from './plugin-utils';
 import type { SchemaIdentity } from './schema';
 import { isPlainRecord } from './step-validate';
 import type { DocumentValue } from './types';
+
+export function persistedFieldKey(field: {
+  readonly key?: string;
+  readonly persist?: unknown;
+  readonly collab?: string;
+}) {
+  return isString(field.key) &&
+    (field.persist !== undefined || field.collab === 'shared')
+    ? field.key
+    : undefined;
+}
 
 export function readPersistedStateField<T>(
   doc: Pick<DocumentValue, 'meta' | 'records'>,
@@ -13,12 +26,7 @@ export function readPersistedStateField<T>(
 ): T {
   const decode = (stored: unknown, versioned: boolean) => {
     let raw = stored;
-    if (
-      raw &&
-      typeof raw === 'object' &&
-      'value' in raw &&
-      (!versioned || !Array.isArray(raw))
-    ) {
+    if (isObj(raw) && 'value' in raw && (!versioned || !Array.isArray(raw))) {
       const size = Object.keys(raw).length;
       if (size === 1 || (versioned && size === 2 && 'version' in raw)) {
         raw = raw.value;
@@ -29,31 +37,24 @@ export function readPersistedStateField<T>(
       : (raw as T);
   };
   const { records } = doc;
-  if (records && typeof records === 'object') {
+  if (isObj(records)) {
     for (const name of ['shared-state', 'v4.registers']) {
-      const entries = Object.hasOwn(records, name) ? records[name] : undefined;
-      if (
-        !entries ||
-        typeof entries !== 'object' ||
-        !Object.hasOwn(entries, key)
-      ) {
-        continue;
-      }
-      const entry = entries[key];
-      if (entry && typeof entry === 'object' && 'value' in entry) {
+      const entries = getOwn(records, name);
+      if (!isObj(entries)) continue;
+      const entry = getOwn(entries, key);
+      if (isObj(entry) && 'value' in entry) {
         // Transactions keep versioned register payloads intact for the field decoder.
         return decode(entry.value, source === 'read');
       }
     }
   }
   const { meta } = doc;
-  return meta && typeof meta === 'object' && Object.hasOwn(meta, key)
+  return isObj(meta) && Object.hasOwn(meta, key)
     ? decode(meta[key], true)
     : field.initial();
 }
 
-const isWriteId = (id: unknown) =>
-  typeof id === 'string' && id.trim().length > 0;
+const isWriteId = (id: unknown) => isString(id) && id.trim().length > 0;
 
 export function validateSharedStateRecords(records: unknown): void {
   if (records === undefined) return;
@@ -97,7 +98,7 @@ export function isStoredSchemaIdentity(
 ): value is SchemaIdentity {
   if (
     !isPlainRecord(value) ||
-    typeof value.fingerprint !== 'string' ||
+    !isString(value.fingerprint) ||
     !value.fingerprint
   ) {
     return false;
@@ -105,7 +106,7 @@ export function isStoredSchemaIdentity(
   if (value.kind === 'derived' || value.kind === 'anonymous') return true;
   return (
     value.kind === 'named' &&
-    typeof value.id === 'string' &&
+    isString(value.id) &&
     value.id.length > 0 &&
     typeof value.version === 'number' &&
     Number.isSafeInteger(value.version) &&

@@ -1,11 +1,26 @@
 // Keep nominal references out of serialized schema contracts and fingerprints.
-export const targetSources = new WeakMap<object, readonly unknown[]>();
+type LowerTarget = (resolve: (source: unknown) => string | undefined) => object;
+export const targetResolvers = new WeakMap<object, LowerTarget>();
 
 export function rememberTargets<T extends object>(
   target: T,
   sources: readonly unknown[]
 ): T {
-  targetSources.set(target, sources);
+  targetResolvers.set(target, (resolve) => {
+    const raw = target as Record<string, unknown>;
+    const types = sources.map(
+      (source, index) =>
+        resolve(source) ??
+        (Array.isArray(raw.types) ? raw.types[index] : raw.type)
+    );
+    return raw.kind === 'type'
+      ? { ...raw, type: types[0] }
+      : {
+          ...raw,
+          types,
+          ...(raw.kind === 'elements' ? { elements: types } : {}),
+        };
+  });
   return target;
 }
 
@@ -27,7 +42,7 @@ const FNV_OFFSET_BASIS = 0xcb_f2_9c_e4_84_22_23_25n;
 const FNV_PRIME = 0x1_00_00_00_01_b3n;
 const FNV_MASK = 0xff_ff_ff_ff_ff_ff_ff_ffn;
 
-function fnv1a64Hex(input: string): string {
+export function fnv1a64Hex(input: string): string {
   let hash = FNV_OFFSET_BASIS;
   for (let i = 0; i < input.length; i += 1) {
     hash ^= BigInt(input.charCodeAt(i));

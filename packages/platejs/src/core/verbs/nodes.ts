@@ -33,7 +33,7 @@ import {
   resolveTxTarget,
   matchingTextSelection,
   findEdgeTextPoint,
-  stampElementIds,
+  cloneInsertedNodes,
   pushRootStep,
   canInsertNodesAt,
   insertNodes,
@@ -650,18 +650,17 @@ export const nodesInsert = (
   ) {
     let at: Path = loc.path;
     let hoisted = false;
-    const { schema } = draft.params;
+    const schema = draft.activeSchema;
     while (at.length > 1) {
       const parentPath = at.slice(0, -1);
       const parent = getNode(draft, parentPath, loc.root);
       if (!isElementNode(parent)) break;
       if (
         !parent.children.some(isTextNode) &&
-        schema?.isBlockContent(parent.type) !== false &&
+        schema.isBlockContent(parent.type) &&
         !list.some(
           (n) =>
-            isElementNode(n) &&
-            schema?.allowsElementType(parent.type, n.type) === false
+            isElementNode(n) && !schema.allowsElementType(parent.type, n.type)
         )
       ) {
         break;
@@ -808,7 +807,7 @@ export const nodesRemove = (
       }
     }
     if (hadSelectionInParent) {
-      draft.pendingEmptyRepairForceSel.add(
+      (draft.pendingEmptyRepairForceSel ??= new Set()).add(
         `${normalizeRoot(targetRoot) ?? ''}:${parentPath.join(',')}`
       );
     }
@@ -868,7 +867,7 @@ export const nodesReplace = (
       {
         kind: 'spliceChildren',
         index: idx,
-        insert: stampElementIds(draft, list),
+        insert: cloneInsertedNodes(draft, list),
         removed: [removed],
         path: parentPath,
       },

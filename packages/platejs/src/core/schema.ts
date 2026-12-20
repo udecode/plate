@@ -2,6 +2,7 @@ import {
   hasSameLeafMarks,
   cloneValue,
   getNodeAt,
+  getOwn,
   pathCompare,
   pathEquals,
 } from './clone';
@@ -24,7 +25,10 @@ import {
   contentExpression,
   contentLimit,
   contentPrefix,
+  findElement,
+  mapElements,
 } from './schema-content';
+import { fnv1a64Hex } from './schema-targets';
 import { setRootStorageContract } from './set-root-storage';
 import type {
   Descendant,
@@ -221,12 +225,10 @@ function validatePropertyValue(descriptor: unknown, value: unknown): boolean {
   const kind = isString(desc.kind) ? desc.kind : undefined;
   if (
     (kind === 'string' && !isString(value)) ||
-    (kind === 'number' &&
-      (typeof value !== 'number' || !Number.isFinite(value))) ||
+    (kind === 'number' && !Number.isFinite(value)) ||
     (kind === 'boolean' && typeof value !== 'boolean') ||
     (kind === 'array' && !Array.isArray(value)) ||
-    (kind === 'object' &&
-      (typeof value !== 'object' || value === null || Array.isArray(value))) ||
+    (kind === 'object' && (!isObj(value) || Array.isArray(value))) ||
     (kind === 'enum' &&
       Array.isArray(desc.values) &&
       !desc.values.includes(value))
@@ -247,28 +249,14 @@ function extractPropertyDefault(raw: unknown) {
   if (!isObj(raw)) return undefined;
   const desc = propertyDescriptor(raw);
   for (const source of [desc, asObject(desc.opts), raw]) {
-    if (
-      source &&
-      Object.hasOwn(source, 'default') &&
-      source.default !== undefined
-    ) {
-      return source.default;
-    }
+    const value = getOwn(source, 'default');
+    if (value !== undefined) return value;
   }
   return undefined;
 }
 
-const SCHEMA_FNV_OFFSET_BASIS = 0xcb_f2_9c_e4_84_22_23_25n;
-const SCHEMA_FNV_PRIME = 0x1_00_00_00_01_b3n;
-const SCHEMA_FNV_MASK = 0xff_ff_ff_ff_ff_ff_ff_ffn;
-
 function fnv1a64SchemaHex(input: string): string {
-  let hash = SCHEMA_FNV_OFFSET_BASIS;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= BigInt(input.charCodeAt(i));
-    hash = (hash * SCHEMA_FNV_PRIME) & SCHEMA_FNV_MASK;
-  }
-  return `fnv1a64:${hash.toString(16).padStart(16, '0')}`;
+  return `fnv1a64:${fnv1a64Hex(input)}`;
 }
 
 function isNamed(
@@ -291,11 +279,7 @@ export function computeSchemaFingerprint(
     ? `${schemaConfig.id}@${schemaVersion(schemaConfig)}`
     : 'derived';
   let rootKey = '';
-  if (
-    schemaConfig &&
-    'root' in schemaConfig &&
-    schemaConfig.root !== undefined
-  ) {
+  if (schemaConfig?.root !== undefined) {
     try {
       rootKey = `|root:${JSON.stringify(schemaConfig.root)}`;
     } catch {
@@ -767,11 +751,10 @@ export function compileSchema(
     const rec = node as Readonly<Record<string, unknown>>;
     let patch: Record<string, unknown> | null = null;
     for (const [k, rawDefault] of defaults) {
-      if (!Object.hasOwn(rec, k) || rec[k] === undefined) {
+      if (getOwn(rec, k) === undefined) {
         if (!patch) patch = { ...rec };
         const val = isFunction(rawDefault) ? rawDefault() : rawDefault;
-        patch[k] =
-          val !== null && typeof val === 'object' ? cloneValue(val) : val;
+        patch[k] = cloneValue(val);
       }
     }
     return (patch ?? node) as T;
@@ -787,7 +770,7 @@ export function compileSchema(
     if (!props) return null;
     const rec = node as Readonly<Record<string, unknown>>;
     for (const [k, desc] of Object.entries(props)) {
-      const val = Object.hasOwn(rec, k) ? rec[k] : undefined;
+      const val = getOwn(rec, k);
       const declarations = schemaElementPropsByKey.get(k);
       if (declarations) {
         const matches = declarations.filter((prop) =>
@@ -859,16 +842,15 @@ export function compileSchema(
         ? doc.document
         : doc;
     if (
-      !candidate ||
-      typeof candidate !== 'object' ||
+      !isObj(candidate) ||
       Array.isArray(candidate) ||
-      !Array.isArray((candidate as DocumentValue).children)
+      !Array.isArray(candidate.children)
     ) {
       throw new Error(
         'Invalid document: expected an object with a "children" array'
       );
     }
-    const validDoc = candidate as DocumentValue;
+    const validDoc = candidate as unknown as DocumentValue;
     const policy = (value: unknown) => asObject(value)?.elements ?? value;
     const unknownPolicy = policy(schemaConfig?.unknown);
     const allowUnknownElements =
@@ -937,7 +919,7 @@ export function compileSchema(
         }
         if (schemaElementPropsByKey.size) {
           for (const [propKey, declarations] of schemaElementPropsByKey) {
-            if (!Object.hasOwn(n, propKey) || n[propKey] === undefined) {
+            if (getOwn(n, propKey) === undefined) {
               continue;
             }
             if (
@@ -1171,18 +1153,9 @@ export function compileSchema(
     }
     const excluded = extractExcludedContentTypes(content);
     if (excluded.size === 0) return null;
-    const scan = (list: readonly Descendant[]): string | null => {
-      for (const n of list) {
-        if (!isElementNode(n)) continue;
-        if (excluded.has(n.type)) return n.type;
-        if (n.children.length > 0) {
-          const hit = scan(n.children);
-          if (hit) return hit;
-        }
-      }
-      return null;
-    };
-    return scan(nodes);
+    return findElement(nodes, (node) =>
+      excluded.has(node.type) ? node.type : null
+    );
   };
 
   let rootConstraint: CompiledRootConstraint | undefined;
@@ -1576,24 +1549,13 @@ export function applyTreePropertyDefaults(
   ) {
     return nodes;
   }
-  let changed = false;
-  const next = new Array<Descendant>(nodes.length);
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (!isElementNode(node)) {
-      next[i] = node;
-      continue;
-    }
-    const nextChildren = applyTreePropertyDefaults(node.children, schema);
-    const withChildren =
-      nextChildren !== node.children
-        ? ({ ...node, children: nextChildren } as ElementNode)
-        : node;
-    const defaulted = schema.applyNodePropertyDefaults(withChildren);
-    if (defaulted !== node) changed = true;
-    next[i] = defaulted;
-  }
-  return changed ? next : nodes;
+  const applyDefaults = schema.applyNodePropertyDefaults;
+  return mapElements(nodes, (node) => {
+    const children = applyTreePropertyDefaults(node.children, schema);
+    return applyDefaults(
+      children === node.children ? node : { ...node, children }
+    );
+  });
 }
 
 /** Clamps a descendant path to the first child leaf of an enclosing void node. */

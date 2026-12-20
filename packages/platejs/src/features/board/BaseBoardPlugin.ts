@@ -880,6 +880,7 @@ export const BaseBoardPlugin: PluginHandle<
   },
   key: 'board',
   node: {
+    object: true,
     contentRoots: {
       [BOARD_SHAPES_SLOT]: {
         ownership: 'exclusive',

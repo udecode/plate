@@ -56,6 +56,8 @@ import {
   useEditorSelector,
   useOptionalEditor,
 } from '../../react';
+import { inputSlots } from '../../react/input-features';
+import { tableInput } from './input';
 
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
@@ -1545,9 +1547,15 @@ function writeSelectedCells({
   return true;
 }
 
+/** Enable table range editing and clipboard handling for a custom grid schema. */
+export function tableInputSlots() {
+  return inputSlots({ table: tableInput });
+}
+
 /** React plugin for table blocks with keyboard navigation and cell selection. */
 export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
   dependencies: [TableRowPlugin],
+  slots: tableInputSlots(),
   shortcuts: {
     tab: {
       keys: 'tab',

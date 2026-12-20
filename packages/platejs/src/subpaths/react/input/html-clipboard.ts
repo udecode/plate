@@ -2,19 +2,15 @@ import {
   ContentSlice,
   type Descendant,
   type Editor,
-  type ElementNode,
   extractSlice,
   isElementNode,
   isSafeObjectKey,
-  isTextNode,
-  type Path,
   type Point,
   type Selection,
   type TextSelection,
-  type Transaction,
-} from '../core';
-import { EDITOR_INTERNALS } from '../core/commit-pipeline';
-import { getTransferFormats } from '../core/editor-plugins';
+} from '../../../core';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import { getTransferFormats } from '../../../core/editor-plugins';
 import {
   CLIPBOARD_SLICE_MIME,
   CLIPBOARD_FRAGMENT_MIME,
@@ -22,36 +18,45 @@ import {
   reportTransferError,
   parseFragment,
   embeddedFragment,
-} from '../core/transfer-formats';
+} from '../../../core/transfer-formats';
 import {
   attachFragmentMetadataToHtml,
   encodeEditorFragment,
-  serializeClipboardSliceHtml,
-} from './html-clipboard';
+} from '../../../dom/html-clipboard';
 import {
   selectionRoot,
-  nextSiblingPath,
   stripReviewMarks,
   orderedSelectionPoints,
   isCollapsedSelection,
-  isInlineTypeName,
   isInsideNestedEditorRoot,
   isInteractiveExternalTarget,
-} from './input-helpers';
-import { ensureDomRichModule, getDomRichModule } from './input-rich-registry';
-import {
-  ensureDomTableModule,
-  getDomTableModule,
-} from './input-table-registry';
+} from '../../../dom/input-helpers';
+import type {
+  InputClipboardContext,
+  InputClipboardController,
+} from '../../../dom/input/clipboard-types';
+import { inputFeatures } from '../../../dom/input/features';
 import {
   FORM_CONTROL_TAGS,
   isOwnedBlockVoidContentNode,
-} from './selection-writes';
-import type {
-  ForeignSurfaceRegistry,
-  MountedBlockSlotView,
-  MountOptions,
-} from './types';
+} from '../../../dom/selection-writes';
+import {
+  deferTrustedPasteToBeforeInputRich,
+  encodePluginTransferFormats,
+  isPlainHtmlPayload as runIsPlainHtmlPayload,
+  enrichVoidNodesForClipboardDisplay as runEnrichVoidNodesForClipboardDisplay,
+  createPasteTaggedEditor,
+  collectReferencedRootsRich,
+  extractCollapsedVoidCopySliceRich,
+  normalizeBuiltInPasteSliceRich,
+  serializeCopyPlainText,
+  handleRichHtmlPaste,
+  extractCoverageFilteredCopySlice,
+  commitMultilinePlainTextPasteRich,
+  serializeRichNodesList,
+  isForeignWidgetClipboardTargetRich,
+} from './html-input';
+import { extractSingleUrlMatchingHtml, tryPasteSingleUrl } from './link-input';
 
 const FORM_TAGS = FORM_CONTROL_TAGS;
 
@@ -180,9 +185,7 @@ type DomClipboardViewRegistration = {
   readonly editable: HTMLElement;
   readonly getLastInteractedEditable?: () => HTMLElement | null;
   readonly isDestroyed: () => boolean;
-} & (ClipboardHandlers<keyof ClipboardData> | LazyClipboardView);
-
-type LazyClipboardView = { readonly wake: () => void };
+} & ClipboardHandlers<keyof ClipboardData>;
 
 type ClipboardHandlers<K extends keyof ClipboardData> = {
   readonly [P in K]: (
@@ -238,20 +241,6 @@ function registerEditorDomClipboards(
   };
 }
 
-export function registerLazyDomClipboardViews(
-  editor: Editor,
-  root: string | undefined,
-  editable: HTMLElement,
-  isDestroyed: () => boolean,
-  wake: () => void
-): (() => void) | null {
-  return registerEditorDomClipboards(editor, root, {
-    editable,
-    isDestroyed,
-    wake,
-  });
-}
-
 function registerDomClipboardView(
   clipboard: DomClipboardApi,
   entry: DomClipboardViewRegistration
@@ -284,14 +273,9 @@ function registerDomClipboardView(
       if (key !== 'readSlice' && typeof original !== 'function') return;
       const wrapped = (data?: ClipboardData[K]) => {
         const active = pickActiveEntry();
-        if (active && !('wake' in active)) {
+        if (active) {
           const handlers: ClipboardHandlers<K> = active;
           return handlers[key](data, original);
-        }
-        if (active && !active.isDestroyed()) {
-          active.wake();
-          const ready = api[key];
-          if (typeof ready === 'function') return ready(data);
         }
         if (typeof original === 'function') return original(data);
         return key === 'readSlice' ? { kind: 'empty' } : undefined;
@@ -331,177 +315,6 @@ function registerDomClipboardView(
 
 /** Attaches keyboard, pointer, clipboard, and selection input listeners to an editable element. */
 
-export interface InputClipboardContext {
-  readonly isCollapsedSelection: (sel: TextSelection) => boolean;
-  readonly ORIGIN_PASTE: string;
-  readonly clearPendingNativePaste: () => void;
-  readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
-  readonly commitInsertText: (
-    text: string,
-    origin: string,
-    merge: boolean,
-    activeSel: TextSelection | null,
-    basePt: Point | null
-  ) => Point | null;
-  readonly deleteRangeTx: (sel: TextSelection, origin: string) => void;
-  readonly deleteSelectedRange: (
-    tx: Transaction,
-    sel: TextSelection,
-    root: string | undefined,
-    isTableCellNode: (node: Descendant | null) => boolean,
-    isTableGridNode: (node: Descendant | null) => boolean,
-    isSchemaInline: (type: string) => boolean,
-    isVoidType: (type: string) => boolean,
-    mode?: 'delete' | 'replace'
-  ) => Point;
-  readonly deleteSelectionInTx: (
-    tx: Transaction,
-    sel: TextSelection,
-    mode?: 'delete' | 'replace'
-  ) => Point;
-  readonly deleteVoidPaths: (
-    paths: readonly Path[],
-    forward: boolean,
-    origin: string
-  ) => boolean;
-  readonly doc: Document;
-  readonly editable: HTMLElement;
-  readonly findFirstLeafPath: (
-    nodes: readonly Descendant[],
-    prefix: Path
-  ) => Path;
-  readonly editor: Editor;
-  readonly findEnclosingTableCellPath: (path: Path) => Path | null;
-  readonly findEnclosingTablePath: (path: Path) => Path | null;
-  readonly findEnclosingVoidPath: (path: Path) => Path | null;
-  readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
-  readonly foreignSurfaces: ForeignSurfaceRegistry;
-  readonly getActiveSelection: () => TextSelection | null;
-  readonly getActiveTextPoint: () => Point | null;
-  readonly getDefaultParagraphType: () => string;
-  readonly getDomSel: () => globalThis.Selection | null;
-  readonly getEditableActiveElement: () => Element | null;
-  readonly getLastInteractedEditable: () => HTMLElement | null;
-  readonly getNodeSelectionFocus: () => unknown;
-  readonly getOnPasteResult: () => MountOptions['onPasteResult'];
-  readonly getPendingNativePaste: () => (() => void) | null;
-  readonly handledClipboardEvents: WeakSet<Event>;
-  readonly hasCmdMw: (name: string) => boolean;
-  readonly inEditable: (node: Node) => boolean;
-  readonly insertTextWithStoredMarks: (
-    tx: Transaction,
-    pt: Point,
-    text: string,
-    marks: Record<string, unknown>
-  ) => Point;
-  readonly isDestroyed: () => boolean;
-  readonly isForeign: (target: EventTarget | null) => boolean;
-  readonly isInsideNestedEditorRoot: (
-    editable: HTMLElement,
-    target: EventTarget | null
-  ) => HTMLElement | null;
-  readonly isInsidePlainTextBlock: (path: Path) => boolean;
-  readonly isPointOrSelectionReadOnly: (
-    sel: TextSelection | null,
-    pt?: Point | null
-  ) => boolean;
-  readonly isReadOnly: () => boolean;
-  readonly isSchemaInline: (type: string) => boolean;
-  readonly isSessionBound: (session: object | null, epoch: number) => boolean;
-  readonly isTableCellNode: (node: Descendant | null) => boolean;
-  readonly isTableGridNode: (node: Descendant | null) => boolean;
-  readonly isTableRowNode: (node: Descendant | null) => boolean;
-  readonly isTextOnlyCellNode: (node: ElementNode) => boolean;
-  readonly isVoidBlock: (el: ElementNode) => boolean;
-  readonly isVoidType: (type: string) => boolean;
-  readonly maybeScrollForSoftKeyboard: () => void;
-  readonly pluginRuntime: any;
-  readonly readNode: (path: Path) => Descendant | null;
-  readonly resolveBlockPathForPoint: (pt: Point) => Path;
-  readonly resolveNodeSelectionFocusTarget: (
-    target: unknown
-  ) => HTMLElement | null;
-  readonly root: string | undefined;
-  readonly runCmdMw: (
-    name: string,
-    input: unknown,
-    baseFn: (resolvedInput: unknown) => unknown
-  ) => unknown;
-  readonly runInputRules: (
-    caretAfter: Point,
-    trigger?: 'beforeInsert' | 'break' | 'insert' | 'paste',
-    overrideText?: string
-  ) => boolean;
-  readonly runTx: (
-    fn: (tx: Transaction) => void,
-    origin: string,
-    merge?: boolean
-  ) => unknown;
-  readonly setPendingNativePaste: (
-    fn: (() => void) | null,
-    timer: ReturnType<typeof setTimeout> | null
-  ) => void;
-  readonly slotView: MountedBlockSlotView;
-  readonly stripReviewMarks: (node: Descendant) => Descendant;
-  readonly syncSelectionToDOM: (
-    track?: any,
-    forceResetRanges?: boolean,
-    overrideSel?: TextSelection | null
-  ) => void;
-  readonly tryArmNativeInsertText: (
-    event: Event,
-    text: string,
-    origin?: string,
-    merge?: boolean
-  ) => boolean;
-}
-
-export interface InputClipboardController {
-  readonly collectReferencedRoots: (
-    nodes: readonly Descendant[],
-    docRoots: Readonly<Record<string, readonly Descendant[]>> | undefined
-  ) => Record<string, readonly Descendant[]> | undefined;
-  readonly decodeBuiltInClipboardSlice: typeof decodeBuiltInClipboardSlice;
-  readonly decodeBuiltInClipboardSlicePayload: typeof decodeBuiltInClipboardSlicePayload;
-  readonly editorSupportsRichHtml: () => boolean;
-  readonly extractCopySlice: (overrideRoot?: string) => {
-    readonly content: readonly Descendant[];
-    readonly openEnd: number;
-    readonly openStart: number;
-    readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
-  } | null;
-  readonly getUploadSubmitFn: () =>
-    | ((
-        files: FileList | readonly File[],
-        opts?: Record<string, unknown>
-      ) => boolean)
-    | null;
-  readonly handleDocumentPaste: (rawEvent: Event) => void;
-  readonly handlePaste: (rawEvent: Event, isFromEditable: boolean) => void;
-  readonly isForeignClipboardTarget: (target: EventTarget | null) => boolean;
-  readonly onCopy: (rawEvent: Event) => void;
-  readonly onCut: (rawEvent: Event) => void;
-  readonly onDocumentCopy: (rawEvent: Event) => void;
-  readonly onDocumentCut: (rawEvent: Event) => void;
-  readonly registerDomClipboardViews: () => (() => void) | null;
-  readonly tryToggleTableMultiCellMark: (
-    markKey: string,
-    rawSel: Selection | null
-  ) => boolean;
-  readonly writeCopyPayloadToClipboard: (
-    clipboardData: DataTransfer | null
-  ) => boolean;
-  readonly writeSliceToClipboardData: (
-    clipboardData: Pick<DataTransfer, 'setData'> | null | undefined,
-    slice: {
-      readonly content: readonly Descendant[];
-      readonly openEnd: number;
-      readonly openStart: number;
-      readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
-    }
-  ) => boolean;
-}
-
 export function createInputClipboardController(
   ctx: InputClipboardContext
 ): InputClipboardController {
@@ -538,11 +351,7 @@ export function createInputClipboardController(
     const surfaceEntry = foreignSurfaces.contains(target);
     if (surfaceEntry) {
       return (
-        getDomRichModule()?.isForeignWidgetClipboardTargetRich(
-          ctx,
-          target,
-          surfaceEntry
-        ) ?? true
+        isForeignWidgetClipboardTargetRich(ctx, target, surfaceEntry) ?? true
       );
     }
     if (isInsideNestedEditorRoot(editable, target)) return true;
@@ -623,10 +432,10 @@ export function createInputClipboardController(
     Object.assign(
       { collectReferencedRoots },
       ctx
-    ) as unknown as import('./input-table-registry').TableClipboardCtx;
+    ) as unknown as import('../../../dom/input/table-types').TableClipboardCtx;
 
   const getRichClipboardCtx = () =>
-    ctx as unknown as import('./input-rich-registry').RichClipboardCtx;
+    ctx as unknown as import('../../../dom/input/handler-types').RichClipboardCtx;
 
   const commitPasteSlice = (slice: unknown) => {
     editor.tx(
@@ -710,13 +519,8 @@ export function createInputClipboardController(
     markKey: string,
     rawSel: Selection | null
   ): boolean => {
-    const mod = getDomTableModule();
-    if (!mod) {
-      if (rawSel && (rawSel.kind === 'grid' || rawSel.kind === 'node')) {
-        void ensureDomTableModule();
-      }
-      return false;
-    }
+    const mod = inputFeatures(editor).table;
+    if (!mod) return false;
     return mod.tryToggleTableMultiCellMark(
       getTableClipboardCtx(),
       markKey,
@@ -729,35 +533,16 @@ export function createInputClipboardController(
     readonly openEnd: number;
     readonly openStart: number;
   }): boolean => {
-    const mod = getDomTableModule();
-    if (!mod) {
-      if (
-        slice.content.length === 1 &&
-        isElementNode(slice.content[0]) &&
-        ctx.isTableGridNode(slice.content[0])
-      ) {
-        void ensureDomTableModule();
-      }
-      return false;
-    }
+    const mod = inputFeatures(editor).table;
+    if (!mod) return false;
     return mod.tryPasteTableRectangle(getTableClipboardCtx(), slice);
-  };
-
-  const serializeMinimalPlainText = (node: Descendant): string => {
-    if (isTextNode(node)) return node.text;
-    const block = node.children.some(
-      (child) =>
-        isElementNode(child) &&
-        !isInlineTypeName(child.type, ctx.isSchemaInline)
-    );
-    return node.children.map(serializeMinimalPlainText).join(block ? '\n' : '');
   };
 
   const collectReferencedRoots = (
     nodes: readonly Descendant[],
     allRoots: Readonly<Record<string, readonly Descendant[]>> | undefined
   ): Record<string, readonly Descendant[]> | undefined =>
-    getDomRichModule()?.collectReferencedRootsRich(nodes, allRoots);
+    collectReferencedRootsRich(nodes, allRoots);
 
   const copySlice = (
     content: readonly Descendant[],
@@ -780,7 +565,7 @@ export function createInputClipboardController(
     const rawSel = editor.read.selection();
     if (!rawSel) return null;
     const rawSelRoot = selectionRoot(rawSel);
-    const tableSlice = getDomTableModule()?.extractTableCopySlice(
+    const tableSlice = inputFeatures(editor).table?.extractTableCopySlice(
       getTableClipboardCtx(),
       rawSel,
       targetRoot
@@ -799,20 +584,14 @@ export function createInputClipboardController(
     const sel = targetRoot === root ? getActiveSelection() : rawSel;
     if (!sel) return null;
     if (isCollapsedSelection(sel)) {
-      return (
-        getDomRichModule()?.extractCollapsedVoidCopySliceRich(
-          ctx,
-          sel,
-          targetRoot
-        ) ?? null
-      );
+      return extractCollapsedVoidCopySliceRich(ctx, sel, targetRoot) ?? null;
     }
     const rootChildren = editor.read.children(targetRoot);
     const [from, to] = orderedSelectionPoints(sel);
     const startTopIdx = from.path[0] ?? 0;
     const endTopIdx = to.path[0] ?? startTopIdx;
     if (targetRoot === root && endTopIdx > startTopIdx) {
-      const covSlice = getDomRichModule()?.extractCoverageFilteredCopySlice(
+      const covSlice = extractCoverageFilteredCopySlice(
         ctx,
         rootChildren,
         from,
@@ -834,12 +613,8 @@ export function createInputClipboardController(
     );
   };
 
-  const enrichVoidNodesForClipboardDisplay = (node: Descendant): Descendant => {
-    const richMod = getDomRichModule();
-    return richMod
-      ? richMod.enrichVoidNodesForClipboardDisplay(getRichClipboardCtx(), node)
-      : node;
-  };
+  const enrichVoidNodesForClipboardDisplay = (node: Descendant): Descendant =>
+    runEnrichVoidNodesForClipboardDisplay(getRichClipboardCtx(), node);
 
   const writeSliceToClipboardData = (
     clipboardData: Pick<DataTransfer, 'setData'> | null | undefined,
@@ -879,7 +654,7 @@ export function createInputClipboardController(
       typeof displayContent[0].listStyleType !== 'string'
         ? displayContent[0]
         : null;
-    const htmlBody = serializeClipboardSliceHtml(
+    const htmlBody = serializeRichNodesList(
       editor,
       inlineParagraph?.children ?? displayContent,
       inlineParagraph ? [0] : []
@@ -891,16 +666,11 @@ export function createInputClipboardController(
       !!inlineParagraph
     );
     const allRoots = slice.roots ?? editor.read.value().roots;
-    const rich = getDomRichModule();
-    const plainText = (
-      rich
-        ? rich.serializeCopyPlainText(
-            ctx,
-            displayContent,
-            allRoots,
-            root ?? 'main'
-          )
-        : displayContent.map(serializeMinimalPlainText).join('\n')
+    const plainText = serializeCopyPlainText(
+      ctx,
+      displayContent,
+      allRoots,
+      root ?? 'main'
     ).replaceAll('\uFEFF', '');
     try {
       clipboardData.setData('application/x-editor-fragment', encoded);
@@ -912,11 +682,7 @@ export function createInputClipboardController(
     clipboardData.setData('text/html', markedHtml);
     clipboardData.setData('text/plain', plainText);
 
-    getDomRichModule()?.encodePluginTransferFormats(
-      editor,
-      clipboardData,
-      slicePayload
-    );
+    encodePluginTransferFormats(editor, clipboardData, slicePayload);
     return true;
   };
 
@@ -1170,51 +936,11 @@ export function createInputClipboardController(
       return;
     }
 
-    const rich = getDomRichModule();
-    if (rich) {
-      rich.commitMultilinePlainTextPasteRich(
-        ctx,
-        lines,
-        activeSel,
-        isRange,
-        basePt
-      );
-      return;
-    }
-    runTx(
-      (tx) => {
-        let curPt = isRange
-          ? deleteSelectionInTx(tx, activeSel, 'replace')
-          : (basePt as Point);
-        for (let i = 0; i < lines.length; i += 1) {
-          if (i > 0) {
-            const parentPath = curPt.path.slice(0, -1);
-            tx.splitNode(curPt.path, curPt.offset, undefined, root);
-            curPt = { offset: 0, path: [...nextSiblingPath(parentPath), 0] };
-          }
-          if (lines[i].length > 0) {
-            tx.insertText(curPt.path, curPt.offset, lines[i], root);
-            curPt = {
-              offset: curPt.offset + lines[i].length,
-              path: curPt.path,
-            };
-          }
-        }
-        ctx.commitCollapsedSelection(tx, curPt);
-      },
-      ORIGIN_PASTE,
-      false
-    );
+    commitMultilinePlainTextPasteRich(ctx, lines, activeSel, isRange, basePt);
   };
 
-  const getUploadSubmitFn = () => {
-    const mod = getDomRichModule();
-    if (!mod) {
-      if (editor.kit.pluginsByKey.has('upload')) void ensureDomRichModule();
-      return null;
-    }
-    return mod.getUploadSubmitFn(editor);
-  };
+  const getUploadSubmitFn = () =>
+    inputFeatures(editor).getUploadSubmitFn?.(editor) ?? null;
 
   const runDefaultPaste = (
     event: ClipboardEvent,
@@ -1233,7 +959,7 @@ export function createInputClipboardController(
       if (tryPasteTableRectangle(builtInSlice)) {
         return;
       }
-      const normRes = getDomRichModule()?.normalizeBuiltInPasteSliceRich(
+      const normRes = normalizeBuiltInPasteSliceRich(
         ctx,
         builtInSlice,
         targetPtForPaste,
@@ -1282,7 +1008,7 @@ export function createInputClipboardController(
     if (!html && !text) return;
 
     if (
-      getDomRichModule()?.tryPasteSingleUrl(
+      tryPasteSingleUrl(
         ctx,
         event,
         html,
@@ -1297,12 +1023,7 @@ export function createInputClipboardController(
 
     const supportsRichHtml = editorSupportsRichHtml();
     const isPlainHtmlPayload =
-      getDomRichModule()?.isPlainHtmlPayload(
-        doc,
-        html,
-        text,
-        supportsRichHtml
-      ) ??
+      runIsPlainHtmlPayload(doc, html, text, supportsRichHtml) ??
       Boolean(
         text &&
         (html.length > 5 * 1024 * 1024 ||
@@ -1313,28 +1034,7 @@ export function createInputClipboardController(
     if (html && !isPlainHtmlPayload && supportsRichHtml) {
       // native-override: parse and insert rich HTML clipboard payload through editor model pipeline
       if (!alreadyPrevented) event.preventDefault();
-      const richNow = getDomRichModule();
-      if (richNow) {
-        richNow.handleRichHtmlPasteAsync(ctx, html, text, commitPlainTextPaste);
-        return;
-      }
-      const boundSession = editor.getSession();
-      const captured = {
-        boundDocVersion: editor.read.docVersion(),
-        boundEpoch: (boundSession as { readonly epoch: number }).epoch,
-        boundSelection: getActiveSelection(),
-        boundSession,
-        fallbackPoint: getActiveTextPoint() ?? { offset: 0, path: [0, 0] },
-      };
-      void ensureDomRichModule().then((richMod) => {
-        richMod?.handleRichHtmlPasteAsync(
-          ctx,
-          html,
-          text,
-          commitPlainTextPaste,
-          captured
-        );
-      });
+      handleRichHtmlPaste(ctx, html, text, commitPlainTextPaste);
       return;
     }
 
@@ -1351,6 +1051,18 @@ export function createInputClipboardController(
     const html = event.clipboardData?.getData('text/html') ?? '';
     const text = event.clipboardData?.getData('text/plain') ?? '';
     if (!html && !text && !event.clipboardData) return;
+
+    if (
+      event.clipboardData &&
+      editor.kit.inputRules.some((rule) => rule.target === 'insertData') &&
+      extractSingleUrlMatchingHtml(doc, html, text) &&
+      !readFragmentData((type) => event.clipboardData?.getData(type) ?? '')
+    ) {
+      // native-override: run the installed transfer rules in the paste transaction.
+      event.preventDefault();
+      editor.api.dom.clipboard.insertData(event.clipboardData);
+      return;
+    }
 
     if (
       event.clipboardData &&
@@ -1386,9 +1098,7 @@ export function createInputClipboardController(
     }
 
     const domSelForPaste = getDomSel();
-    const rich = getDomRichModule();
     if (
-      rich &&
       isFromEditable &&
       event.isTrusted &&
       !ctx.isReadOnly() &&
@@ -1398,7 +1108,7 @@ export function createInputClipboardController(
       domSelForPaste.anchorNode &&
       inEditable(domSelForPaste.anchorNode)
     ) {
-      rich.deferTrustedPasteToBeforeInputRich(
+      deferTrustedPasteToBeforeInputRich(
         ctx,
         event,
         html,
@@ -1412,8 +1122,7 @@ export function createInputClipboardController(
       // native-override: delegate clipboard paste to plugin insertData command middleware instead of native paste
       event.preventDefault();
       const pasteEditor =
-        getDomRichModule()?.createPasteTaggedEditor(editor, ORIGIN_PASTE) ??
-        editor;
+        createPasteTaggedEditor(editor, ORIGIN_PASTE) ?? editor;
       pluginRuntime.runWithCommandMiddleware(
         'insertData',
         event.clipboardData,

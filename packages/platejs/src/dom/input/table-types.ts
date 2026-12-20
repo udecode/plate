@@ -7,12 +7,12 @@ import type {
   Selection,
   TextSelection,
   Transaction,
-} from '../core';
+} from '../../core';
+import type { EditorDomElement } from '../types';
 import type {
   InputPointerState,
   InputPointerDragContext,
-} from './input-pointer-drag';
-import type { EditorDomElement } from './types';
+} from './pointer-types';
 
 export interface TableClipboardCtx {
   readonly ORIGIN_PASTE: string;
@@ -85,7 +85,7 @@ export interface TableKeydownCtx {
   readonly syncSelectionToDOM: () => void;
 }
 
-export interface DomTableInputModule {
+export interface TableHandlers {
   readonly deleteSelectedTableRange: (
     tx: Transaction,
     from: Point,
@@ -158,27 +158,4 @@ export interface DomTableInputModule {
     markKey: string,
     rawSel: Selection | null
   ) => boolean;
-}
-
-let cachedTableMod: DomTableInputModule | null = null;
-let tableModPromise: Promise<DomTableInputModule | null> | null = null;
-
-export function getDomTableModule(): DomTableInputModule | null {
-  return cachedTableMod;
-}
-
-export function ensureDomTableModule(): Promise<DomTableInputModule | null> {
-  if (cachedTableMod) return Promise.resolve(cachedTableMod);
-  if (!tableModPromise) {
-    tableModPromise = import('./input-table')
-      .then((mod) => {
-        cachedTableMod = mod.domTableInputModule;
-        return cachedTableMod;
-      })
-      .catch(() => {
-        tableModPromise = null;
-        return null;
-      });
-  }
-  return tableModPromise;
 }

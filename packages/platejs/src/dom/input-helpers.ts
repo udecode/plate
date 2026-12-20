@@ -227,7 +227,11 @@ export function isInsideNestedEditorRoot(
 ): HTMLElement | null {
   let cur: Node | null = target instanceof Node ? target : null;
   while (cur && cur !== editable) {
-    if (cur.nodeType === 1 && hasAttr(cur as Element, 'data-editor-root')) {
+    if (
+      cur.nodeType === 1 &&
+      (hasAttr(cur as Element, 'data-editor-root') ||
+        (cur as Element).getAttribute('data-editor') === 'true')
+    ) {
       return cur as HTMLElement;
     }
     cur = cur.parentNode;

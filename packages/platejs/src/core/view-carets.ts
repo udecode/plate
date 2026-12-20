@@ -48,7 +48,13 @@ interface CaretState {
   owner: Editor | null;
 }
 
-const CARET_BOOKS = new WeakMap<Editor, Map<string, CaretState>>();
+interface CaretBook {
+  readonly buckets: Map<string, CaretState>;
+  readonly commit: typeof updateViewCarets;
+  readonly place: typeof getActiveViewCaretActor;
+}
+
+const CARET_BOOKS = new WeakMap<Editor, CaretBook>();
 const VIEW_ROOTS = new WeakMap<Editor, string>();
 const VIEW_ALIASES = new WeakMap<Editor, Editor>();
 const ACTIVE_ACTORS = new WeakMap<Editor, Editor[]>();
@@ -84,7 +90,7 @@ function getCaretState(
   rootEditor: Editor,
   rootKey: string
 ): CaretState | undefined {
-  return CARET_BOOKS.get(rootEditor)?.get(rootKey);
+  return CARET_BOOKS.get(rootEditor)?.buckets.get(rootKey);
 }
 
 function viewState(canonical: Editor) {
@@ -95,10 +101,14 @@ function getOrCreateCaretState(
   rootEditor: Editor,
   rootKey: string
 ): CaretState {
-  let buckets = CARET_BOOKS.get(rootEditor);
+  let buckets = CARET_BOOKS.get(rootEditor)?.buckets;
   if (!buckets) {
     buckets = new Map();
-    CARET_BOOKS.set(rootEditor, buckets);
+    CARET_BOOKS.set(rootEditor, {
+      buckets,
+      commit: updateViewCarets,
+      place: getActiveViewCaretActor,
+    });
   }
   let state = buckets.get(rootKey);
   if (!state) {
@@ -291,8 +301,8 @@ export function recordViewPlacement(
   editor: Editor,
   selection: Selection
 ): void {
-  if (!CARET_BOOKS.has(editor)) return;
-  PLACEMENTS.set(selection, getActiveViewCaretActor(editor));
+  const book = CARET_BOOKS.get(editor);
+  if (book) PLACEMENTS.set(selection, book.place(editor));
 }
 
 export function holdsDraftCaret(view: Editor, selection: Selection): boolean {
@@ -302,9 +312,15 @@ export function holdsDraftCaret(view: Editor, selection: Selection): boolean {
 
 /** Internal commit hook invoked by `core/editor.ts` on every published commit. */
 export function onViewCaretCommit(rootEditor: Editor, commit: Commit): void {
-  const buckets = CARET_BOOKS.get(rootEditor);
-  if (!buckets || buckets.size === 0) return;
+  const book = CARET_BOOKS.get(rootEditor);
+  if (book?.buckets.size) book.commit(rootEditor, commit, book.buckets);
+}
 
+function updateViewCarets(
+  rootEditor: Editor,
+  commit: Commit,
+  buckets: Map<string, CaretState>
+): void {
   let hasAnyMounted = false;
   let hasAnyBookmarks = false;
   for (const state of buckets.values()) {
@@ -470,7 +486,7 @@ export function unregisterMountedView(view: Editor): void {
   if (state) {
     detachView(state, canonical);
     if (state.mountedViews.size === 0 && state.bookmarks.size === 0) {
-      CARET_BOOKS.get(rootEditor)?.delete(rootKey);
+      CARET_BOOKS.get(rootEditor)?.buckets.delete(rootKey);
     }
   }
   VIEW_ROOTS.delete(canonical);

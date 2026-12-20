@@ -14,7 +14,6 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  escapeHtmlAttr,
   HistoryReplayPort,
   isElementNode,
   isTextNode,
@@ -3979,61 +3978,4 @@ export function EditableExternalText<TConfig = undefined>({
 
   const fallbackChildren = renderFallbackChildren();
   return fallback ? fallback(fallbackChildren) : fallbackChildren;
-}
-
-/**
- * Pure SSR probe: detects whether `renderElement` invokes `slots.externalText(...)`
- * for `el` so initial server HTML emits an empty `data-editor-external-text` host
- * without mounting any adapter DOM (`<textarea>` etc.).
- */
-export function probeExternalTextSlot(
-  el: ElementNode,
-  path: Path,
-  renderElement: ((props: any) => ReactNode) | undefined,
-  editor: Editor
-): { readonly ariaLabel: string } | null {
-  if (typeof renderElement !== 'function') return null;
-  if (el.children.length !== 1 || !isTextNode(el.children[0])) return null;
-  const behavior = editor.kit.schema.getElementBehavior(el.type);
-  if (behavior.void || behavior.inline) return null;
-
-  let captured: { readonly ariaLabel: string } | null = null;
-  const probeSlots = {
-    children: () => null,
-    contentBoundary: () => null,
-    contentRoot: () => null,
-    externalText: (opts: { readonly ariaLabel?: unknown }) => {
-      if (
-        typeof opts?.ariaLabel === 'string' &&
-        opts.ariaLabel.trim().length > 0
-      ) {
-        captured = { ariaLabel: opts.ariaLabel };
-      }
-      return null;
-    },
-  };
-  try {
-    void renderElement({
-      attributes: { 'data-editor-node': 'element' },
-      children: null,
-      editor,
-      element: el,
-      node: el,
-      path,
-      slots: probeSlots,
-    });
-  } catch {
-    return captured;
-  }
-  return captured;
-}
-
-export function renderExternalTextStaticPlaceholder(
-  ariaLabel: string,
-  path?: Path
-): string {
-  const pathAttr = path
-    ? ` data-editor-external-text-path="${escapeHtmlAttr(path.join(','))}"`
-    : '';
-  return `<span aria-label="${escapeHtmlAttr(ariaLabel)}" contenteditable="false" data-editor-external-text=""${pathAttr} data-foreign-surface="external-text" role="group" style="display:block"></span>`;
 }

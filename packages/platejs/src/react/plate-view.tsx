@@ -30,13 +30,11 @@ import {
   type NodeKey,
   type Path,
   type Point,
-  type Selection,
   subscribeEditorViewState,
   type TextNode,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { isObj, isString } from '../core/plugin-utils';
-import { mapSelection } from '../core/step-mapping';
 import { reviveEditorView } from '../core/view-local-ports';
 import type { DOMSpec, MountedEditorHandle, WidgetHoleInfo } from '../dom';
 import {
@@ -47,8 +45,15 @@ import {
 import { readActiveDragSession } from '../dom/drag-session';
 import { createForeignSurfaceRegistry } from '../dom/foreign-surface';
 import { renderNodesBatchHtml } from '../dom/html-render';
+import { recordFocusedRootEditable } from '../dom/input/root-helpers';
+import {
+  attachCrossRootController,
+  getEventTargetElement,
+  isFocusedSpacerIn,
+} from '../dom/input/roots';
 import { mountEditor } from '../dom/mount';
 import { clearDOMSelection } from '../dom/selection-writes';
+import { setEditorViewComposing } from '../view/editor-view';
 import {
   EditorContext,
   bindEditorPresentation,
@@ -60,7 +65,6 @@ import {
 } from './context';
 import type {
   ExternalTextDecoration,
-  ExternalTextRuntime,
   ExternalTextSelection,
 } from './external-text-host';
 import {
@@ -95,7 +99,6 @@ import {
   defaultRenderPlaceholder,
   PlaceholderPortalWrapper,
 } from './plate-view-overlay-primitives';
-import { recordFocusedRootEditable } from './plate-view-root-helpers';
 import {
   ADAPTED_REGISTRY_WIDGETS,
   type BlockDecorationBundle,
@@ -110,12 +113,8 @@ import {
   getDocumentSelection,
   getEditorViewOwners,
   getLastFocusedModelEditor,
-  getLoadedCrossRootRuntimeModule,
-  getLoadedExternalTextHostModule,
-  getMountedRootKeys,
   getRenderElementDomSpecFn,
   hasAnyNodeWrappers,
-  hasDOMSelectionInEl,
   HIDDEN_BOUNDARY_DETACH_COUNTS,
   HiddenBoundaryRegistryContext,
   isAnyMountedRootEditableFocused,
@@ -123,7 +122,6 @@ import {
   isEventOwnedByEditable,
   isInsideNonEditableDescendant,
   isOwnEditableActive,
-  isOwnFocusedEditable,
   isSingleEmptyDefaultBlock,
   isStaticSsrFallbackNode,
   isStruckAuthoredNode,
@@ -132,9 +130,6 @@ import {
   LAST_FOCUSED_EDITABLE_BY_ROOT,
   LAST_FOCUSED_ROOT_EDITABLE,
   LazyExternalTextBridgeContext,
-  loadCrossRootRuntimeModule,
-  loadExternalTextHostModule,
-  MOUNTED_HANDLE_BY_EDITABLE,
   MOUNTED_ROOT_VIEWPORTS,
   NODE_SELECTION_FOCUS_BY_EDITABLE,
   normalizeRoot,
@@ -148,17 +143,13 @@ import {
   type PortalViewDispatcher,
   PortalViewDispatcherContext,
   viewRangeDecorations,
-  readProjectedViewSelection,
   registerMountedRootEditable,
   MissingElementError,
   resolveNodePath,
   resolveNodeSelectionFocusElement,
   samePlaceholderConfig,
-  saveRootSelection,
   setLastFocusedModelEditor,
   type StructuralDecorationSource,
-  subscribeMountedRoots,
-  subscribeProjectedViewSelection,
   subscribeSet,
   syncAttrs,
   TABLE_INLINE_CHILD_TYPES,
@@ -172,7 +163,7 @@ import {
   type WidgetComponentProps,
 } from './widgets';
 
-export { recordFocusedRootEditable } from './plate-view-root-helpers';
+export { recordFocusedRootEditable } from '../dom/input/root-helpers';
 export {
   EditorInspectorContext,
   ElementContext,
@@ -188,23 +179,11 @@ export {
   subscribeRootFocus,
 } from './plate-view-shared';
 
-const unmountedLoader =
-  /*#__PURE__*/
-  createCachedLoader(() => import('./unmounted-boundary-runtime'));
 const viewOverlaysLoader =
   /*#__PURE__*/
   createCachedLoader(() => import('./view-overlays'));
-const loadUnmountedBoundaryRuntimeModule = unmountedLoader.load;
 const loadViewOverlaysModule = viewOverlaysLoader.load;
 const getLoadedViewOverlaysMod = viewOverlaysLoader.get;
-
-function getEventTargetElement(target: EventTarget | null): Element | null {
-  return target instanceof Element
-    ? target
-    : target instanceof Node
-      ? target.parentElement
-      : null;
-}
 
 function isFormControlTag(el: Element): boolean {
   return /^(BUTTON|INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
@@ -339,68 +318,32 @@ function LazyViewOverlay<
 }
 type ExternalTextHostModule = typeof import('./external-text-host');
 
-function createLazyExternalTextBridge(
+function createExternalTextBridge(
   editor: Editor,
-  root: string | undefined
+  root: string | undefined,
+  host: ExternalTextHostModule | undefined
 ) {
-  const loadedExt = getLoadedExternalTextHostModule();
-  let real: ExternalTextRuntime | null = loadedExt
-    ? new loadedExt.ExternalTextRuntime(editor, root)
-    : null;
-  let attached:
-    | readonly [HTMLElement, ReturnType<typeof createForeignSurfaceRegistry>]
-    | null = null;
-  let detachReal: (() => void) | null = null;
-  const queued: {
-    decos?: ReadonlyMap<string, readonly ExternalTextDecoration[]>;
-    handle?: MountedEditorHandle | null;
-    reader?:
-      | ((leaf: TextNode, path: Path) => readonly ExternalTextDecoration[])
-      | null;
-    readOnly: boolean;
-  } = { readOnly: false };
-
+  const real = host ? new host.ExternalTextRuntime(editor, root) : null;
   return {
+    host,
     attach(
       el: HTMLElement,
       foreign: ReturnType<typeof createForeignSurfaceRegistry>
-    ): () => void {
-      attached = [el, foreign];
-      if (real) detachReal = real.attach(el, foreign);
-      return () => {
-        detachReal?.();
-        detachReal = null;
-        if (attached?.[0] === el) attached = null;
-      };
+    ) {
+      return real?.attach(el, foreign) ?? (() => {});
     },
-    ensureLoaded: (): Promise<ExternalTextHostModule> =>
-      loadExternalTextHostModule().then((mod) => {
-        if (!real) {
-          const inst = new mod.ExternalTextRuntime(editor, root);
-          real = inst;
-          if (attached) detachReal = inst.attach(attached[0], attached[1]);
-          if (queued.handle) inst.setHandle(queued.handle);
-          inst.setReadOnly(queued.readOnly);
-          if (queued.reader) inst.setRuntimeDecorationReader(queued.reader);
-          if (queued.decos) inst.setDecorations(queued.decos);
-        }
-        return mod;
-      }),
     getReal: () => real,
     hasEntry: (key: NodeKey) => real?.hasEntry(key) ?? false,
     hasEntryAtLeafPath: (path: Path) => real?.hasEntryAtLeafPath(path) ?? false,
     scrollIntoView: (path: Path, sel: ExternalTextSelection) =>
       real?.scrollIntoView(path, sel) ?? null,
     setDecorations(d: ReadonlyMap<string, readonly ExternalTextDecoration[]>) {
-      queued.decos = d;
       real?.setDecorations(d);
     },
     setHandle(h: MountedEditorHandle | null) {
-      queued.handle = h;
       real?.setHandle(h);
     },
     setReadOnly(ro: boolean) {
-      queued.readOnly = ro;
       real?.setReadOnly(ro);
     },
     setRuntimeDecorationReader(
@@ -408,7 +351,6 @@ function createLazyExternalTextBridge(
         | ((leaf: TextNode, path: Path) => readonly ExternalTextDecoration[])
         | null
     ) {
-      queued.reader = r;
       real?.setRuntimeDecorationReader(r);
     },
   };
@@ -1247,25 +1189,6 @@ const registerViewDecorationMarker = (editor: Editor): (() => void) => {
   };
 };
 
-/**
- * 4-lane DOM-first React 19 view:
- * - React owns `<div contentEditable>` with frozen SSR editable HTML adoption (`adopt: true`)
- *   and React 19 ref callback with cleanup (zero blank useEffect frame, React Compiler safe).
- * - Viewport/interaction-gated NodeKey portal pool with per-slot ErrorBoundary + Suspense
- *   and compiled O(1) `Map<type, BoundWidgetConfig>` (zero one-widget cliff).
- */
-function isFocusedSpacerIn(
-  el: HTMLElement,
-  active: Element | null
-): active is HTMLElement {
-  return (
-    active instanceof HTMLElement &&
-    active !== el &&
-    el.contains(active) &&
-    active.hasAttribute('data-editor-spacer')
-  );
-}
-
 function classifyHoleWidget(
   editor: Editor,
   hole: WidgetHoleInfo,
@@ -1417,8 +1340,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     };
   }, [editor, isNestedContentRoot, presentationStore, root]);
   const externalTextRuntime = useMemo(
-    () => createLazyExternalTextBridge(editor, root),
-    [editor, root]
+    () => createExternalTextBridge(editor, root, props.externalTextHost),
+    [editor, root, props.externalTextHost]
   );
   const portalViewDispatcherRef = useRef<PortalViewDispatcher | null>(null);
   const hiddenBoundaryRegistry = useMemo(
@@ -1589,21 +1512,26 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   }, [isPagedVirtualized, paginationBridge?.pagedViewportPlan]);
   const [renderTick, bumpRender] = useState(0);
   const [decoVersion, bumpDecoVersion] = useState(0);
-  const inactiveSelectionDecorationSource =
-    useMemo<StructuralDecorationSource | null>(() => {
-      const overlaysMod = inactiveSelectionVisible
-        ? getLoadedViewOverlaysMod()
-        : null;
-      return overlaysMod
-        ? overlaysMod.createInactiveSelectionDecorationSource(
-            editor,
-            inactiveSelectionStore,
-            root
-          )
-        : null;
-    }, [editor, inactiveSelectionStore, inactiveSelectionVisible, root]);
-
   const decorationModule = getLoadedViewOverlaysMod();
+  const inactiveSelectionDecorationSource =
+    useMemo<StructuralDecorationSource | null>(
+      () =>
+        inactiveSelectionVisible && decorationModule
+          ? decorationModule.createInactiveSelectionDecorationSource(
+              editor,
+              inactiveSelectionStore,
+              root
+            )
+          : null,
+      [
+        decorationModule,
+        editor,
+        inactiveSelectionStore,
+        inactiveSelectionVisible,
+        root,
+      ]
+    );
+
   const decorationSources = useMemo<
     readonly StructuralDecorationSource[]
   >(() => {
@@ -1851,6 +1779,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         : null,
     [renderUnknownElement, root]
   );
+  const runtimeDecoRefreshSeqRef = useRef(0);
   const needsViewOverlaysForDecos = Boolean(
     decorationSources.length > 0 ||
     hasRuntimeDecorators ||
@@ -1859,6 +1788,15 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   useViewOverlayEffect(
     needsViewOverlaysForDecos && !getLoadedViewOverlaysMod(),
     (mod) => {
+      // Initial mount can precede the overlay reader. Its spans aren't part of
+      // the structural mark signature, so invalidate the rendered leaves too.
+      if (hasRuntimeDecorators) {
+        runtimeDecoRefreshSeqRef.current += 1;
+        if (isComposingRef.current) {
+          pendingDecoRefreshRef.current = true;
+          return;
+        }
+      }
       if (
         hasRuntimeDecorators ||
         inactiveSelectionVisible ||
@@ -1892,7 +1830,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   }, [decoVersion, decorationSources, docVersionForDecos, editor, root]);
   const compiledDecorationsRef = useRef(compiledDecorations);
 
-  const runtimeDecoRefreshSeqRef = useRef(0);
   useViewOverlayEffect(
     decorationSources.length > 0,
     (mod, wasLoaded) => {
@@ -2491,19 +2428,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             syncNativeInjectNodePropsRef.current?.(true);
           });
         }
-        const crossRootMod = getLoadedCrossRootRuntimeModule();
-        if (crossRootMod) {
-          crossRootMod.setEditorViewComposing(editor, true);
-        } else if (
-          EDITOR_INTERNALS.get(editor)?.isView ||
-          editor.getPort(AuthoredPolicyPort)
-        ) {
-          void loadCrossRootRuntimeModule().then((mod) => {
-            if (isComposingRef.current) {
-              mod.setEditorViewComposing(editor, true);
-            }
-          });
-        }
+        setEditorViewComposing(editor, true);
         if (hasLivePlaceholderUi()) {
           setIsComposingPlaceholder(true);
         }
@@ -2513,10 +2438,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         if (editor.kit.injects.length) {
           queueMicrotask(() => notifyRootFocusListeners(editor));
         }
-        getLoadedCrossRootRuntimeModule()?.setEditorViewComposing(
-          editor,
-          false
-        );
+        setEditorViewComposing(editor, false);
         if (hasLivePlaceholderUi()) {
           setIsComposingPlaceholder(false);
         }
@@ -2666,7 +2588,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       };
 
       let contractDisposed = false;
-      let attachCrossRootDomPortBridgesRef: (() => void) | null = null;
       const hostState: import('./view-overlays').ViewOverlaysHostState = {
         hadOwnFocus: el.ownerDocument.activeElement === el,
         handle: null,
@@ -2696,13 +2617,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         return !control || control === el || !el.contains(control);
       };
 
-      const shouldActivateCrossRoot = (): boolean =>
-        normViewRoot !== undefined ||
-        Boolean(EDITOR_INTERNALS.get(editor)?.isView) ||
-        Object.keys(editor.read.value().roots ?? {}).length > 0 ||
-        getMountedRootKeys(editor).size > 1 ||
-        readProjectedViewSelection(editor) !== null;
-
       const baseCtx = {
         clearNativeSelectionInEditable,
         compiledDecorationsRef,
@@ -2723,34 +2637,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         viewRootKey,
       };
 
-      const crossRootLazy = createLazyController(
-        getLoadedCrossRootRuntimeModule,
-        loadCrossRootRuntimeModule,
-        baseCtx.getContractDisposed,
-        (mod) => mod.attachCrossRootController(baseCtx),
-        () => attachCrossRootDomPortBridgesRef?.()
-      );
-
-      if (shouldActivateCrossRoot()) {
-        crossRootLazy.ensure();
-      }
-      onCleanup(
-        subscribeMountedRoots(editor, () => {
-          if (!crossRootLazy.get() && shouldActivateCrossRoot()) {
-            crossRootLazy.ensure();
-          }
-        })
-      );
-      onCleanup(
-        subscribeProjectedViewSelection(editor, () => {
-          if (
-            !crossRootLazy.get() &&
-            readProjectedViewSelection(editor) !== null
-          ) {
-            crossRootLazy.ensure();
-          }
-        })
-      );
+      const roots = attachCrossRootController({
+        ...baseCtx,
+        isTargetWithinThisEditable,
+        pointerDownInEditableRef,
+      });
 
       const overlaysHostLazy = createLazyController(
         getLoadedViewOverlaysMod,
@@ -3210,12 +3101,14 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         hiddenBoundaryRegistry.entries.size > 0 ||
         typeof propsRef.current.renderElement === 'function';
 
-      const unmountedLazy = createLazyController(
-        unmountedLoader.get,
-        loadUnmountedBoundaryRuntimeModule,
-        baseCtx.getContractDisposed,
-        (mod) =>
-          mod.attachUnmountedBoundaryController({
+      let boundaryRuntime: ReturnType<typeof unmountedCtrlGetter> = null;
+      const ensureBoundary = () => {
+        if (
+          !boundaryRuntime &&
+          !contractDisposed &&
+          propsRef.current.boundaryController
+        ) {
+          boundaryRuntime = propsRef.current.boundaryController({
             ...baseCtx,
             getLiveWidgetMap,
             handle: mountedHandle,
@@ -3224,97 +3117,26 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             paginationBridgeRef,
             propsRef,
             resolvedScrollContainer,
-          })
-      );
-      unmountedCtrlGetter = unmountedLazy.get;
+          });
+        }
+      };
+      unmountedCtrlGetter = () => boundaryRuntime;
 
       if (shouldActivateUnmounted()) {
-        unmountedLazy.ensure();
+        ensureBoundary();
       }
       onCleanup(
         // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- React 19 ref callback runs onCleanup array on unmount
         hiddenBoundaryRegistry.subscribe(() => {
-          if (!unmountedLazy.get() && hiddenBoundaryRegistry.entries.size > 0) {
-            unmountedLazy.ensure();
+          if (
+            !unmountedCtrlGetter() &&
+            hiddenBoundaryRegistry.entries.size > 0
+          ) {
+            ensureBoundary();
           }
         })
       );
-      let savedEditableSelection: Selection | null = null;
-      const onRootFocusRecord = () => {
-        if (!isOwnFocusedEditable(el)) return;
-        recordFocusedRootEditable(editor, viewRootKey, el);
-        const crossRootMod = getLoadedCrossRootRuntimeModule();
-        if (crossRootMod && !pointerDownInEditableRef.current) {
-          crossRootMod.handleMultiViewRootFocus({
-            ...baseCtx,
-            getSavedEditableSelection: () => savedEditableSelection,
-            pointerDownInEditable: pointerDownInEditableRef.current,
-            setSavedEditableSelection: (next) => {
-              savedEditableSelection = next;
-            },
-          });
-        } else if (!pointerDownInEditableRef.current) {
-          const curSel = editor.read.selection();
-          if (
-            curSel?.kind === 'text' &&
-            (curSel.root ?? 'main') === viewRootKey &&
-            !hasDOMSelectionInEl(el)
-          ) {
-            mountedHandle.syncSelectionToDOM?.();
-          }
-        }
-      };
-      let lastPortalBtnTarget: EventTarget | null = null;
-      let lastPortalBtnHit = false;
-      const isWidgetPortalButton = (target: EventTarget | null): boolean => {
-        if (target === lastPortalBtnTarget) return lastPortalBtnHit;
-        lastPortalBtnTarget = target;
-        let hit = false;
-        if (target instanceof HTMLElement && target.tagName === 'BUTTON') {
-          for (
-            let cur: HTMLElement | null = target;
-            cur && cur !== el;
-            cur = cur.parentElement
-          ) {
-            if (cur.getAttribute('data-widget-content') === 'true') break;
-            if (cur.getAttribute('data-widget-portal') === 'true') {
-              hit = true;
-              break;
-            }
-          }
-        }
-        lastPortalBtnHit = hit;
-        return hit;
-      };
-      const onRootPointerDownRecord = (rawEv: Event) => {
-        if (isWidgetPortalButton(rawEv.target)) return;
-        const ev = rawEv as PointerEvent;
-        const targetEl = getEventTargetElement(rawEv.target);
-        if (
-          !ev.shiftKey &&
-          isEventOwnedByEditable(el, rawEv.target) &&
-          !targetEl?.closest(
-            'button, input, textarea, select, a, [role="button"], [data-foreign-surface]'
-          ) &&
-          !(targetEl && isInsideNonEditableDescendant(el, targetEl))
-        ) {
-          recordFocusedRootEditable(editor, viewRootKey, el);
-        }
-        onEditablePointerDownTrack(rawEv);
-      };
-      const onRootBlurSaveSelection = () => {
-        const curSel = editor.read.selection();
-        if (curSel && (curSel.root ?? 'main') === viewRootKey) {
-          saveRootSelection(editor, viewRootKey, curSel);
-          savedEditableSelection = curSel;
-        }
-      };
-      MOUNTED_HANDLE_BY_EDITABLE.set(el, mountedHandle);
-      const initiallyFocused = isOwnFocusedEditable(el);
-      if (initiallyFocused) recordFocusedRootEditable(editor, viewRootKey, el);
-      addListener(el, 'focus', onRootFocusRecord);
-      addListener(el, 'pointerdown', onRootPointerDownRecord, true);
-      addListener(el, 'blur', onRootBlurSaveSelection);
+      const initiallyFocused = roots.mount(mountedHandle, isNestedContentRoot);
       activateLazyWidgetsAtSelection();
       externalTextRuntime.setHandle(mountedHandle);
 
@@ -3462,28 +3284,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           withOverlaysHost((h) => h.ensureNodeSelFocus());
         }
       };
-      let docPointerUpAttached = false;
-      const setDocPointerUpTrack = (on: boolean) => {
-        if (docPointerUpAttached === on) return;
-        docPointerUpAttached = on;
-        const fn = on ? 'addEventListener' : 'removeEventListener';
-        for (const type of ['pointerup', 'pointercancel', 'mouseup']) {
-          el.ownerDocument[fn](type, onDocPointerUpTrack, true);
-        }
-      };
-      const onDocPointerUpTrack = () => {
-        pointerDownInEditableRef.current = false;
-        setDocPointerUpTrack(false);
-      };
-      const onEditablePointerDownTrack = (rawEv: Event) => {
-        if (isWidgetPortalButton(rawEv.target)) return;
-        if (isTargetWithinThisEditable(rawEv.target)) {
-          pointerDownInEditableRef.current = true;
-          setDocPointerUpTrack(true);
-        }
-      };
-      addListener(el, 'mousedown', onEditablePointerDownTrack, true);
-      onCleanup(() => setDocPointerUpTrack(false));
       addListener(el, 'focusin', onOwnFocusIn);
       addListener(el, 'focusout', onOwnFocusOut);
       syncNativeInjectNodeProps(true);
@@ -3536,7 +3336,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       };
       hostState.origPortReveal = domPortObj?.reveal;
       hostState.origPortScrollIntoView = domPortObj?.scrollIntoView;
-      let cleanupCrossRootDomPortBridges: (() => void) | null = null;
       const viewportGetter = () => propsRef.current.viewport;
       const modelEditorForViewport = unwrapModelEditorForRootFocus(editor);
       const viewportOwners = getEditorViewOwners(
@@ -3551,60 +3350,19 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         }
         viewportMapForOwner.set(viewRootKey, viewportGetter);
       }
-      const attachCrossRootDomPortBridgesIfReady = () => {
-        const crossRootMod = getLoadedCrossRootRuntimeModule();
-        if (
-          contractDisposed ||
-          cleanupCrossRootDomPortBridges ||
-          !crossRootMod
-        ) {
-          return;
-        }
-        cleanupCrossRootDomPortBridges =
-          crossRootMod.setupCrossRootDomPortBridges({
-            ...baseCtx,
-            handle: mountedHandle,
-          });
-      };
-      attachCrossRootDomPortBridgesRef = attachCrossRootDomPortBridgesIfReady;
-      if (crossRootLazy.get()) attachCrossRootDomPortBridgesIfReady();
       const isSubView =
         Boolean(EDITOR_INTERNALS.get(editor)?.parentEditor) &&
         !isNestedContentRoot;
       if (domPortObj && ownsDomPort) {
         patchPort('focus', (origPortFocus) => (focusOpts) => {
           if (isSubView) return origPortFocus(focusOpts);
-          const reqRoot =
-            focusOpts && isString(focusOpts.root) ? focusOpts.root : undefined;
-          const curSel = editor.read.selection();
-          const selRootKey = curSel ? (curSel.root ?? 'main') : null;
-          const needsMultiRootFocus = Boolean(
-            propsRef.current.nodeSelectionFocus ||
-            (reqRoot && reqRoot !== viewRootKey) ||
-            (selRootKey && selRootKey !== viewRootKey) ||
-            curSel?.kind === 'node' ||
-            el.getAttribute('data-editor-root-structure') === 'set' ||
-            getMountedRootKeys(editor).size > 1
-          );
-          const crossRootMod = getLoadedCrossRootRuntimeModule();
-          if (needsMultiRootFocus && crossRootMod) {
-            return crossRootMod.focusMultiRootOrNode({
-              ...baseCtx,
-              activateLazyWidgetsAtSelection,
-              domPortObj,
-              focusOpts,
-              isSubView,
-              nodeSelectionFocus: propsRef.current.nodeSelectionFocus,
-              origPortFocus,
-            });
-          }
-          activateLazyWidgetsAtSelection();
-          const focused = origPortFocus(focusOpts);
-          if (el.isConnected) {
-            recordFocusedRootEditable(editor, viewRootKey, el);
-            notifyRootFocusListeners(editor);
-          }
-          return focused;
+          return roots.focus({
+            activateLazyWidgetsAtSelection,
+            domPortObj,
+            focusOpts,
+            hasNodeSelectionFocus: Boolean(propsRef.current.nodeSelectionFocus),
+            origPortFocus,
+          });
         });
         patchPort('blur', (origPortBlur) => () => {
           const active = el.ownerDocument.activeElement;
@@ -3699,9 +3457,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           if (inactiveSelectionStore.getSnapshot()) {
             getLoadedViewOverlaysMod()?.syncInactiveSelectionDomAttrs(el);
           }
-          const commitOrigin = commit.meta?.origin ?? '';
-          const isHistoryCommit =
-            commitOrigin === 'history:undo' || commitOrigin === 'history:redo';
           const selNow = editor.read.selection();
           const isOwnSel = Boolean(
             selNow && (selNow.root ?? 'main') === viewRootKey
@@ -3722,64 +3477,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             }
           }
 
-          const runCrossRootCommit = (
-            ctrl: import('./cross-root-runtime').CrossRootController
-          ) =>
-            ctrl.handleCrossRootCommit(
-              commit,
-              selNow,
-              () => savedEditableSelection,
-              (next) => {
-                savedEditableSelection = next;
-              }
-            );
-          const curCrossRoot = crossRootLazy.get();
-          if (curCrossRoot) {
-            runCrossRootCommit(curCrossRoot);
-          } else if (
-            commit.steps.some((step) => step.kind === 'rootOp') ||
-            Boolean(selNow && !isOwnSel) ||
-            (commit.sessionSwapped && shouldActivateCrossRoot())
-          ) {
-            crossRootLazy.ensure(runCrossRootCommit);
-          } else {
-            if (
-              (commit.selectionChanged || commit.docChanged) &&
-              isOwnSel &&
-              selNow
-            ) {
-              saveRootSelection(editor, viewRootKey, selNow);
-            }
-            if (isOwnFocusedEditable(el)) {
-              if (isOwnSel && selNow) savedEditableSelection = selNow;
-            } else if (
-              commit.docChanged &&
-              commit.steps.length > 0 &&
-              savedEditableSelection?.kind === 'text'
-            ) {
-              let rebased: Selection | null = savedEditableSelection;
-              for (const step of commit.steps) {
-                if (!rebased) break;
-                rebased = mapSelection(rebased, step);
-              }
-              if (rebased?.kind === 'text') savedEditableSelection = rebased;
-            }
-          }
-          if (isHistoryCommit && !effectiveReadOnlyRef.current && isOwnSel) {
-            const curActive = el.ownerDocument.activeElement;
-            if (
-              (hostState.hadOwnFocus &&
-                (curActive === el.ownerDocument.body ||
-                  curActive === el.ownerDocument.documentElement)) ||
-              isFocusedSpacerIn(el, curActive)
-            ) {
-              el.focus({ preventScroll: true });
-            }
-          }
+          roots.handleCommit(commit, selNow, hostState.hadOwnFocus);
           if (commit.sessionSwapped) {
             clearObservedContainers();
             clearedPendingRef.current.clear();
-            unmountedLazy.get()?.resetOmittedChildren();
+            unmountedCtrlGetter()?.resetOmittedChildren();
           }
           if (commit.kitChanged) bumpRender((v) => v + 1);
           const docOrSwap = commit.docChanged || commit.sessionSwapped;
@@ -3818,9 +3520,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             }
             activateLazyWidgetsAtSelection();
             syncNativeInjectNodeProps(Boolean(docOrSwap || commit.kitChanged));
-            const curUnmounted = unmountedLazy.get();
+            const curUnmounted = unmountedCtrlGetter();
             if (curUnmounted) curUnmounted.handleCommit(commit);
-            else if (shouldActivateUnmounted()) unmountedLazy.ensure();
+            else if (shouldActivateUnmounted()) ensureBoundary();
           }
         })
       );
@@ -3899,18 +3601,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         );
       };
 
-      const stopChildRootBubble = (rawEv: Event) => {
-        if (normViewRoot !== undefined) {
-          rawEv.stopPropagation();
-        }
-      };
-
       addListener(el, 'drop', onExternalDrop);
-      if (normViewRoot !== undefined) {
-        for (const evType of ['paste', 'drop', 'beforeinput'] as const) {
-          addListener(el, evType, stopChildRootBubble);
-        }
-      }
 
       handleRef.current = mountedHandle;
       propsRef.current.onMounted?.(mountedHandle);
@@ -3920,10 +3611,10 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           getLoadedViewOverlaysMod()?.snapshotPageGaps(el) ?? null;
         contractDisposed = true;
         for (const fn of cleanups) fn();
-        crossRootLazy.dispose();
-        unmountedLazy.dispose();
+        roots.cleanup();
+        boundaryRuntime?.cleanup();
+        boundaryRuntime = null;
         overlaysHostLazy.dispose();
-        pointerDownInEditableRef.current = false;
         for (const owner of viewportOwners) {
           if (
             MOUNTED_ROOT_VIEWPORTS.get(owner)?.get(viewRootKey) ===
@@ -3932,8 +3623,6 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             MOUNTED_ROOT_VIEWPORTS.get(owner)?.delete(viewRootKey);
           }
         }
-        cleanupCrossRootDomPortBridges?.();
-        cleanupCrossRootDomPortBridges = null;
         if (ownDomHostPortRef.current === domPortObj) {
           ownDomHostPortRef.current = null;
         }
@@ -4591,6 +4280,17 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   const rendererContextValue = useMemo(
     () => ({
       PlateViewComponent: PlateView,
+      drivers: {
+        points: props.points,
+        input: props.input,
+        stages: props.stages,
+        highlights: props.highlights,
+        peerViews: props.peerViews,
+        toroidal: props.toroidal,
+        dragRuntime: props.dragRuntime,
+        externalTextHost: props.externalTextHost,
+        boundaryController: props.boundaryController,
+      },
       renderElement,
       renderLeaf,
       renderPlaceholder,
@@ -4601,6 +4301,15 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       widgets,
     }),
     [
+      props.points,
+      props.input,
+      props.stages,
+      props.highlights,
+      props.peerViews,
+      props.toroidal,
+      props.dragRuntime,
+      props.externalTextHost,
+      props.boundaryController,
       renderElement,
       renderLeaf,
       renderPlaceholder,

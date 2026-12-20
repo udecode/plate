@@ -1,3 +1,4 @@
+import { getOrInit } from './plugin-utils';
 import type { CompiledKit } from './plugins';
 
 const resolveProperty = Symbol('resolvePluginProperty');
@@ -22,24 +23,23 @@ export function refreshPluginProperties<T extends object | null | undefined>(
     typeof surface === 'function'
       ? Object.getPrototypeOf(withPluginProperties)
       : Object.prototype;
-  let prototypes = pluginPrototypes.get(kit);
-  if (!prototypes) {
-    prototypes = new Map();
-    pluginPrototypes.set(kit, prototypes);
-  }
-  let prototype = prototypes.get(base);
-  if (!prototype) {
-    prototype = Object.create(base) as object;
+  const prototypes = getOrInit(
+    pluginPrototypes,
+    kit,
+    () => new Map<object, object>()
+  );
+  const prototype = getOrInit(prototypes, base, () => {
+    const next = Object.create(base) as object;
     for (const key of kit.pluginsByKey.keys()) {
       if (key in base || key === 'then' || key === 'toJSON') continue;
-      Object.defineProperty(prototype, key, {
+      Object.defineProperty(next, key, {
         get(this: { [resolveProperty]: (name: string) => unknown }) {
           return this[resolveProperty](key);
         },
       });
     }
-    prototypes.set(base, prototype);
-  }
+    return next;
+  });
   Object.setPrototypeOf(surface, prototype);
   return surface;
 }

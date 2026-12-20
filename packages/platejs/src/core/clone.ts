@@ -41,42 +41,15 @@ export function createNullProtoRecord<T>(): Record<string, T> {
   return Object.create(null) as Record<string, T>;
 }
 
-const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
+export const getOwn = <T>(
+  rec: Readonly<Record<string, T>> | undefined,
+  key: string
+): T | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
 
-function readDescriptorGetter<T>(
-  proto: object,
-  prop: string,
-  target: object,
-  fallback: T
-): T {
-  const desc = Object.getOwnPropertyDescriptor(proto, prop);
-  const getter = desc ? Reflect.get(desc, 'get') : undefined;
-  if (typeof getter === 'function') {
-    return Reflect.apply(getter, target, []) as T;
-  }
-  return fallback;
-}
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
 
 function objectTag(value: object) {
   return Object.prototype.toString.call(value);
-}
-
-function getViewSliceInfo(view: ArrayBufferView): {
-  readonly buffer: ArrayBufferLike;
-  readonly byteLength: number;
-  readonly byteOffset: number;
-} {
-  const proto =
-    objectTag(view) === '[object DataView]'
-      ? DataView.prototype
-      : TYPED_ARRAY_PROTO;
-  const read = <K extends keyof ArrayBufferView>(key: K) =>
-    readDescriptorGetter(proto, key, view, view[key]);
-  return {
-    buffer: read('buffer'),
-    byteLength: read('byteLength'),
-    byteOffset: read('byteOffset'),
-  };
 }
 
 const VIEW_CTORS: Record<
@@ -98,7 +71,13 @@ const VIEW_CTORS: Record<
 };
 
 function cloneArrayBufferView(view: ArrayBufferView): ArrayBufferView {
-  const { buffer, byteLength, byteOffset } = getViewSliceInfo(view);
+  const name = objectTag(view).slice('[object '.length, -1);
+  const proto = name === 'DataView' ? DataView.prototype : TYPED_ARRAY_PROTO;
+  const read = <K extends keyof ArrayBufferView>(key: K): ArrayBufferView[K] =>
+    Object.getOwnPropertyDescriptor(proto, key)?.get?.call(view) ?? view[key];
+  const buffer = read('buffer');
+  const byteOffset = read('byteOffset');
+  const byteLength = read('byteLength');
   const sliced = buffer.slice(byteOffset, byteOffset + byteLength);
   const NodeBuffer = (
     globalThis as {
@@ -111,7 +90,6 @@ function cloneArrayBufferView(view: ArrayBufferView): ArrayBufferView {
   if (NodeBuffer && NodeBuffer.isBuffer(view)) {
     return NodeBuffer.from(sliced);
   }
-  const name = objectTag(view).slice('[object '.length, -1);
   const Ctor = Object.hasOwn(VIEW_CTORS, name) ? VIEW_CTORS[name] : Uint8Array;
   return new Ctor(sliced);
 }
@@ -159,12 +137,9 @@ function cloneInternal<T>(
     return out as unknown as T;
   }
   const src = value as Record<string, unknown>;
-  const isNullProto = Object.getPrototypeOf(src) === null;
-  if (
-    state &&
-    !isNullProto &&
-    Object.getPrototypeOf(src) !== Object.prototype
-  ) {
+  const proto = Object.getPrototypeOf(src);
+  const isNullProto = proto === null;
+  if (state && !isNullProto && proto !== Object.prototype) {
     return value;
   }
   const dst: Record<string, unknown> = isNullProto
@@ -285,8 +260,7 @@ function sameInternal(
   const aBuf = a instanceof ArrayBuffer;
   const bBuf = b instanceof ArrayBuffer;
   if (aBuf || bBuf) {
-    if (!aBuf || !bBuf || a.byteLength !== b.byteLength) return false;
-    return sameBytes(new Uint8Array(a), new Uint8Array(b));
+    return aBuf && bBuf && sameBytes(new Uint8Array(a), new Uint8Array(b));
   }
   const aView = ArrayBuffer.isView(a);
   const bView = ArrayBuffer.isView(b);

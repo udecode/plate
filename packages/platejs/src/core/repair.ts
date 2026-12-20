@@ -69,8 +69,10 @@ const repairEmptyElementAt = (
 };
 
 export const repairEmptyElements = (draft: TxDraft): void => {
-  const seen = new Set<string>();
-  const targets: Array<readonly [Path, string | undefined, boolean]> = [];
+  const targets = new Map<
+    string,
+    readonly [Path, string | undefined, boolean]
+  >();
   for (let i = 0; i < draft.recordedSteps.length; i += 1) {
     const step = draft.recordedSteps[i];
     const moved = step.kind === 'moveNode';
@@ -79,7 +81,7 @@ export const repairEmptyElements = (draft: TxDraft): void => {
       if (!path.length) continue;
       const origRoot = normalizeRoot(moved ? step.fromRoot : step.root);
       const origKey = `${origRoot ?? ''}:${path.join(',')}`;
-      const forceSel = draft.pendingEmptyRepairForceSel.has(origKey);
+      const forceSel = draft.pendingEmptyRepairForceSel?.has(origKey) ?? false;
       let mappedPath: Path | null = path;
       let mappedRoot: string | undefined = origRoot;
       for (let j = i + 1; j < draft.recordedSteps.length; j += 1) {
@@ -104,14 +106,13 @@ export const repairEmptyElements = (draft: TxDraft): void => {
       }
       if (mappedPath === null || mappedPath.length === 0) continue;
       const key = `${mappedRoot ?? ''}:${mappedPath.join(',')}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        targets.push([mappedPath, mappedRoot, forceSel]);
+      if (!targets.has(key)) {
+        targets.set(key, [mappedPath, mappedRoot, forceSel]);
       }
     }
   }
-  draft.pendingEmptyRepairForceSel.clear();
-  for (const [parentPath, root, forceSel] of targets) {
+  draft.pendingEmptyRepairForceSel?.clear();
+  for (const [parentPath, root, forceSel] of targets.values()) {
     repairEmptyElementAt(draft, parentPath, root, forceSel);
   }
 };
@@ -165,16 +166,6 @@ const repairInlineBoundariesAt = (
 export const repairInlineBoundaries = (draft: TxDraft): void => {
   const stepCount = draft.recordedSteps.length;
   if (stepCount === 0) return;
-  const firstStructural = draft.recordedSteps.findIndex(
-    ({ kind }) =>
-      kind === 'spliceChildren' ||
-      kind === 'splitNode' ||
-      kind === 'joinNodes' ||
-      kind === 'moveNode' ||
-      kind === 'rootOp'
-  );
-  if (firstStructural === -1) return;
-
   type InlineTarget = {
     path: Path;
     recurse: boolean;
@@ -189,7 +180,7 @@ export const repairInlineBoundaries = (draft: TxDraft): void => {
     targets.push({ path, recurse, root: normalizeRoot(root) });
   };
 
-  for (let i = firstStructural; i < stepCount; i += 1) {
+  for (let i = 0; i < stepCount; i += 1) {
     const step = draft.recordedSteps[i];
     for (let t = targets.length - 1; t >= 0; t -= 1) {
       const cur = targets[t];
@@ -268,6 +259,7 @@ export const repairInlineBoundaries = (draft: TxDraft): void => {
     }
   }
 
+  if (!targets.length) return;
   const byKey = new Map<string, InlineTarget>();
   for (const target of targets) {
     const key = `${target.root ?? ''}:${target.path.join(',')}`;
@@ -342,16 +334,11 @@ export const repairRootPrefix = (draft: TxDraft): void => {
     if (!slot) continue;
     const chunks = getDocMainChunks(draft.curValue);
     const child = i < chunks.length ? chunkedGet(chunks, i) : undefined;
-    let matchesSlot = Boolean(isElementNode(child) && child.type === slot.type);
-    if (matchesSlot && isElementNode(child)) {
-      for (const [k, v] of Object.entries(slot.properties)) {
-        if (!Object.is((child as Record<string, unknown>)[k], v)) {
-          matchesSlot = false;
-          break;
-        }
-      }
-    }
-    if (!matchesSlot) {
+    if (
+      !isElementNode(child) ||
+      child.type !== slot.type ||
+      Object.entries(slot.properties).some(([k, v]) => !Object.is(child[k], v))
+    ) {
       const slotWasRemoved = draft.recordedSteps.some(
         (s) =>
           s.kind === 'spliceChildren' &&

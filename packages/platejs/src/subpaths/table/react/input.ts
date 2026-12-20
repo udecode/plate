@@ -16,14 +16,14 @@ import {
   type TextNode,
   type TextSelection,
   type Transaction,
-} from '../core';
+} from '../../../core';
 import type {
-  DomTableInputModule,
+  TableHandlers,
   TableClipboardCtx,
   TableKeydownCtx,
   TablePointerCtx,
-} from './input-table-registry';
-import type { EditorDomElement } from './types';
+} from '../../../dom/input/table-types';
+import type { EditorDomElement } from '../../../dom/types';
 
 function findEnclosingGridPath(
   getCurNode: (path: Path) => Descendant | null,
@@ -1087,7 +1087,7 @@ function serializeTableClipboardHtml(
   return null;
 }
 
-export const domTableInputModule: DomTableInputModule = {
+export const tableInput: TableHandlers = {
   deleteSelectedTableRange,
   extractTableCopySlice,
   handleTableKeyDown,

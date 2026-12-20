@@ -13,11 +13,9 @@ export interface ValidateStepOptions {
 const { hasOwn } = Object;
 const isArr = Array.isArray;
 const keysOf = Object.keys;
-const BUILTIN_LEAF_PROTOS = new Set<unknown>([
-  Date.prototype,
-  RegExp.prototype,
-  ArrayBuffer.prototype,
-]);
+const BUILTIN_LEAF_PROTOS =
+  /*#__PURE__*/
+  new Set<unknown>([Date.prototype, RegExp.prototype, ArrayBuffer.prototype]);
 
 const SELECTION_KEYS: Record<string, string> = {
   grid: 'anchorCell anchorCellPath anchorPath focusCell focusCellPath focusPath kind paths root tablePath',

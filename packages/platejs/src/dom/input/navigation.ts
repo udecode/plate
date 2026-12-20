@@ -1,9 +1,6 @@
 import {
-  type Commit,
   type Descendant,
-  type Editor,
   type ElementNode,
-  HOOK_INTERCEPT_TX,
   isElementNode,
   isTextNode,
   type Path,
@@ -13,9 +10,8 @@ import {
   type Point,
   type Selection,
   type TextSelection,
-  type Transaction,
-} from '../core';
-import { collectNodeText } from '../core/node-query';
+} from '../../core';
+import { collectNodeText } from '../../core/node-query';
 import {
   comparePoints,
   moveCaret,
@@ -24,185 +20,31 @@ import {
   findFirstLeafPath,
   findLastLeafPoint,
   isInlineTypeName,
-} from './input-helpers';
-import type { InputPointerState } from './input-pointer-drag';
-import { ensureDomRichModule, getDomRichModule } from './input-rich-registry';
-import { getDomTableModule } from './input-table-registry';
-import { usesAppleDOMHotkeys } from './platform';
-import type { DOMSyncTrack, MountedBlockSlotView } from './types';
-
-export interface InputKeydownAdvancedContext {
-  readonly ORIGIN_INSERT: string;
-  readonly clearNonTextDomSelection: (clearDom?: boolean) => void;
-  readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
-  readonly commitObjectNodeSelection: (
-    tx: Transaction,
-    blockPath: Path
-  ) => void;
-  readonly deleteRangeTx: (sel: TextSelection, origin: string) => void;
-  readonly deleteSelectionInTx: (
-    tx: Transaction,
-    sel: TextSelection,
-    mode?: 'delete' | 'replace'
-  ) => Point;
-  readonly deleteTextTx: (
-    path: Path,
-    offset: number,
-    length: number,
-    nextCaret: Point,
-    origin: string,
-    merge: boolean
-  ) => void;
-  readonly doc: Document;
-  readonly editable: HTMLElement;
-  readonly editor: Editor;
-  readonly findEnclosingTableCellPath: (path: Path) => Path | null;
-  readonly findEnclosingTablePath: (path: Path) => Path | null;
-  readonly findEnclosingVoidPath: (path: Path) => Path | null;
-  readonly findFirstLeafPath: (
-    nodes: readonly Descendant[],
-    prefix: Path
-  ) => Path;
-  readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
-  readonly fromDOMPoint: (
-    editable: HTMLElement,
-    getBlock: (index: number) => Descendant | null,
-    domNode: Node,
-    domOffset: number,
-    hintIdx?: number
-  ) => Point | null;
-  readonly getActiveSelection: () => TextSelection | null;
-  readonly getActiveTextPoint: () => Point | null;
-  readonly getBlock: (index: number) => Descendant | null;
-  readonly getDefaultParagraphType: () => string;
-  readonly getDomSel: () => globalThis.Selection | null;
-  readonly getMemberEdgePoint: (
-    memberIdx: number,
-    atEnd: boolean
-  ) => Point | null;
-  readonly getSelectionHintIdx: () => number | undefined;
-  readonly hasActiveProjectedViewSelection: () => boolean;
-  readonly hasCmdMw: (name: string) => boolean;
-  readonly inEditable: (node: Node) => boolean;
-  readonly insertParagraphAfterVoid: (voidPath: Path, origin: string) => void;
-  readonly isCollapsedSelection: (sel: TextSelection) => boolean;
-  readonly isForeign: (target: EventTarget | null) => boolean;
-  readonly isIgnoredNonTextComposition: () => boolean;
-  readonly isObjectBlock: (node: Descendant | null | undefined) => boolean;
-  readonly isPathInsideHiddenSkipBoundary: (path: Path) => boolean;
-  readonly isPointOrSelectionReadOnly: (
-    sel: TextSelection | null,
-    pt?: Point | null
-  ) => boolean;
-  readonly isReadOnly: () => boolean;
-  readonly isRecentlyIgnoredNonTextComposition: () => boolean;
-  readonly isSchemaInline: (type: string) => boolean;
-  readonly isSetRoot: () => boolean;
-  readonly isTableCellNode: (node: Descendant | null) => boolean;
-  readonly isTableRowNode: (node: Descendant | null) => boolean;
-  readonly isTextOnlyCellNode: (node: ElementNode) => boolean;
-  readonly isVoidBlock: (el: ElementNode) => boolean;
-  readonly markBeforeInputHandled: () => void;
-  readonly performInsertLineBreak: (
-    isRange: boolean,
-    activeSel: TextSelection | null
-  ) => void;
-  readonly ps: InputPointerState;
-  readonly readNode: (path: Path) => Descendant | null;
-  readonly resolveBlockPathForPoint: (pt: Point) => Path;
-  readonly root: string | undefined;
-  readonly runCmdMwInTx: <T>(
-    name: string,
-    input: unknown,
-    baseFn: (resolvedInput: unknown) => T,
-    meta: {
-      readonly merge?: boolean;
-      readonly origin: string;
-      readonly tags?: readonly string[];
-    }
-  ) => { readonly committed: unknown; readonly result: T | undefined };
-  readonly runTx: (
-    fn: (tx: Transaction) => void,
-    origin: string,
-    merge?: boolean
-  ) => Commit | null;
-  readonly scheduleCaretReveal: () => void;
-  readonly slotView: MountedBlockSlotView;
-  readonly syncSelectionToDOM: (
-    track?: DOMSyncTrack,
-    forceResetRanges?: boolean,
-    overrideSel?: TextSelection | null
-  ) => void;
-  readonly clearAndroidCtrlState: () => void;
-  readonly compLease: { readonly active: boolean };
-  readonly getCachedDomSel: () => {
-    readonly aNode: Node | null;
-    readonly aOff: number;
-    readonly fNode: Node | null;
-    readonly fOff: number;
-  };
-  readonly getPendingAndroidCtrlDelete: () => {
-    readonly inputType: string;
-  } | null;
-  readonly handleCharDelete: (
-    forward: boolean,
-    sel: TextSelection | null,
-    isRange: boolean
-  ) => void;
-  readonly hasExternalTextHeldSelection: () => boolean;
-  readonly hasUnmountedVirtualizedSelection: () => boolean;
-  readonly isAndroid: boolean;
-  readonly isInsideNestedEditorRoot: (
-    editable: HTMLElement,
-    target: EventTarget | null
-  ) => HTMLElement | null;
-  readonly onSelectionChange: (rawEvent?: Event) => void;
-  readonly setCachedDomSel: (
-    aNode: Node | null,
-    aOff: number,
-    fNode: Node | null,
-    fOff: number
-  ) => void;
-  readonly shouldGuardProjectedSelection: (
-    domSel: globalThis.Selection | null
-  ) => boolean;
-  readonly withRoot: (pt: Point) => Point;
-}
-
-export interface InputKeydownAdvancedController {
-  readonly deleteVoidPaths: (
-    paths: readonly Path[],
-    forward: boolean,
-    origin: string
-  ) => boolean;
-  readonly handleBeforeInputNonText: (
-    event: InputEvent,
-    rawCurSel: Selection
-  ) => void;
-  readonly handleBeforeInputTranspose: (
-    event: InputEvent,
-    isRange: boolean
-  ) => void;
-  readonly handleBeforeInputWordLineDelete: (
-    event: InputEvent,
-    inputType: string,
-    activeSel: TextSelection | null,
-    isRange: boolean,
-    beforeInputTargetRange: TextSelection | null
-  ) => void;
-  readonly handleKeyDownPost: (
-    event: KeyboardEvent,
-    isApple: boolean,
-    getLiveOrActiveTextPoint: () => Point | null
-  ) => void;
-  readonly onKeyUpEditable: (rawEvent: Event) => void;
-  readonly runDeferredAndroidCtrlDelete: (deferredType: string) => void;
-  readonly handleKeyDownPre: (
-    event: KeyboardEvent,
-    isApple: boolean,
-    getLiveOrActiveTextPoint: () => Point | null
-  ) => void;
-}
+} from '../input-helpers';
+import { usesAppleDOMHotkeys } from '../platform';
+import { runDeferredAndroidCtrlDelete as runRunDeferredAndroidCtrlDelete } from './android';
+import {
+  handleSetRootMemberArrow,
+  handleRichArrowKeyDown,
+  handleWordAndParagraphArrowKeyDown,
+  handleRichShiftArrowKeyDown,
+} from './arrows';
+import { handleBidiHomeEnd } from './bidi';
+import {
+  deleteVoidPathsRich,
+  handleBeforeInputWordLineDeleteRich,
+  probeDomLineStartForBackwardDelete,
+} from './delete';
+import { inputFeatures } from './features';
+import {
+  handleMacOpenLine,
+  handleKeyUpEditableRich,
+  handleBeforeInputTranspose as runHandleBeforeInputTranspose,
+} from './keyboard';
+import type {
+  InputKeydownAdvancedContext,
+  InputKeydownAdvancedController,
+} from './keyboard-types';
 
 const BIDI_RTL_RE =
   /[\u0590-\u08FF\u200F\u202B\u202E\uFB1D-\uFDFF\uFE70-\uFEFC]/;
@@ -377,49 +219,7 @@ export function createInputKeydownAdvancedController(
     paths: readonly Path[],
     forward: boolean,
     origin: string
-  ): boolean => {
-    const rich = getDomRichModule();
-    if (rich) return rich.deleteVoidPathsRich(ctx, paths, forward, origin);
-    const valid = paths
-      .filter((p) => p.length > 0 && readNode(p) !== null)
-      .sort((a, b) => pathCompare(b, a));
-    if (valid.length === 0) return false;
-    const defaultParaType = getDefaultParagraphType();
-    const committed = runTx((tx) => {
-      for (const p of valid) {
-        tx.removeNodes(p.slice(0, -1), p.at(-1) ?? 0, 1, root);
-      }
-      const val = tx.getValue();
-      const rootNodes = root
-        ? val.roots && Object.hasOwn(val.roots, root)
-          ? val.roots[root]
-          : []
-        : val.children;
-      if (rootNodes.length === 0) {
-        if ((editor.kit.hookMask & HOOK_INTERCEPT_TX) === 0) {
-          tx.insertNodes(
-            [],
-            0,
-            [{ children: [{ text: '' }], type: defaultParaType }],
-            root
-          );
-        }
-        commitCollapsedSelection(tx, { offset: 0, path: [0, 0] });
-      } else {
-        const lastIdx = valid.at(-1)?.[0] ?? 0;
-        const previous = !forward && lastIdx > 0;
-        const nextIdx = Math.min(
-          previous ? lastIdx - 1 : lastIdx,
-          rootNodes.length - 1
-        );
-        commitCollapsedSelection(
-          tx,
-          blockEdge(rootNodes[nextIdx], [nextIdx], previous)
-        );
-      }
-    }, origin);
-    return committed !== null;
-  };
+  ): boolean => deleteVoidPathsRich(ctx, paths, forward, origin);
 
   const deleteSelectedObjects = (
     event: KeyboardEvent,
@@ -486,7 +286,7 @@ export function createInputKeydownAdvancedController(
     if (!blockNode || !isElementNode(blockNode)) return false;
 
     const lineStartPt =
-      getDomRichModule()?.probeDomLineStartForBackwardDelete(
+      probeDomLineStartForBackwardDelete(
         ctx,
         pt,
         blockPath,
@@ -653,48 +453,22 @@ export function createInputKeydownAdvancedController(
     isRange: boolean,
     beforeInputTargetRange: TextSelection | null
   ) => {
-    const rich = getDomRichModule();
-    if (rich) {
-      rich.handleBeforeInputWordLineDeleteRich(
-        ctx,
-        event,
-        inputType,
-        activeSel,
-        isRange,
-        beforeInputTargetRange,
-        runWithDeleteMw,
-        deleteLineForwardAt,
-        handleLineBackwardDelete
-      );
-      return;
-    }
-    // native-override: run model word/line deletion transaction instead of browser DOM mutation
-    event.preventDefault();
-    markBeforeInputHandled();
-    const origin = `input:${inputType}`;
-    if (isRange && activeSel) {
-      deleteRangeTx(activeSel, origin);
-      return;
-    }
-    const pt = getActiveTextPoint();
-    if (!pt || inputType === 'deleteByCut') return;
-    if (inputType.includes('LineBackward')) {
-      handleLineBackwardDelete(origin, activeSel, isRange);
-    } else if (inputType.includes('LineForward')) {
-      deleteLineForwardAt(pt, origin, true);
-    } else if (inputType === 'deleteWordBackward') {
-      deleteWordBackward(pt);
-    }
+    handleBeforeInputWordLineDeleteRich(
+      ctx,
+      event,
+      inputType,
+      activeSel,
+      isRange,
+      beforeInputTargetRange,
+      runWithDeleteMw,
+      deleteLineForwardAt,
+      handleLineBackwardDelete
+    );
   };
 
   const handleBeforeInputTranspose = (event: InputEvent, isRange: boolean) => {
     if (event.inputType === 'insertTranspose') {
-      const rich = getDomRichModule();
-      if (rich) {
-        rich.handleBeforeInputTranspose(ctx, event, isRange);
-      } else {
-        void ensureDomRichModule();
-      }
+      runHandleBeforeInputTranspose(ctx, event, isRange);
     }
   };
 
@@ -735,10 +509,13 @@ export function createInputKeydownAdvancedController(
       isApple && !event.metaKey && !event.altKey && event.ctrlKey
         ? event.key.toLowerCase()
         : '';
-    if (!ctx.isReadOnly() && !event.shiftKey && lineKey === 'o') {
-      const rich = getDomRichModule();
-      if (rich?.handleMacOpenLine(ctx, event)) return;
-      if (!rich) void ensureDomRichModule();
+    if (
+      !ctx.isReadOnly() &&
+      !event.shiftKey &&
+      lineKey === 'o' &&
+      handleMacOpenLine(ctx, event)
+    ) {
+      return;
     }
     if (
       !event.defaultPrevented &&
@@ -778,7 +555,7 @@ export function createInputKeydownAdvancedController(
         : null;
       const focusBlockNode = focusBlockPath ? readNode(focusBlockPath) : null;
       const moved =
-        getDomRichModule()?.handleBidiHomeEnd(
+        handleBidiHomeEnd(
           ctx,
           event,
           isEnd,
@@ -983,7 +760,7 @@ export function createInputKeydownAdvancedController(
     if (
       isSetRoot() &&
       isKeyUpNavKey(key) &&
-      getDomRichModule()?.handleSetRootMemberArrow(ctx, event)
+      handleSetRootMemberArrow(ctx, event)
     ) {
       return;
     }
@@ -1080,11 +857,7 @@ export function createInputKeydownAdvancedController(
       const sel = getActiveSelection();
       if (sel) {
         const stepContext = readStepContext(sel.focus);
-        const richShift = getDomRichModule()?.handleRichShiftArrowKeyDown(
-          ctx,
-          event,
-          sel
-        );
+        const richShift = handleRichShiftArrowKeyDown(ctx, event, sel);
         if (richShift?.handled) return;
         const nextFocus =
           richShift?.nextFocus ??
@@ -1106,11 +879,11 @@ export function createInputKeydownAdvancedController(
       plain &&
       !shiftKey &&
       arrow &&
-      getDomRichModule()?.handleRichArrowKeyDown(ctx, event, stepGrapheme)
+      handleRichArrowKeyDown(ctx, event, stepGrapheme)
     ) {
       return;
     }
-    if (getDomTableModule()?.handleTableKeyDown(ctx, event)) {
+    if (inputFeatures(editor).table?.handleTableKeyDown(ctx, event)) {
       return;
     }
     if (!ctx.isReadOnly() && plain && !shiftKey && key === 'ArrowLeft') {
@@ -1144,13 +917,7 @@ export function createInputKeydownAdvancedController(
         }
       }
     }
-    if (
-      getDomRichModule()?.handleWordAndParagraphArrowKeyDown(
-        ctx,
-        event,
-        isApple
-      )
-    ) {
+    if (handleWordAndParagraphArrowKeyDown(ctx, event, isApple)) {
       return;
     }
     if (plain && !shiftKey && horizontal) {
@@ -1198,31 +965,11 @@ export function createInputKeydownAdvancedController(
 
   const onKeyUpEditable = (rawEvent: Event) => {
     ctx.ps.pendingKeyNavClamp = null;
-    const rich = getDomRichModule();
-    if (rich) {
-      rich.handleKeyUpEditableRich(ctx, rawEvent);
-      return;
-    }
-    if (
-      isKeyUpNavKey((rawEvent as KeyboardEvent).key) &&
-      !ctx.compLease.active &&
-      editor.read.selection()?.kind === 'text'
-    ) {
-      const domSel = getDomSel();
-      const cached = ctx.getCachedDomSel();
-      if (
-        domSel?.anchorNode &&
-        inEditable(domSel.anchorNode) &&
-        (domSel.anchorNode !== cached.aNode ||
-          domSel.anchorOffset !== cached.aOff)
-      ) {
-        ctx.onSelectionChange();
-      }
-    }
+    handleKeyUpEditableRich(ctx, rawEvent);
   };
 
   const runDeferredAndroidCtrlDelete = (deferredType: string) => {
-    getDomRichModule()?.runDeferredAndroidCtrlDelete(ctx, deferredType);
+    runRunDeferredAndroidCtrlDelete(ctx, deferredType);
   };
 
   return {

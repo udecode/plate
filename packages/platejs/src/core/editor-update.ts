@@ -1,3 +1,4 @@
+import { runNormalizedCommandMiddleware } from './command-middleware';
 import { type EditorSurfaceRuntime, resultSessions } from './commit-pipeline';
 import { reconfigureEditorPlugins } from './editor';
 import type {
@@ -176,17 +177,21 @@ export function runTextDelete(
   if (rt.isWriteBlocked()) return null;
   const targetRoot = root ?? rt.scopedRoot;
   return exec(() =>
-    rt.runWithCommandMiddleware('delete', pathOrOpts, (resolvedInput) =>
-      exec((t) => {
-        if (Array.isArray(resolvedInput)) {
-          t.text.delete(resolvedInput as Path, offset, length, targetRoot);
-          return;
-        }
-        const nextOpts = resolveAtOpts(rt, read, resolvedInput, targetRoot);
-        if (nextOpts !== BLOCKED_AT) {
-          t.text.delete(nextOpts, offset, length, targetRoot);
-        }
-      })
+    runNormalizedCommandMiddleware(
+      rt.runWithCommandMiddleware,
+      'delete',
+      pathOrOpts,
+      (resolvedInput) =>
+        exec((t) => {
+          if (Array.isArray(resolvedInput)) {
+            t.text.delete(resolvedInput as Path, offset, length, targetRoot);
+            return;
+          }
+          const nextOpts = resolveAtOpts(rt, read, resolvedInput, targetRoot);
+          if (nextOpts !== BLOCKED_AT) {
+            t.text.delete(nextOpts, offset, length, targetRoot);
+          }
+        })
     )
   );
 }
@@ -204,7 +209,8 @@ export function runTextInsert(
   const targetRoot = root ?? rt.scopedRoot;
   const isStringForm = isString(pathOrText);
   const commit = exec(() =>
-    rt.runWithCommandMiddleware(
+    runNormalizedCommandMiddleware(
+      rt.runWithCommandMiddleware,
       'insertText',
       isStringForm
         ? typeof offsetOrOpts === 'object' && offsetOrOpts?.at !== undefined

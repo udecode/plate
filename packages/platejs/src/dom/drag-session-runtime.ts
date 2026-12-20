@@ -204,25 +204,23 @@ export function stepDragAutoscroll(
   const activeContainer = findActiveDragScrollContainer(doc, scrollContainer);
   if (activeContainer) {
     const bounds = getVisibleDragScrollBounds(doc, activeContainer);
-    if (bounds) {
-      if (clientY >= bounds.top && clientY <= bounds.top + AUTOSCROLL_BAND_PX) {
-        const dist = Math.max(0, clientY - bounds.top);
-        velocity = -Math.max(
-          4,
-          Math.ceil(((AUTOSCROLL_BAND_PX - dist) / AUTOSCROLL_BAND_PX) * 18)
-        );
-        container = activeContainer;
-      } else if (
-        clientY <= bounds.bottom &&
-        clientY >= bounds.bottom - AUTOSCROLL_BAND_PX
-      ) {
-        const dist = Math.max(0, bounds.bottom - clientY);
-        velocity = Math.max(
-          4,
-          Math.ceil(((AUTOSCROLL_BAND_PX - dist) / AUTOSCROLL_BAND_PX) * 18)
-        );
-        container = activeContainer;
+    if (bounds && clientY >= bounds.top && clientY <= bounds.bottom) {
+      // Leave space to target the first visible row in a short or clipped scroller.
+      const band = Math.min(
+        AUTOSCROLL_BAND_PX,
+        (bounds.bottom - bounds.top) / 12
+      );
+      const above = clientY - bounds.top;
+      const below = bounds.bottom - clientY;
+      const distance = Math.min(above, below);
+      if (distance > band) {
+        stopDragAutoscroll(doc);
+        return;
       }
+      velocity =
+        (above < below ? -1 : 1) *
+        Math.max(4, Math.ceil(((band - distance) / band) * 18));
+      container = activeContainer;
     }
   }
 

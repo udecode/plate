@@ -217,11 +217,9 @@ export function dispatchInput(
     const marks = editor.read.marks();
     const draft = createTransactionHandle({
       kit: editor.kit,
-      surfaces: editor.kit.surfaces,
       beforeValue: tx.getValue(),
       beforeSel: tx.selection(),
       beforeStoredMarks: marks,
-      schema: editor.kit.schema,
       editor,
       onReplaceNode: () => {},
     });
@@ -245,13 +243,13 @@ export function dispatchInput(
         match
       );
       if (!declined) {
-        for (const step of draft.getSteps()) tx.pushStep(step);
-        if (draft.getCurStoredMarks() !== marks) {
-          tx.setStoredMarks(draft.getCurStoredMarks());
+        for (const step of draft.recordedSteps) tx.pushStep(step);
+        if (draft.curStoredMarks !== marks) {
+          tx.setStoredMarks(draft.curStoredMarks);
         }
       }
     } finally {
-      draft.seal();
+      draft.sealed = true;
     }
     if (declined) proceed();
     else if (continued) proceed(input);

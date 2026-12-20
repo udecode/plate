@@ -10,6 +10,7 @@ import {
   readChunkedRoot,
 } from './chunk-list';
 import {
+  getOwn,
   assertSafeObjectKey,
   cloneValue,
   createNullProtoRecord,
@@ -59,11 +60,6 @@ const STRUCTURAL_NODE_KEYS = new Set(['children', 'text']);
 function fail(msg: string): never {
   throw new Error(msg);
 }
-
-const getOwn = <T>(
-  rec: Readonly<Record<string, T>> | undefined,
-  key: string
-): T | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
 
 const nonEmpty = <T extends Record<string, unknown>>(obj: T): T | undefined =>
   Object.keys(obj).length > 0 ? obj : undefined;

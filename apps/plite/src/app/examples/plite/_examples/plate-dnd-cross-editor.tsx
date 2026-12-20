@@ -1,6 +1,7 @@
 'use client';
 
 import { NodeApi } from 'platejs';
+import { dragRuntime } from 'platejs/dom';
 import {
   definePlugin,
   EditorContent,
@@ -71,6 +72,7 @@ const FixtureDropIndicator = () => {
 
 const FixtureDndPlugin = definePlugin('fixtureDnd', {
   slots: {
+    ...dragRuntime(),
     afterEditable: FixtureDropIndicator,
     wrapNode: {
       component: FixtureDraggable,

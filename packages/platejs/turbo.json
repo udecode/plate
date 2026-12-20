@@ -774,7 +774,7 @@
     },
     "source-hash:partition:dom": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:view", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/dom/**",
         "!src/**/*.spec.*",
@@ -1519,7 +1519,11 @@
     },
     "source-hash:partition:react-core": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:dom",
+        "source-hash:partition:view",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/react/**",
         "!src/**/*.spec.*",

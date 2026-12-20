@@ -389,36 +389,7 @@ export type RootVisitor = (
   owner?: string
 ) => boolean | void;
 
-export interface TransactionRunnerState {
-  readonly getReconfiguration: () => readonly [unknown, unknown] | undefined;
-  readonly applyStagedFields: () => void;
-  readonly gcOrphanedChildRoots: () => void;
-  readonly getCurSel: () => Selection | null;
-  readonly getCurStoredMarks: () => Readonly<Record<string, unknown>> | null;
-  readonly getCurValue: () => DocumentValue;
-  readonly getEffects: () => ReadonlyArray<{
-    readonly type: unknown;
-    readonly value: unknown;
-  }>;
-  readonly getHistoryFlags: () => {
-    readonly merge?: boolean;
-    readonly save?: boolean;
-  };
-  readonly getSteps: () => readonly Step[];
-  readonly getTags: () => readonly string[];
-  readonly hasFieldChanges: () => boolean;
-  readonly isRepairRequested: () => boolean;
-  readonly isValueReplace: () => boolean;
-  readonly isPureReplacement: () => boolean;
-  readonly repairEmptyElements: () => void;
-  readonly repairInlineBoundaries: () => void;
-  readonly repairRootPrefix: () => void;
-  readonly seal: () => void;
-  readonly txHandle: Transaction;
-}
-
 export type TxOptions = {
-  readonly surfaces: import('./plugins').CompiledKit['surfaces'];
   readonly beforeSel: Selection | null;
   readonly ids?: ElementIdDraft;
   readonly beforeStoredMarks: Readonly<Record<string, unknown>> | null;
@@ -434,7 +405,6 @@ export type TxOptions = {
     readonly handle?: { readonly key: string };
     readonly key?: string;
   }) => unknown;
-  readonly schema?: CompiledSchema;
   readonly stateFields?: Map<object, unknown>;
 };
 
@@ -449,23 +419,23 @@ export interface TxDraft {
   curSel: Selection | null;
   curStoredMarks: TxOptions['beforeStoredMarks'];
   recordedSteps: Step[];
-  stagedFields: Map<object, unknown> | null;
-  reconfiguration: readonly [unknown, unknown] | undefined;
-  emittedEffects: Array<{
+  stagedFields?: Map<object, unknown>;
+  reconfiguration?: readonly [unknown, unknown];
+  emittedEffects?: Array<{
     readonly type: unknown;
     readonly value: unknown;
-  }> | null;
-  txTags: Set<string> | null;
-  removedChildRootCandidates: Set<string> | null;
-  saveFlag: boolean | undefined;
-  mergeFlag: boolean | undefined;
-  replacing: boolean;
-  valueReplaced: boolean;
-  replacementEnd: number;
-  repairRequested: boolean;
+  }>;
+  txTags?: Set<string>;
+  removedChildRootCandidates?: Set<string>;
+  saveFlag?: boolean;
+  mergeFlag?: boolean;
+  replacing?: boolean;
+  valueReplaced?: boolean;
+  replacementEnd?: number;
+  repairRequested?: boolean;
   sealed: boolean;
   activeSchema: CompiledSchema;
-  pendingEmptyRepairForceSel: Set<string>;
+  pendingEmptyRepairForceSel?: Set<string>;
 }
 
 /** The ten operations shared by bare and extended transactions. */

@@ -10,15 +10,15 @@ import type {
   TextNode,
   TextSelection,
   Transaction,
-} from '../core';
-import type { ActiveDragSession } from './drag-session';
-import type { InputClipboardContext } from './input-clipboard';
-import type { InputKeydownAdvancedContext } from './input-keydown-advanced';
+} from '../../core';
+import type { ActiveDragSession } from '../drag-session';
+import type { MountedBlockSlotView } from '../types';
+import type { InputClipboardContext } from './clipboard-types';
+import type { InputKeydownAdvancedContext } from './keyboard-types';
 import type {
   InputPointerDragContext,
   InputPointerState,
-} from './input-pointer-drag';
-import type { MountedBlockSlotView } from './types';
+} from './pointer-types';
 
 export type PendingBottomPaddingClick =
   | Readonly<{ eligible: true; x: number; y: number }>
@@ -132,7 +132,7 @@ export interface RichSetRootArrowCtx {
   readonly ps: InputPointerState;
 }
 
-export interface DomRichFeaturesModule {
+export interface InputHandlers {
   readonly applyParsedHtmlSlice: (
     ctx: InputClipboardContext,
     html: string,
@@ -545,7 +545,7 @@ export interface DomRichFeaturesModule {
   readonly handleRichCompositionEnd: (ctx: any, rawEvent: Event) => void;
   readonly handleRichCompositionStart: (ctx: any, event: Event) => void;
   readonly handleRichCompositionUpdate: (ctx: any, rawEvent: Event) => void;
-  readonly handleRichHtmlPasteAsync: (
+  readonly handleRichHtmlPaste: (
     ctx: InputClipboardContext,
     html: string,
     text: string,
@@ -621,7 +621,7 @@ export interface DomRichFeaturesModule {
       readonly target?: EventTarget | null;
     }
   ) => void;
-  readonly markDragging: typeof import('./drag-session-runtime').markDragging;
+  readonly markDragging: typeof import('../drag-session-runtime').markDragging;
   readonly handleTripleClickRich: (
     ctx: InputPointerDragContext,
     mouseEv: MouseEvent,
@@ -803,17 +803,6 @@ export interface DomRichFeaturesModule {
     nodes: readonly Descendant[],
     basePath: Path
   ) => string;
-  readonly syncInjectedEditorAttrsInSubtreeRich: (
-    domEl: HTMLElement,
-    node: Descendant,
-    path: Path,
-    domSpec: any,
-    kit: any,
-    schema: any,
-    editor: Editor | undefined,
-    insideInline: boolean,
-    helpers: any
-  ) => void;
   readonly splitObjectBlockOnEnter: (
     tx: Transaction,
     params: {
@@ -875,27 +864,4 @@ export interface DomRichFeaturesModule {
         }>
       | undefined
   ) => boolean;
-}
-
-let cachedRichMod: DomRichFeaturesModule | null = null;
-let richModPromise: Promise<DomRichFeaturesModule | null> | null = null;
-
-export function getDomRichModule(): DomRichFeaturesModule | null {
-  return cachedRichMod;
-}
-
-export function ensureDomRichModule(): Promise<DomRichFeaturesModule | null> {
-  if (cachedRichMod) return Promise.resolve(cachedRichMod);
-  if (!richModPromise) {
-    richModPromise = import('./input-rich-features')
-      .then((mod) => {
-        cachedRichMod = mod.domRichFeaturesModule;
-        return cachedRichMod;
-      })
-      .catch(() => {
-        richModPromise = null;
-        return null;
-      });
-  }
-  return richModPromise;
 }

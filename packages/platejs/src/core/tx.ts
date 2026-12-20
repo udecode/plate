@@ -1,16 +1,10 @@
 import { hasSameLeafMarks } from './clone';
 import type { Editor } from './editor-types';
-import { readPersistedStateField } from './persistence';
-import { isNumber, isString, isFunction } from './plugin-utils';
+import { persistedFieldKey, readPersistedStateField } from './persistence';
+import { isNumber, isFunction } from './plugin-utils';
 import { countWork, HistoryReplayPort } from './ports';
-import {
-  repairEmptyElements,
-  repairInlineBoundaries,
-  repairRootPrefix,
-} from './repair';
 import { normalizeRoot } from './step-validate';
 import {
-  gcOrphanedChildRoots,
   assertOpen,
   getNode,
   getRootChildren,
@@ -35,32 +29,15 @@ import type {
   ExtractTxPluginAccess,
   Transaction,
   TxCore,
-  TransactionRunnerState,
   TxOptions,
   TxDraft,
 } from './tx-types';
-import {
-  DEFAULT_TX_SCHEMA,
-  copyOwnSafeProps,
-  parentAndIndex,
-} from './tx-utils';
+import { copyOwnSafeProps, parentAndIndex } from './tx-utils';
 import { type Descendant, type Path, isElementNode, isTextNode } from './types';
 import { setSelection } from './verbs/selection';
 import { spliceText } from './verbs/text';
 
-const EMPTY_TX_EFFECTS: ReadonlyArray<{
-  readonly type: unknown;
-  readonly value: unknown;
-}> = Object.freeze([]);
-
-const EMPTY_TX_TAGS: readonly string[] = Object.freeze([]);
-
-const EMPTY_HISTORY_FLAGS: {
-  readonly merge?: boolean;
-  readonly save?: boolean;
-} = Object.freeze({});
-
-export type { Transaction, TransactionRunnerState, TxCore } from './tx-types';
+export type { Transaction, TxCore } from './tx-types';
 export {
   dedupeNodeSelectionPaths,
   visitAllRootRefs,
@@ -72,11 +49,9 @@ export function getTxDraft(tx: Transaction): TxDraft {
   return (tx as Transaction & { [TX_DRAFT]: TxDraft })[TX_DRAFT];
 }
 
-export function createTransactionHandle(
-  params: TxOptions
-): TransactionRunnerState {
+export function createTransactionHandle(params: TxOptions): TxDraft {
   countWork('tx.build');
-  const txHandle: Transaction = Object.create(params.surfaces.tx);
+  const txHandle: Transaction = Object.create(params.kit.surfaces.tx);
   const draft: TxDraft = {
     params,
     txHandle,
@@ -87,20 +62,8 @@ export function createTransactionHandle(
     curSel: params.beforeSel,
     curStoredMarks: params.beforeStoredMarks,
     recordedSteps: [],
-    stagedFields: null,
-    reconfiguration: undefined,
-    emittedEffects: null,
-    txTags: null,
-    removedChildRootCandidates: null,
-    saveFlag: undefined,
-    mergeFlag: undefined,
-    replacing: false,
-    valueReplaced: false,
-    replacementEnd: -1,
-    repairRequested: false,
     sealed: false,
-    activeSchema: params.schema ?? DEFAULT_TX_SCHEMA,
-    pendingEmptyRepairForceSel: new Set<string>(),
+    activeSchema: params.kit.schema,
   };
   Object.defineProperty(txHandle, TX_DRAFT, { value: draft });
   const primitives: TxCore = {
@@ -119,8 +82,8 @@ export function createTransactionHandle(
         readonly encode?: (value: T) => unknown;
       };
     }): T => {
-      const key = isString(field.key) ? field.key : undefined;
-      if (key && (field.persist !== undefined || field.collab === 'shared')) {
+      const key = persistedFieldKey(field);
+      if (key) {
         return field.persist || field.collab === 'shared'
           ? readPersistedStateField(draft.curValue, key, field, 'transaction')
           : field.initial();
@@ -154,19 +117,16 @@ export function createTransactionHandle(
       value: T
     ) => {
       assertOpen(draft);
-      if (
-        isString(field.key) &&
-        field.key.length > 0 &&
-        (field.persist !== undefined || field.collab === 'shared')
-      ) {
+      const key = persistedFieldKey(field);
+      if (key) {
         const encoded = isFunction(field.persist?.encode)
           ? field.persist.encode(value)
           : value;
         if (field.collab === 'shared') {
-          txHandle.setRecord('shared-state', field.key, { value: encoded });
+          txHandle.setRecord('shared-state', key, { value: encoded });
         } else {
           txHandle.setMeta({
-            [field.key]: isNumber(field.persist?.version)
+            [key]: isNumber(field.persist?.version)
               ? { value: encoded, version: field.persist.version }
               : { value: encoded },
           });
@@ -186,7 +146,7 @@ export function createTransactionHandle(
           draft.saveFlag = false;
         }
       },
-      has: (tag: string) => (draft.txTags ? draft.txTags.has(tag) : false),
+      has: (tag: string) => draft.txTags?.has(tag) ?? false,
     },
 
     selection: () => draft.curSel,
@@ -220,7 +180,7 @@ export function createTransactionHandle(
     },
     insertNodes: insertNodes.bind(null, draft),
     insertText:
-      params.surfaces.editor?.insertText.bind(null, draft) ??
+      params.kit.surfaces.editor?.insertText.bind(null, draft) ??
       ((path, offset, text, root) => {
         if (text) spliceText(draft, path, offset, text, normalizeRoot(root));
       }),
@@ -333,7 +293,7 @@ export function createTransactionHandle(
     view: {},
   } satisfies Partial<Transaction>;
   const descriptors = Object.getOwnPropertyDescriptors(primitives);
-  if (Object.hasOwn(params.surfaces.tx, 'selection')) {
+  if (Object.hasOwn(params.kit.surfaces.tx, 'selection')) {
     Reflect.deleteProperty(descriptors, 'selection');
   }
   Object.defineProperties(txHandle, descriptors);
@@ -341,47 +301,9 @@ export function createTransactionHandle(
     txHandle,
     Object.getOwnPropertyDescriptors(operations)
   );
-  if (!Object.hasOwn(params.surfaces.tx, 'value')) {
+  if (!Object.hasOwn(params.kit.surfaces.tx, 'value')) {
     Object.defineProperty(txHandle, 'value', { value: txHandle.getValue });
   }
 
-  return {
-    applyStagedFields: () => {
-      if (!params.stateFields || !draft.stagedFields) return;
-      for (const [field, value] of draft.stagedFields) {
-        params.stateFields.set(field, value);
-      }
-    },
-    gcOrphanedChildRoots: gcOrphanedChildRoots.bind(null, draft),
-    getCurSel: () => draft.curSel,
-    getCurStoredMarks: () => draft.curStoredMarks,
-    getCurValue: () => draft.curValue,
-    getEffects: () =>
-      draft.emittedEffects ? draft.emittedEffects.slice() : EMPTY_TX_EFFECTS,
-    getHistoryFlags: () =>
-      draft.mergeFlag === undefined && draft.saveFlag === undefined
-        ? EMPTY_HISTORY_FLAGS
-        : {
-            ...(draft.mergeFlag !== undefined
-              ? { merge: draft.mergeFlag }
-              : {}),
-            ...(draft.saveFlag !== undefined ? { save: draft.saveFlag } : {}),
-          },
-    getSteps: () => draft.recordedSteps,
-    getReconfiguration: () => draft.reconfiguration,
-    getTags: () => (draft.txTags ? Array.from(draft.txTags) : EMPTY_TX_TAGS),
-    hasFieldChanges: () =>
-      draft.stagedFields ? draft.stagedFields.size > 0 : false,
-    isRepairRequested: () => draft.repairRequested,
-    isValueReplace: () => draft.valueReplaced,
-    isPureReplacement: () =>
-      draft.recordedSteps.length === draft.replacementEnd,
-    repairEmptyElements: repairEmptyElements.bind(null, draft),
-    repairInlineBoundaries: repairInlineBoundaries.bind(null, draft),
-    repairRootPrefix: repairRootPrefix.bind(null, draft),
-    seal: () => {
-      draft.sealed = true;
-    },
-    txHandle,
-  };
+  return draft;
 }
