@@ -14,7 +14,8 @@ export const steps = [
     affected: touches(
       'packages/platejs/src/',
       'packages/platejs/package.json',
-      'tooling/scripts/check-vnext-dag.mjs'
+      'tooling/scripts/check-vnext-dag.mjs',
+      'tooling/scripts/vnext-esbuild.mjs'
     ),
     key: [],
   },

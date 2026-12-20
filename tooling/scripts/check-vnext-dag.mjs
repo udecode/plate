@@ -24,18 +24,13 @@ import {
   findBrowserDomGlobalsInCode,
   resolveAstParserStrict,
   resolveEsbuildStrict,
+  resolveVnextLayout,
 } from './vnext-esbuild.mjs';
 
 const CWD = process.cwd();
 const pkgPath = resolve(CWD, 'packages/platejs/package.json');
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
-const isFinalLayout =
-  !existsSync(resolve(CWD, 'packages/plitejs')) &&
-  !existsSync(resolve(CWD, 'packages/platejs/src/vnext'));
-const vnextRoot = resolve(
-  CWD,
-  isFinalLayout ? 'packages/platejs/src' : 'packages/platejs/src/vnext'
-);
+const { isFinalLayout, vnextRoot } = resolveVnextLayout(CWD);
 
 const errors = [];
 const fail = (msg) => errors.push(msg);
