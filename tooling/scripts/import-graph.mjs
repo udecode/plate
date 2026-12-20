@@ -65,6 +65,9 @@ const plainBunMembers = new Set([
   'sleepSync',
   'version',
 ]);
+const plainSqliteExports = new Set(['SQLiteError', 'Statement', 'constants']);
+const sqliteFileSqlPattern =
+  /\b(?:attach\s+(?:database\b|['"`])|vacuum\s+into\b)/iu;
 
 export const evictsModules = 'evicts modules from the module registry';
 export const passesRegistry =
@@ -201,6 +204,58 @@ const bunUse = (node, ancestors) => {
   return 'uses the Bun global';
 };
 
+const isInMemorySqliteFilename = (node) =>
+  (node?.type === 'StringLiteral' && node.value === ':memory:') ||
+  (node?.type === 'TemplateLiteral' &&
+    node.expressions.length === 0 &&
+    node.quasis[0].value.cooked === ':memory:');
+
+const isInMemorySqliteArgs = (args) =>
+  args.length === 0 || isInMemorySqliteFilename(args[0]);
+
+const importedName = (specifier) =>
+  specifier.imported.type === 'Identifier'
+    ? specifier.imported.name
+    : specifier.imported.value;
+
+const isInMemorySqliteUse = (node, ancestors) => {
+  const parent = ancestors.at(-1);
+  const grandparent = ancestors.at(-2);
+
+  if (
+    parent?.type === 'ImportSpecifier' ||
+    parent?.type === 'ImportDefaultSpecifier' ||
+    namesNoValue(node, parent) ||
+    (isMember(parent) && !parent.computed && parent.property === node) ||
+    (parent?.type === 'ExportSpecifier' &&
+      (parent.exportKind === 'type' || grandparent?.exportKind === 'type')) ||
+    (parent?.type === 'UnaryExpression' && parent.operator === 'typeof') ||
+    (parent?.type === 'BinaryExpression' &&
+      parent.operator === 'instanceof' &&
+      parent.right === node)
+  ) {
+    return true;
+  }
+
+  if (parent?.type === 'NewExpression' && parent.callee === node) {
+    return isInMemorySqliteArgs(parent.arguments);
+  }
+
+  if (
+    isMember(parent) &&
+    parent.object === node &&
+    grandparent?.type === 'CallExpression' &&
+    grandparent.callee === parent
+  ) {
+    const member = propertyName(parent);
+
+    if (member === 'open') return isInMemorySqliteArgs(grandparent.arguments);
+    if (member === 'deserialize') return true;
+  }
+
+  return false;
+};
+
 const parsesAsModule = (filename) =>
   /\.[cm]?[jt]sx?$/u.test(filename) && !filename.endsWith('.d.ts');
 
@@ -215,7 +270,39 @@ const parseSource = (filename, text) => {
       sourceFilename: filename,
       sourceType: 'unambiguous',
     });
-    const addLoad = (node, typeOnly = false) => {
+    const sqliteDatabases = new Set();
+    for (const statement of sourceFile.program.body) {
+      if (
+        statement.type !== 'ImportDeclaration' ||
+        statement.importKind === 'type' ||
+        literalSpecifier(statement.source) !== 'bun:sqlite'
+      ) {
+        continue;
+      }
+
+      if (statement.specifiers.length === 0) {
+        effects.add('loads bun:sqlite');
+        continue;
+      }
+
+      for (const specifier of statement.specifiers) {
+        if (specifier.importKind === 'type') continue;
+        if (specifier.type === 'ImportDefaultSpecifier') {
+          sqliteDatabases.add(specifier.local.name);
+        } else if (specifier.type === 'ImportSpecifier') {
+          const name = importedName(specifier);
+
+          if (name === 'Database') {
+            sqliteDatabases.add(specifier.local.name);
+          } else if (!plainSqliteExports.has(name)) {
+            effects.add('loads bun:sqlite');
+          }
+        } else {
+          effects.add('loads bun:sqlite');
+        }
+      }
+    }
+    const addLoad = (node, typeOnly = false, skipCapability = false) => {
       const specifier = literalSpecifier(node);
 
       if (specifier === undefined) {
@@ -227,6 +314,7 @@ const parseSource = (filename, text) => {
       specifiers.push(specifier);
       if (typeOnly) return;
       valueSpecifiers.push(specifier);
+      if (skipCapability) return;
       if (capabilityModules.has(specifier.replace(/^node:/u, ''))) {
         effects.add(`loads ${specifier}`);
       } else if (typescriptCompilerPattern.test(specifier)) {
@@ -238,7 +326,11 @@ const parseSource = (filename, text) => {
       if (!node || typeof node !== 'object') return;
 
       if (node.type === 'ImportDeclaration') {
-        addLoad(node.source, node.importKind === 'type');
+        const isSqliteImport =
+          node.importKind !== 'type' &&
+          literalSpecifier(node.source) === 'bun:sqlite';
+
+        addLoad(node.source, node.importKind === 'type', isSqliteImport);
       } else if (
         (node.type === 'ExportAllDeclaration' ||
           node.type === 'ExportNamedDeclaration') &&
@@ -277,6 +369,31 @@ const parseSource = (filename, text) => {
         effects.add(registryUse([...ancestors, node]));
       } else if (passesRequire(node, ancestors)) {
         effects.add('uses require other than in a direct call');
+      }
+
+      if (sqliteDatabases.size > 0) {
+        if (
+          node.type === 'Identifier' &&
+          sqliteDatabases.has(node.name) &&
+          !isInMemorySqliteUse(node, ancestors)
+        ) {
+          effects.add('loads bun:sqlite');
+        } else if (
+          isMember(node) &&
+          (propertyName(node) === 'loadExtension' ||
+            (node.computed &&
+              node.property?.type === 'StringLiteral' &&
+              node.property.value === 'loadExtension'))
+        ) {
+          effects.add('loads bun:sqlite');
+        } else if (
+          (node.type === 'StringLiteral' &&
+            sqliteFileSqlPattern.test(node.value)) ||
+          (node.type === 'TemplateElement' &&
+            sqliteFileSqlPattern.test(node.value.cooked ?? node.value.raw))
+        ) {
+          effects.add('loads bun:sqlite');
+        }
       }
 
       ancestors.push(node);
