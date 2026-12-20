@@ -904,14 +904,22 @@ export function createEditingStages(
       isObj(cr) && !Array.isArray(cr) && Object.keys(cr).length > 0
     );
   };
+  const hasSetContentRoot = (el: ElementNode): boolean => {
+    const declared = editor.kit.schema.getElementContentRoots(el.type);
+    return Object.values(declared).some(
+      (entry) =>
+        isObj(entry) && isObj(entry.structure) && entry.structure.kind === 'set'
+    );
+  };
   const isObjectBlock = (node: Descendant | null | undefined): boolean =>
     Boolean(
       node &&
       isElementNode(node) &&
       !isSchemaInline(node.type) &&
-      editor.kit.schema.isObject(node) &&
-      (!hasChildRoots(node) ||
+      ((editor.kit.schema.isObject(node) && !hasChildRoots(node)) ||
         (isVoidBlock(node) &&
+          hasChildRoots(node) &&
+          hasSetContentRoot(node) &&
           (editor.kit.pluginsByKey.has('blockSelection') ||
             editor.kit.pluginsByKey.has('dnd')))) &&
       (isVoidBlock(node) ||
