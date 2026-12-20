@@ -10,7 +10,7 @@ import { definePlugin, ListPlugin } from 'platejs/react';
 
 import { BlockList } from '@/registry/components/editor/block-list';
 import { IndentKit } from '@/registry/components/editor/indent';
-import { ListMarkerContextMenu } from '@/registry/components/editor/list-toolbar-button';
+import { ListMarkerContextMenu } from '@/registry/components/editor/list-marker-context-menu';
 
 export const ListKit = [
   ...IndentKit,

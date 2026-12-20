@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-20-list-toolbar-split-and-checkbox-alignment",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-20-list-toolbar-split-and-checkbox-alignment.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-20",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Split list presets and marker context menu out of list-toolbar-button and simplify task checkbox alignment selectors across live and static hosts",
+  "targets": [
+    {
+      "name": "block-list",
+      "files": ["apps/www/src/registry/components/editor/block-list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-list-static",
+      "files": [
+        "apps/www/src/registry/components/editor/block-list-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "list",
+      "files": ["apps/www/src/registry/components/editor/list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "list-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/list-marker-context-menu.tsx",
+        "apps/www/src/registry/components/editor/list-presets.tsx",
+        "apps/www/src/registry/components/editor/list-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-20-list-toolbar-split-and-checkbox-alignment-01",
+      "kind": "fix",
+      "summary": "Split list presets (`list-presets.tsx`) and the right-click marker menu (`list-marker-context-menu.tsx`) out of `list-toolbar-button.tsx`, replace brittle wrapper-chain task checkbox alignment selectors with wrapper-depth-agnostic selectors, and sync static task checkboxes across templates",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "block-list",
+        "block-list-static",
+        "list",
+        "list-toolbar-button"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-20",
+          "entry": "2026-12-20-list-toolbar-split-and-checkbox-alignment",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

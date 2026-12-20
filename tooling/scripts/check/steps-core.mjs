@@ -445,6 +445,8 @@ export const steps = [
         'apps/www/src/registry/components/editor/floating-toolbar.tsx',
         'apps/www/src/registry/components/editor/list.tsx',
         'apps/www/src/registry/components/editor/list-static.tsx',
+        'apps/www/src/registry/components/editor/list-presets.tsx',
+        'apps/www/src/registry/components/editor/list-marker-context-menu.tsx',
         'apps/www/src/registry/components/editor/list-toolbar-button.tsx',
         'apps/www/src/registry/components/editor/indent-toolbar-button.tsx',
         'apps/www/src/registry/components/editor/procedure-runner.tsx',
@@ -458,7 +460,8 @@ export const steps = [
         'apps/www/src/registry/components/editor/code-block-static.tsx',
         'apps/www/tests/browser/list-keys.spec.ts',
         'packages/platejs/src/features/list/',
-        'packages/platejs/src/react/features/list/',
+        'packages/platejs/src/subpaths/root/plugins.ts',
+        'packages/platejs/src/subpaths/react/index.ts',
       ],
     },
     {

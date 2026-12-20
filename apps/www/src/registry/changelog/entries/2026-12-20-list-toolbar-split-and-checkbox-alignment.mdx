@@ -1,0 +1,14 @@
+---
+id: 2026-12-20-list-toolbar-split-and-checkbox-alignment
+date: 2026-12-20
+status: draft
+kind: fix
+summary: 'Split list presets and marker context menu out of list-toolbar-button and simplify task checkbox alignment selectors across live and static hosts'
+change: { 'type': 'source', 'date': '2026-12-20', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-20-list-toolbar-split-and-checkbox-alignment-01","kind":"fix","migrationNotes":[]} -->
+
+- **`block-list`**, **`block-list-static`**, **`list`**, **`list-toolbar-button`**: Split list presets (`list-presets.tsx`) and the right-click marker menu (`list-marker-context-menu.tsx`) out of `list-toolbar-button.tsx`, replace brittle wrapper-chain task checkbox alignment selectors with wrapper-depth-agnostic selectors, and sync static task checkboxes across templates

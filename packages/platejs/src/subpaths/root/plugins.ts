@@ -2692,6 +2692,36 @@ const indentSiblings = (tx: Transaction, path: Path, root?: string) => {
   const parent = tx.nodes.get(path.slice(0, -1), root)?.[0];
   return parent && isElementNode(parent) ? parent.children : [];
 };
+const listFamilyCache = new WeakMap<
+  readonly Descendant[],
+  readonly boolean[]
+>();
+
+const computeListFamilyFlags = (
+  siblings: readonly Descendant[]
+): readonly boolean[] => {
+  const flags: boolean[] = new Array(siblings.length);
+  const stack: Array<{ readonly depth: number; readonly isList: boolean }> = [];
+  for (let i = 0; i < siblings.length; i += 1) {
+    const sibling = siblings[i];
+    if (!isElementNode(sibling)) {
+      stack.length = 0;
+      flags[i] = false;
+      continue;
+    }
+    const depth = num(sibling.indent);
+    while (stack.length > 0 && (stack.at(-1)?.depth ?? -1) >= depth) {
+      stack.pop();
+    }
+    const isMember =
+      isIndentListBlock(sibling) ||
+      (depth > 1 && Boolean(stack.at(-1)?.isList));
+    flags[i] = isMember;
+    stack.push({ depth, isList: isMember });
+  }
+  return flags;
+};
+
 const inListFamily = (
   tx: Transaction,
   node: ElementNode,
@@ -2699,19 +2729,15 @@ const inListFamily = (
   root?: string
 ) => {
   if (isIndentListBlock(node)) return true;
-  let depth = num(node.indent);
-  if (depth <= 1) return false;
+  if (num(node.indent) <= 1) return false;
   const siblings = indentSiblings(tx, path, root);
-  for (let i = (path.at(-1) ?? 0) - 1; i >= 0; i--) {
-    const previous = siblings[i];
-    if (!isElementNode(previous)) break;
-    const level = num(previous.indent);
-    if (level >= depth) continue;
-    if (isIndentListBlock(previous)) return true;
-    if (level <= 1) break;
-    depth = level;
+  let flags = listFamilyCache.get(siblings);
+  if (!flags) {
+    flags = computeListFamilyFlags(siblings);
+    listFamilyCache.set(siblings, flags);
   }
-  return false;
+  const index = path.at(-1) ?? 0;
+  return Boolean(flags[index]);
 };
 const lockedIndentTarget = (node: Descendant): boolean =>
   isElementNode(node) &&
@@ -2771,20 +2797,22 @@ const createIndentTxActions = (tx: Transaction, options: unknown) => {
     const { root, targets } = resolveIndentTargets(tx, opts);
     const indent =
       Math.min(settings().indentMax, Math.max(0, level)) || undefined;
-    let changed = false;
+    const pathsToUpdate: Path[] = [];
     for (const [block, path] of targets) {
       if (lockedIndentTarget(block) || inListFamily(tx, block, path, root)) {
         continue;
       }
       if (block.indent === indent && block.indentStart === undefined) continue;
-      tx.setNodeProps(path, { indent, indentStart: undefined }, root);
-      changed = true;
+      pathsToUpdate.push(path);
     }
-    return changed;
+    for (const path of pathsToUpdate) {
+      tx.setNodeProps(path, { indent, indentStart: undefined }, root);
+    }
+    return pathsToUpdate.length > 0;
   };
   const clear = (opts?: IndentCommandOptions): boolean => {
     const { root, targets } = resolveIndentTargets(tx, opts);
-    let changed = false;
+    const updates: Array<readonly [Path, Record<string, undefined>]> = [];
     for (const [block, path] of targets) {
       if (lockedIndentTarget(block)) continue;
       const inList = inListFamily(tx, block, path, root);
@@ -2796,7 +2824,7 @@ const createIndentTxActions = (tx: Transaction, options: unknown) => {
       ) {
         continue;
       }
-      tx.setNodeProps(
+      updates.push([
         path,
         {
           firstLineIndent: undefined,
@@ -2804,11 +2832,12 @@ const createIndentTxActions = (tx: Transaction, options: unknown) => {
           indentEnd: undefined,
           indentStart: undefined,
         },
-        root
-      );
-      changed = true;
+      ]);
     }
-    return changed;
+    for (const [path, patch] of updates) {
+      tx.setNodeProps(path, patch, root);
+    }
+    return updates.length > 0;
   };
   const shift = (delta: 1 | -1, opts?: IndentCommandOptions): boolean => {
     const { root, targets } = resolveIndentTargets(tx, opts);
@@ -3546,6 +3575,20 @@ const resolveExplicitListStyle = (el: ElementNode): string | undefined => {
   return undefined;
 };
 
+type DefaultListStyleScheme = Readonly<Record<string, readonly string[]>>;
+
+const resolveDefaultListStyle = (
+  kind: 'bulleted' | 'numbered' | 'task',
+  depth: number,
+  defaultLevelStyles?: DefaultListStyleScheme
+): string => {
+  const styles = defaultLevelStyles?.[kind];
+  if (styles && styles.length > 0) {
+    return styles[(Math.max(1, depth) - 1) % styles.length];
+  }
+  return kind === 'numbered' ? 'decimal' : 'disc';
+};
+
 const buildMarkerFromOrdinal = (
   el: ElementNode,
   kind: 'bulleted' | 'numbered' | 'task',
@@ -3553,7 +3596,8 @@ const buildMarkerFromOrdinal = (
   ancestors: ReadonlyMap<
     number,
     { readonly element: ElementNode; readonly ordinal: number }
-  >
+  >,
+  defaultLevelStyles?: DefaultListStyleScheme
 ): ResolvedListMarker => {
   if (kind === 'task') {
     return {
@@ -3575,7 +3619,7 @@ const buildMarkerFromOrdinal = (
   const levelStyle = isCompatibleListLevelStyle(kind, levelRule?.style)
     ? levelRule.style
     : undefined;
-  const defaultStyle = kind === 'numbered' ? 'decimal' : 'disc';
+  const defaultStyle = resolveDefaultListStyle(kind, depth, defaultLevelStyles);
   const style = explicitStyle ?? levelStyle ?? defaultStyle;
 
   if (kind === 'bulleted') {
@@ -3638,7 +3682,13 @@ const buildMarkerFromOrdinal = (
         const refStyle =
           ancExplicit === 'decimal-outline'
             ? 'decimal'
-            : (ancExplicit ?? refLevelStyle ?? 'decimal');
+            : (ancExplicit ??
+              refLevelStyle ??
+              resolveDefaultListStyle(
+                'numbered',
+                refDepth,
+                defaultLevelStyles
+              ));
         return formatListOrdinalValue(refOrdinal, refStyle);
       })
     : undefined;
@@ -3842,10 +3892,31 @@ const advanceListIndex = (commit: Commit) => {
   listMarkerCache.set(after, index);
 };
 
-const readListMarker = (children: readonly Descendant[], node: ElementNode) => {
+const listMarkerSchemeCache = new WeakMap<
+  object,
+  DefaultListStyleScheme | undefined
+>();
+
+const readListMarker = (
+  children: readonly Descendant[],
+  node: ElementNode,
+  defaultLevelStyles?: DefaultListStyleScheme
+) => {
   const index = listMarkerCache.get(children) ?? buildListIndex(children);
-  const marker = index.markers.get(node);
-  if (marker) return marker;
+  const normalizedScheme =
+    defaultLevelStyles &&
+    (defaultLevelStyles.bulleted?.length || defaultLevelStyles.numbered?.length)
+      ? defaultLevelStyles
+      : undefined;
+  if (
+    !listMarkerSchemeCache.has(index) ||
+    listMarkerSchemeCache.get(index) !== normalizedScheme
+  ) {
+    index.markers.clear();
+    listMarkerSchemeCache.set(index, normalizedScheme);
+  }
+  const cached = index.markers.get(node);
+  if (cached) return cached;
   const kind = normalizeElementListKind(node);
   const entry = index.entries.get(node);
   if (!kind || (!entry && !index.ranks.has(node))) return undefined;
@@ -3873,7 +3944,13 @@ const readListMarker = (children: readonly Descendant[], node: ElementNode) => {
       }
     }
   }
-  const value = buildMarkerFromOrdinal(node, kind, entry?.ordinal, ancestors);
+  const value = buildMarkerFromOrdinal(
+    node,
+    kind,
+    entry?.ordinal,
+    ancestors,
+    normalizedScheme
+  );
   index.markers.set(node, value);
   return value;
 };
@@ -6512,6 +6589,12 @@ export const BaseListPlugin =
           ) {
             patch.listStyle = undefined;
           }
+          if (
+            node.listLevels !== undefined &&
+            (!kind || kind === 'task' || !isPlainListLevels(node.listLevels))
+          ) {
+            patch.listLevels = undefined;
+          }
           if (Object.keys(patch).length) {
             tx.setNodeProps(
               path,
@@ -6664,26 +6747,14 @@ export const BaseListPlugin =
           const commit = editor.read.lastCommit?.();
           if (commit?.after.children === children) advanceListIndex(commit);
         }
-        const marker = readListMarker(children, targetEl);
-        if (!marker || resolveExplicitListStyle(targetEl) || marker.label) {
-          return marker;
-        }
-        const depth = Math.max(1, num(targetEl.indent));
-        const styles = (
+        const defaultLevelStyles = (
           (store ?? state) as
             | {
-                get: () => { defaultLevelStyles?: Record<string, string[]> };
+                get: () => { defaultLevelStyles?: DefaultListStyleScheme };
               }
             | undefined
-        )?.get()?.defaultLevelStyles?.[marker.type];
-        if (
-          !styles?.length ||
-          readListLevelsObj(targetEl.listLevels)?.[depth]?.style
-        ) {
-          return marker;
-        }
-        const style = styles[(depth - 1) % styles.length];
-        return { ...marker, style, cssStyle: style };
+        )?.get()?.defaultLevelStyles;
+        return readListMarker(children, targetEl, defaultLevelStyles);
       };
       return {
         isActive: (opts?: { readonly type?: string }) => {
@@ -7135,6 +7206,13 @@ export const BaseListPlugin =
           const sel = tx.selection();
           const root = getSelectionRoot(sel);
           const rawBlocks = resolveListTargetBlocks(props?.at ?? sel, root);
+          const validLevels =
+            props?.levels === null
+              ? null
+              : isPlainListLevels(props?.levels)
+                ? props.levels
+                : undefined;
+          const applyLevels = validLevels !== undefined;
           const currentTargetsAreTask = rawBlocks.some(
             ([el]) =>
               isElementNode(el) && normalizeElementListKind(el) === 'task'
@@ -7144,25 +7222,83 @@ export const BaseListPlugin =
               sel?.kind === 'text' &&
               pathEquals(sel.anchor.path, sel.focus.path) &&
               props?.style !== undefined) ||
-            props?.levels !== undefined ||
+            applyLevels ||
             props?.style === 'decimal-outline' ||
             ((props?.type === 'task' || currentTargetsAreTask) &&
               props?.style !== undefined)
               ? collectSameListTargets(rawBlocks, root)
               : rawBlocks;
-          const splitIds = new Map<unknown, string>();
-          if (props?.levels) {
+          const defaultLevelStyles = (
+            (ctx.store ?? ctx.state) as
+              | {
+                  get?: () => { defaultLevelStyles?: DefaultListStyleScheme };
+                }
+              | undefined
+          )?.get?.()?.defaultLevelStyles;
+          const freshListId = (): string => {
+            const raw = globalThis.crypto?.randomUUID?.().replace(/-/g, '');
+            return raw
+              ? raw.slice(0, 10)
+              : `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+          };
+          const splitIds = new Map<string, string>();
+          const anonRunIds = new Map<string, string>();
+          if (applyLevels && validLevels !== null && props?.type !== 'task') {
+            const targetPathKeys = new Set<string>();
+            const namedTargetIds = new Set<string>();
+            const anonByParent = new Map<
+              string,
+              Array<readonly [number, string]>
+            >();
             for (const [block, path] of targets) {
-              const siblings = indentSiblings(tx, path, root);
-              const next = siblings[(path.at(-1) ?? 0) + 1];
-              if (
-                next &&
-                isElementNode(next) &&
-                next.listType &&
-                block.listType !== next.listType &&
-                next.listId === block.listId
-              ) {
-                splitIds.set(block.listId, crypto.randomUUID());
+              if (lockedIndentTarget(block)) continue;
+              const targetType =
+                (props?.type as 'bulleted' | 'numbered' | 'task' | undefined) ??
+                normalizeElementListKind(block);
+              if (targetType !== 'bulleted' && targetType !== 'numbered') {
+                continue;
+              }
+              const pathKey = path.join(',');
+              targetPathKeys.add(pathKey);
+              if (typeof block.listId === 'string' && block.listId.length > 0) {
+                namedTargetIds.add(block.listId);
+              } else {
+                const parentKey = path.slice(0, -1).join(',');
+                const list = anonByParent.get(parentKey) ?? [];
+                list.push([path.at(-1) ?? 0, pathKey]);
+                anonByParent.set(parentKey, list);
+              }
+            }
+            if (namedTargetIds.size > 0) {
+              const checkSplit = (
+                nodes: readonly Descendant[],
+                prefix: Path
+              ): void => {
+                for (let i = 0; i < nodes.length; i += 1) {
+                  const n = nodes[i];
+                  if (!isElementNode(n)) continue;
+                  const p = [...prefix, i];
+                  if (
+                    typeof n.listId === 'string' &&
+                    namedTargetIds.has(n.listId) &&
+                    !targetPathKeys.has(p.join(',')) &&
+                    !splitIds.has(n.listId)
+                  ) {
+                    splitIds.set(n.listId, freshListId());
+                  }
+                  if (n.children.length > 0) checkSplit(n.children, p);
+                }
+              };
+              checkSplit(tx.children(root), []);
+            }
+            for (const entries of anonByParent.values()) {
+              entries.sort((a, b) => a[0] - b[0]);
+              let runId = '';
+              let prevIndex = -2;
+              for (const [idx, pathKey] of entries) {
+                if (idx !== prevIndex + 1) runId = freshListId();
+                anonRunIds.set(pathKey, runId);
+                prevIndex = idx;
               }
             }
           }
@@ -7176,40 +7312,102 @@ export const BaseListPlugin =
             }
             if (lockedIndentTarget(el)) continue;
             const patch: Record<string, unknown> = {};
-            if (splitIds.has(el.listId)) patch.listId = splitIds.get(el.listId);
-            const effectiveType = props?.type ?? normalizeElementListKind(el);
+            const pathKey = path.join(',');
+            const currentKind = normalizeElementListKind(el);
+            const effectiveType =
+              (props?.type as 'bulleted' | 'numbered' | 'task' | undefined) ??
+              currentKind;
+            if (effectiveType === 'bulleted' || effectiveType === 'numbered') {
+              if (typeof el.listId === 'string' && splitIds.has(el.listId)) {
+                patch.listId = splitIds.get(el.listId);
+              } else if (anonRunIds.has(pathKey)) {
+                patch.listId = anonRunIds.get(pathKey);
+              }
+            }
             if (props?.type !== undefined) {
               patch.listType = props.type;
               if (typeof el.indent !== 'number' || el.indent <= 0) {
                 patch.indent = 1;
               }
             }
+            if (applyLevels) {
+              if (
+                effectiveType === 'bulleted' ||
+                effectiveType === 'numbered'
+              ) {
+                patch.listLevels = validLevels ?? undefined;
+              } else if (el.listLevels !== undefined) {
+                patch.listLevels = undefined;
+              }
+            } else if (
+              el.listLevels !== undefined &&
+              (effectiveType === 'task' ||
+                (props?.type !== undefined &&
+                  currentKind !== undefined &&
+                  effectiveType !== currentKind))
+            ) {
+              patch.listLevels = undefined;
+            }
+            if (props?.indent !== undefined) {
+              patch.indent = props.indent;
+            }
+            const nextDepth = Math.max(
+              1,
+              typeof (patch.indent ?? el.indent) === 'number' &&
+                ((patch.indent ?? el.indent) as number) > 0
+                ? Math.floor((patch.indent ?? el.indent) as number)
+                : 1
+            );
+            const nextLevels =
+              'listLevels' in patch
+                ? readListLevelsObj(patch.listLevels)
+                : readListLevelsObj(el.listLevels);
+            const nextLevelRule = nextLevels?.[String(nextDepth)];
             if (props?.style !== undefined) {
-              patch.listStyle =
-                effectiveType === 'task'
-                  ? props.style === 'no-strikethrough'
+              if (effectiveType === 'task') {
+                patch.listStyle =
+                  props.style === 'no-strikethrough'
                     ? 'no-strikethrough'
-                    : undefined
-                  : props.style === null ||
-                      (effectiveType === 'numbered' &&
-                        props.style === 'decimal' &&
-                        !el.listLevels) ||
-                      (effectiveType === 'bulleted' && props.style === 'disc')
-                    ? undefined
-                    : props.style;
-              if (props.style === null) patch.listStyleType = undefined;
+                    : undefined;
+              } else if (props.style === null) {
+                patch.listStyle = undefined;
+                patch.listStyleType = undefined;
+              } else {
+                const inheritedStyle =
+                  effectiveType &&
+                  isCompatibleListLevelStyle(
+                    effectiveType,
+                    nextLevelRule?.style
+                  )
+                    ? nextLevelRule?.style
+                    : effectiveType
+                      ? resolveDefaultListStyle(
+                          effectiveType,
+                          nextDepth,
+                          defaultLevelStyles
+                        )
+                      : undefined;
+                const hasLevelLabel = Boolean(
+                  effectiveType &&
+                  isCompatibleListLevelLabel(
+                    effectiveType,
+                    nextLevelRule?.label
+                  )
+                );
+                const matchesDefault =
+                  ((effectiveType === 'numbered' &&
+                    props.style === 'decimal') ||
+                    (effectiveType === 'bulleted' && props.style === 'disc')) &&
+                  inheritedStyle === props.style &&
+                  !hasLevelLabel;
+                patch.listStyle = matchesDefault ? undefined : props.style;
+              }
             } else if (
               props?.type === 'task' &&
               el.listStyle !== undefined &&
               el.listStyle !== 'no-strikethrough'
             ) {
               patch.listStyle = undefined;
-            }
-            if (props?.levels !== undefined) {
-              patch.listLevels = props.levels ?? undefined;
-            }
-            if (props?.indent !== undefined) {
-              patch.indent = props.indent;
             }
             if (props?.checked !== undefined) {
               patch.checked = props.checked;

@@ -404,6 +404,14 @@ export const editorComponents: Registry['items'] = [
     description: 'Toolbar controls for bulleted, numbered, and todo lists.',
     files: [
       {
+        path: 'components/editor/list-presets.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/list-marker-context-menu.tsx',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/list-toolbar-button.tsx',
         type: 'registry:component',
       },

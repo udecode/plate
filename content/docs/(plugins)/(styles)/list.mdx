@@ -18,7 +18,7 @@ List turns supported blocks into flat list items. Kind, marker style, list ident
 ## Features
 
 - listType is bulleted, numbered, or task.
-- listStyle optionally selects a CSS marker.
+- listStyle optionally selects a CSS marker, or `'no-strikethrough'` on task lists to keep checked items unstruck.
 - listId names the list an item belongs to. A list counts on past other blocks, and two lists can interleave.
 - listLevels holds a list's per-level start, restart, style, and label rules, as Word stores them.
 - defaultLevelStyles configures editor-wide default bullet and number styles per nesting depth via `ListStyleScheme`.
@@ -36,7 +36,7 @@ List turns supported blocks into flat list items. Kind, marker style, list ident
 
 ### Installation
 
-The fastest way to add list support is `ListKit`, which includes `IndentKit`, `ListPlugin`, Markdown list input rules, and `BlockList`.
+The fastest way to add list support is `ListKit`, which includes `IndentKit`, `ListPlugin`, Markdown list input rules, `BlockList`, and `ListMarkerContextMenu` for right-clicking list markers to switch presets or restart numbering.
 
 <ComponentSource name="list" />
 
@@ -142,6 +142,7 @@ list.update.set({
   type: 'numbered',
 });
 list.update.set({ type: 'task', checked: true });
+list.update.set({ style: 'no-strikethrough', type: 'task' });
 
 list.update.toggle({ type: 'bulleted' });
 list.update.toggle({ type: 'numbered' });
@@ -166,8 +167,9 @@ and `style: null` resets to the default marker. Passing `levels` applies a plain
 `ListLevels` record across matching `(listId, listType)` members (splitting into a
 fresh `listId` when peers are locked or have another kind, and scoping id-less runs
 to the contiguous list run); passing `levels: null` clears `listLevels`. For tasks,
-`checked` sets the task state explicitly. Passing an explicit `at` updates only that
-target without expanding to sibling items in the run.
+`checked` sets the task state explicitly and `style: 'no-strikethrough'` disables checked
+strikethrough styling across the checklist (`style: null` restores default strikethrough).
+Passing an explicit `at` updates only that target without expanding to sibling items in the run.
 
 `toggle` sets or removes a list kind on matching writable blocks; it removes the
 list only when every targeted block already has that `type`.
@@ -264,7 +266,7 @@ The parse reports either change, so `lossPolicy: 'reject'` refuses it.
 | API | Purpose |
 | --- | --- |
 | `ListType` | Type union `'bulleted' \| 'numbered' \| 'task'`. |
-| `ListStyle` | Type union for CSS `list-style-type` markers. |
+| `ListStyle` | Type union for CSS `list-style-type` markers and task `'no-strikethrough'` styling. |
 | `ListLevel` / `ListLevels` | Per-level `start`, `restartAfter`, `style`, and `label` rule types for multi-level and Word-compatible lists. |
 | `ListStyleScheme` | Editor-wide `defaultLevelStyles` configuration with `bulleted` and `numbered` style arrays. |
 | `ListMarker` | Resolved marker object returned by `read.marker(at)` (`type`, `style`, `cssStyle`, optional `ordinal`, optional `label`). |
