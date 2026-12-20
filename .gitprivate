@@ -146,6 +146,7 @@ vitest.config.*
 /tooling/scripts/check-prod-guard.*
 /tooling/scripts/check-declaration-consumer.*
 /tooling/scripts/check-land-speed.*
+/tooling/scripts/verify-check-speed.*
 /tooling/scripts/check-prose-budget.*
 /tooling/scripts/land-speed-baseline.json
 /tooling/scripts/prose-budget-baseline.json

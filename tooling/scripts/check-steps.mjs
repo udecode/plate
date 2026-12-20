@@ -254,7 +254,7 @@ export const stepLogger = (root, fields, limits = {}) => {
 
 // Every run of every worktree appends to one log, so a torn line is skipped
 // instead of failing the check that reads it.
-const readLines = (file) =>
+export const readStepLog = (file) =>
   existsSync(file)
     ? readFileSync(file, 'utf-8')
         .split('\n')
@@ -317,7 +317,7 @@ export const typicalSeconds = (root, days = 14) => {
   const common = commonDir(root);
   if (!common) return new Map();
   const since = Date.now() - days * DAY_MS;
-  const lines = readLines(join(common, STEP_LOG)).filter(
+  const lines = readStepLog(join(common, STEP_LOG)).filter(
     (line) => Date.parse(line.at) >= since
   );
   return new Map(
@@ -344,7 +344,7 @@ const main = (argv) => {
   const since = Date.now() - days * DAY_MS;
   const recent = (lines) =>
     lines.filter((line) => Date.parse(line.at) >= since);
-  let lines = recent(readLines(log));
+  let lines = recent(readStepLog(log));
   let source = log;
   if (!lines.some((line) => line.seconds !== undefined) && !option('--log')) {
     lines = recent(cachedPasses(common));
