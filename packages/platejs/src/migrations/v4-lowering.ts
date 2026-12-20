@@ -759,24 +759,28 @@ export function applyV4StepsToDocument(
   return lowerV4StepsInternal(doc, steps).document;
 }
 
-/** Replays a full serialized v4 ChangeJson (steps + record envelope patches). */
-export function applyV4ChangeJsonToDocument(
+/** Lowers a full serialized v4 ChangeJson (steps + record envelope patches) to vNext Steps and the next document. */
+export function lowerV4ChangeJson(
   doc: DocumentValue,
   change: V4ChangeJson
-): DocumentValue {
-  let curDoc = applyV4StepsToDocument(doc, change.steps ?? []);
-  if (!change.records) return curDoc;
+): { readonly document: DocumentValue; readonly steps: Step[] } {
+  const stepResult = lowerV4StepsInternal(doc, change.steps ?? []);
+  let curDoc = stepResult.document;
+  const allSteps: Step[] = [...stepResult.steps];
+  if (!change.records) return { document: curDoc, steps: allSteps };
 
   const extraSteps: V4Step[] = [];
   const rawRecordOps: Step[] = [];
   for (const [recordSet, ops] of Object.entries(change.records)) {
     assertSafeKey(recordSet, 'change.records recordSet');
-    const isDirectMetaOrShared =
-      recordSet === RECORD_META_SET || recordSet === SHARED_STATE_SET;
+    const isDirectRecordSet =
+      recordSet === RECORD_META_SET ||
+      recordSet === SHARED_STATE_SET ||
+      recordSet.startsWith('authored-');
     if (ops.put) {
       for (const [id, record] of Object.entries(ops.put)) {
         assertSafeKey(id, 'change.records put id');
-        if (isDirectMetaOrShared) {
+        if (isDirectRecordSet) {
           const prev =
             curDoc.records && Object.hasOwn(curDoc.records, recordSet)
               ? curDoc.records[recordSet][id]
@@ -802,20 +806,41 @@ export function applyV4ChangeJsonToDocument(
     }
     if (ops.patch) {
       for (const [id, delta] of Object.entries(ops.patch)) {
-        extraSteps.push({
-          action: 'patch',
-          delta,
-          id,
-          op: 'patch_record',
-          recordSet,
-          writeId: 'v4-lowering',
-        });
+        assertSafeKey(id, 'change.records patch id');
+        if (isDirectRecordSet) {
+          const prev =
+            curDoc.records && Object.hasOwn(curDoc.records, recordSet)
+              ? curDoc.records[recordSet][id]
+              : undefined;
+          if (isPlainObject(prev)) {
+            const nextRec = applyPropDelta(prev, delta, {
+              allowReservedNodeKeys: true,
+              keepEmptySet: true,
+            });
+            rawRecordOps.push({
+              collection: recordSet,
+              id,
+              kind: 'recordOp',
+              next: nextRec,
+              prev: cloneValue(prev),
+            });
+          }
+        } else {
+          extraSteps.push({
+            action: 'patch',
+            delta,
+            id,
+            op: 'patch_record',
+            recordSet,
+            writeId: 'v4-lowering',
+          });
+        }
       }
     }
     if (ops.drop) {
       for (const id of ops.drop) {
         assertSafeKey(id, 'change.records drop id');
-        if (isDirectMetaOrShared) {
+        if (isDirectRecordSet) {
           const prev =
             curDoc.records && Object.hasOwn(curDoc.records, recordSet)
               ? curDoc.records[recordSet][id]
@@ -843,9 +868,20 @@ export function applyV4ChangeJsonToDocument(
   }
   if (rawRecordOps.length > 0) {
     curDoc = applyStepsToValue(curDoc, rawRecordOps);
+    allSteps.push(...rawRecordOps);
   }
   if (extraSteps.length > 0) {
-    curDoc = applyV4StepsToDocument(curDoc, extraSteps);
+    const extraResult = lowerV4StepsInternal(curDoc, extraSteps);
+    curDoc = extraResult.document;
+    allSteps.push(...extraResult.steps);
   }
-  return curDoc;
+  return { document: curDoc, steps: allSteps };
+}
+
+/** Replays a full serialized v4 ChangeJson (steps + record envelope patches). */
+export function applyV4ChangeJsonToDocument(
+  doc: DocumentValue,
+  change: V4ChangeJson
+): DocumentValue {
+  return lowerV4ChangeJson(doc, change).document;
 }

@@ -24,6 +24,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./migrations.json"
+    },
+    {
       "path": "./sync.json"
     },
     {

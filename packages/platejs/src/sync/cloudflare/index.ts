@@ -1219,8 +1219,15 @@ export function syncRoom<TEditor = unknown>(
 
   const ensureLoaded = async (): Promise<SyncServerRoom> => {
     if (room) return room;
-    const stored = await store.loadRoom(roomName);
-    room = new SyncServerRoom(stored?.document ?? fallback, {
+    const [cp, stored] = await Promise.all([
+      store.loadCheckpoint(roomName),
+      store.loadRoom(roomName),
+    ]);
+    const baseDoc =
+      cp !== null || (stored !== null && stored.revision > 0)
+        ? (stored?.document ?? fallback)
+        : fallback;
+    room = new SyncServerRoom(baseDoc, {
       ...options,
       ...(stored?.epoch ? { epoch: stored.epoch } : {}),
       initialLog: stored?.log ?? [],

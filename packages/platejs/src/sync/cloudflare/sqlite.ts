@@ -1,13 +1,24 @@
 import {
+  applyStepsToValue,
   cloneValue,
   type DocumentValue,
   sameValue,
   type SchemaIdentity,
 } from '../../core';
 import { isStoredSchemaIdentity } from '../../core/persistence';
+import {
+  applyV4ChangeJsonToDocument,
+  lowerV4ChangeJson,
+  type V4ChangeJson,
+} from '../../migrations/v4-lowering';
 import { utf8ByteLength } from '../local/blind-relay-core';
 import type { StoredRoom, SyncRoomUpdateResult, SyncStorage } from '../server';
-import { validateWireSteps, type WireEnvelopeV4 } from '../wire';
+import {
+  isEncryptedEnvelope,
+  isValidWireSteps,
+  validateWireSteps,
+  type WireEnvelopeV4,
+} from '../wire';
 
 export { utf8ByteLength };
 
@@ -403,9 +414,19 @@ export function sqliteStorage(
     return decodeBlobParts(partRows);
   };
 
-  const decodeEntryRow = (
+  type DecodedEntry =
+    | { readonly envelope: WireEnvelopeV4; readonly kind: 'vnext' }
+    | {
+        readonly at: number;
+        readonly change: V4ChangeJson;
+        readonly envelope: WireEnvelopeV4;
+        readonly kind: 'legacy-v4';
+        readonly version: number;
+      };
+
+  const decodeEntryRowDetailed = (
     row: Record<string, SqlValue>
-  ): WireEnvelopeV4 | null => {
+  ): DecodedEntry | null => {
     if (typeof row.change !== 'string' || typeof row.version !== 'number') {
       return null;
     }
@@ -418,7 +439,10 @@ export function sqliteStorage(
       typeof parsed.actorId === 'string' &&
       typeof parsed.clientSeq === 'number'
     ) {
-      return parsed as unknown as WireEnvelopeV4;
+      return {
+        envelope: parsed as unknown as WireEnvelopeV4,
+        kind: 'vnext',
+      };
     }
     const writer =
       typeof row.writer === 'string' && row.writer.length > 0
@@ -444,29 +468,42 @@ export function sqliteStorage(
         entryMeta = undefined;
       }
     }
-    const steps =
-      parsed && Array.isArray(parsed.steps)
-        ? (parsed.steps as WireEnvelopeV4['steps'])
-        : [];
-    return {
+    const rawSteps = parsed && Array.isArray(parsed.steps) ? parsed.steps : [];
+    const hasLegacyRecords = Boolean(
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.records !== undefined &&
+      parsed.records !== null
+    );
+    const envelope: WireEnvelopeV4 = {
       actorId: writer,
       baseRevision: Math.max(0, row.version - 1),
       clientSeq: seq,
       ...(entryMeta ? { entryMeta } : {}),
       revision: row.version,
-      steps,
+      steps: rawSteps as WireEnvelopeV4['steps'],
       timestamp: at,
       version: 4,
     };
+    if (!hasLegacyRecords && isValidWireSteps(rawSteps)) {
+      return { envelope, kind: 'vnext' };
+    }
+    return {
+      at,
+      change: (parsed ?? {}) as unknown as V4ChangeJson,
+      envelope,
+      kind: 'legacy-v4',
+      version: row.version,
+    };
   };
 
-  const decodeEntryRows = (
+  const decodeEntryRowsDetailed = (
     rows: Array<Record<string, SqlValue>>
-  ): WireEnvelopeV4[] => {
-    const out: WireEnvelopeV4[] = [];
+  ): DecodedEntry[] => {
+    const out: DecodedEntry[] = [];
     for (const row of rows) {
-      const env = decodeEntryRow(row);
-      if (env) out.push(env);
+      const entry = decodeEntryRowDetailed(row);
+      if (entry) out.push(entry);
     }
     return out;
   };
@@ -485,7 +522,7 @@ export function sqliteStorage(
         `Invalid sinceRevision "${String(sinceRevision)}": expected non-negative integer`
       );
     }
-    return decodeEntryRows(
+    const decoded = decodeEntryRowsDetailed(
       sql
         .exec(
           'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? ORDER BY version ASC',
@@ -493,6 +530,92 @@ export function sqliteStorage(
         )
         .toArray()
     );
+    const cp = loadCheckpointSync();
+    let prevRev: number | undefined =
+      cp !== null && sinceRevision >= cp.version ? sinceRevision : undefined;
+    for (const item of decoded) {
+      const itemRev =
+        item.kind === 'legacy-v4'
+          ? item.version
+          : (item.envelope.revision ?? 0);
+      if (prevRev !== undefined && itemRev !== prevRev + 1) {
+        throw new TypeError(
+          `Non-contiguous log revision ${itemRev}: expected ${prevRev + 1}`
+        );
+      }
+      prevRev = itemRev;
+    }
+    if (decoded.every((entry) => entry.kind === 'vnext')) {
+      return decoded.map((entry) => entry.envelope);
+    }
+    if (!cp) {
+      return decoded.map((entry) => entry.envelope);
+    }
+    const prefix =
+      sinceRevision > cp.version
+        ? decodeEntryRowsDetailed(
+            sql
+              .exec(
+                'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? AND version <= ? ORDER BY version ASC',
+                cp.version,
+                sinceRevision
+              )
+              .toArray()
+          )
+        : [];
+    let curDoc = cloneValue(cp.document);
+    let curRev = cp.version;
+    for (const item of prefix) {
+      const itemRev =
+        item.kind === 'legacy-v4'
+          ? item.version
+          : (item.envelope.revision ?? 0);
+      if (itemRev !== curRev + 1) {
+        throw new TypeError(
+          `Non-contiguous log revision ${itemRev}: expected ${curRev + 1}`
+        );
+      }
+      if (item.kind === 'legacy-v4') {
+        curDoc = applyV4ChangeJsonToDocument(curDoc, item.change);
+      } else if (
+        !isEncryptedEnvelope(item.envelope) &&
+        item.envelope.steps.length > 0
+      ) {
+        curDoc = applyStepsToValue(curDoc, item.envelope.steps);
+      }
+      curRev = itemRev;
+    }
+    const out: WireEnvelopeV4[] = [];
+    for (const item of decoded) {
+      const itemRev =
+        item.kind === 'legacy-v4'
+          ? item.version
+          : (item.envelope.revision ?? 0);
+      if (itemRev <= cp.version) {
+        out.push(item.envelope);
+        continue;
+      }
+      if (itemRev !== curRev + 1) {
+        throw new TypeError(
+          `Non-contiguous log revision ${itemRev}: expected ${curRev + 1}`
+        );
+      }
+      if (item.kind === 'legacy-v4') {
+        const lowered = lowerV4ChangeJson(curDoc, item.change);
+        curDoc = lowered.document;
+        out.push({ ...item.envelope, steps: lowered.steps });
+      } else {
+        if (
+          !isEncryptedEnvelope(item.envelope) &&
+          item.envelope.steps.length > 0
+        ) {
+          curDoc = applyStepsToValue(curDoc, item.envelope.steps);
+        }
+        out.push(item.envelope);
+      }
+      curRev = itemRev;
+    }
+    return out;
   };
 
   let cachedSchema = 'vnext';
@@ -918,11 +1041,17 @@ export function sqliteStorage(
           DEFAULT_LOAD_LOG_WINDOW
         )
         .toArray();
-      let steps = decodeEntryRows(recentDesc.reverse());
+      let decoded = decodeEntryRowsDetailed(recentDesc.reverse());
       const cpVer = cp?.version ?? 0;
-      const firstRev = steps[0]?.revision;
+      const firstEntry = decoded[0];
+      const firstRev =
+        firstEntry === undefined
+          ? undefined
+          : firstEntry.kind === 'legacy-v4'
+            ? firstEntry.version
+            : firstEntry.envelope.revision;
       if (firstRev !== undefined && firstRev > cpVer + 1) {
-        const tail = decodeEntryRows(
+        const tail = decodeEntryRowsDetailed(
           sql
             .exec(
               'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? AND version < ? ORDER BY version ASC',
@@ -931,14 +1060,70 @@ export function sqliteStorage(
             )
             .toArray()
         );
-        steps = [...tail, ...steps];
+        decoded = [...tail, ...decoded];
       }
       const meta = readRoomMetaSync();
-      if (!meta.exists && !cp && steps.length === 0) return null;
-      const revision = steps.at(-1)?.revision ?? Math.max(cpVer, meta.revision);
+      if (!meta.exists && !cp && decoded.length === 0) return null;
+
+      let document = cloneValue(cp?.document ?? { children: [] });
+      let docRevision = cpVer;
+      let expectedTailRev = cpVer;
+      let effectiveAt = cp?.at ?? 0;
+      let lastDecodedRev: number | undefined;
+      let steps: WireEnvelopeV4[] = [];
+
+      for (const item of decoded) {
+        const itemRev =
+          item.kind === 'legacy-v4'
+            ? item.version
+            : (item.envelope.revision ?? 0);
+        if (itemRev > 0) lastDecodedRev = itemRev;
+
+        if (item.kind === 'legacy-v4') {
+          if (item.version > docRevision) {
+            if (item.version !== expectedTailRev + 1) {
+              throw new TypeError(
+                `Non-contiguous legacy log revision ${item.version}: expected ${expectedTailRev + 1}`
+              );
+            }
+            document = applyV4ChangeJsonToDocument(document, item.change);
+            docRevision = item.version;
+            expectedTailRev = item.version;
+            if (item.at > 0) effectiveAt = item.at;
+          }
+          steps = [];
+          continue;
+        }
+
+        if (itemRev > expectedTailRev) {
+          if (itemRev !== expectedTailRev + 1) {
+            throw new TypeError(
+              `Non-contiguous log revision ${itemRev}: expected ${expectedTailRev + 1}`
+            );
+          }
+          expectedTailRev = itemRev;
+          if (cp !== null && !isEncryptedEnvelope(item.envelope)) {
+            if (item.envelope.steps.length > 0) {
+              document = applyStepsToValue(document, item.envelope.steps);
+            }
+            docRevision = itemRev;
+          }
+          if (item.envelope.timestamp > 0) {
+            effectiveAt = item.envelope.timestamp;
+          }
+        }
+        steps.push(item.envelope);
+      }
+
+      const durableHead =
+        cp !== null || lastDecodedRev !== undefined
+          ? Math.max(cpVer, lastDecodedRev ?? 0)
+          : meta.revision;
+      const revision =
+        cp === null && steps.length > 0 ? docRevision : durableHead;
       return {
-        at: cp?.at ?? steps.at(-1)?.timestamp ?? 0,
-        document: cp?.document ?? { children: [] },
+        at: effectiveAt || steps.at(-1)?.timestamp || 0,
+        document,
         epoch: meta.epoch,
         log: steps,
         revision,
@@ -948,7 +1133,7 @@ export function sqliteStorage(
         ...(meta.schemaIdentityState
           ? { schemaIdentityState: meta.schemaIdentityState }
           : {}),
-        version: revision,
+        version: durableHead,
       };
     });
 

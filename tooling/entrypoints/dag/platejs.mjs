@@ -532,7 +532,7 @@ export const platejsEntrypointDag = {
     'sync/cloudflare': headless(
       directory(
         'sync/cloudflare',
-        ['core', 'sync', 'sync/local', 'sync/server'],
+        ['core', 'migrations', 'sync', 'sync/local', 'sync/server'],
         []
       )
     ),

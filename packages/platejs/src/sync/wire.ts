@@ -38,6 +38,16 @@ const WIRE_STEP_OPTIONS = {
   maxPropDepth: 16,
 } as const;
 
+/** Returns true when `steps` is an array of valid vNext wire steps. */
+export function isValidWireSteps(steps: unknown): steps is readonly Step[] {
+  if (!Array.isArray(steps)) return false;
+  for (let i = 0; i < steps.length; i += 1) {
+    if (!Object.hasOwn(steps, i)) return false;
+    if (validateStep(steps[i], WIRE_STEP_OPTIONS) !== null) return false;
+  }
+  return true;
+}
+
 /** Strictly validates an array of wire steps before server admission or remote apply. */
 export function validateWireSteps(steps: unknown): readonly Step[] {
   if (!Array.isArray(steps)) {

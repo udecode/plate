@@ -1797,6 +1797,7 @@
     "source-hash:partition:sync-cloudflare": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:migrations",
         "source-hash:partition:sync-server",
         "source-hash:tsconfig"
       ],
@@ -4482,7 +4483,6 @@
         "source-hash:partition:media-react",
         "source-hash:partition:meeting-docs",
         "source-hash:partition:mention-react",
-        "source-hash:partition:migrations",
         "source-hash:partition:non-printing-react",
         "source-hash:partition:playbook",
         "source-hash:partition:prompt-editor",
