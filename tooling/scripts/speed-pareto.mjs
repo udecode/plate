@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// node tooling/scripts/check-speed-pareto.mjs [--days 7] [--json] [--record verification.json | --start-campaign]
+// node tooling/scripts/speed-pareto.mjs [--days 7] [--json] [--record verification.json | --start-campaign]
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
