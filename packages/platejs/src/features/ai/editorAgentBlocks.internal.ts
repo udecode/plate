@@ -471,13 +471,20 @@ export const serializeBlocksMarkdown = (
   const hasAuthored = editor.plugin(AuthoredPlugin).installed;
   const needsAuthoredProjection =
     hasAuthored && blocks.some((block) => hasAuthoredMarksInSubtree(block));
-  const result = markdownPlugin.api.serialize({
-    document: buildSerializeDocument(editor, blocks, {
-      includeRecords: needsAuthoredProjection,
-    }),
-    lossPolicy: 'allow',
-    ...(needsAuthoredProjection ? { projection: 'proposed' as const } : {}),
-  });
+  let result: ReturnType<typeof markdownPlugin.api.serialize>;
+  try {
+    result = markdownPlugin.api.serialize({
+      document: buildSerializeDocument(editor, blocks, {
+        includeRecords: needsAuthoredProjection,
+      }),
+      lossPolicy: 'allow',
+      ...(needsAuthoredProjection ? { projection: 'proposed' as const } : {}),
+    });
+  } catch {
+    return {
+      markdown: blocks.map((block) => NodeApi.string(block)).join('\n'),
+    };
+  }
 
   if (!result.ok) {
     return {

@@ -2985,6 +2985,7 @@
       "dependsOn": [
         "source-hash:partition:ai-react",
         "source-hash:partition:ai-workspace",
+        "source-hash:partition:callout",
         "source-hash:partition:date",
         "source-hash:partition:hyperscript",
         "source-hash:partition:ink-react",

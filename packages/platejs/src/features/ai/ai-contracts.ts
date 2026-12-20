@@ -1445,11 +1445,16 @@ function serializeNodesWithEditorMarkdown(
         // Fallback to standalone markdown serializer
       }
     }
-    const result = serializeMarkdown(targetNodes, {
-      lossPolicy: 'allow',
-      projection: 'proposed',
-    });
-    return result.ok ? result.data : '';
+    try {
+      const result = serializeMarkdown(targetNodes, {
+        lossPolicy: 'allow',
+        projection: 'proposed',
+      });
+      if (result.ok) return result.data;
+    } catch {
+      // Malformed blocks must not crash AI context collection.
+    }
+    return getPlainText(targetNodes);
   };
 
   const primary = serializeOne(nodes);
