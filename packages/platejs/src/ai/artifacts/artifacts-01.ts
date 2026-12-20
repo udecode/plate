@@ -413,6 +413,68 @@ function pushSpan(
   spans.push({ kind, text });
 }
 
+function countNonWhitespaceTokens(tokens: readonly string[]): number {
+  let count = 0;
+  for (const token of tokens) {
+    if (/\S/.test(token)) count += 1;
+  }
+  return count;
+}
+
+function countWordsInText(text: string): number {
+  return text.match(/\S+/g)?.length ?? 0;
+}
+
+// Collapse whitespace-only equal bridges between adjacent edits so replaced
+// phrases read as one deleted run followed by one inserted run.
+function coalesceWhitespaceBridges(
+  rawSpans: readonly WordDiffSpan[]
+): Array<{ kind: WordDiffSpan['kind']; text: string }> {
+  const out: Array<{ kind: WordDiffSpan['kind']; text: string }> = [];
+  let delBuf = '';
+  let insBuf = '';
+
+  const flush = () => {
+    if (delBuf.length > 0) {
+      pushSpan(out, 'delete', delBuf);
+      delBuf = '';
+    }
+    if (insBuf.length > 0) {
+      pushSpan(out, 'insert', insBuf);
+      insBuf = '';
+    }
+  };
+
+  for (let index = 0; index < rawSpans.length; index += 1) {
+    const span = rawSpans[index];
+    if (span.kind === 'delete') {
+      delBuf += span.text;
+      continue;
+    }
+    if (span.kind === 'insert') {
+      insBuf += span.text;
+      continue;
+    }
+
+    const hasOpenEdit = delBuf.length > 0 || insBuf.length > 0;
+    const next = rawSpans[index + 1];
+    if (hasOpenEdit && next && next.kind !== 'equal' && !/\S/.test(span.text)) {
+      delBuf += span.text;
+      insBuf += span.text;
+      continue;
+    }
+
+    flush();
+    pushSpan(out, 'equal', span.text);
+  }
+
+  flush();
+  return out;
+}
+
+const REWRITE_COLLAPSE_MIN_CHANGED_WORDS = 3;
+const REWRITE_COLLAPSE_MAX_KEPT_RATIO = 0.4;
+
 /**
  * Deterministic word-level diff bounded by flat `Int32Array` cell count
  * (`m * n <= maxCells`, default 250,000 = <= 1 MB) after common prefix/suffix
@@ -485,28 +547,64 @@ export function diffWords(
       }
     }
 
+    const rawMid: Array<{ kind: WordDiffSpan['kind']; text: string }> = [];
     let i = 0;
     let j = 0;
     while (i < m && j < n) {
       if (aMid[i] === bMid[j]) {
-        pushSpan(spans, 'equal', aMid[i]);
+        pushSpan(rawMid, 'equal', aMid[i]);
         i += 1;
         j += 1;
       } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
-        pushSpan(spans, 'delete', aMid[i]);
+        pushSpan(rawMid, 'delete', aMid[i]);
         i += 1;
       } else {
-        pushSpan(spans, 'insert', bMid[j]);
+        pushSpan(rawMid, 'insert', bMid[j]);
         j += 1;
       }
     }
     while (i < m) {
-      pushSpan(spans, 'delete', aMid[i]);
+      pushSpan(rawMid, 'delete', aMid[i]);
       i += 1;
     }
     while (j < n) {
-      pushSpan(spans, 'insert', bMid[j]);
+      pushSpan(rawMid, 'insert', bMid[j]);
       j += 1;
+    }
+
+    const cleanedMid = coalesceWhitespaceBridges(rawMid);
+    const beforeWords = countNonWhitespaceTokens(beforeTokens);
+    const afterWords = countNonWhitespaceTokens(afterTokens);
+    const prefixWords = countNonWhitespaceTokens(beforeTokens.slice(0, prefix));
+    const suffixWords =
+      suffix > 0
+        ? countNonWhitespaceTokens(
+            beforeTokens.slice(beforeTokens.length - suffix)
+          )
+        : 0;
+    let midKeptWords = 0;
+    for (const span of cleanedMid) {
+      if (span.kind === 'equal') {
+        midKeptWords += countWordsInText(span.text);
+      }
+    }
+    const keptWords = prefixWords + midKeptWords + suffixWords;
+    const deletedWords = beforeWords - keptWords;
+    const insertedWords = afterWords - keptWords;
+    const maxWords = Math.max(beforeWords, afterWords);
+
+    if (
+      deletedWords >= REWRITE_COLLAPSE_MIN_CHANGED_WORDS &&
+      insertedWords >= REWRITE_COLLAPSE_MIN_CHANGED_WORDS &&
+      maxWords > 0 &&
+      keptWords / maxWords < REWRITE_COLLAPSE_MAX_KEPT_RATIO
+    ) {
+      pushSpan(spans, 'delete', aMid.join(''));
+      pushSpan(spans, 'insert', bMid.join(''));
+    } else {
+      for (const span of cleanedMid) {
+        pushSpan(spans, span.kind, span.text);
+      }
     }
   }
 

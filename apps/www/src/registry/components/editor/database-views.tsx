@@ -55,7 +55,8 @@ export const NO_MOTION =
   'data-closed:animate-none! data-open:animate-none! data-[state=closed]:animate-none! data-[state=open]:animate-none!';
 
 /** Bleeds a horizontally scrolling database container to the right viewport edge on narrow screens. */
-export const MOBILE_BLEED_CLASS = 'max-sm:mr-[calc(50%-50vw)]';
+export const MOBILE_BLEED_CLASS =
+  'max-sm:mr-[calc(50%-50vw)] [[data-database-contain]_&]:mr-0';
 
 export type AddRowOptions = {
   afterRowId?: string;
@@ -212,6 +213,16 @@ export function useEditorEdgeBleed(hostRef: RefObject<HTMLDivElement | null>) {
     if (!host || !editorRoot) return undefined;
 
     const update = () => {
+      if (host.closest('[data-database-contain]')) {
+        setBleed((current) =>
+          current.left === 0 && current.right === 0
+            ? current
+            : { left: 0, right: 0 }
+        );
+
+        return;
+      }
+
       const style = window.getComputedStyle(editorRoot);
 
       if (style.direction === 'rtl') {

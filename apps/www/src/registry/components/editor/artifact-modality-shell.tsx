@@ -121,6 +121,7 @@ export type ArtifactModalityShellProps = Readonly<{
   banner?: React.ReactNode;
   children?: React.ReactNode;
   className?: string;
+  containDatabase?: boolean;
   dataSlot: string;
   dataState?: string;
   dataTab?: string;
@@ -149,6 +150,7 @@ export function ArtifactModalityShell({
   banner,
   children,
   className,
+  containDatabase,
   dataSlot,
   dataState,
   dataTab,
@@ -212,6 +214,7 @@ export function ArtifactModalityShell({
         '@container flex h-full min-h-0 min-w-0 flex-col bg-background',
         className
       )}
+      data-database-contain={containDatabase ? '' : undefined}
       data-slot={dataSlot}
       data-state={dataState}
       data-tab={dataTab}

@@ -930,9 +930,23 @@ function spansToProposalHunks(
     openDel = '';
     openIns = '';
   };
-  for (const span of spans) {
+  for (let index = 0; index < spans.length; index += 1) {
+    const span = spans[index];
     const text = typeof span.text === 'string' ? span.text : '';
     if (span.kind === 'equal' || span.kind === 'keep') {
+      const next = spans[index + 1];
+      if (
+        openStart !== null &&
+        next &&
+        next.kind !== 'equal' &&
+        next.kind !== 'keep' &&
+        /^\s+$/.test(text)
+      ) {
+        openDel += text;
+        openIns += text;
+        cursor += text.length;
+        continue;
+      }
       flush();
       cursor += text.length;
     } else if (span.kind === 'delete' || span.kind === 'remove') {

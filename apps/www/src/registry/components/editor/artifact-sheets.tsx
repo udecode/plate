@@ -568,6 +568,7 @@ function SheetsShell({
   return (
     <ArtifactModalityShell
       className={className}
+      containDatabase
       dataSlot="artifact-sheets"
       headerActions={headerActions}
       icon={<TableIcon className="size-4 shrink-0 text-muted-foreground" />}
