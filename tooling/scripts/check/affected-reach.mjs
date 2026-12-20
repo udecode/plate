@@ -191,11 +191,10 @@ const GENERIC_AGENT_BASENAMES = new Set([
   'package.json',
   'tsconfig.json',
 ]);
-// test-suite.mjs imports only usesMockModule from import-graph.mjs, which
-// never reads import-graph-store.mjs or entrypoint dependency edges.
+// test-suite.mjs imports mock-module and storedGraph helpers from
+// import-graph.mjs without reading entrypoint dependency edges.
 const TEST_SUITE_NON_RUNNER_SOURCES = new Set([
   'tooling/entrypoints/entrypoint-dag.mjs',
-  'tooling/scripts/import-graph-store.mjs',
 ]);
 const isTestSuiteNonRunnerSource = (file) =>
   TEST_SUITE_NON_RUNNER_SOURCES.has(file) ||

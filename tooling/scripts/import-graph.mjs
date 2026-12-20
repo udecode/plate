@@ -701,7 +701,50 @@ export const runtimeClosure = (files) =>
     (filename) => parseModule(filename).valueSpecifiers
   );
 
-export const usesMockModule = (file) =>
-  importClosure([file], (filename) => !isTypecheckedSource(filename)).some(
-    (filename) => fs.readFileSync(filename, 'utf-8').includes('mock.module(')
-  );
+export const createMockModuleDetector = ({
+  moduleSpecifiers: specifiersOf = moduleSpecifiers,
+  resolveImport: resolve = resolveImport,
+} = {}) => {
+  const directMockCache = new Map();
+  const knownNoMock = new Set();
+
+  const hasDirectMock = (filename) => {
+    let hit = directMockCache.get(filename);
+    if (hit === undefined) {
+      hit = fs.readFileSync(filename, 'utf-8').includes('mock.module(');
+      directMockCache.set(filename, hit);
+    }
+    return hit;
+  };
+
+  return (file) => {
+    if (knownNoMock.has(file)) return false;
+    const seen = new Set();
+    const pending = [file];
+
+    while (pending.length > 0) {
+      const filename = pending.pop();
+
+      if (seen.has(filename) || knownNoMock.has(filename)) continue;
+      if (hasDirectMock(filename)) return true;
+
+      seen.add(filename);
+      if (isTypecheckedSource(filename)) continue;
+
+      for (const specifier of specifiersOf(filename)) {
+        const resolved = resolve(filename, specifier);
+
+        if (resolved && !seen.has(resolved) && !knownNoMock.has(resolved)) {
+          pending.push(resolved);
+        }
+      }
+    }
+
+    for (const filename of seen) knownNoMock.add(filename);
+    return false;
+  };
+};
+
+const defaultMockModuleDetector = createMockModuleDetector();
+
+export const usesMockModule = (file) => defaultMockModuleDetector(file);

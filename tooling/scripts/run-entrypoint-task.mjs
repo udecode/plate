@@ -16,7 +16,11 @@ import {
   repoRoot,
 } from '../entrypoints/entrypoint-turbo.mjs';
 import { commonDir } from './check-steps.mjs';
-import { usesMockModule } from './import-graph.mjs';
+import {
+  createMockModuleDetector,
+  storedGraph,
+  usesMockModule,
+} from './import-graph.mjs';
 import { runTraced } from './load-trace.mjs';
 import {
   partitionVitestShard,
@@ -314,11 +318,21 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
     });
 
   const queueBunTests = (testFiles) => {
+    const common = commonDir(repoRoot);
+    let detectsMockModule = usesMockModule;
+    let graph = null;
+    if (common && testFiles.length > 0) {
+      graph = storedGraph(path.join(common, 'plate-imports'), repoRoot, {
+        scope: 'mock-module',
+      });
+      detectsMockModule = createMockModuleDetector(graph);
+    }
     const isolatedFiles = orderByWeight(
       testFiles.filter((filename) =>
-        usesMockModule(path.join(packageRoot, filename))
+        detectsMockModule(path.join(packageRoot, filename))
       )
     );
+    graph?.save();
     const sharedFiles = orderByWeight(
       testFiles.filter((filename) => !isolatedFiles.includes(filename))
     );

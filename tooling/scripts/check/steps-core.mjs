@@ -328,7 +328,7 @@ export const steps = [
   },
   {
     name: 'test',
-    cores: 4,
+    cores: 6,
     holds: ['apps/www/.source'],
     private: true,
     run: 'pnpm test:fast',
