@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.102
+
+### Patch Changes
+
+- [`1a4861c`](https://github.com/udecode/plate/commit/1a4861c7a2644549fbd0842bffeae7d14f3d42e4) by [@zbeyens](https://github.com/zbeyens) – Apply the first formatted paste synchronously when an editor mounts. DOM hosts can opt into measured virtualization, highlights, peer selection tracking, and drag handling through mount options.
+
 ## 54.0.0-beta.101
 
 ### Patch Changes
