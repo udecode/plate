@@ -114,6 +114,8 @@ export {
 
 export { reviveEditorView };
 
+const LIST_AWARE_HTML_KEY = Symbol.for('platejs.vnext.listAwareHtml');
+
 function findMatchingBlockIndex(
   target: Descendant | undefined,
   list: readonly Descendant[],
@@ -2998,6 +3000,12 @@ export function createCoreEditorView(
     return cached;
   };
 
+  let cachedViewHtml: {
+    readonly merged: Record<PropertyKey, unknown>;
+    readonly root: object;
+    readonly view: object;
+  } | null = null;
+
   const surface: EditorSurfaceRuntime = {
     allowReadOnlyLensTx: anyReadOnlyLens,
     getDocValue: () => {
@@ -3053,6 +3061,32 @@ export function createCoreEditorView(
         if (entry) {
           const resolved = getOrResolveViewPlugin(key, entry.handle);
           if (resolved?.access.api && typeof resolved.access.api === 'object') {
+            if (key === 'html') {
+              const rootHtml = Object.getOwnPropertyDescriptor(
+                rootEditor.api,
+                'html'
+              )?.value as Record<PropertyKey, unknown> | undefined;
+              if (rootHtml?.[LIST_AWARE_HTML_KEY]) {
+                const viewHtml = resolved.access.api as Record<string, unknown>;
+                if (
+                  cachedViewHtml?.root !== rootHtml ||
+                  cachedViewHtml.view !== viewHtml
+                ) {
+                  cachedViewHtml = {
+                    merged: {
+                      ...rootHtml,
+                      [LIST_AWARE_HTML_KEY]: true,
+                      ...(typeof viewHtml.serialize === 'function'
+                        ? { serialize: viewHtml.serialize }
+                        : {}),
+                    },
+                    root: rootHtml,
+                    view: viewHtml,
+                  };
+                }
+                return wrapGuardedObject(cachedViewHtml.merged);
+              }
+            }
             return wrapGuardedObject(
               resolved.access.api as Record<string, unknown>
             );
