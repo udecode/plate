@@ -16,6 +16,6 @@ Read `node_modules/platejs/dist/docs/unit-testing.md` and `node_modules/platejs/
 ## Pro and Business verification
 
 - **Pro (`@plate-pro/playwright-suite`):** 16 copy-owned cross-browser Playwright suites via `npx shadcn@latest add @plate-pro/playwright-suite` (`https://beta.platejs.org/docs/pro/slices/playwright-suite`).
-- **Business (`plate verify` CI):** fuzzing and security probes (34 available security checks across 4 packs; 6 `--suite` values: `editor`, `sync-security`, `ai-sandbox`, `records-security`, `browser-editor`, `browser-ime`) with zero customer PII:
+- **Business (`plate verify` CI):** fuzzing and security probes (34 available security checks across 4 packs; 6 CLI suites: `editor`, `sync-security`, `ai-sandbox`, `records-security`, `browser-editor`, `browser-ime`) with zero customer PII:
   - CLI: `PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto` (`--list-suites`, `--format sarif`, `--baseline`, `--replay`).
   - GitHub Actions: `udecode/plate-verify-action@v1` with `PLATE_VERIFY_KEY` (`https://beta.platejs.org/docs/business`, `https://beta.platejs.org/pricing.md`).
