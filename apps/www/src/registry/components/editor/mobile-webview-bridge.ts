@@ -28,10 +28,21 @@ export type MobileEditorStateSnapshot = {
   selection: Range | null;
 };
 
+export type MobileDocumentChangeJson = Readonly<{
+  records?: Readonly<Record<string, unknown>>;
+  steps?: readonly unknown[];
+  version: 4;
+}>;
+
 export type MobileEditorToHostMessage =
   | { type: 'ready' }
   | ({ type: 'state' } & MobileEditorStateSnapshot)
-  | { type: 'change'; value: Value }
+  | {
+      change?: MobileDocumentChangeJson;
+      remote?: boolean;
+      type: 'change';
+      value: Value;
+    }
   | { error?: string; id: string; ok: boolean; type: 'result' };
 
 export type MobileBridgeCommandHandler = (
@@ -63,7 +74,10 @@ export type MobileBridgeHostOptions = {
   authToken?: string;
   initialInsetBottom?: number;
   initialValue: Value;
-  onChange?: (value: Value) => void;
+  onChange?: (
+    value: Value,
+    meta?: Readonly<{ change?: MobileDocumentChangeJson; remote?: boolean }>
+  ) => void;
   onReady?: () => void;
   onState?: (state: MobileEditorStateSnapshot) => void;
   readOnly?: boolean;
@@ -160,6 +174,23 @@ const parseRange = (value: unknown): Range | null => {
   return anchor && focus ? { anchor, focus } : null;
 };
 
+const parseDocumentChangeJson = (
+  value: unknown
+): MobileDocumentChangeJson | undefined => {
+  if (!isRecord(value) || value.version !== 4) return undefined;
+  if (value.steps !== undefined && !Array.isArray(value.steps)) {
+    return undefined;
+  }
+  if (value.records !== undefined && !isRecord(value.records)) {
+    return undefined;
+  }
+  return {
+    ...(value.records !== undefined ? { records: value.records } : {}),
+    ...(value.steps !== undefined ? { steps: value.steps } : {}),
+    version: 4,
+  };
+};
+
 export const parseMobileEditorMessage = (
   raw: unknown
 ): MobileEditorToHostMessage | null => {
@@ -167,7 +198,13 @@ export const parseMobileEditorMessage = (
   if (!data || typeof data.type !== 'string') return null;
   if (data.type === 'ready') return { type: 'ready' };
   if (data.type === 'change' && Array.isArray(data.value)) {
-    return { type: 'change', value: data.value as Value };
+    const change = parseDocumentChangeJson(data.change);
+    return {
+      ...(change ? { change } : {}),
+      ...(data.remote === true ? { remote: true } : {}),
+      type: 'change',
+      value: data.value as Value,
+    };
   }
   if (
     data.type === 'result' &&
@@ -452,9 +489,19 @@ export function attachEditorMobileBridge(
 
   const onMessageEvent = (event: Event) =>
     receive((event as MessageEvent).data);
-  const unsubscribeCommit = editor.subscribeCommit(({ changed }) => {
-    if (!suppressChange && changed.hasAny('document')) {
-      post({ type: 'change', value: editor.read.children() });
+  const unsubscribeCommit = editor.subscribeCommit((commit) => {
+    if (!suppressChange && commit.changed.hasAny('document')) {
+      const remote = commit.meta?.origin === 'sync:remote';
+      const serialized =
+        !remote && !commit.changes.empty
+          ? parseDocumentChangeJson(commit.changes.toJSON())
+          : undefined;
+      post({
+        ...(serialized ? { change: serialized } : {}),
+        ...(remote ? { remote: true } : {}),
+        type: 'change',
+        value: editor.read.children(),
+      });
     }
     scheduleState();
   });
@@ -534,7 +581,10 @@ export function createMobileBridgeHostController(
       }
       if (message.type === 'change') {
         lastContent = structuredClone(message.value);
-        options.onChange?.(lastContent);
+        options.onChange?.(lastContent, {
+          ...(message.change ? { change: message.change } : {}),
+          ...(message.remote ? { remote: true } : {}),
+        });
         return message;
       }
       if (message.type === 'state') {
