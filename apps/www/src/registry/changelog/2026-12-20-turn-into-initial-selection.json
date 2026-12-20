@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-20-turn-into-initial-selection",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-20-turn-into-initial-selection.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-20",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Select document start when opening TurnIntoToolbarButton before editor focus so block conversion items stay enabled",
+  "targets": [
+    {
+      "name": "turn-into-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-20-turn-into-toolbar-select-document-start-when-7ef1f1b0",
+      "kind": "fix",
+      "summary": "Select document start when opening TurnIntoToolbarButton before editor focus so block conversion items stay enabled",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["turn-into-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-20",
+          "entry": "2026-12-20-turn-into-initial-selection",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -676,7 +676,13 @@ export function TurnIntoToolbarButton({
       open={open}
       onOpenChange={(next) => {
         if (next && !readOnly && !editor.read.selection()) {
-          editor.api.dom.focus();
+          const start = editor.read.points.start([]);
+
+          if (start) {
+            editor.update({ history: 'skip' }).selection.set(start);
+          }
+
+          editor.api.dom.focus({ preventScroll: true });
         }
         setOpen(next);
       }}
