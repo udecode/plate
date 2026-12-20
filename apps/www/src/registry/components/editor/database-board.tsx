@@ -263,7 +263,13 @@ export function DatabaseBoard({
     () => new Set(view.config.hiddenProperties),
     [view.config.hiddenProperties]
   );
-  const columns = useMemo(() => groupRows(rows, groupBy), [rows, groupBy]);
+  const columns = useMemo(() => {
+    const grouped = groupRows(rows, groupBy);
+    if (grouped.length <= 1) return grouped;
+    return grouped.filter(
+      (column) => column.option !== null || column.rows.length > 0
+    );
+  }, [rows, groupBy]);
   const boardHostRef = useRef<HTMLDivElement>(null);
   const edgeBleed = useEditorEdgeBleed(boardHostRef);
   const {

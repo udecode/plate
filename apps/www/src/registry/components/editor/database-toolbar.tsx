@@ -247,8 +247,16 @@ function ViewMenuPopover({
       <FloatingPopoverAnchor element={anchorEl} />
       <FloatingPopoverContent
         align="start"
-        className="max-h-[min(36rem,75vh)] w-72 space-y-2 overflow-y-auto p-2 text-sm"
+        className="max-h-[min(36rem,calc(100dvh-var(--editor-mobile-inset-bottom,0px)-7rem))] w-72 space-y-2 overflow-y-auto p-2 text-sm"
         onKeyDown={stopNonEscapeKeys}
+        onInitialFocus={(event) => {
+          if (
+            typeof window !== 'undefined' &&
+            window.matchMedia?.('(pointer: coarse)').matches
+          ) {
+            event.preventDefault();
+          }
+        }}
       >
         <input
           aria-label="View name"

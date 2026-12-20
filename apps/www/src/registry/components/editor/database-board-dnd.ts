@@ -13,6 +13,8 @@ import {
 import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
 
 const DRAG_DISTANCE = 4;
+const TOUCH_HOLD_MS = 220;
+const TOUCH_HOLD_SLOP = 8;
 const COLUMN_HIT_SLOP = 6;
 const BOARD_VERTICAL_SLOP_TOP = 40;
 const BOARD_VERTICAL_SLOP_BOTTOM = 80;
@@ -231,10 +233,11 @@ export function useCardDrag(
     rowId: string,
     sourceColumnKey: string
   ) => {
+    const isTouch = event.pointerType === 'touch';
+
     if (
-      event.button !== 0 ||
+      (!isTouch && event.button !== 0) ||
       !event.isPrimary ||
-      event.pointerType === 'touch' ||
       active.current ||
       (event.target as Element).closest(
         'a[href], input, textarea, [data-no-drag], [data-editing]'
@@ -245,7 +248,9 @@ export function useCardDrag(
 
     const cardRect = event.currentTarget.getBoundingClientRect();
 
-    event.preventDefault();
+    if (!isTouch) {
+      event.preventDefault();
+    }
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -262,16 +267,30 @@ export function useCardDrag(
     let moved = false;
     let target: BoardDropTarget | null = null;
     let scrollFrame = 0;
+    let holdTimer: ReturnType<typeof setTimeout> | null = null;
     let prevCursor = '';
+    let prevTouchAction = '';
     let cursorApplied = false;
+    let touchActionApplied = false;
 
     active.current = controller;
 
-    const restoreCursor = () => {
-      if (!cursorApplied) return;
+    const clearHoldTimer = () => {
+      if (!holdTimer) return;
 
-      ownerDoc.documentElement.style.cursor = prevCursor;
-      cursorApplied = false;
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    };
+
+    const restoreCursor = () => {
+      if (cursorApplied) {
+        ownerDoc.documentElement.style.cursor = prevCursor;
+        cursorApplied = false;
+      }
+      if (touchActionApplied) {
+        ownerDoc.documentElement.style.touchAction = prevTouchAction;
+        touchActionApplied = false;
+      }
     };
 
     const stopScroll = () => {
@@ -284,6 +303,7 @@ export function useCardDrag(
     signal.addEventListener(
       'abort',
       () => {
+        clearHoldTimer();
         stopScroll();
         restoreCursor();
       },
@@ -366,6 +386,55 @@ export function useCardDrag(
       }
     };
 
+    const engageDrag = () => {
+      if (moved || signal.aborted) return;
+
+      clearHoldTimer();
+      moved = true;
+      if (
+        ownerDoc.activeElement instanceof HTMLElement &&
+        root.current?.contains(ownerDoc.activeElement)
+      ) {
+        ownerDoc.activeElement.blur();
+      }
+      if (isTouch) {
+        prevTouchAction = ownerDoc.documentElement.style.touchAction;
+        ownerDoc.documentElement.style.touchAction = 'none';
+        touchActionApplied = true;
+      } else {
+        prevCursor = ownerDoc.documentElement.style.cursor;
+        ownerDoc.documentElement.style.cursor = 'grabbing';
+        cursorApplied = true;
+      }
+
+      const container = root.current;
+
+      target = container
+        ? resolveBoardDropTarget({
+            canReorder: canReorderRef.current,
+            columns: measureBoardColumns(container),
+            dragRowId: rowId,
+            point,
+            sourceColumnKey,
+          })
+        : null;
+
+      startTransition(() => {
+        setDrag({
+          offsetX,
+          offsetY,
+          portalContainer,
+          rowId,
+          sourceColumnKey,
+          target,
+          width,
+          x: point.x,
+          y: point.y,
+        });
+      });
+      if (!scrollFrame) scrollFrame = requestAnimationFrame(tickAutoScroll);
+    };
+
     const stop = (drop: boolean) => {
       const finalTarget = target;
       const didMove = moved;
@@ -391,6 +460,19 @@ export function useCardDrag(
       }
     };
 
+    if (isTouch) {
+      holdTimer = setTimeout(engageDrag, TOUCH_HOLD_MS);
+      window.addEventListener(
+        'touchmove',
+        (touchEvent) => {
+          if (moved && touchEvent.cancelable) {
+            touchEvent.preventDefault();
+          }
+        },
+        { passive: false, signal }
+      );
+    }
+
     window.addEventListener(
       'pointermove',
       (next) => {
@@ -402,46 +484,18 @@ export function useCardDrag(
           positionPreview();
           aim();
           if (!scrollFrame) scrollFrame = requestAnimationFrame(tickAutoScroll);
+        } else if (isTouch) {
+          if (
+            Math.hypot(point.x - origin.x, point.y - origin.y) >=
+            TOUCH_HOLD_SLOP
+          ) {
+            // Finger moved before hold completed — yield cleanly to native scroll.
+            stop(false);
+          }
         } else if (
           Math.hypot(point.x - origin.x, point.y - origin.y) >= DRAG_DISTANCE
         ) {
-          moved = true;
-          if (
-            ownerDoc.activeElement instanceof HTMLElement &&
-            root.current?.contains(ownerDoc.activeElement)
-          ) {
-            ownerDoc.activeElement.blur();
-          }
-          prevCursor = ownerDoc.documentElement.style.cursor;
-          ownerDoc.documentElement.style.cursor = 'grabbing';
-          cursorApplied = true;
-
-          const container = root.current;
-
-          target = container
-            ? resolveBoardDropTarget({
-                canReorder: canReorderRef.current,
-                columns: measureBoardColumns(container),
-                dragRowId: rowId,
-                point,
-                sourceColumnKey,
-              })
-            : null;
-
-          startTransition(() => {
-            setDrag({
-              offsetX,
-              offsetY,
-              portalContainer,
-              rowId,
-              sourceColumnKey,
-              target,
-              width,
-              x: point.x,
-              y: point.y,
-            });
-          });
-          if (!scrollFrame) scrollFrame = requestAnimationFrame(tickAutoScroll);
+          engageDrag();
         }
       },
       { signal }

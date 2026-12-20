@@ -29,6 +29,26 @@ import { observeResize } from '@/registry/lib/resize-observer';
 
 export const VISUAL_VIEWPORT_PADDING_PX = 16;
 
+export function readEditorMobileInsetBottom(
+  doc: Document | null | undefined
+): number {
+  const view = doc?.defaultView;
+  const root = doc?.documentElement;
+
+  if (!view || !root) return 0;
+
+  const raw = view
+    .getComputedStyle(root)
+    .getPropertyValue('--editor-mobile-inset-bottom')
+    .trim();
+
+  if (!raw) return 0;
+
+  const parsed = Number.parseFloat(raw);
+
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 export function visualViewportClampMiddleware({
   enabled = true,
   padding = VISUAL_VIEWPORT_PADDING_PX,
@@ -43,13 +63,19 @@ export function visualViewportClampMiddleware({
       }
 
       const doc = state.elements.floating.ownerDocument;
+      const mobileInsetBottom = readEditorMobileInsetBottom(doc);
 
-      if (!softKeyboardUp(doc)) {
+      if (!softKeyboardUp(doc) && mobileInsetBottom <= 0) {
         return { data: { clampedDeltaY: 0 } };
       }
 
       const overflow = await detectOverflow(state, {
-        padding,
+        padding: {
+          bottom: padding + mobileInsetBottom,
+          left: padding,
+          right: padding,
+          top: padding,
+        },
         rootBoundary: 'viewport',
       });
       let nextY = state.y;
@@ -390,7 +416,13 @@ export function useFloatingRect(
         size({
           apply: ({ availableHeight, elements }) => {
             const doc = elements.floating.ownerDocument;
-            const viewportHeight = doc.defaultView?.visualViewport?.height;
+            const mobileInsetBottom = readEditorMobileInsetBottom(doc);
+            const rawViewportHeight =
+              doc.defaultView?.visualViewport?.height ??
+              doc.defaultView?.innerHeight;
+            const viewportHeight = rawViewportHeight
+              ? Math.max(0, rawViewportHeight - mobileInsetBottom)
+              : 0;
             const visualMax = viewportHeight
               ? Math.max(
                   0,
@@ -398,7 +430,7 @@ export function useFloatingRect(
                 )
               : 0;
             const resolvedHeight =
-              visualMax > 0 && softKeyboardUp(doc)
+              visualMax > 0 && (softKeyboardUp(doc) || mobileInsetBottom > 0)
                 ? availableHeight > 0
                   ? Math.min(availableHeight, visualMax)
                   : visualMax

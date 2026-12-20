@@ -1,0 +1,15 @@
+---
+id: 2026-12-20-mobile-database-board-and-combobox-inset
+date: 2026-12-20
+status: draft
+kind: fix
+summary: 'Enable touch drag-and-drop on database boards and mobile keyboard inset clamping'
+change: { 'type': 'source', 'date': '2026-12-20', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-20-database-enable-touch-drag-drop-4ba91e7e","kind":"fix","migrationNotes":[]} -->
+
+- **`database-kit`**: Enable touch long-press drag-and-drop on board cards, hide empty ungrouped columns when active groups exist, and prevent coarse-pointer autofocus and keyboard clipping in view settings popovers.
+- **`inline-combobox`**, **`use-floating-rect`**: Subtract `--editor-mobile-inset-bottom` in `visualViewportClampMiddleware` and combobox sizing so popovers clear docked mobile keyboards and toolbars.

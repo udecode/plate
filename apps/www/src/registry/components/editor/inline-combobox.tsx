@@ -37,6 +37,7 @@ import {
   watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
 import {
+  readEditorMobileInsetBottom,
   VISUAL_VIEWPORT_PADDING_PX,
   visualViewportClampMiddleware,
 } from '@/registry/hooks/use-floating-rect';
@@ -1032,7 +1033,13 @@ const InlineComboboxContent = ({
       size({
         apply({ availableHeight, elements }) {
           const doc = elements.floating.ownerDocument;
-          const viewportHeight = doc.defaultView?.visualViewport?.height;
+          const mobileInsetBottom = readEditorMobileInsetBottom(doc);
+          const rawViewportHeight =
+            doc.defaultView?.visualViewport?.height ??
+            doc.defaultView?.innerHeight;
+          const viewportHeight = rawViewportHeight
+            ? Math.max(0, rawViewportHeight - mobileInsetBottom)
+            : 0;
           const visualMax = viewportHeight
             ? Math.max(
                 120,
@@ -1040,7 +1047,7 @@ const InlineComboboxContent = ({
               )
             : 0;
           const resolvedHeight =
-            visualMax > 0 && softKeyboardUp(doc)
+            visualMax > 0 && (softKeyboardUp(doc) || mobileInsetBottom > 0)
               ? availableHeight > 0
                 ? Math.min(availableHeight, visualMax)
                 : visualMax
