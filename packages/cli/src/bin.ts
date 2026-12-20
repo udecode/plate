@@ -10,7 +10,7 @@ import { registerCodemodCommand } from './codemod';
 import { registerDepsCommand } from './deps';
 import { registerSkillsCommand } from './skills';
 import { registerSyncCommand } from './sync';
-import { runVerifyPassthrough } from './verify';
+import { formatVerifyHelp, runVerifyPassthrough } from './verify';
 
 const DEFAULT_ENTRY = 'src/editor.ts';
 const packageJson = createRequire(import.meta.url)('../package.json') as {
@@ -34,7 +34,7 @@ const program = new Command()
   .name('plate')
   .version(packageJson.version)
   .description(
-    'Generate exact Plate editor schema contracts, migrations, codemods, and dependency updates.'
+    'Plate CLI for codemods, three-way UI sync, skills sync, security CI, dependency updates, document migrations, and optional schema contracts.'
   );
 
 registerDepsCommand(program);
@@ -42,13 +42,15 @@ registerCodemodCommand(program);
 registerSyncCommand(program);
 registerSkillsCommand(program);
 
-program
+const verifyCommand = program
   .command('verify')
   .description(
-    'Forward all arguments verbatim to plate-verify, bootstrapping the signed release bundle when PLATE_VERIFY_KEY is set.'
+    'Run Plate Business security and fuzzing suites via plate-verify (34 checks across 6 suites).'
   )
   .allowUnknownOption(true)
   .argument('[args...]', 'arguments forwarded to plate-verify');
+
+verifyCommand.helpInformation = () => formatVerifyHelp();
 
 program
   .command('generate')

@@ -35,6 +35,14 @@ export type Pass1Result = Readonly<{
   plateRootComponents: ReadonlySet<string>;
 }>;
 
+const LEGACY_UDECODE_MIGRATION_HINT =
+  'Pre-v49 `@udecode/plate*` packages are not auto-rewritten by `v53-to-v54`. Migrate `@udecode/plate*` packages to `platejs` v54 (see https://beta.platejs.org/docs/migration-v54).';
+
+const isLegacyUdecodePlateSpecifier = (specifier: string): boolean =>
+  specifier === '@udecode/plate' ||
+  specifier.startsWith('@udecode/plate/') ||
+  specifier.startsWith('@udecode/plate-');
+
 const getScopedPackageName = (specifier: string): string | null => {
   if (!specifier.startsWith('@platejs/')) return null;
   const parts = specifier.split('/');
@@ -169,6 +177,28 @@ export const runPass1 = (
       );
       const specifiers = (stmt.specifiers as AstNode[]) ?? [];
       const declKind = stmt.importKind === 'type' ? 'type' : 'value';
+
+      if (isLegacyUdecodePlateSpecifier(mod)) {
+        diagnostics.push(
+          makeDiagnostic(
+            filePath,
+            stmt,
+            'manual',
+            'v53-legacy-udecode-package',
+            `Legacy "@udecode/plate*" import "${mod}" requires manual migration to platejs v54.`,
+            LEGACY_UDECODE_MIGRATION_HINT
+          )
+        );
+        const todo = buildTodoCommentEdit(
+          source,
+          getNodeStart(stmt),
+          false,
+          'v53-legacy-udecode-package',
+          `${mod}: ${LEGACY_UDECODE_MIGRATION_HINT}`
+        );
+        if (todo) todoInsertions.push(todo);
+        continue;
+      }
 
       const isLegacy = isLegacyScopedSpecifier(mod);
       const isPlateDirect =
@@ -375,9 +405,55 @@ export const runPass1 = (
       continue;
     }
 
+    if (stmt.type === 'ExportAllDeclaration' && isAstNode(stmt.source)) {
+      const mod = String(stmt.source.value);
+      if (isLegacyUdecodePlateSpecifier(mod)) {
+        diagnostics.push(
+          makeDiagnostic(
+            filePath,
+            stmt,
+            'manual',
+            'v53-legacy-udecode-package',
+            `Legacy "@udecode/plate*" re-export from "${mod}" requires manual migration to platejs v54.`,
+            LEGACY_UDECODE_MIGRATION_HINT
+          )
+        );
+        const todo = buildTodoCommentEdit(
+          source,
+          getNodeStart(stmt),
+          false,
+          'v53-legacy-udecode-package',
+          `${mod}: ${LEGACY_UDECODE_MIGRATION_HINT}`
+        );
+        if (todo) todoInsertions.push(todo);
+      }
+      continue;
+    }
+
     if (stmt.type === 'ExportNamedDeclaration' && isAstNode(stmt.source)) {
       const sourceNode = stmt.source;
       const mod = String(sourceNode.value);
+      if (isLegacyUdecodePlateSpecifier(mod)) {
+        diagnostics.push(
+          makeDiagnostic(
+            filePath,
+            stmt,
+            'manual',
+            'v53-legacy-udecode-package',
+            `Legacy "@udecode/plate*" re-export from "${mod}" requires manual migration to platejs v54.`,
+            LEGACY_UDECODE_MIGRATION_HINT
+          )
+        );
+        const todo = buildTodoCommentEdit(
+          source,
+          getNodeStart(stmt),
+          false,
+          'v53-legacy-udecode-package',
+          `${mod}: ${LEGACY_UDECODE_MIGRATION_HINT}`
+        );
+        if (todo) todoInsertions.push(todo);
+        continue;
+      }
       if (!isLegacyScopedSpecifier(mod)) continue;
 
       const quote = detectQuote(

@@ -12,21 +12,21 @@ Plate
 
 ## Starters & Templates
 
-Start a new project with the shadcn CLI or customize one at [platejs.org/create](https://platejs.org/create):
+Start a new project with the shadcn CLI or customize one at [beta.platejs.org/create](https://beta.platejs.org/create):
 
 ```bash
-npx shadcn@latest create @plate/editor-markdown --preset b0 --base ui-sdk
+npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-markdown.json --preset b0 --base ui-sdk
 ```
 
 | Option | Plate | Plugins | AI | Backend |
 | --- | --- | --- | --- | --- |
-| [Plate Space, Paper & Agent (Pro)](https://platejs.org/pricing) | ✅ | ✅ | ✅ | ✅ |
-| [AI editor starter (`@plate/editor-ai`)](https://platejs.org/create?editor=editor-ai) | ✅ | ✅ | ✅ |  |
-| [MIT editor starters (`/create`)](https://platejs.org/create) | ✅ | ✅ |  |  |
+| [Plate Space, Paper & Agent (Pro)](https://beta.platejs.org/pricing) | ✅ | ✅ | ✅ | ✅ |
+| [AI editor starter (`@plate/editor-ai`)](https://beta.platejs.org/create?editor=editor-ai) | ✅ | ✅ | ✅ |  |
+| [MIT editor starters (`/create`)](https://beta.platejs.org/create) | ✅ | ✅ |  |  |
 
 ## Documentation
 
-You can learn more about Plate by checking out our [documentation](https://platejs.org/docs).
+You can learn more about Plate by checking out our [documentation](https://beta.platejs.org/docs).
 
 ## Versions
 
@@ -38,7 +38,7 @@ New work ships in `platejs@beta`, documented at [beta.platejs.org](https://beta.
 
 Found a bug or want a feature? File an issue with a reproduction, or open a **Draft PR into `next`** as intake for the team's test harness, as the [contributing guide](CONTRIBUTING.md) explains.
 
-Using a coding agent? Install our public skills (`npx skills add udecode/plate`) or read [skills/plate/SKILL.md](skills/plate/SKILL.md) and [skills/plate-contribute/SKILL.md](skills/plate-contribute/SKILL.md).
+Using a coding agent? Install our public skills (`npx skills add https://beta.platejs.org`) or read [skills/plate/SKILL.md](skills/plate/SKILL.md) and [skills/plate-contribute/SKILL.md](skills/plate-contribute/SKILL.md).
 
 ### Contributors
 
@@ -58,4 +58,4 @@ Need more help? Join us on [Discord](https://discord.gg/mAZRuBzGM3). We're alway
 
 Open-source Plate packages, copied UI kits, and public skills in this repository are licensed under the [MIT License](LICENSE).
 
-Commercial templates, `@plate-pro/*` modules, `@plate-business/*` security modules, and `plate verify` CI are licensed by **UDECODE SRL** under the [Commercial License](https://platejs.org/docs/license) and [Terms of Service](https://platejs.org/terms). See our [Privacy Policy](https://platejs.org/privacy) and [Security](https://platejs.org/security) pages.
+Commercial templates, `@plate-pro/*` modules, `@plate-business/*` security modules, and `plate verify` CI are licensed by **UDECODE SRL** under the [Commercial License](https://beta.platejs.org/docs/license) and [Terms of Service](https://beta.platejs.org/terms). See our [Privacy Policy](https://beta.platejs.org/privacy) and [Security](https://beta.platejs.org/security) pages.

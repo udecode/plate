@@ -365,7 +365,14 @@ export function summarizeDescription(
 
   if (firstSentence.length <= maxLength) return firstSentence;
 
-  return `${firstSentence.slice(0, maxLength - 3).trimEnd()}...`;
+  const clipped = firstSentence.slice(0, maxLength - 3).trimEnd();
+  const lastSpace = clipped.lastIndexOf(' ');
+  const clean =
+    lastSpace > Math.floor((maxLength - 3) * 0.6)
+      ? clipped.slice(0, lastSpace).replace(/[,;:\s]+$/, '')
+      : clipped;
+
+  return `${clean}...`;
 }
 
 export function formatDocsIndexAnnotation(
@@ -383,7 +390,7 @@ export function formatDocsIndexAnnotation(
   const cleanSlug = slug.replace(/^\/+|\/+$/g, '');
   if (!cleanSlug) return '';
 
-  const parts: string[] = [];
+  const hints: string[] = [];
 
   if (packageName === 'platejs') {
     const candidates = DOCS_SUBPATH_OVERRIDES[cleanSlug] ?? [
@@ -392,10 +399,8 @@ export function formatDocsIndexAnnotation(
     ];
     const matched = candidates.filter((entry) => entrypoints.has(entry));
 
-    if (matched.length > 0) {
-      parts.push(
-        `Import from ${matched.map((entry) => `\`${entry}\``).join(' / ')}.`
-      );
+    for (const entry of matched) {
+      hints.push(`\`${entry}\``);
     }
 
     if (registryNames) {
@@ -416,12 +421,12 @@ export function formatDocsIndexAnnotation(
       }
 
       if (uiName) {
-        parts.push(`Install UI: \`npx shadcn@latest add @plate/${uiName}\`.`);
+        hints.push(`\`@plate/${uiName}\``);
       }
     }
   } else if (entrypoints.has(`${packageName}/${cleanSlug}`)) {
-    parts.push(`Import from \`${packageName}/${cleanSlug}\`.`);
+    hints.push(`\`${packageName}/${cleanSlug}\``);
   }
 
-  return parts.join(' ');
+  return hints.length > 0 ? `(${hints.join(', ')})` : '';
 }

@@ -68,6 +68,8 @@ export function resolveReleaseChannel(root = DEFAULT_ROOT) {
 }
 
 const BUYER_SINGLE_FILES = [
+  'README.md',
+  'packages/cli/README.md',
   'apps/www/src/lib/pricing.ts',
   'apps/www/src/app/(app)/account/account-catalog.ts',
   'apps/www/src/app/(app)/account/account-catalog-pro.ts',
@@ -205,7 +207,11 @@ export function checkBuyerReleaseChannel(root = DEFAULT_ROOT) {
         }
       }
 
-      if (rel.startsWith('content/docs/') && !rel.endsWith('.cn.mdx')) {
+      if (
+        (rel.startsWith('content/docs/') && !rel.endsWith('.cn.mdx')) ||
+        rel === 'README.md' ||
+        rel === 'packages/cli/README.md'
+      ) {
         for (const match of line.matchAll(SHADCN_CREATE_BARE_PLATE_RE)) {
           errors.push(
             `${rel}:${i + 1}: \`shadcn create ${match[1]}\` resolves to v53 on platejs.org while active release channel is "${active.channel}" (pass a "${active.siteOrigin}/r/..." item URL instead).`

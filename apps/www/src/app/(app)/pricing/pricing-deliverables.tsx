@@ -357,7 +357,7 @@ const COPY = {
         },
         {
           body: 'Clone Space, Paper, or Plate Agent, or install any @plate-pro/* pack straight into your repo with the shadcn CLI.',
-          chip: 'npx shadcn add @plate-pro/doc-share',
+          chip: 'npx shadcn@latest add @plate-pro/doc-share',
           title: 'Clone templates or add packs',
         },
         {

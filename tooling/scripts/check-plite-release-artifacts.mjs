@@ -37,6 +37,11 @@ import {
 } from './release-artifacts/peer-proofs.mjs';
 import {
   auditPackedReadme,
+  auditPackedSkillBudgets,
+  MAX_PACKED_LLMS_TXT_BYTES,
+  MAX_SKILL_ENTRY_BYTES,
+  MAX_SKILL_REFERENCE_BYTES,
+  MAX_SKILL_TOTAL_BYTES,
   MIN_PACKED_README_BYTES,
 } from './release-artifacts/readme-docs-audit.mjs';
 import {
@@ -70,6 +75,10 @@ import {
 } from './release-artifacts/specifiers.mjs';
 
 export {
+  MAX_PACKED_LLMS_TXT_BYTES,
+  MAX_SKILL_ENTRY_BYTES,
+  MAX_SKILL_REFERENCE_BYTES,
+  MAX_SKILL_TOTAL_BYTES,
   MIN_PACKED_README_BYTES,
   PLATE_DOM_EXPORTS,
   PLATE_FACADE_DIFFS,
@@ -77,6 +86,7 @@ export {
   auditInstalledPackage,
   auditPackedPackage,
   auditPackedReadme,
+  auditPackedSkillBudgets,
   collectExternalImports,
   collectPublicExportOptionalPeers,
   createConsumerSources,

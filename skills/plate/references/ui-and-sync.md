@@ -1,44 +1,41 @@
 # Plate UI kits and registry sync
 
-Plate UI components and feature kits live in your app's source tree, installed through the shadcn CLI.
+Plate UI kits live as copied app source via shadcn CLI. Docs: `node_modules/platejs/dist/docs/installation/plate-ui.md`, `toolbar.md`, `components/toolbar-buttons.md`.
 
-## Installing kits and components
+## Installing copied UI
 
-1. Prefer installing an existing kit over rewriting editor chrome from scratch:
+| Registry | Command & setup |
+| --- | --- |
+| **MIT (`@plate/*`)** | Set `"@plate": "https://beta.platejs.org/r/{style}/{name}.json"` in `components.json`; run `npx shadcn@latest add @plate/editor-markdown` or `@plate/basic-nodes @plate/table`. |
+| **Static SSR** | Add `-static` items (`@plate/table-static`, `@plate/media-static`, `@plate/database-static`) for zero-JS RSC output. |
+| **Pro & Business** | Set `PLATE_API_KEY` headers and add `@plate-pro/<name>` or `@plate-business/<name>` ([pricing.md](pricing.md)). |
+
+- **Discover via `shadcn mcp`:** use `npx shadcn@latest mcp` to search items, inspect source, and check deps before installing.
+- **Component docs:** read `dist/docs/<plugin>.md` or fetch `https://beta.platejs.org/docs/components/<name>.md`.
+
+## Syncing copied UI (`plate sync`)
+
+1. Fetch `/registry/changelog/index.json` or `/registry/changelog/components.json` from `https://beta.platejs.org` and inspect `/registry/changelog/<event>` first.
+2. Run 3-way sync (`--diff`, `--check`, `--dry-run`, `--accept`, `--json`, `--token-env`):
 
 ```bash
-npx shadcn@latest add @plate/basic-nodes @plate/table
+npx @platejs/cli@beta sync @plate/table --check --json
+npx @platejs/cli@beta sync @plate/table
 ```
 
-2. When the shadcn MCP server (`npx shadcn@latest mcp`) is configured in the workspace, use its registry tools to search items, inspect source, and check dependencies before adding files.
-3. For component Markdown docs on the web, fetch the owning plugin page at `https://beta.platejs.org/docs/<plugin>.md` (under `## Components`), or `https://beta.platejs.org/docs/components/<name>.md` for standalone UI components.
-4. For copied toolbar callouts, overlays, or node-pinned UI chrome, register buttons with `useRegisterAnchor` and measure live targets with `useAnchorGeometry` or `useAnchorGeometryFrame` (`platejs/react`) instead of manual `getBoundingClientRect` listeners. For range- or line-pinned comments, highlights, and margin UI, use `useRangeAnchorGeometry` / `useRangeAnchorGeometryFrame`, `useLineBoxAnchors` / `useLineBoxAnchorsFrame`, and `readContainerFrame` (`platejs/react`), paired with `captureTextQuoteAnchor` / `relocateTextQuoteAnchor` (`platejs`) for fuzzy text-quote relocation (see `references/plugins.md` and `node_modules/platejs/dist/docs/ink.md`).
-5. For reactive BYOK AI Autofill columns and multi-source Linked Views (`table`, `board`, `feed`, `map`, 12-column `dashboard`, Conditional color, and monotonic Auto-IDs; live demo at `/blocks/records-demo`), install `@plate/records-autofill-views` (or `@plate/records-autofill-views-static` for zero-JS SSR). Wrap the editor in `<DataSourcesProvider sources={sources} onSourcesChange={setSources}>`, include `...LinkedViewKit` in `useCreateEditor({ plugins })`, sync `editor.plugin(LinkedViewPlugin).store.set({ sources })`, and insert blocks with `createLinkedViewNode(spec)` (full export list in `references/sync-and-workspace.md`).
-6. For inline status pills, reusable Building Blocks, and Format & Style Transfer (`Match doc format` and `Match writing style`; demo `/blocks/template-demo`, docs `/docs/format-blocks`), install `@plate/dropdown-chip` and `@plate/format-blocks` plus their `-static` items (see `references/plugins.md` and `references/ai-and-agents.md` for exports, mention sources, and `@plate-pro/docs-press` pairing).
-7. For block drag and drop, install `@plate/dnd` and mount `DndKit` (built on `platejs/dnd` and `platejs/dnd/react`; docs at `/docs/dnd`).
-8. For link preview cards and page breadcrumbs, install `@plate/web-bookmark` (`WebBookmarkKit`, metadata through `WebBookmarkProvider`) and `@plate/breadcrumb-block` (`BreadcrumbBlockKit`, trail through `BreadcrumbBlockProvider`), plus their `-static` items for server rendering.
-9. For `@` menu date reminders and `New page` sub-pages, install `@plate/mention` and `@plate/date-reminder`, then wrap the editor in `MentionSubPageProvider` with an `onCreateSubPage` handler.
-10. For document read-aloud, Audio Overviews, and voice typing, install `@plate/doc-audio` and mount `DocAudioKit` and `AudioButtonKit` (live demo at `/blocks/doc-audio-demo`).
-11. For agent projects, persistent memory, and thread branches (`@plate/agent-memory`) or skills, scheduled tasks, and tool approvals (`@plate/agent-automations`), see `references/ai-and-agents.md`.
-12. For inline and full-page structured databases, install `@plate/database` and `@plate/database-static` (see `references/plugins.md` for `DatabasePlugin` bindings, full exports, and `@plate-pro/database-block` pairing).
-13. For Slide Studio authoring, live bidirectional slide presentations, persisted deck design tokens, iframe embeds, and multi-document slide decks, install `@plate/deck` (`DeckWorkbench`, `DeckDesignPlugin`, `DeckPresenter`, `DeckProgressBar`, `DeckEmbed`, `DeckSlidePreview`, `DeckSlideCanvas`, `DeckLiveSlide`, `createDeckSlideLens`, `createDeckSlideView`, `useDeckSlideLens`, `createDeckSlideExcerpt`, `createDeckMultiBuffer`, `insertDeckSlideAfter`, `duplicateDeckSlide`, `moveDeckSlide`, `deleteDeckSlide`, `printDeck`; docs at `/docs/deck`, demo at `/blocks/deck-demo`).
-14. For remote cursor overlays over synced rooms, install `@plate/remote-cursor-overlay`; for spatial pointer overlays and live cursor chat, build on `setPresencePointer`, `useSyncRemotePointerIds`, and `useSyncRemotePointer` from `platejs/sync` and `platejs/sync/react` (see the `/blocks/cursor-chat-demo` preview and `references/sync-and-workspace.md`).
-15. For keyboard suggestion triage and bulk decision rewind, install `@plate/suggestion-review-bar` (`SuggestionReviewBar`; docs at `/docs/suggestion`; see `references/plugins.md` for `useEditorHistory` and `authored.api.rewind`).
-16. For document pen markup and layout-relative programmatic ink anchors (`InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark` over blocks, `[data-ink-box]` voids, character ranges, or text substrings), install `@plate/ink` (`InkKit`, `InkContent`, `InkDock`, `DrawToolbarButton`, `InkSwitchToolbarButton`; docs at `/docs/ink`). For slash commands with built-in no-upload `/image` URL and local raster fallback (`<= 4 MB`, non-SVG `data:image/*` when `BaseUploadPlugin` has no `upload` handler), install `@plate/slash` (`SlashKit`, `SlashPlugin`, `SlashCombobox`; docs at `/docs/slash-command`).
-17. For a wide-screen right-margin column of comment and suggestion cards that stacks without overlap, links hover highlights back to anchored text, and falls back to the discussion popover on narrow screens, install `@plate/floating-discussion` (`FloatingDiscussionKit`, `FloatingDiscussionSlots`, `announceCommentThreadAction`, and `floating-discussion-layout.ts` helpers `computeFloatingDiscussionPositions`, `resolveFloatingDiscussionColumn`, `buildFloatingDiscussionHoverRule`, `readFloatingDiscussionItems`; docs at `/docs/comment` and `/docs/discussion`). Pair with `@plate-pro/collab-do` when you also need the `platejs/sync` realtime comment bridge (`bindSyncCommentUpdates`).
-18. For reactive workspace UI views backed by incremental Z-set queries, FTS5 field search, or document hierarchy trees, use `useWorkspaceQuery(store, spec)` (`platejs/workspace/react`) with `WorkspaceQueryStore` (`platejs/workspace/query`). Coordinate multi-tab sockets, offline storage, and workspaces with `createMultiTabCoordinator` (`platejs/sync`, `platejs/workspace`; see `references/sync-and-workspace.md`).
-19. For images with text wrapping (`Block`, `Wrap left`, `Wrap right`, plus a `0` to `64` px margin stepper while wrapped) and interactive non-destructive cropping (**Crop** button, edge/corner handles, `Enter` apply, `Escape` cancel, **Reset crop**; double-click opens preview), install `@plate/media` (`ImageElement`, `MediaToolbar`) and `@plate/media-static` (`ImageElementStatic`), backed by `BaseImagePlugin`'s `wrap`, `wrapMargin`, and `crop` fields (`platejs/media`, docs at `/docs/media`).
-20. For view-only non-printing character markers (`Mod+Shift+P` and pilcrow toggle), install `@plate/non-printing` (`NonPrintingKit`, `NonPrintingToolbarButton`; docs at `/docs/non-printing`, demo at `/blocks/non-printing-demo`). For table batch unmerge, `1x1` cell splitting, and pinned header row repetition in Paged mode and `@media print` (`stickyHeader`, **Repeat header on pages** in the leading header row menu, `thead` grouping, and `data-editor-repeat-header-rows`), sync `@plate/table`, `@plate/table-static`, and `@plate/table-toolbar-button` (`Unmerge cells` and `TableSplitCellPicker`; docs at `/docs/table`, `/docs/pagination`). Standalone MIT toolbar controls for document bookmarks (`BookmarkToolbarButton`) and text capitalization (`CapitalizationToolbarButton`) install via `@plate/bookmark-toolbar-button` and `@plate/capitalization-toolbar-button`, backed by `BookmarkPlugin` and `FormattingPlugin` (`platejs/react`).
-21. For controlled persistence of Workspace AI memories, skills, tool approval rules, and scheduled tasks across reloads, sync `@plate/workspace-ai-drawer` (`onSkillsChange`, `onTasksChange`, `onToolOverridesChange`, `automations.toolOverrides`, `createDefaultWorkspaceAutomations`, `buildWorkspaceAiSystemInstructions`) and `@plate/agent-automations` (`useAgentAutomations` controlled callbacks and async skill hydration sync; docs at `/docs/agent-automations`, `/docs/pro/slices/workspace-ai`).
-22. For paragraph spacing, continuous indents, `Keep with next`, and paragraph borders/shading toolbar controls, sync `@plate/line-height` (`LineHeightKit` bundling `BaseLineHeightPlugin` and `BasePageFlowPlugin`), `@plate/line-height-toolbar-button` (line-height presets, before/after spacing toggles and point inputs, and `Keep with next`), `@plate/indent-toolbar-button` (split button with Left, Right, and First-line/Hanging indent popover), and `@plate/paragraph-border-toolbar-button` (`ParagraphBorderToolbarButton` popover for per-side borders, `between` divider, width, dash style, padding, and shading swatches; docs at `/docs/line-height`, `/docs/indent`, `/docs/paragraph-borders`).
+Untouched files update cleanly; disjoint local/upstream edits auto-merge; conflicts keep local edits and write upstream patches to `.plate-ui-sync/review/`.
 
-## Syncing copied files without losing local edits
+## Syncing Pro and Business skills
 
-Always check the registry changelog before modifying or upgrading copied Plate UI files:
+```bash
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+```
 
-1. Fetch `/registry/changelog/index.json` (ordered release events) or `/registry/changelog/components.json` (events indexed by registry item) from `https://beta.platejs.org`.
-2. Inspect each relevant `/registry/changelog/<event>` JSON payload for affected files, upstream diffs, release dependencies, and notes.
-3. Merge only the relevant upstream hunks into the app's copied files while preserving intentional local styling, layout, and product customizations.
-4. For repeatable three-way UI updates that preserve local restyles automatically, run `npx @platejs/cli@beta sync @plate/<item>` (with `--diff`, `--check`, `--dry-run`, `--accept`, `--json`, or `--token-env`). Untouched files update cleanly, disjoint local and upstream edits auto-merge (`merged`), and overlapping or un-baselined edits stay untouched while writing upstream-only patches under `.plate-ui-sync/review/`.
-5. For Pro or Business skill bundles, pass the required `--registry` URL and token env var: `npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY` (or `/skills/business`; supports `--skills`, `--check`, `--dry-run`, and `--json`).
-6. Never blindly run `--overwrite` over customized editor components without reviewing the diff first.
+Use `/skills/business` for Business. Flags: `--skills`, `--check`, `--dry-run`, `--json`.
+
+## Anti-traps
+
+- **Never run `--overwrite` blindly** over customized components; use `plate sync` and inspect `.plate-ui-sync/review/`.
+- **Install existing kits first:** `@plate/dnd`, `@plate/slash`, `@plate/floating-discussion`, `@plate/suggestion-review-bar`, `@plate/ink`, `@plate/deck`, `@plate/non-printing`.
+- **No manual `getBoundingClientRect` listeners:** use `useRegisterAnchor`, `useAnchorGeometry*`, `useRangeAnchorGeometry*`, and `useLineBoxAnchors*` (`platejs/react`).
+- **Never copy Pro/Business prompts by hand;** use `plate skills sync`.

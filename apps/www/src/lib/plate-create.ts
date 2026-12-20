@@ -18,7 +18,7 @@ import {
   PLATE_DEFAULT_REGISTRY_BASE,
   PLATE_REGISTRY_BASES,
   PLATE_REGISTRY_STYLE_NAMES,
-} from './plate-registry-styles';
+} from './plate-registry-styles.ts';
 
 export const PLATE_CREATE_EDITORS = [
   {

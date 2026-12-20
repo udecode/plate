@@ -276,7 +276,6 @@ const nextConfig = (_phase: string) => {
       '/docs/releases/\\[major\\]': ['./src/registry/changelog/*.json'],
       '/llm/\\[\\[...slug\\]\\]': ['../../content/docs/**/*'],
       '/llms/\\[section\\]': ['../../content/docs/**/*'],
-      '/llms-full.txt': ['../../content/docs/**/*'],
       '/r/\\[style\\]/\\[name\\]': [
         './public/r/*.json',
         './src/__registry__/generation.json',
@@ -436,17 +435,42 @@ const nextConfig = (_phase: string) => {
           source: '/llms-plite.txt',
         },
         {
-          destination: '/cn/llms.txt',
+          destination: '/llms.txt',
           permanent: true,
           source: '/cn/llms-plite.txt',
         },
         {
-          destination: '/llms-guides.txt',
+          destination: '/llms.txt',
+          permanent: true,
+          source: '/llms-full.txt',
+        },
+        {
+          destination: '/llms.txt',
+          permanent: true,
+          source: '/llms-plugins.txt',
+        },
+        {
+          destination: '/llms.txt',
+          permanent: true,
+          source: '/llms-guides.txt',
+        },
+        {
+          destination: '/llms.txt',
+          permanent: true,
+          source: '/cn/llms-plugins.txt',
+        },
+        {
+          destination: '/llms.txt',
+          permanent: true,
+          source: '/cn/llms-guides.txt',
+        },
+        {
+          destination: '/llms.txt',
           permanent: true,
           source: '/docs/guides.md',
         },
         {
-          destination: '/cn/llms-guides.txt',
+          destination: '/llms.txt',
           permanent: true,
           source: '/cn/docs/guides.md',
         },
@@ -457,27 +481,11 @@ const nextConfig = (_phase: string) => {
       return [
         {
           destination: '/llms/:section',
-          source: '/llms-:section(agents|guides|plugins|pro).txt',
+          source: '/llms-:section(agents|pro).txt',
         },
         {
           destination: '/cn/llms/:section',
-          source: '/cn/llms-:section(agents|guides|plugins|pro).txt',
-        },
-        {
-          destination: '/llm',
-          source: '/docs.md',
-        },
-        {
-          destination: '/llm/:path*',
-          source: '/docs/:path*.md',
-        },
-        {
-          destination: '/cn/llm',
-          source: '/cn/docs.md',
-        },
-        {
-          destination: '/cn/llm/:path*',
-          source: '/cn/docs/:path*.md',
+          source: '/cn/llms-:section(agents|pro).txt',
         },
       ];
     },

@@ -33,8 +33,7 @@ export type NativeTypeProperties = Readonly<
 const EMPTY_SEEN: ReadonlySet<number> = new Set();
 const LIB_DTS_PATH_PATTERN = /(^|[\\/])lib(?:\.[^\\/]+)?\.d\.ts$/;
 const MAY_HAVE_SIGNATURES = TypeFlags.Object | TypeFlags.Intersection;
-const PLATE_PACKAGE_PATH_PATTERN =
-  /(?:^|[\\/])(?:plitejs|platejs)[\\/](?:src|dist)[\\/]/;
+const PLATE_PACKAGE_PATH_PATTERN = /(?:^|[\\/])platejs[\\/](?:src|dist)[\\/]/;
 const STRING_MAPPING_INTRINSICS = new Set([
   'Capitalize',
   'Lowercase',

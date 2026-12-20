@@ -9,7 +9,7 @@ import { runPass2 } from './v53-to-v54/ast-pass';
 import { runPass1 } from './v53-to-v54/imports-pass';
 
 const QUICK_V53_CHECK =
-  /(?:@platejs\/|['"]platejs(?:\/(?:react|static))?['"]|\b(?:usePlateEditor|createPlateEditor|createSlateEditor|createPlatePlugin|createSlatePlugin|toPlatePlugin|PlateContent|PlateElement|PlateLeaf|PlateText|PlateStatic|SlateElement|SlateLeaf|serializePlainText)\b|\.withComponent\s*\(|\.tf\b)/;
+  /(?:@platejs\/|@udecode\/plate(?:[-/'"]|$)|['"]platejs(?:\/(?:react|static))?['"]|\b(?:usePlateEditor|createPlateEditor|createSlateEditor|createPlatePlugin|createSlatePlugin|toPlatePlugin|PlateContent|PlateElement|PlateLeaf|PlateText|PlateStatic|SlateElement|SlateLeaf|serializePlainText)\b|\.withComponent\s*\(|\.tf\b)/;
 
 export const transformV53ToV54 = ({
   filePath,

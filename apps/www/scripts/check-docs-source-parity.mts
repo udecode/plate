@@ -1221,6 +1221,58 @@ async function checkWorkflowDocsProbes(sourceUrls: Set<string>) {
   );
 }
 
+const SKILL_ENTRY_MAX_BYTES = 5 * 1024;
+const SKILL_REFERENCE_MAX_BYTES = Math.round(4.5 * 1024);
+const SKILL_TOTAL_MAX_BYTES = 24 * 1024;
+
+async function checkSkillByteBudgets() {
+  const findings: string[] = [];
+  let totalBytes = 0;
+
+  const entryPath = path.join(SKILLS_PLATE_DIR, 'SKILL.md');
+  const entrySource = await fs.readFile(entryPath, 'utf-8');
+  const entryBytes = Buffer.byteLength(entrySource, 'utf-8');
+  totalBytes += entryBytes;
+
+  if (entryBytes > SKILL_ENTRY_MAX_BYTES) {
+    findings.push(
+      `skills/plate/SKILL.md is ${entryBytes} bytes (max ${SKILL_ENTRY_MAX_BYTES} bytes)`
+    );
+  }
+
+  const refsDir = path.join(SKILLS_PLATE_DIR, 'references');
+  const rawRefEntries = await fs.readdir(refsDir, { withFileTypes: true });
+  const refEntries = rawRefEntries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  for (const entry of refEntries) {
+    const refPath = path.join(refsDir, entry.name);
+    const refSource = await fs.readFile(refPath, 'utf-8');
+    const refBytes = Buffer.byteLength(refSource, 'utf-8');
+    totalBytes += refBytes;
+
+    if (refBytes > SKILL_REFERENCE_MAX_BYTES) {
+      findings.push(
+        `skills/plate/references/${entry.name} is ${refBytes} bytes (max ${SKILL_REFERENCE_MAX_BYTES} bytes)`
+      );
+    }
+  }
+
+  if (totalBytes > SKILL_TOTAL_MAX_BYTES) {
+    findings.push(
+      `skills/plate/ total is ${totalBytes} bytes (max ${SKILL_TOTAL_MAX_BYTES} bytes)`
+    );
+  }
+
+  assert(
+    findings.length === 0,
+    `Plate consumer skill byte-budget check found ${findings.length} violation(s):\n${findings
+      .map((line) => `- ${line}`)
+      .join('\n')}`
+  );
+}
+
 try {
   const sourcePaths = [...new Set(await getGeneratedSourcePaths())];
   const sourceRoutes = getSourceRoutes(sourcePaths);
@@ -1238,6 +1290,7 @@ try {
   await checkPlateDocsHouseStyle(docsMeta, sourceRoutes.en);
   await checkPlateDocCodeImports();
   await checkPlateRegistryRefs();
+  await checkSkillByteBudgets();
   console.info('Docs source parity check passed.');
 } catch (error) {
   console.error(

@@ -1,45 +1,32 @@
 # Setting up Plate
 
-Use this guide when installing Plate in a new or existing React app.
+Read `node_modules/platejs/dist/docs/installation.md` and `installation/plate-ui.md` for full guides.
 
 ## Prerequisites
 
-- React 19.2+ (check `package.json` before installing).
-- TypeScript `moduleResolution: "bundler"` (or `"node16"` / `"nodenext"`).
-- For Plate UI: Tailwind CSS v4 and `shadcn/ui` (`components.json`).
+- React 19.2+ and TypeScript `moduleResolution: "bundler"` (or `"node16"` / `"nodenext"`).
+- Plate UI: Tailwind CSS v4 and `shadcn/ui` (`components.json`).
 
-## Plate UI (default)
+## Plate UI (default starter: `editor-markdown`)
 
-1. For an empty folder, scaffold a starter directly:
+Default MIT starter: `editor-markdown` (CommonMark/GFM with Rich, Split, and Source views). Other free starters: `editor-ai`, `editor-paged`, `editor-prompt`, `editor-comment`, `editor-basic`.
 
-```bash
-npx shadcn@latest create @plate/editor-basic --preset b0 --base ui-sdk --template next
-```
-
-For Plate beta (while `@plate` in the default shadcn directory still serves v53), pass the beta registry URL directly:
+1. **New project (empty folder):** pass the beta item URL while the default shadcn directory serves v53 (on GA, use `@plate/editor-markdown`):
 
 ```bash
-npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-basic.json --preset b0 --base ui-sdk --template next
+npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-markdown.json --preset b0 --base ui-sdk --template next
 ```
 
-Supported templates: `next`, `vite`, `start`, `react-router`.
+Templates: `next`, `vite`, `start`, `react-router`, `astro`. `shadcn create` writes `"registries": {}` in `components.json`; add `@plate` below before installing more kits.
 
-`shadcn create` writes an empty `"registries": {}` in `components.json`. Before adding more `@plate/*` items (such as `@plate/prompt-editor` or `@plate/live-block`), add the `@plate` entry below to `components.json` so shadcn resolves `{style}` and your release channel.
-
-2. For an existing project, keep the already-installed `platejs` version if present (for a new Plate beta project, install `platejs@beta`). Configure `@plate` in `components.json`:
+2. **Existing project:** keep installed `platejs` (or install `platejs@beta`), configure `@plate` in `components.json`, then run:
 
 ```json
-{
-  "registries": {
-    "@plate": "https://beta.platejs.org/r/{style}/{name}.json"
-  }
-}
+{ "registries": { "@plate": "https://beta.platejs.org/r/{style}/{name}.json" } }
 ```
 
-Then install the starter editor:
-
 ```bash
-npx shadcn@latest add @plate/editor-basic
+npx shadcn@latest add @plate/editor-markdown
 ```
 
 ## Headless setup
@@ -50,31 +37,27 @@ Install only the package root (never a subpath):
 npm install platejs@beta
 ```
 
-Read `node_modules/platejs/dist/docs/installation.md` and wire `useCreateEditor`, `EditorRoot`, and `EditorContent` from `platejs/react`.
+Wire `useCreateEditor`, `EditorRoot`, and `EditorContent` from `platejs/react`.
 
 ## Wire `AGENTS.md`
 
-Add this note to the app's `AGENTS.md` so future agent sessions read version-matched docs first:
-
 ```md
-This app uses Plate (`platejs`), whose API differs from older versions you
-may remember. Before you write editor code, read
-`node_modules/platejs/dist/docs/llms.txt` and the pages it lists. They match
-the installed version.
+This app uses Plate (`platejs`), whose API differs from older versions.
+Read `node_modules/platejs/dist/docs/llms.txt` and the task pages it lists
+before writing editor code.
 ```
 
 ## Verify first run
 
-1. Run the app's typecheck and build.
-2. Open the editor route in a real browser and confirm typing `# Heading`, toggling bold (`Cmd/Ctrl+B`), and opening `/` (if slash kit is installed) work with zero console errors.
+Run typecheck and production build, then open the route in a real browser and test `# Heading`, `Cmd/Ctrl+B`, Rich/Source toggle, and zero console errors.
 
-## Upgrading from Plate v53
+## Upgrading from v53
 
-When a project still imports legacy v53 scoped packages, read `node_modules/platejs/dist/docs/migration-v54.md` (or `https://beta.platejs.org/docs/migration-v54.md`) and run the automated codemod first:
+Read `node_modules/platejs/dist/docs/migration-v54.md` (or `https://beta.platejs.org/docs/migration-v54.md`) and run:
 
 ```bash
 npx @platejs/cli@beta codemod v53-to-v54 ./src --dry --print
 npx @platejs/cli@beta codemod v53-to-v54 ./src
 ```
 
-For large multi-editor apps that must upgrade one route at a time, install `"platejs-v54": "npm:platejs@beta"` side by side and pass `--no-package-json` to the codemod.
+For incremental route upgrades, install `"platejs-v54": "npm:platejs@beta"` side by side and pass `--no-package-json`.

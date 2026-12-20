@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { dirname, extname, join } from 'node:path';
 
 import { V54_KEPT_SCOPED_PACKAGES } from './transforms/v53-to-v54-classification';
-import type { CodemodPackageJsonPolicy } from './types';
+import type { CodemodDiagnostic, CodemodPackageJsonPolicy } from './types';
 
 const SOURCE_EXTENSIONS = new Set([
   '.cjs',
@@ -41,6 +41,12 @@ const PLITE_RESIDUAL_PATTERN =
 const LEGACY_PLATE_PACKAGE_PATTERN =
   /(?:from\s+|import\s*\(\s*|require\s*\(\s*|vi\.mock\s*\(\s*|jest\.mock\s*\(\s*|mock\.module\s*\(\s*)['"](@platejs\/[a-z0-9-]+)(?:\/[^'"]*)?['"]/g;
 
+const PLATEJS_IMPORT_PATTERN =
+  /(?:from\s+|import\s*\(\s*|require\s*\(\s*|vi\.mock\s*\(\s*|jest\.mock\s*\(\s*|mock\.module\s*\(\s*)['"]platejs(?:\/[^'"]*)?['"]/;
+
+const isLegacyUdecodePlatePackage = (name: string): boolean =>
+  name === '@udecode/plate' || name.startsWith('@udecode/plate-');
+
 const DEP_SECTIONS = [
   'dependencies',
   'devDependencies',
@@ -56,6 +62,7 @@ type PackageJsonDoc = {
 
 export type PackageJsonSwapResult = Readonly<{
   addedPlatejs: boolean;
+  legacyUdecodePackages?: readonly string[];
   packageJsonPath: string | null;
   removedPackages?: readonly string[];
   removedPlitejs: boolean;
@@ -204,6 +211,89 @@ const sortPackageDeps = (pkg: PackageJsonDoc) => {
   }
 };
 
+const collectLegacyUdecodeDependencies = (pkg: PackageJsonDoc): string[] => {
+  const found = new Set<string>();
+  for (const section of DEP_SECTIONS) {
+    const deps = pkg[section];
+    if (!deps) continue;
+    for (const depName of Object.keys(deps)) {
+      if (isLegacyUdecodePlatePackage(depName)) {
+        found.add(depName);
+      }
+    }
+  }
+  return [...found].sort();
+};
+
+const findDependencyLine = (
+  packageJsonPath: string,
+  depName: string
+): number => {
+  if (!depName) return 1;
+  try {
+    const needle = JSON.stringify(depName);
+    const lines = readFileSync(packageJsonPath, 'utf-8').split(/\r?\n/u);
+    const idx = lines.findIndex((line) => line.includes(needle));
+    return idx === -1 ? 1 : idx + 1;
+  } catch {
+    return 1;
+  }
+};
+
+export const buildLegacyUdecodePackageJsonDiagnostic = (
+  packageJsonPath: string,
+  packages: readonly string[]
+): CodemodDiagnostic => ({
+  code: 'v53-legacy-udecode-package-json',
+  column: 1,
+  file: packageJsonPath,
+  hint: 'Pre-v49 `@udecode/plate*` packages cannot be auto-upgraded by `v53-to-v54`. Replace them with `platejs` v54 (see https://beta.platejs.org/docs/migration-v54).',
+  kind: 'manual',
+  line: findDependencyLine(packageJsonPath, packages[0] ?? ''),
+  message: `Legacy pre-v53 dependencies in package.json require manual migration: ${packages.join(', ')}.`,
+});
+
+const hasPlatejsReference = (
+  packageRoot: string,
+  transformedContents?: ReadonlyMap<string, string>
+): boolean => {
+  for (const file of collectSourceFiles(packageRoot)) {
+    const content = readSourceWithOverrides(file, transformedContents);
+    if (PLATEJS_IMPORT_PATTERN.test(content)) return true;
+  }
+  return false;
+};
+
+export const inspectOwningPackageJsonForV54 = (
+  targetPath: string,
+  targetStats?: Stats
+): PackageJsonSwapResult => {
+  const packageJsonPath = findNearestPackageJson(targetPath, targetStats);
+  if (!packageJsonPath) {
+    return {
+      addedPlatejs: false,
+      packageJsonPath: null,
+      removedPlitejs: false,
+      residualFiles: [],
+      updated: false,
+    };
+  }
+
+  const pkg = JSON.parse(
+    readFileSync(packageJsonPath, 'utf-8')
+  ) as PackageJsonDoc;
+  const legacyUdecodePackages = collectLegacyUdecodeDependencies(pkg);
+
+  return {
+    addedPlatejs: false,
+    ...(legacyUdecodePackages.length > 0 ? { legacyUdecodePackages } : {}),
+    packageJsonPath,
+    removedPlitejs: false,
+    residualFiles: [],
+    updated: false,
+  };
+};
+
 const updateOwningPackageJsonForV54 = (
   packageJsonPath: string,
   dry: boolean,
@@ -215,32 +305,7 @@ const updateOwningPackageJsonForV54 = (
   const pkg = JSON.parse(
     readFileSync(packageJsonPath, 'utf-8')
   ) as PackageJsonDoc;
-
-  const existingPlatejsSection = DEP_SECTIONS.find(
-    (section) => typeof pkg[section]?.platejs === 'string'
-  );
-  const existingPlatejsSpec = existingPlatejsSection
-    ? pkg[existingPlatejsSection]?.platejs
-    : undefined;
-
-  let addedPlatejs = false;
-  if (!existingPlatejsSection) {
-    pkg.dependencies = {
-      ...pkg.dependencies,
-      platejs: `^${readCliVersion()}`,
-    };
-    addedPlatejs = true;
-  } else if (
-    existingPlatejsSpec &&
-    isPreV54VersionSpec(existingPlatejsSpec) &&
-    residualPackages.size === 0
-  ) {
-    pkg[existingPlatejsSection] = {
-      ...pkg[existingPlatejsSection],
-      platejs: `^${readCliVersion()}`,
-    };
-    addedPlatejs = true;
-  }
+  const legacyUdecodePackages = collectLegacyUdecodeDependencies(pkg);
 
   const removedPackages: string[] = [];
   for (const section of DEP_SECTIONS) {
@@ -259,6 +324,38 @@ const updateOwningPackageJsonForV54 = (
     }
   }
 
+  const existingPlatejsSection = DEP_SECTIONS.find(
+    (section) => typeof pkg[section]?.platejs === 'string'
+  );
+  const existingPlatejsSpec = existingPlatejsSection
+    ? pkg[existingPlatejsSection]?.platejs
+    : undefined;
+  const shouldEnsurePlatejs =
+    removedPackages.length > 0 ||
+    hasPlatejsReference(packageRoot, transformedContents);
+
+  let addedPlatejs = false;
+  if (!existingPlatejsSection && shouldEnsurePlatejs) {
+    pkg.dependencies = {
+      ...pkg.dependencies,
+      platejs: `^${readCliVersion()}`,
+    };
+    addedPlatejs = true;
+  } else if (
+    existingPlatejsSection &&
+    existingPlatejsSpec &&
+    isPreV54VersionSpec(existingPlatejsSpec) &&
+    residualPackages.size === 0 &&
+    legacyUdecodePackages.length === 0 &&
+    shouldEnsurePlatejs
+  ) {
+    pkg[existingPlatejsSection] = {
+      ...pkg[existingPlatejsSection],
+      platejs: `^${readCliVersion()}`,
+    };
+    addedPlatejs = true;
+  }
+
   const updated = addedPlatejs || removedPackages.length > 0;
   if (updated && !dry) {
     sortPackageDeps(pkg);
@@ -271,6 +368,7 @@ const updateOwningPackageJsonForV54 = (
 
   return {
     addedPlatejs,
+    ...(legacyUdecodePackages.length > 0 ? { legacyUdecodePackages } : {}),
     packageJsonPath,
     removedPackages: removedPackages.sort(),
     removedPlitejs: false,

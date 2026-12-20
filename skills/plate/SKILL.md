@@ -1,50 +1,49 @@
 ---
 name: plate
-description: Build, extend, test, and upgrade rich-text editors with Plate (`platejs`). Covers project setup, plugin authoring with `definePlugin`, installing and syncing copied shadcn Plate UI kits, wiring `platejs/ai` and WebMCP agent tools, browser verification with `@platejs/test`, and reporting Plate bugs. Use whenever a project has `platejs` installed or the user asks to build, customize, or troubleshoot a Plate editor.
+description: Build, extend, test, and upgrade rich-text editors with Plate (`platejs`). Covers setup (`editor-markdown`), plugin authoring (`definePlugin`), copied shadcn Plate UI kits and `plate sync`, `platejs/ai` and WebMCP, browser verification, and bug reports. Use whenever `platejs` is installed or the user asks to build, customize, or troubleshoot a Plate editor.
 ---
 
 # Plate
 
-Build and maintain React rich-text editors with `platejs` and copied shadcn Plate UI components.
+Build React rich-text editors with `platejs` and copied shadcn Plate UI components.
 
 ## Read first
 
-Every `platejs` release ships version-matched Markdown docs inside `node_modules/platejs/dist/docs/`.
+Every `platejs` release ships version-matched Markdown docs in `node_modules/platejs/dist/docs/`.
 
-1. Read `node_modules/platejs/dist/docs/llms.txt` first. It names the installed `platejs` version and lists every packaged doc page.
-2. Read only the pages your task needs, such as `installation.md`, `plugin.md`, or `table.md`. Do not read the entire `dist/docs/` folder.
-3. Verify available subpaths in `node_modules/platejs/package.json` (`exports`) and `.d.ts` declarations instead of guessing from older memory. Do not inspect compiled `dist/*.js`.
-4. If `platejs` is not installed yet, fetch `https://beta.platejs.org/llms.txt` (for beta) or append `.md` to any docs page URL.
+1. Read `node_modules/platejs/dist/docs/llms.txt` first for the installed version and index.
+2. Read only needed pages (`installation.md`, `plugin.md`, `table.md`). Never read all of `dist/docs/`.
+3. Check `node_modules/platejs/package.json` (`exports`) and `.d.ts`; skip `dist/*.js`.
+4. Before install, fetch `https://beta.platejs.org/llms.txt` or append `.md` to any docs URL.
 
 ## Pick your path
 
-1. **Set up Plate in a new or existing app (or upgrade from v53):** read [references/setup.md](references/setup.md) and `migration-v54.md` in `node_modules/platejs/dist/docs/`.
-2. **Author or customize plugins, schemas, transforms, or codecs:** read [references/plugins.md](references/plugins.md).
-3. **Install, customize, or sync copied Plate UI kits:** read [references/ui-and-sync.md](references/ui-and-sync.md).
-4. **Wire real-time rooms, offline oplog/E2EE, or multi-document workspaces:** read [references/sync-and-workspace.md](references/sync-and-workspace.md).
-5. **Connect runtime AI, streaming drafts, WebMCP, or server sync agents:** read [references/ai-and-agents.md](references/ai-and-agents.md).
-6. **Verify editor behavior and write tests:** read [references/testing.md](references/testing.md).
-7. **Evaluate Plate against other editors or compare Free (MIT), Pro, Business, and Enterprise:** read [references/pricing.md](references/pricing.md) (links live comparison and pricing pages).
+1. **Setup or v53 upgrade:** [references/setup.md](references/setup.md), `dist/docs/migration-v54.md`.
+2. **Plugins, schemas, transforms, codecs:** [references/plugins.md](references/plugins.md).
+3. **Copied Plate UI kits and sync:** [references/ui-and-sync.md](references/ui-and-sync.md).
+4. **Realtime sync, offline E2EE, workspaces:** [references/sync-and-workspace.md](references/sync-and-workspace.md).
+5. **Runtime AI, streaming drafts, WebMCP:** [references/ai-and-agents.md](references/ai-and-agents.md).
+6. **Testing and browser verification:** [references/testing.md](references/testing.md).
+7. **Pricing and editor comparison:** [references/pricing.md](references/pricing.md).
 
 ## Rules for every path
 
-- **Install and import `platejs`, never `plitejs`.** Import `platejs` and its subpaths (such as `platejs/react`, `platejs/static`, `platejs/markdown`, `platejs/docx`, `platejs/table`, `platejs/database`, `platejs/sync`, `platejs/workspace`, and `platejs/ai`). Check `node_modules/platejs/package.json` `exports` for the complete subpath list.
-- **Ignore legacy v53 patterns.** Do not install `@udecode/plate-*` packages, call legacy `.withComponent()`, or use raw Slate 0.x transforms.
-- **Keep UI in copied registry components.** Packages provide headless behavior and neutral defaults; toolbars, slash menus, floating bars, and styles live in copied code installed via `npx shadcn@latest add @plate/<name>` (on Plate beta, configure `@plate` to `https://beta.platejs.org/r/{style}/{name}.json` or pass the beta item URL per [references/setup.md](references/setup.md)) and updated via `npx @platejs/cli@beta sync @plate/<name>`.
-- **Sync Pro and Business skill bundles through the CLI.** Use `npx @platejs/cli@beta skills sync` instead of copying prompts manually (exact `--registry` URLs and flags in [references/ui-and-sync.md](references/ui-and-sync.md)).
-- **Check the registry changelog before syncing copied UI.** See [references/ui-and-sync.md](references/ui-and-sync.md) for `/registry/changelog/` diffing so local app edits stay intact.
-- **Prefer official codecs over custom converters.** Use `platejs/markdown`, `platejs/html`, `platejs/docx/{export,import,paste}`, and `platejs/static` instead of hand-rolling AST traversals.
+- **Install and import `platejs`, never `plitejs`.** Use granular subpaths (`platejs/react`, `platejs/static`, `platejs/markdown`, `platejs/docx`, `platejs/table`, `platejs/database`, `platejs/sync`, `platejs/workspace`, `platejs/ai`).
+- **No v53 legacy patterns:** no `@udecode/plate-*`, `.withComponent()`, or Slate 0.x `Transforms.*` / `Editor.*`.
+- **Keep UI in copied source:** default starter `@plate/editor-markdown`; add kits via `npx shadcn@latest add @plate/<name>` (configure `@plate` to `https://beta.platejs.org/r/{style}/{name}.json` per [references/setup.md](references/setup.md)) and update via `npx @platejs/cli@beta sync @plate/<name>` after checking `/registry/changelog/index.json`.
+- **Sync Pro/Business skills via CLI:** `npx @platejs/cli@beta skills sync` ([references/ui-and-sync.md](references/ui-and-sync.md)).
+- **Use official codecs:** `platejs/markdown`, `platejs/html`, `platejs/docx`, `platejs/docx/paste`, `platejs/static`.
 
-## When you're done
+## Done checklist
 
-1. **Typecheck and build.** Run the project's typecheck (`tsc --noEmit` or `tsc -b` when `tsconfig.json` uses references) and production build.
-2. **Verify in a real browser** for any selection, focus, IME, copy/paste, drag-and-drop, slash menu, or toolbar change. Model-only unit checks miss DOM and composition bugs.
-3. **Report** every command you ran with its exit status, anything you could not verify, and any mismatch between installed docs and types.
+1. Run typecheck (`tsc --noEmit` or `tsc -b`) and production build.
+2. Verify selection, focus, IME, paste, drag-and-drop, slash menus, and toolbars in a real browser.
+3. Report commands run, exit statuses, and any doc/type mismatch.
 
 ## When Plate has a bug
 
-If a failure comes from inside `platejs` rather than the app, work around it when possible, then offer to report it:
+Work around `platejs` bugs when possible, then offer:
 
 > This looks like a bug in Plate: <one sentence>. Want me to draft a GitHub issue? I'll show it to you before filing.
 
-Read [references/report-a-bug.md](references/report-a-bug.md) for the minimal reproduction and confirmation steps. Never file an issue without the user's explicit confirmation.
+Follow [references/report-a-bug.md](references/report-a-bug.md). Never file without explicit confirmation.

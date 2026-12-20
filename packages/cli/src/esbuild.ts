@@ -11,8 +11,8 @@ import {
 } from 'esbuild';
 
 const BUILT_PLATE_DIST_PATTERN =
-  /(?:^|[\\/])(?:platejs|plitejs)[\\/]dist[\\/].+\.(?:m?js)$/;
-const PLATE_PACKAGE_SPECIFIER_PATTERN = /^(?:platejs|plitejs)(?:\/|$)/;
+  /(?:^|[\\/])platejs[\\/]dist[\\/].+\.(?:m?js)$/;
+const PLATE_PACKAGE_SPECIFIER_PATTERN = /^platejs(?:\/|$)/;
 const STOPPED_SERVICE_PATTERN =
   /The service (?:was stopped|is no longer running)/;
 
@@ -74,7 +74,7 @@ export const emptyStylesPlugin = (): Plugin => ({
 });
 
 /**
- * Externalize prebuilt `platejs`/`plitejs` ESM entrypoints to `file://` URLs so
+ * Externalize prebuilt `platejs` ESM entrypoints to `file://` URLs so
  * disposable CLI runners load installed package dist directly instead of
  * rebundling the framework on every invocation. Source `.ts`/`.tsx` mappings
  * (unbuilt workspace fallback) still bundle normally.

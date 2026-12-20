@@ -36,6 +36,7 @@ export type VerifyPassthroughOptions = Readonly<{
   platform?: NodeJS.Platform;
   releasePublicKeys?: Readonly<Record<string, ReleasePublicKeyJwk>>;
   stderr?: Pick<NodeJS.WriteStream, 'write'>;
+  stdout?: Pick<NodeJS.WriteStream, 'write'>;
 }>;
 
 type BootstrapArgs = Readonly<{
@@ -45,6 +46,55 @@ type BootstrapArgs = Readonly<{
 }>;
 
 const DEFAULT_VERIFY_API_URL = 'https://api.platejs.org';
+
+const VERIFY_HELP_TEXT = [
+  'Usage: plate verify [entry] [options]',
+  '',
+  'Run Plate Business zero-PII security and fuzzing suites via plate-verify',
+  '(34 available security checks across 4 packs: security-kernel, agent-security,',
+  'records-security, compliance-pdf).',
+  '',
+  'Suites:',
+  '  editor            Default: schema fuzzing, undo/redo, Markdown round-trips, view confinement',
+  '  sync-security     Default: multi-peer wire redaction, token/approval checks, Compliance PDF',
+  '  ai-sandbox        Default: zero-LLM agent confinement, lock isolation, media URL allowlists',
+  '  records-security  Auto when configured: row/field ACLs, aggregate guards, portals, I/O',
+  '  browser-editor    Opt-in: headless Chromium state-machine fuzzing and model-DOM parity',
+  '  browser-ime       Opt-in: headless Chromium IME composition and clipboard round-trips',
+  '',
+  'Options:',
+  '  --suite <list>       Comma-separated suites or "auto" (default: auto)',
+  '  --list-suites        Print all 6 suites and exit',
+  '  --config <path>      Path to plate-verify.config.{ts,mts,mjs,js}',
+  '  --format <fmt>       Output format: text, json, or sarif (--out <file>)',
+  '  --baseline <path>    Enforce monotonic baseline (--init-baseline, --update-baseline)',
+  '  --replay <file>      Replay a shrunk counterexample (--emit-test <dir>)',
+  '  --offline            Run air-gapped with --license-jwt <jwt> and a cached bundle',
+  '  -h, --help           Display this help message',
+  '',
+  'Setup (Plate Business):',
+  '  Set PLATE_VERIFY_KEY to bootstrap and verify the signed plate-verify bundle:',
+  '    PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto',
+  '  Or install plate-verify in node_modules/.bin or PATH.',
+  '  GitHub Actions: udecode/plate-verify-action@v1',
+  '  Live Red PR:    https://github.com/udecode/plate-verify-demo/pull/1',
+  '  Docs:           https://beta.platejs.org/docs/business/verify',
+  '',
+].join('\n');
+
+export const formatVerifyHelp = (): string => VERIFY_HELP_TEXT;
+
+const isBareHelpInvocation = (args: readonly string[]): boolean =>
+  args.length === 1 && (args[0] === '--help' || args[0] === '-h');
+
+const hasHelpFlag = (args: readonly string[]): boolean => {
+  for (const arg of args) {
+    if (arg === '--') return false;
+    if (arg === '--help' || arg === '-h') return true;
+  }
+
+  return false;
+};
 
 const candidateNames = (platform: NodeJS.Platform): readonly string[] =>
   platform === 'win32'
@@ -232,8 +282,15 @@ export const runVerifyPassthrough = async (
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const stderr = options.stderr ?? process.stderr;
+  const stdout = options.stdout ?? process.stdout;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const publicKeys = options.releasePublicKeys ?? PINNED_RELEASE_PUBLIC_KEYS;
+
+  if (isBareHelpInvocation(args)) {
+    stdout.write(formatVerifyHelp());
+
+    return 0;
+  }
 
   const executable = findPlateVerifyExecutable({ cwd, env, platform });
 
@@ -245,6 +302,12 @@ export const runVerifyPassthrough = async (
       shell: platform === 'win32' && executable.toLowerCase().endsWith('.cmd'),
       stderr,
     });
+  }
+
+  if (hasHelpFlag(args)) {
+    stdout.write(formatVerifyHelp());
+
+    return 0;
   }
 
   const bootstrapArgs = parseBootstrapArgs(args);

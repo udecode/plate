@@ -1,9 +1,10 @@
 import {
+  PLATE_DEFAULT_CREATE_EDITOR,
   type PlateCreateTemplate,
   createPlateCreateConfig,
   getPlateCreateCommand,
-} from './plate-create';
-import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles';
+} from './plate-create.ts';
+import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles.ts';
 
 export type QuickstartFrameworkId = 'next' | 'react-router' | 'start' | 'vite';
 export type QuickstartSetupId = 'headless' | 'plate-ui';
@@ -75,7 +76,9 @@ export function buildSetupPrompt({
     ].join('\n');
   }
 
-  const createConfig = createPlateCreateConfig({ editor: 'editor-basic' });
+  const createConfig = createPlateCreateConfig({
+    editor: PLATE_DEFAULT_CREATE_EDITOR,
+  });
   const createCommand = isBeta
     ? getPlateCreateCommand(createConfig, {
         template: frameworkMeta.template,
@@ -95,7 +98,7 @@ export function buildSetupPrompt({
     `Set up Plate UI in this ${frameworkMeta.label} project. It needs React 19.2+, Tailwind CSS v4, and shadcn/ui.`,
     `If the folder is empty, scaffold the starter first: ${createCommand}`,
     '',
-    '1. In an existing project, keep any already-installed platejs version, configure @plate in components.json, and add the basic editor: npx shadcn@latest add @plate/editor-basic',
+    `1. In an existing project, keep any already-installed platejs version, configure @plate in components.json, and add the markdown editor: npx shadcn@latest add @plate/${createConfig.editor}`,
     betaStep,
     '2. Add a note to AGENTS.md, creating it if needed: before writing Plate editor code, read node_modules/platejs/dist/docs/llms.txt and the pages it lists so you target the installed version.',
     '3. If you support skills, run: npx skills add udecode/plate --skill plate',

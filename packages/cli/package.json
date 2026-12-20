@@ -1,7 +1,7 @@
 {
   "name": "@platejs/cli",
   "version": "54.0.0-beta.106",
-  "description": "Generate exact Plate editor schema contracts, migrations, and codemods.",
+  "description": "Plate CLI for runtime-first workflows: codemods, three-way UI sync, skills sync, security CI, dependency updates, document migrations, and optional schema contracts.",
   "keywords": [
     "codegen",
     "editor",

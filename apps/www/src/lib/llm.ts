@@ -5,7 +5,6 @@ import {
   replaceMdxPrimitives,
   replaceReferenceTags,
 } from './docs-markdown';
-import { getSidebarSectionCategory } from './docs-nav-metadata';
 import { getDocsSidebar } from './docs-page-tree';
 import {
   renderApiReferenceMarkdown,
@@ -116,18 +115,7 @@ export const getPlateLLMPageMarkdownFromPage = async ({
   });
 };
 
-export function filterMainDocsPages(pages: PlateLLMPage[]) {
-  const sidebar = getDocsSidebar();
-
-  return pages.filter((page) => isMainDocsHref(sidebar, page.url));
-}
-
-export const DOCS_SECTION_BUNDLES = [
-  'agents',
-  'guides',
-  'plugins',
-  'pro',
-] as const;
+export const DOCS_SECTION_BUNDLES = ['agents', 'pro'] as const;
 
 export type DocsSectionBundleSlug = (typeof DOCS_SECTION_BUNDLES)[number];
 
@@ -138,14 +126,6 @@ const SECTION_BUNDLE_META: Record<
   agents: {
     intro: 'Plate agent setup, skills, and MCP server documentation.',
     title: 'Plate Agents Bundle',
-  },
-  guides: {
-    intro: 'Plate Get Started, Installation, Guides, and Core Concepts.',
-    title: 'Plate Guides Bundle',
-  },
-  plugins: {
-    intro: 'Plate plugin documentation.',
-    title: 'Plate Plugins Bundle',
   },
   pro: {
     intro:
@@ -204,29 +184,11 @@ export async function getSectionBundleMarkdown({
   if (section === 'pro') {
     const pro = sidebar.nested.find((root) => root.href === '/docs/pro');
     collectSidebarHrefs(pro?.sections, seen, hrefs);
-  } else if (section === 'agents') {
+  } else {
     const agents = sidebar.main.sections.find(
       (s) => s.title === 'For Coding Agents'
     );
     collectSidebarHrefs(agents ? [agents] : [], seen, hrefs);
-  } else if (section === 'plugins') {
-    collectSidebarHrefs(
-      sidebar.main.sections.filter(
-        (s) => getSidebarSectionCategory(s.title) === 'plugin'
-      ),
-      seen,
-      hrefs
-    );
-  } else {
-    collectSidebarHrefs(
-      sidebar.main.sections.filter(
-        (s) =>
-          getSidebarSectionCategory(s.title) === 'guide' &&
-          s.title !== 'For Coding Agents'
-      ),
-      seen,
-      hrefs
-    );
   }
 
   const chunks: string[] = [];
@@ -269,16 +231,6 @@ export async function getSectionBundleMarkdown({
 
   return [...headerLines, chunks.join('\n\n---\n\n')].join('\n');
 }
-
-export const getPlateLLMFullMarkdown = async (pages: PlateLLMPage[]) => {
-  const content = await Promise.all(
-    pages.map((page) =>
-      getPlateLLMPageMarkdownFromPage({ includeRegistryUrls: false, page })
-    )
-  );
-
-  return [PLATE_REGISTRY_MARKDOWN, ...content].join('\n\n');
-};
 
 export const stripMarkdownSuffixFromSlug = (slug: string[] = []) => {
   if (slug.length === 0) return slug;

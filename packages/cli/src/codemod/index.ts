@@ -8,7 +8,9 @@ import prompts from 'prompts';
 
 import { getPackageManager } from '../deps/utils/get-package-manager';
 import {
+  buildLegacyUdecodePackageJsonDiagnostic,
   collectSourceFiles,
+  inspectOwningPackageJsonForV54,
   type PackageJsonSwapResult,
   updateOwningPackageJson,
 } from './package-json';
@@ -131,27 +133,44 @@ export const runCodemod = async (
     updated: false,
   };
 
-  if (shouldUpdatePackageJson && filesChanged > 0) {
-    packageJson = updateOwningPackageJson(
-      targetPath,
-      dry,
-      codemod.packageJsonPolicy,
-      { targetStats, transformedContents }
-    );
+  if (shouldUpdatePackageJson) {
+    if (filesChanged > 0) {
+      packageJson = updateOwningPackageJson(
+        targetPath,
+        dry,
+        codemod.packageJsonPolicy,
+        { targetStats, transformedContents }
+      );
 
-    if (
-      !dry &&
-      packageJson.updated &&
-      packageJson.packageJsonPath &&
-      options.install !== false
-    ) {
-      const packageRoot = dirname(packageJson.packageJsonPath);
-      const pm = await getPackageManager(packageRoot);
-      execFileSync(pm, ['install'], {
-        cwd: packageRoot,
-        stdio: 'inherit',
-      });
+      if (
+        !dry &&
+        packageJson.updated &&
+        packageJson.packageJsonPath &&
+        options.install !== false
+      ) {
+        const packageRoot = dirname(packageJson.packageJsonPath);
+        const pm = await getPackageManager(packageRoot);
+        execFileSync(pm, ['install'], {
+          cwd: packageRoot,
+          stdio: 'inherit',
+        });
+      }
+    } else if (codemod.packageJsonPolicy === 'v53-to-v54') {
+      packageJson = inspectOwningPackageJsonForV54(targetPath, targetStats);
     }
+  }
+
+  if (
+    packageJson.packageJsonPath &&
+    packageJson.legacyUdecodePackages &&
+    packageJson.legacyUdecodePackages.length > 0
+  ) {
+    diagnostics.push(
+      buildLegacyUdecodePackageJsonDiagnostic(
+        packageJson.packageJsonPath,
+        packageJson.legacyUdecodePackages
+      )
+    );
   }
 
   return {
@@ -230,10 +249,6 @@ const formatSummary = (
       }
     }
   }
-
-  lines.push(
-    '\nNext step: run `npx @platejs/cli@beta generate` once your Plate plugins are wired.'
-  );
 
   return `${lines.join('\n')}\n`;
 };

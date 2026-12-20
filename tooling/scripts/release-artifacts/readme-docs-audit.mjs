@@ -2,7 +2,11 @@ import { posix as posixPath } from 'node:path';
 
 import { parse } from '@babel/parser';
 
-import { docsIndexHeading } from '../build-package-docs.mjs';
+import {
+  docsIndexHeading,
+  PLATE_SKILL_DIR,
+  PLATE_SKILL_PATH,
+} from '../build-package-docs.mjs';
 import {
   exportAliasPattern,
   getPublicExports,
@@ -15,6 +19,10 @@ const { findRawJsxTags } =
   await import('../../../apps/www/src/lib/docs-markdown.ts');
 
 export const MIN_PACKED_README_BYTES = 500;
+export const MAX_PACKED_LLMS_TXT_BYTES = 18 * 1024;
+export const MAX_SKILL_ENTRY_BYTES = 5 * 1024;
+export const MAX_SKILL_REFERENCE_BYTES = Math.round(4.5 * 1024);
+export const MAX_SKILL_TOTAL_BYTES = 24 * 1024;
 const readmeHeadingPattern = /^#\s+\S/m;
 const readmeUsageSectionPattern = /^##\s+(?!license\b)\S/im;
 const readmeCodeFencePattern = /```[\w-]*\r?\n[\s\S]*?\S[\s\S]*?\r?\n```/;
@@ -41,6 +49,44 @@ const readmeJsFenceLanguages = new Set([
   'tsx',
 ]);
 
+export function auditPackedSkillBudgets(files) {
+  const errors = [];
+  const referencesPrefix = `${PLATE_SKILL_DIR}/references/`;
+  let totalBytes = 0;
+
+  for (const file of files) {
+    const packedPath = normalizePackedPath(file);
+    const isEntry = packedPath === PLATE_SKILL_PATH;
+    const isReference =
+      packedPath.startsWith(referencesPrefix) && packedPath.endsWith('.md');
+
+    if (!isEntry && !isReference) continue;
+
+    const bytes = Buffer.byteLength(file.source ?? '', 'utf-8');
+    totalBytes += bytes;
+
+    if (isEntry && bytes > MAX_SKILL_ENTRY_BYTES) {
+      errors.push(
+        `${packedPath} is ${bytes} bytes (max ${MAX_SKILL_ENTRY_BYTES} bytes)`
+      );
+    }
+
+    if (isReference && bytes > MAX_SKILL_REFERENCE_BYTES) {
+      errors.push(
+        `${packedPath} is ${bytes} bytes (max ${MAX_SKILL_REFERENCE_BYTES} bytes)`
+      );
+    }
+  }
+
+  if (totalBytes > MAX_SKILL_TOTAL_BYTES) {
+    errors.push(
+      `${PLATE_SKILL_DIR}/ total is ${totalBytes} bytes (max ${MAX_SKILL_TOTAL_BYTES} bytes)`
+    );
+  }
+
+  return errors;
+}
+
 export function auditPackedDocs({ docs, files, packageJson }) {
   const indexPath = `${docs}/llms.txt`;
   const index = files.find((file) => normalizePackedPath(file) === indexPath);
@@ -52,6 +98,12 @@ export function auditPackedDocs({ docs, files, packageJson }) {
   }
 
   const errors = [];
+  const indexBytes = Buffer.byteLength(index.source ?? '', 'utf-8');
+  if (indexBytes > MAX_PACKED_LLMS_TXT_BYTES) {
+    errors.push(
+      `${indexPath} is ${indexBytes} bytes (max ${MAX_PACKED_LLMS_TXT_BYTES} bytes)`
+    );
+  }
   const heading = docsIndexHeading(packageJson);
   const packedFiles = new Set(files.map(normalizePackedPath));
   const pages = [...index.source.matchAll(/\]\(([^)]+\.md)\)/g)].map(
@@ -99,6 +151,8 @@ export function auditPackedDocs({ docs, files, packageJson }) {
       );
     }
   }
+
+  errors.push(...auditPackedSkillBudgets(files));
 
   return errors;
 }

@@ -151,8 +151,6 @@ export function createMarkdownNotFoundResponse({
     '',
     `- [Docs index](${getAbsoluteUrl('/llms.txt')}): full Plate documentation map and copied UI install commands`,
     `- [Agents bundle](${getAbsoluteUrl(`${prefix}/llms-agents.txt`)}): coding-agent setup, skills, and shadcn MCP`,
-    `- [Guides bundle](${getAbsoluteUrl(`${prefix}/llms-guides.txt`)}): installation, guides, and core concepts`,
-    `- [Plugins bundle](${getAbsoluteUrl(`${prefix}/llms-plugins.txt`)}): Plate plugin documentation`,
     `- [Pro & Business bundle](${getAbsoluteUrl(`${prefix}/llms-pro.txt`)}): templates, @plate-pro/* modules, and Business security`,
     `- [Pricing](${getAbsoluteUrl('/pricing.md')}): Free (MIT), Pro, Business, and Enterprise tiers`,
     '- Local installed docs: `node_modules/platejs/dist/docs/llms.txt`',
