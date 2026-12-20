@@ -104,6 +104,28 @@ export const steps = [
     ),
   },
   {
+    name: 'geometry-invariants',
+    cores: 1,
+    land: true,
+    light: true,
+    invariant:
+      'ViewportRect cutting, clip-chain walking (containing blocks, CSS scale, Shadow DOM flat-tree), single-frame GeometryFrameReadCache batching, cross-realm pooled ResizeObserver/ShadowRoot/selection observers, and single-authority geometry ownership across packages/platejs/src/dom/geometry.ts hold without duplicate walkers or bare global listeners.',
+    fix: "Fix packages/platejs/src/dom/geometry.ts or remove duplicated geometry helpers; debug with pnpm check:geometry-invariants --case='<id>' or --seed=<n>",
+    affected: runsScript(
+      'packages/platejs/scripts/geometry-invariants.ts',
+      'packages/platejs/src/dom/clip-rect.ts',
+      'packages/platejs/src/dom/geometry.ts',
+      'packages/platejs/src/react/plate-view-overlay-primitives.tsx',
+      'packages/platejs/src/react/plate-view-shared.ts',
+      'packages/platejs/src/react/view-overlays.tsx',
+      'packages/platejs/src/subpaths/react/index.ts',
+      'packages/platejs/src/subpaths/sync/react/index.ts',
+      'packages/platejs/src/subpaths/ai/react/useEditorAgent.ts',
+      'packages/platejs/src/subpaths/pagination/react/index.ts',
+      'packages/platejs/src/subpaths/ink/react/inkScrollClip.internal.ts'
+    ),
+  },
+  {
     name: 'link-invariants',
     cores: 1,
     invariant:

@@ -215,6 +215,10 @@ const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
     template: 'hooks/use-floating-rect.ts',
   },
   {
+    canonical: 'hooks/use-visible-anchor.ts',
+    template: 'hooks/use-visible-anchor.ts',
+  },
+  {
     canonical: 'bases/ui-sdk/context-menu.tsx',
     template: 'components/editor/context-menu.tsx',
   },

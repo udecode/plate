@@ -27,6 +27,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./dom.json"
+    },
+    {
       "path": "./react.json"
     },
     {

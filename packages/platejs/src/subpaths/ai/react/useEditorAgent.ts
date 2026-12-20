@@ -4,6 +4,15 @@ import React from 'react';
 
 import type { ElementNode, PluginHandle } from '../../../core';
 import {
+  bindGeometryDOMObservers,
+  createViewportRect,
+  cutViewportRect,
+  readElementClipRect,
+  toViewportRect,
+  unionViewportRects,
+  type ViewportRect,
+} from '../../../dom/geometry';
+import {
   type AIContextRecordProvider,
   type AIVisibilityLens,
   createEditorAgent,
@@ -493,100 +502,6 @@ export function useEditorAgentPresence(
   );
 }
 
-type GeometryRect = Readonly<{
-  bottom: number;
-  height: number;
-  left: number;
-  right: number;
-  top: number;
-  width: number;
-}>;
-
-const toGeometryRect = (r: {
-  readonly bottom: number;
-  readonly height: number;
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly width: number;
-}): GeometryRect => ({
-  bottom: r.bottom,
-  height: Math.max(0, r.height),
-  left: r.left,
-  right: r.right,
-  top: r.top,
-  width: Math.max(0, r.width),
-});
-
-const intersectRects = (
-  a: GeometryRect,
-  b: GeometryRect
-): GeometryRect | null => {
-  const left = Math.max(a.left, b.left);
-  const top = Math.max(a.top, b.top);
-  const right = Math.min(a.right, b.right);
-  const bottom = Math.min(a.bottom, b.bottom);
-  if (right < left || bottom < top) return null;
-  if (right === left && a.width > 0 && b.width > 0) return null;
-  if (bottom === top && a.height > 0 && b.height > 0) return null;
-  return {
-    bottom,
-    height: bottom - top,
-    left,
-    right,
-    top,
-    width: right - left,
-  };
-};
-
-const computeOverflowClipRect = (el: HTMLElement): GeometryRect => {
-  const doc = el.ownerDocument;
-  const win = doc?.defaultView;
-  const vw = doc?.documentElement?.clientWidth || win?.innerWidth || 1024;
-  const vh = doc?.documentElement?.clientHeight || win?.innerHeight || 768;
-  let clip: GeometryRect = {
-    bottom: vh,
-    height: vh,
-    left: 0,
-    right: vw,
-    top: 0,
-    width: vw,
-  };
-  let cur: HTMLElement | null = el.parentElement;
-  while (cur) {
-    const style = win?.getComputedStyle?.(cur);
-    const ox = style?.overflowX ?? cur.style?.overflowX ?? '';
-    const oy = style?.overflowY ?? cur.style?.overflowY ?? '';
-    const clipsX =
-      ox === 'auto' || ox === 'scroll' || ox === 'hidden' || ox === 'clip';
-    const clipsY =
-      oy === 'auto' || oy === 'scroll' || oy === 'hidden' || oy === 'clip';
-    if (clipsX || clipsY) {
-      const box = cur.getBoundingClientRect();
-      const borderLeft = Number.parseFloat(style?.borderLeftWidth ?? '0') || 0;
-      const borderTop = Number.parseFloat(style?.borderTopWidth ?? '0') || 0;
-      const cw = cur.clientWidth > 0 ? cur.clientWidth : box.width;
-      const ch = cur.clientHeight > 0 ? cur.clientHeight : box.height;
-      const ancestorClip: GeometryRect = {
-        bottom: clipsY ? box.top + borderTop + ch : clip.bottom,
-        height: 0,
-        left: clipsX ? box.left + borderLeft : clip.left,
-        right: clipsX ? box.left + borderLeft + cw : clip.right,
-        top: clipsY ? box.top + borderTop : clip.top,
-        width: 0,
-      };
-      const next = intersectRects(clip, {
-        ...ancestorClip,
-        height: Math.max(0, ancestorClip.bottom - ancestorClip.top),
-        width: Math.max(0, ancestorClip.right - ancestorClip.left),
-      });
-      if (next) clip = next;
-    }
-    cur = cur.parentElement;
-  }
-  return clip;
-};
-
 const locateDomPoint = (
   el: HTMLElement,
   point: Readonly<{ offset: number; path: readonly number[] }>
@@ -640,10 +555,13 @@ export function useEditorAgentCaretGeometry(
     }
 
     const measure = () => {
-      const clipRect = computeOverflowClipRect(el);
+      const clipRect = readElementClipRect(el, {
+        fallbackToElementRectOnZeroViewport: true,
+        includeSelf: true,
+      });
       const doc = el.ownerDocument;
-      let rects: GeometryRect[] = [];
-      let focusRect: GeometryRect | null = null;
+      let rects: ViewportRect[] = [];
+      let focusRect: ViewportRect | null = null;
 
       const domRange =
         (editor as any)?.api?.dom?.toDOMRange?.(selection) ??
@@ -673,9 +591,9 @@ export function useEditorAgentCaretGeometry(
 
       if (activeRange) {
         const rawClientRects = Array.from(activeRange.getClientRects())
-          .map(toGeometryRect)
+          .map(toViewportRect)
           .filter((r) => r.width > 0 || r.height > 0);
-        const bounding = toGeometryRect(activeRange.getBoundingClientRect());
+        const bounding = toViewportRect(activeRange.getBoundingClientRect());
         rects = rawClientRects.length > 0 ? rawClientRects : [bounding];
 
         if (activeRange.collapsed) {
@@ -689,11 +607,11 @@ export function useEditorAgentCaretGeometry(
             );
             focusRange.collapse(true);
             const focusClientRect = Array.from(focusRange.getClientRects())
-              .map(toGeometryRect)
+              .map(toViewportRect)
               .find((r) => r.width > 0 || r.height > 0);
             focusRect =
               focusClientRect ??
-              toGeometryRect(focusRange.getBoundingClientRect());
+              toViewportRect(focusRange.getBoundingClientRect());
           } catch {
             focusRect = bounding;
           }
@@ -703,43 +621,51 @@ export function useEditorAgentCaretGeometry(
       }
 
       if (!focusRect) {
-        const elBox = toGeometryRect(el.getBoundingClientRect());
-        focusRect = {
-          bottom: elBox.top + 18,
-          height: 18,
-          left: elBox.left,
-          right: elBox.left + 2,
-          top: elBox.top,
-          width: 2,
-        };
+        const elBox = toViewportRect(el.getBoundingClientRect());
+        focusRect = createViewportRect(
+          elBox.left,
+          elBox.top,
+          elBox.left + 2,
+          elBox.top + 18
+        );
         rects = [elBox];
       }
 
-      const visibleRects = rects
-        .map((r) => intersectRects(r, clipRect))
-        .filter((r): r is GeometryRect => r !== null);
-      const visibleFocusRect = intersectRects(focusRect, clipRect);
-      const visible =
-        visibleRects.length > 0 || visibleFocusRect !== null
-          ? { focusRect: visibleFocusRect, rects: visibleRects }
-          : null;
+      const boundingRect = unionViewportRects(rects) ?? focusRect;
+      const visibleRects = clipRect
+        ? rects
+            .map((r) => cutViewportRect(r, clipRect))
+            .filter((r): r is ViewportRect => r !== null)
+        : [];
+      const visibleFocusRect = clipRect
+        ? cutViewportRect(focusRect, clipRect)
+        : null;
+      const visibleBounding =
+        unionViewportRects(visibleRects) ?? visibleFocusRect;
+      const visible = visibleBounding
+        ? Object.freeze({
+            boundingRect: visibleBounding,
+            focusRect: visibleFocusRect,
+            rects: Object.freeze(visibleRects),
+          })
+        : null;
 
-      setGeometry({
-        clipRect,
-        focusRect,
-        rects,
-        visible,
-      } as unknown as RangeGeometry);
+      setGeometry(
+        Object.freeze({
+          boundingRect,
+          clipRect,
+          focusRect,
+          rects: Object.freeze(rects),
+          visible,
+        })
+      );
     };
 
     measure();
-    const win = el.ownerDocument?.defaultView;
-    win?.addEventListener('scroll', measure, true);
-    win?.addEventListener('resize', measure);
-    return () => {
-      win?.removeEventListener('scroll', measure, true);
-      win?.removeEventListener('resize', measure);
-    };
+    return bindGeometryDOMObservers({
+      editable: el,
+      onChange: measure,
+    });
   }, [editableRef, editor, presence]);
 
   return geometry;

@@ -72,6 +72,25 @@ import {
 } from '../../dom';
 import { registerEditableKeyDownHandler } from '../../dom/editable-keydown.internal';
 import { readShadowAwareSelectionPoints } from '../../dom/foreign-surface';
+import {
+  bindGeometryDOMObservers,
+  cancelOwnerWindowRaf,
+  createViewportRect,
+  cutViewportRect,
+  cutViewportRects,
+  getActiveGeometryFrameReadCache,
+  getFlatTreeParentElement,
+  getOwnerWindow,
+  isHTMLElementNode,
+  projectViewportRectToContainer,
+  readElementBoundingRect,
+  readElementClipRect,
+  readElementClipResult,
+  scheduleOwnerWindowRaf,
+  unionViewportRects,
+  type ViewportRect,
+  withGeometryFrameReadCache,
+} from '../../dom/geometry';
 import { registerClosedShadowRoot } from '../../dom/hotkeys';
 import { changedListMarkers } from '../../features/list/lib/listNumbering.internal';
 import {
@@ -9712,17 +9731,7 @@ export interface WrapRootProps {
   readonly editableRef: RefObject<HTMLDivElement | null>;
 }
 
-/** Axis-aligned rectangle measured in viewport CSS pixel coordinates. */
-export interface ViewportRect {
-  readonly bottom: number;
-  readonly height: number;
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly width: number;
-  readonly x: number;
-  readonly y: number;
-}
+export type { ViewportRect };
 /** Measured bounding rect, clip bounds, scale, and padding origin for an anchored node. */
 export interface AnchorGeometry extends ViewportRect {
   readonly boundingRect: ViewportRect;
@@ -13304,7 +13313,7 @@ export function useEditableClip(
         (editor ? EDITOR_DOM_RUNTIME.get(editor)?.editableElement : null) ??
         null;
       if (!editable || !editable.isConnected) return [];
-      const area = computeEditableClipRect(editable);
+      const area = readElementClipRect(editable);
       return area ? cutViewportRects(boxes, area) : [];
     },
     [editableRef, editor, plateEditableRef, providerCtx]
@@ -13402,7 +13411,7 @@ function resolveAnchorEl(
       ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ?? null)
       : null;
   }
-  if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement) {
+  if (isHTMLElementNode(target)) {
     return target;
   }
   if (typeof target === 'string' && editor) {
@@ -13417,119 +13426,6 @@ function resolveAnchorEl(
 const LISTEN_DOM = 1;
 const LISTEN_WINDOW = 2;
 const LISTEN_SELECTION = 4;
-
-type SharedReactResizePool = {
-  listeners: Map<Element, Set<() => void>>;
-  observer: ResizeObserver;
-};
-
-const sharedReactResizePools = new WeakMap<
-  typeof ResizeObserver,
-  SharedReactResizePool
->();
-
-function observeReactElementResizeSet(
-  targets: Iterable<Element>,
-  listener: () => void
-): () => void {
-  const cleanups: Array<() => void> = [];
-  for (const element of targets) {
-    const view =
-      element.ownerDocument?.defaultView ??
-      (typeof window === 'undefined' ? null : window);
-    const ctor =
-      view && 'ResizeObserver' in view
-        ? view.ResizeObserver
-        : typeof globalThis.ResizeObserver === 'function'
-          ? globalThis.ResizeObserver
-          : null;
-    if (typeof ctor !== 'function') continue;
-    let pool = sharedReactResizePools.get(ctor);
-    if (!pool) {
-      const listeners = new Map<Element, Set<() => void>>();
-      const observer = new ctor((entries) => {
-        const toInvoke = new Set<() => void>();
-        for (const entry of entries) {
-          const set = listeners.get(entry.target);
-          if (!set) continue;
-          for (const cb of set) toInvoke.add(cb);
-        }
-        for (const cb of toInvoke) cb();
-      });
-      pool = { listeners, observer };
-      sharedReactResizePools.set(ctor, pool);
-    }
-    let set = pool.listeners.get(element);
-    if (!set) {
-      set = new Set();
-      pool.listeners.set(element, set);
-      pool.observer.observe(element);
-    }
-    set.add(listener);
-    const activePool = pool;
-    let active = true;
-    cleanups.push(() => {
-      if (!active) return;
-      active = false;
-      const currentSet = activePool.listeners.get(element);
-      if (!currentSet) return;
-      currentSet.delete(listener);
-      if (currentSet.size === 0) {
-        activePool.listeners.delete(element);
-        activePool.observer.unobserve(element);
-        if (
-          activePool.listeners.size === 0 &&
-          sharedReactResizePools.get(ctor) === activePool
-        ) {
-          activePool.observer.disconnect();
-          sharedReactResizePools.delete(ctor);
-        }
-      }
-    });
-  }
-  return () => {
-    for (const cleanup of cleanups) cleanup();
-  };
-}
-
-type SharedWindowRafQueue = {
-  readonly callbacks: Set<() => void>;
-  rafId: number | null;
-};
-
-const sharedWindowRafQueues = new WeakMap<Window, SharedWindowRafQueue>();
-
-function scheduleSharedWindowRaf(win: Window, cb: () => void): void {
-  if (typeof win.requestAnimationFrame !== 'function') {
-    cb();
-    return;
-  }
-  let queue = sharedWindowRafQueues.get(win);
-  if (!queue) {
-    queue = { callbacks: new Set(), rafId: null };
-    sharedWindowRafQueues.set(win, queue);
-  }
-  queue.callbacks.add(cb);
-  if (queue.rafId === null) {
-    const activeQueue = queue;
-    activeQueue.rafId = win.requestAnimationFrame(() => {
-      activeQueue.rafId = null;
-      const batch = [...activeQueue.callbacks];
-      activeQueue.callbacks.clear();
-      for (const fn of batch) fn();
-    });
-  }
-}
-
-function cancelSharedWindowRaf(win: Window, cb: () => void): void {
-  const queue = sharedWindowRafQueues.get(win);
-  if (!queue) return;
-  queue.callbacks.delete(cb);
-  if (queue.callbacks.size === 0 && queue.rafId !== null) {
-    win.cancelAnimationFrame?.(queue.rafId);
-    queue.rafId = null;
-  }
-}
 
 function useMeasuredGeometry<T>(
   initial: T,
@@ -13547,95 +13443,84 @@ function useMeasuredGeometry<T>(
     return read(rt?.rootElement ?? null);
   });
   useIsomorphicLayoutEffect(() => {
-    let stopResizeObserver: (() => void) | null = null;
+    let stopDomObservers: (() => void) | null = null;
     let observedEditable: HTMLElement | null = null;
     let observedRoot: HTMLElement | null = null;
     let observedExtra: HTMLElement | null = null;
-    const syncResizeObserver = () => {
-      if (!(flags & LISTEN_WINDOW)) return;
+    let scheduledWin: Window | null = null;
+
+    const getOwnerWin = (): Window | null =>
+      getOwnerWindow(observedEditable ?? observedRoot ?? observedExtra);
+
+    const scheduleMeasure = () => {
+      const win = getOwnerWin();
+      scheduledWin = win;
+      scheduleOwnerWindowRaf(win, measure);
+    };
+
+    const syncObservers = () => {
+      if (!(flags & (LISTEN_WINDOW | LISTEN_SELECTION))) return;
       const rt = editor ? EDITOR_DOM_RUNTIME.get(editor) : undefined;
       const nextEditable = rt?.editableElement ?? null;
       const nextRoot = rt?.rootElement ?? null;
       const nextExtra = extraTargetRef?.current ?? null;
       if (
-        stopResizeObserver &&
+        stopDomObservers &&
         nextEditable === observedEditable &&
         nextRoot === observedRoot &&
         nextExtra === observedExtra
       ) {
         return;
       }
-      stopResizeObserver?.();
-      stopResizeObserver = null;
+      stopDomObservers?.();
+      stopDomObservers = null;
       observedEditable = nextEditable;
       observedRoot = nextRoot;
       observedExtra = nextExtra;
+
       const seed = nextEditable ?? nextRoot ?? nextExtra;
-      if (!seed) return;
-      const doc = seed.ownerDocument;
-      const targets = new Set<Element>();
-      const addAncestors = (start: Element | null) => {
-        let cur: Element | null = start;
-        while (cur) {
-          targets.add(cur);
-          if (cur === doc.documentElement) break;
-          cur = getFlatTreeParentElement(cur);
-        }
-      };
-      addAncestors(nextEditable);
-      addAncestors(nextRoot);
-      addAncestors(nextExtra);
-      if (targets.size > 0) {
-        stopResizeObserver = observeReactElementResizeSet(targets, measure);
+      const wantWindow = Boolean(flags & LISTEN_WINDOW);
+      const wantSelection = Boolean(flags & LISTEN_SELECTION);
+      if (seed && wantWindow) {
+        stopDomObservers = bindGeometryDOMObservers({
+          container: nextRoot,
+          editable: nextEditable,
+          extraTargets: nextExtra ? [nextExtra] : undefined,
+          includeSelection: wantSelection,
+          onChange: scheduleMeasure,
+          onSelectionChange: measure,
+        });
+      } else if (wantSelection) {
+        stopDomObservers = bindGeometryDOMObservers({
+          fallbackDocument:
+            seed?.ownerDocument ??
+            (typeof document !== 'undefined' ? document : null),
+          includeSelection: true,
+          onChange: measure,
+          onSelectionChange: measure,
+        });
       }
     };
+
     const measure = () => {
-      syncResizeObserver();
+      syncObservers();
       const next = read(
         editor ? (EDITOR_DOM_RUNTIME.get(editor)?.rootElement ?? null) : null
       );
       setValue((prev) => (sameValue(prev, next) ? prev : next));
     };
-    const winForRaf = typeof window !== 'undefined' ? window : null;
-    const scheduleMeasure = () => {
-      if (winForRaf) {
-        scheduleSharedWindowRaf(winForRaf, measure);
-      } else {
-        measure();
-      }
-    };
+
     measure();
     const unsubEditor = subscribeOptionalEditor(editor, measure);
     const unsubDom =
       flags & (LISTEN_DOM | LISTEN_WINDOW)
         ? subscribeDomRuntime(editor, measure)
         : undefined;
-    const domEvents: Array<
-      readonly [
-        EventTarget,
-        string,
-        EventListener,
-        AddEventListenerOptions | boolean | undefined,
-      ]
-    > = [];
-    if (flags & LISTEN_WINDOW && typeof window !== 'undefined') {
-      domEvents.push(
-        [window, 'resize', scheduleMeasure, { passive: true }],
-        [window, 'scroll', scheduleMeasure, { capture: true, passive: true }]
-      );
-    }
-    if (flags & LISTEN_SELECTION && typeof document !== 'undefined') {
-      domEvents.push([document, 'selectionchange', measure, undefined]);
-    }
-    for (const [t, ev, fn, opts] of domEvents) t.addEventListener(ev, fn, opts);
     return () => {
-      if (winForRaf) cancelSharedWindowRaf(winForRaf, measure);
-      stopResizeObserver?.();
+      if (scheduledWin) cancelOwnerWindowRaf(scheduledWin, measure);
+      stopDomObservers?.();
       unsubDom?.();
       unsubEditor();
-      for (const [t, ev, fn, opts] of domEvents) {
-        t.removeEventListener(ev, fn, opts);
-      }
     };
   }, deps);
   return value;
@@ -13677,7 +13562,7 @@ export function useLineBoxAnchors(
 
   useEffect(() => {
     let disposed = false;
-    let rafId: number | null = null;
+    let scheduledWin: Window | null = null;
     let stopObservers: (() => void) | null = null;
     let observedEditable: HTMLElement | null = null;
     let observedContainer: HTMLElement | null = null;
@@ -13714,15 +13599,9 @@ export function useLineBoxAnchors(
 
     const scheduleMeasure = () => {
       if (disposed) return;
-      if (typeof requestAnimationFrame === 'function') {
-        if (rafId !== null) return;
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          runMeasure();
-        });
-      } else {
-        runMeasure();
-      }
+      const win = getOwnerWindow(observedEditable ?? observedContainer);
+      scheduledWin = win;
+      scheduleOwnerWindowRaf(win, runMeasure);
     };
 
     const syncObservers = () => {
@@ -13739,11 +13618,12 @@ export function useLineBoxAnchors(
       observedEditable = nextEditable;
       observedContainer = nextContainer;
       if (nextEditable || nextContainer) {
-        stopObservers = bindGeometryObservers(
-          nextEditable,
-          nextContainer,
-          scheduleMeasure
-        );
+        stopObservers = bindGeometryDOMObservers({
+          container: nextContainer,
+          editable: nextEditable,
+          includeMutations: true,
+          onChange: scheduleMeasure,
+        });
       }
     };
 
@@ -13755,10 +13635,7 @@ export function useLineBoxAnchors(
     const unsubEditor = subscribeOptionalEditor(editor, scheduleMeasure);
     return () => {
       disposed = true;
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
+      if (scheduledWin) cancelOwnerWindowRaf(scheduledWin, runMeasure);
       stopObservers?.();
       unsubDom();
       unsubEditor();
@@ -13782,7 +13659,7 @@ export function useRangeAnchorGeometry(
 
   useEffect(() => {
     let disposed = false;
-    let rafId: number | null = null;
+    let scheduledWin: Window | null = null;
     let stopObservers: (() => void) | null = null;
     let observedEditable: HTMLElement | null = null;
     let observedContainer: HTMLElement | null = null;
@@ -13882,15 +13759,9 @@ export function useRangeAnchorGeometry(
 
     const scheduleMeasure = () => {
       if (disposed) return;
-      if (typeof requestAnimationFrame === 'function') {
-        if (rafId !== null) return;
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          runMeasure();
-        });
-      } else {
-        runMeasure();
-      }
+      const win = getOwnerWindow(observedEditable ?? observedContainer);
+      scheduledWin = win;
+      scheduleOwnerWindowRaf(win, runMeasure);
     };
 
     const syncObservers = () => {
@@ -13907,11 +13778,12 @@ export function useRangeAnchorGeometry(
       observedEditable = nextEditable;
       observedContainer = nextContainer;
       if (nextEditable || nextContainer) {
-        stopObservers = bindGeometryObservers(
-          nextEditable,
-          nextContainer,
-          scheduleMeasure
-        );
+        stopObservers = bindGeometryDOMObservers({
+          container: nextContainer,
+          editable: nextEditable,
+          includeMutations: true,
+          onChange: scheduleMeasure,
+        });
       }
     };
 
@@ -13923,10 +13795,7 @@ export function useRangeAnchorGeometry(
     const unsubEditor = subscribeOptionalEditor(editor, scheduleMeasure);
     return () => {
       disposed = true;
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
+      if (scheduledWin) cancelOwnerWindowRaf(scheduledWin, runMeasure);
       stopObservers?.();
       releaseQuoteAnchor();
       unsubDom();
@@ -13935,228 +13804,6 @@ export function useRangeAnchorGeometry(
   }, [containerRef, editableRef, editor, target]);
 
   return geometry;
-}
-
-function createViewportRectBox(
-  left: number,
-  top: number,
-  right: number,
-  bottom: number
-): ViewportRect {
-  return Object.freeze({
-    bottom,
-    height: Math.max(0, bottom - top),
-    left,
-    right,
-    top,
-    width: Math.max(0, right - left),
-    x: left,
-    y: top,
-  });
-}
-
-function cutViewportRect(
-  rect: ViewportRect,
-  clip: ViewportRect
-): ViewportRect | null {
-  if (clip.bottom <= clip.top || clip.right <= clip.left) return null;
-  const outsideY =
-    rect.top === rect.bottom
-      ? rect.top < clip.top || rect.top > clip.bottom
-      : rect.bottom <= clip.top || rect.top >= clip.bottom;
-  const outsideX =
-    rect.left === rect.right
-      ? rect.left < clip.left || rect.left > clip.right
-      : rect.right <= clip.left || rect.left >= clip.right;
-  if (outsideY || outsideX) return null;
-  return createViewportRectBox(
-    Math.max(rect.left, clip.left),
-    Math.max(rect.top, clip.top),
-    Math.min(rect.right, clip.right),
-    Math.min(rect.bottom, clip.bottom)
-  );
-}
-
-function unionViewportRectList(
-  rects: readonly ViewportRect[]
-): ViewportRect | null {
-  if (rects.length === 0) return null;
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
-  for (const {
-    bottom: rBottom,
-    left: rLeft,
-    right: rRight,
-    top: rTop,
-  } of rects) {
-    if (rLeft < left) left = rLeft;
-    if (rTop < top) top = rTop;
-    if (rRight > right) right = rRight;
-    if (rBottom > bottom) bottom = rBottom;
-  }
-  return createViewportRectBox(left, top, right, bottom);
-}
-
-const CLIPPING_OVERFLOW_PATTERN = /^(auto|clip|hidden|overlay|scroll)$/;
-const POSITIONED_PATTERN = /^(absolute|fixed|relative|sticky)$/;
-const CONTAINING_CONTAIN_PATTERN = /\b(content|layout|paint|strict)\b/;
-const CONTAINING_WILL_CHANGE_PATTERN = /\b(filter|perspective|transform)\b/;
-
-const isCssValueSet = (value: string | undefined): boolean =>
-  Boolean(value && value !== 'none');
-
-const isContainingBlock = (style: CSSStyleDeclaration): boolean =>
-  isCssValueSet(style.transform) ||
-  isCssValueSet(style.perspective) ||
-  isCssValueSet(style.filter) ||
-  isCssValueSet(style.getPropertyValue('backdrop-filter')) ||
-  CONTAINING_CONTAIN_PATTERN.test(style.contain ?? '') ||
-  CONTAINING_WILL_CHANGE_PATTERN.test(style.willChange ?? '');
-
-const clipsAxes = (
-  style: CSSStyleDeclaration
-): { readonly x: boolean; readonly y: boolean } => {
-  const clips = style.display !== 'contents' && style.display !== 'inline';
-  const fallbackParts = (style.overflow ?? '').trim().split(/\s+/);
-  const fallbackX = fallbackParts[0] ?? '';
-  const fallbackY = fallbackParts[1] ?? fallbackX;
-  return {
-    x: clips && CLIPPING_OVERFLOW_PATTERN.test(style.overflowX || fallbackX),
-    y: clips && CLIPPING_OVERFLOW_PATTERN.test(style.overflowY || fallbackY),
-  };
-};
-
-function getFlatTreeParentElement(element: Element): Element | null {
-  if (element.assignedSlot) return element.assignedSlot;
-  if (element.parentElement) return element.parentElement;
-  const root = element.getRootNode();
-  const ShadowRootCtor = element.ownerDocument.defaultView?.ShadowRoot;
-  if (ShadowRootCtor && root instanceof ShadowRootCtor) return root.host;
-  if (root && root.nodeType === 11 && 'host' in root) {
-    return (root as ShadowRoot).host;
-  }
-  return null;
-}
-
-interface ClipChainBox {
-  readonly clientHeight: number;
-  readonly clientLeft: number;
-  readonly clientTop: number;
-  readonly clientWidth: number;
-  readonly element: Element;
-  readonly offsetHeight: number | undefined;
-  readonly offsetWidth: number | undefined;
-  readonly x: boolean;
-  readonly y: boolean;
-}
-
-function readClipChainBox(
-  element: Element,
-  axes: { readonly x: boolean; readonly y: boolean }
-): ClipChainBox {
-  const { offsetHeight, offsetWidth } = element as Partial<HTMLElement>;
-  return {
-    clientHeight: element.clientHeight,
-    clientLeft: element.clientLeft,
-    clientTop: element.clientTop,
-    clientWidth: element.clientWidth,
-    element,
-    offsetHeight,
-    offsetWidth,
-    x: axes.x,
-    y: axes.y,
-  };
-}
-
-function cutViewportRects(
-  rects: Iterable<EditableClipBox>,
-  clip: ViewportRect
-): readonly ViewportRect[] {
-  const visible: ViewportRect[] = [];
-  for (const rect of rects) {
-    const cut = cutViewportRect(
-      createViewportRectBox(rect.left, rect.top, rect.right, rect.bottom),
-      clip
-    );
-    if (cut) visible.push(cut);
-  }
-  return visible;
-}
-
-function computeEditableClipRect(
-  editable: HTMLElement | null
-): ViewportRect | null {
-  if (!editable) return null;
-  const doc = editable.ownerDocument;
-  const win = doc.defaultView;
-  if (!win || typeof win.getComputedStyle !== 'function') return null;
-
-  const boxes: ClipChainBox[] = [];
-  const ownStyle = win.getComputedStyle(editable);
-  if (ownStyle.display === 'none' || ownStyle.visibility === 'hidden') {
-    return null;
-  }
-  let { position } = ownStyle;
-  const ownAxes = clipsAxes(ownStyle);
-  if (ownAxes.x || ownAxes.y) {
-    boxes.push(readClipChainBox(editable, ownAxes));
-  }
-
-  let parent = getFlatTreeParentElement(editable);
-  while (parent && parent !== doc.body && parent !== doc.documentElement) {
-    const next = getFlatTreeParentElement(parent);
-    const style = win.getComputedStyle(parent);
-    if (style.display === 'none' || style.visibility === 'hidden') return null;
-    const escapes =
-      (position === 'fixed' ||
-        (position === 'absolute' &&
-          !POSITIONED_PATTERN.test(style.position))) &&
-      !isContainingBlock(style);
-    if (!escapes) {
-      const axes = clipsAxes(style);
-      if (axes.x || axes.y) {
-        boxes.push(readClipChainBox(parent, axes));
-      }
-      ({ position } = style);
-    }
-    parent = next;
-  }
-
-  const docEl = doc.documentElement;
-  const rawW = docEl.clientWidth;
-  const rawH = docEl.clientHeight;
-  const unmockedZero =
-    rawW === 0 &&
-    rawH === 0 &&
-    !Object.hasOwn(docEl, 'clientWidth') &&
-    !Object.hasOwn(docEl, 'clientHeight');
-  let left = 0;
-  let top = 0;
-  let right = unmockedZero ? win.innerWidth : rawW;
-  let bottom = unmockedZero ? win.innerHeight : rawH;
-
-  for (const box of boxes) {
-    const clip = box.element.getBoundingClientRect();
-    if (clip.width === 0 && clip.height === 0) continue;
-    const scaleX = box.offsetWidth ? clip.width / box.offsetWidth : 1;
-    const scaleY = box.offsetHeight ? clip.height / box.offsetHeight : 1;
-    if (box.x) {
-      const clipLeft = clip.left + box.clientLeft * scaleX;
-      left = Math.max(left, clipLeft);
-      right = Math.min(right, clipLeft + box.clientWidth * scaleX);
-    }
-    if (box.y) {
-      const clipTop = clip.top + box.clientTop * scaleY;
-      top = Math.max(top, clipTop);
-      bottom = Math.min(bottom, clipTop + box.clientHeight * scaleY);
-    }
-  }
-
-  return right > left && bottom > top
-    ? createViewportRectBox(left, top, right, bottom)
-    : null;
 }
 
 function measureDOMRangeGeometry(
@@ -14209,12 +13856,12 @@ function measureDOMRangeGeometry(
       const r = hostEl.getBoundingClientRect();
       if (r.height > 0 || r.width > 0 || r.top !== 0 || r.left !== 0) {
         const h = Math.max(1, r.height || 18);
-        rects = [createViewportRectBox(r.left, r.top, r.left, r.top + h)];
+        rects = [createViewportRect(r.left, r.top, r.left, r.top + h)];
         break;
       }
     }
   }
-  const boundingRect = unionViewportRectList(rects) ?? rawBounding;
+  const boundingRect = unionViewportRects(rects) ?? rawBounding;
   if (
     rects.length === 0 &&
     boundingRect.width === 0 &&
@@ -14236,7 +13883,7 @@ function measureDOMRangeGeometry(
   if (!focusRect) {
     focusRect = (backward ? rects[0] : rects.at(-1)) ?? boundingRect;
   }
-  const clipRect = computeEditableClipRect(editable);
+  const clipRect = readElementClipRect(editable);
   const visibleRects: ViewportRect[] = [];
   if (clipRect) {
     for (const r of rects) {
@@ -14246,8 +13893,7 @@ function measureDOMRangeGeometry(
   }
   const visibleFocusRect =
     clipRect && focusRect ? cutViewportRect(focusRect, clipRect) : null;
-  const visibleBounding =
-    unionViewportRectList(visibleRects) ?? visibleFocusRect;
+  const visibleBounding = unionViewportRects(visibleRects) ?? visibleFocusRect;
   const frozenRects = Object.freeze(rects);
   const visible: RangeRects | null = visibleBounding
     ? Object.freeze({
@@ -14448,20 +14094,17 @@ function resolveLineBoxDomNode(
   node?: Descendant | null,
   editable?: HTMLElement | null
 ): HTMLElement | null {
-  const isHtmlElement = (value: unknown): value is HTMLElement =>
-    typeof HTMLElement !== 'undefined' && value instanceof HTMLElement;
-
   if (key != null) {
     const byKey = editor.api?.dom?.resolveDOMNode?.(key);
-    if (isHtmlElement(byKey)) return byKey;
+    if (isHTMLElementNode(byKey)) return byKey;
   }
   if (node) {
     const byNode = editor.api?.dom?.resolveDOMNode?.(node);
-    if (isHtmlElement(byNode)) return byNode;
+    if (isHTMLElementNode(byNode)) return byNode;
   }
   if (path && path.length > 0) {
     const byPath = editor.api?.dom?.resolveDOMNode?.(path);
-    if (isHtmlElement(byPath)) return byPath;
+    if (isHTMLElementNode(byPath)) return byPath;
   }
   if (key != null && editable) {
     const keyStr = String(key);
@@ -14479,7 +14122,7 @@ function resolveLineBoxElement(
   editable?: HTMLElement | null
 ): HTMLElement | globalThis.Range | null {
   if (!target) return null;
-  if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement) {
+  if (isHTMLElementNode(target)) {
     return target;
   }
   if (globalThis.Range !== undefined && target instanceof globalThis.Range) {
@@ -14597,10 +14240,6 @@ interface InternalContainerFrame {
   readonly top: number;
   readonly width: number;
 }
-
-type ElementClipResult =
-  | Readonly<{ clipRect: ViewportRect | null; kind: 'bounded' }>
-  | Readonly<{ kind: 'unbounded' }>;
 
 function parseTransformMatrix(transform: string): Readonly<{
   axisAligned: boolean;
@@ -14756,15 +14395,24 @@ function computeAxisAlignedScale(
 function readContainerFrameInternal(
   container: HTMLElement
 ): InternalContainerFrame | null {
-  const domRect = container.getBoundingClientRect();
-  const rect = createViewportRectBox(
+  const cache = getActiveGeometryFrameReadCache();
+  if (cache && cache.containerFrames.has(container)) {
+    return cache.containerFrames.get(
+      container
+    ) as InternalContainerFrame | null;
+  }
+  const domRect = readElementBoundingRect(container, cache);
+  const rect = createViewportRect(
     domRect.left,
     domRect.top,
     domRect.right,
     domRect.bottom
   );
   const scale = computeAxisAlignedScale(container, rect);
-  if (!scale) return null;
+  if (!scale) {
+    cache?.containerFrames.set(container, null);
+    return null;
+  }
 
   const view = container.ownerDocument.defaultView;
   const computed = view?.getComputedStyle?.(container) ?? null;
@@ -14789,7 +14437,7 @@ function readContainerFrameInternal(
   const paddingOriginLeft = rect.left + borderLeft * scale.scaleX;
   const paddingOriginTop = rect.top + borderTop * scale.scaleY;
 
-  return Object.freeze({
+  const frame: InternalContainerFrame = Object.freeze({
     clientLeft: borderLeft,
     clientTop: borderTop,
     container,
@@ -14803,6 +14451,8 @@ function readContainerFrameInternal(
     top: paddingOriginTop,
     width: rect.width / scale.scaleX,
   });
+  cache?.containerFrames.set(container, frame);
+  return frame;
 }
 
 function readCumulativeScroll(
@@ -14839,212 +14489,6 @@ function readCumulativeScroll(
     scrollTop += innerTop;
   }
   return { scrollLeft, scrollTop };
-}
-
-function readElementClipResult(
-  element: HTMLElement | null,
-  includeSelf = true
-): ElementClipResult {
-  if (!element) return { kind: 'unbounded' };
-  const doc = element.ownerDocument;
-  const win = doc.defaultView;
-  if (!win || typeof win.getComputedStyle !== 'function') {
-    return { kind: 'unbounded' };
-  }
-
-  const boxes: ClipChainBox[] = [];
-  const ownStyle = win.getComputedStyle(element);
-  let { position } = ownStyle;
-  if (includeSelf) {
-    const ownAxes = clipsAxes(ownStyle);
-    if (ownAxes.x || ownAxes.y) {
-      boxes.push(readClipChainBox(element, ownAxes));
-    }
-  }
-
-  let parent = getFlatTreeParentElement(element);
-  while (parent && parent !== doc.body && parent !== doc.documentElement) {
-    const next = getFlatTreeParentElement(parent);
-    const style = win.getComputedStyle(parent);
-    const escapes =
-      (position === 'fixed' ||
-        (position === 'absolute' &&
-          !POSITIONED_PATTERN.test(style.position))) &&
-      !isContainingBlock(style);
-    if (!escapes) {
-      const axes = clipsAxes(style);
-      if (axes.x || axes.y) {
-        boxes.push(readClipChainBox(parent, axes));
-      }
-      ({ position } = style);
-    }
-    parent = next;
-  }
-
-  const docEl = doc.documentElement;
-  const rawW = docEl.clientWidth;
-  const rawH = docEl.clientHeight;
-  const unmockedZero =
-    rawW === 0 &&
-    rawH === 0 &&
-    !Object.hasOwn(docEl, 'clientWidth') &&
-    !Object.hasOwn(docEl, 'clientHeight');
-  if (
-    unmockedZero &&
-    boxes.length === 0 &&
-    !win.innerWidth &&
-    !win.innerHeight
-  ) {
-    return { kind: 'unbounded' };
-  }
-
-  let left = 0;
-  let top = 0;
-  let right = unmockedZero ? win.innerWidth : rawW;
-  let bottom = unmockedZero ? win.innerHeight : rawH;
-
-  for (const box of boxes) {
-    const clip = box.element.getBoundingClientRect();
-    if (
-      clip.width === 0 &&
-      clip.height === 0 &&
-      box.clientWidth === 0 &&
-      box.clientHeight === 0
-    ) {
-      continue;
-    }
-    const scaleX = box.offsetWidth ? clip.width / box.offsetWidth : 1;
-    const scaleY = box.offsetHeight ? clip.height / box.offsetHeight : 1;
-    if (box.x) {
-      const clipLeft = clip.left + box.clientLeft * scaleX;
-      left = Math.max(left, clipLeft);
-      right = Math.min(right, clipLeft + box.clientWidth * scaleX);
-    }
-    if (box.y) {
-      const clipTop = clip.top + box.clientTop * scaleY;
-      top = Math.max(top, clipTop);
-      bottom = Math.min(bottom, clipTop + box.clientHeight * scaleY);
-    }
-  }
-
-  return {
-    clipRect:
-      right > left && bottom > top
-        ? createViewportRectBox(left, top, right, bottom)
-        : null,
-    kind: 'bounded',
-  };
-}
-
-function bindGeometryObservers(
-  editable: HTMLElement | null,
-  container: HTMLElement | null,
-  onChange: () => void
-): () => void {
-  const seed = editable ?? container;
-  if (!seed) return NOOP;
-  const doc = seed.ownerDocument;
-  const win = doc.defaultView;
-  let disposed = false;
-  const notify = () => {
-    if (!disposed) onChange();
-  };
-
-  let resizeObserver: ResizeObserver | null = null;
-  if (win?.ResizeObserver) {
-    const resizeTargets = new Set<Element>();
-    const addAncestors = (start: Element | null) => {
-      let cur: Element | null = start;
-      while (cur) {
-        resizeTargets.add(cur);
-        if (cur === doc.documentElement) break;
-        cur = getFlatTreeParentElement(cur);
-      }
-    };
-    addAncestors(editable);
-    addAncestors(container);
-    if (resizeTargets.size > 0) {
-      resizeObserver = new win.ResizeObserver(notify);
-      for (const el of resizeTargets) resizeObserver.observe(el);
-    }
-  }
-
-  let mutationObserver: MutationObserver | null = null;
-  if (win?.MutationObserver) {
-    mutationObserver = new win.MutationObserver(notify);
-    if (editable) {
-      mutationObserver.observe(editable, {
-        attributes: true,
-        characterData: true,
-        childList: true,
-        subtree: true,
-      });
-    }
-    const ancestorSeen = new Set<Element>();
-    let anc: Element | null = container ?? editable;
-    let depth = 0;
-    while (
-      anc &&
-      anc !== doc.body &&
-      anc !== doc.documentElement &&
-      depth < 16
-    ) {
-      depth += 1;
-      if (anc !== editable && !ancestorSeen.has(anc)) {
-        ancestorSeen.add(anc);
-        mutationObserver.observe(anc, {
-          attributeFilter: ['class', 'style'],
-          attributes: true,
-        });
-      }
-      anc = getFlatTreeParentElement(anc);
-    }
-  }
-
-  doc.addEventListener('scroll', notify, { capture: true, passive: true });
-  doc.addEventListener('load', notify, true);
-  win?.addEventListener('resize', notify, { passive: true });
-  win?.visualViewport?.addEventListener('resize', notify, { passive: true });
-  win?.visualViewport?.addEventListener('scroll', notify, { passive: true });
-
-  const shadowRoots = new Set<ShadowRoot>();
-  if (win?.ShadowRoot) {
-    for (const startEl of [editable, container]) {
-      let cur: Element | null = startEl;
-      while (cur) {
-        const rootNode = cur.getRootNode();
-        if (rootNode instanceof win.ShadowRoot) {
-          shadowRoots.add(rootNode);
-        }
-        cur = getFlatTreeParentElement(cur);
-      }
-    }
-  }
-  for (const sr of shadowRoots) {
-    sr.addEventListener('scroll', notify, { capture: true, passive: true });
-  }
-
-  const { fonts } = doc;
-  if (fonts) {
-    fonts.addEventListener?.('loadingdone', notify);
-  }
-
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    resizeObserver?.disconnect();
-    mutationObserver?.disconnect();
-    doc.removeEventListener('scroll', notify, true);
-    doc.removeEventListener('load', notify, true);
-    win?.removeEventListener('resize', notify);
-    win?.visualViewport?.removeEventListener('resize', notify);
-    win?.visualViewport?.removeEventListener('scroll', notify);
-    for (const sr of shadowRoots) {
-      sr.removeEventListener('scroll', notify, true);
-    }
-    shadowRoots.clear();
-    fonts?.removeEventListener?.('loadingdone', notify);
-  };
 }
 
 function isQuoteAnchorTarget(target: unknown): target is Readonly<{
@@ -15246,7 +14690,7 @@ function measureResolvedRangeAnchorGeometry(
       : rawBounding.width > 0 || rawBounding.height > 0
         ? [rawBounding]
         : [];
-  const viewportRect = unionViewportRectList(rects) ?? rawBounding;
+  const viewportRect = unionViewportRects(rects) ?? rawBounding;
   if (
     rects.length === 0 &&
     viewportRect.width === 0 &&
@@ -15312,12 +14756,15 @@ function measureResolvedRangeAnchorGeometry(
     visibleRects = clipRect ? cutViewportRects(rects, clipRect) : [];
     visibleRect =
       visibleRects.length > 0
-        ? unionViewportRectList(visibleRects)
+        ? unionViewportRects(visibleRects)
         : isCollapsedCaret && clipRect
           ? cutViewportRect(viewportRect, clipRect)
           : null;
   } else {
-    const clipResult = readElementClipResult(editable, true);
+    const clipResult = readElementClipResult(editable, {
+      checkHidden: false,
+      includeSelf: true,
+    });
     if (clipResult.kind === 'unbounded') {
       clipRect = null;
       visibleRects = [...rects];
@@ -15327,7 +14774,7 @@ function measureResolvedRangeAnchorGeometry(
       visibleRects = clipRect ? cutViewportRects(rects, clipRect) : [];
       visibleRect =
         visibleRects.length > 0
-          ? unionViewportRectList(visibleRects)
+          ? unionViewportRects(visibleRects)
           : isCollapsedCaret && clipRect
             ? cutViewportRect(viewportRect, clipRect)
             : null;
@@ -15401,7 +14848,10 @@ function measureElementAnchorGeometryWithFrame(
     clipRect = explicitClipRect;
     visibleRect = clipRect ? cutViewportRect(viewportRect, clipRect) : null;
   } else {
-    const clipResult = readElementClipResult(element, false);
+    const clipResult = readElementClipResult(element, {
+      checkHidden: false,
+      includeSelf: false,
+    });
     if (clipResult.kind === 'unbounded') {
       clipRect = null;
       visibleRect = viewportRect;
@@ -15653,7 +15103,7 @@ function measurePieceRangeRect(
       }
     }
   }
-  return unionViewportRectList(rects);
+  return unionViewportRects(rects);
 }
 
 function extractVisualLines(
@@ -15714,7 +15164,7 @@ function extractVisualLines(
       : (cssLineStep ?? Math.max(0, blockViewportRect.height));
     const step = cssLineStep ?? height;
     const top = prevLine ? prevLine.viewportRect.top + step : contentTop;
-    return createViewportRectBox(left, top, left, top + height);
+    return createViewportRect(left, top, left, top + height);
   };
 
   if (text.length === 0) {
@@ -15724,7 +15174,7 @@ function extractVisualLines(
     const raw = caretEl
       ? domRectToViewportRect(caretEl.getBoundingClientRect())
       : blockViewportRect;
-    const caretRect = createViewportRectBox(
+    const caretRect = createViewportRect(
       caretEl ? raw.left : contentLeft,
       caretEl ? raw.top : contentTop,
       caretEl ? raw.left : contentLeft,
@@ -15765,7 +15215,7 @@ function extractVisualLines(
           : []
       ).filter((r) => r.width > 0 || r.height > 0);
       if (rawRects.length > 0 && rectsOverlapSingleBand(rawRects)) {
-        const lineRect = unionViewportRectList(rawRects);
+        const lineRect = unionViewportRects(rawRects);
         if (lineRect) {
           return Object.freeze([
             Object.freeze({
@@ -15872,7 +15322,7 @@ function extractVisualLines(
       }
 
       if (!headRect) {
-        const fallback = createViewportRectBox(
+        const fallback = createViewportRect(
           contentLeft,
           contentTop,
           contentLeft,
@@ -16007,7 +15457,7 @@ function buildLineBoxesFromTarget(
     readonly modelText?: string;
   }
 ): LineBoxAnchors | null {
-  if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement) {
+  if (isHTMLElementNode(target)) {
     const renderedEl = unwrapWidgetRenderedElement(target) as HTMLElement;
     const blockGeometry = measureElementAnchorGeometryWithFrame(
       renderedEl,
@@ -16041,11 +15491,7 @@ function buildLineBoxesFromTarget(
   if (!blockGeometry) return null;
   const text =
     options?.modelText ??
-    (globalThis.Range !== undefined && target instanceof globalThis.Range
-      ? target.toString()
-      : 'textContent' in target
-        ? (target.textContent ?? '')
-        : '');
+    (typeof target.toString === 'function' ? target.toString() : '');
   const containerFrame = container
     ? readContainerFrameInternal(container)
     : null;
@@ -16060,7 +15506,7 @@ function buildLineBoxesFromTarget(
     const prev = mergedRects.at(-1);
     if (prev && Math.abs(prev.top - rect.top) <= 2) {
       mergedRects[mergedRects.length - 1] =
-        unionViewportRectList([prev, rect]) ?? rect;
+        unionViewportRects([prev, rect]) ?? rect;
     } else {
       mergedRects.push(rect);
     }
@@ -16199,96 +15645,56 @@ export function measureRangeAnchors(
         null)
       : null);
 
-  for (const [key, item] of targets instanceof Map
-    ? targets.entries()
-    : Object.entries(targets)) {
-    if (!isObj(item)) continue;
-    if (typeof item.getBoundingClientRect === 'function') {
-      const geo = measureElementOrRangeGeometry(
-        item as unknown as globalThis.Range,
-        containerEl
-      );
-      if (geo) {
-        result.set(key, {
-          ...geo,
-          clipRect: geo.clipRect ?? null,
-          containerScaleX: geo.containerScaleX ?? geo.scaleX,
-          containerScaleY: geo.containerScaleY ?? geo.scaleY,
-          estimated: false,
-          focusRect: geo.focusRect ?? geo.viewportRect,
-          resolvedRange: {
-            anchor: { offset: 0, path: [0, 0] },
-            focus: { offset: 0, path: [0, 0] },
-          },
-          scrollLeft: geo.scrollLeft ?? 0,
-          scrollTop: geo.scrollTop ?? 0,
-          status: 'exact',
-          visibleRect: geo.visible ? geo.viewportRect : null,
-          visibleRects: geo.visible ? geo.rects : [],
-        });
-      }
-      continue;
-    }
-    if (editor && editableEl) {
-      const resolved = resolveRangeAnchorTarget(editor, item);
-      if (resolved) {
-        const geo = measureResolvedRangeAnchorGeometry(
-          editor,
-          editableEl,
-          resolved.range,
-          resolved.status,
-          containerEl,
-          optsObj?.clipRect
+  return withGeometryFrameReadCache(() => {
+    for (const [key, item] of targets instanceof Map
+      ? targets.entries()
+      : Object.entries(targets)) {
+      if (!isObj(item)) continue;
+      if (typeof item.getBoundingClientRect === 'function') {
+        const geo = measureElementOrRangeGeometry(
+          item as unknown as globalThis.Range,
+          containerEl
         );
-        if (geo) result.set(key, geo);
+        if (geo) {
+          result.set(key, {
+            ...geo,
+            clipRect: geo.clipRect ?? null,
+            containerScaleX: geo.containerScaleX ?? geo.scaleX,
+            containerScaleY: geo.containerScaleY ?? geo.scaleY,
+            estimated: false,
+            focusRect: geo.focusRect ?? geo.viewportRect,
+            resolvedRange: {
+              anchor: { offset: 0, path: [0, 0] },
+              focus: { offset: 0, path: [0, 0] },
+            },
+            scrollLeft: geo.scrollLeft ?? 0,
+            scrollTop: geo.scrollTop ?? 0,
+            status: 'exact',
+            visibleRect: geo.visible ? geo.viewportRect : null,
+            visibleRects: geo.visible ? geo.rects : [],
+          });
+        }
+        continue;
+      }
+      if (editor && editableEl) {
+        const resolved = resolveRangeAnchorTarget(editor, item);
+        if (resolved) {
+          const geo = measureResolvedRangeAnchorGeometry(
+            editor,
+            editableEl,
+            resolved.range,
+            resolved.status,
+            containerEl,
+            optsObj?.clipRect
+          );
+          if (geo) result.set(key, geo);
+        }
       }
     }
-  }
-  return result;
+    return result;
+  });
 }
-/** Projects a viewport rectangle into coordinates relative to a container element. */
-export function projectViewportRectToContainer(
-  rect: {
-    readonly bottom: number;
-    readonly height: number;
-    readonly left: number;
-    readonly right: number;
-    readonly top: number;
-    readonly width: number;
-    readonly x?: number;
-    readonly y?: number;
-  },
-  container: {
-    readonly left: number;
-    readonly paddingOriginLeft?: number;
-    readonly paddingOriginTop?: number;
-    readonly scaleX?: number;
-    readonly scaleY?: number;
-    readonly top: number;
-  }
-): ViewportRect {
-  const originLeft =
-    typeof container.paddingOriginLeft === 'number'
-      ? container.paddingOriginLeft
-      : container.left;
-  const originTop =
-    typeof container.paddingOriginTop === 'number'
-      ? container.paddingOriginTop
-      : container.top;
-  const sx =
-    typeof container.scaleX === 'number' && container.scaleX > 0
-      ? container.scaleX
-      : 1;
-  const sy =
-    typeof container.scaleY === 'number' && container.scaleY > 0
-      ? container.scaleY
-      : 1;
-  const left = (rect.left - originLeft) / sx;
-  const top = (rect.top - originTop) / sy;
-  const width = rect.width / sx;
-  const height = rect.height / sy;
-  return createViewportRectBox(left, top, left + width, top + height);
-}
+export { projectViewportRectToContainer };
 /** Reads bounding geometry and CSS transform scale factors for a container element. */
 export function readContainerFrame(
   el: HTMLElement | null

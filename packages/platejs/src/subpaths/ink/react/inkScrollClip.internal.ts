@@ -1,3 +1,9 @@
+import {
+  clipsCssAxes,
+  getOwnerWindow,
+  isCssContainingBlock,
+  isHTMLElementNode,
+} from '../../../dom/geometry';
 import type { InkMark, InkSample } from '../../../features/ink';
 import {
   type InkBox,
@@ -48,22 +54,10 @@ export type InkScrollPin = Readonly<{
 
 type Point2D = Readonly<{ x: number; y: number }>;
 
-const OVERFLOW_CLIPS = /auto|clip|hidden|scroll/;
 const STICKY_OR_FIXED = /sticky|fixed/;
 export const INK_BLOCK_SELECTOR =
   '[data-editor-node="element"]:not([data-editor-inline], span[data-editor-void="true"])';
 const AUTO = new Set(['', 'auto']);
-
-const FIXED_CONTAIN = /layout|paint|strict|content/;
-const FIXED_WILL_CHANGE = /transform|perspective|filter/;
-
-const createsFixedContainingBlock = (style: CSSStyleDeclaration): boolean =>
-  (style.transform !== '' && style.transform !== 'none') ||
-  (style.perspective !== '' && style.perspective !== 'none') ||
-  (style.filter !== '' && style.filter !== 'none') ||
-  (style.backdropFilter !== '' && style.backdropFilter !== 'none') ||
-  FIXED_CONTAIN.test(style.contain) ||
-  FIXED_WILL_CHANGE.test(style.willChange);
 
 export const isVirtualizedEditable = (editable: HTMLElement): boolean =>
   editable.getAttribute('data-editor-virtualized') === 'true';
@@ -256,17 +250,18 @@ export const resolvePinChain = (
   element: Element,
   editable: HTMLElement | null
 ): InkPinChain => {
+  const view = getOwnerWindow(element);
   let host: HTMLElement | undefined;
   const clipAncestors: InkClipAncestor[] = [];
   const inkBoxEl = element.matches('[data-ink-box]')
-    ? element instanceof HTMLElement
+    ? isHTMLElementNode(element, view)
       ? element
       : null
     : element.querySelector<HTMLElement>('[data-ink-box]');
   const voidTarget =
     inkBoxEl ??
     (element.getAttribute('data-editor-void') === 'true' &&
-    element instanceof HTMLElement
+    isHTMLElementNode(element, view)
       ? element
       : null);
   const innerText = voidTarget
@@ -281,12 +276,12 @@ export const resolvePinChain = (
   const startNode =
     voidTarget ??
     textStart ??
-    (element instanceof HTMLElement ? element : element.parentElement);
+    (isHTMLElementNode(element, view) ? element : element.parentElement);
 
   let node: HTMLElement | null = startNode;
 
   while (node && node !== editable) {
-    const style = getComputedStyle(node);
+    const style = view?.getComputedStyle?.(node) ?? null;
 
     // Skip inline leaves/descendants inside a block so inline `overflow: hidden`
     // badges never clip the whole paragraph, while keeping block-level wrappers.
@@ -296,7 +291,7 @@ export const resolvePinChain = (
       element.contains(node) &&
       (node.closest('[data-editor-inline]') !== null ||
         node.getAttribute('data-editor-node') === 'text' ||
-        style.display.startsWith('inline'))
+        (style?.display.startsWith('inline') ?? false))
     ) {
       node = node.parentElement;
       continue;
@@ -304,9 +299,12 @@ export const resolvePinChain = (
 
     // Void marks anchor around their [data-ink-box] (or void element) border box,
     // so that element's own overflow clips its children, never marks drawn over it.
-    const clipsX = node !== voidTarget && OVERFLOW_CLIPS.test(style.overflowX);
-    const clipsY = node !== voidTarget && OVERFLOW_CLIPS.test(style.overflowY);
-    const stickyOrFixed = STICKY_OR_FIXED.test(style.position);
+    const axes = clipsCssAxes(style, node);
+    const clipsX = node !== voidTarget && axes.x;
+    const clipsY = node !== voidTarget && axes.y;
+    const stickyOrFixed = Boolean(
+      style && STICKY_OR_FIXED.test(style.position)
+    );
 
     if (clipsX || clipsY) {
       clipAncestors.push({ clipsX, clipsY, element: node });
@@ -315,11 +313,12 @@ export const resolvePinChain = (
       host ??= node;
     }
 
-    if (style.position === 'fixed') {
+    if (style?.position === 'fixed') {
       let containing: HTMLElement | null = node.parentElement;
 
       while (containing && containing !== editable) {
-        if (createsFixedContainingBlock(getComputedStyle(containing))) break;
+        const containingStyle = view?.getComputedStyle?.(containing);
+        if (isCssContainingBlock(containingStyle)) break;
         containing = containing.parentElement;
       }
       if (!containing || containing === editable) break;

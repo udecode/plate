@@ -35,6 +35,14 @@ import {
   type WidgetHoleInfo,
 } from '../dom';
 import {
+  createViewportRect,
+  cutViewportRect,
+  observeElementAncestorsResize,
+  readOverlayClipRect,
+  toViewportRect,
+  type ViewportRect,
+} from '../dom/clip-rect';
+import {
   buildRuntimeDecoratorPluginCtx,
   readRuntimeItems,
   invalidateRuntimeItems,
@@ -60,7 +68,6 @@ import {
   findLastLeafPoint,
   getMountedRootViewport,
   getDocumentSelection,
-  getFlatTreeParentForClip,
   getFocusedContentRootCopy,
   getPreferredMountedRootEditable,
   type HiddenBoundaryRegistry,
@@ -1553,125 +1560,7 @@ export function getInactiveSelectionCoordinator(
   return coordinator;
 }
 
-interface OverlayBoxRect {
-  readonly bottom: number;
-  readonly height: number;
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly width: number;
-}
-
-const PV_CLIPPING_OVERFLOW_RE = /^(auto|clip|hidden|overlay|scroll)$/;
-const PV_POSITIONED_RE = /^(absolute|fixed|relative|sticky)$/;
-const PV_CONTAIN_RE = /\b(content|layout|paint|strict)\b/;
-const PV_WILL_CHANGE_RE = /\b(filter|perspective|transform)\b/;
-
-function computeEditableOverlayClipRect(
-  editable: HTMLElement
-): OverlayBoxRect | null {
-  const doc = editable.ownerDocument;
-  const win = doc.defaultView;
-  if (!win || typeof win.getComputedStyle !== 'function') return null;
-
-  const isCssSet = (v: string | undefined) => Boolean(v && v !== 'none');
-  const isContaining = (s: CSSStyleDeclaration) =>
-    isCssSet(s.transform) ||
-    isCssSet(s.perspective) ||
-    isCssSet(s.filter) ||
-    isCssSet(s.getPropertyValue('backdrop-filter')) ||
-    PV_CONTAIN_RE.test(s.contain ?? '') ||
-    PV_WILL_CHANGE_RE.test(s.willChange ?? '');
-  const clipsAxes = (s: CSSStyleDeclaration) => {
-    const ok = s.display !== 'contents' && s.display !== 'inline';
-    return {
-      x: ok && PV_CLIPPING_OVERFLOW_RE.test(s.overflowX || s.overflow || ''),
-      y: ok && PV_CLIPPING_OVERFLOW_RE.test(s.overflowY || s.overflow || ''),
-    };
-  };
-
-  const ownStyle = win.getComputedStyle(editable);
-  if (ownStyle.display === 'none') return null;
-  let { position } = ownStyle;
-  const boxes: Array<{
-    readonly el: Element;
-    readonly x: boolean;
-    readonly y: boolean;
-  }> = [];
-  const ownAxes = clipsAxes(ownStyle);
-  if (ownAxes.x || ownAxes.y) boxes.push({ el: editable, ...ownAxes });
-
-  let parent = getFlatTreeParentForClip(editable);
-  while (parent && parent !== doc.body && parent !== doc.documentElement) {
-    const next = getFlatTreeParentForClip(parent);
-    const style = win.getComputedStyle(parent);
-    if (style.display === 'none') return null;
-    const escapes =
-      (position === 'fixed' ||
-        (position === 'absolute' && !PV_POSITIONED_RE.test(style.position))) &&
-      !isContaining(style);
-    if (!escapes) {
-      const axes = clipsAxes(style);
-      if (axes.x || axes.y) boxes.push({ el: parent, ...axes });
-      ({ position } = style);
-    }
-    parent = next;
-  }
-
-  const docEl = doc.documentElement;
-  let left = 0;
-  let top = 0;
-  let right = docEl.clientWidth || win.innerWidth;
-  let bottom = docEl.clientHeight || win.innerHeight;
-  for (const box of boxes) {
-    const clip = box.el.getBoundingClientRect();
-    const htmlEl = box.el as HTMLElement;
-    const scaleX = htmlEl.offsetWidth ? clip.width / htmlEl.offsetWidth : 1;
-    const scaleY = htmlEl.offsetHeight ? clip.height / htmlEl.offsetHeight : 1;
-    if (box.x) {
-      const clipLeft = clip.left + box.el.clientLeft * scaleX;
-      left = Math.max(left, clipLeft);
-      right = Math.min(right, clipLeft + box.el.clientWidth * scaleX);
-    }
-    if (box.y) {
-      const clipTop = clip.top + box.el.clientTop * scaleY;
-      top = Math.max(top, clipTop);
-      bottom = Math.min(bottom, clipTop + box.el.clientHeight * scaleY);
-    }
-  }
-  if (right <= left || bottom <= top) return null;
-  return {
-    bottom,
-    height: bottom - top,
-    left,
-    right,
-    top,
-    width: right - left,
-  };
-}
-
-function isRectVisibleInClip(
-  rect: OverlayBoxRect,
-  clip: OverlayBoxRect
-): boolean {
-  if (clip.bottom <= clip.top || clip.right <= clip.left) return false;
-  const outY =
-    rect.top === rect.bottom
-      ? rect.top < clip.top || rect.top > clip.bottom
-      : rect.bottom <= clip.top || rect.top >= clip.bottom;
-  const outX =
-    rect.left === rect.right
-      ? rect.left < clip.left || rect.left > clip.right
-      : rect.right <= clip.left || rect.left >= clip.right;
-  return !outY && !outX;
-}
-
-function clipOverlayPath(
-  origin: { readonly left: number; readonly top: number },
-  area: OverlayBoxRect
-): string {
-  return `inset(${area.top - origin.top}px calc(100% - ${area.right - origin.left}px) calc(100% - ${area.bottom - origin.top}px) ${area.left - origin.left}px)`;
-}
+type OverlayBoxRect = ViewportRect;
 
 export function InactiveSelectionOverlay({
   editable,
@@ -1693,8 +1582,7 @@ export function InactiveSelectionOverlay({
   }, [editable]);
   const [state, setState] = useState<{
     readonly clipRect: OverlayBoxRect;
-    readonly collapsed: boolean;
-    readonly rects: readonly OverlayBoxRect[];
+    readonly rect: OverlayBoxRect;
   } | null>(null);
 
   useLayoutEffect(() => {
@@ -1721,8 +1609,12 @@ export function InactiveSelectionOverlay({
         setState(null);
         return;
       }
-      const clipRect = computeEditableOverlayClipRect(editable);
+      const clipRect = readOverlayClipRect(editable);
       if (!clipRect) {
+        setState(null);
+        return;
+      }
+      if (comparePoints(sel.anchor, sel.focus) !== 0) {
         setState(null);
         return;
       }
@@ -1734,22 +1626,8 @@ export function InactiveSelectionOverlay({
             : ((editable.children[idx] as HTMLElement | undefined) ?? null),
       } as unknown as MountedBlockSlotView;
       const getBlock = (idx: number) => editor.read.blockAt(idx, normRoot);
-      const cmp = comparePoints(sel.anchor, sel.focus);
-      const collapsed = cmp === 0;
-      const startPt = cmp <= 0 ? sel.anchor : sel.focus;
-      const endPt = cmp <= 0 ? sel.focus : sel.anchor;
-      const aDom = toDOMPoint(slotView, startPt, null, getBlock);
-      const fDom = collapsed
-        ? aDom
-        : toDOMPoint(slotView, endPt, null, getBlock);
-      if (
-        !aDom ||
-        !fDom ||
-        !aDom[0].isConnected ||
-        !fDom[0].isConnected ||
-        !editable.contains(aDom[0]) ||
-        !editable.contains(fDom[0])
-      ) {
+      const aDom = toDOMPoint(slotView, sel.anchor, null, getBlock);
+      if (!aDom || !aDom[0].isConnected || !editable.contains(aDom[0])) {
         setState(null);
         return;
       }
@@ -1757,116 +1635,58 @@ export function InactiveSelectionOverlay({
       const range = doc.createRange();
       try {
         range.setStart(aDom[0], aDom[1]);
-        range.setEnd(fDom[0], fDom[1]);
+        range.setEnd(aDom[0], aDom[1]);
       } catch {
         setState(null);
         return;
       }
-      const rawRects: OverlayBoxRect[] = [];
-      if (collapsed) {
-        const raw =
-          Array.from(range.getClientRects()).find(
-            (r) => r.height > 0 || r.width > 0
-          ) ?? range.getBoundingClientRect();
-        if (raw && (raw.height > 0 || raw.width > 0)) {
-          const box: OverlayBoxRect = {
-            bottom: raw.bottom,
-            height: raw.height,
-            left: raw.left,
-            right: raw.right,
-            top: raw.top,
-            width: raw.width,
-          };
-          if (isRectVisibleInClip(box, clipRect)) {
-            rawRects.push(box);
-          }
-        } else {
-          const hostEl =
-            aDom[0].nodeType === 1
-              ? (aDom[0] as HTMLElement)
-              : aDom[0].parentElement;
-          const hostRect = hostEl?.getBoundingClientRect();
-          if (hostRect && hostRect.height > 0) {
-            const box: OverlayBoxRect = {
-              bottom: hostRect.bottom,
-              height: hostRect.height,
-              left: hostRect.left,
-              right: hostRect.left,
-              top: hostRect.top,
-              width: 0,
-            };
-            if (isRectVisibleInClip(box, clipRect)) {
-              rawRects.push(box);
-            }
-          }
-        }
+      const raw =
+        Array.from(range.getClientRects()).find(
+          (r) => r.height > 0 || r.width > 0
+        ) ?? range.getBoundingClientRect();
+      let caretBox: OverlayBoxRect | null = null;
+      if (raw && (raw.height > 0 || raw.width > 0)) {
+        caretBox = toViewportRect(raw);
       } else {
-        const list = Array.from(range.getClientRects()).filter(
-          (r) => r.width > 0 && r.height > 0
-        );
-        const source =
-          list.length > 0
-            ? list
-            : (() => {
-                const br = range.getBoundingClientRect();
-                return br.width > 0 && br.height > 0 ? [br] : [];
-              })();
-        for (const r of source) {
-          const box: OverlayBoxRect = {
-            bottom: r.bottom,
-            height: r.height,
-            left: r.left,
-            right: r.right,
-            top: r.top,
-            width: r.width,
-          };
-          if (isRectVisibleInClip(box, clipRect)) {
-            rawRects.push(box);
-          }
+        const hostEl =
+          aDom[0].nodeType === 1
+            ? (aDom[0] as HTMLElement)
+            : aDom[0].parentElement;
+        const hostRect = hostEl?.getBoundingClientRect();
+        if (hostRect && hostRect.height > 0) {
+          caretBox = createViewportRect(
+            hostRect.left,
+            hostRect.top,
+            hostRect.left,
+            hostRect.bottom
+          );
         }
       }
       setState(
-        rawRects.length > 0 ? { clipRect, collapsed, rects: rawRects } : null
+        caretBox && cutViewportRect(caretBox, clipRect)
+          ? { clipRect, rect: caretBox }
+          : null
       );
     };
 
     measure();
     const doc = editable.ownerDocument;
     const win = doc.defaultView;
-    const unsub = editor.subscribe(() => measure());
-    const onScrollOrResize = () => measure();
-    doc.addEventListener('scroll', onScrollOrResize, {
-      capture: true,
-      passive: true,
-    });
-    win?.addEventListener('resize', onScrollOrResize, { passive: true });
-    let ro: ResizeObserver | null = null;
-    if (win && typeof win.ResizeObserver === 'function') {
-      ro = new win.ResizeObserver(onScrollOrResize);
-      let anc: Element | null = editable;
-      while (anc) {
-        ro.observe(anc);
-        if (anc === doc.documentElement) break;
-        anc = getFlatTreeParentForClip(anc);
-      }
-    }
+    const unsub = editor.subscribe(measure);
+    const stopResize = observeElementAncestorsResize(editable, measure);
+    doc.addEventListener('scroll', measure, { capture: true, passive: true });
+    win?.addEventListener('resize', measure, { passive: true });
     return () => {
       unsub();
-      doc.removeEventListener('scroll', onScrollOrResize, true);
-      win?.removeEventListener('resize', onScrollOrResize);
-      ro?.disconnect();
+      stopResize();
+      doc.removeEventListener('scroll', measure, true);
+      win?.removeEventListener('resize', measure);
     };
   }, [editable, editor, root]);
 
-  if (!portalHost || !state || state.rects.length === 0) return null;
+  if (!portalHost || !state) return null;
 
-  if (!state.collapsed) {
-    // Expanded inactive selections are rendered as text leaf decorations so
-    // `[data-editor-inactive-selection]` carries the exact selected text.
-    return null;
-  }
-
-  const rect = state.rects[0];
+  const { clipRect, rect } = state;
   return createPortal(
     React.createElement('span', {
       'aria-hidden': 'true',
@@ -1874,7 +1694,7 @@ export function InactiveSelectionOverlay({
       'data-editor-inactive-selection-caret': '',
       'data-editor-root-chrome-ignore': 'true',
       style: {
-        clipPath: clipOverlayPath(rect, state.clipRect),
+        clipPath: `inset(${clipRect.top - rect.top}px calc(100% - ${clipRect.right - rect.left}px) calc(100% - ${clipRect.bottom - rect.top}px) ${clipRect.left - rect.left}px)`,
         height: Math.max(rect.height, 1),
         left: rect.left,
         pointerEvents: 'none',

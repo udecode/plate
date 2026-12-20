@@ -25,6 +25,7 @@ import {
   softKeyboardUp,
   watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 export const VISUAL_VIEWPORT_PADDING_PX = 16;
 
@@ -131,6 +132,21 @@ function getCanvasToken(canvas: Element | null): number | null {
   return token;
 }
 
+function getFlatTreeParent(element: Element): Element | null {
+  if (element.assignedSlot) return element.assignedSlot;
+  if (element.parentElement) return element.parentElement;
+
+  const root = element.getRootNode();
+  const view = element.ownerDocument?.defaultView;
+
+  if (view && root instanceof view.ShadowRoot) return root.host;
+  if (root && root.nodeType === 11 && 'host' in root) {
+    return (root as ShadowRoot).host;
+  }
+
+  return null;
+}
+
 function findEditorCanvas(anchor: Element | null): HTMLElement | null {
   if (!anchor) return null;
 
@@ -142,13 +158,7 @@ function findEditorCanvas(anchor: Element | null): HTMLElement | null {
       return current as HTMLElement;
     }
 
-    if (current.parentElement) {
-      current = current.parentElement;
-    } else if (view && current.parentNode instanceof view.ShadowRoot) {
-      current = current.parentNode.host;
-    } else {
-      current = null;
-    }
+    current = getFlatTreeParent(current);
   }
 
   return view && anchor instanceof view.HTMLElement
@@ -171,21 +181,24 @@ function isVerticalClipContainer(view: Window, el: HTMLElement): boolean {
 }
 
 function findVerticalClipAncestor(
-  view: Window,
+  view: Window & typeof globalThis,
   el: HTMLElement
 ): HTMLElement | null {
-  let current = el.parentElement;
+  let current = getFlatTreeParent(el);
 
   while (
     current &&
     current !== el.ownerDocument.documentElement &&
     current !== el.ownerDocument.body
   ) {
-    if (isVerticalClipContainer(view, current)) {
+    if (
+      current instanceof view.HTMLElement &&
+      isVerticalClipContainer(view, current)
+    ) {
       return current;
     }
 
-    current = current.parentElement;
+    current = getFlatTreeParent(current);
   }
 
   return null;
@@ -519,7 +532,7 @@ function useContainerMoves(
       measureRef.current();
       if (rectRef.current !== HIDDEN_RECT) updateRef.current();
     };
-    const observer = new view.ResizeObserver(recheck);
+    const resizeTargets = new Set<Element>();
     const listening = new AbortController();
     const options = { passive: true, signal: listening.signal };
     let frame = 0;
@@ -539,18 +552,20 @@ function useContainerMoves(
     };
 
     if (popup) {
-      observer.observe(popup);
+      resizeTargets.add(popup);
 
       for (const ancestor of getOverflowAncestors(popup)) {
-        if (ancestor instanceof view.Element) observer.observe(ancestor);
+        if (ancestor instanceof view.Element) resizeTargets.add(ancestor);
 
         ancestor.addEventListener('scroll', onScroll, options);
       }
     }
 
     if (canvasEl) {
-      observer.observe(canvasEl);
+      resizeTargets.add(canvasEl);
     }
+
+    const stopResize = observeResize(resizeTargets, recheck);
 
     view.addEventListener('resize', recheck, options);
     view.visualViewport?.addEventListener('resize', recheck, options);
@@ -558,7 +573,7 @@ function useContainerMoves(
 
     return () => {
       listening.abort();
-      observer.disconnect();
+      stopResize();
       view.cancelAnimationFrame(frame);
     };
   }, [canvasEl, popup, rectRef]);

@@ -26,6 +26,13 @@ import {
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import {
+  clipsCssAxes,
+  createViewportRect,
+  getFlatTreeParentElement,
+  isCssContainingBlock,
+  isHTMLElementNode,
+} from '../../../dom/geometry';
+import {
   type PagedFlowBlockHint,
   type PagedFlowIndex,
   resolveContributedFootnotesRenderer,
@@ -7353,10 +7360,6 @@ export function useTableRowPageBreak(element?: ElementNode): number {
   return useSyncExternalStore(subscribe, getSnapshot, GET_ZERO);
 }
 
-const FIXED_CONTAIN_RE = /\b(?:content|layout|paint|strict)\b/;
-const FIXED_WILL_CHANGE_RE =
-  /\b(?:backdrop-filter|filter|perspective|transform)\b/;
-const OVERFLOW_CLIP_RE = /\b(?:auto|clip|hidden|scroll)\b/;
 const DIRECT_SCAN_PAGE_LIMIT = 6;
 const VISIBLE_SEARCH_OVERSCAN = 2;
 
@@ -7433,23 +7436,6 @@ type HostPageBoxStore = {
 
 const HOST_PAGE_BOX_STORES = new WeakMap<HTMLElement, HostPageBoxStore>();
 
-const createViewportRect = (
-  left: number,
-  top: number,
-  right: number,
-  bottom: number
-): ViewportRect =>
-  Object.freeze({
-    bottom,
-    height: bottom - top,
-    left,
-    right,
-    top,
-    width: right - left,
-    x: left,
-    y: top,
-  });
-
 const normalizePageBoxScale = (raw: number): number =>
   Number.isFinite(raw) && raw > 0.01 ? Math.round(raw * 10_000) / 10_000 : 1;
 
@@ -7524,26 +7510,8 @@ const intersectViewportRect = (
 const isFixedContainingBlock = (
   element: HTMLElement,
   computed: CSSStyleDeclaration | undefined
-): boolean => {
-  const transform = computed?.transform || element.style.transform;
-  if (transform && transform !== 'none') return true;
-
-  const perspective = computed?.perspective || element.style.perspective;
-  if (perspective && perspective !== 'none') return true;
-
-  const filter = computed?.filter || element.style.filter;
-  if (filter && filter !== 'none') return true;
-
-  const backdropFilter =
-    computed?.backdropFilter || element.style.backdropFilter;
-  if (backdropFilter && backdropFilter !== 'none') return true;
-
-  const contain = computed?.contain || element.style.contain;
-  if (contain && FIXED_CONTAIN_RE.test(contain)) return true;
-
-  const willChange = computed?.willChange || element.style.willChange;
-  return Boolean(willChange && FIXED_WILL_CHANGE_RE.test(willChange));
-};
+): boolean =>
+  isCssContainingBlock(computed) || isCssContainingBlock(element.style);
 
 const findPageSurfacesContainer = (
   editable: HTMLElement
@@ -7575,21 +7543,18 @@ const classifyPageBoxHost = (
   const clipAncestors: CachedOverflowClip[] = [];
 
   for (
-    let parent = editable.parentElement;
+    let parent = getFlatTreeParentElement(editable);
     parent && parent !== doc.body && parent !== doc.documentElement;
-    parent = parent.parentElement
+    parent = getFlatTreeParentElement(parent)
   ) {
+    if (!isHTMLElementNode(parent, view)) continue;
     const computed = view?.getComputedStyle?.(parent);
 
     if (isFixedContainingBlock(parent, computed)) {
       trap = parent;
     }
 
-    const overflow = computed?.overflow || parent.style.overflow;
-    const overflowX = computed?.overflowX || parent.style.overflowX || overflow;
-    const overflowY = computed?.overflowY || parent.style.overflowY || overflow;
-    const x = Boolean(overflowX && OVERFLOW_CLIP_RE.test(overflowX));
-    const y = Boolean(overflowY && OVERFLOW_CLIP_RE.test(overflowY));
+    const { x, y } = clipsCssAxes(computed, parent);
 
     if (x || y) {
       const explicitlyCollapsed =

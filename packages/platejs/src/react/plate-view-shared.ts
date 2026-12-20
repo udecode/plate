@@ -20,6 +20,7 @@ import type {
   MountedEditorHandle,
   MountOptions,
 } from '../dom';
+import { getFlatTreeParentElement } from '../dom/clip-rect';
 import {
   type ContentRootViewport,
   getDocumentSelection,
@@ -516,16 +517,6 @@ export interface InactiveSelectionCoordinator {
   ) => void;
 }
 
-export function getFlatTreeParentForClip(el: Element): Element | null {
-  if (el.assignedSlot) return el.assignedSlot;
-  if (el.parentElement) return el.parentElement;
-  const root = el.getRootNode();
-  if (root && root.nodeType === 11 && 'host' in root) {
-    return (root as ShadowRoot).host;
-  }
-  return null;
-}
-
 export function keepsSelectionVisibleTarget(
   target: EventTarget | null | undefined
 ): boolean {
@@ -534,7 +525,7 @@ export function keepsSelectionVisibleTarget(
     target.nodeType === 1 ? (target as Element) : target.parentElement;
   while (el) {
     if (el.hasAttribute(KEEP_SELECTION_VISIBLE_ATTR)) return true;
-    el = getFlatTreeParentForClip(el);
+    el = getFlatTreeParentElement(el);
   }
   return false;
 }

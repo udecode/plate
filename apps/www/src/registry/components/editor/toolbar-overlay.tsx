@@ -733,6 +733,8 @@ function isContainingBlock(style: CSSStyleDeclaration) {
 }
 
 function getFlatTreeParent(element: Element): Element | null {
+  if (element.assignedSlot) return element.assignedSlot;
+
   const parent = element.parentNode;
 
   if (!parent) return null;

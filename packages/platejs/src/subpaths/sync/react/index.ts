@@ -28,6 +28,20 @@ import {
   type Step,
 } from '../../../core';
 import {
+  bindGeometryDOMObservers,
+  cancelOwnerWindowRaf,
+  createViewportRect,
+  cutViewportRect,
+  getOwnerWindow,
+  isHTMLElementNode,
+  readElementClipRect,
+  scheduleOwnerWindowRaf,
+  toViewportRect,
+  unionViewportRects,
+  viewportRectEqual,
+  viewportRectListEqual,
+} from '../../../dom/geometry';
+import {
   SYNC_INTERNAL_PORT,
   type SyncApi,
   type SyncConnectionState,
@@ -2244,86 +2258,21 @@ export function useSyncRemoteCursor(
   );
 }
 
-function toViewportRect(rect: {
-  readonly bottom: number;
-  readonly height: number;
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly width: number;
-}): SyncViewportRect {
-  return {
-    bottom: rect.bottom,
-    height: Math.max(0, rect.height),
-    left: rect.left,
-    right: rect.right,
-    top: rect.top,
-    width: Math.max(0, rect.width),
-    x: rect.left,
-    y: rect.top,
-  };
-}
-
-function intersectRect(
-  a: SyncViewportRect,
-  b: SyncViewportRect
-): SyncViewportRect | null {
-  const left = Math.max(a.left, b.left);
-  const top = Math.max(a.top, b.top);
-  const right = Math.min(a.right, b.right);
-  const bottom = Math.min(a.bottom, b.bottom);
-  if (right < left || bottom < top) return null;
-  return {
-    bottom,
-    height: bottom - top,
-    left,
-    right,
-    top,
-    width: right - left,
-    x: left,
-    y: top,
-  };
-}
-
-function mergeBoundingRects(
-  rects: readonly SyncViewportRect[]
-): SyncViewportRect {
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
-  for (const r of rects) {
-    if (r.left < left) ({ left } = r);
-    if (r.top < top) ({ top } = r);
-    if (r.right > right) ({ right } = r);
-    if (r.bottom > bottom) ({ bottom } = r);
-  }
-  return {
-    bottom,
-    height: Math.max(0, bottom - top),
-    left,
-    right,
-    top,
-    width: Math.max(0, right - left),
-    x: left,
-    y: top,
-  };
-}
-
 function findDomElementAtPath(
   rootEl: HTMLElement,
   path: readonly number[],
   editor?: Editor | null
 ): HTMLElement | null {
+  const win = getOwnerWindow(rootEl);
   const resolved = editor?.api?.dom?.resolveDOMNode?.(path);
-  if (resolved instanceof HTMLElement) return resolved;
+  if (isHTMLElementNode(resolved, win)) return resolved;
 
   let current: HTMLElement = rootEl;
   for (const idx of path) {
     let seen = 0;
     let found: HTMLElement | null = null;
     for (const child of Array.from(current.children)) {
-      if (!(child instanceof HTMLElement)) continue;
+      if (!isHTMLElementNode(child, win)) continue;
       if (child.hasAttribute('data-widget-portal')) continue;
       if (child.getAttribute('data-editor-node') === 'element') {
         if (seen === idx) {
@@ -2335,7 +2284,7 @@ function findDomElementAtPath(
     }
     if (!found) {
       const fallback = current.children[idx];
-      if (fallback instanceof HTMLElement) found = fallback;
+      if (isHTMLElementNode(fallback, win)) found = fallback;
       else return current === rootEl ? null : current;
     }
     current = found;
@@ -2483,211 +2432,6 @@ function measureCaretRectAtPoint(
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-const SYNC_CLIPPING_OVERFLOW_PATTERN = /^(auto|clip|hidden|overlay|scroll)$/;
-const SYNC_POSITIONED_PATTERN = /^(absolute|fixed|relative|sticky)$/;
-const SYNC_CONTAINING_CONTAIN_PATTERN = /\b(content|layout|paint|strict)\b/;
-const SYNC_CONTAINING_WILL_CHANGE_PATTERN =
-  /\b(filter|perspective|transform)\b/;
-
-function isSyncCssValueSet(value: string | undefined): boolean {
-  return Boolean(value && value !== 'none');
-}
-
-function isSyncContainingBlock(style: CSSStyleDeclaration): boolean {
-  return (
-    isSyncCssValueSet(style.transform) ||
-    isSyncCssValueSet(style.perspective) ||
-    isSyncCssValueSet(style.filter) ||
-    isSyncCssValueSet(style.getPropertyValue('backdrop-filter')) ||
-    SYNC_CONTAINING_CONTAIN_PATTERN.test(style.contain ?? '') ||
-    SYNC_CONTAINING_WILL_CHANGE_PATTERN.test(style.willChange ?? '')
-  );
-}
-
-function syncClipsAxes(style: CSSStyleDeclaration): {
-  readonly x: boolean;
-  readonly y: boolean;
-} {
-  const clips = style.display !== 'contents' && style.display !== 'inline';
-  const fallback = style.overflow ?? '';
-  return {
-    x:
-      clips && SYNC_CLIPPING_OVERFLOW_PATTERN.test(style.overflowX || fallback),
-    y:
-      clips && SYNC_CLIPPING_OVERFLOW_PATTERN.test(style.overflowY || fallback),
-  };
-}
-
-function getSyncFlatTreeParentElement(element: Element): Element | null {
-  if (element.assignedSlot) return element.assignedSlot;
-  if (element.parentElement) return element.parentElement;
-  const root = element.getRootNode();
-  const ShadowRootCtor = element.ownerDocument.defaultView?.ShadowRoot;
-  if (ShadowRootCtor && root instanceof ShadowRootCtor) return root.host;
-  if (root && root.nodeType === 11 && 'host' in root) {
-    return (root as ShadowRoot).host;
-  }
-  return null;
-}
-
-interface SyncClipChainBox {
-  readonly clientHeight: number;
-  readonly clientLeft: number;
-  readonly clientTop: number;
-  readonly clientWidth: number;
-  readonly element: Element;
-  readonly offsetHeight: number | undefined;
-  readonly offsetWidth: number | undefined;
-  readonly x: boolean;
-  readonly y: boolean;
-}
-
-function readSyncClipChainBox(
-  element: Element,
-  axes: { readonly x: boolean; readonly y: boolean }
-): SyncClipChainBox {
-  const { offsetHeight, offsetWidth } = element as Partial<HTMLElement>;
-  return {
-    clientHeight: element.clientHeight,
-    clientLeft: element.clientLeft,
-    clientTop: element.clientTop,
-    clientWidth: element.clientWidth,
-    element,
-    offsetHeight,
-    offsetWidth,
-    x: axes.x,
-    y: axes.y,
-  };
-}
-
-function computeSyncClipRect(element: HTMLElement): SyncViewportRect | null {
-  const elRect = toViewportRect(element.getBoundingClientRect());
-  const doc = element.ownerDocument;
-  const win = doc?.defaultView;
-  if (!win || typeof win.getComputedStyle !== 'function') {
-    return elRect;
-  }
-
-  const boxes: SyncClipChainBox[] = [];
-  const ownStyle = win.getComputedStyle(element);
-  let { position } = ownStyle;
-  const ownAxes = syncClipsAxes(ownStyle);
-  if (ownAxes.x || ownAxes.y) {
-    boxes.push(readSyncClipChainBox(element, ownAxes));
-  }
-
-  let parent = getSyncFlatTreeParentElement(element);
-  while (parent && parent !== doc.body && parent !== doc.documentElement) {
-    const next = getSyncFlatTreeParentElement(parent);
-    const style = win.getComputedStyle(parent);
-    const escapes =
-      (position === 'fixed' ||
-        (position === 'absolute' &&
-          !SYNC_POSITIONED_PATTERN.test(style.position))) &&
-      !isSyncContainingBlock(style);
-    if (!escapes) {
-      const axes = syncClipsAxes(style);
-      if (axes.x || axes.y) {
-        boxes.push(readSyncClipChainBox(parent, axes));
-      }
-      ({ position } = style);
-    }
-    parent = next;
-  }
-
-  const docEl = doc.documentElement;
-  const rawW = docEl?.clientWidth ?? 0;
-  const rawH = docEl?.clientHeight ?? 0;
-  const unmockedZero =
-    rawW === 0 &&
-    rawH === 0 &&
-    (!docEl ||
-      (!Object.hasOwn(docEl, 'clientWidth') &&
-        !Object.hasOwn(docEl, 'clientHeight')));
-  const viewportW = unmockedZero ? win.innerWidth : rawW;
-  const viewportH = unmockedZero ? win.innerHeight : rawH;
-
-  let left = viewportW > 0 ? 0 : elRect.left;
-  let top = viewportH > 0 ? 0 : elRect.top;
-  let right = viewportW > 0 ? viewportW : elRect.right;
-  let bottom = viewportH > 0 ? viewportH : elRect.bottom;
-
-  for (const box of boxes) {
-    const clip = box.element.getBoundingClientRect();
-    if (
-      clip.width === 0 &&
-      clip.height === 0 &&
-      box.clientWidth === 0 &&
-      box.clientHeight === 0
-    ) {
-      continue;
-    }
-    const scaleX = box.offsetWidth ? clip.width / box.offsetWidth : 1;
-    const scaleY = box.offsetHeight ? clip.height / box.offsetHeight : 1;
-    if (box.x) {
-      const clipLeft = clip.left + box.clientLeft * scaleX;
-      const clipWidth =
-        box.clientWidth === 0 && !box.offsetWidth
-          ? clip.width
-          : box.clientWidth * scaleX;
-      left = Math.max(left, clipLeft);
-      right = Math.min(right, clipLeft + clipWidth);
-    }
-    if (box.y) {
-      const clipTop = clip.top + box.clientTop * scaleY;
-      const clipHeight =
-        box.clientHeight === 0 && !box.offsetHeight
-          ? clip.height
-          : box.clientHeight * scaleY;
-      top = Math.max(top, clipTop);
-      bottom = Math.min(bottom, clipTop + clipHeight);
-    }
-  }
-
-  if (right <= left || bottom <= top) {
-    return null;
-  }
-
-  return {
-    bottom,
-    height: bottom - top,
-    left,
-    right,
-    top,
-    width: right - left,
-    x: left,
-    y: top,
-  };
-}
-
-function syncViewportRectEqual(
-  a: SyncViewportRect | null,
-  b: SyncViewportRect | null
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return (
-    a.left === b.left &&
-    a.top === b.top &&
-    a.right === b.right &&
-    a.bottom === b.bottom &&
-    a.width === b.width &&
-    a.height === b.height
-  );
-}
-
-function syncViewportRectListEqual(
-  a: readonly SyncViewportRect[],
-  b: readonly SyncViewportRect[]
-): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (!syncViewportRectEqual(a[i] ?? null, b[i] ?? null)) return false;
-  }
-  return true;
-}
-
 function syncRangeRectsEqual(
   a: SyncRangeRects | null,
   b: SyncRangeRects | null
@@ -2695,9 +2439,9 @@ function syncRangeRectsEqual(
   if (a === b) return true;
   if (!a || !b) return false;
   return (
-    syncViewportRectEqual(a.boundingRect, b.boundingRect) &&
-    syncViewportRectEqual(a.focusRect, b.focusRect) &&
-    syncViewportRectListEqual(a.rects, b.rects)
+    viewportRectEqual(a.boundingRect, b.boundingRect) &&
+    viewportRectEqual(a.focusRect, b.focusRect) &&
+    viewportRectListEqual(a.rects, b.rects)
   );
 }
 
@@ -2708,10 +2452,10 @@ function syncRangeGeometryEqual(
   if (a === b) return true;
   if (!a || !b) return false;
   return (
-    syncViewportRectEqual(a.boundingRect, b.boundingRect) &&
-    syncViewportRectEqual(a.clipRect, b.clipRect) &&
-    syncViewportRectEqual(a.focusRect, b.focusRect) &&
-    syncViewportRectListEqual(a.rects, b.rects) &&
+    viewportRectEqual(a.boundingRect, b.boundingRect) &&
+    viewportRectEqual(a.clipRect, b.clipRect) &&
+    viewportRectEqual(a.focusRect, b.focusRect) &&
+    viewportRectListEqual(a.rects, b.rects) &&
     syncRangeRectsEqual(a.visible, b.visible)
   );
 }
@@ -2725,7 +2469,11 @@ function measureRemoteCursorGeometry(
 
   const doc = el.ownerDocument;
   const elRect = toViewportRect(el.getBoundingClientRect());
-  const clipRect = computeSyncClipRect(el);
+  const clipRect = readElementClipRect(el, {
+    checkHidden: false,
+    fallbackToElementRectOnZeroViewport: true,
+    includeSelf: true,
+  });
   const { anchor, focus } = cursor.selection;
 
   let rects: SyncViewportRect[] = [];
@@ -2775,56 +2523,51 @@ function measureRemoteCursorGeometry(
   const focusRect =
     (doc ? measureCaretRectAtPoint(doc, el, focus, editor) : null) ??
     (lastRect
-      ? {
-          bottom: lastRect.bottom,
-          height: Math.max(1, lastRect.height),
-          left: lastRect.right,
-          right: lastRect.right + 2,
-          top: lastRect.top,
-          width: 2,
-          x: lastRect.right,
-          y: lastRect.top,
-        }
-      : {
-          bottom: fallbackBox.top + Math.max(1, fallbackBox.height || 18),
-          height: Math.max(1, fallbackBox.height || 18),
-          left: fallbackBox.left,
-          right: fallbackBox.left + 2,
-          top: fallbackBox.top,
-          width: 2,
-          x: fallbackBox.left,
-          y: fallbackBox.top,
-        });
+      ? createViewportRect(
+          lastRect.right,
+          lastRect.top,
+          lastRect.right + 2,
+          lastRect.top + Math.max(1, lastRect.height)
+        )
+      : createViewportRect(
+          fallbackBox.left,
+          fallbackBox.top,
+          fallbackBox.left + 2,
+          fallbackBox.top + Math.max(1, fallbackBox.height || 18)
+        ));
 
   if (rects.length === 0) {
     rects = [focusRect];
   }
 
-  const boundingRect = mergeBoundingRects(rects);
+  const boundingRect = unionViewportRects(rects) ?? focusRect;
   const clippedRects = clipRect
     ? rects
-        .map((r) => intersectRect(r, clipRect))
+        .map((r) => cutViewportRect(r, clipRect))
         .filter((r): r is SyncViewportRect => r !== null)
     : [];
   const effectiveFocusHeight = Math.max(focusRect.height, 16);
   const effectiveFocusRect: SyncViewportRect =
     effectiveFocusHeight > focusRect.height
-      ? {
-          ...focusRect,
-          bottom: focusRect.top + effectiveFocusHeight,
-          height: effectiveFocusHeight,
-        }
+      ? createViewportRect(
+          focusRect.left,
+          focusRect.top,
+          focusRect.right,
+          focusRect.top + effectiveFocusHeight
+        )
       : focusRect;
   const clippedFocus = clipRect
-    ? intersectRect(effectiveFocusRect, clipRect)
+    ? cutViewportRect(effectiveFocusRect, clipRect)
     : null;
   const visible: SyncRangeRects | null =
     clippedRects.length > 0 || clippedFocus !== null
       ? {
           boundingRect:
-            clippedRects.length > 0
-              ? mergeBoundingRects(clippedRects)
-              : (clippedFocus ?? boundingRect),
+            (clippedRects.length > 0
+              ? unionViewportRects(clippedRects)
+              : null) ??
+            clippedFocus ??
+            boundingRect,
           focusRect: clippedFocus,
           rects: clippedRects,
         }
@@ -2836,70 +2579,6 @@ function measureRemoteCursorGeometry(
     focusRect,
     rects,
     visible,
-  };
-}
-
-function attachSyncDomObservers(
-  el: HTMLElement,
-  onChange: () => void
-): () => void {
-  const doc = el.ownerDocument;
-  const win = doc?.defaultView;
-
-  let resizeObserver: ResizeObserver | null = null;
-  if (typeof win?.ResizeObserver === 'function') {
-    resizeObserver = new win.ResizeObserver(onChange);
-    let cur: Element | null = el;
-    while (cur && cur !== doc.documentElement) {
-      resizeObserver.observe(cur);
-      cur = getSyncFlatTreeParentElement(cur);
-    }
-  }
-
-  doc?.addEventListener('scroll', onChange, {
-    capture: true,
-    passive: true,
-  });
-  win?.addEventListener('resize', onChange, { passive: true });
-  win?.visualViewport?.addEventListener('resize', onChange, {
-    passive: true,
-  });
-  win?.visualViewport?.addEventListener('scroll', onChange, {
-    passive: true,
-  });
-
-  const shadowRoots = new Set<ShadowRoot>();
-  if (win?.ShadowRoot) {
-    let cur: Element | null = el;
-    while (cur) {
-      const rootNode = cur.getRootNode();
-      if (rootNode instanceof win.ShadowRoot) {
-        shadowRoots.add(rootNode);
-      }
-      cur = getSyncFlatTreeParentElement(cur);
-    }
-  }
-  for (const sr of shadowRoots) {
-    sr.addEventListener('scroll', onChange, {
-      capture: true,
-      passive: true,
-    });
-  }
-
-  const fonts = doc?.fonts;
-  fonts?.addEventListener?.('loadingdone', onChange);
-
-  return () => {
-    resizeObserver?.disconnect();
-    doc?.removeEventListener('scroll', onChange, true);
-    win?.removeEventListener('resize', onChange);
-    win?.visualViewport?.removeEventListener('resize', onChange);
-    win?.visualViewport?.removeEventListener('scroll', onChange);
-    for (const sr of shadowRoots) {
-      sr.removeEventListener('scroll', onChange, true);
-    }
-    shadowRoots.clear();
-    fonts?.removeEventListener?.('loadingdone', onChange);
   };
 }
 
@@ -2923,7 +2602,7 @@ export function useSyncRemoteCursorGeometry(
 
   useIsomorphicLayoutEffect(() => {
     let disposed = false;
-    let rafId: number | null = null;
+    let scheduledWin: Window | null = null;
     let observedEl: HTMLElement | null = null;
     let stopDomObservers: (() => void) | null = null;
 
@@ -2934,13 +2613,16 @@ export function useSyncRemoteCursorGeometry(
       stopDomObservers = null;
       observedEl = nextEl;
       if (nextEl) {
-        stopDomObservers = attachSyncDomObservers(nextEl, onChange);
+        stopDomObservers = bindGeometryDOMObservers({
+          editable: nextEl,
+          onChange,
+        });
       }
     };
 
     const measure = () => {
       if (disposed) return;
-      syncObservers(measure);
+      syncObservers(scheduleMeasure);
       const next = measureRemoteCursorGeometry(
         editableRef.current,
         cursorRef.current,
@@ -2951,15 +2633,9 @@ export function useSyncRemoteCursorGeometry(
 
     const scheduleMeasure = () => {
       if (disposed) return;
-      if (typeof requestAnimationFrame === 'function') {
-        if (rafId !== null) return;
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          measure();
-        });
-      } else {
-        measure();
-      }
+      const win = getOwnerWindow(editableRef.current ?? observedEl);
+      scheduledWin = win;
+      scheduleOwnerWindowRaf(win, measure);
     };
 
     measureRef.current = measure;
@@ -2971,10 +2647,7 @@ export function useSyncRemoteCursorGeometry(
     const cleanupBase = () => {
       disposed = true;
       measureRef.current = null;
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
+      if (scheduledWin) cancelOwnerWindowRaf(scheduledWin, measure);
       stopDomObservers?.();
     };
 

@@ -5,54 +5,9 @@ import React, {
   useRef,
 } from 'react';
 
-const SHARED_RESIZE_OBSERVERS =
-  /*#__PURE__*/
-  new WeakMap<
-    typeof ResizeObserver,
-    {
-      readonly callbacks: Map<Element, Set<() => void>>;
-      readonly observer: ResizeObserver;
-    }
-  >();
+import { observeElementResize } from '../dom/clip-rect';
 
-export function observeElementResize(
-  el: Element,
-  callback: () => void
-): () => void {
-  const Ctor =
-    el.ownerDocument?.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
-  if (typeof Ctor !== 'function') return () => {};
-  let pool = SHARED_RESIZE_OBSERVERS.get(Ctor);
-  if (!pool) {
-    const callbacks = new Map<Element, Set<() => void>>();
-    pool = {
-      callbacks,
-      observer: new Ctor((entries) => {
-        for (const entry of entries) {
-          const set = callbacks.get(entry.target);
-          if (set) for (const fn of [...set]) fn();
-        }
-      }),
-    };
-    SHARED_RESIZE_OBSERVERS.set(Ctor, pool);
-  }
-  let set = pool.callbacks.get(el);
-  if (!set) {
-    set = new Set();
-    pool.callbacks.set(el, set);
-    pool.observer.observe(el);
-  }
-  set.add(callback);
-  return () => {
-    const cur = pool.callbacks.get(el);
-    if (!cur) return;
-    cur.delete(callback);
-    if (cur.size === 0) {
-      pool.callbacks.delete(el);
-      pool.observer.unobserve(el);
-    }
-  };
-}
+export { observeElementResize };
 
 const PLACEHOLDER_CONTAINER_STYLE: React.CSSProperties =
   /*#__PURE__*/

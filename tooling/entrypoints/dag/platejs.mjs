@@ -92,9 +92,14 @@ export const platejsEntrypointDag = {
     'ai/policy': headless(directory('ai/policy', [], [], { edgeSafe: true })),
     'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
     'ai/react': client(
-      directory('subpaths/ai/react', ['ai', 'core', 'react', 'view'], [], {
-        peerDependencies: ['react', 'react-dom'],
-      })
+      directory(
+        'subpaths/ai/react',
+        ['ai', 'core', 'dom', 'react', 'view'],
+        [],
+        {
+          peerDependencies: ['react', 'react-dom'],
+        }
+      )
     ),
     'ai/research': headless(
       directory('ai/research', ['edge-crypto'], [], { edgeSafe: true })
@@ -471,7 +476,7 @@ export const platejsEntrypointDag = {
     'pagination/react': client(
       directory(
         'subpaths/pagination/react',
-        ['core', 'footnote', 'pagination', 'react', 'react-core'],
+        ['core', 'dom', 'footnote', 'pagination', 'react', 'react-core'],
         [],
         { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
       )
@@ -546,7 +551,7 @@ export const platejsEntrypointDag = {
       directory('sync/postgres', ['core', 'sync', 'sync/server'], [])
     ),
     'sync/react': client(
-      directory('subpaths/sync/react', ['core', 'react', 'sync'], [], {
+      directory('subpaths/sync/react', ['core', 'dom', 'react', 'sync'], [], {
         peerDependencies: ['react'],
       })
     ),
