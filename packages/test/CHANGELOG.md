@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.100
+
+### Patch Changes
+
+- [`5c54d47`](https://github.com/udecode/plate/commit/5c54d47dd7bf524d18b5d81a84e1584eb1eebacf) by [@zbeyens](https://github.com/zbeyens) – Generate valid cell borders and column widths in seeded table documents.
+
 ## 54.0.0-beta.99
 
 ## 54.0.0-beta.98

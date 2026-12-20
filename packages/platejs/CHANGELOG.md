@@ -1,5 +1,42 @@
 # platejs
 
+## 54.0.0-beta.100
+
+### Patch Changes
+
+- [`81a0940`](https://github.com/udecode/plate/commit/81a09402c364be093e4d22e9a1be41124a3f00a3) by [@zbeyens](https://github.com/zbeyens) – Fix table rendering when `TableRowPlugin` or `TableCellPlugin` uses a lazy or custom React component without `domSpec`
+
+- [`3a6f9ff`](https://github.com/udecode/plate/commit/3a6f9ffe52c6e0ebe0aee64f2da26e7b8f07966f) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix table row reconciliation and text-host stamping for custom `renderElement` tables
+  - Honor `renderElement.domSpec` for native block rendering alongside React `renderElement` fallbacks
+  - Fix `commit.changed.anchors()` reporting moved anchors on commits wrapped by `platejs/react`
+
+- [`a47232e`](https://github.com/udecode/plate/commit/a47232e99d3c5bb239cb51f03f8bed51a4d14838) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Enforce recursive `elements.where` projection and write checks for nested elements in `defineLens`
+  - Dispatch plugin `on.copy`, `on.cut`, `on.paste`, `on.compositionStart`, `on.compositionUpdate`, and `on.compositionEnd` handlers in `EditorContent`
+  - Propagate non-hook component errors during `renderStaticHtml` instead of falling back silently
+  - Resolve installed custom plugin APIs on `editor.api.<name>`, pass view-scoped editors into plugin `update` factories, skip block-level `insert` synthesis for inline elements, and map projected text leaves by origin in `createEditorView`
+
+- [`1e56ccc`](https://github.com/udecode/plate/commit/1e56ccc8852ad09476f593b2ad8b651f9a6158c6) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix post-vNext regressions across pagination, indent tab stops, diff comparison, authored review, sync conflict recovery, comments, slash, details, horizontal rule, media URLs, and field validation
+  - Enforce lens confinement and view-scoped read-only/suggesting guards in sync React helpers, anchor default `mailto:` URL checks, and fix partial diff/OT/HTML-parse/schema/markdown/React-subpath edge cases
+
+- [`1d26bc6`](https://github.com/udecode/plate/commit/1d26bc6438e09e073c1789cf22a995d4f151a75b) by [@zbeyens](https://github.com/zbeyens) – Remove the `plitejs` runtime dependency and ship the unified engine directly from `platejs`.
+
+- [`5c54d47`](https://github.com/udecode/plate/commit/5c54d47dd7bf524d18b5d81a84e1584eb1eebacf) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Keep Tab focus on the editor when switching back to a view with a saved caret inside an external text field.
+  - Fix false missing-child errors when typing replaces a placeholder with editable text.
+  - Preserve selections, comments and pending suggestions when editing across multiple views and nested documents.
+  - Keep table spans, list indentation and formatting when pasting rich text.
+  - Prevent changes outside a collaborator's assigned document view and stop sending updates after access expires.
+  - Check HTML tags, attributes, links and styles before rendering static content.
+
+- [`17f89b1`](https://github.com/udecode/plate/commit/17f89b15202a7c80379148398ee3358e0104bb7e) by [@zbeyens](https://github.com/zbeyens) – Replay and fold legacy v4 Durable Object SQLite log entries during room hydration in `platejs/sync/cloudflare`
+
 ## 54.0.0-beta.99
 
 ### Patch Changes
