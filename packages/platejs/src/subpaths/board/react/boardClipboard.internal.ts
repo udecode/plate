@@ -321,7 +321,7 @@ export const attachBoardClipboard = (
 
     const html = data.getData('text/html');
     const parsed = html
-      ? editor.api.html.parseSlice(html, { lossPolicy: 'allow' })
+      ? editor.api.html?.parseSlice(html, { lossPolicy: 'allow' })
       : undefined;
 
     if (!parsed?.ok || !parsed.slice) return undefined;
@@ -396,7 +396,7 @@ export const attachBoardClipboard = (
       if (!innerHtml.trim()) {
         return [{ children: [{ text: '' }], type: 'paragraph' }];
       }
-      const parsed = editor.api.html.parseSlice(innerHtml, {
+      const parsed = editor.api.html?.parseSlice(innerHtml, {
         lossPolicy: 'allow',
       });
 
@@ -481,7 +481,7 @@ export const attachBoardClipboard = (
 
         if (!shape) continue;
         const parsed = el.innerHTML.trim()
-          ? editor.api.html.parseSlice(el.innerHTML, { lossPolicy: 'allow' })
+          ? editor.api.html?.parseSlice(el.innerHTML, { lossPolicy: 'allow' })
           : undefined;
         const rawPic = parsed?.ok
           ? parsed.slice?.content.find(

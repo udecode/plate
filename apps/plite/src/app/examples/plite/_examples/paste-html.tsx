@@ -1,6 +1,7 @@
-import type { Element as EditorElement } from 'platejs';
+import { type ElementNode, HtmlPlugin } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   useCreateEditor,
@@ -23,7 +24,7 @@ import { RichTextBlock } from './rich-text-dom';
 
 const PasteHtmlExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), html()],
+    plugins: [history(), html(), HtmlPlugin],
     initialValue: [
       {
         type: 'paragraph',
@@ -58,7 +59,21 @@ const PasteHtmlExample = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         placeholder="Paste in some HTML..."
-        renderElement={Element}
+        stages={[
+          registryWidgetAdapter({
+            renderElement: Element,
+            renderVoid: ({ element, slots }) => {
+              switch (element.type) {
+                case 'image': {
+                  return <ImageElement element={element} slots={slots} />;
+                }
+                default: {
+                  return null;
+                }
+              }
+            },
+          }),
+        ]}
         domSpec={{
           leaf: (marks) => {
             const tags: string[] = [];
@@ -73,16 +88,6 @@ const PasteHtmlExample = () => {
                 : {}),
             };
           },
-        }}
-        renderVoid={({ element, slots }) => {
-          switch (element.type) {
-            case 'image': {
-              return <ImageElement element={element} slots={slots} />;
-            }
-            default: {
-              return null;
-            }
-          }
         }}
       />
     </EditorRoot>
@@ -125,7 +130,7 @@ const Element = (props: RenderElementProps<CustomElement>) => {
   }
 };
 
-Element.domSpec = ({ element }: { element: EditorElement }) => {
+Element.domSpec = ({ element }: { element: ElementNode }) => {
   switch (element.type) {
     case 'code-block':
     case 'image':

@@ -5,11 +5,9 @@ import {
   type StatusTrackerStatus,
   summarizeStatusTracker,
   summarizeVotingTable,
-} from 'platejs/workspace/synced-block';
-import {
   readTransclusionPortal,
   type TransclusionScope,
-} from 'platejs/workspace/transclusion';
+} from 'platejs/workspace';
 import * as React from 'react';
 
 import {

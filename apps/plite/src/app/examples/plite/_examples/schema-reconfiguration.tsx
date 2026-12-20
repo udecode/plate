@@ -4,10 +4,12 @@ import {
   defineEditorSchema,
   definePluginCompartment,
   ElementApi,
+  HtmlPlugin,
   schema,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -214,7 +216,11 @@ const SchemaControls = () => {
 
 const SchemaReconfigurationExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), schemaSlot.of(createSchema('block'))] as const,
+    plugins: [
+      HtmlPlugin,
+      history(),
+      schemaSlot.of(createSchema('block')),
+    ] as const,
     initialValue: {
       children: [
         emptyProbe(),
@@ -239,14 +245,12 @@ const SchemaReconfigurationExample = () => {
         <EditorContent
           aria-label="Primary root editor"
           id="schema-reconfiguration-main"
-          renderElement={renderElement}
-          renderVoid={renderVoid}
+          stages={[registryWidgetAdapter({ renderElement, renderVoid })]}
         />
         <EditorContent
           aria-label="Named root editor"
           id="schema-reconfiguration-notes"
-          renderElement={renderElement}
-          renderVoid={renderVoid}
+          stages={[registryWidgetAdapter({ renderElement, renderVoid })]}
           root="notes"
         />
       </div>

@@ -2,7 +2,7 @@ import {
   type Editor,
   ElementApi,
   isRelativeAnchorOffset,
-  type Node,
+  type Descendant,
   type Path,
   RangeApi,
   readShownElementById,
@@ -146,12 +146,12 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 
 const collectInlineVoidLabels = (
   schema: Editor['read']['schema'],
-  block: Node
+  block: Descendant
 ): ReadonlyMap<number, string> => {
   const labels = new Map<number, string>();
   let offset = 0;
 
-  const walk = (node: Node) => {
+  const walk = (node: Descendant) => {
     if (TextApi.isText(node)) {
       offset += node.text.length;
     } else if (ElementApi.isElement(node)) {
@@ -370,7 +370,7 @@ const resolveHeadlessBlock = ({
   editor: Editor;
   layout?: InkPassageSvgBlockLayout;
   marks: readonly InkMark[];
-  node: Node;
+  node: Descendant;
   originLeft?: number;
   originTop?: number;
   savedCopy?: InkCopy;
@@ -474,7 +474,7 @@ const resolveHeadlessBlock = ({
 
 const relocateMarkViaTextQuote = (
   editor: Editor,
-  holder: Readonly<{ node: Node; path: Path }>,
+  holder: Readonly<{ node: Descendant; path: Path }>,
   savedCopy: InkCopy,
   mark: InkMark,
   live: InkLiveBlock

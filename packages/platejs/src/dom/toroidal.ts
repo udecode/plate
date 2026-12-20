@@ -607,8 +607,13 @@ export function createToroidalSlotView(
       if (mask !== 0 && idx >= 0 && idx < total) wanted.add(idx);
     }
 
+    // A nested editor owns its selection independently of the outer view's pins.
+    const active = doc.activeElement;
     for (const s of slots) {
-      if (!s.hidden && !wanted.has(s.blockIndex)) {
+      if (s.hidden || wanted.has(s.blockIndex)) continue;
+      if (s.blockIndex < total && active && s.blockEl?.contains(active)) {
+        wanted.add(s.blockIndex);
+      } else {
         hideSlot(s);
       }
     }

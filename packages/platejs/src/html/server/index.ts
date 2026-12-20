@@ -22,3 +22,5 @@ export type {
   HtmlSourceLocation,
   HtmlWarningDiagnostic,
 } from '../types';
+
+export { parseHtml as parseHtmlWithDiagnostics } from './parse';

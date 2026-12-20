@@ -15,7 +15,7 @@ description: 保存完整 Plate document，并与 text、HTML、Markdown 或 DOC
 | 提取 plain text | `platejs` 或 `platejs/react` 的 `serializePlainText` |
 | 转换 semantic HTML | `platejs/html`；Node parsing 使用 `platejs/html/server` |
 | 转换 Markdown | `platejs/markdown` |
-| 导入或导出 Word | `platejs/docx/import` 与 `platejs/docx/export` |
+| 导入或导出 Word | `platejs/docx` 与 `platejs/docx` |
 | 渲染带 component 样式的 HTML | `platejs/static` |
 | 交换 browser clipboard MIME payload | `platejs/dom` 的 `DataTransferFormat` |
 
@@ -160,7 +160,7 @@ DOCX import 是 detached operation。Operation 开始前传入完整 plugin targ
 然后显式发布成功结果。
 
 ```ts
-import { importDocx } from 'platejs/docx/import';
+import { importDocx } from 'platejs/docx';
 
 const result = await importDocx(file, { plugins: EditorKit });
 
@@ -172,7 +172,7 @@ if (result.ok) {
 DOCX export 既支持 detached 调用（用于服务端或 worker 任务），也支持对运行中的 editor 调用：
 
 ```ts
-import { exportDocx } from 'platejs/docx/export';
+import { exportDocx } from 'platejs/docx';
 
 const detached = await exportDocx(document, {
   plugins: EditorKit,

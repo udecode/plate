@@ -1,4 +1,5 @@
 import type { DocumentValue } from '../../core';
+import { trustSyncRoomGrant } from '../server/room';
 import {
   createSyncServer,
   parseSyncUpgradeProtocol,
@@ -15,8 +16,7 @@ import {
   SyncServerRoom,
   type SyncServerRoomOptions,
   type SyncStorage,
-} from '../server';
-import { trustSyncRoomGrant } from '../server/room';
+} from '../server/runtime';
 import type { WireEnvelopeV4 } from '../wire';
 import {
   assertValidRoomName,

@@ -2,7 +2,7 @@ import {
   BaseParagraphPlugin,
   type Descendant,
   definePlugin,
-  type Element,
+  type ElementNode,
   ElementApi,
   type ElementOf,
   type Location,
@@ -43,12 +43,12 @@ type TabSeed = Readonly<{
   title?: string;
 }>;
 
-const emptyParagraph = (): Element => ({
+const emptyParagraph = (): ElementNode => ({
   children: [{ text: '' }],
   type: PLUGINS.paragraph,
 });
 
-const createTab = (seed: TabSeed, index: number): Element => ({
+const createTab = (seed: TabSeed, index: number): ElementNode => ({
   children:
     seed.children && seed.children.length > 0
       ? [...seed.children]
@@ -58,10 +58,10 @@ const createTab = (seed: TabSeed, index: number): Element => ({
   type: INLINE_TAB_ITEM_TYPE,
 });
 
-const isGroup = (node: unknown): node is Element =>
+const isGroup = (node: unknown): node is ElementNode =>
   ElementApi.isElementType(node, INLINE_TAB_GROUP_TYPE);
 
-const isItem = (node: unknown): node is Element =>
+const isItem = (node: unknown): node is ElementNode =>
   ElementApi.isElementType(node, INLINE_TAB_ITEM_TYPE);
 
 /**
@@ -90,7 +90,7 @@ export const flattenNestedInlineTabs = (
     ];
   });
 
-const tabContentOf = (group: Element): Descendant[] =>
+const tabContentOf = (group: ElementNode): Descendant[] =>
   group.children.flatMap((tab) =>
     ElementApi.isElement(tab) ? (tab.children as Descendant[]) : []
   );
@@ -357,7 +357,7 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
       !!tx.nodes.above({ at: path, type: INLINE_TAB_ITEM_TYPE });
 
     /** Replaces a group with the content of all its tabs. */
-    const unwrapGroup = (group: Element, path: Path) => {
+    const unwrapGroup = (group: ElementNode, path: Path) => {
       tx.nodes.replaceChildren(tabContentOf(group), {
         at: PathApi.parent(path),
         count: 1,

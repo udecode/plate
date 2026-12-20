@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import { ExternalLinkIcon } from 'lucide-react';
 import { useIsLocked } from 'platejs/lock/react';
-import { MediaEmbedPlugin } from 'platejs/media/react';
+import { MediaEmbedPlugin } from 'platejs/media';
 import {
   EditorElement,
   useEditor,

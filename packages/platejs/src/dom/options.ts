@@ -7,15 +7,13 @@ import {
 } from '../core/view-carets';
 import { attachDragRuntime } from './drag-runtime';
 import { createHighlightDecorationDriver } from './highlights';
-import { fromDOMPoint } from './input';
-import { toDOMPoint } from './reconciler';
+import { attachCrossRootController } from './input/roots';
 import { ViewSelectionClaims } from './selection-claims';
 import { createToroidalSlotView } from './toroidal';
 
 /** Mount a measured, recyclable viewport for large documents. */
 export function toroidal() {
   return {
-    points: { fromDOMPoint, toDOMPoint },
     toroidal: createToroidalSlotView,
     virtualize: true,
   } as const;
@@ -43,4 +41,9 @@ export function peerViews() {
 /** Attach the block and file drag controller before the first pointer event. */
 export function dragRuntime() {
   return { dragRuntime: attachDragRuntime };
+}
+
+/** Coordinate keyboard, pointer, clipboard and history across mounted content roots. */
+export function nestedRoots() {
+  return { nestedRoots: attachCrossRootController };
 }

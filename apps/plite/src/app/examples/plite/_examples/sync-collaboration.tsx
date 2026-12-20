@@ -19,6 +19,7 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type Editor as ReactViewEditor,
@@ -1067,8 +1068,9 @@ const PeerPanelContent = ({
           className="min-h-28 rounded-md border border-border bg-muted/50 px-3 py-2 text-sm leading-6 outline-none focus:border-ring focus:bg-card"
           placeholder="Start typing"
           readOnly={!ready}
-          renderElement={Element}
-          renderLeaf={Leaf}
+          stages={[
+            registryWidgetAdapter({ renderElement: Element, renderLeaf: Leaf }),
+          ]}
           spellCheck={false}
         />
       </div>

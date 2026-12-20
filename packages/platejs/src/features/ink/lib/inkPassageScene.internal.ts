@@ -1,4 +1,4 @@
-import type { Node } from '../headlessCompat.internal';
+import type { Descendant } from '../headlessCompat.internal';
 import type { InkBrush, InkCopy, InkMark, InkSample } from '../types';
 import {
   effectiveInkBrushOpacity,
@@ -166,7 +166,7 @@ const safeMediaBasename = (rawUrl: unknown): string => {
 };
 
 export const voidLabelOf = (
-  element: Node,
+  element: Descendant,
   fallback = 'item',
   keys: readonly string[] = ['label', 'value', 'name', 'title', 'alt', 'type']
 ): string => {

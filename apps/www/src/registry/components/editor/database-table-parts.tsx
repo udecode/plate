@@ -39,7 +39,7 @@ import type {
   GridRowDOMProps,
   GridSpacerDOMProps,
   GridTrackSegment,
-} from 'platejs/react/virtualized';
+} from 'platejs/react';
 import { type DragEvent, type ReactNode, useRef, useState } from 'react';
 
 import { Checkbox } from '@/components/ui/checkbox';

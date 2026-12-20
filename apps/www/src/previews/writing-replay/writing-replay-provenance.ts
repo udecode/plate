@@ -1,4 +1,4 @@
-import type { Element, Text, Value } from 'platejs';
+import type { ElementNode, TextNode, Value } from 'platejs';
 
 /** Provenance classification for each recorded document edit. */
 export type AuthorshipOrigin = 'ai' | 'pasted' | 'typed';
@@ -59,10 +59,10 @@ type TextLeafRecord = Readonly<{
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-const isTextNode = (node: unknown): node is Text =>
+const isTextNode = (node: unknown): node is TextNode =>
   isRecord(node) && typeof node.text === 'string';
 
-const isElementNode = (node: unknown): node is Element =>
+const isElementNode = (node: unknown): node is ElementNode =>
   isRecord(node) && Array.isArray(node.children);
 
 const extractTextLeaves = (value: Value): TextLeafRecord[] => {

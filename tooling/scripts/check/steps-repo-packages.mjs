@@ -14,6 +14,12 @@ export const steps = [
     affected: touches(
       'packages/platejs/src/',
       'packages/platejs/package.json',
+      'packages/platejs/scripts/build-vnext.mjs',
+      'packages/platejs/scripts/build-esm.mjs',
+      'packages/platejs/scripts/build-initializers.mjs',
+      'packages/platejs/scripts/subpath-source-map.json',
+      'packages/platejs/tsconfig.json',
+      'pnpm-lock.yaml',
       'tooling/scripts/check-vnext-dag.mjs',
       'tooling/scripts/verify-vnext-benchmarks.mjs',
       'tooling/scripts/vnext-esbuild.mjs',

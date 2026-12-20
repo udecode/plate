@@ -88,10 +88,10 @@ import {
   unregisterMountedView,
   withViewCaretActor,
 } from '../core/view-carets';
+import { setEditorViewComposing } from '../core/view-composition';
 import {
   EDITOR_VIEW_PROXY_TARGET,
   reviveEditorView,
-  unwrapViewProxyTarget,
   VIEW_LOCAL_PORTS,
   VIEW_REVIVERS,
 } from '../core/view-local-ports';
@@ -100,6 +100,17 @@ import {
   createEditorUpdate,
   createRootScope,
 } from '../framework/editor-api';
+import {
+  VIEW_AUTHORED_CONTROLLERS,
+  type ViewAuthoredState,
+} from './authored-state';
+
+export {
+  getEditorViewAuthored,
+  setEditorViewAuthored,
+  isEditorViewProposeOnly,
+  type ViewAuthoredState,
+} from './authored-state';
 
 export { reviveEditorView };
 
@@ -1920,20 +1931,6 @@ function applyLensToView(
   };
 }
 
-export type ViewAuthoredState =
-  | Readonly<{ readonly intent: 'edit' | 'propose'; readonly preview?: never }>
-  | Readonly<{
-      readonly intent?: never;
-      readonly preview: 'accepted' | 'proposed';
-    }>;
-
-interface ViewAuthoredController {
-  readonly getView: () => ViewAuthoredState | undefined;
-  readonly isProposeOnly: () => boolean;
-  readonly setView: (next: ViewAuthoredState | undefined) => void;
-}
-
-const VIEW_AUTHORED_CONTROLLERS = new WeakMap<object, ViewAuthoredController>();
 const LAST_EXPLICIT_VIEW_AUTHORED = new WeakMap<
   Editor,
   Map<string, ViewAuthoredState>
@@ -1943,26 +1940,6 @@ const EMPTY_VIEW_ROOT_SET: ReadonlySet<string> = Object.freeze(
 );
 const EMPTY_VIEW_STRINGS: readonly string[] = Object.freeze([]);
 const EMPTY_VIEW_NODE_KEYS: readonly NodeKey[] = Object.freeze([]);
-
-export function getEditorViewAuthored(
-  editor: Editor
-): ViewAuthoredState | undefined {
-  return VIEW_AUTHORED_CONTROLLERS.get(editor)?.getView();
-}
-
-export function isEditorViewProposeOnly(editor: Editor): boolean {
-  return VIEW_AUTHORED_CONTROLLERS.get(editor)?.isProposeOnly() ?? false;
-}
-
-export function setEditorViewAuthored(
-  editor: Editor,
-  next: ViewAuthoredState | undefined
-): boolean {
-  const ctrl = VIEW_AUTHORED_CONTROLLERS.get(editor);
-  if (!ctrl) return false;
-  ctrl.setView(next);
-  return true;
-}
 
 function aliasEditorViewInternals(proxy: object, baseView: object): void {
   const proxyEd = proxy as Editor;
@@ -3279,9 +3256,7 @@ export function createCoreEditorView(
   const retireView = (): void => {
     if (retired) return;
     retired = true;
-    if (VIEW_COMPOSING_MAP.get(view) === true) {
-      setEditorViewComposing(view, false);
-    }
+    setEditorViewComposing(view, false);
     VIEW_LOCAL_PORTS.delete(view);
     cachedReadView = null;
     cachedDocValue = null;
@@ -3870,98 +3845,8 @@ export function createCoreEditorView(
   return view;
 }
 
-const VIEW_COMPOSING_MAP = new WeakMap<Editor, boolean>();
-const VIEW_COMPOSING_CHILDREN = new WeakMap<Editor, Set<Editor>>();
-const VIEW_COMPOSITION_END_LISTENERS = new WeakMap<Editor, Set<() => void>>();
-
-function getComposingParentEditor(editor: Editor): Editor | undefined {
-  const unwrapped = unwrapViewProxyTarget(editor);
-  const parent =
-    EDITOR_INTERNALS.get(editor)?.parentEditor ??
-    EDITOR_INTERNALS.get(unwrapped)?.parentEditor;
-  if (!parent || parent === editor || parent === unwrapped) return undefined;
-  return parent;
-}
-
-function fireCompositionEndListeners(editor: Editor): void {
-  const set = VIEW_COMPOSITION_END_LISTENERS.get(editor);
-  if (set && set.size > 0) {
-    for (const listener of [...set]) {
-      listener();
-    }
-  }
-}
-
-export function isEditorViewComposing(editor: Editor): boolean {
-  if (VIEW_COMPOSING_MAP.get(editor) === true) return true;
-  const unwrapped = unwrapViewProxyTarget(editor);
-  if (unwrapped !== editor && VIEW_COMPOSING_MAP.get(unwrapped) === true) {
-    return true;
-  }
-  const children =
-    VIEW_COMPOSING_CHILDREN.get(editor) ??
-    VIEW_COMPOSING_CHILDREN.get(unwrapped);
-  return Boolean(children && children.size > 0);
-}
-
-export function onEditorViewCompositionEnd(
-  editor: Editor,
-  listener: () => void
-): () => void {
-  let set = VIEW_COMPOSITION_END_LISTENERS.get(editor);
-  if (!set) {
-    set = new Set();
-    VIEW_COMPOSITION_END_LISTENERS.set(editor, set);
-  }
-  set.add(listener);
-  return () => {
-    set?.delete(listener);
-  };
-}
-
-/** Updates an editor view's IME composition state and notifies end listeners. */
-export function setEditorViewComposing(
-  editor: Editor,
-  composing: boolean
-): void {
-  const target = unwrapViewProxyTarget(editor);
-  const wasComposing = isEditorViewComposing(target);
-  VIEW_COMPOSING_MAP.set(editor, composing);
-  if (target !== editor) {
-    VIEW_COMPOSING_MAP.set(target, composing);
-  }
-  const nowComposing = isEditorViewComposing(target);
-  if (wasComposing && !nowComposing) {
-    fireCompositionEndListeners(editor);
-    if (target !== editor) {
-      fireCompositionEndListeners(target);
-    }
-  }
-
-  let cur: Editor | undefined = target;
-  const seen = new Set<Editor>([editor, target]);
-  while (cur) {
-    const parent = getComposingParentEditor(cur);
-    if (!parent || seen.has(parent)) break;
-    seen.add(parent);
-    const parentWasComposing = isEditorViewComposing(parent);
-    let children = VIEW_COMPOSING_CHILDREN.get(parent);
-    if (composing) {
-      if (!children) {
-        children = new Set();
-        VIEW_COMPOSING_CHILDREN.set(parent, children);
-      }
-      children.add(target);
-    } else if (children) {
-      children.delete(target);
-      if (children.size === 0) {
-        VIEW_COMPOSING_CHILDREN.delete(parent);
-      }
-    }
-    const parentNowComposing = isEditorViewComposing(parent);
-    if (parentWasComposing && !parentNowComposing) {
-      fireCompositionEndListeners(parent);
-    }
-    cur = parent;
-  }
-}
+export {
+  isEditorViewComposing,
+  onEditorViewCompositionEnd,
+  setEditorViewComposing,
+} from '../core/view-composition';

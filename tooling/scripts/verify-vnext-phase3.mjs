@@ -7,7 +7,7 @@
  * 3. Verifies zero `from 'plitejs'` source imports in `private-apps/`, `api/`, and `business/`.
  * 4. Runs real Playwright Chromium E2E test proving live DOM typing, bold shortcut, undo/redo,
  *    React widget portal stability, and lazy chrome `editor.attach` table insertion.
- * 5. Verifies Space template guest-store tests on `platejs/sync/local`.
+ * 5. Verifies Space template guest-store tests on `platejs/sync`.
  */
 
 import { spawnSync } from 'node:child_process';

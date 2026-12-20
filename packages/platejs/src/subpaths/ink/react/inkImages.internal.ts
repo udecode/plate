@@ -39,7 +39,7 @@ import {
 import { inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkImagesOptions, InkPassageImages } from './inkPlugin.internal';
 import {
-  type Node as DocNode,
+  type Descendant,
   type Editor,
   resolveInkDOMNode,
 } from './vnextCompat.internal';
@@ -135,7 +135,7 @@ type CanvasSpacingContext = CanvasRenderingContext2D & {
 
 const voidLiveOf = (
   schema: Editor['read']['schema'],
-  node: DocNode,
+  node: Descendant,
   element: Element,
   origin: InkLayerOrigin
 ): InkLiveBlock | undefined => {
@@ -303,7 +303,7 @@ const measureOffscreenBlock = (
 
 const captureVoidMedia = (
   element: Element,
-  node: DocNode,
+  node: Descendant,
   doc: Document,
   box: InkLiveBlock['box'],
   blockOrigin: InkLayerOrigin,

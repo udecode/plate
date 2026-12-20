@@ -21,6 +21,7 @@ import {
   applyKitInjectsToSpec,
   VALID_ALIGNS,
 } from '../core/render-spec';
+import { escapeHtmlAttr, escapeHtmlText } from '../core/render-values';
 import type { CompiledSchema } from '../core/schema';
 import type {
   Descendant,
@@ -54,38 +55,12 @@ export {
   VALID_ALIGNS,
 } from '../core/render-spec';
 
-export { decodeHtmlEntities };
+export { decodeHtmlEntities, escapeHtmlAttr, escapeHtmlText };
 
-const HTML_TEXT_ESCAPE_RE = /[&<>]/;
-const HTML_TEXT_ESCAPE_G = /[&<>]/g;
-const HTML_ATTR_ESCAPE_RE = /[&<>"']/;
-const HTML_ATTR_ESCAPE_G = /[&<>"']/g;
-const HTML_ESCAPES: Readonly<Record<string, string>> = {
-  '"': '&quot;',
-  '&': '&amp;',
-  "'": '&#39;',
-  '<': '&lt;',
-  '>': '&gt;',
-};
 /** Block HTML tags whose content model is phrasing-only (cannot nest block tags). */
 const BLOCK_PHRASING_TAGS =
   /*#__PURE__*/
   words('p h1 h2 h3 h4 h5 h6');
-const escapeBy = (value: string, testRe: RegExp, globalRe: RegExp): string =>
-  testRe.test(value)
-    ? value.replace(globalRe, (ch) => HTML_ESCAPES[ch])
-    : value;
-
-/** Escapes ampersands and angle brackets for HTML text content. */
-export function escapeHtmlText(value: string): string {
-  return escapeBy(value, HTML_TEXT_ESCAPE_RE, HTML_TEXT_ESCAPE_G);
-}
-
-/** Escapes special characters for safe double-quoted HTML attribute values. */
-export function escapeHtmlAttr(value: string): string {
-  return escapeBy(value, HTML_ATTR_ESCAPE_RE, HTML_ATTR_ESCAPE_G);
-}
-
 /** Serializes sanitized HTML attributes, classes, styles, and protected attrs. */
 export function serializeAttrs(
   attrs: Readonly<Record<string, string | undefined>> | undefined,
@@ -692,8 +667,7 @@ export function renderLeafToHtml(
   );
   if (
     includeEditorAttrs &&
-    wrapDomStringSpan &&
-    !hasDecoratedSpans &&
+    (wrapDomStringSpan || (hasDecoratedSpans && managedHost)) &&
     !customPlacement &&
     !hasTextHostProps &&
     !hostAuthored &&
@@ -705,7 +679,8 @@ export function renderLeafToHtml(
   ) {
     const syncAttr = managedHost ? ' data-editor-dom-sync="true"' : '';
     const leafAttr = hasCustomLeafFn ? ' data-editor-leaf="true"' : '';
-    return `<span data-editor-node="text"${nodeKeyAttr}${syncAttr}${leafAttr} data-editor-string="true">${inner}</span>`;
+    const stringAttr = wrapDomStringSpan ? ' data-editor-string="true"' : '';
+    return `<span data-editor-node="text"${nodeKeyAttr}${syncAttr}${leafAttr}${stringAttr}>${inner}</span>`;
   }
   if (wrapDomStringSpan) {
     const first = customTagSpecs[0];

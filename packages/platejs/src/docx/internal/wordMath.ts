@@ -1,8 +1,4 @@
-import {
-  type Descendant,
-  type ElementNode as Element,
-  TextApi,
-} from '../../core';
+import { type Descendant, type ElementNode, TextApi } from '../../core';
 import { WORD_MATH_ACCENTS, WORD_MATH_VARIANTS } from './wordMathVocabulary';
 import {
   isMathNamespace,
@@ -514,7 +510,7 @@ const splitEquations = (text: string, markers: EquationMarkers) => {
 };
 
 export type MaterializeEquationOptions = Readonly<{
-  allowsBlockReplacement?: (node: Element) => boolean;
+  allowsBlockReplacement?: (node: ElementNode) => boolean;
   allowsChild?: (parentType: string | undefined, childType: string) => boolean;
   block: boolean;
   blockType?: string;

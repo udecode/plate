@@ -2,7 +2,13 @@
 
 import { standardKeymap } from '@codemirror/commands';
 import { keymap } from '@codemirror/view';
-import { definePlugin, editorCommands, property, schema } from 'platejs';
+import {
+  HtmlPlugin,
+  definePlugin,
+  editorCommands,
+  property,
+  schema,
+} from 'platejs';
 import {
   type AuthoredChange,
   type AuthoredMark,
@@ -11,6 +17,7 @@ import {
 import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -370,9 +377,9 @@ const ReviewEditable = ({
     <EditorContent
       aria-label={label}
       className="min-h-44 rounded-lg border p-4 outline-none focus:ring-2 focus:ring-blue-500/30"
-      renderElement={renderElement}
-      renderLeaf={renderLeaf}
-      renderVoid={renderVoid}
+      stages={[
+        registryWidgetAdapter({ renderElement, renderLeaf, renderVoid }),
+      ]}
     />
   );
 };
@@ -579,7 +586,7 @@ const IndependentDocument = ({
   authoring: ReturnType<typeof authored>;
 }) => {
   const editor = useCreateEditor({
-    plugins: [historyPlugin, authoring],
+    plugins: [HtmlPlugin, historyPlugin, authoring],
     initialValue: [paragraph('A separate document.')],
   });
   return (
@@ -609,7 +616,7 @@ const AuthoredChangesDocument = ({
     };
   });
   const editor = useCreateEditor({
-    plugins: [inlineSchema, codeLines, historyPlugin, authoring],
+    plugins: [HtmlPlugin, inlineSchema, codeLines, historyPlugin, authoring],
     initialValue: samples[sample].value,
   });
 

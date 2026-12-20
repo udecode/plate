@@ -30,7 +30,7 @@
       "path": "./footnote.json"
     },
     {
-      "path": "./pagination.json"
+      "path": "./pagination-core.json"
     },
     {
       "path": "./react.json"

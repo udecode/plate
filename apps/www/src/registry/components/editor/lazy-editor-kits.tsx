@@ -2,26 +2,26 @@
 
 import { defineInputRule, matchDelimitedInline } from 'platejs';
 import { useAuthoredGroups } from 'platejs/authored/react';
-import { CalloutPlugin } from 'platejs/callout/react';
+import { CalloutPlugin } from 'platejs/callout';
 import {
   CommentsPlugin,
   useActiveCommentIds,
   useOpenCommentThreadIds,
   usePendingComment,
 } from 'platejs/comments/react';
-import { DatePlugin } from 'platejs/date/react';
-import { DetailsPlugin, DetailsSummaryPlugin } from 'platejs/details/react';
+import { DatePlugin } from 'platejs/date';
+import { DetailsPlugin, DetailsSummaryPlugin } from 'platejs/details';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { MathRules } from 'platejs/math';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math/react';
-import { ImageRules, MediaEmbedRules } from 'platejs/media';
+import { MathRules, EquationPlugin, InlineEquationPlugin } from 'platejs/math';
 import {
+  ImageRules,
+  MediaEmbedRules,
   AudioPlugin,
   FilePlugin,
   ImagePlugin,
   MediaEmbedPlugin,
   VideoPlugin,
-} from 'platejs/media/react';
+} from 'platejs/media';
 import {
   definePlugin,
   type EditableSiblingProps,
@@ -115,7 +115,7 @@ export function createLazyStandardKits<
     () => import('@/registry/components/editor/math')
   );
   const MathKit = [
-    InlineEquationPlugin.configure({
+    toReactPlugin(InlineEquationPlugin).configure({
       component: lazyEl<EditorElementProps<typeof InlineEquationPlugin>>(
         () =>
           loadMathModule().then((m) => ({ default: m.InlineEquationElement })),
@@ -127,7 +127,7 @@ export function createLazyStandardKits<
       ),
       inputRules: [MathRules.markdown({ variant: '$' })],
     }),
-    EquationPlugin.configure({
+    toReactPlugin(EquationPlugin).configure({
       component: lazyEl<EditorElementProps<typeof EquationPlugin>>(
         () => loadMathModule().then((m) => ({ default: m.EquationElement })),
         barFallback('my-1', 'h-10 rounded-sm bg-muted/40')
@@ -137,7 +137,7 @@ export function createLazyStandardKits<
   ];
 
   const MediaKit = [
-    ImagePlugin.configure({
+    toReactPlugin(ImagePlugin).configure({
       component: lazyEl<EditorElementProps<typeof ImagePlugin>>(
         () =>
           import('@/registry/components/editor/media-image').then((m) => ({
@@ -149,7 +149,7 @@ export function createLazyStandardKits<
     }),
     MediaPreviewPlugin,
     MediaUrlPlugin,
-    MediaEmbedPlugin.configure({
+    toReactPlugin(MediaEmbedPlugin).configure({
       component: lazyEl<EditorElementProps<typeof MediaEmbedPlugin>>(
         () =>
           import('@/registry/components/editor/media-embed').then((m) => ({
@@ -159,7 +159,7 @@ export function createLazyStandardKits<
       ),
       inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })],
     }),
-    VideoPlugin.configure({
+    toReactPlugin(VideoPlugin).configure({
       component: lazyEl<EditorElementProps<typeof VideoPlugin>>(
         () =>
           import('@/registry/components/editor/media-video').then((m) => ({
@@ -168,7 +168,7 @@ export function createLazyStandardKits<
         barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
       ),
     }),
-    AudioPlugin.configure({
+    toReactPlugin(AudioPlugin).configure({
       component: lazyEl<EditorElementProps<typeof AudioPlugin>>(
         () =>
           import('@/registry/components/editor/media-audio').then((m) => ({
@@ -177,7 +177,7 @@ export function createLazyStandardKits<
         barFallback('py-2', 'h-12 rounded-sm bg-muted/40')
       ),
     }),
-    FilePlugin.configure({
+    toReactPlugin(FilePlugin).configure({
       component: lazyEl<EditorElementProps<typeof FilePlugin>>(
         () =>
           import('@/registry/components/editor/media-file').then((m) => ({
@@ -233,7 +233,7 @@ export function createLazyStandardKits<
   ];
 
   const CalloutKit = [
-    CalloutPlugin.configure({
+    toReactPlugin(CalloutPlugin).configure({
       component: lazyEl<EditorElementProps<typeof CalloutPlugin>>(
         () =>
           import('@/registry/components/editor/callout').then((m) => ({
@@ -245,7 +245,7 @@ export function createLazyStandardKits<
   ];
 
   const DateKit = [
-    DatePlugin.configure({
+    toReactPlugin(DatePlugin).configure({
       component: lazyEl<EditorElementProps<typeof DatePlugin>>(
         () =>
           import('@/registry/components/editor/date').then((m) => ({
@@ -269,7 +269,7 @@ export function createLazyStandardKits<
     () => import('@/registry/components/editor/details')
   );
   const DetailsKit = [
-    DetailsSummaryPlugin.configure({
+    toReactPlugin(DetailsSummaryPlugin).configure({
       component: lazyEl<EditorElementProps<typeof DetailsSummaryPlugin>>(
         () =>
           loadDetailsModule().then((m) => ({
@@ -278,7 +278,7 @@ export function createLazyStandardKits<
         boxFallback('font-medium')
       ),
     }),
-    DetailsPlugin.configure({
+    toReactPlugin(DetailsPlugin).configure({
       component: lazyEl<EditorElementProps<typeof DetailsPlugin>>(
         () => loadDetailsModule().then((m) => ({ default: m.DetailsElement })),
         boxFallback('my-1 pl-6')

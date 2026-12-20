@@ -2,7 +2,7 @@ import { type AuthoredChange, AuthoredPlugin } from '../../authored';
 import {
   type Descendant,
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   type Path,
@@ -43,7 +43,7 @@ export const COMMENTS_PLUGIN_HANDLE = {
 } as unknown as PluginHandle<
   'comments',
   Record<string, unknown>,
-  Element,
+  ElementNode,
   Record<string, never>,
   CommentsPluginApi
 >;
@@ -61,7 +61,7 @@ export const MAX_INK_PASSAGES = 6;
 export const DEFAULT_INK_MAX_SIDE = 1600;
 export const FIND_EXCERPT_RADIUS = 60;
 
-export const resolveBlockId = (editor: Editor, node: Element): string => {
+export const resolveBlockId = (editor: Editor, node: ElementNode): string => {
   if (typeof node.id === 'string' && node.id.length > 0) return node.id;
 
   return editor.key(node) ?? '';
@@ -69,7 +69,7 @@ export const resolveBlockId = (editor: Editor, node: Element): string => {
 
 export const safeReadBlockData = (
   editor: Editor,
-  node: Element,
+  node: ElementNode,
   blocks?: Readonly<Record<string, EditorBlockToolAdapter>>
 ): Readonly<Record<string, unknown>> | null => {
   const reader = blocks?.[node.type]?.read;
@@ -87,7 +87,7 @@ export const safeReadBlockData = (
 
 export const getBlockRevision = (
   editor: Editor,
-  node: Element,
+  node: ElementNode,
   blockId: string,
   blocks?: Readonly<Record<string, EditorBlockToolAdapter>>
 ): string => {
@@ -117,7 +117,7 @@ export const getBlockRevision = (
 export const findBlockById = (
   editor: Editor,
   blockId: string
-): readonly [Element, Path] | null => {
+): readonly [ElementNode, Path] | null => {
   const activeRoot = editor.read.view.root() ?? 'main';
   const byId = editor.read.nodes.byId(blockId);
 
@@ -218,7 +218,7 @@ export const createProposedBlockContext = (
 };
 
 export const isBlockPotentiallyDirty = (
-  block: Element,
+  block: ElementNode,
   path: Path,
   context: ProposedBlockContext
 ): boolean => {
@@ -238,10 +238,12 @@ const tryProjectLocalMainBlock = (
     ReturnType<typeof getEditorAuthoredDocumentCapability>
   >,
   rawValue: ReturnType<Editor['read']['value']>,
-  block: Element,
+  block: ElementNode,
   topIndex: number,
   context?: ProposedBlockContext
-): Readonly<{ block: Element | null; ok: true }> | Readonly<{ ok: false }> => {
+):
+  | Readonly<{ block: ElementNode | null; ok: true }>
+  | Readonly<{ ok: false }> => {
   const { children } = rawValue;
 
   if (topIndex < 0 || topIndex >= children.length) {
@@ -263,7 +265,7 @@ const tryProjectLocalMainBlock = (
     return { ok: false };
   }
 
-  const localChildren: Element[] = [];
+  const localChildren: ElementNode[] = [];
   let prepended = false;
 
   if (hi + 1 >= children.length && lo > 0) {
@@ -390,11 +392,11 @@ export const listAuthoredChangesAtPath = (
 
 export const getProposedBlock = (
   editor: Editor,
-  block: Element,
+  block: ElementNode,
   path: Path,
   root?: RootKey,
   context?: ProposedBlockContext
-): Element | null => {
+): ElementNode | null => {
   if (!editor.plugin(AuthoredPlugin).installed) return block;
 
   if (context && !isBlockPotentiallyDirty(block, path, context)) {
@@ -453,7 +455,7 @@ export const getProposedBlock = (
 
 export const serializeBlocksMarkdown = (
   editor: Editor,
-  blocks: readonly Element[]
+  blocks: readonly ElementNode[]
 ): Readonly<{
   markdown: string;
   omittedTextMark?: string;
@@ -512,13 +514,16 @@ export const serializeBlocksMarkdown = (
 
 export const serializeBlockMarkdown = (
   editor: Editor,
-  block: Element
+  block: ElementNode
 ): Readonly<{
   markdown: string;
   omittedTextMark?: string;
 }> => serializeBlocksMarkdown(editor, [block]);
 
-export const isCodeBlockElement = (editor: Editor, node: Element): boolean => {
+export const isCodeBlockElement = (
+  editor: Editor,
+  node: ElementNode
+): boolean => {
   if (node.type === PLUGINS.codeBlock) return true;
 
   const elementSchema = editor.read.schema.element(node.type);
@@ -593,10 +598,10 @@ export const findTextOccurrence = (
 
 const isInsideVoidDescendant = (
   editor: Editor,
-  rootNode: Element,
+  rootNode: ElementNode,
   relativePath: Path
 ): boolean => {
-  let current: Element = rootNode;
+  let current: ElementNode = rootNode;
 
   for (let depth = 0; depth < relativePath.length - 1; depth += 1) {
     const index = relativePath[depth];
@@ -616,7 +621,7 @@ const isInsideVoidDescendant = (
 
 export const resolveOffsetToLeafPoint = (
   editor: Editor,
-  node: Element,
+  node: ElementNode,
   blockPath: Path,
   charOffset: number,
   affinity: 'end' | 'start' = 'start'
@@ -849,7 +854,10 @@ export const isChangeVisible = (
   return true;
 };
 
-export const isTableCellElement = (editor: Editor, node: Element): boolean => {
+export const isTableCellElement = (
+  editor: Editor,
+  node: ElementNode
+): boolean => {
   const cellPlugin = editor.plugin(TABLE_CELL_PLUGIN_HANDLE);
 
   if (cellPlugin.installed && node.type === cellPlugin.schema.type) return true;
@@ -862,7 +870,10 @@ export const isTableCellElement = (editor: Editor, node: Element): boolean => {
   );
 };
 
-export const isTableRowElement = (editor: Editor, node: Element): boolean => {
+export const isTableRowElement = (
+  editor: Editor,
+  node: ElementNode
+): boolean => {
   const rowPlugin = editor.plugin(TABLE_ROW_PLUGIN_HANDLE);
 
   if (rowPlugin.installed && node.type === rowPlugin.schema.type) return true;
@@ -876,7 +887,7 @@ export const isTableRowElement = (editor: Editor, node: Element): boolean => {
 
 export const isCodeLineElement = (
   editor: Editor,
-  node: Element,
+  node: ElementNode,
   path: Path
 ): boolean => {
   if (node.type === 'code_line' || node.type === 'codeLine') return true;
@@ -895,7 +906,7 @@ const HEADING_TYPE_RE = /^h([1-6])$/i;
 
 export const resolveHeadingLevel = (
   editor: Editor,
-  node: Element
+  node: ElementNode
 ): number | undefined => {
   const fromPlugin = getHeadingLevel(editor, node);
 
@@ -918,12 +929,12 @@ export const resolveHeadingLevel = (
   return undefined;
 };
 
-export const stripInsertedBlockMeta = (block: Element): Element => {
+export const stripInsertedBlockMeta = (block: ElementNode): ElementNode => {
   const {
     id: _id,
     locked: _locked,
     ...rest
-  } = block as Element & {
+  } = block as ElementNode & {
     id?: unknown;
     locked?: unknown;
   };

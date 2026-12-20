@@ -13,3 +13,5 @@ export {
   type HistoryState,
 } from './rebase';
 export { HISTORY_CAPABILITY_ID, type HistoryOptions } from './runtime';
+
+export * from './lazy';

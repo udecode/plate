@@ -66,19 +66,17 @@ export const inkNanoid = (size = 21): string => {
   return id;
 };
 
-type Node = Descendant;
-type Element = ElementNode;
-export type NodeEntry<T extends Node = Node> = readonly [T, Path];
+export type NodeEntry<T extends Descendant = Descendant> = readonly [T, Path];
 type EditorCommit = Commit;
 type EditorDocumentValue = DocumentValue;
 type RuntimeAnyEditor = CoreEditor;
 export type {
   Commit as EditorCommit,
   CoreEditor as RuntimeAnyEditor,
-  Descendant as Node,
+  Descendant,
   DocumentValue as EditorDocumentValue,
-  ElementNode as Element,
-  TextNode as Text,
+  ElementNode,
+  TextNode,
 };
 export type EditorCoreStateView = Readonly<{
   nodes: CoreEditor['read']['nodes'];
@@ -111,14 +109,20 @@ export type InkSchemaLike = Readonly<{
 
 export type RecordSetVersion = Readonly<Record<string, unknown>> | undefined;
 
-export const schemaIsInline = (schema: InkSchemaLike, node: Node): boolean =>
-  isElementNode(node) && Boolean(schema.isInline(node));
+export const schemaIsInline = (
+  schema: InkSchemaLike,
+  node: Descendant
+): boolean => isElementNode(node) && Boolean(schema.isInline(node));
 
-export const schemaIsVoid = (schema: InkSchemaLike, node: Node): boolean =>
-  isElementNode(node) && Boolean(schema.isVoid(node));
+export const schemaIsVoid = (
+  schema: InkSchemaLike,
+  node: Descendant
+): boolean => isElementNode(node) && Boolean(schema.isVoid(node));
 
-export const schemaIsObject = (schema: InkSchemaLike, node: Node): boolean =>
-  isElementNode(node) && Boolean(schema.isObject?.(node));
+export const schemaIsObject = (
+  schema: InkSchemaLike,
+  node: Descendant
+): boolean => isElementNode(node) && Boolean(schema.isObject?.(node));
 
 export const getActiveEditorUpdateId = (
   _editor: RuntimeAnyEditor
@@ -270,7 +274,7 @@ function findElementByIdInNodes(
   nodes: readonly Descendant[],
   id: string,
   prefix: Path = []
-): Readonly<{ node: Element; path: Path }> | undefined {
+): Readonly<{ node: ElementNode; path: Path }> | undefined {
   for (let i = 0; i < nodes.length; i += 1) {
     const child = nodes[i];
     if (!isElementNode(child)) continue;
@@ -304,9 +308,9 @@ export const readShownElementById = (
   id: string
 ):
   | Readonly<{
-      element: Element;
+      element: ElementNode;
       key: NodeKey;
-      node: Element;
+      node: ElementNode;
       path: Path;
     }>
   | undefined => {

@@ -2,9 +2,9 @@
 
 import { cn } from 'cn';
 import { ArrowRightIcon, CheckIcon, TriangleAlertIcon } from 'lucide-react';
-import { createEditor, type EditorDocumentValue } from 'platejs';
+import { HtmlPlugin, createEditor, type EditorDocumentValue } from 'platejs';
 import { BaseDatePlugin } from 'platejs/date';
-import type { DocxDiagnostic } from 'platejs/docx/export';
+import type { DocxDiagnostic } from 'platejs/docx';
 import { BaseFieldPlugin } from 'platejs/field';
 import { FieldPlugin } from 'platejs/field/react';
 import { MarkdownPlugin } from 'platejs/markdown';
@@ -523,6 +523,7 @@ function AuthorSchemaPanel({
 
 const presentation = createEditor({
   plugins: [
+    HtmlPlugin,
     ...BaseBasicBlocksKit,
     ...BaseBasicMarksKit,
     ...BaseTableKit,
@@ -841,7 +842,7 @@ function ExportPanel({ lease }: { lease: SubmitLease }) {
   React.useEffect(() => {
     let current = true;
 
-    void import('platejs/docx/export')
+    void import('platejs/docx')
       .then(({ exportDocx }) =>
         exportDocx(editor, {
           lossPolicy: 'allow',

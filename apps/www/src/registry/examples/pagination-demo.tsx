@@ -8,7 +8,7 @@ import {
   RefreshCwIcon,
   ScrollTextIcon,
 } from 'lucide-react';
-import { DEFAULT_WATERMARK_CONFIG } from 'platejs/page-chrome';
+import { DEFAULT_WATERMARK_CONFIG } from 'platejs/pagination';
 import { PaginationPlugin, usePageLayout } from 'platejs/pagination/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -46,7 +46,7 @@ function ContractToolbar({ switcher }: { switcher?: React.ReactNode }) {
 
   const downloadWord = async () => {
     refreshPageChrome(editor, page());
-    const { exportDocx } = await import('platejs/docx/export');
+    const { exportDocx } = await import('platejs/docx');
     const result = await exportDocx(editor, {
       lossPolicy: 'allow',
       projection: 'accepted',

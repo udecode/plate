@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  HtmlPlugin,
   defineEditorSchema,
   definePlugin,
   type DecorationSource,
@@ -10,6 +11,7 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type ExternalTextAdapter,
   type ExternalTextSelection,
@@ -418,7 +420,7 @@ const Status = () => {
 
 const ExternalTextExample = () => {
   const editor = useCreateEditor({
-    plugins: [textSchema, externalTextLines, history()],
+    plugins: [HtmlPlugin, textSchema, externalTextLines, history()],
     initialValue: {
       children: [
         {
@@ -549,7 +551,9 @@ const ExternalTextExample = () => {
                 className="min-h-48 rounded-md border p-4"
                 id="external-text-native"
                 readOnly={readOnly}
-                renderElement={renderNative}
+                stages={[
+                  registryWidgetAdapter({ renderElement: renderNative }),
+                ]}
                 root={root}
               />
             </section>
@@ -567,7 +571,9 @@ const ExternalTextExample = () => {
                 onPaste={outerEvent}
                 onDrop={outerEvent}
                 readOnly={readOnly}
-                renderElement={renderExternal}
+                stages={[
+                  registryWidgetAdapter({ renderElement: renderExternal }),
+                ]}
                 root={root}
               />
             </section>
@@ -579,7 +585,9 @@ const ExternalTextExample = () => {
                   className="min-h-48 rounded-md border p-4"
                   id="external-text-secondary"
                   readOnly={readOnly}
-                  renderElement={renderExternal}
+                  stages={[
+                    registryWidgetAdapter({ renderElement: renderExternal }),
+                  ]}
                   root={root}
                 />
               </section>

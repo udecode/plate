@@ -24,10 +24,19 @@
       "path": "./core.json"
     },
     {
+      "path": "./dom.json"
+    },
+    {
+      "path": "./html.json"
+    },
+    {
       "path": "./lock.json"
     },
     {
       "path": "./table.json"
+    },
+    {
+      "path": "./view.json"
     }
   ]
 }

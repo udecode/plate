@@ -18,7 +18,7 @@ import {
 
 /**
  * Structural content-addressed blob store satisfied by `BlobStore`
- * (`platejs/workspace/blobs`).
+ * (`platejs/workspace`).
  */
 export type InkStrokeBlobStore =
   | Readonly<{
@@ -37,7 +37,7 @@ export type InkStrokeBlobStore =
       ): Promise<Uint8Array | null>;
     }>;
 
-/** Snapshot shape read from a deterministic `platejs/timeline` clock. */
+/** Snapshot shape read from a deterministic `platejs/ink` clock. */
 export type InkStrokeTimelineSnapshot = Readonly<{
   durationMs: number;
   fps: number;
@@ -255,7 +255,7 @@ const resolveStrokeViewTarget = (
   };
 };
 
-/** Attach a `BlobStore` (`platejs/workspace/blobs`) to resolve stroke payloads by URI. */
+/** Attach a `BlobStore` (`platejs/workspace`) to resolve stroke payloads by URI. */
 export const setInkStrokeBlobStore = (
   editor: Editor,
   blobStore: InkStrokeBlobStore | null
@@ -356,7 +356,7 @@ export const readInkStrokePayload = (
   return null;
 };
 
-/** Bind a deterministic `platejs/timeline` clock and optional custom painter to `editor`. */
+/** Bind a deterministic `platejs/ink` clock and optional custom painter to `editor`. */
 export const setInkStrokePlaybackTimeline = (
   editor: Editor,
   timeline: InkStrokeTimeline | null,

@@ -13,7 +13,7 @@ docs:
 
 <ComponentPreview name="local-sync-demo" caption="在任一设备上离线编辑，点击 Sync via E2EE relay 通过零知识盲中继传输签名密文信封，解决冷合并冲突并轮换密钥纪元。" />
 
-使用 `platejs/sync/local` 在页面刷新和离线期间持久化 Plate 文档、确定性合并分叉的离线副本，并可选在数据抵达零知识中继前对每个操作日志分片进行端到端加密（E2EE）。
+使用 `platejs/sync` 在页面刷新和离线期间持久化 Plate 文档、确定性合并分叉的离线副本，并可选在数据抵达零知识中继前对每个操作日志分片进行端到端加密（E2EE）。
 
 在线优先的权威 WebSocket 房间见[实时同步](/cn/docs/sync)，多文档图谱与 Shape 局部同步见[工作区](/cn/docs/workspace)。
 
@@ -44,7 +44,7 @@ import { createEditor } from "platejs";
 import {
   indexedDbStorageAdapter,
   LocalSyncPlugin,
-} from "platejs/sync/local";
+} from "platejs/sync";
 
 const storage = indexedDbStorageAdapter({ dbName: "my-notes" });
 
@@ -127,7 +127,7 @@ import {
   LocalSyncPlugin,
   loopbackBlindRelayTransport,
   memoryStorageAdapter,
-} from "platejs/sync/local";
+} from "platejs/sync";
 
 const device = await generateDeviceIdentity();
 const genesis = await createGenesisKeyEpoch({

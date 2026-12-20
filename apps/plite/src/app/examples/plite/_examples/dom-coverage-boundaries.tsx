@@ -1,5 +1,6 @@
 import { parseAsBoolean, useQueryStates } from 'nuqs';
 import {
+  HtmlPlugin,
   definePlugin,
   definePluginCompartment,
   editorCommands,
@@ -7,10 +8,11 @@ import {
   PathApi,
   RangeApi,
   schema,
-  type Element as ElementNode,
+  type ElementNode,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderElementProps,
   EditorRoot,
@@ -135,6 +137,7 @@ const DomCoverageBoundariesExample = () => {
   );
   const editor = useCreateEditor({
     plugins: [
+      HtmlPlugin,
       history(),
       isolateHiddenContent,
       hiddenSectionEnterSlot.of(exitHiddenSectionOnEnter(hiddenBoundaries)),
@@ -366,7 +369,7 @@ const DomCoverageBoundariesExample = () => {
             autoFocus
             className="editor-dom-coverage-editor"
             placeholder="Try toggles, selection, and copy"
-            renderElement={renderElement}
+            stages={[registryWidgetAdapter({ renderElement })]}
             spellCheck
           />
         </EditorRoot>

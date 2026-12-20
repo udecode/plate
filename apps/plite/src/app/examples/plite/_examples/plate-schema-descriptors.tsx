@@ -1,9 +1,9 @@
 'use client';
 
-import { ContentSlice, property, schema } from 'platejs';
+import { HtmlPlugin, ContentSlice, property, schema } from 'platejs';
 import { writeDataTransferFragment } from 'platejs/dom';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media/react';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
 import {
   BoldPlugin,
   FontSizePlugin,
@@ -507,7 +507,7 @@ const ApplicationRootControls = () => {
 
 const ApplicationRootEditor = () => {
   const editor = useProductEditor({
-    plugins: [ApplicationSectionPlugin],
+    plugins: [HtmlPlugin, ApplicationSectionPlugin],
     schema: ApplicationRootSchema,
   });
 
@@ -528,6 +528,7 @@ const ApplicationRootEditor = () => {
 const PlateSchemaDescriptorsExample = () => {
   const editor = useProductEditor({
     plugins: [
+      HtmlPlugin,
       ParagraphPlugin.configure({
         component: 'article',
       }),

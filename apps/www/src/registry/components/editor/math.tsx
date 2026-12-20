@@ -12,9 +12,9 @@ import {
   SelectionApi,
 } from 'platejs';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
-import { MathRules } from 'platejs/math';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math/react';
+import { MathRules, EquationPlugin, InlineEquationPlugin } from 'platejs/math';
 import {
+  toReactPlugin,
   type Editor,
   type EditorElementProps,
   EditorElement,
@@ -815,11 +815,11 @@ function EquationPopoverContent({
 }
 
 export const MathKit = [
-  InlineEquationPlugin.configure({
+  toReactPlugin(InlineEquationPlugin).configure({
     component: InlineEquationElement,
     inputRules: [MathRules.markdown({ variant: '$' })],
   }),
-  EquationPlugin.configure({
+  toReactPlugin(EquationPlugin).configure({
     component: EquationElement,
     inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })],
   }),

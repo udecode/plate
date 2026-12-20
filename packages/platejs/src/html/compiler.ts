@@ -1,5 +1,5 @@
 import { parseHtmlToRoot } from '#html-backend-source';
-import { getHtmlDocument } from '#html-platform-source';
+import { getHtmlDocument, htmlInputSlots } from '#html-platform-source';
 
 import { projectAuthoredDocument } from '../authored/projection';
 import {
@@ -33,6 +33,7 @@ import {
 } from '../core/paragraph-style';
 import { formatSchema } from '../core/schema-targets';
 import { editorHtmlTransfers } from '../core/transfer-formats';
+import { clipboardCodec } from './clipboard-codec';
 import { sanitizeStyleString } from './core-html';
 import { htmlInlineMarks } from './html-inline-style';
 import {
@@ -3325,11 +3326,7 @@ export function serializeHtml(
 export const HtmlPlugin = definePlugin({
   activate: ({ editor: host, onCleanup }) => {
     const editor = host as Editor;
-    const htmlApi = (
-      editor as {
-        readonly api?: { readonly html?: Record<string, unknown> };
-      }
-    ).api?.html;
+    const htmlApi = Object.getOwnPropertyDescriptor(editor.api, 'html')?.value;
     const pluginApi = (
       editor as {
         readonly plugin?: (handle: unknown) => {
@@ -3337,11 +3334,12 @@ export const HtmlPlugin = definePlugin({
         };
       }
     ).plugin?.(HtmlPlugin)?.api;
-    if (htmlApi && pluginApi) {
+    if (pluginApi) {
       if (typeof onCleanup === 'function') {
         onCleanup(() => editorHtmlTransfers.delete(editor));
       }
       editorHtmlTransfers.set(editor, {
+        ...clipboardCodec(editor),
         decode: (data, snapshot) => {
           if (
             getHtmlDocument() &&
@@ -3395,11 +3393,13 @@ export const HtmlPlugin = definePlugin({
               })
             : writeMapped(editor, nodes),
       });
-      const hasListAwareHtml = Boolean(
-        (htmlApi as Record<symbol, unknown>)[LIST_AWARE_HTML_KEY]
-      );
-      if (!hasListAwareHtml) {
-        Object.assign(editor.api, { html: Object.freeze(pluginApi) });
+      if (!htmlApi?.[LIST_AWARE_HTML_KEY]) {
+        Object.defineProperty(editor.api, 'html', {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: Object.freeze(pluginApi),
+        });
       } else if (typeof pluginApi.serialize === 'function') {
         htmlApi.serialize = pluginApi.serialize;
       }
@@ -3588,4 +3588,5 @@ export const HtmlPlugin = definePlugin({
     },
   },
   key: 'html',
+  slots: htmlInputSlots,
 });

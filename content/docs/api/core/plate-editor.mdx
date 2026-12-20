@@ -167,8 +167,8 @@ the `update` field of `definePlugin`.
 | Name | Type | Description |
 | --- | --- | --- |
 | `editor.update(policy).value.replace(input)` | `(input: SnapshotInput) => void` | Replace primary children, named roots, persisted meta, and optionally the selection through one configured Plate update, and add the input's records to the editor's. It refuses any other top-level field. |
-| `editor.update((tx) => tx.nodes.insert(node, options))` | `(node: Node, options?: NodeInsertNodesOptions) => void` | Insert a node or fragment through the Plate node transaction group. |
-| `editor.update((tx) => tx.nodes.set(props, options))` | `(props: Partial<Node>, options?: NodeSetNodesOptions) => void` | Update matching nodes through the Plate node transaction group. |
+| `editor.update((tx) => tx.nodes.insert(node, options))` | `(node: Descendant, options?: NodeInsertNodesOptions) => void` | Insert a node or fragment through the Plate node transaction group. |
+| `editor.update((tx) => tx.nodes.set(props, options))` | `(props: Partial<Descendant>, options?: NodeSetNodesOptions) => void` | Update matching nodes through the Plate node transaction group. |
 | `editor.update((tx) => tx.marks.toggle(key, value))` | `(key: string, value?: unknown) => void` | Toggle an inline mark through the Plate mark transaction group. |
 | `editor.update((tx) => tx.selection.select(location))` | `(location: Location) => void` | Update the current selection through the Plate selection transaction group. |
 

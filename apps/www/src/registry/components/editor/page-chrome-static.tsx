@@ -14,7 +14,7 @@ import {
   readDocumentPageSettings,
   renderWatermarkSvg,
   resolvePageHeaderFooterRoots,
-} from 'platejs/page-chrome';
+} from 'platejs/pagination';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import type * as React from 'react';
 

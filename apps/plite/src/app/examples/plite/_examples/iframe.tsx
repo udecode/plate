@@ -1,6 +1,7 @@
 import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -98,8 +99,12 @@ const IFrameExample = () => {
             return undefined;
           }}
           placeholder="Enter some rich text…"
-          renderElement={ParagraphElement}
-          renderLeaf={Leaf}
+          stages={[
+            registryWidgetAdapter({
+              renderElement: ParagraphElement,
+              renderLeaf: Leaf,
+            }),
+          ]}
           spellCheck
         />
       </IFrame>

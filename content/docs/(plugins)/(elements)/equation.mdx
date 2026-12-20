@@ -64,14 +64,14 @@ export const editor = createEditor({
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
 | `platejs/math` | Package | Exports the base equation family, its Markdown `math` and `inlineMath` mappings, and `MathRules`. |
-| `platejs/math/react` | Package | Exports the React equation descriptors. |
+| `platejs/math` | Package | Exports the React equation descriptors. |
 | `math` | Registry | Adds block and inline React plugins with input rules and the editable equation elements. |
 | `math-static` | Registry | Adds static equation elements for read-only rendering. |
 | `equation-toolbar-button` | Registry UI | Inserts inline equations from the toolbar. |
 | `platejs/markdown` | Package | Runs the equation plugins' Markdown mappings when `MarkdownPlugin` is configured with `remark-math`. |
-| `platejs/docx/export` | Package | Exports equations as Word math. See [DOCX](/docs/docx). |
+| `platejs/docx` | Package | Exports equations as Word math. See [DOCX](/docs/docx). |
 
-`platejs/math` and `platejs/math/react` load no KaTeX. The `math` and `math-static` components and `platejs/docx/export` import `katex`, so install it wherever one of them runs.
+`platejs/math` load no KaTeX. The `math` and `math-static` components and `platejs/docx` import `katex`, so install it wherever one of them runs.
 
 Block and inline equations share the `EquationElement` shape, but they are different node types with different plugin names.
 
@@ -96,7 +96,7 @@ import { MathRules } from 'platejs/math';
 import {
   EquationPlugin,
   InlineEquationPlugin,
-} from 'platejs/math/react';
+} from 'platejs/math';
 import { createEditor } from 'platejs/react';
 
 import {
@@ -255,8 +255,8 @@ With only `BaseInlineEquationPlugin`, all pasted math becomes `inlineEquation`. 
 |-----|---------|-----|
 | `BaseEquationPlugin` | `platejs/math` | Headless block equation plugin. |
 | `BaseInlineEquationPlugin` | `platejs/math` | Headless inline equation plugin. |
-| `EquationPlugin` | `platejs/math/react` | React block equation plugin. |
-| `InlineEquationPlugin` | `platejs/math/react` | React inline equation plugin. |
+| `EquationPlugin` | `platejs/math` | React block equation plugin. |
+| `InlineEquationPlugin` | `platejs/math` | React inline equation plugin. |
 | `editor.plugin(BaseEquationPlugin).update.insert(props?, options?)` | `platejs/math` | Inserts a block equation. |
 | `editor.plugin(BaseInlineEquationPlugin).update.insert(input?, options?)` | `platejs/math` | Inserts an inline equation. `latex` defaults to the selected string. |
 | `MathRules.markdown(options)` | `platejs/math` | Creates inline or block math input rules. |
@@ -267,7 +267,7 @@ With only `BaseInlineEquationPlugin`, all pasted math becomes `inlineEquation`. 
 
 <ApiReference entrypoint="platejs/math" runtimeOnly />
 
-<ApiReference entrypoint="platejs/math/react" runtimeOnly />
+<ApiReference entrypoint="platejs/math" runtimeOnly />
 
 ## Verified behavior
 

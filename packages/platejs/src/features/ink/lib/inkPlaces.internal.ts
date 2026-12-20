@@ -8,7 +8,7 @@ import {
   getRecordSetVersion,
   getSnapshotVersion,
   getValueRecords,
-  type Node,
+  type Descendant,
   type NodeKey,
   readCommitNodeKeys,
   type RecordSetVersion,
@@ -39,7 +39,9 @@ import { type InkText, inkHolds, inkText } from './inkMatch.internal';
 const isInkMarkShown = (digitized: RecordSetVersion | undefined, id: string) =>
   digitized === undefined || readRecord(digitized, id) === undefined;
 
-export const idOf = (node: Node | null | undefined): string | undefined =>
+export const idOf = (
+  node: Descendant | null | undefined
+): string | undefined =>
   node && ElementApi.isElement(node) && typeof node.id === 'string'
     ? node.id
     : undefined;

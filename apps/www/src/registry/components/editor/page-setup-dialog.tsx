@@ -12,7 +12,7 @@ import type {
   LineNumberRestartMode,
   PagelessWidthPreset,
   WatermarkLayout,
-} from 'platejs/page-chrome';
+} from 'platejs/pagination';
 import { PaginationPlugin } from 'platejs/pagination/react';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';

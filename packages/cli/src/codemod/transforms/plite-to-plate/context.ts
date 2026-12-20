@@ -30,7 +30,6 @@ export const CONTENT_COMPONENT_NAMES = new Set([
 
 export const CONTENT_COMPONENT_MODULES = new Set([
   'platejs/react',
-  'platejs/react/virtualized',
   'plitejs/react',
   'plitejs/react/virtualized',
 ]);

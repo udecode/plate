@@ -29,7 +29,7 @@ import {
   type EditorUpdatePolicy,
   ElementApi,
   isRelativeAnchorOffset,
-  type Node,
+  type Descendant,
   type Path,
   type Point,
   type Range,
@@ -149,7 +149,7 @@ type MeasuredInkAnchorInternal = InkAnchorLayout &
 
 const blockOffsetsToRange = (
   schema: Editor['read']['schema'],
-  block: Node,
+  block: Descendant,
   blockPath: Path,
   startOffset: number,
   endOffset: number
@@ -160,7 +160,7 @@ const blockOffsetsToRange = (
   let anchor: Point | null = null;
   let focus: Point | null = null;
 
-  const walk = (node: Node, path: Path) => {
+  const walk = (node: Descendant, path: Path) => {
     if (anchor && focus) return;
     if (TextApi.isText(node)) {
       const next = offset + node.text.length;
@@ -244,7 +244,7 @@ const shiftBoxes = (
 const resolveTargetRange = (
   editor: Editor,
   blockId: string,
-  blockNode: Node,
+  blockNode: Descendant,
   blockPath: Path,
   text: string,
   target: Extract<InkAnchorTarget, { kind: 'range' | 'text' }>

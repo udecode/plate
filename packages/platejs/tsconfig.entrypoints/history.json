@@ -12,7 +12,6 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/history.tsbuildinfo"
   },
   "exclude": [
-    "../src/history/lazy/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

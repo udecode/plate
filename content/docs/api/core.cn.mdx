@@ -282,7 +282,7 @@ return (
 <APIItem name="defaultValue" type="string" optional>
 如果未找到有效属性则返回的默认值。
 </APIItem>
-<APIItem name="getProp" type="(node: Element | Text) => any" optional>
+<APIItem name="getProp" type="(node: ElementNode | TextNode) => any" optional>
 从节点提取属性值的自定义函数。
 </APIItem>
 <APIItem name="mode" type="'all' | 'block' | 'text'" optional>
@@ -403,7 +403,7 @@ const explicitArmed = useViewStore(editor, FormatPainterPlugin, "armed");
 
 ### `useElement`
 
-获取当前 element。传 plugin descriptor 可推断配置后的 schema element type；仅在需要擦除后的 `Element` 类型时不传 descriptor。缺少匹配 provider 时抛出错误。
+获取当前 element。传 plugin descriptor 可推断配置后的 schema element type；仅在需要擦除后的 `ElementNode` 类型时不传 descriptor。缺少匹配 provider 时抛出错误。
 
 <API name="useElement">
 <APIParameters>
@@ -412,7 +412,7 @@ const explicitArmed = useViewStore(editor, FormatPainterPlugin, "armed");
   </APIItem>
 </APIParameters>
 
-<APIReturns type="ElementForDescriptor<TPlugin> | Element">
+<APIReturns type="ElementForDescriptor<TPlugin> | ElementNode">
   当前 element。
 </APIReturns>
 </API>
@@ -518,7 +518,7 @@ editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
     <APIItem name="editor" type="E">
       编辑器实例。也可使用严格的 `useEditor` hook 获取。
     </APIItem>
-    <APIItem name="element" type="Element">
+    <APIItem name="element" type="ElementNode">
       元素节点。也可使用 `useElement` hook 获取。
     </APIItem>
     <APIItem name="path" type="Path">
@@ -577,10 +577,10 @@ editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
     <APIItem name="children" type="any">
       渲染节点子元素所必需。
     </APIItem>
-    <APIItem name="leaf" type="Text">
+    <APIItem name="leaf" type="TextNode">
       叶节点。
     </APIItem>
-    <APIItem name="text" type="Text">
+    <APIItem name="text" type="TextNode">
       文本节点。
     </APIItem>
     <APIItem name="attributes" type="HTMLAttributes<HTMLElement>">
@@ -607,7 +607,7 @@ editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
     <APIItem name="className" type="string" optional>
       应用于组件的 CSS 类。
     </APIItem>
-    <APIItem name="text" type="Text">
+    <APIItem name="text" type="TextNode">
       文本节点。
     </APIItem>
     <APIItem name="attributes" type="HTMLAttributes<HTMLElement>">

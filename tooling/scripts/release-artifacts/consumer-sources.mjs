@@ -10,9 +10,7 @@ function createPlateRuntimeIdentityConsumerSource() {
     "import * as releasePlateLayout from 'platejs/pagination';",
     "import * as releasePlateLayoutReact from 'platejs/pagination/react';",
     "import * as releasePlateReact from 'platejs/react';",
-    "import * as releasePlateReactVirtualized from 'platejs/react/virtualized';",
     "import * as releasePlateSync from 'platejs/sync';",
-    "import * as releasePlateSyncLocal from 'platejs/sync/local';",
     "import * as releasePlateSyncReact from 'platejs/sync/react';",
     '',
     'releasePlateIdentityEqual(releasePlateRoot.schema, releasePlateReact.schema);',
@@ -23,9 +21,9 @@ function createPlateRuntimeIdentityConsumerSource() {
     "releasePlateIdentityEqual(typeof releasePlateLayout.pageSettingsCodec, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationPlugin, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationContent, 'function');",
-    "releasePlateIdentityEqual(typeof releasePlateReactVirtualized.useGridWindow, 'function');",
+    "releasePlateIdentityEqual(typeof releasePlateReact.useGridWindow, 'function');",
     "releasePlateIdentityEqual(typeof releasePlateSync.SyncPlugin, 'object');",
-    "releasePlateIdentityEqual(typeof releasePlateSyncLocal.LocalSyncPlugin, 'object');",
+    "releasePlateIdentityEqual(typeof releasePlateSync.LocalSyncPlugin, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateSyncReact.SyncReactPlugin, 'object');",
   ].join('\n');
 }

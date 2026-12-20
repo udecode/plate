@@ -87,7 +87,7 @@ const editor = createEditor({
 在 `editor.update(...)` 中调用 [`tx.break.exit(options?)`](/docs/api/editor-transforms#txbreakexitoptions)，或直接调用 `editor.update.break.exit(options?)`。
 
 - `before?: boolean`: 在退出的结构之前而不是之后插入新块。
-- `match?: (node: Element, path: Path) => boolean`: 过滤允许退出的层级。
+- `match?: (node: ElementNode, path: Path) => boolean`: 过滤允许退出的层级。
 
 ## 工作原理
 

@@ -3,6 +3,7 @@
 import { defineEditorSchema, property, schema } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -124,8 +125,7 @@ const ContentCompletionExample = () => {
         <EditorContent
           aria-label="Content completion editor"
           id="content-completion"
-          renderElement={renderElement}
-          renderLeaf={renderLeaf}
+          stages={[registryWidgetAdapter({ renderElement, renderLeaf })]}
         />
       </div>
     </EditorRoot>

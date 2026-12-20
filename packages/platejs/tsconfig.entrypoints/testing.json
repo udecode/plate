@@ -12,7 +12,6 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/testing.tsbuildinfo"
   },
   "exclude": [
-    "../src/subpaths/testing/sim/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

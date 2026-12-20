@@ -68,7 +68,7 @@ export const editor = createEditor({
 | 层级 | 归属 | 职责 |
 |-------|-------|--------------|
 | `platejs/reference` | 核心包 | 导出 `BaseReferencePlugin`、`extractDocumentReferences`、`evaluateReferenceDrift` 以及引用 TypeScript 类型契约。 |
-| `platejs/combobox/react` | 核心包 | 导出 `useCombobox`，用于在用户输入时打开 `[[` 弹出框。 |
+| `platejs/react` | 核心包 | 导出 `useCombobox`，用于在用户输入时打开 `[[` 弹出框。 |
 | `reference` | 注册表 UI | 通过 `toReactPlugin` 适配 `BaseReferencePlugin`，并包含 `ReferenceWorkspaceProvider`、`ReferenceElement`、`ReferenceCombobox`、`BacklinksPanel` 和 `ReferenceKit`。 |
 | `reference-static` | 注册表 UI | 在 `BaseReferenceKit` 中为 `BaseReferencePlugin` 配置 `ReferenceElementStatic`。 |
 | `platejs/markdown` | 核心包 | 以优先级 `11` 将引用序列化为 `ref:` 链接，并与提及和普通链接一同解析还原。 |

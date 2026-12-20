@@ -24,8 +24,9 @@ import {
   type Value,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { MentionPlugin } from 'platejs/mention/react';
+import { MentionPlugin } from 'platejs/mention';
 import {
+  toReactPlugin,
   BoldPlugin,
   CodePlugin,
   type EditableSiblingProps,
@@ -137,7 +138,7 @@ const CommentEditorKit = [
     shortcuts: { toggle: { keys: 'mod+e' } },
   }),
   ...LinkKit,
-  MentionPlugin.configure({
+  toReactPlugin(MentionPlugin).configure({
     component: MentionElement,
     slots: { afterEditable: CommentMentionCombobox },
   }),

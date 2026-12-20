@@ -9,7 +9,7 @@ import {
   DefaultChatTransport,
 } from 'ai';
 import {
-  type Element,
+  type ElementNode,
   ElementApi,
   type Path,
   RangeApi,
@@ -166,8 +166,8 @@ const isBusy = (status: ChatStatus) =>
 const elementEntries = (
   nodes: readonly unknown[],
   basePath: Path
-): Array<readonly [Element, Path]> => {
-  const entries: Array<readonly [Element, Path]> = [];
+): Array<readonly [ElementNode, Path]> => {
+  const entries: Array<readonly [ElementNode, Path]> = [];
 
   nodes.forEach((node, index) => {
     if (ElementApi.isElement(node)) entries.push([node, [...basePath, index]]);
@@ -191,14 +191,14 @@ const selectedTableCells = (editor: Editor) => {
   return table.installed ? (table.read.selection()?.cells ?? []) : [];
 };
 
-const blockRefOf = (editor: Editor, node: Element) =>
+const blockRefOf = (editor: Editor, node: ElementNode) =>
   typeof node.id === 'string' ? node.id : String(editor.key(node) ?? '');
 
 /** The visible blocks a comment request reviews: the selected ones, or all. */
 const commentBlocks = (editor: Editor): BlockRef[] => {
   const selection = editor.read.selection();
   const selectedNodes = editor.read.selection.nodes();
-  let entries: Array<readonly [Element, Path]>;
+  let entries: Array<readonly [ElementNode, Path]>;
 
   if (selectedNodes.length > 0) {
     entries = selectedNodes.flatMap(([node, path]) =>
@@ -216,7 +216,7 @@ const commentBlocks = (editor: Editor): BlockRef[] => {
   }
 
   const collect = (
-    items: ReadonlyArray<readonly [Element, Path]>
+    items: ReadonlyArray<readonly [ElementNode, Path]>
   ): BlockRef[] =>
     items.flatMap((entry) => {
       const markdown = serializeAIVisibleMarkdown(editor, [entry]);

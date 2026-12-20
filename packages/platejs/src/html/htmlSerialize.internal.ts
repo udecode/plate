@@ -3,7 +3,7 @@ import {
   TextApi,
   type Descendant,
   type ElementNode as EditorElement,
-  type TextNode as Text,
+  type TextNode,
   type Editor,
   type RootKey,
   type DocumentValue as EditorDocumentValue,
@@ -55,7 +55,7 @@ export class ReportedHtmlEncodeError extends Error {
 const encodeWithRule = <T>(
   editor: Editor,
   rule: CompiledHtmlRule,
-  node: EditorElement | Text,
+  node: EditorElement | TextNode,
   parentType: string | null,
   run: () => T,
   reportErrors = true
@@ -430,7 +430,7 @@ const renderNodeSpec = (
 };
 
 const propertyValue = (
-  node: EditorElement | Text,
+  node: EditorElement | TextNode,
   property: CompiledHtmlProperty,
   state: HtmlMappingContext,
   parentType: string | null
@@ -467,7 +467,7 @@ const readNamedChildren = (document: EditorDocumentValue, root: string) => {
   return roots && Object.hasOwn(roots, root) ? roots[root] : [];
 };
 const hasContentValue = (
-  node: EditorElement | Text,
+  node: EditorElement | TextNode,
   key: string,
   property: Pick<
     NonNullable<ReturnType<HtmlMappingContext['property']>>,
@@ -506,7 +506,7 @@ type HtmlEncodeOperation = Readonly<{
  * from retained output only, so an owner's encoder existing claims nothing.
  */
 const reportUnclaimedProperties = (
-  node: EditorElement | Text,
+  node: EditorElement | TextNode,
   parentType: string | null,
   claimed: ReadonlySet<string>,
   state: HtmlMappingContext,
@@ -577,7 +577,7 @@ const reportUnclaimedProperties = (
 
 const encodeContext = (
   rule: CompiledHtmlRule,
-  node: EditorElement | Text,
+  node: EditorElement | TextNode,
   state: HtmlMappingContext,
   parentType: string | null,
   document: EditorDocumentValue,
@@ -781,7 +781,7 @@ export const encodeCompiledHtml = (
       });
 
     const collectTextWrappers = (
-      textNode: Text,
+      textNode: TextNode,
       textParentType: string | null,
       textModelPath: Path,
       textSourcePath: Path,

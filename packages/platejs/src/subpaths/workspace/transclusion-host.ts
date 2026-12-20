@@ -11,7 +11,7 @@ import {
   type TransclusionNodeConfig,
   type WorkspaceTransclusionHost,
 } from '../../workspace/transclusion';
-import type { Editor, Element, Path, Value } from '../root';
+import type { Editor, ElementNode, Path, Value } from '../root';
 
 export {
   isTransclusionEditorMutable,
@@ -158,12 +158,12 @@ const findPortals = (
   named: boolean
 ) => {
   const type = cfg?.elementType ?? DEFAULT_TRANSCLUSION_ELEMENT_TYPE;
-  const out: Array<{ node: Element; path: Path; root?: string }> = [];
+  const out: Array<{ node: ElementNode; path: Path; root?: string }> = [];
   const walk = (nodes: readonly unknown[], base: Path, root?: string) =>
     nodes.forEach((n, i) => {
       if (!isRec(n)) return;
       const path = [...base, i];
-      if (n.type === type) out.push({ node: n as Element, path, root });
+      if (n.type === type) out.push({ node: n as ElementNode, path, root });
       else if (Array.isArray(n.children)) walk(n.children, path, root);
     });
   const val = ed.read.value();

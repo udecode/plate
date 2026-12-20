@@ -3,8 +3,8 @@
 import { BookOpenCheck, Check, Columns2 } from 'lucide-react';
 import { BaseBoldPlugin, BaseItalicPlugin, BaseLinkPlugin } from 'platejs';
 import type { GroundingFinding } from 'platejs/citations';
-import { EquationPlugin } from 'platejs/math/react';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { EquationPlugin } from 'platejs/math';
+import { toReactPlugin, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -77,7 +77,7 @@ function CitationsWorkbench({
       BaseBoldPlugin,
       BaseItalicPlugin,
       BaseLinkPlugin,
-      EquationPlugin.configure({ component: EquationElement }),
+      toReactPlugin(EquationPlugin).configure({ component: EquationElement }),
       ...TableKit,
       ...FootnoteKit,
       ...ReferenceKit,

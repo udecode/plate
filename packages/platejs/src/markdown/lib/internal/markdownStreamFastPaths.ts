@@ -6,7 +6,7 @@ import type {
 } from '../types';
 import {
   type Descendant,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   PLUGINS,
   TextApi,
@@ -169,7 +169,7 @@ export const tryParagraphFastPath = (
     return lastPreviewSnapshot;
   }
 
-  const updatedParagraph: Element = deepFreezeNode({
+  const updatedParagraph: ElementNode = deepFreezeNode({
     ...tailBlock,
     children: [{ text: nextDisplay }],
   });
@@ -278,7 +278,7 @@ export const tryOpenFenceFastPath = (
 
   const prevLeaf = fenceState.codeBlock.children[0];
   const prevText = TextApi.isText(prevLeaf) ? prevLeaf.text : '';
-  const updatedBlock: Element = deepFreezeNode({
+  const updatedBlock: ElementNode = deepFreezeNode({
     ...fenceState.codeBlock,
     children: [{ text: prevText + appended }],
   });
@@ -401,7 +401,7 @@ export const tryIncrementalTable = (
     suppressEndTagRepair = false
   ): Readonly<{
     diagnostics: MarkdownWarningDiagnostic[];
-    row: Element;
+    row: ElementNode;
     syntaxDelta: number;
   }> | null => {
     const rowDiag = new MarkdownDiagnostics();
@@ -473,7 +473,7 @@ export const tryIncrementalTable = (
     };
   };
 
-  const newlyValidatedRows: Element[] = [];
+  const newlyValidatedRows: ElementNode[] = [];
 
   while (tableState.nextRowOffset < normalizedSource.length) {
     const rowOffset = tableState.nextRowOffset;
@@ -501,7 +501,7 @@ export const tryIncrementalTable = (
     host.metrics.tableRowFastPaths += 1;
   }
 
-  let nextInProgress: Element | null = null;
+  let nextInProgress: ElementNode | null = null;
   let partialDiags: MarkdownWarningDiagnostic[] = [];
   const partialOffset = tableState.nextRowOffset;
   const partialLine = normalizedSource.slice(partialOffset);
@@ -533,13 +533,13 @@ export const tryIncrementalTable = (
         [parsed.row],
         healedPartial.heldSuffix,
         runtime
-      )[0] as Element
+      )[0] as ElementNode
     );
     newlyValidatedRows.push(nextInProgress);
     host.metrics.tableRowFastPaths += 1;
   }
 
-  const validationTarget: Element = {
+  const validationTarget: ElementNode = {
     ...tableState.tableBase,
     children:
       newlyValidatedRows.length > 0
@@ -560,7 +560,7 @@ export const tryIncrementalTable = (
   const rows = nextInProgress
     ? [...tableState.committedRows, nextInProgress]
     : [...tableState.committedRows];
-  const tableElement: Element = deepFreezeNode({
+  const tableElement: ElementNode = deepFreezeNode({
     ...tableState.tableBase,
     children: rows,
   });

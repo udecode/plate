@@ -28,7 +28,7 @@ Every `platejs` release ships version-matched Markdown docs inside `node_modules
 
 ## Rules for every path
 
-- **Install and import `platejs`, never `plitejs`.** Import `platejs` and its subpaths (such as `platejs/react`, `platejs/static`, `platejs/markdown`, `platejs/docx/export`, `platejs/table`, `platejs/database`, `platejs/sync`, `platejs/workspace`, and `platejs/ai`). Check `node_modules/platejs/package.json` `exports` for the complete subpath list.
+- **Install and import `platejs`, never `plitejs`.** Import `platejs` and its subpaths (such as `platejs/react`, `platejs/static`, `platejs/markdown`, `platejs/docx`, `platejs/table`, `platejs/database`, `platejs/sync`, `platejs/workspace`, and `platejs/ai`). Check `node_modules/platejs/package.json` `exports` for the complete subpath list.
 - **Ignore legacy v53 patterns.** Do not install `@udecode/plate-*` packages, call legacy `.withComponent()`, or use raw Slate 0.x transforms.
 - **Keep UI in copied registry components.** Packages provide headless behavior and neutral defaults; toolbars, slash menus, floating bars, and styles live in copied code installed via `npx shadcn@latest add @plate/<name>` (on Plate beta, configure `@plate` to `https://beta.platejs.org/r/{style}/{name}.json` or pass the beta item URL per [references/setup.md](references/setup.md)) and updated via `npx @platejs/cli@beta sync @plate/<name>`.
 - **Sync Pro and Business skill bundles through the CLI.** Use `npx @platejs/cli@beta skills sync` instead of copying prompts manually (exact `--registry` URLs and flags in [references/ui-and-sync.md](references/ui-and-sync.md)).

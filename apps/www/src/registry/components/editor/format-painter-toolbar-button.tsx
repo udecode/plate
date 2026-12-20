@@ -1,8 +1,8 @@
 'use client';
 
 import { PaintbrushIcon } from 'lucide-react';
-import { FormatPainterPlugin } from 'platejs/format-painter/react';
 import {
+  FormatPainterPlugin,
   useEditor,
   useEditorReadOnly,
   useOptionalEditor,

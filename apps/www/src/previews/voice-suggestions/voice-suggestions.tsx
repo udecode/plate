@@ -11,11 +11,12 @@ import {
   useEditorScrollElement,
   useEditorSelector,
 } from 'platejs/react';
-import type { DocId, Workspace } from 'platejs/workspace';
 import {
+  type DocId,
+  type Workspace,
   createWorkspaceBranch,
   type WorkspaceBranch,
-} from 'platejs/workspace/history';
+} from 'platejs/workspace';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

@@ -66,11 +66,11 @@ export const useWorkspaceRemoteHydration = <TData,>(
 export function WorkspacePlaceholderPlate({
   children,
   editorId = WORKSPACE_LOADING_EDITOR_ID,
-  renderUnknownElement,
+  unknownWidget,
 }: React.PropsWithChildren<
   Readonly<{
     editorId?: string;
-    renderUnknownElement?: RenderUnknownElementRenderer;
+    unknownWidget?: RenderUnknownElementRenderer;
   }>
 >) {
   const editor = useCreateEditor({
@@ -79,11 +79,7 @@ export function WorkspacePlaceholderPlate({
   });
 
   return (
-    <EditorRoot
-      editor={editor}
-      readOnly
-      renderUnknownElement={renderUnknownElement}
-    >
+    <EditorRoot editor={editor} readOnly unknownWidget={unknownWidget}>
       {children}
     </EditorRoot>
   );
@@ -97,22 +93,18 @@ export function WorkspaceReadOnlyPlate({
   children,
   deps = EMPTY_DEPS,
   editorOptions,
-  renderUnknownElement,
+  unknownWidget,
 }: React.PropsWithChildren<
   Readonly<{
     deps?: readonly unknown[];
     editorOptions: CreateEditorOptions;
-    renderUnknownElement?: RenderUnknownElementRenderer;
+    unknownWidget?: RenderUnknownElementRenderer;
   }>
 >) {
   const editor = useCreateEditor(editorOptions, deps);
 
   return (
-    <EditorRoot
-      editor={editor}
-      readOnly
-      renderUnknownElement={renderUnknownElement}
-    >
+    <EditorRoot editor={editor} readOnly unknownWidget={unknownWidget}>
       {children}
     </EditorRoot>
   );
@@ -266,7 +258,7 @@ export type WorkspaceEditorShellProps<
     onEvictSyncToken?: () => void;
     onRegisterEditor?: (editor: Editor) => () => void;
     onScopedDocumentEffect?: (documentId: string) => (() => void) | void;
-    renderUnknownElement?: RenderUnknownElementRenderer;
+    unknownWidget?: RenderUnknownElementRenderer;
     renderWrapper?: (
       args: Readonly<{
         children: ReactNode;
@@ -303,7 +295,7 @@ export function WorkspaceEditorShell<TSnapshot = unknown, TResult = unknown>({
   onEvictSyncToken,
   onRegisterEditor,
   onScopedDocumentEffect,
-  renderUnknownElement,
+  unknownWidget,
   renderWrapper,
   roomEvents,
   setAuthoredIntent,
@@ -357,7 +349,7 @@ export function WorkspaceEditorShell<TSnapshot = unknown, TResult = unknown>({
       editor={editor}
       onValueChange={session.onValueChange}
       readOnly={session.effectiveReadOnly}
-      renderUnknownElement={renderUnknownElement}
+      unknownWidget={unknownWidget}
     >
       {history && (
         <WorkspaceHistoryBridge

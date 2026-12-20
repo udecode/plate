@@ -12,6 +12,7 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/authored-react.tsbuildinfo"
   },
   "exclude": [
+    "../src/subpaths/authored/react/view.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

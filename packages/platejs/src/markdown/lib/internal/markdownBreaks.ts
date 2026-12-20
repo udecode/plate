@@ -7,7 +7,7 @@ import type {
   Text as MdText,
 } from '../mdast';
 import type { DeserializeMdContext, MarkdownMarks as MdMarks } from '../types';
-import type { Descendant, ElementNode as Element } from './coreCompat';
+import type { Descendant, ElementNode } from './coreCompat';
 import { ElementApi, TextApi } from './coreCompat';
 
 const BR_TAG = /<br\s*\/?>/gi;
@@ -327,7 +327,7 @@ export const normalizeMarkdownLineEndings = (node: Nodes): void => {
 };
 
 export const createEmptyParagraphPlaceholder = (
-  node: Element,
+  node: ElementNode,
   preserveEmptyParagraphs: boolean | undefined
 ) => {
   const [only] = node.children;

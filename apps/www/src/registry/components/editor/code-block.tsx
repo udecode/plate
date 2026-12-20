@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import {
   type CodeHighlightLowlight,
   type Editor,
-  type Element,
+  type ElementNode,
   ElementApi,
 } from 'platejs';
 import { CodeHighlightPlugin } from 'platejs/react';
@@ -35,7 +35,7 @@ const cloneLowlightReference = (
     : Object.assign(Object.create(proto), latest);
 };
 
-const isInsideTableCell = (editor: Editor, element: Element): boolean => {
+const isInsideTableCell = (editor: Editor, element: ElementNode): boolean => {
   const path = editor.read.nodes.path(element);
 
   if (!path) return false;

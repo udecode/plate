@@ -69,10 +69,6 @@ export const PLATE_FACADE_DIFFS = {
       'useOptionalEditorContext',
     ],
   },
-  'platejs/react/virtualized': {
-    dropped: [],
-    rebound: [],
-  },
   'platejs/history': {
     dropped: ['history', 'linearHistory'],
     rebound: [],
@@ -88,11 +84,7 @@ export const PLATE_FACADE_DIFFS = {
     ],
   },
   'platejs/sync': {
-    dropped: ['sync'],
-    rebound: [],
-  },
-  'platejs/sync/local': {
-    dropped: ['localSync'],
+    dropped: ['localSync', 'sync'],
     rebound: [],
   },
   'platejs/sync/react': {

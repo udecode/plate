@@ -6,7 +6,7 @@ import {
   type EditorCommit,
   type InkSchemaLike,
   readEditorSyncAccess,
-  type Node,
+  type Descendant,
   type Path,
   PathApi,
   readRecord,
@@ -51,13 +51,13 @@ import { idOf } from './inkPlaces.internal';
 type BlockSnapshot = Readonly<{
   id: string;
   isText: boolean;
-  node: Node;
+  node: Descendant;
   path: Path;
   text: InkText;
 }>;
 
 const collectBlocksById = (
-  nodes: readonly Node[],
+  nodes: readonly Descendant[],
   schema: InkSchemaLike,
   out = new Map<string, BlockSnapshot>(),
   prefix: Path = []
@@ -92,11 +92,11 @@ const collectBlocksById = (
 };
 
 const getNodeAtPath = (
-  nodes: readonly Node[],
+  nodes: readonly Descendant[],
   path: Path
-): Node | undefined => {
-  let cur: Node | undefined;
-  let children: readonly Node[] = nodes;
+): Descendant | undefined => {
+  let cur: Descendant | undefined;
+  let children: readonly Descendant[] = nodes;
 
   for (let i = 0; i < path.length; i += 1) {
     const idx = path[i];
@@ -292,7 +292,7 @@ export const reconcileRemoteInk = (
 };
 
 const charOffsetOfChildIndex = (
-  block: Node,
+  block: Descendant,
   childIndex: number,
   schema: InkSchemaLike
 ): number => {
@@ -322,11 +322,11 @@ type BlockStepEdit = Readonly<{
 }>;
 
 const charOffsetOfRelativePath = (
-  node: Node,
+  node: Descendant,
   relPath: readonly number[],
   schema: InkSchemaLike
 ): number | null => {
-  let cur: Node = node;
+  let cur: Descendant = node;
   let offset = 0;
 
   for (const idx of relPath) {

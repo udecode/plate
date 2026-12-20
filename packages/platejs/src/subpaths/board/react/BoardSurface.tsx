@@ -2,8 +2,8 @@ import * as React from 'react';
 
 import { BOARD_SHAPES_SLOT } from '../../../features/board/boardShape.internal';
 import { BOARD_STROKE_WIDTHS } from '../../../features/board/boardStroke.internal';
-import { NestedContentRootSlot } from '../../../react/cross-root-runtime';
 import { PortalReadOnlyContext } from '../../../react/plate-view-shared';
+import { NestedContentRootSlot } from '../../../view-stages/cross-root-runtime';
 import {
   EditorElement,
   type EditorElementProps,

@@ -12,6 +12,7 @@ import {
   isTextNode,
   type NodeKey,
   type Path,
+  type TextNode,
   SAFE_HTML_TAGS,
   sanitizeTag,
   VALID_ALIGNS,
@@ -22,6 +23,7 @@ import { injectedAnchors } from '../core/injected-anchor';
 import {
   applyAttrs,
   authoredAttrs,
+  canRenderPlainText,
   createLeafDomNode,
   isPlainTextLeaf,
   nativeMarks,
@@ -37,6 +39,8 @@ import {
   ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
   ATTR_WRAPPERS,
+  getSingleTextChild,
+  syncAttr,
 } from './dom-tree';
 import type { DOMSpec, EditorDomElement, WidgetHoleHooks } from './types';
 
@@ -60,8 +64,8 @@ export function resolveTile(
   editor: unknown
 ) {
   const { type } = node;
-  const inline = insideInline || schema?.isInline(type);
-  const fallback = inline ? 'span' : 'div';
+  const inline = schema?.isInline(type);
+  const fallback = inline || insideInline ? 'span' : 'div';
   const base =
     domSpec?.element?.(node, path) ??
     (readOnly && editOnly(kit?.pluginsByKey.get(type), 'render')
@@ -92,9 +96,7 @@ export function resolveTile(
   const component = widget && (widgets?.hasWidgetComponent?.(node) ?? true);
   const tablePart = /^(tr|td|th|thead|tbody|tfoot)$/.test(tag);
   const flags =
-    (schema?.isInline(type) || INLINE_CONTENT_TAGS.has(tag)
-      ? TileFlag.Inline
-      : 0) |
+    (inline || INLINE_CONTENT_TAGS.has(tag) ? TileFlag.Inline : 0) |
     (insideInline || /^(p|h[1-6])$/.test(tag) ? TileFlag.Phrasing : 0) |
     (widget ? TileFlag.Widget : 0) |
     (component ? TileFlag.Component : 0) |
@@ -104,7 +106,7 @@ export function resolveTile(
   return { flags, hostTag, spec, tablePart };
 }
 
-const extraAttrs = new WeakMap<HTMLElement, Set<string>>();
+export const extraAttrs = new WeakMap<HTMLElement, Set<string>>();
 
 export function syncExtraEditorSpecAttrs(
   el: HTMLElement,
@@ -115,7 +117,7 @@ export function syncExtraEditorSpecAttrs(
   if (!spec.attrs && !node?.authored && !prev) return;
   let next: Set<string> | undefined;
   const set = (key: string, value: string) => {
-    if (el.getAttribute(key) !== value) el.setAttribute(key, value);
+    syncAttr(el, key, value);
     (next ??= new Set()).add(key);
   };
   const anchor = spec.attrs && injectedAnchors.get(spec.attrs);
@@ -155,37 +157,13 @@ export function hydrateNewBlockElement(
   el.__edBlockIdx = blockIndex;
   el.__edNode = node;
   if (resolveKey) el.__edKey = resolveKey(node);
-  if (
+  el.__edTextNode =
     isElementNode(node) &&
     node.children.length === 1 &&
-    isTextNode(node.children[0]) &&
-    el.childNodes.length === 1 &&
-    el.firstChild?.nodeType === 3
-  ) {
-    el.__edTextNode = el.firstChild as Text;
-  }
+    isTextNode(node.children[0])
+      ? getSingleTextChild(el)
+      : undefined;
   return el;
-}
-
-export type DOMSlot = {
-  readonly container: HTMLElement;
-  readonly anchor: ChildNode | null;
-};
-
-export function voidSlot(container: HTMLElement): DOMSlot {
-  let anchor = container.lastElementChild;
-  if (!anchor?.hasAttribute('data-editor-slot')) {
-    // WebKit needs a selectable boundary beyond the non-editable decorator.
-    const end = container.ownerDocument.createElement('span');
-    end.setAttribute('data-editor-slot', 'end');
-    end.setAttribute('aria-hidden', 'true');
-    end.contentEditable = 'false';
-    end.style.cssText =
-      'display:inline-block;position:absolute;width:0;height:0;pointer-events:none';
-    container.append(end);
-    anchor = end;
-  }
-  return { container, anchor };
 }
 
 function slot(parent: HTMLElement, tag: string, attr?: string) {
@@ -225,6 +203,34 @@ function appendStaticContent(source: Node, target: HTMLElement) {
   }
 }
 
+/** Restore a widget fallback using the same inert allowlist as the initial mount. */
+export function setStaticContent(portal: HTMLElement, html: string) {
+  const template = portal.ownerDocument.createElement('template');
+  template.innerHTML = html;
+  portal.replaceChildren();
+  appendStaticContent(template.content, portal);
+  if (portal.hasChildNodes()) {
+    portal.setAttribute('data-widget-static', 'true');
+  }
+}
+
+export interface ChildPatch {
+  take: (key: NodeKey) => EditorDomElement | undefined;
+  place: (child: Node) => void;
+  finish: () => void;
+}
+
+export interface BlockPatch {
+  current: EditorDomElement;
+  refresh: boolean;
+  open: (
+    current: EditorDomElement,
+    shell: HTMLElement,
+    content: HTMLElement,
+    node: ElementNode
+  ) => ChildPatch | undefined;
+}
+
 /** Builds an editor subtree directly in the editable's owner document. */
 export function createBlockElement(
   doc: Document,
@@ -239,36 +245,49 @@ export function createBlockElement(
   readOnly = false,
   rootInline = false,
   editor?: unknown,
-  markLeaf?: (node: Node, path: Path, length: number) => void
+  patch?: BlockPatch
 ): EditorDomElement {
   const schema = compiledSchema ?? kit?.schema;
   const resolveKey =
     getKey ??
     (editor as { read?: { key?: (node: Descendant) => NodeKey } } | undefined)
       ?.read?.key;
-  if (isTextNode(root)) {
-    const text = createLeafDomNode(
+  const leaf = (
+    node: TextNode,
+    path: Path,
+    sole: boolean,
+    trailing: boolean,
+    inline: boolean
+  ) =>
+    createLeafDomNode(
       doc,
-      root,
-      rootPath,
+      node,
+      path,
       domSpec,
-      true,
+      sole,
       kit,
-      false,
-      rootInline,
+      trailing,
+      inline,
       resolveKey,
       editor,
       readOnly
     );
-    markLeaf?.(text, rootPath, root.text.length);
-    return hydrateNewBlockElement(text, root, blockIndex, resolveKey);
+  if (isTextNode(root)) {
+    return hydrateNewBlockElement(
+      leaf(root, rootPath, true, false, rootInline),
+      root,
+      blockIndex,
+      resolveKey
+    );
   }
   const build = (
     node: ElementNode,
     path: Path,
     insideInline: boolean,
-    inlineElement: boolean
+    inlineElement: boolean,
+    current?: EditorDomElement
   ): EditorDomElement => {
+    if (current?.__edNode === node && !patch?.refresh) return current;
     const { flags, hostTag, spec, tablePart } = resolveTile(
       node,
       path,
@@ -347,14 +366,13 @@ export function createBlockElement(
         container.setAttribute('data-dom-content', 'true');
       }
     }
-    if (figure || !VOID_TAGS.has(hostTag)) {
-      const plain =
-        !domSpec?.leaf &&
-        !domSpec?.decorateTextLeaf &&
-        !kit?.domLeafSpecs.length &&
-        !kit?.injects.length;
+    const cursor = current && patch?.open(current, el, container, node);
+    if (
+      (figure || !VOID_TAGS.has(hostTag)) &&
+      (!portal || !isVoid || (!cursor && widgetHooks?.renderWidgetStatic))
+    ) {
       const compact =
-        plain &&
+        canRenderPlainText(domSpec, kit) &&
         !isVoid &&
         (widget
           ? kids.length === 1 && isTextNode(kids[0]) && isPlainTextLeaf(kids[0])
@@ -381,75 +399,65 @@ export function createBlockElement(
       let bare = false;
       for (let i = 0; i < kids.length; i++) {
         const child = kids[i];
+        let part: Node;
         if (
-          isTextNode(child) &&
           compact &&
+          isTextNode(child) &&
           child.text &&
           !(i === last && child.text.endsWith('\n'))
         ) {
-          let text: Node = doc.createTextNode(child.text);
+          part = doc.createTextNode(child.text);
           for (const [mark, tag] of nativeMarks) {
             if (child[mark]) {
               const wrap = doc.createElement(tag);
-              wrap.append(text);
-              text = wrap;
+              wrap.append(part);
+              part = wrap;
             }
           }
-          if (bare && text.nodeType === 3) {
+          if (bare && part.nodeType === 3) {
             const span = doc.createElement('span');
             span.setAttribute('data-editor-leaf', 'true');
-            span.append(text);
-            text = span;
+            span.append(part);
+            part = span;
           }
-          bare = text.nodeType === 3;
-          markLeaf?.(text, [...path, i], child.text.length);
-          container.append(text);
         } else {
           const childPath = [...path, i];
-          const childEl = isTextNode(child)
-            ? createLeafDomNode(
-                doc,
+          part = isTextNode(child)
+            ? leaf(child, childPath, kids.length === 1, i === last, inline)
+            : build(
                 child,
                 childPath,
-                domSpec,
-                kids.length === 1,
-                kit,
-                i === last,
+                phrasing,
                 inline,
-                resolveKey,
-                editor,
-                readOnly
-              )
-            : build(child, childPath, phrasing, inline);
-          if (container.tagName === 'TABLE' && childEl.tagName === 'TR') {
+                cursor && resolveKey
+                  ? cursor.take(resolveKey(child))
+                  : undefined
+              );
+        }
+        bare = part.nodeType === 3;
+        if (cursor) cursor.place(part);
+        else {
+          if (container.tagName === 'TABLE' && part.nodeName === 'TR') {
             container = container.appendChild(doc.createElement('tbody'));
           }
-          if (isTextNode(child)) {
-            markLeaf?.(childEl, childPath, child.text.length);
-          }
-          container.append(childEl);
-          bare = false;
+          container.append(part);
         }
       }
-      if (portal && widgetHooks?.renderWidgetStatic) {
+      if (!cursor && portal && widgetHooks?.renderWidgetStatic) {
         const html = widgetHooks.renderWidgetStatic(node, container.innerHTML);
         if (html) {
-          const template = doc.createElement('template');
-          template.innerHTML = html;
-          appendStaticContent(template.content, portal);
-          if (portal.hasChildNodes()) {
-            portal.setAttribute('data-widget-static', 'true');
-          }
+          setStaticContent(portal, html);
         }
       }
     }
+    cursor?.finish();
     const result = hydrateNewBlockElement(
-      el,
+      cursor && current ? current : el,
       node,
       node === root ? blockIndex : undefined
     );
     result.__edKey = key;
     return result;
   };
-  return build(root, rootPath, rootInline, rootInline);
+  return build(root, rootPath, rootInline, rootInline, patch?.current);
 }

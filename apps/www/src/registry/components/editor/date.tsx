@@ -7,9 +7,13 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
 } from 'lucide-react';
-import { formatDateValue, parseCanonicalDateValue } from 'platejs/date';
-import { DatePlugin } from 'platejs/date/react';
 import {
+  formatDateValue,
+  parseCanonicalDateValue,
+  DatePlugin,
+} from 'platejs/date';
+import {
+  toReactPlugin,
   type EditorElementProps,
   EditorElement,
   useEditorReadOnly,
@@ -552,4 +556,6 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   );
 }
 
-export const DateKit = [DatePlugin.configure({ component: DateElement })];
+export const DateKit = [
+  toReactPlugin(DatePlugin).configure({ component: DateElement }),
+];

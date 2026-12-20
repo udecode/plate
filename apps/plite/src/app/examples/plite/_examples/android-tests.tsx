@@ -2,6 +2,7 @@ import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import type { Value } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderLeafProps,
   EditorRoot,
@@ -273,7 +274,7 @@ const TestCase = ({
     <EditorRoot editor={editor}>
       <EditorContent
         placeholder="Enter some text…"
-        renderLeaf={Leaf}
+        stages={[registryWidgetAdapter({ renderLeaf: Leaf })]}
         spellCheck
       />
     </EditorRoot>

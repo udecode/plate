@@ -1,13 +1,13 @@
 import {
   type Descendant,
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   PathApi,
   sameValue,
   SelectionApi,
-  type TextNode as Text,
+  type TextNode,
   TextApi,
 } from '../../../core';
 import {
@@ -81,7 +81,10 @@ const sameTextMarks = (
 };
 
 /** Return `true` when `node` is a code block or forbids inline content marks. */
-export const isCopilotCodeBlock = (editor: Editor, node: Element): boolean =>
+export const isCopilotCodeBlock = (
+  editor: Editor,
+  node: ElementNode
+): boolean =>
   node.type === PLUGINS.codeBlock ||
   editor.read.schema.element(node.type)?.behavior?.contentMarks === false;
 
@@ -292,7 +295,7 @@ export const splitNextSuggestionWord = (
     return { accepted: [], remaining: [] };
   }
 
-  const leadingWhitespace: Text[] = [];
+  const leadingWhitespace: TextNode[] = [];
   let index = 0;
 
   while (index < items.length) {
@@ -384,7 +387,7 @@ export const matchCopilotTypeAhead = (
   if (!inputText || nodes.length === 0) return null;
 
   const items = coalesceInlineNodes(nodes);
-  const consumed: Text[] = [];
+  const consumed: TextNode[] = [];
   let remainingInput = inputText;
   let index = 0;
 
@@ -409,7 +412,7 @@ export const matchCopilotTypeAhead = (
     if (!candidate.text.startsWith(remainingInput)) return null;
 
     consumed.push({ ...candidate, text: remainingInput });
-    const leftover: Text = {
+    const leftover: TextNode = {
       ...candidate,
       text: candidate.text.slice(remainingInput.length),
     };
@@ -506,7 +509,7 @@ export const subtractConsumedInlineNodes = (
 
 const serializeFIMBlocks = (
   view: Editor,
-  nodes: readonly Element[]
+  nodes: readonly ElementNode[]
 ): string => {
   if (nodes.length === 0) return '';
 
@@ -579,7 +582,7 @@ export const buildCopilotFIMPrompt = (
         : [];
   const currentIndex = currentPath.at(-1) ?? -1;
 
-  const prefixSiblings: Element[] = [];
+  const prefixSiblings: ElementNode[] = [];
 
   for (
     let idx = currentIndex - 1;
@@ -602,7 +605,7 @@ export const buildCopilotFIMPrompt = (
     prefixSiblings.unshift(sibling);
   }
 
-  const suffixSiblings: Element[] = [];
+  const suffixSiblings: ElementNode[] = [];
 
   for (
     let idx = currentIndex + 1;

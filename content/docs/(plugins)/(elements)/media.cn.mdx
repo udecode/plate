@@ -125,7 +125,7 @@ npm install platejs
 在创建编辑器时将媒体插件包含到Plate插件数组中。
 
 ```tsx
-import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media/react';
+import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -145,7 +145,7 @@ const editor = createEditor({
 使用自定义渲染组件配置媒体插件。
 
 ```tsx
-import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media/react';
+import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media';
 import { createEditor } from 'platejs/react';
 import { AudioElement } from '@/components/editor/media-audio';
 import { FileElement } from '@/components/editor/media-file';
@@ -179,7 +179,7 @@ const editor = createEditor({
 
 ```tsx
 import { ImageRules, MediaEmbedRules } from 'platejs/media';
-import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media/react';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
 import { createEditor } from 'platejs/react';
 import { MediaEmbedElement } from '@/components/editor/media-embed';
 import { ImageElement } from '@/components/editor/media-image';
@@ -223,7 +223,7 @@ const editor = createEditor({
 只需配置媒体插件及其渲染组件：
 
 ```tsx
-import { ImagePlugin } from 'platejs/media/react';
+import { ImagePlugin } from 'platejs/media';
 import { ImageElement } from '@/components/editor/media-image';
 
 export const MediaKit = [
@@ -568,7 +568,7 @@ const inserted = await editor.plugin(BaseImagePlugin).api.insertUrl(
 <ComponentSource name="media-preview-dialog" />
 <ComponentSource name="media-url-dialog" />
 
-可调整大小的媒体直接组合 [`platejs/resizable/react`](/docs/api/resizable) 的
+可调整大小的媒体直接组合 [`platejs/react`](/docs/api/resizable) 的
 `Resizable` 和 `ResizeHandle`。媒体 renderer 通过 scoped plugin update
 提交最终宽度。
 

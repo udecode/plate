@@ -1,8 +1,9 @@
 'use client';
 
-import type { Element as ElementNode } from 'platejs';
+import type { ElementNode } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -108,7 +109,7 @@ const RenderContractExample = () => {
       <EditorContent
         aria-label="Render contract editor"
         className="rounded border p-3 outline-none"
-        renderElement={renderElement}
+        stages={[registryWidgetAdapter({ renderElement })]}
       />
     </EditorRoot>
   );

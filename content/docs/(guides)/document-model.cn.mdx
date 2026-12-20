@@ -8,14 +8,14 @@ Plate 保存编辑器原生 JSON。Plate 定义树结构，Plate 插件添加由
 ## 核心树
 
 ~~~ts
-type Text = { text: string };
-type Element = {
+type TextNode = { text: string };
+type ElementNode = {
   type: string;
-  children: Array<Element | Text>;
+  children: Array<ElementNode | TextNode>;
 };
 type EditorDocumentValue = {
-  children: Element[];
-  roots?: Record<string, Element[]>;
+  children: ElementNode[];
+  roots?: Record<string, ElementNode[]>;
   meta?: Record<string, unknown>;
   records?: Record<string, Record<string, Record<string, unknown>>>;
 };
@@ -239,12 +239,12 @@ Plate 包定义局部节点结构，应用安装的插件元组和 Schema 决定
 type HeadingElement = {
   type: 'heading';
   level: 1 | 2 | 3 | 4 | 5 | 6;
-  children: Text[];
+  children: TextNode[];
 };
 type CodeBlockElement = {
   type: 'codeBlock';
   language?: string;
-  children: [Text];
+  children: [TextNode];
 };
 type TableElement = {
   type: 'table';
@@ -266,7 +266,7 @@ type TableCellElement = {
   colSpan?: number;
   rowSpan?: number;
   header?: boolean;
-  children: Element[];
+  children: ElementNode[];
 };
 type ListItemProperties = {
   listType: 'bulleted' | 'numbered' | 'task';
@@ -279,36 +279,36 @@ type ListItemProperties = {
 type DateElement = {
   type: 'date';
   value: string;
-  children: Text[];
+  children: TextNode[];
 };
 type MentionElement = {
   type: 'mention';
   ref: string;
   label?: string;
-  children: Text[];
+  children: TextNode[];
 };
 type FootnoteReferenceElement = {
   type: 'footnoteReference';
   ref: string;
-  children: Text[];
+  children: TextNode[];
 };
 type EquationElement = {
   type: 'equation' | 'inlineEquation';
   latex: string;
-  children: Text[];
+  children: TextNode[];
 };
 type ImageElement = {
   type: 'image';
   url: string;
   naturalWidth?: number;
   naturalHeight?: number;
-  children: Text[];
+  children: TextNode[];
 };
 type VideoElement = {
   type: 'video';
   url: string;
   provider?: string;
-  children: Text[];
+  children: TextNode[];
 };
 ~~~
 

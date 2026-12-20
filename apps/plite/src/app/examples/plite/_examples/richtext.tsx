@@ -1,4 +1,5 @@
 import {
+  HtmlPlugin,
   ContentSlice,
   defineEditorSchema,
   definePlugin,
@@ -8,7 +9,7 @@ import {
   type EditorValueFromPlugins,
   NodeApi,
   PathApi,
-  type Text as EditorText,
+  type TextNode,
   PointApi,
   property,
   RangeApi,
@@ -21,9 +22,11 @@ import {
   target,
   TextApi,
 } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   useCreateEditor,
@@ -155,7 +158,7 @@ const CLEAR_FORMATTING_HOTKEY = 'mod+\\';
 
 const RichTextExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), RichTextPlugin],
+    plugins: [HtmlPlugin, history(), PointerPlugin, RichTextPlugin],
     initialValue: [
       {
         type: 'paragraph',
@@ -217,7 +220,7 @@ const RichTextExample = () => {
           handleRichTextKeyDown(viewEditor, event)
         }
         placeholder="Enter some rich text…"
-        renderElement={RichTextBlock}
+        stages={[registryWidgetAdapter({ renderElement: RichTextBlock })]}
         spellCheck
       />
     </EditorRoot>
@@ -287,7 +290,7 @@ const clearRichTextFormatting = (editor: Editor) => {
   });
 };
 
-const toRichTextLeaf = (node: EditorText): RichTextText => ({
+const toRichTextLeaf = (node: TextNode): RichTextText => ({
   ...(node.bold ? { bold: true } : {}),
   ...(node.code ? { code: true } : {}),
   ...(node.italic ? { italic: true } : {}),

@@ -1,6 +1,6 @@
 import {
   type Descendant,
-  type ElementNode as Element,
+  type ElementNode,
   TextApi,
 } from '../internal/coreCompat';
 import type { ListElement, ListType } from '../internal/listHelpers';
@@ -39,7 +39,7 @@ export const convertNodesSerialize = (
   const mdastNodes: MdRootContent[] = [];
   let phrasing: Descendant[] = [];
 
-  const listBlock: Element[] = [];
+  const listBlock: ElementNode[] = [];
   let restartedFrom: MdList | undefined;
 
   for (let i = 0; i <= nodes.length; i++) {
@@ -103,7 +103,7 @@ export const convertNodesSerialize = (
   return mdastNodes;
 };
 
-const isLandedParagraph = (node: Element, options: SerializeMdContext) => {
+const isLandedParagraph = (node: ElementNode, options: SerializeMdContext) => {
   if (!landsMarkdownParagraph(options.registry)) return false;
 
   const location = options.modelLocation(node);
@@ -121,7 +121,7 @@ const isLandedParagraph = (node: Element, options: SerializeMdContext) => {
 
 /** Encode one element without reporting its unclaimed properties. */
 export const encodeMdastNode = (
-  node: Element,
+  node: ElementNode,
   options: SerializeMdContext
 ): MarkdownEncoded | undefined => {
   const encoders = options.mappings.encodeByType.get(node.type);
@@ -174,7 +174,7 @@ export const encodeMdastNode = (
 };
 
 const buildMdastNodes = (
-  node: Element,
+  node: ElementNode,
   options: SerializeMdContext
 ): readonly MdRootContent[] => {
   const encoded = encodeMdastNode(node, options);
@@ -190,7 +190,7 @@ const buildMdastNodes = (
 const mayContinueListItem = (
   node: Descendant | undefined,
   options: Pick<SerializeMdContext, 'mappings' | 'state'>
-): node is Element & { indent: number } =>
+): node is ElementNode & { indent: number } =>
   !!node &&
   !TextApi.isText(node) &&
   !isListElement(node, options) &&
@@ -198,10 +198,10 @@ const mayContinueListItem = (
   node.indent >= 2;
 
 const isListContinuation = (
-  run: readonly Element[],
+  run: readonly ElementNode[],
   node: Descendant | undefined,
   options: Pick<SerializeMdContext, 'mappings' | 'state'>
-): node is Element => {
+): node is ElementNode => {
   if (!mayContinueListItem(node, options)) return false;
   const ownerIndent = node.indent - 1;
   const owner = run.findLast((block) => listItemDepth(block) <= ownerIndent);

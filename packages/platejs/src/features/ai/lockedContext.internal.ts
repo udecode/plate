@@ -1,7 +1,7 @@
 import {
   type Descendant,
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   type Path,
   PathApi,
@@ -61,7 +61,7 @@ export const isAIParentPathNonWritable = (
  * @internal
  */
 export type AISelectedBlocksResult = Readonly<{
-  entries: ReadonlyArray<readonly [Element, Path]>;
+  entries: ReadonlyArray<readonly [ElementNode, Path]>;
   /**
    * `true` when a text selection starts or ends mid-container inside a
    * container that holds a non-writable block.
@@ -72,7 +72,7 @@ export type AISelectedBlocksResult = Readonly<{
 const isElementAt = (
   editor: Editor,
   path: Path
-): readonly [Element, Path] | null => {
+): readonly [ElementNode, Path] | null => {
   const entry = editor.read.nodes.get(path, { match: ElementApi.isElement });
 
   return entry && ElementApi.isElement(entry[0]) ? [entry[0], entry[1]] : null;
@@ -109,7 +109,7 @@ export const resolveAISelectedBlocks = (
     explicitSelection === undefined ? editor.read.selection.nodes() : [];
 
   if (selectedNodes.length > 0) {
-    const entries: Array<readonly [Element, Path]> = [];
+    const entries: Array<readonly [ElementNode, Path]> = [];
 
     for (const [node, path] of selectedNodes) {
       if (ElementApi.isElement(node)) {
@@ -170,7 +170,7 @@ export const resolveAISelectedBlocks = (
     return { entries: lowest, partialLockedContainer: false };
   }
 
-  const siblings: Array<readonly [Element, Path]> = [];
+  const siblings: Array<readonly [ElementNode, Path]> = [];
 
   for (let index = startIndex; index <= endIndex; index += 1) {
     const path = [...containerPath, index];
@@ -235,7 +235,7 @@ export const resolveAISelectedBlocks = (
  */
 export const areAIBlockTargetsContiguous = (
   editor: Editor,
-  entries: ReadonlyArray<readonly [Element, Path]>
+  entries: ReadonlyArray<readonly [ElementNode, Path]>
 ): boolean => {
   if (entries.length <= 1) return true;
 
@@ -292,10 +292,10 @@ export const areAIBlockTargetsContiguous = (
  * @internal
  */
 export type AIPartialBlockSelection = Readonly<{
-  block: Element;
+  block: ElementNode;
   blockPath: Path;
   range: Range;
-  slicedBlock: Element;
+  slicedBlock: ElementNode;
   trimmedRange: Range;
 }>;
 

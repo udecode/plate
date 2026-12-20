@@ -3,8 +3,9 @@ import { parseAsString, useQueryState } from 'nuqs';
 import { NodeApi } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
-  type EditorContentProps,
+  type RegistryWidgetAdapterOptions,
   type Editor,
   EditorRoot,
   type DecorationSource,
@@ -118,7 +119,10 @@ const SearchHighlightingEditor = memo(
     searchSource: DecorationSource;
   }) => (
     <EditorRoot decorations={[searchSource]} editor={editor}>
-      <EditorContent id="search-highlighting" renderLeaf={Leaf} />
+      <EditorContent
+        id="search-highlighting"
+        stages={[registryWidgetAdapter({ renderLeaf: Leaf })]}
+      />
     </EditorRoot>
   )
 );
@@ -131,7 +135,7 @@ const Leaf = ({
   attributes,
   children,
   leaf,
-}: Parameters<NonNullable<EditorContentProps['renderLeaf']>>[0]) => {
+}: Parameters<NonNullable<RegistryWidgetAdapterOptions['renderLeaf']>>[0]) => {
   const highlightLeaf = leaf as HighlightLeaf;
   return (
     <span

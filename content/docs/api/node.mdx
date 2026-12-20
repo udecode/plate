@@ -12,52 +12,52 @@ description: "Traverse, query, and check Plate node trees with pure NodeApi help
 
 ### Retrieval methods
 
-#### `NodeApi.ancestor(root: Node, path: Path) => Ancestor`
+#### `NodeApi.ancestor(root: Descendant, path: Path) => ElementNode`
 
 Get the node at a specific `path`, asserting that it is an ancestor node. If the specified node is not an ancestor node, throw an error.
 
-#### `NodeApi.ancestors(root: Node, path: Path, options?) => Generator<NodeEntry<Ancestor>>`
+#### `NodeApi.ancestors(root: Descendant, path: Path, options?) => Generator<NodeEntry<ElementNode>>`
 
 Return a generator of all the ancestor nodes above a specific path. By default, the order is top-down, from highest to lowest ancestor in the tree, but you can pass the `reverse: true` option to go bottom-up.
 
 Options: `{reverse?: boolean}`
 
-#### `NodeApi.child(root: Node, index: number) => Descendant`
+#### `NodeApi.child(root: Descendant, index: number) => Descendant`
 
 Get the child of a node at the specified `index`.
 
-#### `NodeApi.children(root: Node, path: Path, options?) => Generator<NodeEntry<Descendant>>`
+#### `NodeApi.children(root: Descendant, path: Path, options?) => Generator<NodeEntry<Descendant>>`
 
 Iterate over the children of a node at a specific path.
 
 Options: `{reverse?: boolean}`
 
-#### `NodeApi.common(root: Node, path: Path, another: Path) => NodeEntry`
+#### `NodeApi.common(root: Descendant, path: Path, another: Path) => NodeEntry`
 
-Get an entry for the common ancestor node of two paths. It might be a Text node, an Element, or the Editor itself.
+Get an entry for the common ancestor node of two paths. It can be a text node, an element, or the editor itself.
 
 For the common block ancestor, see
 [selection](/docs/locations#selection).
 
-#### `NodeApi.descendant(root: Node, path: Path) => Descendant`
+#### `NodeApi.descendant(root: Descendant, path: Path) => Descendant`
 
 Get the node at a specific path, asserting that it's a descendant node.
 
-#### `NodeApi.descendants(root: Node, options?) => Generator<NodeEntry<Descendant>>`
+#### `NodeApi.descendants(root: Descendant, options?) => Generator<NodeEntry<Descendant>>`
 
-Return a generator of all the descendant node entries inside a root node. Each iteration will return a `NodeEntry` tuple consisting of `[Node, Path]`.
-
-Options: `{from?: Path, to?: Path, reverse?: boolean, pass?: (node: NodeEntry) => boolean}`
-
-#### `NodeApi.elements(root: Node, options?) => Generator<ElementEntry>`
-
-Return a generator of all the element nodes inside a root node. Each iteration will return an `ElementEntry` tuple consisting of `[Element, Path]`. If the root node is an element, it will be included in the iteration as well.
+Return a generator of all the descendant node entries inside a root node. Each iteration will return a `NodeEntry` tuple consisting of `[Descendant, Path]`.
 
 Options: `{from?: Path, to?: Path, reverse?: boolean, pass?: (node: NodeEntry) => boolean}`
 
-#### `NodeApi.extractProps(node: Node) => NodeProps`
+#### `NodeApi.elements(root: Descendant, options?) => Generator<ElementEntry>`
 
-Extract all properties from a Node except for its content-related fields (`children` for Element nodes and `text` for Text nodes).
+Return a generator of all the element nodes inside a root node. Each iteration will return an `ElementEntry` tuple consisting of `[ElementNode, Path]`. If the root node is an element, it will be included in the iteration as well.
+
+Options: `{from?: Path, to?: Path, reverse?: boolean, pass?: (node: NodeEntry) => boolean}`
+
+#### `NodeApi.extractProps(node: Descendant) => NodeProps`
+
+Extract all properties from a node except for its content-related fields (`children` for elements and `text` for text leaves).
 
 ```typescript
 // For an Element node
@@ -75,15 +75,15 @@ const props = NodeApi.extractProps(text);
 // Returns: { bold: true }
 ```
 
-#### `NodeApi.first(root: Node, path: Path) => NodeEntry`
+#### `NodeApi.first(root: Descendant, path: Path) => NodeEntry`
 
 Get the first node entry in a root node from a `path`.
 
-#### `NodeApi.fragment(root: Node, range: Range) => Descendant[]`
+#### `NodeApi.fragment(root: Descendant, range: Range) => Descendant[]`
 
 Get the sliced fragment represented by the `range`.
 
-#### `NodeApi.findTextRanges(root: Node | NodeTextRangeRoot | NodeTextRangeView, query: NodeTextRangeQuery, options?) => Range[]`
+#### `NodeApi.findTextRanges(root: Descendant | NodeTextRangeRoot | NodeTextRangeView, query: NodeTextRangeQuery, options?) => Range[]`
 
 Find ranges for a text query inside text leaves or text-only ancestor children.
 String queries are literal. Use a regular expression or callback for custom
@@ -104,11 +104,11 @@ editor.update((tx) => {
 });
 ```
 
-#### `NodeApi.get(root: Node, path: Path) => Node`
+#### `NodeApi.get(root: Descendant, path: Path) => Descendant`
 
 Get the descendant node referred to by a specific `path`. If the path is an empty array, get the root node itself.
 
-#### `NodeApi.getIf(root: Node, path: Path) => Node | undefined`
+#### `NodeApi.getIf(root: Descendant, path: Path) => Descendant | undefined`
 
 Get a descendant node at a specific path, returning `undefined` if the node does not exist. This is a safer alternative to `NodeApi.get()` as it won't throw an error if the path is invalid.
 
@@ -121,27 +121,27 @@ if (node) {
 }
 ```
 
-#### `NodeApi.last(root: Node, path: Path) => NodeEntry`
+#### `NodeApi.last(root: Descendant, path: Path) => NodeEntry`
 
 Get the last node entry in a root node at a specific `path`.
 
-#### `NodeApi.leaf(root: Node, path: Path) => Text`
+#### `NodeApi.leaf(root: Descendant, path: Path) => TextNode`
 
 Get the node at a specific `path`, ensuring it's a leaf text node. If the node is not a leaf text node, throw an error.
 
-#### `NodeApi.levels(root: Node, path: Path, options?) => Generator<NodeEntry>`
+#### `NodeApi.levels(root: Descendant, path: Path, options?) => Generator<NodeEntry>`
 
 Return a generator of the nodes in a branch of the tree, from a specific `path`. By default, the order is top-down, from the highest to the lowest node in the tree, but you can pass the `reverse: true` option to go bottom-up.
 
 Options: `{reverse?: boolean}`
 
-#### `NodeApi.nodes(root: Node, options?) => Generator<NodeEntry>`
+#### `NodeApi.nodes(root: Descendant, options?) => Generator<NodeEntry>`
 
-Return a generator of all the node entries of a root node. Each entry is returned as a `[Node, Path]` tuple, with the path referring to the node's position inside the root node.
+Return a generator of all the node entries of a root node. Each entry is returned as a `[Descendant, Path]` tuple, with the path referring to the node's position inside the root node.
 
 Options: `{from?: Path, to?: Path, reverse?: boolean, pass?: (node: NodeEntry) => boolean}`
 
-#### `NodeApi.parent(root: Node, path: Path) => Ancestor`
+#### `NodeApi.parent(root: Descendant, path: Path) => ElementNode`
 
 Get the parent of a node at a specific `path`.
 
@@ -149,11 +149,11 @@ Get the parent of a node at a specific `path`.
 
 Methods related to text leaves.
 
-#### `NodeApi.string(root: Node) => string`
+#### `NodeApi.string(root: Descendant) => string`
 
 Get the concatenated text string of a node's content. Note that this will not include spaces or line breaks between block nodes. This is not intended as a user-facing string, but as a string for performing offset-related computations for a node.
 
-#### `NodeApi.texts(root: Node, options?) => Generator<NodeEntry<Text>>`
+#### `NodeApi.texts(root: Descendant, options?) => Generator<NodeEntry<TextNode>>`
 
 Return a generator of all leaf text nodes in a root node.
 
@@ -163,35 +163,35 @@ Options: `{from?: Path, to?: Path, reverse?: boolean, pass?: (node: NodeEntry) =
 
 Methods used to check attributes of a node.
 
-#### `NodeApi.has(root: Node, path: Path) => boolean`
+#### `NodeApi.has(root: Descendant, path: Path) => boolean`
 
 Check if a descendant node exists at a specific `path`.
 
-#### `NodeApi.isAncestor(node: Node) => node is Ancestor`
+#### `NodeApi.isAncestor(node: Descendant) => node is ElementNode`
 
-Check if a node is an `Editor` or `Element` object.
+Check if a node is an `Editor` or `ElementNode` object.
 
-#### `NodeApi.isEditor(node: Node) => node is Editor`
+#### `NodeApi.isEditor(node: Descendant) => node is Editor`
 
 Check if a node is an `Editor` object.
 
-#### `NodeApi.isElement(node: Node) => node is Element`
+#### `NodeApi.isElement(node: Descendant) => node is ElementNode`
 
-Check if a node is an `Element` object.
+Check if a node is an `ElementNode` object.
 
-#### `NodeApi.isNode(value: unknown) => value is Node`
+#### `NodeApi.isNode(value: unknown) => value is Descendant`
 
-Check if a `value` implements the `Node` interface.
+Check if a `value` implements the `Descendant` type.
 
-#### `NodeApi.isNodeList(value: unknown) => value is Node[]`
+#### `NodeApi.isNodeList(value: unknown) => value is Descendant[]`
 
-Check if a `value` is a list of `Node` objects.
+Check if a `value` is a list of `Descendant` objects.
 
-#### `NodeApi.isText(node: Node) => node is Text`
+#### `NodeApi.isText(node: Descendant) => node is TextNode`
 
-Check if a node is a `Text` object.
+Check if a node is a `TextNode` object.
 
-#### `NodeApi.matches(node: Node, match: NodeMatch<Node>, path?: Path) => boolean`
+#### `NodeApi.matches(node: Descendant, match: NodeMatch<Descendant>, path?: Path) => boolean`
 
 Check a node with a predicate. The predicate receives the node's path and
 preserves type narrowing.
@@ -204,18 +204,18 @@ NodeApi.matches(node, (candidate, path) => {
 
 ## NodeEntry
 
-`NodeEntry` objects are returned when iterating over the nodes in a Plate document tree. They consist of an array with two elements: the `Node` and its `Path` relative to the root node in the document.
+`NodeEntry` objects are returned when iterating over the nodes in a Plate document tree. They consist of an array with two elements: the `Descendant` and its `Path` relative to the root node in the document.
 
-They are generics meaning that sometimes they will return a subset of `Node` types like an `Element` or `Text`.
+They are generics meaning that sometimes they will return a subset of `Descendant` types like an `ElementNode` or `TextNode`.
 
 
 ```typescript
-type NodeEntry<T = Node> = readonly [T, Path];
+type NodeEntry<T = Descendant> = readonly [T, Path];
 ```
 
 ## Text
 
-`Text` leaves (`{ text: string }`) carry inline string content and formatting marks.
+`TextNode` leaves (`{ text: string }`) carry inline string content and formatting marks.
 
 - `TextApi.matches(text, props)` checks whether every non-`text` property in `props` matches `text`.
 - `TextApi.equals(text, another, { loose? })` compares two text nodes (`loose: true` ignores the `text` string).
@@ -223,4 +223,4 @@ type NodeEntry<T = Node> = readonly [T, Path];
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['NodeApi', 'TextApi', 'ContentSlice', 'Node', 'NodeEntry', 'Text', 'TextEntry']} />
+<ApiReference entrypoint="platejs" symbols={['NodeApi', 'TextApi', 'ContentSlice', 'Descendant', 'NodeEntry', 'TextNode', 'TextEntry']} />

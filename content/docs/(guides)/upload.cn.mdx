@@ -75,7 +75,7 @@ S3 配方使用 `FILES_S3_BUCKET` 和 `FILES_S3_REGION`，凭证由 AWS 凭证�
 
 ```tsx
 import { createFilesClient } from 'files-sdk/client';
-import { UploadPlugin } from 'platejs/upload/react';
+import { UploadPlugin } from 'platejs/upload';
 import { createEditor } from 'platejs/react';
 
 import { UploadElement } from '@/components/editor/upload';
@@ -265,18 +265,18 @@ export const MyFileDropPlugin = definePlugin('myFileDrop', {
 
 ## 内容寻址工作区 Blob
 
-在本地优先或多文档工作区应用中，可将 `platejs/workspace/blobs` 中的 `createBlobUploadHandler` 直接用作 `UploadPlugin` 的 `upload` 处理函数。它会带实时字节进度和 `AbortSignal` 取消支持将浏览器 `File` 流式写入内容寻址 `BlobStore`，并在完成后的媒体节点中保存规范 `blob:<sha256>` URI，而不是临时的标签页对象 URL 或外部存储桶链接。超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资源应保存在 Blob 存储中，而不是内联进 CRDT 文档。
+在本地优先或多文档工作区应用中，可将 `platejs/workspace` 中的 `createBlobUploadHandler` 直接用作 `UploadPlugin` 的 `upload` 处理函数。它会带实时字节进度和 `AbortSignal` 取消支持将浏览器 `File` 流式写入内容寻址 `BlobStore`，并在完成后的媒体节点中保存规范 `blob:<sha256>` URI，而不是临时的标签页对象 URL 或外部存储桶链接。超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资源应保存在 Blob 存储中，而不是内联进 CRDT 文档。
 
 ```tsx title="blob-upload-editor.tsx" showLineNumbers
 import { createEditor } from 'platejs/react';
-import { indexedDbStorageAdapter } from 'platejs/sync/local';
-import { UploadPlugin } from 'platejs/upload/react';
+import { indexedDbStorageAdapter } from 'platejs/sync';
+import { UploadPlugin } from 'platejs/upload';
 import {
   createBlobStore,
   createBlobUploadHandler,
   createBlobUrlCache,
   isBlobUri,
-} from 'platejs/workspace/blobs';
+} from 'platejs/workspace';
 
 import { MediaKit } from '@/components/editor/media';
 import { UploadElement } from '@/components/editor/upload';
@@ -315,7 +315,7 @@ export function createLocalBlobEditor() {
 | 接口 | 用途 |
 | --- | --- |
 | `platejs/upload` 的 `BaseUploadPlugin` | 无 React 的草稿 schema、接收、任务和完成逻辑。 |
-| `platejs/upload/react` 的 `UploadPlugin` | React 适配器，把拖入的文件放在指针所在区块的边缘。 |
+| `platejs/upload` 的 `UploadPlugin` | React 适配器，把拖入的文件放在指针所在区块的边缘。 |
 | `UploadPlugin.configure({ initialState })` | 配置 `upload: UploadHandler \| null`、`rules`、`maxFiles` 和 `onError`。 |
 | `editor.plugin(UploadPlugin).update.submit(files, options)` | 插入已验证批次或填充草稿；`slot` 与块位置选项不能混用，非 `slot` 选项支持可选 `kind`。 |
 | `editor.plugin(UploadPlugin).update.retry(key)` | 原地重试 `key` 处失败的实时任务，跳过批次校验；`completion-error` 时复用 `url`。 |
@@ -324,7 +324,7 @@ export function createLocalBlobEditor() {
 | `editor.plugin(UploadPlugin).store.get('accept', kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | 中止一个草稿的实时任务。 |
 | `editor.plugin(UploadPlugin).api.fitsAfter(key)` | 返回同类的第二个草稿能否放在 `key` 处的草稿之后。不写入任何内容。 |
-| `platejs/workspace/blobs` 的 `createBlobUploadHandler(store, options?)` | 将 `BlobStore` 适配为带进度与 `AbortSignal` 取消支持的 `UploadHandler`，解析为规范 `blob:<sha256>` URI（`options`：`{ maxBytes?, push? }`）。 |
+| `platejs/workspace` 的 `createBlobUploadHandler(store, options?)` | 将 `BlobStore` 适配为带进度与 `AbortSignal` 取消支持的 `UploadHandler`，解析为规范 `blob:<sha256>` URI（`options`：`{ maxBytes?, push? }`）。 |
 
 草稿持久化类型是 `upload`，并且需要 `kind`。`File`、进度和错误只留在
 编辑器状态中。已完成的媒体保存 URL 和普通媒体字段。JSON 保留未完成草稿；

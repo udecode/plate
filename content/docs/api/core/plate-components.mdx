@@ -237,10 +237,10 @@ Low-level renderer infrastructure that has no plugin owner uses the raw render
 contract instead:
 
 ```tsx
-import type { Element } from "platejs";
+import type { ElementNode } from "platejs";
 import type { RenderElementProps } from "platejs/react";
 
-export function TypedElement<TElement extends Element>(
+export function TypedElement<TElement extends ElementNode>(
   props: RenderElementProps<TElement>
 ) {
   return <div {...props.attributes}>{props.children}</div>;
@@ -413,7 +413,7 @@ Root provider for one editor instance.
 | `lens` | `EditorLens` *(optional)* | Bidirectional writable lens projecting this mounted view. |
 | `nested` | `NestedEditorOptions` *(optional)* | Policy when this independent `EditorRoot` is mounted inside a parent `EditorContent`. |
 | `readOnly` | `boolean` *(optional)* | Read-only state provided to content views. Defaults to `editor.read.view.isReadOnly()`. |
-| `renderUnknownElement` | `RenderUnknownElementRenderer` *(optional)* | Custom renderer for opaque unknown elements preserved under preserve schema policies. |
+| `unknownWidget` | `RenderUnknownElementRenderer` *(optional)* | Renders opaque elements kept by the schema's preserve policy. |
 | `primary` | `boolean` *(optional)* | Registers the editor as a primary editor for `EditorController`. |
 | `onCommit` | `({ commit, editor, snapshot }) => void` *(optional)* | Observes every published editor commit for the lifetime of the `EditorRoot` provider. |
 | `onValueChange` | `({ commit, editor, snapshot, value: EditorDocumentValue }) => void` *(optional)* | Observes commits that change the serializable document. `value` contains primary `children`, named `roots`, and persisted `meta`. |
@@ -439,7 +439,8 @@ Editable surface for an `EditorRoot` editor.
 | `onPointerSelectionEnd` | `(selection: Range, context: EditableHandlerContext) => void` *(optional)* | Called once per pointer selection (mouse, touch, or pen) made in the editor's own text, with the final range, after the browser and the editor finish writing it. It runs after the plugins' `on.pointerSelectionEnd` handlers. |
 | `root` | `RootKey` *(optional)* | Named document root rendered by this editable surface. Omit for the primary root. |
 | `ref` | `React.Ref<HTMLDivElement>` *(optional)* | Ref attached to the editable DOM element. |
-| `renderUnknownElement` | `RenderUnknownElementRenderer` *(optional)* | Custom renderer for opaque unknown elements in this surface. |
+| `unknownWidget` | `RenderUnknownElementRenderer` *(optional)* | Overrides the root's fallback widget for opaque elements on this surface. |
+| `stages` | `readonly PlateViewStage[]` *(optional)* | Installs view behavior before the first input event. Import `nestedRoots()` for editing across roots, `overlays()` for view decorations, `externalText()` for embedded text editors and `hiddenBoundaries()` for virtualized content. |
 | `virtualized` | `EditorContentProps['virtualized']` *(optional)* | Virtualization configuration for long documents. |
 | `scrollSelectionIntoView` | `(editor: Editor, domRange: Range) => void` *(optional)* | Plate selection scrolling hook. |
 | `onDOMBeforeInput` | `(event: InputEvent, context: EditableDOMBeforeInputContext) => EditableHandlerResult` *(optional)* | DOM before-input handler passed through the plugin handler pipeline. |

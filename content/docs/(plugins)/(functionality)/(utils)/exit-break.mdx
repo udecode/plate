@@ -90,7 +90,7 @@ const editor = createEditor({
 Call [`tx.break.exit(options?)`](/docs/api/editor-transforms#txbreakexitoptions) inside `editor.update(...)` or directly via `editor.update.break.exit(options?)`. It returns `true` when it inserts the exit block and `false` otherwise.
 
 - `before?: boolean`: Land before the exited structure instead of after it.
-- `match?: (node: Element, path: Path) => boolean`: Filter which levels may be exited.
+- `match?: (node: ElementNode, path: Path) => boolean`: Filter which levels may be exited.
 
 ## How exit break works
 

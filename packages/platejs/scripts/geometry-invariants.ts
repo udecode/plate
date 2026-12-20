@@ -574,20 +574,11 @@ runCase('static-single-authority-geometry-invariants', () => {
         `${rel}: duplicates rect cutter or DOM observer binder (import from dom/geometry.ts)`
       );
     }
-  }
-
-  // Verify geometry hooks in subpaths/react/index.ts and subpaths/sync/react/index.ts
-  // do not reintroduce local unpooled ResizeObserver or bare window/document rAF pools.
-  const reactSubpath = fs.readFileSync(
-    path.resolve(srcRoot, 'subpaths/react/index.ts'),
-    'utf-8'
-  );
-  if (
-    /\b(?:sharedReactResizePools|sharedWindowRafQueues)\b/u.test(reactSubpath)
-  ) {
-    violations.push(
-      'subpaths/react/index.ts: duplicates shared resize/rAF pool (import from dom/geometry.ts)'
-    );
+    if (/\b(?:sharedReactResizePools|sharedWindowRafQueues)\b/u.test(source)) {
+      violations.push(
+        `${rel}: duplicates shared resize/rAF pool (import from dom/geometry.ts)`
+      );
+    }
   }
 
   assert.equal(

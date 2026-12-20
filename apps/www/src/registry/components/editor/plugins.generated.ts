@@ -2,10 +2,10 @@
  * Regenerate with: pnpm exec plate generate -- src/registry/components/editor/plugins.ts
  * Do not edit.
  */
-import type { EditorDocumentValue, EditorJsonValue, Element, Text } from 'platejs';
+import type { EditorDocumentValue, EditorJsonValue, ElementNode, TextNode } from 'platejs';
 
 // plate-schema-types:start
-export interface EditorText extends Text {
+export interface EditorText extends TextNode {
   readonly text: string;
   readonly backgroundColor?: string;
   readonly bold?: boolean;
@@ -19,7 +19,7 @@ export interface EditorText extends Text {
   readonly underline?: boolean;
 }
 
-export interface CodeBlockText extends Text {
+export interface CodeBlockText extends TextNode {
   readonly text: string;
   readonly backgroundColor?: never;
   readonly bold?: never;
@@ -33,7 +33,7 @@ export interface CodeBlockText extends Text {
   readonly underline?: never;
 }
 
-export interface AudioElement extends Element {
+export interface AudioElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "audio";
   readonly firstLineIndent?: number;
@@ -55,7 +55,7 @@ export interface AudioElement extends Element {
   readonly width?: EditorJsonValue;
 }
 
-export interface BlockquoteElement extends Element {
+export interface BlockquoteElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "blockquote";
   readonly firstLineIndent?: number;
@@ -75,7 +75,7 @@ export interface BlockquoteElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface CalloutElement extends Element {
+export interface CalloutElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "callout";
   readonly actions?: EditorJsonValue;
@@ -98,7 +98,7 @@ export interface CalloutElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface CodeBlockElement extends Element {
+export interface CodeBlockElement extends ElementNode {
   readonly children: readonly (CodeBlockText)[];
   readonly type: "codeBlock";
   readonly firstLineIndent?: number;
@@ -118,7 +118,7 @@ export interface CodeBlockElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface ColumnElement extends Element {
+export interface ColumnElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "column";
   readonly firstLineIndent?: number;
@@ -138,7 +138,7 @@ export interface ColumnElement extends Element {
   readonly width?: number;
 }
 
-export interface ColumnGroupElement extends Element {
+export interface ColumnGroupElement extends ElementNode {
   readonly children: readonly (ColumnElement)[];
   readonly type: "columnGroup";
   readonly firstLineIndent?: number;
@@ -158,7 +158,7 @@ export interface ColumnGroupElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface DateElement extends Element {
+export interface DateElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "date";
   readonly firstLineIndent?: number;
@@ -178,7 +178,7 @@ export interface DateElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface DetailsElement extends Element {
+export interface DetailsElement extends ElementNode {
   readonly children: readonly [DetailsSummaryElement, ...(AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[]];
   readonly type: "details";
   readonly firstLineIndent?: number;
@@ -198,7 +198,7 @@ export interface DetailsElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface EquationElement extends Element {
+export interface EquationElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "equation";
   readonly firstLineIndent?: number;
@@ -219,7 +219,7 @@ export interface EquationElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface FileElement extends Element {
+export interface FileElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "file";
   readonly firstLineIndent?: number;
@@ -240,7 +240,7 @@ export interface FileElement extends Element {
   readonly width?: EditorJsonValue;
 }
 
-export interface FootnoteDefinitionElement extends Element {
+export interface FootnoteDefinitionElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "footnoteDefinition";
   readonly firstLineIndent?: number;
@@ -260,7 +260,7 @@ export interface FootnoteDefinitionElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface FootnoteElement extends Element {
+export interface FootnoteElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "footnoteReference";
   readonly firstLineIndent?: number;
@@ -280,7 +280,7 @@ export interface FootnoteElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface HeadingElement extends Element {
+export interface HeadingElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "heading";
   readonly firstLineIndent?: number;
@@ -301,7 +301,7 @@ export interface HeadingElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface HorizontalRuleElement extends Element {
+export interface HorizontalRuleElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "horizontalRule";
   readonly firstLineIndent?: number;
@@ -321,7 +321,7 @@ export interface HorizontalRuleElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface ImageElement extends Element {
+export interface ImageElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "image";
   readonly alt?: string;
@@ -352,7 +352,7 @@ export interface ImageElement extends Element {
   readonly wrapMargin?: number;
 }
 
-export interface InlineEquationElement extends Element {
+export interface InlineEquationElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "inlineEquation";
   readonly firstLineIndent?: number;
@@ -372,7 +372,7 @@ export interface InlineEquationElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface LinkElement extends Element {
+export interface LinkElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "link";
   readonly firstLineIndent?: number;
@@ -391,7 +391,7 @@ export interface LinkElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface ListElement extends Element {
+export interface ListElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "list";
   readonly firstLineIndent?: number;
@@ -410,7 +410,7 @@ export interface ListElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface MediaEmbedElement extends Element {
+export interface MediaEmbedElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "mediaEmbed";
   readonly firstLineIndent?: number;
@@ -433,7 +433,7 @@ export interface MediaEmbedElement extends Element {
   readonly width?: EditorJsonValue;
 }
 
-export interface MentionElement extends Element {
+export interface MentionElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "mention";
   readonly firstLineIndent?: number;
@@ -455,7 +455,7 @@ export interface MentionElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface ParagraphElement extends Element {
+export interface ParagraphElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "paragraph";
   readonly firstLineIndent?: number;
@@ -476,7 +476,7 @@ export interface ParagraphElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface DetailsSummaryElement extends Element {
+export interface DetailsSummaryElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "summary";
   readonly firstLineIndent?: number;
@@ -495,7 +495,7 @@ export interface DetailsSummaryElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface TableElement extends Element {
+export interface TableElement extends ElementNode {
   readonly children: readonly (TableRowElement)[];
   readonly type: "table";
   readonly columnWidths?: EditorJsonValue;
@@ -515,7 +515,7 @@ export interface TableElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface TableCellElement extends Element {
+export interface TableCellElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "tableCell";
   readonly borders?: EditorJsonValue;
@@ -537,7 +537,7 @@ export interface TableCellElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface TableRowElement extends Element {
+export interface TableRowElement extends ElementNode {
   readonly children: readonly (TableCellElement)[];
   readonly type: "tableRow";
   readonly firstLineIndent?: number;
@@ -556,7 +556,7 @@ export interface TableRowElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface TocElement extends Element {
+export interface TocElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "toc";
   readonly firstLineIndent?: number;
@@ -576,7 +576,7 @@ export interface TocElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface UploadElement extends Element {
+export interface UploadElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "upload";
   readonly firstLineIndent?: number;
@@ -597,7 +597,7 @@ export interface UploadElement extends Element {
   readonly widowControl?: boolean;
 }
 
-export interface VideoElement extends Element {
+export interface VideoElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "video";
   readonly firstLineIndent?: number;

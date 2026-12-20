@@ -44,8 +44,6 @@ import {
   parseCaptionSeqInstruction,
   parseCrossRefInstruction,
   UNRESOLVED_CROSS_REF_LABEL,
-} from 'platejs/page-chrome';
-import {
   DEFAULT_PAGE_SETTINGS,
   type PageNumberPosition,
   type PageNumbering,

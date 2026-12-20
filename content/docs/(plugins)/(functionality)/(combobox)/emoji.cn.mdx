@@ -73,7 +73,7 @@ export const editor = createEditor({
 | `emoji-picker` | Registry UI | 负责弹出层、分类跳转栏、搜索结果、frimousse 网格、肤色选择器和常用表情。 |
 | `emoji-toolbar-button` | Registry UI | 在工具栏中打开 `EmojiPicker` 并插入所选表情。 |
 | `inline-combobox` | Registry UI | 在触发位置渲染列表框和弹出层基础组件。 |
-| `platejs/combobox/react` | Package | 导出 `useCombobox`，在输入 `:` 时打开弹出框。 |
+| `platejs/react` | Package | 导出 `useCombobox`，在输入 `:` 时打开弹出框。 |
 | `platejs/markdown` | Package | 把 `:fire:` 等表情短代码反序列化为 Unicode 文本。 |
 
 `EmojiPlugin` 只在编辑模式下生效。弹出框补全与闭合冒号转换都会在一个撤销步骤中用表情替换输入的 `:` 和短代码。

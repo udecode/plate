@@ -32,9 +32,9 @@ description: Plate 节点类型、遍历函数和匹配。
 `NodeApi.children`、`NodeApi.descendants`、`NodeApi.texts` 等遍历方法返回这类条目。
 
 ```ts
-import type { NodeEntry, Text } from 'platejs';
+import type { NodeEntry, TextNode } from 'platejs';
 
-type TextEntry = NodeEntry<Text>;
+type TextEntry = NodeEntry<TextNode>;
 ```
 
 路径描述节点在该次读取中的位置。需要跨编辑追踪位置时，使用

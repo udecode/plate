@@ -26,6 +26,7 @@ import {
   LockPolicyPort,
   type NodeKey,
   type Path,
+  PathApi,
   pathCompare,
   pathEquals,
   pathIsAncestor,
@@ -44,6 +45,7 @@ import {
   getRawDocumentValue,
   runReadProjectionCaps,
 } from '../core/commit-pipeline';
+import { inputStages } from '../core/input-stages';
 import { countWork } from '../core/ports';
 import { StandardSurfacesPlugin } from '../core/standard-surfaces';
 import { normalizeRoot } from '../core/step-validate';
@@ -58,6 +60,7 @@ import {
   setEditorViewAuthored,
   type ViewAuthoredState,
 } from '../view/editor-view';
+import { applyAuthoredEdit, isSuggestingModeActive } from './authored-input';
 import {
   type AuthoredDocumentProjection,
   type AuthoredFormatProjection,
@@ -849,6 +852,30 @@ function hasAuthoredKind(node: unknown, kind: string): boolean {
 
 function isStruckNode(node: unknown): boolean {
   return hasAuthoredKind(node, 'delete');
+}
+
+function compositionPoint(
+  editor: Editor,
+  point: Point,
+  text: string,
+  root?: string
+) {
+  if (
+    !PathApi.hasPrevious(point.path) ||
+    !isStruckNode(editor.read.node(point.path, root))
+  ) {
+    return point;
+  }
+  const path = PathApi.previous(point.path);
+  const before = editor.read.node(path, root);
+  if (!isTextNode(before) || isStruckNode(before)) return point;
+  const source = before.text + text;
+  return editor.kit.inputRules.some(
+    ({ on, match }) =>
+      (on ?? 'insert') === 'insert' && match && source.match(match)
+  )
+    ? { path, offset: before.text.length }
+    : point;
 }
 
 function isSingleTextElement(
@@ -3911,95 +3938,56 @@ export function createAuthoredCapability(
                   }
                 : { ...baseProps, text };
 
-            const isOwnExtensibleInsertLeaf = (node: TextNode): boolean => {
+            const matchesInsertion = (mark: Record<string, unknown>) =>
+              getMarkAuthor(mark) === actor &&
+              (!txProposeGroupId ||
+                getMarkChangeId(mark) === txProposeGroupId) &&
+              sameValue(
+                isPlainRecord(mark.data) ? mark.data : undefined,
+                txProposeData
+              );
+
+            const canExtend = (node: TextNode) => {
+              if (!samePropsObj(nonReviewLeafProps(node), baseProps)) {
+                return false;
+              }
               const entries = getAuthoredEntries(node);
-              if (entries.length === 0) return false;
-              return entries.every(
-                (m) =>
-                  m.kind === 'insert' &&
-                  getMarkAuthor(m) === actor &&
-                  (!txProposeGroupId ||
-                    getMarkChangeId(m) === txProposeGroupId) &&
-                  sameValue(
-                    isPlainRecord(m.data) ? m.data : undefined,
-                    txProposeData
-                  )
-              );
+              if (!proposing) return entries.length === 0;
+              const last = entries.at(-1);
+              if (!last || entries.some((m) => m.kind !== 'insert')) {
+                return false;
+              }
+              // Only a caret inside a nested insertion inherits its outer authors.
+              return node === leaf
+                ? matchesInsertion(last)
+                : entries.every(matchesInsertion);
             };
 
-            const insertAfterIdx = (afterIdx: number): Point => {
-              const nextSib = parent.children[afterIdx];
-              if (
-                nextSib &&
-                isTextNode(nextSib) &&
-                samePropsObj(nonReviewLeafProps(nextSib), baseProps)
-              ) {
-                if (proposing) {
-                  if (isOwnExtensibleInsertLeaf(nextSib)) {
-                    const targetPath = [...parentPath, afterIdx];
-                    origInsertText(targetPath, 0, text, docRoot);
-                    return { offset: text.length, path: targetPath };
-                  }
-                } else if (getAuthoredEntries(nextSib).length === 0) {
-                  const targetPath = [...parentPath, afterIdx];
-                  origInsertText(targetPath, 0, text, docRoot);
-                  return { offset: text.length, path: targetPath };
-                }
+            const insertBeside = (after: boolean): Point => {
+              const index = leafIdx + (after ? 1 : -1);
+              const sibling = parent.children[index];
+              let pt: Point;
+              if (isTextNode(sibling) && canExtend(sibling)) {
+                const target = [...parentPath, index];
+                const start = after ? 0 : sibling.text.length;
+                origInsertText(target, start, text, docRoot);
+                pt = { offset: start + text.length, path: target };
+              } else {
+                if (proposing) txEagerSplitParents.add(parentSplitKey);
+                const at = after ? index : leafIdx;
+                origInsertNodes(parentPath, at, [makeInsertedLeaf()], docRoot);
+                pt = { offset: text.length, path: [...parentPath, at] };
               }
-              if (proposing) txEagerSplitParents.add(parentSplitKey);
-              origInsertNodes(
-                parentPath,
-                afterIdx,
-                [makeInsertedLeaf()],
-                docRoot
-              );
-              return { offset: text.length, path: [...parentPath, afterIdx] };
-            };
-
-            const insertBeforeIdx = (beforeIdx: number): Point => {
-              const prevSib =
-                beforeIdx > 0 ? parent.children[beforeIdx - 1] : undefined;
-              if (
-                prevSib &&
-                isTextNode(prevSib) &&
-                samePropsObj(nonReviewLeafProps(prevSib), baseProps)
-              ) {
-                if (proposing) {
-                  if (isOwnExtensibleInsertLeaf(prevSib)) {
-                    const targetPath = [...parentPath, beforeIdx - 1];
-                    const prevLen = prevSib.text.length;
-                    origInsertText(targetPath, prevLen, text, docRoot);
-                    return { offset: prevLen + text.length, path: targetPath };
-                  }
-                } else if (getAuthoredEntries(prevSib).length === 0) {
-                  const targetPath = [...parentPath, beforeIdx - 1];
-                  const prevLen = prevSib.text.length;
-                  origInsertText(targetPath, prevLen, text, docRoot);
-                  return { offset: prevLen + text.length, path: targetPath };
-                }
-              }
-              if (proposing) txEagerSplitParents.add(parentSplitKey);
-              origInsertNodes(
-                parentPath,
-                beforeIdx,
-                [makeInsertedLeaf()],
-                docRoot
-              );
-              return { offset: text.length, path: [...parentPath, beforeIdx] };
+              redirectedSelection = makeCollapsedTextSel(pt, docRoot);
+              return pt;
             };
 
             // 1. Struck [delete] leaf: paste lands after; typing/IME splits strictly inside and stays outside at edges.
             if (struck) {
               if (isPaste || clampedOff >= leaf.text.length) {
-                const pt = insertAfterIdx(leafIdx + 1);
-                redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-                return pt;
+                return insertBeside(true);
               }
-              if (clampedOff === 0) {
-                const pt = insertBeforeIdx(leafIdx);
-                redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-                return pt;
-              }
+              if (clampedOff === 0) return insertBeside(false);
               origSplitLeaf(resolvedPath, clampedOff, docRoot);
               if (proposing) txEagerSplitParents.add(parentSplitKey);
               origInsertNodes(
@@ -4037,16 +4025,8 @@ export function createAuthoredCapability(
                   redirectedSelection = makeCollapsedTextSel(pt, docRoot);
                   return pt;
                 }
-                if (clampedOff === 0) {
-                  const pt = insertBeforeIdx(leafIdx);
-                  redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-                  return pt;
-                }
-                if (clampedOff >= leaf.text.length) {
-                  const pt = insertAfterIdx(leafIdx + 1);
-                  redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-                  return pt;
-                }
+                if (clampedOff === 0) return insertBeside(false);
+                if (clampedOff >= leaf.text.length) return insertBeside(true);
                 const rightText = leaf.text.slice(clampedOff);
                 origDeleteText(
                   resolvedPath,
@@ -4076,10 +4056,7 @@ export function createAuthoredCapability(
             }
 
             // 3. Suggesting mode on own extensible [insert:actor] leaf: extend in place when marks match.
-            if (
-              isOwnExtensibleInsertLeaf(leaf) &&
-              samePropsObj(nonReviewLeafProps(leaf), baseProps)
-            ) {
+            if (canExtend(leaf)) {
               origInsertText(resolvedPath, clampedOff, text, docRoot);
               const pt: Point = {
                 offset: clampedOff + text.length,
@@ -4116,16 +4093,8 @@ export function createAuthoredCapability(
             }
 
             // 5. Suggesting mode at edges or inside plain / other-author leaf.
-            if (clampedOff === 0) {
-              const pt = insertBeforeIdx(leafIdx);
-              redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-              return pt;
-            }
-            if (clampedOff >= leaf.text.length) {
-              const pt = insertAfterIdx(leafIdx + 1);
-              redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-              return pt;
-            }
+            if (clampedOff === 0) return insertBeside(false);
+            if (clampedOff >= leaf.text.length) return insertBeside(true);
             origSplitLeaf(resolvedPath, clampedOff, docRoot);
             txEagerSplitParents.add(parentSplitKey);
             const outerInsertions = getAuthoredEntries(leaf).filter(
@@ -5491,6 +5460,18 @@ export function createAuthoredCapability(
               const sharedParent = startBlockPath.slice(0, -1);
               const sIdx = startBlockPath.at(-1) ?? 0;
               const eIdx = endBlockPath.at(-1) ?? 0;
+              const first = getNodeAtDoc(curDocBefore, startBlockPath, docRoot);
+              // Selecting an empty line selects only the paragraph boundary.
+              if (
+                sIdx > 0 &&
+                eIdx === sIdx + 1 &&
+                isElementNode(first) &&
+                isBlockEmptyPlain(first) &&
+                !isVoidElementLike(getHostEditor(), first)
+              ) {
+                applyInlineJoin(startBlockPath, docRoot, rangeId);
+                return start;
+              }
               for (let bi = eIdx - 1; bi >= sIdx; bi -= 1) {
                 const bp = [...sharedParent, bi];
                 if (!isTargetLocked(bp, docRoot)) {
@@ -5641,6 +5622,16 @@ export function createAuthoredCapability(
                 !hasAuthoredKind(endBlock, 'join') &&
                 !isTargetLocked(endBlockPath, docRoot)
               ) {
+                const left = startBlockPath.slice(0, -1);
+                const right = endBlockPath.slice(0, -1);
+                if (left.length && pathEquals(PathApi.next(left), right)) {
+                  applyInlineJoin(right, docRoot, rangeId);
+                  redirectedSelection = makeCollapsedTextSel(
+                    finalStart,
+                    docRoot
+                  );
+                  return finalStart;
+                }
                 const existing = getAuthoredEntries(endBlock);
                 origSetNodeProps(
                   endBlockPath,
@@ -7461,7 +7452,8 @@ export function createAuthoredCapability(
                           ? applyInlineRangeDelete(
                               atRec.anchor as { offset: number; path: Path },
                               atRec.focus as { offset: number; path: Path },
-                              atRoot
+                              atRoot,
+                              optsObj.reverse === false
                             )
                           : recordExpandedRangeDelete(
                               atRec.anchor as { offset: number; path: Path },
@@ -8653,6 +8645,24 @@ export function createAuthoredCapability(
                 return;
               }
               origDeleteText(path, offset, length, docRoot);
+              if (
+                offset === 0 &&
+                length > 0 &&
+                isTextNode(leaf) &&
+                length === leaf.text.length &&
+                hasAuthoredKind(leaf, 'insert')
+              ) {
+                // A retained empty leaf must not attribute the next edit to
+                // the proposal whose last character was just removed.
+                const remaining = getAuthoredEntries(leaf).filter(
+                  (entry) => entry.kind !== 'insert'
+                );
+                origSetLeafMarks(
+                  path,
+                  { authored: remaining.length ? remaining : undefined },
+                  docRoot
+                );
+              }
             });
             overrideMethod('splitNode', (path, position, props, root) => {
               const docRoot = normalizeRoot(root);
@@ -17605,6 +17615,11 @@ export const AuthoredPlugin = definePlugin({
   },
   key: 'authored',
   options: DEFAULT_AUTHORED_OPTIONS,
+  slots: inputStages(
+    { feature: 'compositionPoint', intent: compositionPoint },
+    { feature: 'requireModelInput', intent: isSuggestingModeActive },
+    { feature: 'applyModelEdit', intent: applyAuthoredEdit }
+  ),
   schema: {
     properties: [
       {

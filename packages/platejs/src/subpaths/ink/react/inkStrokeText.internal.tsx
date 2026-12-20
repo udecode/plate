@@ -20,14 +20,14 @@ import {
 } from './inkStrokePlayback.internal';
 import {
   ElementApi,
-  type Node,
+  type Descendant,
   type NodeEntry,
   type NodeKey,
   type Path,
   PathApi,
   RangeApi,
   subscribeEditorViewState,
-  type Text,
+  type TextNode,
   TextApi,
   type Editor,
   useEditableRef,
@@ -59,20 +59,20 @@ const EMPTY_DECORATIONS: ReadonlyArray<
 
 type NonVoidTextLeaf = Readonly<{
   end: number;
-  node: Text;
+  node: TextNode;
   path: Path;
   start: number;
 }>;
 
 const collectNonVoidTextLeaves = (
   schema: Editor['read']['schema'],
-  block: Node,
+  block: Descendant,
   blockPath: Path
 ): readonly NonVoidTextLeaf[] => {
   const leaves: NonVoidTextLeaf[] = [];
   let offset = 0;
 
-  const walk = (node: Node, path: Path) => {
+  const walk = (node: Descendant, path: Path) => {
     if (TextApi.isText(node)) {
       const start = offset;
       const end = start + node.text.length;
@@ -101,7 +101,7 @@ const collectNonVoidTextLeaves = (
 
 const firstPrimaryTextPath = (
   schema: Editor['read']['schema'],
-  block: Node,
+  block: Descendant,
   blockPath: Path
 ): Path | null => {
   for (const leaf of collectNonVoidTextLeaves(schema, block, blockPath)) {
@@ -246,7 +246,7 @@ const collectTextNodeKeys = (editor: Editor, blockPath: Path): NodeKey[] =>
     if (!block || !ElementApi.isElement(block)) return keys;
 
     const { schema } = editor.read;
-    const walk = (node: Node) => {
+    const walk = (node: Descendant) => {
       if (TextApi.isText(node)) {
         const key = state.key(node);
 
@@ -638,7 +638,7 @@ export const createInkStrokeTextDecoration = () => ({
     }
 
     const { schema } = editor.read;
-    let boundBlock: Node | null = null;
+    let boundBlock: Descendant | null = null;
     let boundBlockPath: Path | null = null;
     let binding: InkStrokeTextBinding | null = null;
 

@@ -241,7 +241,7 @@ Flat options for targeting blocks to indent, outdent, set, or clear.
 | Name | Type | Description |
 | --- | --- | --- |
 | `at` | `Location \| NodeSelection` *(optional)* | Target location or node selection; defaults to the current selection. |
-| `match` | `(node: Element, path: Path) => boolean` *(optional)* | Additional predicate to filter target blocks. |
+| `match` | `(node: ElementNode, path: Path) => boolean` *(optional)* | Additional predicate to filter target blocks. |
 | `mode` | `'all' \| 'highest' \| 'lowest'` *(optional)* | Block matching mode. **Default:** `'lowest'` |
 
 ## Toolbar buttons

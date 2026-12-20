@@ -68,8 +68,8 @@ export const editor = createEditor({
 | 层级 | 所有者 | 职责 |
 |------|--------|------|
 | `platejs/mention` | 包 | 导出 `BaseMentionPlugin`、`MentionInsertOptions`、`MentionDefinition`、`MentionElement` 和作用域提及更新。 |
-| `platejs/mention/react` | 包 | 导出 `MentionPlugin`。 |
-| `platejs/combobox/react` | 包 | 导出 `useCombobox`，按输入触发打开弹出框。 |
+| `platejs/mention` | 包 | 导出 `MentionPlugin`。 |
+| `platejs/react` | 包 | 导出 `useCombobox`，按输入触发打开弹出框。 |
 | `mention` | 注册表 | 组合 `MentionPlugin`、提及节点与弹出框。 |
 | `mention-static` | 注册表 | 导出 `BaseMentionPlugin.configure({ component: MentionElementStatic })`。 |
 | `mention` | 注册表 UI | 渲染提及原子节点、弹出框和示例条目。 |
@@ -91,7 +91,7 @@ npm install platejs
 在插件的 `afterEditable` 插槽中挂载弹出框：
 
 ```tsx
-import { MentionPlugin } from 'platejs/mention/react';
+import { MentionPlugin } from 'platejs/mention';
 import { createEditor } from 'platejs/react';
 
 import {
@@ -195,7 +195,7 @@ const value = [
 | `BaseMentionPlugin` | `platejs/mention` | 无状态无头行内可标记 void 提及插件，提供插入和格式映射。 |
 | `MentionInsertOptions` | `platejs/mention` | 扩展 `NodeInsertOptions`，增加 `trailingSpace?: boolean`。 |
 | `MentionDefinition`、`MentionElement` | `platejs/mention` | `BaseMentionPlugin` 派生的定义与元素类型。 |
-| `MentionPlugin` | `platejs/mention/react` | React 提及插件。 |
+| `MentionPlugin` | `platejs/mention` | React 提及插件。 |
 | `editor.plugin(MentionPlugin).update.insert({ ref, label? }, options?)` | `BaseMentionPlugin` 更新 | 在当前选区（或 `options.at`）插入提及节点；当 `options.trailingSpace` 为 `true` 且位于块末尾时追加空格。 |
-| `useCombobox` | `platejs/combobox/react` | 在输入 `@` 时打开弹出框并完成查询替换。 |
+| `useCombobox` | `platejs/react` | 在输入 `@` 时打开弹出框并完成查询替换。 |
 | `inline-combobox` | 复制的注册表 UI | 提供提及弹出框的列表框、键盘导航和用于排序的 `rankOptions`。 |

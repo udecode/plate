@@ -16,11 +16,11 @@ import {
   RangeApi,
   SelectionApi,
 } from 'platejs';
-import { formatDateValue } from 'platejs/date';
-import { DatePlugin } from 'platejs/date/react';
+import { formatDateValue, DatePlugin } from 'platejs/date';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { MentionPlugin } from 'platejs/mention/react';
+import { MentionPlugin } from 'platejs/mention';
 import {
+  toReactPlugin,
   type EditableSiblingProps,
   type Editor,
   type EditorElementProps,
@@ -1343,7 +1343,7 @@ const MENTIONABLES = [
 ];
 
 export const MentionKit = [
-  MentionPlugin.configure({
+  toReactPlugin(MentionPlugin).configure({
     component: MentionElement,
     slots: { afterEditable: MentionCombobox },
   }),

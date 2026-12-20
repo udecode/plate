@@ -3,7 +3,9 @@
 import { definePlugin, NodeApi, property } from 'platejs';
 import { BaseFindPlugin } from 'platejs/find';
 import {
+  overlays,
   EditorContent,
+  hiddenBoundaries,
   EditorLeaf,
   type EditorLeafProps,
   EditorRoot,
@@ -752,6 +754,7 @@ export function FindSurface({
     <div ref={containerRef} className="h-[70vh] overflow-auto p-4">
       <EditorRoot editor={editor}>
         <EditorContent
+          stages={[overlays(), hiddenBoundaries()]}
           className="min-h-[70vh] outline-none"
           spellCheck={false}
           virtualized={spec.rendering === 'virtualized'}

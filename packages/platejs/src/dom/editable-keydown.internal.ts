@@ -1,23 +1,40 @@
-const editableKeyDownHandlers = new WeakMap<
-  HTMLElement,
-  (event: KeyboardEvent) => void
->();
+import type { Editor } from '../core';
+import { isComposingKeyEvent } from './composing-key';
+import { runShortcut } from './input/shortcuts';
+
+type KeyDownHandler = (event: KeyboardEvent, composing: boolean) => void;
+
+const handlers = new WeakMap<HTMLElement, KeyDownHandler>();
 
 export function registerEditableKeyDownHandler(
   editable: HTMLElement,
-  handler: (event: KeyboardEvent) => void
+  handler: KeyDownHandler
 ): () => void {
-  editableKeyDownHandlers.set(editable, handler);
+  handlers.set(editable, handler);
   return () => {
-    if (editableKeyDownHandlers.get(editable) === handler) {
-      editableKeyDownHandlers.delete(editable);
-    }
+    if (handlers.get(editable) === handler) handlers.delete(editable);
   };
 }
 
 export function runEditableKeyDownHandler(
   editable: HTMLElement,
-  event: KeyboardEvent
-): void {
-  editableKeyDownHandlers.get(editable)?.(event);
+  event: KeyboardEvent,
+  editor: Editor,
+  readOnly: boolean,
+  leaseActive: boolean
+): boolean {
+  if (editable.getAttribute('aria-disabled') === 'true') return true;
+  const composing = isComposingKeyEvent(event, leaseActive);
+  if (
+    !composing &&
+    !event.defaultPrevented &&
+    runShortcut(editor, editable, event, readOnly)
+  ) {
+    // native-override: shortcuts precede React and browser defaults.
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+  handlers.get(editable)?.(event, composing);
+  return composing || event.defaultPrevented;
 }

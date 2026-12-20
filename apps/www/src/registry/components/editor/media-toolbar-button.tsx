@@ -15,8 +15,7 @@ import type {
   BaseVideoPlugin,
 } from 'platejs/media';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
-import type { UploadKind } from 'platejs/upload';
-import { UploadPlugin } from 'platejs/upload/react';
+import { type UploadKind, UploadPlugin } from 'platejs/upload';
 import * as React from 'react';
 import { useFilePicker } from 'use-file-picker';
 

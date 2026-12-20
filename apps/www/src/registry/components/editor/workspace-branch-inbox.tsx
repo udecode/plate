@@ -36,6 +36,9 @@ import {
   definePlugin,
   EditorContent,
   EditorRoot,
+  hiddenBoundaries,
+  nestedRoots,
+  overlays,
   type Editor as ReactEditor,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
@@ -46,6 +49,17 @@ import {
   extractPlateDocProjection,
   parseDocId,
   type Workspace,
+  createWorkspaceBranch,
+  createWorkspaceUndoManager,
+  type WorkspaceBranch,
+  type WorkspaceUndoManager,
+  createMultiBuffer,
+  type ExcerptInput,
+  type ExcerptRange,
+  type MultiBuffer,
+  type MultiBufferEditRefusal,
+  type MultiBufferExcerpt,
+  WORKSPACE_MULTIBUFFER_ORIGIN,
 } from 'platejs/workspace';
 import {
   applyFileDisposition,
@@ -68,21 +82,6 @@ import {
   type WorkspaceRefactorQuery,
   type WorkspaceRefactorSkipReason,
 } from 'platejs/workspace/branch-inbox';
-import {
-  createWorkspaceBranch,
-  createWorkspaceUndoManager,
-  type WorkspaceBranch,
-  type WorkspaceUndoManager,
-} from 'platejs/workspace/history';
-import {
-  createMultiBuffer,
-  type ExcerptInput,
-  type ExcerptRange,
-  type MultiBuffer,
-  type MultiBufferEditRefusal,
-  type MultiBufferExcerpt,
-  WORKSPACE_MULTIBUFFER_ORIGIN,
-} from 'platejs/workspace/multibuffer';
 import {
   createMultiBufferDecorationSource,
   resolveMultiBufferAnchorTarget,
@@ -1861,6 +1860,8 @@ function MultiBufferUndoControls({
   );
 }
 
+const viewStages = [overlays(), nestedRoots(), hiddenBoundaries()];
+
 function BranchMultiBufferSurface({
   containerRef,
   readOnly,
@@ -1888,6 +1889,7 @@ function BranchMultiBufferSurface({
         <EditorRoot editor={session.multiBuffer.editor} readOnly={readOnly}>
           <EditorContent
             aria-label="Branch live excerpts"
+            stages={viewStages}
             className={cn(
               'min-h-full w-full text-sm leading-relaxed outline-none',
               '[&_[data-branch-diff=added]]:rounded-r-xs [&_[data-branch-diff=added]]:border-l-2 [&_[data-branch-diff=added]]:border-l-emerald-500/70 [&_[data-branch-diff=added]]:bg-emerald-500/6 [&_[data-branch-diff=added]]:pl-2.5',

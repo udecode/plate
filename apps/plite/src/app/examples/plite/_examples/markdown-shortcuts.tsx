@@ -6,11 +6,16 @@ import {
   PathApi,
   PointApi,
   RangeApi,
-  type Element as EditorElement,
-  type Node as EditorNode,
+  type ElementNode,
+  type Descendant,
 } from 'platejs';
 import { history } from 'platejs/history';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import {
+  registryWidgetAdapter,
+  EditorContent,
+  EditorRoot,
+  useCreateEditor,
+} from 'platejs/react';
 
 import type {
   BulletedListElement,
@@ -88,7 +93,7 @@ const MarkdownShortcutsExample = () => {
       <EditorContent
         autoFocus
         placeholder="Write some markdown..."
-        renderElement={RichTextBlock}
+        stages={[registryWidgetAdapter({ renderElement: RichTextBlock })]}
         spellCheck
       />
     </EditorRoot>
@@ -122,7 +127,7 @@ const markdownShortcuts = () =>
               return state.transaction((tx) => {
                 tx.nodes.set({
                   type: 'paragraph',
-                } satisfies Partial<EditorElement>);
+                } satisfies Partial<ElementNode>);
 
                 if (block.type === 'list-item') {
                   tx.nodes.unwrap({
@@ -281,7 +286,7 @@ const markdownShortcuts = () =>
     ],
   });
 
-const isListElement = (node: EditorNode): node is EditorElement =>
+const isListElement = (node: Descendant): node is ElementNode =>
   NodeApi.isElement(node) &&
   (node.type === 'bulleted-list' || node.type === 'numbered-list');
 
@@ -290,7 +295,7 @@ const wrapListItem = (
   list: BulletedListElement | NumberedListItemElement
 ) => {
   tx.nodes.wrap(list, {
-    match: (n: EditorNode) => NodeApi.isElement(n) && n.type === 'list-item',
+    match: (n: Descendant) => NodeApi.isElement(n) && n.type === 'list-item',
   });
 
   if (list.type === 'bulleted-list') {

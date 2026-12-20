@@ -5,7 +5,7 @@ import {
   TextApi,
   type Descendant,
   type ElementNode as EditorElement,
-  type TextNode as Text,
+  type TextNode,
   type Editor,
   type RootKey,
 } from '../core';
@@ -655,7 +655,7 @@ const applyTextProperties = (
   state: HtmlMappingContext,
   parentType: string | null,
   onClone?: (from: EditorElement, to: EditorElement) => void,
-  onTextClone?: (from: Text, to: Text) => void
+  onTextClone?: (from: TextNode, to: TextNode) => void
 ): Descendant[] =>
   descendants.map((node) => {
     if (TextApi.isText(node)) {
@@ -764,7 +764,7 @@ export const decodeCompiledHtml = (
   const lostElements = new Set<Element>();
   const ownedByCreatesElement = new WeakMap<EditorElement, CompiledHtmlRule>();
   const blockOriginElement = new WeakMap<EditorElement, Element>();
-  const preservedWhiteSpaceText = new WeakSet<Text>();
+  const preservedWhiteSpaceText = new WeakSet<TextNode>();
   const propagateBlockTracking = (from: EditorElement, to: EditorElement) => {
     const owner = ownedByCreatesElement.get(from);
 
@@ -773,7 +773,7 @@ export const decodeCompiledHtml = (
 
     if (origin) blockOriginElement.set(to, origin);
   };
-  const propagateTextTracking = (from: Text, to: Text) => {
+  const propagateTextTracking = (from: TextNode, to: TextNode) => {
     if (preservedWhiteSpaceText.has(from)) preservedWhiteSpaceText.add(to);
   };
   let defaultRootChildTypeResolved = false;
@@ -932,7 +932,7 @@ export const decodeCompiledHtml = (
 
     if (text !== undefined) {
       if (!text) return [];
-      const leaf: Text = { text };
+      const leaf: TextNode = { text };
 
       if (parentPreservesWhiteSpace) preservedWhiteSpaceText.add(leaf);
 

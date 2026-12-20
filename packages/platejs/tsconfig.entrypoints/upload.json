@@ -24,6 +24,12 @@
       "path": "./core.json"
     },
     {
+      "path": "./dnd.json"
+    },
+    {
+      "path": "./dom.json"
+    },
+    {
       "path": "./interchange.json"
     },
     {

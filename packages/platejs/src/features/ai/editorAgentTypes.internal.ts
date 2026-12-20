@@ -1,10 +1,4 @@
-import type {
-  Descendant,
-  Editor,
-  ElementNode as Element,
-  Path,
-  Range,
-} from '../../core';
+import type { Descendant, Editor, ElementNode, Path, Range } from '../../core';
 import type {
   InkPassageCluster,
   InkPassageMark,
@@ -94,7 +88,7 @@ export type CommentsPluginApi = Readonly<{
   attachment: (threadId: string) => CommentAttachment | null | undefined;
   createThread: (
     input: Readonly<{
-      body: readonly Element[] | string;
+      body: readonly ElementNode[] | string;
       data?: Readonly<Record<string, unknown>>;
       history?: 'record' | 'skip';
       id?: string;
@@ -118,7 +112,7 @@ export type CommentsPluginApi = Readonly<{
   edit: (
     threadId: string,
     messageId: string,
-    body: readonly Element[] | string,
+    body: readonly ElementNode[] | string,
     options?: Readonly<{ signal?: AbortSignal }>
   ) => Promise<CommentMutationResult>;
   getThread: (threadId: string) => CommentThread | undefined;
@@ -135,7 +129,7 @@ export type CommentsPluginApi = Readonly<{
   ) => Promise<CommentMutationResult>;
   reply: (
     threadId: string,
-    body: readonly Element[] | string,
+    body: readonly ElementNode[] | string,
     options?: Readonly<{ signal?: AbortSignal }>
   ) => Promise<CommentMutationResult>;
   resolve: (
@@ -226,12 +220,12 @@ export type EditorBlockToolAdapter = EditorBlockToolSchema &
       ctx: EditorBlockToolWriteContext
     ) => Readonly<Record<string, unknown>> | null;
     patch?: (
-      current: Element,
+      current: ElementNode,
       input: unknown,
       ctx: EditorBlockToolWriteContext
     ) => Readonly<Record<string, unknown>> | null;
     read?: (
-      element: Element,
+      element: ElementNode,
       ctx: EditorBlockToolReadContext
     ) => Readonly<Record<string, unknown>> | null;
   }>;

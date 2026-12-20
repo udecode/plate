@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import {
   type BasePluginInput,
   BaseParagraphPlugin,
-  type Element,
+  type ElementNode,
   type NodeKey,
   RangeApi,
 } from 'platejs';
@@ -73,7 +73,7 @@ const showAI = (editor: Editor) => {
 const hasDetachedDraft = (state: Pick<AIPluginState, 'draftNodes' | 'mode'>) =>
   state.mode === 'detached' && state.draftNodes.length > 0;
 
-const isTableStructure = (editor: Editor, element: Element) =>
+const isTableStructure = (editor: Editor, element: ElementNode) =>
   [BaseTablePlugin, BaseTableRowPlugin, BaseTableCellPlugin].some((plugin) => {
     const table = editor.plugin(plugin);
 
@@ -88,7 +88,7 @@ const isTableStructure = (editor: Editor, element: Element) =>
 const hostsInlineAI = ({
   editor,
   element,
-}: Readonly<{ editor: Editor; element: Element }>) => {
+}: Readonly<{ editor: Editor; element: ElementNode }>) => {
   const state = resolveOwnerEditor(editor).plugin(AIPlugin).store.get();
 
   if (!state.anchorKey || editor.key(element) !== state.anchorKey) {
@@ -105,7 +105,7 @@ function AIInlinePreview({
   presentation,
 }: {
   children: React.ReactNode;
-  element: Element;
+  element: ElementNode;
   presentation?: readonly BasePluginInput[];
 }) {
   const editor = useEditor();

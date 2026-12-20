@@ -35,8 +35,6 @@ import {
   resolvePageHeaderFooterRoots,
   resolvePageNumberDisplay,
   type PageChromeSectionBreakEntry,
-} from 'platejs/page-chrome';
-import {
   DEFAULT_PAGE_SETTINGS,
   type PageNumberPosition,
   type PageSectionSettings,

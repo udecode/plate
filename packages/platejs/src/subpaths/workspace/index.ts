@@ -145,3 +145,11 @@ export type {
   WorkspaceVersionViewMode,
   WorkspaceVersionGroup,
 } from './version-history';
+
+export * from '../../workspace/blobs';
+export * from '../../workspace/fs';
+export * from '../../workspace/history';
+export * from '../../workspace/local';
+export * from '../../workspace/multibuffer';
+export * from '../../workspace/synced-block';
+export * from '../../workspace/transclusion';

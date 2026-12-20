@@ -3,7 +3,7 @@ title: "History"
 description: "Configure local undo and redo, bind external session history, and route global shortcuts."
 ---
 
-Plate tracks local undo and redo batches by default. Each batch preserves a canonical document change, effects, and selection.
+Plate tracks linear undo and redo by default. Install `HistoryPlugin` to rebase batches across concurrent edits or replay effects such as completed uploads.
 
 Reloading opens a fresh editor with empty local stacks. Application version history and pending proposals have separate lifetimes from local session history.
 
@@ -204,7 +204,7 @@ Use `onMissingParent: "block"` (default) to inspect `missingParents` when a conc
 For atomic undo, redo, and selective revert across multiple workspace documents, use `createWorkspaceUndoManager`:
 
 ```typescript
-import { createWorkspaceUndoManager } from "platejs/workspace/history";
+import { createWorkspaceUndoManager } from "platejs/workspace";
 
 const undoManager = createWorkspaceUndoManager(workspace, {
   ignoredOrigins: ["background-sync"],

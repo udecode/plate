@@ -1,7 +1,9 @@
+import { HtmlPlugin } from 'platejs';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
 const ReadOnlyExample = () => {
   const editor = useCreateEditor({
+    plugins: [HtmlPlugin],
     initialValue: [
       {
         type: 'paragraph',

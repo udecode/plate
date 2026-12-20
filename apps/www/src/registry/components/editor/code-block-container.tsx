@@ -11,7 +11,7 @@ import {
   TriangleAlertIcon,
   WrapTextIcon,
 } from 'lucide-react';
-import { CodeBlockRules, type Element, ElementApi, NodeApi } from 'platejs';
+import { CodeBlockRules, type ElementNode, ElementApi, NodeApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
@@ -343,7 +343,7 @@ function CodeBlockContainerBody({
 
 const canEditCodeBlock = (
   editor: Editor,
-  element: Element,
+  element: ElementNode,
   path?: readonly number[] | null
 ) => {
   if (editor.read.view.isReadOnly()) return false;
@@ -363,7 +363,7 @@ const canEditCodeBlock = (
   });
 };
 
-export function formatJsonCodeBlock(editor: Editor, element: Element) {
+export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
   const blockPath = editor.read.nodes.path(element);
 
   if (!blockPath || !canEditCodeBlock(editor, element, blockPath)) return;
@@ -470,7 +470,7 @@ function CodeBlockCopyButton({
   element,
 }: {
   editor: Editor;
-  element: Element;
+  element: ElementNode;
 }) {
   return (
     <CopyButton
@@ -509,7 +509,7 @@ function CodeBlockCombobox({
 }: {
   canEdit: boolean;
   editor: Editor;
-  element: Element;
+  element: ElementNode;
   languageOptions: readonly CodeBlockLanguageOption[];
   showLanguageLabel: boolean;
 }) {

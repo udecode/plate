@@ -1,5 +1,4 @@
 import {
-  type Ancestor,
   BaseLinkPlugin,
   BaseParagraphPlugin,
   type ContentSlice,
@@ -7,7 +6,7 @@ import {
   type Descendant,
   type Editor,
   editorReads,
-  type Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   PLUGINS,
@@ -26,8 +25,6 @@ import {
   parseDocId,
   parseDocUrl,
   type Workspace,
-} from 'platejs/workspace';
-import {
   extractComponentStateFromRoot,
   type FindUnlinkedMentionsOptions,
   findWorkspaceUnlinkedMentions,
@@ -44,8 +41,6 @@ import {
   type UnlinkedMentionDocument,
   type UnlinkedMentionTarget,
   type VotingTableData,
-} from 'platejs/workspace/synced-block';
-import {
   attachTransclusionPortal,
   createWorkspaceTransclusion,
   detachTransclusionPortal,
@@ -64,7 +59,7 @@ import {
   unwrapTransclusionsInSlice,
   type WorkspaceTransclusionController,
   type WorkspaceTransclusionHost,
-} from 'platejs/workspace/transclusion';
+} from 'platejs/workspace';
 
 export {
   extractTransclusionIdsFromSlice as extractSyncedBlockIdsFromSlice,
@@ -191,7 +186,7 @@ export function unwrapSyncedBlocksInSlice(
 
 export function buildSyncedBlockCopySlice(
   editor: Editor,
-  element: Element
+  element: ElementNode
 ): ContentSlice {
   const childRoots =
     'childRoots' in element && isPlainObject(element.childRoots)
@@ -218,7 +213,7 @@ export function buildSyncedBlockCopySlice(
 export function writeSyncedBlockSlice(
   editor: Editor,
   transfer: Pick<DataTransfer, 'getData' | 'setData'>,
-  element: Element
+  element: ElementNode
 ): void {
   const slice = buildSyncedBlockCopySlice(editor, element);
   const bodyRoot = slice.roots ? Object.values(slice.roots)[0] : undefined;
@@ -244,7 +239,7 @@ export function writeSyncedBlockSlice(
   });
 }
 
-const isTableNode = (node: Ancestor): boolean =>
+const isTableNode = (node: ElementNode): boolean =>
   ElementApi.isElement(node) &&
   (node.type === PLUGINS.table ||
     node.type === PLUGINS.tableCell ||
@@ -1115,7 +1110,7 @@ export type AttachWorkspaceTransclusionResult =
 const findTopLevelBlockById = (
   children: readonly Descendant[],
   blockId: string
-): Readonly<{ index: number; node: Element }> | null => {
+): Readonly<{ index: number; node: ElementNode }> | null => {
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i];
     if (

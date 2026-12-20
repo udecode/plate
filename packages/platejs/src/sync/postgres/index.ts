@@ -1,5 +1,5 @@
 import type { DocumentValue } from '../../core';
-import { SyncServerRoom } from '../server';
+import { SyncServerRoom } from '../server/runtime';
 import type { WireEnvelopeV4 } from '../wire';
 
 const SAFE_SQL_IDENT_RE =

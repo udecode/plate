@@ -3,7 +3,6 @@
 import { cn } from 'cn';
 import { ChevronDown, ChevronRight, ChevronUp, Search, X } from 'lucide-react';
 import {
-  createEditorView,
   NodeApi,
   type Point,
   type Range,
@@ -268,29 +267,40 @@ const revealMatchInDetails = (view: Editor | null | undefined, range: Range) =>
 
 const scrollMatchIntoView = ({
   areas,
+  barEditor,
   editor,
   range,
   scrollMarginTop,
   viewRoot,
 }: {
   areas: EditorRootAreas<Editor>;
+  barEditor: Editor;
   editor: Editor;
   range: Range;
   scrollMarginTop?: number;
   viewRoot: ReturnType<Editor['read']['view']['root']>;
 }) => {
-  const matchRoot = SelectionApi.root(range);
-  const mountedNested =
-    matchRoot && matchRoot !== viewRoot ? areas.nestedView(matchRoot) : null;
-  const revealedInEditor = revealMatchInDetails(editor, range);
-  const revealedInNested = revealMatchInDetails(mountedNested, range);
-  const target =
-    matchRoot === viewRoot
-      ? editor
-      : (mountedNested ??
-        createEditorView(editor, { readOnly: true, root: matchRoot }));
+  const matchRoot = SelectionApi.root(range) ?? 'main';
+  const local = matchRoot === (viewRoot ?? 'main');
+  const presentation = getMountedPresentations(barEditor)?.get(
+    barEditor.plugin(FindBarPlugin).viewStore.get('presentationId')
+  );
+  const target = local
+    ? editor
+    : (Array.from(presentation?.views.keys() ?? []).find(
+        (view) =>
+          (view.read.view.root() ?? 'main') === matchRoot &&
+          view.api.dom.editable()
+      ) ??
+      areas.nestedView(matchRoot) ??
+      editor);
+  // Find ranges without a root belong to the document's main area.
+  const location = { ...range, root: matchRoot };
+  const revealedInEditor = revealMatchInDetails(editor, location);
+  const revealedInNested =
+    target !== editor && revealMatchInDetails(target, location);
   const scrollToMatch = () =>
-    target.api.dom.scrollIntoView(range, {
+    target.api.dom.scrollIntoView(location, {
       block: 'nearest',
       inline: 'nearest',
       ...(scrollMarginTop !== undefined
@@ -966,12 +976,12 @@ function FindRoot({
             ? origin.view
             : editor;
 
+        let matchView: Editor | null = null;
         if (activeMatch) {
           const matchRoot = SelectionApi.root(activeMatch.range);
           const targetRootAttr = matchRoot ?? 'main';
           const localRootAttr =
             editableRef.current?.getAttribute('data-editor-root') ?? 'main';
-          let matchView: Editor | null = null;
           if (targetRootAttr === localRootAttr) {
             matchView = editor.api.dom.editable() ? editor : null;
             focusElement = editableRef.current?.isConnected
@@ -1042,15 +1052,9 @@ function FindRoot({
             if (matchView !== editor) {
               revealMatchInDetails(matchView, activeMatch.range);
             }
-
-            // Leaves the caret on the match, like closing find in a native app.
-            if (!isViewNonWritable(matchView)) {
-              matchView.plugin(BaseFindPlugin).update.select();
-            }
           }
         }
 
-        find.api.search('', { caseSensitive, regexp, wholeWord });
         const resolvedFocusElement =
           focusElement ??
           (focusTarget === editor && editableRef.current?.isConnected
@@ -1061,6 +1065,11 @@ function FindRoot({
         } else if (focusTarget.api.dom.editable()) {
           focusTarget.api.dom.focus();
         }
+        // Focusing a sibling editable can restore its previous native selection.
+        if (matchView && !isViewNonWritable(matchView)) {
+          matchView.plugin(BaseFindPlugin).update.select();
+        }
+        find.api.search('', { caseSensitive, regexp, wholeWord });
       },
       open: (options?: string | FindOpenOptions) => {
         const active = getDeepActiveElement(editableRef.current?.ownerDocument);
@@ -1197,6 +1206,7 @@ function FindRoot({
         closedScrollCleanupRef.current = activeMatch
           ? scrollMatchIntoView({
               areas,
+              barEditor,
               editor,
               range: activeMatch.range,
               viewRoot: editor.read.view.root(),
@@ -1270,6 +1280,7 @@ function FindRoot({
         closedScrollCleanupRef.current = activeMatch
           ? scrollMatchIntoView({
               areas,
+              barEditor,
               editor,
               range: activeMatch.range,
               viewRoot: editor.read.view.root(),
@@ -1659,12 +1670,22 @@ function FindBar({
 
     return scrollMatchIntoView({
       areas,
+      barEditor,
       editor,
       range: activeMatch.range,
       scrollMarginTop: (barRef.current?.offsetHeight || 56) + 12,
       viewRoot,
     });
-  }, [activeMatch, areas, editor, focused, scrollToken, showReplace, viewRoot]);
+  }, [
+    activeMatch,
+    areas,
+    barEditor,
+    editor,
+    focused,
+    scrollToken,
+    showReplace,
+    viewRoot,
+  ]);
 
   // Applies a typed query that the deferred search has not run yet.
   const flush = (nextOptions?: FindOptions) => {

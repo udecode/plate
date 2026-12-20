@@ -28,6 +28,7 @@ import {
   type DocId,
   type DocSummaryInput,
   parseDocId,
+  createWorkspaceBranch,
 } from 'platejs/workspace';
 import {
   type BranchInboxFileEntry,
@@ -35,7 +36,6 @@ import {
   type BranchWriteSetPolicy,
   inspectLockedBlockIntegrity,
 } from 'platejs/workspace/branch-inbox';
-import { createWorkspaceBranch } from 'platejs/workspace/history';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

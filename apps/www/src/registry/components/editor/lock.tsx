@@ -5,7 +5,7 @@ import {
   ElementApi,
   RangeApi,
   SelectionApi,
-  type Element,
+  type ElementNode,
   type Location,
   type NodeKey,
 } from 'platejs';
@@ -82,7 +82,7 @@ const isInheritedSelectionRefusal = (
     const addLowestBlock = (at: Location) => {
       const entry = state.nodes.above({
         at,
-        match: (node): node is Element =>
+        match: (node): node is ElementNode =>
           ElementApi.isElement(node) && state.schema.isBlock(node),
         mode: 'lowest',
       });
@@ -136,7 +136,7 @@ const isInheritedSelectionRefusal = (
       const hasStrictLockedAncestor = Boolean(
         state.nodes.above({
           at: key,
-          match: (node): node is Element => {
+          match: (node): node is ElementNode => {
             if (!ElementApi.isElement(node)) return false;
             const ancestorKey = state.key(node);
 

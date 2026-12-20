@@ -651,7 +651,7 @@ Pets allowed? <field kind="choice" label="Pets allowed" name="pets_allowed" opti
 Word 没有字段元素。Word 导出把每个字段的答案写成文本：选择字段为所选选项的标签，`multiple` 字段为所选选项的标签以逗号连接，没有答案的字段为方括号中的标签。无界面导出直接通过 `BaseFieldPlugin` 的 `formats.docx` mapping 保留答案。
 
 ```tsx
-import { exportDocx } from 'platejs/docx/export';
+import { exportDocx } from 'platejs/docx';
 
 const result = await exportDocx(editor, { projection: 'proposed' });
 const dropped = result.diagnostics.filter(

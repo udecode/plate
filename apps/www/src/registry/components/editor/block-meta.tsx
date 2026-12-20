@@ -1,6 +1,6 @@
 'use client';
 
-import { type Element, NodeApi, type NodeEntry } from 'platejs';
+import { type ElementNode, NodeApi, type NodeEntry } from 'platejs';
 import { BaseDndPlugin } from 'platejs/dnd';
 import {
   copyBlockLink as copyNativeBlockLink,
@@ -31,7 +31,7 @@ const LIST_TYPE_LABELS: Record<string, string> = {
 };
 
 /** A block's type as the block menu names it, such as `Heading 2`. */
-export const formatBlockTypeLabel = (element: Element) => {
+export const formatBlockTypeLabel = (element: ElementNode) => {
   const { level, listType, type } = element;
 
   if (typeof listType === 'string' && LIST_TYPE_LABELS[listType]) {
@@ -111,7 +111,7 @@ const fallbackHashBlockUrl = (blockId: string, win: Window) => {
 };
 
 /** Copies a URL that opens the page at `element`, and toasts the result. */
-export const copyBlockLink = (editor: Editor, element: Element) =>
+export const copyBlockLink = (editor: Editor, element: ElementNode) =>
   copyNativeBlockLink(editor, element, {
     fallbackUrl: fallbackHashBlockUrl,
     onResult: ({ copied }) => {

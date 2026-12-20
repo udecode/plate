@@ -254,7 +254,7 @@ export const createBoardLanding = ({
       }
 
       if (html) {
-        const parsed = editor.api.html.parseSlice(html, {
+        const parsed = editor.api.html?.parseSlice(html, {
           lossPolicy: 'allow',
         });
 

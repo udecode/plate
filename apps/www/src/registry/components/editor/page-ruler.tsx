@@ -1,12 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  ElementApi,
-  type NodeKey,
-  PLUGINS,
-  type Element as EditorElementNode,
-} from 'platejs';
+import { ElementApi, type NodeKey, PLUGINS, type ElementNode } from 'platejs';
 import {
   DEFAULT_PAGE_SETTINGS,
   normalizePageMargins,
@@ -146,7 +141,7 @@ type RulerBarBounds = Readonly<{
   guideBottom: number;
 }>;
 
-const isTableCellNode = (node: unknown): node is EditorElementNode =>
+const isTableCellNode = (node: unknown): node is ElementNode =>
   ElementApi.isElement(node) &&
   (node.type === PLUGINS.tableCell || node.type === 'tableHeaderCell');
 

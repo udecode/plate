@@ -117,7 +117,7 @@ DOCX import 是 detached、browser/client-only operation。完整 plugin target 
 
 ```ts
 import { BaseBoldPlugin, BaseHeadingPlugin } from 'platejs';
-import { importDocx } from 'platejs/docx/import';
+import { importDocx } from 'platejs/docx';
 
 const result = await importDocx(file, {
   plugins: [BaseHeadingPlugin, BaseBoldPlugin],

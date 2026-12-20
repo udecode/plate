@@ -1,7 +1,7 @@
 import { AuthoredPlugin } from '../../authored';
 import {
   type Descendant,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   type Path,
@@ -427,11 +427,11 @@ export const runRead = (
 
   const tryPushBlock = (params: {
     allowData: boolean;
-    collectNode?: Element;
+    collectNode?: ElementNode;
     fullMarkdown: string;
     id: string;
     level?: number;
-    nodeForData?: Element;
+    nodeForData?: ElementNode;
     path: Path;
     revision: string;
     sliceOffset?: number;

@@ -84,7 +84,7 @@ npm install platejs
 ```
 
 ```tsx title="components/editor/import-docx.tsx"
-import { importDocx } from "platejs/docx/import";
+import { importDocx } from "platejs/docx";
 import { createEditor } from "platejs/react";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 
@@ -152,8 +152,8 @@ Word footnotes resolved through the document's `footnotes` relationship import a
 Set `retainSource: true` when the same editor imports, edits, and exports a Word file. A successful import then includes `source`. It is a `DocxSource` when the package passes passive admission for exact reuse or source-aware envelope patching. Otherwise it is `null`, with a `source-unavailable` warning that names the first part admission refused. Keep the source in application state, pass it to `exportDocx`, and dispose it when the document closes or another file replaces it.
 
 ```tsx title="components/editor/docx-roundtrip.tsx" showLineNumbers
-import { exportDocx } from "platejs/docx/export";
-import { importDocx } from "platejs/docx/import";
+import { exportDocx } from "platejs/docx";
+import { importDocx } from "platejs/docx";
 
 const imported = await importDocx(file, {
   getAuthor: (userId) => users[userId],
@@ -192,11 +192,11 @@ Any other part, relationship, duplicate root metadata part, active or unknown na
 
 The importer returns comment format facts without writing app comment storage. Each `DocxComment` can include a rich Plate `body` (including inline `@mention` nodes when `BaseMentionPlugin` is installed), an exact `target.range` that addresses the returned document, Word author and date metadata, a durable ID, a parent ID, resolved state, and `w16cex` `reactions` (`DocxCommentReaction[]`). Import reads all five modern Word comment parts (`word/comments.xml`, `word/commentsExtended.xml`, `word/commentsIds.xml`, `word/commentsExtensible.xml`, and `word/people.xml`), prefers real UTC `w16cex:dateUtc` over Word's local-time `w:date`, resolves multi-paragraph `w14:paraId` reply chains, decodes native Word `mailto:` comment `@mentions`, and snaps point-anchored or reference-only comments inside non-empty text blocks to the enclosing word or character span.
 
-Use `fromDocxComments(editor, result.comments)` from `platejs/docx/import` to map imported Word comments (including `reactions` on `message.data.reactions`) onto an editor that installs `BaseCommentsPlugin`, returning `{ imported, originals, skipped, upserts, users }` ready for `applyRemote({ upserts })`, `toDocxComments`, and `UserDirectoryProvider`:
+Use `fromDocxComments(editor, result.comments)` from `platejs/docx` to map imported Word comments (including `reactions` on `message.data.reactions`) onto an editor that installs `BaseCommentsPlugin`, returning `{ imported, originals, skipped, upserts, users }` ready for `applyRemote({ upserts })`, `toDocxComments`, and `UserDirectoryProvider`:
 
 ```ts
 import { BaseCommentsPlugin } from "platejs/comments";
-import { fromDocxComments, importDocx } from "platejs/docx/import";
+import { fromDocxComments, importDocx } from "platejs/docx";
 
 const imported = await importDocx(file, { plugins: BaseEditorKit });
 if (imported.ok) {
@@ -229,7 +229,7 @@ npm install platejs
 Install `katex@0.16.22` as well when exported documents contain equations. `exportDocx` loads `katex` on demand only when an equation is exported.
 
 ```tsx title="components/editor/export-docx.tsx"
-import { exportDocx } from "platejs/docx/export";
+import { exportDocx } from "platejs/docx";
 import { createEditor } from "platejs/react";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 import { DOCX_EXPORT_STYLES } from "@/components/editor/docx-export";
@@ -263,7 +263,7 @@ On the server or in a worker, pass a stored `EditorDocumentValue` with `plugins`
 
 ```ts title="app/api/export-docx/route.ts"
 import type { EditorDocumentValue } from "platejs";
-import { exportDocx } from "platejs/docx/export";
+import { exportDocx } from "platejs/docx";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 
 export async function exportStoredDocx(document: EditorDocumentValue) {
@@ -385,10 +385,10 @@ When regeneration or patching runs, omitted `comments` means that no comments ar
 
 ### Export comments
 
-Pass comments whose ranges address the editor's stored document, the value `editor.read.value()` returns. Export maps those ranges into accepted or proposed output before compiling. Use `toDocxComments(editor, { getAuthor, originals, projection })` from `platejs/docx/export` to convert live `BaseCommentsPlugin` threads into `DocxComment[]` in stored coordinates:
+Pass comments whose ranges address the editor's stored document, the value `editor.read.value()` returns. Export maps those ranges into accepted or proposed output before compiling. Use `toDocxComments(editor, { getAuthor, originals, projection })` from `platejs/docx` to convert live `BaseCommentsPlugin` threads into `DocxComment[]` in stored coordinates:
 
 ```tsx
-import { exportDocx, toDocxComments } from "platejs/docx/export";
+import { exportDocx, toDocxComments } from "platejs/docx";
 
 const { comments, omittedCount } = toDocxComments(editor, {
   getAuthor: (userId) => ({ name: users[userId]?.name ?? userId }),
@@ -451,9 +451,9 @@ Equations export as Word math built from KaTeX's MathML, with `katex` loaded laz
 
 <ApiReference entrypoint="platejs/docx/paste" runtimeOnly />
 
-<ApiReference entrypoint="platejs/docx/import" runtimeOnly />
+<ApiReference entrypoint="platejs/docx" runtimeOnly />
 
-<ApiReference entrypoint="platejs/docx/export" runtimeOnly />
+<ApiReference entrypoint="platejs/docx" runtimeOnly />
 
 ### Import defaults and `DocxSource`
 

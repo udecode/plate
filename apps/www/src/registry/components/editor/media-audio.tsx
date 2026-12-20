@@ -1,6 +1,6 @@
 'use client';
 
-import { AudioPlugin } from 'platejs/media/react';
+import { AudioPlugin } from 'platejs/media';
 import {
   type EditorElementProps,
   EditorElement,

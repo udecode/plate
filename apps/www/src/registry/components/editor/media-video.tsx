@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { useIsLocked } from 'platejs/lock/react';
-import { VideoPlugin } from 'platejs/media/react';
+import { VideoPlugin } from 'platejs/media';
 import {
   EditorElement,
   useEditor,

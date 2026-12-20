@@ -211,7 +211,7 @@ const editor = createEditor({
     <APIItem name="at" type="Location | NodeSelection" optional>
       目标位置或节点选区；默认使用当前选区。
     </APIItem>
-    <APIItem name="match" type="(node: Element, path: Path) => boolean" optional>
+    <APIItem name="match" type="(node: ElementNode, path: Path) => boolean" optional>
       用于进一步筛选目标块的谓词。
     </APIItem>
     <APIItem name="mode" type="'all' | 'highest' | 'lowest'" optional>

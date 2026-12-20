@@ -1,6 +1,6 @@
 import {
   ElementApi,
-  type Descendant as Node,
+  type Descendant,
   type Path,
   PathApi,
   type Range,
@@ -79,13 +79,13 @@ export type InkClipboardPayload = Readonly<{
 }>;
 
 const collectLeafInkNodes = (
-  nodes: readonly Node[],
+  nodes: readonly Descendant[],
   schema: InkClipboardSchema,
   requireId: boolean
 ): Array<Readonly<{ id?: string; text: string; voids?: string }>> => {
   const out: Array<Readonly<{ id?: string; text: string; voids?: string }>> =
     [];
-  const walk = (list: readonly Node[]) => {
+  const walk = (list: readonly Descendant[]) => {
     for (const node of list) {
       if (!ElementApi.isElement(node)) continue;
       if (isLeafInkBlock(schema, node)) {
@@ -109,7 +109,7 @@ const collectLeafInkNodes = (
 };
 
 export const collectLowestInkBlocks = (
-  nodes: readonly Node[],
+  nodes: readonly Descendant[],
   schema: InkClipboardSchema
 ): InkClipboardBlockRef[] =>
   collectLeafInkNodes(nodes, schema, true) as InkClipboardBlockRef[];
@@ -285,9 +285,9 @@ type InkClipboardStateLike = Readonly<{
   nodes: Readonly<{
     blocks: (
       options: Readonly<{ at: Range; mode: 'lowest' }>
-    ) => ReadonlyArray<readonly [Node, Path]>;
-    byId?: (id: string) => Readonly<{ node: Node }> | null | undefined;
-    get: (at: Path) => readonly [Node, Path] | undefined;
+    ) => ReadonlyArray<readonly [Descendant, Path]>;
+    byId?: (id: string) => Readonly<{ node: Descendant }> | null | undefined;
+    get: (at: Path) => readonly [Descendant, Path] | undefined;
   }>;
   schema: InkClipboardSchema;
   selection: () => unknown;
@@ -295,7 +295,7 @@ type InkClipboardStateLike = Readonly<{
 
 export const collectSelectedInkBlocks = (
   state: InkClipboardStateLike,
-  sliceContent: readonly Node[],
+  sliceContent: readonly Descendant[],
   explicitAt?: unknown
 ): InkSelectedClipboardBlock[] => {
   const at = explicitAt ?? state.selection();
@@ -307,7 +307,7 @@ export const collectSelectedInkBlocks = (
       sourceVoids?: string;
     }>
   >();
-  const rangedNodes: Node[] = [];
+  const rangedNodes: Descendant[] = [];
 
   if (at && RangeApi.isRange(at)) {
     const [edgeStart, edgeEnd] = RangeApi.edges(at);

@@ -473,7 +473,7 @@ export type WorkspaceEditorShellProps<
   onEvictSyncToken?: () => void;
   onRegisterEditor?: (editor: Editor) => (() => void) | void;
   onScopedDocumentEffect?: (documentId: string) => (() => void) | void;
-  renderUnknownElement?: RenderUnknownElementRenderer;
+  unknownWidget?: RenderUnknownElementRenderer;
   renderWrapper?: (
     args: Readonly<{
       children: ReactNode;
@@ -1059,12 +1059,12 @@ export function WorkspacePlaceholderPlate({
   children,
   editorId = WORKSPACE_LOADING_EDITOR_ID,
   editorOptions,
-  renderUnknownElement,
+  unknownWidget,
 }: Readonly<{
   children?: ReactNode;
   editorId?: string;
   editorOptions?: CreateEditorOptions;
-  renderUnknownElement?: RenderUnknownElementRenderer;
+  unknownWidget?: RenderUnknownElementRenderer;
 }>): ReactElement {
   const editor = useCreateEditor({
     id: editorId,
@@ -1077,7 +1077,7 @@ export function WorkspacePlaceholderPlate({
     {
       editor,
       readOnly: true,
-      ...(renderUnknownElement ? { renderUnknownElement } : {}),
+      ...(unknownWidget ? { unknownWidget } : {}),
     },
     children
   );
@@ -1090,7 +1090,7 @@ export function WorkspaceReadOnlyPlate({
   editorOptions,
   initialValue,
   plugins,
-  renderUnknownElement,
+  unknownWidget,
   value,
 }: Readonly<{
   children?: ReactNode;
@@ -1099,7 +1099,7 @@ export function WorkspaceReadOnlyPlate({
   editorOptions?: CreateEditorOptions;
   initialValue?: CreateEditorOptions['initialValue'];
   plugins?: CreateEditorOptions['plugins'];
-  renderUnknownElement?: RenderUnknownElementRenderer;
+  unknownWidget?: RenderUnknownElementRenderer;
   value?: CreateEditorOptions['value'];
 }>): ReactElement {
   const mergedOptions: CreateEditorOptions = {
@@ -1116,7 +1116,7 @@ export function WorkspaceReadOnlyPlate({
     {
       editor,
       readOnly: true,
-      ...(renderUnknownElement ? { renderUnknownElement } : {}),
+      ...(unknownWidget ? { unknownWidget } : {}),
     },
     children
   );
@@ -1294,7 +1294,7 @@ function MountedWorkspaceEditorShell<TSnapshot, TResult>({
   onEvictSyncToken,
   onRegisterEditor,
   onScopedDocumentEffect,
-  renderUnknownElement,
+  unknownWidget,
   renderWrapper,
   roomEvents,
   setAuthoredIntent,
@@ -1350,7 +1350,7 @@ function MountedWorkspaceEditorShell<TSnapshot, TResult>({
       editor,
       onValueChange: session.onValueChange,
       readOnly: session.effectiveReadOnly,
-      ...(renderUnknownElement ? { renderUnknownElement } : {}),
+      ...(unknownWidget ? { unknownWidget } : {}),
     },
     history
       ? React.createElement(WorkspaceHistoryBridge, {

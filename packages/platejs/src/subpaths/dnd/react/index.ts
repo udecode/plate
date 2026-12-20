@@ -29,7 +29,6 @@ import {
   useOptionalEditor,
   useViewStore,
 } from '../../react';
-import { fileDragSlots } from '../../react/file-drag';
 
 /** The side of the editor pane an external drag can drop on. */
 export type ExternalDropEdge = 'left' | 'right';
@@ -269,7 +268,6 @@ const createInitialDndViewState = (): DndViewState => ({
 
 const ReactDndBase = BaseDndPlugin.extend({
   initialViewState: createInitialDndViewState,
-  slots: fileDragSlots,
   on: {
     dragLeave: ({ editor, event }: any) => {
       const root = editor.api?.dom?.editable?.() ?? editor.api?.dom?.root?.();

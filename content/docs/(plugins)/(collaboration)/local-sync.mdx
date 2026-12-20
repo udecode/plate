@@ -13,7 +13,7 @@ docs:
 
 <ComponentPreview name="local-sync-demo" caption="Edit offline on either device, click Sync via E2EE relay to send signed ciphertext envelopes with zero plaintext on the relay, resolve the cold-merge conflict, and rotate the key epoch." />
 
-Use `platejs/sync/local` to persist Plate documents locally across reloads and offline sessions, merge diverged offline copies deterministically, and optionally encrypt every oplog chunk end-to-end before it touches a zero-knowledge relay.
+Use `platejs/sync` to persist Plate documents locally across reloads and offline sessions, merge diverged offline copies deterministically, and optionally encrypt every oplog chunk end-to-end before it touches a zero-knowledge relay.
 
 Use [Sync](/docs/sync) for online-first authoritative WebSocket rooms, or [Workspace](/docs/workspace) to manage a multi-document graph and Shape partial sync.
 
@@ -23,7 +23,7 @@ Use [Sync](/docs/sync) for online-first authoritative WebSocket rooms, or [Works
 - **Hydration safety:** `LocalSyncPlugin` keeps the editor read-only while `status().phase === 'hydrating'` so early writes never collide with persisted snapshots.
 - **Causal oplog and four-mode export:** Track Lamport peer coordinates (`OpId`, `Frontiers`, `VersionVector`), export `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` payloads, and compact history on demand or after `compactAfterOps`.
 - **Cold three-way merge:** Import diverged offline batches (`importBatch`) with `'auto'` or `'keep-conflicts'` policies and resolve explicit branch conflicts via `resolveConflicts`.
-- **WebCrypto causal group E2EE and blind relay:** Encrypt oplog and blob envelopes with Ed25519 + X25519 + HKDF-SHA256 + AES-256-GCM over a BeeKEM `O(log N)` ratchet-tree `KeyEpochRecord` DAG (`createGenesisKeyEpoch`, `rotateKeyEpoch`, `verifyKeyEpochGraph`), merge concurrent offline admin rotations deterministically, and forward signed ciphertext through `createBlindRelay` or `blindRelayRoom` (`platejs/sync/cloudflare`) without giving the server decryption keys.
+- **WebCrypto causal group E2EE and blind relay:** Encrypt oplog and blob envelopes with Ed25519 + X25519 + HKDF-SHA256 + AES-256-GCM over a BeeKEM `O(log N)` ratchet-tree `KeyEpochRecord` DAG (`createGenesisKeyEpoch`, `rotateKeyEpoch`, `verifyKeyEpochGraph`), merge concurrent offline admin rotations deterministically, and forward signed ciphertext through `createBlindRelay` or `blindRelayRoom` (`platejs/sync/server`) without giving the server decryption keys.
 - **Signed provenance, offline capabilities, and audit chains:** Sign oplog commits with W3C `did:key` Ed25519 keys (`generateSigningIdentity`, `didKeyOf`) and C2PA-shaped `CommitProvenance` claims (`human`, `agent`, `tool`, `system`), verify attenuated `CapabilityToken` chains and causal `revokedCutoff` revocations offline during `importBatch`, and export Ed25519-sealed `OplogAuditChain` digests (`exportAuditChain`, `verifyOplogAuditChain`).
 
 ## Quickstart
@@ -45,7 +45,7 @@ import { createEditor } from "platejs";
 import {
   indexedDbStorageAdapter,
   LocalSyncPlugin,
-} from "platejs/sync/local";
+} from "platejs/sync";
 
 const storage = indexedDbStorageAdapter({ dbName: "my-notes" });
 
@@ -128,7 +128,7 @@ import {
   LocalSyncPlugin,
   loopbackBlindRelayTransport,
   memoryStorageAdapter,
-} from "platejs/sync/local";
+} from "platejs/sync";
 
 const device = await generateDeviceIdentity();
 const genesis = await createGenesisKeyEpoch({
@@ -173,7 +173,7 @@ Key E2EE and relay contracts:
 
 - **Non-extractable keys by default:** `generateDeviceIdentity()` creates non-extractable `CryptoKey` objects safe for IndexedDB structured clone. Pass `{ extractable: true }` only when exporting a backup via `exportDeviceIdentity`.
 - **Causal `O(log N)` key rotation and concurrent merge:** Admins rotate or merge keys with `rotateKeyEpoch({ adminIdentity, previousEpochs, addMembers?, revokeDeviceIds?, revokedCutoff? })` and apply the new record with `await editor.api.localSync.rotateEpoch(next.epochRecord)` or converge concurrent heads with `await editor.api.localSync.mergeEpochs()`. Revoked devices cannot unwrap subsequent epoch keys even if they created genesis.
-- **Zero-knowledge relay verification:** `createBlindRelay()` (and `blindRelayRoom` / `BlindRelayRoomHost` in `platejs/sync/cloudflare`) verifies the signed causal epoch DAG, Merkle `treeHash`, writer roles, and Ed25519 envelope signatures while rejecting stale writes past `maxStaleEpochLag` (default `0`) and writes targeting a revoked member without holding decryption keys.
+- **Zero-knowledge relay verification:** `createBlindRelay()` (and `blindRelayRoom` / `BlindRelayRoomHost` in `platejs/sync/server`) verifies the signed causal epoch DAG, Merkle `treeHash`, writer roles, and Ed25519 envelope signatures while rejecting stale writes past `maxStaleEpochLag` (default `0`) and writes targeting a revoked member without holding decryption keys.
 - **Lagging-writer audit metadata:** `editor.api.localSync.laggingWriters()` surfaces verified envelopes authored under older epochs alongside `status().needsEpochMerge` and `status().headEpochIds`.
 - **Unreadable envelopes:** Envelopes encrypted under an epoch this device cannot unwrap are preserved in `editor.api.localSync.unreadable()` instead of crashing hydration.
 
@@ -189,7 +189,7 @@ import {
   LocalSyncPlugin,
   memoryStorageAdapter,
   verifyOplogAuditChain,
-} from "platejs/sync/local";
+} from "platejs/sync";
 
 const owner = await generateSigningIdentity();
 const agent = await generateSigningIdentity();
@@ -260,16 +260,16 @@ Enable `e2ee.useShreddableDek: true` (with an optional `e2ee.retentionBucket`) t
 
 ## P2P RBSR mesh sync and multi-region room federation
 
-Use `platejs/sync/mesh` to reconcile local oplogs, blobs, E2EE epochs/envelopes, and multi-region `SyncServer` rooms over WebRTC `RTCDataChannel`, LAN, or BLE links without a central relay.
+Use `platejs/sync` to reconcile local oplogs, blobs, E2EE epochs/envelopes, and multi-region `SyncServer` rooms over WebRTC `RTCDataChannel`, LAN, or BLE links without a central relay.
 
 ```ts title="p2p-mesh-sync.ts"
-import { memoryStorageAdapter } from "platejs/sync/local";
+import { memoryStorageAdapter } from "platejs/sync";
 import {
   createOplogMeshSource,
   dataChannelMeshTransport,
   MESH_FRAME_LIMITS,
   syncMeshPeer,
-} from "platejs/sync/mesh";
+} from "platejs/sync";
 
 const source = createOplogMeshSource(oplog, {
   blobs: blobStore,
@@ -292,7 +292,7 @@ const stats = await syncMeshPeer(source, transport, {
 
 - **Negentropy V1 RBSR and bounded framing:** `syncMeshPeer` runs additive `mod 2^256` Range-Based Set Reconciliation over reliable, ordered `MeshTransport` links down to 244-byte BLE GATT MTUs (`MESH_FRAME_LIMITS`: `min: 200`, `ble: 244`, `webrtc: 16_384`, `lan: 65_536`).
 - **Metadata-before-payload gating and resumable transfers:** Peers authenticate with a challenge-bound `CapabilityInvocation` handshake, reconcile legal holds, capabilities, revocations, key epochs, and erasure certificates before data entries, skip erased or revoked payloads before reading bytes, and resume interrupted payload streams from peer-bound staging that purges immediately on SHA-256 mismatch or erasure.
-- **Multi-region `SyncServer` peering:** Use `createRoomFederationPeer` (`platejs/sync/mesh`) to peer regional `SyncServer` rooms over `MeshTransport` while keeping transactional outbox triggers origin-only, enforcing causal revocation cutoffs across partitions, and preserving WORM legal holds.
+- **Multi-region `SyncServer` peering:** Use `createRoomFederationPeer` (`platejs/sync`) to peer regional `SyncServer` rooms over `MeshTransport` while keeping transactional outbox triggers origin-only, enforcing causal revocation cutoffs across partitions, and preserving WORM legal holds.
 
 ## Sovereign E2EE Vault, Pairing & Recovery
 

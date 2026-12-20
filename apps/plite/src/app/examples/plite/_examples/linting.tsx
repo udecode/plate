@@ -1,6 +1,6 @@
 import { cva } from 'class-variance-authority';
 import {
-  type Ancestor,
+  type ElementNode,
   type EditorSnapshot,
   NodeApi,
   type Path,
@@ -79,7 +79,7 @@ const collectLintIssues = (
     includeServerDiagnostics?: boolean;
   } = {}
 ): LintIssueMatch[] => {
-  const root = { children } as Ancestor;
+  const root = { children } as ElementNode;
   const issues: LintIssueMatch[] = [];
 
   for (const [node, path] of NodeApi.nodes(root)) {

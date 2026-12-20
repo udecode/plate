@@ -109,7 +109,7 @@ const output = serializeHtml(result.document, {
 });
 ```
 
-The server parser shares the same `parse5` tree as `platejs/html/parse5` and the same CSS inlining, safety, and limit policy as `platejs/html`.
+The server parser uses `parse5` with the same CSS inlining, safety, and limits as `platejs/html`.
 The server adapter does not install ambient DOM globals, execute scripts, or
 load resources.
 
@@ -120,7 +120,7 @@ target in `options`; do not pass an editor.
 
 ```ts
 import { BaseBoldPlugin, BaseHeadingPlugin } from 'platejs';
-import { importDocx } from 'platejs/docx/import';
+import { importDocx } from 'platejs/docx';
 
 const result = await importDocx(file, {
   plugins: [BaseHeadingPlugin, BaseBoldPlugin],
@@ -141,7 +141,7 @@ is not implied by the headless editor runtime.
 | Node Markdown | `platejs/markdown` | Parse and serialize Markdown. |
 | Node HTML conversion | `platejs/html/server` | Parse and serialize complete HTML documents. |
 | Browser HTML conversion | `platejs/html` | Parse and serialize detached Plate documents in a browser. |
-| Browser strict HTML conversion | `platejs/html/parse5` | Parse HTML in browsers with `parse5` diagnostics and UTF-16 source locations. |
+| Browser strict HTML conversion | `platejs/html/server` | Parse HTML in browsers with `parse5` diagnostics and UTF-16 source locations. |
 | Static rendering | `platejs/static` | Render server-safe static components. |
 | React editor | `platejs/react`, feature `/react` paths | Mounted editing UI and hooks. |
 

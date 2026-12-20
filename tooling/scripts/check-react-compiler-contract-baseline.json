@@ -71,7 +71,6 @@
       "mode === 'web' ? compiled.web.html : compiled.email.html"
     ],
     "apps/www/src/registry/components/editor/export-toolbar-button.tsx": [
-      "await import('platejs/docx/export');",
       "try {"
     ],
     "apps/www/src/registry/components/editor/field.tsx": [
@@ -85,7 +84,6 @@
     "apps/www/src/registry/components/editor/format-blocks.tsx": ["count > 0"],
     "apps/www/src/registry/components/editor/gitsync.tsx": ["try {"],
     "apps/www/src/registry/components/editor/import-toolbar-button.tsx": [
-      "await import('platejs/docx/import');",
       "try {",
       "try {"
     ],

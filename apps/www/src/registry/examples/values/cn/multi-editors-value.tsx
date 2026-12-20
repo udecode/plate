@@ -1,7 +1,7 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from '@platejs/test';
-import type { Element, Value } from 'platejs';
+import type { ElementNode, Value } from 'platejs';
 
 jsx;
 
@@ -9,7 +9,7 @@ export const createMultiEditorsValue = () => {
   const multiEditors: Value[] = [];
 
   for (let h = 0; h < 300; h++) {
-    const multiEditor: Element[] = [];
+    const multiEditor: ElementNode[] = [];
     multiEditor.push(<hheading level={1}>这是一个示例标题文本。</hheading>);
 
     for (let p = 0; p < 2; p++) {

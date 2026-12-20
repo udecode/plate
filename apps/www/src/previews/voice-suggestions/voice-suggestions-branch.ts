@@ -1,10 +1,10 @@
 import { ElementApi, NodeApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import type { DocId } from 'platejs/workspace';
 import type {
+  DocId,
   WorkspaceBranch,
   WorkspaceBranchMergeResult,
-} from 'platejs/workspace/history';
+} from 'platejs/workspace';
 
 import {
   type VoiceClauseAction,

@@ -1,6 +1,7 @@
-import { definePlugin, property, schema, target } from 'platejs';
+import { HtmlPlugin, definePlugin, property, schema, target } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderElementProps,
   type RenderLeafProps,
@@ -60,7 +61,7 @@ const SyncedBlocksExample = () => {
   const sharedBodyRoot = 'synced-block:shared:body';
   const separateBodyRoot = 'synced-block:separate:body';
   const editor = useCreateEditor({
-    plugins: [history(), syncedBlocks()],
+    plugins: [HtmlPlugin, history(), syncedBlocks()],
     initialValue: {
       children: [
         paragraph('p1'),
@@ -90,8 +91,7 @@ const SyncedBlocksExample = () => {
       <EditorContent
         aria-label="Synced blocks editor"
         placeholder="Write around synced blocks..."
-        renderElement={renderElement}
-        renderLeaf={renderLeaf}
+        stages={[registryWidgetAdapter({ renderElement, renderLeaf })]}
       />
     </EditorRoot>
   );

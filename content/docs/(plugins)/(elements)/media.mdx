@@ -118,7 +118,7 @@ npm install platejs
 Include the media plugins in your Plate plugins array when creating the editor.
 
 ```tsx
-import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media/react';
+import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -138,7 +138,7 @@ const editor = createEditor({
 Configure the media plugins with custom renderers.
 
 ```tsx
-import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media/react';
+import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media';
 import { createEditor } from 'platejs/react';
 import { AudioElement } from '@/components/editor/media-audio';
 import { FileElement } from '@/components/editor/media-file';
@@ -173,7 +173,7 @@ For local file uploads, add `UploadPlugin` separately as shown in
 
 ```tsx
 import { ImageRules, MediaEmbedRules } from 'platejs/media';
-import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media/react';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
 import { createEditor } from 'platejs/react';
 import { MediaEmbedElement } from '@/components/editor/media-embed';
 import { ImageElement } from '@/components/editor/media-image';
@@ -223,7 +223,7 @@ node type, or content root.
 Configure only the media plugin and its renderer:
 
 ```tsx
-import { ImagePlugin } from 'platejs/media/react';
+import { ImagePlugin } from 'platejs/media';
 import { ImageElement } from '@/components/editor/media-image';
 
 export const MediaKit = [
@@ -321,7 +321,7 @@ paragraph; the media asset keeps its identity.
 - `crop`: Non-destructive `{ top, right, bottom, left }` inset percentages (`0` to `< 100`, with `top + bottom < 100` and `left + right < 100`). The source `url` stays unchanged, so crops remain reversible across undo/redo and re-editable later.
 
 ```tsx
-import { ImagePlugin } from 'platejs/media/react';
+import { ImagePlugin } from 'platejs/media';
 
 editor.plugin(ImagePlugin).update.insert({
   crop: { bottom: 15, left: 10, right: 10, top: 5 },
@@ -605,7 +605,7 @@ file in a new tab for the other media.
 <ComponentSource name="media-url-dialog" />
 
 For resizable media, compose the direct `Resizable` and `ResizeHandle`
-components from [`platejs/resizable/react`](/docs/api/utils#resizable). The media renderer
+components from [`platejs/react`](/docs/api/utils#resizable). The media renderer
 commits the final width through its scoped plugin update.
 
 ## Utilities

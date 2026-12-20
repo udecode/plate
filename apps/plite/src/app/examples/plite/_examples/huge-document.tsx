@@ -8,6 +8,7 @@ import {
 import type { Editor, Value } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   createEditor as createReactEditor,
   EditorContent,
   type RenderElementProps,
@@ -343,7 +344,7 @@ const HugeDocumentExample = () => {
           id="huge-document-editor"
           placeholder="Enter some text…"
           ref={editableRef}
-          renderElement={Element}
+          stages={[registryWidgetAdapter({ renderElement: Element })]}
           spellCheck
           style={editableStyle}
           virtualized={

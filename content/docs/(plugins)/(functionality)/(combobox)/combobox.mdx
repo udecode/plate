@@ -177,7 +177,7 @@ const editor = createEditor({
 
 ### useCombobox
 
-Connects a popup to one editor. Import it from `platejs/combobox/react` and call it inside an `afterEditable` slot component.
+Connects a popup to one editor. Import it from `platejs/react` and call it inside an `afterEditable` slot component.
 
 While a typed trigger's query is open, the editor reports itself as a combobox. It gets `role="combobox"`, `aria-haspopup="listbox"`, `aria-autocomplete="list"`, `aria-expanded`, and a fallback `aria-label` when the editor has no accessible name, and drops `aria-multiline`. It restores its own attributes when the query closes.
 

@@ -53,7 +53,7 @@ import {
   BaseListPlugin,
   BaseParagraphPlugin,
   editorCommands,
-  type Element as EditorElement,
+  type ElementNode,
   ElementApi,
   type Path,
   PathApi,
@@ -148,7 +148,7 @@ export type SlashMenuItem = {
    * The block an `onClick` insert places later, such as media a URL dialog
    * asks for. The menu dry-runs it to disable the item.
    */
-  block?: (editor: Editor) => EditorElement | undefined;
+  block?: (editor: Editor) => ElementNode | undefined;
   /** Optional dry-run probe for parameterized `onRun` items. */
   canRun?: (editor: Editor, tx: CanTransaction) => boolean | void;
   description?: string;
@@ -312,7 +312,7 @@ const readLocalRasterImage = (
 const mediaUrlBlock = (
   editor: Editor,
   plugin: MediaUrlTarget
-): EditorElement => ({
+): ElementNode => ({
   children: [{ text: '' }],
   type: editor.plugin(plugin).schema.type,
   url: 'https://platejs.org/',
@@ -1703,7 +1703,7 @@ const SLASH_RUN_REFUSED = new Error('slash-run-refused');
 
 const isBlockEmptyAfterDelete = (
   editor: Editor,
-  block: EditorElement,
+  block: ElementNode,
   blockPath: Path,
   matchRange?: Range | null
 ) => {

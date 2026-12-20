@@ -18,7 +18,7 @@ import {
 } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
-import type { ImportedDocxComments } from 'platejs/docx/import';
+import type { ImportedDocxComments } from 'platejs/docx';
 import { parseHtml } from 'platejs/html';
 import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
 import {
@@ -43,6 +43,8 @@ import {
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
+
+const loadDocx = () => import('platejs/docx');
 
 type ImportFormat = 'docx' | 'html' | 'markdown';
 type ImportMode = 'insert' | 'replace';
@@ -523,8 +525,7 @@ function useDocumentImportController({
   };
 
   const importWord = async (file: File, importMode: ImportMode) => {
-    const { fromDocxComments, importDocx } =
-      await import('platejs/docx/import');
+    const { fromDocxComments, importDocx } = await loadDocx();
 
     if (!mountedRef.current || latestRef.current.cannotEdit) return false;
     const latest = latestRef.current;

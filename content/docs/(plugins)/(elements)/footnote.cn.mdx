@@ -247,7 +247,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
-| `return` | `NodeEntry<Element> \| undefined` | 规范定义条目，若无匹配项则返回 `undefined`。 |
+| `return` | `NodeEntry<ElementNode> \| undefined` | 规范定义条目，若无匹配项则返回 `undefined`。 |
 
 ### `editor.read.footnote.definitions`
 
@@ -263,7 +263,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
-| `return` | `NodeEntry<Element>[]` | 按文档顺序排列的定义条目。 |
+| `return` | `NodeEntry<ElementNode>[]` | 按文档顺序排列的定义条目。 |
 
 ### `editor.read.footnote.references`
 
@@ -279,7 +279,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
-| `return` | `NodeEntry<Element>[]` | 按文档顺序排列的引用条目。 |
+| `return` | `NodeEntry<ElementNode>[]` | 按文档顺序排列的引用条目。 |
 
 ### `editor.read.footnote.refs`
 

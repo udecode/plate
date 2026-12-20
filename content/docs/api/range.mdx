@@ -109,7 +109,7 @@ const covers = !editor.read.ranges.isEmpty(range);
 
 ## Point
 
-A `Point` identifies a position inside a `Text` leaf: `{ path: Path; offset: number; root?: string }`.
+A `Point` identifies a position inside a `TextNode` leaf: `{ path: Path; offset: number; root?: string }`.
 
 - `PointApi.compare(point, another)` returns `-1 | 0 | 1`.
 - `PointApi.isAfter(point, another)`, `PointApi.isBefore(point, another)`, `PointApi.equals(point, another)`, and `PointApi.isPoint(value)` inspect point order and shape.

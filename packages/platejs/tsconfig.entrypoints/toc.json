@@ -28,6 +28,9 @@
     },
     {
       "path": "./view.json"
+    },
+    {
+      "path": "./workspace-skeleton.json"
     }
   ]
 }

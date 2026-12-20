@@ -1,5 +1,5 @@
 import { AuthoredPlugin } from '../../authored';
-import type { Editor, ElementNode as Element, Range } from '../../core';
+import type { Editor, ElementNode, Range } from '../../core';
 import {
   createAIEditorView as createEditorView,
   createAuthoredEditorView,
@@ -96,7 +96,7 @@ export type EditorAgentRuntimeContext = Readonly<{
     tool?: string
   ) => void;
   rawEditor: Editor;
-  readBlockRevision: (node: Element, blockId: string) => string;
+  readBlockRevision: (node: ElementNode, blockId: string) => string;
   readCurrentRevision: () => string;
   recordProviders?: readonly AIContextRecordProvider[];
   renderInkImages?: InkImageRenderer;
@@ -145,7 +145,7 @@ export const createEditorAgentContext = (
   const ephemeral = Boolean(runtimeConfig?.ephemeral);
   const blockAdapters = options.blocks;
   const { allowRemoteMediaUrl, recordProviders } = options;
-  const readBlockRevision = (node: Element, blockId: string): string =>
+  const readBlockRevision = (node: ElementNode, blockId: string): string =>
     getBlockRevision(editor, node, blockId, blockAdapters);
   const tools = buildEditorToolDefinitions({
     access,

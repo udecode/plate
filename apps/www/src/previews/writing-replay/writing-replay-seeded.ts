@@ -1,4 +1,4 @@
-import type { Element, Value } from 'platejs';
+import type { ElementNode, Value } from 'platejs';
 
 import type {
   AuthorshipOrigin,
@@ -38,7 +38,7 @@ const makeEssayValue = (blocks: {
   p3?: string;
   p4?: string;
 }): Value => {
-  const nodes: Element[] = [
+  const nodes: ElementNode[] = [
     {
       children: [{ text: blocks.h1 }],
       id: 'replay-h1',

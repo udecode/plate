@@ -1,7 +1,7 @@
 import {
   type Descendant,
   type Editor,
-  type Element,
+  type ElementNode,
   ElementApi,
   HistoryPlugin,
   NodeApi,
@@ -208,10 +208,10 @@ export const resolveBlackoutTargets = (
 
 const isInsideVoidDescendant = (
   editor: Editor,
-  rootNode: Element,
+  rootNode: ElementNode,
   relativePath: Path
 ): boolean => {
-  let current: Element = rootNode;
+  let current: ElementNode = rootNode;
 
   for (let i = 0; i < relativePath.length - 1; i += 1) {
     const child = current.children[relativePath[i]];
@@ -227,7 +227,7 @@ const isInsideVoidDescendant = (
 
 const resolveInkOffsetToPoint = (
   editor: Editor,
-  node: Element,
+  node: ElementNode,
   blockPath: Path,
   charOffset: number,
   affinity: 'end' | 'start' = 'start'

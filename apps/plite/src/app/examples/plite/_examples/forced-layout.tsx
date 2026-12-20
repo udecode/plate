@@ -1,6 +1,7 @@
 import { defineEditorSchema, schema } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderElementProps,
   EditorRoot,
@@ -66,7 +67,11 @@ const ForcedLayoutExample = () => {
   });
   return (
     <EditorRoot editor={editor}>
-      <EditorContent autoFocus renderElement={renderElement} spellCheck />
+      <EditorContent
+        autoFocus
+        stages={[registryWidgetAdapter({ renderElement })]}
+        spellCheck
+      />
     </EditorRoot>
   );
 };

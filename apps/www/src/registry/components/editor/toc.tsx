@@ -4,7 +4,6 @@ import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { ChevronRight, Maximize2 } from 'lucide-react';
 import { ElementApi } from 'platejs';
-import type { FoldController, FoldRegionInfo } from 'platejs/outline';
 import {
   type EditorElementProps,
   EditorElement,
@@ -14,7 +13,12 @@ import {
   useEditorScrollElement,
   useEditorSelector,
 } from 'platejs/react';
-import { BaseTocPlugin, type Heading } from 'platejs/toc';
+import {
+  type FoldController,
+  type FoldRegionInfo,
+  BaseTocPlugin,
+  type Heading,
+} from 'platejs/toc';
 import {
   navigateToTocHeading,
   TocHoistLensView,

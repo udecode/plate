@@ -83,7 +83,7 @@ export function getImageUrl(element: ImageElement) {
 
 Use `ElementOf<typeof Plugin>` for one descriptor-owned element shape, or
 `ElementOf<typeof Plugin, 'typeName'>` to pick one element type from a
-multi-element schema (`ElementOf<Element, 'typeName'>` resolves to `never` for
+multi-element schema (`ElementOf<ElementNode, 'typeName'>` resolves to `never` for
 an open untyped element). For the complete installed document vocabulary, import
 the generated `Value` and `Document` types emitted from your authored plugin
 module; `@plate/editor-plugins` does not install generated files. Follow
@@ -143,7 +143,7 @@ export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
 
 ## Resizable
 
-`platejs/resizable/react` exports headless `Resizable` and `ResizeHandle` components (`ResizeDirection`, `ResizeLength`, `ResizeEvent`) with pointer, touch, keyboard, RTL, and ARIA slider support. Pass `align`, `minWidth`, `maxWidth`, `width`, and `onResizeEnd` to `Resizable`, and render `<ResizeHandle direction="left" | "right" />` inside it. See [Resize Handle](/docs/components/resize-handle) for styled registry wrappers.
+`platejs/react` exports headless `Resizable` and `ResizeHandle` components (`ResizeDirection`, `ResizeLength`, `ResizeEvent`) with pointer, touch, keyboard, RTL, and ARIA slider support. Pass `align`, `minWidth`, `maxWidth`, `width`, and `onResizeEnd` to `Resizable`, and render `<ResizeHandle direction="left" | "right" />` inside it. See [Resize Handle](/docs/components/resize-handle) for styled registry wrappers.
 
 ## Debug value scrubbing
 
@@ -153,7 +153,7 @@ export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
 
 <ApiReference entrypoint="platejs" symbols={['isDefined', 'isUrl', 'nanoid', 'canonicalJsonString', 'setDebugValueScrubber', 'IS_APPLE', 'getLinkHref', 'transformTextCapitalization', 'DebugPlugin', 'SingleBlockPlugin', 'SingleLinePlugin', 'TrailingBlockPlugin']} />
 
-<ApiReference entrypoint="platejs/resizable/react" runtimeOnly />
+<ApiReference entrypoint="platejs/react" runtimeOnly />
 
 ## Related APIs
 

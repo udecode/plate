@@ -17,7 +17,7 @@ import {
   UsersIcon,
   XIcon,
 } from 'lucide-react';
-import type { Editor, Element, Value } from 'platejs';
+import type { Editor, ElementNode, Value } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   EditorElement,
@@ -31,9 +31,10 @@ import {
   usePath,
   usePluginStore,
 } from 'platejs/react';
-import { type DocId, parseDocUrl, type Workspace } from 'platejs/workspace';
-import { useWorkspaceTransclusion } from 'platejs/workspace/react';
 import {
+  type DocId,
+  parseDocUrl,
+  type Workspace,
   applyStatusTrackerMutation,
   applyVoteMutation,
   buildComponentStateRoot,
@@ -50,15 +51,14 @@ import {
   type UnlinkedMentionCandidate,
   type VoteMutation,
   type VotingTableData,
-} from 'platejs/workspace/synced-block';
-import {
   createWorkspaceTransclusion,
   mergeTransclusionHosts,
   parseTransclusionRootKey,
   readTransclusionPortal,
   toTransclusionRootKey,
   type TransclusionScope,
-} from 'platejs/workspace/transclusion';
+} from 'platejs/workspace';
+import { useWorkspaceTransclusion } from 'platejs/workspace/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -191,7 +191,7 @@ export function SyncedBlockWorkspaceProvider({
 
 const copySyncedBlockToClipboard = async (
   editor: Editor,
-  element: Element
+  element: ElementNode
 ): Promise<boolean> => {
   const entries = new Map<string, string>();
   const transfer: Pick<DataTransfer, 'getData' | 'setData'> = {
@@ -267,7 +267,7 @@ function VotingTableCard({
   activeActor: string;
   canManageQuorum: boolean;
   data: VotingTableData;
-  element: Element;
+  element: ElementNode;
   onMutate: (mutation: VoteMutation) => void;
 }>) {
   const readOnly = useEditorReadOnly();
@@ -520,7 +520,7 @@ function StatusTrackerCard({
 }: Readonly<{
   activeActor: string;
   data: StatusTrackerData;
-  element: Element;
+  element: ElementNode;
   onMutate: (mutation: StatusTrackerMutation) => void;
 }>) {
   const readOnly = useEditorReadOnly();

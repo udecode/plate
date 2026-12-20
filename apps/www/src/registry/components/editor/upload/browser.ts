@@ -4,9 +4,9 @@ import {
   FilePlugin,
   ImagePlugin,
   VideoPlugin,
-} from 'platejs/media/react';
-import type { UploadHandler } from 'platejs/upload';
-import { UploadPlugin } from 'platejs/upload/react';
+} from 'platejs/media';
+import { toReactPlugin } from 'platejs/react';
+import { type UploadHandler, UploadPlugin } from 'platejs/upload';
 
 export const createBrowserUploadKit = () => {
   let delayMs = 0;
@@ -75,11 +75,19 @@ export const createBrowserUploadKit = () => {
       delayMs = value;
     },
     plugins: [
-      ImagePlugin.configure({ initialState: { isUrl: isAllowedUrl } }),
-      VideoPlugin.configure({ initialState: { isUrl: isAllowedUrl } }),
-      AudioPlugin.configure({ initialState: { isUrl: isAllowedUrl } }),
-      FilePlugin.configure({ initialState: { isUrl: isAllowedUrl } }),
-      UploadPlugin.configure({
+      toReactPlugin(ImagePlugin).configure({
+        initialState: { isUrl: isAllowedUrl },
+      }),
+      toReactPlugin(VideoPlugin).configure({
+        initialState: { isUrl: isAllowedUrl },
+      }),
+      toReactPlugin(AudioPlugin).configure({
+        initialState: { isUrl: isAllowedUrl },
+      }),
+      toReactPlugin(FilePlugin).configure({
+        initialState: { isUrl: isAllowedUrl },
+      }),
+      toReactPlugin(UploadPlugin).configure({
         initialState: {
           upload,
         },

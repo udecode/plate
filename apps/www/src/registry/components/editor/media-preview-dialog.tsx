@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowLeft, ArrowRight, Download, Minus, Plus, X } from 'lucide-react';
-import type { Element, NodeKey, Path } from 'platejs';
+import type { ElementNode, NodeKey, Path } from 'platejs';
 import { isHotkey } from 'platejs/dom';
 import { BaseImagePlugin } from 'platejs/media';
 import {
@@ -126,7 +126,7 @@ export const MediaPreviewPlugin = definePlugin('mediaPreview', {
     open: (at: Path, resolvedUrl: string) => {
       const currentKey = editor.key(at);
       const current = editor.read.nodes.get(at, { type: BaseImagePlugin });
-      const blocked = (url: unknown, node: Element) =>
+      const blocked = (url: unknown, node: ElementNode) =>
         isInertRemoteMedia(editor, url) ||
         isPendingRemoteMediaNode(editor, node, editor.userId);
 

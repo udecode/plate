@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import type { ImagePlugin } from 'platejs/media/react';
+import type { ImagePlugin } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/react';
 import type {
   TableCellPlugin,

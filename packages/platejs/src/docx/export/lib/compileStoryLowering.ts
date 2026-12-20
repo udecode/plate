@@ -1,8 +1,4 @@
-import type {
-  ElementNode as Element,
-  Path,
-  TextNode as Text,
-} from '../../../core';
+import type { ElementNode, Path, TextNode } from '../../../core';
 import {
   docxLossyContent,
   docxResourceOmitted,
@@ -60,7 +56,7 @@ export const createStoryLowerer = (state: StoryCompileState) => {
   } = state;
 
   const resolveTextLeafMarks = (
-    textNode: Text,
+    textNode: TextNode,
     root: string,
     path: Path,
     silent = false
@@ -127,7 +123,7 @@ export const createStoryLowerer = (state: StoryCompileState) => {
   };
 
   const compileTextLeaf = (
-    textNode: Text,
+    textNode: TextNode,
     root: string,
     path: Path,
     occurrence: number,
@@ -287,7 +283,7 @@ export const createStoryLowerer = (state: StoryCompileState) => {
   };
 
   const collectElementProperties = (
-    element: Element,
+    element: ElementNode,
     root: string,
     path: Path
   ): DocxBlockProps => {

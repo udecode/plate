@@ -33,7 +33,7 @@
       "path": "./docx-core.json"
     },
     {
-      "path": "./pagination.json"
+      "path": "./pagination-core.json"
     }
   ]
 }

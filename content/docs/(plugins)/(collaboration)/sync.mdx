@@ -16,7 +16,7 @@ The preview runs two independent editors connected to a credential-free local sy
 ## Features
 
 - **Server-authoritative rooms:** `platejs/sync/server` validates every submitted change against the room schema, enforces per-connection `'read' | 'suggest' | 'edit'` grants with `meta`, `expiresAt`, and live `updateGrant`/`disconnect`, and sequences entries with monotonic `(epoch, head, revision)` CAS fencing.
-- **PostgreSQL and Cloudflare Durable Objects storage:** `platejs/sync/postgres` provides a driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper, and `platejs/sync/cloudflare` provides `syncRoom` for SQLite-backed Durable Objects with hibernatable WebSockets.
+- **PostgreSQL and Cloudflare Durable Objects storage:** `platejs/sync/server` provides a driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper, and `platejs/sync/server` provides `syncRoom` for SQLite-backed Durable Objects with hibernatable WebSockets.
 - **Server hooks, scoped lens streams, capability auth, and read projection:** Configure `lens(grant, { room })` and declarative `SyncGrant.scope` (`roots`, `blocks`, `recordFields`, `lens`) for grant-bound bidirectional `EditorLens` streams (`'read'`, `'suggest'`, and `'edit'` peers in one canonical room with sub-block `text.mask`, ID-anchored projected deltas, server-side propose lifting, `txId` echo reconciliation, and presence coordinate remapping), `createCapabilityAuthorizer` + `isGrantRevoked` for offline-verifiable attenuated capability invocations (`pcapi1.`) with live revocation teardown, `createSyncAuditChain` for SHA-256 hash-chained settlement logs, `onAdmit` policy checks (`'policy'` refusals with custom `code`), `projectRead` read-only transforms with fail-closed `server.getDocument`, one-way `server.broadcast(room, event, match?)` room events (`SYNC_MAX_EVENT_BYTES = 16384`), per-room ordered out-of-turn `onSettled`/`onRefused` observers, and `retentionMs`/`onBeforeCompact` history archiving.
 - **Lineage schema evolution:** Named schemas (`schema: { id, version }`) upgrade ascending additive versions in place without rewrites, or run explicit `migrate` transforms (such as `platejs/migrations`) into a fresh room epoch.
 - **Online-first reconnect buffer and SSR hydration:** `platejs/sync` buffers unsent edits in memory across brief disconnects, attaches a `beforeunload` warning while `unsent > 0` (detaching when synced to preserve bfcache), hydrates initial paint from `initial?: SyncDocumentSnapshot` without redundant snapshots, tags full sync snapshot commits with `'collaboration-snapshot'`, and surfaces unmergeable edits with full text and lossless JSON export.
@@ -97,7 +97,7 @@ Use `syncServer.listPeers(room)` to inspect live joined peers and their grants, 
 
 **Deployment topology:** `createSyncServer` uses a single-writer-per-room model with sticky room routing (Cloudflare Durable Objects or consistent-hashed Node/Bun pods backed by PostgreSQL). Durable `(epoch, head, revision)` CAS fencing protects rolling deploys, failover handoffs, and accidental split-brain writes against data corruption; it does not fan out live broadcasts or revocations across independent active-active server processes.
 
-Use `memoryStorage()` for local development and tests. For production servers, use `platejs/sync/postgres` with PostgreSQL, deploy on Cloudflare Durable Objects with `platejs/sync/cloudflare`, or implement `SyncStorage` against another transactional database.
+Use `memoryStorage()` for local development and tests. For production servers, use `platejs/sync/server` with PostgreSQL, deploy on Cloudflare Durable Objects with `platejs/sync/server`, or implement `SyncStorage` against another transactional database.
 
 For server-side reads and mutations against a room head (including background agents via `createSyncServerAgent` in `platejs/ai`), use `syncServer.run(room, grant, (view) => ..., options?)` or `syncServer.update(room, grant, (tx, view) => ..., options?)`. Read-only `run` callbacks return `{ epoch, ok: true, receipt: null, value, version }` without writing storage, while committing turns pass the same grant, `onAdmit`, `triggers`, `propose-only`, schema, and broadcast pipeline as connected peers. Pass `SyncServerTurnOptions` as the fourth argument to fence and deduplicate turns: `ifHead: { epoch, version?, revision? }` guards against concurrent head or revision movement (`'room-head'` or `'epoch'` refusal), `lease: { generation, leaseId? }` verifies durable actor lease ownership (`'lease'` refusal), `idempotencyKey` (or `cause: outboxIntent`) persists an actor-scoped receipt so retries return `{ duplicate: true, ok: true, receipt: { status: 'duplicate', ... }, revision }` without re-running `fn`, and `origin`/`hopDepth` carry loop-prevention lineage into triggers and outbox intents. On synced React or headless editors, `applyDiff()` from `platejs/diff` uses the same conditional-head commit slot when `unsent === 0` (capturing the room head synchronously in `prepareDiff({ editor })` or `merge({ editor })`) and lands as one local Undo step without stopping the session or creating a kept card on a head miss.
 
@@ -186,11 +186,11 @@ for (const item of editor.api.sync.kept()) {
 
 ## PostgreSQL storage
 
-`platejs/sync/postgres` exports `postgresStorage({ transaction, limits?, schema?, autoMigrate? })` and `postgresSyncSchemaSql(schema?)` with zero database driver dependencies. Wrap any PostgreSQL client (`pg`, `postgres`, `Bun.SQL`, or `@neondatabase/serverless`) in a `transaction` callback exposing `{ query(sql, params?) => Promise<{ rows }> }`.
+`platejs/sync/server` exports `postgresStorage({ transaction, limits?, schema?, autoMigrate? })` and `postgresSyncSchemaSql(schema?)` with zero database driver dependencies. Wrap any PostgreSQL client (`pg`, `postgres`, `Bun.SQL`, or `@neondatabase/serverless`) in a `transaction` callback exposing `{ query(sql, params?) => Promise<{ rows }> }`.
 
 ```ts
 import { createSyncServer } from "platejs/sync/server";
-import { postgresStorage, postgresSyncSchemaSql } from "platejs/sync/postgres";
+import { postgresStorage, postgresSyncSchemaSql } from "platejs/sync/server";
 
 // Optional: inspect or run DDL in your migration pipeline
 const ddl = postgresSyncSchemaSql("public");
@@ -219,11 +219,11 @@ const syncServer = createSyncServer({
 
 ## Cloudflare Durable Objects
 
-`platejs/sync/cloudflare` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID. `SyncRoomHost` keeps WebSocket attachments under 128 bytes, persists socket state in `sync_connections` and durable actor leases, outbox intents, and projection cursors in `sqliteStorage`, responds to `ping`/`pong` via `setWebSocketAutoResponse`, enforces pre-hello (`4408`), expiry (`4401`), and actor-lease deadlines plus optional `onOutboxPending` wakeups inside `alarm()`, and exposes `this.server` for live `listPeers`, `broadcast`, `setPresence`, `listActorLeases`, `claimOutbox`, `ackOutbox`, `readProjectionDelta`, `commitProjectionCursor`, `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` RPC calls.
+`platejs/sync/server` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID. `SyncRoomHost` keeps WebSocket attachments under 128 bytes, persists socket state in `sync_connections` and durable actor leases, outbox intents, and projection cursors in `sqliteStorage`, responds to `ping`/`pong` via `setWebSocketAutoResponse`, enforces pre-hello (`4408`), expiry (`4401`), and actor-lease deadlines plus optional `onOutboxPending` wakeups inside `alarm()`, and exposes `this.server` for live `listPeers`, `broadcast`, `setPresence`, `listActorLeases`, `claimOutbox`, `ackOutbox`, `readProjectionDelta`, `commitProjectionCursor`, `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` RPC calls.
 
 ```ts
 import { createEditor } from "platejs";
-import { syncRoom } from "platejs/sync/cloudflare";
+import { syncRoom } from "platejs/sync/server";
 
 export const DocumentRoom = syncRoom({
   authorize: async ({ room, token }) => {
@@ -308,7 +308,7 @@ import {
 import {
   coordinatedStorageAdapter,
   mountMultiTabStorage,
-} from "platejs/sync/local";
+} from "platejs/sync";
 
 const coordinator = createMultiTabCoordinator({
   scope: "org-1:user-1",
@@ -336,7 +336,7 @@ const storage = coordinatedStorageAdapter({ coordinator });
 Pair `webSocketMuxDial` with `multiplexWebSocketHandler(syncServer)` from `platejs/sync/server` on the WebSocket upgrade endpoint to multiplex up to `SYNC_MAX_MUX_CHANNELS` (`512`) independent virtual channels over one physical socket while keeping per-peer grants, projections, cursors, and echo suppression isolated.
 
 - **Web Locks election and `SharedWorker` transport:** `createMultiTabCoordinator` elects one leader via `navigator.locks` (shared with `createMultiTabWorkerHost` when a `SharedWorker` is attached, so no split-brain occurs while tabs fall back cleanly on Safari or Android WebView). When `navigator.locks` is unavailable, each tab degrades safely to `'single-tab'` mode.
-- **Epoch-fenced storage and failover:** `coordinatedStorageAdapter` retries idempotent reads across leader failovers and fails active writes fast with `MultiTabCoordinatorError('leader-changed')` so a follower cannot overwrite a newer leader's CAS head. Pass `coordinator` to `localSync({ coordinator, docId, storage })` (`platejs/sync/local`) to relay flushed encrypted oplog batches and key-epoch rotations across tabs without re-flushing shared-storage payloads.
+- **Epoch-fenced storage and failover:** `coordinatedStorageAdapter` retries idempotent reads across leader failovers and fails active writes fast with `MultiTabCoordinatorError('leader-changed')` so a follower cannot overwrite a newer leader's CAS head. Pass `coordinator` to `localSync({ coordinator, docId, storage })` (`platejs/sync`) to relay flushed encrypted oplog batches and key-epoch rotations across tabs without re-flushing shared-storage payloads.
 
 ## API Reference
 
@@ -418,7 +418,7 @@ Use `isSyncRefusal(value)` to narrow `editor.update.result(...)` refusals emitte
 | --------------------------------------------------- | ------------------------------------------------- |
 | WebSocket hosting, auth tokens, and sticky routing  | App                                               |
 | Authoritative validation, CAS, grants, and hooks    | `platejs/sync/server`                             |
-| Durable storage adapters                            | `platejs/sync/postgres` or `platejs/sync/cloudflare` |
+| Durable storage adapters                            | `platejs/sync/server` |
 | Client outbox, SSR hydration, and presence          | `platejs/sync`                                    |
 | Remote selection decorations and React hooks        | `platejs/sync/react`                              |
 | Cursor carets, labels, status, and conflict review UI | Copied `remote-cursor-overlay`, `sync-status-indicator`, and `sync-review` |

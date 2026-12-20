@@ -9,7 +9,7 @@ description: Run hibernatable Cloudflare Durable Object collaboration rooms, zer
 
 - **Durable Object document rooms:** Hibernatable real-time rooms on Cloudflare Durable Objects with SQLite storage, durable presence leases, debounced D1 snapshot projection, and signed short-lived room tokens with optional revocation checks.
 - **In-room MCP server:** Streamable HTTP MCP endpoint inside the room so propose-only AI agents connect with Bearer auth, per-actor visibility filtering, and tool allowlists.
-- **Zero-knowledge E2EE blind relay:** Append-only encrypted envelope storage on `BlindRelayRoomHost` (`platejs/sync/cloudflare`) with causal BeeKEM `KeyEpochRecord` chain verification, cursor pagination, streaming byte caps, and hibernatable WebSocket fan-out without holding decryption keys.
+- **Zero-knowledge E2EE blind relay:** Append-only encrypted envelope storage on `BlindRelayRoomHost` (`platejs/sync/server`) with causal BeeKEM `KeyEpochRecord` chain verification, cursor pagination, streaming byte caps, and hibernatable WebSocket fan-out without holding decryption keys.
 - **Workspace Shape partial sync:** Tenant-scoped multi-document partial sync with fail-closed `canReadDocument` filtering, signed cursors, and atomic SQLite batch commits.
 - **Ink handwriting review loop:** End-to-end pen markup and server-side vision LLM review that turns annotations into tracked suggestions.
 - **Realtime comment sync:** Fail-closed realtime comment synchronization across connected peers, paired with MIT floating discussion layout helpers (`@plate/floating-discussion`).

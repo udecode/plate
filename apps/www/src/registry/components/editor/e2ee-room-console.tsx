@@ -59,7 +59,7 @@ import {
   unwrapEpochKey,
   verifyKeyEpochGraph,
   type VersionVector,
-} from 'platejs/sync/local';
+} from 'platejs/sync';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';

@@ -535,7 +535,7 @@ function PagedEditorSurface({
   };
 
   const handleExportDocx = async () => {
-    const { exportPagedDocx } = await import('platejs/docx/export');
+    const { exportPagedDocx } = await import('platejs/docx');
     const result = await exportPagedDocx(editor, {
       fallbackPage: pagination.getPage(),
       styles: DOCX_EXPORT_STYLES,

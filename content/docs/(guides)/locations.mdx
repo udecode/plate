@@ -63,7 +63,7 @@ type ElementIdTarget = Readonly<{ id: string }>;
 type TextTarget<N extends Descendant = Descendant> = Location | N | NodeKey;
 type NodeTarget<N extends Descendant = Descendant> =
   | TextTarget<N>
-  | ([Extract<N, Element>] extends [never] ? never : ElementIdTarget);
+  | ([Extract<N, ElementNode>] extends [never] ? never : ElementIdTarget);
 ```
 
 Pass a live node when component code already owns that element, a `NodeKey`

@@ -1238,8 +1238,8 @@ export const BaseBoardPlugin: PluginHandle<
         if (!html || !html.includes('data-editor-html-board')) return next();
         const transfer = ed.api.dom.clipboard.readSlice(input);
         if (transfer.kind !== 'html') return next();
-        const parsed = ed.api.html.parseSlice(html);
-        if (!parsed.ok) return false;
+        const parsed = ed.api.html?.parseSlice(html);
+        if (!parsed?.ok) return false;
         return ed.update.slice.replace(parsed.slice) !== null;
       }),
       around('replaceSlice', ({ input, next }: any) => {

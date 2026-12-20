@@ -1,7 +1,7 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from '@platejs/test';
-import type { Element } from 'platejs';
+import type { ElementNode } from 'platejs';
 
 jsx;
 
@@ -9,7 +9,7 @@ const HEADINGS = 100;
 const PARAGRAPHS = 7;
 
 export const createHugeDocumentValue = () => {
-  const hugeDocument: Element[] = [];
+  const hugeDocument: ElementNode[] = [];
 
   for (let h = 0; h < HEADINGS; h++) {
     hugeDocument.push(

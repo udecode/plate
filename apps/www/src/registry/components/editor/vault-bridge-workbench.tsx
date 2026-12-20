@@ -35,20 +35,18 @@ import {
   type Path,
   type PersistedDocument,
   type Point,
-  type Element as EditorElementNode,
+  type ElementNode,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { createMarkdownBridgeCodec } from 'platejs/markdown';
 import { createEditor, EditorRoot } from 'platejs/react';
-import { memoryStorageAdapter } from 'platejs/sync/local';
+import { memoryStorageAdapter } from 'platejs/sync';
 import {
   createPlateDocProjection,
   createWorkspace,
   type DocId,
   parseDocId,
   type WorkspaceTransport,
-} from 'platejs/workspace';
-import {
   type CloudSafeResult,
   directoryHandleFileSystemAdapter,
   type FileReconcileResult,
@@ -59,7 +57,7 @@ import {
   openWorkspaceFilesystemBridge,
   type VaultPath,
   verifyCloudSafeFile,
-} from 'platejs/workspace/fs';
+} from 'platejs/workspace';
 import {
   createWorkspaceSyncServer,
   loopbackWorkspaceTransport,
@@ -258,7 +256,7 @@ const readText = async (fs: FileSystemAdapter, path: VaultPath) => {
   return bytes ? decoder.decode(bytes) : '';
 };
 
-const pointIn = (block: EditorElementNode, path: Path, offset: number) => {
+const pointIn = (block: ElementNode, path: Path, offset: number) => {
   let remaining = offset;
   let last: Point | null = null;
 

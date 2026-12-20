@@ -25,10 +25,18 @@ import {
   type Transaction,
 } from '../../core';
 import { hasSameLeafMarks } from '../../core/clone';
+import { inputStages } from '../../core/input-stages';
+import { nodesBlocks } from '../../core/verbs/nodes';
+import type { FeatureStage } from '../../dom/input/features';
+import {
+  handleCodeBlockPointerDown,
+  resolveCodeBlockLineClickPoint,
+} from './code-block-input';
 import {
   findInlineLinkEndExit,
   insertTextExitingInlineLink,
 } from './link-input';
+import { extractSingleUrlMatchingHtml, tryPasteSingleUrl } from './link-paste';
 
 const comparePoints = (a: Point, b: Point): -1 | 0 | 1 => {
   const cmp = pathCompare(a.path, b.path);
@@ -806,7 +814,7 @@ function selectedBlocks(
   const targets = at ? [at] : sel?.kind === 'node' ? sel.paths : [sel];
   const entries = new Map<string, BlockEntry>();
   for (const target of targets) {
-    for (const entry of tx.nodes.blocks({ at: target, mode: 'lowest', root })) {
+    for (const entry of nodesBlocks(tx, { at: target, mode: 'lowest', root })) {
       entries.set(entry[1].join(','), entry);
     }
   }
@@ -832,7 +840,9 @@ function canRetype(
   level?: number
 ) {
   const parent =
-    path.length > 1 ? tx.nodes.get(path.slice(0, -1), root)?.[0] : undefined;
+    path.length > 1
+      ? getNodeAtDoc(tx.getValue(), path.slice(0, -1), root)
+      : undefined;
   if (parent && isElementNode(parent)) {
     const prefix = tx.schema.nodes.get(parent.type)?.contentPrefix?.[
       path.at(-1) ?? 0
@@ -1022,6 +1032,28 @@ export const HeadingPlugin =
   /*#__PURE__*/
   BaseHeading.extend(() => ({
     commands: ({ around }) => [
+      around('insertBreak', ({ tx, next }) => {
+        const before = tx.nodes.block();
+        const result = next();
+        if (before?.[0].type !== 'heading' || before[1].length !== 1) {
+          return result;
+        }
+        const after = tx.nodes.block();
+        const root = tx.selection()?.root;
+        if (
+          after?.[0].type === 'heading' &&
+          pathEquals(after[1], nextSiblingPath(before[1])) &&
+          !getPlainText(after[0].children) &&
+          canRetype(tx, after[1], 'paragraph', root)
+        ) {
+          tx.setNodeProps(
+            after[1],
+            { type: 'paragraph', level: undefined },
+            root
+          );
+        }
+        return result;
+      }),
       around('delete', ({ editor, tx, input, next }) => {
         const sel = tx.selection();
         if (
@@ -1604,6 +1636,18 @@ const BaseCodeBlockPlugin =
       lowlight: null as unknown,
     }),
     key: 'codeBlock',
+    slots:
+      /*#__PURE__*/
+      inputStages<FeatureStage>(
+        {
+          feature: 'handleCodeBlockPointerDown',
+          intent: handleCodeBlockPointerDown,
+        },
+        {
+          feature: 'resolveCodeBlockLineClickPoint',
+          intent: resolveCodeBlockLineClickPoint,
+        }
+      ),
     dependencies: [],
     node: {
       content: 'text*',
@@ -2243,9 +2287,20 @@ export const LinkPlugin =
     }),
     key: 'link',
     node: { inline: true, type: 'link' },
-    slots: {
-      inputHandlers: { findInlineLinkEndExit, insertTextExitingInlineLink },
-    },
+    slots:
+      /*#__PURE__*/
+      inputStages<FeatureStage>(
+        { feature: 'findInlineLinkEndExit', intent: findInlineLinkEndExit },
+        {
+          feature: 'insertTextExitingInlineLink',
+          intent: insertTextExitingInlineLink,
+        },
+        {
+          feature: 'extractSingleUrlMatchingHtml',
+          intent: extractSingleUrlMatchingHtml,
+        },
+        { feature: 'tryPasteSingleUrl', intent: tryPasteSingleUrl }
+      ),
     update: (ctx) => {
       const tx = ctx.tx as Transaction;
       const allowedSchemes = resolveLinkAllowedSchemes(ctx.store, ctx.options);
@@ -2488,7 +2543,7 @@ export const LinkPlugin =
     },
   }).extend(() => ({
     commands: ({ around }) => [
-      around('insertText', ({ input, tx, next }) => {
+      around('insertText', ({ editor, input, tx, next }) => {
         const sel = tx.selection();
         if (
           !input?.text ||
@@ -2497,36 +2552,14 @@ export const LinkPlugin =
         ) {
           return next();
         }
-        const point = sel.focus;
-        if (point.path.length < 3) return next();
-        const path = point.path.slice(0, -1);
-        const link = tx.nodes.get(path, sel.root)?.[0];
-        if (
-          !isElementNode(link) ||
-          link.type !== 'link' ||
-          comparePoints(tx.points.end(path, sel.root), point) !== 0
-        ) {
-          return next();
-        }
-        const after = nextSiblingPath(path);
-        const sibling = tx.nodes.get(after, sel.root)?.[0];
-        if (!isTextNode(sibling)) {
-          tx.insertNodes(
-            path.slice(0, -1),
-            after.at(-1) ?? 0,
-            [{ text: '' }],
-            sel.root
-          );
-        }
-        const caret = { path: after, offset: 0 };
-        tx.setSelection({
-          anchor: caret,
-          focus: caret,
-          kind: 'text',
+        const caret = insertTextExitingInlineLink(tx, sel.focus, input.text, {
+          editor,
+          commitCollapsedSelection: (transaction, point) =>
+            transaction.setSelection({ ...sel, anchor: point, focus: point }),
+          isSchemaInline: editor.kit.schema.isInline,
           root: sel.root,
         });
-        tx.text.insert(input.text);
-        return true;
+        return caret ? true : next();
       }),
     ],
   }));

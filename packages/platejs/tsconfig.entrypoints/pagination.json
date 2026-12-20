@@ -14,16 +14,20 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/pagination.tsbuildinfo"
   },
   "exclude": [
+    "../src/subpaths/pagination/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/pagination/**/*"],
+  "include": ["../src/subpaths/pagination/**/*"],
   "references": [
     {
-      "path": "./core.json"
+      "path": "./page-chrome.json"
+    },
+    {
+      "path": "./pagination-core.json"
     }
   ]
 }

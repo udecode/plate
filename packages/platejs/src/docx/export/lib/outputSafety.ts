@@ -175,7 +175,7 @@ export type DocxImageResolution =
  * Resolve an image URL or data URL into embedded Word raster bytes, enforcing
  * URL safety and `allowRemoteImages`.
  */
-/** Structural content-addressed blob reader satisfied by `BlobStore` (`platejs/workspace/blobs`). */
+/** Structural content-addressed blob reader satisfied by `BlobStore` (`platejs/workspace`). */
 export type DocxBlobSource = Readonly<{
   read(
     uri: string,

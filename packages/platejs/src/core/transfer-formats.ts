@@ -69,6 +69,8 @@ export function encodeEditorFragment(payload: unknown): string {
 export const editorHtmlTransfers = new WeakMap<
   Editor,
   {
+    parse: (html: string) => ReadonlyArray<import('./types').Descendant>;
+    serialize: (nodes: ReadonlyArray<import('./types').Descendant>) => string;
     decode: (
       data: string,
       snapshot: {

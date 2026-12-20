@@ -9,8 +9,7 @@ import {
   BaseVideoPlugin,
 } from 'platejs/media';
 import { createEditor, EditorRoot } from 'platejs/react';
-import type { UploadHandler } from 'platejs/upload';
-import { UploadPlugin } from 'platejs/upload/react';
+import { type UploadHandler, UploadPlugin } from 'platejs/upload';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';

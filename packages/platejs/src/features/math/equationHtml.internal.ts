@@ -2436,6 +2436,9 @@ export function installEquationHtmlRuntime(editor: Editor): () => void {
     typeof editorAsHost.replacePort === 'function'
       ? editorAsHost
       : (sessionAsHost ?? editorAsHost);
+  if (!editor.kit.pluginsByKey.has('html')) {
+    return () => EQUATION_HTML_INSTALLED.delete(editor);
+  }
   const priorCodec = portHost.getPort?.(HtmlCodecPort);
 
   const parseForHtmlCodec = (html: string): readonly Descendant[] => {
@@ -2469,8 +2472,14 @@ export function installEquationHtmlRuntime(editor: Editor): () => void {
     };
   }
 
-  const htmlApi = editor.api.html as unknown as Record<string, unknown>;
-  if (htmlApi && typeof htmlApi === 'object') {
+  if (editor.api.html) {
+    const htmlApi: Record<string, unknown> = { ...editor.api.html };
+    Object.defineProperty(editor.api, 'html', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: htmlApi,
+    });
     (htmlApi as Record<symbol, unknown>)[
       Symbol.for('platejs.vnext.listAwareHtml')
     ] = true;

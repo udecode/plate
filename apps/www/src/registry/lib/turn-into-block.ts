@@ -5,7 +5,7 @@ import {
   BaseParagraphPlugin,
   defineCommand,
   SelectionApi,
-  type Element,
+  type ElementNode,
   type ListType,
   type PluginTransaction,
 } from 'platejs';
@@ -101,7 +101,10 @@ export const readBlocks = (
   return editor.read.nodes.blocks({ mode });
 };
 
-export const getLeafFormat = (editor: Editor, node: Element): LeafFormat => {
+export const getLeafFormat = (
+  editor: Editor,
+  node: ElementNode
+): LeafFormat => {
   const list = editor.plugin(BaseListPlugin);
 
   if (list.installed && node.listType) {

@@ -12,7 +12,7 @@ import {
   definePlugin,
   defineRecordSet,
   type Editor,
-  type Element,
+  type ElementNode,
   type Path,
   property,
 } from 'platejs';
@@ -43,7 +43,7 @@ export type LiveBlockSpec = Spec &
     title?: string;
   }>;
 
-export type LiveBlockElement = Element &
+export type LiveBlockElement = ElementNode &
   Readonly<{
     bindings?: readonly LiveBlockExplainerBinding[];
     spec: LiveBlockSpec;

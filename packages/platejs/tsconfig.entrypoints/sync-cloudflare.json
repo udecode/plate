@@ -30,10 +30,7 @@
       "path": "./sync.json"
     },
     {
-      "path": "./sync-local.json"
-    },
-    {
-      "path": "./sync-server.json"
+      "path": "./sync-server-core.json"
     }
   ]
 }

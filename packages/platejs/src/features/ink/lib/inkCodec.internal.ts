@@ -5,7 +5,7 @@ import {
   getRecordSetVersion,
   getValueRecords,
   isProposeOnlyView,
-  type Node,
+  type Descendant,
   type RecordSetVersion,
   type RuntimeAnyEditor,
   readAuthoredChangeBridge,
@@ -117,7 +117,10 @@ const frozen = <T extends object>(value: T): T => {
 const sameFields = (encoded: SavedRecord, saved: SavedRecord) =>
   Object.entries(encoded).every(([key, value]) => value === saved[key]);
 
-export const isTextBlock = (schema: InkBlockSchema, node: Node): boolean =>
+export const isTextBlock = (
+  schema: InkBlockSchema,
+  node: Descendant
+): boolean =>
   ElementApi.isElement(node) &&
   !schema.isInline(node) &&
   !schema.isVoid(node) &&
@@ -128,23 +131,25 @@ export const isTextBlock = (schema: InkBlockSchema, node: Node): boolean =>
 
 export const isVoidOrObjectBlock = (
   schema: InkBlockSchema,
-  node: Node
+  node: Descendant
 ): boolean =>
   ElementApi.isElement(node) &&
   !schema.isInline(node) &&
   (schema.isVoid(node) || Boolean(schema.isObject?.(node)));
 
-export const isLeafInkBlock = (schema: InkBlockSchema, node: Node): boolean =>
-  isVoidOrObjectBlock(schema, node) || isTextBlock(schema, node);
+export const isLeafInkBlock = (
+  schema: InkBlockSchema,
+  node: Descendant
+): boolean => isVoidOrObjectBlock(schema, node) || isTextBlock(schema, node);
 
 export const isLiveVoidBlock = (
   schema: InkBlockSchema,
-  node: Node | null | undefined,
+  node: Descendant | null | undefined,
   savedVoids: string | undefined,
   liveVoids: () => string | undefined
 ): boolean =>
   Boolean(node) &&
-  isVoidOrObjectBlock(schema, node as Node) &&
+  isVoidOrObjectBlock(schema, node as Descendant) &&
   (savedVoids === undefined || liveVoids() === savedVoids);
 
 // cyrb53's mixing (public domain, bryc).

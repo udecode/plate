@@ -2,7 +2,7 @@
 
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import { cn } from 'cn';
-import { NodeApi, type Element, type Path } from 'platejs';
+import { NodeApi, type ElementNode, type Path } from 'platejs';
 import { createPageFootnotesLens } from 'platejs/footnote';
 import {
   FootnotePlugin,
@@ -116,7 +116,7 @@ const isPathLocked = (editor: Editor, path?: Path) => {
   return Boolean(path && lock.installed && lock.read.isLocked(path));
 };
 
-const getDefinitionPreviewText = (entry?: readonly [Element, Path]) =>
+const getDefinitionPreviewText = (entry?: readonly [ElementNode, Path]) =>
   entry
     ? entry[0].children
         .map((child) => NodeApi.string(child))
@@ -618,7 +618,7 @@ export function FootnoteDefinitionElement(
       referencePickerOpen && !isDuplicateDefinition && ref
         ? footnote.read
             .references({ ref })
-            .map((entry: readonly [Element, Path], index: number) => ({
+            .map((entry: readonly [ElementNode, Path], index: number) => ({
               index,
               label: getReferenceContextLabel(current, entry[1], index),
             }))

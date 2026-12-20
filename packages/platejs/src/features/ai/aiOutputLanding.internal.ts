@@ -1,7 +1,7 @@
 import {
   type Descendant,
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   type Path,
@@ -167,7 +167,7 @@ const hasListItems = (nodes: readonly Descendant[]): boolean =>
   );
 
 export const extractCopiedBlockProps = (
-  node: Element,
+  node: ElementNode,
   schema?: Editor['read']['schema'],
   options?: Readonly<{ preserveIdentity?: boolean }>
 ): Record<string, unknown> => {
@@ -193,7 +193,7 @@ export const extractCopiedBlockProps = (
 export const landAIOutput = (
   editor: Editor,
   state: NodeReader,
-  blocks: readonly Element[],
+  blocks: readonly ElementNode[],
   landing: ListLanding
 ) => [
   ...landListContent(state, blocks, landing, {
@@ -207,9 +207,9 @@ export const landAIOutput = (
  * so the landing keeps it in the item's list.
  */
 export const fillEmptyListItem = (
-  blocks: readonly Element[],
-  item: Element
-): Element[] => {
+  blocks: readonly ElementNode[],
+  item: ElementNode
+): ElementNode[] => {
   const [first, ...rest] = blocks;
 
   if (!first || hasListItems(blocks)) return [...blocks];
@@ -295,7 +295,7 @@ const withoutText = (node: Descendant): Descendant => {
  * parse generates its own list ids, so two parses compare by which items share
  * a list.
  */
-const listGroups = (blocks: readonly Element[]) => {
+const listGroups = (blocks: readonly ElementNode[]) => {
   const groups = new Map<unknown, number>();
 
   return blocks.map((block) => {
@@ -315,8 +315,8 @@ const listGroups = (blocks: readonly Element[]) => {
  * paragraph.
  */
 const keepsShape = (
-  answer: readonly Element[],
-  roundTrip: readonly Element[]
+  answer: readonly ElementNode[],
+  roundTrip: readonly ElementNode[]
 ) => {
   const answerGroups = listGroups(answer);
   const roundTripGroups = listGroups(roundTrip);
@@ -357,11 +357,11 @@ export const suggestionBlocks = (
     roundTrip,
     source,
   }: {
-    answer: readonly Element[];
-    roundTrip: readonly Element[] | null;
-    source: readonly Element[];
+    answer: readonly ElementNode[];
+    roundTrip: readonly ElementNode[] | null;
+    source: readonly ElementNode[];
   }
-): Element[] => {
+): ElementNode[] => {
   if (
     roundTrip &&
     answer.length === source.length &&
@@ -391,7 +391,7 @@ export const suggestionBlocks = (
  */
 export const applyMinimalTextBlockEdits = (
   tx: Transaction,
-  sourceNodes: readonly Element[],
+  sourceNodes: readonly ElementNode[],
   paths: readonly Path[],
   nextNodes: readonly Descendant[]
 ): boolean | null => {
@@ -449,9 +449,9 @@ export const applyMinimalTextBlockEdits = (
  * @internal
  */
 export const normalizeUnlockedListRun = (
-  sourceRun: readonly Element[],
-  nextRun: Element[]
-): Element[] => {
+  sourceRun: readonly ElementNode[],
+  nextRun: ElementNode[]
+): ElementNode[] => {
   const firstSource = sourceRun[0];
 
   if (
@@ -496,6 +496,6 @@ export const normalizeUnlockedListRun = (
       delete updated.listStart;
     }
 
-    return updated as Element;
+    return updated as ElementNode;
   });
 };

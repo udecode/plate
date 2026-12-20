@@ -1,5 +1,6 @@
 import { cva } from 'class-variance-authority';
 import {
+  HtmlPlugin,
   defineEditorSchema,
   property,
   type Range,
@@ -8,8 +9,10 @@ import {
   type SchemaElementFor,
   TextApi,
 } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderLeafProps,
   type RenderVoidProps,
@@ -106,7 +109,7 @@ const MentionExample = () => {
   const [index, setIndex] = useState(0);
   const [search, setSearch] = useState('');
   const editor = useCreateEditor({
-    plugins: [history(), MentionSchema],
+    plugins: [HtmlPlugin, history(), PointerPlugin, MentionSchema],
     initialValue: [
       {
         type: 'paragraph',
@@ -273,9 +276,13 @@ const MentionExample = () => {
       <EditorContent
         onKeyDown={onKeyDown}
         placeholder="Enter some text..."
-        renderElement={RichTextBlock}
-        renderLeaf={Leaf}
-        renderVoid={renderVoid}
+        stages={[
+          registryWidgetAdapter({
+            renderElement: RichTextBlock,
+            renderLeaf: Leaf,
+            renderVoid,
+          }),
+        ]}
       />
       {target && chars.length > 0 && (
         <Portal>

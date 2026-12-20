@@ -2,9 +2,13 @@
 
 import { cn } from 'cn';
 import { ChevronRightIcon } from 'lucide-react';
-import { BaseDetailsPlugin } from 'platejs/details';
-import { DetailsPlugin, DetailsSummaryPlugin } from 'platejs/details/react';
 import {
+  BaseDetailsPlugin,
+  DetailsPlugin,
+  DetailsSummaryPlugin,
+} from 'platejs/details';
+import {
+  toReactPlugin,
   type EditorElementProps,
   EditorElement,
   useEditor,
@@ -189,6 +193,8 @@ export function DetailsSummaryElement(
 }
 
 export const DetailsKit = [
-  DetailsSummaryPlugin.configure({ component: DetailsSummaryElement }),
-  DetailsPlugin.configure({ component: DetailsElement }),
+  toReactPlugin(DetailsSummaryPlugin).configure({
+    component: DetailsSummaryElement,
+  }),
+  toReactPlugin(DetailsPlugin).configure({ component: DetailsElement }),
 ] as const;

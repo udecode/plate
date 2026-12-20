@@ -2,7 +2,7 @@ import {
   definePlugin,
   defineStateField,
   type EditorCommit,
-  type Node,
+  type Descendant,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -45,7 +45,9 @@ const documentTitlePlugin = definePlugin('documentTitle', {
   stateFields: [documentTitle],
 });
 
-const rootText = (state: { nodes: { children: () => readonly Node[] } }) =>
+const rootText = (state: {
+  nodes: { children: () => readonly Descendant[] };
+}) =>
   state.nodes
     .children()
     .map((node) => {

@@ -76,7 +76,7 @@ npm install platejs
 ### 添加插件
 
 ```tsx
-import { FormatPainterPlugin } from "platejs/format-painter/react";
+import { FormatPainterPlugin } from "platejs/react";
 import { createEditor, FormattingPlugin } from "platejs/react";
 
 export const editor = createEditor({
@@ -89,7 +89,7 @@ export const editor = createEditor({
 每个编辑器视图有自己的格式刷。从视图 store 读取 `armed` 显示状态，调用插件 API 改变它。
 
 ```tsx
-import { FormatPainterPlugin } from "platejs/format-painter/react";
+import { FormatPainterPlugin } from "platejs/react";
 import { useEditor, useViewStore } from "platejs/react";
 
 export function PainterButton() {
@@ -191,7 +191,7 @@ export const SelectionLogPlugin = definePlugin("selectionLog", {
 
 | 接口 | 归属 | 作用 |
 | --- | --- | --- |
-| `FormatPainterPlugin` | `platejs/format-painter/react` | 带格式刷、视图 store 和快捷键的 React 插件。 |
+| `FormatPainterPlugin` | `platejs/react` | 带格式刷、视图 store 和快捷键的 React 插件。 |
 | `BaseFormattingPlugin` | `platejs` | `capture` 和 `apply`，格式刷的无头部分。 |
 | `formatting` | `platejs` | 插件点，它的 `keeps.type` 让块在刷格式时保留类型。 |
 | `FormatPainterKit` | Registry 套件 | 添加 `FormatPainterPlugin`。 |
@@ -201,11 +201,11 @@ export const SelectionLogPlugin = definePlugin("selectionLog", {
 
 | API | 包 | 用途 |
 | --- | --- | --- |
-| `FormatPainterPlugin` | `platejs/format-painter/react` | React 格式刷插件。 |
-| `editor.api.formatPainter.arm(options?)` | `platejs/format-painter/react` | 复制选区的样式并拿起格式刷。什么也没做时返回 `false`。 |
-| `editor.api.formatPainter.disarm()` | `platejs/format-painter/react` | 放下拿起的格式刷。格式刷已放下时返回 `false`。 |
-| `editor.api.formatPainter.copy()` | `platejs/format-painter/react` | 复制选区的样式，不拿起格式刷。选区不含文字时返回 `false`。 |
-| `editor.api.formatPainter.paste()` | `platejs/format-painter/react` | 把复制的样式应用到选区。没有复制样式或选区折叠时返回 `false`。 |
+| `FormatPainterPlugin` | `platejs/react` | React 格式刷插件。 |
+| `editor.api.formatPainter.arm(options?)` | `platejs/react` | 复制选区的样式并拿起格式刷。什么也没做时返回 `false`。 |
+| `editor.api.formatPainter.disarm()` | `platejs/react` | 放下拿起的格式刷。格式刷已放下时返回 `false`。 |
+| `editor.api.formatPainter.copy()` | `platejs/react` | 复制选区的样式，不拿起格式刷。选区不含文字时返回 `false`。 |
+| `editor.api.formatPainter.paste()` | `platejs/react` | 把复制的样式应用到选区。没有复制样式或选区折叠时返回 `false`。 |
 | `editor.read.formatting.capture(options?)` | `platejs` | 返回选区或 `options.at` 起点处的样式。 |
 | `editor.update.formatting.apply(format, options?)` | `platejs` | 在一个撤销步骤里清除选区或 `options.at` 并应用 `format`。 |
 | `tx.formatting.apply(format, options?)` | `platejs` | 用于更大原子更新的事务形式。 |

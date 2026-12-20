@@ -33,8 +33,9 @@ function bundleOptions({ code, external = [], nodePaths = [] }) {
 }
 
 async function measureEntry(entry) {
-  const { outputFiles } = await esbuild.build({
+  const { metafile, outputFiles } = await esbuild.build({
     ...bundleOptions(entry),
+    metafile: true,
     splitting: false,
   });
   if (outputFiles.length !== 1) {
@@ -43,11 +44,14 @@ async function measureEntry(entry) {
     );
   }
   const { contents } = outputFiles[0];
+  const retained = Object.entries(Object.values(metafile.outputs)[0].inputs)
+    .filter(([, input]) => input.bytesInOutput > 0)
+    .map(([path]) => path);
   const gzBytes = gzipSync(contents).length;
   const { name, maxKbGz } = entry;
   const kbGz = Number((gzBytes / 1024).toFixed(2));
   const ok = gzBytes <= maxKbGz * 1024;
-  return { bytes: contents.length, gzBytes, kbGz, maxKbGz, name, ok };
+  return { bytes: contents.length, gzBytes, kbGz, maxKbGz, name, ok, retained };
 }
 
 async function measureSplit(entry, entryPoints = []) {
@@ -89,7 +93,7 @@ async function measureSplit(entry, entryPoints = []) {
   return { initialGzBytes, lazyChunks: outputs.size - initial.size };
 }
 
-// Keep these entry points identical to MICRO-WAVE-A in verify-milestone.mjs.
+// Match the named consumers in verify-milestone.mjs.
 const waveAEntries = [
   {
     name: 'coreMin',
@@ -106,6 +110,15 @@ const waveAEntries = [
   {
     name: 'reactMinPeer',
     code: `import { createEditor, createKit } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { Plate, PlateView } from './react/index.ts'; import { HistoryPlugin } from './history/linear.ts'; export { createEditor, createKit, mountEditor, Plate, PlateView, HistoryPlugin };`,
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+  },
+  {
+    name: 'publicDom',
+    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { mountEditor } from './dom/index.ts'; export { createEditor, BaseParagraphPlugin, mountEditor };`,
+  },
+  {
+    name: 'publicReactPeer',
+    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { EditorContent, Plate } from './subpaths/react/index.ts'; export { createEditor, BaseParagraphPlugin, EditorContent, Plate };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   // Charge the same budgets to public barrels and the paragraph harness.
@@ -151,6 +164,22 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
       continue;
     }
     const { maxKbGz, maxLazy, name, split, total } = res;
+    for (const path of total.retained) {
+      if (
+        /(?:^|\/)(?:view-stages\/[^/]+|dom\/input\/roots|cross-root-runtime|view-overlays|external-text-host|unmounted-boundary-runtime|legacy-renderers)\.tsx?$/u.test(
+          path
+        )
+      ) {
+        fail(`${name} retains optional view code from ${path}`);
+      }
+      if (
+        /\/(?:history\/rebase|html\/(?:compiler|html-input|htmlDecode))\.tsx?$/u.test(
+          path
+        )
+      ) {
+        fail(`${name} retains optional editor code from ${path}`);
+      }
+    }
     const { initialGzBytes, lazyChunks } = split;
     const initial = (initialGzBytes / 1024).toFixed(2);
     log(

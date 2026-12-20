@@ -18,16 +18,16 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/sync/server/**/*"],
+  "include": ["../src/sync/server/index.*"],
   "references": [
     {
-      "path": "./core.json"
+      "path": "./sync-cloudflare.json"
     },
     {
-      "path": "./sync.json"
+      "path": "./sync-postgres.json"
     },
     {
-      "path": "./sync-local.json"
+      "path": "./sync-server-core.json"
     }
   ]
 }

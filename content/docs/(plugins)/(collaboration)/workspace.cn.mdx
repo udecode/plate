@@ -24,7 +24,7 @@ docs:
 - **Shape 局部同步与 React 绑定：** 结合 `platejs/workspace/server` 与 `platejs/workspace/react`（`WorkspaceProvider`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape`）按条件流式订阅文档集合。
 - **Markdown 知识库桥接与 CloudSafe 隐私闸门：** 通过 `openWorkspaceFilesystemBridge` 对纯 `.md` 目录执行无损三方磁盘与 CRDT 同步，使用 `.workspace/authority.lock` 单权威目录锁（`acquireFolderAuthorityLock`）与默认拒绝的 frontmatter 隐私闸门（`parseStrictFrontmatter`、`verifyCloudSafeFile`、`CloudSafeReceipt`）。
 - **可重建 SQLite FTS5 查询缓存（`platejs/workspace/query`）：** 将工作区文档与类型化记录索引至 SQLite，提供 BM25 全文检索、JSON1 生成列索引、键集分页、类型化记录聚合、`workspace.subscribeDeltas()` 增量订阅与零 COOP/COEP Web Worker RPC。
-- **内容寻址 Blob 存储（`platejs/workspace/blobs`）：** 将大于 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资源存放在 CRDT 文档之外，使用规范 `blob:<sha256>` URI 引用，支持分块流式写入、SHA-256 校验、可选零知识 E2EE、引用计数对象 URL、工作区同步与默认拒绝垃圾回收。
+- **内容寻址 Blob 存储（`platejs/workspace`）：** 将大于 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资源存放在 CRDT 文档之外，使用规范 `blob:<sha256>` URI 引用，支持分块流式写入、SHA-256 校验、可选零知识 E2EE、引用计数对象 URL、工作区同步与默认拒绝垃圾回收。
 - **自有源码 MIT 工作区 UI 组件：** 通过 `<WorkspaceBranchInbox>`（`@plate/workspace-branch-inbox`，含零 JS `<WorkspaceBranchInboxStatic>`）审阅多文档智能体分支并预览原子工作区重构，通过 `<WorkspaceQueryPalette>`（`@plate/workspace-query-bar`）实现即时 SQLite FTS5 BM25 检索与类型化记录汇总。
 
 ## 快速开始
@@ -104,7 +104,7 @@ if (specId && indexId) {
 }
 ```
 
-卸载工作区时调用 `workspace.destroy()`。若需在页面刷新后持久化并恢复工作区集合，可向 `openWorkspace({ createEditor, storage })` 传入 `StorageAdapter`（例如 `platejs/sync/local` 中的 `indexedDbStorageAdapter` 或 `opfsStorageAdapter`，`namespace` 默认为 `'workspace'`）。
+卸载工作区时调用 `workspace.destroy()`。若需在页面刷新后持久化并恢复工作区集合，可向 `openWorkspace({ createEditor, storage })` 传入 `StorageAdapter`（例如 `platejs/sync` 中的 `indexedDbStorageAdapter` 或 `opfsStorageAdapter`，`namespace` 默认为 `'workspace'`）。
 
 ## 文档句柄与保留机制
 
@@ -117,10 +117,10 @@ if (specId && indexId) {
 
 ## 原子多文档分支提交
 
-使用 `platejs/workspace/history` 中的 `createWorkspaceBranch(workspace)` 跨多篇文档暂存改动并原子提交：
+使用 `platejs/workspace` 中的 `createWorkspaceBranch(workspace)` 跨多篇文档暂存改动并原子提交：
 
 ```ts
-import { createWorkspaceBranch } from "platejs/workspace/history";
+import { createWorkspaceBranch } from "platejs/workspace";
 
 const branch = createWorkspaceBranch(workspace);
 
@@ -204,7 +204,7 @@ const shape = workspace.subscribeShape({
 import { BaseHeadingPlugin, createEditor } from "platejs";
 import { createMarkdownBridgeCodec } from "platejs/markdown";
 import { BaseReferencePlugin } from "platejs/reference";
-import { memoryStorageAdapter } from "platejs/sync/local";
+import { memoryStorageAdapter } from "platejs/sync";
 import {
   createPlateDocProjection,
   createWorkspace,
@@ -212,7 +212,7 @@ import {
 import {
   memoryFileSystemAdapter,
   openWorkspaceFilesystemBridge,
-} from "platejs/workspace/fs";
+} from "platejs/workspace";
 
 const plugins = [BaseHeadingPlugin, BaseReferencePlugin] as const;
 
@@ -261,7 +261,7 @@ if (opened.ok) {
 `openWorkspaceFilesystemBridge` 会自动在 `CANONICAL_AUTHORITY_LOCK_PATH`（`'.workspace/authority.lock'`）获取单权威租约，也可以先调用 `acquireFolderAuthorityLock(fs, options)` 再显式传入：
 
 ```ts
-import { acquireFolderAuthorityLock } from "platejs/workspace/fs";
+import { acquireFolderAuthorityLock } from "platejs/workspace";
 
 const acquired = await acquireFolderAuthorityLock(fs, {
   leaseMs: 30_000,
@@ -287,7 +287,7 @@ import {
   assertCloudSafeReceipt,
   normalizeVaultPath,
   verifyCloudSafeFile,
-} from "platejs/workspace/fs";
+} from "platejs/workspace";
 
 const path = normalizeVaultPath("notes/private.md");
 
@@ -376,13 +376,13 @@ export async function openQueryStore(
 - **类型化记录聚合：** `aggregateRecords` 支持 `count`、`sum`、`avg`、`min` 与 `max`，可组合 `groupBy`（`'docId' | 'recordSet' | 'recordId' | 'data.<path>'`）、`where`、`orderBy` 与 `limit`（`1..1000`）。分组严格区分不同 JSON 类型，`sum` 与 `avg` 仅统计数值型 JSON 字段，指标别名（`as`）不可与 `'count'` 或 `'groupkey'` 冲突。
 - **增量事件流（`workspace.subscribeDeltas()`）：** `workspace.subscribeDeltas(listener)` 按单调递增的 `deltaSeq` 顺序以 FIFO 交付 `WorkspaceDelta` 批次（`{ deltaSeq, entries, grantGeneration }`），覆盖 `upsert`、`remove`（`'deleted' | 'revoked' | 'uncovered'`）、`invalidate-content` 与 `clear`，订阅时不发送初始快照。`store.attach(workspace, { reconcile: true })` 会先将 `workspace.list()` 与缓存哈希对账，再订阅实时增量；单个查询存储同一时刻只能绑定一个工作区（重复绑定抛出 `WorkspaceQueryError('already-attached')`）。
 
-## 内容寻址 Blob 存储（`platejs/workspace/blobs`）
+## 内容寻址 Blob 存储（`platejs/workspace`）
 
-使用 `platejs/workspace/blobs` 将超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节 / 64 KiB）的二进制资源保持在 CRDT 文档之外，并在文档中保存不可变的内容寻址 `blob:<sha256>` URI。
+使用 `platejs/workspace` 将超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节 / 64 KiB）的二进制资源保持在 CRDT 文档之外，并在文档中保存不可变的内容寻址 `blob:<sha256>` URI。
 
 ```ts title="workspace-blobs.ts" showLineNumbers
 import type { Workspace } from "platejs/workspace";
-import type { FileSystemAdapter } from "platejs/workspace/fs";
+import type { FileSystemAdapter } from "platejs/workspace";
 import {
   collectWorkspaceBlobGarbage,
   createBlobStore,
@@ -393,7 +393,7 @@ import {
   scanDocumentBlobRefs,
   syncWorkspaceBlobs,
   type BlobRemote,
-} from "platejs/workspace/blobs";
+} from "platejs/workspace";
 
 export async function setupWorkspaceBlobs(
   workspace: Workspace,
@@ -427,7 +427,7 @@ export async function setupWorkspaceBlobs(
 
 ### Blob 存储契约
 
-- **存储适配器与远端：** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` 可运行在任意 `StorageAdapter` 上（如 `platejs/sync/local` 中的 `indexedDbStorageAdapter`、`opfsStorageAdapter`，或封装 `FileSystemAdapter` 的 `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')`）。测试可使用 `createMemoryBlobRemote()`。默认值：`chunkSize: DEFAULT_BLOB_CHUNK_BYTES`（`262_144` 字节，范围由 `MIN_BLOB_CHUNK_BYTES` `4096` 至 `MAX_BLOB_CHUNK_BYTES` `4_194_304` 约束）、`namespace: 'blobs'`。
+- **存储适配器与远端：** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` 可运行在任意 `StorageAdapter` 上（如 `platejs/sync` 中的 `indexedDbStorageAdapter`、`opfsStorageAdapter`，或封装 `FileSystemAdapter` 的 `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')`）。测试可使用 `createMemoryBlobRemote()`。默认值：`chunkSize: DEFAULT_BLOB_CHUNK_BYTES`（`262_144` 字节，范围由 `MIN_BLOB_CHUNK_BYTES` `4096` 至 `MAX_BLOB_CHUNK_BYTES` `4_194_304` 约束）、`namespace: 'blobs'`。
 - **流式写入、字节范围读取与完整性校验：** 通过 `store.put(source, options?)`（支持 `Uint8Array`、`ReadableStream<Uint8Array>` 或 `AsyncIterable<Uint8Array>`）或 `store.openWrite(options?)`（`write`、`commit`、`abort`）写入对象。写入流每 8 个分块或每 15 秒续约租期，且禁止并发未等待的 `write()`/`commit()` 调用。读取使用 `store.stat`、`store.read`（`maxBytes` 默认为 `maxBlobBytes ?? 64 * 1024 * 1024`）、`store.openRead`（支持 `{ range: { start, end? }, fetchRemote?: true }`）、`store.pull` 与 `store.push`。完整读取通过 `createSha256Hasher()` 校验整对象 SHA-256；字节范围读取校验本地分块索引哈希或 E2EE AES-256-GCM AEAD 标签。
 - **规范 URI 与防 XSS MIME 嗅探：** `isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash` 与 `parseBlobHash` 校验小写 64 位十六进制 `blob:<sha256>` 句柄（与浏览器临时 `blob:<origin>/<uuid>` URL 严格区分）。`sniffSafeBlobMimeType(bytes)` 仅依据魔数白名单识别安全类型（PNG、JPEG、GIF、WebP、BMP、AVIF、PDF、MP4、WebM、WAV、OGG、FLAC、MPEG），其余一律回退为 `'application/octet-stream'`，绝不返回 `text/html` 或 `image/svg+xml`。
 - **引用计数对象 URL 缓存：** `createBlobUrlCache(store, { maxBytes?, urlApi? })` 返回 `{ acquire, dispose }`。`acquire(uri, { fetchRemote?, maxBytes?, signal? })` 合并并发读取，在创建对象 URL 前嗅探安全 MIME 类型，并在所有 `handle.release()` 调用将引用计数降至 0 时立即撤销 URL。
@@ -490,7 +490,7 @@ npx shadcn@latest add @plate/workspace-branch-inbox
 
 ```tsx title="branch-review-panel.tsx"
 import type { Workspace } from "platejs/workspace";
-import type { WorkspaceBranch } from "platejs/workspace/history";
+import type { WorkspaceBranch } from "platejs/workspace";
 import * as React from "react";
 import {
   executeSelectiveBranchMerge,
@@ -603,16 +603,16 @@ export function WorkspaceSearch({
 | 入口 | 导出符号 |
 | --- | --- |
 | `platejs/workspace` | `createWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`DEFAULT_CLOUD_SAFE_POLICY`、`WorkspaceError` |
-| `platejs/workspace/local` | `openWorkspace`、`attachWorkspaceCoordinator`、`coordinatedWorkspaceTransport` |
-| `platejs/workspace/history` | `createWorkspaceBranch`、`createWorkspaceUndoManager`、`createWorkspaceCheckpoints`、`createDocumentCheckpoints` |
-| `platejs/workspace/multibuffer` | `createMultiBuffer`、`WORKSPACE_MULTIBUFFER_ORIGIN` |
-| `platejs/workspace/skeleton` | `openDocumentSkeleton`、`extractDocumentSkeleton` |
-| `platejs/workspace/fs` | `openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`directoryHandleFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`rebindDocumentIds`、`mintRandomElementId` |
-| `platejs/workspace/transclusion` | `createWorkspaceTransclusion`、`attachTransclusionPortal`、`detachTransclusionPortal`、`flattenTransclusions`、`isTransclusionEditorMutable`、`validateTransclusionGraph` |
-| `platejs/workspace/search` | `searchWorkspace`、`replaceInWorkspace`、`createSkeletonSearchCursor`、`createWorkspaceSearchMultiBuffer`、`SearchRevisionMismatchError` |
-| `platejs/workspace/context` | `packWorkspaceContext`、`rankWorkspaceGraph`、`applyWorkspacePatch` |
-| `platejs/workspace/diagnostics` | `connectWorkspaceDiagnostics`、`applyWorkspaceDiagnosticActions`、`locateMultiBufferDiagnostic`、`createMultiBufferDiagnosticDecorationSource` |
-| `platejs/workspace/blobs` | `createBlobStore`、`createBlobUploadHandler`、`createBlobUrlCache`、`fileSystemBlobStorageAdapter`、`createMemoryBlobRemote`、`scanDocumentBlobRefs`、`collectWorkspaceBlobGarbage`、`syncWorkspaceBlobs`、`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash`、`parseBlobHash`、`sniffSafeBlobMimeType`、`deriveBlobSlotId`、`createSha256Hasher`、`BLOB_INLINE_THRESHOLD_BYTES`、`DEFAULT_BLOB_CHUNK_BYTES`、`MIN_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_INDEX`、`BlobStoreError` |
+| `platejs/workspace` | `openWorkspace`、`attachWorkspaceCoordinator`、`coordinatedWorkspaceTransport` |
+| `platejs/workspace` | `createWorkspaceBranch`、`createWorkspaceUndoManager`、`createWorkspaceCheckpoints`、`createDocumentCheckpoints` |
+| `platejs/workspace` | `createMultiBuffer`、`WORKSPACE_MULTIBUFFER_ORIGIN` |
+| `platejs/toc` | `openDocumentSkeleton`、`extractDocumentSkeleton` |
+| `platejs/workspace` | `openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`directoryHandleFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`rebindDocumentIds`、`mintRandomElementId` |
+| `platejs/workspace` | `createWorkspaceTransclusion`、`attachTransclusionPortal`、`detachTransclusionPortal`、`flattenTransclusions`、`isTransclusionEditorMutable`、`validateTransclusionGraph` |
+| `platejs/workspace/query` | `searchWorkspace`、`createWorkspaceSearchMultiBuffer` |
+| `platejs/workspace` | `packWorkspaceContext`、`rankWorkspaceGraph`、`applyWorkspacePatch` |
+| `platejs/diagnostics` | `connectWorkspaceDiagnostics`、`applyWorkspaceDiagnosticActions`、`locateMultiBufferDiagnostic`、`createMultiBufferDiagnosticDecorationSource` |
+| `platejs/workspace` | `createBlobStore`、`createBlobUploadHandler`、`createBlobUrlCache`、`fileSystemBlobStorageAdapter`、`createMemoryBlobRemote`、`scanDocumentBlobRefs`、`collectWorkspaceBlobGarbage`、`syncWorkspaceBlobs`、`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash`、`parseBlobHash`、`sniffSafeBlobMimeType`、`deriveBlobSlotId`、`createSha256Hasher`、`BLOB_INLINE_THRESHOLD_BYTES`、`DEFAULT_BLOB_CHUNK_BYTES`、`MIN_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_INDEX`、`BlobStoreError` |
 | `platejs/workspace/query` | `createWorkspaceQueryStore`、`compileFts5Query`、`compileShapeFilterToSql`、`compileRecordFilterToSql`、`extractDocumentBodyText`、`WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`、`useWorkspace`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`、`loopbackWorkspaceTransport`、`memoryWorkspaceStorage` |

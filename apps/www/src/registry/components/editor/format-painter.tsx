@@ -1,6 +1,6 @@
 'use client';
 
-import { FormatPainterPlugin } from 'platejs/format-painter/react';
+import { FormatPainterPlugin } from 'platejs/react';
 
 export const FormatPainterKit = [
   FormatPainterPlugin.configure({

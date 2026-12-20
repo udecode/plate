@@ -11,7 +11,7 @@ import {
   definePlugin,
   type Descendant,
   type EditorDocumentValue,
-  type Element,
+  type ElementNode,
   getLinkHref,
   HtmlPlugin,
   LinkRules,
@@ -21,7 +21,7 @@ import {
   schema,
   type Value,
 } from 'platejs';
-import { exportDocx } from 'platejs/docx/export';
+import { exportDocx } from 'platejs/docx';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { BaseMentionPlugin } from 'platejs/mention';
@@ -1255,7 +1255,7 @@ const runReferenceDriftAndExtractionFamily = (
       text: string,
       deleted: boolean,
       wrapInLink: boolean
-    ): Element => ({
+    ): ElementNode => ({
       ...(deleted ? { authored: AUTHORED_DELETE_MARK } : {}),
       children: wrapInLink
         ? [
@@ -1296,7 +1296,7 @@ const runReferenceDriftAndExtractionFamily = (
       ? makeParagraph('b-dup', quote, false, hasInlineLink)
       : null;
 
-    const refNode: Element = {
+    const refNode: ElementNode = {
       blockId: 'b-primary',
       children: [{ text: '' }],
       quote,

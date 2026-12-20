@@ -44,6 +44,7 @@ const CORE_LEAVES = new Set([
   'html/core-html',
   'html/html-parse',
   'view/editor-view',
+  'view/authored-state',
 ]);
 // Keep moved headless modules separate in the cycle graph. Only the adapters
 // and re-exports below may point back out of core.
@@ -80,7 +81,6 @@ const BROWSER_CLIENT_DOMAINS = [
   'ai/workspace',
   'doc-share',
   'docx/html',
-  'docx/index.ts',
   'docx/paste',
   'subpaths/testing/index.ts',
   'subpaths/workspace',
@@ -94,16 +94,14 @@ const DEFAULT_REQUIRED_CLOSURE_NAMES = [
   'dom',
   'subpaths/testing/fixtures',
   'sync/server',
-  'sync/cloudflare',
-  'sync/postgres',
   'workspace',
   'workspace/query',
   'workspace/server',
   'authored',
   'lens',
   'markdown',
-  'docx/export',
-  'docx/import',
+  'docx',
+  'subpaths/docx',
   'docx/paste',
   'html',
   'html/server',
@@ -215,6 +213,27 @@ export async function runVnextDagCheck({
   if (!pkg.imports || !pkg.imports['#html-parser']) {
     fail('packages/platejs/package.json must preserve imports["#html-parser"]');
   }
+  if (includeWaveA) {
+    const sources = JSON.parse(
+      readFileSync(
+        resolve(dirname(pkgPath), 'scripts/subpath-source-map.json'),
+        'utf-8'
+      )
+    );
+    const keys = Object.keys(pkg.exports).filter(
+      (key) => key !== './package.json'
+    );
+    if (keys.length !== 99 || Object.keys(sources).length !== keys.length) {
+      fail(
+        `[Exports] Expected 99 public entries. Found ${keys.length} exports and ${Object.keys(sources).length} source entries`
+      );
+    }
+    for (const key of keys) {
+      if (!sources[key] || !existsSync(resolve(vnextRoot, sources[key]))) {
+        fail(`[Exports] Missing mapped source for ${key}`);
+      }
+    }
+  }
 
   const isBrowserClientFile = (absFile) => {
     const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
@@ -226,6 +245,8 @@ export async function runVnextDagCheck({
   const getDomain = (absFile) => {
     const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
     if (rel.startsWith('..')) return null;
+    // Providers share the host's layer and its zero-import() budget.
+    if (rel.startsWith('view-stages/')) return 'react';
     if (CORE_LEAVES.has(rel.replace(/\.[jt]s$/, ''))) return 'core';
     return rel.split('/')[0];
   };
@@ -497,12 +518,20 @@ export async function runVnextDagCheck({
 
   const inputDomScanCache = new Map();
   const dynamicImports = { core: 0, dom: 0, react: 0 };
+  let substrateLoc = 0;
 
   for (const file of vnextFiles) {
     const domain = getDomain(file);
     const subDomain = getSubDomain(file, domain);
     if (!domain) continue;
     const content = readFileSync(file, 'utf-8');
+    if (
+      /^(?:core|dom|react|subpaths\/(?:root|react))\//.test(
+        relative(vnextRoot, file).replaceAll('\\', '/')
+      )
+    ) {
+      substrateLoc += content.split('\n').length;
+    }
     let ast = null;
     if (astParser) {
       stats.sourceAstParses += 1;
@@ -596,6 +625,12 @@ export async function runVnextDagCheck({
     }
   }
 
+  if (includeWaveA) {
+    log(`[vnext-dag] substrate LOC ${substrateLoc}/${ratchet.substrateLoc}`);
+    if (!(substrateLoc <= ratchet.substrateLoc)) {
+      fail(`[Substrate] ${substrateLoc} lines exceed ${ratchet.substrateLoc}`);
+    }
+  }
   for (const [domain, count] of Object.entries(dynamicImports)) {
     const limit = ratchet.maxDynamicImports[domain];
     if (!(count <= limit)) {

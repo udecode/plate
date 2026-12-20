@@ -31,7 +31,7 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import {
-  type Element,
+  type ElementNode,
   ElementApi,
   type NodeKey,
   type NodeSelection,
@@ -122,7 +122,7 @@ const ALIGNMENTS = [
   { icon: <AlignJustifyIcon />, label: 'Justify', value: 'justify' },
 ] as const;
 
-const readPrimaryBlock = (editor: Editor): Element | null => {
+const readPrimaryBlock = (editor: Editor): ElementNode | null => {
   const node = readMenuBlocks(editor)[0]?.[0];
 
   return ElementApi.isElement(node) ? node : null;
@@ -153,7 +153,7 @@ type MobileBlockActionsSnapshot = Readonly<{
   canMoveDown: boolean;
   canMoveUp: boolean;
   canRemove: boolean;
-  element: Element;
+  element: ElementNode;
   keys: readonly NodeKey[];
   label: string;
   lockInstalled: boolean;
@@ -241,7 +241,7 @@ const moveCurrentBlock = (
   editor.api.transfer.move({ announce, nodes: keys, to });
 };
 
-const insertBlockAfterElement = (editor: Editor, element: Element) => {
+const insertBlockAfterElement = (editor: Editor, element: ElementNode) => {
   if (editor.read.view.isReadOnly()) return;
 
   const dnd = editor.plugin(BaseDndPlugin);

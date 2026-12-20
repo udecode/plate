@@ -1,5 +1,3 @@
-import type { EditorDomElement } from './types';
-
 export const ATTR_NODE = 'data-editor-node';
 export const ATTR_NODE_KEY = 'data-editor-node-key';
 export const ATTR_WIDGET = 'data-editor-widget';
@@ -19,18 +17,30 @@ export const ATTR_CE = 'contenteditable';
 export const getAttr = (el: Element, k: string): string | null =>
   el.getAttribute(k);
 export const hasAttr = (el: Element, k: string): boolean => el.hasAttribute(k);
+export function syncAttr(el: Element, name: string, value: string | null) {
+  if (getAttr(el, name) === value) return;
+  if (value !== null) el.setAttribute(name, value);
+  else el.removeAttribute(name);
+}
+
 export const isElDom = (el: Element): boolean =>
   getAttr(el, ATTR_NODE) === 'element';
 
-export const getDirectEditorElements = (
-  container: HTMLElement
-): EditorDomElement[] => {
-  const out: EditorDomElement[] = [];
-  for (const ch of container.children as unknown as Iterable<HTMLElement>) {
-    if (isEditorElementHost(ch)) out.push(ch);
-  }
-  return out;
-};
+export const isWidgetHost = (el: Element) =>
+  hasAttr(el, ATTR_WIDGET_KEY) || getAttr(el, ATTR_WIDGET) === 'element';
+
+export const isTextHost = (el: Element) => getAttr(el, ATTR_NODE) === 'text';
+export const isZeroWidth = (el: Element) =>
+  hasAttr(el, 'data-editor-zero-width');
+const isVoidHost = (el: Element) => getAttr(el, 'data-editor-void') === 'true';
+export const isTextDOM = (node: Node | null | undefined): node is Text =>
+  node?.nodeType === 3;
+export const getSingleTextChild = (el: Element) =>
+  el.childNodes.length === 1 && isTextDOM(el.firstChild)
+    ? el.firstChild
+    : undefined;
+export const clampOffset = (offset: number, length: number) =>
+  Math.max(0, Math.min(offset, length));
 
 export function isReparentedCellContent(el: HTMLElement): boolean {
   const lp = (el as { readonly __edLogicalParent?: HTMLElement | null })
@@ -39,11 +49,9 @@ export function isReparentedCellContent(el: HTMLElement): boolean {
 }
 
 export function isEditorElementHost(el: Element): boolean {
-  if (el.getAttribute(ATTR_FOREIGN) === 'sliced-slot') return false;
   return (
-    el.getAttribute('data-editor-node') === 'element' ||
-    el.getAttribute(ATTR_WIDGET) === 'element' ||
-    el.hasAttribute('data-widget-key')
+    getAttr(el, ATTR_FOREIGN) !== 'sliced-slot' &&
+    (isElDom(el) || isWidgetHost(el))
   );
 }
 
@@ -55,28 +63,42 @@ export function isDecorationChrome(el: Element): boolean {
   );
 }
 
+export const isOutsideContent = (el: Element) =>
+  hasAttr(el, ATTR_WIDGET_PORTAL) ||
+  hasAttr(el, 'data-editor-root') ||
+  isDecorationChrome(el);
+
 export function collectTextNodesInSubtree(
   root: Node,
-  out: globalThis.Text[]
-): void {
-  for (const child of root.childNodes as unknown as Iterable<Node>) {
-    if (child.nodeType === 3) {
-      out.push(child as globalThis.Text);
-    } else if (child.nodeType === 1) {
+  initial: Text[],
+  segments?: Text[][]
+): Text[] {
+  let out = initial;
+  for (const child of root.childNodes) {
+    if (isTextDOM(child)) out.push(child);
+    else if (child.nodeType === 1) {
       const el = child as HTMLElement;
-      if (
-        (isEditorElementHost(el) && !isReparentedCellContent(el)) ||
-        getAttr(el, 'data-editor-void') === 'true' ||
-        hasAttr(el, ATTR_WIDGET_PORTAL) ||
-        hasAttr(el, 'data-editor-root') ||
-        isDecorationChrome(el)
+      if (isOutsideContent(el)) continue;
+      if (segments && isReparentedCellContent(el)) {
+        out = collectTextNodesInSubtree(el, out, segments);
+      } else if (
+        isEditorElementHost(el) &&
+        (segments || !isReparentedCellContent(el))
       ) {
-        continue;
-      }
-      collectTextNodesInSubtree(el, out);
+        if (segments) {
+          out = [];
+          segments.push(out);
+        }
+      } else if (!isVoidHost(el)) collectTextNodesInSubtree(el, out);
     }
   }
+  return out;
 }
+
+const stringHost = (el: Element) =>
+  el.querySelector<HTMLElement>(
+    '[data-editor-string="true"], [data-editor-zero-width]'
+  );
 
 export function resolveTextHostPoint(
   node: Node | null,
@@ -85,34 +107,23 @@ export function resolveTextHostPoint(
   finalContainer?: HTMLElement
 ): readonly [Node, number] | null {
   if (!node) return null;
-  if (node.nodeType === 3) {
-    const tn = node as globalThis.Text;
-    return [tn, Math.max(0, Math.min(offset, tn.data.length))];
-  }
+  if (isTextDOM(node)) return [node, clampOffset(offset, node.length)];
   if (node.nodeType !== 1) return null;
   const el = node as HTMLElement;
-  if (isEditorElementHost(el) || getAttr(el, 'data-editor-void') === 'true') {
-    return null;
-  }
+  if (isEditorElementHost(el) || isVoidHost(el)) return null;
   const stringSpan =
-    hasAttr(el, 'data-editor-zero-width') ||
-    getAttr(el, 'data-editor-string') === 'true'
+    isZeroWidth(el) || getAttr(el, 'data-editor-string') === 'true'
       ? el
-      : getAttr(el, ATTR_NODE) === 'text'
-        ? el.querySelector<HTMLElement>(
-            '[data-editor-string="true"], [data-editor-zero-width]'
-          )
+      : isTextHost(el)
+        ? stringHost(el)
         : null;
   if (!stringSpan) {
-    if (getAttr(el, ATTR_NODE) !== 'text') return null;
+    if (!isTextHost(el)) return null;
     const hostBr = allowInlineVoidEscape ? el.querySelector('br') : null;
     return [hostBr ?? el, 0];
   }
-  if (
-    hasAttr(stringSpan, 'data-editor-zero-width') &&
-    stringSpan.firstChild?.nodeType === 3 &&
-    (stringSpan.firstChild as globalThis.Text).data.length > 0
-  ) {
+  const first = stringSpan.firstChild;
+  if (isTextDOM(first) && first.length && isZeroWidth(stringSpan)) {
     if (
       allowInlineVoidEscape &&
       finalContainer &&
@@ -129,15 +140,10 @@ export function resolveTextHostPoint(
       ) {
         const nextSib = voidHost.nextSibling;
         if (nextSib?.nodeType === 3) return [nextSib, 0];
-        if (
-          nextSib?.nodeType === 1 &&
-          getAttr(nextSib as HTMLElement, ATTR_NODE) === 'text'
-        ) {
-          const s = (nextSib as HTMLElement).querySelector<HTMLElement>(
-            '[data-editor-string="true"], [data-editor-zero-width]'
-          );
-          if (s?.firstChild?.nodeType === 3) {
-            return [s.firstChild, hasAttr(s, 'data-editor-zero-width') ? 1 : 0];
+        if (nextSib?.nodeType === 1 && isTextHost(nextSib as Element)) {
+          const s = stringHost(nextSib as Element);
+          if (s && isTextDOM(s.firstChild)) {
+            return [s.firstChild, isZeroWidth(s) ? 1 : 0];
           }
         }
         const idxInParent = Array.prototype.indexOf.call(
@@ -147,20 +153,11 @@ export function resolveTextHostPoint(
         if (idxInParent >= 0) return [voidHost.parentNode, idxInParent + 1];
       }
     }
-    return [stringSpan.firstChild, 1];
+    return [first, 1];
   }
-  if (stringSpan.firstChild?.nodeType === 3) {
-    const tn = stringSpan.firstChild as globalThis.Text;
-    return [tn, Math.max(0, Math.min(offset, tn.data.length))];
-  }
-  if (allowInlineVoidEscape) {
-    const br =
-      stringSpan.firstChild?.nodeType === 1 &&
-      (stringSpan.firstChild as HTMLElement).tagName === 'BR'
-        ? stringSpan.firstChild
-        : stringSpan.querySelector('br');
-    if (br) return [br, 0];
-  }
+  if (isTextDOM(first)) return [first, clampOffset(offset, first.length)];
+  const br = allowInlineVoidEscape && stringSpan.querySelector('br');
+  if (br) return [br, 0];
   return [stringSpan, 0];
 }
 
@@ -171,29 +168,23 @@ export function resolveContainerPoint(
   const directTextHost = finalContainer.querySelector<HTMLElement>(
     ':scope > [data-editor-node="text"]'
   );
-  if (directTextHost) {
-    const hit = resolveTextHostPoint(
-      directTextHost,
-      offset,
-      true,
-      finalContainer
-    );
-    if (hit) return hit;
-  }
-  const fallbackTexts: globalThis.Text[] = [];
-  collectTextNodesInSubtree(finalContainer, fallbackTexts);
-  if (fallbackTexts.length > 0) {
-    const ftn = offset === 0 ? fallbackTexts[0] : fallbackTexts.at(-1);
-    if (ftn) {
-      if (
-        ftn.parentElement &&
-        hasAttr(ftn.parentElement, 'data-editor-zero-width') &&
-        ftn.data.length > 0
-      ) {
-        return [ftn, 1];
-      }
-      return [ftn, Math.max(0, Math.min(offset, ftn.data.length))];
-    }
+  const hit = resolveTextHostPoint(
+    directTextHost,
+    offset,
+    true,
+    finalContainer
+  );
+  if (hit) return hit;
+  const texts: Text[] = [];
+  collectTextNodesInSubtree(finalContainer, texts);
+  const text = texts.at(offset === 0 ? 0 : -1);
+  if (text) {
+    return [
+      text,
+      text.length && text.parentElement && isZeroWidth(text.parentElement)
+        ? 1
+        : clampOffset(offset, text.length),
+    ];
   }
   const fallbackBr = finalContainer.querySelector('br');
   if (

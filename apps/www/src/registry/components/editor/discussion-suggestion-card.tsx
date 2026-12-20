@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import { CheckIcon, XIcon } from 'lucide-react';
 import {
   type Descendant,
-  type Element as EditorElementNode,
+  type ElementNode,
   ElementApi,
   PLUGINS,
   TextApi,
@@ -58,7 +58,7 @@ const nonEmptyString = (value: unknown) =>
   typeof value === 'string' && value ? value : null;
 
 // Voids hold their readable text in a property, not in their empty children.
-const voidText = (node: EditorElementNode) => {
+const voidText = (node: ElementNode) => {
   switch (node.type) {
     case PLUGINS.date: {
       return nonEmptyString(node.value);

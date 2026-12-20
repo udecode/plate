@@ -68,7 +68,7 @@ export const editor = createEditor({
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
 | `platejs/reference` | Package | Exports `BaseReferencePlugin`, `extractDocumentReferences`, `evaluateReferenceDrift`, and reference TypeScript contracts. |
-| `platejs/combobox/react` | Package | Exports `useCombobox`, which opens the `[[` popup on typed input. |
+| `platejs/react` | Package | Exports `useCombobox`, which opens the `[[` popup on typed input. |
 | `reference` | Registry UI | Adapts `BaseReferencePlugin` via `toReactPlugin`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |
 | `reference-static` | Registry UI | Configures `BaseReferencePlugin` with `ReferenceElementStatic` in `BaseReferenceKit`. |
 | `platejs/markdown` | Package | Serializes references as `ref:` links at priority `11` and parses them back alongside mentions and ordinary links. |

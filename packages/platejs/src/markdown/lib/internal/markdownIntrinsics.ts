@@ -20,7 +20,7 @@ import type {
 import {
   type Descendant,
   type EditorCoreStateView,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
 } from './coreCompat';
 import {
@@ -199,7 +199,7 @@ export const markdownIntrinsicDecoders = {
 export const getMarkdownParagraphLanding = (
   schema: EditorCoreStateView['schema'],
   index: number
-): Element | null => {
+): ElementNode | null => {
   const block = schema.createDefaultChild({ at: [index] });
 
   if (!ElementApi.isElement(block)) return null;
@@ -337,7 +337,7 @@ export const remarkJoinEscapedTexts: UnifiedPlugin<[], Root> =
  * a hard break at the end of a paragraph.
  */
 export const encodeMarkdownParagraph = (
-  node: Element,
+  node: ElementNode,
   options: SerializeMdContext
 ): Paragraph => {
   const textWire = options.textWire !== false;

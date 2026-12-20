@@ -12,8 +12,12 @@ import {
 } from 'lucide-react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { useIsLocked } from 'platejs/lock/react';
-import type { ImageCrop, ImageFocus, ImageWrap } from 'platejs/media';
-import { ImagePlugin } from 'platejs/media/react';
+import {
+  type ImageCrop,
+  type ImageFocus,
+  type ImageWrap,
+  ImagePlugin,
+} from 'platejs/media';
 import {
   EditorElement,
   useEditor,

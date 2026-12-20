@@ -68,10 +68,10 @@ dropped so fixes cannot delete void elements. `check` also receives the block
 and the editor, so a rule can skip code:
 
 ```ts
-import { BaseCodeBlockPlugin, type Editor, type Element } from 'platejs';
+import { BaseCodeBlockPlugin, type Editor, type ElementNode } from 'platejs';
 import type { LintRule } from 'platejs/lint';
 
-const isProse = (editor: Editor, block: Element) => {
+const isProse = (editor: Editor, block: ElementNode) => {
   const codeBlock = editor.plugin(BaseCodeBlockPlugin);
 
   return !codeBlock.installed || block.type !== codeBlock.schema.type;
@@ -445,7 +445,7 @@ Replace a finding's text with one of its fixes, as its own undo step.
 | --- | --- | --- |
 | `id` | `string` | The rule's id, copied to each finding as `ruleId`. |
 | `severity` | `'error' \| 'info' \| 'warning'` | The severity of the rule's findings. |
-| `check` | `(text: string, context: { block: Element; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> \| PromiseLike<Iterable<LintMatch>>` | Checks one block's content text (with `U+FFFC` at each inline void). Each `LintMatch` is `{ start, end, message, fixes? }`, with UTF-16 offsets into `text` and optional `string \| LintFix` fixes. |
+| `check` | `(text: string, context: { block: ElementNode; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> \| PromiseLike<Iterable<LintMatch>>` | Checks one block's content text (with `U+FFFC` at each inline void). Each `LintMatch` is `{ start, end, message, fixes? }`, with UTF-16 offsets into `text` and optional `string \| LintFix` fixes. |
 
 ## Sentence highlight lens
 

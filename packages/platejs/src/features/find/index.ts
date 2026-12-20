@@ -1039,3 +1039,5 @@ export const BaseFindPlugin = definePlugin({
     }) => controller(editor).observe(editor, refresh),
   },
 });
+
+export * from '../../search';

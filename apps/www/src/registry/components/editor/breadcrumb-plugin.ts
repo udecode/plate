@@ -2,7 +2,7 @@ import {
   definePlugin,
   type ElementOf,
   ElementApi,
-  type Node,
+  type Descendant,
   txLocate,
 } from 'platejs';
 
@@ -59,7 +59,7 @@ export const BaseBreadcrumbBlockPlugin = definePlugin('breadcrumbBlock', {
         (options: Readonly<{ select?: boolean }> = {}): boolean =>
           !tx.nodes.some({
             at: [],
-            match: (node: Node) =>
+            match: (node: Descendant) =>
               ElementApi.isElementType(node, BREADCRUMB_BLOCK_TYPE),
           }) && insert(options)
       ),

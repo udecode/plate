@@ -13,9 +13,8 @@
   },
   "exclude": [
     "../src/sync/cloudflare/**/*",
-    "../src/sync/local/**/*",
-    "../src/sync/mesh/**/*",
     "../src/sync/postgres/**/*",
+    "../src/sync/server/index.*",
     "../src/sync/server/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",

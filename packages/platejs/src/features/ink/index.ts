@@ -498,3 +498,5 @@ export const InkPlugin = definePlugin<
 }));
 
 export { InkPlugin as BaseInkPlugin };
+
+export * from '../../timeline';

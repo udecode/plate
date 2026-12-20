@@ -440,8 +440,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '离线操作日志与冷合并', en: 'Offline oplog & cold merge' },
       [
         cell('yes', 'MIT oplog', {
-          cn: 'platejs/sync/local：无锁 IndexedDB、OPFS 与 SQLite 适配器、因果操作日志、浅快照与三路冷合并',
-          en: 'platejs/sync/local ships lock-free IndexedDB, OPFS, and SQLite adapters, a causal oplog, shallow snapshots, and cold three-way merge',
+          cn: 'platejs/sync：无锁 IndexedDB、OPFS 与 SQLite 适配器、因果操作日志、浅快照与三路冷合并',
+          en: 'platejs/sync ships lock-free IndexedDB, OPFS, and SQLite adapters, a causal oplog, shallow snapshots, and cold three-way merge',
         }),
         cell('partial', 'y-indexeddb', {
           cn: '浏览器离线存储依赖第三方 y-indexeddb（基于 Yjs）；Hocuspocus SQLite 仅用于服务端',
@@ -557,8 +557,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '内容寻址大对象存储', en: 'Content-addressed blob store' },
       [
         cell('yes', 'MIT blobs', {
-          cn: 'platejs/workspace/blobs：超过 64 KiB 脱离 CRDT 的 blob:<sha256> 句柄、流式 SHA-256 校验、安全 MIME 嗅探、可选端到端加密与失败关闭垃圾回收',
-          en: 'platejs/workspace/blobs offloads binaries above 64 KiB to blob:<sha256> handles with streaming SHA-256 verification, safe MIME sniffing, optional E2EE, and fail-closed GC',
+          cn: 'platejs/workspace：超过 64 KiB 脱离 CRDT 的 blob:<sha256> 句柄、流式 SHA-256 校验、安全 MIME 嗅探、可选端到端加密与失败关闭垃圾回收',
+          en: 'platejs/workspace offloads binaries above 64 KiB to blob:<sha256> handles with streaming SHA-256 verification, safe MIME sniffing, optional E2EE, and fail-closed GC',
         }),
         cell('partial', 'Upload hook', {
           cn: '通过上传回调插入外部 URL，无内容寻址对象存储或 CRDT 卸载',

@@ -29,9 +29,9 @@ import {
 } from 'platejs';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useMarkdownSpanSession } from 'platejs/markdown/react';
-import { ImageRules } from 'platejs/media';
-import { ImagePlugin } from 'platejs/media/react';
+import { ImageRules, ImagePlugin } from 'platejs/media';
 import {
+  toReactPlugin,
   BoldPlugin,
   CodePlugin,
   definePlugin,
@@ -255,7 +255,7 @@ const MarkdownEditorKit = [
   TablePlugin.configure({ component: MarkdownTableElement }),
   TableRowPlugin.configure({ component: MarkdownTableRowElement }),
   TableCellPlugin.configure({ component: MarkdownTableCellElement }),
-  ImagePlugin.configure({
+  toReactPlugin(ImagePlugin).configure({
     component: MarkdownImageElement,
     inputRules: [ImageRules.autoImage({ variant: 'paste' })],
   }),

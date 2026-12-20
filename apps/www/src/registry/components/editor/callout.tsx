@@ -16,12 +16,13 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import type {
-  CalloutAction,
-  CalloutElement as CalloutNode,
-} from 'platejs/callout';
-import { CalloutPlugin } from 'platejs/callout/react';
 import {
+  type CalloutAction,
+  type CalloutElement as CalloutNode,
+  CalloutPlugin,
+} from 'platejs/callout';
+import {
+  toReactPlugin,
   type EditorElementProps,
   EditorElement,
   useComposedRef,
@@ -1036,5 +1037,5 @@ function CalloutAppearanceMenu({
 }
 
 export const CalloutKit = [
-  CalloutPlugin.configure({ component: CalloutElement }),
+  toReactPlugin(CalloutPlugin).configure({ component: CalloutElement }),
 ];

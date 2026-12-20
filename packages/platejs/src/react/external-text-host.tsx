@@ -873,7 +873,17 @@ export class ExternalTextRuntime {
     doc.addEventListener('pointerup', onPointerEndOutside, true);
     doc.addEventListener('pointercancel', onPointerEndOutside, true);
 
+    const extMetricsSym = Symbol.for('platejs.vnext.getExternalTextMetrics');
+    const elMetricsHost = el as unknown as Record<symbol, unknown>;
+    const prevElExtMetrics = elMetricsHost[extMetricsSym];
+    elMetricsHost[extMetricsSym] = () => this.metrics();
     this.disposeRootListeners = () => {
+      if (prevElExtMetrics === undefined) {
+        delete elMetricsHost[extMetricsSym];
+      } else {
+        elMetricsHost[extMetricsSym] = prevElExtMetrics;
+      }
+
       this.pointerDownOutsideExternal = false;
       el.removeEventListener('focus', onRootFocus);
       el.removeEventListener('blur', onRootBlur);

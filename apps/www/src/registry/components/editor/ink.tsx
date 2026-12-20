@@ -6,13 +6,13 @@ import {
 } from 'platejs/ink';
 import { InkContent, InkPlugin } from 'platejs/ink/react';
 import { type Editor, useViewStore } from 'platejs/react';
-import { memoryStorageAdapter } from 'platejs/sync/local';
+import { memoryStorageAdapter } from 'platejs/sync';
 import {
   type BlobStore,
   createBlobStore,
   createMemoryBlobRemote,
   createSha256Hasher,
-} from 'platejs/workspace/blobs';
+} from 'platejs/workspace';
 import type * as React from 'react';
 
 import { InkDock } from '@/registry/components/editor/ink-dock';

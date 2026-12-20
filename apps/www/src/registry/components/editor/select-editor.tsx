@@ -9,13 +9,13 @@ import {
   editorCommands,
   ElementApi,
   getLinkHref,
+  HistoryPlugin,
   linkUrlValidation,
-  type Node,
   type Path,
   PathApi,
   type PluginTransaction,
   property,
-  type Text,
+  type TextNode,
   TextApi,
   txLocate,
 } from 'platejs';
@@ -176,9 +176,9 @@ const FIRST_OPTION = { key: '', search: '' };
 const HANDLED_NO_REFOCUS = { kind: 'none' } as const;
 
 const isTag = (
-  node: Node,
+  node: Descendant,
   type: string
-): node is Node & { url?: string; value: string } =>
+): node is Descendant & { url?: string; value: string } =>
   ElementApi.isElementType(node, type) && typeof node.value === 'string';
 
 const hasPrecedingTag = (
@@ -285,12 +285,12 @@ const sameItems = (a: readonly SelectItem[], b: readonly SelectItem[]) =>
     (item, index) => item.value === b[index].value && item.url === b[index].url
   );
 
-const isSearchText = (node: Node): node is Text =>
+const isSearchText = (node: Descendant): node is TextNode =>
   TextApi.isText(node) && node.text.length > 0;
 
 const deleteTextEntries = (
   tx: Pick<PluginTransaction, 'text'>,
-  entries: ReadonlyArray<readonly [Text, Path]>
+  entries: ReadonlyArray<readonly [TextNode, Path]>
 ) => {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const [node, path] = entries[index];
@@ -322,7 +322,7 @@ const removeStraySearch = (
   const entries = Array.from(
     tx.nodes.entries({
       at: [],
-      match: (node, path): node is Text =>
+      match: (node, path): node is TextNode =>
         isSearchText(node) &&
         !selected.some((selectedPath) => PathApi.equals(selectedPath, path)),
     })
@@ -413,7 +413,7 @@ export const SelectTagPlugin = TagPlugin.extend(
         correct({ entry: [node, path], tx }) {
           if (isTag(node, type)) {
             const key = tagKey(node.value);
-            const isDuplicate = (candidate: Node, candidatePath: Path) =>
+            const isDuplicate = (candidate: Descendant, candidatePath: Path) =>
               isTag(candidate, type) &&
               tagKey(candidate.value) === key &&
               !PathApi.equals(candidatePath, path);
@@ -894,7 +894,10 @@ export function SelectEditor({
 }: SelectEditorProps) {
   const editor = useCreateEditor(
     {
-      plugins: [SelectTagPlugin.configure({ component: TagElement })],
+      plugins: [
+        HistoryPlugin,
+        SelectTagPlugin.configure({ component: TagElement }),
+      ],
       initialValue: createValue(
         TagPlugin.name,
         normalizeItems(value ?? defaultValue ?? EMPTY_ITEMS)

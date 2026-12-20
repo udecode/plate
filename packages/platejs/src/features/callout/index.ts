@@ -833,3 +833,5 @@ export const BaseCalloutPlugin = definePlugin({
     ],
   };
 });
+
+export { BaseCalloutPlugin as CalloutPlugin };

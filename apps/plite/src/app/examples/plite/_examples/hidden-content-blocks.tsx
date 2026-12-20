@@ -1,16 +1,12 @@
 import { parseAsBoolean, parseAsStringLiteral, useQueryStates } from 'nuqs';
-import {
-  definePlugin,
-  NodeApi,
-  schema,
-  type Element as ElementNode,
-} from 'platejs';
+import { definePlugin, NodeApi, schema, type ElementNode } from 'platejs';
 import type {
   DOMCoverageCopyPolicy,
   DOMCoverageSelectionPolicy,
 } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderElementProps,
   EditorRoot,
@@ -344,7 +340,7 @@ const HiddenContentBlocksContent = () => {
           id="hidden-content-blocks-editor"
           placeholder="Write around hidden blocks..."
           ref={editableRef}
-          renderElement={Element}
+          stages={[registryWidgetAdapter({ renderElement: Element })]}
           spellCheck
         />
 

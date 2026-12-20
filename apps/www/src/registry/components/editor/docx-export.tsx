@@ -1,4 +1,4 @@
-import type { DocxExportStyles } from 'platejs/docx/export';
+import type { DocxExportStyles } from 'platejs/docx';
 
 const MONOSPACE_FONT = "'Courier New', Consolas, monospace";
 const EMOJI_FONT =

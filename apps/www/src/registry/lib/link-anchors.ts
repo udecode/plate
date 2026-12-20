@@ -1,7 +1,7 @@
 import {
   createEditorView,
   type Descendant,
-  type Element,
+  type ElementNode,
   ElementApi,
   isValidBookmarkSlug,
   NodeApi,
@@ -156,7 +156,7 @@ const findBlockByPersistedAnchor = (
   idCandidate: string,
   targetLower: string,
   parentPath: Path = []
-): readonly [Element, Path] | undefined => {
+): readonly [ElementNode, Path] | undefined => {
   for (let index = 0; index < children.length; index += 1) {
     const child = children[index];
 

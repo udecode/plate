@@ -63,7 +63,13 @@ const PLATE_CORE_ENGINE_PREFIXES = [
   'packages/platejs/src/dom/',
   'packages/platejs/src/history/',
   'packages/platejs/src/react/',
-  'packages/platejs/src/subpaths/react/index.ts',
+  'packages/platejs/src/view-stages/',
+  'packages/platejs/src/framework/',
+  'packages/platejs/src/subpaths/react/',
+  'packages/platejs/src/subpaths/anchors/react/',
+  'packages/platejs/src/subpaths/foreign-surface/react/',
+  'packages/platejs/src/subpaths/roots/react/',
+  'packages/platejs/src/subpaths/store/react/',
   'packages/platejs/src/subpaths/root/',
 ];
 
@@ -100,8 +106,7 @@ const isPlateSource = (file) =>
   file.startsWith('packages/platejs/') &&
   !file.startsWith('packages/platejs/test/') &&
   !file.startsWith('packages/platejs/type-tests/') &&
-  !isTestOrProse(file) &&
-  !PLATE_LAYOUT_ONLY_PREFIXES.some((prefix) => file.startsWith(prefix));
+  !isTestOrProse(file);
 
 export const PLITE_BROWSER_SHARDS = Object.freeze([
   Object.freeze({
@@ -337,6 +342,11 @@ export const shardAffected = (shard) => {
         SHARED_BROWSER_PREFIXES.some((prefix) => matchesPrefix(file, prefix))
       ) {
         return true;
+      }
+      if (
+        PLATE_LAYOUT_ONLY_PREFIXES.some((prefix) => file.startsWith(prefix))
+      ) {
+        return shard.name === 'plite-browser-layout-scale';
       }
       if (isPlateCoreSource(file)) return true;
       if (shard.plateAllSources && isPlateSource(file)) return true;

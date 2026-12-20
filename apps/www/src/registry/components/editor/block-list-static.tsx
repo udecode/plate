@@ -2,7 +2,7 @@ import { cn } from 'cn';
 import {
   BaseListPlugin,
   type Editor,
-  type Element,
+  type ElementNode,
   type ListType,
 } from 'platejs';
 import { BaseDetailsPlugin } from 'platejs/details';
@@ -28,7 +28,7 @@ const getMarkerOverflowPx = (
 
 // Toggles, images, and uploads draw no wrapped children, so their bullets keep
 // the marker on the block itself.
-export const drawsBulletOnRoot = (editor: Editor, element: Element) =>
+export const drawsBulletOnRoot = (editor: Editor, element: ElementNode) =>
   element.listType === 'bulleted' &&
   [BaseDetailsPlugin, BaseImagePlugin, BaseUploadPlugin].some((descriptor) => {
     const plugin = editor.plugin(descriptor);

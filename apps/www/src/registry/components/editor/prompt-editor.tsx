@@ -14,6 +14,7 @@ import {
   type Descendant,
   type Editor as BaseEditor,
   ElementApi,
+  HtmlPlugin,
   NodeApi,
   PathApi,
   type Point,
@@ -33,14 +34,15 @@ import {
   type PromptSlotSpec,
 } from 'platejs/ai/prompt';
 import { type CopilotCompleteOptions, CopilotPlugin } from 'platejs/ai/react';
-import type { ComboboxCompletion } from 'platejs/combobox/react';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { MentionPlugin } from 'platejs/mention/react';
+import { MentionPlugin } from 'platejs/mention';
 import {
   PROMPT_EDITOR_RECEIVE_TAG,
   PromptEditorPlugin,
 } from 'platejs/prompt-editor';
 import {
+  type ComboboxCompletion,
+  toReactPlugin,
   definePlugin,
   type EditableSiblingProps,
   type Editor,
@@ -575,6 +577,19 @@ const PromptEditorUiPlugin = definePlugin('promptEditorUi', {
     slots: EMPTY_SLOTS,
   }),
 }).extend(({ editor, store }) => ({
+  dataTransferFormats: [
+    {
+      decode: ({ data }: { data: string }) => {
+        const parsed = editor.api.html.parseSlice(data, {
+          lossPolicy: 'allow',
+        });
+
+        return parsed.ok ? parsed.slice : null;
+      },
+      mimeType: 'text/html',
+      scope: 'document',
+    },
+  ],
   decorate: {
     observe: ({ refresh }) =>
       store.subscribe(() => {
@@ -2283,7 +2298,8 @@ export function PromptEditor({
   const editor = useCreateEditor(
     {
       plugins: [
-        MentionPlugin.configure({
+        HtmlPlugin,
+        toReactPlugin(MentionPlugin).configure({
           component: PromptMentionElement,
           slots: { afterEditable: PromptEditorCombobox },
         }),

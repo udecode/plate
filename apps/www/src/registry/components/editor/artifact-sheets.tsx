@@ -661,7 +661,7 @@ export function ArtifactSheetsWorkspace({
 
   return (
     <SheetsContext value={context}>
-      <EditorRoot editor={editor} renderUnknownElement={renderUnknownElement}>
+      <EditorRoot editor={editor} unknownWidget={renderUnknownElement}>
         <SheetsShell
           className={className}
           headerActions={headerActions}

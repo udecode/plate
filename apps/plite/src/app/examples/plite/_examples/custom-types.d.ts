@@ -1,4 +1,9 @@
-import type { BooleanMarkKeysOf, Descendant, Element, Range } from 'platejs';
+import type {
+  BooleanMarkKeysOf,
+  Descendant,
+  ElementNode,
+  Range,
+} from 'platejs';
 import type { Editor } from 'platejs/react';
 
 export type BlockQuoteElement = {
@@ -203,5 +208,5 @@ export type EmptyText = {
 
 export type CustomEditor<TExtensions extends readonly unknown[] = readonly []> =
   Editor<CustomValue, TExtensions> & {
-    nodeToDecorations?: Map<Element, Range[]>;
+    nodeToDecorations?: Map<ElementNode, Range[]>;
   };

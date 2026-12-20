@@ -81,7 +81,7 @@ npm install platejs
 ```
 
 ```tsx title="components/editor/import-docx.tsx"
-import { importDocx } from "platejs/docx/import";
+import { importDocx } from "platejs/docx";
 import { createEditor } from "platejs/react";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 
@@ -147,8 +147,8 @@ Word 目录（带有 `editor:toc` 标签的 `w:sdt` 内容控件、包裹 `TOC` 
 同一个编辑器需要导入、编辑并导出 Word 文件时，请设置 `retainSource: true`。导入成功后会返回 `source`：精确导出可以原样返回该包时为 `DocxSource`，否则为 `null`，同时返回 `source-unavailable` 警告，指出第一个无法接纳的部件。应用负责保存 source，将它传给 `exportDocx`，并在文档关闭或被其他文件替换时调用 `dispose()`。
 
 ```tsx title="components/editor/docx-roundtrip.tsx" showLineNumbers
-import { exportDocx } from "platejs/docx/export";
-import { importDocx } from "platejs/docx/import";
+import { exportDocx } from "platejs/docx";
+import { importDocx } from "platejs/docx";
 
 const imported = await importDocx(file, {
   plugins: BaseEditorKit,
@@ -183,11 +183,11 @@ imported.source?.dispose();
 
 导入器返回批注格式事实，但不会写入应用的批注存储。`DocxComment` 可以包含富文本 Plate `body`、指向返回文档的精确 `target.range`、Word 作者与日期、durable ID、parent ID 和 resolved 状态。
 
-使用 `platejs/docx/import` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注映射到安装了 `BaseCommentsPlugin` 的编辑器，返回 `{ imported, originals, skipped, upserts, users }`，可直接交给 `applyRemote({ upserts })`、`toDocxComments` 和 `UserDirectoryProvider`：
+使用 `platejs/docx` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注映射到安装了 `BaseCommentsPlugin` 的编辑器，返回 `{ imported, originals, skipped, upserts, users }`，可直接交给 `applyRemote({ upserts })`、`toDocxComments` 和 `UserDirectoryProvider`：
 
 ```ts
 import { BaseCommentsPlugin } from "platejs/comments";
-import { fromDocxComments, importDocx } from "platejs/docx/import";
+import { fromDocxComments, importDocx } from "platejs/docx";
 
 const imported = await importDocx(file, { plugins: BaseEditorKit });
 if (imported.ok) {
@@ -220,7 +220,7 @@ npm install platejs jszip
 当导出文档包含公式时，再安装 `katex@0.16.22`。`exportDocx` 仅在导出公式时按需加载 `katex`。
 
 ```tsx title="components/editor/export-docx.tsx"
-import { exportDocx } from "platejs/docx/export";
+import { exportDocx } from "platejs/docx";
 import { createEditor } from "platejs/react";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 import { DOCX_EXPORT_STYLES } from "@/components/editor/docx-export";
@@ -254,7 +254,7 @@ export async function downloadEditorDocx() {
 
 ```ts title="app/api/export-docx/route.ts"
 import type { EditorDocumentValue } from "platejs";
-import { exportDocx } from "platejs/docx/export";
+import { exportDocx } from "platejs/docx";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 
 export async function exportStoredDocx(document: EditorDocumentValue) {
@@ -369,10 +369,10 @@ blockquote 中的标题、列表、表格或其他块会在原位置导出，但
 
 ### 导出批注
 
-传入范围指向编辑器存储文档（即 `editor.read.value()` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx/export` 的 `toDocxComments(editor, { getAuthor, originals, projection })` 将实时 `BaseCommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
+传入范围指向编辑器存储文档（即 `editor.read.value()` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx` 的 `toDocxComments(editor, { getAuthor, originals, projection })` 将实时 `BaseCommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
 
 ```tsx
-import { exportDocx, toDocxComments } from "platejs/docx/export";
+import { exportDocx, toDocxComments } from "platejs/docx";
 
 const { comments, omittedCount } = toDocxComments(editor, {
   getAuthor: (userId) => ({ name: users[userId]?.name ?? userId }),
@@ -433,8 +433,8 @@ blockquote 的每个段落使用 Word 的 `Quote` 段落样式。行内代码和
 | API                       | 导入路径              |
 | ------------------------- | --------------------- |
 | `WordPastePlugin`         | `platejs/docx/paste`  |
-| `importDocx`、`fromDocxComments` 和导入类型 | `platejs/docx/import` |
-| `exportDocx`、`toDocxComments` 和导出类型 | `platejs/docx/export` |
+| `importDocx`、`fromDocxComments` 和导入类型 | `platejs/docx` |
+| `exportDocx`、`toDocxComments` 和导出类型 | `platejs/docx` |
 
 ### `importDocx`
 
@@ -508,6 +508,6 @@ exportDocx(
 | `styles`                | `DocxExportStyles`                       | 覆盖中性 Word 默认值的类型化视觉预设；会重新生成未改动的 `source` |
 | `title`                 | `string`                                 | 文档元数据标题                   |
 
-成功结果（`ok: true`）包含 `blob` 与 `readonly DocxWarningDiagnostic[]`（仅包含警告）。失败结果（`ok: false`）包含非空且错误置顶的 diagnostic tuple（`readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]]`），不含 `blob`。`platejs/docx/export` 导出 `DocxDiagnostic`、`DocxErrorDiagnostic` 与 `DocxWarningDiagnostic`。
+成功结果（`ok: true`）包含 `blob` 与 `readonly DocxWarningDiagnostic[]`（仅包含警告）。失败结果（`ok: false`）包含非空且错误置顶的 diagnostic tuple（`readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]]`），不含 `blob`。`platejs/docx` 导出 `DocxDiagnostic`、`DocxErrorDiagnostic` 与 `DocxWarningDiagnostic`。
 
 编辑器的 accepted、proposed 和 review 投影请参阅 [Authored Changes](/docs/authored-changes)。

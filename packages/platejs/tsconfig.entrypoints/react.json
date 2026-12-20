@@ -19,7 +19,32 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/react/**/*"],
+  "include": [
+    "../src/subpaths/react/**/*",
+    "../src/subpaths/anchors/react/clip.*",
+    "../src/subpaths/anchors/react/geometry.*",
+    "../src/subpaths/anchors/react/hooks.*",
+    "../src/subpaths/anchors/react/tracking.*",
+    "../src/subpaths/anchors/react/types.*",
+    "../src/subpaths/authored/react/view.*",
+    "../src/subpaths/basic/react/placeholder.*",
+    "../src/subpaths/basic/react/plugins.*",
+    "../src/subpaths/code-block/react/external-text.*",
+    "../src/subpaths/code-block/react/highlight.*",
+    "../src/subpaths/dnd/react/drop-indicator.*",
+    "../src/subpaths/dnd/react/node-selection.*",
+    "../src/subpaths/foreign-surface/react/contains.*",
+    "../src/subpaths/foreign-surface/react/hooks.*",
+    "../src/subpaths/history/react/hooks.*",
+    "../src/subpaths/history/react/port.*",
+    "../src/subpaths/list/react/markers.*",
+    "../src/subpaths/navigation/react/feedback.*",
+    "../src/subpaths/nodes/react/hooks.*",
+    "../src/subpaths/roots/react/hooks.*",
+    "../src/subpaths/stats/react/hooks.*",
+    "../src/subpaths/store/react/hooks.*",
+    "../src/subpaths/timeline/react/hooks.*"
+  ],
   "references": [
     {
       "path": "./core.json"
@@ -29,6 +54,9 @@
     },
     {
       "path": "./react-core.json"
+    },
+    {
+      "path": "./react-virtualized.json"
     },
     {
       "path": "./root.json"

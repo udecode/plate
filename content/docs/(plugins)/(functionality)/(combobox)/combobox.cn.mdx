@@ -175,7 +175,7 @@ const editor = createEditor({
 
 ### useCombobox
 
-把弹出框连接到一个编辑器。从 `platejs/combobox/react` 导入，并在 `afterEditable` 插槽组件中调用。
+把弹出框连接到一个编辑器。从 `platejs/react` 导入，并在 `afterEditable` 插槽组件中调用。
 
 键入的触发字符所打开的查询存在期间，编辑器会以组合框的身份呈现。它获得 `role="combobox"`、`aria-haspopup="listbox"`、`aria-autocomplete="list"`、`aria-expanded`，并在编辑器没有可访问名称时写入回退 `aria-label`，同时移除 `aria-multiline`。查询关闭后，编辑器恢复自己原有的属性。
 

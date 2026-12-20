@@ -3,12 +3,12 @@ title: Element
 description: "Inspect and match element nodes, schema behavior, and void rendering with ElementApi."
 ---
 
-`Element` objects are a type of `Node` in a Plate document that contain other `Element` nodes or `Text` nodes.
+`ElementNode` objects are containers whose children are other elements or `TextNode` leaves.
 
 ## Interface
 
 ```typescript
-interface Element {
+interface ElementNode {
   readonly type: string;
   readonly children: readonly Descendant[];
   readonly [key: string]: unknown;
@@ -34,11 +34,11 @@ Element nodes behave differently depending on the [Plate editor's schema](/docs/
 
 ### Block vs. inline
 
-A "block" element can only be siblings with other "block" elements. An "inline" node can be siblings with `Text` nodes or other "inline" elements.
+A "block" element can only be siblings with other "block" elements. An "inline" node can be siblings with `TextNode` leaves or other "inline" elements.
 
 ### Void vs not void
 
-In a not "void" element, Plate handles the rendering of its `children` (e.g. in a paragraph where the `Text` and `Inline` children are rendered by Plate). In a "void" element, Plate owns the DOM shell and selection anchor while app code renders only the visible content.
+In a not "void" element, Plate handles the rendering of its `children` (e.g. in a paragraph where the `TextNode` and `Inline` children are rendered by Plate). In a "void" element, Plate owns the DOM shell and selection anchor while app code renders only the visible content.
 
 #### Voids that support marks
 
@@ -61,33 +61,33 @@ Marks on a markable void's text child can control its visible style. The schema'
 
 ### Retrieval methods
 
-#### `ElementApi.matches(element: Element, props: Partial<Element>) => boolean`
+#### `ElementApi.matches(element: ElementNode, props: Partial<ElementNode>) => boolean`
 
 Check if an element matches a set of `props`. Note: This checks custom properties, but it does not ensure that any children are equivalent.
 
 ### Check methods
 
-#### `ElementApi.isAncestor(value: unknown) => value is Ancestor`
+#### `ElementApi.isAncestor(value: unknown) => value is ElementNode`
 
-Check if a value implements the 'Ancestor' interface.
+Check if a value implements the `ElementNode` interface.
 
-#### `ElementApi.isElement(value: unknown) => value is Element`
+#### `ElementApi.isElement(value: unknown) => value is ElementNode`
 
-Check if a `value` implements the `Element` interface.
+Check if a `value` implements the `ElementNode` interface.
 
-#### `ElementApi.isElementList(value: unknown) => value is Element[]`
+#### `ElementApi.isElementList(value: unknown) => value is ElementNode[]`
 
-Check if a `value` is an array of `Element` objects.
+Check if a `value` is an array of `ElementNode` objects.
 
-#### `ElementApi.isElementProps(props: unknown) => props is Partial<Element>`
+#### `ElementApi.isElementProps(props: unknown) => props is Partial<ElementNode>`
 
-Check if a value is an object that can be used as partial `Element` props.
+Check if a value is an object that can be used as partial `ElementNode` props.
 
-#### `ElementApi.isElementType(value: unknown, elementVal: string, elementKey?: string) => value is Element`
+#### `ElementApi.isElementType(value: unknown, elementVal: string, elementKey?: string) => value is ElementNode`
 
-Check if a value implements the `Element` interface and has `elementKey` with
+Check if a value implements the `ElementNode` interface and has `elementKey` with
 the selected value. The default key is `type`.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['ElementApi', 'Element', 'ElementEntry']} />
+<ApiReference entrypoint="platejs" symbols={['ElementApi', 'ElementNode', 'ElementEntry']} />

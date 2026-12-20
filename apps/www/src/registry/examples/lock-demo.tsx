@@ -2,7 +2,7 @@
 
 import { LockIcon, LockOpenIcon } from 'lucide-react';
 import {
-  type Element,
+  type ElementNode,
   ElementApi,
   type Location,
   type NodeKey,
@@ -68,7 +68,7 @@ function LockToolbar() {
         const promotedCellKeys = new Set<NodeKey>();
         const innerLockedCellKeys = new Set<NodeKey>();
         const addBlockEntry = (
-          blockNode: Element,
+          blockNode: ElementNode,
           blockPath: readonly number[]
         ) => {
           const blockKey = view.key(blockNode);
@@ -77,7 +77,7 @@ function LockToolbar() {
               ? ([blockNode, blockPath] as const)
               : view.nodes.above({
                   at: blockPath,
-                  match: (node): node is Element =>
+                  match: (node): node is ElementNode =>
                     ElementApi.isElement(node) && node.type === 'tableCell',
                   mode: 'lowest',
                 });
@@ -95,7 +95,7 @@ function LockToolbar() {
           if (cellEntry) {
             const lockingAncestor = view.nodes.above({
               at: blockPath,
-              match: (node): node is Element =>
+              match: (node): node is ElementNode =>
                 ElementApi.isElement(node) &&
                 (node as { locked?: boolean }).locked === true,
               mode: 'lowest',
@@ -124,7 +124,7 @@ function LockToolbar() {
         const addBlock = (at: Location) => {
           const entry = view.nodes.above({
             at,
-            match: (node): node is Element =>
+            match: (node): node is ElementNode =>
               ElementApi.isElement(node) && view.schema.isBlock(node),
             mode: 'lowest',
           });

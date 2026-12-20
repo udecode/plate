@@ -1,8 +1,8 @@
-import type { PersistedDocument, Value } from '../root';
 import {
   hasDocumentEnvelope,
   isPersistedDocument,
-} from '../root/document-envelope.internal';
+} from '../../framework/document-envelope.internal';
+import type { PersistedDocument, Value } from '../root';
 import {
   deriveDocumentValue,
   readAttachedDocumentRecords,

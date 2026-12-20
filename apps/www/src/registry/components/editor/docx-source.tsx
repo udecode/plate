@@ -1,7 +1,6 @@
 'use client';
 
-import type { DocxComment } from 'platejs/docx/export';
-import type { DocxSource } from 'platejs/docx/import';
+import type { DocxComment, DocxSource } from 'platejs/docx';
 import * as React from 'react';
 
 type DocxSourceContextValue = Readonly<{

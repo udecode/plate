@@ -227,13 +227,13 @@ mutation 通过 `editor.update` 执行。Core Plate 命令位于 transaction 对
     </APIItem>
     <APIItem
       name="editor.update((tx) => tx.nodes.insert(node, options))"
-      type="(node: Node, options?: NodeInsertNodesOptions) => void"
+      type="(node: Descendant, options?: NodeInsertNodesOptions) => void"
     >
       通过 Plate node transaction group 插入一个 node 或 fragment。
     </APIItem>
     <APIItem
       name="editor.update((tx) => tx.nodes.set(props, options))"
-      type="(props: Partial<Node>, options?: NodeSetNodesOptions) => void"
+      type="(props: Partial<Descendant>, options?: NodeSetNodesOptions) => void"
     >
       通过 Plate node transaction group 更新匹配节点。
     </APIItem>

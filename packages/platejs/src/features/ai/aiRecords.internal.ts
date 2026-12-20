@@ -1,6 +1,6 @@
 import {
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   type Path,
 } from '../../core';
@@ -41,7 +41,7 @@ export type AIContextRecord = Readonly<{
  */
 export type AIContextRecordExtractContext = Readonly<{
   blockId: string;
-  node: Element;
+  node: ElementNode;
   path: Path;
   read: Editor['read'];
 }>;
@@ -117,11 +117,11 @@ const recordRefKey = (ref: AIContextRecordRef): string =>
  */
 export const collectRecordRefsFromVisibleBlock = (
   editor: Editor,
-  visibleBlock: Element,
+  visibleBlock: ElementNode,
   blockPath: Path,
   fallbackBlockId: string,
   providers: readonly AIContextRecordProvider[],
-  resolveElementBlockId: (editor: Editor, node: Element) => string,
+  resolveElementBlockId: (editor: Editor, node: ElementNode) => string,
   seenKeys: Set<string>,
   out: AIContextRecordRef[],
   maxRecords: number = DEFAULT_MAX_RECORDS
@@ -134,7 +134,7 @@ export const collectRecordRefsFromVisibleBlock = (
 
   if (extractors.length === 0) return;
 
-  const walk = (element: Element, path: Path, inheritedBlockId: string) => {
+  const walk = (element: ElementNode, path: Path, inheritedBlockId: string) => {
     if (out.length >= maxRecords) return;
 
     const currentBlockId =

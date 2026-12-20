@@ -31,7 +31,25 @@
       "path": "./root.json"
     },
     {
+      "path": "./workspace-blobs.json"
+    },
+    {
       "path": "./workspace-core.json"
+    },
+    {
+      "path": "./workspace-fs.json"
+    },
+    {
+      "path": "./workspace-history.json"
+    },
+    {
+      "path": "./workspace-local.json"
+    },
+    {
+      "path": "./workspace-multibuffer.json"
+    },
+    {
+      "path": "./workspace-synced-block.json"
     },
     {
       "path": "./workspace-transclusion.json"

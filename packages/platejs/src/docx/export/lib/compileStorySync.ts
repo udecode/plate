@@ -1,4 +1,4 @@
-import type { Editor, ElementNode as Element, Path } from '../../../core';
+import type { Editor, ElementNode, Path } from '../../../core';
 import {
   docxPropertyDropped,
   docxUnsupportedContent,
@@ -92,7 +92,7 @@ export const compileStorySync = (
 
   const readFormatContext = (root: string, ownerName: string) =>
     storyRuntime.readFormatContext(root, ownerName);
-  const readBlockDecorations = (root: string, node: Element, path: Path) =>
+  const readBlockDecorations = (root: string, node: ElementNode, path: Path) =>
     storyRuntime.decorations(root, node, path);
 
   const state: StoryCompileState = {

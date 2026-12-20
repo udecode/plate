@@ -12,7 +12,11 @@ import {
   type V4ChangeJson,
 } from '../../migrations/v4-lowering';
 import { utf8ByteLength } from '../local/blind-relay-core';
-import type { StoredRoom, SyncRoomUpdateResult, SyncStorage } from '../server';
+import type {
+  StoredRoom,
+  SyncRoomUpdateResult,
+  SyncStorage,
+} from '../server/runtime';
 import {
   isEncryptedEnvelope,
   isValidWireSteps,

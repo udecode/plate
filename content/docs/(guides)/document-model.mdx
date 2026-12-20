@@ -8,16 +8,16 @@ Plate stores editor-native JSON. Plate owns the tree contract; Plate plugins add
 ## Core tree
 
 ~~~ts
-type Text = { text: string };
+type TextNode = { text: string };
 
-type Element = {
+type ElementNode = {
   type: string;
-  children: Array<Element | Text>;
+  children: Array<ElementNode | TextNode>;
 };
 
 type EditorDocumentValue = {
-  children: Element[];
-  roots?: Record<string, Element[]>;
+  children: ElementNode[];
+  roots?: Record<string, ElementNode[]>;
   meta?: Record<string, unknown>;
   records?: Record<string, Record<string, Record<string, unknown>>>;
 };
@@ -249,19 +249,19 @@ Plate packages own local node shapes; the consuming application's plugin tuple a
 ~~~ts
 type ParagraphElement = {
   type: 'paragraph';
-  children: Array<Element | Text>;
+  children: Array<ElementNode | TextNode>;
 };
 
 type HeadingElement = {
   type: 'heading';
   level: 1 | 2 | 3 | 4 | 5 | 6;
-  children: Array<Element | Text>;
+  children: Array<ElementNode | TextNode>;
 };
 
 type CodeBlockElement = {
   type: 'codeBlock';
   language?: string;
-  children: [Text];
+  children: [TextNode];
 };
 
 type TableElement = {
@@ -287,7 +287,7 @@ type TableCellElement = {
   colSpan?: number;
   rowSpan?: number;
   header?: boolean;
-  children: Element[];
+  children: ElementNode[];
 };
 
 type ListItemProperties = {
@@ -302,26 +302,26 @@ type ListItemProperties = {
 type DateElement = {
   type: 'date';
   value: string;
-  children: Text[];
+  children: TextNode[];
 };
 
 type MentionElement = {
   type: 'mention';
   ref: string;
   label?: string;
-  children: Text[];
+  children: TextNode[];
 };
 
 type FootnoteReferenceElement = {
   type: 'footnoteReference';
   ref: string;
-  children: Text[];
+  children: TextNode[];
 };
 
 type EquationElement = {
   type: 'equation' | 'inlineEquation';
   latex: string;
-  children: Text[];
+  children: TextNode[];
 };
 
 type ImageElement = {
@@ -329,14 +329,14 @@ type ImageElement = {
   url: string;
   naturalWidth?: number;
   naturalHeight?: number;
-  children: Text[];
+  children: TextNode[];
 };
 
 type VideoElement = {
   type: 'video';
   url: string;
   provider?: string;
-  children: Text[];
+  children: TextNode[];
 };
 ~~~
 

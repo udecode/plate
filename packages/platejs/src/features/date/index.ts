@@ -259,3 +259,5 @@ export const BaseDatePlugin = definePlugin({
     };
   },
 });
+
+export { BaseDatePlugin as DatePlugin };

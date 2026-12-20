@@ -31,17 +31,17 @@ export const V53_TO_V54_MODULE_MAP: Readonly<Record<string, string>> = {
   '@platejs/basic-styles': 'platejs',
   '@platejs/basic-styles/react': 'platejs/react',
   '@platejs/callout': 'platejs/callout',
-  '@platejs/callout/react': 'platejs/callout/react',
+  '@platejs/callout/react': 'platejs/callout',
   '@platejs/code-block': 'platejs',
   '@platejs/code-block/react': 'platejs/react',
-  '@platejs/combobox/react': 'platejs/combobox/react',
+  '@platejs/combobox/react': 'platejs/react',
   '@platejs/comment': 'platejs/comments',
   '@platejs/comment/react': 'platejs/comments/react',
   '@platejs/core': 'platejs',
   '@platejs/core/react': 'platejs/react',
   '@platejs/core/static': 'platejs/static',
   '@platejs/date': 'platejs/date',
-  '@platejs/date/react': 'platejs/date/react',
+  '@platejs/date/react': 'platejs/date',
   '@platejs/diff': 'platejs/diff',
   '@platejs/docx': 'platejs/docx/paste',
   '@platejs/excalidraw': 'platejs/board',
@@ -52,20 +52,20 @@ export const V53_TO_V54_MODULE_MAP: Readonly<Record<string, string>> = {
   '@platejs/indent': 'platejs',
   '@platejs/indent/react': 'platejs/react',
   '@platejs/layout': 'platejs/column',
-  '@platejs/layout/react': 'platejs/column/react',
+  '@platejs/layout/react': 'platejs/column',
   '@platejs/link': 'platejs',
   '@platejs/link/react': 'platejs/react',
   '@platejs/list': 'platejs',
   '@platejs/list/react': 'platejs/react',
   '@platejs/markdown': 'platejs/markdown',
   '@platejs/math': 'platejs/math',
-  '@platejs/math/react': 'platejs/math/react',
+  '@platejs/math/react': 'platejs/math',
   '@platejs/media': 'platejs/media',
-  '@platejs/media/react': 'platejs/media/react',
+  '@platejs/media/react': 'platejs/media',
   '@platejs/mention': 'platejs/mention',
-  '@platejs/mention/react': 'platejs/mention/react',
+  '@platejs/mention/react': 'platejs/mention',
   '@platejs/playwright': '@platejs/test/playwright',
-  '@platejs/resizable': 'platejs/resizable/react',
+  '@platejs/resizable': 'platejs/react',
   '@platejs/slate': 'platejs',
   '@platejs/suggestion': 'platejs/authored',
   '@platejs/suggestion/react': 'platejs/authored/react',
@@ -77,7 +77,7 @@ export const V53_TO_V54_MODULE_MAP: Readonly<Record<string, string>> = {
   '@platejs/toc': 'platejs/toc',
   '@platejs/toc/react': 'platejs/toc/react',
   '@platejs/toggle': 'platejs/details',
-  '@platejs/toggle/react': 'platejs/details/react',
+  '@platejs/toggle/react': 'platejs/details',
   '@platejs/utils': 'platejs',
   '@platejs/utils/react': 'platejs/react',
   '@platejs/yjs': 'platejs/sync',
@@ -101,7 +101,7 @@ export const V53_TO_V54_MANUAL_MODULES: Readonly<Record<string, string>> = {
   '@platejs/code-drawing/react':
     'Replaced by `platejs/code-block/codemirror` or copied `@plate/code-block` UI.',
   '@platejs/combobox':
-    'Import `useCombobox` from `platejs/combobox/react` and install `@plate/inline-combobox` for combobox UI.',
+    'Import `useCombobox` from `platejs/react` and install `@plate/inline-combobox` for combobox UI.',
   '@platejs/csv':
     'CSV parsing is no longer a standalone package; import tabular content via `platejs/table` or your app parser.',
   '@platejs/cursor':
@@ -109,7 +109,7 @@ export const V53_TO_V54_MANUAL_MODULES: Readonly<Record<string, string>> = {
   '@platejs/dnd':
     'Drag and drop moved to copied UI; run `npx shadcn@latest add @plate/dnd` and install `DndKit`.',
   '@platejs/docx-io':
-    'Import `importDocx` from `platejs/docx/import` and `exportDocx` from `platejs/docx/export`.',
+    'Import `importDocx` from `platejs/docx` and `exportDocx` from `platejs/docx`.',
   '@platejs/emoji':
     'Emoji moved to copied UI; run `npx shadcn@latest add @plate/emoji`.',
   '@platejs/emoji/react':
@@ -156,12 +156,12 @@ const CORE_HEADLESS_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   TElement: {
     isTypeOnly: true,
     targetModule: 'platejs',
-    targetName: 'Element',
+    targetName: 'ElementNode',
   },
   TText: {
     isTypeOnly: true,
     targetModule: 'platejs',
-    targetName: 'Text',
+    targetName: 'TextNode',
   },
 };
 
@@ -341,11 +341,11 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetName: 'WordPastePlugin',
   },
   '@platejs/docx-io#exportDocx': {
-    targetModule: 'platejs/docx/export',
+    targetModule: 'platejs/docx',
     targetName: 'exportDocx',
   },
   '@platejs/docx-io#importDocx': {
-    targetModule: 'platejs/docx/import',
+    targetModule: 'platejs/docx',
     targetName: 'importDocx',
   },
   '@platejs/excalidraw#BaseExcalidrawPlugin': {
@@ -365,7 +365,7 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetName: 'BaseColumnGroupPlugin',
   },
   '@platejs/layout/react#ColumnPlugin': {
-    targetModule: 'platejs/column/react',
+    targetModule: 'platejs/column',
     targetName: 'ColumnGroupPlugin',
   },
   '@platejs/suggestion#BaseSuggestionPlugin': {
@@ -381,7 +381,7 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetName: 'BaseDetailsPlugin',
   },
   '@platejs/toggle/react#TogglePlugin': {
-    targetModule: 'platejs/details/react',
+    targetModule: 'platejs/details',
     targetName: 'DetailsPlugin',
   },
   '@platejs/yjs#BaseYjsPlugin': {

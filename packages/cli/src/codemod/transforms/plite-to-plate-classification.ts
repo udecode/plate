@@ -6,11 +6,11 @@ export const PLITE_TO_PLATE_MODULE_MAP: Readonly<Record<string, string>> = {
   'plitejs/pagination': 'platejs/pagination',
   'plitejs/pagination/react': 'platejs/pagination/react',
   'plitejs/react': 'platejs/react',
-  'plitejs/react/virtualized': 'platejs/react/virtualized',
+  'plitejs/react/virtualized': 'platejs/react',
   'plitejs/sync': 'platejs/sync',
-  'plitejs/sync/cloudflare': 'platejs/sync/cloudflare',
-  'plitejs/sync/local': 'platejs/sync/local',
-  'plitejs/sync/postgres': 'platejs/sync/postgres',
+  'plitejs/sync/cloudflare': 'platejs/sync/server',
+  'plitejs/sync/local': 'platejs/sync',
+  'plitejs/sync/postgres': 'platejs/sync/server',
   'plitejs/sync/react': 'platejs/sync/react',
   'plitejs/sync/server': 'platejs/sync/server',
 };
@@ -368,9 +368,9 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
   'plitejs/sync#sync':
     'sync() was replaced by SyncPlugin.create(...) from platejs/sync (actor is derived from editor userId).',
   'plitejs/sync/local#LocalSyncPlugin':
-    'LocalSyncPlugin in platejs/sync/local is a runtime plugin factory (not Plite LocalSyncPlugin type); use typeof LocalSyncPlugin from platejs/sync/local.',
+    'LocalSyncPlugin in platejs/sync is a runtime plugin factory (not Plite LocalSyncPlugin type); use typeof LocalSyncPlugin from platejs/sync.',
   'plitejs/sync/local#localSync':
-    'localSync() was replaced by LocalSyncPlugin.create(...) from platejs/sync/local.',
+    'localSync() was replaced by LocalSyncPlugin.create(...) from platejs/sync.',
   'plitejs/sync/react#remoteCursorDecoration':
     'remoteCursorDecoration is Plite-only low-level decoration API; use useSyncRemoteCursorGeometry or the copied RemoteCursorOverlay component in Plate.',
 };

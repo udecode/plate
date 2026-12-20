@@ -6,7 +6,7 @@ import { cn } from 'cn';
 import {
   Resizable as ResizablePrimitive,
   ResizeHandle as ResizeHandlePrimitive,
-} from 'platejs/resizable/react';
+} from 'platejs/react';
 import * as React from 'react';
 
 export const mediaResizeHandleVariants = cva(

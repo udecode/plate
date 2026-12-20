@@ -1,5 +1,5 @@
 import { AuthoredPlugin } from '../../authored';
-import { type ElementNode as Element, NodeApi, type Path } from '../../core';
+import { type ElementNode, NodeApi, type Path } from '../../core';
 import {
   getParagraphType,
   isLensPathPrunedContainer,
@@ -33,7 +33,7 @@ import type {
 } from './editorAgentTypes.internal';
 import { parseCursorIndex } from './editorToolSchema.internal';
 
-type Value = readonly Element[];
+type Value = readonly ElementNode[];
 
 let agentCommentThreadSeq = 0;
 

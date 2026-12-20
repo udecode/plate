@@ -14,8 +14,6 @@
   "exclude": [
     "../src/workspace/blobs/**/*",
     "../src/workspace/branch-inbox/**/*",
-    "../src/workspace/context/**/*",
-    "../src/workspace/diagnostics/**/*",
     "../src/workspace/document-tabs/**/*",
     "../src/workspace/fs/**/*",
     "../src/workspace/gitsync/**/*",

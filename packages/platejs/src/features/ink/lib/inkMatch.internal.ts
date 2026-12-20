@@ -1,7 +1,7 @@
 import {
-  type Element,
+  type ElementNode,
   ElementApi,
-  type Node,
+  type Descendant,
   type Path,
   PathApi,
   type Point as DocPoint,
@@ -77,7 +77,7 @@ const INK_RUNS = new RegExp(
   'gu'
 );
 
-const textsBySchema = new WeakMap<object, WeakMap<Node, InkText>>();
+const textsBySchema = new WeakMap<object, WeakMap<Descendant, InkText>>();
 
 const sortedKeys = (_: string, value: unknown) =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -120,7 +120,7 @@ const INLINE_VOID_SKIP_KEYS = new Set(['children', 'id']);
 
 const elementContentJson = (
   schema: InkSchema,
-  element: Element,
+  element: ElementNode,
   skipKeys: ReadonlySet<string>
 ) => {
   const type = typeof element.type === 'string' ? element.type : undefined;
@@ -141,13 +141,13 @@ const elementContentJson = (
   );
 };
 
-const blockVoidDigest = (schema: InkSchema, block: Element) =>
+const blockVoidDigest = (schema: InkSchema, block: ElementNode) =>
   digest(elementContentJson(schema, block, BLOCK_VOID_LAYOUT_KEYS));
 
-const voidEntry = (schema: InkSchema, child: Element, at: number) =>
+const voidEntry = (schema: InkSchema, child: ElementNode, at: number) =>
   `[${at},${elementContentJson(schema, child, INLINE_VOID_SKIP_KEYS)}]`;
 
-export const inkText = (schema: InkSchema, block: Node): InkText => {
+export const inkText = (schema: InkSchema, block: Descendant): InkText => {
   const identity = schema.identity?.() ?? schema;
   let texts = textsBySchema.get(identity);
 
@@ -160,7 +160,7 @@ export const inkText = (schema: InkSchema, block: Node): InkText => {
 
   if (!read) {
     if (isVoidOrObjectBlock(schema, block)) {
-      read = { text: '', voids: blockVoidDigest(schema, block as Element) };
+      read = { text: '', voids: blockVoidDigest(schema, block as ElementNode) };
       texts.set(block, read);
 
       return read;
@@ -169,7 +169,7 @@ export const inkText = (schema: InkSchema, block: Node): InkText => {
     let text = '';
     let voidSlot = 0;
     const voids: string[] = [];
-    const walk = (node: Node) => {
+    const walk = (node: Descendant) => {
       if (TextApi.isText(node)) {
         if (node.text.includes(INK_VOID)) {
           for (const ch of node.text) {
@@ -825,7 +825,7 @@ export const pointOffsetInBlock = (
     isInline: (node: any) => boolean;
     isVoid: (node: any) => boolean;
   }>,
-  block: Node,
+  block: Descendant,
   blockPath: Path,
   point: DocPoint
 ): number | null => {
@@ -835,7 +835,7 @@ export const pointOffsetInBlock = (
   let offset = 0;
   let found: number | null = null;
 
-  const walk = (node: Node, path: readonly number[]) => {
+  const walk = (node: Descendant, path: readonly number[]) => {
     if (found !== null) return;
     if (TextApi.isText(node)) {
       if (

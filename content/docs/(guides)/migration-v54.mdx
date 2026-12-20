@@ -59,27 +59,27 @@ npm install platejs@beta
 | `@platejs/core/static` | `platejs/static` | `EditorStatic`, `EditorElement`, `EditorLeaf`, `EditorText`; `serializeHtml` moved to `platejs/html` |
 | `@platejs/basic-nodes`, `@platejs/basic-styles`, `@platejs/code-block`, `@platejs/indent`, `@platejs/link`, `@platejs/list` | `platejs` (base) / `platejs/react` (React) | Standard plugins ship at the root and `/react` entrypoints |
 | `@platejs/ai` / `/react` | `platejs/ai` / `platejs/ai/react` | `AIPlugin`, `CopilotPlugin`, `createEditorAgent`, `useEditorAgent` |
-| `@platejs/callout` / `/react` | `platejs/callout` / `platejs/callout/react` | `BaseCalloutPlugin`, `CalloutPlugin` |
-| `@platejs/combobox/react` | `platejs/combobox/react` | `useCombobox` plus copied `@plate/inline-combobox` UI |
+| `@platejs/callout` / `/react` | `platejs/callout` | `BaseCalloutPlugin`, `CalloutPlugin` |
+| `@platejs/combobox/react` | `platejs/react` | `useCombobox` plus copied `@plate/inline-combobox` UI |
 | `@platejs/comment` / `/react` | `platejs/comments` / `platejs/comments/react` | Renamed to `BaseCommentsPlugin` and `CommentsPlugin` |
-| `@platejs/date` / `/react` | `platejs/date` / `platejs/date/react` | `BaseDatePlugin`, `DatePlugin` |
+| `@platejs/date` / `/react` | `platejs/date` | `BaseDatePlugin`, `DatePlugin` |
 | `@platejs/diff` | `platejs/diff` | Structural diff utilities |
 | `@platejs/docx` | `platejs/docx/paste` | Renamed to `WordPastePlugin` |
-| `@platejs/docx-io` | `platejs/docx/import`, `platejs/docx/export` | `importDocx` and `exportDocx` |
+| `@platejs/docx-io` | `platejs/docx` | `importDocx` and `exportDocx` |
 | `@platejs/excalidraw` / `/react` | `platejs/board` / `platejs/board/react` | Replaced by `BaseBoardPlugin` / `BoardPlugin` (`migrateV54` converts stored `excalidraw` blocks) |
 | `@platejs/find-replace` | `platejs/find` | Renamed to `BaseFindPlugin` |
 | `@platejs/footnote` / `/react` | `platejs/footnote` / `platejs/footnote/react` | `BaseFootnotePlugin`, `FootnotePlugin`, `FootnoteDefinitionPlugin` |
-| `@platejs/layout` / `/react` | `platejs/column` / `platejs/column/react` | Renamed to `BaseColumnGroupPlugin` / `ColumnGroupPlugin` and `ColumnItemPlugin` |
+| `@platejs/layout` / `/react` | `platejs/column` | Renamed to `BaseColumnGroupPlugin` / `ColumnGroupPlugin` and `ColumnItemPlugin` |
 | `@platejs/markdown` | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `MarkdownSyncPlugin`, `parseMarkdown`, `serializeMarkdown`, plus `useMarkdownSpanSession` |
-| `@platejs/math` / `/react` | `platejs/math` / `platejs/math/react` | `EquationPlugin`, `InlineEquationPlugin` |
-| `@platejs/media` / `/react` | `platejs/media` / `platejs/media/react` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`, `type MediaPlugin` |
-| `@platejs/mention` / `/react` | `platejs/mention` / `platejs/mention/react` | `BaseMentionPlugin`, `MentionPlugin` |
-| `@platejs/resizable` | `platejs/resizable/react` | Resizable helpers and copied `@plate/resize-handle` UI |
+| `@platejs/math` / `/react` | `platejs/math` | `EquationPlugin`, `InlineEquationPlugin` |
+| `@platejs/media` / `/react` | `platejs/media` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`, `type MediaPlugin` |
+| `@platejs/mention` / `/react` | `platejs/mention` | `BaseMentionPlugin`, `MentionPlugin` |
+| `@platejs/resizable` | `platejs/react` | Resizable helpers and copied `@plate/resize-handle` UI |
 | `@platejs/suggestion` / `/react` | `platejs/authored` / `platejs/authored/react` | Replaced by `AuthoredPlugin` and `AuthoredReactPlugin` |
 | `@platejs/tabbable` / `/react` | `platejs/tabbable/react` | `TabbablePlugin` |
 | `@platejs/table` / `/react` | `platejs/table` / `platejs/table/react` | `TablePlugin`, `TableRowPlugin`, `TableCellPlugin` |
 | `@platejs/toc` / `/react` | `platejs/toc` / `platejs/toc/react` | `BaseTocPlugin`, `TocPlugin` |
-| `@platejs/toggle` / `/react` | `platejs/details` / `platejs/details/react` | Replaced by `BaseDetailsPlugin` / `DetailsPlugin` and `DetailsSummaryPlugin` |
+| `@platejs/toggle` / `/react` | `platejs/details` | Replaced by `BaseDetailsPlugin` / `DetailsPlugin` and `DetailsSummaryPlugin` |
 | `@platejs/yjs` / `/react` | `platejs/sync` / `platejs/sync/react` | Replaced by `SyncPlugin` and `SyncReactPlugin` |
 | `@platejs/playwright`, `@platejs/test-utils` | `@platejs/test/playwright`, `platejs/testing` | Browser and unit test helpers |
 | `@platejs/autoformat`, `@platejs/dnd`, `@platejs/emoji`, `@platejs/slash-command`, `@platejs/selection`, `@platejs/caption`, `@platejs/floating`, `@platejs/tag` | Copied Plate UI kits (`@plate/*`) or built-in runtime rules | Install with `npx shadcn@latest add @plate/<name>` |
@@ -300,10 +300,10 @@ export function extractPlainText(document: EditorDocumentValue): string {
 | --- | --- | --- |
 | Plain text | `platejs` | `serializePlainText(editor).data`, `serializePlainText(document, { plugins }).data` |
 | Markdown | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `MarkdownSyncPlugin`, `parseMarkdown`, `serializeMarkdown`, `useMarkdownSpanSession` |
-| HTML (browser) | `platejs/html`, `platejs/html/parse5` | `HtmlPlugin`, `parseHtml`, `serializeHtml` (`platejs/html/parse5` uses `parse5` for strict diagnostics and UTF-16 source locations) |
+| HTML (browser) | `platejs/html`, `platejs/html/server` | `HtmlPlugin`, `parseHtml`, `serializeHtml` (`parseHtmlWithDiagnostics` from `platejs/html/server` uses `parse5` for strict diagnostics and UTF-16 source locations) |
 | HTML (Node.js / server) | `platejs/html/server` | `parseHtml`, `serializeHtml` (requires optional peer `linkedom` for parsing) |
 | Static React HTML | `platejs/static` | `EditorStatic`, `renderStaticHtml` |
-| DOCX paste / import / export | `platejs/docx/paste`, `platejs/docx/import`, `platejs/docx/export` | `WordPastePlugin`, `importDocx`, `exportDocx` |
+| DOCX paste / import / export | `platejs/docx/paste`, `platejs/docx` | `WordPastePlugin`, `importDocx`, `exportDocx` |
 
 Note that `serializeHtml` moved from `platejs/static` to `platejs/html` (and `platejs/html/server` for Node.js). Use `renderStaticHtml` from `platejs/static` when rendering `<EditorStatic>` to an HTML string on the server. See [Import & Export](/docs/serializing).
 

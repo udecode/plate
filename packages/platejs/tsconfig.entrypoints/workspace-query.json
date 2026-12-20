@@ -28,6 +28,9 @@
     },
     {
       "path": "./workspace-core.json"
+    },
+    {
+      "path": "./workspace-search.json"
     }
   ]
 }

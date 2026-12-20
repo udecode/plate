@@ -4,7 +4,7 @@ import { cloneValue } from '../core/clone';
 export type LocalWorkspaceStorageKey = readonly string[];
 
 /**
- * Minimal async binary storage contract compatible with `platejs/sync/local`
+ * Minimal async binary storage contract compatible with `platejs/sync`
  * (`StorageAdapter`, IndexedDB, OPFS, SQLite, memory) and custom backends.
  */
 export type LocalWorkspaceStorageAdapter = Readonly<{

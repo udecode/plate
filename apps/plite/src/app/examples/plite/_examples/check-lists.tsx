@@ -6,10 +6,11 @@ import {
   NodeApi,
   PointApi,
   RangeApi,
-  type Element as EditorElement,
+  type ElementNode,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderElementProps,
   EditorRoot,
@@ -125,7 +126,7 @@ const CheckListsEditor = ({
       <EditorContent
         autoFocus
         placeholder="Get to work…"
-        renderElement={renderElement}
+        stages={[registryWidgetAdapter({ renderElement })]}
         spellCheck
       />
     </EditorRoot>
@@ -152,7 +153,7 @@ const checklist = () =>
             if (start && PointApi.equals(selection.anchor, start)) {
               return state.transaction((tx) => {
                 tx.nodes.set(
-                  { type: 'paragraph' } satisfies Partial<EditorElement>,
+                  { type: 'paragraph' } satisfies Partial<ElementNode>,
                   {
                     match: (n: Descendant) =>
                       NodeApi.isElement(n) && n.type === 'check-list-item',

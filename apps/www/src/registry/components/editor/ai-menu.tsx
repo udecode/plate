@@ -29,7 +29,7 @@ import {
 import {
   type BasePluginInput,
   type Descendant,
-  type Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   type NodeKey,
@@ -525,7 +525,7 @@ const isInsideAIMenuSurface = (
  * Sole owner of in-flow vs floating host eligibility (`td, th, [data-editor-paged-id]`),
  * observing live `data-editor-paged-id` toggles on the editor root.
  */
-export function AIMenuHost({ element }: Readonly<{ element: Element }>) {
+export function AIMenuHost({ element }: Readonly<{ element: ElementNode }>) {
   const editor = useEditor();
   const key = editor.key(element) ?? null;
   const ref = React.useRef<HTMLDivElement>(null);

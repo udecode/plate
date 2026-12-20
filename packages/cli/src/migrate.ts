@@ -6,6 +6,9 @@ import { pathToFileURL } from 'node:url';
 import type { EditorSchemaContractDiff } from 'platejs/compiler';
 
 import { replaceArtifacts } from './artifacts/journal';
+import { getNodeEnd, getNodeStart, parseSource, walkAst } from './codemod/ast';
+import { applyCodemodEdits } from './codemod/splice';
+import type { CodemodEdit } from './codemod/types';
 import { compilePreparedEditors, prepareEditors } from './generate';
 import {
   SCHEMA_TYPES_END_MARKER,
@@ -109,12 +112,32 @@ const extractSchemaTypesBody = (source: string): string => {
 };
 
 const schemaTypesSnapshot = (source: string) => {
-  const body = extractSchemaTypesBody(source);
+  const generated = extractSchemaTypesBody(source);
+  const edits: CodemodEdit[] = [];
+
+  // Committed schemas can predate the node rename. Preserve literal tags and property names.
+  if (generated.includes('extends Text {')) {
+    walkAst(parseSource(generated, 'schema.ts'), (node, { parent }) => {
+      if (
+        node.type === 'Identifier' &&
+        (node.name === 'Element' || node.name === 'Text') &&
+        (parent?.type === 'TSTypeReference' ||
+          parent?.type === 'TSExpressionWithTypeArguments')
+      ) {
+        edits.push({
+          end: getNodeEnd(node),
+          replacement: `${node.name}Node`,
+          start: getNodeStart(node),
+        });
+      }
+    });
+  }
+  const body = applyCodemodEdits(generated, edits);
   const imports = [
     'EditorDocumentValue',
     ...(EDITOR_JSON_VALUE_REF_PATTERN.test(body) ? ['EditorJsonValue'] : []),
-    'Element',
-    'Text',
+    'ElementNode',
+    'TextNode',
   ].join(', ');
 
   return `/* Generated schema type snapshot. Do not edit. */\nimport type { ${imports} } from 'platejs';\n\n${body}\n`;

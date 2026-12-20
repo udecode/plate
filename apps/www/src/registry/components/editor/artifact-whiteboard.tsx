@@ -372,7 +372,7 @@ export function ArtifactWhiteboardWorkspace({
   );
 
   return (
-    <EditorRoot editor={editor} renderUnknownElement={renderUnknownElement}>
+    <EditorRoot editor={editor} unknownWidget={renderUnknownElement}>
       <WhiteboardShell
         className={className}
         headerActions={headerActions}

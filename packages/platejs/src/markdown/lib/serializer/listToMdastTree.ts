@@ -1,5 +1,5 @@
 import {
-  type ElementNode as Element,
+  type ElementNode,
   TextApi,
   failInvariant,
 } from '../internal/coreCompat';
@@ -32,7 +32,7 @@ const LIST_KEYS: ReadonlySet<string> = new Set([
 ]);
 const CONTINUATION_KEYS: ReadonlySet<string> = new Set(['indent']);
 
-type SerializableListElement = Element & {
+type SerializableListElement = ElementNode & {
   checked?: boolean;
   indent?: number;
   listId?: string;
@@ -232,12 +232,12 @@ const getListStart = (
 };
 
 const isListItemNode = (
-  node: Element,
+  node: ElementNode,
   options: SerializeMdContext
 ): node is SerializableListElement => isListElement(node, options);
 
 const encodeContinuation = (
-  node: Element,
+  node: ElementNode,
   options: SerializeMdContext,
   indentWritten: boolean
 ) => {
@@ -319,7 +319,7 @@ const representedListProperties = (
 };
 
 export const listToMdastTree = (
-  nodes: readonly Element[],
+  nodes: readonly ElementNode[],
   options: SerializeMdContext
 ): MdList => {
   const [firstNode] = nodes;
@@ -361,7 +361,7 @@ export const listToMdastTree = (
     parent: MdListItem,
     frame: { depth: number; list: MdList },
     parentIndent: number,
-    next: Element | undefined
+    next: ElementNode | undefined
   ) => {
     if (
       !next ||

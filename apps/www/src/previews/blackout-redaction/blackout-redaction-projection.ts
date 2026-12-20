@@ -4,7 +4,7 @@ import {
   type Descendant,
   type EditorDocumentValue,
   type EditorLens,
-  type Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   property,
@@ -85,7 +85,7 @@ export const trimToken = (token: string): string =>
 const countVisibleChars = (text: string) => text.replace(/\s/gu, '').length;
 
 /** Whether every non-whitespace character of a block is redacted. */
-export const isFullyRedactedBlock = (block: Element): boolean => {
+export const isFullyRedactedBlock = (block: ElementNode): boolean => {
   let redacted = 0;
   let visible = 0;
 

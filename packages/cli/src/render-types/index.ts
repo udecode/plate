@@ -330,7 +330,7 @@ export const renderGeneratedTypes = (
 
       textNameByElementType.set(element.type, textTypeName);
       narrowedTextDeclarations.push(
-        `export interface ${textTypeName} extends Text {\n  readonly text: string;${parentTextFields ? `\n${parentTextFields}` : ''}\n}`
+        `export interface ${textTypeName} extends TextNode {\n  readonly text: string;${parentTextFields ? `\n${parentTextFields}` : ''}\n}`
       );
     }
   }
@@ -389,7 +389,7 @@ export const renderGeneratedTypes = (
         ? `\n  readonly childRoots: ${childRootsType};`
         : '';
 
-      return `export interface ${binding.typeName} extends Element {\n  readonly children: ${children};${childRoots}\n  readonly type: ${JSON.stringify(binding.type)};${fields ? `\n${fields}` : ''}\n}`;
+      return `export interface ${binding.typeName} extends ElementNode {\n  readonly children: ${children};${childRoots}\n  readonly type: ${JSON.stringify(binding.type)};${fields ? `\n${fields}` : ''}\n}`;
     })
     .join('\n\n');
 
@@ -439,9 +439,9 @@ export const renderGeneratedTypes = (
       ? `export type Document = EditorDocumentValue<Value, Readonly<Record<string, ${['Value', ...extraRootVariants].join(' | ')}>>>;`
       : 'export type Document = EditorDocumentValue<Value>;';
   const elementUnion =
-    bindings.map(({ typeName }) => typeName).join(' | ') || 'Element';
+    bindings.map(({ typeName }) => typeName).join(' | ') || 'ElementNode';
   const textSection = [
-    `export interface EditorText extends Text {\n  readonly text: string;${editorTextFields ? `\n${editorTextFields}` : ''}\n}`,
+    `export interface EditorText extends TextNode {\n  readonly text: string;${editorTextFields ? `\n${editorTextFields}` : ''}\n}`,
     ...narrowedTextDeclarations,
   ].join('\n\n');
   const schemaTypesBody = [
@@ -464,11 +464,11 @@ export const renderGeneratedTypes = (
   const coreTypeImports = [
     'EditorDocumentValue',
     ...(usesEditorJsonValue ? ['EditorJsonValue'] : []),
-    'Element',
+    'ElementNode',
     // Plugin bindings emit only invariant type/key identities. Application
     // properties are the sole generated SchemaPropertyHandle surface.
     ...(schemaApplicationTypeFields ? ['SchemaPropertyHandle'] : []),
-    'Text',
+    'TextNode',
   ].join(', ');
 
   return `${header}\nimport type { ${coreTypeImports} } from 'platejs';\n\n${SCHEMA_TYPES_START_MARKER}\n${schemaTypesBody}\n${SCHEMA_TYPES_END_MARKER}\n\n${schemaObjectSection}`;

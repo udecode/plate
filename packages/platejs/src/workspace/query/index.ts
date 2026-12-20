@@ -1273,3 +1273,5 @@ VALUES (?, ?, ?, ?, ?)`,
     verifyIntegrity: () => Promise.resolve({ ok: !closed }),
   };
 }
+
+export * from '../search';

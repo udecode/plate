@@ -15,7 +15,7 @@ Use a format parser or serializer when content crosses an application boundary.
 | Extract plain text | `serializePlainText` from `platejs` or `platejs/react` |
 | Convert semantic HTML | `platejs/html`; Node parsing uses `platejs/html/server` |
 | Convert Markdown | `platejs/markdown` |
-| Import or export Word | `platejs/docx/import` and `platejs/docx/export` |
+| Import or export Word | `platejs/docx` |
 | Migrate workspace archives (Notion, Obsidian, Logseq, Evernote, Confluence, DOCX) | `platejs/workspace/migrator` |
 | Render component-styled HTML | `platejs/static` |
 | Exchange browser clipboard MIME payloads | `DataTransferFormat` through `platejs/dom` |
@@ -169,7 +169,7 @@ DOCX import is detached. Supply the complete plugin target before the operation
 starts, then publish a successful document explicitly.
 
 ```ts
-import { importDocx } from 'platejs/docx/import';
+import { importDocx } from 'platejs/docx';
 
 const result = await importDocx(file, { plugins: EditorKit });
 
@@ -182,7 +182,7 @@ DOCX export works both detached (for server or worker jobs) and against a live
 editor:
 
 ```ts
-import { exportDocx } from 'platejs/docx/export';
+import { exportDocx } from 'platejs/docx';
 
 const detached = await exportDocx(document, {
   plugins: EditorKit,

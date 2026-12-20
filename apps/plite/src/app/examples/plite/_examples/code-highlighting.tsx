@@ -2,7 +2,7 @@ import {
   type Descendant,
   definePlugin,
   type Editor,
-  type Element,
+  type ElementNode,
   NodeApi,
   type NodeEntry,
   type Path,
@@ -10,6 +10,7 @@ import {
   type Range,
   schema,
 } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
@@ -128,7 +129,7 @@ const App = () => {
     },
   ];
   const editor = useCreateEditor<CustomValue>({
-    plugins: [history(), CodeBlockTextPastePlugin],
+    plugins: [history(), CodeBlockTextPastePlugin, PointerPlugin],
     initialValue,
   });
 
@@ -236,13 +237,13 @@ const convertSelectionToCodeBlock = (editor: Editor) => {
       return;
     }
 
-    const blocks: Array<NodeEntry<Element>> = [];
+    const blocks: Array<NodeEntry<ElementNode>> = [];
 
     for (let index = startIndex; index <= endIndex; index++) {
       const entry = tx.nodes.get([...parentPath, index]);
 
       if (entry && NodeApi.isElement(entry[0])) {
-        blocks.push(entry as NodeEntry<Element>);
+        blocks.push(entry as NodeEntry<ElementNode>);
       }
     }
 

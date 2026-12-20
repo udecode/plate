@@ -1,6 +1,7 @@
 import { RangeApi } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderLeafProps,
   EditorRoot,
@@ -78,7 +79,7 @@ const HoveringMenuExample = () => {
           return undefined;
         }}
         placeholder="Enter some text..."
-        renderLeaf={Leaf}
+        stages={[registryWidgetAdapter({ renderLeaf: Leaf })]}
       />
     </EditorRoot>
   );

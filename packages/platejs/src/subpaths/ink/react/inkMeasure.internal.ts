@@ -11,7 +11,7 @@ import {
   type Editor,
   ElementApi,
   type InkSchemaLike,
-  type Node,
+  type Descendant,
   type NodeKey,
   type Path,
   readContainerFrameWithScale,
@@ -83,13 +83,13 @@ export type InkTextBlock = InkText &
     path: Path;
   }>;
 
-const isInkObjectOrVoid = (schema: InkSchemaLike, node: Node) =>
+const isInkObjectOrVoid = (schema: InkSchemaLike, node: Descendant) =>
   !schemaIsInline(schema, node) &&
   (schemaIsVoid(schema, node) || schemaIsObject(schema, node));
 
 export const inkTextBlockOf = (
   schema: Editor['read']['schema'],
-  node: Node
+  node: Descendant
 ): (InkText & Readonly<{ id: string }>) | undefined =>
   ElementApi.isElement(node) &&
   typeof node.id === 'string' &&
@@ -128,7 +128,7 @@ export type InkVoidBlock = Readonly<{
 
 export const inkVoidBlockOf = (
   schema: Editor['read']['schema'],
-  node: Node
+  node: Descendant
 ): Readonly<{ id: string; text: ''; voids?: string }> | undefined => {
   if (
     !ElementApi.isElement(node) ||

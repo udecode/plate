@@ -60,14 +60,14 @@ const editor = createEditor({
 | 层 | 归属 | 作用 |
 |----|------|------|
 | `platejs/math` | 包 | 导出基础公式插件族、其 Markdown `math` 与 `inlineMath` 映射，以及 `MathRules`。 |
-| `platejs/math/react` | 包 | 导出 React 公式插件描述符。 |
+| `platejs/math` | 包 | 导出 React 公式插件描述符。 |
 | `math` | Registry | 添加带 input rules 的块级与行内 React 插件，以及可编辑的公式元素。 |
 | `math-static` | Registry | 添加用于只读渲染的静态公式元素。 |
 | `equation-toolbar-button` | Registry UI | 从工具栏插入行内公式。 |
 | `platejs/markdown` | 包 | 当 `MarkdownPlugin` 配置了 `remark-math` 时，运行公式插件的 Markdown 映射。 |
-| `platejs/docx/export` | 包 | 将公式导出为 Word 公式。参阅 [DOCX](/docs/docx)。 |
+| `platejs/docx` | 包 | 将公式导出为 Word 公式。参阅 [DOCX](/docs/docx)。 |
 
-`platejs/math` 和 `platejs/math/react` 不加载 KaTeX。`math` 和 `math-static` 组件以及 `platejs/docx/export` 会导入 `katex`，因此在运行其中任何一个的地方安装 `katex`。
+`platejs/math` 不加载 KaTeX。`math` 和 `math-static` 组件以及 `platejs/docx` 会导入 `katex`，因此在运行其中任何一个的地方安装 `katex`。
 
 块级公式和行内公式共享 `EquationElement` 结构，但它们是不同的节点类型，插件名称也不同。
 
@@ -91,7 +91,7 @@ npm install platejs katex@0.16.22 lucide-react react-textarea-autosize
 
 ```tsx
 import { MathRules } from 'platejs/math';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math/react';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -109,7 +109,7 @@ const editor = createEditor({
 
 ```tsx
 import { MathRules } from 'platejs/math';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math/react';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
 import { createEditor } from 'platejs/react';
 import { EquationElement, InlineEquationElement } from '@/components/editor/math';
 

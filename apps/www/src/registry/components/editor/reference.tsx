@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { type EditorDocumentValue, type Element, IS_APPLE } from 'platejs';
+import { type EditorDocumentValue, type ElementNode, IS_APPLE } from 'platejs';
 import {
   type EditableSiblingProps,
   type EditorElementProps,
@@ -334,7 +334,7 @@ const readNodeReadableText = (
   if (hasAuthoredDeleteMark(node)) return '';
   if ('text' in node && typeof node.text === 'string') return node.text;
 
-  const el = node as Element & {
+  const el = node as ElementNode & {
     alias?: string;
     label?: string;
     ref?: string;
@@ -357,11 +357,11 @@ const findBlockInNodes = (
   nodes: readonly unknown[],
   blockId: string,
   ancestorDeleted = false
-): 'deleted' | Element | null => {
+): 'deleted' | ElementNode | null => {
   for (const node of nodes) {
     if (!node || typeof node !== 'object') continue;
     const isDeleted = ancestorDeleted || hasAuthoredDeleteMark(node);
-    const el = node as Element & { id?: string };
+    const el = node as ElementNode & { id?: string };
     if (el.id === blockId) return isDeleted ? 'deleted' : el;
     if (Array.isArray(el.children)) {
       const nested = findBlockInNodes(el.children, blockId, isDeleted);
@@ -374,7 +374,7 @@ const findBlockInNodes = (
 const findBlockAcrossRoots = (
   document: EditorDocumentValue,
   blockId: string
-): 'deleted' | Element | null => {
+): 'deleted' | ElementNode | null => {
   const inMain = findBlockInNodes(document.children, blockId);
   if (inMain) return inMain;
   if (document.roots) {
@@ -980,7 +980,7 @@ function ReferenceComboboxContent() {
     (current) => {
       const block = current.read.nodes.block();
       if (!block) return undefined;
-      const candidate = block[0] as Element & { id?: unknown };
+      const candidate = block[0] as ElementNode & { id?: unknown };
       return typeof candidate.id === 'string' ? candidate.id : undefined;
     },
     { dependsOn: ['selection'] }
@@ -1230,7 +1230,7 @@ export function BacklinksPanel({
               continue;
             }
             if (hasAuthoredDeleteMark(node)) continue;
-            const el = node as Element & { id?: string };
+            const el = node as ElementNode & { id?: string };
             const path = [...parentPath, index];
             const hasBlockChildren =
               Array.isArray(el.children) &&
@@ -1239,14 +1239,14 @@ export function BacklinksPanel({
                   child &&
                   typeof child === 'object' &&
                   'children' in child &&
-                  (child as Element).type !== BaseReferencePlugin.name &&
-                  (child as Element).type !== 'link' &&
-                  (child as Element).type !== 'a' &&
-                  (child as Element).type !== 'mention' &&
-                  (child as Element).type !== 'date' &&
-                  (child as Element).type !== 'footnoteReference' &&
-                  (child as Element).type !== 'inlineEquation' &&
-                  (child as Element).type !== 'kbd'
+                  (child as ElementNode).type !== BaseReferencePlugin.name &&
+                  (child as ElementNode).type !== 'link' &&
+                  (child as ElementNode).type !== 'a' &&
+                  (child as ElementNode).type !== 'mention' &&
+                  (child as ElementNode).type !== 'date' &&
+                  (child as ElementNode).type !== 'footnoteReference' &&
+                  (child as ElementNode).type !== 'inlineEquation' &&
+                  (child as ElementNode).type !== 'kbd'
               );
             if (hasBlockChildren) {
               scanUnlinked(el.children, sourceRoot, path);

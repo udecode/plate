@@ -682,7 +682,7 @@ The reader needs `kind`, `label` and `role`, drops a malformed condition while k
 Word has no field element. Word export writes each field's answer as text, a choice as its option's label, a `multiple` field as its selected options' labels joined by a comma, or the label in brackets when the field has no answer. Headless export keeps the answers directly through `BaseFieldPlugin`'s `formats.docx` mapping.
 
 ```tsx
-import { exportDocx } from 'platejs/docx/export';
+import { exportDocx } from 'platejs/docx';
 
 const result = await exportDocx(editor, { projection: 'proposed' });
 const dropped = result.diagnostics.filter(

@@ -465,7 +465,13 @@ const EQUATION_HTML_TRANSFER_FORMAT = {
   },
   encode: ({ editor, slice }: { editor: Editor; slice: unknown }) => {
     const children = ContentSlice.isContentSlice(slice) ? slice.content : slice;
-    if (!Array.isArray(children) || !containsEquation(children)) return null;
+    if (
+      !editor.api.html ||
+      !Array.isArray(children) ||
+      !containsEquation(children)
+    ) {
+      return null;
+    }
     const result = editor.api.html.serialize({ children });
     return result.ok ? result.data : null;
   },
@@ -1127,3 +1133,8 @@ export const MathRules = Object.freeze({
     return createInlineMathRule(opts);
   },
 });
+
+export {
+  MathPlugin as EquationPlugin,
+  BaseInlineEquationPlugin as InlineEquationPlugin,
+};

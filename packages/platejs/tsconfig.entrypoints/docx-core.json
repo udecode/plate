@@ -39,7 +39,7 @@
       "path": "./page-chrome.json"
     },
     {
-      "path": "./pagination.json"
+      "path": "./pagination-core.json"
     },
     {
       "path": "./view.json"

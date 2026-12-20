@@ -3,7 +3,7 @@ import {
   type Descendant,
   type Editor,
   ElementApi,
-  type ElementNode as Element,
+  type ElementNode,
   type Path,
   type Point,
   type Range,
@@ -964,10 +964,10 @@ const namedRootDiagnostics = (
       severity: 'warning' as const,
     }));
 
-const isNumberedOrTask = (node: Element) =>
+const isNumberedOrTask = (node: ElementNode) =>
   node.listType === 'numbered' || node.listType === 'task';
 
-const canShareListWithOtherKind = (node: Element) =>
+const canShareListWithOtherKind = (node: ElementNode) =>
   node.listType !== 'bulleted' || typeof node.listId === 'string';
 
 const listDiagnostics = (
@@ -1868,4 +1868,4 @@ export async function exportDocx(
 }
 
 /** Serializes a Plate document or node array into minimal WordprocessingML XML. */
-export { exportDocxXml } from '../../index';
+export { exportDocxXml } from '../../xml';

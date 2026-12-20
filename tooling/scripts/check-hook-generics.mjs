@@ -27,7 +27,7 @@ const HOOK_NAME = /^use[A-Z]/u;
 const CREATION_NAMES = new Set(['createEditor']);
 
 const SCHEMALESS_VALUE_GENERICS = new Set([
-  'packages/platejs/src/subpaths/react/index.ts#useCreateEditor#_V',
+  'packages/platejs/src/subpaths/react/editor.ts#useCreateEditor#_V',
 ]);
 
 const BASELINE = 'tooling/scripts/check-hook-generics-baseline.json';

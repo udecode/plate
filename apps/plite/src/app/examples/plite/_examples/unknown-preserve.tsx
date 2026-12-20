@@ -3,6 +3,7 @@
 import { defineEditorSchema, type EditorDocumentValue, schema } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -135,12 +136,12 @@ const UnknownPreserveExample = () => {
         </button>
         <span data-last-error={lastError}>{lastError}</span>
       </div>
-      <EditorRoot editor={editor} renderUnknownElement={renderUnknownElement}>
+      <EditorRoot editor={editor} unknownWidget={renderUnknownElement}>
         <EditorContent
           aria-label="Unknown preserve editor"
           className="min-h-[160px] rounded border p-3"
           id="unknown-preserve"
-          renderElement={renderElement}
+          stages={[registryWidgetAdapter({ renderElement })]}
         />
       </EditorRoot>
     </div>

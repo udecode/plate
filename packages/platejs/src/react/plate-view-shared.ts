@@ -1,4 +1,4 @@
-import React, { createContext, useEffect, useState } from 'react';
+import React, { createContext } from 'react';
 
 import {
   type Descendant,
@@ -29,6 +29,10 @@ import {
 } from '../dom/input/root-state';
 import { writeDOMSelectionPoints } from '../dom/selection-writes';
 import type { ExternalTextDecoration } from './external-text-host';
+import type {
+  PlateViewStage,
+  RegistryWidgetAdapterOptions,
+} from './view-stages';
 import type { WidgetComponentProps } from './widgets';
 
 export interface StructuralDecorationItem {
@@ -65,6 +69,13 @@ export interface StructuralDecorationSource {
 
 export * from '../dom/input/root-state';
 
+export function isTargetInEl(
+  host: HTMLElement | null | undefined,
+  target: Node | null | undefined
+): boolean {
+  return Boolean(host && target && (target === host || host.contains(target)));
+}
+
 /** Supplies an inspector for every editable surface in this React subtree. */
 export const EditorInspectorContext =
   /*#__PURE__*/
@@ -73,16 +84,9 @@ export const EditorInspectorContext =
 /** Props configuring the mounted `PlateView` editable surface component. */
 export interface PlateViewProps extends Pick<
   MountOptions,
-  | 'input'
-  | 'points'
-  | 'stages'
-  | 'toroidal'
-  | 'highlights'
-  | 'peerViews'
-  | 'dragRuntime'
+  'toroidal' | 'highlights' | 'peerViews' | 'dragRuntime'
 > {
-  readonly externalTextHost?: typeof import('./external-text-host');
-  readonly boundaryController?: typeof import('./unmounted-boundary-runtime').attachUnmountedBoundaryController;
+  readonly stages?: readonly PlateViewStage[];
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
   readonly className?: string;
@@ -110,12 +114,8 @@ export interface PlateViewProps extends Pick<
   readonly onSemanticClick?: MountOptions['onSemanticClick'];
   readonly placeholder?: string;
   readonly readOnly?: boolean;
-  readonly renderElement?: (props: any) => React.ReactNode;
-  readonly renderLeaf?: (props: any) => React.ReactNode;
   readonly renderPlaceholder?: (props: any) => React.ReactNode;
-  readonly renderText?: (props: any) => React.ReactNode;
-  readonly renderUnknownElement?: (props: any) => React.ReactNode;
-  readonly renderVoid?: (props: any) => React.ReactNode;
+  readonly unknownWidget?: (props: any) => React.ReactNode;
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;
   readonly spellCheck?: boolean;
@@ -194,15 +194,36 @@ export function normalizeRoot(
   return root === 'main' || root === null ? undefined : root;
 }
 
+const widgetPaths =
+  /*#__PURE__*/
+  new WeakMap<readonly Descendant[], Map<NodeKey, Path>>();
+
 export function resolveNodePath(
   editor: Editor,
   node: ElementNode,
   nodeKey: NodeKey,
   root: string | undefined
 ): Path | null {
-  return (
-    editor.read.nodes.path(node, root) ?? editor.read.nodes.path(nodeKey, root)
-  );
+  const { nodes } = editor.read;
+  if (nodes) return nodes.path(node, root) ?? nodes.path(nodeKey, root);
+  const children = editor.read.children(root);
+  let paths = widgetPaths.get(children);
+  if (!paths) {
+    const index = new Map<NodeKey, Path>();
+    const visit = (items: readonly Descendant[], parent: Path) => {
+      items.forEach((item, i) => {
+        if (!isElementNode(item)) return;
+        const path = [...parent, i];
+        const key = editor.read.key(item, root);
+        if (key !== null) index.set(key, path);
+        visit(item.children, path);
+      });
+    };
+    visit(children, []);
+    widgetPaths.set(children, index);
+    paths = index;
+  }
+  return paths.get(nodeKey) ?? null;
 }
 
 export function isBlockElementNode(
@@ -210,24 +231,6 @@ export function isBlockElementNode(
   node: Descendant
 ): node is ElementNode {
   return isElementNode(node) && !editor.kit.schema.isInline(node.type);
-}
-
-export function useLazyModule<T>(
-  getLoaded: () => T | null,
-  load: () => Promise<T>
-): T | null {
-  const [mod, setMod] = useState<T | null>(getLoaded);
-  useEffect(() => {
-    if (mod) return undefined;
-    let active = true;
-    void load().then((loaded) => {
-      if (active) setMod(loaded);
-    });
-    return () => {
-      active = false;
-    };
-  }, [load, mod]);
-  return mod;
 }
 
 export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
@@ -249,26 +252,18 @@ export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
   };
 }
 
-export interface PlateViewRenderersContextValue {
+export interface PlateViewRenderersContextValue extends Pick<
+  RegistryWidgetAdapterOptions,
+  'renderElement'
+> {
   readonly drivers?: Pick<
     PlateViewProps,
-    | 'input'
-    | 'points'
-    | 'stages'
-    | 'highlights'
-    | 'peerViews'
-    | 'toroidal'
-    | 'dragRuntime'
-    | 'externalTextHost'
-    | 'boundaryController'
+    'stages' | 'highlights' | 'peerViews' | 'toroidal' | 'dragRuntime'
   >;
   readonly PlateViewComponent?: React.ComponentType<PlateViewProps>;
-  readonly renderElement?: (props: any) => React.ReactNode;
-  readonly renderLeaf?: (props: any) => React.ReactNode;
+  readonly rootComponent?: ContentRootSlotOptions['rootComponent'];
   readonly renderPlaceholder?: (props: any) => React.ReactNode;
-  readonly renderText?: (props: any) => React.ReactNode;
-  readonly renderUnknownElement?: (props: any) => React.ReactNode;
-  readonly renderVoid?: (props: any) => React.ReactNode;
+  readonly unknownWidget?: PlateViewProps['unknownWidget'];
   readonly root?: string;
   readonly widgets?: PlateViewProps['widgets'];
 }
@@ -363,7 +358,7 @@ export interface CompiledStructuralDecorations {
 }
 
 export interface ContentRootSlotOptions {
-  readonly rootComponent?: typeof import('./cross-root-runtime').NestedContentRootSlot;
+  readonly rootComponent?: typeof import('../view-stages/cross-root-runtime').NestedContentRootSlot;
   readonly ariaLabel?: string;
   readonly autoFocus?: boolean;
   readonly className?: string;
@@ -747,21 +742,6 @@ export interface ExternalTextBridgeLike {
 export const LazyExternalTextBridgeContext =
   /*#__PURE__*/
   createContext<ExternalTextBridgeLike | null>(null);
-
-export function createCachedLoader<T>(importer: () => Promise<T>) {
-  let loaded: T | null = null;
-  let promise: Promise<T> | null = null;
-  return {
-    get: () => loaded,
-    load: () => {
-      if (loaded) return Promise.resolve(loaded);
-      return (promise ??= importer().then((mod) => {
-        loaded = mod;
-        return mod;
-      }));
-    },
-  };
-}
 
 export function syncAttr(
   el: Element,

@@ -138,7 +138,7 @@ export const hasTopLevelSectionBreakNodes = (
 
 /**
  * Derive effective `PageSettings` for DOCX export from top-level `sectionBreak`
- * blocks via `platejs/page-chrome`'s canonical projector. Preserves explicit or
+ * blocks via `platejs/pagination`'s canonical projector. Preserves explicit or
  * DOCX-imported `layout.page.sections` when neither the stored nor projected
  * document contains `sectionBreak` blocks, and strips stale baked sections when
  * stored `sectionBreak` blocks were filtered out by a projection.

@@ -5,6 +5,10 @@ import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
+  externalText,
+  hiddenBoundaries,
+  nestedRoots,
+  overlays,
   type EditorContentProps,
   type EditorPreviewProps,
   NodeSelectionDrag,
@@ -133,11 +137,19 @@ const editorVariants = cva(
   }
 );
 
+const viewStages = [
+  nestedRoots(),
+  overlays(),
+  externalText(),
+  hiddenBoundaries(),
+];
+
 export function Editor({
   className,
   disabled,
   focused,
   spellCheck,
+  stages,
   variant,
   ref,
   ...props
@@ -158,6 +170,7 @@ export function Editor({
   return (
     <>
       <EditorContent
+        stages={stages ? [...viewStages, ...stages] : viewStages}
         ref={ref}
         className={cn(
           editorVariants({

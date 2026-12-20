@@ -7,7 +7,7 @@ import {
   useBoardActions,
   useBoardView,
 } from 'platejs/board/react';
-import { ImagePlugin } from 'platejs/media/react';
+import { ImagePlugin } from 'platejs/media';
 import {
   type EditorElementProps,
   EditorRoot,

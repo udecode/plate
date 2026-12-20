@@ -7,8 +7,9 @@ import {
   FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
   type FormatComposerDockMode,
 } from 'platejs/format-blocks';
-import { MentionPlugin } from 'platejs/mention/react';
+import { MentionPlugin } from 'platejs/mention';
 import {
+  toReactPlugin,
   type EditableSiblingProps,
   EditorRoot,
   useCreateEditor,
@@ -89,7 +90,7 @@ const FORMAT_PLUGINS = [
   ...CalloutKit,
   ...DropdownChipKit,
   ...SuggestionKit,
-  MentionPlugin.configure({
+  toReactPlugin(MentionPlugin).configure({
     component: MentionElement,
     slots: { afterEditable: FormatMentionCombobox },
   }),

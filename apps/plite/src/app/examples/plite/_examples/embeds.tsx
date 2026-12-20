@@ -1,6 +1,8 @@
-import { definePlugin } from 'platejs';
+import { HtmlPlugin, definePlugin } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderVoidProps,
   EditorRoot,
@@ -19,7 +21,7 @@ import { RichTextBlock } from './rich-text-dom';
 
 const EmbedsExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), embed()],
+    plugins: [HtmlPlugin, history(), PointerPlugin, embed()],
     initialValue: [
       {
         type: 'paragraph',
@@ -48,8 +50,9 @@ const EmbedsExample = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         placeholder="Enter some text..."
-        renderElement={RichTextBlock}
-        renderVoid={renderVoid}
+        stages={[
+          registryWidgetAdapter({ renderElement: RichTextBlock, renderVoid }),
+        ]}
       />
     </EditorRoot>
   );

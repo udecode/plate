@@ -16,7 +16,7 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
-  type Element,
+  type ElementNode,
   ElementApi,
   type NodeKey,
   type Path,
@@ -186,7 +186,7 @@ const createCompactDragCard = (
 export const startBlockDrag = (
   editor: Editor,
   event: React.DragEvent,
-  element: Element
+  element: ElementNode
 ) => {
   startNativeBlockDrag(editor, event, element, {
     compactTypes: COMPACT_DRAG_TYPES,
@@ -785,7 +785,7 @@ const typeSlash = (editor: Editor) => {
   );
 };
 
-const addBlockBelow = (editor: Editor, element: Element) => {
+const addBlockBelow = (editor: Editor, element: ElementNode) => {
   let slash = false;
 
   if (
@@ -835,7 +835,7 @@ const DND_BLOCK_STYLES = `
 
 const isBlockDraggable = (
   editor: Editor,
-  element: Element,
+  element: ElementNode,
   path: readonly number[]
 ): boolean => {
   if (
@@ -1174,7 +1174,7 @@ const readBlockLeadingOffsetCss = (
 
 type ResolvedDraggable = Readonly<{
   blockEl: HTMLElement;
-  element: Element;
+  element: ElementNode;
   nodeKey: NodeKey;
   path: readonly number[];
 }>;
@@ -1235,7 +1235,10 @@ const isOutsideEditableInteractive = (
   );
 };
 
-const hasDraggableBlockChildren = (editor: Editor, element: Element): boolean =>
+const hasDraggableBlockChildren = (
+  editor: Editor,
+  element: ElementNode
+): boolean =>
   element.children.some(
     (child) => ElementApi.isElement(child) && editor.read.schema.isBlock(child)
   );
@@ -1405,7 +1408,7 @@ const findBlockElementInDirectChild = (
 const resolveChildDraggableAtPoint = (
   editor: Editor,
   editable: HTMLElement,
-  containerElement: Element,
+  containerElement: ElementNode,
   containerPath: readonly number[],
   clientX: number,
   clientY: number,
@@ -1662,7 +1665,7 @@ const sameNodeKeys = (left: readonly NodeKey[], right: readonly NodeKey[]) =>
 type DndActiveMenu = Readonly<{
   blockEl: HTMLElement | null;
   editor: Editor;
-  element: Element;
+  element: ElementNode;
   menu: HandleMenuState;
   menuExtension: BlockHandleMenuExtension | null;
   nodeKey: NodeKey;
@@ -1686,7 +1689,7 @@ type DndOverlayStateValue = Readonly<{
   openMenu: (
     event: React.MouseEvent<HTMLButtonElement>,
     editor: Editor,
-    element: Element,
+    element: ElementNode,
     nodeKey: NodeKey,
     menuExtension: BlockHandleMenuExtension | null
   ) => void;
@@ -1707,7 +1710,7 @@ function HandleActionsMenuContent({
   open,
 }: {
   editor: Editor;
-  element: Element;
+  element: ElementNode;
   handleRef: React.RefObject<HTMLButtonElement | null>;
   menu: HandleMenuState;
   menuExtension?: BlockHandleMenuExtension | null;
@@ -2635,7 +2638,7 @@ function ActiveDndOverlayController({
 
       if (!block) return null;
 
-      let node: Element = block[0];
+      let node: ElementNode = block[0];
       let path: Path = block[1];
 
       while (true) {

@@ -14,7 +14,7 @@ import {
   type Decoration,
   definePlugin,
   type EditorDocumentValue,
-  type Element as EditorElementNode,
+  type ElementNode,
   type InitialValue,
   NodeApi,
   type PluginReference,
@@ -2762,7 +2762,7 @@ function CodeDiffLineRow({
   );
 }
 
-const useCodeSyntax = (editor: Editor, element: EditorElementNode) => {
+const useCodeSyntax = (editor: Editor, element: ElementNode) => {
   const highlight = useCodeHighlightState(editor);
 
   return {
@@ -2792,7 +2792,7 @@ function SplitCodeBlockLines({
   blockIndex: number;
   comparison: Comparison;
   editor: Editor;
-  element: EditorElementNode;
+  element: ElementNode;
   layout: SplitCodeLayout;
   pane: DiffPane;
 }) {
@@ -2829,7 +2829,7 @@ function UnifiedCodeBlockLines({
   layout,
 }: {
   editor: Editor;
-  element: EditorElementNode;
+  element: ElementNode;
   layout: UnifiedCodeLayout;
 }) {
   const { language, lowlight } = useCodeSyntax(editor, element);
@@ -2902,7 +2902,7 @@ const createSplitDiffHighlight = () => {
   const codeLayoutOf = (
     pane: DiffPane | null,
     path: readonly number[] | undefined,
-    element: EditorElementNode
+    element: ElementNode
   ) => {
     if (!pane || path?.length !== 1 || !isCodeBlockType(element.type)) {
       return undefined;
@@ -2919,7 +2919,7 @@ const createSplitDiffHighlight = () => {
   const unifiedCodeLayoutOf = (
     reviewOf: (node: unknown) => AuthoredReview,
     path: readonly number[] | undefined,
-    element: EditorElementNode
+    element: ElementNode
   ) => {
     if (path?.length !== 1 || !isCodeBlockType(element.type)) return undefined;
 
@@ -2982,7 +2982,7 @@ const createSplitDiffHighlight = () => {
     const activeComparison = comparison;
     const renderRows =
       pane && splitLayout
-        ? (rowsEditor: Editor, rowsElement: EditorElementNode) => (
+        ? (rowsEditor: Editor, rowsElement: ElementNode) => (
             <SplitCodeBlockLines
               blockIndex={renderPath[0]}
               comparison={activeComparison}
@@ -2993,7 +2993,7 @@ const createSplitDiffHighlight = () => {
             />
           )
         : unifiedLayout
-          ? (rowsEditor: Editor, rowsElement: EditorElementNode) => (
+          ? (rowsEditor: Editor, rowsElement: ElementNode) => (
               <UnifiedCodeBlockLines
                 editor={rowsEditor}
                 element={rowsElement}

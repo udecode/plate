@@ -22,8 +22,6 @@ import {
   type UseComboboxOptions,
   type UseComboboxReturn,
   useCombobox,
-} from 'platejs/combobox/react';
-import {
   useComposedRef,
   useEditor,
   useEditorOverlay,

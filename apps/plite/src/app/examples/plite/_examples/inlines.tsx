@@ -1,5 +1,6 @@
 import isUrl from 'is-url';
 import {
+  HtmlPlugin,
   definePlugin,
   type Descendant,
   editorCommands,
@@ -8,10 +9,12 @@ import {
   RangeApi,
   schema,
 } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import * as PliteReact from 'platejs/react';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type Editor,
   type RenderElementProps,
@@ -37,7 +40,7 @@ import type {
 
 const InlinesExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), inline()],
+    plugins: [HtmlPlugin, history(), PointerPlugin, inline()],
     initialValue: [
       {
         type: 'paragraph',
@@ -120,8 +123,9 @@ const InlinesExample = () => {
       <EditorContent
         onKeyDown={onKeyDown}
         placeholder="Enter some text..."
-        renderElement={renderElement}
-        renderText={InlineText}
+        stages={[
+          registryWidgetAdapter({ renderElement, renderText: InlineText }),
+        ]}
       />
     </PliteReact.EditorRoot>
   );

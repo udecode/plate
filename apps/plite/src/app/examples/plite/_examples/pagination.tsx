@@ -8,7 +8,7 @@ import {
   definePlugin,
   defineStateField,
   type EditorStateField,
-  type Node,
+  type Descendant,
   NodeApi,
   type Value,
 } from 'platejs';
@@ -25,6 +25,7 @@ import {
   useTableRowPageBreak,
 } from 'platejs/pagination/react';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -198,8 +199,8 @@ const isPaginationBlockFormat = (
   paginationTextBlockTypes.has(type as PaginationBlockFormat);
 
 const isPaginationTextBlock = (
-  node: Node
-): node is Node & { type: PaginationBlockFormat } =>
+  node: Descendant
+): node is Descendant & { type: PaginationBlockFormat } =>
   NodeApi.isElement(node) &&
   isPaginationBlockFormat(node.type as CustomElementType);
 
@@ -478,7 +479,7 @@ const createInitialValue = ({
   ).flat(),
 ];
 
-const isImageElement = (element: Node): element is ImageElement =>
+const isImageElement = (element: Descendant): element is ImageElement =>
   NodeApi.isElement(element) &&
   element.type === 'image' &&
   typeof element.url === 'string';
@@ -529,7 +530,10 @@ const PaginationTableRow = ({
   );
 };
 
-const getPaginationElementDomSpec = (element: Node, debugFrames: boolean) => {
+const getPaginationElementDomSpec = (
+  element: Descendant,
+  debugFrames: boolean
+) => {
   if (!NodeApi.isElement(element)) return null;
   const elementType = element.type as CustomElementType;
   if (
@@ -594,7 +598,7 @@ const createPaginationRenderElement = (
       tableRowHeight={tableRowHeight}
     />
   );
-  render.domSpec = ({ element }: { element: Node }) =>
+  render.domSpec = ({ element }: { element: Descendant }) =>
     getPaginationElementDomSpec(element, debugFrames);
   return render;
 };
@@ -989,8 +993,12 @@ const PaginationSurfaceView = ({
                   className="editor-pagination-editor"
                   onKeyDown={onKeyDown}
                   ref={editableRef}
-                  renderElement={renderElement}
-                  renderLeaf={renderPaginationLeaf}
+                  stages={[
+                    registryWidgetAdapter({
+                      renderElement,
+                      renderLeaf: renderPaginationLeaf,
+                    }),
+                  ]}
                   spellCheck
                 />
               </PaginationSurface>

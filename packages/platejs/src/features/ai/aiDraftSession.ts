@@ -4,7 +4,7 @@ import {
   cloneValue,
   type Descendant,
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   type NodeKey,
@@ -62,7 +62,7 @@ import {
 } from './lockedContext.internal';
 
 type RootKey = string;
-type Value = readonly Element[];
+type Value = readonly ElementNode[];
 
 /** Streaming draft landing mode for inline AI sessions. */
 export type AIDraftMode = 'detached' | 'suggestion';
@@ -249,8 +249,8 @@ const normalizeWithIndexMap = (
 const projectBlocksForRoot = (
   editor: Editor,
   root: RootKey | undefined,
-  entries: ReadonlyArray<readonly [Element, Path]>
-): Element[] => {
+  entries: ReadonlyArray<readonly [ElementNode, Path]>
+): ElementNode[] => {
   if (!editor.plugin(AuthoredPlugin).installed) {
     return entries.map(([node]) => node);
   }
@@ -258,13 +258,16 @@ const projectBlocksForRoot = (
   return projectBlocksProposed(editor, root, entries);
 };
 
-const projectSingleBlock = (editor: Editor, block: Element): Element => {
+const projectSingleBlock = (
+  editor: Editor,
+  block: ElementNode
+): ElementNode => {
   if (!editor.plugin(AuthoredPlugin).installed) return block;
 
   return projectSingleBlockProposed(block);
 };
 
-const isInlineBearingBlock = (view: Editor, node: Element): boolean =>
+const isInlineBearingBlock = (view: Editor, node: ElementNode): boolean =>
   !view.read.schema.isVoid(node) &&
   !view.read.schema.isInline(node) &&
   node.children.length > 0 &&
@@ -274,7 +277,7 @@ const isInlineBearingBlock = (view: Editor, node: Element): boolean =>
 
 const buildPartialReplacementSlice = (
   view: Editor,
-  nodes: readonly Element[]
+  nodes: readonly ElementNode[]
 ): ContentSlice => {
   const first = nodes[0];
   const last = nodes.at(-1);
@@ -291,7 +294,7 @@ const buildPartialReplacementSlice = (
 const resolveBlockTextPoint = (
   view: Editor,
   tx: Transaction,
-  block: Element,
+  block: ElementNode,
   blockPath: Path,
   targetOffset: number
 ): Point | null => {
@@ -356,19 +359,19 @@ const BLANK_DRAFT_TEXT_RE = /^[\s\u00A0\u200B\uFEFF]*$/;
 const TRAILING_LINE_BREAK_RE = /[\r\n]+$/;
 
 const toElementValue = (nodes: readonly Descendant[]): Value =>
-  nodes.filter((node): node is Element => ElementApi.isElement(node));
+  nodes.filter((node): node is ElementNode => ElementApi.isElement(node));
 
 const trimTrailingEmptyParagraphs = (editor: Editor, nodes: Value): Value => {
   if (nodes.length === 0) return nodes;
 
   const paragraphType = getParagraphType(editor);
 
-  const isPlainParagraph = (node: Element): boolean =>
+  const isPlainParagraph = (node: ElementNode): boolean =>
     node.type === paragraphType &&
     !isListItem(node) &&
     !editor.read.schema.isVoid(node);
 
-  const isBlankPlainParagraph = (node: Element): boolean =>
+  const isBlankPlainParagraph = (node: ElementNode): boolean =>
     isPlainParagraph(node) &&
     node.children.every(
       (child) => TextApi.isText(child) && BLANK_DRAFT_TEXT_RE.test(child.text)
@@ -416,7 +419,7 @@ const trimTrailingEmptyParagraphs = (editor: Editor, nodes: Value): Value => {
 
   if (!childrenChanged) return result;
 
-  const trimmedLast: Element = { ...last, children: nextChildren };
+  const trimmedLast: ElementNode = { ...last, children: nextChildren };
 
   if (isBlankPlainParagraph(trimmedLast)) {
     return trimTrailingEmptyParagraphs(editor, result.slice(0, -1));
@@ -459,7 +462,7 @@ export const createAIDraftSession = (
   const resolvedSelection = confinedEditor
     ? resolveAISelectedBlocks(editor)
     : {
-        entries: [] as ReadonlyArray<readonly [Element, Path]>,
+        entries: [] as ReadonlyArray<readonly [ElementNode, Path]>,
         partialLockedContainer: false,
       };
   const selectionContainsHiddenBlocks =
@@ -585,8 +588,8 @@ export const createAIDraftSession = (
   let cachedProposeView: Editor | null = null;
   let cachedRootView: Editor | null = null;
   let lastCommittedRevision: number | null = null;
-  let baselineSourceNodes: Element[] | null = null;
-  let baselineLockedSourceRuns: Element[][] | null = null;
+  let baselineSourceNodes: ElementNode[] | null = null;
+  let baselineLockedSourceRuns: ElementNode[][] | null = null;
   let speculativeLane: SpeculativeLane<
     readonly Descendant[],
     Readonly<{ authorId: string; kind: 'ai-draft'; mode: AIDraftMode }>
@@ -624,7 +627,7 @@ export const createAIDraftSession = (
   const captureTargetAnchor = (view: Editor): SessionBlockAnchor[] | null => {
     if (targetNodeKeys.length === 0) return null;
 
-    const entries: Array<readonly [Element, Path, NodeKey]> = [];
+    const entries: Array<readonly [ElementNode, Path, NodeKey]> = [];
 
     for (const key of targetNodeKeys) {
       const entry = view.read.nodes.get(key, { match: ElementApi.isElement });
@@ -770,7 +773,7 @@ export const createAIDraftSession = (
     if (mode !== 'detached') return null;
 
     const rootView = getRootView();
-    const targetEntries: Array<readonly [Element, Path]> = [];
+    const targetEntries: Array<readonly [ElementNode, Path]> = [];
 
     for (const key of targetNodeKeys) {
       const entry = rootView.read.nodes.get(key, {
@@ -897,10 +900,10 @@ export const createAIDraftSession = (
 
   const resolveOrderedTargetsFromNodes = (
     nodesApi: Editor['read']['nodes'] | Transaction['nodes']
-  ): Array<readonly [Element, Path]> | null => {
+  ): Array<readonly [ElementNode, Path]> | null => {
     if (targetNodeKeys.length === 0) return null;
 
-    const entries: Array<readonly [Element, Path]> = [];
+    const entries: Array<readonly [ElementNode, Path]> = [];
 
     for (const key of targetNodeKeys) {
       const entry = nodesApi.get(key, { match: ElementApi.isElement });
@@ -916,7 +919,7 @@ export const createAIDraftSession = (
 
   const resolveOrderedTargets = (
     view: Editor
-  ): Array<readonly [Element, Path]> | null =>
+  ): Array<readonly [ElementNode, Path]> | null =>
     resolveOrderedTargetsFromNodes(view.read.nodes);
 
   const isTargetAnchorCurrent = (view: Editor = getRootView()): boolean => {
@@ -926,7 +929,7 @@ export const createAIDraftSession = (
       );
     }
 
-    const entries: Array<readonly [Element, Path]> = [];
+    const entries: Array<readonly [ElementNode, Path]> = [];
 
     for (const expected of targetAnchor) {
       const current = readNodeAnchor(view, expected.key);
@@ -1066,7 +1069,7 @@ export const createAIDraftSession = (
     updateStreamMarkdown(accumulatedMarkdown, 'set');
 
   const hasHiddenEditableTarget = (
-    entries: ReadonlyArray<readonly [Element, Path]>
+    entries: ReadonlyArray<readonly [ElementNode, Path]>
   ): boolean =>
     selectionContainsHiddenBlocks ||
     !confinedEditor ||
@@ -1079,7 +1082,7 @@ export const createAIDraftSession = (
   const validateEditableTargets = (
     view: Editor
   ):
-    | Readonly<{ entries: Array<readonly [Element, Path]>; ok: true }>
+    | Readonly<{ entries: Array<readonly [ElementNode, Path]>; ok: true }>
     | Readonly<{ ok: false; result: AIDraftActionResult }> => {
     if (selectionContainsHiddenBlocks || !confinedEditor) {
       return {
@@ -1123,9 +1126,9 @@ export const createAIDraftSession = (
 
   const fitSuggestionRun = (
     proposeView: Editor,
-    sourceNodes: readonly Element[],
-    answerNodes: readonly Element[]
-  ): Element[] => {
+    sourceNodes: readonly ElementNode[],
+    answerNodes: readonly ElementNode[]
+  ): ElementNode[] => {
     const markdownPlugin = editor.plugin(MarkdownPlugin);
     const serialized = markdownPlugin.installed
       ? markdownPlugin.api.serialize({
@@ -1154,8 +1157,8 @@ export const createAIDraftSession = (
 
   const replaceRunInTx = (
     tx: Transaction,
-    sourceRun: ReadonlyArray<readonly [Element, Path]>,
-    nextRun: readonly Element[]
+    sourceRun: ReadonlyArray<readonly [ElementNode, Path]>,
+    nextRun: readonly ElementNode[]
   ): void => {
     const minimal = applyMinimalTextBlockEdits(
       tx,
@@ -1240,7 +1243,7 @@ export const createAIDraftSession = (
     view: Editor,
     activeTx: Transaction,
     liveRange: Range,
-    sanitizedNodes: readonly Element[]
+    sanitizedNodes: readonly ElementNode[]
   ): void => {
     const [start, end] = RangeApi.edges(liveRange);
     const singleBlock =
@@ -1297,8 +1300,8 @@ export const createAIDraftSession = (
   const insertAtAnchorInTx = (
     view: Editor,
     tx: Transaction,
-    sanitizedNodes: readonly Element[],
-    anchorEntry: readonly [Element, Path] | undefined,
+    sanitizedNodes: readonly ElementNode[],
+    anchorEntry: readonly [ElementNode, Path] | undefined,
     selectInserted: boolean
   ): void => {
     const paragraphType = getParagraphType(editor);
@@ -1416,7 +1419,7 @@ export const createAIDraftSession = (
       });
     }
 
-    const answerRuns: Element[][] = Array.from(
+    const answerRuns: ElementNode[][] = Array.from(
       { length: expectedLockedRefs.length + 1 },
       () => []
     );
@@ -1467,7 +1470,7 @@ export const createAIDraftSession = (
         return { kind: 'stale' as const };
       }
 
-      const lockedEntries: Array<readonly [Element, Path]> = [];
+      const lockedEntries: Array<readonly [ElementNode, Path]> = [];
       const lockedIndices: number[] = [];
 
       for (const ref of expectedLockedRefs) {
@@ -1485,7 +1488,7 @@ export const createAIDraftSession = (
         lockedEntries.push(lockedEntry);
       }
 
-      const sourceRuns: Array<Array<readonly [Element, Path]>> = [];
+      const sourceRuns: Array<Array<readonly [ElementNode, Path]>> = [];
       let cursor = 0;
 
       for (const lockedIndex of lockedIndices) {
@@ -1542,7 +1545,7 @@ export const createAIDraftSession = (
     }
 
     const prepareLockedRuns = (
-      sourceRuns: ReadonlyArray<ReadonlyArray<readonly [Element, Path]>>
+      sourceRuns: ReadonlyArray<ReadonlyArray<readonly [ElementNode, Path]>>
     ) =>
       sourceRuns.map((sourceRun, index) => {
         const answerRun = answerRuns[index] ?? [];
@@ -1703,7 +1706,7 @@ export const createAIDraftSession = (
 
   const landReplaceSuggestion = (
     proposeView: Editor,
-    sanitizedNodes: readonly Element[],
+    sanitizedNodes: readonly ElementNode[],
     landOptions: Readonly<{
       promoteDetachedLane: boolean;
       reuseChangeId: boolean;
@@ -2017,7 +2020,7 @@ export const createAIDraftSession = (
     const rawAnchorEntry = anchorKey
       ? rootView.read.nodes.get(anchorKey, { match: ElementApi.isElement })
       : undefined;
-    const anchorEntry: readonly [Element, Path] | undefined =
+    const anchorEntry: readonly [ElementNode, Path] | undefined =
       rawAnchorEntry && ElementApi.isElement(rawAnchorEntry[0])
         ? [rawAnchorEntry[0], rawAnchorEntry[1]]
         : undefined;
@@ -2214,7 +2217,7 @@ export const createAIDraftSession = (
     const rawAnchorEntry = anchorKey
       ? proposeView.read.nodes.get(anchorKey, { match: ElementApi.isElement })
       : undefined;
-    const anchorEntry: readonly [Element, Path] | undefined =
+    const anchorEntry: readonly [ElementNode, Path] | undefined =
       rawAnchorEntry && ElementApi.isElement(rawAnchorEntry[0])
         ? [rawAnchorEntry[0], rawAnchorEntry[1]]
         : undefined;
@@ -2354,8 +2357,8 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'empty' });
     }
 
-    const firstExisting = cellEntry[0].children.find((item): item is Element =>
-      ElementApi.isElement(item)
+    const firstExisting = cellEntry[0].children.find(
+      (item): item is ElementNode => ElementApi.isElement(item)
     );
     const landed = landAIOutput(editor, proposeView.read, sanitized.nodes, {
       block: firstExisting,
@@ -2496,7 +2499,7 @@ export const createAIDraftSession = (
     if (!confinedEditor) return null;
 
     const appendBlockTexts = (
-      node: Element,
+      node: ElementNode,
       blockPath: Path,
       clipStart?: Readonly<{ offset: number; path: Path }>,
       clipEnd?: Readonly<{ offset: number; path: Path }>
@@ -2546,7 +2549,7 @@ export const createAIDraftSession = (
         lockedBlockKeys.get(match.blockRef) ??
         tableCellAllowlist.get(match.blockRef);
       const activeRoot = rootView.read.view.root() ?? 'main';
-      let entry: readonly [Element, Path] | undefined;
+      let entry: readonly [ElementNode, Path] | undefined;
 
       if (pinnedKey) {
         const byKey = rootView.read.nodes.get(pinnedKey, {

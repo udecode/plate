@@ -1,4 +1,4 @@
-import { BaseTextAlignPlugin } from 'platejs';
+import { BaseTextAlignPlugin, HtmlPlugin } from 'platejs';
 import { BaseUploadPlugin } from 'platejs/upload';
 
 import { alignConfig } from './align-config';
@@ -22,6 +22,7 @@ import { BaseTableKit } from './table-static';
 import { BaseTocKit } from './toc-static';
 
 export const BaseEditorKit = [
+  HtmlPlugin,
   ...BaseBasicBlocksKit,
   ...BaseCodeBlockKit,
   ...BaseTableKit,

@@ -1,13 +1,13 @@
 'use client';
 
 import { createEditorView, type NodeKey } from 'platejs';
+import { aabbFromRect, createSpatialTree } from 'platejs/board';
 import {
   EditorElement,
   type RenderElementProps,
   useEditor,
   useEditorSelector,
 } from 'platejs/react';
-import { aabbFromRect, createSpatialTree } from 'platejs/spatial';
 import * as React from 'react';
 
 import type { BoardPlant, RenderArm } from './browser-cohorts';

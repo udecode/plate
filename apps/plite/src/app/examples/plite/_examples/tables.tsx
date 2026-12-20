@@ -1,6 +1,8 @@
 import { definePlugin, NodeApi, schema } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderElementProps,
   type RenderLeafProps,
@@ -180,15 +182,16 @@ const TablesEditor = () => {
           event.preventDefault();
         }
       }}
-      renderElement={Element}
-      renderLeaf={Leaf}
+      stages={[
+        registryWidgetAdapter({ renderElement: Element, renderLeaf: Leaf }),
+      ]}
     />
   );
 };
 
 const TablesExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), table()],
+    plugins: [history(), PointerPlugin, table()],
     initialValue,
   });
 

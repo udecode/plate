@@ -57,8 +57,7 @@ import {
 } from 'platejs/board/react';
 import { getActiveElement } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
-import type { ImageElement } from 'platejs/media';
-import { ImagePlugin } from 'platejs/media/react';
+import { type ImageElement, ImagePlugin } from 'platejs/media';
 import {
   type EditorElementProps,
   useEditor,

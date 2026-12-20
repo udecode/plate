@@ -24,6 +24,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./timeline.json"
+    },
+    {
       "path": "./view.json"
     }
   ]

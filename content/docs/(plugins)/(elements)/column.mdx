@@ -62,7 +62,7 @@ npm install platejs
 Add `ColumnGroupPlugin` to the editor. It installs `ColumnItemPlugin` as the required structural dependency.
 
 ```tsx
-import { ColumnGroupPlugin } from 'platejs/column/react';
+import { ColumnGroupPlugin } from 'platejs/column';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -78,7 +78,7 @@ const editor = createEditor({
 Configure the group and add a complete `ColumnItemPlugin` descriptor when you need to replace the dependency's render component.
 
 ```tsx
-import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column/react';
+import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column';
 import { createEditor } from 'platejs/react';
 import { ColumnGroupElement, ColumnElement } from '@/components/editor/column';
 
@@ -130,11 +130,11 @@ Owns the structural column item installed by `ColumnGroupPlugin`. Add it directl
 
 ### `ColumnGroupElement`
 
-Extends `Element`.
+Extends `ElementNode`.
 
 ### `ColumnElement`
 
-Extends `Element`.
+Extends `ElementNode`.
 
 **Attributes**
 

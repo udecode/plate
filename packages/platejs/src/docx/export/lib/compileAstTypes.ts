@@ -1,4 +1,4 @@
-import type { ElementNode as Element, Path } from '../../../core';
+import type { ElementNode, Path } from '../../../core';
 import type {
   DocxBlockProps,
   DocxBorder,
@@ -502,7 +502,7 @@ export type ElementEncoderEntry = Readonly<{
 export type ElementTextFormatEntry = Readonly<{
   dropped: string;
   plugin: string;
-  text: (context: Readonly<{ node: Element }>) => string;
+  text: (context: Readonly<{ node: ElementNode }>) => string;
   type: string;
 }>;
 

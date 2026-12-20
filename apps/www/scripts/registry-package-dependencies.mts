@@ -694,7 +694,8 @@ export function deriveRegistryDependencies(
 
       const addEntrypointPeers = (
         initialSpecifier: string,
-        context: string
+        context: string,
+        typeOnly: boolean
       ) => {
         const initialTarget = getExactEntrypoint(initialSpecifier, dags, {
           publicOnly: true,
@@ -770,6 +771,9 @@ export function deriveRegistryDependencies(
             reachablePeersByEntrypoint.set(cacheKey, reachablePackages);
           }
         }
+
+        // Keep declared peers when the graph has no source to inspect.
+        if (typeOnly && reachablePackages) return;
 
         for (const {
           identity,
@@ -922,7 +926,7 @@ export function deriveRegistryDependencies(
           });
 
           if (packageName === 'platejs') {
-            addEntrypointPeers(specifier, context);
+            addEntrypointPeers(specifier, context, !!imported.typeOnly);
           }
           if (packageName === '@ui-sdk/react') {
             addRequirement(requirements, '@ui-sdk/core', {

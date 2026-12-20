@@ -2,7 +2,7 @@ import {
   createEditorView,
   type Editor,
   type EditorDocumentValue,
-  type Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   type NodeKey,
@@ -145,7 +145,7 @@ const elOf = (e: { node: unknown } | null | undefined) =>
 const buildBoardShapes = (
   specItems: ReadonlyArray<{ id: string; laneId: MorphLaneId; title: string }>
 ) => {
-  const shapes: Element[] = [];
+  const shapes: ElementNode[] = [];
   const boxes = new Map<string, Box>();
   const items: BoardMorphBaseline['items'] = {};
   const sharedHeight = frameH(
@@ -259,13 +259,13 @@ const isDel = (ed: Editor, n: unknown) => {
     a.installed && a.read.reviewOf(n).marks.some((m) => m.kind === 'delete')
   );
 };
-const visTexts = (ed: Editor, n: Element) =>
+const visTexts = (ed: Editor, n: ElementNode) =>
   [...NodeApi.texts(n)].filter(([l]) => !isDel(ed, l));
-const visStr = (ed: Editor, n: Element) =>
+const visStr = (ed: Editor, n: ElementNode) =>
   visTexts(ed, n)
     .map(([l]) => l.text)
     .join('');
-const titleOf = (ed: Editor, n: Element) => {
+const titleOf = (ed: Editor, n: ElementNode) => {
   let bold = '';
   let all = '';
   for (const [l] of visTexts(ed, n)) {

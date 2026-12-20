@@ -13,7 +13,7 @@ toc: true
 ## 功能特性
 
 - **服务端权威房间：** `platejs/sync/server` 根据房间 schema 校验每次提交的更改，强制执行每个连接的 `'read' | 'suggest' | 'edit'` 授权许可（支持 `meta`、`expiresAt` 以及实时 `updateGrant`/`disconnect`），并以单调 `(epoch, head, revision)` CAS 围栏按日志顺序排定条目。
-- **PostgreSQL 与 Cloudflare Durable Objects 存储：** `platejs/sync/postgres` 提供零驱动依赖的 `postgresStorage({ transaction })` 与 `postgresSyncSchemaSql()` DDL 辅助函数；`platejs/sync/cloudflare` 提供基于 SQLite 与可休眠 WebSocket 的 `syncRoom`。
+- **PostgreSQL 与 Cloudflare Durable Objects 存储：** `platejs/sync/server` 提供零驱动依赖的 `postgresStorage({ transaction })` 与 `postgresSyncSchemaSql()` DDL 辅助函数；`platejs/sync/server` 提供基于 SQLite 与可休眠 WebSocket 的 `syncRoom`。
 - **服务端钩子、房间推送与只读投影：** 支持 `onAdmit` 策略准入（`'policy'` 拒绝与自定义 `code`）、双模式 `projectRead` 脱敏及 fail-closed `server.getDocument`、单向 `server.broadcast(room, event, match?)` 房间事件推送（`SYNC_MAX_EVENT_BYTES = 16384`）、按房间保序的回合外 `onSettled`/`onRefused` 观察者，以及 `retentionMs`/`onBeforeCompact` 历史归档。
 - **谱系 Schema 演进：** 命名 schema（`schema: { id, version }`）支持递增兼容版本的就地升级而无需重写，破坏性变更可通过 `migrate`（例如 `platejs/migrations`）迁移至新 epoch。
 - **在线优先内存缓冲与 SSR 水合：** `platejs/sync` 在短暂断线期间将未发送编辑保存在内存中，当 `unsent > 0` 时注册浏览器 `beforeunload` 提示（同步后立即移除以保持 bfcache），支持通过 `initial?: SyncDocumentSnapshot` 实现零冗余快照的 SSR 首屏水合，为完整同步快照提交附加 `'collaboration-snapshot'` 标签，并为无法自动合并的编辑提供完整文本和无损 JSON 导出。
@@ -94,7 +94,7 @@ const handleSocket = webSocketHandler(syncServer);
 
 **部署拓扑：** `createSyncServer` 采用每房间单写入者模型，需要按房间粘性路由（Cloudflare Durable Objects 或连接 PostgreSQL 的一致性哈希 Node/Bun 实例）。持久化的 `(epoch, head, revision)` CAS 围栏可在滚动部署、故障切换或意外脑裂时防止数据损坏，但不负责跨独立双活进程的实时广播或吊销扇出。
 
-本地开发和测试可使用 `memoryStorage()`。生产环境可使用 `platejs/sync/postgres` 连接 PostgreSQL、使用 `platejs/sync/cloudflare` 部署到 Cloudflare Durable Objects，或基于其他事务数据库实现 `SyncStorage`。
+本地开发和测试可使用 `memoryStorage()`。生产环境可使用 `platejs/sync/server` 连接 PostgreSQL、使用 `platejs/sync/server` 部署到 Cloudflare Durable Objects，或基于其他事务数据库实现 `SyncStorage`。
 
 要在服务端直接读取或修改房间最新文档（包括通过 `platejs/ai` 的 `createSyncServerAgent` 运行后台 Agent），请调用 `syncServer.run(room, grant, (view) => ...)` 或 `syncServer.update(room, grant, (tx, view) => ...)`。只读 `run` 回合会返回 `{ ok: true, receipt: null, value }` 而不写入存储，提交变更的回合则经过与在线 peer 相同的授权、`onAdmit`、`propose-only`、schema 与广播管线。
 
@@ -188,11 +188,11 @@ for (const item of editor.api.sync.kept()) {
 
 ## PostgreSQL 存储
 
-`platejs/sync/postgres` 导出零驱动依赖的 `postgresStorage({ transaction, limits?, schema?, autoMigrate? })` 与 `postgresSyncSchemaSql(schema?)`。将任意 PostgreSQL 客户端（`pg`、`postgres`、`Bun.SQL` 或 `@neondatabase/serverless`）包装为提供 `{ query(sql, params?) => Promise<{ rows }> }` 的 `transaction` 回调即可使用。
+`platejs/sync/server` 导出零驱动依赖的 `postgresStorage({ transaction, limits?, schema?, autoMigrate? })` 与 `postgresSyncSchemaSql(schema?)`。将任意 PostgreSQL 客户端（`pg`、`postgres`、`Bun.SQL` 或 `@neondatabase/serverless`）包装为提供 `{ query(sql, params?) => Promise<{ rows }> }` 的 `transaction` 回调即可使用。
 
 ```ts
 import { createSyncServer } from "platejs/sync/server";
-import { postgresStorage, postgresSyncSchemaSql } from "platejs/sync/postgres";
+import { postgresStorage, postgresSyncSchemaSql } from "platejs/sync/server";
 
 // 可选：获取 DDL 以便在自己的迁移流水线中执行
 const ddl = postgresSyncSchemaSql("public");
@@ -221,11 +221,11 @@ const syncServer = createSyncServer({
 
 ## Cloudflare Durable Objects
 
-`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。`SyncRoomHost` 将 WebSocket attachment 控制在 128 字节以内，将授权与光标状态保存在私有 DO SQLite 表（`sync_connections`）中，通过 `setWebSocketAutoResponse` 自动响应 `ping`/`pong`，在 `alarm()` 中执行握手超时（`4408`）与授权过期（`4401`）清理，并通过 `this.server` 暴露实时的 `listPeers`、`broadcast`、`updateGrant`、`disconnect`、`getDocument`、`run` 和 `update` 接口。
+`platejs/sync/server` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。`SyncRoomHost` 将 WebSocket attachment 控制在 128 字节以内，将授权与光标状态保存在私有 DO SQLite 表（`sync_connections`）中，通过 `setWebSocketAutoResponse` 自动响应 `ping`/`pong`，在 `alarm()` 中执行握手超时（`4408`）与授权过期（`4401`）清理，并通过 `this.server` 暴露实时的 `listPeers`、`broadcast`、`updateGrant`、`disconnect`、`getDocument`、`run` 和 `update` 接口。
 
 ```ts
 import { createEditor } from "platejs";
-import { syncRoom } from "platejs/sync/cloudflare";
+import { syncRoom } from "platejs/sync/server";
 
 export const DocumentRoom = syncRoom({
   authorize: async ({ room, token }) => {
@@ -333,7 +333,7 @@ export const DocumentRoom = syncRoom({
 | -------------------------------- | -------------------------------------------------- |
 | WebSocket 托管、认证令牌与粘性路由 | 应用                                               |
 | 权威校验、CAS、授权与扩展钩子     | `platejs/sync/server`                              |
-| 持久化存储适配器                 | `platejs/sync/postgres` 或 `platejs/sync/cloudflare` |
+| 持久化存储适配器                 | `platejs/sync/server` |
 | 客户端队列、SSR 水合与光标投影   | `platejs/sync`                                     |
 | 远程选区装饰与 React hooks       | `platejs/sync/react`                               |
 | 光标、标签与冲突审核 UI          | 复制的 `remote-cursor-overlay` 与 `sync-review`    |

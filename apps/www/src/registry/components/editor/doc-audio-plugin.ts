@@ -1,6 +1,6 @@
 import {
   type EditorDocumentValue,
-  type Element,
+  type ElementNode,
   ElementApi,
   type MarkDecoration,
   type Point,
@@ -74,7 +74,7 @@ const collectMatchingBlockIds = (
   if (typeof topIndex !== 'number') return ids;
   const topNode = children[topIndex];
   if (ElementApi.isElement(topNode)) {
-    const rawId = (topNode as Element & { id?: unknown }).id;
+    const rawId = (topNode as ElementNode & { id?: unknown }).id;
     if (typeof rawId === 'string' && rawId.trim()) {
       ids.push(rawId.trim());
     }
@@ -91,7 +91,7 @@ const collectMatchingBlockIds = (
       ) {
         current = current.children[idx];
         if (ElementApi.isElement(current)) {
-          const nestedId = (current as Element & { id?: unknown }).id;
+          const nestedId = (current as ElementNode & { id?: unknown }).id;
           if (typeof nestedId === 'string' && nestedId.trim()) {
             ids.push(nestedId.trim());
           }

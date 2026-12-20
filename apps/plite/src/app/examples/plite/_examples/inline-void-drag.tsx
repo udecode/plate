@@ -6,8 +6,10 @@ import {
   schema,
   type SchemaElementFor,
 } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -82,7 +84,7 @@ const InlineVoidDragExample = () => {
         type: 'paragraph',
       },
     ],
-    plugins: [history(), ChipSchema],
+    plugins: [history(), PointerPlugin, ChipSchema],
   });
 
   return (
@@ -90,7 +92,7 @@ const InlineVoidDragExample = () => {
       <EditorContent
         aria-label="Inline void drag editor"
         className="rounded border p-3 outline-none"
-        renderElement={renderElement}
+        stages={[registryWidgetAdapter({ renderElement })]}
       />
     </EditorRoot>
   );

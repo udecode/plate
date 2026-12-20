@@ -2,7 +2,7 @@ import type { UIMessage } from 'ai';
 import {
   ElementApi,
   type InitialValue,
-  type Node,
+  type Descendant,
   TextApi,
   type Value,
 } from 'platejs';
@@ -403,11 +403,11 @@ const INK_VOID = '\uFFFC';
 
 const roundCoord = (value: number) => Math.round(value * 100) / 100;
 
-const readBlockInkText = (editor: Editor, block: Node): string => {
+const readBlockInkText = (editor: Editor, block: Descendant): string => {
   const { schema } = editor.read;
   let text = '';
 
-  const walk = (node: Node) => {
+  const walk = (node: Descendant) => {
     if (TextApi.isText(node)) {
       text += node.text;
 
@@ -443,7 +443,7 @@ const addSeededPhraseMark = ({
 }: {
   at: number;
   blockId: string;
-  blockNode: Node;
+  blockNode: Descendant;
   brush: InkBrush;
   editor: Editor;
   samples: readonly InkAnchoredSample[];

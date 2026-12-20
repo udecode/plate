@@ -47,6 +47,8 @@ type HtmlTheme = 'auto' | 'dark' | 'light';
 type PageSizePreset = 'a4' | 'default' | 'letter';
 type WordProjection = CleanProjection | 'review';
 
+const loadDocx = () => import('platejs/docx');
+
 const A4_PAGE_SIZE = { height: '297mm', width: '210mm' } as const;
 const LETTER_PAGE_SIZE = { height: '11in', width: '8.5in' } as const;
 const MAX_DETAIL_WARNINGS = 2;
@@ -815,8 +817,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       try {
         // Load the exporter before reading comments or pending state, so edits
         // made while it loads cannot shift ranges or leak new suggestions.
-        const { exportDocx, toDocxComments } =
-          await import('platejs/docx/export');
+        const { exportDocx, toDocxComments } = await loadDocx();
         if (!mountedRef.current) return;
 
         const authored = model.plugin(AuthoredPlugin);

@@ -1,9 +1,9 @@
 'use client';
 
 import { Link, Trash2Icon } from 'lucide-react';
-import { type Element, type NodeKey, PLUGINS, SelectionApi } from 'platejs';
+import { type ElementNode, type NodeKey, PLUGINS, SelectionApi } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
-import type { MediaPlugin } from 'platejs/media/react';
+import type { MediaPlugin } from 'platejs/media';
 import { type Editor, useEditor, useElement, usePath } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -236,7 +236,7 @@ function getObjectSelectionHub(editor: Editor): ObjectSelectionHub {
 }
 
 /** O(1) editor-level object-selection subscription shared by all mounted media blocks. */
-export function useObjectSelected(element: Element, skip = false): boolean {
+export function useObjectSelected(element: ElementNode, skip = false): boolean {
   const editor = useEditor();
 
   const subscribe = React.useCallback(
@@ -356,7 +356,7 @@ function ActiveMediaToolbar({
   plugin,
   selected,
 }: Omit<MediaToolbarProps, 'children' | 'disabled' | 'selected'> & {
-  element: Element;
+  element: ElementNode;
   selected: boolean;
 }) {
   const editor = useEditor();

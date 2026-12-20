@@ -1,6 +1,6 @@
 import {
   type EditorDocumentValue,
-  type Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
 } from 'platejs';
@@ -198,7 +198,7 @@ const isPlausiblePhone = (candidate: string): boolean => {
     : digits.length >= 10 && digits.length <= 15;
 };
 
-const redactedOffsets = (block: Element) => {
+const redactedOffsets = (block: ElementNode) => {
   const covered: boolean[] = [];
 
   for (const [leaf] of NodeApi.texts(block)) {
@@ -453,7 +453,8 @@ export const scanSensitiveSpansAsync = async (
 
   const blockEntries = document.children
     .filter(
-      (block): block is Element & { id: string } => typeof block.id === 'string'
+      (block): block is ElementNode & { id: string } =>
+        typeof block.id === 'string'
     )
     .map((block) => ({
       blockId: block.id,

@@ -5,7 +5,7 @@ import {
   type ServerAdmissionResult,
   type SyncAdmitCallOptions,
   SyncServerRoom,
-} from '../server';
+} from '../server/runtime';
 import type { WireEnvelopeV4 } from '../wire';
 
 /** Minimal Durable Object key-value storage interface used by sync adapters. */

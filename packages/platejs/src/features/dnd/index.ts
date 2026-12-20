@@ -1,3 +1,5 @@
+import { dndInputSlots, pointerInputSlots } from '#dnd-platform-source';
+
 import {
   definePlugin,
   type Descendant,
@@ -11,6 +13,12 @@ import {
 } from '../../core';
 import { BaseLockPlugin } from '../lock';
 import { BaseTablePlugin } from '../table';
+
+/** Enables pointer selection and native text and void dragging in an editor. */
+export const PointerPlugin = definePlugin({
+  key: 'pointer',
+  slots: pointerInputSlots,
+});
 
 /** The block link hotkey, as each platform prints it. */
 export const BLOCK_LINK_KEYS = {
@@ -945,6 +953,7 @@ export const DndPlugin = definePlugin({
   },
   initialState: createInitialDndState,
   key: 'dnd',
+  slots: dndInputSlots,
   reads: ({ editor }: { readonly editor: Editor }) => createDndReads(editor),
   shortcuts: {
     duplicateBlock: {

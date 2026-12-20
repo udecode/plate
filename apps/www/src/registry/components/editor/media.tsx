@@ -1,11 +1,13 @@
-import { ImageRules, MediaEmbedRules } from 'platejs/media';
 import {
+  ImageRules,
+  MediaEmbedRules,
   AudioPlugin,
   FilePlugin,
   ImagePlugin,
   MediaEmbedPlugin,
   VideoPlugin,
-} from 'platejs/media/react';
+} from 'platejs/media';
+import { toReactPlugin } from 'platejs/react';
 
 import { AudioElement } from '@/registry/components/editor/media-audio';
 import { MediaEmbedElement } from '@/registry/components/editor/media-embed';
@@ -16,17 +18,17 @@ import { MediaUrlPlugin } from '@/registry/components/editor/media-url-dialog';
 import { VideoElement } from '@/registry/components/editor/media-video';
 
 export const MediaKit = [
-  ImagePlugin.configure({
+  toReactPlugin(ImagePlugin).configure({
     component: ImageElement,
     inputRules: [ImageRules.autoImage({ variant: 'paste' })],
   }),
   MediaPreviewPlugin,
   MediaUrlPlugin,
-  MediaEmbedPlugin.configure({
+  toReactPlugin(MediaEmbedPlugin).configure({
     component: MediaEmbedElement,
     inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })],
   }),
-  VideoPlugin.configure({ component: VideoElement }),
-  AudioPlugin.configure({ component: AudioElement }),
-  FilePlugin.configure({ component: FileElement }),
+  toReactPlugin(VideoPlugin).configure({ component: VideoElement }),
+  toReactPlugin(AudioPlugin).configure({ component: AudioElement }),
+  toReactPlugin(FilePlugin).configure({ component: FileElement }),
 ];

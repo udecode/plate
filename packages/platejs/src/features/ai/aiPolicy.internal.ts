@@ -1,7 +1,7 @@
 import {
   type Descendant,
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   LockPolicyPort,
   type Path,
@@ -334,7 +334,7 @@ const hasChildRootRefs = (items: readonly Descendant[]): boolean => {
  */
 export const buildSerializeDocument = (
   editor: Editor,
-  nodes: readonly Element[],
+  nodes: readonly ElementNode[],
   options?: Readonly<{ includeRecords?: boolean }>
 ) => {
   const includeRecords = options?.includeRecords !== false;
@@ -346,7 +346,7 @@ export const buildSerializeDocument = (
 
   const value = editor.read.value();
   const root = editor.read.view.root();
-  let roots: Record<string, Element[]> | undefined;
+  let roots: Record<string, ElementNode[]> | undefined;
 
   if (needsRoots && value.roots) {
     const queue: string[] = [];
@@ -383,7 +383,7 @@ export const buildSerializeDocument = (
 
       if (!rootNodes) continue;
 
-      const elementNodes: Element[] = [];
+      const elementNodes: ElementNode[] = [];
 
       for (const child of rootNodes) {
         if (ElementApi.isElement(child)) {
@@ -441,7 +441,7 @@ const isDisallowedRemoteUrl = (
   return allowRemoteMediaUrl?.(url) !== true;
 };
 
-const isMediaLikeElement = (node: Element): boolean =>
+const isMediaLikeElement = (node: ElementNode): boolean =>
   MEDIA_ELEMENT_TYPES.has(node.type);
 
 const NESTED_MEDIA_URL_KEYS = new Set(['href', 'poster', 'src', 'url']);
@@ -503,7 +503,7 @@ const collectDisallowedObjectUrls = (
 };
 
 const getElementDisallowedMediaUrls = (
-  node: Element,
+  node: ElementNode,
   allowRemoteMediaUrl?: (url: string) => boolean
 ): string[] => {
   if (LINK_ELEMENT_TYPES.has(node.type)) return [];

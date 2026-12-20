@@ -21,22 +21,22 @@ export const makerNamePattern =
 const makerOptionKeySources = {
   plate: {
     exportName: 'CreateEditorOptions',
-    file: 'packages/platejs/src/subpaths/react/index.ts',
+    file: 'packages/platejs/src/subpaths/react/editor.ts',
     label: "Plate's headless createEditor",
   },
   plateReact: {
     exportName: 'CreateEditorOptions',
-    file: 'packages/platejs/src/subpaths/react/index.ts',
+    file: 'packages/platejs/src/subpaths/react/editor.ts',
     label: "Plate's React createEditor or useCreateEditor",
   },
   plite: {
     exportName: 'CreateEditorOptions',
-    file: 'packages/platejs/src/subpaths/react/index.ts',
+    file: 'packages/platejs/src/subpaths/react/editor.ts',
     label: "Plate's headless createEditor",
   },
   pliteReact: {
     exportName: 'CreateEditorOptions',
-    file: 'packages/platejs/src/subpaths/react/index.ts',
+    file: 'packages/platejs/src/subpaths/react/editor.ts',
     label: "Plate's React createEditor or useCreateEditor",
   },
 };

@@ -1,11 +1,10 @@
-import type { DocumentValue } from '../core';
 import {
   isSafeStyleValue,
   normalizeCssPropertyName,
   parseInlineCssDeclarations,
   serializeInlineCssDeclarations,
 } from './css-safety';
-import type { InterchangeUrlRole } from './types';
+import type { InterchangeUrlRole } from './url-policy';
 import {
   decideInterchangeUrl,
   hasAsciiControl,
@@ -37,11 +36,6 @@ export function sanitizeInterchangeUrl(
       : undefined
   );
   return decision.ok ? decision.url : null;
-}
-
-/** Checks whether a URL passes the interchange sanitization allowlist. */
-export function isSafeUrl(url: string): boolean {
-  return sanitizeInterchangeUrl(url) !== null;
 }
 
 /** Checks whether a CSS property name is disallowed by the interchange policy. */
@@ -98,19 +92,4 @@ export function sanitizeInterchangeStyleString(raw: string): string {
     }
   }
   return serializeInlineCssDeclarations(safe);
-}
-
-/** Versioned interchange wrapper carrying a Plate document and its schema version. */
-export interface InterchangeEnvelope {
-  readonly document: DocumentValue;
-  readonly format: 'platejs-vnext';
-  readonly schemaVersion: number;
-}
-
-/** Wraps a document value in a versioned Plate interchange envelope. */
-export function wrapInterchangeEnvelope(
-  document: DocumentValue,
-  schemaVersion = 1
-): InterchangeEnvelope {
-  return { document, format: 'platejs-vnext', schemaVersion };
 }

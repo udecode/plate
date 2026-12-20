@@ -1,0 +1,443 @@
+import {
+  type NodeKey,
+  type Editor as CoreEditor,
+  type Path,
+  isElementNode,
+  createPortToken,
+  definePlugin as defineCorePlugin,
+  isTextNode,
+  pathCompare,
+  pathEquals,
+} from '../../../core';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import { editOnly as isEditOnly } from '../../../core/edit-only';
+import type { MountedEditorHandle } from '../../../dom';
+import { viewRangeDecorations } from '../../../react/plate-view-shared';
+import { compareAnchorPoints } from '../../anchors/react/tracking';
+import {
+  type NavigationAppliedSnapshot,
+  restoreViewAttributes,
+  type NavigationFlashTargetOptions,
+  NAV_RESERVED_ATTRS,
+  applyViewAttributes,
+} from '../../react/attributes';
+import { toReactPlugin } from '../../react/plugin';
+
+type NavigationRootFeedback = {
+  clearRange?: () => void;
+  applied: NavigationAppliedSnapshot[];
+  pulse: number;
+  targetKey: NodeKey | string | null;
+  timeout: ReturnType<typeof setTimeout> | null;
+  unsubscribeCommit: (() => void) | null;
+};
+
+export const NAV_MOUNTS = new WeakMap<
+  HTMLElement,
+  { editor: CoreEditor; handle: MountedEditorHandle }
+>();
+
+function navigationMount(editor: CoreEditor) {
+  if (!EDITOR_INTERNALS.get(editor)?.isView) return undefined;
+  const el = editor.api.dom.editable();
+  return el && NAV_MOUNTS.get(el);
+}
+
+export const NAV_FEEDBACK_BY_ROOT = new WeakMap<
+  HTMLElement,
+  NavigationRootFeedback
+>();
+
+function escapeNavAttrValue(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+}
+
+export function restoreNavigationFeedback(state: NavigationRootFeedback): void {
+  if (state.timeout !== null) {
+    clearTimeout(state.timeout);
+    state.timeout = null;
+  }
+  if (state.unsubscribeCommit !== null) {
+    const unsub = state.unsubscribeCommit;
+    state.unsubscribeCommit = null;
+    unsub();
+  }
+  state.clearRange?.();
+  state.clearRange = undefined;
+  const snapshots = state.applied;
+  state.applied = [];
+  state.targetKey = null;
+  restoreViewAttributes(snapshots);
+}
+
+const NAV_SEMANTIC_SELECTOR =
+  ':is(h1,h2,h3,h4,h5,h6,.editor-footnoteDefinition,.editor-footnoteReference,sup,blockquote,pre,li,p,figure,table,details)';
+
+function unwrapNavigationTargetElement(el: HTMLElement): HTMLElement {
+  if (el.classList.contains('editor-footnoteDefinition')) {
+    return el;
+  }
+  const isWidgetHost =
+    el.hasAttribute('data-editor-widget') || el.hasAttribute('data-widget-key');
+  const portal = isWidgetHost
+    ? (Array.from(el.children).find(
+        (child): child is HTMLElement =>
+          child instanceof HTMLElement &&
+          child.getAttribute('data-widget-portal') === 'true'
+      ) ??
+      el.querySelector<HTMLElement>(':scope > [data-widget-portal="true"]'))
+    : el.getAttribute('data-widget-portal') === 'true'
+      ? el
+      : null;
+  if (!portal) {
+    const nestedFootnote = el.querySelector<HTMLElement>(
+      '.editor-footnoteDefinition'
+    );
+    return nestedFootnote && nestedFootnote.isConnected ? nestedFootnote : el;
+  }
+
+  const footnoteDef = portal.querySelector<HTMLElement>(
+    '.editor-footnoteDefinition'
+  );
+  if (footnoteDef && footnoteDef.isConnected) return footnoteDef;
+
+  const widgetKey = el.getAttribute('data-widget-key');
+  if (widgetKey) {
+    const escaped = escapeNavAttrValue(widgetKey);
+    const keyed = portal.querySelector<HTMLElement>(
+      `[data-node-key="${escaped}"],[data-editor-node-key="${escaped}"]`
+    );
+    if (keyed && keyed.isConnected) return keyed;
+  }
+
+  const semantic = portal.querySelector<HTMLElement>(NAV_SEMANTIC_SELECTOR);
+  if (semantic && semantic.isConnected) return semantic;
+
+  const firstChild = portal.firstElementChild;
+  if (firstChild instanceof HTMLElement && firstChild.isConnected) {
+    return firstChild;
+  }
+  return el;
+}
+
+function resolveNavigationDomElement(
+  editor: CoreEditor,
+  root: HTMLElement,
+  key: NodeKey | string | null | undefined,
+  node: unknown,
+  path: Path | null | undefined
+): HTMLElement | null {
+  const normalizeResolved = (el: HTMLElement): HTMLElement => {
+    const unwrapped = unwrapNavigationTargetElement(el);
+    if (
+      isElementNode(node) &&
+      node.type === 'footnoteDefinition' &&
+      !unwrapped.classList.contains('editor-footnoteDefinition')
+    ) {
+      const closest = unwrapped.closest<HTMLElement>(
+        '.editor-footnoteDefinition'
+      );
+      if (closest && closest.isConnected) return closest;
+    }
+    return unwrapped;
+  };
+  const candidates = [
+    key !== null && key !== undefined
+      ? editor.api?.dom?.resolveDOMNode?.(key)
+      : null,
+    node ? editor.api?.dom?.resolveDOMNode?.(node) : null,
+    path ? editor.api?.dom?.resolveDOMNode?.(path) : null,
+  ];
+  for (const candidate of candidates) {
+    if (
+      typeof HTMLElement !== 'undefined' &&
+      candidate instanceof HTMLElement &&
+      candidate.isConnected
+    ) {
+      return normalizeResolved(candidate);
+    }
+    if (
+      typeof Node !== 'undefined' &&
+      candidate instanceof Node &&
+      candidate.parentElement?.isConnected
+    ) {
+      return normalizeResolved(candidate.parentElement);
+    }
+  }
+  if (key !== null && key !== undefined) {
+    const escaped = escapeNavAttrValue(String(key));
+    const found = root.querySelector<HTMLElement>(
+      `[data-editor-node-key="${escaped}"],[data-node-key="${escaped}"],[data-widget-key="${escaped}"]`
+    );
+    if (found) return normalizeResolved(found);
+  }
+  const footnoteRef =
+    isElementNode(node) && node.type === 'footnoteDefinition'
+      ? (node as Readonly<{ ref?: unknown }>).ref
+      : undefined;
+  if (typeof footnoteRef === 'string') {
+    const escapedRef = escapeNavAttrValue(footnoteRef);
+    const byRef = root.querySelector<HTMLElement>(
+      `.editor-footnoteDefinition[data-footnote-ref="${escapedRef}"]`
+    );
+    if (byRef && byRef.isConnected) return byRef;
+  }
+  return null;
+}
+
+const NAV_FEEDBACK_CAP_ID = Symbol('platejs.navigation_feedback');
+
+const NAV_FEEDBACK_PORT = createPortToken<{
+  readonly trackRoot: (root: HTMLElement) => void;
+}>('navigation_feedback');
+
+/** React plugin highlighting navigated targets with a temporary visual flash. */
+export const NavigationFeedbackPlugin =
+  /*#__PURE__*/
+  toReactPlugin(
+    /*#__PURE__*/
+    defineCorePlugin({
+      api: ({ editor, state }) => ({
+        clear: (): boolean => {
+          if (typeof document === 'undefined') return false;
+          const root = navigationMount(editor)?.handle.dom;
+          const active = root && NAV_FEEDBACK_BY_ROOT.get(root);
+          if (!active || (!active.clearRange && !active.applied.length)) {
+            return false;
+          }
+          restoreNavigationFeedback(active);
+          return true;
+        },
+        flashTarget: (target: NavigationFlashTargetOptions): boolean => {
+          const mount = navigationMount(editor);
+          if (!mount || !target || !mount.handle.dom.isConnected) return false;
+          const { handle, editor: owner } = mount;
+          const root = handle.dom;
+          const viewRoot = editor.read.view.root() ?? 'main';
+          const onlyEditable = isEditOnly(
+            editor.kit.pluginsByKey.get('navigation_feedback'),
+            'decorate'
+          );
+          if (onlyEditable && editor.read.view.isReadOnly()) return false;
+          const duration = target.duration ?? state.get('duration') ?? 1600;
+          if (!Number.isFinite(duration) || duration < 0) {
+            throw new RangeError(
+              'Flash duration must be a finite non-negative number.'
+            );
+          }
+
+          const elements: HTMLElement[] = [];
+          const kind = target.range ? 'range' : 'element';
+          let trackKey: NodeKey | string | null = null;
+          if (target.range) {
+            const { anchor, focus } = target.range;
+            if (
+              target.key !== undefined ||
+              target.path !== undefined ||
+              !anchor ||
+              !focus ||
+              !compareAnchorPoints(anchor, focus) ||
+              [anchor, focus].some((point) => {
+                if (
+                  (point.root ?? 'main') !== viewRoot ||
+                  !Number.isInteger(point.offset) ||
+                  point.offset < 0
+                ) {
+                  return true;
+                }
+                const leaf = editor.read.node(point.path);
+                return !isTextNode(leaf) || point.offset > leaf.text.length;
+              }) ||
+              Object.keys(target.attributes ?? {}).some(
+                (name) =>
+                  NAV_RESERVED_ATTRS.has(name) ||
+                  !(
+                    name === 'style' ||
+                    name === 'className' ||
+                    /^(aria|data)-[\w-]+$/.test(name)
+                  )
+              )
+            ) {
+              return false;
+            }
+          } else if (target.key !== undefined || target.path !== undefined) {
+            let resolvedKey: NodeKey | string | null = target.key ?? null;
+            let resolvedPath: Path | null = target.path ?? null;
+            let resolvedNode: unknown = null;
+            if (resolvedKey !== null) {
+              const entry = editor.read.nodes.get(resolvedKey);
+              if (entry) {
+                resolvedNode = entry[0];
+                resolvedPath = entry[1];
+              }
+            }
+            if (resolvedNode === null && resolvedPath !== null) {
+              resolvedNode = editor.read.node(resolvedPath);
+              const pathKey = editor.read.key(resolvedPath);
+              if (pathKey !== null && pathKey !== undefined) {
+                resolvedKey = pathKey;
+              }
+            }
+            if (
+              !resolvedPath ||
+              !isElementNode(resolvedNode) ||
+              editor.read.key(resolvedPath) !== resolvedKey
+            ) {
+              return false;
+            }
+            const el = resolveNavigationDomElement(
+              editor,
+              root,
+              resolvedKey,
+              resolvedNode,
+              resolvedPath
+            );
+            if (!el || !root.contains(el)) return false;
+            elements.push(el);
+            trackKey = resolvedKey;
+          } else {
+            return false;
+          }
+
+          if (!target.range && elements.length === 0) return false;
+
+          let feedback = NAV_FEEDBACK_BY_ROOT.get(root);
+          if (!feedback) {
+            feedback = {
+              applied: [],
+              pulse: 0,
+              targetKey: null,
+              timeout: null,
+              unsubscribeCommit: null,
+            };
+            NAV_FEEDBACK_BY_ROOT.set(root, feedback);
+          }
+          editor.getPort(NAV_FEEDBACK_PORT)?.trackRoot(root);
+
+          restoreNavigationFeedback(feedback);
+          feedback.pulse += 1;
+          const { pulse } = feedback;
+          feedback.targetKey = trackKey;
+          feedback.applied = elements.map((el) =>
+            applyViewAttributes(el, target.attributes, pulse, duration, kind)
+          );
+
+          if (target.range) {
+            const rangeAnchor = editor.anchor(target.range, {
+              association: 'inward',
+              deletion: 'drop',
+            });
+            const marker = root.ownerDocument.createElement('span');
+            applyViewAttributes(
+              marker,
+              target.attributes,
+              pulse,
+              duration,
+              'range'
+            );
+            const attrs = Object.fromEntries(
+              [...marker.attributes].map(({ name, value }) => [name, value])
+            );
+            viewRangeDecorations.set(owner, (leaf, path) => {
+              const range = rangeAnchor.resolve();
+              if (!range) return [];
+              const { anchor, focus } = range;
+              const [start, end] =
+                compareAnchorPoints(anchor, focus) < 0
+                  ? [anchor, focus]
+                  : [focus, anchor];
+              if (
+                pathCompare(path, start.path) < 0 ||
+                pathCompare(path, end.path) > 0
+              ) {
+                return [];
+              }
+              const anchorOffset = pathEquals(path, start.path)
+                ? start.offset
+                : 0;
+              const focusOffset = pathEquals(path, end.path)
+                ? end.offset
+                : leaf.text.length;
+              return anchorOffset < focusOffset
+                ? [{ anchorOffset, focusOffset, attrs }]
+                : [];
+            });
+            handle.flush();
+            const unsub = onlyEditable
+              ? EDITOR_INTERNALS.get(editor)?.subscribeViewState?.(() => {
+                  if (editor.read.view.isReadOnly()) {
+                    restoreNavigationFeedback(feedback);
+                  }
+                })
+              : undefined;
+            feedback.clearRange = () => {
+              unsub?.();
+              rangeAnchor.release();
+              viewRangeDecorations.set(owner, () => []);
+              handle.flush();
+              viewRangeDecorations.delete(owner);
+            };
+          }
+          const activeFeedback = feedback;
+          const canTrackByKey =
+            trackKey !== null && Boolean(editor.read.nodes.get(trackKey));
+          if (canTrackByKey && trackKey !== null) {
+            activeFeedback.unsubscribeCommit = editor.subscribeCommit(
+              (commit) => {
+                if (activeFeedback.targetKey === null) return;
+                if (!commit.docChanged && !commit.sessionSwapped) return;
+                if (!editor.read.nodes.get(activeFeedback.targetKey)) {
+                  restoreNavigationFeedback(activeFeedback);
+                }
+              }
+            );
+          }
+
+          activeFeedback.timeout = setTimeout(() => {
+            if (
+              NAV_FEEDBACK_BY_ROOT.get(root) === activeFeedback &&
+              activeFeedback.pulse === pulse
+            ) {
+              restoreNavigationFeedback(activeFeedback);
+            }
+          }, duration);
+
+          return true;
+        },
+      }),
+      capabilities: [
+        {
+          createSessionState: (host) => {
+            const activeRoots = new Set<HTMLElement>();
+            host.registerPort(NAV_FEEDBACK_PORT, {
+              trackRoot: (root) => {
+                activeRoots.add(root);
+              },
+            });
+            return {
+              onDestroy: () => {
+                for (const root of activeRoots) {
+                  const active = NAV_FEEDBACK_BY_ROOT.get(root);
+                  if (active) {
+                    restoreNavigationFeedback(active);
+                    NAV_FEEDBACK_BY_ROOT.delete(root);
+                  }
+                }
+                activeRoots.clear();
+              },
+              state: {},
+            };
+          },
+          hookMask: 0,
+          id: NAV_FEEDBACK_CAP_ID,
+          priority: 0,
+        },
+      ],
+      initialState: { duration: 1600 },
+      key: 'navigation_feedback',
+      stateFields: () => ({ duration: 1600 }),
+    })
+  );

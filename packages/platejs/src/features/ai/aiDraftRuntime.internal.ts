@@ -4,7 +4,7 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   getNodeAtDoc,
   getPlainText,
@@ -142,13 +142,13 @@ export const createAuthoredEditorView = (
 export const projectBlocksProposed = (
   editor: Editor,
   root: string | undefined,
-  entries: ReadonlyArray<readonly [Element, Path]>
-): Element[] => {
+  entries: ReadonlyArray<readonly [ElementNode, Path]>
+): ElementNode[] => {
   const normalizedRoot = root && root !== 'main' ? root : undefined;
   const projectedDoc = projectAuthoredDocument(editor.read.value(), {
     projection: 'proposed',
   }).document;
-  const out: Element[] = [];
+  const out: ElementNode[] = [];
   for (const [fallback, path] of entries) {
     const candidate = getNodeAtDoc(projectedDoc, path, normalizedRoot);
     if (candidate && ElementApi.isElement(candidate)) {
@@ -168,7 +168,7 @@ export const projectBlocksProposed = (
   return out;
 };
 
-export const projectSingleBlockProposed = (block: Element): Element => {
+export const projectSingleBlockProposed = (block: ElementNode): ElementNode => {
   const projected = projectAuthoredDocument(
     { children: [block] },
     { projection: 'proposed' }
@@ -387,7 +387,7 @@ export const isLensPathPrunedContainer = (
       ? visibleNode.id
       : null;
   if (visibleId && rawChildren) {
-    const findById = (nodes: readonly Descendant[]): Element | null => {
+    const findById = (nodes: readonly Descendant[]): ElementNode | null => {
       for (const n of nodes) {
         if (!ElementApi.isElement(n)) continue;
         if (n.id === visibleId) return n;
@@ -480,28 +480,28 @@ export const getHeadingType = (editor: Editor): string | undefined => {
 
 export const isListItem = (
   node: unknown
-): node is Element &
+): node is ElementNode &
   (Readonly<{ listType: string }> | Readonly<{ listStyleType: string }>) =>
   ElementApi.isElement(node) &&
   (typeof node.listType === 'string' ||
     typeof (node as { readonly listStyleType?: unknown }).listStyleType ===
       'string');
 
-const listItemDepth = (node: Element): number =>
+const listItemDepth = (node: ElementNode): number =>
   typeof node.indent === 'number' &&
   Number.isFinite(node.indent) &&
   node.indent > 0
     ? Math.floor(node.indent)
     : 1;
 
-const listStyleOf = (node: Element): string | undefined => {
+const listStyleOf = (node: ElementNode): string | undefined => {
   const raw =
     (node as { readonly listStyleType?: unknown }).listStyleType ??
     node.listType;
   return typeof raw === 'string' ? raw : undefined;
 };
 
-const listTypeOf = (node: Element): string | undefined => {
+const listTypeOf = (node: ElementNode): string | undefined => {
   if (typeof node.listType === 'string') return node.listType;
   const style = (node as { readonly listStyleType?: unknown }).listStyleType;
   if (typeof style !== 'string') return undefined;
@@ -550,12 +550,12 @@ const readNodeChildren = (
 
 export type ListLanding =
   | Readonly<{
-      block: Element | undefined;
+      block: ElementNode | undefined;
       kind: 'kept' | 'replaced';
     }>
   | Readonly<{
       kind: 'line';
-      line: NodeEntry<Element>;
+      line: NodeEntry<ElementNode>;
     }>;
 
 export const landListContent = <N extends Descendant>(
@@ -569,11 +569,11 @@ export const landListContent = <N extends Descendant>(
     headingType: string | undefined;
     placement: 'land' | 'move' | 'paste';
   }>
-): ReadonlyArray<Element | N> => {
-  const sourceOf = (node: Element) =>
+): ReadonlyArray<ElementNode | N> => {
+  const sourceOf = (node: ElementNode) =>
     typeof node.listId === 'string' ? node.listId : '';
-  const heads = new Map<string, Element>();
-  let first: Element | undefined;
+  const heads = new Map<string, ElementNode>();
+  let first: ElementNode | undefined;
   const scan = (nodes: readonly Descendant[], top: boolean) => {
     for (const node of nodes) {
       if (!ElementApi.isElement(node)) continue;
@@ -594,9 +594,12 @@ export const landListContent = <N extends Descendant>(
   if (heads.size === 0 && shift === 0) return content;
 
   const joinedSource = first ? sourceOf(first) : undefined;
-  let anchor: Element | undefined;
+  let anchor: ElementNode | undefined;
 
-  const isCompatibleList = (candidate: Element, target: Element): boolean => {
+  const isCompatibleList = (
+    candidate: ElementNode,
+    target: ElementNode
+  ): boolean => {
     if (!isListItem(candidate)) return false;
     const candType = listTypeOf(candidate);
     const targetType = listTypeOf(target);
@@ -642,7 +645,7 @@ export const landListContent = <N extends Descendant>(
     [...heads.keys()].map((source) => [source, createFreshListId()])
   );
 
-  const landElement = (node: Element, top: boolean): Element => {
+  const landElement = (node: ElementNode, top: boolean): ElementNode => {
     const children = node.children.map((child) =>
       ElementApi.isElement(child) ? landElement(child, false) : child
     );
@@ -666,7 +669,7 @@ export const landListContent = <N extends Descendant>(
     if (isJoined && joinedLevels !== undefined) {
       next.listLevels = joinedLevels;
     }
-    return next as Element;
+    return next as ElementNode;
   };
 
   return content.map((node) =>
@@ -808,7 +811,7 @@ export const hashBlock = (node: unknown): string =>
 
 export const getHeadingLevel = (
   _editor: Editor,
-  node: Element
+  node: ElementNode
 ): number | undefined => {
   if (node.type === 'heading') {
     const { level } = node as { readonly level?: unknown };

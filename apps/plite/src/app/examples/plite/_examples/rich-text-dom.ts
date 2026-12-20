@@ -1,4 +1,4 @@
-import type { Element } from 'platejs';
+import type { ElementNode } from 'platejs';
 import type { RenderElementProps } from 'platejs/react';
 import { createElement } from 'react';
 
@@ -24,7 +24,7 @@ export const RichTextBlock = (props: RenderElementProps) => {
   );
 };
 
-RichTextBlock.domSpec = ({ element }: { element: Element }) => ({
+RichTextBlock.domSpec = ({ element }: { element: ElementNode }) => ({
   tag: blockTags.get(element.type) ?? 'p',
   ...(typeof element.align === 'string'
     ? { style: { textAlign: element.align } }

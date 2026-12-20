@@ -5,6 +5,7 @@ import type { Value } from 'platejs';
 import {
   createEditor,
   EditorContent,
+  hiddenBoundaries,
   EditorElement,
   type EditorElementProps,
   EditorRoot,
@@ -568,6 +569,7 @@ export function EnginePane({
     >
       <PlateRenderConfigContext.Provider value={plateRenderConfig}>
         <EditorContent
+          stages={[hiddenBoundaries()]}
           placeholder="Enter some text…"
           spellCheck
           virtualized={config.chunking}

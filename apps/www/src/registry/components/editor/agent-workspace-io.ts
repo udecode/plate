@@ -158,8 +158,7 @@ export const exportArtifact = async (
       return true;
     }
     if (format === 'docx') {
-      const { exportDocx, toDocxComments } =
-        await import('platejs/docx/export');
+      const { exportDocx, toDocxComments } = await import('platejs/docx');
       const getAuthor = (userId: string) => users?.[userId];
       const comments = editor.plugin(CommentsPlugin).installed
         ? toDocxComments(editor, { getAuthor, projection: 'review' })
@@ -210,9 +209,7 @@ export const importArtifactFile = async (
   const name = file.name.toLowerCase();
 
   try {
-    const docx = name.endsWith('.docx')
-      ? await import('platejs/docx/import')
-      : null;
+    const docx = name.endsWith('.docx') ? await import('platejs/docx') : null;
     const result = docx
       ? await docx.importDocx(file, { lossPolicy: 'allow', plugins })
       : /\.html?$/.test(name)

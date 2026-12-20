@@ -12,6 +12,7 @@ import {
   BaseVideoPlugin,
 } from 'platejs/media';
 import {
+  toReactPlugin,
   EditorElement,
   useEditor,
   useEditorReadOnly,
@@ -19,8 +20,11 @@ import {
   usePluginStore,
   type EditorElementProps,
 } from 'platejs/react';
-import type { UploadFailure, UploadKind } from 'platejs/upload';
-import { UploadPlugin } from 'platejs/upload/react';
+import {
+  type UploadFailure,
+  type UploadKind,
+  UploadPlugin,
+} from 'platejs/upload';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { useFilePicker } from 'use-file-picker';
@@ -631,7 +635,7 @@ function ProgressBar({
 }
 
 export const UploadKit = [
-  UploadPlugin.configure({
+  toReactPlugin(UploadPlugin).configure({
     component: UploadElement,
     initialState: {
       maxFiles: 5,

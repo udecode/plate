@@ -232,3 +232,5 @@ export const BaseMentionPlugin = definePlugin({
     return `<span data-editor-html-mention="true"${labelPart} data-editor-html-mention-ref="${escapeHtmlAttr(ref)}" data-mention="${escapeHtmlAttr(val)}">@${escapeHtmlText(val)}</span>`;
   },
 });
+
+export { BaseMentionPlugin as MentionPlugin };

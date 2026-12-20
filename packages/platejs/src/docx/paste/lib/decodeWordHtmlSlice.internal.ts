@@ -12,8 +12,8 @@ import {
 } from '../../html/cssLexer.internal';
 import { isSafeStyleValue } from '../../html/cssSafety.internal';
 import { DEFAULT_TEXT_PARSE_LIMITS } from '../../html/htmlLimits.internal';
-import { parseDocxHtml } from '../../index';
 import { decideUrl } from '../../internal/listAndTableHelpers.internal';
+import { parseDocxHtml } from '../parser';
 
 export type WordHtmlDecodeReport = (
   diagnostic: Readonly<{ impact: 'lossy'; message: string }>

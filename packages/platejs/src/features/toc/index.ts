@@ -1243,3 +1243,6 @@ export function readTocHeadings(
   walk(state.children());
   return result;
 }
+
+export * from '../../outline';
+export * from '../../workspace/skeleton';

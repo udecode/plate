@@ -8,21 +8,10 @@ const CSS_UNSAFE_IMPORTANT_RE = /!\s*important\b/iu;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-export const isSafeObjectKey = (key: string): boolean =>
+const isSafeObjectKey = (key: string): boolean =>
   key.length > 0 && !FORBIDDEN_KEYS.has(key);
 
-export const isPlainObject = (
-  value: unknown
-): value is Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-
-  return proto === Object.prototype || proto === null;
-};
-
-export const freezeSortedStringMap = (
+const freezeSortedStringMap = (
   map: ReadonlyMap<string, string>
 ): Readonly<Record<string, string>> => {
   const out: Record<string, string> = {};
@@ -53,7 +42,7 @@ const isHexDigitCode = (code: number): boolean =>
   (code >= 0x41 && code <= 0x46) ||
   (code >= 0x61 && code <= 0x66);
 
-export const decodeSafeCodePoint = (codePoint: number): string =>
+const decodeSafeCodePoint = (codePoint: number): string =>
   !Number.isFinite(codePoint) ||
   codePoint <= 0 ||
   codePoint > 0x10_ff_ff ||
@@ -188,7 +177,7 @@ export const skipQuotedCssString = (text: string, start: number): number =>
   scanQuotedCssString(text, start, true);
 
 /** Return true when CSS input contains unbalanced quotes, parens, brackets, or braces. */
-export const hasUnbalancedCssDelimiters = (text: string): boolean => {
+const hasUnbalancedCssDelimiters = (text: string): boolean => {
   const stack: Array<'(' | '[' | '{'> = [];
   let i = 0;
 
@@ -341,7 +330,7 @@ export const stripCssComments = (
 };
 
 /** Walk top-level CSS tokens outside comments, strings, and nested blocks. */
-export const scanCssTopLevel = (
+const scanCssTopLevel = (
   value: string,
   onChar: (ch: string, index: number) => boolean | void,
   work?: CssLexerWork
@@ -404,7 +393,7 @@ export const findTopLevelCssColon = (declaration: string): number => {
 };
 
 /** Return the index of the last top-level `!` priority marker in a CSS value, or -1. */
-export const findLastTopLevelCssBang = (
+const findLastTopLevelCssBang = (
   value: string,
   work?: CssLexerWork
 ): number => {
@@ -728,7 +717,7 @@ export const isSafeStyleAttribute = (value: string): boolean => {
   return true;
 };
 
-export const validateCssStyleEntry = (
+const validateCssStyleEntry = (
   rawProp: string,
   rawVal: unknown,
   options?: Readonly<{

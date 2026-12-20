@@ -1,10 +1,12 @@
 import imageExtensions from 'image-extensions';
 import isUrl from 'is-url';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
-import { definePlugin } from 'platejs';
+import { HtmlPlugin, definePlugin } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { domCommands } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type Editor,
   type RenderVoidProps,
@@ -131,7 +133,7 @@ const ImagesExample = () => {
 
 const ImagesEditor = ({ exampleCase }: { exampleCase: ImageExampleCase }) => {
   const editor = useCreateEditor({
-    plugins: [history(), image()],
+    plugins: [HtmlPlugin, history(), PointerPlugin, image()],
     initialValue: createInitialValue(exampleCase),
   });
 
@@ -142,8 +144,9 @@ const ImagesEditor = ({ exampleCase }: { exampleCase: ImageExampleCase }) => {
       </Toolbar>
       <EditorContent
         placeholder="Enter some text..."
-        renderElement={RichTextBlock}
-        renderVoid={renderVoid}
+        stages={[
+          registryWidgetAdapter({ renderElement: RichTextBlock, renderVoid }),
+        ]}
       />
     </EditorRoot>
   );

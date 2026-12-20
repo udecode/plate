@@ -639,7 +639,7 @@ async function main() {
     );
     console.log(`  platejs/core gzip:        ${m.pliteCoreGzipKb ?? 'n/a'} KB`);
     console.log(
-      `  platejs/outline gzip:     ${m.pliteOutlineFoldGzipKb ?? 'n/a'} KB`
+      `  platejs/toc gzip:     ${m.pliteOutlineFoldGzipKb ?? 'n/a'} KB`
     );
     console.log(
       `  platejs/react gzip:       ${m.plateReactGzipKb ?? 'n/a'} KB`

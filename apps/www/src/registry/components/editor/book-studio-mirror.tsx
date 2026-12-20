@@ -6,7 +6,7 @@ import {
   ElementApi,
   NodeApi,
   PointApi,
-  type Element,
+  type ElementNode,
   type Path,
   type Point,
 } from 'platejs';
@@ -142,7 +142,11 @@ export function decideBookRewrite(
 
 /** Proposes `after` over block `blockIndex` as one tracked AI suggestion. */
 /** Text offset inside top-level block `blockIndex` to a leaf point, clamped to its end. */
-export function blockPoint(block: Element, blockIndex: number, offset: number) {
+export function blockPoint(
+  block: ElementNode,
+  blockIndex: number,
+  offset: number
+) {
   let remaining = offset;
   let lastPoint: Point | null = null;
 
@@ -346,7 +350,7 @@ export function cloneBookPage(
   return clones;
 }
 
-export function blockCharOffset(block: Element, point: Point): number {
+export function blockCharOffset(block: ElementNode, point: Point): number {
   let total = 0;
 
   for (const [leaf, relPath] of NodeApi.texts(block)) {

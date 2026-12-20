@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { FileTextIcon } from 'lucide-react';
-import { FilePlugin } from 'platejs/media/react';
+import { FilePlugin } from 'platejs/media';
 import {
   type EditorElementProps,
   EditorElement,

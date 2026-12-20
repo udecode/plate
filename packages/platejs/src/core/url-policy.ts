@@ -371,24 +371,3 @@ export const encodeInterchangeUrlInput = (url: string): string => {
     throw error;
   }
 };
-
-/**
- * Trims surrounding ASCII spaces and rejects empty or malformed raw URL input
- * before encoding safe internal spaces and non-ASCII characters.
- */
-export const encodeSafeInterchangeUrlInput = (
-  url: string
-): string | undefined => {
-  const trimmed = trimAsciiSpaces(url);
-
-  if (
-    trimmed === '' ||
-    trimmed !== trimmed.trim() ||
-    INVISIBLE_FORMAT_RE.test(trimmed) ||
-    isMalformedUrl(trimmed)
-  ) {
-    return undefined;
-  }
-
-  return encodeInterchangeUrlInput(trimmed);
-};

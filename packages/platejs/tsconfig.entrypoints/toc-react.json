@@ -30,7 +30,7 @@
       "path": "./outline.json"
     },
     {
-      "path": "./pagination.json"
+      "path": "./pagination-core.json"
     },
     {
       "path": "./pagination-react.json"

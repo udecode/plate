@@ -31,7 +31,7 @@ import * as nodeModule from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { Element } from 'platejs';
+import type { ElementNode } from 'platejs';
 
 import type {
   BoardDriver,
@@ -491,7 +491,7 @@ const plantTarget = (name: string) => {
     .createBoardDriver(layer, built.value)
     .rootChildren(built.typed.root);
 
-  return { children, type: 'board' } as Element;
+  return { children, type: 'board' } as ElementNode;
 };
 
 const checkReadback = (workload: Workload, driver: BoardDriver) => {

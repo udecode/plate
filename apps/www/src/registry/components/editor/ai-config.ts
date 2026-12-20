@@ -3,7 +3,7 @@ import {
   type Descendant,
   type Editor,
   EditorLensError,
-  type Element,
+  type ElementNode,
   ElementApi,
   type Path,
   PathApi,
@@ -229,7 +229,7 @@ export const resolveAIVisibleView = (editor: Editor): Editor | null => {
  */
 export const serializeAIVisibleMarkdown = (
   editor: Editor,
-  entries: Iterable<readonly [Element, Path]>
+  entries: Iterable<readonly [ElementNode, Path]>
 ): string => {
   const view = resolveAIVisibleView(editor);
 
@@ -240,7 +240,7 @@ export const serializeAIVisibleMarkdown = (
   if (!markdown.installed) return '';
 
   const root = view.read.view.root();
-  const children: Element[] = [];
+  const children: ElementNode[] = [];
 
   for (const [, path] of entries) {
     const visible = view.read.nodes.get(path);
@@ -253,7 +253,7 @@ export const serializeAIVisibleMarkdown = (
   if (children.length === 0) return '';
 
   const value = view.read.value();
-  let roots: Record<string, Element[]> | undefined;
+  let roots: Record<string, ElementNode[]> | undefined;
 
   if (value.roots) {
     const queue: string[] = [];

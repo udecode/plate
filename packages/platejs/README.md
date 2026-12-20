@@ -77,8 +77,8 @@ editor.update.bold.toggle();
 | `platejs/react` | React runtime (`EditorRoot`, `EditorContent`, `useCreateEditor`) and standard React plugins |
 | `platejs/static` | Server-safe static rendering without React client hooks |
 | `platejs/markdown`, `platejs/html` | Markdown and HTML serialization and deserialization |
-| `platejs/docx/import`, `platejs/docx/export`, `platejs/docx/paste` | Word DOCX import, export, and clipboard paste |
-| `platejs/table`, `platejs/comments`, `platejs/dnd`, `platejs/mention` | Independent feature plugins (with `/react` subpaths for React UI hooks) |
+| `platejs/docx`, `platejs/docx/paste` | Word DOCX import, export, and clipboard paste |
+| `platejs/table`, `platejs/comments`, `platejs/dnd`, `platejs/mention` | Headless feature plugins. Use `toReactPlugin` from `platejs/react` to configure React components. |
 | `platejs/sync`, `platejs/workspace`, `platejs/ai` | Real-time collaboration, multi-document workspaces, and AI tooling |
 
 Server and Node.js code must import headless entrypoints and never import `/react` subpaths.

@@ -1,6 +1,7 @@
 'use client';
 
 import { BoldIcon, PauseIcon, PlayIcon, RefreshCwIcon } from 'lucide-react';
+import { createTimeline, evaluateEasing } from 'platejs/ink';
 import {
   type AnchorGeometry,
   BoldPlugin,
@@ -16,7 +17,6 @@ import {
   useTimelineSelector,
   useTimelineTrack,
 } from 'platejs/react';
-import { createTimeline, evaluateEasing } from 'platejs/timeline';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

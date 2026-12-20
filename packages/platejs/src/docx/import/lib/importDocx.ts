@@ -197,7 +197,7 @@ export type {
   DocxWarningDiagnostic,
 };
 
-/** Structural content-addressed blob sink satisfied by `BlobStore` (`platejs/workspace/blobs`). */
+/** Structural content-addressed blob sink satisfied by `BlobStore` (`platejs/workspace`). */
 export type DocxBlobSink = Readonly<{
   put: (
     bytes: Uint8Array,
@@ -4763,4 +4763,4 @@ export function importDocx<const TRetainSource extends boolean = false>(
 }
 
 /** Imports Word HTML clipboard markup into Plate descendant nodes. */
-export { importDocxHtml } from '../../index';
+export { importDocxHtml } from '../../html/importDocxHtml';

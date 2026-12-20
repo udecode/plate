@@ -121,3 +121,29 @@ export function decodeHtmlEntities(raw: string): string {
     }
   );
 }
+
+const HTML_TEXT_ESCAPE_RE = /[&<>]/;
+const HTML_TEXT_ESCAPE_G = /[&<>]/g;
+const HTML_ATTR_ESCAPE_RE = /[&<>"']/;
+const HTML_ATTR_ESCAPE_G = /[&<>"']/g;
+const HTML_ESCAPES: Readonly<Record<string, string>> = {
+  '"': '&quot;',
+  '&': '&amp;',
+  "'": '&#39;',
+  '<': '&lt;',
+  '>': '&gt;',
+};
+const escapeBy = (value: string, testRe: RegExp, globalRe: RegExp): string =>
+  testRe.test(value)
+    ? value.replace(globalRe, (ch) => HTML_ESCAPES[ch])
+    : value;
+
+/** Escapes ampersands and angle brackets for HTML text content. */
+export function escapeHtmlText(value: string): string {
+  return escapeBy(value, HTML_TEXT_ESCAPE_RE, HTML_TEXT_ESCAPE_G);
+}
+
+/** Escapes special characters for safe double-quoted HTML attribute values. */
+export function escapeHtmlAttr(value: string): string {
+  return escapeBy(value, HTML_ATTR_ESCAPE_RE, HTML_ATTR_ESCAPE_G);
+}

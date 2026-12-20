@@ -28,9 +28,6 @@
     },
     {
       "path": "./workspace-multibuffer.json"
-    },
-    {
-      "path": "./workspace-query.json"
     }
   ]
 }

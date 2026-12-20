@@ -53,12 +53,12 @@ Unmounted content remains in the Plate value, history, and collaboration state, 
 
 ## 2D virtualized grids and tables
 
-Use `createGridWindowMap` and `useGridWindow` from `platejs/react/virtualized` to
+Use `createGridWindowMap` and `useGridWindow` from `platejs/react` to
 virtualize 2D table and sheet cells (`[rowStart..rowEnd] x [colStart..colEnd]`)
 across large row and column counts without mounting offscreen DOM cells.
 
 ```tsx
-import { useGridWindow } from "platejs/react/virtualized";
+import { useGridWindow } from "platejs/react";
 
 const grid = useGridWindow({
   colCount: 50,
@@ -97,7 +97,7 @@ const grid = useGridWindow({
 - `printCellBudget` (default `5_000`) caps synchronous full-grid expansion on
   `beforeprint` and `matchMedia("print")`.
 
-For custom 1D sparse viewport surfaces outside `EditorContent`, `platejs/react/virtualized` also exports `createSparseHeightMapViewport` and `useSparseHeightMapViewport`.
+For custom 1D sparse viewport surfaces outside `EditorContent`, `platejs/react` also exports `createSparseHeightMapViewport` and `useSparseHeightMapViewport`.
 
 ## Accessibility and viewport-jump announcements
 

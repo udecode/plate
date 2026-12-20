@@ -331,7 +331,7 @@ Takes the same input as `move` and keeps the source.
 
 ### `editor.read.transfer.nodes`
 
-`editor.read.transfer.nodes(options?: { node?: Element | NodeKey }): NodeKey[]` returns the blocks a transfer carries, such as a list item with its nested items. With `node`, it returns a handle's blocks: the selected blocks when the selection holds `node`, else `node` alone. Without it, it returns the selected blocks, or the blocks containing the selection. Pass the result as `nodes` to `editor.api.transfer.move`.
+`editor.read.transfer.nodes(options?: { node?: ElementNode | NodeKey }): NodeKey[]` returns the blocks a transfer carries, such as a list item with its nested items. With `node`, it returns a handle's blocks: the selected blocks when the selection holds `node`, else `node` alone. Without it, it returns the selected blocks, or the blocks containing the selection. Pass the result as `nodes` to `editor.api.transfer.move`.
 
 ### `useDropIndicator`
 

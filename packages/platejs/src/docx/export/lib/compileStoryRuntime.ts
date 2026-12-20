@@ -2,7 +2,7 @@ import {
   type Descendant,
   type Editor,
   ElementApi,
-  type ElementNode as Element,
+  type ElementNode,
   type Path,
   RangeApi,
 } from '../../../core';
@@ -88,7 +88,7 @@ export const resolveSyntaxStyle = (
 export const listItemOf = (
   listInstalled: boolean,
   ordinal: () => number,
-  element: Element,
+  element: ElementNode,
   list: DocxListItem['list'],
   defaultLevelStyles?: ListStyleScheme
 ): DocxListItem | undefined => {
@@ -268,11 +268,11 @@ export type DecorationSlice = Readonly<{
 type DocxStoryRuntime = Readonly<{
   decorations: (
     root: string,
-    node: Element,
+    node: ElementNode,
     path: Path
   ) => readonly DecorationSlice[];
   key: (root: string, target: Descendant) => string | undefined;
-  listOrdinal: (root: string, element: Element, path: Path) => number;
+  listOrdinal: (root: string, element: ElementNode, path: Path) => number;
   readFormatContext: (
     root: string,
     ownerName: string
@@ -307,7 +307,7 @@ export type StoryCompileState = Readonly<{
   nodeLocations: WeakMap<object, NodeLocation>;
   readBlockDecorations: (
     root: string,
-    node: Element,
+    node: ElementNode,
     path: Path
   ) => readonly DecorationSlice[];
   readFormatContext: DocxStoryRuntime['readFormatContext'];

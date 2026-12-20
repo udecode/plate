@@ -53,6 +53,12 @@ function schemaError(message: string): never {
   throw new EditorSchemaValidationError(message);
 }
 
+export function assertValidRootKey(key: string) {
+  if (key.includes('*')) {
+    schemaError(`Root key "${key}" must not contain wildcard "*".`);
+  }
+}
+
 /** Optional schema identity configuration passed to `createKit` / `createEditor`. */
 export interface SchemaIdentityConfig {
   readonly fingerprint?: string;
@@ -102,6 +108,7 @@ export interface NodeSchema {
   readonly properties?: Readonly<Record<string, unknown>>;
   readonly readOnly?: boolean;
   readonly selectable?: boolean;
+  readonly structure?: Readonly<Record<string, unknown>>;
   readonly slice?: {
     readonly endMatter?: boolean;
     readonly plainText?: boolean;
@@ -1000,9 +1007,7 @@ export function compileSchema(
     checkNodes(validDoc.children, fragment ? 'fragment' : 'root');
     if (isObj(validDoc.roots)) {
       for (const [rKey, rNodes] of Object.entries(validDoc.roots)) {
-        if (rKey.includes('*')) {
-          schemaError(`Root key "${rKey}" must not contain wildcard "*".`);
-        }
+        assertValidRootKey(rKey);
         if (Array.isArray(rNodes)) {
           checkNodes(
             rNodes,

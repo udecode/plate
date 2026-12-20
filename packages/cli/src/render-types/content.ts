@@ -18,18 +18,18 @@ export const childUnion = (
   const children = program.allowedElementTypes.map((type) => {
     const binding = bindingByType.get(type);
 
-    return binding?.typeName ?? 'Element';
+    return binding?.typeName ?? 'ElementNode';
   });
 
   // Under `unknown: 'preserve'`, open content preserves opaque remote elements
-  // while keeping local authoring closed; unioning `Element` with concrete
-  // element interfaces collapses the union to `Element` for writes and narrowing.
+  // while keeping local authoring closed; unioning `ElementNode` with concrete
+  // element interfaces collapses the union to `ElementNode` for writes and narrowing.
   if (
     program.allowsUnknownElements &&
     children.length === 0 &&
     !program.allowsText
   ) {
-    children.push('Element');
+    children.push('ElementNode');
   }
   if (program.allowsText) children.push(textName);
 
@@ -44,7 +44,7 @@ export const childrenType = (
   if (!program) return 'readonly []';
   if (program.prefix && program.prefix.length > 0) {
     const prefixSlots = program.prefix.map((slot) => {
-      const base = bindingByType.get(slot.type)?.typeName ?? 'Element';
+      const base = bindingByType.get(slot.type)?.typeName ?? 'ElementNode';
       const propEntries = Object.entries(slot.properties).sort(([a], [b]) =>
         a.localeCompare(b)
       );

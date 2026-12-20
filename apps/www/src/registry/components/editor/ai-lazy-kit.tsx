@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import {
   type BasePluginInput,
   BaseParagraphPlugin,
-  type Element,
+  type ElementNode,
   RangeApi,
 } from 'platejs';
 import { type AIPluginState, AIPlugin } from 'platejs/ai/react';
@@ -66,7 +66,7 @@ const isAiActive = (
   state: Pick<AIPluginState, 'draftNodes' | 'mode' | 'open' | 'status'>
 ) => state.open || state.status === 'streaming' || hasDetachedDraft(state);
 
-const isTableStructure = (editor: Editor, element: Element) =>
+const isTableStructure = (editor: Editor, element: ElementNode) =>
   [BaseTablePlugin, BaseTableRowPlugin, BaseTableCellPlugin].some((plugin) => {
     const table = editor.plugin(plugin);
 
@@ -76,7 +76,7 @@ const isTableStructure = (editor: Editor, element: Element) =>
 const hostsInlineAI = ({
   editor,
   element,
-}: Readonly<{ editor: Editor; element: Element }>) => {
+}: Readonly<{ editor: Editor; element: ElementNode }>) => {
   const state = editor.plugin(AIPlugin).store.get();
 
   if (!state.anchorKey || editor.key(element) !== state.anchorKey) {
@@ -138,7 +138,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
     presentation,
   }: {
     children: React.ReactNode;
-    element: Element;
+    element: ElementNode;
     presentation?: readonly BasePluginInput[];
   }) {
     const editor = useEditor();

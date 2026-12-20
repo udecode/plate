@@ -1,6 +1,6 @@
 import {
   type NodeInsertOptions,
-  type Text,
+  type TextNode,
   PathApi,
   TextApi,
   definePlugin,
@@ -66,7 +66,7 @@ const decodeUriComponentSafe = (value: string): string | null => {
 const isCitationForm = (value: unknown): value is CitationForm =>
   value === 'narrative' || value === 'parenthetical';
 
-const getLeafMarkEntries = (leaf: Text) =>
+const getLeafMarkEntries = (leaf: TextNode) =>
   Object.entries(leaf).filter(
     ([key, value]) => key !== 'text' && value !== undefined
   );
@@ -347,7 +347,7 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
           let resolvedMarks: Record<string, unknown> = { ...marks };
           if (node.children.length > 0) {
             const decodedChildren = decode(node.children, marks);
-            const leaves: Text[] = [];
+            const leaves: TextNode[] = [];
             for (const child of decodedChildren) {
               if (TextApi.isText(child) && child.text.length > 0) {
                 leaves.push(child);

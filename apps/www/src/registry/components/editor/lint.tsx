@@ -8,7 +8,7 @@ import {
   definePlugin,
   type Descendant,
   type Editor,
-  type Element,
+  type ElementNode,
   ElementApi,
   type MarkDecoration,
   type Path,
@@ -46,7 +46,7 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
-export const isProse = (editor: Editor, block: Element) => {
+export const isProse = (editor: Editor, block: ElementNode) => {
   const codeBlock = editor.plugin(BaseCodeBlockPlugin);
 
   return !codeBlock.installed || block.type !== codeBlock.schema.type;
@@ -890,7 +890,7 @@ export type SentenceRoleInputScore = Readonly<{
 export type SentenceRoleClassifier = (
   sentences: readonly SentenceSegment[],
   context: Readonly<{
-    block: Element;
+    block: ElementNode;
     editor: Editor;
     preset: SentenceRolePresetId;
     signal: AbortSignal;
@@ -1530,7 +1530,7 @@ export function classifySentenceRoles(
   return normalizeScores(roles, weights);
 }
 
-const isSentenceProseBlock = (editor: Editor, block: Element): boolean => {
+const isSentenceProseBlock = (editor: Editor, block: ElementNode): boolean => {
   if (!isProse(editor, block)) return false;
 
   const heading = editor.plugin(BaseHeadingPlugin);
@@ -1574,7 +1574,7 @@ const isInlineSubtree = (editor: Editor, node: Descendant): boolean => {
   return node.children.every((child) => isInlineSubtree(editor, child));
 };
 
-const isProseTextElement = (editor: Editor, block: Element): boolean =>
+const isProseTextElement = (editor: Editor, block: ElementNode): boolean =>
   !editor.read.schema.isInline(block) &&
   !editor.read.schema.isVoid(block) &&
   block.children.length > 0 &&
@@ -1583,7 +1583,7 @@ const isProseTextElement = (editor: Editor, block: Element): boolean =>
 
 const projectSentenceBlock = (
   editor: Editor,
-  block: Element
+  block: ElementNode
 ): ProjectedSentenceBlock => {
   const chunks: string[] = [];
   const leaves: ProjectedSentenceLeaf[] = [];
@@ -1712,9 +1712,9 @@ const sentenceLensInitialState: SentenceLensPluginState = {
 export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
   initialState: sentenceLensInitialState,
 }).extend(({ editor, store: pluginStore }) => {
-  const blockCache = new WeakMap<Element, CachedBlockSentences>();
-  const blockIds = new WeakMap<Element, number>();
-  const inflightByBlock = new Map<Element, AbortController>();
+  const blockCache = new WeakMap<ElementNode, CachedBlockSentences>();
+  const blockIds = new WeakMap<ElementNode, number>();
+  const inflightByBlock = new Map<ElementNode, AbortController>();
   const listeners = new Set<() => void>();
   let nextBlockId = 1;
   let revision = 0;
@@ -1758,7 +1758,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
     selection: null,
   };
 
-  const getBlockId = (block: Element): number => {
+  const getBlockId = (block: ElementNode): number => {
     let id = blockIds.get(block);
 
     if (id === undefined) {
@@ -1789,7 +1789,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
   };
 
   const buildEntries = (
-    block: Element,
+    block: ElementNode,
     projection: ProjectedSentenceBlock,
     sentences: readonly SentenceSegment[],
     mode: SentenceLensMode,
@@ -1825,7 +1825,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
   };
 
   const analyzeBlock = (
-    block: Element,
+    block: ElementNode,
     mode: SentenceLensMode,
     rolePreset: SentenceRolePresetId,
     classifier: SentenceRoleClassifier | null
@@ -2054,7 +2054,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
 
         const path = [...parentPath, index];
 
-        const element: Element = node;
+        const element: ElementNode = node;
 
         if (isProseTextElement(editor, element)) {
           const analyzed = analyzeBlock(element, mode, rolePreset, classifier);

@@ -10,11 +10,16 @@ import {
   Trash2Icon,
   UngroupIcon,
 } from 'lucide-react';
-import { type Element, type NodeKey, type Path, PathApi } from 'platejs';
-import { BaseColumnGroupPlugin, BaseColumnItemPlugin } from 'platejs/column';
-import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column/react';
+import { type ElementNode, type NodeKey, type Path, PathApi } from 'platejs';
+import {
+  BaseColumnGroupPlugin,
+  BaseColumnItemPlugin,
+  ColumnGroupPlugin,
+  ColumnItemPlugin,
+} from 'platejs/column';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
+  toReactPlugin,
   type Editor,
   type EditorElementProps,
   EditorElement,
@@ -63,7 +68,7 @@ const splitPair = (total: number, share: number): [number, number] => {
 
 // A remote replace can re-run a selector on a column that left the document
 // before React unmounts it, so look the node up without `editor.key`.
-const readGroupColumns = (editor: Editor, element: Element) => {
+const readGroupColumns = (editor: Editor, element: ElementNode) => {
   const entry = editor.read.nodes.get(element);
 
   if (!entry) return null;
@@ -86,7 +91,7 @@ const readGroupColumns = (editor: Editor, element: Element) => {
 
 // The next content column the trailing divider resizes against, or null when
 // this column is the last one or either side is locked.
-const readResizePartner = (editor: Editor, element: Element) => {
+const readResizePartner = (editor: Editor, element: ElementNode) => {
   const group = readGroupColumns(editor, element);
 
   if (!group || !editor.read.nodes.isContent(element)) return null;
@@ -372,7 +377,7 @@ function ColumnDivider({
   );
 }
 
-function ColumnDragHandle({ element }: { element: Element }) {
+function ColumnDragHandle({ element }: { element: ElementNode }) {
   const editor = useEditor();
   const handleRef = React.useRef<HTMLButtonElement>(null);
   const [open, setOpen] = React.useState(false);
@@ -856,9 +861,9 @@ const REMOVED_GROUP_STATE = {
 };
 
 export const ColumnKit = [
-  ColumnGroupPlugin.configure({
+  toReactPlugin(ColumnGroupPlugin).configure({
     component: ColumnGroupElement,
     slots: { afterEditable: ColumnFloatingToolbarOverlay },
   }),
-  ColumnItemPlugin.configure({ component: ColumnElement }),
+  toReactPlugin(ColumnItemPlugin).configure({ component: ColumnElement }),
 ];

@@ -1,8 +1,8 @@
 import type {
   Descendant,
   EditorJsonValue,
-  Element,
-  Text,
+  ElementNode,
+  TextNode,
   Value,
 } from 'platejs';
 import type {
@@ -400,7 +400,7 @@ export const createEditorArbitrary = (
     text: string,
     allowMarks: boolean,
     state: GenerationState
-  ): Text => {
+  ): TextNode => {
     const leaf: Record<string, unknown> = { text };
 
     if (allowMarks && text.length > 0 && parentElement) {
@@ -417,7 +417,7 @@ export const createEditorArbitrary = (
       );
     }
 
-    return leaf as Text;
+    return leaf as TextNode;
   };
 
   const generateTextChildren = (
@@ -477,7 +477,7 @@ export const createEditorArbitrary = (
       minCount,
       Math.max(minCount, Math.min(2, maxCount))
     );
-    const leaves: Text[] = [];
+    const leaves: TextNode[] = [];
 
     for (let index = 0; index < leafCount; index += 1) {
       const word = pickFrom(state.random, SAMPLE_WORDS);
@@ -622,7 +622,7 @@ export const createEditorArbitrary = (
     state: GenerationState,
     seedProperties: Readonly<Record<string, EditorJsonValue>> | undefined,
     inheritedGridColumns: number | undefined
-  ): Element | null => {
+  ): ElementNode | null => {
     const spec = elementsByType.get(type);
 
     if (!spec) return null;
@@ -652,13 +652,13 @@ export const createEditorArbitrary = (
     if (spec.behavior.void) {
       node.children = [{ text: '' }];
 
-      return node as Element;
+      return node as ElementNode;
     }
 
     if (!spec.content) {
       node.children = [{ text: '' }];
 
-      return node as Element;
+      return node as ElementNode;
     }
 
     let fixedCount: number | undefined;
@@ -685,7 +685,7 @@ export const createEditorArbitrary = (
       childGridColumns
     );
 
-    return node as Element;
+    return node as ElementNode;
   };
 
   const next = (random: () => number): Value => {
@@ -720,7 +720,7 @@ export const createEditorArbitrary = (
     );
 
     return children.filter(
-      (child): child is Element =>
+      (child): child is ElementNode =>
         typeof child === 'object' && child !== null && 'type' in child
     );
   };

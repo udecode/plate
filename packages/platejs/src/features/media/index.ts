@@ -1069,6 +1069,15 @@ export const BaseImagePlugin = definePlugin<
 
 /** Element node representing an embedded video block. */
 export interface VideoElement extends ElementNode {
+  readonly provider?: string;
+  readonly sourceUrl?: string;
+  readonly textAlign?:
+    | 'center'
+    | 'end'
+    | 'justify'
+    | 'left'
+    | 'right'
+    | 'start';
   readonly type: 'video';
   readonly url: string;
   readonly width?: number | string;
@@ -1078,6 +1087,7 @@ export interface VideoElement extends ElementNode {
 export interface AudioElement extends ElementNode {
   readonly type: 'audio';
   readonly url: string;
+  readonly width?: number | string;
 }
 
 /** Element node representing a downloadable file attachment block. */
@@ -1085,6 +1095,7 @@ export interface FileElement extends ElementNode {
   readonly name?: string;
   readonly type: 'file';
   readonly url: string;
+  readonly width?: number | string;
 }
 
 /** Headless plugin providing video block elements and insertion commands. */
@@ -2203,3 +2214,30 @@ export const MediaGuardPlugin = definePlugin({
     },
   };
 });
+
+/** Media embed element extended with React alignment styling. */
+export interface MediaEmbedReactElement extends MediaEmbedElement {
+  readonly textAlign?:
+    | 'center'
+    | 'end'
+    | 'justify'
+    | 'left'
+    | 'right'
+    | 'start';
+}
+
+/** Media descriptors accepted by shared media controls. */
+export type MediaPlugin =
+  | typeof BaseAudioPlugin
+  | typeof BaseFilePlugin
+  | typeof BaseImagePlugin
+  | typeof BaseMediaEmbedPlugin
+  | typeof BaseVideoPlugin;
+
+export {
+  BaseImagePlugin as ImagePlugin,
+  BaseAudioPlugin as AudioPlugin,
+  BaseVideoPlugin as VideoPlugin,
+  BaseFilePlugin as FilePlugin,
+  BaseMediaEmbedPlugin as MediaEmbedPlugin,
+};

@@ -5,7 +5,7 @@ import {
   type Descendant,
   type DocumentValue as EditorDocumentValue,
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   NodeApi,
   type NodeKey,
@@ -92,16 +92,16 @@ import {
   isAIPathNonWritable,
 } from './lockedContext.internal';
 
-type Value = readonly Element[];
+type Value = readonly ElementNode[];
 
 type ValidatedTarget = Readonly<{
   blockId: string;
   isCell: boolean;
   key: NodeKey;
-  node: Element;
+  node: ElementNode;
   ok: true;
   path: Path;
-  proposed: Element;
+  proposed: ElementNode;
 }>;
 
 type PreparedEdit =
@@ -120,7 +120,7 @@ type PreparedEdit =
     }>
   | Readonly<{
       blockId: string;
-      blocks: readonly Element[];
+      blocks: readonly ElementNode[];
       key: NodeKey;
       kind: 'insert_after' | 'insert_before';
       path: Path;
@@ -136,7 +136,7 @@ type PreparedEdit =
       newText: string;
       oldText: string;
       path: Path;
-      proposed: Element;
+      proposed: ElementNode;
     }>
   | Readonly<{
       blockId: string;
@@ -147,21 +147,21 @@ type PreparedEdit =
       unsetKeys: readonly string[];
     }>
   | Readonly<{
-      block: Element;
+      block: ElementNode;
       blockId: string;
       key: NodeKey;
       kind: 'replace_block';
       path: Path;
     }>
   | Readonly<{
-      answerElements: readonly Element[];
+      answerElements: readonly ElementNode[];
       blockId: string;
       codeBlock: boolean;
       key: NodeKey;
       kind: 'replace';
       path: Path;
-      proposed: Element;
-      roundTrip: readonly Element[] | null;
+      proposed: ElementNode;
+      roundTrip: readonly ElementNode[] | null;
     }>;
 
 type EditPrepContext = Readonly<{
@@ -384,7 +384,7 @@ const parseGuardedMarkdown = (
   parseFailMessage: string,
   emptyMessage?: string
 ):
-  | Readonly<{ elements: readonly Element[]; ok: true }>
+  | Readonly<{ elements: readonly ElementNode[]; ok: true }>
   | Readonly<{ error: EditorToolErrorResult; ok: false }> => {
   const { ctx, preRevision } = prep;
   const markdownPlugin = ctx.editor.plugin(MarkdownPlugin);
@@ -424,7 +424,7 @@ const parseGuardedMarkdown = (
   );
   if (nodeErr) return { error: nodeErr, ok: false };
 
-  const elements = parsed.slice.content.filter((item): item is Element =>
+  const elements = parsed.slice.content.filter((item): item is ElementNode =>
     ElementApi.isElement(item)
   );
   if (emptyMessage && elements.length === 0) {
@@ -440,7 +440,7 @@ const parseGuardedMarkdown = (
 const resolveStructuredBlockProps = (
   prep: EditPrepContext,
   rawBlock: Readonly<{ input: unknown; type: string }>,
-  patchTarget?: Element
+  patchTarget?: ElementNode
 ):
   | Readonly<{
       isSameTypePatch: boolean;
@@ -542,7 +542,7 @@ const prepareInsertEdit = (
     const resolved = resolveStructuredBlockProps(prep, rawBlock);
     if (!resolved.ok) return resolved;
 
-    const builtElement: Element = {
+    const builtElement: ElementNode = {
       ...resolved.stripped,
       children: [{ text: '' }],
       type: rawBlock.type,
@@ -637,8 +637,8 @@ const prepareCellEdit = (
       ok: false,
     };
   }
-  const cellBlocks = target.proposed.children.filter((item): item is Element =>
-    ElementApi.isElement(item)
+  const cellBlocks = target.proposed.children.filter(
+    (item): item is ElementNode => ElementApi.isElement(item)
   );
   const sourceCheck = serializeBlocksMarkdown(ctx.editor, cellBlocks);
   if (sourceCheck.omittedTextMark) {
@@ -658,7 +658,7 @@ const prepareCellEdit = (
     'Failed to parse cell Markdown.'
   );
   if (!guarded.ok) return guarded;
-  const firstExisting = target.node.children.find((item): item is Element =>
+  const firstExisting = target.node.children.find((item): item is ElementNode =>
     ElementApi.isElement(item)
   );
   return {
@@ -748,7 +748,7 @@ const prepareStructuredBlockEdit = (
     };
   }
 
-  const builtElement: Element = {
+  const builtElement: ElementNode = {
     ...stripped,
     children: [{ text: '' }],
     type: rawBlock.type,
@@ -858,7 +858,7 @@ const prepareRangeReplaceEdit = (
         );
         if (nodeErr) return { error: nodeErr, ok: false };
         const answerElements = parsed.slice.content.filter(
-          (item): item is Element => ElementApi.isElement(item)
+          (item): item is ElementNode => ElementApi.isElement(item)
         );
         if (answerElements.length > 0) {
           const firstElement = answerElements[0];
@@ -1133,7 +1133,7 @@ const prepareEdits = (
 
 let generatedBlockIdSeq = 0;
 
-const ensureElementId = (node: Element): Element => {
+const ensureElementId = (node: ElementNode): ElementNode => {
   if (typeof node.id === 'string' && node.id.length > 0) return node;
   generatedBlockIdSeq += 1;
   return {
@@ -1295,7 +1295,7 @@ const applyPreparedEditItem = (
   if (edit.codeBlock && edit.answerElements.length === 1 && parsedCode) {
     const parsedProps = extractCopiedBlockProps(parsedCode, editor.read.schema);
     const nextCodeText = NodeApi.string(parsedCode);
-    const nextBlock: Element = {
+    const nextBlock: ElementNode = {
       ...extractCopiedBlockProps(currentNode, editor.read.schema, {
         preserveIdentity: true,
       }),
@@ -1565,7 +1565,7 @@ const collectAddressableBlocks = (
   editor: Editor,
   children: readonly Descendant[]
 ) => {
-  const nodes = new Map<string, Element>();
+  const nodes = new Map<string, ElementNode>();
   const cellsByTable = new Map<string, readonly string[]>();
   const topIds: string[] = [];
 
@@ -1599,7 +1599,7 @@ const collectAddressableBlocks = (
   return { cellsByTable, nodes, topIds };
 };
 
-const sameTableShape = (before: Element, after: Element): boolean => {
+const sameTableShape = (before: ElementNode, after: ElementNode): boolean => {
   if (
     before.type !== after.type ||
     before.children.length !== after.children.length
@@ -1859,7 +1859,8 @@ export const commitEditorBranch = (
               typeof node.id === 'string' &&
               node.id.length > 0
                 ? node.id
-                : (ensureElementId(cloneValue(node) as Element).id as string),
+                : (ensureElementId(cloneValue(node) as ElementNode)
+                    .id as string),
             onAffected: () => {},
             ops,
             segBranch: stagedChildren,
@@ -1908,7 +1909,7 @@ export const commitEditorBranch = (
                     : undefined;
                 const findLivePathByBlockId = (
                   blockId: string
-                ): readonly [Element, Path] | null => {
+                ): readonly [ElementNode, Path] | null => {
                   const liveChildren = readDocRootChildren(
                     tx.getValue(),
                     targetRoot
@@ -1916,7 +1917,7 @@ export const commitEditorBranch = (
                   const search = (
                     nodes: readonly Descendant[],
                     prefix: Path
-                  ): readonly [Element, Path] | null => {
+                  ): readonly [ElementNode, Path] | null => {
                     for (let i = 0; i < nodes.length; i += 1) {
                       const ch = nodes[i];
                       if (!ElementApi.isElement(ch)) continue;
@@ -1945,7 +1946,7 @@ export const commitEditorBranch = (
                       'Conflict'
                     );
                   }
-                  const nextEl = cloneValue(op.node) as Element;
+                  const nextEl = cloneValue(op.node) as ElementNode;
                   const minimal = applyMinimalTextBlockEdits(
                     tx,
                     [live[0]],

@@ -347,7 +347,7 @@ around(editorReads.transfer.side, ({ input, next }) =>
 
 ### `editor.read.transfer.nodes`
 
-`editor.read.transfer.nodes(options?: { node?: Element | NodeKey }): NodeKey[]` 返回转移携带的区块，例如列表项及其嵌套项。传入 `node` 时返回手柄的区块：选区包含 `node` 时为选中的区块，否则只有 `node`。不传时返回选中的区块，或包含选区的区块。把结果作为 `nodes` 传给 `editor.api.transfer.move`。
+`editor.read.transfer.nodes(options?: { node?: ElementNode | NodeKey }): NodeKey[]` 返回转移携带的区块，例如列表项及其嵌套项。传入 `node` 时返回手柄的区块：选区包含 `node` 时为选中的区块，否则只有 `node`。不传时返回选中的区块，或包含选区的区块。把结果作为 `nodes` 传给 `editor.api.transfer.move`。
 
 ### `useDropIndicator`
 

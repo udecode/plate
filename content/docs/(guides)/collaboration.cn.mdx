@@ -27,8 +27,8 @@ docs:
 | 需求 | 入口或套件 | 指南 |
 | --- | --- | --- |
 | 实时房间、断线重连缓冲、远端光标 | `platejs/sync`、`platejs/sync/react`、`platejs/sync/server` | [实时同步](/cn/docs/sync) |
-| PostgreSQL 或 Cloudflare Durable Objects 房间存储 | `platejs/sync/postgres`、`platejs/sync/cloudflare` | [实时同步](/cn/docs/sync) |
-| 离线持久化、因果操作日志、冷合并与 WebCrypto 端到端加密 | `platejs/sync/local`（`LocalSyncPlugin`、`createLocalOplog`、`createBlindRelay`） | [本地同步](/cn/docs/local-sync) |
+| PostgreSQL 或 Cloudflare Durable Objects 房间存储 | `platejs/sync/server` | [实时同步](/cn/docs/sync) |
+| 离线持久化、因果操作日志、冷合并与 WebCrypto 端到端加密 | `platejs/sync`（`LocalSyncPlugin`、`createLocalOplog`、`createBlindRelay`） | [本地同步](/cn/docs/local-sync) |
 | 多文档关系图、反向链接、索引、原子事务与 Shape 局部同步 | `platejs/workspace`、`platejs/workspace/react`、`platejs/workspace/server` | [工作区](/cn/docs/workspace) |
 | 文档内的编辑建议与审阅决策 | `platejs/authored`、`SuggestionKit` | [建议](/cn/docs/suggestion)、[Authored Changes](/cn/docs/authored-changes) |
 | 锚定评论线程与回复 | `platejs/comments`、`platejs/comments/react` | [评论](/cn/docs/comment) |
@@ -124,7 +124,7 @@ export function CollaborativeEditor({
 }
 ```
 
-使用 `platejs/sync/server` 中的 `createSyncServer`，搭配 `postgresStorage`（`platejs/sync/postgres`）或 `syncRoom`（`platejs/sync/cloudflare`）搭建匹配的权威服务端。完整的服务端配置与离线冲突处理请参阅[实时同步](/cn/docs/sync)。
+使用 `platejs/sync/server` 中的 `createSyncServer`，搭配 `postgresStorage`（`platejs/sync/server`）或 `syncRoom`（`platejs/sync/server`）搭建匹配的权威服务端。完整的服务端配置与离线冲突处理请参阅[实时同步](/cn/docs/sync)。
 
 ## 授权与安全边界
 

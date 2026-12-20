@@ -2,7 +2,7 @@ import { AuthoredPlugin } from '../../authored';
 import {
   type Descendant,
   type Editor,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   type Path,
   TextApi,
@@ -61,7 +61,7 @@ const getInstalledInk = (editor: Editor) => {
 
 const isInkBlockVisible = (
   ctx: EditorAgentRuntimeContext,
-  _node: Element,
+  _node: ElementNode,
   path: Path
 ): boolean =>
   !ctx.isRootHidden &&
@@ -73,7 +73,7 @@ const inspectInkMarkBlocks = (
 ): ReadonlyArray<
   Readonly<{
     blockId: string;
-    node: Element;
+    node: ElementNode;
     nonWritable: boolean;
     path: Path;
   }>
@@ -85,7 +85,7 @@ const inspectInkMarkBlocks = (
   const resolved: Array<
     Readonly<{
       blockId: string;
-      node: Element;
+      node: ElementNode;
       nonWritable: boolean;
       path: Path;
     }>
@@ -123,7 +123,7 @@ const inspectInkMarkBlocks = (
 
 const extractPassageSuggestions = (
   ctx: EditorAgentRuntimeContext,
-  blockNode: Element,
+  blockNode: ElementNode,
   passage: InkPassage
 ): readonly InkPassageSvgSuggestion[] => {
   const { editor } = ctx;
@@ -238,7 +238,7 @@ const prepareReadInkSync = (
   | Readonly<{
       capped: ReadonlyArray<
         Readonly<{
-          node: Element;
+          node: ElementNode;
           passage: InkPassage;
           priorMarkIds: readonly string[];
           revision: string;
@@ -358,7 +358,7 @@ const prepareReadInkSync = (
     activeMarkIds.length > 0 ? ink.read.passages(passageInputIds) : [];
   const visiblePassages: Array<
     Readonly<{
-      node: Element;
+      node: ElementNode;
       passage: InkPassage;
       passagePriorMarkIds: readonly string[];
       revision: string;
@@ -567,7 +567,7 @@ export const validateInkMarkTargets = (
   | Readonly<{
       affectedBlockIds: readonly string[];
       ok: true;
-      touchedBlocks: ReadonlyMap<string, Element>;
+      touchedBlocks: ReadonlyMap<string, ElementNode>;
     }>
   | EditorToolErrorResult => {
   const { editor, makeError } = ctx;
@@ -603,7 +603,7 @@ export const validateInkMarkTargets = (
 
   const affectedBlockIds: string[] = [];
   const seenBlocks = new Set<string>();
-  const touchedBlocks = new Map<string, Element>();
+  const touchedBlocks = new Map<string, ElementNode>();
 
   for (const markId of markIds) {
     const mark = ink.read.mark(markId);

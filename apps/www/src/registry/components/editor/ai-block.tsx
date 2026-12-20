@@ -12,9 +12,8 @@ import {
   createEditorView,
   type Descendant,
   type Editor,
-  type Element,
+  type ElementNode,
   ElementApi,
-  type Node,
   NodeApi,
   openSpeculativeLane,
   PLUGINS,
@@ -115,18 +114,18 @@ export type AiBlockRefreshOutcome =
     }>
   | Readonly<{ reason: string; status: 'refused' }>;
 
-const isAiBlock = (node: unknown): node is Element =>
+const isAiBlock = (node: unknown): node is ElementNode =>
   ElementApi.isElementType(node, AI_BLOCK_TYPE);
 
 const findAiBlock = (editor: Editor, blockId: string) =>
   editor.read.nodes
     .toArray({
       at: [],
-      match: (node: Node) => isAiBlock(node) && node.blockId === blockId,
+      match: (node: Descendant) => isAiBlock(node) && node.blockId === blockId,
     })
-    .at(0) as readonly [Element, number[]] | undefined;
+    .at(0) as readonly [ElementNode, number[]] | undefined;
 
-const textOf = (node: Node): string => {
+const textOf = (node: Descendant): string => {
   if (isAiBlock(node)) return '';
 
   return ElementApi.isElement(node) &&
@@ -136,12 +135,12 @@ const textOf = (node: Node): string => {
     : NodeApi.string(node);
 };
 
-const isHeading = (node: Node) =>
+const isHeading = (node: Descendant) =>
   ElementApi.isElement(node) &&
   (node.type === PLUGINS.heading || typeof node.level === 'number');
 
 /** A heading keeps its node id as its section id, so a stored target survives edits above it. */
-const sectionIdOf = (node: Node, index: number) =>
+const sectionIdOf = (node: Descendant, index: number) =>
   isHeading(node) &&
   ElementApi.isElement(node) &&
   typeof node.id === 'string' &&
@@ -163,7 +162,7 @@ const splitPageSections = (
 ): PageSection[] => {
   const sections: PageSection[] = [];
 
-  (editor.read.value().children as Node[]).forEach((node, index) => {
+  (editor.read.value().children as Descendant[]).forEach((node, index) => {
     let current = sections.at(-1);
 
     if (!current || isHeading(node)) {
@@ -441,7 +440,8 @@ export const applyAiBlockRefresh = (
       const entry = tx.nodes
         .toArray({
           at: [],
-          match: (node: Node) => isAiBlock(node) && node.blockId === blockId,
+          match: (node: Descendant) =>
+            isAiBlock(node) && node.blockId === blockId,
         })
         .at(0);
 
@@ -611,7 +611,7 @@ const formatTime = (ms: number) =>
   new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 const findSectionTitle = (editor: Editor, sectionId: string) => {
-  const heading = (editor.read.value().children as Node[]).find(
+  const heading = (editor.read.value().children as Descendant[]).find(
     (node, index) => isHeading(node) && sectionIdOf(node, index) === sectionId
   );
 
@@ -1253,7 +1253,8 @@ function AiBlockPromptForm({
     const path = editor.read.nodes
       .toArray({
         at: [],
-        match: (node: Node) => isAiBlock(node) && node.blockId === blockId,
+        match: (node: Descendant) =>
+          isAiBlock(node) && node.blockId === blockId,
       })
       .at(0)?.[1];
 

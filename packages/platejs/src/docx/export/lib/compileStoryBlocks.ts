@@ -1,7 +1,7 @@
 import {
   type Descendant,
   ElementApi,
-  type ElementNode as Element,
+  type ElementNode,
   type Path,
   TextApi,
 } from '../../../core';
@@ -72,7 +72,7 @@ export const createStoryBlockCompiler = (
   } = lowerer;
 
   const coverVoidBlockReviewRuns = (
-    element: Element,
+    element: ElementNode,
     root: string,
     path: Path
   ) => {
@@ -97,7 +97,7 @@ export const createStoryBlockCompiler = (
   };
 
   const compileVoidTextAnchors = (
-    element: Element,
+    element: ElementNode,
     root: string,
     path: Path,
     occurrence: number,
@@ -136,7 +136,7 @@ export const createStoryBlockCompiler = (
   };
 
   const createEncodeContext = (
-    element: Element,
+    element: ElementNode,
     root: string,
     path: Path,
     occurrence: number,
@@ -284,7 +284,7 @@ export const createStoryBlockCompiler = (
   };
 
   const compileInlineElement = (
-    element: Element,
+    element: ElementNode,
     root: string,
     path: Path,
     occurrence: number,
@@ -479,7 +479,7 @@ export const createStoryBlockCompiler = (
   };
 
   const compileBlockElement = (
-    element: Element,
+    element: ElementNode,
     root: string,
     path: Path,
     occurrence: number,
@@ -524,7 +524,7 @@ export const createStoryBlockCompiler = (
           prevRecord[key] = value;
         }
       }
-      const prevElement = prevRecord as Element;
+      const prevElement = prevRecord as ElementNode;
 
       previousProps = collectElementProperties(prevElement, root, path);
       previousListItem = listItemOf(

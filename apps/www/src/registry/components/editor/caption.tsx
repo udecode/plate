@@ -2,7 +2,13 @@
 
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { NodeApi, PathApi, RangeApi, type Element, type Path } from 'platejs';
+import {
+  NodeApi,
+  PathApi,
+  RangeApi,
+  type ElementNode,
+  type Path,
+} from 'platejs';
 import {
   type RenderElementProps,
   useEditor,
@@ -59,7 +65,7 @@ export function Caption({
   ...props
 }: React.ComponentProps<'figcaption'> & {
   align?: ReturnType<typeof getMediaTextAlign>;
-  element: Element;
+  element: ElementNode;
   placeholder?: string;
   slots: RenderElementProps['slots'];
 }) {

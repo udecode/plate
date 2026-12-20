@@ -18,7 +18,7 @@ import type {
   EditorBranchConflictKind,
 } from 'platejs';
 import { useOptionalEditor } from 'platejs/react';
-import type { LocalSyncApi, LocalSyncStatus } from 'platejs/sync/local';
+import type { LocalSyncApi, LocalSyncStatus } from 'platejs/sync';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';

@@ -1,7 +1,7 @@
 import {
   type Descendant,
-  type ElementNode as Element,
-  type TextNode as Text,
+  type ElementNode,
+  type TextNode,
   TextApi,
 } from '../internal/coreCompat';
 import { encodeLiteralText } from '../internal/markdownBreaks';
@@ -24,11 +24,11 @@ type ResolvedLeafMark =
 
 const resolvedLeafMarksByOperation = new WeakMap<
   object,
-  WeakMap<Text, Map<string, ResolvedLeafMark>>
+  WeakMap<TextNode, Map<string, ResolvedLeafMark>>
 >();
 
 const lookupCachedLeafMark = (
-  leaf: Text,
+  leaf: TextNode,
   key: string,
   options: SerializeMdContext
 ): ResolvedLeafMark | undefined => {
@@ -48,7 +48,7 @@ const lookupCachedLeafMark = (
 };
 
 const resolveLeafMark = (
-  leaf: Text,
+  leaf: TextNode,
   key: string,
   options: SerializeMdContext
 ): ResolvedLeafMark => {
@@ -142,7 +142,7 @@ const hasNonEmptyText = (nodes: readonly Descendant[]): boolean =>
   );
 
 const hasInlineCodeMark = (
-  leaf: Text,
+  leaf: TextNode,
   options: SerializeMdContext
 ): boolean => {
   const plainMarkSet = new Set(options.plainMarks);
@@ -160,9 +160,9 @@ const hasInlineCodeMark = (
 const collectSplitCrLeaves = (
   nodes: readonly Descendant[],
   options: SerializeMdContext
-): WeakSet<Text> => {
-  const split = new WeakSet<Text>();
-  let previous: Text | undefined;
+): WeakSet<TextNode> => {
+  const split = new WeakSet<TextNode>();
+  let previous: TextNode | undefined;
 
   const visit = (list: readonly Descendant[]) => {
     for (const child of list) {
@@ -201,7 +201,7 @@ export const convertPhrasingSerialize = (
   nodes: readonly Descendant[],
   options: SerializeMdContext,
   encodeInline: (
-    node: Element,
+    node: ElementNode,
     options: SerializeMdContext
   ) => readonly MdRootContent[],
   hardBreaks: boolean
@@ -213,14 +213,14 @@ export const convertPhrasingSerialize = (
     : { ...options, splitCrLeaves };
   const { mappings } = phrasingOptions;
   const plainMarkSet = new Set(options.plainMarks);
-  const ownResolutionOf = (leaf: Text, key: string) =>
+  const ownResolutionOf = (leaf: TextNode, key: string) =>
     leaf[key] &&
     !plainMarkSet.has(key) &&
     !options.enclosedMarks?.get(leaf)?.has(key)
       ? resolveLeafMark(leaf, key, phrasingOptions)
       : undefined;
 
-  const reportOmitted = (leaf: Text) => {
+  const reportOmitted = (leaf: TextNode) => {
     for (const [key, value] of Object.entries(leaf)) {
       if (
         key === 'text' ||
@@ -266,7 +266,7 @@ export const convertPhrasingSerialize = (
     }
   };
 
-  const marksOf = (leaf: Text) => {
+  const marksOf = (leaf: TextNode) => {
     const marks: Mark[] = [];
     let code = false;
 
@@ -284,7 +284,7 @@ export const convertPhrasingSerialize = (
     return { code, marks };
   };
 
-  const spanningMarksOf = (leaves: readonly Text[]) => {
+  const spanningMarksOf = (leaves: readonly TextNode[]) => {
     const written = leaves.filter((leaf) => leaf.text);
 
     return written[0]
@@ -340,7 +340,7 @@ export const convertPhrasingSerialize = (
 
     const leaves = textsOf(node);
     const spanning = spanningMarksOf(leaves);
-    const enclosedMarks = new WeakMap<Text, ReadonlySet<string>>();
+    const enclosedMarks = new WeakMap<TextNode, ReadonlySet<string>>();
 
     for (const leaf of leaves) {
       enclosedMarks.set(
@@ -429,7 +429,7 @@ const copyOwn = (
   return copy;
 };
 
-const textsOf = (node: Descendant): Text[] =>
+const textsOf = (node: Descendant): TextNode[] =>
   TextApi.isText(node)
     ? [node]
     : 'children' in node

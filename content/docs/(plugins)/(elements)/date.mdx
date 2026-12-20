@@ -68,11 +68,11 @@ export const insertInlineMap = {
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
 | `platejs/date` | Package | Exports `BaseDatePlugin`, `formatDateValue` and `parseCanonicalDateValue`, and maps Markdown, HTML and DOCX formats. |
-| `platejs/date/react` | Package | Exports `DatePlugin`. |
+| `platejs/date` | Package | Exports `DatePlugin`. |
 | `date` | Registry | Adds `DatePlugin.configure({ component: DateElement })` and renders the label and calendar popover. |
 | `date-static` | Registry | Adds `BaseDatePlugin.configure({ component: DateElementStatic })` and renders the full-date label. |
 | `platejs/markdown` | Package | Runs `BaseDatePlugin`'s `<date>` mapping when Markdown is parsed or serialized. |
-| `platejs/docx/export` | Package | Runs `BaseDatePlugin`'s DOCX text encoder during Word export. |
+| `platejs/docx` | Package | Runs `BaseDatePlugin`'s DOCX text encoder during Word export. |
 
 `BaseDatePlugin` is inline and void. The text child exists only to satisfy Plate's element shape.
 
@@ -91,7 +91,7 @@ npm install platejs
 Use the React plugin when the editor renders the calendar popover.
 
 ```tsx
-import { DatePlugin } from 'platejs/date/react';
+import { DatePlugin } from 'platejs/date';
 import { createEditor } from 'platejs/react';
 
 import { DateElement } from '@/components/editor/date';
@@ -203,7 +203,7 @@ DOCX export writes `node.value` as plain inline text.
 | API | Package | Use |
 |-----|---------|-----|
 | `BaseDatePlugin` | `platejs/date` | Headless inline void date plugin. |
-| `DatePlugin` | `platejs/date/react` | React date plugin. |
+| `DatePlugin` | `platejs/date` | React date plugin. |
 | `editor.plugin(BaseDatePlugin).update.insert(input?, options?)` | `BaseDatePlugin` update | Inserts a date from a `Date` or string `value`, with node placement options. |
 | `formatDateValue(date)` | `platejs/date` | Formats a `Date` object's local day as `YYYY-MM-DD`. |
 | `parseCanonicalDateValue(value)` | `platejs/date` | Returns a `Date` for a valid `YYYY-MM-DD` day, or `undefined`. |

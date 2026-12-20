@@ -8,16 +8,14 @@ import {
   type DocId,
   formatDocUrl,
   parseDocId,
-} from 'platejs/workspace';
-import { WorkspaceProvider } from 'platejs/workspace/react';
-import {
   buildComponentStateRoot,
   createStatusTrackerData,
   createVotingTableData,
   SYNCED_BLOCK_TYPE,
   type SyncedTransclusionScope,
   toSyncedRootKey,
-} from 'platejs/workspace/synced-block';
+} from 'platejs/workspace';
+import { WorkspaceProvider } from 'platejs/workspace/react';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';

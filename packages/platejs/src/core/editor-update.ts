@@ -1,4 +1,9 @@
-import { runNormalizedCommandMiddleware } from './command-middleware';
+import {
+  commandBuilder,
+  commandCancelled,
+  runCommandBuild,
+  runNormalizedCommandMiddleware,
+} from './command-middleware';
 import { type EditorSurfaceRuntime, resultSessions } from './commit-pipeline';
 import { reconfigureEditorPlugins } from './editor';
 import type {
@@ -393,7 +398,6 @@ export function createEditorUpdate(
     return result !== undefined ? result : commit;
   };
 
-  const COMMAND_CANCELLED = new Error('command-cancelled');
   const executeCommand = (cmd: unknown, input?: unknown): unknown => {
     if (rt.isWriteBlocked()) return false;
     if (cmd === 'insertData') {
@@ -412,39 +416,21 @@ export function createEditorUpdate(
         input
       );
     }
-    const spec = isObj(cmd)
-      ? (cmd as { readonly spec?: { readonly build?: unknown } }).spec
-      : undefined;
-    if (!isFunction(spec?.build)) return false;
-    const build = spec.build as (ctx: {
-      readonly editor: Editor;
-      readonly input: unknown;
-      readonly state: unknown;
-    }) => unknown;
+    const build = commandBuilder(cmd);
+    if (!build) return false;
     const editor = rt.getEditor();
     try {
       let applied = false;
       const commit = runSemantic((t) => {
-        const txState = Object.setPrototypeOf(
-          <T>(fn: (state: EditorRead) => T) => read(fn),
-          read
-        );
-        Object.defineProperty(txState, 'transaction', {
-          value(fn: (tx: Transaction) => void) {
-            fn(t);
-            return { __txSpec: true };
-          },
-        });
-        const built = build({ editor, input, state: txState });
-        if (built === false || built === null || built === undefined) {
-          throw COMMAND_CANCELLED;
+        if (!runCommandBuild(build, editor, read, t, input)) {
+          throw commandCancelled;
         }
         applied = true;
       });
       if (!applied) return false;
       return commit !== null;
     } catch (error) {
-      if (error === COMMAND_CANCELLED) return false;
+      if (error === commandCancelled) return false;
       throw error;
     }
   };

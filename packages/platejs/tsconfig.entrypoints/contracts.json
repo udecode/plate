@@ -8,16 +8,10 @@
       "path": "./code-block-codemirror.json"
     },
     {
-      "path": "./combobox-react.json"
-    },
-    {
       "path": "./core.json"
     },
     {
-      "path": "./docx-export.json"
-    },
-    {
-      "path": "./docx-import.json"
+      "path": "./docx.json"
     },
     {
       "path": "./field.json"

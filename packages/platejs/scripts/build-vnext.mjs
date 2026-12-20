@@ -13,6 +13,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { resolveEsbuildStrict } from '../../../tooling/scripts/vnext-esbuild.mjs';
+import { buildEsm } from './build-esm.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLATE_PKG_DIR = resolve(__dirname, '..');
@@ -25,32 +26,28 @@ export const SUBPATH_SOURCE_MAP = JSON.parse(
   readFileSync(resolve(__dirname, 'subpath-source-map.json'), 'utf-8')
 );
 
+const livePkg = JSON.parse(
+  readFileSync(resolve(PLATE_PKG_DIR, 'package.json'), 'utf-8')
+);
+
 export function subpathEntryName(exportKey) {
-  if (exportKey === '.') return 'index';
-  if (exportKey === './react/virtualized') return 'react/virtualized';
-  return `${exportKey.slice(2)}/index`;
+  const target = livePkg.exports[exportKey]?.import;
+  if (!target?.startsWith('./dist/') || !target.endsWith('.js')) {
+    throw new Error(`Invalid entry target for ${exportKey}: ${target}`);
+  }
+  return target.slice('./dist/'.length, -'.js'.length);
 }
 
 export const PLATFORM_SOURCE_MAP = {
-  'dom/html-platform': 'dom/html-platform.ts',
+  'dnd/browser-platform': 'features/dnd/dnd-pointer.ts',
+  'dnd/platform': 'features/dnd/platform.ts',
+  'html/browser-platform': 'html/browser-platform.ts',
   'html/htmlAstBackend.internal': 'html/htmlAstBackend.internal.ts',
   'html/htmlBrowserBackend.internal': 'html/htmlBrowserBackend.internal.ts',
   'html/platform': 'html/platform.ts',
+  'react/browser-markup': 'react/browser-markup.ts',
+  'react/server-markup': 'react/server-markup.ts',
 };
-
-// Separate entry points keep shell helpers out of the editor's shared chunks.
-const shellModules = [
-  'subpaths/react/shortcuts',
-  'subpaths/root/document-envelope.internal',
-  'subpaths/workspace/document-store',
-  'subpaths/workspace/home-hub',
-  'subpaths/workspace/panel-layout',
-  'subpaths/workspace/react/default-template',
-  'subpaths/workspace/react/panel-layout',
-  'subpaths/workspace/react/sidebar-tree',
-  'subpaths/workspace/session-mode',
-  'subpaths/workspace/sidebar-tree',
-];
 
 export function distSwapPaths(pkgDir = PLATE_PKG_DIR, pid = process.pid) {
   // Stage and retire dist under git-ignored .turbo on the same filesystem so
@@ -90,9 +87,6 @@ async function buildLiveVnext() {
       resolve(PLATE_SRC_DIR, file),
     ])
   );
-  for (const name of shellModules) {
-    entryPoints[name] = resolve(PLATE_SRC_DIR, `${name}.ts`);
-  }
   for (const [key, rel] of Object.entries(SUBPATH_SOURCE_MAP)) {
     const abs = resolve(PLATE_SRC_DIR, rel);
     if (!existsSync(abs)) {
@@ -106,70 +100,38 @@ async function buildLiveVnext() {
     throw new Error('Could not resolve esbuild for platejs build');
   }
 
-  const livePkg = JSON.parse(
-    readFileSync(resolve(PLATE_PKG_DIR, 'package.json'), 'utf-8')
-  );
-  const externalPkgs = new Set([
-    'katex',
-    'react',
-    'react-dom',
-    'react/jsx-runtime',
-    'react/jsx-dev-runtime',
-    ...Object.keys(livePkg.dependencies ?? {}),
-    ...Object.keys(livePkg.peerDependencies ?? {}),
-    ...Object.keys(livePkg.optionalDependencies ?? {}),
-  ]);
-
-  const { oldDir: OLD_DIST_DIR, stageDir: STAGE_DIST_DIR } = distSwapPaths(
-    PLATE_PKG_DIR,
-    process.pid
-  );
+  const { oldDir: OLD_DIST_DIR, stageDir: STAGE_DIST_DIR } = distSwapPaths();
   rmSync(STAGE_DIST_DIR, { force: true, recursive: true });
   mkdirSync(STAGE_DIST_DIR, { recursive: true });
 
   try {
-    await esbuild.build({
-      // Let the consumer select the HTML host when bundling the published package.
-      alias: {
-        '#html-backend-source': '#html-backend',
-        '#html-platform-source': '#html-platform',
-      },
-      bundle: true,
-      chunkNames: 'chunks/[name]-[hash]',
+    const headless = [
+      './static',
+      './html/server',
+      './sync/server',
+      './workspace/server',
+      './workspace/query',
+      './markdown',
+      './template',
+      './authored',
+      './workspace',
+      './core',
+      './docx',
+      '.',
+      './history',
+      './toc',
+      './find',
+      './sync',
+      './diagnostics',
+    ];
+    const modules = await buildEsm(
+      esbuild,
+      PLATE_SRC_DIR,
+      STAGE_DIST_DIR,
       entryPoints,
-      external: ['#html-backend', '#html-platform', 'node:*', ...externalPkgs],
-      format: 'esm',
-      jsx: 'automatic',
-      loader: {
-        '.css': 'empty',
-        '.eot': 'empty',
-        '.otf': 'empty',
-        '.svg': 'empty',
-        '.ttf': 'empty',
-        '.woff': 'empty',
-        '.woff2': 'empty',
-      },
-      logLevel: 'error',
-      mainFields: ['module', 'main'],
-      outdir: STAGE_DIST_DIR,
-      platform: 'neutral',
-      plugins: [
-        {
-          name: 'forbid-plitejs',
-          setup(build) {
-            build.onResolve({ filter: /^plitejs(?:\/|$)/ }, (args) => ({
-              errors: [
-                {
-                  text: `Forbidden plitejs import "${args.path}" from ${args.importer}`,
-                },
-              ],
-            }));
-          },
-        },
-      ],
-      splitting: true,
-      target: 'es2022',
-    });
+      livePkg,
+      headless.map(subpathEntryName)
+    );
 
     // Emit real .d.ts files into STAGE_DIST_DIR/types directly from packages/platejs/src
     mkdirSync(DTS_CONFIG_DIR, { recursive: true });
@@ -272,49 +234,6 @@ async function buildLiveVnext() {
       );
     }
 
-    const REACT_FREE_SUBPATHS = [
-      './static',
-      './html/server',
-      './sync/server',
-      './sync/cloudflare',
-      './sync/postgres',
-      './sync/mesh',
-      './workspace/server',
-      './workspace/query',
-      './docx/export',
-      './docx/import',
-      './markdown',
-      './template',
-      './lens',
-      './authored',
-      './workspace',
-      './core',
-    ];
-    for (const subpathKey of REACT_FREE_SUBPATHS) {
-      const visited = new Set();
-      const walk = (filePath) => {
-        const abs = resolve(filePath);
-        if (visited.has(abs) || !existsSync(abs)) return;
-        visited.add(abs);
-        const code = readFileSync(abs, 'utf-8');
-        if (
-          /from\s+['"]react(?:\/|['"-])|require\(['"]react(?:\/|['"-])/u.test(
-            code
-          )
-        ) {
-          throw new Error(
-            `Built ${subpathKey} transitively imports React in ${relative(STAGE_DIST_DIR, abs)}`
-          );
-        }
-        for (const m of code.matchAll(
-          /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/gu
-        )) {
-          walk(resolve(dirname(abs), m[1]));
-        }
-      };
-      walk(resolve(STAGE_DIST_DIR, `${subpathEntryName(subpathKey)}.js`));
-    }
-
     swapDistDirectory({
       distDir: PLATE_DIST_DIR,
       oldDir: OLD_DIST_DIR,
@@ -322,7 +241,7 @@ async function buildLiveVnext() {
     });
 
     console.log(
-      `[platejs] Built unified dist directly from src/: ${Object.keys(SUBPATH_SOURCE_MAP).length} subpaths, 0 plitejs imports, ${REACT_FREE_SUBPATHS.length} headless subpaths 0-React verified.`
+      `[platejs] Built unified dist directly from src/: ${Object.keys(SUBPATH_SOURCE_MAP).length} subpaths, ${modules} ESM modules, 0 plitejs imports, ${headless.length} headless subpaths 0-React verified.`
     );
   } finally {
     rmSync(STAGE_DIST_DIR, { force: true, recursive: true });

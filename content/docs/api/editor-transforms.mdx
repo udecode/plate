@@ -39,7 +39,7 @@ across most node methods:
 type NodeSelectorOptions = {
   at?: NodeTarget;
   type?: NodeTypeSelector;
-  match?: NodeMatch<Node>;
+  match?: NodeMatch<Descendant>;
   mode?: "highest" | "lowest" | "all";
   voids?: boolean;
 };
@@ -48,7 +48,7 @@ type NodeSelectorOptions = {
 - `at?: NodeTarget`: An explicit location or live descendant to change. When omitted inside
   `editor.update(...)`, selection-sensitive methods use the transaction target.
 - `type?: NodeTypeSelector`: Select one structural type or any type in an array.
-- `match?: NodeMatch<Node>`: A predicate that adds computed conditions. The
+- `match?: NodeMatch<Descendant>`: A predicate that adds computed conditions. The
   selected `type` determines the predicate's node type.
 - `mode?: 'highest' | 'lowest'`: Controls which matching node level is used.
   Methods documented with `mode?: 'highest' | 'lowest' | 'all'` also accept
@@ -59,7 +59,7 @@ type NodeSelectorOptions = {
 
 Use node methods from `tx.nodes`.
 
-#### `tx.nodes.insert(nodes: Node | Node[], options?)`
+#### `tx.nodes.insert(nodes: Descendant | Descendant[], options?)`
 
 Insert nodes at `options.at` or the transaction target.
 
@@ -97,7 +97,7 @@ Options: `at`, `type`, `match`, `mode`, `always`, `height`, `position`, `voids`.
 - `height?: number`: Split at an ancestor height.
 - `position?: number`: Split at an explicit child position.
 
-#### `tx.nodes.wrap(element: Element, options?)`
+#### `tx.nodes.wrap(element: ElementNode, options?)`
 
 Wrap matching nodes in `element`. Returns whether the document changed. With no `match` or `type`, an inline `element` over a range wraps only where the element that would hold the wrapper accepts it and the wrapper accepts the nodes it would move. It returns `false` when it can wrap nowhere in the range. With `split`, it runs from the first character or inline void the range holds to the last. It leaves out an inline element the range only touches at its edge and every block whose part of the range holds none. It also stops short of a read-only inline at either end, though an inline element around one can still move into the wrapper whole. That wrap ignores `voids`, so it never wraps anything inside a void or read-only element. In that wrap, an inline element the range crosses into or out of moves into the wrapper whole, and a range inside one inline element wraps inside it. With `split`, a wrap with `match` or `type` splits at the range's edges. When one match holds another, as `mode: 'all'` allows, the wrapper goes around the outer one, even when it holds text outside the range.
 
@@ -114,7 +114,7 @@ Options: `at`, `type`, `match`, `mode`, `split`, `voids`.
 Set properties on matching nodes.
 
 ```ts
-tx.nodes.set(props: Partial<Node>, options?);
+tx.nodes.set(props: Partial<Descendant>, options?);
 ```
 
 Options: `at`, `type`, `match`, `mode`, `hanging`, `split`, `voids`, `compare`,
@@ -596,7 +596,7 @@ cleared. Invalid combined content returns `false` and publishes nothing. Use
 `tx.roots` for a partial named-root change and `tx.setField` for one metadata
 field.
 
-#### `tx.roots.create(root: NamedRootKey, children: Node[])`
+#### `tx.roots.create(root: NamedRootKey, children: Descendant[])`
 
 Create a named root.
 
@@ -616,7 +616,7 @@ Throws without changing the document if `root` is invalid or already exists,
 `at` does not resolve to an element, `slot` has no declared content root, or
 the slot's root is missing from the document.
 
-#### `tx.roots.replace(root: NamedRootKey, children: Node[])`
+#### `tx.roots.replace(root: NamedRootKey, children: Descendant[])`
 
 Replace an existing named root.
 

@@ -5,7 +5,7 @@ import {
   type Editor,
   type EditorDocumentValue,
   type EditorUpdateTransaction,
-  type Element,
+  type ElementNode,
   ElementApi,
   type Value,
   definePlugin,
@@ -167,7 +167,7 @@ function cloneNodesForDuplicate(
       childRoots: rawChildRoots,
       id: _id,
       ...rest
-    } = node as Element & {
+    } = node as ElementNode & {
       childRoots?: Readonly<Record<string, string>>;
       id?: string;
     };

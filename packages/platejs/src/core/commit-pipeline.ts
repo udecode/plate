@@ -20,7 +20,8 @@ import {
 import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
 import { findElement } from './schema-content';
 import { type InternalSession, isDocumentSession } from './session';
-import { getNodeAtDoc, mapPath } from './steps';
+import { advanceTarget } from './step-mapping';
+import { getNodeAtDoc } from './steps';
 import type { Transaction, TxDraft } from './tx-types';
 import type {
   Commit,
@@ -92,6 +93,11 @@ export interface TxProjectorContext {
 }
 
 export interface EditorInternalControls {
+  dispatchCommand?: (
+    tx: Transaction,
+    command: unknown,
+    input?: unknown
+  ) => boolean;
   retiring?: boolean;
   readonly retireView?: () => void;
   readonly activeEffectCount?: () => number | undefined;
@@ -372,21 +378,6 @@ export function findRootOwner(
 type ScopedPath = [path: Path, root: string | undefined];
 type DirtyTarget = [path: Path, root: string | undefined, subtree: boolean];
 
-function mapScopedPathAcrossStep(
-  item: ScopedPath,
-  step: Step
-): ScopedPath | null {
-  const nextPath = mapPath(item[0], step, item[1]);
-  if (nextPath === null) return null;
-  const nextRoot =
-    step.kind === 'moveNode' &&
-    step.fromRoot === item[1] &&
-    pathStartsWith(item[0], step.from)
-      ? step.toRoot
-      : item[1];
-  return [nextPath, nextRoot];
-}
-
 function mapDirtyTargetsAcrossStep(dirty: DirtyTarget[], step: Step): boolean {
   let movedFromDirtySubtree = false;
   for (let i = dirty.length - 1; i >= 0; i -= 1) {
@@ -413,13 +404,7 @@ function mapDirtyTargetsAcrossStep(dirty: DirtyTarget[], step: Step): boolean {
       dirty.push([nextSiblingPath(step.path), target[1], target[2]]);
       continue;
     }
-    const mapped = mapScopedPathAcrossStep([target[0], target[1]], step);
-    if (mapped === null) {
-      dirty.splice(i, 1);
-    } else {
-      target[0] = mapped[0];
-      target[1] = mapped[1];
-    }
+    if (!advanceTarget(target, step)) dirty.splice(i, 1);
   }
   return movedFromDirtySubtree;
 }
@@ -910,13 +895,13 @@ export function runPluginCorrections(
             for (let sIdx = stepCursor; sIdx < allSteps.length; sIdx += 1) {
               const st = allSteps[sIdx];
               for (let v = visitedItems.length - 1; v >= 0; v -= 1) {
-                const mapped = mapScopedPathAcrossStep(visitedItems[v], st);
-                if (mapped) visitedItems[v] = mapped;
-                else visitedItems.splice(v, 1);
+                if (!advanceTarget(visitedItems[v], st)) {
+                  visitedItems.splice(v, 1);
+                }
               }
               for (let r = qIdx; r < queue.length; r += 1) {
                 const item = queue[r];
-                if (item) queue[r] = mapScopedPathAcrossStep(item, st);
+                if (item && !advanceTarget(item, st)) queue[r] = null;
               }
               if (st.kind === 'splitNode') {
                 queue.push([nextSiblingPath(st.path), st.root]);

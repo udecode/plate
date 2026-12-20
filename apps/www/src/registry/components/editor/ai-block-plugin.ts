@@ -2,10 +2,9 @@ import {
   BaseParagraphPlugin,
   type Descendant,
   definePlugin,
-  type Element,
+  type ElementNode,
   ElementApi,
   type ElementOf,
-  type Node,
   type Path,
   PathApi,
   PLUGINS,
@@ -32,7 +31,7 @@ const BLOCK_ID_RE = /^aib-[A-Za-z0-9_-]{4,64}$/;
 export const mintAiBlockId = (): string =>
   `aib-${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`;
 
-const isAiBlock = (node: unknown): node is Element =>
+const isAiBlock = (node: unknown): node is ElementNode =>
   ElementApi.isElementType(node, AI_BLOCK_TYPE);
 
 /** Replaces any `ai_block` inside `nodes`, at any depth, with its content. */
@@ -161,7 +160,8 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
         const entry = tx.nodes
           .toArray({
             at: [],
-            match: (node: Node) => isAiBlock(node) && node.blockId === blockId,
+            match: (node: Descendant) =>
+              isAiBlock(node) && node.blockId === blockId,
           })
           .at(0);
 
@@ -209,7 +209,7 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
           !blockId ||
           tx.nodes.some({
             at: [],
-            match: (candidate: Node, candidatePath: Path) =>
+            match: (candidate: Descendant, candidatePath: Path) =>
               isAiBlock(candidate) &&
               candidate.blockId === blockId &&
               PathApi.isBefore(candidatePath, path),

@@ -11,13 +11,15 @@ import {
   getDeckSlideKey,
   selectDeckSlideRootIndices,
 } from 'platejs/deck';
-import type { DocId, DocUrl, Workspace } from 'platejs/workspace';
 import {
+  type DocId,
+  type DocUrl,
+  type Workspace,
   type CreateMultiBufferOptions,
   type ExcerptInput,
   type MultiBuffer,
   createMultiBuffer,
-} from 'platejs/workspace/multibuffer';
+} from 'platejs/workspace';
 
 export { type DeckSlideLensTarget, getDeckSlideKey };
 

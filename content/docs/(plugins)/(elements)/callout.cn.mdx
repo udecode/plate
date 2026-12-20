@@ -96,7 +96,7 @@ npm install platejs
 在创建编辑器时，将 `CalloutPlugin` 包含到 Plate 插件数组中。
 
 ```tsx
-import { CalloutPlugin } from 'platejs/callout/react';
+import { CalloutPlugin } from 'platejs/callout';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -112,7 +112,7 @@ const editor = createEditor({
 你可以通过自定义组件来配置 `CalloutPlugin` 以渲染提示框元素。
 
 ```tsx
-import { CalloutPlugin } from 'platejs/callout/react';
+import { CalloutPlugin } from 'platejs/callout';
 import { createEditor } from 'platejs/react';
 import { CalloutElement } from '@/components/editor/callout';
 

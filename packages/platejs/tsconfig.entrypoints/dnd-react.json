@@ -12,6 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/dnd-react.tsbuildinfo"
   },
   "exclude": [
+    "../src/subpaths/dnd/react/drop-indicator.*",
+    "../src/subpaths/dnd/react/node-selection.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

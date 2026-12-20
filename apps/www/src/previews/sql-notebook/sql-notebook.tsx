@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { DatabaseIcon, UploadIcon } from 'lucide-react';
-import { definePlugin, type Element, property } from 'platejs';
+import { definePlugin, type ElementNode, property } from 'platejs';
 import { type ChartProjection, decimal } from 'platejs/database/records';
 import {
   EditorElement,
@@ -28,7 +28,7 @@ import {
 
 import * as eng from './sql-notebook-engine';
 
-type SqlCellNode = Element & {
+type SqlCellNode = ElementNode & {
   cellId: string;
   collapsed?: boolean;
   sql: string;

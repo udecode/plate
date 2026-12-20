@@ -19,13 +19,13 @@ import {
 } from '../../html/cleanWordHtml.internal';
 import { fitsHtmlByteLimit } from '../../html/htmlLimits.internal';
 import { inlineHtmlDocumentStyleRules } from '../../html/htmlStyleInlineCore.internal';
-import { hasDocxDomParser, parseDocxHtml } from '../../index';
 import { MARKER_END, MARKER_START } from '../../internal/markerCharacters';
 import {
   type EquationMarkers,
   materializeEquations,
   parseClipboardEquation,
 } from '../../internal/wordMath';
+import { hasDocxDomParser, parseDocxHtml } from '../parser';
 import { decodeWordHtmlSlice } from './decodeWordHtmlSlice.internal';
 
 const WORD_EQUATION_PATTERN =

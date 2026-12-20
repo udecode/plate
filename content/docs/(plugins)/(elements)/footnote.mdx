@@ -348,7 +348,7 @@ Get the first definition entry in document order for a ref.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `return` | `NodeEntry<Element> \| undefined` | Canonical definition entry, or `undefined` when nothing matches. |
+| `return` | `NodeEntry<ElementNode> \| undefined` | Canonical definition entry, or `undefined` when nothing matches. |
 
 ### `editor.read.footnote.definitions`
 
@@ -364,7 +364,7 @@ Get definition entries in document order. Pass `ref` to filter to one ref; omit 
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `return` | `NodeEntry<Element>[]` | Definition entries in document order. |
+| `return` | `NodeEntry<ElementNode>[]` | Definition entries in document order. |
 
 ### `editor.read.footnote.references`
 
@@ -380,7 +380,7 @@ Get every reference entry that points at a ref, in document order.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `return` | `NodeEntry<Element>[]` | Reference entries in document order. |
+| `return` | `NodeEntry<ElementNode>[]` | Reference entries in document order. |
 
 ### `editor.read.footnote.refs`
 

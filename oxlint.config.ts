@@ -75,7 +75,7 @@ const structuredClonePropertyRestriction = {
 };
 
 const docxDomParserOwnerMessage =
-  'DOCX Word paste builds a DOM document only through parseDocxHtml in packages/platejs/src/docx/index.ts. HTML that needs no DOM document goes through parseHtmlAst from packages/platejs/src/html/index.ts.';
+  'DOCX Word paste builds a DOM document only through parseDocxHtml in packages/platejs/src/docx/paste/parser.ts. HTML that needs no DOM document goes through parseHtmlAst from packages/platejs/src/html/index.ts.';
 
 const nodeConstantRestriction = {
   object: 'Node',
@@ -114,17 +114,26 @@ const isPlateReactOwnedEntrypoint = (
 
 const plateReactOwnedSourcePatterns = Object.entries(
   entrypointDags.platejs.entrypoints
-).flatMap(([entrypointName, entrypoint]) => {
-  if (!isPlateReactOwnedEntrypoint(entrypointName)) return [];
-  if (entrypoint.sourceKind === 'directory') {
-    return [`packages/platejs/src/${entrypoint.source}/**`];
-  }
-  if (entrypoint.sourceKind === 'file') {
-    return [`packages/platejs/src/${entrypoint.source}.*`];
-  }
+)
+  .flatMap(([entrypointName, entrypoint]) => {
+    if (!isPlateReactOwnedEntrypoint(entrypointName)) return [];
+    if (entrypoint.sourceKind === 'directory') {
+      return [`packages/platejs/src/${entrypoint.source}/**`];
+    }
+    if (entrypoint.sourceKind === 'file') {
+      return [`packages/platejs/src/${entrypoint.source}.*`];
+    }
 
-  return [];
-});
+    return [];
+  })
+  .concat(
+    Object.entries(entrypointDags.platejs.sourceOwners ?? {}).flatMap(
+      ([source, owner]) =>
+        isPlateReactOwnedEntrypoint(owner)
+          ? [`packages/platejs/src/${source}.*`]
+          : []
+    )
+  );
 
 const config = defineConfig({
   extends: [
@@ -304,7 +313,7 @@ const config = defineConfig({
         'packages/platejs/src/docx/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
       ],
       excludeFiles: [
-        'packages/platejs/src/docx/index.ts',
+        'packages/platejs/src/docx/paste/parser.ts',
         'packages/platejs/src/docx/**/*.spec.*',
         'packages/platejs/src/docx/**/*.test.*',
         'packages/platejs/src/docx/**/__tests__/**',
@@ -325,7 +334,7 @@ const config = defineConfig({
     },
     {
       files: [
-        'packages/platejs/src/docx/index.ts',
+        'packages/platejs/src/docx/paste/parser.ts',
         'packages/platejs/src/html/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
       ],
       rules: {

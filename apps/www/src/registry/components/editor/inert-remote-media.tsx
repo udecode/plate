@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { EyeOffIcon } from 'lucide-react';
-import { type Editor, type Element, definePlugin } from 'platejs';
+import { type Editor, type ElementNode, definePlugin } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import * as React from 'react';
 
@@ -99,7 +99,7 @@ export const isPendingRemoteMedia = (
  */
 export const isPendingRemoteMediaNode = (
   editor: Editor,
-  node: Element,
+  node: ElementNode,
   localUserId?: string | null
 ): boolean => {
   if (!('url' in node) || !isRemoteMediaUrl(node.url)) return false;

@@ -44,6 +44,7 @@ import {
   hasDefaultCellContent,
   removeTableCellInTx,
 } from './grid-ops.internal';
+import { tableInputSlots } from './input';
 import {
   getPendingColumnWidthsBefore,
   isDeletedTableRow,
@@ -3243,6 +3244,7 @@ const tablePlugin = definePlugin({
     };
   },
   key: 'table',
+  slots: tableInputSlots(),
   node: {
     content: '(tableRow|tr)+',
     contentMin: 1,
@@ -5143,8 +5145,8 @@ function pasteCells(
   if (transfer.kind === 'slice') {
     ({ slice } = transfer);
   } else if (transfer.kind === 'html' && /<table\b/i.test(transfer.html)) {
-    const parsed = editor.api.html.parseSlice(transfer.html);
-    if (!parsed.ok) return null;
+    const parsed = editor.api.html?.parseSlice(transfer.html);
+    if (!parsed?.ok) return null;
     ({ slice } = parsed);
   } else if (transfer.kind === 'text' && transfer.text.includes('\t')) {
     const authored = editor.api.authored as

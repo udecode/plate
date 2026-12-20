@@ -67,8 +67,8 @@ export const editor = createEditor({
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
 | `platejs/mention` | Package | Exports `BaseMentionPlugin`, `MentionInsertOptions`, `MentionDefinition`, `MentionElement`, and the scoped mention update. |
-| `platejs/mention/react` | Package | Exports `MentionPlugin`. |
-| `platejs/combobox/react` | Package | Exports `useCombobox`, which opens the popup on a typed trigger. |
+| `platejs/mention` | Package | Exports `MentionPlugin`. |
+| `platejs/react` | Package | Exports `useCombobox`, which opens the popup on a typed trigger. |
 | `mention` | Registry | Adds `MentionPlugin` with the mention node and popup. |
 | `mention-static` | Registry | Adds `BaseMentionPlugin.configure({ component: MentionElementStatic })`. |
 | `mention` | Registry UI | Renders mention atoms, the popup, and demo items. |
@@ -90,7 +90,7 @@ npm install platejs
 Mount the popup in the plugin's `afterEditable` slot:
 
 ```tsx
-import { MentionPlugin } from 'platejs/mention/react';
+import { MentionPlugin } from 'platejs/mention';
 import { createEditor } from 'platejs/react';
 
 import {
@@ -198,9 +198,9 @@ Exports with a fixed `@` prefix (`@${label ?? ref}`). DOCX export carries instal
 | `BaseMentionPlugin` | `platejs/mention` | Stateless headless inline markable void mention plugin with insertion and format mappings. |
 | `MentionInsertOptions` | `platejs/mention` | Extends `NodeInsertOptions` with `trailingSpace?: boolean`. |
 | `MentionDefinition`, `MentionElement` | `platejs/mention` | Derived definition and element types for `BaseMentionPlugin`. |
-| `MentionPlugin` | `platejs/mention/react` | React mention plugin. |
+| `MentionPlugin` | `platejs/mention` | React mention plugin. |
 | `editor.plugin(MentionPlugin).update.insert({ ref, label? }, options?)` | `BaseMentionPlugin` update | Inserts the mention node at the current selection (or `options.at`), optionally adding a trailing space at block end when `options.trailingSpace` is `true`. |
-| `useCombobox` | `platejs/combobox/react` | Opens the popup on a typed `@` and completes the query. |
+| `useCombobox` | `platejs/react` | Opens the popup on a typed `@` and completes the query. |
 | `inline-combobox` | Copied registry UI | Handles the listbox and keyboard navigation for the mention popup, and exports the `rankOptions` that orders its items. |
 
 

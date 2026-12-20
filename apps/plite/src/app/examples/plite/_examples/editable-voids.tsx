@@ -1,6 +1,8 @@
-import { definePlugin, schema } from 'platejs';
+import { HtmlPlugin, definePlugin, schema } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   type RenderElementProps,
   type RenderLeafProps,
@@ -64,7 +66,7 @@ const createEmptyEditableVoidBody = (): CustomValue => [paragraph('')];
 
 const EditableVoidsExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), editableVoid()],
+    plugins: [HtmlPlugin, history(), PointerPlugin, editableVoid()],
     initialValue: {
       children: [
         {
@@ -99,9 +101,9 @@ const EditableVoidsExample = () => {
 
       <EditorContent
         placeholder="Enter some text..."
-        renderElement={renderElement}
-        renderLeaf={renderLeaf}
-        renderVoid={renderVoid}
+        stages={[
+          registryWidgetAdapter({ renderElement, renderLeaf, renderVoid }),
+        ]}
       />
     </EditorRoot>
   );

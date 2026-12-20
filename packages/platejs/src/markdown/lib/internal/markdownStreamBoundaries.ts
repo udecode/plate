@@ -2,7 +2,7 @@ import type { RootContent as MdRootContent } from '../mdast';
 import type { MarkdownDiagnostic, MarkdownWarningDiagnostic } from '../types';
 import {
   type Descendant,
-  type ElementNode as Element,
+  type ElementNode,
   ElementApi,
   PLUGINS,
   TextApi,
@@ -67,21 +67,21 @@ export type CommittedSegment = Readonly<{
 
 export type IncrementalTableState = {
   colCount: number;
-  committedRows: Element[];
+  committedRows: ElementNode[];
   committedRowSyntaxNodes: number;
   diagnostics: MarkdownWarningDiagnostic[];
   headerLines: string;
   headerSyntaxNodes: number;
   nextRowLine: number;
   nextRowOffset: number;
-  tableBase: Element;
+  tableBase: ElementNode;
   tableStart: number;
   tableType: string;
 };
 
 export type IncrementalFenceState = {
   char: '`' | '~';
-  codeBlock: Element;
+  codeBlock: ElementNode;
   indent: number;
   length: number;
   pendingNewline: boolean;
@@ -521,7 +521,7 @@ export const validateStreamPreviewBlocks = (
   } catch {
     try {
       const fitted = runtime.state.schema.fitDocument({
-        children: blocks.filter((node): node is Element =>
+        children: blocks.filter((node): node is ElementNode =>
           ElementApi.isElement(node)
         ),
       }).children;

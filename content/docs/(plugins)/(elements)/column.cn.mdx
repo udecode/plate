@@ -64,7 +64,7 @@ npm install platejs
 将 `ColumnGroupPlugin` 加入编辑器。它会把 `ColumnItemPlugin` 作为必需的结构依赖安装。
 
 ```tsx
-import { ColumnGroupPlugin } from 'platejs/column/react';
+import { ColumnGroupPlugin } from 'platejs/column';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -80,7 +80,7 @@ const editor = createEditor({
 配置分栏组；需要替换依赖的渲染组件时，再加入完整的 `ColumnItemPlugin` 描述符。
 
 ```tsx
-import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column/react';
+import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column';
 import { createEditor } from 'platejs/react';
 import { ColumnGroupElement, ColumnElement } from '@/components/editor/column';
 
@@ -132,11 +132,11 @@ const turnIntoItem = {
 
 ### `ColumnGroupElement`
 
-继承自 `Element`。
+继承自 `ElementNode`。
 
 ### `ColumnElement`
 
-继承自 `Element`。
+继承自 `ElementNode`。
 
 <API name="ColumnElement">
 <APIAttributes>
