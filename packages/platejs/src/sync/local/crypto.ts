@@ -1,21 +1,31 @@
 import type { AsyncE2EECipher } from '../wire';
 
 /** Shared UTF-8 `TextEncoder` instance used by local sync crypto helpers. */
-export const UTF8_ENCODER = new TextEncoder();
+export const UTF8_ENCODER =
+  /*#__PURE__*/
+  new TextEncoder();
 /** Shared UTF-8 `TextDecoder` instance used by local sync crypto helpers. */
-export const UTF8_DECODER = new TextDecoder();
+export const UTF8_DECODER =
+  /*#__PURE__*/
+  new TextDecoder();
 
 const DOMAIN_AEAD_KEY = 'local-sync-aead-v2';
 const DOMAIN_AEAD_SIG = 'local-sync-aead-sig-v2';
 const CANONICAL_B64URL_RE = /^[A-Za-z0-9_-]*$/;
 
-const X25519_PKCS8_PREFIX = new Uint8Array([
-  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04,
-  0x22, 0x04, 0x20,
-]);
+const X25519_PKCS8_PREFIX =
+  /*#__PURE__*/
+  new Uint8Array([
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e,
+    0x04, 0x22, 0x04, 0x20,
+  ]);
 
-const X25519_BASEPOINT_RAW = new Uint8Array(32);
-X25519_BASEPOINT_RAW[0] = 9;
+const X25519_BASEPOINT_RAW =
+  /*#__PURE__*/
+  new Uint8Array([
+    9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0,
+  ]);
 
 let cachedBasepointKeyPromise: Promise<CryptoKey> | null = null;
 

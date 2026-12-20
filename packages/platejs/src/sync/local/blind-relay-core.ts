@@ -17,10 +17,17 @@ const VALID_ENVELOPE_KINDS = new Set([
   'snap-manifest',
 ]);
 
-const textEncoder =
+const createTextEncoder = () =>
   typeof TextEncoder === 'function' ? new TextEncoder() : null;
-const textDecoder =
+const createTextDecoder = () =>
   typeof TextDecoder === 'function' ? new TextDecoder() : null;
+
+const textEncoder =
+  /*#__PURE__*/
+  createTextEncoder();
+const textDecoder =
+  /*#__PURE__*/
+  createTextDecoder();
 
 export function utf8ByteLength(text: string): number {
   if (textEncoder) return textEncoder.encode(text).byteLength;

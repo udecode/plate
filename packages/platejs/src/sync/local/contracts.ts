@@ -2189,11 +2189,13 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
 }
 
 /** Unique symbol identifying the local-sync capability on an editor. */
-export const LOCAL_SYNC_CAPABILITY_ID = Symbol.for('platejs.vnext.localSync');
+export const LOCAL_SYNC_CAPABILITY_ID =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.localSync');
 /** Internal editor port token exposing the local-sync API. */
-export const LOCAL_SYNC_INTERNAL_PORT = createPortToken<LocalSyncApi>(
-  'LocalSyncInternalPort'
-);
+export const LOCAL_SYNC_INTERNAL_PORT =
+  /*#__PURE__*/
+  createPortToken<LocalSyncApi>('LocalSyncInternalPort');
 
 function createDefaultLocalSyncApi(
   options?: LocalSyncPluginOptions,
@@ -2687,25 +2689,33 @@ function createDynamicLocalSyncApi(
   };
 }
 
-const baseLocalSyncPlugin = definePlugin({
-  api: ({ editor, options }) =>
-    createDynamicLocalSyncApi(editor, options) as unknown as Record<
-      string,
-      unknown
-    >,
-  capabilities: (options) => [createLocalSyncCapability(options)],
-  key: 'localSync',
-  options: {} as LocalSyncPluginOptions,
-});
+const baseLocalSyncPlugin =
+  /*#__PURE__*/
+  definePlugin({
+    api: ({ editor, options }) =>
+      createDynamicLocalSyncApi(editor, options) as unknown as Record<
+        string,
+        unknown
+      >,
+    capabilities: (options) => [createLocalSyncCapability(options)],
+    key: 'localSync',
+    options: {} as LocalSyncPluginOptions,
+  });
 
 /** Configures and returns the Plate local-first sync plugin. */
 export function localSync(options: LocalSyncPluginOptions) {
   return baseLocalSyncPlugin.extend({ options });
 }
 
+function createLocalSyncPluginBundle() {
+  return Object.freeze({
+    ...baseLocalSyncPlugin,
+    base: baseLocalSyncPlugin,
+    create: (options: LocalSyncPluginOptions) => localSync(options),
+  });
+}
+
 /** Frozen Plate local-sync plugin bundle with `base` and `create` helpers. */
-export const LocalSyncPlugin = Object.freeze({
-  ...baseLocalSyncPlugin,
-  base: baseLocalSyncPlugin,
-  create: (options: LocalSyncPluginOptions) => localSync(options),
-});
+export const LocalSyncPlugin =
+  /*#__PURE__*/
+  createLocalSyncPluginBundle();
