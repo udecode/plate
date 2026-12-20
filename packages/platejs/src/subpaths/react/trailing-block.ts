@@ -106,10 +106,8 @@ export const tryFocusOrAppendTrailingBlockBelow = (
   editor: CoreEditor,
   clientY: number
 ): boolean => {
-  if (
-    !editor.kit.pluginsByKey.has('trailingBlock') ||
-    editor.kit.pluginsByKey.has('singleBlock')
-  ) {
+  const trailingEntry = editor.kit.pluginsByKey.get('trailingBlock');
+  if (!trailingEntry || editor.kit.pluginsByKey.has('singleBlock')) {
     return false;
   }
   if (editor.read.view.isReadOnly() || editor.read.view.isViewing()) {
@@ -133,41 +131,31 @@ export const tryFocusOrAppendTrailingBlockBelow = (
   const viewRoot = editor.read.view.root();
   const normRoot = viewRoot === 'main' ? undefined : viewRoot;
   const totalBlocks = editor.read.blockCount(normRoot);
+  const lastIdx = totalBlocks - 1;
+  const lastBlock =
+    totalBlocks > 0 ? editor.read.blockAt(lastIdx, normRoot) : null;
   if (totalBlocks > 0) {
-    const lastNode = editor.read.blockAt(totalBlocks - 1, normRoot);
-    const lastDom = lastNode
-      ? editor.api?.dom?.resolveDOMNode?.(lastNode)
-      : null;
+    const lastDom = lastBlock && editor.api?.dom?.resolveDOMNode?.(lastBlock);
     if (!lastDom) return false;
     const lastRect = lastDom.getBoundingClientRect();
     if (lastRect.width === 0 && lastRect.height === 0) return false;
     if (clientY <= lastRect.bottom) return false;
   }
 
-  const trailingEntry = editor.kit.pluginsByKey.get('trailingBlock');
-  const rawType = (
-    trailingEntry?.options as { readonly type?: unknown } | undefined
-  )?.type;
+  const rawType = trailingEntry.options.type;
   const trailingType =
     typeof rawType === 'string' && rawType.length > 0 ? rawType : 'paragraph';
 
-  const lastIdx = totalBlocks - 1;
-  const lastBlock =
-    totalBlocks > 0 ? editor.read.blockAt(lastIdx, normRoot) : null;
-  const lastRec =
-    lastBlock && isElementNode(lastBlock)
-      ? (lastBlock as Record<string, unknown>)
-      : null;
   const isTrailingEmptyPlainPara = Boolean(
     lastBlock &&
     isElementNode(lastBlock) &&
     lastBlock.type === trailingType &&
-    !lastRec?.listType &&
-    !lastRec?.listStyleType &&
-    !lastRec?.indent &&
-    !lastRec?.align &&
-    !lastRec?.textAlign &&
-    !lastRec?.locked &&
+    !lastBlock.listType &&
+    !lastBlock.listStyleType &&
+    !lastBlock.indent &&
+    !lastBlock.align &&
+    !lastBlock.textAlign &&
+    !lastBlock.locked &&
     lastBlock.children.length === 1 &&
     isTextNode(lastBlock.children[0]) &&
     lastBlock.children[0].text.length === 0
@@ -183,39 +171,27 @@ export const tryFocusOrAppendTrailingBlockBelow = (
     editor.api.dom.focus({ preventScroll: true });
     return true;
   }
-  if (isTrailingEmptyPlainPara) {
-    editor.tx(
-      (tx) => {
-        tx.setSelection({
-          anchor: { offset: 0, path: [lastIdx, 0] },
-          focus: { offset: 0, path: [lastIdx, 0] },
-          kind: 'text',
-          ...(normRoot !== undefined ? { root: normRoot } : {}),
-        });
-      },
-      { origin: 'dom:selection', save: false }
-    );
-    editor.api?.dom?.focus?.({ preventScroll: true });
-    return true;
-  }
-
-  const newIdx = totalBlocks;
+  const index = isTrailingEmptyPlainPara ? lastIdx : totalBlocks;
   editor.tx(
     (tx) => {
-      tx.insertNodes(
-        [],
-        newIdx,
-        [{ children: [{ text: '' }], type: trailingType }],
-        normRoot
-      );
+      if (!isTrailingEmptyPlainPara) {
+        tx.insertNodes(
+          [],
+          index,
+          [{ children: [{ text: '' }], type: trailingType }],
+          normRoot
+        );
+      }
       tx.setSelection({
-        anchor: { offset: 0, path: [newIdx, 0] },
-        focus: { offset: 0, path: [newIdx, 0] },
+        anchor: { offset: 0, path: [index, 0] },
+        focus: { offset: 0, path: [index, 0] },
         kind: 'text',
         ...(normRoot !== undefined ? { root: normRoot } : {}),
       });
     },
-    { merge: false, origin: 'dom:padding-click' }
+    isTrailingEmptyPlainPara
+      ? { origin: 'dom:selection', save: false }
+      : { merge: false, origin: 'dom:padding-click' }
   );
   editor.api?.dom?.focus?.({ preventScroll: true });
   return true;

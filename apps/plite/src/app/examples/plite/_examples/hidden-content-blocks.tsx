@@ -340,7 +340,21 @@ const HiddenContentBlocksContent = () => {
           id="hidden-content-blocks-editor"
           placeholder="Write around hidden blocks..."
           ref={editableRef}
-          stages={[registryWidgetAdapter({ renderElement: Element })]}
+          domSpec={{
+            element: ({ type }) =>
+              type === 'paragraph' || type === 'tab-panel'
+                ? { className: 'relative', tag: 'div' }
+                : null,
+          }}
+          stages={[
+            registryWidgetAdapter({
+              components: {
+                'accordion-block': AccordionBlock,
+                'collapsible-block': CollapsibleBlock,
+                'tabs-block': TabsBlock,
+              },
+            }),
+          ]}
           spellCheck
         />
 
@@ -463,197 +477,178 @@ const hiddenContentBlocks = () =>
     },
   });
 
-const Element = ({
+const AccordionBlock = ({
+  attributes,
+  children,
+  slots,
+}: RenderElementProps) => {
+  const { accordionOpen, setAccordionOpen, copyPolicy, selectionPolicy } =
+    React.useContext(HiddenBlocksContext);
+  return (
+    <div {...attributes} style={{ position: 'relative' }}>
+      <Accordion
+        collapsible
+        onValueChange={(value) => {
+          setAccordionOpen(value === 'body');
+        }}
+        type="single"
+        value={accordionOpen ? 'body' : ''}
+      >
+        <AccordionItem value="body">
+          <div contentEditable={false}>
+            <AccordionTrigger
+              aria-label="Accordion body"
+              className="select-none"
+              contentEditable={false}
+              data-test-id="accordion-trigger"
+            >
+              <HiddenContentChromeLabel label="Accordion body" />
+            </AccordionTrigger>
+          </div>
+          <AccordionContent forceMount>
+            <slots.contentBoundary
+              copyPolicy={copyPolicy}
+              mounted={accordionOpen}
+              onMaterialize={() => {
+                setAccordionOpen(true);
+              }}
+              scope={{
+                from: 0,
+                to: React.Children.count(children) - 1,
+                type: 'children',
+              }}
+              selectionPolicy={selectionPolicy}
+            />
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
+    </div>
+  );
+};
+
+const CollapsibleBlock = ({
+  attributes,
+  children,
+  slots,
+}: RenderElementProps) => {
+  const { collapsibleOpen, setCollapsibleOpen, copyPolicy, selectionPolicy } =
+    React.useContext(HiddenBlocksContext);
+  return (
+    <div {...attributes} style={{ position: 'relative' }}>
+      <Collapsible onOpenChange={setCollapsibleOpen} open={collapsibleOpen}>
+        <div contentEditable={false}>
+          <CollapsibleTrigger asChild>
+            <Button
+              aria-label="Collapsible note"
+              className="my-2 select-none"
+              contentEditable={false}
+              data-test-id="collapsible-trigger"
+              variant="outline"
+            >
+              <HiddenContentChromeLabel label="Collapsible note" />
+            </Button>
+          </CollapsibleTrigger>
+        </div>
+        <CollapsibleContent forceMount>
+          <slots.contentBoundary
+            copyPolicy={copyPolicy}
+            mounted={collapsibleOpen}
+            onMaterialize={() => {
+              setCollapsibleOpen(true);
+            }}
+            scope={{
+              from: 0,
+              to: React.Children.count(children) - 1,
+              type: 'children',
+            }}
+            selectionPolicy={selectionPolicy}
+          />
+        </CollapsibleContent>
+      </Collapsible>
+    </div>
+  );
+};
+
+const TabsBlock = ({
   attributes,
   children,
   element,
   slots,
 }: RenderElementProps) => {
-  const {
-    accordionOpen,
-    activeTab,
-    collapsibleOpen,
-    setAccordionOpen,
-    setActiveTab,
-    setCollapsibleOpen,
-    copyPolicy,
-    selectionPolicy,
-  } = React.useContext(HiddenBlocksContext);
+  const { activeTab, setActiveTab, copyPolicy, selectionPolicy } =
+    React.useContext(HiddenBlocksContext);
   const childNodes = React.Children.toArray(children);
+  return (
+    <div {...attributes} style={{ position: 'relative' }}>
+      <Tabs
+        onValueChange={(value) => {
+          setActiveTab(value as HiddenBlocksState['activeTab']);
+        }}
+        value={activeTab}
+      >
+        <div contentEditable={false}>
+          <TabsList className="select-none" contentEditable={false}>
+            <TabsTrigger
+              aria-label="Overview"
+              className="select-none"
+              contentEditable={false}
+              data-test-id="tab-overview"
+              value="overview"
+            >
+              <HiddenContentChromeLabel label="Overview" />
+            </TabsTrigger>
+            <TabsTrigger
+              aria-label="Details"
+              className="select-none"
+              contentEditable={false}
+              data-test-id="tab-details"
+              value="details"
+            >
+              <HiddenContentChromeLabel label="Details" />
+            </TabsTrigger>
+          </TabsList>
+        </div>
+        {childNodes.map((child, index) => {
+          const childElement = element.children[index];
+          const tab =
+            NodeApi.isElement(childElement) && childElement.tab === 'details'
+              ? 'details'
+              : 'overview';
 
-  switch (element.type) {
-    case 'accordion-block': {
-      return (
-        <div {...attributes} style={{ position: 'relative' }}>
-          <Accordion
-            collapsible
-            onValueChange={(value) => {
-              setAccordionOpen(value === 'body');
-            }}
-            type="single"
-            value={accordionOpen ? 'body' : ''}
-          >
-            <AccordionItem value="body">
-              <div contentEditable={false}>
-                <AccordionTrigger
-                  aria-label="Accordion body"
-                  className="select-none"
-                  contentEditable={false}
-                  data-test-id="accordion-trigger"
-                >
-                  <HiddenContentChromeLabel label="Accordion body" />
-                </AccordionTrigger>
-              </div>
-              <AccordionContent forceMount>
+          return (
+            <TabsContent
+              className="data-[state=inactive]:hidden"
+              forceMount
+              key={tab}
+              value={tab}
+            >
+              {activeTab === tab ? (
+                child
+              ) : (
                 <slots.contentBoundary
                   copyPolicy={copyPolicy}
-                  mounted={accordionOpen}
-                  onMaterialize={() => {
-                    setAccordionOpen(true);
+                  mounted={false}
+                  onMaterialize={({
+                    rangeRole,
+                    reason,
+                  }: {
+                    readonly rangeRole?: 'anchor' | 'focus';
+                    readonly reason: 'input' | 'reveal' | 'selection';
+                  }) => {
+                    if (reason !== 'selection' || rangeRole === 'focus') {
+                      setActiveTab(tab);
+                    }
                   }}
-                  scope={{
-                    from: 0,
-                    to: childNodes.length - 1,
-                    type: 'children',
-                  }}
+                  scope={{ from: index, type: 'children' }}
                   selectionPolicy={selectionPolicy}
                 />
-              </AccordionContent>
-            </AccordionItem>
-          </Accordion>
-        </div>
-      );
-    }
-    case 'collapsible-block': {
-      return (
-        <div {...attributes} style={{ position: 'relative' }}>
-          <Collapsible onOpenChange={setCollapsibleOpen} open={collapsibleOpen}>
-            <div contentEditable={false}>
-              <CollapsibleTrigger asChild>
-                <Button
-                  aria-label="Collapsible note"
-                  className="my-2 select-none"
-                  contentEditable={false}
-                  data-test-id="collapsible-trigger"
-                  variant="outline"
-                >
-                  <HiddenContentChromeLabel label="Collapsible note" />
-                </Button>
-              </CollapsibleTrigger>
-            </div>
-            <CollapsibleContent forceMount>
-              <slots.contentBoundary
-                copyPolicy={copyPolicy}
-                mounted={collapsibleOpen}
-                onMaterialize={() => {
-                  setCollapsibleOpen(true);
-                }}
-                scope={{
-                  from: 0,
-                  to: childNodes.length - 1,
-                  type: 'children',
-                }}
-                selectionPolicy={selectionPolicy}
-              />
-            </CollapsibleContent>
-          </Collapsible>
-        </div>
-      );
-    }
-    case 'tabs-block': {
-      return (
-        <div {...attributes} style={{ position: 'relative' }}>
-          <Tabs
-            onValueChange={(value) => {
-              setActiveTab(value as HiddenBlocksState['activeTab']);
-            }}
-            value={activeTab}
-          >
-            <div contentEditable={false}>
-              <TabsList className="select-none" contentEditable={false}>
-                <TabsTrigger
-                  aria-label="Overview"
-                  className="select-none"
-                  contentEditable={false}
-                  data-test-id="tab-overview"
-                  value="overview"
-                >
-                  <HiddenContentChromeLabel label="Overview" />
-                </TabsTrigger>
-                <TabsTrigger
-                  aria-label="Details"
-                  className="select-none"
-                  contentEditable={false}
-                  data-test-id="tab-details"
-                  value="details"
-                >
-                  <HiddenContentChromeLabel label="Details" />
-                </TabsTrigger>
-              </TabsList>
-            </div>
-            {childNodes.map((child, index) => {
-              const childElement = element.children[index];
-              const tab =
-                NodeApi.isElement(childElement) &&
-                childElement.tab === 'details'
-                  ? 'details'
-                  : 'overview';
-
-              return (
-                <TabsContent
-                  className="data-[state=inactive]:hidden"
-                  forceMount
-                  key={tab}
-                  value={tab}
-                >
-                  {activeTab === tab ? (
-                    child
-                  ) : (
-                    <slots.contentBoundary
-                      copyPolicy={copyPolicy}
-                      mounted={false}
-                      onMaterialize={({
-                        rangeRole,
-                        reason,
-                      }: {
-                        readonly rangeRole?: 'anchor' | 'focus';
-                        readonly reason: 'input' | 'reveal' | 'selection';
-                      }) => {
-                        if (reason !== 'selection' || rangeRole === 'focus') {
-                          setActiveTab(tab);
-                        }
-                      }}
-                      scope={{ from: index, type: 'children' }}
-                      selectionPolicy={selectionPolicy}
-                    />
-                  )}
-                </TabsContent>
-              );
-            })}
-          </Tabs>
-        </div>
-      );
-    }
-    case 'tab-panel': {
-      return (
-        <div {...attributes} style={{ position: 'relative' }}>
-          {children}
-        </div>
-      );
-    }
-    default: {
-      return (
-        <div {...attributes} style={{ position: 'relative' }}>
-          {children}
-        </div>
-      );
-    }
-  }
+              )}
+            </TabsContent>
+          );
+        })}
+      </Tabs>
+    </div>
+  );
 };
-
-Element.domSpec = ({ element }: { element: ElementNode }) =>
-  element.type === 'paragraph'
-    ? { style: { position: 'relative' }, tag: 'div' }
-    : null;
 
 export default HiddenContentBlocksExample;

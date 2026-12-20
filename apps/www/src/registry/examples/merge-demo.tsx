@@ -4,6 +4,7 @@ import type { EditorDocumentValue, InitialValue, Value } from 'platejs';
 import {
   EditorContent,
   EditorRoot,
+  overlays,
   useCreateEditor,
   useEditor,
 } from 'platejs/react';
@@ -172,6 +173,7 @@ function MergeWorkspace({
       </div>
 
       <EditorContent
+        stages={[overlays()]}
         aria-label="Live document"
         className="min-h-28 rounded-md border p-3 text-sm outline-none"
       />

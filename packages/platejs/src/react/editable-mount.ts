@@ -40,11 +40,8 @@ import {
   EditorInspectorContext,
   EMPTY_STRUCTURAL_DECORATIONS,
   isFocusedSpacerIn,
-  getRenderElementDomSpecFn,
   isSingleEmptyDefaultBlock,
-  isValidReactComponent,
   normalizeRoot,
-  type PlateViewProps,
   resolveNodeSelectionFocusElement,
   subscribeSet,
   syncAttrs,
@@ -63,7 +60,6 @@ import {
   viewRangeDecorations,
 } from './plate-view-shared';
 import { adaptUnknownWidget } from './unknown-widget';
-import type { ResolvedViewProps } from './view-stages';
 import {
   restoreStaticHole,
   syncPortalMountSelection,
@@ -166,7 +162,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
     editor,
     props,
     setMountedEditable,
-    renderTick,
     bumpRender,
     handleRef,
     internalEditableRef,
@@ -207,12 +202,9 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
     onSemanticClick,
     placeholder,
     readOnly,
-    renderElement,
-    renderLeaf,
+    components,
     renderPlaceholder,
-    renderText,
     unknownWidget,
-    renderVoid,
     root,
     scrollContainer,
     spellCheck,
@@ -222,10 +214,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
   const highlightDecorations =
     typeof decorations === 'function' ? decorations : undefined;
 
-  const hasStaticRenderElement =
-    !domSpec?.element &&
-    (getRenderElementDomSpecFn(renderElement) !== null ||
-      registry?.canProbeRenderElementPurely(renderElement) === true);
   const hasRenderPlaceholder =
     typeof renderPlaceholder === 'function' ||
     (isString(placeholder) && placeholder.length > 0);
@@ -233,9 +221,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
     typeof renderPlaceholder === 'function' ? renderPlaceholder : undefined;
 
   const customMarks = registry?.hasReactMarks(editor.kit) ?? false;
-  const hasCustomLeafRenderer = Boolean(
-    customMarks || renderLeaf || renderText
-  );
   const presentationStore = useEditorPresentation();
   if (isNestedContentRoot && presentationStore) {
     bindEditorPresentation(editor, presentationStore);
@@ -371,10 +356,8 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       pending.clear();
       const mountedContainers = mountedPortalContainersRef.current;
       const hasUnknownWidget = Boolean(propsRef.current.unknownWidget);
-      const hasVoidWidget = Boolean(propsRef.current.renderVoid);
       const hasTableWidget =
-        registry &&
-        (liveWidgetMap.has('table') || Boolean(propsRef.current.renderElement));
+        registry && (liveWidgetMap.has('table') || liveWidgetMap.has('*'));
       for (const hole of holes.values()) {
         if (
           hasTableWidget &&
@@ -386,8 +369,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
           editor,
           hole,
           liveWidgetMap,
-          hasUnknownWidget,
-          hasVoidWidget
+          hasUnknownWidget
         );
         if (
           !isLazyWidget(cfg) &&
@@ -412,16 +394,34 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
     [editor]
   );
   const activeKit = editor.kit;
-  const hasNodeWrappers = useMemo(() => {
-    void activeKit;
-    void renderTick;
-    return registry?.hasAnyNodeWrappers(editor) ?? false;
-  }, [activeKit, editor, registry, renderTick]);
+  const compileWidgets = useCallback(
+    (
+      kit: CompiledKit,
+      options: Pick<typeof props, 'widgets' | 'components'>
+    ) => {
+      const map = compileWidgetMap(
+        kit,
+        registry,
+        options.widgets,
+        options.components
+      );
+      return {
+        kit,
+        map,
+        types: map.size ? new Set(map.keys()) : undefined,
+        hasNodeWrappers: registry?.hasAnyNodeWrappers(editor) ?? false,
+      };
+    },
+    [editor, registry]
+  );
+  const compiledWidgets = useMemo(
+    () => compileWidgets(activeKit, { widgets, components }),
+    [activeKit, widgets, components, compileWidgets]
+  );
+  const { map: widgetMap, hasNodeWrappers } = compiledWidgets;
+  const widgetMapRef = useRef(compiledWidgets);
   const needsRegistry = Boolean(
-    typeof renderElement === 'function' ||
-    typeof renderLeaf === 'function' ||
-    typeof renderText === 'function' ||
-    typeof renderVoid === 'function' ||
+    components ||
     typeof unknownWidget === 'function' ||
     (registry && activeKit.components?.size) ||
     hasNodeWrappers
@@ -436,14 +436,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
     [editor, registry, needsRegistry, root]
   );
 
-  const hasStaticRegistryComponent =
-    !domSpec?.element &&
-    registry?.hasPureStaticRegistryComponent(activeKit) === true;
-  const widgetMap = useMemo(
-    () => compileWidgetMap(activeKit, registry, widgets),
-    [activeKit, registry, widgets]
-  );
-  const widgetMapRef = useRef(widgetMap);
   const onPortalMountChange = useCallback(
     (container: HTMLElement, mounted: boolean) => {
       const el = internalEditableRef.current;
@@ -457,14 +449,14 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
           lastReadySyncedRef.current = {
             editor,
             map: portalStateRef.current.map,
-            widgetMap: widgetMapRef.current,
+            widgetMap: widgetMapRef.current.map,
           };
         } else if (el.getAttribute('data-editor-portals-ready') !== 'true') {
-          syncPortalReadyAttr(el, getCurrentHoles(), widgetMapRef.current);
+          syncPortalReadyAttr(el, getCurrentHoles(), widgetMapRef.current.map);
         }
       } else {
         if (!container.isConnected) return;
-        syncPortalReadyAttr(el, getCurrentHoles(), widgetMapRef.current);
+        syncPortalReadyAttr(el, getCurrentHoles(), widgetMapRef.current.map);
       }
       if (needsRegistryRef.current) {
         syncPortalMountSelection(
@@ -486,23 +478,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       pointerDownInEditableRef,
     ]
   );
-  const fallbackRenderElementWidget = useMemo(
-    () =>
-      registry && isValidReactComponent(renderElement)
-        ? registry.adaptRegistryComponent(
-            renderElement as React.ComponentType<any>,
-            true
-          )
-        : null,
-    [registry, renderElement]
-  );
-  const voidWidget = useMemo(
-    () =>
-      registry && typeof renderVoid === 'function'
-        ? registry.adaptVoidComponent(renderVoid, root)
-        : null,
-    [registry, renderVoid, root]
-  );
   const unknownElementWidget = useMemo(
     () =>
       typeof unknownWidget === 'function'
@@ -510,40 +485,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
         : null,
     [unknownWidget, root]
   );
-
-  const prevLeafRenderersRef = useRef<{
-    readonly renderElement: ResolvedViewProps['renderElement'];
-    readonly renderLeaf: ResolvedViewProps['renderLeaf'];
-    readonly renderText: ResolvedViewProps['renderText'];
-    readonly renderVoid: ResolvedViewProps['renderVoid'];
-  } | null>(null);
-  useLayoutEffect(() => {
-    const prev = prevLeafRenderersRef.current;
-    prevLeafRenderersRef.current = {
-      renderElement,
-      renderLeaf,
-      renderText,
-      renderVoid,
-    };
-    if (!prev) return;
-    if (
-      !isComposingRef.current &&
-      (prev.renderLeaf !== renderLeaf ||
-        prev.renderText !== renderText ||
-        prev.renderVoid !== renderVoid ||
-        (prev.renderElement !== renderElement && hasStaticRenderElement))
-    ) {
-      handleRef.current?.flush?.();
-    }
-  }, [
-    hasStaticRenderElement,
-    handleRef,
-    isComposingRef,
-    renderElement,
-    renderLeaf,
-    renderText,
-    renderVoid,
-  ]);
 
   const controls = EDITOR_INTERNALS.get(editor);
   const isViewEditor = Boolean(controls?.isView);
@@ -609,11 +550,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       bumpRender,
     ]
   );
-  const preRenderedHolesRef = useRef<{
-    editor: Editor | null;
-    holes: Map<NodeKey, WidgetHoleInfo>;
-    root: string | undefined;
-  }>({ editor: null, holes: new Map(), root: undefined });
   const preservedPageGapsRef = useRef<Map<string, string> | null>(null);
   const preservedActivityHolesRef = useRef<{
     editor: Editor | null;
@@ -625,7 +561,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
     portalStateRef.current = portalState;
     needsRegistryRef.current = needsRegistry;
     propsRef.current = props;
-    widgetMapRef.current = widgetMap;
+    widgetMapRef.current = compiledWidgets;
     sharedEditableRefRef.current = sharedEditableRef;
 
     compiledDecorationsRef.current = compiledDecorations;
@@ -644,13 +580,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
   });
 
   const buildInitialDomSpec = (): DOMSpec | undefined => {
-    if (
-      !domSpec &&
-      !hasCustomLeafRenderer &&
-      !hasMarkDecoSources &&
-      !hasStaticRenderElement &&
-      !hasStaticRegistryComponent
-    ) {
+    if (!domSpec && !customMarks && !hasMarkDecoSources) {
       return undefined;
     }
     const baseDeco = domSpec?.decorateTextLeaf;
@@ -658,12 +588,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       editor,
       root
     );
-    const composed = composePlateDomSpec(
-      editor,
-      hasStaticRenderElement || hasStaticRegistryComponent,
-      hasCustomLeafRenderer,
-      () => props
-    );
+    const composed = composePlateDomSpec(editor, customMarks, () => props);
     const decorateFn: DOMSpec['decorateTextLeaf'] = hasMarkDecoSources
       ? (leaf, path) =>
           mergeDecorateTextLeaf(
@@ -825,7 +750,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       const previousView = preservedActivityHolesRef.current;
       if (
         !hydrationKeys &&
-        !registry &&
         previousView.editor &&
         (previousView.editor !== editor || previousView.root !== root)
       ) {
@@ -843,28 +767,11 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       mountGenRef.current += 1;
       const mountGen = mountGenRef.current;
 
-      let cachedLiveKit: CompiledKit | null = null;
-      let cachedLiveWidgets: PlateViewProps['widgets'];
-      let cachedLiveMap: ReadonlyMap<
-        string,
-        BoundWidgetConfig<any>
-      > = new Map();
-      let cachedLiveTypes: ReadonlySet<string> | undefined;
-      let cachedHasLiveNodeWrappers = false;
-
       const getLiveWidgetMap = () => {
-        const curWidgets = propsRef.current.widgets;
-        if (cachedLiveKit === editor.kit && cachedLiveWidgets === curWidgets) {
-          return cachedLiveMap;
+        if (widgetMapRef.current.kit !== editor.kit) {
+          widgetMapRef.current = compileWidgets(editor.kit, propsRef.current);
         }
-        cachedLiveKit = editor.kit;
-        cachedLiveWidgets = curWidgets;
-        cachedLiveMap = compileWidgetMap(cachedLiveKit, registry, curWidgets);
-        cachedLiveTypes =
-          cachedLiveMap.size > 0 ? new Set(cachedLiveMap.keys()) : undefined;
-        cachedHasLiveNodeWrappers =
-          registry?.hasAnyNodeWrappers(editor) ?? false;
-        return cachedLiveMap;
+        return widgetMapRef.current.map;
       };
 
       const initialIoRoot = propsRef.current.scrollContainer ?? null;
@@ -888,32 +795,17 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
         for (const c of observedContainersRef.current) unobserveEl(c);
       };
 
-      const adoptPreRenderedHole = (hole: WidgetHoleInfo): WidgetHoleInfo => {
-        const tryAdopt = (bucket: {
-          editor: Editor | null;
-          holes: Map<NodeKey, WidgetHoleInfo>;
-          root: string | undefined;
-        }): boolean => {
-          if (
-            bucket.holes.size === 0 ||
-            bucket.editor !== editor ||
-            bucket.root !== root
-          ) {
-            return false;
-          }
-          const saved = bucket.holes.get(hole.key);
-          if (!saved) return false;
-          bucket.holes.delete(hole.key);
-          if (saved.container !== hole.container && hole.container.parentNode) {
-            hole.container.replaceWith(saved.container);
-            (hole as { container: HTMLElement }).container = saved.container;
-          }
-          clearedEagerContainersRef.current.add(saved.container);
-          return true;
-        };
-        if (!tryAdopt(preservedActivityHolesRef.current)) {
-          tryAdopt(preRenderedHolesRef.current);
+      const restoreHole = (hole: WidgetHoleInfo) => {
+        const bucket = preservedActivityHolesRef.current;
+        if (bucket.editor !== editor || bucket.root !== root) return hole;
+        const saved = bucket.holes.get(hole.key);
+        if (!saved) return hole;
+        bucket.holes.delete(hole.key);
+        if (saved.container !== hole.container && hole.container.parentNode) {
+          hole.container.replaceWith(saved.container);
+          (hole as { container: HTMLElement }).container = saved.container;
         }
+        clearedEagerContainersRef.current.add(saved.container);
         return hole;
       };
 
@@ -974,7 +866,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       let dirtyStructural = false;
       const dirtyUpdatedHoles: WidgetHoleInfo[] = [];
       const handleHole = (rawHole: WidgetHoleInfo, isUpdate = false) => {
-        const hole = adoptPreRenderedHole(rawHole);
+        const hole = restoreHole(rawHole);
         syncWidgetHostAttrs(hole, isUpdate);
         handledHoles.add(hole);
         const cfg = getLiveWidgetMap().get(hole.node.type);
@@ -1266,8 +1158,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
             );
       const liveDomSpecBase = composePlateDomSpec(
         editor,
-        hasStaticRenderElement || hasStaticRegistryComponent,
-        hasCustomLeafRenderer,
+        customMarks,
         () => propsRef.current
       );
       // Lazy getter keeps reconciler fast-lane active when no mark spans or
@@ -1366,12 +1257,11 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       const hasCustomRenderingState = () =>
         needsRegistryRef.current ||
         Boolean(propsRef.current.unknownWidget) ||
-        Boolean(propsRef.current.renderVoid) ||
         hasLivePlaceholderUi() ||
         compiledDecorationsRef.current.hasAny;
       const getLivePredOpts = (
         includePlaceholder = true,
-        wrapNode = cachedHasLiveNodeWrappers
+        wrapNode = widgetMapRef.current.hasNodeWrappers
       ) =>
         widgetOptions(
           propsRef.current,
@@ -1424,6 +1314,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
         placeholder: hasLivePlaceholderUi()
           ? undefined
           : propsRef.current.placeholder,
+        localReadOnly: propsRef.current.localReadOnly,
         readOnly: effectiveReadOnlyRef.current,
         root,
         get scrollContainer() {
@@ -1444,7 +1335,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
             dirtyStructural = true;
             activatedKeysRef.current.delete(key);
             clearedPendingRef.current.delete(key);
-            preRenderedHolesRef.current.holes.delete(key);
             setPortalState((prev) => {
               const c =
                 prev.activatedLru.get(key) ?? prev.map.get(key)?.container;
@@ -1558,7 +1448,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
               } else {
                 changed = true;
                 if (!handledHoles.has(v)) {
-                  adoptPreRenderedHole(v);
+                  restoreHole(v);
                   syncWidgetHostAttrs(v, false);
                   handledHoles.add(v);
                 }
@@ -1587,7 +1477,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
             getLiveWidgetMap();
             return isFastWidgetMode() ||
               !hasDynamicWidgetPreds(editor, getLivePredOpts(false))
-              ? cachedLiveTypes
+              ? widgetMapRef.current.types
               : undefined;
           },
         },
@@ -1610,13 +1500,9 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
         preservedPageGapsRef.current = null;
         overlays?.restorePageGaps(el, gaps);
       }
-      for (const bucket of [
-        preRenderedHolesRef.current,
-        preservedActivityHolesRef.current,
-      ]) {
-        if (bucket.editor === editor && bucket.root === root) {
-          bucket.holes.clear();
-        }
+      const bucket = preservedActivityHolesRef.current;
+      if (bucket.editor === editor && bucket.root === root) {
+        bucket.holes.clear();
       }
       // Register compositionend in bubble phase after mountEditor so dom/input.ts commits composition first
       addListener(el, 'compositionend', onDecoCompositionEnd);
@@ -1653,7 +1539,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
         isPagedVirtualized ||
         propsRef.current.viewport !== undefined ||
         hiddenBoundaryRegistry.entries.size > 0 ||
-        typeof propsRef.current.renderElement === 'function';
+        Boolean(propsRef.current.components);
 
       let boundaryRuntime: ReturnType<typeof unmountedCtrlGetter> = null;
       const ensureBoundary = () => {
@@ -1883,11 +1769,10 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       effectiveVirtualize,
       externalTextRuntime,
       frozenMarkup,
+      compileWidgets,
       getCurrentHoles,
-      hasCustomLeafRenderer,
+      customMarks,
       hasRuntimeDecorators,
-      hasStaticRegistryComponent,
-      hasStaticRenderElement,
       hiddenBoundaryRegistry,
       pagedWidgetPinsRef,
       isComposingRef,
@@ -1996,13 +1881,17 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
     spellCheck,
   ]);
 
-  const prevWidgetsRef = useRef(widgets);
+  const prevWidgetsRef = useRef({ widgets, components });
   useLayoutEffect(() => {
-    if (!shallowEqualWidgets(prevWidgetsRef.current, widgets)) {
-      prevWidgetsRef.current = widgets;
+    const prev = prevWidgetsRef.current;
+    if (
+      !shallowEqualWidgets(prev.widgets, widgets) ||
+      !shallowEqualWidgets(prev.components, components)
+    ) {
+      prevWidgetsRef.current = { widgets, components };
       handleRef.current?.flush?.();
     }
-  }, [widgets, handleRef]);
+  }, [widgets, components, handleRef]);
 
   return {
     editableRefCallback,
@@ -2025,12 +1914,8 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
     portalViewDispatcher,
     widgetMap,
     onPortalMountChange,
-    fallbackRenderElementWidget,
-    voidWidget,
     unknownElementWidget,
     effectiveReadOnly,
-    preRenderedHolesRef,
-    isClientMount,
     frozenMarkup,
   };
 }

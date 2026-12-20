@@ -736,6 +736,9 @@ importers:
       perfect-freehand:
         specifier: 1.2.0
         version: 1.2.0
+      unified:
+        specifier: ^11.0.5
+        version: 11.0.5
     devDependencies:
       '@babel/core':
         specifier: 7.29.0
@@ -824,9 +827,6 @@ importers:
       tabbable:
         specifier: ^6.2.0
         version: 6.4.0
-      unified:
-        specifier: ^11.0.5
-        version: 11.0.5
       unist-util-visit:
         specifier: 5.0.0
         version: 5.0.0

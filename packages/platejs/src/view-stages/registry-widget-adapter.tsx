@@ -36,6 +36,7 @@ import {
   subscribeRootFocus,
   TABLE_INLINE_CHILD_TYPES,
   TABLE_ROW_TYPES,
+  componentDomSpec,
 } from '../react/plate-view-shared';
 import { useLiveNodePath } from '../react/widget-subscriptions';
 import type { BoundWidgetConfig, WidgetComponentProps } from '../react/widgets';
@@ -48,7 +49,6 @@ import {
   isEditableFocusedElement,
   retainHiddenContentDOMDetach,
 } from './registry-content';
-import { isPureStaticRegistryComponent } from './registry-dom-spec';
 import { syncWidgetVoidHostEffect } from './registry-host';
 import { matchesWrapperDesc } from './registry-renderers';
 
@@ -277,9 +277,7 @@ export function mergeKitComponentsIntoWidgetMap(
     if (
       merged.has(type) ||
       !isValidReactComponent(rawComp) ||
-      typeof (rawComp as { readonly domSpec?: unknown }).domSpec ===
-        'function' ||
-      isPureStaticRegistryComponent(kit, type, rawComp)
+      componentDomSpec(rawComp)
     ) {
       continue;
     }
@@ -382,12 +380,8 @@ export function shouldSkipTableInlineChildHole(
 export {
   buildElementSpecFn,
   buildLeafSpecFn,
-  buildPreRenderedHoles,
-  canProbeRenderElementPurely,
   hasDynamicDomSpecRegistryComponent,
-  hasPureStaticRegistryComponent,
   isRegistryWidgetElement,
-  probeSsrExternalWidget,
 } from './registry-dom-spec';
 export { adaptVoidComponent } from './registry-renderers';
 export {
@@ -399,6 +393,5 @@ export { createPortalViewDispatcher } from '../react/widget-subscriptions';
 export { detachHiddenTableWrapper } from './registry-content';
 export { hasAnyNodeWrappers } from '../react/plate-view-shared';
 export { subscribeWrappers } from './registry-wrappers';
-export { renderViewMarkup } from '../react/server-markup';
 
 export { syncRegistryHost } from './registry-host';

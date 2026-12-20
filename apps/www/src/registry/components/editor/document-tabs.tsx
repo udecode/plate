@@ -68,6 +68,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { editorViewStages } from '@/registry/components/editor/editor';
 
 import {
   BaseDocumentTabMainPlugin,
@@ -1267,6 +1268,7 @@ export function DocumentTabsWorkspace({
           >
             {children ?? (
               <EditorContent
+                stages={editorViewStages}
                 className={cn(
                   'min-h-[480px] outline-none',
                   activeLayout === 'pageless' && 'mx-auto max-w-3xl'

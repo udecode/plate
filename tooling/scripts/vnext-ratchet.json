@@ -20,5 +20,6 @@
     "publicDom": 0,
     "publicReactPeer": 0
   },
-  "substrateLoc": 88000
+  "substrateLoc": 88000,
+  "fullSubstrateLoc": 101423
 }

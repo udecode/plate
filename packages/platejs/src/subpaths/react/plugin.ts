@@ -26,6 +26,7 @@ import type {
   RenderNodeWrapperDescriptor,
   WrapRootProps,
 } from './elements';
+import { ScopedEditorRoot } from './provider';
 import type { Editor, NodeComponent } from './types';
 
 /** Encode, decode, and match callbacks for serializing a React plugin in external formats. */
@@ -492,6 +493,7 @@ export function toReactPlugin(
   options?: any
 ): any {
   const runtime: ContentRuntime = {
+    Root: ScopedEditorRoot,
     registry: registryWidgetAdapter(),
     pointer: bindContentPointer,
   };
@@ -500,6 +502,16 @@ export function toReactPlugin(
     if (!configuredRuntimes.has(base)) configuredRuntimes.set(base, runtime);
     return base;
   }
+  return wrapReactHandle(base, runtime, options);
+}
+
+/** A non-rendering plugin can expose React configuration without a widget adapter. */
+export function wrapReactHandle<T extends AnyPluginHandle>(
+  base: T,
+  runtime?: ContentRuntime,
+  options?: any
+): ReactPluginHandle<T> {
+  const capabilities = runtime ? { [CONTENT_RUNTIME]: runtime } : {};
   const wrap = (inner: AnyPluginHandle, component?: unknown): any => {
     const configure = (next: any) =>
       Object.freeze({
@@ -510,13 +522,13 @@ export function toReactPlugin(
               ? (ctx: any) => ({ component, ...next(ctx) })
               : { component, ...next }
         ),
-        [CONTENT_RUNTIME]: runtime,
+        ...capabilities,
         base: inner,
       });
     return Object.freeze({
       ...inner,
       ...(component !== undefined ? configure({}) : {}),
-      [CONTENT_RUNTIME]: runtime,
+      ...capabilities,
       base: inner,
       configure,
       dependencies: inner.spec.dependencies ?? [],

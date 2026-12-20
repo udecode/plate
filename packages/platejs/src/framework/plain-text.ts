@@ -9,10 +9,12 @@ import {
   isElementNode,
   getPlainText,
 } from '../core';
+import { isObj, nonEmptyString } from '../core/plugin-utils';
 import type {
   PlainTextDocumentOptions,
   PlainTextSerializeResult,
 } from './editor-types';
+import { evaluateSchema } from './plugin-points';
 
 interface ResolvedPlainTextEncoder {
   readonly encode: (ctx: {
@@ -27,8 +29,18 @@ interface ResolvedPlainTextEncoder {
   readonly pluginState: unknown;
 }
 
-const isPlainTextRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+function record(value: unknown) {
+  return isObj(value) && !Array.isArray(value) ? value : undefined;
+}
+
+function evaluate(raw: unknown, context: object): unknown {
+  if (typeof raw !== 'function') return raw;
+  try {
+    return raw(context);
+  } catch {
+    return undefined;
+  }
+}
 
 function resolvePlainTextEncoders(
   editorSource: Editor | undefined,
@@ -38,118 +50,57 @@ function resolvePlainTextEncoders(
   const seen = new Set<unknown>();
   const defineFormats = <T>(formats: T): T => formats;
 
-  const resolveStateValue = (
-    raw: unknown,
-    opts: Record<string, unknown>
-  ): unknown => {
-    if (typeof raw === 'function') {
-      try {
-        return (raw as (ctx: Record<string, unknown>) => unknown)({
-          options: opts,
-        });
-      } catch {
-        return undefined;
-      }
-    }
-    return raw;
-  };
-
   const visit = (item: unknown, livePluginState?: unknown): void => {
     if (!item) return;
     if (Array.isArray(item)) {
       for (const child of item) visit(child);
       return;
     }
-    if (!isPlainTextRecord(item) || seen.has(item)) return;
+    if (!isObj(item) || seen.has(item)) return;
     seen.add(item);
+    const handle = record(item.handle) ?? item;
+    const spec = record(handle.spec) ?? handle;
+    const options = record(item.options) ?? {};
+    if (Array.isArray(spec.dependencies)) visit(spec.dependencies);
 
-    const handle = isPlainTextRecord(item.handle) ? item.handle : item;
-    const spec = isPlainTextRecord(handle.spec) ? handle.spec : handle;
-    const opts = isPlainTextRecord(item.options) ? item.options : {};
-    if (Array.isArray(spec.dependencies)) {
-      for (const dep of spec.dependencies) visit(dep);
-    }
-
-    const pluginKey =
-      typeof spec.key === 'string' && spec.key.length > 0
-        ? spec.key
-        : typeof handle.key === 'string' && handle.key.length > 0
-          ? handle.key
-          : typeof spec.name === 'string' && spec.name.length > 0
-            ? spec.name
-            : '';
-    if (!pluginKey) return;
-
-    const schemaRaw = opts.schema ?? spec.schema;
-    let schemaObj: Record<string, unknown> | null = null;
-    if (isPlainTextRecord(schemaRaw)) {
-      schemaObj = schemaRaw;
-    } else if (typeof schemaRaw === 'function') {
-      try {
-        const evaluated = (
-          schemaRaw as (ctx: Record<string, unknown>) => unknown
-        )({
-          plugins: {
-            blockContent: () => ({}),
-            inlineContent: () => ({}),
-          },
-          targetElementTypes: [],
-        });
-        if (isPlainTextRecord(evaluated)) schemaObj = evaluated;
-      } catch {
-        schemaObj = null;
-      }
-    }
-    const schemaElement =
-      schemaObj && isPlainTextRecord(schemaObj.element)
-        ? schemaObj.element
-        : null;
-    const nodeSpec = isPlainTextRecord(spec.node) ? spec.node : null;
+    const name =
+      nonEmptyString(spec.key) ??
+      nonEmptyString(handle.key) ??
+      nonEmptyString(spec.name);
+    if (!name) return;
+    const schema = record(evaluateSchema(options.schema ?? spec.schema));
     const nodeType =
-      typeof nodeSpec?.type === 'string' && nodeSpec.type.length > 0
-        ? nodeSpec.type
-        : typeof schemaElement?.type === 'string' &&
-            schemaElement.type.length > 0
-          ? schemaElement.type
-          : pluginKey;
+      nonEmptyString(record(spec.node)?.type) ??
+      nonEmptyString(record(schema?.element)?.type) ??
+      name;
 
-    const baseState = resolveStateValue(spec.initialState ?? spec.state, opts);
-    const optState = resolveStateValue(opts.initialState ?? opts.state, opts);
+    const base = evaluate(spec.initialState ?? spec.state, { options });
+    const override = evaluate(options.initialState ?? options.state, {
+      options,
+    });
+    const baseState = record(base);
+    const optState = record(override);
     const pluginState =
       livePluginState !== undefined
         ? livePluginState
-        : isPlainTextRecord(baseState) && isPlainTextRecord(optState)
+        : baseState && optState
           ? { ...baseState, ...optState }
-          : (optState ?? baseState);
+          : (override ?? base);
 
-    const resolveFormatsObj = (
-      raw: unknown
-    ): Record<string, unknown> | null => {
-      if (typeof raw === 'function') {
-        try {
-          const evaluated = (raw as (ctx: Record<string, unknown>) => unknown)({
-            defineFormats,
-            ...(editorSource ? { editor: editorSource } : {}),
-            name: pluginKey,
-            options: opts,
-            schema: { key: pluginKey, type: nodeType },
-          });
-          return isPlainTextRecord(evaluated) ? evaluated : null;
-        } catch {
-          return null;
-        }
-      }
-      return isPlainTextRecord(raw) ? raw : null;
-    };
-
-    const resolvedFormats =
-      resolveFormatsObj(opts.formats ?? spec.formats) ??
-      resolveFormatsObj(opts.codecs ?? spec.codecs);
-    const plainTextCodec =
-      resolvedFormats && isPlainTextRecord(resolvedFormats.plainText)
-        ? resolvedFormats.plainText
-        : null;
-    const encode = plainTextCodec?.encode;
+    const formats = (raw: unknown) =>
+      record(
+        evaluate(raw, {
+          defineFormats,
+          ...(editorSource ? { editor: editorSource } : {}),
+          name,
+          options,
+          schema: { key: name, type: nodeType },
+        })
+      );
+    const codecs =
+      formats(options.formats ?? spec.formats) ??
+      formats(options.codecs ?? spec.codecs);
+    const encode = record(codecs?.plainText)?.encode;
     if (typeof encode === 'function') {
       encoders.set(nodeType, {
         encode: encode as ResolvedPlainTextEncoder['encode'],
@@ -159,13 +110,7 @@ function resolvePlainTextEncoders(
   };
 
   if (editorSource) {
-    const pluginLookup = (
-      editorSource as {
-        readonly plugin?: (handle: unknown) => {
-          readonly store?: { readonly get?: () => unknown };
-        };
-      }
-    ).plugin;
+    const pluginLookup = editorSource.plugin;
     for (const entry of editorSource.kit.pluginsOrdered) {
       let liveState: unknown;
       try {
@@ -201,74 +146,6 @@ const PLAIN_TEXT_INLINE_TYPES = new Set([
   'tag',
 ]);
 
-function serializePlainTextNodes(
-  nodes: readonly Descendant[],
-  parent: ElementNode | null,
-  parentPath: Path,
-  docValue: DocumentValue,
-  editorSource: Editor | undefined,
-  encoders: ReadonlyMap<string, ResolvedPlainTextEncoder>,
-  seen: WeakSet<object>,
-  root = 'main'
-): string {
-  const hasInlineSibling = nodes.some(isTextNode);
-  let out = '';
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (isTextNode(node)) {
-      out += node.text;
-      continue;
-    }
-    if (!isElementNode(node) || seen.has(node)) continue;
-    seen.add(node);
-    const path = [...parentPath, i];
-    const isInlineEl =
-      hasInlineSibling || PLAIN_TEXT_INLINE_TYPES.has(node.type);
-    if (
-      !isInlineEl &&
-      parent !== null &&
-      i > 0 &&
-      out.length > 0 &&
-      !out.endsWith('\n')
-    ) {
-      out += '\n';
-    }
-    const encoder = encoders.get(node.type);
-    let encoded: unknown;
-    if (encoder) {
-      try {
-        encoded = encoder.encode({
-          document: docValue,
-          ...(editorSource ? { editor: editorSource } : {}),
-          node,
-          parent,
-          path,
-          pluginState: encoder.pluginState,
-          root,
-        });
-      } catch {
-        encoded = undefined;
-      }
-    }
-    if (typeof encoded === 'string') {
-      out += encoded;
-    } else {
-      out += serializePlainTextNodes(
-        node.children,
-        node,
-        path,
-        docValue,
-        editorSource,
-        encoders,
-        seen,
-        root
-      );
-    }
-    seen.delete(node);
-  }
-  return out;
-}
-
 /** Serializes an editor, document value, or node array into plain text with diagnostics. */
 export function serializePlainText(
   source: Editor | DocumentValue | readonly Descendant[],
@@ -299,17 +176,14 @@ export function serializePlainText(
   const list = docValue.children;
   const sep = options?.blockSeparator ?? '\n';
   const encoders = resolvePlainTextEncoders(editorSource, options?.plugins);
-  if (encoders.size === 0) {
-    return Object.freeze({
-      data: list.map((n) => getPlainText([n])).join(sep),
-      diagnostics: Object.freeze([]),
-    });
-  }
   const seen = new WeakSet<object>();
-  const parts = list.map((node, index) => {
+  function serialize(
+    node: Descendant,
+    parent: ElementNode | null,
+    path: Path
+  ): string {
     if (isTextNode(node)) return node.text;
-    if (!isElementNode(node)) return '';
-    const path: Path = [index];
+    if (!isElementNode(node) || seen.has(node)) return '';
     const encoder = encoders.get(node.type);
     if (encoder) {
       try {
@@ -317,7 +191,7 @@ export function serializePlainText(
           document: docValue,
           ...(editorSource ? { editor: editorSource } : {}),
           node,
-          parent: null,
+          parent,
           path,
           pluginState: encoder.pluginState,
           root: 'main',
@@ -328,19 +202,30 @@ export function serializePlainText(
       }
     }
     seen.add(node);
-    const text = serializePlainTextNodes(
-      node.children,
-      node,
-      path,
-      docValue,
-      editorSource,
-      encoders,
-      seen,
-      'main'
-    );
+    const inline = node.children.some(isTextNode);
+    let text = '';
+    for (const [index, child] of node.children.entries()) {
+      if (isTextNode(child)) {
+        text += child.text;
+        continue;
+      }
+      if (!isElementNode(child) || seen.has(child)) continue;
+      if (
+        !inline &&
+        !PLAIN_TEXT_INLINE_TYPES.has(child.type) &&
+        text &&
+        !text.endsWith('\n')
+      ) {
+        text += '\n';
+      }
+      text += serialize(child, node, [...path, index]);
+    }
     seen.delete(node);
     return text;
-  });
+  }
+  const parts = list.map((node, index) =>
+    encoders.size ? serialize(node, null, [index]) : getPlainText([node])
+  );
   return Object.freeze({
     data: parts.join(sep),
     diagnostics: Object.freeze([]),

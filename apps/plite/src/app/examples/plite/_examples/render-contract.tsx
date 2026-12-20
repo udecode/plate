@@ -12,6 +12,8 @@ import {
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { paragraphDOM } from './rich-text-dom';
+
 const LatePortal = ({ children }: { children: React.ReactNode }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
@@ -33,33 +35,17 @@ const LatePortal = ({ children }: { children: React.ReactNode }) => {
   );
 };
 
-const renderElement = ({
-  attributes,
-  children,
-  element,
-}: RenderElementProps) => {
-  if (element.type === 'late-portal') {
-    return (
-      <div {...attributes} className="rounded border border-dashed p-2">
-        <LatePortal>{children}</LatePortal>
-      </div>
-    );
-  }
+const PortalBlock = ({ attributes, children }: RenderElementProps) => (
+  <div {...attributes} className="rounded border border-dashed p-2">
+    <LatePortal>{children}</LatePortal>
+  </div>
+);
 
-  if (element.type === 'shell') {
-    return (
-      <div
-        {...attributes}
-        className="rounded border p-2"
-        contentEditable={false}
-      >
-        Shell without its children
-      </div>
-    );
-  }
-
-  return <p {...attributes}>{children}</p>;
-};
+const Shell = ({ attributes }: RenderElementProps) => (
+  <div {...attributes} className="rounded border p-2" contentEditable={false}>
+    Shell without its children
+  </div>
+);
 
 const paragraph = (text: string): ElementNode => ({
   type: 'paragraph',
@@ -109,7 +95,12 @@ const RenderContractExample = () => {
       <EditorContent
         aria-label="Render contract editor"
         className="rounded border p-3 outline-none"
-        stages={[registryWidgetAdapter({ renderElement })]}
+        domSpec={paragraphDOM}
+        stages={[
+          registryWidgetAdapter({
+            components: { 'late-portal': PortalBlock, shell: Shell },
+          }),
+        ]}
       />
     </EditorRoot>
   );

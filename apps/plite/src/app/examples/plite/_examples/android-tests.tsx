@@ -1,13 +1,7 @@
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import type { Value } from 'platejs';
 import { history } from 'platejs/history';
-import {
-  registryWidgetAdapter,
-  EditorContent,
-  type RenderLeafProps,
-  EditorRoot,
-  useCreateEditor,
-} from 'platejs/react';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Label } from '@/components/ui/label';
 import {
@@ -272,26 +266,9 @@ const TestCase = ({
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
-        placeholder="Enter some text…"
-        stages={[registryWidgetAdapter({ renderLeaf: Leaf })]}
-        spellCheck
-      />
+      <EditorContent placeholder="Enter some text…" spellCheck />
     </EditorRoot>
   );
-};
-
-const Leaf = ({
-  attributes,
-  children: initialChildren,
-  leaf,
-}: RenderLeafProps) => {
-  let children = initialChildren;
-  if (leaf.bold) {
-    children = <strong>{children}</strong>;
-  }
-
-  return <span {...attributes}>{children}</span>;
 };
 
 export default AndroidTestsExample;

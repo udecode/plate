@@ -149,6 +149,7 @@ export interface UnifiedRenderOptions {
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly kit?: CompiledKit;
   readonly readOnly?: boolean;
+  readonly externalTextLabels?: Readonly<Record<string, string>>;
   readonly renderWidgetStatic?: (
     element: ElementNode,
     childrenHtml: string
@@ -1130,10 +1131,13 @@ export function renderNodeToHtml(
         : `<${slotTag} data-widget-content="true"${contentEditableAttr}${slotStyle}>${childrenHtml}</${slotTag}>`
       : '';
     const rawWidgetStatic = options.renderWidgetStatic?.(el, childrenHtml);
+    const label = options.externalTextLabels?.[el.type];
     const widgetStaticHtml =
-      rawWidgetStatic !== undefined
-        ? sanitizeCustom(rawWidgetStatic, options)
-        : '';
+      typeof label === 'string'
+        ? `<span aria-label="${escapeHtmlAttr(label)}" contenteditable="false" data-editor-external-text="" data-editor-external-text-path="${path.join(',')}" data-foreign-surface="external-text" role="group" style="display:block"></span>`
+        : rawWidgetStatic !== undefined
+          ? sanitizeCustom(rawWidgetStatic, options)
+          : '';
     const portalEditableAttr = isVoid ? ' contenteditable="false"' : '';
     const widgetStaticAttr = widgetStaticHtml
       ? ' data-widget-static="true"'

@@ -54,6 +54,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { editorViewStages } from '@/registry/components/editor/editor';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 const urlChangeClassName = [
@@ -4706,6 +4707,7 @@ function SplitDiffView({
             >
               <EditorRoot editor={splitViews[pane]} readOnly>
                 <EditorContent
+                  stages={editorViewStages}
                   aria-label={`${label} document`}
                   className={cn(
                     'overflow-x-auto',
@@ -5886,6 +5888,7 @@ export function DocumentDiff({
               readOnly
             >
               <EditorContent
+                stages={editorViewStages}
                 aria-label="Document diff"
                 className={cn(
                   isFrameless

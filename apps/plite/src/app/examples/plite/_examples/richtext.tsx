@@ -26,7 +26,6 @@ import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   useCreateEditor,
@@ -39,7 +38,7 @@ import type { MouseEvent, PointerEvent } from 'react';
 import { Button, Icon, Toolbar } from './components';
 import { parseExampleHtml } from './parse-html';
 import { deserialize, isPlainTextClipboardHtml } from './paste-html-import';
-import { RichTextBlock } from './rich-text-dom';
+import { richTextBlock } from './rich-text-dom';
 
 const TEXT_MARK_TYPES = ['bold', 'italic', 'underline', 'code'] as const;
 type RichTextMark = (typeof TEXT_MARK_TYPES)[number];
@@ -220,7 +219,7 @@ const RichTextExample = () => {
           handleRichTextKeyDown(viewEditor, event)
         }
         placeholder="Enter some rich text…"
-        stages={[registryWidgetAdapter({ renderElement: RichTextBlock })]}
+        domSpec={{ element: richTextBlock }}
         spellCheck
       />
     </EditorRoot>

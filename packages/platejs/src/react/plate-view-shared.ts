@@ -84,7 +84,7 @@ export const EditorInspectorContext =
 /** Props configuring the mounted `PlateView` editable surface component. */
 export interface PlateViewProps extends Pick<
   MountOptions,
-  'toroidal' | 'highlights' | 'peerViews' | 'dragRuntime'
+  'localReadOnly' | 'toroidal' | 'highlights' | 'peerViews' | 'dragRuntime'
 > {
   readonly stages?: readonly PlateViewStage[];
   readonly attributes?: Readonly<Record<string, string | undefined>>;
@@ -252,10 +252,8 @@ export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
   };
 }
 
-export interface PlateViewRenderersContextValue extends Pick<
-  RegistryWidgetAdapterOptions,
-  'renderElement'
-> {
+export interface PlateViewRenderersContextValue extends RegistryWidgetAdapterOptions {
+  readonly domSpec?: PlateViewProps['domSpec'];
   readonly drivers?: Pick<
     PlateViewProps,
     'stages' | 'highlights' | 'peerViews' | 'toroidal' | 'dragRuntime'
@@ -394,38 +392,27 @@ export function isSingleEmptyDefaultBlock(
   root: string | undefined
 ): boolean {
   const children = editor.read.children(root);
-  let first = children.length === 1 ? children[0] : null;
-  while (
-    first &&
-    isElementNode(first) &&
-    first.children.length === 1 &&
-    isElementNode(first.children[0]) &&
-    !editor.kit.schema.isVoid(first.type) &&
-    !first.childRoots &&
-    !first.contentRoots &&
-    !first.childRoot
-  ) {
-    first = first.children[0];
-  }
-  if (!first || !isElementNode(first) || editor.kit.schema.isVoid(first.type)) {
-    return false;
-  }
-  const rec = first as Record<string, unknown>;
-  if (isString(rec.childRoot) && rec.childRoot) return false;
-  for (const field of ['childRoots', 'contentRoots'] as const) {
-    const map = rec[field];
+  if (children.length !== 1) return false;
+  let first = children[0];
+  while (isElementNode(first) && !editor.kit.schema.isVoid(first.type)) {
     if (
-      isObj(map) &&
-      !Array.isArray(map) &&
-      Object.values(map).some((v) => isString(v) && v)
+      first.childRoot ||
+      [first.childRoots, first.contentRoots].some(
+        (map) =>
+          isObj(map) && Object.values(map).some((key) => isString(key) && key)
+      )
     ) {
       return false;
     }
+    const items = first.children;
+    if (items.length !== 1 || !isElementNode(items[0])) {
+      return (
+        items.length > 0 && items.every((ch) => isTextNode(ch) && !ch.text)
+      );
+    }
+    first = items[0];
   }
-  return (
-    first.children.length > 0 &&
-    first.children.every((ch) => isTextNode(ch) && ch.text.length === 0)
-  );
+  return false;
 }
 
 export function isStaticSsrFallbackNode(node: ChildNode): boolean {
@@ -634,19 +621,17 @@ export const TABLE_INLINE_CHILD_TYPES =
     )
   );
 
-type RenderElementDomSpec = (ctx: {
+type ComponentDomSpec = (ctx: {
   readonly editor: Editor;
   readonly element: ElementNode;
   readonly path: Path;
 }) => DOMElementSpecHint | null | undefined;
 
-export function getRenderElementDomSpecFn(
-  renderElement: unknown
-): RenderElementDomSpec | null {
-  if (!isValidReactComponent(renderElement)) return null;
-  const component = renderElement as {
+export function componentDomSpec(raw: unknown): ComponentDomSpec | null {
+  if (!isValidReactComponent(raw)) return null;
+  const component = raw as {
     readonly $$typeof?: symbol;
-    readonly domSpec?: RenderElementDomSpec | null;
+    readonly domSpec?: ComponentDomSpec | null;
     readonly render?: unknown;
     readonly type?: unknown;
   };
@@ -654,10 +639,10 @@ export function getRenderElementDomSpecFn(
     return typeof component.domSpec === 'function' ? component.domSpec : null;
   }
   if (component.$$typeof === Symbol.for('react.memo')) {
-    return getRenderElementDomSpecFn(component.type);
+    return componentDomSpec(component.type);
   }
   if (component.$$typeof === Symbol.for('react.forward_ref')) {
-    return getRenderElementDomSpecFn(component.render);
+    return componentDomSpec(component.render);
   }
   return null;
 }

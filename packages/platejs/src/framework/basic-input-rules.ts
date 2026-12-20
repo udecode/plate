@@ -3,7 +3,6 @@ import {
   type Point,
   isElementNode,
   type TextNode,
-  type ElementNode,
   isTextNode,
   AuthoredPolicyPort,
   type Path,
@@ -11,6 +10,7 @@ import {
   type Descendant,
   type Transaction,
 } from '../core';
+import { optRoot, parentAndIndex } from '../core/tx-utils';
 import { sanitizeInterchangeUrl } from '../interchange/policy';
 import type {
   BaseInputRule,
@@ -19,6 +19,8 @@ import type {
 } from './editor-types';
 import {
   isInsideCodeBlock,
+  selectCaret,
+  escapeRegExpLiteral,
   hasVetoedInlineMark,
   makeInlineMarkRule,
   isInsideLink,
@@ -45,12 +47,10 @@ function canReplaceAt(editor: Editor, path: Path, root?: string) {
 
 function makeBlockPrefixRule(
   match: RegExp,
-  getProps: (m: RegExpMatchArray) => Readonly<Record<string, unknown>>,
-  extra?: { readonly on?: 'break' | 'paste' | 'space' }
+  getProps: (m: RegExpMatchArray) => Readonly<Record<string, unknown>>
 ): BaseInputRule {
   return {
     match,
-    ...(extra?.on ? { on: extra.on } : {}),
     run: (editor, m, point) => {
       if (isInsideCodeBlock(editor, point)) return false;
       const full = m[0];
@@ -74,85 +74,40 @@ function makeBlockPrefixRule(
       ) {
         return false;
       }
+      let applied = true;
       const committed = editor.tx((tx) => {
         tx.deleteText(point.path, start, full.length, point.root);
+        if (props.type === 'blockquote') {
+          applied = Boolean(
+            tx.nodes.wrap(
+              { children: [], type: 'blockquote' },
+              { at: blockPath, ...optRoot(point.root) }
+            )
+          );
+          if (applied) {
+            selectCaret(tx, {
+              offset: 0,
+              path: [...blockPath, 0, 0],
+              ...optRoot(point.root),
+            });
+          }
+          return;
+        }
         if (props.type === 'heading') {
           tx.plugin({ key: 'heading' }).setLevel(props.level, {
             at: blockPath,
             root: point.root,
           });
         } else tx.setNodeProps(blockPath, props, point.root);
-        const nextPoint: Point = {
+        selectCaret(tx, {
           offset: start,
           path: point.path,
-          ...(point.root !== undefined ? { root: point.root } : {}),
-        };
-        tx.setSelection({
-          anchor: nextPoint,
-          focus: nextPoint,
-          kind: 'text',
-          ...(point.root !== undefined ? { root: point.root } : {}),
+          ...optRoot(point.root),
         });
       });
-      return committed !== null;
+      return committed !== null && applied;
     },
   };
-}
-
-function insertInlineLinkInTx(
-  tx: import('../core').Transaction,
-  point: Point,
-  start: number,
-  deleteLen: number,
-  leafTextLen: number,
-  label: string,
-  safeUrl: string,
-  trailingPrefix = ''
-): { readonly afterIdx: number; readonly afterOffset: number } {
-  const parentPath = point.path.slice(0, -1);
-  const leafIdx = point.path.at(-1) ?? 0;
-  const hasTrailing = start + deleteLen < leafTextLen;
-  if (deleteLen > 0) {
-    tx.deleteText(point.path, start, deleteLen, point.root);
-  }
-  const linkNode: ElementNode = {
-    children: [{ text: label }],
-    type: 'link',
-    url: safeUrl,
-  };
-  const afterIdx = leafIdx + 2;
-  if (start === 0 && !hasTrailing) {
-    tx.insertNodes(
-      parentPath,
-      leafIdx + 1,
-      [linkNode, { text: trailingPrefix }],
-      point.root
-    );
-  } else if (hasTrailing && start > 0) {
-    tx.splitLeaf(point.path, start, point.root);
-    if (trailingPrefix.length > 0) {
-      tx.insertText(
-        [...parentPath, leafIdx + 1],
-        0,
-        trailingPrefix,
-        point.root
-      );
-    }
-    tx.insertNodes(parentPath, leafIdx + 1, [linkNode], point.root);
-  } else if (hasTrailing && start === 0) {
-    if (trailingPrefix.length > 0) {
-      tx.insertText(point.path, 0, trailingPrefix, point.root);
-    }
-    tx.insertNodes(parentPath, leafIdx, [{ text: '' }, linkNode], point.root);
-  } else {
-    tx.insertNodes(
-      parentPath,
-      leafIdx + 1,
-      [linkNode, { text: trailingPrefix }],
-      point.root
-    );
-  }
-  return { afterIdx, afterOffset: trailingPrefix.length };
 }
 
 function makeInlineLinkRule(): BaseInputRule {
@@ -216,12 +171,7 @@ function makeInlineLinkRule(): BaseInputRule {
             point.root
           );
           const next = { ...point, path: [...path, first + 2], offset: 0 };
-          tx.setSelection({
-            anchor: next,
-            focus: next,
-            kind: 'text',
-            root: point.root,
-          });
+          selectCaret(tx, next);
         }) !== null
       );
     },
@@ -355,46 +305,8 @@ export const HeadingRules =
 export const BlockquoteRules =
   /*#__PURE__*/
   Object.freeze({
-    markdown: (_opts?: Record<string, unknown>): BaseInputRule => ({
-      match: /^>\s$/,
-      run: (editor, m, point) => {
-        if (isInsideCodeBlock(editor, point)) return false;
-        const full = m[0];
-        if (!full || point.path.length < 2) return false;
-        const start = point.offset - full.length;
-        if (start < 0) return false;
-        const blockPath = point.path.slice(0, -1);
-        const block = editor.read.node(blockPath, point.root);
-        if (!block || !isElementNode(block)) return false;
-        if (!canReplaceAt(editor, blockPath, point.root)) return false;
-        let wrapped = false;
-        const committed = editor.tx((tx) => {
-          tx.deleteText(point.path, start, full.length, point.root);
-          wrapped = Boolean(
-            tx.nodes.wrap(
-              { children: [], type: 'blockquote' },
-              {
-                at: blockPath,
-                ...(point.root !== undefined ? { root: point.root } : {}),
-              }
-            )
-          );
-          if (!wrapped) return;
-          const nextPoint: Point = {
-            offset: 0,
-            path: [...blockPath, 0, 0],
-            ...(point.root !== undefined ? { root: point.root } : {}),
-          };
-          tx.setSelection({
-            anchor: nextPoint,
-            focus: nextPoint,
-            kind: 'text',
-            ...(point.root !== undefined ? { root: point.root } : {}),
-          });
-        });
-        return committed !== null && wrapped;
-      },
-    }),
+    markdown: (_opts?: Record<string, unknown>): BaseInputRule =>
+      makeBlockPrefixRule(/^>\s$/, () => ({ type: 'blockquote' })),
   });
 /** Markdown input rule builders converting divider tokens into horizontal rules. */
 export const HorizontalRuleRules =
@@ -408,8 +320,7 @@ export const HorizontalRuleRules =
         const full = m[0];
         if (!full || point.path.length < 2) return false;
         const blockPath = point.path.slice(0, -1);
-        const parentPath = blockPath.slice(0, -1);
-        const blockIdx = blockPath.at(-1) ?? 0;
+        const [parentPath, blockIdx] = parentAndIndex(blockPath);
         const fallback = (
           editor.kit.schemaConfig?.root as {
             default?: { type: string; properties?: { locked?: boolean } };
@@ -464,14 +375,11 @@ export const HorizontalRuleRules =
           const parent = parentPath.length
             ? tx.nodes.get(parentPath, point.root)?.[0]
             : undefined;
-          const rootSpec = editor.kit.schemaConfig?.root as
-            | { default?: { type: string } }
-            | undefined;
           const type =
             parent && isElementNode(parent)
               ? tx.schema.createDefaultChild(parent).type
               : (tx.schema.rootConstraint?.remainderDefault?.type ??
-                rootSpec?.default?.type);
+                fallback?.type);
           const following = tx.schema.create(type ?? 'paragraph');
           const nextIndex = blockIdx + (suggesting ? 2 : 1);
           tx.insertNodes(
@@ -486,13 +394,7 @@ export const HorizontalRuleRules =
             [...parentPath, nextIndex],
             point.root
           );
-          if (!nextPoint) return;
-          tx.setSelection({
-            anchor: nextPoint,
-            focus: nextPoint,
-            kind: 'text',
-            ...(point.root !== undefined ? { root: point.root } : {}),
-          });
+          if (nextPoint) selectCaret(tx, nextPoint, point.root);
         });
         return committed !== null;
       },
@@ -529,7 +431,7 @@ export const CodeBlockRules =
           ? (opts.normalizeLanguage as (lang: string) => string | undefined)
           : undefined;
       const fence = typeof opts?.fence === 'string' ? opts.fence : '```';
-      const escaped = fence.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escaped = escapeRegExpLiteral(fence);
       const pattern = new RegExp(`^${escaped}([a-z0-9_+#.-]*)$`, 'i');
       const matchFence = (value: string) => {
         const match = pattern.exec(value);
@@ -805,26 +707,24 @@ export const LinkRules =
           tail,
         }: NonNullable<ReturnType<typeof resolve>>
       ) => {
-        const { afterIdx, afterOffset } = insertInlineLinkInTx(
-          tx,
-          point,
-          start,
-          point.offset - start,
-          length,
-          label,
-          url,
-          tail
-        );
-        const next = {
+        const { path, offset, root } = point;
+        const [parent, index] = parentAndIndex(path);
+        const link = { children: [{ text: label }], type: 'link', url };
+        tx.deleteText(path, start, offset - start, root);
+        if (offset === length) {
+          tx.insertNodes(parent, index + 1, [link, { text: tail }], root);
+        } else if (start > 0) {
+          tx.splitLeaf(path, start, root);
+          if (tail) tx.insertText([...parent, index + 1], 0, tail, root);
+          tx.insertNodes(parent, index + 1, [link], root);
+        } else {
+          if (tail) tx.insertText(path, 0, tail, root);
+          tx.insertNodes(parent, index, [{ text: '' }, link], root);
+        }
+        selectCaret(tx, {
           ...point,
-          offset: afterOffset,
-          path: [...point.path.slice(0, -1), afterIdx],
-        };
-        tx.setSelection({
-          anchor: next,
-          focus: next,
-          kind: 'text',
-          root: point.root,
+          offset: tail.length,
+          path: [...parent, index + 2],
         });
       };
       return {

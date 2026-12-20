@@ -59,6 +59,7 @@ export interface WidgetHoleInfo {
 
 /** Lifecycle callbacks connecting the DOM reconciler to custom framework widget portals. */
 export interface WidgetHoleHooks {
+  readonly externalTextLabels?: Readonly<Record<string, string>>;
   readonly hasWidgetComponent?: (element: ElementNode) => boolean;
   readonly hasWidgets?: () => boolean;
   readonly isCleanTextOnlyWidget?: (element: ElementNode) => boolean;
@@ -268,6 +269,8 @@ export interface MountOptions {
     readonly event: MouseEvent;
   }) => void;
   readonly placeholder?: string;
+  /** Restrict input in this host while leaving programmatic writes to its source model available. */
+  readonly localReadOnly?: boolean;
   readonly readOnly?: boolean;
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;

@@ -54,9 +54,6 @@ import { findContentRuntime } from './content-runtime';
 import {
   EditorControllerContext,
   EditorControllerRootContext,
-  EditorUnknownElementContext,
-  EditorDecorationsContext,
-  EditorAuthoredContext,
   initialAreaOwner,
 } from './controller';
 import {
@@ -70,7 +67,6 @@ import {
   findScrollContainer,
   isDomElementEditorFocused,
   notifyDomRuntime,
-  UNITLESS_CSS,
 } from './dom-state';
 import type { RenderUnknownElementRenderer } from './elements';
 import { EditorLock } from './lock';
@@ -177,76 +173,54 @@ const PLATE_VIEW_KEYS = new Set(
 );
 
 /** Renders the contenteditable document surface bound to the active Plate editor. */
-export function EditorContent({
-  attributes,
-  autoComplete,
-  autoFocus,
-  autoFocusOnEditable,
-  decorations,
-  disableDefaultStyles,
-  disabled,
-  onBlur,
-  onCopy,
-  onCut,
-  onDOMBeforeInput,
-  onDragEnd,
-  onDragLeave,
-  onDragOver,
-  onDragStart,
-  onDrop,
-  onFocus,
-  onHistoryReplay,
-  onInput,
-  onInputCapture,
-  onKeyDown,
-  onKeyDownCapture,
-  onMounted,
-  onPaste,
-  onPointerSelectionEnd,
-  readOnly,
-  ref,
-  renderPlaceholder,
-  unknownWidget,
-  root,
-  scrollContainer,
-  stages,
-  style,
-  virtualize,
-  virtualized,
-  ...rest
-}: EditorContentProps): ReactElement {
+export function EditorContent(props: EditorContentProps): ReactElement {
+  const {
+    attributes,
+    autoComplete,
+    autoFocus,
+    autoFocusOnEditable,
+    decorations,
+    disableDefaultStyles,
+    disabled,
+    onHistoryReplay,
+    readOnly,
+    ref,
+    renderPlaceholder,
+    unknownWidget,
+    root,
+    scrollContainer,
+    stages,
+    style,
+    virtualize,
+    virtualized,
+    ...rest
+  } = props;
   const parentEditor = useCoreOptionalEditor();
   const presentationStore = useEditorPresentation();
   const controller = useContext(EditorControllerContext);
-  const controllerRootMeta = useContext(EditorControllerRootContext);
+  const rootContext = useContext(EditorControllerRootContext);
+  const controllerRootMeta = rootContext?.meta;
   const ctxReadOnly = useContext(EditorReadOnlyContext);
-  const ctxUnknownWidget = useContext(EditorUnknownElementContext);
-  const ctxDecorations = useContext(EditorDecorationsContext);
   const mountedElRef = useRef<HTMLDivElement | null>(null);
   const dragBridgeRef = useRef<DragBridge | null>(null);
   const standaloneEntryRef = useRef<EditorPresentationStandaloneEntry | null>(
     null
   );
   const [mountSeq, setMountSeq] = useState(0);
-  const authored = useContext(EditorAuthoredContext);
+  const authored = rootContext?.authored;
   const preview = authored?.preview;
   const intent = authored?.intent;
   const effectiveReadOnly = Boolean(
     disabled || (readOnly ?? controllerRootMeta?.readOnly ?? ctxReadOnly)
   );
-  const isPrimaryContent = controllerRootMeta?.isPrimary ?? true;
+  const isPrimaryContent =
+    controllerRootMeta?.isPrimary ?? rootContext?.primary ?? true;
   const isNestedContent = Boolean(controllerRootMeta?.nested);
   const parentViewRoot = parentEditor?.read?.view?.root?.();
   const normalizedParentRoot =
-    parentViewRoot === undefined || parentViewRoot === 'main'
-      ? undefined
-      : parentViewRoot;
-  const resolvedContentRoot =
-    root !== undefined
-      ? root === 'main'
-        ? undefined
-        : root
-      : normalizedParentRoot;
+    parentViewRoot === 'main' ? undefined : parentViewRoot;
+  const contentRoot = root ?? rootContext?.root ?? normalizedParentRoot;
+  const resolvedContentRoot = contentRoot === 'main' ? undefined : contentRoot;
   const source = controllerRootMeta?.source ?? parentEditor;
   const [hostGeneration, replaceHost] = React.useReducer(
     (n: number) => n + 1,
@@ -394,27 +368,7 @@ export function EditorContent({
       ? externalScrollElement
       : undefined);
 
-  const handlersRef = useLatestRef({
-    onBlur,
-    onCopy,
-    onCut,
-    onDOMBeforeInput,
-    onDragEnd,
-    onDragLeave,
-    onDragOver,
-    onDragStart,
-    onDrop,
-    onFocus,
-    onHistoryReplay,
-    onInput,
-    onInputCapture,
-    onKeyDown,
-    onKeyDownCapture,
-    onMounted,
-    onPaste,
-    onPasteResult: rest.onPasteResult,
-    onPointerSelectionEnd,
-  });
+  const handlersRef = useLatestRef(props);
 
   const { mergedAttributes, mergedStyle, viewProps } = useMemo(() => {
     const out: Record<string, string | undefined> = {};
@@ -486,11 +440,7 @@ export function EditorContent({
       }
       out[k === 'readOnly' ? 'aria-readonly' : k] = String(v);
     }
-    if (effectiveReadOnly) {
-      out['data-readonly'] = 'true';
-    } else {
-      out['data-readonly'] = undefined;
-    }
+    out['data-readonly'] = effectiveReadOnly ? 'true' : undefined;
     if (extraClass) {
       const baseClass = typeof vp.className === 'string' ? vp.className : '';
       vp.className = baseClass ? `${extraClass} ${baseClass}` : extraClass;
@@ -501,7 +451,7 @@ export function EditorContent({
         ? { ...baseStyle, ...extraStyle, ...style }
         : style;
     return {
-      mergedAttributes: Object.keys(out).length > 0 ? out : undefined,
+      mergedAttributes: out,
       mergedStyle: finalStyle,
       viewProps: vp,
     };
@@ -516,8 +466,8 @@ export function EditorContent({
   ]);
 
   const kit = useEditorKit(editor);
-  const runtime = controllerRootMeta ?? findContentRuntime(kit ?? undefined);
-  const pointer = runtime?.pointer;
+  const runtime = findContentRuntime(kit ?? undefined);
+  const pointer = controllerRootMeta?.pointer ?? runtime?.pointer;
   const bindEvents = useCallback(
     (el: HTMLDivElement) =>
       bindContentEvents({
@@ -621,19 +571,15 @@ export function EditorContent({
         NAV_MOUNTS.delete(prevDom);
       }
       if (handle && editor) NAV_MOUNTS.set(handle.dom, { editor, handle });
-      const normalizedContentRoot =
-        root === undefined || root === 'main' ? undefined : root;
-      const editorViewRoot = editor?.read?.view?.root?.();
+      const editorViewRoot = editor?.read.view.root();
       const normalizedEditorRoot =
-        editorViewRoot === undefined || editorViewRoot === 'main'
-          ? undefined
-          : editorViewRoot;
-      if (editor && normalizedContentRoot === normalizedEditorRoot) {
+        editorViewRoot === 'main' ? undefined : editorViewRoot;
+      if (editor && resolvedContentRoot === normalizedEditorRoot) {
         syncTargetRuntime(editor);
         if (
           parentEditor &&
           parentEditor !== editor &&
-          normalizedContentRoot === normalizedParentRoot
+          resolvedContentRoot === normalizedParentRoot
         ) {
           syncTargetRuntime(parentEditor);
         }
@@ -651,41 +597,11 @@ export function EditorContent({
       normalizedParentRoot,
       parentEditor,
       ref,
-      root,
+      resolvedContentRoot,
       scrollContainer,
       syncEvents,
     ]
   );
-
-  useEffect(() => {
-    const el = mountedElRef.current;
-    if (!el || !style) return;
-    for (const [prop, val] of Object.entries(style)) {
-      if (val !== undefined && val !== null) {
-        (el.style as unknown as Record<string, unknown>)[prop] =
-          typeof val === 'number' && !UNITLESS_CSS.has(prop)
-            ? `${val}px`
-            : String(val);
-      }
-    }
-  }, [mountSeq, style]);
-
-  useEffect(() => {
-    const el = mountedElRef.current;
-    if (!el) return;
-    if (
-      mergedAttributes &&
-      'aria-multiline' in mergedAttributes &&
-      mergedAttributes['aria-multiline'] === undefined
-    ) {
-      el.removeAttribute('aria-multiline');
-    }
-    if (effectiveReadOnly) {
-      el.setAttribute('data-readonly', 'true');
-    } else {
-      el.removeAttribute('data-readonly');
-    }
-  }, [effectiveReadOnly, mergedAttributes, mountSeq]);
 
   const resolvedAutoFocus = Boolean(
     autoFocus ?? (autoFocusOnEditable && !effectiveReadOnly)
@@ -771,14 +687,9 @@ export function EditorContent({
     }
     return editor.subscribeCommit((commit) => {
       const origin = commit.meta?.origin;
-      if (origin === 'history:undo') {
+      if (origin === 'history:undo' || origin === 'history:redo') {
         handlersRef.current.onHistoryReplay?.({
-          direction: 'undo',
-          result: { status: 'applied' },
-        });
-      } else if (origin === 'history:redo') {
-        handlersRef.current.onHistoryReplay?.({
-          direction: 'redo',
+          direction: origin === 'history:undo' ? 'undo' : 'redo',
           result: { status: 'applied' },
         });
       }
@@ -871,7 +782,7 @@ export function EditorContent({
     attributes: disabled
       ? { ...mergedAttributes, 'aria-disabled': 'true' }
       : mergedAttributes,
-    decorations: decorations ?? ctxDecorations,
+    decorations: decorations ?? rootContext?.decorations,
     disableDefaultStyles,
     estimatedBlockSize: virtualizedOpts?.estimatedBlockSize,
     onDragLeave: handleReactDragLeave,
@@ -879,17 +790,19 @@ export function EditorContent({
     onDrop: handleReactDrop,
     onMounted: handleMounted,
     overscan: virtualizedOpts?.overscan,
+    localReadOnly: Boolean(rootContext && !controllerRootMeta),
     readOnly: effectiveReadOnly,
     renderPlaceholder,
-    unknownWidget: unknownWidget ?? ctxUnknownWidget,
-    root,
+    unknownWidget: unknownWidget ?? rootContext?.unknownWidget,
+    root: contentRoot,
     stages: contentStages,
     scrollContainer: resolvedScrollContainer,
     style: mergedStyle,
     virtualize:
       virtualize ??
       (typeof virtualizedOpts?.threshold === 'number'
-        ? (editor?.read.blockCount(root) ?? 0) >= virtualizedOpts.threshold
+        ? (editor?.read.blockCount(contentRoot) ?? 0) >=
+          virtualizedOpts.threshold
         : Boolean(virtualized)),
   });
 

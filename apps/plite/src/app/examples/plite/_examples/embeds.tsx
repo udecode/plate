@@ -13,11 +13,8 @@ import React, { type ChangeEvent, useMemo } from 'react';
 
 import { Input } from '@/components/ui/input';
 
-import type {
-  CustomElement,
-  VideoElement as VideoElementType,
-} from './custom-types.d';
-import { RichTextBlock } from './rich-text-dom';
+import type { VideoElement as VideoElementType } from './custom-types.d';
+import { richTextBlock } from './rich-text-dom';
 
 const EmbedsExample = () => {
   const editor = useCreateEditor({
@@ -50,8 +47,12 @@ const EmbedsExample = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         placeholder="Enter some text..."
+        domSpec={{
+          element: (element) =>
+            element.type === 'video' ? null : richTextBlock(element),
+        }}
         stages={[
-          registryWidgetAdapter({ renderElement: RichTextBlock, renderVoid }),
+          registryWidgetAdapter({ components: { video: VideoElement } }),
         ]}
       />
     </EditorRoot>
@@ -63,20 +64,12 @@ const embed = () =>
     schema: { elements: { video: { void: 'block' } } },
   });
 
-const renderVoid = ({ element, slots }: RenderVoidProps<CustomElement>) => {
-  switch (element.type) {
-    case 'video': {
-      return <VideoElement element={element} slots={slots} />;
-    }
-    default: {
-      return null;
-    }
-  }
-};
-
 const allowedSchemes = new Set(['http:', 'https:']);
 
-const VideoElement = ({ element }: RenderVoidProps<VideoElementType>) => {
+const VideoElement = ({
+  attributes,
+  element,
+}: RenderVoidProps<VideoElementType>) => {
   const editor = useEditor();
   const { url } = element;
 
@@ -94,7 +87,7 @@ const VideoElement = ({ element }: RenderVoidProps<VideoElementType>) => {
   }, [url]);
 
   return (
-    <>
+    <div {...attributes}>
       <div className="editor-embeds-video-frame">
         <iframe
           className="editor-embeds-video-iframe"
@@ -116,7 +109,7 @@ const VideoElement = ({ element }: RenderVoidProps<VideoElementType>) => {
         }}
         url={url}
       />
-    </>
+    </div>
   );
 };
 

@@ -121,6 +121,12 @@ const waveAEntries = [
     code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { EditorContent, Plate } from './subpaths/react/index.ts'; export { createEditor, BaseParagraphPlugin, EditorContent, Plate };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
+  {
+    name: 'editorRootPeer',
+    budget: 'publicReactPeer',
+    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { EditorContent, EditorRoot } from './subpaths/react/index.ts'; export { createEditor, BaseParagraphPlugin, EditorContent, EditorRoot };`,
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+  },
   // Charge the same budgets to public barrels and the paragraph harness.
   {
     name: 'historyBarrel',
