@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.104
+
+### Patch Changes
+
+- [`4787367`](https://github.com/udecode/plate/commit/478736713e03279ca3da437712a37c98c5102350) by [@zbeyens](https://github.com/zbeyens) – Coalesce whitespace bridges and collapse low-overlap full rewrites in `diffWords` and `writeProposal` so tracked AI rewrites read as whole deleted and inserted runs instead of word-by-word interleaving.
+
+- [`74c506e`](https://github.com/udecode/plate/commit/74c506ef7ff6f418d26b655435984893feb754d5) by [@zbeyens](https://github.com/zbeyens) – Fix `ListNumberWriter` host ownership, `display: list-item` bulleted updates, `defaultLevelStyles` reactivity, and dynamic compound overflow padding; restore `BaseListPlugin.update.set` level validation, mixed-kind and id-less list splitting, kind-change `listLevels` clearing, and explicit default-style override preservation; cache `BaseIndentPlugin` list-family lookups per sibling array
+
 ## 54.0.0-beta.103
 
 ### Patch Changes
