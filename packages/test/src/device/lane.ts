@@ -146,11 +146,11 @@ const readDeviceRunState = (
   return state;
 };
 
-export type DeviceEditor = Pick<
+export type DeviceEditorHarness = Pick<
   BrowserEditorHarness,
   'assert' | 'get' | 'snapshot'
 > & {
-  childRoot: (key: string) => DeviceEditor;
+  childRoot: (key: string) => DeviceEditorHarness;
   rectAt: (point: SelectionPoint) => Promise<DeviceRectSnapshot | null>;
   selection: Pick<BrowserEditorHarness['selection'], 'get'>;
   touch: {
@@ -186,10 +186,10 @@ export type DeviceLane = {
     }>;
   }>;
   /** The page's editor root at `index`, in document order. */
-  editorAt: (index: number) => DeviceEditor;
+  editorAt: (index: number) => DeviceEditorHarness;
   editorCount: () => Promise<number>;
-  openExample: (example: string) => Promise<DeviceEditor>;
-  openWww: (path: string) => Promise<DeviceEditor>;
+  openExample: (example: string) => Promise<DeviceEditorHarness>;
+  openWww: (path: string) => Promise<DeviceEditorHarness>;
   knownFailure: <T>(failure: DeviceKnownFailure<T>) => Promise<void>;
   platform: DeviceRunState['platform'];
   read: {
@@ -341,7 +341,7 @@ export const createDeviceLane = ({
     await contentTouch(label, center, driver.screen.tap);
   };
 
-  const editorFor = (query: DeviceQuery, name = ''): DeviceEditor => {
+  const editorFor = (query: DeviceQuery, name = ''): DeviceEditorHarness => {
     const editorRoot = driver.page.find(query);
     const get = createEditorGet(editorRoot);
     const touchText = async (

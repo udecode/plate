@@ -16,6 +16,7 @@ import {
   type Step,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { resolveSelectionRoot } from '../core/selection-root';
 import { fromDOMPoint } from '../dom/input';
 import {
   collectDirectChildElements,
@@ -2802,6 +2803,17 @@ export function browserHandle(options: MountInspection): () => void {
       findPathByNodeKey(editor, nodeKey, editor.read.children(root), root),
     getProjectedNativeAffordanceMatrix: () =>
       getProjectedNativeAffordanceMatrix(),
+    getSelectionRoot: (): string | undefined => {
+      const sel = editor.read.selection();
+      if (!sel) return undefined;
+      const rawSelRoot =
+        sel.kind === 'multi-range'
+          ? resolveSelectionRoot(sel.ranges[0])
+          : resolveSelectionRoot(sel);
+      const selRoot = rawSelRoot === 'main' ? undefined : rawSelRoot;
+      const viewRoot = root === 'main' ? undefined : root;
+      return selRoot === viewRoot ? selRoot : undefined;
+    },
     getSelection: (): Range | null => {
       const sel = editor.read.selection();
       if (!sel) return null;

@@ -3,7 +3,7 @@
 export {
   type DeviceEditableDomSelection,
   type DeviceEditableDomSnapshot,
-  type DeviceEditor,
+  type DeviceEditorHarness,
   type DeviceFocusRegion,
   type DeviceFocusSnapshot,
   type DeviceKnownFailure,

@@ -16,32 +16,18 @@
   "plate/no-hookless-use-function": {},
   "plate/no-list-landing-copy": {},
   "plate/no-low-value-comments": {},
-  "plate/no-one-off-editor-type": {
-    "packages/test/src/device/lane.ts": ["export type DeviceEditor = Pick<"]
-  },
+  "plate/no-one-off-editor-type": {},
   "plate/no-only-or-unconditional-skip": {},
   "plate/no-parameters-typeof": {},
   "plate/no-plite-jsdoc": {},
   "plate/no-polling-loop-in-tests": {},
   "plate/no-raised-test-timeout": {},
-  "plate/no-raw-resize-observer": {
-    "apps/www/src/registry/components/editor/database-views.tsx": [
-      "const observer = new ResizeObserver(([entry]) => {"
-    ]
-  },
+  "plate/no-raw-resize-observer": {},
   "plate/no-relative-plite-source": {},
   "plate/no-resolved-point-equals": {},
   "plate/no-schema-placement-copy": {},
-  "plate/no-second-name": {
-    "packages/test/src/react/createPlateTestEditor.ts": [
-      "export type EditorTestRenderResult = RenderResult;"
-    ]
-  },
-  "plate/no-selection-root-copy": {
-    "packages/test/src/playwright/interaction-performance.ts": [
-      "root: selection?.anchor.root,"
-    ]
-  },
+  "plate/no-second-name": {},
+  "plate/no-selection-root-copy": {},
   "plate/no-snapshot": {},
   "plate/no-source-text-test": {},
   "plate/no-structural-mark-copy": {},

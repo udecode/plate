@@ -136,13 +136,9 @@ export function useElementWidth<T extends HTMLElement>() {
   useLayoutEffect(() => {
     if (!element) return undefined;
 
-    const observer = new ResizeObserver(([entry]) => {
+    return observeResize(element, (entry) => {
       setWidth(Math.round(entry.contentRect.width));
     });
-
-    observer.observe(element);
-
-    return () => observer.disconnect();
   }, [element]);
 
   return [setElement, width] as const;

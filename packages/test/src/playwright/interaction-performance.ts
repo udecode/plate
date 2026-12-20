@@ -72,6 +72,7 @@ export const measureTrustedTyping = async ({
               anchor: { offset: number; path: number[]; root?: string };
               focus: { offset: number; path: number[]; root?: string };
             } | null;
+            getSelectionRoot?(): string | undefined;
             getKernelTrace(): Array<{
               command: { kind?: string; text?: string } | null;
               eventFamily: string;
@@ -418,7 +419,7 @@ export const measureTrustedTyping = async ({
           keydown,
           offset,
           path: path ? [...path] : undefined,
-          root: selection?.anchor.root,
+          root: handle?.getSelectionRoot?.(),
           traceStartFrameId,
           trustedKey: keyboardEvent.isTrusted,
         };

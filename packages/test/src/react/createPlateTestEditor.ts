@@ -51,8 +51,6 @@ export type EditorTestActions = {
   undo: () => Promise<void>;
 };
 
-export type EditorTestRenderResult = RenderResult;
-
 export type ReactTestEditor<
   TPlugins extends readonly SharedPluginReference[] = readonly [],
   _TSchema extends EditorApplicationSchema | undefined = undefined,
@@ -125,11 +123,7 @@ export const createTestEditor = async <
   options: CreateEditorOptions<TPlugins, TSchema>,
   harnessOptions: EditorTestHarnessOptions = {}
 ): Promise<
-  [
-    ReactTestEditor<TPlugins, TSchema>,
-    EditorTestActions,
-    EditorTestRenderResult,
-  ]
+  [ReactTestEditor<TPlugins, TSchema>, EditorTestActions, RenderResult]
 > => {
   const { componentProps = {}, debug = false } = harnessOptions;
   const editor = createEditor(options) as unknown as ReactTestEditor<
@@ -287,9 +281,5 @@ export const createTestEditor = async <
       },
     },
     rendered,
-  ] as [
-    ReactTestEditor<TPlugins, TSchema>,
-    EditorTestActions,
-    EditorTestRenderResult,
-  ];
+  ] as [ReactTestEditor<TPlugins, TSchema>, EditorTestActions, RenderResult];
 };
