@@ -61,6 +61,7 @@
     "cli-verify-bootstrap",
     "cli-verify-manifest-outage-cache",
     "cli-verify-passthrough",
+    "cold-editor-input",
     "combobox-submenu-navigation-keys",
     "combobox-trigger-variants",
     "comment-multiblock-excerpt-separator",
