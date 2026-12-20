@@ -410,6 +410,7 @@ export const steps = [
       invariant:
         'Guarded mobile surfaces (/docs/ink, /blocks/ink-demo, /docs/examples/html-export, /docs/installation, /docs/markdown, /docs/pagination, /blocks/pagination-demo, /blocks/playground) keep zero horizontal page overflow, unclipped controls, readable previews, >= 24px export margins, upward visualViewport-safe keyboard menus, single-line Turn into items, and vertically isolated toolbar touch swipes at 390px/411px.',
       files: [
+        'apps/www/src/components/block-display.tsx',
         'apps/www/src/components/code-block-command.tsx',
         'apps/www/src/components/demo-hosts/pagination-host.tsx',
         'apps/www/src/components/ui/alert.tsx',

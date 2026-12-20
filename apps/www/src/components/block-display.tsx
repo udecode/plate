@@ -47,7 +47,7 @@ async function BlockDisplayContent({
     );
   }
 
-  const item = await getCachedRegistryItem(block.name);
+  const item = await getCachedRegistryItem(block.name, true);
 
   if (!item?.files) {
     return null;

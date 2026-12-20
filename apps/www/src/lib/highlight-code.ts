@@ -74,10 +74,13 @@ export async function highlightFiles(files?: RegistryItemFile[]) {
   return await Promise.all(
     files.map(async (file) => ({
       ...file,
-      highlightedContent: await highlightCode(
-        file.content ?? '',
-        getLanguageFromFilePath(file.path)
-      ),
+      highlightedContent:
+        typeof file.content === 'string'
+          ? await highlightCode(
+              file.content,
+              getLanguageFromFilePath(file.path)
+            )
+          : '',
     }))
   );
 }
