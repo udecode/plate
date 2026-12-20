@@ -2,6 +2,7 @@ import type { Editor } from '../core';
 import { inputStages as collectStages } from '../core/input-stages';
 import { getOrInit } from '../core/plugin-utils';
 import { isInsideNestedEditorRoot } from './input-helpers';
+import { historyKey } from './input/android';
 import { inputFeatures } from './input/features';
 import {
   getEventTargetElement,
@@ -119,13 +120,19 @@ function bindStages(
         if (target === editable && ev.target !== editable) {
           if (isInsideNestedEditorRoot(editable, ev.target)) return;
           if (input) {
-            const element = getEventTargetElement(ev.target);
+            const el = getEventTargetElement(ev.target);
+            const foreign = surfaces.contains(ev.target);
+            const nonEd =
+              event === 'keydown' &&
+              el &&
+              isInsideNonEditableDescendant(editable, el);
             if (
-              surfaces.contains(ev.target) ||
-              element?.closest('input,textarea,select,button') ||
-              (event === 'keydown' &&
-                element &&
-                isInsideNonEditableDescendant(editable, element))
+              (foreign && foreign.kind !== 'foreign-widget') ||
+              el?.closest('input,textarea,select') ||
+              ((foreign || el?.closest('button') || nonEd) &&
+                (event !== 'keydown' ||
+                  historyKey(ev as KeyboardEvent) === undefined ||
+                  (el as HTMLElement | null)?.isContentEditable))
             ) {
               return;
             }

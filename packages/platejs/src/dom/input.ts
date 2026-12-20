@@ -1568,21 +1568,30 @@ export function attachInputController(
   });
   const keydown = (raw: Event) => {
     const event = raw as KeyboardEvent;
-    if (isForeign(event.target)) return;
-    if (!lease.active && !event.defaultPrevented) claimCaret();
-    if (
-      runEditableKeyDownHandler(editable, event, editor, readOnly, lease.active)
-    ) {
-      return;
+    const foreign = isForeign(event.target);
+    if (!foreign) {
+      if (!lease.active && !event.defaultPrevented) claimCaret();
+      if (
+        runEditableKeyDownHandler(
+          editable,
+          event,
+          editor,
+          readOnly,
+          lease.active
+        )
+      ) {
+        return;
+      }
+      if (/^(Arrow|Home|End)/.test(event.key)) claims?.openKeyGesture();
+      if (android && event.key === 'Control') ctrl = true;
+      unidentified =
+        android && (event.ctrlKey || ctrl) && event.key === 'Unidentified';
     }
-    if (/^(Arrow|Home|End)/.test(event.key)) claims?.openKeyGesture();
-    if (android && event.key === 'Control') ctrl = true;
-    unidentified =
-      android && (event.ctrlKey || ctrl) && event.key === 'Unidentified';
     const redo = historyKey(event);
     if (
       !readOnly &&
       redo !== undefined &&
+      (!foreign || (!event.defaultPrevented && !lease.active)) &&
       (android || replayHistory(editor, redo))
     ) {
       // native-override: Android completes the command on keyup.
@@ -1590,6 +1599,7 @@ export function attachInputController(
       if (!android) sync();
       return;
     }
+    if (foreign) return;
     const lineKey =
       event.ctrlKey &&
       !event.metaKey &&
@@ -1907,42 +1917,55 @@ export function attachInputController(
   };
   const copy = (event: Event) => {
     const data = (event as ClipboardEvent).clipboardData;
+    const current = editor.read.selection();
     const sel = inputContext.getActiveSelection();
+    const nodeSel = current?.kind === 'node' && current.paths.length > 0;
     if (
-      !sel ||
       !data ||
-      isCollapsedSelection(sel) ||
       event.defaultPrevented ||
-      isForeign(event.target)
+      isForeign(event.target) ||
+      (!nodeSel && (!sel || isCollapsedSelection(sel)))
     ) {
       return;
     }
-    const [a, b] = orderedSelectionPoints(sel);
-    const parts: string[] = [];
-    const visit = (node: Descendant, path: Path) => {
-      if (isTextNode(node)) {
-        if (
-          comparePoints({ path, offset: node.text.length }, a) >= 0 &&
-          comparePoints({ path, offset: 0 }, b) <= 0
-        ) {
-          parts.push(
-            node.text.slice(
-              pathEquals(path, a.path) ? a.offset : 0,
-              pathEquals(path, b.path) ? b.offset : undefined
-            )
-          );
-        }
-      } else node.children.forEach((ch, i) => visit(ch, [...path, i]));
-    };
-    for (let i = a.path[0]; i <= b.path[0]; i++) {
-      if (i > a.path[0]) parts.push('\n');
-      const block = getBlock(i);
-      if (block) visit(block, [i]);
-    }
     // native-override: write the selected model range into the clipboard
     event.preventDefault();
-    data.setData('text/plain', parts.join(''));
-    if (event.type === 'cut' && !readOnly) edit(sel, '', 'clipboard:cut');
+    const clipboard = editor.api.dom?.clipboard;
+    if (clipboard?.writeSelection) {
+      clipboard.writeSelection(data);
+    } else if (sel) {
+      const [a, b] = orderedSelectionPoints(sel);
+      const parts: string[] = [];
+      const visit = (node: Descendant, path: Path) => {
+        if (isTextNode(node)) {
+          if (
+            comparePoints({ path, offset: node.text.length }, a) >= 0 &&
+            comparePoints({ path, offset: 0 }, b) <= 0
+          ) {
+            parts.push(
+              node.text.slice(
+                pathEquals(path, a.path) ? a.offset : 0,
+                pathEquals(path, b.path) ? b.offset : undefined
+              )
+            );
+          }
+        } else node.children.forEach((ch, i) => visit(ch, [...path, i]));
+      };
+      for (let i = a.path[0]; i <= b.path[0]; i++) {
+        if (i > a.path[0]) parts.push('\n');
+        const block = getBlock(i);
+        if (block) visit(block, [i]);
+      }
+      data.setData('text/plain', parts.join(''));
+    }
+    if (event.type === 'cut' && !readOnly) {
+      if (nodeSel) {
+        editor.tx((tx) => tx.nodes?.remove({ at: current }), {
+          origin: 'clipboard:cut',
+        });
+        sync();
+      } else if (sel) edit(sel, '', 'clipboard:cut');
+    }
   };
   const index = (ev: Event) =>
     ev.target instanceof Node

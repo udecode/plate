@@ -43,6 +43,15 @@ export function navigationPoint(
     if (key.altKey && key.shiftKey && key.key.startsWith('Arrow')) {
       return edge(editor.read.blockAt(p.path[0], root), [p.path[0]]);
     }
+    if (
+      !key.metaKey &&
+      !key.ctrlKey &&
+      !key.altKey &&
+      (key.key === 'ArrowDown' || key.key === 'ArrowUp')
+    ) {
+      const next = acrossInlineVoid(editor, p, forward, adjacent, root);
+      return next && next.path[0] !== p.path[0] ? next : null;
+    }
     return null;
   }
   if (key.metaKey) return null;
