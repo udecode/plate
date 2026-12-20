@@ -1,5 +1,15 @@
 # platejs
 
+## 54.0.0-beta.103
+
+### Patch Changes
+
+- [`606e148`](https://github.com/udecode/plate/commit/606e148dbfa0ffb93b94a8dd227e6672b96bc1d7) by [@zbeyens](https://github.com/zbeyens) – Fall back to plain text when Workspace AI block Markdown serialization throws on a malformed node.
+
+- [`5ca22b4`](https://github.com/udecode/plate/commit/5ca22b4d6f0b9a551a7433f68d7d12fd1b4cc4b4) by [@zbeyens](https://github.com/zbeyens) – Scope `SyncReactPlugin` remote selection decorations to their active root and affected blocks, and skip redundant full-document DOM refreshes for mark-only runtime decorators on mount and collapsed cursor updates.
+
+- [`7ccd96c`](https://github.com/udecode/plate/commit/7ccd96cd4c5565375d9c6c94b164f85bb8f8f496) by [@zbeyens](https://github.com/zbeyens) – Unify DOM clip-chain, Shadow DOM flat-tree, cross-realm observer pooling, and single-frame read caching across `platejs/react`, `platejs/sync/react`, `platejs/ai/react`, `platejs/pagination/react`, and `platejs/ink/react`
+
 ## 54.0.0-beta.102
 
 ### Patch Changes
