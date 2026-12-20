@@ -9,7 +9,7 @@ import {
   writeFileAtomic,
 } from '../shared/safe-path';
 import { loadProjectEnv } from '../shared/secure-fetch';
-import { createUnifiedDiff } from '../shared/unified-diff';
+import { createUnifiedDiff, mergeThreeWay } from '../shared/unified-diff';
 import {
   loadRegistryItem,
   readOptionalComponentsJson,
@@ -226,7 +226,13 @@ export async function syncRegistryItems(
     const localHash = localContent === null ? null : sha256Hex(localContent);
     const recordedBase = existingState?.files[entry.relPath];
     const baseHash = recordedBase?.sha256 ?? null;
-    const baseContent = baseHash ? await readOptionalText(baseAbs) : null;
+    const rawBaseContent = baseHash ? await readOptionalText(baseAbs) : null;
+    const baseContent =
+      rawBaseContent !== null &&
+      baseHash !== null &&
+      sha256Hex(rawBaseContent) === baseHash
+        ? rawBaseContent
+        : null;
 
     let status: UiSyncFileStatus;
     let diffText = '';
@@ -317,31 +323,57 @@ export async function syncRegistryItems(
           sha256: entry.upstreamHash,
         };
       } else {
-        status = 'review';
-        if (baseContent !== null) {
-          diffText = createUnifiedDiff(
-            entry.relPath,
-            baseContent,
-            entry.content
-          );
-        } else if (options.diff) {
-          diffText = createUnifiedDiff(
-            entry.relPath,
-            localContent ?? '',
-            entry.content
-          );
-        }
+        const merged =
+          baseContent !== null
+            ? mergeThreeWay(baseContent, localContent, entry.content)
+            : { ok: false as const };
 
-        upstreamPath = path.relative(cwd, upstreamAbs).replaceAll('\\', '/');
-        const hasPatch = baseContent !== null && diffText.length > 0;
-        if (hasPatch) {
-          patchPath = path.relative(cwd, patchAbs).replaceAll('\\', '/');
-        }
+        if (merged.ok) {
+          status = 'merged';
+          if (options.diff) {
+            diffText = createUnifiedDiff(
+              entry.relPath,
+              localContent,
+              merged.content
+            );
+          }
+          if (!dryRun) {
+            await writeFileAtomic(destAbs, merged.content);
+            await writeFileAtomic(baseAbs, entry.content);
+            await fs.rm(upstreamAbs, { force: true }).catch(() => undefined);
+            await fs.rm(patchAbs, { force: true }).catch(() => undefined);
+          }
+          nextFilesState[entry.relPath] = {
+            item: entry.itemSpecifier,
+            sha256: entry.upstreamHash,
+          };
+        } else {
+          status = 'review';
+          if (baseContent !== null) {
+            diffText = createUnifiedDiff(
+              entry.relPath,
+              baseContent,
+              entry.content
+            );
+          } else if (options.diff) {
+            diffText = createUnifiedDiff(
+              entry.relPath,
+              localContent ?? '',
+              entry.content
+            );
+          }
 
-        if (!dryRun) {
-          await writeFileAtomic(upstreamAbs, entry.content);
+          upstreamPath = path.relative(cwd, upstreamAbs).replaceAll('\\', '/');
+          const hasPatch = baseContent !== null && diffText.length > 0;
           if (hasPatch) {
-            await writeFileAtomic(patchAbs, diffText);
+            patchPath = path.relative(cwd, patchAbs).replaceAll('\\', '/');
+          }
+
+          if (!dryRun) {
+            await writeFileAtomic(upstreamAbs, entry.content);
+            if (hasPatch) {
+              await writeFileAtomic(patchAbs, diffText);
+            }
           }
         }
       }
@@ -359,7 +391,10 @@ export async function syncRegistryItems(
 
   const changed = reports.some(
     (r) =>
-      r.status === 'added' || r.status === 'updated' || r.status === 'review'
+      r.status === 'added' ||
+      r.status === 'merged' ||
+      r.status === 'updated' ||
+      r.status === 'review'
   );
   const hasReviews = reports.some((r) => r.status === 'review');
 

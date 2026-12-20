@@ -392,6 +392,7 @@ export function registerSkillsCommand(program: Command): void {
     .option('--skills <names>', 'Comma-separated subset of skill names to sync')
     .option('--check', 'Exit nonzero when installed skills are missing or out of date')
     .option('--dry-run', 'Show planned skill updates without writing files')
+    .option('--json', 'Output machine-readable JSON')
     .option('--cwd <path>', 'Working directory', process.cwd())
     .action(
       async (
@@ -400,6 +401,7 @@ export function registerSkillsCommand(program: Command): void {
           cwd: string;
           dir: string;
           dryRun?: boolean;
+          json?: boolean;
           registry: string;
           skills?: string;
           tokenEnv?: string;
@@ -415,19 +417,23 @@ export function registerSkillsCommand(program: Command): void {
           tokenEnv: options.tokenEnv,
         });
 
-        const verb = options.check
-          ? 'Checked'
-          : options.dryRun
-            ? 'Would sync'
-            : 'Synced';
+        if (options.json) {
+          process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        } else {
+          const verb = options.check
+            ? 'Checked'
+            : options.dryRun
+              ? 'Would sync'
+              : 'Synced';
 
-        process.stdout.write(
-          `${verb} ${result.skills.length} skill${result.skills.length === 1 ? '' : 's'} (${result.source})\n`
-        );
-        for (const skill of result.skills) {
           process.stdout.write(
-            `  ${skill.status.padEnd(9)} ${skill.name}@${skill.version} (${skill.filesCount} files)\n`
+            `${verb} ${result.skills.length} skill${result.skills.length === 1 ? '' : 's'} (${result.source})\n`
           );
+          for (const skill of result.skills) {
+            process.stdout.write(
+              `  ${skill.status.padEnd(9)} ${skill.name}@${skill.version} (${skill.filesCount} files)\n`
+            );
+          }
         }
 
         if (options.check && result.changed) {

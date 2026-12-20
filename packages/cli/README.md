@@ -57,14 +57,14 @@ Flags: `--dry`, `--print`, `--force`, `-y, --yes`, `--no-install`, `--no-package
 
 ### `plate sync [items...]`
 
-Three-way sync copied shadcn Plate UI registry files while keeping local edits, writing review patches when upstream and local changes overlap.
+Three-way sync copied shadcn Plate UI registry files while keeping local edits, auto-merging disjoint changes and writing review patches when upstream and local changes overlap.
 
 ```bash
 npx @platejs/cli sync @plate/callout
 npx @platejs/cli sync --diff --check
 ```
 
-Flags: `--registry <url>`, `--registry-dir <path>`, `--style <name>`, `--token-env <name>`, `--dir <path>`, `--state-file <path>`, `--review-dir <path>`, `--diff`, `--accept`, `--check`, `--dry-run`, `--cwd <path>`.
+Flags: `--registry <url>`, `--registry-dir <path>`, `--style <name>`, `--token-env <name>`, `--dir <path>`, `--state-file <path>`, `--review-dir <path>`, `--diff`, `--accept`, `--check`, `--dry-run`, `--json`, `--cwd <path>`.
 
 ### `plate skills sync`
 
@@ -74,7 +74,7 @@ Download and SHA-256 verify signed `SkillBundleV1` coding-agent skill bundles in
 npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
 ```
 
-Flags: `--registry <url>` (required), `--token-env <name>`, `--dir <path>`, `--skills <names>`, `--check`, `--dry-run`, `--cwd <path>`.
+Flags: `--registry <url>` (required), `--token-env <name>`, `--dir <path>`, `--skills <names>`, `--check`, `--dry-run`, `--json`, `--cwd <path>`.
 
 ### `plate deps [package-specifier] [target-version]`
 

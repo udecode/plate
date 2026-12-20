@@ -16,6 +16,7 @@ import {
   PenLineIcon,
   PlusIcon,
   RotateCcwIcon,
+  SquareIcon,
   TableIcon,
   Trash2Icon,
   UnplugIcon,
@@ -134,6 +135,38 @@ type OfflineReplyInput = {
 };
 
 type AgentReply = { text: string; traceSummary?: string };
+
+async function fetchStarterReply(
+  apiEndpoint: string,
+  threadId: string,
+  request: StarterChatTurnRequest,
+  headers: Record<string, string> | undefined,
+  signal: AbortSignal
+): Promise<AgentReply | null> {
+  try {
+    const response = await fetch(
+      `${apiEndpoint}/threads/${encodeURIComponent(threadId)}/chat`,
+      {
+        body: JSON.stringify(request),
+        headers: { 'content-type': 'application/json', ...headers },
+        method: 'POST',
+        signal,
+      }
+    );
+    if (signal.aborted) return null;
+    const data: unknown = response.ok ? await response.json() : null;
+    if (signal.aborted) return null;
+
+    return (
+      readReply(data) ?? {
+        text: `The agent endpoint answered ${response.status}. Check the server logs.`,
+      }
+    );
+  } catch {
+    if (signal.aborted) return null;
+    return { text: 'The agent endpoint is unreachable. Try again.' };
+  }
+}
 
 const RUN_MS = 1100;
 const STEER_READ_MS = 450;
@@ -1183,7 +1216,11 @@ export function AgentStarterWorkspace({
   const [notice, setNotice] = React.useState<string | null>(null);
   const [docEpoch, setDocEpoch] = React.useState(0);
   const timersRef = React.useRef(new Set<ReturnType<typeof setTimeout>>());
-  const abortRef = React.useRef<AbortController | null>(null);
+  const controllersRef = React.useRef(new Set<AbortController>());
+  const activeRunRef = React.useRef<{
+    cancel: () => void;
+    runId: string;
+  } | null>(null);
   const seqRef = React.useRef(0);
   const promptRef = React.useRef<PromptEditorHandle>(null);
   const messagesRef = React.useRef<HTMLDivElement>(null);
@@ -1210,10 +1247,12 @@ export function AgentStarterWorkspace({
 
   React.useEffect(() => {
     const timers = timersRef.current;
+    const controllers = controllersRef.current;
 
     return () => {
       for (const timer of timers) clearTimeout(timer);
-      abortRef.current?.abort();
+      for (const controller of controllers) controller.abort();
+      controllers.clear();
     };
   }, []);
 
@@ -1284,34 +1323,71 @@ export function AgentStarterWorkspace({
   const requestReply = async (
     threadId: string,
     request: StarterChatTurnRequest,
-    offline: () => AgentReply
-  ): Promise<AgentReply> => {
+    offline: () => AgentReply,
+    runId?: string
+  ): Promise<AgentReply | null> => {
     if (!apiEndpoint) {
       return new Promise((resolve) => {
-        after(RUN_MS, () => resolve(offline()));
+        let settled = false;
+        const timer = setTimeout(() => {
+          timersRef.current.delete(timer);
+          if (settled) return;
+          settled = true;
+          if (runId && activeRunRef.current?.runId === runId) {
+            activeRunRef.current = null;
+          }
+          try {
+            resolve(offline());
+          } catch {
+            resolve({ text: 'The offline reply failed. Try again.' });
+          }
+        }, RUN_MS);
+        timersRef.current.add(timer);
+        if (runId) {
+          activeRunRef.current = {
+            cancel: () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              timersRef.current.delete(timer);
+              activeRunRef.current = null;
+              resolve(null);
+            },
+            runId,
+          };
+        }
       });
     }
-    abortRef.current = new AbortController();
-    try {
-      const response = await fetch(
-        `${apiEndpoint}/threads/${encodeURIComponent(threadId)}/chat`,
-        {
-          body: JSON.stringify(request),
-          headers: { 'content-type': 'application/json', ...headers },
-          method: 'POST',
-          signal: abortRef.current.signal,
-        }
-      );
-      const data: unknown = response.ok ? await response.json() : null;
-
-      return (
-        readReply(data) ?? {
-          text: `The agent endpoint answered ${response.status}. Check the server logs.`,
-        }
-      );
-    } catch {
-      return { text: 'The agent endpoint is unreachable. Try again.' };
+    const controller = new AbortController();
+    controllersRef.current.add(controller);
+    if (runId) {
+      activeRunRef.current = {
+        cancel: () => {
+          controller.abort();
+          activeRunRef.current = null;
+        },
+        runId,
+      };
     }
+    const reply = await fetchStarterReply(
+      apiEndpoint,
+      threadId,
+      request,
+      headers,
+      controller.signal
+    );
+    controllersRef.current.delete(controller);
+    if (runId && activeRunRef.current?.runId === runId) {
+      activeRunRef.current = null;
+    }
+    return reply;
+  };
+
+  const stopRun = () => {
+    const active = activeRunRef.current;
+    if (!active) return;
+    dispatchQueue({ runId: active.runId, type: 'stop-reached-run' });
+    active.cancel();
   };
 
   const dispatchQueue = (action: PromptQueueAction) => {
@@ -1410,9 +1486,19 @@ export function AgentStarterWorkspace({
           refIds,
           skillIds,
           text: item.message,
-        })
+        }),
+      runId
     );
 
+    if (reply === null) {
+      const effect = dispatchQueue({ runId, type: 'run-ended' });
+      if (!effect) {
+        setNotice('Stopped the current run.');
+      }
+      return;
+    }
+
+    setNotice(null);
     appendMessage(runThread.id, {
       createdAtMs: clockNow(),
       id: nextId('reply'),
@@ -1481,10 +1567,16 @@ export function AgentStarterWorkspace({
       })
     );
 
+    if (!reply) return;
+
+    const targetModelId =
+      stateRef.current.threads.find((entry) => entry.id === threadId)
+        ?.modelId ?? thread.modelId;
+
     appendMessage(threadId, {
       createdAtMs: clockNow(),
       id: nextId('reply'),
-      modelId: thread.modelId,
+      modelId: targetModelId,
       role: 'assistant',
       text: reply.text,
       ...(reply.traceSummary ? { traceSummary: reply.traceSummary } : {}),
@@ -1865,8 +1957,19 @@ export function AgentStarterWorkspace({
                         <MarkerIcon>
                           <Loader2Icon className="animate-spin" />
                         </MarkerIcon>
-                        <MarkerContent>
-                          {model?.label ?? 'Agent'} is working…
+                        <MarkerContent className="flex items-center gap-2">
+                          <span>{model?.label ?? 'Agent'} is working…</span>
+                          <Button
+                            className="h-6 gap-1 px-2 text-xs"
+                            data-slot="agent-starter-stop"
+                            size="sm"
+                            type="button"
+                            variant="ghost"
+                            onClick={stopRun}
+                          >
+                            <SquareIcon className="size-2.5 fill-current" />
+                            Stop
+                          </Button>
                         </MarkerContent>
                       </Marker>
                     ) : null}

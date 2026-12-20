@@ -46,16 +46,20 @@ export function registerSyncCommand(program: Command): void {
       'Directory for upstream review patches',
       DEFAULT_REVIEW_DIR
     )
-    .option('--diff', 'Print unified diffs for updated and review files')
+    .option(
+      '--diff',
+      'Print unified diffs for updated, merged, and review files'
+    )
     .option(
       '--accept',
       'Advance the recorded upstream base hash on review files after merging manually'
     )
     .option(
       '--check',
-      'Exit nonzero when any file needs adding, updating, or review'
+      'Exit nonzero when any file needs adding, updating, merging, or review'
     )
     .option('--dry-run', 'Show planned changes without writing files')
+    .option('--json', 'Output machine-readable JSON')
     .option('--cwd <path>', 'Working directory', process.cwd())
     .action(
       async (
@@ -67,6 +71,7 @@ export function registerSyncCommand(program: Command): void {
           diff?: boolean;
           dir?: string;
           dryRun?: boolean;
+          json?: boolean;
           registry?: string;
           registryDir?: string;
           reviewDir: string;
@@ -91,33 +96,37 @@ export function registerSyncCommand(program: Command): void {
           tokenEnv: options.tokenEnv,
         });
 
-        const verb = options.check
-          ? 'Checked'
-          : options.dryRun
-            ? 'Would sync'
-            : 'Synced';
+        if (options.json) {
+          process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        } else {
+          const verb = options.check
+            ? 'Checked'
+            : options.dryRun
+              ? 'Would sync'
+              : 'Synced';
 
-        process.stdout.write(
-          `${verb} ${result.files.length} file${result.files.length === 1 ? '' : 's'} from ${result.items.length} item${result.items.length === 1 ? '' : 's'}\n`
-        );
-
-        for (const file of result.files) {
-          const extra =
-            file.status === 'review'
-              ? ` (review: ${file.patchPath ?? file.upstreamPath})`
-              : '';
           process.stdout.write(
-            `  ${file.status.padEnd(9)} ${file.path}${extra}\n`
+            `${verb} ${result.files.length} file${result.files.length === 1 ? '' : 's'} from ${result.items.length} item${result.items.length === 1 ? '' : 's'}\n`
           );
-          if (options.diff && file.diff) {
-            process.stdout.write(`${file.diff}\n`);
+
+          for (const file of result.files) {
+            const extra =
+              file.status === 'review'
+                ? ` (review: ${file.patchPath ?? file.upstreamPath})`
+                : '';
+            process.stdout.write(
+              `  ${file.status.padEnd(9)} ${file.path}${extra}\n`
+            );
+            if (options.diff && file.diff) {
+              process.stdout.write(`${file.diff}\n`);
+            }
           }
-        }
 
-        if (result.registryDependencies.length > 0) {
-          process.stdout.write(
-            `\nRegistry dependencies (install via shadcn if missing): ${result.registryDependencies.join(', ')}\n`
-          );
+          if (result.registryDependencies.length > 0) {
+            process.stdout.write(
+              `\nRegistry dependencies (install via shadcn if missing): ${result.registryDependencies.join(', ')}\n`
+            );
+          }
         }
 
         if (options.check && result.changed) {

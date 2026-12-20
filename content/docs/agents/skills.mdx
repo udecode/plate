@@ -32,7 +32,7 @@ When syncing a skill bundle from an endpoint that requires a Bearer token, use `
 npx @platejs/cli@beta skills sync --registry <bundle-url> --token-env <ENV_VAR>
 ```
 
-`plate skills sync` verifies per-file SHA-256 digests before writing into `.agents/skills/`, records ownership in `.agents/skills/.plate-skills-lock.json`, and supports `--skills <a,b>`, `--check`, and `--dry-run`.
+`plate skills sync` verifies per-file SHA-256 digests before writing into `.agents/skills/`, records ownership in `.agents/skills/.plate-skills-lock.json`, and supports `--skills <a,b>`, `--check`, `--dry-run`, and `--json`.
 
 ## Sync copied registry UI (`plate sync`)
 
@@ -42,7 +42,7 @@ Update copied shadcn registry components while preserving your local styling edi
 npx @platejs/cli@beta sync @plate/callout
 ```
 
-`plate sync` resolves aliases from `components.json` and `tsconfig.json`, hashes the exact transformed output in `.plate-ui-sync/last-sync.json`, auto-updates untouched files, and writes upstream-only unified diffs under `.plate-ui-sync/review/` whenever a file has local edits (never overwriting un-baselined files on first run). After merging a reviewed change manually, run `npx @platejs/cli@beta sync --accept` to advance the recorded base and clear accepted review files, or run `npx @platejs/cli@beta sync --check` in CI to detect drift.
+`plate sync` resolves aliases from `components.json` and `tsconfig.json`, hashes the exact transformed output in `.plate-ui-sync/last-sync.json`, auto-updates untouched files, auto-merges disjoint local and upstream edits when a recorded base exists, and writes upstream-only unified diffs under `.plate-ui-sync/review/` whenever edits overlap or a file is un-baselined on first run. Pass `--json` for structured output, run `npx @platejs/cli@beta sync --accept` after resolving a conflict manually to advance the recorded base, or run `npx @platejs/cli@beta sync --check` in CI to detect drift.
 
 ## What the skill covers
 

@@ -75,6 +75,7 @@ export type UiSyncStateV1 = z.infer<typeof UiSyncStateV1Schema>;
 
 export type UiSyncFileStatus =
   | 'added'
+  | 'merged'
   | 'review'
   | 'synced'
   | 'unchanged'

@@ -3,9 +3,6 @@
     "apps/www/src/registry/components/editor/agent-chat.tsx": [
       "const rawInput = isRecord(toolCall.input) ? toolCall.input : {};"
     ],
-    "apps/www/src/registry/components/editor/agent-starter.tsx": [
-      "const data: unknown = response.ok ? await response.json() : null;"
-    ],
     "apps/www/src/registry/components/editor/ai-block.tsx": ["try {"],
     "apps/www/src/registry/components/editor/block-menu.tsx": [
       "...state.leafItems.map((item) => item.label)",
