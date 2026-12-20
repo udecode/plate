@@ -236,6 +236,7 @@ const COPY = {
       earlyPreview: '早期预览',
       eyebrow: formatAnnualPrice('pro', 'cn'),
       packs: (count: number) => `${count} 个模块包`,
+      showPacks: '展开模块名',
       prerequisites: {
         heading: '技术栈前提与买方所有权',
         items: [
@@ -428,6 +429,7 @@ const COPY = {
       earlyPreview: 'Early preview',
       eyebrow: formatAnnualPrice('pro', 'en'),
       packs: (count: number) => `${count} packs`,
+      showPacks: 'Show pack names',
       prerequisites: {
         heading: 'Stack prerequisites & ownership',
         items: [
@@ -688,6 +690,18 @@ export function ProDeliverables({
                   </li>
                 ))}
               </ul>
+              <details className="mt-2 md:hidden">
+                <summary className="cursor-pointer py-1 font-mono text-xs font-medium text-foreground select-none">
+                  {t.showPacks}
+                </summary>
+                <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs leading-relaxed text-muted-foreground">
+                  {bucket.slices.map((slice) => (
+                    <li key={slice} className="whitespace-nowrap">
+                      {slice}
+                    </li>
+                  ))}
+                </ul>
+              </details>
             </li>
           ))}
         </ul>

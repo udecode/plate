@@ -36,6 +36,8 @@ const COPY = {
       '无需销售电话或定制合同。填写采购单号（PO）与税号即可按标准点击条款申请 $4,990/年预付年度发票；款项清算到账后开通权限。如需 Net-30 账期、定制 MSA/DPA 或 OEM 授权，请联系 Enterprise。',
     emailSubmit: '生成邮件发送发票 / PO 申请',
     heading: 'Business 预付年度发票与采购单（PO）',
+    mailtoOpened: (po: string, email: string) =>
+      `已尝试打开邮件草稿（PO ${po} → ${email}）。如果浏览器未自动唤起邮件客户端，请点击下方「复制申请内容」并发送至 ${email}。`,
     peppolNote:
       '检测到比利时企业 VAT 税号：UDECODE SRL 支持比利时 B2B 结构化电子发票（Peppol）。',
     poNumber: '采购单号（PO）',
@@ -65,6 +67,8 @@ const COPY = {
       'Skip sales calls and redlines. Request a prepaid $4,990/yr Business invoice with your PO number and VAT ID under standard click-through Terms. Access provisions strictly on cleared payment. Net-30 credit terms, custom MSA/DPA, and OEM stay in Enterprise.',
     emailSubmit: 'Open pre-filled Invoice & PO email',
     heading: 'Prepaid annual invoice & Purchase Order (PO)',
+    mailtoOpened: (po: string, email: string) =>
+      `Opened email draft for PO ${po} to ${email}. Using webmail with no local mail app? Click "Copy request" below and send it to ${email}.`,
     peppolNote:
       'Belgian VAT detected: UDECODE SRL issues domestic Belgian B2B invoices in Peppol structured e-invoicing format.',
     poNumber: 'Purchase Order (PO) number',
@@ -100,8 +104,15 @@ export function BusinessInvoicePoSection({
   const [vatId, setVatId] = React.useState('');
   const [acceptTerms, setAcceptTerms] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [mailtoSentPo, setMailtoSentPo] = React.useState<string | null>(null);
   const [referenceCode, setReferenceCode] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
+
+  const clearFeedback = () => {
+    if (error) setError(null);
+    if (mailtoSentPo) setMailtoSentPo(null);
+    if (referenceCode) setReferenceCode(null);
+  };
 
   const stripeLive = PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
   const showPeppolNote = isBelgianVat(vatId);
@@ -155,6 +166,7 @@ export function BusinessInvoicePoSection({
     if (!validate()) return;
 
     if (!stripeLive) {
+      setMailtoSentPo(poNumber.trim());
       window.location.href = mailtoHref;
       return;
     }
@@ -227,7 +239,10 @@ export function BusinessInvoicePoSection({
             placeholder={t.companyLegalNamePlaceholder}
             required
             value={companyLegalName}
-            onChange={(e) => setCompanyLegalName(e.target.value)}
+            onChange={(e) => {
+              clearFeedback();
+              setCompanyLegalName(e.target.value);
+            }}
           />
         </div>
         <div className="space-y-1.5">
@@ -240,7 +255,10 @@ export function BusinessInvoicePoSection({
             required
             type="email"
             value={billingEmail}
-            onChange={(e) => setBillingEmail(e.target.value)}
+            onChange={(e) => {
+              clearFeedback();
+              setBillingEmail(e.target.value);
+            }}
           />
         </div>
         <div className="space-y-1.5">
@@ -252,7 +270,10 @@ export function BusinessInvoicePoSection({
             placeholder={t.poNumberPlaceholder}
             required
             value={poNumber}
-            onChange={(e) => setPoNumber(e.target.value)}
+            onChange={(e) => {
+              clearFeedback();
+              setPoNumber(e.target.value);
+            }}
           />
         </div>
         <div className="space-y-1.5">
@@ -263,7 +284,10 @@ export function BusinessInvoicePoSection({
             id="po-vat-id"
             placeholder={t.vatIdPlaceholder}
             value={vatId}
-            onChange={(e) => setVatId(e.target.value)}
+            onChange={(e) => {
+              clearFeedback();
+              setVatId(e.target.value);
+            }}
           />
         </div>
 
@@ -278,7 +302,10 @@ export function BusinessInvoicePoSection({
             checked={acceptTerms}
             className="mt-0.5 size-4 shrink-0 rounded border-input"
             type="checkbox"
-            onChange={(e) => setAcceptTerms(e.target.checked)}
+            onChange={(e) => {
+              clearFeedback();
+              setAcceptTerms(e.target.checked);
+            }}
           />
           <span>{t.acceptTerms}</span>
         </label>
@@ -289,6 +316,15 @@ export function BusinessInvoicePoSection({
             role="alert"
           >
             {error}
+          </p>
+        )}
+
+        {mailtoSentPo && (
+          <p
+            className="rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 sm:col-span-2 dark:text-emerald-300"
+            role="status"
+          >
+            {t.mailtoOpened(mailtoSentPo, PLATE_SALES_EMAIL)}
           </p>
         )}
 

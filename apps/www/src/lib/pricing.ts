@@ -474,13 +474,6 @@ export const DOCS_TIERS = [
 export const DOCS_TIER_SCOPE =
   '1 org, unlimited internal developers and own apps · Keep installed code · platejs@54 beta';
 
-export const PRO_SLICE_GROUPS = (
-  ['workspace', 'collaboration', 'governance', 'publishing'] as const
-).map((category) => ({
-  category,
-  slices: PRO_SLICES.filter((slice) => slice.category === category),
-}));
-
 export type ProOutcomeBucketId = 'agents' | 'collab' | 'publishing';
 
 export const PRO_OUTCOME_BUCKETS: ReadonlyArray<{

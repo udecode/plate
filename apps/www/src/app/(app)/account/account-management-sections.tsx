@@ -62,6 +62,89 @@ function StatusDot({ active, label }: { active: boolean; label: string }) {
   );
 }
 
+function InlineRevokeConfirm({
+  armed,
+  cancelLabel,
+  confirmLabel,
+  disabled,
+  onArm,
+  onCancel,
+  onConfirm,
+  revokeLabel,
+}: {
+  armed: boolean;
+  cancelLabel: string;
+  confirmLabel: string;
+  disabled: boolean;
+  onArm: () => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+  revokeLabel: string;
+}) {
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const revokeRef = React.useRef<HTMLButtonElement>(null);
+  const returnFocusRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (armed) {
+      cancelRef.current?.focus();
+    } else if (returnFocusRef.current) {
+      returnFocusRef.current = false;
+      revokeRef.current?.focus();
+    }
+  }, [armed]);
+
+  const handleCancel = () => {
+    returnFocusRef.current = true;
+    onCancel();
+  };
+
+  return (
+    <div className="ml-auto flex shrink-0 items-center gap-1">
+      {armed ? (
+        <>
+          <Button
+            disabled={disabled}
+            onClick={onConfirm}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') handleCancel();
+            }}
+            size="sm"
+            type="button"
+            variant="destructive"
+          >
+            {confirmLabel}
+          </Button>
+          <Button
+            ref={cancelRef}
+            onClick={handleCancel}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') handleCancel();
+            }}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            {cancelLabel}
+          </Button>
+        </>
+      ) : (
+        <Button
+          ref={revokeRef}
+          disabled={disabled}
+          onClick={onArm}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <Trash2Icon />
+          {revokeLabel}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function Tile({
   children,
   label,
@@ -454,6 +537,7 @@ export function AccountApiKeysSection({
 }) {
   const t = COPY[locale];
   const { entitlement } = account;
+  const [armedKeyId, setArmedKeyId] = React.useState<string | null>(null);
 
   return (
     <section className="rounded-xl border bg-card p-5" id="keys">
@@ -527,8 +611,11 @@ export function AccountApiKeysSection({
           <li className="p-4 text-sm text-muted-foreground">{t.noKeys}</li>
         ) : (
           account.apiKeys.map((key) => (
-            <li key={key.id} className="flex items-center gap-2 py-2 pr-2 pl-3">
-              <div className="min-w-0 flex-1">
+            <li
+              key={key.id}
+              className="flex flex-wrap items-center gap-2 py-2 pr-2 pl-3"
+            >
+              <div className="min-w-0 flex-1 basis-48">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium">{key.name}</span>
                   <code className="font-mono text-xs text-muted-foreground">
@@ -548,18 +635,21 @@ export function AccountApiKeysSection({
                     : t.neverUsed}
                 </p>
               </div>
-              <Button
+              <InlineRevokeConfirm
+                armed={armedKeyId === key.id}
+                cancelLabel={t.cancel}
+                confirmLabel={t.confirmRevoke}
                 disabled={
                   revokingKeyId === key.id || key.id.startsWith('pending:')
                 }
-                onClick={() => onRevokeKey(key.id)}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                <Trash2Icon />
-                {t.revoke}
-              </Button>
+                onArm={() => setArmedKeyId(key.id)}
+                onCancel={() => setArmedKeyId(null)}
+                onConfirm={() => {
+                  setArmedKeyId(null);
+                  onRevokeKey(key.id);
+                }}
+                revokeLabel={t.revoke}
+              />
             </li>
           ))
         )}
@@ -594,6 +684,9 @@ export function AccountOrgSeatsSection({
   const t = COPY[locale];
   const { entitlement } = account;
   const githubUsername = account.user.githubUsername ?? null;
+  const [armedLicenseId, setArmedLicenseId] = React.useState<string | null>(
+    null
+  );
 
   return (
     <section
@@ -673,9 +766,9 @@ export function AccountOrgSeatsSection({
               account.licenses.map((lic) => (
                 <li
                   key={lic.id}
-                  className="flex items-center justify-between gap-2 py-2.5 pr-2 pl-3"
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 pr-2 pl-3"
                 >
-                  <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                  <div className="flex min-w-0 flex-1 basis-44 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
                     <span className="min-w-0 truncate text-sm font-medium">
                       @{lic.githubUsername}
                     </span>
@@ -688,16 +781,19 @@ export function AccountOrgSeatsSection({
                         : t.pending}
                     </Badge>
                   </div>
-                  <Button
+                  <InlineRevokeConfirm
+                    armed={armedLicenseId === lic.id}
+                    cancelLabel={t.cancel}
+                    confirmLabel={t.confirmRevoke}
                     disabled={revokingLicenseId === lic.id}
-                    onClick={() => onRevokeLicense(lic.id)}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <Trash2Icon />
-                    {t.revoke}
-                  </Button>
+                    onArm={() => setArmedLicenseId(lic.id)}
+                    onCancel={() => setArmedLicenseId(null)}
+                    onConfirm={() => {
+                      setArmedLicenseId(null);
+                      onRevokeLicense(lic.id);
+                    }}
+                    revokeLabel={t.revoke}
+                  />
                 </li>
               ))
             )}

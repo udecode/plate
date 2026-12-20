@@ -7,6 +7,7 @@ import {
   CopyIcon,
   LockIcon,
   SearchIcon,
+  XIcon,
 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -94,6 +95,8 @@ const COPY = {
     businessDocs: 'Business 文档',
     businessLocked: `升级至 Business 以解锁 ${BUSINESS_MODULES.length} 个安全模块、${BUSINESS_CANARY_COUNT} 项必败安全金丝雀与 plate verify CI。`,
     businessTab: `Business (${BUSINESS_MODULES.length} + CI)`,
+    businessTabMatch: (count: number) => `Business (${count})`,
+    clearFilter: '清除筛选',
     compare: '比较方案',
     copied: '已复制',
     copy: '复制',
@@ -103,7 +106,9 @@ const COPY = {
     foundingNote:
       'Plate Plus 买家：使用购买时的 GitHub 账号登录即可恢复 Founding Plus。',
     keyReady: '密钥就绪',
+    matchesElsewhere: '其他标签页有匹配项：',
     modulesTab: `模块 (${PRO_SLICES.length})`,
+    modulesTabMatch: (count: number) => `模块 (${count})`,
     needsKey: '需要密钥',
     noMatches: '没有匹配项。',
     ofLabel: '项已解锁，共',
@@ -114,6 +119,7 @@ const COPY = {
       '克隆模板或复制任意模块。命令会读取 .env.local 中的 PLATE_API_KEY。',
     requires: '依赖',
     skillsTab: `技能 (${PRO_SKILLS.length})`,
+    skillsTabMatch: (count: number) => `技能 (${count})`,
     sync: '增量同步',
     templateKinds: {
       agent: 'AI 智能体应用',
@@ -141,6 +147,8 @@ const COPY = {
     businessDocs: 'Business docs',
     businessLocked: `Upgrade to Business to unlock ${BUSINESS_MODULES.length} security modules, ${BUSINESS_CANARY_COUNT} must-fail canaries, and plate verify CI.`,
     businessTab: `Business (${BUSINESS_MODULES.length} + skill + CI)`,
+    businessTabMatch: (count: number) => `Business (${count})`,
+    clearFilter: 'Clear filter',
     compare: 'Compare plans',
     copied: 'Copied',
     copy: 'Copy',
@@ -150,7 +158,9 @@ const COPY = {
     foundingNote:
       'Plate Plus buyer? Sign in with the GitHub account you paid with to restore Founding Plus.',
     keyReady: 'Key ready',
+    matchesElsewhere: 'Matches in other tabs:',
     modulesTab: `Modules (${PRO_SLICES.length})`,
+    modulesTabMatch: (count: number) => `Modules (${count})`,
     needsKey: 'Needs a key',
     noMatches: 'Nothing matches that filter.',
     ofLabel: 'unlocked of',
@@ -161,6 +171,7 @@ const COPY = {
       'Clone a template or copy any module. Commands read PLATE_API_KEY from .env.local.',
     requires: 'Requires',
     skillsTab: `Skills (${PRO_SKILLS.length})`,
+    skillsTabMatch: (count: number) => `Skills (${count})`,
     sync: 'Upgrade sync',
     templateKinds: {
       agent: 'AI agent app',
@@ -397,6 +408,9 @@ export function UnlockedCatalog({
   const t = COPY[locale];
   const access = getCatalogAccess(entitlement);
   const businessUnlocked = access.hasBusiness || access.hasVerifyCi;
+  const [activeTab, setActiveTab] = React.useState<
+    'business' | 'modules' | 'skills'
+  >('modules');
   const [query, setQuery] = React.useState('');
   const [expanded, setExpanded] = React.useState<string | null>(null);
   const normalizedQuery = query.trim().toLowerCase();
@@ -496,10 +510,10 @@ export function UnlockedCatalog({
         );
       });
 
-  const emptyState = (
-    <p className="p-4 text-center text-sm text-muted-foreground">
-      {t.noMatches}
-    </p>
+  const moduleMatchCount = moduleGroups.reduce(
+    (sum, group) =>
+      sum + group.items.filter((item) => matches(item, normalizedQuery)).length,
+    0
   );
   const visibleSkills = renderRows(skillItems, 'skill');
   const visibleBusiness = renderRows(
@@ -508,6 +522,55 @@ export function UnlockedCatalog({
     isBusinessItemLocked,
     'catalog-business-row'
   );
+  const tabMatchCounts = {
+    business: visibleBusiness.length,
+    modules: moduleMatchCount,
+    skills: visibleSkills.length,
+  } as const;
+
+  const renderEmptyState = (currentTab: 'business' | 'modules' | 'skills') => {
+    const otherTabs = (
+      [
+        {
+          count: tabMatchCounts.modules,
+          id: 'modules',
+          label: t.modulesTabMatch(tabMatchCounts.modules),
+        },
+        {
+          count: tabMatchCounts.skills,
+          id: 'skills',
+          label: t.skillsTabMatch(tabMatchCounts.skills),
+        },
+        {
+          count: tabMatchCounts.business,
+          id: 'business',
+          label: t.businessTabMatch(tabMatchCounts.business),
+        },
+      ] as const
+    ).filter((tab) => tab.id !== currentTab && tab.count > 0);
+
+    return (
+      <div className="space-y-2 p-4 text-center text-sm text-muted-foreground">
+        <p>{t.noMatches}</p>
+        {normalizedQuery && otherTabs.length > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs">
+            <span>{t.matchesElsewhere}</span>
+            {otherTabs.map((tab) => (
+              <Button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                {tab.label} →
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <section
@@ -614,38 +677,74 @@ export function UnlockedCatalog({
         })}
       </div>
 
-      <Tabs className="mt-4 px-5" defaultValue="modules">
+      <Tabs
+        className="mt-4 px-5"
+        onValueChange={(value) => {
+          if (
+            value === 'modules' ||
+            value === 'skills' ||
+            value === 'business'
+          ) {
+            setActiveTab(value);
+          }
+        }}
+        value={activeTab}
+      >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <TabsList className="flex w-full justify-start sm:w-auto">
             <TabsTrigger
               className="flex-1 px-2 text-xs sm:flex-initial sm:px-3 sm:text-sm"
               value="modules"
             >
-              {t.modulesTab}
+              {normalizedQuery
+                ? t.modulesTabMatch(tabMatchCounts.modules)
+                : t.modulesTab}
             </TabsTrigger>
             <TabsTrigger
               className="flex-1 px-2 text-xs sm:flex-initial sm:px-3 sm:text-sm"
               value="skills"
             >
-              {t.skillsTab}
+              {normalizedQuery
+                ? t.skillsTabMatch(tabMatchCounts.skills)
+                : t.skillsTab}
             </TabsTrigger>
             <TabsTrigger
               className="flex-1 px-2 text-xs sm:flex-initial sm:px-3 sm:text-sm"
               value="business"
             >
               {!businessUnlocked && <LockIcon className="size-3" />}
-              {t.businessTab}
+              {normalizedQuery
+                ? t.businessTabMatch(tabMatchCounts.business)
+                : t.businessTab}
             </TabsTrigger>
           </TabsList>
           <div className="relative sm:w-64">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               aria-label={t.filter}
-              className="h-8 pl-8 text-sm pointer-coarse:text-base"
+              className={cn(
+                'h-8 pl-8 text-sm pointer-coarse:text-base',
+                query && 'pr-8'
+              )}
               onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && query) {
+                  setQuery('');
+                }
+              }}
               placeholder={t.filter}
               value={query}
             />
+            {query && (
+              <button
+                aria-label={t.clearFilter}
+                className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                onClick={() => setQuery('')}
+                type="button"
+              >
+                <XIcon className="size-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -662,15 +761,18 @@ export function UnlockedCatalog({
               </div>
             );
           })}
-          {moduleGroups.every(
-            (group) =>
-              !group.items.some((item) => matches(item, normalizedQuery))
-          ) && <div className="rounded-lg border">{emptyState}</div>}
+          {moduleMatchCount === 0 && (
+            <div className="rounded-lg border">
+              {renderEmptyState('modules')}
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="skills">
           <div className="rounded-lg border">
-            {visibleSkills.length > 0 ? visibleSkills : emptyState}
+            {visibleSkills.length > 0
+              ? visibleSkills
+              : renderEmptyState('skills')}
           </div>
         </TabsContent>
 
@@ -687,7 +789,9 @@ export function UnlockedCatalog({
             </div>
           )}
           <div className="rounded-lg border">
-            {visibleBusiness.length > 0 ? visibleBusiness : emptyState}
+            {visibleBusiness.length > 0
+              ? visibleBusiness
+              : renderEmptyState('business')}
           </div>
         </TabsContent>
       </Tabs>
