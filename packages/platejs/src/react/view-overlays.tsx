@@ -44,8 +44,10 @@ import {
 } from '../dom/clip-rect';
 import {
   buildRuntimeDecoratorPluginCtx,
-  readRuntimeItems,
+  hasDecoratorKind,
   invalidateRuntimeItems,
+  readRuntimeItems,
+  serializeStyleAttr,
 } from '../dom/mount-decorators';
 import { toDOMPoint } from '../dom/reconciler';
 import { writeDOMSelectionPoints } from '../dom/selection-writes';
@@ -217,18 +219,6 @@ function collectPluginDecoratorAttrs(
     }
   }
   return byPlugin;
-}
-
-function formatCssStyleObject(
-  style: Readonly<Record<string, unknown>>
-): string {
-  return Object.entries(style)
-    .filter(([, sv]) => sv !== undefined && sv !== null && sv !== '')
-    .map(
-      ([sk, sv]) =>
-        `${sk.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}:${String(sv)}`
-    )
-    .join(';');
 }
 
 function readMergedRuntimeLeafDecorations(
@@ -407,7 +397,7 @@ function readMergedRuntimeLeafDecorations(
               continue;
             }
             if (k === 'style' && typeof v === 'object') {
-              const css = formatCssStyleObject(v as Record<string, unknown>);
+              const css = serializeStyleAttr(v as Record<string, unknown>);
               if (css) {
                 cleanAttrs ??= {};
                 cleanAttrs.style = css;
@@ -522,6 +512,7 @@ export function adaptRuntimeBlockDecorator(
         ctx: Record<string, unknown> & { readonly editor: Editor }
       ) => readonly StructuralDecorationItem[] | void)
     | {
+        readonly kinds?: readonly string[];
         readonly observe?: (
           ctx: Record<string, unknown> & {
             readonly editor: Editor;
@@ -536,6 +527,9 @@ export function adaptRuntimeBlockDecorator(
         ) => readonly StructuralDecorationItem[] | void;
         readonly subscribe?: StructuralDecorationSource['subscribe'];
       };
+  if (!hasDecoratorKind(dec, 'widget') && !hasDecoratorKind(dec, 'replace')) {
+    return null;
+  }
   const hasRead = typeof dec === 'function' || typeof dec.read === 'function';
   if (!hasRead) return null;
   const adapted: StructuralDecorationSource = {

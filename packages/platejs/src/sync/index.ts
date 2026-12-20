@@ -1569,7 +1569,13 @@ export function createSyncCapability(
             const sel = host.getSelection();
             const range =
               sel && sel.kind === 'text'
-                ? { anchor: sel.anchor, focus: sel.focus }
+                ? {
+                    anchor: sel.anchor,
+                    focus: sel.focus,
+                    ...(sel.root && sel.root !== 'main'
+                      ? { root: sel.root }
+                      : {}),
+                  }
                 : null;
             options.transport.sendPresence({
               actor: state.actorId,
@@ -2380,7 +2386,13 @@ export function createSyncCapability(
             const sel = host.getSelection();
             const range =
               sel && sel.kind === 'text'
-                ? { anchor: sel.anchor, focus: sel.focus }
+                ? {
+                    anchor: sel.anchor,
+                    focus: sel.focus,
+                    ...(sel.root && sel.root !== 'main'
+                      ? { root: sel.root }
+                      : {}),
+                  }
                 : null;
             options.transport.sendPresence({
               actor: state.actorId,

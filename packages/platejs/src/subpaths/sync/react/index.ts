@@ -20,6 +20,7 @@ import {
   type Editor,
   HOOK_ON_COMMIT,
   isTextNode,
+  type NodeKey,
   type Path,
   pathCompare,
   pathEquals,
@@ -1923,15 +1924,123 @@ function serializeDecorationStyle(style: Record<string, unknown>): string {
   return parts.join(';');
 }
 
+function normalizeRemoteRoot(root: string | undefined): string | undefined {
+  return !root || root === 'main' ? undefined : root;
+}
+
+function readRemoteSelectionRoot(
+  sel: SyncRemoteCursor['selection']
+): string | undefined {
+  if (!sel) return undefined;
+  const rawRoot =
+    (sel as { readonly root?: string }).root ??
+    (sel.anchor as { readonly root?: string }).root;
+  return rawRoot !== undefined ? normalizeRemoteRoot(rawRoot) : undefined;
+}
+
+function readActiveRemoteSelectionSnapshot(
+  editor: Editor,
+  includeMeta: boolean
+): {
+  readonly blockRanges: ReadonlyArray<readonly [number, number]>;
+  readonly signature: string;
+} {
+  const api = getOrCreateHubSyncApi(editor);
+  const remoteList = api.remoteCursors();
+  if (remoteList.length === 0) {
+    return { blockRanges: [], signature: '' };
+  }
+  const viewRoot = normalizeRemoteRoot(editor.read.view?.root?.());
+  const blockRanges: Array<readonly [number, number]> = [];
+  const parts: string[] = [];
+  for (const cursor of remoteList) {
+    const sel = cursor.selection;
+    if (!sel?.anchor || !sel?.focus) continue;
+    const selRoot = readRemoteSelectionRoot(sel);
+    if (selRoot !== viewRoot) continue;
+    const cmp =
+      pathCompare(sel.anchor.path, sel.focus.path) ||
+      sel.anchor.offset - sel.focus.offset;
+    if (cmp === 0) continue;
+    const [start, end] =
+      cmp <= 0 ? [sel.anchor, sel.focus] : [sel.focus, sel.anchor];
+    const startBlock = start.path[0];
+    const endBlock = end.path[0];
+    if (typeof startBlock === 'number' && typeof endBlock === 'number') {
+      blockRanges.push([
+        Math.min(startBlock, endBlock),
+        Math.max(startBlock, endBlock),
+      ]);
+    }
+    const metaPart =
+      includeMeta && cursor.meta ? `:${JSON.stringify(cursor.meta)}` : '';
+    parts.push(
+      `${cursor.peer}|${cursor.actor}|${start.path.join('.')}:${start.offset}-${end.path.join('.')}:${end.offset}${metaPart}`
+    );
+  }
+  if (parts.length === 0) {
+    return { blockRanges: [], signature: '' };
+  }
+  parts.sort();
+  return { blockRanges, signature: parts.join(';') };
+}
+
+function collectRemoteSelectionRefreshHint(
+  editor: Editor,
+  prevRanges: ReadonlyArray<readonly [number, number]>,
+  nextRanges: ReadonlyArray<readonly [number, number]>
+): {
+  readonly blockIndices?: readonly number[];
+  readonly nodeKeys: readonly NodeKey[] | 'all';
+} {
+  const viewRoot = normalizeRemoteRoot(editor.read.view?.root?.());
+  const blockCount = editor.read.blockCount(viewRoot);
+  const seenBlocks = new Set<number>();
+  const blockIndices: number[] = [];
+  const nodeKeys: NodeKey[] = [];
+  for (const [start, end] of [...prevRanges, ...nextRanges]) {
+    const lo = Math.max(0, start);
+    const hi = Math.min(blockCount - 1, end);
+    if (hi - lo > 64) return { nodeKeys: 'all' };
+    for (let idx = lo; idx <= hi; idx += 1) {
+      if (seenBlocks.has(idx)) continue;
+      seenBlocks.add(idx);
+      if (seenBlocks.size > 64) return { nodeKeys: 'all' };
+      const key = editor.read.key([idx], viewRoot);
+      if (!key) return { nodeKeys: 'all' };
+      blockIndices.push(idx);
+      nodeKeys.push(key);
+    }
+  }
+  return { blockIndices, nodeKeys };
+}
+
 function createRemoteCursorDecorate(mappers: readonly SyncReactMapper[] = []) {
+  const includeMeta = mappers.length > 0;
   return {
+    kinds: ['mark'] as const,
     observe: ({
       editor,
       refresh,
     }: {
       readonly editor: Editor;
-      readonly refresh: () => void;
-    }) => getOrCreateHubSyncApi(editor).subscribeRemoteCursors(() => refresh()),
+      readonly refresh: (opts?: {
+        readonly nodeKeys: readonly NodeKey[] | 'all';
+      }) => void;
+    }) => {
+      let prev = readActiveRemoteSelectionSnapshot(editor, includeMeta);
+      return getOrCreateHubSyncApi(editor).subscribeRemoteCursors(() => {
+        const next = readActiveRemoteSelectionSnapshot(editor, includeMeta);
+        if (next.signature === prev.signature) return;
+        const hint = collectRemoteSelectionRefreshHint(
+          editor,
+          prev.blockRanges,
+          next.blockRanges
+        );
+        prev = next;
+        refresh(hint);
+      });
+    },
     read: ({
       editor,
       entry,
@@ -1944,6 +2053,7 @@ function createRemoteCursorDecorate(mappers: readonly SyncReactMapper[] = []) {
       const api = getOrCreateHubSyncApi(editor);
       const remoteList = api.remoteCursors();
       if (remoteList.length === 0) return [];
+      const viewRoot = normalizeRemoteRoot(editor.read.view?.root?.());
       const mappedConfigs =
         mappers.length > 0
           ? mappers.map((fn) => fn({ api, editor }))
@@ -1958,6 +2068,8 @@ function createRemoteCursorDecorate(mappers: readonly SyncReactMapper[] = []) {
       for (const cursor of remoteList) {
         const sel = cursor.selection;
         if (!sel?.anchor || !sel?.focus) continue;
+        const selRoot = readRemoteSelectionRoot(sel);
+        if (selRoot !== viewRoot) continue;
         const cmp =
           pathCompare(sel.anchor.path, sel.focus.path) ||
           sel.anchor.offset - sel.focus.offset;

@@ -34,6 +34,7 @@ import { leafPoints } from './input/leaf-points';
 import {
   createRuntimeDecorateTextLeaf,
   createRuntimeNodeDecoratorSync,
+  invalidateRuntimeItems,
 } from './mount-decorators';
 import type { MountScrollIntoViewOptions } from './mount-scroll';
 import { registerClosedShadowRoot } from './platform';
@@ -251,16 +252,14 @@ export function mountEditor(
 
   const runtimeDecorators = editor._runtimeDecorators ?? [];
   const hasRuntimeDecorators = runtimeDecorators.length > 0;
-  let runtimeDecorateTextLeaf:
-    | NonNullable<DOMSpec['decorateTextLeaf']>
-    | undefined;
+  const runtimeDecorateTextLeaf = hasRuntimeDecorators
+    ? createRuntimeDecorateTextLeaf(editor)
+    : undefined;
   let runtimeNodeDecorators: {
     readonly clear: () => void;
     readonly sync: () => void;
   } | null = null;
-  const decorateTextLeaf: DOMSpec['decorateTextLeaf'] = hasRuntimeDecorators
-    ? (leaf, path) => runtimeDecorateTextLeaf?.(leaf, path) ?? []
-    : undefined;
+  const decorateTextLeaf: DOMSpec['decorateTextLeaf'] = runtimeDecorateTextLeaf;
   const domSpec =
     baseDomSpec?.decorateTextLeaf || !decorateTextLeaf
       ? baseDomSpec
@@ -313,6 +312,14 @@ export function mountEditor(
     slotView.setBlockAccess?.(blockAt, () => editor.read.blockCount(root));
   }
   slotView.setChildrenProvider?.(() => editor.read.children(root));
+  if (hasRuntimeDecorators) {
+    runtimeNodeDecorators = createRuntimeNodeDecoratorSync({
+      editor,
+      root,
+      runtimeDecorators,
+      slotView,
+    });
+  }
 
   const syncWidgets = () => {
     const onSync = options.widgetHooks?.onSyncHoles;
@@ -792,6 +799,19 @@ export function mountEditor(
     return !!el;
   };
 
+  const patchBlockAt = (
+    i: number,
+    block: Descendant | null | undefined
+  ): boolean => {
+    if (!block) return false;
+    if (slotView.isPinned?.(i, 'composition')) {
+      inputController?.markDeferredCompositionBlock(i);
+      return false;
+    }
+    slotView.patchBlock(i, block, SLOT_DIRTY_ALL, resolveKey);
+    return true;
+  };
+
   const patchMountedBlocks = (
     children: readonly Descendant[],
     shouldPatch?: (i: number, block: Descendant) => boolean
@@ -805,13 +825,13 @@ export function mountEditor(
     }
     const patchOne = (i: number) => {
       const block = children[i];
-      if (!block || (shouldPatch && !shouldPatch(i, block))) return;
-      if (slotView.isPinned?.(i, 'composition')) {
-        inputController?.markDeferredCompositionBlock(i);
-        return;
+      if (
+        block &&
+        (!shouldPatch || shouldPatch(i, block)) &&
+        patchBlockAt(i, block)
+      ) {
+        patched = true;
       }
-      slotView.patchBlock(i, block, SLOT_DIRTY_ALL, resolveKey);
-      patched = true;
     };
     if (isVirt && slotView.getMountedBlockIndices) {
       for (const i of slotView.getMountedBlockIndices()) patchOne(i);
@@ -1298,45 +1318,50 @@ export function mountEditor(
     editable.focus();
   }
 
-  const refreshInPlace = () => {
+  const refreshInPlace = (opts?: unknown) => {
     if (destroyed) return;
-    const children = editor.read.children(root);
-    const chunks = editor.read.chunks(root);
-    const res = patchMountedBlocks(children);
-    let { patched } = res;
-    if (!res.matched) {
-      if (inputController?.isComposing()) {
-        const curSel = editor.read.selection();
-        if (curSel?.kind === 'text') {
-          inputController?.markDeferredCompositionBlock(
-            curSel.anchor.path[0] ?? 0
-          );
+    const indices =
+      opts && typeof opts === 'object'
+        ? (opts as { readonly blockIndices?: readonly number[] }).blockIndices
+        : undefined;
+    let patched = false;
+    if (Array.isArray(indices)) {
+      for (const i of new Set(indices)) {
+        if (slotView.getBlockElement(i) && patchBlockAt(i, blockAt(i))) {
+          patched = true;
         }
-        return;
       }
-      slotView.mountAll(children, resolveKey, chunks);
-      patched = true;
+    } else {
+      const children = editor.read.children(root);
+      const res = patchMountedBlocks(children);
+      ({ patched } = res);
+      if (!res.matched) {
+        if (inputController?.isComposing()) {
+          const curSel = editor.read.selection();
+          if (curSel?.kind === 'text') {
+            inputController?.markDeferredCompositionBlock(
+              curSel.anchor.path[0] ?? 0
+            );
+          }
+          return;
+        }
+        slotView.mountAll(children, resolveKey, editor.read.chunks(root));
+        patched = true;
+      }
     }
     if (patched) {
       syncWidgets();
       syncAfterDom();
-      if (!inputController?.isComposing()) {
-        repairTextHosts?.();
-      }
+      if (!inputController?.isComposing()) repairTextHosts?.();
       syncSelectionToDOM();
     }
   };
 
   const decoratorCleanups: Array<() => void> = [];
   if (hasRuntimeDecorators) {
-    runtimeDecorateTextLeaf = createRuntimeDecorateTextLeaf(editor);
-    runtimeNodeDecorators = createRuntimeNodeDecoratorSync({
-      editor,
-      root,
-      runtimeDecorators,
-      slotView,
-    });
-    refreshInPlace();
+    if (adopt) {
+      refreshInPlace();
+    }
     for (const entry of runtimeDecorators) {
       const dec = entry.decorate as
         | {
@@ -1350,7 +1375,12 @@ export function mountEditor(
         try {
           const unsub = dec.observe({
             editor,
-            refresh: refreshInPlace,
+            refresh: (opts?: unknown) => {
+              if (entry.decorate && typeof entry.decorate === 'object') {
+                invalidateRuntimeItems(editor, entry.decorate);
+              }
+              refreshInPlace(opts);
+            },
           });
           if (typeof unsub === 'function') decoratorCleanups.push(unsub);
         } catch {
@@ -1398,7 +1428,7 @@ export function mountEditor(
       }
     },
     dom: editable,
-    flush: refreshInPlace,
+    flush: () => refreshInPlace(),
     focus: (focusOpts) => {
       if (!destroyed) editable.focus(focusOpts);
     },
