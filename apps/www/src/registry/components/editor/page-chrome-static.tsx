@@ -345,16 +345,15 @@ export function PageChromeStatic({
       {printCss && (
         <style data-slot="page-chrome-print-style">{printCss}</style>
       )}
-      {cover &&
-        isSafeCoverImageUrl(cover.url) && (
-          // oxlint-disable-next-line nextjs/no-img-element -- Static HTML export renders the vetted cover URL without the Next image loader.
-          <img
-            alt={cover.alt ?? ''}
-            className="mb-8 h-48 w-full rounded-lg object-cover print:hidden"
-            src={cover.url}
-            style={{ objectPosition: `50% ${(cover.focalY ?? 0.5) * 100}%` }}
-          />
-        )}
+      {cover && isSafeCoverImageUrl(cover.url) && (
+        // oxlint-disable-next-line nextjs/no-img-element -- Static HTML export renders the vetted cover URL without the Next image loader.
+        <img
+          alt={cover.alt ?? ''}
+          className="mb-8 h-48 w-full rounded-lg object-cover print:hidden"
+          src={cover.url}
+          style={{ objectPosition: `50% ${(cover.focalY ?? 0.5) * 100}%` }}
+        />
+      )}
       {header && (
         <StoryPreview
           className="mb-6 border-b pb-3 text-xs text-muted-foreground"

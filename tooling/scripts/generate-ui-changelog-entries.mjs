@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   AGGREGATE_ARTIFACT_NAMES,
@@ -25,6 +25,10 @@ import {
   parseRegistryChangelogEntryFiles,
   relativePath,
 } from './ui-changelog/ui-changelog-parser.mjs';
+
+const OXFMT_CONFIG_PATH = fileURLToPath(
+  new URL('../../oxfmt.config.ts', import.meta.url)
+);
 
 export {
   AGGREGATE_ARTIFACT_NAMES,
@@ -223,9 +227,22 @@ function main() {
 
     // The scaffold's JSON frontmatter is not the repository format, so lint
     // would fail on every new entry.
-    execFileSync('pnpm', ['exec', 'oxfmt', '--write', targetPath], {
-      stdio: 'ignore',
-    });
+    execFileSync(
+      'pnpm',
+      [
+        'exec',
+        'bun',
+        'fmt',
+        '--no-script',
+        '-c',
+        OXFMT_CONFIG_PATH,
+        '--write',
+        targetPath,
+      ],
+      {
+        stdio: 'ignore',
+      }
+    );
     console.log(`Created ${relativePath(targetPath)}`);
 
     return;

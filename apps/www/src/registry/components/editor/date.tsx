@@ -268,7 +268,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   const selectedDate = selectedIso
     ? parseCanonicalDateValue(selectedIso)
     : undefined;
-  const year = new Date().getFullYear();
+  const [year] = React.useState(() => new Date().getFullYear());
   const selectedYear = selectedDate?.getFullYear() ?? year;
   const minIso = `${Math.min(year - 100, selectedYear)}-01-01`;
   const maxIso = `${Math.max(year + 100, selectedYear)}-12-31`;

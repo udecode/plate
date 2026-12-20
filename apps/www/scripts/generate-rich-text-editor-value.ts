@@ -138,8 +138,8 @@ writeFileSync(
   `import type { EditorDocumentValue } from 'platejs';\nimport type { SavedComments } from 'platejs/comments';\n\n// Saved native document. Regenerate with apps/www/scripts/generate-rich-text-editor-value.ts.\nexport const richTextEditorValue: EditorDocumentValue = ${JSON.stringify(editor.read.value(), null, 2)};\n\nexport const richTextEditorComments: SavedComments = ${JSON.stringify(comments, null, 2)};\n`
 );
 for (const args of [
-  ['exec', 'oxlint', '--fix', output],
-  ['exec', 'oxfmt', output],
+  ['exec', 'bun', 'lint', '--no-script', '--fix', output],
+  ['exec', 'bun', 'fmt', '--no-script', '--write', output],
 ]) {
   execFileSync('pnpm', args, {
     cwd: new URL('../../../', import.meta.url),

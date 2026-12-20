@@ -1,4 +1,3 @@
-import { defineConfig } from 'oxfmt';
 import ultracite from 'ultracite/oxfmt';
 
 const projectIgnorePatterns = [
@@ -45,7 +44,7 @@ const projectIgnorePatterns = [
   'tooling/slate-v2/donor/**',
 ];
 
-export default defineConfig({
+export default {
   ...ultracite,
   ignorePatterns: [
     ...(ultracite.ignorePatterns ?? []),
@@ -72,4 +71,4 @@ export default defineConfig({
   sortTailwindcss: {
     stylesheet: 'apps/www/src/app/globals.css',
   },
-});
+};

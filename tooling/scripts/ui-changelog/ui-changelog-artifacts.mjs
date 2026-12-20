@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { parse } from '@babel/parser';
 
@@ -16,6 +17,10 @@ import {
   sanitizeFileSegment,
   unique,
 } from './ui-changelog-parser.mjs';
+
+const OXFMT_CONFIG_PATH = fileURLToPath(
+  new URL('../../../oxfmt.config.ts', import.meta.url)
+);
 
 const REGISTRY_CHANGELOG_PUBLIC_PATH = '/registry/changelog';
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts']);
@@ -420,7 +425,11 @@ export function writeRegistryChangelogEvents(
       'pnpm',
       [
         'exec',
-        'oxfmt',
+        'bun',
+        'fmt',
+        '--no-script',
+        '-c',
+        OXFMT_CONFIG_PATH,
         '--write',
         ...outputs.map((output) => output.targetPath),
       ],

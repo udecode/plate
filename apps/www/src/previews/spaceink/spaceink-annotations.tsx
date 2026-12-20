@@ -2,7 +2,6 @@
 
 import { cn } from 'cn';
 import { ArrowLeftToLineIcon, EraserIcon, Trash2Icon } from 'lucide-react';
-import type { ElementNode } from 'platejs';
 import {
   EditorElement,
   type EditorElementProps,
@@ -397,7 +396,7 @@ export function SpaceInkBlockSlot({
   element,
 }: RenderNodeWrapperProps) {
   const ctx = React.useContext(SpaceInkContext);
-  const blockId = (element as ElementNode & { id?: string }).id;
+  const blockId = typeof element.id === 'string' ? element.id : undefined;
   const notes = blockId
     ? INITIAL_MARGIN_NOTES.filter((n) => n.anchorBlockId === blockId)
     : [];

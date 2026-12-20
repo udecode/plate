@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Bounded per-workspace runner for type-aware Oxlint. Running each workspace
-// tsconfig in its own process keeps tsgolint heap bounded and prevents the
-// 1800s full-repo stalls seen when one Go process loads every project at once.
+// Single-process type-aware linter runner backed by Bun 1.5 `bun lint --type-aware`.
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -181,84 +179,56 @@ const parseArgs = (argv) => {
   return { jobs, targets, threads };
 };
 
-const oxlintBin = (root = REPO_ROOT) => {
-  const local = path.join(root, 'node_modules', '.bin', 'oxlint');
+const bunBin = (root = REPO_ROOT) => {
+  const local = path.join(root, 'node_modules', '.bin', 'bun');
   if (existsSync(local)) return local;
-  const repoLocal = path.join(REPO_ROOT, 'node_modules', '.bin', 'oxlint');
-  return existsSync(repoLocal) ? repoLocal : 'oxlint';
+  const repoLocal = path.join(REPO_ROOT, 'node_modules', '.bin', 'bun');
+  return existsSync(repoLocal) ? repoLocal : 'bun';
 };
 
-const runUnit = (unit, { buffered, root, threads }) =>
+const runBunLint = (targets, { root, threads }) =>
   new Promise((resolve, reject) => {
     const args = [
+      'lint',
+      '--no-script',
       '--disable-nested-config',
       '--type-aware',
       `--threads=${threads}`,
       '--report-unused-disable-directives-severity=error',
       '--no-error-on-unmatched-pattern',
       '--',
-      ...unit,
+      ...targets,
     ];
-    const child = spawn(oxlintBin(root), args, {
+    const child = spawn(bunBin(root), args, {
       cwd: root,
       env: process.env,
-      stdio: buffered ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+      stdio: 'inherit',
     });
-    const stdout = [];
-    const stderr = [];
-    if (buffered) {
-      child.stdout.on('data', (chunk) => stdout.push(chunk));
-      child.stderr.on('data', (chunk) => stderr.push(chunk));
-    }
     child.once('error', reject);
     child.once('close', (code, signal) => {
-      resolve({
-        code: code ?? (signal ? 128 : 1),
-        signal,
-        stderr: Buffer.concat(stderr).toString('utf-8'),
-        stdout: Buffer.concat(stdout).toString('utf-8'),
-        unit,
-      });
+      resolve(code ?? (signal ? 128 : 1));
     });
   });
 
 export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
-  const { jobs: cliJobs, targets, threads: cliThreads } = parseArgs(argv);
+  const { targets, threads: cliThreads } = parseArgs(argv);
   const units = planLintUnits(targets, root);
   if (units.length === 0) return 0;
 
   const parsedCheckCores = Number(process.env.CHECK_CORES);
-  const budget =
+  const defaultThreads =
     Number.isInteger(parsedCheckCores) && parsedCheckCores > 0
       ? Math.min(parsedCheckCores, availableParallelism())
-      : Math.min(4, availableParallelism());
+      : Math.min(8, availableParallelism());
+  const threads = cliThreads ?? defaultThreads;
 
-  const concurrency = Math.min(units.length, cliJobs ?? (budget >= 4 ? 2 : 1));
-  const threads = cliThreads ?? (concurrency > 1 ? 3 : 4);
-  const buffered = concurrency > 1;
-
-  let nextIndex = 0;
-  let exitCode = 0;
-
-  const worker = async () => {
-    while (nextIndex < units.length) {
-      const unit = units[nextIndex];
-      nextIndex += 1;
-      const result = await runUnit(unit, { buffered, root, threads });
-      if (buffered) {
-        if (result.stdout) process.stdout.write(result.stdout);
-        if (result.stderr) process.stderr.write(result.stderr);
-      }
-      if (result.code !== 0) {
-        process.stderr.write(
-          `[lint-type-aware] unit failed (exit ${result.code}): ${unit.join(' ')}\n`
-        );
-        exitCode ||= result.code;
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  const flatTargets = units.flat();
+  const exitCode = await runBunLint(flatTargets, { root, threads });
+  if (exitCode !== 0) {
+    process.stderr.write(
+      `[lint-type-aware] bun lint failed (exit ${exitCode})\n`
+    );
+  }
   return exitCode;
 };
 

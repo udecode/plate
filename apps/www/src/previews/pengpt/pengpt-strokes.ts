@@ -111,7 +111,8 @@ function chaikin(
     }
     if (!closed) {
       cut[0] = c[0];
-      cut[cut.length - 1] = c[c.length - 1];
+      const last = c.at(-1);
+      if (last) cut[cut.length - 1] = last;
     }
     c = cut;
   }

@@ -42,15 +42,26 @@ export const mergeBaselines = (baselines) => {
 export const lineIdentity = (text, line) =>
   text.split('\n')[line - 1]?.trim() ?? '';
 
-// oxfmt owns the committed layout, so a write that skipped it would fail the
+// bun fmt owns the committed layout, so a write that skipped it would fail the
 // format check that the next lint runs.
 const writeBaseline = (file, baseline, root = repoRoot) => {
   const target = path.join(root, file);
   writeFileSync(target, `${JSON.stringify(sortKeys(baseline), null, 2)}\n`);
-  spawnSync(path.join(repoRoot, 'node_modules/.bin/oxfmt'), [target], {
-    cwd: repoRoot,
-    stdio: 'inherit',
-  });
+  spawnSync(
+    path.join(repoRoot, 'node_modules/.bin/bun'),
+    [
+      'fmt',
+      '--no-script',
+      '-c',
+      path.join(repoRoot, 'oxfmt.config.ts'),
+      '--write',
+      target,
+    ],
+    {
+      cwd: repoRoot,
+      stdio: 'inherit',
+    }
+  );
 };
 
 const sortKeys = (object) =>

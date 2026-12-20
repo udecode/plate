@@ -220,11 +220,19 @@ const runOxlint = (
   targets,
   { allowUnmatched = false, env = REPORT_ALL_ENV } = {}
 ) => {
-  const localBin = path.join(root, 'node_modules/.bin/oxlint');
+  const localBin = path.join(root, 'node_modules/.bin/bun');
   const bin = existsSync(localBin)
     ? localBin
-    : path.join(repoRoot, 'node_modules/.bin/oxlint');
-  const args = ['-c', 'oxlint.config.ts', '--format', 'json'];
+    : path.join(repoRoot, 'node_modules/.bin/bun');
+  const args = [
+    'lint',
+    '--no-script',
+    '--disable-nested-config',
+    '-c',
+    'oxlint.config.ts',
+    '--format',
+    'json',
+  ];
   if (allowUnmatched) {
     args.push('--no-error-on-unmatched-pattern');
   }
@@ -236,11 +244,11 @@ const runOxlint = (
     maxBuffer: 1024 * 1024 * 256,
   });
   if (lint.error) {
-    throw new Error(`oxlint failed to start: ${lint.error.message}`);
+    throw new Error(`bun lint failed to start: ${lint.error.message}`);
   }
   if (lint.status !== 0 && lint.status !== 1) {
     throw new Error(
-      `oxlint exited ${lint.status}: ${(lint.stderr || lint.stdout || '').trim()}`
+      `bun lint exited ${lint.status}: ${(lint.stderr || lint.stdout || '').trim()}`
     );
   }
   let parsed;
@@ -248,12 +256,12 @@ const runOxlint = (
     parsed = JSON.parse(lint.stdout);
   } catch (error) {
     throw new Error(
-      `oxlint returned invalid JSON (${error.message}): ${(lint.stderr || lint.stdout || '').trim()}`,
+      `bun lint returned invalid JSON (${error.message}): ${(lint.stderr || lint.stdout || '').trim()}`,
       { cause: error }
     );
   }
   if (!Array.isArray(parsed?.diagnostics)) {
-    throw new Error('oxlint JSON output is missing diagnostics array.');
+    throw new Error('bun lint JSON output is missing diagnostics array.');
   }
   const fatal = parsed.diagnostics.filter((diagnostic) => !diagnostic.code);
   if (fatal.length > 0) {
@@ -264,7 +272,7 @@ const runOxlint = (
       )
       .join('\n');
     throw new Error(
-      `oxlint reported parse or fatal errors, refusing to lower baseline:\n${details}`
+      `bun lint reported parse or fatal errors, refusing to lower baseline:\n${details}`
     );
   }
   return parsed.diagnostics;

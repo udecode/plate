@@ -53,8 +53,15 @@ try {
 
 if (mode === 'generate' && changedFiles.length > 0) {
   const result = spawnSync(
-    path.join(repoRoot, 'node_modules/.bin/oxfmt'),
-    ['--write', ...changedFiles],
+    path.join(repoRoot, 'node_modules/.bin/bun'),
+    [
+      'fmt',
+      '--no-script',
+      '-c',
+      path.join(repoRoot, 'oxfmt.config.ts'),
+      '--write',
+      ...changedFiles,
+    ],
     { cwd: repoRoot, stdio: 'inherit' }
   );
 

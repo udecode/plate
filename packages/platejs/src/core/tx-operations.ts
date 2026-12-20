@@ -481,11 +481,11 @@ export const setNodeProps = (
       draft.activeSchema.hasPropertyDefaults &&
       draft.activeSchema.applyNodePropertyDefaults
     ) {
-      const candidate = { ...node, ...props } as ElementNode;
+      const candidate = { ...node, ...props };
       const defaulted = draft.activeSchema.applyNodePropertyDefaults(candidate);
       if (defaulted !== candidate) {
         const mergedProps: Record<string, unknown> = { ...props };
-        const defRec = defaulted as Readonly<Record<string, unknown>>;
+        const defRec: Readonly<Record<string, unknown>> = defaulted;
         for (const k of Object.keys(defRec)) {
           if (
             k !== 'children' &&

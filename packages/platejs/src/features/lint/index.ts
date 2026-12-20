@@ -14,7 +14,6 @@ import {
   type Point,
   type Range,
   sameValue,
-  type StateStore,
 } from '../../core';
 
 /** A replacement option on a finding, with an optional UI button label. */
@@ -336,7 +335,7 @@ export const BaseLintPlugin: PluginHandle<
 }).extend((extCtx) => {
   const { editor } = extCtx;
   const options = (extCtx.options ?? DEFAULT_LINT_OPTIONS) as BaseLintOptions;
-  const state = extCtx.store as StateStore<LintPluginState>;
+  const state = extCtx.store;
 
   const configuredDecorateAttrs = extractConfiguredDecorateAttrs(options);
   const blockRecords = new Map<string, BlockLintRecord>();

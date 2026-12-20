@@ -1,9 +1,7 @@
-// `ultracite fix` formats before its lint autofix, which can leave code
-// `oxfmt --check` rejects, so `oxfmt` runs again. The check calls `oxfmt
-// --check` itself, because `ultracite check` fails when oxfmt ignores every
-// path, as it ignores the donor specs that oxlint still lints. `land.mjs`
-// passes `--allow-ignored`, because a docs-only commit has nothing to lint and
-// must still land.
+// `bun lint --fix` runs before `bun fmt --write` so autofixed code stays
+// formatted, then `bun fmt --check` and `bun lint --type-aware` verify both.
+// `land.mjs` passes `--allow-ignored`, because a docs-only commit has nothing
+// to lint and must still land.
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
@@ -171,7 +169,7 @@ function runTool(args, { binPath, cwd, quiet = false }) {
   const result = spawnSync(args[0], args.slice(1), {
     cwd,
     encoding: 'utf-8',
-    // ultracite starts oxlint and oxfmt by name, as under `pnpm exec`.
+    // Resolve repo-local bun and tools by name, as under `pnpm exec`.
     env: { ...process.env, PATH: binPath },
   });
   const output = `${result.stdout}${result.stderr}`
@@ -240,12 +238,12 @@ function partitionPaths(root, paths) {
 }
 
 function ensurePrivateAppDeps(appRoot, appDir) {
-  const appOxfmt = join(appRoot, 'node_modules', '.bin', 'oxfmt');
-  if (existsSync(appOxfmt) || !existsSync(join(appRoot, 'bun.lock'))) {
+  const appUltracite = join(appRoot, 'node_modules', 'ultracite');
+  if (existsSync(appUltracite) || !existsSync(join(appRoot, 'bun.lock'))) {
     return true;
   }
   console.info(
-    `[lint:task] ${appDir}/node_modules is missing; installing from bun.lock so oxfmt resolves Tailwind stylesheets identically to CI.`
+    `[lint:task] ${appDir}/node_modules is missing; installing from bun.lock so bun fmt resolves Tailwind stylesheets identically to CI.`
   );
   const env = { ...process.env, CI: '1', LEFTHOOK: '0' };
   const offline = spawnSync(
@@ -253,13 +251,13 @@ function ensurePrivateAppDeps(appRoot, appDir) {
     ['install', '--frozen-lockfile', '--offline'],
     { cwd: appRoot, encoding: 'utf-8', env }
   );
-  if (offline.status === 0 && existsSync(appOxfmt)) return true;
+  if (offline.status === 0 && existsSync(appUltracite)) return true;
   const online = spawnSync('bun', ['install', '--frozen-lockfile'], {
     cwd: appRoot,
     encoding: 'utf-8',
     env,
   });
-  if (online.status === 0 && existsSync(appOxfmt)) return true;
+  if (online.status === 0 && existsSync(appUltracite)) return true;
   console.error(
     `[lint:task] bun install in ${appDir} failed:\n${online.stderr || online.stdout || offline.stderr || offline.stdout || ''}`
   );
@@ -273,7 +271,7 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   }
   const appBin = join(appRoot, 'node_modules', '.bin');
   const binPath = existsSync(appBin)
-    ? `${appBin}${delimiter}${rootBin}${delimiter}${process.env.PATH ?? ''}`
+    ? `${rootBin}${delimiter}${appBin}${delimiter}${process.env.PATH ?? ''}`
     : `${rootBin}${delimiter}${process.env.PATH ?? ''}`;
   const runInApp = (args, options = {}) =>
     runTool(args, { binPath, cwd: appRoot, ...options });
@@ -287,16 +285,20 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   let lintStatus = 0;
   if (lintTargets.length > 0) {
     const lint = runInApp([
-      'oxlint',
+      'bun',
+      'lint',
+      '--no-script',
       '--fix',
       '--no-error-on-unmatched-pattern',
-      '--format=default',
+      '--',
       ...lintTargets,
     ]);
-    const count = lint.output.match(/on (\d+) files? with/u)?.[1];
+    const count = lint.output.match(
+      /(?:No problems in|Linted) (\d+) files?/u
+    )?.[1];
     if (count === undefined) {
       console.error(
-        `oxlint in ${appDir} did not report how many files it read, so lint did not run.`
+        `bun lint in ${appDir} did not report how many files it read, so lint did not run.`
       );
       process.exit(2);
     }
@@ -305,16 +307,32 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   }
 
   let fmt = runInApp(
-    ['oxfmt', '--check', '--no-error-on-unmatched-pattern', ...appRelFiles],
+    [
+      'bun',
+      'fmt',
+      '--no-script',
+      '--check',
+      '--no-error-on-unmatched-pattern',
+      ...appRelFiles,
+    ],
     { quiet: true }
   );
   if (fmt.status !== 0) {
     runInApp(
-      ['oxfmt', '--write', '--no-error-on-unmatched-pattern', ...appRelFiles],
+      [
+        'bun',
+        'fmt',
+        '--no-script',
+        '--write',
+        '--no-error-on-unmatched-pattern',
+        ...appRelFiles,
+      ],
       { quiet: true }
     );
     fmt = runInApp([
-      'oxfmt',
+      'bun',
+      'fmt',
+      '--no-script',
       '--check',
       '--no-error-on-unmatched-pattern',
       ...appRelFiles,
@@ -322,9 +340,11 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
     if (fmt.status === 0 && lintTargets.length > 0 && lintStatus === 0) {
       const recheck = runInApp(
         [
-          'oxlint',
+          'bun',
+          'lint',
+          '--no-script',
           '--no-error-on-unmatched-pattern',
-          '--format=default',
+          '--',
           ...lintTargets,
         ],
         { quiet: true }
@@ -341,7 +361,7 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   const fmtCountMatch = fmt.output.match(/on (\d+) files? using/u)?.[1];
   if (fmt.status === 0 && fmtCountMatch === undefined) {
     console.error(
-      `oxfmt in ${appDir} did not report how many files it read, so format check did not run.`
+      `bun fmt in ${appDir} did not report how many files it read, so format check did not run.`
     );
     process.exit(2);
   }
@@ -370,18 +390,22 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
   if (lintTargets.length > 0) {
     for (const config of configs) {
       const lint = runAtRoot([
-        'oxlint',
+        'bun',
+        'lint',
+        '--no-script',
         '--fix',
         '--no-error-on-unmatched-pattern',
-        '--format=default',
         '-c',
         config,
+        '--',
         ...lintTargets,
       ]);
-      const count = lint.output.match(/on (\d+) files? with/u)?.[1];
+      const count = lint.output.match(
+        /(?:No problems in|Linted) (\d+) files?/u
+      )?.[1];
       if (count === undefined) {
         console.error(
-          `oxlint with ${config} did not report how many files it read, so lint did not run.`
+          `bun lint with ${config} did not report how many files it read, so lint did not run.`
         );
         process.exit(2);
       }
@@ -392,7 +416,9 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
 
   let fmt = runAtRoot(
     [
-      'oxfmt',
+      'bun',
+      'fmt',
+      '--no-script',
       '--disable-nested-config',
       '--check',
       '--no-error-on-unmatched-pattern',
@@ -403,7 +429,9 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
   if (fmt.status !== 0) {
     runAtRoot(
       [
-        'oxfmt',
+        'bun',
+        'fmt',
+        '--no-script',
         '--disable-nested-config',
         '--write',
         '--no-error-on-unmatched-pattern',
@@ -412,7 +440,9 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
       { quiet: true }
     );
     fmt = runAtRoot([
-      'oxfmt',
+      'bun',
+      'fmt',
+      '--no-script',
       '--disable-nested-config',
       '--check',
       '--no-error-on-unmatched-pattern',
@@ -422,11 +452,13 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
       for (const config of configs) {
         const recheck = runAtRoot(
           [
-            'oxlint',
+            'bun',
+            'lint',
+            '--no-script',
             '--no-error-on-unmatched-pattern',
-            '--format=default',
             '-c',
             config,
+            '--',
             ...lintTargets,
           ],
           { quiet: true }
@@ -444,7 +476,7 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
   const fmtCountMatch = fmt.output.match(/on (\d+) files? using/u)?.[1];
   if (fmt.status === 0 && fmtCountMatch === undefined) {
     console.error(
-      'oxfmt on private-apps/shared did not report how many files it read, so format check did not run.'
+      'bun fmt on private-apps/shared did not report how many files it read, so format check did not run.'
     );
     process.exit(2);
   }
@@ -528,26 +560,51 @@ function main() {
   let linted = 0;
   let clean = true;
   if (rootFiles.length > 0) {
-    run(['ultracite', 'fix', ...rootFiles]);
-    run(['oxfmt', '--disable-nested-config', ...rootFiles]);
+    run([
+      'bun',
+      'lint',
+      '--no-script',
+      '--disable-nested-config',
+      '--fix',
+      '--no-error-on-unmatched-pattern',
+      '--',
+      ...rootFiles,
+    ]);
+    run([
+      'bun',
+      'fmt',
+      '--no-script',
+      '--disable-nested-config',
+      '--write',
+      '--no-error-on-unmatched-pattern',
+      ...rootFiles,
+    ]);
     const check = run([
-      'oxfmt',
+      'bun',
+      'fmt',
+      '--no-script',
       '--disable-nested-config',
       '--check',
       '--no-error-on-unmatched-pattern',
       ...rootFiles,
     ]);
     const typed = run([
-      'oxlint',
+      'bun',
+      'lint',
+      '--no-script',
+      '--disable-nested-config',
       '--type-aware',
       '--report-unused-disable-directives-severity=error',
-      '--format=default',
+      '--no-error-on-unmatched-pattern',
+      '--',
       ...rootFiles,
     ]);
-    const count = typed.output.match(/on (\d+) files? with/u)?.[1];
+    const count = typed.output.match(
+      /(?:No problems in|Linted) (\d+) files?/u
+    )?.[1];
     if (count === undefined) {
       console.error(
-        'oxlint did not report how many files it read, so lint did not run.'
+        'bun lint did not report how many files it read, so lint did not run.'
       );
       process.exit(2);
     }

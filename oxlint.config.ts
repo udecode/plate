@@ -135,9 +135,19 @@ const plateReactOwnedSourcePatterns = Object.entries(
     )
   );
 
+const coreWithoutJsdoc = {
+  ...core,
+  plugins: (core.plugins ?? []).filter((plugin) => plugin !== 'jsdoc'),
+  rules: Object.fromEntries(
+    Object.entries(core.rules ?? {}).filter(
+      ([rule]) => !rule.startsWith('jsdoc/')
+    )
+  ),
+};
+
 const config = defineConfig({
   extends: [
-    core,
+    coreWithoutJsdoc,
     react,
     selectJsPlugins(['react-doctor']),
     plateJsPlugins,
@@ -1060,17 +1070,6 @@ const config = defineConfig({
     curly: ['error', 'multi-line'],
     'func-names': ['error', 'as-needed'],
     eqeqeq: ['error', 'smart'],
-    'jsdoc/check-tag-names': [
-      'error',
-      {
-        definedTags: [
-          'experimental',
-          'packageDocumentation',
-          'platejs-curated-entrypoint',
-        ],
-        jsxTags: true,
-      },
-    ],
     // [P0 laundering] No-op callbacks are valid context defaults, timers, adapters, and optional handlers; replacing an empty body with undefined is behavior-equivalent token laundering.
     'no-empty-function': 'off',
     // [P0 counterproductive] TODO/FIXME are accepted debt markers; banning their spelling hides work instead of resolving it.

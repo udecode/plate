@@ -79,6 +79,7 @@ export const failuresOf = (output, root, step) => {
   const rootTestOnly = isRootTestStep(step);
   let nodeFile;
   let pendingOxlint;
+  let pendingBunLint;
   let inHashVouch = false;
   const add = (file, test) => {
     const failure = { file, test: test.trim() };
@@ -223,6 +224,23 @@ export const failuresOf = (output, root, step) => {
         continue;
       }
       if (line.trim().length === 0) pendingOxlint = undefined;
+    }
+    const bunLintDiag = /^error:\s+(.+?)\s{2}([a-z0-9@/_-]+)$/u.exec(line);
+    if (bunLintDiag) {
+      pendingBunLint = `${bunLintDiag[2]}: ${bunLintDiag[1]}`;
+      continue;
+    }
+    if (pendingBunLint) {
+      const bunLintLoc = /^\s+at\s+(\S+?):\d+:\d+$/u.exec(line);
+      if (bunLintLoc) {
+        add(
+          resolve(bunLintLoc[1], packageName) ?? bunLintLoc[1],
+          pendingBunLint
+        );
+        pendingBunLint = undefined;
+        continue;
+      }
+      if (line.trim().length === 0) pendingBunLint = undefined;
     }
     const checkError =
       /^Error: ((?:API reference manifest is stale|Drifted @plate-\S+(?: \S+)? files detected|Entrypoint Turbo config is stale|Generated registry output is stale|Public symbol .+ is owned by both .+|Registry generation .+ is stale).*)$/u.exec(

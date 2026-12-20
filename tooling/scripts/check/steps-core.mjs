@@ -230,10 +230,10 @@ export const steps = [
   {
     name: 'lint',
     quick: true,
-    run: 'pnpm exec oxfmt --disable-nested-config --check .',
+    run: 'pnpm exec bun fmt --no-script --disable-nested-config --check .',
     fix: 'pnpm lint:fix',
     invariant:
-      'Source, docs, and config files pass Oxfmt formatting (Oxlint runs once in lint-type-aware with all 694 untyped + typed rules).',
+      'Source, docs, and config files pass bun fmt formatting (bun lint runs once in lint-type-aware with all untyped + typed rules).',
     affected: formatted,
     key: ['date'],
     filesOnly: true,

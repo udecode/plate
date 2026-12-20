@@ -273,8 +273,9 @@ export function useCaretView(root?: string | null) {
 }
 
 /** Returns the active Plate editor from context, throwing if called outside an editor. */
-export function useEditor(): Editor {
-  if (arguments.length) throw new TypeError('useEditor() takes no arguments.');
+export function useEditor(): Editor;
+export function useEditor(...args: unknown[]): Editor {
+  if (args.length > 0) throw new TypeError('useEditor() takes no arguments.');
   const editor = useCaretView();
   if (!editor) {
     throw new Error('useEditor() requires an active Plate editor.');
@@ -283,8 +284,9 @@ export function useEditor(): Editor {
 }
 
 /** Returns the active Plate editor from context, or null when none is present. */
-export function useOptionalEditor(): Editor | null {
-  if (arguments.length) {
+export function useOptionalEditor(): Editor | null;
+export function useOptionalEditor(...args: unknown[]): Editor | null {
+  if (args.length > 0) {
     throw new TypeError('useOptionalEditor() takes no arguments.');
   }
   return useCaretView() as Editor | null;

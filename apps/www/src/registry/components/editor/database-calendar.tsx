@@ -316,7 +316,7 @@ export function DatabaseCalendar({
   const candidates = dateProperties(database.properties);
   const dateProperty = resolveDateProperty(database.properties, view);
   const canCreateOnDay = Boolean(onAddRow && dateProperty?.type === 'date');
-  const today = dayKey(new Date());
+  const [today] = useState(() => dayKey(new Date()));
   const byDay = new Map<string, DatabaseRow[]>();
   const undated: DatabaseRow[] = [];
 

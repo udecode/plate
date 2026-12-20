@@ -89,11 +89,35 @@ switch (command) {
     break;
   }
   case 'p:lint': {
-    result = runPnpm('ultracite', ['check', '.', ...commandArgs]);
+    result = runPnpm('bun', [
+      'fmt',
+      '--no-script',
+      '--check',
+      '.',
+      ...commandArgs,
+    ]);
+    if ((result.status ?? 0) === 0) {
+      result = runPnpm('bun', ['lint', '--no-script', '.', ...commandArgs]);
+    }
     break;
   }
   case 'p:lint:fix': {
-    result = runPnpm('ultracite', ['fix', '.', ...commandArgs]);
+    result = runPnpm('bun', [
+      'fmt',
+      '--no-script',
+      '--write',
+      '.',
+      ...commandArgs,
+    ]);
+    if ((result.status ?? 0) === 0) {
+      result = runPnpm('bun', [
+        'lint',
+        '--no-script',
+        '--fix',
+        '.',
+        ...commandArgs,
+      ]);
+    }
     break;
   }
   case 'p:test': {

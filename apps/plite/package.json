@@ -5,8 +5,8 @@
   "scripts": {
     "build": "next build",
     "dev:lan": "next dev --hostname 0.0.0.0",
-    "lint": "ultracite check .",
-    "lint:fix": "ultracite fix .",
+    "lint": "bun fmt --no-script --check . && bun lint --no-script .",
+    "lint:fix": "bun fmt --no-script --write . && bun lint --no-script --fix .",
     "pretest:plite-browser": "node scripts/build-browser-if-stale.mjs",
     "pretest:plite-browser:chromium": "node scripts/build-browser-if-stale.mjs",
     "pretest:plite-browser:dev": "node scripts/build-browser-if-stale.mjs",

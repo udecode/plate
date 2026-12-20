@@ -67,7 +67,7 @@ export function DatabaseTimeline({
   const candidates = dateProperties(database.properties);
   const dateProperty = resolveDateProperty(database.properties, view);
   const { dayWidth, minDays, pad } = SCALES[scale];
-  const today = dayNumber(dayKey(new Date()));
+  const [today] = useState(() => dayNumber(dayKey(new Date())));
   const dated: Array<{ day: number; row: DatabaseRow }> = [];
   const undated: DatabaseRow[] = [];
 
