@@ -77,8 +77,8 @@ function DockButton({
 
 /**
  * One row of icon-only tabs on mobile and a floating pill with labels from md
- * up. On mobile it floats only over the overview; an open editor keeps it in
- * flow so it never covers the editor's bottom chrome or composer.
+ * up. Floats only over the overview; an open app keeps it in flow below the
+ * stage frame so it never covers editor chrome, composers, or the Pro bridge.
  */
 export function HomeDock({
   active,
@@ -143,7 +143,7 @@ export function HomeDock({
   return (
     <nav
       className={cn(
-        'pointer-events-none mt-3 flex justify-center lg:sticky lg:bottom-[max(0.75rem,env(safe-area-inset-bottom))] lg:z-40 lg:mt-4 lg:px-2',
+        'pointer-events-none mt-3 flex justify-center lg:mt-4 lg:px-2',
         active === 'overview' &&
           'sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40'
       )}

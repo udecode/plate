@@ -626,7 +626,7 @@ export function HomeStage({
                 className={cn(
                   'overflow-hidden bg-background',
                   isPro
-                    ? 'relative h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))]'
+                    ? cn('relative', HOME_STAGE_BODY_HEIGHT)
                     : 'pointer-events-none invisible absolute inset-0 -z-10'
                 )}
               >

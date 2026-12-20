@@ -244,10 +244,7 @@ export function HomePromptView() {
 
   return (
     <div
-      className={cn(
-        HOME_STAGE_BODY_HEIGHT,
-        'overflow-hidden bg-background lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem-var(--home-stage-footer,0px)))]'
-      )}
+      className={cn(HOME_STAGE_BODY_HEIGHT, 'overflow-hidden bg-background')}
     >
       <LazyPromptComposer
         commands={PROMPT_CONTRACT_COMMANDS}
@@ -564,7 +561,7 @@ export function HomeCommentView() {
     <div
       className={cn(
         HOME_STAGE_BODY_HEIGHT,
-        'grid grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden p-3 sm:gap-4 sm:p-6 lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:p-8',
+        'grid grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden p-3 sm:gap-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:p-8',
         CANVAS
       )}
     >
@@ -672,7 +669,7 @@ export function HomeBasicView() {
     <div
       className={cn(
         HOME_STAGE_BODY_HEIGHT,
-        'grid grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden p-3 sm:gap-4 sm:p-6 lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:p-8',
+        'grid grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden p-3 sm:gap-4 sm:p-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:p-8',
         CANVAS
       )}
     >
