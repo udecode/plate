@@ -29,6 +29,14 @@ const getPageFrontmatter = async (page: PlateLLMPage) => {
   }
 };
 
+const stripFrontmatter = (raw: string) => {
+  try {
+    return frontmatter(raw).content.trimStart();
+  } catch {
+    return raw;
+  }
+};
+
 const getPageTitle = async (page: PlateLLMPage) => {
   const frontmatterData = await getPageFrontmatter(page);
 
@@ -86,7 +94,11 @@ export const getPlateLLMPageMarkdownFromPage = async ({
       throw error;
     }
 
-    content = await page.data.getText('raw');
+    content = stripFrontmatter(await page.data.getText('raw'));
+  }
+
+  if (textKind === 'raw') {
+    content = stripFrontmatter(content);
   }
 
   return getPlateLLMPageMarkdown({
