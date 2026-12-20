@@ -151,19 +151,13 @@ export const APP_PREVIEW_MANIFEST: Readonly<
   'voice-suggestions-demo': {
     containerClassName: 'h-dvh',
     description:
-      'Record voice notes pinned to any document block or board frame and convert spoken feedback into anchored tracked suggestions with synced transcripts.',
+      'Record voice feedback for any document block or board frame and convert it into anchored tracked suggestions with synced transcripts.',
     files: [
       'previews/voice-suggestions/voice-suggestions-demo.tsx',
       'previews/voice-suggestions/voice-suggestions.tsx',
-      'previews/voice-suggestions/voice-suggestions-shared.tsx',
+      'previews/voice-suggestions/voice-suggestions-card.tsx',
       'previews/voice-suggestions/use-voice-recorder.ts',
-      'previews/voice-suggestions/voice-suggestions-dock.tsx',
-      'previews/voice-suggestions/voice-suggestions-pins.tsx',
-      'previews/voice-suggestions/voice-suggestions-note-card.tsx',
       'previews/voice-suggestions/voice-suggestions-engine.ts',
-      'previews/voice-suggestions/voice-suggestions-audio.ts',
-      'previews/voice-suggestions/voice-suggestions-block-actions.ts',
-      'previews/voice-suggestions/voice-suggestions-branch.ts',
     ],
     name: 'voice-suggestions-demo',
     title: 'Voice-to-suggestions',
