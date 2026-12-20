@@ -321,6 +321,7 @@ export function createToroidalSlotView(
     }
   };
 
+  let hasResizeObserverMeasured = false;
   const ResizeObserverCtor = (
     globalThis as { ResizeObserver?: typeof ResizeObserver }
   ).ResizeObserver;
@@ -348,6 +349,7 @@ export function createToroidalSlotView(
             entry.contentRect?.height ??
             0;
           if (measured > 0) {
+            hasResizeObserverMeasured = true;
             const prev = heights.getHeight(slot.blockIndex);
             measuredBlocks.add(slot.blockIndex);
             const blockNode = slot.blockEl?.__edNode;
@@ -839,7 +841,13 @@ export function createToroidalSlotView(
       }
       const slot = blockToSlot.get(index);
       let heightChanged = false;
-      if (!measuredBlocks.has(index) && (!slot?.blockEl || !resizeObserver)) {
+      const liveResizeObserver = Boolean(
+        resizeObserver && hasResizeObserverMeasured && editable.isConnected
+      );
+      if (
+        !measuredBlocks.has(index) &&
+        (!slot?.blockEl || !liveResizeObserver)
+      ) {
         const prevHeight = heights.getHeight(index);
         const nextHeight = estimateNodeHeight(node);
         if (Math.abs(prevHeight - nextHeight) >= 1) {

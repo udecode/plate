@@ -1896,9 +1896,13 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   useViewOverlayEffect(
     decorationSources.length > 0,
     (mod, wasLoaded) => {
+      const hasCompiledDecos = (cur: typeof compiledDecorationsRef.current) =>
+        cur.hasAny ||
+        cur.markSignature.length > 0 ||
+        cur.externalDecorationsByLeafPath.size > 0;
       const triggerRefresh = (hint?: unknown) => {
-        runtimeDecoRefreshSeqRef.current += 1;
         if (isComposingRef.current) {
+          runtimeDecoRefreshSeqRef.current += 1;
           pendingDecoRefreshRef.current = true;
           return;
         }
@@ -1910,17 +1914,19 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           (hint as { readonly nodeKeys: readonly unknown[] }).nodeKeys
             .length === 0
         );
-        const cur = compiledDecorationsRef.current;
-        const hasExistingDecos =
-          cur.hasAny ||
-          cur.markSignature.length > 0 ||
-          cur.externalDecorationsByLeafPath.size > 0;
-        if (!hasExistingDecos && isEmptyKeysHint) {
+        if (
+          !hasCompiledDecos(compiledDecorationsRef.current) &&
+          isEmptyKeysHint
+        ) {
           return;
         }
+        runtimeDecoRefreshSeqRef.current += 1;
+        bumpDecoVersion((v) => v + 1);
+      };
+      const triggerInitialRefresh = () => {
+        const cur = compiledDecorationsRef.current;
         if (
-          hint === undefined &&
-          !hasExistingDecos &&
+          !hasCompiledDecos(cur) &&
           !mod.shouldRefreshDecorationsOnCommit(
             editor,
             root,
@@ -1930,14 +1936,15 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         ) {
           return;
         }
-        bumpDecoVersion((v) => v + 1);
+        triggerRefresh();
       };
       const cleanup = mod.observeDecorationSources(
         decorationSources,
         editor,
-        triggerRefresh
+        triggerRefresh,
+        triggerInitialRefresh
       );
-      if (!wasLoaded) triggerRefresh();
+      if (!wasLoaded) triggerInitialRefresh();
       return cleanup;
     },
     [decorationSources, editor]
