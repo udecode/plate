@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.105
+
+### Patch Changes
+
+- [`eb632fd`](https://github.com/udecode/plate/commit/eb632fdb4f7fff415a8eb1ca272168377d56c758) by [@zbeyens](https://github.com/zbeyens) – Mark `platejs/sync/local` top-level plugin, port, and crypto initializers pure so importing `indexedDbStorageAdapter` or `memoryStorageAdapter` tree-shakes `LocalSyncPlugin`, E2EE crypto, and core editor modules.
+
 ## 54.0.0-beta.104
 
 ### Patch Changes

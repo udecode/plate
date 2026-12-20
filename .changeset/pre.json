@@ -582,6 +582,7 @@
     "static-detached-render",
     "styles-browser-clipboard-defaults",
     "styles-clipboard-html-default-colors",
+    "sync-local-storage-tree-shaking",
     "sync-remote-selection-refresh-scope",
     "table-autocorrect-guards",
     "table-batch-unmerge-and-split-cell",
