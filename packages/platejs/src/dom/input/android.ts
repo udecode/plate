@@ -31,26 +31,26 @@ export function watchKeyboard(
   const viewport = win?.visualViewport;
   if (!win || !viewport) return undefined;
   let { height } = viewport;
-  let frame = 0;
+  const isKeyboardOpen = () =>
+    viewport.height > 0 && viewport.height < win.innerHeight - 40;
+  const revealNow = () => {
+    if (getActiveElement(doc) === editable) {
+      scrollCaretIntoVisualViewportHelper(editable, scroller);
+    }
+  };
   const reveal = () => {
-    if (frame) return;
-    frame = win.requestAnimationFrame(() => {
-      frame = 0;
-      if (getActiveElement(doc) === editable) {
-        scrollCaretIntoVisualViewportHelper(editable, scroller);
-      }
-    });
+    if (isKeyboardOpen()) revealNow();
   };
   const resized = () => {
-    if (viewport.height < height) reveal();
+    const shrank = viewport.height < height - 1;
     ({ height } = viewport);
+    if (shrank || isKeyboardOpen()) revealNow();
   };
   viewport.addEventListener('resize', resized);
   return {
     reveal,
     destroy() {
       viewport.removeEventListener('resize', resized);
-      if (frame) win.cancelAnimationFrame(frame);
     },
   };
 }
