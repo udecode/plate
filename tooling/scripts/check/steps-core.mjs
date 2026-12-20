@@ -26,6 +26,7 @@ import {
 const WWW_BROWSER_INFRA_FILES = [
   'apps/www/playwright.config.ts',
   'apps/www/scripts/run-www-browser.mjs',
+  'apps/www/scripts/www-browser-prewarm.mjs',
   'apps/www/tests/browser/global-setup.ts',
   'tooling/scripts/shared-playwright-browser.mjs',
   'packages/test/src/playwright/',
@@ -503,6 +504,7 @@ export const steps = [
       touches(
         'apps/www/playwright.config.ts',
         'apps/www/scripts/run-www-browser.mjs',
+        'apps/www/scripts/www-browser-prewarm.mjs',
         'apps/www/tests/browser/global-setup.ts',
         'tooling/scripts/shared-playwright-browser.mjs',
         ...files

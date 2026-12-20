@@ -9,7 +9,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -22,6 +21,10 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { ensureSharedPlaywrightBrowserPool } from '../../../tooling/scripts/shared-playwright-browser.mjs';
 import { hasRegistryOutputs } from './registry-cache.mjs';
+import {
+  orderPrewarmRoutes,
+  resolvePrewarmRoutes,
+} from './www-browser-prewarm.mjs';
 
 const SERVER_START_TIMEOUT_MS = 300_000;
 const READY_POLL_INTERVAL_MS = 250;
@@ -36,52 +39,6 @@ const REQUIRED_GENERATED_MANIFESTS = [
   'src/generated/docs-search-index-cn.json',
   'src/generated/docs-search-api-anchors.json',
 ];
-const SPEC_ROUTE_PATTERN =
-  /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|view(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#])/gu;
-const WARMUP_FAMILIES = [
-  {
-    canonical: '/blocks/editor-basic',
-    family: '/blocks',
-    pattern: /['"`]\/blocks\/[a-zA-Z0-9/_-]+/u,
-  },
-  {
-    canonical: '/docs/diff',
-    family: '/docs',
-    pattern: /['"`]\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
-  },
-  {
-    canonical: '/cn/docs/components/block-menu',
-    family: '/cn/docs',
-    pattern: /['"`]\/cn\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
-  },
-  {
-    canonical: '/view/editor-ai',
-    family: '/view',
-    pattern: /['"`]\/view\/[a-zA-Z0-9/_-]+/u,
-  },
-  {
-    canonical: '/create',
-    family: '/create',
-    pattern: /['"`]\/create(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
-  },
-];
-
-const routeFamily = (route) => {
-  // Dedicated routes compile independently from /docs/[[...slug]].
-  if (
-    route === '/docs/examples/html-export' ||
-    route === '/cn/docs/examples/html-export'
-  ) {
-    return route;
-  }
-  if (route.startsWith('/docs/releases/')) return '/docs/releases';
-  if (route.startsWith('/docs')) return '/docs';
-  if (route.startsWith('/cn/docs')) return '/cn/docs';
-  if (route.startsWith('/blocks')) return '/blocks';
-  if (route.startsWith('/view')) return '/view';
-  if (route.startsWith('/create')) return '/create';
-  return route;
-};
 
 const appRoot = path.resolve(import.meta.dirname, '..');
 const expectedRoot = realpathSync(appRoot);
@@ -292,57 +249,6 @@ const acquireSharedDistLock = (lockPath) => {
     }
   }
   return false;
-};
-
-const resolvePrewarmRoutes = (args) => {
-  const routes = new Set();
-
-  for (const arg of args) {
-    if (arg.startsWith('-')) continue;
-    const candidate = arg.replace(/(?::\d+)+$/u, '');
-    if (!/\.(?:spec|test)\.[cm]?[jt]sx?$/u.test(candidate)) continue;
-
-    const filePath = [
-      path.resolve(appRoot, candidate),
-      path.resolve(appRoot, 'tests/browser', candidate),
-    ].find((resolved) => existsSync(resolved) && statSync(resolved).isFile());
-
-    if (!filePath) continue;
-
-    const source = readFileSync(filePath, 'utf-8');
-    const families = new Set();
-    for (const match of source.matchAll(SPEC_ROUTE_PATTERN)) {
-      routes.add(match[1]);
-      families.add(routeFamily(match[1]));
-    }
-    for (const family of WARMUP_FAMILIES) {
-      if (family.pattern.test(source) && !families.has(family.family)) {
-        routes.add(family.canonical);
-        families.add(family.family);
-      }
-    }
-    if (routes.size === 0) {
-      routes.add('/blocks/editor-basic');
-    }
-  }
-
-  return [...routes];
-};
-
-const orderPrewarmRoutes = (routes) => {
-  const firstByFamily = new Map();
-  const followups = [];
-
-  for (const route of routes) {
-    const family = routeFamily(route);
-    if (firstByFamily.has(family)) {
-      followups.push(route);
-    } else {
-      firstByFamily.set(family, route);
-    }
-  }
-
-  return [...firstByFamily.values(), ...followups];
 };
 
 const prewarmRoutes = async (baseURL, routes, deadline, signal) => {
@@ -711,7 +617,7 @@ const ephemeralDistDir =
   managedDistDirName && !holdsSharedDistLock
     ? path.join(appRoot, managedDistDirName)
     : null;
-const prewarmTargetRoutes = resolvePrewarmRoutes(passthroughArgs);
+const prewarmTargetRoutes = resolvePrewarmRoutes(appRoot, passthroughArgs);
 
 let exitCode = 1;
 let exitSignal = null;
