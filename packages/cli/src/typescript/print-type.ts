@@ -1,4 +1,4 @@
-import { isTupleTypeNode, isTypeOperatorNode } from 'typescript/unstable/ast';
+import { isTupleTypeNode, isTypeOperatorNode } from 'typescript/ast';
 import {
   type Checker,
   ElementFlags,
@@ -7,7 +7,7 @@ import {
   SymbolFlags,
   type Type,
   TypeFlags,
-} from 'typescript/unstable/async';
+} from 'typescript/async';
 
 import {
   escapeTemplateLiteralText,
@@ -220,13 +220,13 @@ export const printNamedType = async (
         return [...new Set(values)].join(' & ') || 'unknown';
       }
       const tupleRef = type.isTypeReference() ? type : undefined;
-      const tupleTarget = type.isTupleType()
+      const tupleTarget = type.isTupleTypeTarget()
         ? type
         : tupleRef && (await checker.isTupleType(tupleRef))
           ? await tupleRef.getTarget()
           : undefined;
 
-      if (tupleRef && tupleTarget?.isTupleType()) {
+      if (tupleRef && tupleTarget?.isTupleTypeTarget()) {
         const tupleTypes = await checker.getTypeArguments(tupleRef);
         const values = await Promise.all(
           tupleTypes.map(async (item, index) => {

@@ -17,8 +17,8 @@ import {
   type Node,
   SyntaxKind,
   type TypeNode,
-} from 'typescript/unstable/ast';
-import type { Checker, Type } from 'typescript/unstable/async';
+} from 'typescript/ast';
+import type { Checker, Type } from 'typescript/async';
 
 import {
   escapeTemplateLiteralText,
@@ -307,7 +307,7 @@ export const printTypeNode = async (
         if (isPropertySignatureDeclaration(member)) {
           const name = nodeName(member.name);
 
-          if (!name) return undefined;
+          if (!name || !member.type) return undefined;
           const optional =
             member.postfixToken?.kind === SyntaxKind.QuestionToken;
 
@@ -336,7 +336,7 @@ export const printTypeNode = async (
                     nextDepth
                   );
 
-          if (key === 'unknown') return undefined;
+          if (key === 'unknown' || !member.type) return undefined;
 
           return `readonly [key: ${key}]: ${await printTypeNode(
             checker,

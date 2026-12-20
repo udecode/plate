@@ -22,8 +22,8 @@
     "test:plite-browser:shard": "node scripts/run-plite-browser.mjs shard",
     "test:plite-browser:smoke": "node scripts/run-plite-browser.mjs smoke",
     "test:runner": "node --test scripts/*.test.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "typecheck:device": "tsc --noEmit -p tests/device/tsconfig.json"
+    "typecheck": "../../node_modules/.bin/bun check --no-script -i -p tsconfig.json --no-pretty",
+    "typecheck:device": "../../node_modules/.bin/bun check --no-script -i -p tests/device/tsconfig.json --no-pretty"
   },
   "dependencies": {
     "@codemirror/commands": "6.10.3",
@@ -43,6 +43,6 @@
     "@faker-js/faker": "9.8.0",
     "@platejs/test": "workspace:*",
     "platejs": "workspace:*",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }

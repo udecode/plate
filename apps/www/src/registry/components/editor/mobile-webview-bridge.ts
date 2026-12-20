@@ -481,6 +481,7 @@ export function attachEditorMobileBridge(
         '--editor-mobile-inset-bottom',
         `${message.bottom}px`
       );
+      insetTargetApplied = target;
       options.onInsetChange?.(message.bottom);
       return;
     }
@@ -507,6 +508,7 @@ export function attachEditorMobileBridge(
   });
 
   const bridgeRef = { receive };
+  let insetTargetApplied: HTMLElement | null = null;
   if (typeof window !== 'undefined') {
     (window as WebViewBridgeWindow).__editorMobileBridge = bridgeRef;
     window.addEventListener('message', onMessageEvent);
@@ -534,6 +536,8 @@ export function attachEditorMobileBridge(
       if (typeof document !== 'undefined') {
         document.removeEventListener('message', onMessageEvent);
       }
+      insetTargetApplied?.style.removeProperty('--editor-mobile-inset-bottom');
+      insetTargetApplied = null;
     },
     flushState,
     receive,

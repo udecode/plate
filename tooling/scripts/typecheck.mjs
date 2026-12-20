@@ -176,6 +176,20 @@ const run = (label, executable, args) =>
     child.once('close', (status) => resolve({ label, status }));
   });
 
+const removeStaleDeclarations = (directory) => {
+  if (!fs.existsSync(directory)) return;
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      removeStaleDeclarations(entryPath);
+      continue;
+    }
+    if (entry.name.endsWith('.d.ts') || entry.name.endsWith('.d.ts.map')) {
+      fs.rmSync(entryPath, { force: true });
+    }
+  }
+};
+
 const main = async (packageNames) => {
   const projects = selectProjects(packageNames, hasPrivateHalf(repoRoot));
   const stale = staleTestLists(projects.bun);
@@ -195,12 +209,11 @@ const main = async (packageNames) => {
   fs.mkdirSync(perCheckoutCacheDirectory, { recursive: true });
 
   // bun check -b reads a referenced partition's built declarations whenever
-  // its outDir holds them, even after the partition's source changed. Nothing
-  // writes them any more, so leftovers from older checkouts are stale.
+  // its outDir holds them, even after the partition's source changed. Remove
+  // leftover .d.ts files while preserving .bun-check.tsbuildinfo caches for -i.
   for (const definition of Object.values(entrypointDags)) {
-    fs.rmSync(
-      path.join(repoRoot, definition.packageRoot, '.turbo/entrypoint-types'),
-      { force: true, recursive: true }
+    removeStaleDeclarations(
+      path.join(repoRoot, definition.packageRoot, '.turbo/entrypoint-types')
     );
   }
 
@@ -218,6 +231,7 @@ const main = async (packageNames) => {
       // The root package.json has a check script, which bun check would run.
       '--no-script',
       '-b',
+      '-i',
       '-p',
       solutionConfig(packageNames, projects.bun),
       '--no-pretty',

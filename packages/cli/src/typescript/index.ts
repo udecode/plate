@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
-import { API, type Diagnostic, type Snapshot } from 'typescript/unstable/async';
+import { API, type Diagnostic, type Snapshot } from 'typescript/async';
+import { serverFS } from 'typescript/fs';
 
 import { type NativeTypeProperties, readTypeProperties } from './print-type';
 
@@ -94,7 +95,7 @@ const projectForHelper = async (
   helperPath: string,
   configPath: string | undefined
 ) =>
-  (configPath ? snapshot.getProject(configPath) : undefined) ??
+  (configPath ? snapshot.getConfiguredProject(configPath) : undefined) ??
   (await snapshot.getDefaultProjectForFile(helperPath));
 
 export class NativeTypeScriptSession {
@@ -110,9 +111,22 @@ export class NativeTypeScriptSession {
     this.#api = new API({
       cwd: this.#cwd,
       fs: {
+        directoryExists: serverFS.useOS,
         fileExists: (path) =>
-          this.#virtualFiles.has(resolve(path)) ? true : undefined,
-        readFile: (path) => this.#virtualFiles.get(resolve(path)),
+          this.#virtualFiles.has(resolve(path)) ? true : serverFS.useOS,
+        getAccessibleEntries: serverFS.useOS,
+        readFile: (path) =>
+          this.#virtualFiles.get(resolve(path)) ?? serverFS.useOS,
+        realpath: (path) =>
+          this.#virtualFiles.has(resolve(path))
+            ? serverFS.identity
+            : serverFS.useOS,
+        removeFile: serverFS.useOS,
+        stat: (path) =>
+          this.#virtualFiles.has(resolve(path))
+            ? serverFS.fakeStat
+            : serverFS.useOS,
+        writeFile: serverFS.useOS,
       },
     });
   }
@@ -214,12 +228,12 @@ export class NativeTypeScriptSession {
 
     this.#virtualFiles = virtualFiles;
     try {
-      nextSnapshot = await this.#api.updateSnapshot({
+      const snapshotParams = {
         ...(changedFiles.length > 0 ||
         createdFiles.length > 0 ||
         deletedFiles.length > 0
           ? {
-              fileChanges: {
+              fileNotifications: {
                 ...(changedFiles.length > 0 ? { changed: changedFiles } : {}),
                 ...(createdFiles.length > 0 ? { created: createdFiles } : {}),
                 ...(deletedFiles.length > 0 ? { deleted: deletedFiles } : {}),
@@ -232,7 +246,10 @@ export class NativeTypeScriptSession {
         // https://github.com/microsoft/typescript-go/blob/main/internal/project/projectcollectionbuilder.go (findOrCreateDefaultConfiguredProjectWorker)
         ...(looseHelpers.length > 0 ? { openFiles: looseHelpers } : {}),
         openProjects: virtualConfigs.map(([path]) => path),
-      });
+      };
+      nextSnapshot = previousSnapshot
+        ? await previousSnapshot.update(snapshotParams)
+        : await this.#api.createSnapshot(snapshotParams);
     } catch (error) {
       this.#virtualFiles = previousVirtualFiles;
 
