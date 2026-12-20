@@ -596,6 +596,7 @@
     "test-editor-arbitrary",
     "test-hard-cut-proof-browser-subpaths",
     "test-mount-inspector",
+    "test-remove-editor-test-render-result-alias",
     "toc-content-headings",
     "toc-insert-caret-landing",
     "toc-live-page-numbers",

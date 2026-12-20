@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.106
+
+### Patch Changes
+
+- [`5b4a73d`](https://github.com/udecode/plate/commit/5b4a73d9dfbfe4662fc7d4c34a2bbe1cc8b2f262) by [@zbeyens](https://github.com/zbeyens) – Remove `EditorTestRenderResult` alias from `@platejs/test/react`; use `RenderResult` from `@testing-library/react`.
+
 ## 54.0.0-beta.105
 
 ## 54.0.0-beta.104
