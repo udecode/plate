@@ -14,6 +14,7 @@ import {
   type Binding,
   type IntentBinding,
 } from './intents';
+import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
 
 /** A native event handler, passive observer, or override for a shared intent. */
@@ -115,24 +116,29 @@ function bindStages(
     for (const group of table.values()) {
       const { event, capture, handlers, observers, defaults } = group;
       const passive = !handlers.length && !defaults.length;
-      const input = event === 'keydown' || event.startsWith('composition');
+      const keydown = event === 'keydown';
+      const input = keydown || event.startsWith('composition');
       const run = (ev: Event) => {
         if (target === editable && ev.target !== editable) {
           if (isInsideNestedEditorRoot(editable, ev.target)) return;
           if (input) {
             const el = getEventTargetElement(ev.target);
             const foreign = surfaces.contains(ev.target);
-            const nonEd =
-              event === 'keydown' &&
-              el &&
-              isInsideNonEditableDescendant(editable, el);
+            const doc = editable.ownerDocument;
+            // A closed shadow tree retargets key events and activeElement to its host.
+            const source =
+              el === doc.activeElement ? getActiveElement(doc) : el;
             if (
               (foreign && foreign.kind !== 'foreign-widget') ||
-              el?.closest('input,textarea,select') ||
-              ((foreign || el?.closest('button') || nonEd) &&
-                (event !== 'keydown' ||
+              source?.closest('input,textarea,select') ||
+              ((foreign ||
+                source?.closest('button') ||
+                (keydown &&
+                  el &&
+                  isInsideNonEditableDescendant(editable, el))) &&
+                (!keydown ||
                   historyKey(ev as KeyboardEvent) === undefined ||
-                  (el as HTMLElement | null)?.isContentEditable))
+                  (source as HTMLElement | null)?.isContentEditable))
             ) {
               return;
             }
