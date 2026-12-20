@@ -6,6 +6,7 @@ import {
   type HistoryReplayPortApi,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
+  type SessionHost,
   type Step,
 } from '../core';
 import {
@@ -16,16 +17,73 @@ import {
   linearRecorders,
 } from './runtime';
 
-function mergeText(
-  steps: Step[],
-  current: Extract<Step, { kind: 'spliceText' }>
+function structural(step: Step) {
+  return (
+    step.kind === 'moveNode' ||
+    step.kind === 'spliceChildren' ||
+    step.kind === 'splitNode' ||
+    step.kind === 'joinNodes' ||
+    step.kind === 'rootOp' ||
+    !step.kind
+  );
+}
+
+type TextStep = Extract<Step, { kind: 'spliceText' }>;
+
+function sameLeaf(a: TextStep, b: TextStep) {
+  return a.root === b.root && a.path.join(',') === b.path.join(',');
+}
+
+function shift(step: TextStep, by: TextStep) {
+  return {
+    ...step,
+    offset: step.offset + by.insert.length - by.removed.length,
+  };
+}
+
+function mapSkippedText(
+  stack: LinearEntry[],
+  undo: boolean,
+  change: TextStep,
+  { mapSelection, invertSteps }: SessionHost['steps']
 ) {
+  // Each older entry uses coordinates from before the newer replay steps.
+  let skipped = change;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const entry = stack[i];
+    const replaySteps = undo ? invertSteps(entry.steps) : entry.steps;
+    const start = skipped;
+    const mapped: Step[] = [];
+    for (let step of replaySteps) {
+      if (structural(step)) break;
+      if (step.kind === 'spliceText' && sameLeaf(step, skipped)) {
+        if (skipped.offset + skipped.removed.length <= step.offset) {
+          step = shift(step, skipped);
+        } else if (step.offset + step.removed.length <= skipped.offset) {
+          skipped = shift(skipped, step);
+        } else break;
+      }
+      mapped.push(step);
+    }
+    if (mapped.length !== replaySteps.length) {
+      stack.splice(0, i + 1);
+      return;
+    }
+    entry.selectionBefore = mapSelection(
+      entry.selectionBefore,
+      undo ? skipped : start
+    );
+    entry.selectionAfter = mapSelection(
+      entry.selectionAfter,
+      undo ? start : skipped
+    );
+    entry.steps = undo ? invertSteps(mapped) : mapped;
+  }
+}
+
+function mergeText(steps: Step[], current: TextStep) {
   const previous = steps.at(-1);
-  if (
-    previous?.kind !== 'spliceText' ||
-    previous.root !== current.root ||
-    previous.path.join(',') !== current.path.join(',')
-  ) {
+  if (previous?.kind !== 'spliceText' || !sameLeaf(previous, current)) {
     return false;
   }
   const { offset, insert, removed } = current;
@@ -180,54 +238,16 @@ function linearHistory(
             tags.includes('history-skip')
           ) {
             separate = true;
-            const { mapSelection, mapPoint, mapPath } = host.steps;
+            // Linear history has no structural rebaser. Replaying a parent path
+            // alone would leave sibling indexes and move endpoints stale.
+            if (steps.some(structural)) {
+              clear();
+              return;
+            }
             for (const change of steps) {
-              for (const stack of [undoStack, redoStack]) {
-                let kept = 0;
-                for (const entry of stack) {
-                  entry.selectionBefore = mapSelection(
-                    entry.selectionBefore,
-                    change
-                  );
-                  entry.selectionAfter = mapSelection(
-                    entry.selectionAfter,
-                    change
-                  );
-                  const mapped = entry.steps.flatMap((step): Step[] => {
-                    if (!('path' in step)) return [step];
-                    const target =
-                      step.kind === 'spliceText'
-                        ? mapPoint(step, change, step.root)
-                        : { path: mapPath(step.path, change, step.root) };
-                    if (!target?.path) return [];
-                    // A skipped edit inside the replay span invalidates its
-                    // preimage, even if the remaining text happens to match.
-                    if (step.kind === 'spliceText' && 'offset' in target) {
-                      const { length } =
-                        stack === undoStack ? step.insert : step.removed;
-                      if (
-                        length &&
-                        mapPoint(
-                          { ...step, offset: step.offset + length },
-                          change,
-                          step.root,
-                          -1
-                        )?.offset !==
-                          target.offset + length
-                      ) {
-                        return [];
-                      }
-                    }
-                    return [{ ...step, ...target } as Step];
-                  });
-                  if (mapped.length === entry.steps.length) {
-                    entry.steps = mapped;
-                    stack[kept] = entry;
-                    kept += 1;
-                  }
-                }
-                stack.length = kept;
-              }
+              if (change.kind !== 'spliceText') continue;
+              mapSkippedText(undoStack, true, change, host.steps);
+              mapSkippedText(redoStack, false, change, host.steps);
             }
             notify();
             return;

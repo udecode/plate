@@ -47,7 +47,10 @@ export function linkSurfaces(
   plugins: readonly CompiledPluginEntry[],
   capabilities: ReadonlyArray<import('./ports').CapabilitySlot>
 ) {
-  const tx = {};
+  // Plugin shortcuts are inherited so only explicit extensions can replace
+  // a primitive when the transaction installs its own properties.
+  const shortcuts = {};
+  const tx: object = Object.create(shortcuts);
   let editor: EditorSurface | undefined;
   let project: ProjectedTxWrapper | undefined;
   const sources = [
@@ -55,33 +58,36 @@ export function linkSurfaces(
     ...plugins.map((entry) => entry.handle.spec),
     ...capabilities,
   ];
-  const installed = new Set<Surface>();
   for (const source of sources) {
     project = source.projectTransaction ?? project;
     for (const item of source.surfaces ?? []) {
-      if (installed.has(item)) continue;
-      installed.add(item);
       if (!('name' in item)) {
         editor = item;
         continue;
       }
+      const bind = (target: Transaction, value: unknown) => {
+        Object.defineProperty(target, item.name, {
+          value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+        return value;
+      };
       Object.defineProperty(tx, item.name, {
+        configurable: true,
         get(this: Transaction) {
-          const value = item.create(this);
-          Object.defineProperty(this, item.name, {
-            value,
-            writable: true,
-            enumerable: true,
-            configurable: true,
-          });
-          return value;
+          return bind(this, item.create(this));
+        },
+        set(this: Transaction, value: unknown) {
+          bind(this, value);
         },
       });
     }
   }
   for (const { key, handle } of plugins) {
     if (key in tx || key === 'then' || key === 'toJSON') continue;
-    Object.defineProperty(tx, key, {
+    Object.defineProperty(shortcuts, key, {
       get(this: Transaction) {
         return this.plugin(handle);
       },

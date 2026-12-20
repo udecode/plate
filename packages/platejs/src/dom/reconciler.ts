@@ -1534,6 +1534,32 @@ function patchInlineLeavesInPlace(
   );
 }
 
+function syncMatchingLeaf(existing: ChildNode, next: Node): boolean {
+  if (!sameLeafDomStructure(existing, next)) {
+    // A flat string host can reuse a wrapped string from an earlier render.
+    // Replacing the live text here would detach the browser's composition range.
+    if (existing.nodeType !== 1 || next.nodeType !== 1) return false;
+    const host = existing as HTMLElement;
+    const flat = next as HTMLElement;
+    const inner = host.firstElementChild;
+    if (
+      !inner ||
+      getAttr(host, ATTR_NODE) !== 'text' ||
+      getAttr(flat, ATTR_NODE) !== 'text' ||
+      getAttr(flat, 'data-editor-string') !== 'true' ||
+      !getSingleTextChild(flat) ||
+      getWrappedPlainTextNode(host)?.data !== flat.textContent
+    ) {
+      return false;
+    }
+    syncAttr(inner, 'data-editor-length', getAttr(flat, 'data-editor-length'));
+    flat.removeAttribute('data-editor-string');
+    flat.removeAttribute('data-editor-length');
+  }
+  syncLeafDomAttrsInPlace(existing, next);
+  return true;
+}
+
 function reconcileLeafDomSlice(
   container: HTMLElement,
   oldSlice: readonly ChildNode[],
@@ -1547,17 +1573,15 @@ function reconcileLeafDomSlice(
   while (
     mStart < mOldEnd &&
     mStart < mNewEnd &&
-    sameLeafDomStructure(oldSlice[mStart], createdNodes[mStart])
+    syncMatchingLeaf(oldSlice[mStart], createdNodes[mStart])
   ) {
-    syncLeafDomAttrsInPlace(oldSlice[mStart], createdNodes[mStart]);
     mStart += 1;
   }
   while (
     mOldEnd > mStart &&
     mNewEnd > mStart &&
-    sameLeafDomStructure(oldSlice[mOldEnd - 1], createdNodes[mNewEnd - 1])
+    syncMatchingLeaf(oldSlice[mOldEnd - 1], createdNodes[mNewEnd - 1])
   ) {
-    syncLeafDomAttrsInPlace(oldSlice[mOldEnd - 1], createdNodes[mNewEnd - 1]);
     mOldEnd -= 1;
     mNewEnd -= 1;
   }

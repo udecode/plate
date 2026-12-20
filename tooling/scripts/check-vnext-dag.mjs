@@ -58,8 +58,6 @@ const CORE_LEAVES = new Set([
   'html/html-dom.internal',
   'html/core-html',
   'html/html-parse',
-  'lens/sensitivity',
-  'lens/sensitivity-document',
   'view/editor-view',
 ]);
 // Keep moved headless modules separate in the cycle graph. Only the adapters

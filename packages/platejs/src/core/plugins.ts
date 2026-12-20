@@ -991,34 +991,60 @@ export function extractShortcutEntries<TOptions, TState extends object>(
   readonly priority: number;
   readonly readOnly: boolean;
 }> {
-  return parseShortcuts<TOptions, TState>(shortcuts, pluginKey, false);
-}
-
-function parseShortcuts<TOptions, TState extends object>(
-  shortcuts: unknown,
-  pluginKey: string,
-  strict: boolean
-): Array<{
-  readonly combo: string;
-  readonly handler: PluginShortcutHandler<TOptions, TState>;
-  readonly priority: number;
-  readonly readOnly: boolean;
-}> {
-  if (shortcuts === undefined) return [];
-  const fail = (msg: string): never => {
-    throw new TypeError(`Plugin "${pluginKey}" ${msg}`);
-  };
-  if (!isPlainObject(shortcuts)) {
-    if (strict) fail('shortcuts must be an object');
-    return [];
-  }
-  const seen = strict ? new Set<string>() : null;
   const entries: Array<{
     readonly combo: string;
     readonly handler: PluginShortcutHandler<TOptions, TState>;
     readonly priority: number;
     readonly readOnly: boolean;
   }> = [];
+  visitShortcuts(shortcuts, pluginKey, (rawKey, binding, combo) => {
+    const handler: PluginShortcutHandler<TOptions, TState> = isFunction(
+      binding.handler
+    )
+      ? (binding.handler as PluginShortcutHandler<TOptions, TState>)
+      : (ctx) => {
+          const inst = ctx.editor.plugin({ key: pluginKey });
+          const api = (inst.api as Record<string, unknown>)[rawKey];
+          const update = inst.update[rawKey] ?? inst.commands[rawKey];
+          const cmd =
+            binding.target === 'api'
+              ? api
+              : binding.target === 'update'
+                ? update
+                : (update ?? api);
+          return isFunction(cmd) ? (cmd as () => boolean | void)() : false;
+        };
+    const { priority, readOnly } = binding;
+    entries.push({
+      combo,
+      handler,
+      priority:
+        typeof priority === 'number' && Number.isFinite(priority)
+          ? priority
+          : 0,
+      readOnly: readOnly === true,
+    });
+  });
+  return entries;
+}
+
+// Defining a plugin validates bindings. Only compiling a kit needs to
+// resolve handlers and build the keyboard dispatch entries.
+function visitShortcuts(
+  shortcuts: unknown,
+  pluginKey: string,
+  visit?: (key: string, binding: Record<string, unknown>, combo: string) => void
+) {
+  if (shortcuts === undefined) return;
+  const strict = !visit;
+  const fail = (msg: string): never => {
+    throw new TypeError(`Plugin "${pluginKey}" ${msg}`);
+  };
+  if (!isPlainObject(shortcuts)) {
+    if (strict) fail('shortcuts must be an object');
+    return;
+  }
+  const seen = strict ? new Set<string>() : null;
   for (const [rawKey, raw] of Object.entries(shortcuts)) {
     if (raw == null) continue;
     const binding = isFunction(raw) ? { handler: raw } : raw;
@@ -1060,22 +1086,6 @@ function parseShortcuts<TOptions, TState extends object>(
     const { keys } = binding;
     if (keys === null) continue;
     const combos = Array.isArray(keys) ? keys : [asString(keys) ?? rawKey];
-    const handler: PluginShortcutHandler<TOptions, TState> = isFunction(
-      binding.handler
-    )
-      ? (binding.handler as PluginShortcutHandler<TOptions, TState>)
-      : (ctx) => {
-          const inst = ctx.editor.plugin({ key: pluginKey });
-          const api = (inst.api as Record<string, unknown>)[rawKey];
-          const update = inst.update[rawKey] ?? inst.commands[rawKey];
-          const cmd =
-            binding.target === 'api'
-              ? api
-              : binding.target === 'update'
-                ? update
-                : (update ?? api);
-          return isFunction(cmd) ? (cmd as () => boolean | void)() : false;
-        };
     for (const value of combos) {
       if (!isString(value)) continue;
       const combo = normalizeShortcutCombo(value, pluginKey);
@@ -1083,20 +1093,10 @@ function parseShortcuts<TOptions, TState extends object>(
         if (seen.has(combo)) fail(`has duplicate shortcut combo "${combo}"`);
         seen.add(combo);
       } else {
-        const { priority, readOnly } = binding;
-        entries.push({
-          combo,
-          handler,
-          priority:
-            typeof priority === 'number' && Number.isFinite(priority)
-              ? priority
-              : 0,
-          readOnly: readOnly === true,
-        });
+        visit?.(rawKey, binding, combo);
       }
     }
   }
-  return entries;
 }
 
 function tryNormalizeShortcutCombo(raw: string): string | null {
@@ -1203,7 +1203,7 @@ function assertClosedPluginSpec(
   if (context === 'definePlugin' && !asString(input.key)) {
     throw new TypeError('definePlugin() requires a non-empty string key');
   }
-  parseShortcuts(input.shortcuts, label, true);
+  visitShortcuts(input.shortcuts, label);
 }
 
 interface HandleMeta {
@@ -2683,7 +2683,7 @@ export function createKit(
       asObject(opts.shortcuts),
       pluginKey
     );
-    for (const item of parseShortcuts(mergedShortcuts, pluginKey, false)) {
+    for (const item of extractShortcutEntries(mergedShortcuts, pluginKey)) {
       getOrInit(shortcuts, item.combo, () => []).push({
         handler: item.handler,
         pluginKey,

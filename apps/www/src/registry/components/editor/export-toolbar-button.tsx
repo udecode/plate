@@ -10,7 +10,6 @@ import { type PageSettings, pageSettingsCodec } from 'platejs/pagination';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -473,6 +472,8 @@ const buildPreflightSummary = ({
   return `${stem}.docx · Includes ${notes.join(' and ')}`;
 };
 
+const loadReactServer = () => import('react-dom/server');
+
 export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const fieldId = React.useId();
   const editor = useEditor();
@@ -607,16 +608,18 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     }
   };
 
-  const renderHtml = (
+  const renderHtml = async (
     props: Pick<React.ComponentProps<typeof EditorStatic>, 'style' | 'variant'>
-  ) =>
-    renderStaticHtml(model, {
+  ) => {
+    const { renderToStaticMarkup } = await loadReactServer();
+    return renderStaticHtml(model, {
       component: EditorStatic,
       presentation: BaseEditorKit,
       projection,
       props,
       renderToStaticMarkup,
     });
+  };
 
   const getOwnerDocument = () =>
     editor.api.dom.resolveWindow()?.document ?? document;

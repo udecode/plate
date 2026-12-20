@@ -8,7 +8,6 @@ import { CommentsPlugin } from 'platejs/comments/react';
 import { parseHtml } from 'platejs/html';
 import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { toast } from 'sonner';
 
 import type { ArtifactFileFormat } from './agent-workspace-types';
@@ -83,7 +82,10 @@ const buildArtifactPage = async (
   title: string,
   print: boolean
 ) => {
-  const { renderStaticHtml } = await import('platejs/static');
+  const [{ renderStaticHtml }, { renderToStaticMarkup }] = await Promise.all([
+    import('platejs/static'),
+    import('react-dom/server'),
+  ]);
   const result = await renderStaticHtml(editor, {
     component: EditorStatic,
     presentation: BaseEditorKit,

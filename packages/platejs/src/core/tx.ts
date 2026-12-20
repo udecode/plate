@@ -333,7 +333,7 @@ export function createTransactionHandle(
     view: {},
   } satisfies Partial<Transaction>;
   const descriptors = Object.getOwnPropertyDescriptors(primitives);
-  if ('selection' in params.surfaces.tx) {
+  if (Object.hasOwn(params.surfaces.tx, 'selection')) {
     Reflect.deleteProperty(descriptors, 'selection');
   }
   Object.defineProperties(txHandle, descriptors);
@@ -341,7 +341,7 @@ export function createTransactionHandle(
     txHandle,
     Object.getOwnPropertyDescriptors(operations)
   );
-  if (!('value' in params.surfaces.tx)) {
+  if (!Object.hasOwn(params.surfaces.tx, 'value')) {
     Object.defineProperty(txHandle, 'value', { value: txHandle.getValue });
   }
 

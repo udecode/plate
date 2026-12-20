@@ -69,7 +69,6 @@ import {
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { renderToStaticMarkup } from 'react-dom/server';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -1485,6 +1484,7 @@ export async function printDeck(
 
   if (deck.slides.length === 0) return false;
 
+  const { renderToStaticMarkup } = await import('react-dom/server');
   const autoFitEnabled = storedDesign?.autoFit ?? true;
   const renderedSlides: string[] = [];
 
