@@ -1446,6 +1446,7 @@ export function createKit(
   plugins: readonly AnyPlugin[],
   options?: CreateKitOptions
 ): CompiledKit {
+  ensureFullPluginHooks();
   const { compartmentPlugins, seen } = collectPlugins(plugins);
 
   for (const entry of seen.values()) {

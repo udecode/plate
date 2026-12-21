@@ -48,6 +48,7 @@ import {
 } from '../../react/context';
 import { adaptUnknownWidget } from '../../react/unknown-widget';
 import { wrapProviders } from '../../react/widget-portals';
+import { createEditorView as createAuthoredEditorView } from '../authored/react/view';
 import {
   findAdjacentEditableExitPoint,
   focusEditableWithSelection,
@@ -93,110 +94,9 @@ type ScopedViewFactory = (
   options?: EditorViewOptions
 ) => ScopedView;
 
-function createThinRootView(
-  editor: Editor,
-  options?: EditorViewOptions
-): ScopedView {
-  const opts: EditorViewOptions = options ?? {};
-  const parentCtrl = EDITOR_INTERNALS.get(editor);
-  const rootName =
-    typeof opts.root === 'string' &&
-    opts.root.length > 0 &&
-    opts.root !== 'main'
-      ? opts.root
-      : undefined;
-  let flags: {
-    focused?: boolean;
-    readOnly?: boolean;
-    root?: string;
-    viewing?: boolean;
-  } = {
-    ...(opts.readOnly !== undefined
-      ? { readOnly: Boolean(opts.readOnly) }
-      : {}),
-    ...(rootName ? { root: rootName } : {}),
-  };
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of [...listeners]) listener();
-  };
-  let retired = false;
-  const isReadOnly = () =>
-    flags.readOnly !== undefined ? flags.readOnly : editor.read.readOnly();
-  const activeRoot = () => flags.root ?? editor.read.view.root();
-  const viewRead = Object.create(editor.read, {
-    children: {
-      configurable: true,
-      enumerable: true,
-      value: (r?: string) => editor.read.children(r ?? flags.root),
-    },
-    node: {
-      configurable: true,
-      enumerable: true,
-      value: (p: Parameters<Editor['read']['node']>[0], r?: string) =>
-        editor.read.node(p, r ?? flags.root),
-    },
-    readOnly: {
-      configurable: true,
-      enumerable: true,
-      value: isReadOnly,
-    },
-    view: {
-      configurable: true,
-      enumerable: true,
-      value: {
-        ...editor.read.view,
-        isReadOnly,
-        root: activeRoot,
-      },
-    },
-  });
-  const view = Object.create(editor, {
-    destroy: {
-      configurable: true,
-      enumerable: true,
-      value: () => {
-        retired = true;
-        listeners.clear();
-      },
-    },
-    editor: { configurable: true, enumerable: true, value: editor },
-    options: { configurable: true, enumerable: true, value: opts },
-    read: { configurable: true, enumerable: true, value: viewRead },
-  }) as ScopedView;
-  if (parentCtrl) {
-    EDITOR_INTERNALS.set(view, {
-      ...parentCtrl,
-      getViewFlags: () => flags,
-      isDestroyed: () => retired || parentCtrl.isDestroyed(),
-      isReadOnly: (ignoreHost) =>
-        flags.readOnly !== undefined
-          ? flags.readOnly
-          : (parentCtrl.isReadOnly?.(ignoreHost) ?? editor.read.readOnly()),
-      isView: true,
-      notifyViewState: notify,
-      parentEditor: editor,
-      retireView: () => {
-        retired = true;
-        listeners.clear();
-      },
-      setViewFlags: (patch) => {
-        flags = { ...flags, ...patch };
-        notify();
-      },
-      subscribeViewState: (listener) => {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-    });
-  }
-  return view;
-}
-
 const resolveViewFactory = (): ScopedViewFactory =>
-  (getViewFactory() as ScopedViewFactory | undefined) ?? createThinRootView;
+  (getViewFactory() as ScopedViewFactory | undefined) ??
+  (createAuthoredEditorView as ScopedViewFactory);
 
 function syncViewAuthored(
   view: ScopedView,
@@ -636,8 +536,8 @@ export function EditorRoot(props: EditorRootProps): ReactElement {
       findContentRuntime(editor.kit)?.Root);
   if (Root) return createElement(Root, props);
   if (!editor) return createElement(Fragment, null, props.children);
-  if (props.lens || props.nested || authored) {
-    throw new Error('Use createEditor from platejs/react for scoped views.');
+  if (props.lens || props.nested || authored || root) {
+    return createElement(ScopedEditorRoot, props);
   }
   return wrapProviders(
     [
