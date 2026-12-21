@@ -82,7 +82,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
   'magic-ink-demo': {
     containerClassName: 'h-dvh',
     description:
-      'Toggle passive charcoal Ink vs executable violet Magic ink with a bottom Play trigger: pipe a voice memo into an editable Plate story, cross out words to rewrite every occurrence with a radial violet aura, recolor a live Pocket Pet shell, and turn sketched pills into playable waveform audio cards.',
+      'Switch between a passive charcoal Pen and executable violet Magic, then hit Run: turn a voice memo into an editable Plate story, cross out a word to rewrite every occurrence, recolor a live Pocket Pet shell, and turn sketched pills into playable audio cards.',
     files: [
       'previews/magic-ink/magic-ink-demo.tsx',
       'previews/magic-ink/magic-ink-model.ts',

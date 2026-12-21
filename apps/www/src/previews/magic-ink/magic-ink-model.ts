@@ -1,8 +1,10 @@
 import {
+  type Decoration,
   definePlugin,
   type Editor,
   ElementApi,
   property,
+  TextApi,
   type Value,
 } from 'platejs';
 import { applyPreserveCase, findTextMatches } from 'platejs/find';
@@ -103,6 +105,64 @@ const DEFAULT_REWRITES: Record<string, string> = {
   silver: 'golden',
 };
 
+const escapeRegExp = (s: string) =>
+  s.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+
+export const BaseMagicHighlightPlugin = definePlugin('magicHighlight', {
+  decorate: {
+    observe: ({ refresh, store }) =>
+      store.subscribe(() => refresh({ nodeKeys: 'all' })),
+    read: ({ entry: [node, path], store }) => {
+      if (!TextApi.isText(node) || !node.text) return [];
+      const pending = store.get('pendingWords');
+      const applied = store.get('appliedWords');
+      if (pending.length === 0 && applied.length === 0) return [];
+
+      const decorations: Decoration[] = [];
+      const add = (
+        words: readonly string[],
+        kind: 'applied' | 'pending',
+        className: string
+      ) => {
+        if (words.length === 0) return;
+        const re = new RegExp(
+          `\\b(?:${words.map(escapeRegExp).join('|')})\\b`,
+          'giu'
+        );
+        for (const m of node.text.matchAll(re)) {
+          const start = m.index ?? 0;
+          const end = start + m[0].length;
+          decorations.push({
+            attributes: { className, 'data-magic-match': kind },
+            key: `magic-${kind}:${path.join(',')}:${start}-${end}`,
+            range: {
+              anchor: { offset: start, path },
+              focus: { offset: end, path },
+            },
+          });
+        }
+      };
+
+      add(
+        pending,
+        'pending',
+        'rounded-[3px] bg-violet-100/90 text-violet-900 underline decoration-violet-500/80 decoration-2 underline-offset-2 dark:bg-violet-950/60 dark:text-violet-200'
+      );
+      add(
+        applied,
+        'applied',
+        'rounded-[3px] bg-violet-500/15 px-0.5 text-violet-950 dark:bg-violet-500/25 dark:text-violet-100'
+      );
+      return decorations;
+    },
+    static: false,
+  },
+  initialState: (): {
+    appliedWords: readonly string[];
+    pendingWords: readonly string[];
+  } => ({ appliedWords: [], pendingWords: [] }),
+});
+
 export const BaseMagicBlockPlugin = definePlugin('magicBlock', {
   schema: {
     element: {
@@ -145,15 +205,6 @@ export const createMaterializedStoryBlocks = (): Value => [
 export const createInitialMagicInkValue = (): Value => [
   {
     children: [{ text: '' }],
-    fedCount: 1,
-    id: MAGIC_PET_ID,
-    kind: 'pet',
-    mood: 'idle',
-    shellColor: 'mint',
-    type: 'magicBlock',
-  },
-  {
-    children: [{ text: '' }],
     id: MAGIC_VOICE_ID,
     kind: 'voice',
     type: 'magicBlock',
@@ -170,6 +221,15 @@ export const createInitialMagicInkValue = (): Value => [
     id: MAGIC_AUDIO_RACK_ID,
     kind: 'audio-rack',
     state: 'sketched',
+    type: 'magicBlock',
+  },
+  {
+    children: [{ text: '' }],
+    fedCount: 1,
+    id: MAGIC_PET_ID,
+    kind: 'pet',
+    mood: 'idle',
+    shellColor: 'mint',
     type: 'magicBlock',
   },
 ];
@@ -343,11 +403,13 @@ export const executeMagicActions = (
     return {
       appliedCount: 0,
       highlightedBlockIds: [] as string[],
-      summary: 'Draw with violet Magic ink, then press Play.',
+      rewrittenWords: [] as string[],
+      summary: 'Draw with violet Magic ink, then click Run.',
     };
   }
   const allMarkIds = [...new Set(runnable.flatMap((a) => a.markIds))];
   const highlighted: string[] = [];
+  const rewrittenWords: string[] = [];
   const summary: string[] = [];
 
   editor.update((tx) => {
@@ -404,6 +466,7 @@ export const executeMagicActions = (
           }
         }
         if (hits.length > 0) {
+          rewrittenWords.push(rep);
           summary.push(
             `Rewrote “${action.fromWord}” → “${rep}” (${hits.length}×)`
           );
@@ -415,6 +478,7 @@ export const executeMagicActions = (
   return {
     appliedCount: summary.length,
     highlightedBlockIds: [...new Set(highlighted)],
+    rewrittenWords: [...new Set(rewrittenWords)],
     summary: summary.join(' · ') || 'Applied magic ink.',
   };
 };
@@ -443,6 +507,54 @@ const ARROW_STROKES = [
     [0.4, 0.18, 0.5],
   ],
 ] as const;
+
+export const sketchMagicCrossOut = (
+  editor: Editor,
+  word = 'Marcus'
+): boolean => {
+  const ink = editor.plugin(InkPlugin);
+  const id = ink.api.addAnchoredMark({
+    brush: MAGIC_INK_BRUSH,
+    samples: [
+      [0.02, 0.56, 0.62],
+      [0.34, 0.48, 0.68],
+      [0.68, 0.54, 0.66],
+      [0.98, 0.46, 0.54],
+    ],
+    target: { blockId: 'story-p1', kind: 'text', text: word },
+  });
+  return Boolean(id);
+};
+
+export const sketchMagicAudioInk = (editor: Editor): boolean => {
+  const ink = editor.plugin(InkPlugin);
+  const id = ink.api.addAnchoredMark({
+    brush: MAGIC_INK_BRUSH,
+    samples: [
+      [0.12, 0.72, 0.58],
+      [0.34, 0.64, 0.66],
+      [0.62, 0.74, 0.65],
+      [0.88, 0.65, 0.56],
+    ],
+    target: { blockId: MAGIC_AUDIO_RACK_ID, kind: 'block' },
+  });
+  return Boolean(id);
+};
+
+export const sketchMagicPetInk = (editor: Editor): boolean => {
+  const ink = editor.plugin(InkPlugin);
+  const id = ink.api.addAnchoredMark({
+    brush: MAGIC_INK_BRUSH,
+    samples: [
+      [0.22, 0.36, 0.56],
+      [0.42, 0.64, 0.66],
+      [0.58, 0.34, 0.65],
+      [0.74, 0.62, 0.55],
+    ],
+    target: { blockId: MAGIC_PET_ID, kind: 'block' },
+  });
+  return Boolean(id);
+};
 
 export const seedOpeningMagicArrow = (editor: Editor): boolean => {
   const ink = editor.plugin(InkPlugin);

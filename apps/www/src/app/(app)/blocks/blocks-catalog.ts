@@ -346,7 +346,7 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Switch passive Ink vs executable violet Magic ink and press Play to turn a voice memo into a live Plate story, rewrite crossed-out words globally, recolor a live shell, and materialize playable audio cards.',
+        'Switch between passive Pen and executable violet Magic, then hit Run to turn a voice memo into a live Plate story, rewrite crossed-out words globally, recolor a live shell, and materialize playable audio cards.',
       docHref: '/docs/ink',
       slug: 'magic-ink-demo',
       tier: 'Demo',

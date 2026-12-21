@@ -68,7 +68,7 @@ const SHELL_META: Record<M.PetShellColor, readonly [string, string]> = {
 const SWATCHES: readonly M.PetShellColor[] = ['purple', 'amber', 'sky', 'mint'];
 const DOCK_MODES = [
   ['edit', 'Edit', MousePointer2Icon, 'max-[360px]:hidden'],
-  ['ink', 'Ink', PenToolIcon, undefined],
+  ['ink', 'Pen', PenToolIcon, undefined],
   ['magic', 'Magic', PlateAiIcon, undefined],
 ] as const;
 const TOOLS: Record<Exclude<DockMode, 'edit'>, InkTool> = {
@@ -119,10 +119,12 @@ function AudioRow(p: {
       <button
         aria-label={`${playing ? 'Pause' : 'Play'} ${p.name ?? track.title}`}
         className={cn(
-          'relative z-[55] grid shrink-0 cursor-pointer place-items-center rounded-full text-white shadow-2xs transition-[color,background-color,transform] duration-150 active:scale-[0.97]',
+          'relative z-[55] grid shrink-0 cursor-pointer place-items-center rounded-full shadow-2xs transition-[color,background-color,transform] duration-150 active:scale-[0.97]',
           dense
-            ? 'extend-touch-target size-7 bg-[var(--tone)] hover:brightness-95'
-            : `size-8 ${DARK_PILL} hover:bg-zinc-800`
+            ? 'extend-touch-target size-7 bg-[var(--tone)] text-white hover:brightness-95'
+            : playing
+              ? 'size-8 bg-violet-100 text-violet-700 dark:bg-violet-950/75 dark:text-violet-300'
+              : 'size-8 border border-input bg-muted/65 text-foreground hover:bg-muted'
         )}
         data-ink-passthrough=""
         data-slot={slot}
@@ -202,8 +204,10 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
         kind === 'story-slot'
           ? 'mt-4 mb-3 sm:mt-5 sm:mb-4'
           : kind === 'audio-rack'
-            ? 'mt-3 sm:mt-4'
-            : 'mb-2.5 sm:mb-3.5'
+            ? 'my-3 sm:my-4'
+            : kind === 'pet'
+              ? 'mt-3 sm:mt-4'
+              : 'mb-2.5 sm:mb-3.5'
       }
     >
       {kind === 'pet' && (
@@ -262,7 +266,7 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
                     />
                   ))}
                 </span>
-                <span className="truncate">Draw Magic ink to recolor</span>
+                <span className="truncate">Scribble on shell, then Run</span>
               </div>
             </div>
           </div>
@@ -287,7 +291,6 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
           data-slot="magic-voice-card"
         >
           <AudioRow
-            idleProgress={0.28}
             name="voice memo"
             slot="magic-voice-play"
             title={
@@ -317,7 +320,7 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
           </span>
           <p className="max-w-[30ch] text-xs leading-relaxed text-balance text-muted-foreground sm:max-w-none">
             <PlateAiIcon className="me-1.5 inline-block size-3.5 -translate-y-px align-middle text-violet-600 dark:text-violet-400" />
-            Press Play to turn the voice memo into an editable Plate story
+            Click Run to turn the voice memo into an editable Plate story
           </p>
         </div>
       )}
@@ -354,7 +357,7 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
             </span>
             <span>
               {state === 'sketched'
-                ? 'Ink across pills, then Play'
+                ? 'Stroke across pills, then Run'
                 : '3 playable tracks'}
             </span>
           </div>
@@ -419,6 +422,7 @@ const PLUGINS = [
   ...BasicMarksKit,
   InkPlugin.configure({ slots: { wrapContent: (p) => <InkContent {...p} /> } }),
   MagicBlockPlugin.configure({ component: MagicBlockElement }),
+  M.BaseMagicHighlightPlugin,
 ];
 
 function useAmbientAudio() {
@@ -558,10 +562,14 @@ function ActionChip(p: {
           </span>
         </>
       ) : (
-        <>
-          <PlateAiIcon className="size-3 text-violet-600 dark:text-violet-400" />
+        <button
+          className="inline-flex cursor-pointer items-center gap-1.5 text-left"
+          type="button"
+          onClick={p.onRun}
+        >
+          <PlateAiIcon className="size-3 shrink-0 text-violet-600 dark:text-violet-400" />
           <span>{action.label}</span>
-        </>
+        </button>
       )}
       <button
         aria-label={clearLabel}
@@ -619,26 +627,60 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
     };
   }, [editor]);
 
-  const { actions, audioSketched, normalActive, storyLive } = useEditorSelector(
+  const {
+    actions,
+    audioSketched,
+    hasMarcus,
+    normalActive,
+    petMint,
+    storyLive,
+  } = useEditorSelector(
     editor,
-    (ed) => ({
-      actions: M.classifyMagicMarks(ed, {
-        replacements,
-        shellColor: shellChoice,
-      }),
-      audioSketched: M.readAudioRackState(ed) === 'sketched',
-      normalActive: !ed.read.marks()?.bold && !ed.read.marks()?.italic,
-      storyLive: !M.hasStorySlot(ed),
-    }),
+    (ed) => {
+      const p1 = ed.read.nodes.byId('story-p1')?.node;
+      const p1Text =
+        p1 && 'children' in p1
+          ? p1.children.map((c) => ('text' in c ? String(c.text) : '')).join('')
+          : '';
+      return {
+        actions: M.classifyMagicMarks(ed, {
+          replacements,
+          shellColor: shellChoice,
+        }),
+        audioSketched: M.readAudioRackState(ed) === 'sketched',
+        hasMarcus: /\bMarcus\b/i.test(p1Text),
+        normalActive: !ed.read.marks()?.bold && !ed.read.marks()?.italic,
+        petMint: M.readPetShellColor(ed) === 'mint',
+        storyLive: !M.hasStorySlot(ed),
+      };
+    },
     {
       equalityFn: (a, b) =>
         a.audioSketched === b.audioSketched &&
+        a.hasMarcus === b.hasMarcus &&
         a.normalActive === b.normalActive &&
+        a.petMint === b.petMint &&
         a.storyLive === b.storyLive &&
         a.actions.map((x) => x.label + x.markIds.join(',')).join('|') ===
           b.actions.map((x) => x.label + x.markIds.join(',')).join('|'),
     }
   );
+
+  const pendingRewriteWords = React.useMemo(
+    () =>
+      actions
+        .filter(
+          (a): a is Extract<M.MagicAction, { kind: 'rewrite-word' }> =>
+            a.kind === 'rewrite-word'
+        )
+        .map((a) => a.fromWord),
+    [actions]
+  );
+  React.useEffect(() => {
+    editor
+      .plugin(M.BaseMagicHighlightPlugin)
+      .store.set('pendingWords', pendingRewriteWords);
+  }, [editor, pendingRewriteWords]);
 
   const runnableCount = actions.filter(
     (a) => a.kind !== 'rewrite-word' || a.toWord.trim().length > 0
@@ -671,9 +713,19 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
         setReplacements({});
         setShellChoice(undefined);
         setHighlighted(new Set(out.highlightedBlockIds));
+        editor
+          .plugin(M.BaseMagicHighlightPlugin)
+          .store.set('appliedWords', out.rewrittenWords);
         timers.current.push(
           window.setTimeout(() => setHighlighted(new Set()), 1100),
-          window.setTimeout(() => setStatusPill(null), 2200)
+          window.setTimeout(() => setStatusPill(null), 1300),
+          window.setTimeout(
+            () =>
+              editor
+                .plugin(M.BaseMagicHighlightPlugin)
+                .store.set('appliedWords', []),
+            4000
+          )
         );
       }, 320),
     ];
@@ -844,17 +896,55 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
             {actions.length === 0 &&
               storyLive &&
               !statusPill &&
-              !hintDismissed && (
+              !hintDismissed &&
+              (hasMarcus || audioSketched || petMint) && (
                 <div
-                  className="pointer-events-auto flex h-8 max-w-[min(348px,calc(100vw-24px))] items-center gap-1.5 rounded-full border border-input bg-background/95 ps-3 pe-1.5 text-xs font-medium text-muted-foreground shadow-xs backdrop-blur-md"
+                  className="pointer-events-auto flex max-w-[min(460px,calc(100vw-24px))] flex-wrap items-center justify-center gap-1 rounded-full border border-input bg-background/95 p-1 ps-2.5 text-xs shadow-xs backdrop-blur-md"
                   data-slot="magic-next-hint"
                 >
-                  <PlateAiIcon className="size-3 shrink-0 text-violet-600 dark:text-violet-400" />
-                  <span className="truncate">
-                    {audioSketched
-                      ? 'Try: cross out a word, or ink the pills'
-                      : 'Try: ink Pocket Pet, or cross out a word'}
+                  <span className="inline-flex items-center gap-1 pe-1 font-medium text-muted-foreground">
+                    <PlateAiIcon className="size-3 shrink-0 text-violet-600 dark:text-violet-400" />
+                    <span className="hidden sm:inline">Draw or try</span>
                   </span>
+                  {hasMarcus && (
+                    <button
+                      className="inline-flex h-6 cursor-pointer items-center rounded-full bg-violet-50 px-2.5 font-medium text-violet-700 transition-colors hover:bg-violet-100 dark:bg-violet-950/60 dark:text-violet-300 dark:hover:bg-violet-950"
+                      data-slot="magic-try-rewrite"
+                      type="button"
+                      onClick={() => {
+                        setMode('magic');
+                        M.sketchMagicCrossOut(editor, 'Marcus');
+                      }}
+                    >
+                      Cross out “Marcus”
+                    </button>
+                  )}
+                  {audioSketched && (
+                    <button
+                      className="inline-flex h-6 cursor-pointer items-center rounded-full bg-violet-50 px-2.5 font-medium text-violet-700 transition-colors hover:bg-violet-100 dark:bg-violet-950/60 dark:text-violet-300 dark:hover:bg-violet-950"
+                      data-slot="magic-try-audio"
+                      type="button"
+                      onClick={() => {
+                        setMode('magic');
+                        M.sketchMagicAudioInk(editor);
+                      }}
+                    >
+                      Draw music
+                    </button>
+                  )}
+                  {petMint && (
+                    <button
+                      className="inline-flex h-6 cursor-pointer items-center rounded-full bg-violet-50 px-2.5 font-medium text-violet-700 transition-colors hover:bg-violet-100 dark:bg-violet-950/60 dark:text-violet-300 dark:hover:bg-violet-950"
+                      data-slot="magic-try-pet"
+                      type="button"
+                      onClick={() => {
+                        setMode('magic');
+                        M.sketchMagicPetInk(editor);
+                      }}
+                    >
+                      Recolor pet
+                    </button>
+                  )}
                   <button
                     aria-label="Dismiss tip"
                     className="extend-touch-target grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
@@ -876,10 +966,10 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
                 <button
                   aria-pressed={mode === id}
                   className={cn(
-                    'inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium',
+                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors',
                     id === 'magic'
                       ? mode === 'magic'
-                        ? 'bg-violet-600 text-white shadow-xs'
+                        ? 'bg-violet-100/90 text-violet-700 dark:bg-violet-950/75 dark:text-violet-300'
                         : 'text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-950/50'
                       : mode === id
                         ? DARK_PILL
@@ -895,17 +985,19 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
                 </button>
               ))}
               <button
-                aria-label="Eraser"
+                aria-label="Erase"
                 aria-pressed={mode === 'erase'}
                 className={cn(
-                  'grid size-8 place-items-center rounded-full transition-colors',
+                  'inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors max-sm:size-8 max-sm:px-0',
                   mode === 'erase' ? DARK_PILL : IDLE_PILL
                 )}
                 data-slot="magic-mode-erase"
+                title="Erase"
                 type="button"
                 onClick={() => setMode(mode === 'erase' ? 'magic' : 'erase')}
               >
                 <EraserIcon className="size-3.5" />
+                <span className="hidden sm:inline">Erase</span>
               </button>
               <span className="mx-0.5 h-5 w-px bg-border" />
               <button
@@ -922,8 +1014,8 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
                 type="button"
                 onClick={runMagic}
               >
-                <PlayIcon className="size-3 shrink-0 fill-current" />
-                <span>Play</span>
+                <PlateAiIcon className="size-3.5 shrink-0" />
+                <span>Run</span>
                 <span
                   className={cn(
                     'inline-flex size-4 shrink-0 items-center justify-center rounded-full text-xs tabular-nums',
