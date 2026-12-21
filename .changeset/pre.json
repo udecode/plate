@@ -94,6 +94,7 @@
     "fix-ai-markdown-serialize-fallback",
     "fix-clean-room-deps-platejs",
     "fix-code-boundary-caret-and-empty-heading-backspace",
+    "fix-comments-default-history-and-view-renders",
     "fix-comments-nested-root-and-redo",
     "fix-copilot-escape-and-nested-focus-last",
     "fix-delete-backward-sibling-join",
