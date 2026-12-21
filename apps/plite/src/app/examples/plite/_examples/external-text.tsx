@@ -23,8 +23,6 @@ import {
 } from 'platejs/react';
 import { StrictMode, useMemo, useState } from 'react';
 
-import { paragraphDOM } from './rich-text-dom';
-
 const textSchema = defineEditorSchema('externalTextExampleSchema', {
   elements: {
     'external-text': { content: schema.content.text({ min: 1, max: 1 }) },
@@ -350,21 +348,30 @@ export const textareaAdapter: ExternalTextAdapter = {
   },
 };
 
-const ExternalText = ({ attributes, slots }: RenderElementProps) => (
-  <div {...attributes} className="my-3">
-    {slots.externalText({
-      adapter: textareaAdapter,
-      ariaLabel: 'External text',
-    })}
-  </div>
-);
+const renderExternal = ({ attributes, element, slots }: RenderElementProps) =>
+  element.type === 'external-text' ? (
+    <div {...attributes} className="my-3">
+      {slots.externalText({
+        adapter: textareaAdapter,
+        ariaLabel: 'External text',
+      })}
+    </div>
+  ) : (
+    <p {...attributes}>{slots.children()}</p>
+  );
+renderExternal.__platePureSpec = true;
 
-const externalStages = [
-  registryWidgetAdapter({
-    components: { 'external-text': ExternalText },
-    externalTextLabels: { 'external-text': 'External text' },
-  }),
-];
+const renderNative = ({ attributes, element, slots }: RenderElementProps) =>
+  element.type === 'external-text' ? (
+    <pre
+      {...attributes}
+      className="my-3 rounded-md border p-3 font-mono text-sm whitespace-pre-wrap"
+    >
+      {slots.children()}
+    </pre>
+  ) : (
+    <p {...attributes}>{slots.children()}</p>
+  );
 
 const Status = () => {
   const snapshot = useEditorSelector((current) =>
@@ -544,16 +551,9 @@ const ExternalTextExample = () => {
                 className="min-h-48 rounded-md border p-4"
                 id="external-text-native"
                 readOnly={readOnly}
-                domSpec={{
-                  element: ({ type }) =>
-                    type === 'external-text'
-                      ? {
-                          tag: 'pre',
-                          className:
-                            'my-3 rounded-md border p-3 font-mono text-sm whitespace-pre-wrap',
-                        }
-                      : { tag: 'p' },
-                }}
+                stages={[
+                  registryWidgetAdapter({ renderElement: renderNative }),
+                ]}
                 root={root}
               />
             </section>
@@ -571,8 +571,9 @@ const ExternalTextExample = () => {
                 onPaste={outerEvent}
                 onDrop={outerEvent}
                 readOnly={readOnly}
-                domSpec={paragraphDOM}
-                stages={externalStages}
+                stages={[
+                  registryWidgetAdapter({ renderElement: renderExternal }),
+                ]}
                 root={root}
               />
             </section>
@@ -584,8 +585,9 @@ const ExternalTextExample = () => {
                   className="min-h-48 rounded-md border p-4"
                   id="external-text-secondary"
                   readOnly={readOnly}
-                  domSpec={paragraphDOM}
-                  stages={externalStages}
+                  stages={[
+                    registryWidgetAdapter({ renderElement: renderExternal }),
+                  ]}
                   root={root}
                 />
               </section>

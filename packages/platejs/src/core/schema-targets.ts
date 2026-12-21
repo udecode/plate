@@ -55,18 +55,36 @@ export function canonicalTargetKey(
   target: SchemaTarget | null | undefined
 ): string {
   if (!target || typeof target !== 'object') return 'all';
-  const k = target.kind;
-  if (k === 'type' || k === 'group' || k === 'root') {
-    return `${k}:${JSON.stringify((target as Record<string, unknown>)[k])}`;
+  switch (target.kind) {
+    case 'type': {
+      return `type:${JSON.stringify(target.type)}`;
+    }
+    case 'types': {
+      return `types:${JSON.stringify([...target.types].sort())}`;
+    }
+    case 'group': {
+      return `group:${JSON.stringify(target.group)}`;
+    }
+    case 'root': {
+      return `root:${JSON.stringify(target.root)}`;
+    }
+    case 'parent': {
+      return `parent(${canonicalTargetKey(target.target)})`;
+    }
+    case 'not': {
+      return `not(${canonicalTargetKey(target.target)})`;
+    }
+    case 'and':
+    case 'or': {
+      return `${target.kind}(${target.targets
+        .map(canonicalTargetKey)
+        .sort()
+        .join(',')})`;
+    }
+    default: {
+      return 'all';
+    }
   }
-  if (k === 'types') return `types:${JSON.stringify([...target.types].sort())}`;
-  if (k === 'parent' || k === 'not') {
-    return `${k}(${canonicalTargetKey(target.target)})`;
-  }
-  if (k === 'and' || k === 'or') {
-    return `${k}(${target.targets.map(canonicalTargetKey).sort().join(',')})`;
-  }
-  return 'all';
 }
 
 /** Computes a stable identifier for a schema property declaration. */

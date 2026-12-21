@@ -380,7 +380,7 @@ export const platejsEntrypointDag = {
     markdown: headless(directory('subpaths/markdown', ['markdown-core'], [])),
     'markdown-core': headless(
       privateDirectory('markdown', ['authored', 'core', 'interchange'], [], {
-        peerDependencies: ['remark-parse', 'remark-stringify'],
+        peerDependencies: ['remark-parse', 'remark-stringify', 'unified'],
       })
     ),
     'markdown/react': client(

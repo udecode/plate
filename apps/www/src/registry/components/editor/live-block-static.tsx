@@ -786,11 +786,7 @@ export function LiveBlockStatic(
   const spec = sanitizeLiveBlockSpec(rawSpec, { effectiveState });
 
   return (
-    <EditorElement
-      {...props}
-      attributes={{ ...props.attributes, 'data-diff-live-block': 'true' }}
-      className="my-3"
-    >
+    <EditorElement {...props} className="my-3">
       <div
         className="@container/live-block rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs"
         data-live-block-mode={stateMode}

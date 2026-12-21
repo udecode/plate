@@ -383,11 +383,6 @@ details > summary {
   font-size: 14px;
 }
 
-.editor-huge-document-visibility :is(h1, p) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
-}
-
 .huge-loader-container {
   min-height: 80vh;
 }
@@ -973,10 +968,6 @@ details > summary {
   background: white;
   border: 1px solid #e5e7eb;
   box-shadow: 0 2px 12px rgba(15, 23, 42, 0.12);
-}
-
-.editor-pagination-debug .editor-pagination-block {
-  outline: 1px dotted rgba(239, 68, 68, 0.55);
 }
 
 .editor-pagination-page-debug {

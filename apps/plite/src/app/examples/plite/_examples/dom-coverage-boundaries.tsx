@@ -294,6 +294,12 @@ const DomCoverageBoundariesExample = () => {
       ].join('\n\n')
     );
   }, [editor]);
+  const renderElement = useCallback(
+    (props: RenderElementProps) => (
+      <Element {...props} hiddenBoundaries={hiddenBoundaries} />
+    ),
+    [hiddenBoundaries]
+  );
 
   return (
     <div className="editor-dom-coverage-page">
@@ -359,31 +365,13 @@ const DomCoverageBoundariesExample = () => {
 
       <div className="editor-dom-coverage-editor-wrap">
         <EditorRoot editor={editor}>
-          <CoverageContext.Provider value={hiddenBoundaries}>
-            <EditorContent
-              autoFocus
-              className="editor-dom-coverage-editor"
-              placeholder="Try toggles, selection, and copy"
-              domSpec={{
-                element: ({ type }) =>
-                  type === 'paragraph' || type === 'summary'
-                    ? { tag: 'div', className: 'relative' }
-                    : null,
-              }}
-              stages={[
-                registryWidgetAdapter({
-                  components: {
-                    'deep-section': SectionBoundary,
-                    footer: EdgeBoundary,
-                    header: EdgeBoundary,
-                    'nested-section': SectionBoundary,
-                    section: SectionBoundary,
-                  },
-                }),
-              ]}
-              spellCheck
-            />
-          </CoverageContext.Provider>
+          <EditorContent
+            autoFocus
+            className="editor-dom-coverage-editor"
+            placeholder="Try toggles, selection, and copy"
+            stages={[registryWidgetAdapter({ renderElement })]}
+            spellCheck
+          />
         </EditorRoot>
       </div>
 
@@ -399,70 +387,120 @@ const DomCoverageBoundariesExample = () => {
   );
 };
 
-const CoverageContext = React.createContext<HiddenBoundaryState>({
-  deepHidden: true,
-  footerHidden: true,
-  headerHidden: true,
-  innerHidden: true,
-  outerHidden: true,
-});
-
-const EdgeBoundary = ({ element, slots }: RenderElementProps) => {
-  const { headerHidden, footerHidden } = React.useContext(CoverageContext);
-  const header = element.type === 'header';
-  return (
-    <slots.contentBoundary
-      boundaryId={header ? 'hidden-header' : 'hidden-footer'}
-      mounted={header ? !headerHidden : !footerHidden}
-      renderPlaceholder={() => (
-        <CoveragePlaceholder
-          label={
-            header ? 'Hidden header placeholder' : 'Hidden footer placeholder'
-          }
-        >
-          {header ? 'Header hidden' : 'Footer hidden'}
-        </CoveragePlaceholder>
-      )}
-      scope={{ type: 'self' }}
-    />
-  );
-};
-
-const SectionBoundary = ({
+const Element = ({
   attributes,
   children,
   element,
+  hiddenBoundaries,
   slots,
-}: RenderElementProps) => {
-  const hidden = React.useContext(CoverageContext);
+}: RenderElementProps & { hiddenBoundaries: HiddenBoundaryState }) => {
+  const { deepHidden, footerHidden, headerHidden, innerHidden, outerHidden } =
+    hiddenBoundaries;
   const childNodes = React.Children.toArray(children);
-  const name =
-    element.type === 'section'
-      ? 'Outer'
-      : element.type === 'nested-section'
-        ? 'Nested'
-        : 'Deep';
-  const id = name.toLowerCase();
-  const key = sectionBodyHidden[element.type];
 
-  return (
-    <div {...attributes} style={{ position: 'relative' }}>
-      <div className="editor-dom-coverage-summary" contentEditable={false}>
-        {name} section
-      </div>
-      {childNodes[0]}
-      <slots.contentBoundary
-        boundaryId={`${id}-section-body`}
-        mounted={!key || !hidden[key]}
-        renderPlaceholder={() => (
-          <CoveragePlaceholder label={`Collapsed ${id} section body`}>
-            {name} body collapsed
-          </CoveragePlaceholder>
-        )}
-        scope={{ from: 1, to: childNodes.length - 1, type: 'children' }}
-      />
-    </div>
-  );
+  switch (element.type) {
+    case 'header': {
+      return (
+        <slots.contentBoundary
+          boundaryId="hidden-header"
+          mounted={!headerHidden}
+          renderPlaceholder={() => (
+            <CoveragePlaceholder label="Hidden header placeholder">
+              Header hidden
+            </CoveragePlaceholder>
+          )}
+          scope={{ type: 'self' }}
+        />
+      );
+    }
+    case 'section': {
+      return (
+        <div {...attributes} style={{ position: 'relative' }}>
+          <div className="editor-dom-coverage-summary" contentEditable={false}>
+            Outer section
+          </div>
+          {childNodes[0]}
+          <slots.contentBoundary
+            boundaryId="outer-section-body"
+            mounted={!outerHidden}
+            renderPlaceholder={() => (
+              <CoveragePlaceholder label="Collapsed outer section body">
+                Outer body collapsed
+              </CoveragePlaceholder>
+            )}
+            scope={{ from: 1, to: childNodes.length - 1, type: 'children' }}
+          />
+        </div>
+      );
+    }
+    case 'nested-section': {
+      return (
+        <div {...attributes} style={{ position: 'relative' }}>
+          <div className="editor-dom-coverage-summary" contentEditable={false}>
+            Nested section
+          </div>
+          {childNodes[0]}
+          <slots.contentBoundary
+            boundaryId="nested-section-body"
+            mounted={!innerHidden}
+            renderPlaceholder={() => (
+              <CoveragePlaceholder label="Collapsed nested section body">
+                Nested body collapsed
+              </CoveragePlaceholder>
+            )}
+            scope={{ from: 1, to: childNodes.length - 1, type: 'children' }}
+          />
+        </div>
+      );
+    }
+    case 'deep-section': {
+      return (
+        <div {...attributes} style={{ position: 'relative' }}>
+          <div className="editor-dom-coverage-summary" contentEditable={false}>
+            Deep section
+          </div>
+          {childNodes[0]}
+          <slots.contentBoundary
+            boundaryId="deep-section-body"
+            mounted={!deepHidden}
+            renderPlaceholder={() => (
+              <CoveragePlaceholder label="Collapsed deep section body">
+                Deep body collapsed
+              </CoveragePlaceholder>
+            )}
+            scope={{ from: 1, to: childNodes.length - 1, type: 'children' }}
+          />
+        </div>
+      );
+    }
+    case 'bulleted-list': {
+      return <ul>{children}</ul>;
+    }
+    case 'list-item': {
+      return <li>{children}</li>;
+    }
+    case 'footer': {
+      return (
+        <slots.contentBoundary
+          boundaryId="hidden-footer"
+          mounted={!footerHidden}
+          renderPlaceholder={() => (
+            <CoveragePlaceholder label="Hidden footer placeholder">
+              Footer hidden
+            </CoveragePlaceholder>
+          )}
+          scope={{ type: 'self' }}
+        />
+      );
+    }
+    default: {
+      return (
+        <div {...attributes} style={{ position: 'relative' }}>
+          {children}
+        </div>
+      );
+    }
+  }
 };
 
 const CoveragePlaceholder = ({

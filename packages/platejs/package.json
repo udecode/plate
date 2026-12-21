@@ -728,8 +728,7 @@
     "fractional-indexing": "3.2.0",
     "nanoid": "^5.1.5",
     "parse5": "^8.0.1",
-    "perfect-freehand": "1.2.0",
-    "unified": "^11.0.5"
+    "perfect-freehand": "1.2.0"
   },
   "devDependencies": {
     "@babel/core": "7.29.0",
@@ -760,6 +759,7 @@
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",
     "tabbable": "^6.2.0",
+    "unified": "^11.0.5",
     "unist-util-visit": "5.0.0",
     "use-sync-external-store": "1.6.0"
   },
@@ -771,7 +771,8 @@
     "react": ">=19.2.0",
     "react-dom": ">=19.2.0",
     "remark-parse": "^11.0.0",
-    "remark-stringify": "^11.0.0"
+    "remark-stringify": "^11.0.0",
+    "unified": "^11.0.5"
   },
   "peerDependenciesMeta": {
     "@codemirror/language": {
@@ -796,6 +797,9 @@
       "optional": true
     },
     "remark-stringify": {
+      "optional": true
+    },
+    "unified": {
       "optional": true
     }
   }

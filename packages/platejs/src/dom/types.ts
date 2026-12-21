@@ -47,12 +47,6 @@ export interface DOMSpec {
     text: TextNode,
     path: Path
   ) => DOMLeafSpecHint;
-  readonly renderDecoratedLeaf?: (
-    doc: Document,
-    text: string,
-    spans: ReadonlyArray<import('../core').LeafDecorationSpan>,
-    ids: Set<string>
-  ) => DocumentFragment;
 }
 
 /** Descriptor for a mounted widget portal container and optional content host. */
@@ -65,17 +59,6 @@ export interface WidgetHoleInfo {
 
 /** Lifecycle callbacks connecting the DOM reconciler to custom framework widget portals. */
 export interface WidgetHoleHooks {
-  readonly applyStaticContent?: (portal: HTMLElement, html: string) => void;
-  readonly ensureVoidSpacer?: (
-    isInline: boolean,
-    readOnly: boolean,
-    widgetEl: HTMLElement,
-    portalEl: HTMLElement,
-    existing: HTMLElement | null,
-    modelNode: ElementNode,
-    resolveKey: (node: Descendant) => NodeKey
-  ) => HTMLElement | null;
-  readonly externalTextLabels?: Readonly<Record<string, string>>;
   readonly hasWidgetComponent?: (element: ElementNode) => boolean;
   readonly hasWidgets?: () => boolean;
   readonly isCleanTextOnlyWidget?: (element: ElementNode) => boolean;
@@ -88,16 +71,6 @@ export interface WidgetHoleHooks {
     element: ElementNode,
     childrenHtml: string
   ) => string | undefined;
-  readonly stripPortalText?: (
-    portalEl: HTMLElement,
-    contentDOM: HTMLElement | null
-  ) => void;
-  readonly syncContentReadOnly?: (
-    editable: HTMLElement,
-    ro: boolean,
-    activeHoles?: ReadonlyMap<NodeKey, WidgetHoleInfo>,
-    initialMount?: boolean
-  ) => void;
   readonly widgetTypes?: () => ReadonlySet<string> | undefined;
 }
 
@@ -132,7 +105,6 @@ export interface HighlightRange {
   readonly focus: Point;
   readonly name: string;
   readonly priority?: number;
-  readonly type?: 'grammar-error' | 'highlight' | 'spelling-error';
 }
 
 /** Highlight hit-test match pairing a highlight name with its browser range. */
@@ -247,7 +219,6 @@ export interface MountedBlockSlotView {
     resolveKey?: (node: Descendant) => NodeKey
   ) => void;
   readonly unpinBlock?: (index: number, reason: SlotPinReason) => void;
-  readonly runUpdate?: <T>(fn: () => T) => T;
   readonly updateBlockHeight?: (index: number, node: Descendant) => void;
 }
 
@@ -277,12 +248,6 @@ export interface MountOptions {
   >['peerViews'];
   readonly dragRuntime?: typeof import('./drag-runtime').attachDragRuntime;
   readonly adopt?: boolean;
-  readonly runtimeDecoratorOps?: {
-    readonly createNodeSync: typeof import('./mount-decorators').createRuntimeNodeDecoratorSync;
-    readonly createTextLeaf: typeof import('./mount-decorators').createRuntimeDecorateTextLeaf;
-    readonly observe: typeof import('./mount-decorators').observeRuntimeDecorators;
-    readonly renderLeaf: typeof import('./mount-decorators').renderDecoratedLeaf;
-  };
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
   readonly className?: string;
@@ -303,8 +268,6 @@ export interface MountOptions {
     readonly event: MouseEvent;
   }) => void;
   readonly placeholder?: string;
-  /** Restrict input in this host while leaving programmatic writes to its source model available. */
-  readonly localReadOnly?: boolean;
   readonly readOnly?: boolean;
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;

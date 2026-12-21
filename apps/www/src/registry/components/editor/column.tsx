@@ -293,7 +293,7 @@ function ColumnDivider({
       className={cn(
         'group/divider absolute top-2 bottom-0 -end-3 z-10 flex w-2 cursor-col-resize touch-none select-none justify-center outline-none print:hidden',
         // A block drag over the gap must reach the editor's side-drop target.
-        '[[data-editor=true][data-editor-has-dragging]_&]:pointer-events-none'
+        '[[data-editor=true]:has([data-editor-dragging])_&]:pointer-events-none'
       )}
       contentEditable={false}
       data-editor-column-divider=""

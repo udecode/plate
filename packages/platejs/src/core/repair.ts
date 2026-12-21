@@ -1,7 +1,6 @@
 import { chunkedGet, getDocMainChunks } from './chunk-list';
 import { cloneValue } from './clone';
 import { isString } from './plugin-utils';
-import { TABLE_BOUNDARY_TYPES } from './selected-cells';
 import { advanceTarget } from './step-mapping';
 import { normalizeRoot } from './step-validate';
 import {
@@ -19,6 +18,7 @@ import {
   isElementNode,
   isTextNode,
 } from './types';
+import { isTableElementType } from './verbs/delete';
 import { setCollapsedSelection } from './verbs/selection';
 
 export const createDefaultChildForElement = (
@@ -292,8 +292,7 @@ export const repairRootPrefix = (draft: TxDraft): void => {
   const isNonConvertibleBlock = (type: string): boolean =>
     draft.activeSchema.isVoid(type) ||
     type === 'grid' ||
-    type === 'table_grid' ||
-    TABLE_BOUNDARY_TYPES.has(type);
+    isTableElementType(draft, type);
 
   for (let i = 0; i < constraint.prefix.length; i += 1) {
     const slot = constraint.prefix[i];

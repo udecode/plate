@@ -1,13 +1,4 @@
-import {
-  cloneRecords,
-  cloneValue,
-  comparePoints,
-  getNodeAt,
-  hasSameLeafMarks,
-  pathCompare,
-  pathEquals,
-  pathStartsWith,
-} from './clone';
+import { cloneRecords, cloneValue, pathCompare, pathEquals } from './clone';
 import { resolveSelectionRoot } from './selection-root';
 import type {
   Descendant,
@@ -122,26 +113,6 @@ interface NodeRootLike {
   readonly children: readonly Descendant[];
 }
 
-const pathSlices = (
-  path: Path,
-  max: number,
-  options?: { readonly reverse?: boolean }
-): Path[] => {
-  const out: Path[] = [];
-  for (let i = 0; i < max; i += 1) out.push(path.slice(0, i));
-  return options?.reverse ? out.reverse() : out;
-};
-
-const endsDir = (path: Path, another: Path, dir: -1 | 1): boolean => {
-  const i = path.length - 1;
-  return (
-    i >= 0 &&
-    another.length > i &&
-    (dir === 1 ? path[i] > another[i] : path[i] < another[i]) &&
-    pathEquals(path.slice(0, i), another.slice(0, i))
-  );
-};
-
 /** Pure utility functions for comparing, traversing, and transforming document paths. */
 export const PathApi = {
   /** Returns all ancestor paths of `path` (root-first, or reversed when `reverse` is true). */
@@ -149,7 +120,11 @@ export const PathApi = {
     path: Path,
     options?: { readonly reverse?: boolean }
   ): readonly Path[] {
-    return pathSlices(path, path.length, options);
+    const out: Path[] = [];
+    for (let i = 0; i < path.length; i += 1) {
+      out.push(path.slice(0, i));
+    }
+    return options?.reverse ? out.reverse() : out;
   },
   /** Returns the longest common prefix of two paths. */
   common(path: Path, another: Path): Path {
@@ -164,51 +139,94 @@ export const PathApi = {
   /** Compares two paths lexicographically (-1, 0, or 1). */
   compare: pathCompare,
   /** Returns true if `path` ends after `another` at their shared depth. */
-  endsAfter: (path: Path, another: Path): boolean => endsDir(path, another, 1),
+  endsAfter(path: Path, another: Path): boolean {
+    const i = path.length - 1;
+    if (i < 0 || another.length <= i) return false;
+    const a = path.slice(0, i);
+    const b = another.slice(0, i);
+    return pathEquals(a, b) && path[i] > another[i];
+  },
   /** Returns true if `path` ends at the same prefix and index as `another`. */
-  endsAt: (path: Path, another: Path): boolean => pathStartsWith(another, path),
+  endsAt(path: Path, another: Path): boolean {
+    const i = path.length;
+    return another.length >= i && pathEquals(path, another.slice(0, i));
+  },
   /** Returns true if `path` ends before `another` at their shared depth. */
-  endsBefore: (path: Path, another: Path): boolean =>
-    endsDir(path, another, -1),
+  endsBefore(path: Path, another: Path): boolean {
+    const i = path.length - 1;
+    if (i < 0 || another.length <= i) return false;
+    const a = path.slice(0, i);
+    const b = another.slice(0, i);
+    return pathEquals(a, b) && path[i] < another[i];
+  },
   /** Returns true if two paths have identical length and indices. */
   equals: pathEquals,
   /** Returns true if `path` has a previous sibling (`lastIndex > 0`). */
-  hasPrevious: (path: Path): boolean =>
-    path.length > 0 && (path.at(-1) ?? 0) > 0,
+  hasPrevious(path: Path): boolean {
+    return path.length > 0 && (path.at(-1) ?? 0) > 0;
+  },
   /** Returns true if `path` sorts after `another`. */
-  isAfter: (path: Path, another: Path): boolean =>
-    pathCompare(path, another) === 1,
+  isAfter(path: Path, another: Path): boolean {
+    return pathCompare(path, another) === 1;
+  },
   /** Returns true if `path` is a strict ancestor of `another`. */
-  isAncestor: (path: Path, another: Path): boolean =>
-    path.length < another.length && pathStartsWith(another, path),
+  isAncestor(path: Path, another: Path): boolean {
+    if (path.length >= another.length) return false;
+    for (let i = 0; i < path.length; i += 1) {
+      if (path[i] !== another[i]) return false;
+    }
+    return true;
+  },
   /** Returns true if `path` sorts before `another`. */
-  isBefore: (path: Path, another: Path): boolean =>
-    pathCompare(path, another) === -1,
+  isBefore(path: Path, another: Path): boolean {
+    return pathCompare(path, another) === -1;
+  },
   /** Returns true if `path` is a direct child of `another`. */
-  isChild: (path: Path, another: Path): boolean =>
-    path.length === another.length + 1 && pathStartsWith(path, another),
+  isChild(path: Path, another: Path): boolean {
+    return (
+      path.length === another.length + 1 && PathApi.isAncestor(another, path)
+    );
+  },
   /** Returns true if `path` equals or is an ancestor of `another`. */
-  isCommon: (path: Path, another: Path): boolean =>
-    pathStartsWith(another, path),
+  isCommon(path: Path, another: Path): boolean {
+    return pathEquals(path, another) || PathApi.isAncestor(path, another);
+  },
   /** Returns true if `path` is a strict descendant of `another`. */
-  isDescendant: (path: Path, another: Path): boolean =>
-    PathApi.isAncestor(another, path),
+  isDescendant(path: Path, another: Path): boolean {
+    return PathApi.isAncestor(another, path);
+  },
   /** Returns true if `path` is the direct parent of `another`. */
-  isParent: (path: Path, another: Path): boolean =>
-    PathApi.isChild(another, path),
+  isParent(path: Path, another: Path): boolean {
+    return PathApi.isChild(another, path);
+  },
   /** Type guard checking whether `value` is a valid non-negative integer Path. */
-  isPath: (value: unknown): value is Path =>
-    Array.isArray(value) &&
-    value.every((s) => typeof s === 'number' && Number.isInteger(s) && s >= 0),
+  isPath(value: unknown): value is Path {
+    if (!Array.isArray(value)) return false;
+    for (const seg of value) {
+      if (typeof seg !== 'number' || !Number.isInteger(seg) || seg < 0) {
+        return false;
+      }
+    }
+    return true;
+  },
   /** Returns true if `path` and `another` share the same parent with different last index. */
-  isSibling: (path: Path, another: Path): boolean =>
-    path.length > 0 &&
-    path.length === another.length &&
-    path.at(-1) !== another.at(-1) &&
-    pathEquals(path.slice(0, -1), another.slice(0, -1)),
+  isSibling(path: Path, another: Path): boolean {
+    if (path.length === 0 || path.length !== another.length) return false;
+    const last = path.length - 1;
+    if (path[last] === another[last]) return false;
+    for (let i = 0; i < last; i += 1) {
+      if (path[i] !== another[i]) return false;
+    }
+    return true;
+  },
   /** Returns all prefix paths from `[]` through `path` inclusive. */
-  levels: (path: Path, options?: { readonly reverse?: boolean }): Path[] =>
-    pathSlices(path, path.length + 1, options),
+  levels(path: Path, options?: { readonly reverse?: boolean }): Path[] {
+    const out: Path[] = [];
+    for (let i = 0; i <= path.length; i += 1) {
+      out.push(path.slice(0, i));
+    }
+    return options?.reverse ? out.reverse() : out;
+  },
   /** Returns the next sibling path. */
   next(path: Path): Path {
     if (path.length === 0) {
@@ -246,7 +264,13 @@ export const PathApi = {
 /** Pure utility functions for comparing and testing equality on document points. */
 export const PointApi = {
   /** Compares two points in document order (-1, 0, or 1). */
-  compare: comparePoints,
+  compare(point: Point, another: Point): -1 | 0 | 1 {
+    const cmp = pathCompare(point.path, another.path);
+    if (cmp !== 0) return cmp;
+    if (point.offset < another.offset) return -1;
+    if (point.offset > another.offset) return 1;
+    return 0;
+  },
   /** Returns true if two points have identical path and offset. */
   equals(point: Point, another: Point): boolean {
     return (
@@ -421,10 +445,18 @@ export const TextApi = {
     another: TextNode,
     options?: { readonly loose?: boolean }
   ): boolean {
-    return (
-      (Boolean(options?.loose) || text.text === another.text) &&
-      hasSameLeafMarks(text, another)
+    if (!options?.loose && text.text !== another.text) return false;
+    const keysA = Object.keys(text).filter(
+      (k) => k !== 'text' && text[k] !== undefined
     );
+    const keysB = Object.keys(another).filter(
+      (k) => k !== 'text' && another[k] !== undefined
+    );
+    if (keysA.length !== keysB.length) return false;
+    for (const k of keysA) {
+      if (text[k] !== another[k]) return false;
+    }
+    return true;
   },
   /** Type guard checking whether `value` is a TextNode. */
   isText: isTextNode,
@@ -448,27 +480,6 @@ function childrenOf(
   if (Array.isArray(root)) return root;
   if ('children' in root && Array.isArray(root.children)) return root.children;
   return [];
-}
-
-function edgeLeaf(
-  root: Descendant | NodeRootLike | readonly Descendant[],
-  path: Path,
-  last: boolean
-): NodeEntry<TextNode> {
-  let current = path.length === 0 ? root : NodeApi.get(root, path);
-  const outPath = [...path];
-  while (true) {
-    if (!Array.isArray(current) && isTextNode(current)) {
-      return [current, outPath];
-    }
-    const kids = childrenOf(current);
-    if (kids.length === 0) {
-      throw new RangeError(`Node at [${outPath.join(',')}] has no children`);
-    }
-    const idx = last ? kids.length - 1 : 0;
-    current = kids[idx];
-    outPath.push(idx);
-  }
 }
 
 /** Pure utility functions for traversing and reading document node trees. */
@@ -504,15 +515,44 @@ export const NodeApi = {
     }
   },
   /** Returns the first leaf entry `[TextNode, Path]` under `path`. */
-  first: (
+  first(
     root: Descendant | NodeRootLike | readonly Descendant[],
     path: Path = []
-  ): NodeEntry<TextNode> => edgeLeaf(root, path, false),
+  ): NodeEntry<TextNode> {
+    let current = path.length === 0 ? root : NodeApi.get(root, path);
+    const outPath = [...path];
+    while (true) {
+      if (!Array.isArray(current) && isTextNode(current)) {
+        return [current, outPath];
+      }
+      const kids = childrenOf(current);
+      if (kids.length === 0) {
+        throw new RangeError(`Node at [${outPath.join(',')}] has no children`);
+      }
+      current = kids[0];
+      outPath.push(0);
+    }
+  },
   /** Returns the last leaf entry `[TextNode, Path]` under `path`. */
-  last: (
+  last(
     root: Descendant | NodeRootLike | readonly Descendant[],
     path: Path = []
-  ): NodeEntry<TextNode> => edgeLeaf(root, path, true),
+  ): NodeEntry<TextNode> {
+    let current = path.length === 0 ? root : NodeApi.get(root, path);
+    const outPath = [...path];
+    while (true) {
+      if (!Array.isArray(current) && isTextNode(current)) {
+        return [current, outPath];
+      }
+      const kids = childrenOf(current);
+      if (kids.length === 0) {
+        throw new RangeError(`Node at [${outPath.join(',')}] has no children`);
+      }
+      const idx = kids.length - 1;
+      current = kids[idx];
+      outPath.push(idx);
+    }
+  },
   /** Returns the node at `path`, throwing if out of bounds. */
   get(
     root: Descendant | NodeRootLike | readonly Descendant[],
@@ -559,10 +599,22 @@ export const NodeApi = {
     }
   },
   /** Returns true if `path` resolves to a node inside `root`. */
-  has: (
+  has(
     root: Descendant | NodeRootLike | readonly Descendant[],
     path: Path
-  ): boolean => path.length === 0 || getNodeAt(childrenOf(root), path) !== null,
+  ): boolean {
+    if (path.length === 0) return true;
+    let kids = childrenOf(root);
+    for (let i = 0; i < path.length; i += 1) {
+      const current = kids[path[i]];
+      if (!current) return false;
+      if (i < path.length - 1) {
+        if (!isElementNode(current)) return false;
+        kids = current.children;
+      }
+    }
+    return true;
+  },
   /**
    * Yields every `[ElementNode, Path]` in pre-order traversal under `root`.
    * @yields {NodeEntry<ElementNode>} Element node paired with its relative path.
@@ -622,15 +674,6 @@ export const NodeApi = {
     const ranges: Range[] = [];
     const escapeRegExp = (s: string) =>
       s.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    const matchRegex = (text: string, re: RegExp) => {
-      const out: Array<{ readonly end: number; readonly start: number }> = [];
-      for (const m of text.matchAll(re)) {
-        if (m[0].length > 0 && m.index !== undefined) {
-          out.push({ end: m.index + m[0].length, start: m.index });
-        }
-      }
-      return out;
-    };
     const matchInText = (
       text: string,
       entry: readonly [unknown, Path]
@@ -638,7 +681,15 @@ export const NodeApi = {
       if (typeof query === 'string') {
         if (query.length === 0) return [];
         if (options?.caseSensitive === false) {
-          return matchRegex(text, new RegExp(escapeRegExp(query), 'giu'));
+          const re = new RegExp(escapeRegExp(query), 'giu');
+          const out: Array<{ readonly end: number; readonly start: number }> =
+            [];
+          for (const m of text.matchAll(re)) {
+            if (m[0].length > 0 && m.index !== undefined) {
+              out.push({ end: m.index + m[0].length, start: m.index });
+            }
+          }
+          return out;
         }
         const out: Array<{ readonly end: number; readonly start: number }> = [];
         let idx = text.indexOf(query, 0);
@@ -652,7 +703,14 @@ export const NodeApi = {
         const flags = query.flags.includes('g')
           ? query.flags
           : `${query.flags}g`;
-        return matchRegex(text, new RegExp(query.source, flags));
+        const re = new RegExp(query.source, flags);
+        const out: Array<{ readonly end: number; readonly start: number }> = [];
+        for (const m of text.matchAll(re)) {
+          if (m[0].length > 0 && m.index !== undefined) {
+            out.push({ end: m.index + m[0].length, start: m.index });
+          }
+        }
+        return out;
       }
       return Array.from(query(text, entry)).filter(
         (m) =>
@@ -843,9 +901,31 @@ export const NodeApi = {
     root: Descendant | NodeRootLike | readonly Descendant[],
     options?: { readonly from?: Path; readonly to?: Path }
   ): Generator<NodeEntry<TextNode>, void, undefined> {
-    for (const entry of NodeApi.nodes(childrenOf(root), options)) {
-      if (isTextNode(entry[0])) yield entry as NodeEntry<TextNode>;
-    }
+    const walk = function* (
+      nodes: readonly Descendant[],
+      prefix: Path
+    ): Generator<NodeEntry<TextNode>, void, undefined> {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        const path = [...prefix, i];
+        if (
+          options?.from &&
+          pathCompare(path, options.from) < 0 &&
+          !PathApi.isAncestor(path, options.from)
+        ) {
+          continue;
+        }
+        if (options?.to && pathCompare(path, options.to) > 0) {
+          return;
+        }
+        if (isTextNode(node)) {
+          yield [node, path];
+        } else {
+          yield* walk(node.children, path);
+        }
+      }
+    };
+    yield* walk(childrenOf(root), []);
   },
   /**
    * Yields every `[Descendant, Path]` in pre-order traversal under `root`.
@@ -854,7 +934,20 @@ export const NodeApi = {
   *descendants(
     root: Descendant | NodeRootLike | readonly Descendant[]
   ): Generator<NodeEntry, void, undefined> {
-    yield* NodeApi.nodes(childrenOf(root));
+    const walk = function* (
+      nodes: readonly Descendant[],
+      prefix: Path
+    ): Generator<NodeEntry, void, undefined> {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        const path = [...prefix, i];
+        yield [node, path];
+        if (isElementNode(node)) {
+          yield* walk(node.children, path);
+        }
+      }
+    };
+    yield* walk(childrenOf(root), []);
   },
   /** Returns the concatenated plain text string of `node` or descendant array. */
   string(node: Descendant | NodeRootLike | readonly Descendant[]): string {

@@ -1941,7 +1941,6 @@ export function LiveBlockElement(
   return (
     <EditorElement
       {...props}
-      attributes={{ ...props.attributes, 'data-diff-live-block': 'true' }}
       className="group/selected my-3 rounded-xl [--editor-block-radius:var(--radius-xl)]"
     >
       <div

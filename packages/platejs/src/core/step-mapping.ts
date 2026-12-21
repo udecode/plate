@@ -255,44 +255,38 @@ export function mapSelection(
       ...(nextRoot !== undefined ? { root: nextRoot } : {}),
     };
   }
-  if (selection.kind === 'multi-range' || selection.kind === 'node') {
+  if (selection.kind === 'multi-range') {
     let changed = false;
-    const mapList = <T>(
-      items: readonly T[],
-      fn: (item: T) => T | null
-    ): T[] | null => {
-      const out: T[] = [];
-      for (const item of items) {
-        const next = fn(item);
-        if (next !== item) changed = true;
-        if (next) out.push(next);
-      }
-      return out.length ? out : null;
-    };
-    if (selection.kind === 'node') {
-      const paths = mapList(selection.paths, (p) =>
-        mapPath(p, step, selection.root ?? undefined)
-      );
-      return !paths ? null : changed ? { ...selection, paths } : selection;
-    }
-    const ranges = mapList(selection.ranges, (r) => {
+    const ranges = [];
+    for (const r of selection.ranges) {
       const anchor = mapPoint(r.anchor, step, selection.root, assoc);
       const focus = mapPoint(r.focus, step, selection.root, assoc);
-      return !anchor || !focus
-        ? null
-        : anchor === r.anchor && focus === r.focus
-          ? r
-          : { anchor, focus };
-    });
-    return !ranges ? null : changed ? { ...selection, ranges } : selection;
+      if (anchor === r.anchor && focus === r.focus && anchor && focus) {
+        ranges.push(r);
+      } else {
+        changed = true;
+        if (anchor && focus) ranges.push({ anchor, focus });
+      }
+    }
+    if (ranges.length === 0) return null;
+    return changed ? { ...selection, ranges } : selection;
   }
   if (selection.kind === 'grid') {
     const tablePath = mapPath(selection.tablePath, step, selection.root);
-    return !tablePath
-      ? null
-      : tablePath === selection.tablePath
-        ? selection
-        : { ...selection, tablePath };
+    if (!tablePath) return null;
+    if (tablePath === selection.tablePath) return selection;
+    return { ...selection, tablePath };
+  }
+  if (selection.kind === 'node') {
+    let changed = false;
+    const mappedPaths: Path[] = [];
+    for (const p of selection.paths) {
+      const nextP = mapPath(p, step, selection.root ?? undefined);
+      if (!nextP || nextP !== p) changed = true;
+      if (nextP) mappedPaths.push(nextP);
+    }
+    if (mappedPaths.length === 0) return null;
+    return changed ? { ...selection, paths: mappedPaths } : selection;
   }
   return selection;
 }

@@ -12,7 +12,7 @@ import {
 const DEFAULT_WRAP_MARGIN = 12;
 
 const IMAGE_WRAP_STATIC_CSS = `
-[data-editor="true"]::after {
+[data-editor="true"]:has([data-image-wrap])::after {
   content: "";
   display: table;
   clear: both;

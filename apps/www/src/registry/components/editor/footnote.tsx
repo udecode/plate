@@ -31,7 +31,6 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { editorViewStages } from '@/registry/components/editor/editor';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -197,7 +196,6 @@ function InlineFootnoteEditor({
     >
       <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
         <EditorContent
-          stages={editorViewStages}
           aria-label={`Edit footnote [^${refId}]`}
           className="min-h-10 outline-none"
           readOnly={readOnly}
@@ -639,10 +637,6 @@ export function FootnoteDefinitionElement(
   return (
     <EditorElement
       {...props}
-      attributes={{
-        ...props.attributes,
-        'data-slot': 'footnote-definition',
-      }}
       className={cn(
         'mt-1.5 flex items-start gap-1.5 data-[nav-target=true]:rounded-md data-[nav-target=true]:bg-highlight/30',
         'in-data-[slot=page-footnotes]:mt-0 in-data-[slot=page-footnotes]:text-xs in-data-[slot=page-footnotes]:leading-5 in-data-[slot=page-footnotes]:[&_p]:py-0.5 in-data-[slot=page-footnotes]:[&+.editor-footnoteDefinition]:mt-1',

@@ -11,6 +11,7 @@ import {
   pathEquals,
   pathIsAncestor,
   pathStartsWith,
+  type Point,
   type Selection,
 } from '../core';
 import { getRawSession } from '../core/commit-pipeline';
@@ -43,11 +44,9 @@ import {
 import {
   cancelDragRest,
   clearDragScrollRepaint,
-  escapeAttrValue,
   handleBlockDragOver,
   markDragging,
   readDragOriginX,
-  rectOf,
   retainCopyModifierTracker,
   scheduleDragRest,
   setDragScrollRepaint,
@@ -57,7 +56,6 @@ import {
   attachFragmentMetadataToHtml,
   serializeClipboardSliceHtml,
 } from './html-clipboard';
-import { findLastLeafPoint } from './input-helpers';
 import type { DOMSyncTrack, EditorDomElement } from './types';
 
 export type { DragRuntimeHandle, MountedViewEntry };
@@ -183,9 +181,13 @@ function findDragListDonor(
   return prevMatch ?? nextMatch;
 }
 
-function createDragListIdMinter(): (key: string) => string {
+function rebaseCopiedListNodes(
+  nodes: readonly Descendant[],
+  destSiblings: readonly Descendant[],
+  insertIdx: number
+): Descendant[] {
   const remapped = new Map<string, string>();
-  return (key: string): string => {
+  const mintId = (key: string): string => {
     let next = remapped.get(key);
     if (!next) {
       dragListIdSeq += 1;
@@ -194,14 +196,6 @@ function createDragListIdMinter(): (key: string) => string {
     }
     return next;
   };
-}
-
-function rebaseCopiedListNodes(
-  nodes: readonly Descendant[],
-  destSiblings: readonly Descendant[],
-  insertIdx: number
-): Descendant[] {
-  const mintId = createDragListIdMinter();
   return nodes.map((node) => {
     const kind = getDragListKind(node);
     if (!kind || !isElementNode(node)) return node;
@@ -262,7 +256,16 @@ function syncDroppedListIds(
     readonly listId: string | undefined;
     readonly path: Path;
   }> = [];
-  const mintId = createDragListIdMinter();
+  const remapped = new Map<string, string>();
+  const mintId = (key: string): string => {
+    let next = remapped.get(key);
+    if (!next) {
+      dragListIdSeq += 1;
+      next = `list_drop_${Date.now().toString(36)}_${dragListIdSeq.toString(36)}`;
+      remapped.set(key, next);
+    }
+    return next;
+  };
 
   for (const idx of indices) {
     const moved = siblings[idx];
@@ -363,23 +366,14 @@ function isSummaryType(type: string): boolean {
   return SUMMARY_TYPES.has(type);
 }
 
-const eventTargetElement = (target: EventTarget | null): Element | null =>
-  target && typeof target === 'object' && 'nodeType' in target
-    ? (target as Node).nodeType === 1
-      ? (target as Element)
-      : (target as Node).parentElement
-    : null;
-
-const isOutsideBounds = (bounds: DOMRect | null, x: number, y: number) =>
-  Boolean(
-    bounds &&
-    (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom)
-  );
-
 function containsColumnTypes(node: Descendant): boolean {
   if (!isElementNode(node)) return false;
   if (isColumnType(node.type) || isColumnGroupType(node.type)) return true;
   return node.children.some((child) => containsColumnTypes(child));
+}
+
+function escapeAttrValue(value: string): string {
+  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 }
 
 function resolveColumnGroupType(
@@ -582,27 +576,48 @@ function findNodeEntryByKey(
   return { key, node, path };
 }
 
-const findLastLeafPointInNode = findLastLeafPoint;
+function findLastLeafPointInNode(node: Descendant, basePath: Path): Point {
+  if (isTextNode(node)) return { offset: node.text.length, path: basePath };
+  if (node.children.length === 0) return { offset: 0, path: [...basePath, 0] };
+  const lastIdx = node.children.length - 1;
+  return findLastLeafPointInNode(node.children[lastIdx], [
+    ...basePath,
+    lastIdx,
+  ]);
+}
 
-function shiftPathAt(path: Path, ref: Path, delta: -1 | 1): Path {
-  if (ref.length === 0 || path.length < ref.length) return path;
-  const depth = ref.length - 1;
+function transformPathAfterRemove(path: Path, removed: Path): Path {
+  if (removed.length === 0 || path.length < removed.length) return path;
+  const depth = removed.length - 1;
   for (let i = 0; i < depth; i += 1) {
-    if (path[i] !== ref[i]) return path;
+    if (path[i] !== removed[i]) return path;
   }
-  if (delta < 0 ? path[depth] > ref[depth] : path[depth] >= ref[depth]) {
+  if (path[depth] > removed[depth]) {
     const next = path.slice();
-    next[depth] += delta;
+    next[depth] -= 1;
     return next;
   }
   return path;
 }
 
-const transformPathAfterRemove = (path: Path, removed: Path): Path =>
-  shiftPathAt(path, removed, -1);
+function transformPathAfterInsert(path: Path, inserted: Path): Path {
+  if (inserted.length === 0 || path.length < inserted.length) return path;
+  const depth = inserted.length - 1;
+  for (let i = 0; i < depth; i += 1) {
+    if (path[i] !== inserted[i]) return path;
+  }
+  if (path[depth] >= inserted[depth]) {
+    const next = path.slice();
+    next[depth] += 1;
+    return next;
+  }
+  return path;
+}
 
-const transformPathAfterInsert = (path: Path, inserted: Path): Path =>
-  shiftPathAt(path, inserted, 1);
+function rectOf(host: HTMLElement | null): DOMRect | null {
+  const rect = host?.getBoundingClientRect?.();
+  return rect && (rect.width > 0 || rect.height > 0) ? rect : null;
+}
 
 function isRtl(host: HTMLElement): boolean {
   return (
@@ -2168,7 +2183,14 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
         addItem(opts.node);
       }
     } else {
-      const targetEl = eventTargetElement(event.target);
+      const targetEl =
+        event.target &&
+        typeof event.target === 'object' &&
+        'nodeType' in event.target
+          ? (event.target as Node).nodeType === 1
+            ? (event.target as Element)
+            : (event.target as Node).parentElement
+          : null;
       const hostEl = targetEl?.closest(
         `${ELEMENT_HOST_SELECTOR}, [data-widget-key]`
       );
@@ -2467,25 +2489,6 @@ function executeSideDrop(params: {
   const sameDoc =
     getRawSession(sourceEditor) === getRawSession(targetEditor) &&
     sourceRoot === targetRoot;
-  const removeSameDocSources = (
-    tx: Parameters<Parameters<Editor['tx']>[0]>[0],
-    tracked: Path[]
-  ) => {
-    if (!sameDoc) return;
-    const ordered = [...sourceEntries].sort((a, b) =>
-      pathCompare(b.path, a.path)
-    );
-    for (const entry of ordered) {
-      const parentPath = entry.path.slice(0, -1);
-      const idx = entry.path.at(-1);
-      if (idx === undefined) continue;
-      tx.removeNodes(parentPath, idx, 1, sourceRoot);
-      for (let k = 0; k < tracked.length; k += 1) {
-        tracked[k] = transformPathAfterRemove(tracked[k], entry.path);
-      }
-      repairEmptiedContainer(tx, targetEditor, parentPath, sourceRoot, tracked);
-    }
-  };
   const payloadClones = sourceEntries.map((e) =>
     cloneNodeClean(e.node, !sameDoc)
   );
@@ -2517,7 +2520,25 @@ function executeSideDrop(params: {
     const commit = targetEditor.tx(
       (tx) => {
         const tracked: Path[] = [target.targetPath.slice()];
-        removeSameDocSources(tx, tracked);
+        if (sameDoc) {
+          const ordered = [...sourceEntries].sort((a, b) =>
+            pathCompare(b.path, a.path)
+          );
+          for (const entry of ordered) {
+            const parentPath = entry.path.slice(0, -1);
+            const idx = entry.path.at(-1);
+            if (idx === undefined) continue;
+            tx.removeNodes(parentPath, idx, 1, sourceRoot);
+            tracked[0] = transformPathAfterRemove(tracked[0], entry.path);
+            repairEmptiedContainer(
+              tx,
+              targetEditor,
+              parentPath,
+              sourceRoot,
+              tracked
+            );
+          }
+        }
         const destIdx = tracked[0][0] ?? 0;
         tx.removeNodes([], destIdx, 1, targetRoot);
         tx.insertNodes([], destIdx, [groupNode], targetRoot);
@@ -2565,7 +2586,26 @@ function executeSideDrop(params: {
     const commit = targetEditor.tx(
       (tx) => {
         const tracked: Path[] = [groupPath.slice(), insertSlotPath.slice()];
-        removeSameDocSources(tx, tracked);
+        if (sameDoc) {
+          const ordered = [...sourceEntries].sort((a, b) =>
+            pathCompare(b.path, a.path)
+          );
+          for (const entry of ordered) {
+            const parentPath = entry.path.slice(0, -1);
+            const idx = entry.path.at(-1);
+            if (idx === undefined) continue;
+            tx.removeNodes(parentPath, idx, 1, sourceRoot);
+            tracked[0] = transformPathAfterRemove(tracked[0], entry.path);
+            tracked[1] = transformPathAfterRemove(tracked[1], entry.path);
+            repairEmptiedContainer(
+              tx,
+              targetEditor,
+              parentPath,
+              sourceRoot,
+              tracked
+            );
+          }
+        }
         const adjGroupPath = tracked[0];
         const liveGroup = getNodeAt(tx.children(targetRoot), adjGroupPath);
         const currentCols =
@@ -2644,7 +2684,14 @@ export function attachDragRuntime(
     if (options.isReadOnly()) return;
     // Do not hijack a session already initiated by an explicit `drag.start(event, { node })` call.
     if (readActiveDragSession(doc)) return;
-    const targetEl = eventTargetElement(event.target);
+    const targetEl =
+      event.target &&
+      typeof event.target === 'object' &&
+      'nodeType' in event.target
+        ? (event.target as Node).nodeType === 1
+          ? (event.target as Element)
+          : (event.target as Node).parentElement
+        : null;
     const inlineVoidHost = targetEl?.closest<HTMLElement>(
       '[data-editor-inline="true"][data-editor-void="true"]'
     );
@@ -2665,25 +2712,18 @@ export function attachDragRuntime(
     dragApi.start(event, { nodes: [[resolved.idx]] });
   };
 
-  const readActiveBlockSession = (event: DragEvent) => {
-    const session = readMatchingDragSession(doc, event.dataTransfer);
-    if (!session || session.kind !== 'block') return null;
-    if (isSessionSwapped(session)) {
-      endActiveDragSession(doc);
-      return null;
-    }
-    return session;
-  };
-  const isCopyDrag = (session: ActiveDragSession, event: DragEvent) =>
-    session.copyOnly ||
-    getRawSession(session.sourceEditor) !== getRawSession(editor) ||
-    isCopyModifierActive(doc, event);
-
   const onDragEnter = (event: DragEvent) => {
     if (options.isReadOnly()) return;
-    const session = readActiveBlockSession(event);
-    if (!session) return;
-    const isCopy = isCopyDrag(session, event);
+    const session = readMatchingDragSession(doc, event.dataTransfer);
+    if (!session || session.kind !== 'block') return;
+    if (isSessionSwapped(session)) {
+      endActiveDragSession(doc);
+      return;
+    }
+    const isCopy =
+      session.copyOnly ||
+      getRawSession(session.sourceEditor) !== getRawSession(editor) ||
+      isCopyModifierActive(doc, event);
     // native-override: prevent browser default copy (+) flash before dragover resolves
     event.preventDefault();
     try {
@@ -2697,23 +2737,36 @@ export function attachDragRuntime(
 
   const onDragOver = (event: DragEvent) => {
     if (options.isReadOnly()) return;
-    const session = readActiveBlockSession(event);
-    if (!session) return;
-    if (
-      (event.clientX !== 0 || event.clientY !== 0) &&
-      isOutsideBounds(rectOf(editable), event.clientX, event.clientY)
-    ) {
-      cancelDragRest(doc, editable);
-      clearDragScrollRepaint(doc, editable);
-      stopDragAutoscroll(doc);
-      dragApi.indicate(null);
+    const session = readMatchingDragSession(doc, event.dataTransfer);
+    if (!session || session.kind !== 'block') return;
+    if (isSessionSwapped(session)) {
+      endActiveDragSession(doc);
       return;
+    }
+    if (event.clientX !== 0 || event.clientY !== 0) {
+      const bounds = rectOf(editable);
+      if (
+        bounds &&
+        (event.clientX < bounds.left ||
+          event.clientX > bounds.right ||
+          event.clientY < bounds.top ||
+          event.clientY > bounds.bottom)
+      ) {
+        cancelDragRest(doc, editable);
+        clearDragScrollRepaint(doc, editable);
+        stopDragAutoscroll(doc);
+        dragApi.indicate(null);
+        return;
+      }
     }
     // native-override: allow block drop target inside contenteditable without browser text drag
     event.preventDefault();
     recordDragOverCoordinates(doc, event);
     stepDragAutoscroll(doc, event.clientY, options.scrollContainer);
-    const isCopy = isCopyDrag(session, event);
+    const isCopy =
+      session.copyOnly ||
+      getRawSession(session.sourceEditor) !== getRawSession(editor) ||
+      isCopyModifierActive(doc, event);
     const target = dragApi.resolveTarget(event, {
       copy: isCopy,
       from: session.sourceEditor,
@@ -2746,7 +2799,13 @@ export function attachDragRuntime(
       const last = getGlobalDragStore().byDoc.get(doc)?.lastDragOver;
       if (!last) return;
       const bounds = rectOf(editable);
-      if (!bounds || isOutsideBounds(bounds, last.clientX, last.clientY)) {
+      if (
+        !bounds ||
+        last.clientX < bounds.left ||
+        last.clientX > bounds.right ||
+        last.clientY < bounds.top ||
+        last.clientY > bounds.bottom
+      ) {
         dragApi.indicate(null);
         return;
       }
@@ -2777,7 +2836,13 @@ export function attachDragRuntime(
     }
     if (!related && (event.clientX !== 0 || event.clientY !== 0)) {
       const r = rectOf(editable);
-      if (r && !isOutsideBounds(r, event.clientX, event.clientY)) {
+      if (
+        r &&
+        event.clientX >= r.left &&
+        event.clientX <= r.right &&
+        event.clientY >= r.top &&
+        event.clientY <= r.bottom
+      ) {
         return;
       }
     }
@@ -2872,42 +2937,17 @@ export function attachDragRuntime(
       getRawSession(sourceEditor) === getRawSession(targetEditor);
     const sameDoc = sameSession && sourceRoot === targetRoot;
 
-    const focusDropTarget = () => {
-      target.targetView.editable.focus({ preventScroll: true });
-      target.targetView.syncSelectionToDOM();
-    };
-    const invokeTransfer = (op: 'copy' | 'move'): string | null => {
-      const fn = (
-        targetEditor.api as unknown as {
-          readonly transfer?: Record<
-            string,
-            ((input: unknown) => unknown) | undefined
-          >;
-        }
-      )?.transfer?.[op];
-      if (typeof fn !== 'function') return null;
-      const res = fn({
-        from: sourceEditor,
-        nodes: sourceEntries.map((e) => e.key),
-        ...(targetRoot !== undefined ? { root: targetRoot } : {}),
-        to: { edge: logicalEdge, key: target.key, path: target.targetPath },
-      });
-      if (!res || typeof res !== 'object' || !('status' in res)) return null;
-      const { status } = res as { readonly status?: unknown };
-      return typeof status === 'string' ? status : '';
-    };
-
     // 1. Side drop (column creation / horizontal placement).
     if (!isCopy && target.side) {
-      if (
-        executeSideDrop({
-          sourceEditor,
-          sourceEntries,
-          sourceRoot,
-          target,
-        })
-      ) {
-        focusDropTarget();
+      const ok = executeSideDrop({
+        sourceEditor,
+        sourceEntries,
+        sourceRoot,
+        target,
+      });
+      if (ok) {
+        target.targetView.editable.focus({ preventScroll: true });
+        target.targetView.syncSelectionToDOM();
       }
       return;
     }
@@ -2933,11 +2973,33 @@ export function attachDragRuntime(
 
     // 2. Copy drop (modifier-copy including copying onto self, or cross-editor drag).
     if (isCopy) {
-      const status = sameDoc ? invokeTransfer('copy') : null;
-      if (status === 'refused') return;
-      if (status === 'copied' || status === 'moved') {
-        focusDropTarget();
-        return;
+      const transferCopy = (
+        targetEditor.api as unknown as {
+          readonly transfer?: {
+            readonly copy?: (input: unknown) => unknown;
+          };
+        }
+      )?.transfer?.copy;
+      if (sameDoc && typeof transferCopy === 'function') {
+        const res = transferCopy({
+          from: sourceEditor,
+          nodes: sourceEntries.map((e) => e.key),
+          ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+          to: {
+            edge: logicalEdge,
+            key: target.key,
+            path: target.targetPath,
+          },
+        });
+        if (res && typeof res === 'object' && 'status' in res) {
+          const { status } = res as { readonly status?: unknown };
+          if (status === 'refused') return;
+          if (status === 'copied' || status === 'moved') {
+            target.targetView.editable.focus({ preventScroll: true });
+            target.targetView.syncSelectionToDOM();
+            return;
+          }
+        }
       }
 
       const insertIdx = Math.max(0, Math.min(rawInsertIdx, destSiblingsCount));
@@ -2971,7 +3033,8 @@ export function attachDragRuntime(
         },
         { merge: false, origin: 'dom:drag-drop' }
       );
-      focusDropTarget();
+      target.targetView.editable.focus({ preventScroll: true });
+      target.targetView.syncSelectionToDOM();
       return;
     }
 
@@ -3000,43 +3063,70 @@ export function attachDragRuntime(
         return removedFromSameParent >= pNode.children.length;
       });
 
-    if (sameDoc && !wouldAncestorShift && !leavesEmptyContainer) {
-      const status = invokeTransfer('move');
-      if (status === 'refused') return;
-      if (status === 'moved') {
-        const landedPaths: Path[] = [];
-        for (const entry of sourceEntries) {
-          const nextPath = findBlockPathByKey(
-            targetEditor,
-            entry.key,
-            targetRoot
-          );
-          if (nextPath) landedPaths.push(nextPath);
-        }
-        if (landedPaths.length > 0) {
-          syncDroppedListIds(targetEditor, landedPaths, targetRoot);
-          const lastPath = landedPaths.at(-1);
-          const lastNode =
-            (lastPath ? targetEditor.read.node(lastPath, targetRoot) : null) ??
-            sourceEntries.at(-1)?.node;
-          if (lastNode) {
-            targetEditor.tx(
-              (tx) => {
-                tx.setSelection(
-                  buildPostDropSelection(
-                    targetEditor,
-                    landedPaths,
-                    lastNode,
-                    targetRoot
-                  )
-                );
-              },
-              { merge: false, origin: 'dom:drag-drop', save: false }
+    const transferMove = (
+      targetEditor.api as unknown as {
+        readonly transfer?: {
+          readonly move?: (input: unknown) => unknown;
+        };
+      }
+    )?.transfer?.move;
+
+    if (
+      sameDoc &&
+      !wouldAncestorShift &&
+      !leavesEmptyContainer &&
+      typeof transferMove === 'function'
+    ) {
+      const res = transferMove({
+        from: sourceEditor,
+        nodes: sourceEntries.map((e) => e.key),
+        ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+        to: {
+          edge: logicalEdge,
+          key: target.key,
+          path: target.targetPath,
+        },
+      });
+      if (res && typeof res === 'object' && 'status' in res) {
+        const { status } = res as { readonly status?: unknown };
+        if (status === 'refused') return;
+        if (status === 'moved') {
+          const landedPaths: Path[] = [];
+          for (const entry of sourceEntries) {
+            const nextPath = findBlockPathByKey(
+              targetEditor,
+              entry.key,
+              targetRoot
             );
+            if (nextPath) landedPaths.push(nextPath);
           }
+          if (landedPaths.length > 0) {
+            syncDroppedListIds(targetEditor, landedPaths, targetRoot);
+            const lastPath = landedPaths.at(-1);
+            const lastNode =
+              (lastPath
+                ? targetEditor.read.node(lastPath, targetRoot)
+                : null) ?? sourceEntries.at(-1)?.node;
+            if (lastNode) {
+              targetEditor.tx(
+                (tx) => {
+                  tx.setSelection(
+                    buildPostDropSelection(
+                      targetEditor,
+                      landedPaths,
+                      lastNode,
+                      targetRoot
+                    )
+                  );
+                },
+                { merge: false, origin: 'dom:drag-drop', save: false }
+              );
+            }
+          }
+          target.targetView.editable.focus({ preventScroll: true });
+          target.targetView.syncSelectionToDOM();
+          return;
         }
-        focusDropTarget();
-        return;
       }
     }
 

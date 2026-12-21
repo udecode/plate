@@ -6,7 +6,6 @@ import { applyDiff, compare, type Comparison, prepareDiff } from 'platejs/diff';
 import {
   EditorContent,
   EditorRoot,
-  overlays,
   useCreateEditor,
   useEditorSelector,
 } from 'platejs/react';
@@ -210,7 +209,6 @@ export default function VersionHistoryDemo() {
     <div className="flex flex-col gap-3 p-3">
       <EditorRoot editor={editor} onValueChange={reset}>
         <EditorContent
-          stages={[overlays()]}
           aria-label="Editable document"
           className="rounded-md border px-5 py-3 text-sm outline-none"
         />

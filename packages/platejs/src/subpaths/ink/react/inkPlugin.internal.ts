@@ -1,5 +1,4 @@
 import type { StateStore } from '../../../core';
-import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import {
   BaseInkPlugin,
   type InkDigitizedMode,
@@ -378,7 +377,6 @@ const ReactInkTyped = BaseInkPlugin.extend<
   InkReactApi,
   InkViewState
 >({
-  slots: { runtimeDecorators: runtimeDecoratorOps },
   decorate: createInkStrokeTextDecoration(),
   initialState: createDefaultInkViewState,
   initialViewState: createDefaultInkViewState,

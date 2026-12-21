@@ -16,7 +16,7 @@ type Slot = {
   ownership?: string;
   structure?: { kind: string };
 };
-type Desc = {
+type Descriptor = {
   default?: unknown;
   generate?: unknown;
   kind?: string;
@@ -26,14 +26,14 @@ type Desc = {
   validationVersion?: number;
   values?: string[];
 };
-type Prop = Desc & {
+type Property = Descriptor & {
   key?: string;
   placement?: string;
   role?: string;
   target?: SchemaTarget;
   typeChange?: string;
   unique?: boolean;
-  value?: Desc;
+  value?: Descriptor;
 };
 
 const content = (
@@ -55,24 +55,25 @@ const content = (
   min,
 });
 
-function storageProperty(key: string, target: SchemaTarget, prop: Prop) {
-  const d = prop.value ?? prop;
-  const generated = typeof d.generate === 'function';
+function storageProperty(key: string, target: SchemaTarget, prop: Property) {
+  const desc = prop.value ?? prop;
+  const id = computeSchemaPropertyId({ key, placement: 'element', target });
+  const generated = typeof desc.generate === 'function';
   const policy = generated ? 'drop' : 'preserve';
   return {
     descriptor: {
-      default: d.default,
+      default: desc.default,
       ...(generated ? { generated: true } : {}),
-      kind: d.kind,
-      omitDefault: d.omitDefault ?? false,
-      required: d.required ?? false,
+      kind: desc.kind,
+      omitDefault: desc.omitDefault ?? false,
+      required: desc.required ?? false,
       validationVersion:
-        d.validationVersion ??
-        (d.validate && d.kind !== 'enum' ? 1 : undefined),
-      values: d.values?.slice().sort(),
+        desc.validationVersion ??
+        (desc.validate && desc.kind !== 'enum' ? 1 : undefined),
+      values: desc.values?.slice().sort(),
     },
     exclusiveGroupIds: [],
-    id: computeSchemaPropertyId({ key, placement: 'element', target }),
+    id,
     key: { exact: key },
     lifecycle: {
       copy: policy,
@@ -88,17 +89,8 @@ function storageProperty(key: string, target: SchemaTarget, prop: Prop) {
   };
 }
 
-const GROUPS = [
-  'all',
-  'block',
-  'core:block-content',
-  'element',
-  'inline',
-  'text',
-  'textBlock',
-];
-
-// Field order is part of the Revision 4 storage fingerprint.
+// Revision 4 stored the same element shape for flat text blocks and sets.
+// Field order is part of the fingerprint.
 export function setRootStorageContract(
   nodes: ReadonlyMap<string, NodeSchema>,
   config: SchemaIdentityConfig,
@@ -110,34 +102,38 @@ export function setRootStorageContract(
     config.unknown ||
     !Array.isArray(config.properties) ||
     !config.properties.every(
-      (p) => p.placement === 'element' && p.target?.kind === 'types'
+      (prop) => prop.placement === 'element' && prop.target?.kind === 'types'
     )
   ) {
     return undefined;
   }
   const members = new Set<string>();
   const slots = new Map<string, Map<string, Slot>>();
-  for (const [type, n] of nodes) {
+  for (const [type, node] of nodes) {
     if (
-      n.inline ||
-      n.contentPrefix ||
-      n.excludedChildren ||
-      n.slice ||
-      n.readOnly ||
-      n.selectable === false
+      node.inline ||
+      node.contentPrefix ||
+      node.excludedChildren ||
+      node.slice ||
+      node.readOnly ||
+      node.selectable === false
     ) {
       return undefined;
     }
-    if (!n.contentRoots) continue;
+    if (!node.contentRoots) continue;
     const entries = new Map(
-      Object.entries(n.contentRoots) as Array<[string, Slot]>
+      Object.entries(node.contentRoots) as Array<[string, Slot]>
     );
-    for (const s of entries.values()) {
-      const a = s.content?.allowed;
-      if (s.structure?.kind !== 'set' || a?.kind !== 'types' || !a.types) {
+    for (const slot of entries.values()) {
+      const allowed = slot.content?.allowed;
+      if (
+        slot.structure?.kind !== 'set' ||
+        allowed?.kind !== 'types' ||
+        !allowed.types
+      ) {
         return undefined;
       }
-      for (const c of a.types) members.add(c);
+      for (const child of allowed.types) members.add(child);
     }
     slots.set(type, entries);
   }
@@ -145,58 +141,69 @@ export function setRootStorageContract(
     return undefined;
   }
   const types = [...new Set(['paragraph', ...nodes.keys()])].sort();
+  const top = types.filter((type) => !members.has(type));
   const declarations = [];
-  const idsByType = new Map<string, string[]>();
+  const propertyIdsByType = new Map<string, string[]>();
   if (!slots.size) {
-    for (const p of config.properties) {
+    for (const prop of config.properties) {
       if (
-        typeof p.key !== 'string' ||
-        !Array.isArray(p.target.types) ||
-        p.value?.kind !== 'enum' ||
-        !Array.isArray(p.value.values) ||
-        p.value.default !== undefined ||
-        p.value.required ||
-        !p.typeChange
+        typeof prop.key !== 'string' ||
+        !Array.isArray(prop.target.types) ||
+        prop.value?.kind !== 'enum' ||
+        !Array.isArray(prop.value.values) ||
+        prop.value.default !== undefined ||
+        prop.value.required ||
+        !prop.typeChange
       ) {
         return undefined;
       }
-      const targets = types.filter((t) => p.target.types.includes(t));
-      const decl = storageProperty(
-        p.key,
+      const targets = types.filter((type) => prop.target.types.includes(type));
+      const declaration = storageProperty(
+        prop.key,
         { kind: 'types', types: targets },
-        { kind: 'enum', typeChange: p.typeChange, values: p.value.values }
+        {
+          kind: 'enum',
+          typeChange: prop.typeChange,
+          values: prop.value.values,
+        }
       );
-      declarations.push(decl);
-      for (const t of targets) getOrInit(idsByType, t, () => []).push(decl.id);
+      declarations.push(declaration);
+      for (const type of targets) {
+        getOrInit(propertyIdsByType, type, () => []).push(declaration.id);
+      }
     }
   }
-  const props = new Map<string, ReturnType<typeof storageProperty>>();
+  const properties = new Map<string, ReturnType<typeof storageProperty>>();
   const elements: Array<{
     groups: string[];
     type: string;
-    [k: string]: unknown;
+    [key: string]: unknown;
   }> = [];
   for (const type of types) {
     const node: NodeSchema = (slots.size ? nodes.get(type) : undefined) ?? {
       type,
     };
-    const propertyIds = idsByType.get(type) ?? [];
+    const propertyIds = propertyIdsByType.get(type) ?? [];
     const materializedPropertyIds: string[] = [];
     for (const [key, raw] of Object.entries(node.properties ?? {})) {
-      const p = raw as Prop;
-      const d = p.value ?? p;
-      if (!d.kind) return undefined;
-      const decl = storageProperty(key, p.target ?? { kind: 'type', type }, p);
-      propertyIds.push(decl.id);
-      if (decl.descriptor.generated || d.default !== undefined) {
-        materializedPropertyIds.push(decl.id);
+      const prop = raw as Property;
+      const desc = prop.value ?? prop;
+      if (!desc.kind) return undefined;
+      const target = prop.target ?? { kind: 'type' as const, type };
+      const declaration = storageProperty(key, target, prop);
+      propertyIds.push(declaration.id);
+      if (declaration.descriptor.generated || desc.default !== undefined) {
+        materializedPropertyIds.push(declaration.id);
       }
-      props.set(decl.id, decl);
+      properties.set(declaration.id, declaration);
     }
     const atom = !!node.void;
     const object = !!node.object;
     const rule = parseContentExpression(node.content ?? 'text');
     if (rule.allowBlocks) return undefined;
+    const allowed = rule.explicitTokens.size
+      ? types.filter((child) => rule.explicitTokens.has(child))
+      : [];
     const text = rule.allowText || rule.allowInline;
     const groups = [
       'all',
@@ -223,9 +230,7 @@ export function setRootStorageContract(
         propertyIds: propertyIds.sort(),
       },
       content: content(
-        rule.explicitTokens.size
-          ? types.filter((c) => rule.explicitTokens.has(c))
-          : [],
+        allowed,
         text,
         node.defaultChild,
         node.contentMin ?? rule.min,
@@ -250,20 +255,24 @@ export function setRootStorageContract(
   }
   return JSON.stringify({
     elements,
-    groups: GROUPS.map((group) => ({
+    groups: [
+      'all',
+      'block',
+      'core:block-content',
+      'element',
+      'inline',
+      'text',
+      'textBlock',
+    ].map((group) => ({
       group,
       members: elements
         .filter((el) => el.groups.includes(group))
         .map((el) => el.type),
     })),
-    properties: (slots.size ? [...props.values()] : declarations).sort((a, b) =>
-      a.id.localeCompare(b.id)
+    properties: (slots.size ? [...properties.values()] : declarations).sort(
+      (a, b) => a.id.localeCompare(b.id)
     ),
-    root: content(
-      types.filter((t) => !members.has(t)),
-      false,
-      'paragraph'
-    ),
+    root: content(top, false, 'paragraph'),
     roots: [],
     storageRevision: 4,
     unknown: 'reject',

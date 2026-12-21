@@ -1,171 +1,257 @@
 import { readShadowAwareSelectionPoints } from './foreign-surface';
 import type { ForeignSurfaceRegistry } from './types';
 
-/** Anchor and focus DOM node/offset pairs for a browser selection. */
+/** Pair of browser DOM anchor and focus node-offset tuples. */
 export interface DOMSelectionPoints {
   readonly anchor: readonly [Node, number];
   readonly focus: readonly [Node, number];
 }
 
-/** Origin of a recorded DOM selection snapshot. */
+/** Origin classifying how a DOM selection record was produced. */
 export type DOMSelectionRecordSource = 'judged' | 'moved' | 'write';
 
-/** Last recorded DOM selection snapshot and source for a document or shadow tree. */
+/** Last recorded DOM selection points and source for a document or shadow root. */
 export interface DOMSelectionRecord {
   readonly points: DOMSelectionPoints | null;
   readonly source: DOMSelectionRecordSource;
 }
 
-const RECORDS = new WeakMap<Document | ShadowRoot, DOMSelectionRecord>();
+const DOM_SELECTION_RECORDS = new WeakMap<
+  Document | ShadowRoot,
+  DOMSelectionRecord
+>();
 
-const getTree = (editable: HTMLElement, rn: Node): Document | ShadowRoot =>
-  rn.nodeType === 9 || rn.nodeType === 11
-    ? (rn as Document | ShadowRoot)
+function getTreeForRoot(
+  editable: HTMLElement,
+  rootNode: Node
+): Document | ShadowRoot {
+  return rootNode.nodeType === 9 || rootNode.nodeType === 11
+    ? (rootNode as Document | ShadowRoot)
     : editable.ownerDocument;
+}
 
-/** Returns the owning Document or ShadowRoot tree for an editable host. */
-export const getTreeForEditable = (editable: HTMLElement) =>
-  getTree(editable, editable.getRootNode());
+/** Returns the owning `Document` or `ShadowRoot` tree containing an editable element. */
+export function getTreeForEditable(
+  editable: HTMLElement
+): Document | ShadowRoot {
+  return getTreeForRoot(editable, editable.getRootNode());
+}
 
-/** Returns whether two DOMSelectionPoints snapshots have identical anchor and focus endpoints. */
-export const sameDOMSelectionPoints = (
+/** Checks whether two DOM selection point pairs reference identical nodes and offsets. */
+export function sameDOMSelectionPoints(
   a: DOMSelectionPoints,
   b: DOMSelectionPoints
-) =>
-  a.anchor[0] === b.anchor[0] &&
-  a.anchor[1] === b.anchor[1] &&
-  a.focus[0] === b.focus[0] &&
-  a.focus[1] === b.focus[1];
+): boolean {
+  return (
+    a.anchor[0] === b.anchor[0] &&
+    a.anchor[1] === b.anchor[1] &&
+    a.focus[0] === b.focus[0] &&
+    a.focus[1] === b.focus[1]
+  );
+}
 
-/** Reads the current anchor and focus endpoints from a DOM Selection. */
-export const readDOMSelectionPoints = (
+/** Reads anchor and focus node-offset tuples from a browser `Selection`, or null if empty. */
+export function readDOMSelectionPoints(
   domSel: Selection | null
-): DOMSelectionPoints | null =>
-  domSel && domSel.rangeCount && domSel.anchorNode && domSel.focusNode
-    ? {
-        anchor: [domSel.anchorNode, domSel.anchorOffset],
-        focus: [domSel.focusNode, domSel.focusOffset],
-      }
-    : null;
+): DOMSelectionPoints | null {
+  if (
+    !domSel ||
+    domSel.rangeCount === 0 ||
+    !domSel.anchorNode ||
+    !domSel.focusNode
+  ) {
+    return null;
+  }
+  return {
+    anchor: [domSel.anchorNode, domSel.anchorOffset],
+    focus: [domSel.focusNode, domSel.focusOffset],
+  };
+}
 
-/** Returns the last recorded DOM selection snapshot for a document or shadow tree. */
-export const readDOMSelectionRecord = (tree: Document | ShadowRoot) =>
-  RECORDS.get(tree) ?? null;
+/** Returns the last recorded DOM selection entry for a document or shadow root. */
+export function readDOMSelectionRecord(
+  tree: Document | ShadowRoot
+): DOMSelectionRecord | null {
+  return DOM_SELECTION_RECORDS.get(tree) ?? null;
+}
 
-/** Records a DOM selection snapshot and its source for a document or shadow tree. */
-export const recordDOMSelection = (
+/** Records the latest DOM selection points and source for a document or shadow root. */
+export function recordDOMSelection(
   tree: Document | ShadowRoot,
   points: DOMSelectionPoints | null,
   source: DOMSelectionRecordSource
-) => {
-  RECORDS.set(tree, { points, source });
-};
+): void {
+  DOM_SELECTION_RECORDS.set(tree, { points, source });
+}
 
-/** Clears any recorded DOM selection snapshot for a document or shadow tree. */
-export const forgetDOMSelectionRecord = (tree: Document | ShadowRoot) => {
-  RECORDS.delete(tree);
-};
+/** Removes any stored DOM selection record for a document or shadow root. */
+export function forgetDOMSelectionRecord(tree: Document | ShadowRoot): void {
+  DOM_SELECTION_RECORDS.delete(tree);
+}
 
-/** Clears a tree's recorded DOM selection snapshot if either endpoint lies within editable or is detached. */
+/** Clears the stored DOM selection record when its endpoints fall inside an editable. */
 export function forgetDOMSelectionRecordWithin(
   tree: Document | ShadowRoot,
   editable: HTMLElement
 ): void {
-  const pts = RECORDS.get(tree)?.points;
+  const rec = DOM_SELECTION_RECORDS.get(tree);
   if (
-    pts &&
-    (!pts.anchor[0].isConnected ||
-      !pts.focus[0].isConnected ||
-      editable.contains(pts.anchor[0]) ||
-      editable.contains(pts.focus[0]))
+    rec?.points &&
+    (!rec.points.anchor[0].isConnected ||
+      !rec.points.focus[0].isConnected ||
+      editable.contains(rec.points.anchor[0]) ||
+      editable.contains(rec.points.focus[0]))
   ) {
-    RECORDS.delete(tree);
+    DOM_SELECTION_RECORDS.delete(tree);
   }
 }
 
 function getSelectionForRoot(
   editable: HTMLElement,
-  rn: Node
+  rootNode: Node
 ): Selection | null {
-  if (rn.nodeType === 11) {
-    const fn = (rn as ShadowRoot & { getSelection?: () => Selection | null })
-      .getSelection;
-    if (typeof fn === 'function') return fn.call(rn);
+  if (rootNode.nodeType === 11) {
+    const shadowGetSelection = (
+      rootNode as ShadowRoot & { getSelection?: () => Selection | null }
+    ).getSelection;
+    if (typeof shadowGetSelection === 'function') {
+      return shadowGetSelection.call(rootNode);
+    }
   }
   const doc = editable.ownerDocument;
   return doc.defaultView?.getSelection?.() ?? doc.getSelection?.() ?? null;
 }
 
-/** Returns the ShadowRoot or Document Selection object for an editable host. */
-export const getSelectionForEditable = (editable: HTMLElement) =>
-  getSelectionForRoot(editable, editable.getRootNode());
+/** Returns the active browser `Selection` for an editable, supporting shadow roots. */
+export function getSelectionForEditable(
+  editable: HTMLElement
+): Selection | null {
+  return getSelectionForRoot(editable, editable.getRootNode());
+}
 
-/** Clones the indexed Range from a DOM Selection when available. */
-export const readDOMSelectionRange = (
+/** Checks whether `domSel` holds a single collapsed range at `(node, offset)` without reading `anchorNode` (which forces layout after DOM mutation). */
+export function matchesCollapsedDOMSelection(
+  domSel: Selection | null | undefined,
+  node: Node | null,
+  offset: number
+): boolean {
+  if (!domSel || !node || domSel.rangeCount !== 1) return false;
+  const r = readDOMSelectionRange(domSel, 0);
+  if (r) {
+    return r.collapsed && r.startContainer === node && r.startOffset === offset;
+  }
+  return (
+    domSel.isCollapsed &&
+    domSel.anchorNode === node &&
+    domSel.anchorOffset === offset
+  );
+}
+
+/** Returns a detached clone of the live DOM Selection range for read-only geometry/inspection. */
+export function readDOMSelectionRange(
   domSel: Selection | null,
   index = 0
-): Range | null =>
-  domSel &&
-  index >= 0 &&
-  index < domSel.rangeCount &&
-  typeof domSel.getRangeAt === 'function'
-    ? domSel.getRangeAt(index).cloneRange()
-    : null;
+): Range | null {
+  if (
+    !domSel ||
+    index < 0 ||
+    index >= domSel.rangeCount ||
+    typeof domSel.getRangeAt !== 'function'
+  ) {
+    return null;
+  }
+  return domSel.getRangeAt(index).cloneRange();
+}
 
-/** Removes all ranges from a DOM Selection and clears its recorded tree snapshot. */
+/** Returns a detached clone of the live DOM Selection range for read-only geometry/inspection. */
+export function readEditableDOMSelectionRange(
+  editable: HTMLElement,
+  index = 0
+): Range | null {
+  const tree = getTreeForEditable(editable);
+  const selection = getSelectionForRoot(editable, tree);
+  const range = readDOMSelectionRange(selection, index);
+  if (
+    index !== 0 ||
+    !('host' in tree) ||
+    (range && editable.contains(range.startContainer))
+  ) {
+    return range;
+  }
+  const points = readShadowAwareSelectionPoints(editable, selection, [tree]);
+  if (
+    !points ||
+    !editable.contains(points.anchor[0]) ||
+    !editable.contains(points.focus[0])
+  ) {
+    return null;
+  }
+  const composed = editable.ownerDocument.createRange();
+  composed.setStart(...points.anchor);
+  composed.setEnd(...points.focus);
+  return composed;
+}
+
+/** Clears all ranges on a browser selection and optionally records the cleared state. */
 export function clearDOMSelection(
   domSel: Selection | null,
   tree?: Document | ShadowRoot
 ): void {
   if (!domSel) return;
   domSel.removeAllRanges();
-  if (tree) recordDOMSelection(tree, null, 'write');
+  if (tree) {
+    recordDOMSelection(tree, null, 'write');
+  }
 }
 
-/** Replaces a DOM Selection's ranges with the given Range. */
+/** Applies anchor and focus DOM endpoints onto a browser `Selection` instance. */
+export function writeDOMSelectionPoints(
+  domSel: Selection,
+  anchorNode: Node,
+  anchorOffset: number,
+  focusNode: Node,
+  focusOffset: number,
+  options?: {
+    backward?: boolean;
+    collapseWhenEqual?: boolean;
+    doc?: Document;
+  }
+): void {
+  if (
+    options?.collapseWhenEqual &&
+    anchorNode === focusNode &&
+    anchorOffset === focusOffset &&
+    typeof domSel.collapse === 'function'
+  ) {
+    domSel.collapse(anchorNode, anchorOffset);
+    return;
+  }
+  if (typeof domSel.setBaseAndExtent === 'function') {
+    domSel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+    return;
+  }
+  const ownerDoc =
+    options?.doc ??
+    anchorNode.ownerDocument ??
+    focusNode.ownerDocument ??
+    (anchorNode.nodeType === 9 ? (anchorNode as Document) : null);
+  if (!ownerDoc) return;
+  const range = ownerDoc.createRange();
+  const [startNode, startOffset, endNode, endOffset] = options?.backward
+    ? [focusNode, focusOffset, anchorNode, anchorOffset]
+    : [anchorNode, anchorOffset, focusNode, focusOffset];
+  range.setStart(startNode, startOffset);
+  range.setEnd(endNode, endOffset);
+  writeDOMSelectionRange(domSel, range);
+}
+
+/** Replaces a browser selection's ranges with a single DOM `Range`. */
 export function writeDOMSelectionRange(domSel: Selection, range: Range): void {
   domSel.removeAllRanges();
   domSel.addRange(range);
 }
 
-/** Writes directed anchor and focus endpoints to a DOM Selection. */
-export function writeDOMSelectionPoints(
-  domSel: Selection,
-  aNode: Node,
-  aOff: number,
-  fNode: Node,
-  fOff: number,
-  options?: { backward?: boolean; collapseWhenEqual?: boolean; doc?: Document }
-): void {
-  if (
-    options?.collapseWhenEqual &&
-    aNode === fNode &&
-    aOff === fOff &&
-    typeof domSel.collapse === 'function'
-  ) {
-    domSel.collapse(aNode, aOff);
-    return;
-  }
-  if (typeof domSel.setBaseAndExtent === 'function') {
-    domSel.setBaseAndExtent(aNode, aOff, fNode, fOff);
-    return;
-  }
-  const doc =
-    options?.doc ??
-    aNode.ownerDocument ??
-    fNode.ownerDocument ??
-    (aNode.nodeType === 9 ? (aNode as Document) : null);
-  if (!doc) return;
-  const r = doc.createRange();
-  const [sN, sO, eN, eO] = options?.backward
-    ? [fNode, fOff, aNode, aOff]
-    : [aNode, aOff, fNode, fOff];
-  r.setStart(sN, sO);
-  r.setEnd(eN, eO);
-  writeDOMSelectionRange(domSel, r);
-}
-
-/** Invokes Selection.modify when supported by the current browser. */
+/** Invokes `Selection.modify` when supported by the browser and returns whether it ran. */
 export function modifyDOMSelection(
   domSel: Selection,
   alter: string,
@@ -177,217 +263,237 @@ export function modifyDOMSelection(
   return true;
 }
 
-const isValidOffset = (node: Node, off: number) =>
-  Number.isInteger(off) &&
-  off >= 0 &&
-  off <=
-    ('data' in node ? (node as CharacterData).length : node.childNodes.length);
+function isValidDOMOffset(node: Node, offset: number): boolean {
+  if (!Number.isInteger(offset) || offset < 0) return false;
+  const maxOffset =
+    node.nodeType === 3 ||
+    node.nodeType === 4 ||
+    node.nodeType === 7 ||
+    node.nodeType === 8
+      ? (node as CharacterData).length
+      : node.childNodes.length;
+  return offset <= maxOffset;
+}
 
-/** Tag names of native form controls whose focus must not be stolen by editor selection sync. */
+/** HTML tag names for native form controls that manage their own selection. */
 export const FORM_CONTROL_TAGS =
   /*#__PURE__*/
   new Set(['INPUT', 'SELECT', 'TEXTAREA']);
 
-/** Returns whether node lives inside an editor-owned block void widget content container. */
+/** Checks whether a DOM node resides inside an editor-owned void widget content container. */
 export function isOwnedBlockVoidContentNode(
   editable: HTMLElement,
   node: Node,
   foreignSurfaces?: ForeignSurfaceRegistry
 ): boolean {
-  const el =
-    editable.contains(node) &&
-    (node.nodeType === 1 ? (node as HTMLElement) : node.parentElement);
-  const content = el
-    ? el.closest<HTMLElement>('[data-widget-content="true"]')
-    : null;
-  if (!el || !content || !editable.contains(content)) return false;
-  let reached = false;
-  for (
-    let cur: HTMLElement | null = el;
-    cur && cur !== editable;
-    cur = cur.parentElement
-  ) {
+  if (!editable.contains(node)) return false;
+  const el = node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
+  if (!el || !editable.contains(el)) return false;
+  const content = el.closest<HTMLElement>('[data-widget-content="true"]');
+  if (!content || !editable.contains(content)) return false;
+
+  let reachedContent = false;
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== editable) {
     if (
       cur.hasAttribute('data-editor-root') ||
       cur.getAttribute('data-editor') === 'true' ||
-      FORM_CONTROL_TAGS.has(cur.tagName) ||
-      (!reached && cur.hasAttribute('data-foreign-surface'))
+      FORM_CONTROL_TAGS.has(cur.tagName)
     ) {
       return false;
     }
-    if (cur === content) reached = true;
+    if (!reachedContent && cur.hasAttribute('data-foreign-surface')) {
+      return false;
+    }
+    if (cur === content) reachedContent = true;
+    cur = cur.parentElement;
   }
-  const voidHost = content.closest<HTMLElement>('[data-editor-void="true"]');
-  const entry =
-    voidHost && editable.contains(voidHost)
-      ? foreignSurfaces?.contains(node)
-      : null;
-  return (
-    Boolean(voidHost && editable.contains(voidHost)) &&
-    (!entry ||
-      (entry.kind === 'foreign-widget' &&
-        entry.element.contains(content) &&
-        entry.element !== content))
-  );
-}
 
-function canWriteSelection(
-  editable: HTMLElement,
-  aNode: Node,
-  aOff: number,
-  fNode: Node,
-  fOff: number,
-  rn: Node,
-  foreignSurfaces?: ForeignSurfaceRegistry
-): boolean {
-  const same = aNode === fNode;
-  if (!editable.contains(aNode) || (!same && !editable.contains(fNode))) {
+  const voidHost = content.closest<HTMLElement>('[data-editor-void="true"]');
+  if (!voidHost || !editable.contains(voidHost)) {
     return false;
   }
-  const blocked = (n: Node) =>
-    Boolean(
-      foreignSurfaces?.contains(n) &&
-      !isOwnedBlockVoidContentNode(editable, n, foreignSurfaces)
-    );
+
+  const entry = foreignSurfaces?.contains(node);
   if (
-    (foreignSurfaces && (blocked(aNode) || (!same && blocked(fNode)))) ||
-    !isValidOffset(aNode, aOff) ||
-    (!(same && aOff === fOff) && !isValidOffset(fNode, fOff))
+    entry &&
+    (entry.kind !== 'foreign-widget' ||
+      !entry.element.contains(content) ||
+      entry.element === content)
   ) {
     return false;
   }
+
+  return true;
+}
+
+function canWriteEditableDOMSelection(
+  editable: HTMLElement,
+  anchorNode: Node,
+  anchorOffset: number,
+  focusNode: Node,
+  focusOffset: number,
+  rootNode: Node,
+  foreignSurfaces?: ForeignSurfaceRegistry
+): boolean {
+  const sameNode = anchorNode === focusNode;
+  if (
+    !editable.contains(anchorNode) ||
+    (!sameNode && !editable.contains(focusNode))
+  ) {
+    return false;
+  }
+  const isBlockedForeign = (node: Node): boolean =>
+    Boolean(
+      foreignSurfaces?.contains(node) &&
+      !isOwnedBlockVoidContentNode(editable, node, foreignSurfaces)
+    );
+  if (
+    foreignSurfaces &&
+    (isBlockedForeign(anchorNode) || (!sameNode && isBlockedForeign(focusNode)))
+  ) {
+    return false;
+  }
+  if (
+    !isValidDOMOffset(anchorNode, anchorOffset) ||
+    (!(sameNode && anchorOffset === focusOffset) &&
+      !isValidDOMOffset(focusNode, focusOffset))
+  ) {
+    return false;
+  }
+
   const doc = editable.ownerDocument;
-  const shadow = rn.nodeType === 11 ? (rn as ShadowRoot) : null;
+  const shadow = rootNode.nodeType === 11 ? (rootNode as ShadowRoot) : null;
   const active = shadow ? shadow.activeElement : doc.activeElement;
-  const idle = (el: Element | null) =>
-    !el || el === doc.body || el === doc.documentElement;
+  const idleDocument = (element: Element) =>
+    element === doc.body || element === doc.documentElement;
   if (active) {
+    if (active === editable) return true;
+    if (isBlockedForeign(active)) return false;
     return (
-      active === editable ||
-      (!blocked(active) &&
-        ((!shadow && (!editable.isConnected || idle(active))) ||
-          editable.contains(active)))
+      (!shadow && (!editable.isConnected || idleDocument(active))) ||
+      editable.contains(active)
     );
   }
   if (shadow && editable.isConnected) {
-    for (let host: Element | null = shadow.host; host;) {
-      const hr = host.getRootNode();
-      if (hr.nodeType !== 11) {
-        return idle(doc.activeElement) || doc.activeElement === host;
+    let host: Element | null = shadow.host;
+    while (host) {
+      const hostRoot = host.getRootNode();
+      if (hostRoot.nodeType !== 11) {
+        const docActive = doc.activeElement;
+        return !docActive || idleDocument(docActive) || docActive === host;
       }
-      const ps = hr as ShadowRoot;
-      if (ps.activeElement && ps.activeElement !== host) return false;
-      ({ host } = ps);
+      const parentShadow = hostRoot as ShadowRoot;
+      const parentActive = parentShadow.activeElement;
+      if (parentActive && parentActive !== host) return false;
+      ({ host } = parentShadow);
     }
   }
   return true;
 }
 
-/** Safely writes anchor and focus endpoints to an editable host's DOM Selection. */
+/**
+ * Editable-scoped DOM selection write gate for `platejs` vNext.
+ * Refuses writes outside `editable`, into registered foreign surfaces, or when
+ * focus belongs to another interactive surface.
+ */
 export function writeEditableDOMSelection(
   editable: HTMLElement,
-  aNode: Node,
-  aOff: number,
-  fNode: Node,
-  fOff: number,
+  anchorNode: Node,
+  anchorOffset: number,
+  focusNode: Node,
+  focusOffset: number,
   options?: {
     backward?: boolean;
     foreignSurfaces?: ForeignSurfaceRegistry;
     resetRanges?: boolean;
   }
 ): boolean {
-  const rn = editable.getRootNode();
-  const domSel = getSelectionForRoot(editable, rn);
+  const rootNode = editable.getRootNode();
+  const domSel = getSelectionForRoot(editable, rootNode);
+  if (!domSel) return false;
   if (
-    !domSel ||
-    !canWriteSelection(
+    !canWriteEditableDOMSelection(
       editable,
-      aNode,
-      aOff,
-      fNode,
-      fOff,
-      rn,
+      anchorNode,
+      anchorOffset,
+      focusNode,
+      focusOffset,
+      rootNode,
       options?.foreignSurfaces
     )
   ) {
     return false;
   }
-  const tree = getTree(editable, rn);
-  const pts: DOMSelectionPoints = {
-    anchor: [aNode, aOff],
-    focus: [fNode, fOff],
+  const tree = getTreeForRoot(editable, rootNode);
+  const writtenPoints: DOMSelectionPoints = {
+    anchor: [anchorNode, anchorOffset],
+    focus: [focusNode, focusOffset],
   };
-  const collapsed = aNode === fNode && aOff === fOff;
+  const isCollapsedTarget =
+    anchorNode === focusNode && anchorOffset === focusOffset;
   let liveCollapsed: boolean | undefined;
   if (!options?.resetRanges && domSel.rangeCount === 1) {
-    let matches = false;
+    let matches: boolean;
     if (
-      collapsed &&
+      isCollapsedTarget &&
       tree.nodeType !== 11 &&
       typeof domSel.getRangeAt === 'function'
     ) {
-      const r = domSel.getRangeAt(0);
-      liveCollapsed = r.collapsed;
+      const liveRange = domSel.getRangeAt(0);
+      liveCollapsed = liveRange.collapsed;
       matches =
-        liveCollapsed && r.startContainer === aNode && r.startOffset === aOff;
+        liveCollapsed &&
+        liveRange.startContainer === anchorNode &&
+        liveRange.startOffset === anchorOffset;
     } else {
       matches =
-        domSel.anchorNode === aNode &&
-        domSel.anchorOffset === aOff &&
-        domSel.focusNode === fNode &&
-        domSel.focusOffset === fOff;
+        domSel.anchorNode === anchorNode &&
+        domSel.anchorOffset === anchorOffset &&
+        domSel.focusNode === focusNode &&
+        domSel.focusOffset === focusOffset;
     }
     if (matches) {
-      recordDOMSelection(tree, pts, 'write');
+      recordDOMSelection(tree, writtenPoints, 'write');
       return false;
     }
   }
+
   if (
     options?.resetRanges ||
     domSel.rangeCount > 1 ||
-    (collapsed &&
+    (isCollapsedTarget &&
       typeof domSel.collapse === 'function' &&
       !(liveCollapsed ?? domSel.isCollapsed))
   ) {
     domSel.removeAllRanges();
   }
-  writeDOMSelectionPoints(domSel, aNode, aOff, fNode, fOff, {
-    backward: options?.backward,
-    collapseWhenEqual: true,
-    doc: editable.ownerDocument,
-  });
-  recordDOMSelection(tree, pts, 'write');
+  writeDOMSelectionPoints(
+    domSel,
+    anchorNode,
+    anchorOffset,
+    focusNode,
+    focusOffset,
+    {
+      backward: options?.backward,
+      collapseWhenEqual: true,
+      doc: editable.ownerDocument,
+    }
+  );
+  recordDOMSelection(tree, writtenPoints, 'write');
   return true;
 }
 
-/** Measures the viewport DOMRect of the current collapsed caret inside editable. */
+/** Measures the current caret viewport rect for scroll-into-view and bidi positioning. */
 export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
-  const tree = getTreeForEditable(editable);
-  const dom = getSelectionForRoot(editable, tree);
-  const inEd = (n: Node | null | undefined): n is Node =>
-    Boolean(n && editable.contains(n));
-  const collapseAt = (n: Node, o: number) => {
-    try {
-      const r = editable.ownerDocument.createRange();
-      r.setStart(n, o);
-      r.collapse(true);
-      return r;
-    } catch {
-      return null;
-    }
-  };
-  let range =
-    dom && !dom.isCollapsed && inEd(dom.focusNode)
-      ? collapseAt(dom.focusNode, dom.focusOffset)
-      : readDOMSelectionRange(dom, 0);
-  if ((!range || !inEd(range.startContainer)) && 'host' in tree) {
-    const pts = readShadowAwareSelectionPoints(editable, dom, [tree]);
-    if (pts && inEd(pts.focus[0])) range = collapseAt(...pts.focus);
-  }
-  if (!range || !inEd(range.startContainer)) return null;
-  const r = range.getClientRects?.()[0] ?? range.getBoundingClientRect?.();
+  const range = readEditableDOMSelectionRange(editable, 0);
+  if (!range || !editable.contains(range.startContainer)) return null;
+  const r = range.getClientRects?.()[0];
   if (r && (r.height > 0 || r.width > 0)) return r;
+  const b = range.getBoundingClientRect?.();
+  if (b && (b.height > 0 || b.width > 0)) return b;
   const s = range.startContainer;
-  const el = s.nodeType === 1 ? (s as HTMLElement) : s.parentElement;
-  return el && el !== editable ? (el.getBoundingClientRect?.() ?? null) : null;
+  const target = s.nodeType === 1 ? (s as HTMLElement) : s.parentElement;
+  if (!target || target === editable) return null;
+  return target.getBoundingClientRect?.() ?? null;
 }

@@ -14,13 +14,11 @@ import {
   HeightMap,
   scrollFix,
 } from './height-map';
-import { observePrintMedia } from './observer';
 import {
   createDomReconcilerCore,
   createSlotPinRegistry,
   ensureMixedEmptyTextSpacers,
 } from './reconciler';
-import { createDomScheduler } from './scheduler';
 import { clearDOMSelection, getSelectionForEditable } from './selection-writes';
 import {
   type DOMSpec,
@@ -169,15 +167,13 @@ export function createToroidalSlotView(
   const syncViewportBoundaries = (
     first: number,
     last: number,
-    total: number,
-    allowDomInsert = true
+    total: number
   ) => {
     lastViewportFirst = first;
     lastViewportLast = last;
     const hasTop = total > 0 && first > 0;
     if (hasTop) {
       if (!topBoundaryEl) {
-        if (!allowDomInsert) return;
         topBoundaryEl = createBoundaryEl('top');
         lastTopHeight = -1;
       }
@@ -186,10 +182,10 @@ export function createToroidalSlotView(
         lastTopHeight = topHeight;
         topBoundaryEl.style.height = `${topHeight}px`;
       }
-      if (allowDomInsert && editable.firstChild !== topBoundaryEl) {
+      if (editable.firstChild !== topBoundaryEl) {
         editable.prepend(topBoundaryEl);
       }
-    } else if (topBoundaryEl && allowDomInsert) {
+    } else if (topBoundaryEl) {
       topBoundaryEl.remove();
       lastTopHeight = -1;
     }
@@ -197,7 +193,6 @@ export function createToroidalSlotView(
     const hasBottom = total > 0 && last < total - 1;
     if (hasBottom) {
       if (!bottomBoundaryEl) {
-        if (!allowDomInsert) return;
         bottomBoundaryEl = createBoundaryEl('bottom');
         lastBottomY = -1;
         lastBottomHeight = -1;
@@ -209,26 +204,24 @@ export function createToroidalSlotView(
         lastBottomHeight = bottomHeight;
         bottomBoundaryEl.style.cssText = `position:absolute;left:0;right:0;top:0;height:${bottomHeight}px;transform:translate3d(0,${bottomY}px,0);pointer-events:none;visibility:hidden;`;
       }
-      if (allowDomInsert) {
-        const beforeSpacer =
-          spacerEl && spacerEl.parentNode === editable ? spacerEl : null;
-        if (
-          !bottomBoundaryEl.isConnected ||
-          bottomBoundaryEl.parentNode !== editable ||
-          bottomBoundaryEl.nextSibling !== beforeSpacer
-        ) {
-          if (beforeSpacer) beforeSpacer.before(bottomBoundaryEl);
-          else editable.append(bottomBoundaryEl);
-        }
+      const beforeSpacer =
+        spacerEl && spacerEl.parentNode === editable ? spacerEl : null;
+      if (
+        !bottomBoundaryEl.isConnected ||
+        bottomBoundaryEl.parentNode !== editable ||
+        bottomBoundaryEl.nextSibling !== beforeSpacer
+      ) {
+        if (beforeSpacer) beforeSpacer.before(bottomBoundaryEl);
+        else editable.append(bottomBoundaryEl);
       }
-    } else if (bottomBoundaryEl && allowDomInsert) {
+    } else if (bottomBoundaryEl) {
       bottomBoundaryEl.remove();
       lastBottomY = -1;
       lastBottomHeight = -1;
     }
   };
 
-  const setMinHeight = (px: number, allowDomInsert = true) => {
+  const setMinHeight = (px: number) => {
     const next = `${Math.ceil(px)}px`;
     const spacerDetached = Boolean(spacerEl && !spacerEl.isConnected);
     if (next === lastMinHeight && !spacerDetached) return;
@@ -238,7 +231,6 @@ export function createToroidalSlotView(
     if (scrollEl === editable) {
       if (editable.style.minHeight) editable.style.minHeight = '';
       if (!spacerEl) {
-        if (!allowDomInsert) return;
         spacerEl = doc.createElement('div');
         spacerEl.setAttribute('data-virtual-spacer', 'true');
         spacerEl.setAttribute('data-editor-root-chrome-ignore', 'true');
@@ -246,10 +238,7 @@ export function createToroidalSlotView(
         spacerEl.style.visibility = 'hidden';
         spacerEl.style.width = '1px';
       }
-      if (
-        allowDomInsert &&
-        (!spacerEl.isConnected || spacerEl.parentNode !== editable)
-      ) {
+      if (!spacerEl.isConnected || spacerEl.parentNode !== editable) {
         editable.appendChild(spacerEl);
       }
       spacerEl.style.height = next;
@@ -263,8 +252,6 @@ export function createToroidalSlotView(
     el.style.left = '0';
     el.style.right = '0';
     el.style.top = '0';
-    el.style.marginTop = '0';
-    el.style.marginBottom = '0';
     el.style.transform = `translate3d(0, ${y}px, 0)`;
   };
 
@@ -313,8 +300,7 @@ export function createToroidalSlotView(
   const repositionSlotsFrom = (
     startIndex: number,
     existingAnchor?: ReturnType<typeof getScrollAnchor>,
-    skipScrollFix = false,
-    allowDomInsert = true
+    skipScrollFix = false
   ) => {
     const anchor = skipScrollFix
       ? null
@@ -327,38 +313,20 @@ export function createToroidalSlotView(
     syncViewportBoundaries(
       lastViewportFirst,
       lastViewportLast,
-      getTotalCount(),
-      allowDomInsert
+      getTotalCount()
     );
-    setMinHeight(heights.totalHeight(), allowDomInsert);
+    setMinHeight(heights.totalHeight());
     if (!skipScrollFix) {
       scrollFix(scrollEl, anchor);
     }
   };
 
   let hasResizeObserverMeasured = false;
-  let lastFlush = 0;
-  let pendingResize = false;
-  let printing = false;
-  let stopPrintMedia: (() => void) | null = null;
-  const scheduler = createDomScheduler(doc);
-  const pendingResizeEntries = new Map<
-    Element,
-    readonly [number, ToroidalSlot]
-  >();
-
-  const scheduleResizeFlush = (
-    readBatch: () => ReadonlyArray<readonly [Element, number, ToroidalSlot]>,
-    key: string
-  ) => {
-    scheduler.requestMeasure({
-      key,
-      read: () => {
-        if (!pendingResize && key === 'toroidal:resize') return null;
-        pendingResize = false;
-        const flushGen = lastFlush;
-        const batch = readBatch();
-        if (!batch.length) return null;
+  const ResizeObserverCtor = (
+    globalThis as { ResizeObserver?: typeof ResizeObserver }
+  ).ResizeObserver;
+  const resizeObserver = ResizeObserverCtor
+    ? new ResizeObserverCtor((entries) => {
         const useWinScroll = isWindowScrollMode();
         const curTop = getViewportMetrics().scrollTop;
         const changed: Array<{
@@ -371,48 +339,52 @@ export function createToroidalSlotView(
         let minChanged = Number.POSITIVE_INFINITY;
         let maxResizedAboveIdx = -1;
         let aboveDelta = 0;
+        let shrunk = false;
 
-        for (const [target, measured, slot] of batch) {
-          if (
-            slot.hidden ||
-            slot.blockIndex < 0 ||
-            slot.blockEl !== target ||
-            measured <= 0
-          ) {
-            continue;
-          }
-          hasResizeObserverMeasured = true;
-          const prev = heights.getHeight(slot.blockIndex);
-          measuredBlocks.add(slot.blockIndex);
-          const blockNode = slot.blockEl?.__edNode;
-          if (
-            blockNode &&
-            isElementNode(blockNode) &&
-            estimateBlockHeight(blockNode) <= 40
-          ) {
-            measuredHeightByType.set(blockNode.type, measured);
-          }
-          if (Math.abs(prev - measured) >= 0.05) {
-            const prevOffset = heights.offsetOf(slot.blockIndex);
-            changed.push({ measured, prev, prevOffset, slot });
-            changedEls.add(target);
-            if (slot.blockIndex + 1 < minChanged) {
-              minChanged = slot.blockIndex + 1;
+        for (const entry of entries) {
+          const slot = wrapperToSlot.get(entry.target);
+          if (!slot || slot.hidden || slot.blockIndex < 0) continue;
+          const measured =
+            entry.borderBoxSize?.[0]?.blockSize ??
+            entry.contentRect?.height ??
+            0;
+          if (measured > 0) {
+            hasResizeObserverMeasured = true;
+            const prev = heights.getHeight(slot.blockIndex);
+            measuredBlocks.add(slot.blockIndex);
+            const blockNode = slot.blockEl?.__edNode;
+            if (
+              blockNode &&
+              isElementNode(blockNode) &&
+              estimateBlockHeight(blockNode) <= 40
+            ) {
+              measuredHeightByType.set(blockNode.type, measured);
             }
-            if (curTop > 0 && prevOffset < curTop) {
-              if (slot.blockIndex > maxResizedAboveIdx) {
-                maxResizedAboveIdx = slot.blockIndex;
+            if (Math.abs(prev - measured) >= 0.05) {
+              if (measured < prev) shrunk = true;
+              const prevOffset = heights.offsetOf(slot.blockIndex);
+              changed.push({ measured, prev, prevOffset, slot });
+              changedEls.add(entry.target);
+              if (slot.blockIndex + 1 < minChanged) {
+                minChanged = slot.blockIndex + 1;
               }
-              if (
-                prevOffset + prev <= curTop + 2 ||
-                (measured < prev && prevOffset + measured <= curTop)
-              ) {
-                aboveDelta += measured - prev;
+              if (curTop > 0 && prevOffset < curTop) {
+                if (slot.blockIndex > maxResizedAboveIdx) {
+                  maxResizedAboveIdx = slot.blockIndex;
+                }
+                if (
+                  prevOffset + prev <= curTop + 2 ||
+                  (measured < prev && prevOffset + measured <= curTop)
+                ) {
+                  aboveDelta += measured - prev;
+                }
               }
             }
           }
         }
-        if (!changed.length) return null;
+
+        if (changed.length === 0) return;
+
         const anchor = useWinScroll
           ? null
           : getScrollAnchor(
@@ -421,24 +393,14 @@ export function createToroidalSlotView(
               changedEls,
               maxResizedAboveIdx >= 0 ? maxResizedAboveIdx + 1 : 0
             );
-        return {
-          aboveDelta,
-          anchor,
-          changed,
-          flushGen,
-          minChanged,
-          useWinScroll,
-        };
-      },
-      write: (measured) => {
-        if (!measured || measured.flushGen !== lastFlush) return;
-        const { aboveDelta, anchor, changed, minChanged, useWinScroll } =
-          measured;
+
         for (const item of changed) {
           heights.setHeight(item.slot.blockIndex, item.measured);
         }
+
+        const scrollBefore = getViewportMetrics().scrollTop;
         if (minChanged < Number.POSITIVE_INFINITY) {
-          repositionSlotsFrom(minChanged, anchor, !anchor, false);
+          repositionSlotsFrom(minChanged, anchor, !anchor);
         }
         if (!anchor && aboveDelta !== 0) {
           if (useWinScroll) {
@@ -457,51 +419,9 @@ export function createToroidalSlotView(
             }
           }
         }
-        syncViewport();
-      },
-    });
-  };
-
-  scheduler.onFontsReady(() => {
-    scheduleResizeFlush(() => {
-      const batch: Array<readonly [Element, number, ToroidalSlot]> = [];
-      for (const s of slots) {
-        if (s.hidden || s.blockIndex < 0 || !s.blockEl?.isConnected) continue;
-        const rect = s.blockEl.getBoundingClientRect?.();
-        if (rect && rect.height > 0) batch.push([s.blockEl, rect.height, s]);
-      }
-      return batch;
-    }, 'toroidal:fonts');
-  });
-
-  const ResizeObserverCtor = (
-    globalThis as { ResizeObserver?: typeof ResizeObserver }
-  ).ResizeObserver;
-  const resizeObserver = ResizeObserverCtor
-    ? new ResizeObserverCtor((entries) => {
-        let queued = false;
-        for (const entry of entries) {
-          const slot = wrapperToSlot.get(entry.target);
-          if (!slot || slot.hidden || slot.blockIndex < 0) continue;
-          const rawHeight =
-            entry.borderBoxSize?.[0]?.blockSize ??
-            entry.contentRect?.height ??
-            0;
-          if (rawHeight > 0) {
-            pendingResizeEntries.set(entry.target, [rawHeight, slot]);
-            queued = true;
-          }
-        }
-        if (queued) {
-          pendingResize = true;
-          scheduleResizeFlush(() => {
-            const batch: Array<readonly [Element, number, ToroidalSlot]> = [];
-            for (const [el, [h, slot]] of pendingResizeEntries) {
-              batch.push([el, h, slot]);
-            }
-            pendingResizeEntries.clear();
-            return batch;
-          }, 'toroidal:resize');
+        const scrollAfter = getViewportMetrics().scrollTop;
+        if (shrunk || Math.abs(scrollAfter - scrollBefore) >= 1) {
+          syncViewport();
         }
       })
     : null;
@@ -647,14 +567,11 @@ export function createToroidalSlotView(
   };
 
   const syncViewport = (scrollTop?: number) => {
-    lastFlush += 1;
     const total = getTotalCount();
     if (total === 0) {
-      scheduler.runUpdate(() => {
-        for (const s of slots) hideSlot(s);
-        syncViewportBoundaries(0, -1, 0);
-        setMinHeight(0);
-      });
+      for (const s of slots) hideSlot(s);
+      syncViewportBoundaries(0, -1, 0);
+      setMinHeight(0);
       emitHolesSynced(true);
       return;
     }
@@ -662,10 +579,8 @@ export function createToroidalSlotView(
     const metrics = getViewportMetrics();
     const top = scrollTop ?? metrics.scrollTop;
     const vh = metrics.viewportHeight;
-    let first = printing ? 0 : Math.max(0, heights.indexAt(top) - overscan);
-    let last = printing
-      ? total - 1
-      : Math.min(total - 1, heights.indexAt(top + vh) + overscan);
+    let first = Math.max(0, heights.indexAt(top) - overscan);
+    let last = Math.min(total - 1, heights.indexAt(top + vh) + overscan);
 
     // Keep already-mounted blocks within a small hysteresis band around the
     // overscan edges so ResizeObserver height settlement does not churn out
@@ -835,12 +750,6 @@ export function createToroidalSlotView(
       if (scrollEl === null || scrollEl === editable) {
         bindWindowListeners();
       }
-      stopPrintMedia?.();
-      stopPrintMedia = observePrintMedia(doc.defaultView, (next) => {
-        if (printing === next) return;
-        printing = next;
-        syncViewport();
-      });
       syncViewport();
     },
     clearPins: pins.clearPins,
@@ -852,11 +761,6 @@ export function createToroidalSlotView(
       (
         editable as HTMLElement & { __edVirtualHideSuppress?: boolean }
       ).__edVirtualHideSuppress = false;
-      stopPrintMedia?.();
-      stopPrintMedia = null;
-      scheduler.destroy();
-      pendingResize = false;
-      pendingResizeEntries.clear();
       resizeObserver?.disconnect();
       unbindWindowListeners();
       if (scrollEl) {
@@ -913,18 +817,7 @@ export function createToroidalSlotView(
       lastResolveKey = resolveKey;
       pinMasks.clear();
       measuredBlocks.clear();
-      pendingResize = false;
       for (const s of slots) hideSlot(s);
-      // Clear stale static children left behind by SSR or print-media static flow recovery.
-      editable.replaceChildren();
-      spacerEl = null;
-      topBoundaryEl = null;
-      bottomBoundaryEl = null;
-      lastTopHeight = -1;
-      lastBottomY = -1;
-      lastBottomHeight = -1;
-      lastMinHeight = '';
-      lastFlush += 1;
       const count = chunks ? chunks.length : children.length;
       const est = new Array<number>(count);
       for (let i = 0; i < count; i += 1) {
@@ -941,7 +834,6 @@ export function createToroidalSlotView(
       };
     },
     patchBlock: (index, node, dirtyFlags, resolveKey) => {
-      lastFlush += 1;
       const flags = dirtyFlags ?? SLOT_DIRTY_ALL;
       if (resolveKey) lastResolveKey = resolveKey;
       if (
@@ -1010,7 +902,6 @@ export function createToroidalSlotView(
         syncViewport();
       }
     },
-    runUpdate: (fn) => scheduler.runUpdate(fn),
     scrollTo: (scrollTop) => {
       if (isWindowScrollMode()) {
         const win = doc.defaultView;
@@ -1039,7 +930,6 @@ export function createToroidalSlotView(
       prevChunks = chunks;
     },
     spliceBlocks: (index, deleteCount, inserted, resolveKey) => {
-      lastFlush += 1;
       if (resolveKey) lastResolveKey = resolveKey;
       if (!childrenProvider && !blockGetter) {
         currentChildren.splice(index, deleteCount, ...inserted);

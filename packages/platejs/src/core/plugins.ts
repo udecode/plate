@@ -305,17 +305,17 @@ export type PluginShortcutBinding<
   | PluginShortcutSpec<TOptions, TState>
   | null;
 
-type PluginCommandMap = Record<string, (...args: any[]) => any>;
-type EmptyRecord = Record<string, never>;
-
 /** Declarative plugin specification passed to definePlugin. */
 export interface PluginSpec<
   TKey extends string,
-  TOptions = EmptyRecord,
+  TOptions = Record<string, never>,
   TNode extends ElementNode | TextNode = ElementNode | TextNode,
-  TCommands extends PluginCommandMap = EmptyRecord,
-  TApi extends object = EmptyRecord,
-  TState extends object = EmptyRecord,
+  TCommands extends Record<string, (...args: any[]) => any> = Record<
+    string,
+    never
+  >,
+  TApi extends object = Record<string, never>,
+  TState extends object = Record<string, never>,
 > {
   readonly surfaces?: readonly Surface[];
   readonly projectTransaction?: ProjectedTxWrapper;
@@ -393,7 +393,7 @@ export interface PluginSpec<
 /** Resolved per-editor options, commands, API, and state store for a plugin. */
 export interface PluginHandleAccess<
   TOptions,
-  TCommands extends PluginCommandMap,
+  TCommands extends Record<string, (...args: any[]) => any>,
   TApi extends object,
   TState extends object,
 > {
@@ -402,61 +402,6 @@ export interface PluginHandleAccess<
   readonly options: TOptions;
   readonly state: StateStore<TState>;
 }
-
-type PluginCorrectionRule = {
-  readonly correct?: (ctx: {
-    readonly editor: Editor;
-    readonly entry: readonly [any, Path];
-    readonly node: any;
-    readonly path: Path;
-    readonly tx: import('./tx').Transaction;
-    readonly [key: string]: unknown;
-  }) => void;
-  readonly event?: string;
-  readonly [key: string]: unknown;
-};
-
-type PluginReadAroundCtx = {
-  readonly around: (
-    read: any,
-    fn: (c: {
-      readonly editor: Editor;
-      readonly input: any;
-      readonly next: (...args: any[]) => any;
-      readonly state: any;
-      readonly [key: string]: unknown;
-    }) => any
-  ) => any;
-  readonly [key: string]: unknown;
-};
-
-type PluginExtendState = {
-  readonly nodes: any;
-  readonly root: (name: string) => any;
-  readonly roots: () => ReadonlyArray<{
-    readonly owners: readonly any[];
-    readonly root: string;
-    readonly [key: string]: unknown;
-  }>;
-  readonly selection: any;
-  readonly transaction: ((
-    fn: (tx: import('./tx').Transaction) => void
-  ) => any) & {
-    readonly extend: (
-      base: any,
-      fn: (tx: import('./tx').Transaction) => void
-    ) => any;
-  };
-  readonly [key: string]: unknown;
-};
-
-type PluginExtendCommandCall = {
-  readonly editor: Editor;
-  readonly input: any;
-  readonly state: PluginExtendState;
-  readonly tx: import('./tx').Transaction;
-  readonly [key: string]: unknown;
-};
 
 /** Extension hooks, commands, handlers, and schema contributions returned by plugin extenders. */
 export interface PluginExtendResult {
@@ -493,19 +438,78 @@ export interface PluginExtendResult {
   readonly commands?: (ctx: {
     readonly around: (
       cmd: any,
-      fn: (
-        c: PluginExtendCommandCall & {
-          readonly next: ((...args: any[]) => any) & {
-            readonly after: (...args: any[]) => any;
+      fn: (c: {
+        readonly editor: Editor;
+        readonly input: any;
+        readonly next: ((...args: any[]) => any) & {
+          readonly after: (...args: any[]) => any;
+        };
+        readonly state: {
+          readonly nodes: any;
+          readonly root: (name: string) => any;
+          readonly roots: () => ReadonlyArray<{
+            readonly owners: readonly any[];
+            readonly root: string;
+            readonly [key: string]: unknown;
+          }>;
+          readonly selection: any;
+          readonly transaction: ((
+            fn: (tx: import('./tx').Transaction) => void
+          ) => any) & {
+            readonly extend: (
+              base: any,
+              fn: (tx: import('./tx').Transaction) => void
+            ) => any;
           };
-        }
-      ) => any
+          readonly [key: string]: unknown;
+        };
+        readonly tx: import('./tx').Transaction;
+        readonly [key: string]: unknown;
+      }) => any
     ) => any;
     readonly editor: Editor;
-    readonly handle: (cmd: any, fn: (c: PluginExtendCommandCall) => any) => any;
+    readonly handle: (
+      cmd: any,
+      fn: (c: {
+        readonly editor: Editor;
+        readonly input: any;
+        readonly state: {
+          readonly nodes: any;
+          readonly root: (name: string) => any;
+          readonly roots: () => ReadonlyArray<{
+            readonly owners: readonly any[];
+            readonly root: string;
+            readonly [key: string]: unknown;
+          }>;
+          readonly selection: any;
+          readonly transaction: ((
+            fn: (tx: import('./tx').Transaction) => void
+          ) => any) & {
+            readonly extend: (
+              base: any,
+              fn: (tx: import('./tx').Transaction) => void
+            ) => any;
+          };
+          readonly [key: string]: unknown;
+        };
+        readonly tx: import('./tx').Transaction;
+        readonly [key: string]: unknown;
+      }) => any
+    ) => any;
     readonly [key: string]: unknown;
   }) => Record<string, unknown> | readonly any[];
-  readonly corrections?: readonly PluginCorrectionRule[];
+  readonly corrections?: ReadonlyArray<{
+    readonly correct?: (ctx: {
+      readonly editor: Editor;
+      readonly entry: readonly [any, Path];
+      readonly node: any;
+      readonly path: Path;
+      readonly tx: import('./tx').Transaction;
+      readonly [key: string]: unknown;
+    }) => void;
+    readonly event?: string;
+    readonly [key: string]: unknown;
+  }>;
   readonly decorate?:
     | ((...args: any[]) => any)
     | {
@@ -595,7 +599,18 @@ export interface PluginExtendResult {
         };
     readonly [key: string]: unknown;
   };
-  readonly invariants?: readonly PluginCorrectionRule[];
+  readonly invariants?: ReadonlyArray<{
+    readonly correct?: (ctx: {
+      readonly editor: Editor;
+      readonly entry: readonly [any, Path];
+      readonly node: any;
+      readonly path: Path;
+      readonly tx: import('./tx').Transaction;
+      readonly [key: string]: unknown;
+    }) => void;
+    readonly event?: string;
+    readonly [key: string]: unknown;
+  }>;
   readonly normalize?:
     | ((ctx: {
         readonly editor: Editor;
@@ -625,10 +640,32 @@ export interface PluginExtendResult {
     readonly state: any;
     readonly [key: string]: unknown;
   }) => Record<string, unknown>;
-  readonly readMiddleware?: (ctx: PluginReadAroundCtx) => readonly any[];
-  readonly reads?: (
-    ctx: PluginReadAroundCtx
-  ) => Record<string, unknown> | readonly any[];
+  readonly readMiddleware?: (ctx: {
+    readonly around: (
+      read: any,
+      fn: (c: {
+        readonly editor: Editor;
+        readonly input: any;
+        readonly next: (...args: any[]) => any;
+        readonly state: any;
+        readonly [key: string]: unknown;
+      }) => any
+    ) => any;
+    readonly [key: string]: unknown;
+  }) => readonly any[];
+  readonly reads?: (ctx: {
+    readonly around: (
+      read: any,
+      fn: (c: {
+        readonly editor: Editor;
+        readonly input: any;
+        readonly next: (...args: any[]) => any;
+        readonly state: any;
+        readonly [key: string]: unknown;
+      }) => any
+    ) => any;
+    readonly [key: string]: unknown;
+  }) => Record<string, unknown> | readonly any[];
   readonly render?: Record<string, unknown>;
   readonly rules?: Record<string, unknown> | readonly any[];
   readonly schema?: ((ctx: any) => any) | Record<string, unknown>;
@@ -735,9 +772,9 @@ export interface PluginHandle<
   TKey extends string,
   TOptions,
   TNode extends ElementNode | TextNode,
-  TCommands extends PluginCommandMap,
+  TCommands extends Record<string, (...args: any[]) => any>,
   TApi extends object,
-  TState extends object = EmptyRecord,
+  TState extends object = Record<string, never>,
   TConfig = unknown,
 > {
   readonly __nodeType?: TNode;
@@ -752,10 +789,13 @@ export interface PluginHandle<
   readonly dependencies: readonly AnyPlugin[];
   readonly defaultOptions: TOptions;
   extend<
-    TExtOptions = EmptyRecord,
-    TExtCommands extends PluginCommandMap = EmptyRecord,
-    TExtApi extends object = EmptyRecord,
-    TExtState extends object = EmptyRecord,
+    TExtOptions = Record<string, never>,
+    TExtCommands extends Record<string, (...args: any[]) => any> = Record<
+      string,
+      never
+    >,
+    TExtApi extends object = Record<string, never>,
+    TExtState extends object = Record<string, never>,
   >(
     ext: Partial<
       Omit<
@@ -853,19 +893,25 @@ function resolveCapabilities<TOptions>(
   return isFunction(caps) ? caps(options) : caps;
 }
 
-const EXTEND_ARRAY_KEYS =
-  'surfaces contributions corrections dataTransferFormats dependencies inputRules invariants'.split(
-    ' '
-  );
-const EXTEND_OBJ_KEYS = 'dom inject node slots'.split(' ');
-const EXTEND_OBJ_FN_KEYS = 'api read stateFields update'.split(' ');
-const EXTEND_OBJ_FACTORY_KEYS = 'initialState initialViewState viewState'.split(
-  ' '
-);
+const EXTEND_ARRAY_KEYS = [
+  'surfaces',
+  'contributions',
+  'corrections',
+  'dataTransferFormats',
+  'dependencies',
+  'inputRules',
+  'invariants',
+];
+const EXTEND_OBJ_KEYS = ['dom', 'inject', 'node', 'slots'];
+const EXTEND_OBJ_FN_KEYS = ['api', 'read', 'stateFields', 'update'];
+const EXTEND_OBJ_FACTORY_KEYS = [
+  'initialState',
+  'initialViewState',
+  'viewState',
+];
 
-const VALID_PLUGIN_SPEC_KEYS =
-  /*#__PURE__*/
-  new Set([
+function pluginSpecKeys() {
+  return new Set([
     ...EXTEND_ARRAY_KEYS,
     ...EXTEND_OBJ_KEYS,
     ...EXTEND_OBJ_FN_KEYS,
@@ -874,10 +920,22 @@ const VALID_PLUGIN_SPEC_KEYS =
       ' '
     ),
   ]);
+}
+
+const VALID_PLUGIN_SPEC_KEYS =
+  /*#__PURE__*/
+  pluginSpecKeys();
 
 const VALID_SHORTCUT_SPEC_KEYS =
   /*#__PURE__*/
-  new Set('handler keys preventDefault priority readOnly target'.split(' '));
+  new Set([
+    'handler',
+    'keys',
+    'preventDefault',
+    'priority',
+    'readOnly',
+    'target',
+  ]);
 const SHORTCUT_MODIFIERS: Readonly<
   Record<string, 'Alt' | 'Ctrl' | 'Meta' | 'Mod' | 'Shift'>
 > = {
@@ -949,6 +1007,23 @@ export function normalizeShortcutCombo(
     ...SHORTCUT_MODIFIER_ORDER.filter((m) => mods.has(m)),
     SHORTCUT_KEY_ALIASES[lowered] ?? lowered,
   ].join('+');
+}
+
+/** Parses a plugin shortcuts map into normalized keyboard shortcut entries. */
+export function extractShortcutEntries<TOptions, TState extends object>(
+  shortcuts: Readonly<Record<string, unknown>> | undefined,
+  pluginKey: string
+): Array<{
+  readonly combo: string;
+  readonly handler: PluginShortcutHandler<TOptions, TState>;
+  readonly priority: number;
+  readonly readOnly: boolean;
+}> {
+  return shortcutEntries<TOptions, TState>(
+    visitShortcuts,
+    shortcuts,
+    pluginKey
+  );
 }
 
 const shortcutSupport: ShortcutCompiler = {
@@ -1382,11 +1457,14 @@ export function pluginNodeType<T extends ElementNode | TextNode>():
 /** Defines a nominal PluginHandle with typed options, commands, API, and state. */
 export function definePlugin<
   const TKey extends string,
-  TOptions = EmptyRecord,
+  TOptions = Record<string, never>,
   TNode extends ElementNode | TextNode = ElementNode | TextNode,
-  TCommands extends PluginCommandMap = EmptyRecord,
-  TApi extends object = EmptyRecord,
-  TState extends object = EmptyRecord,
+  TCommands extends Record<string, (...args: any[]) => any> = Record<
+    string,
+    never
+  >,
+  TApi extends object = Record<string, never>,
+  TState extends object = Record<string, never>,
 >(
   spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>,
   named = false
@@ -1571,7 +1649,7 @@ function createPluginHandle<
   const TKey extends string,
   TOptions,
   TNode extends ElementNode | TextNode,
-  TCommands extends PluginCommandMap,
+  TCommands extends Record<string, (...args: any[]) => any>,
   TApi extends object,
   TState extends object,
 >(
@@ -1636,10 +1714,13 @@ function createPluginHandle<
     dependencies: spec.dependencies ?? [],
     defaultOptions,
     extend: <
-      TExtOptions = EmptyRecord,
-      TExtCommands extends PluginCommandMap = EmptyRecord,
-      TExtApi extends object = EmptyRecord,
-      TExtState extends object = EmptyRecord,
+      TExtOptions = Record<string, never>,
+      TExtCommands extends Record<string, (...args: any[]) => any> = Record<
+        string,
+        never
+      >,
+      TExtApi extends object = Record<string, never>,
+      TExtState extends object = Record<string, never>,
     >(
       ext:
         | Partial<
@@ -1733,30 +1814,6 @@ export interface CompiledPluginEntry {
   readonly options: Record<string, unknown>;
 }
 
-type KitInjectEntry = {
-  readonly inject: Record<string, unknown>;
-  readonly options?: Record<string, unknown>;
-  readonly pluginKey: string;
-  readonly targetPlugins?: readonly string[];
-};
-
-type KitRenderStaticEntry = {
-  readonly options: Record<string, unknown>;
-  readonly render: NonNullable<PluginSpec<any, any>['renderStatic']>;
-};
-
-type KitShortcutEntry = {
-  readonly handler: PluginShortcutHandler;
-  readonly pluginKey: string;
-  readonly priority?: number;
-  readonly readOnly: boolean;
-};
-
-type KitSlotEntry = {
-  readonly component: unknown;
-  readonly pluginKey: string;
-};
-
 /** Pre-compiled immutable plugin registry shared across editor instances. */
 export interface CompiledKit {
   readonly stages: ReturnType<typeof compileStages>;
@@ -1775,15 +1832,40 @@ export interface CompiledKit {
   readonly domLeafSpecs: ReadonlyArray<NonNullable<PluginDOMConfig['leaf']>>;
   readonly explicitSchemaConfig?: SchemaIdentityConfig;
   readonly hookMask: number;
-  readonly injects: readonly KitInjectEntry[];
+  readonly injects: ReadonlyArray<{
+    readonly inject: Record<string, unknown>;
+    readonly options?: Record<string, unknown>;
+    readonly pluginKey: string;
+    readonly targetPlugins?: readonly string[];
+  }>;
   readonly inputRules: readonly PluginInputRule[];
   readonly pluginsByKey: ReadonlyMap<string, CompiledPluginEntry>;
   readonly pluginsOrdered: readonly CompiledPluginEntry[];
-  readonly renderStaticByType: ReadonlyMap<string, KitRenderStaticEntry>;
+  readonly renderStaticByType: ReadonlyMap<
+    string,
+    {
+      readonly options: Record<string, unknown>;
+      readonly render: NonNullable<PluginSpec<any, any>['renderStatic']>;
+    }
+  >;
   readonly schema: CompiledSchema;
   readonly schemaConfig?: SchemaIdentityConfig;
-  readonly shortcuts: ReadonlyMap<string, readonly KitShortcutEntry[]>;
-  readonly slots: ReadonlyMap<string, readonly KitSlotEntry[]>;
+  readonly shortcuts: ReadonlyMap<
+    string,
+    ReadonlyArray<{
+      readonly handler: PluginShortcutHandler;
+      readonly pluginKey: string;
+      readonly priority?: number;
+      readonly readOnly: boolean;
+    }>
+  >;
+  readonly slots: ReadonlyMap<
+    string,
+    ReadonlyArray<{
+      readonly component: unknown;
+      readonly pluginKey: string;
+    }>
+  >;
 }
 
 const MERGEABLE_OPTION_KEYS = new Set([
@@ -2022,12 +2104,37 @@ export function createKit(
   >();
   const domLeafSpecs: Array<NonNullable<PluginDOMConfig['leaf']>> = [];
   const components = new Map<string, unknown>();
-  const injects: KitInjectEntry[] = [];
-  const slotsMap = new Map<string, KitSlotEntry[]>();
+  const injects: Array<{
+    readonly inject: Record<string, unknown>;
+    readonly options?: Record<string, unknown>;
+    readonly pluginKey: string;
+    readonly targetPlugins?: readonly string[];
+  }> = [];
+  const slotsMap = new Map<
+    string,
+    Array<{
+      readonly component: unknown;
+      readonly pluginKey: string;
+    }>
+  >();
   const inputRules: PluginInputRule[] = [];
   const codecs = new Map<string, Map<string, CodecEntry>>();
-  const renderStaticByType = new Map<string, KitRenderStaticEntry>();
-  const shortcuts = new Map<string, KitShortcutEntry[]>();
+  const renderStaticByType = new Map<
+    string,
+    {
+      readonly options: Record<string, unknown>;
+      readonly render: NonNullable<PluginSpec<any, any>['renderStatic']>;
+    }
+  >();
+  const shortcuts = new Map<
+    string,
+    Array<{
+      readonly handler: PluginShortcutHandler;
+      readonly pluginKey: string;
+      readonly priority?: number;
+      readonly readOnly: boolean;
+    }>
+  >();
 
   let hookMask = 0;
 
@@ -2457,8 +2564,9 @@ export function createKit(
       const intrinsicTag = asString(resolvedComponent);
       if (intrinsicTag) {
         if (useLeaf) {
+          const markKey = pluginKey;
           domLeafSpecs.push((marks) =>
-            marks[pluginKey] ? { tags: [intrinsicTag] } : {}
+            marks[markKey] ? { tags: [intrinsicTag] } : {}
           );
         } else if (useElement) {
           domElementSpecs.set(nodeType, () => ({ tag: intrinsicTag }));
@@ -2471,8 +2579,9 @@ export function createKit(
       ).domSpec;
       if (isFunction(compDomSpec)) {
         if (useLeaf) {
+          const markKey = pluginKey;
           domLeafSpecs.push((marks, leaf, path) => {
-            if (!marks[pluginKey]) return {};
+            if (!marks[markKey]) return {};
             const res = compDomSpec({ leaf, marks, path, text: leaf });
             return isObj(res) ? res : {};
           });
@@ -2663,12 +2772,6 @@ export function createKit(
   const mergedSchemaConfig: SchemaIdentityConfig | undefined =
     hasMergedSchemaConfig ? mergedSchemaDraft : undefined;
 
-  const surfaces = linkSurfaces(
-    options?.surfaces,
-    pluginsOrdered,
-    capabilities
-  );
-
   return Object.freeze({
     capabilities,
     codecs,
@@ -2691,16 +2794,11 @@ export function createKit(
       (slot) => (slot.hookMask & HOOK_INTERCEPT_TX) !== 0
     ),
     stages: compileStages(capabilities),
-    surfaces,
+    surfaces: linkSurfaces(options?.surfaces, pluginsOrdered, capabilities),
     pluginsByKey: seen,
     pluginsOrdered,
     renderStaticByType,
-    schema: compileSchema(
-      schemaDefs,
-      mergedSchemaConfig,
-      aliases,
-      surfaces.editor?.setRootStorageContract
-    ),
+    schema: compileSchema(schemaDefs, mergedSchemaConfig, aliases),
     ...(mergedSchemaConfig !== undefined
       ? { schemaConfig: mergedSchemaConfig }
       : {}),

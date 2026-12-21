@@ -17,7 +17,7 @@ import {
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { resolveSelectionRoot } from '../core/selection-root';
-import { fromDOMPoint } from '../dom/input/controller';
+import { fromDOMPoint } from '../dom/input';
 import {
   collectDirectChildElements,
   getContentContainer,

@@ -44,7 +44,6 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { editorViewStages } from '@/registry/components/editor/editor';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -617,7 +616,6 @@ function SidenoteInlineEditor({
     >
       <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
         <EditorContent
-          stages={editorViewStages}
           aria-label={`Edit sidenote [${refId}]`}
           className="min-h-8 outline-none"
           readOnly={readOnly}
@@ -778,7 +776,8 @@ export function TufteSidenoteLayout({
       <div
         className={cn(
           'min-w-0',
-          enabled && 'lg:[&_[data-slot="footnote-definition"]]:hidden'
+          enabled &&
+            'lg:[&_div:has(>div>[data-slot="footnote-backlink"])]:hidden lg:[&_div:has(>div>[data-slot="footnote-definition-label"])]:hidden'
         )}
       >
         {children}

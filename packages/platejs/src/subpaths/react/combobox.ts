@@ -18,6 +18,7 @@ import {
   isTextNode,
   mapPoint,
   type Path,
+  pathCompare,
   pathEquals,
   type Point,
   type Range,
@@ -25,8 +26,6 @@ import {
   type TextNode,
   type Transaction,
 } from '../../core';
-import { comparePoints } from '../../core/clone';
-import { normalizeRoot } from '../../core/step-validate';
 import { useEditor } from './controller';
 
 /** The open query an autocomplete popup offers options for. */
@@ -211,6 +210,12 @@ const stateless = (pattern: RegExp): RegExp =>
 
 const isThenable = (value: unknown): boolean =>
   typeof (value as PromiseLike<unknown> | null)?.then === 'function';
+
+const normalizeRoot = (root: string | null | undefined): string | undefined =>
+  !root || root === 'main' ? undefined : root;
+
+const comparePoints = (a: Point, b: Point): number =>
+  pathCompare(a.path, b.path) || a.offset - b.offset;
 
 const pointEquals = (a: Point, b: Point): boolean =>
   a.offset === b.offset && pathEquals(a.path, b.path);

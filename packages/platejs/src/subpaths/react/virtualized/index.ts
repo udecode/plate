@@ -1083,15 +1083,6 @@ const sameCell = (a: GridCellCoord | null, b: GridCellCoord | null): boolean =>
 
 const noopHandler = () => {};
 
-const applyMeasuredTracks = (
-  items: readonly GridTrackInput[] | undefined,
-  cache: BoundedSizeCache<GridTrackKey> | null
-) =>
-  items?.map((item) => {
-    const m = cache?.get(item.key);
-    return m !== undefined ? { ...item, measured: true, size: m } : item;
-  });
-
 /** 2D grid virtualization hook over `GridWindowMap`. */
 export function useGridWindow(
   options: UseGridWindowOptions
@@ -1169,8 +1160,20 @@ export function useGridWindow(
   );
 
   const map = useMemo<GridWindowMap>(() => {
-    const resolvedRows = applyMeasuredTracks(rows, measuredRowsRef.current);
-    const resolvedCols = applyMeasuredTracks(cols, measuredColsRef.current);
+    const rowCache = measuredRowsRef.current;
+    const colCache = measuredColsRef.current;
+    const resolvedRows = rows?.map((r) => {
+      const measured = rowCache?.get(r.key);
+      return measured !== undefined
+        ? { ...r, measured: true, size: measured }
+        : r;
+    });
+    const resolvedCols = cols?.map((c) => {
+      const measured = colCache?.get(c.key);
+      return measured !== undefined
+        ? { ...c, measured: true, size: measured }
+        : c;
+    });
     return createGridWindowMap({
       ...(colCount !== undefined ? { colCount } : {}),
       ...(resolvedCols !== undefined ? { cols: resolvedCols } : {}),
@@ -1292,28 +1295,38 @@ export function useGridWindow(
     return combined;
   }, [activeCell, composingCell, retainedCells]);
 
-  const snapshot = useMemo<GridWindowSnapshot>(
-    () =>
-      map.window(
-        enabled
-          ? {
-              colOverscan,
-              retainedCells: allRetainedCells,
-              rowOverscan,
-              ...scrollState,
-            }
-          : {
-              colOverscan: map.colCount,
-              retainedCells: allRetainedCells,
-              rowOverscan: map.rowCount,
-              scrollLeft: 0,
-              scrollTop: 0,
-              viewportHeight: Math.max(1, map.totalHeight),
-              viewportWidth: Math.max(1, map.totalWidth),
-            }
-      ),
-    [allRetainedCells, colOverscan, enabled, map, rowOverscan, scrollState]
-  );
+  const snapshot = useMemo<GridWindowSnapshot>(() => {
+    if (!enabled) {
+      return map.window({
+        colOverscan: map.colCount,
+        retainedCells: allRetainedCells,
+        rowOverscan: map.rowCount,
+        scrollLeft: 0,
+        scrollTop: 0,
+        viewportHeight: Math.max(1, map.totalHeight),
+        viewportWidth: Math.max(1, map.totalWidth),
+      });
+    }
+    return map.window({
+      colOverscan,
+      retainedCells: allRetainedCells,
+      rowOverscan,
+      scrollLeft: scrollState.scrollLeft,
+      scrollTop: scrollState.scrollTop,
+      viewportHeight: scrollState.viewportHeight,
+      viewportWidth: scrollState.viewportWidth,
+    });
+  }, [
+    allRetainedCells,
+    colOverscan,
+    enabled,
+    map,
+    rowOverscan,
+    scrollState.scrollLeft,
+    scrollState.scrollTop,
+    scrollState.viewportHeight,
+    scrollState.viewportWidth,
+  ]);
 
   const onWindowChangeRef = useRef(onWindowChange);
   useIsomorphicLayoutEffect(() => {
@@ -1323,26 +1336,27 @@ export function useGridWindow(
     onWindowChangeRef.current?.(snapshot);
   }, [snapshot]);
 
-  const measureTrack = (
-    ref: React.RefObject<BoundedSizeCache<GridTrackKey> | null>,
-    expectedKey: GridTrackKey,
-    size: number
-  ) => {
-    if (!Number.isFinite(size) || size <= 0) return;
-    ref.current ??= new BoundedSizeCache<GridTrackKey>(MAX_MEASURED_CACHE_SIZE);
-    if (!ref.current.set(expectedKey, size)) return;
-    setMeasureVersion((v) => v + 1);
-  };
-
   const measureRow = useCallback(
-    (_row: number, expectedKey: GridTrackKey, height: number) =>
-      measureTrack(measuredRowsRef, expectedKey, height),
+    (_row: number, expectedKey: GridTrackKey, height: number) => {
+      if (!Number.isFinite(height) || height <= 0) return;
+      measuredRowsRef.current ??= new BoundedSizeCache<GridTrackKey>(
+        MAX_MEASURED_CACHE_SIZE
+      );
+      if (!measuredRowsRef.current.set(expectedKey, height)) return;
+      setMeasureVersion((v) => v + 1);
+    },
     []
   );
 
   const measureCol = useCallback(
-    (_col: number, expectedKey: GridTrackKey, width: number) =>
-      measureTrack(measuredColsRef, expectedKey, width),
+    (_col: number, expectedKey: GridTrackKey, width: number) => {
+      if (!Number.isFinite(width) || width <= 0) return;
+      measuredColsRef.current ??= new BoundedSizeCache<GridTrackKey>(
+        MAX_MEASURED_CACHE_SIZE
+      );
+      if (!measuredColsRef.current.set(expectedKey, width)) return;
+      setMeasureVersion((v) => v + 1);
+    },
     []
   );
 
@@ -1354,19 +1368,32 @@ export function useGridWindow(
     ): boolean => {
       const target = map.scrollTargetForCell(row, col, {
         align,
-        ...scrollState,
+        scrollLeft: scrollState.scrollLeft,
+        scrollTop: scrollState.scrollTop,
+        viewportHeight: scrollState.viewportHeight,
+        viewportWidth: scrollState.viewportWidth,
       });
       if (!target) return false;
       if (rowScroller) rowScroller.scrollTop = target.scrollTop;
       if (colScroller) colScroller.scrollLeft = target.scrollLeft;
       setScrollWindow({
-        ...scrollState,
         scrollLeft: target.scrollLeft,
         scrollTop: target.scrollTop,
+        viewportHeight: scrollState.viewportHeight,
+        viewportWidth: scrollState.viewportWidth,
       });
       return true;
     },
-    [colScroller, map, rowScroller, scrollState, setScrollWindow]
+    [
+      colScroller,
+      map,
+      rowScroller,
+      scrollState.scrollLeft,
+      scrollState.scrollTop,
+      scrollState.viewportHeight,
+      scrollState.viewportWidth,
+      setScrollWindow,
+    ]
   );
 
   const isCellEditable = useCallback(
@@ -1418,30 +1445,32 @@ export function useGridWindow(
     [isCellEditable, map, setActiveCell]
   );
 
-  const buildSpacerProps = useCallback(
-    (axis: 'col' | 'row', range: GridMissingRange): GridSpacerDOMProps => ({
+  const getRowSpacerProps = useCallback(
+    (range: GridMissingRange): GridSpacerDOMProps => ({
       'aria-hidden': true,
       contentEditable: false,
-      'data-editor-dom-coverage-boundary': `${boundaryPrefix}:${axis}:${range.start}-${range.end}`,
+      'data-editor-dom-coverage-boundary': `${boundaryPrefix}:row:${range.start}-${range.end}`,
       'data-editor-dom-coverage-edge': 'owner',
       'data-editor-root-chrome-ignore': 'true',
       'data-editor-viewport-boundary': 'true',
       'data-editor-viewport-spacer': 'true',
-      style: axis === 'row' ? { height: range.size } : { width: range.size },
+      style: { height: range.size },
     }),
     [boundaryPrefix]
   );
 
-  const getRowSpacerProps = useCallback(
-    (range: GridMissingRange): GridSpacerDOMProps =>
-      buildSpacerProps('row', range),
-    [buildSpacerProps]
-  );
-
   const getColSpacerProps = useCallback(
-    (range: GridMissingRange): GridSpacerDOMProps =>
-      buildSpacerProps('col', range),
-    [buildSpacerProps]
+    (range: GridMissingRange): GridSpacerDOMProps => ({
+      'aria-hidden': true,
+      contentEditable: false,
+      'data-editor-dom-coverage-boundary': `${boundaryPrefix}:col:${range.start}-${range.end}`,
+      'data-editor-dom-coverage-edge': 'owner',
+      'data-editor-root-chrome-ignore': 'true',
+      'data-editor-viewport-boundary': 'true',
+      'data-editor-viewport-spacer': 'true',
+      style: { width: range.size },
+    }),
+    [boundaryPrefix]
   );
 
   useIsomorphicLayoutEffect(() => {

@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 
-import type { Editor as CoreEditor, Path, Point, Range } from '../../core';
+import type { Editor as CoreEditor, Point, Path, Range } from '../../core';
 import type {
   EditorViewOptions as RootEditorViewOptions,
   DecorationSource,

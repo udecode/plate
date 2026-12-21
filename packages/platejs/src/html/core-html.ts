@@ -12,22 +12,16 @@ import {
   SAFE_ATTR_NAME_RE,
   VOID_TAGS,
   INLINE_CONTENT_TAGS,
+  INERT_ATTR_OPTS,
   sanitizeTag,
-  sanitizeUrl,
-  resolveSanitizedAttrs as resolveCoreSanitizedAttrs,
-  type ResolvedSanitizedAttrs,
+  resolveSanitizedAttrs,
   CORE_INTERNAL_EDITOR_ATTRS,
   defaultElementSpec,
   injectProps,
   applyKitInjectsToSpec,
   VALID_ALIGNS,
 } from '../core/render-spec';
-import {
-  escapeHtmlAttr,
-  escapeHtmlText,
-  hasAsciiControl,
-  splitSrcsetCandidates,
-} from '../core/render-values';
+import { escapeHtmlAttr, escapeHtmlText } from '../core/render-values';
 import type { CompiledSchema } from '../core/schema';
 import type {
   Descendant,
@@ -52,6 +46,7 @@ export {
   sanitizeStyleString,
   serializeStyle,
   type ResolvedSanitizedAttrs,
+  resolveSanitizedAttrs,
   isProtectedEditorAttr,
   CORE_INTERNAL_EDITOR_ATTRS,
   defaultElementSpec,
@@ -61,62 +56,6 @@ export {
 } from '../core/render-spec';
 
 export { decodeHtmlEntities, escapeHtmlAttr, escapeHtmlText };
-
-const INERT_ATTR_OPTS = { inertRemoteMedia: true } as const;
-const REMOTE_MEDIA_URL_RE = /^(?:https?:|\/\/|\\\\)/iu;
-const isRemoteMediaUrl = (raw: string): boolean => {
-  const trimmed = raw.trim();
-  return (
-    Boolean(trimmed) &&
-    (REMOTE_MEDIA_URL_RE.test(trimmed) ||
-      (trimmed.includes('&') &&
-        REMOTE_MEDIA_URL_RE.test(decodeHtmlEntities(trimmed).trim())))
-  );
-};
-
-const inertUrlTransform = (
-  lower: string,
-  v: string,
-  setAttr: (name: string, value: string, key?: string) => void
-): boolean => {
-  if (lower === 'srcset') {
-    if (hasAsciiControl(v)) return true;
-    const safeParts: string[] = [];
-    const inertParts: string[] = [];
-    for (const { url, descriptor } of splitSrcsetCandidates(v)) {
-      const candidate = descriptor ? `${url} ${descriptor}` : url;
-      if (isRemoteMediaUrl(url)) inertParts.push(candidate);
-      else if (sanitizeUrl(url) !== null) safeParts.push(candidate);
-    }
-    if (safeParts.length > 0) setAttr('srcset', safeParts.join(', '));
-    if (inertParts.length > 0) {
-      setAttr('data-inert-srcset', inertParts.join(', '));
-    }
-    return true;
-  }
-  if ((lower === 'src' || lower === 'poster') && isRemoteMediaUrl(v)) {
-    if (!hasAsciiControl(v)) setAttr(`data-inert-${lower}`, v.trim());
-    return true;
-  }
-  return false;
-};
-
-/** Resolves sanitized attributes, className, and inline style for HTML and DOM rendering. */
-export function resolveSanitizedAttrs(
-  attrs: Readonly<Record<string, string | undefined>> | undefined,
-  className?: string,
-  style?: Readonly<Record<string, string | number | undefined>>,
-  protectedAttrs?: Readonly<Record<string, string | undefined>>,
-  options?: { readonly inertRemoteMedia?: boolean }
-): ResolvedSanitizedAttrs {
-  return resolveCoreSanitizedAttrs(
-    attrs,
-    className,
-    style,
-    protectedAttrs,
-    options?.inertRemoteMedia === true ? inertUrlTransform : undefined
-  );
-}
 
 /** Block HTML tags whose content model is phrasing-only (cannot nest block tags). */
 const BLOCK_PHRASING_TAGS =
@@ -210,7 +149,6 @@ export interface UnifiedRenderOptions {
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly kit?: CompiledKit;
   readonly readOnly?: boolean;
-  readonly externalTextLabels?: Readonly<Record<string, string>>;
   readonly renderWidgetStatic?: (
     element: ElementNode,
     childrenHtml: string
@@ -1192,13 +1130,10 @@ export function renderNodeToHtml(
         : `<${slotTag} data-widget-content="true"${contentEditableAttr}${slotStyle}>${childrenHtml}</${slotTag}>`
       : '';
     const rawWidgetStatic = options.renderWidgetStatic?.(el, childrenHtml);
-    const label = options.externalTextLabels?.[el.type];
     const widgetStaticHtml =
-      typeof label === 'string'
-        ? `<span aria-label="${escapeHtmlAttr(label)}" contenteditable="false" data-editor-external-text="" data-editor-external-text-path="${path.join(',')}" data-foreign-surface="external-text" role="group" style="display:block"></span>`
-        : rawWidgetStatic !== undefined
-          ? sanitizeCustom(rawWidgetStatic, options)
-          : '';
+      rawWidgetStatic !== undefined
+        ? sanitizeCustom(rawWidgetStatic, options)
+        : '';
     const portalEditableAttr = isVoid ? ' contenteditable="false"' : '';
     const widgetStaticAttr = widgetStaticHtml
       ? ' data-widget-static="true"'

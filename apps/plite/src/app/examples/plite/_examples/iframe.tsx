@@ -1,8 +1,11 @@
 import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
+  type RenderElementProps,
+  type RenderLeafProps,
   useCreateEditor,
   useEditor,
   useEditorSelector,
@@ -12,9 +15,12 @@ import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { Button, Icon, Toolbar } from './components';
-import type { CustomTextKey, CustomValue } from './custom-types.d';
+import type {
+  CustomTextKey,
+  CustomValue,
+  ParagraphElement as ParagraphElementType,
+} from './custom-types.d';
 import { isMarkActive, toggleMark } from './mark-utils';
-import { paragraphDOM } from './rich-text-dom';
 
 const HOTKEYS: Record<string, CustomTextKey> = {
   'mod+b': 'bold',
@@ -93,12 +99,46 @@ const IFrameExample = () => {
             return undefined;
           }}
           placeholder="Enter some rich text…"
-          domSpec={paragraphDOM}
+          stages={[
+            registryWidgetAdapter({
+              renderElement: ParagraphElement,
+              renderLeaf: Leaf,
+            }),
+          ]}
           spellCheck
         />
       </IFrame>
     </EditorRoot>
   );
+};
+
+const ParagraphElement = ({
+  attributes,
+  children,
+}: RenderElementProps<ParagraphElementType>) => (
+  <p {...attributes}>{children}</p>
+);
+
+const Leaf = ({
+  attributes,
+  children: initialChildren,
+  leaf,
+}: RenderLeafProps) => {
+  let children = initialChildren;
+  if (leaf.bold) {
+    children = <strong>{children}</strong>;
+  }
+  if (leaf.code) {
+    children = <code>{children}</code>;
+  }
+  if (leaf.italic) {
+    children = <em>{children}</em>;
+  }
+  if (leaf.underline) {
+    children = <u>{children}</u>;
+  }
+
+  return <span {...attributes}>{children}</span>;
 };
 
 const MarkButton = ({

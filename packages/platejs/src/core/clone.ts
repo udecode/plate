@@ -8,11 +8,21 @@ import type {
 import { isElementNode, isTextNode } from './types';
 
 /** Property names blocked during cloning to prevent prototype pollution. */
-export const UNSAFE_OBJECT_KEYS: ReadonlySet<string> = new Set(
-  '__defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ __proto__ constructor hasOwnProperty isPrototypeOf propertyIsEnumerable prototype toLocaleString toString valueOf'.split(
-    ' '
-  )
-);
+export const UNSAFE_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+  '__proto__',
+  'constructor',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'prototype',
+  'toLocaleString',
+  'toString',
+  'valueOf',
+]);
 
 /** Returns true when a key is safe to assign on a plain object. */
 export function isSafeObjectKey(key: string): boolean {
@@ -219,76 +229,83 @@ function sameInternal(
   seen: WeakMap<object, Set<object>>
 ): boolean {
   if (Object.is(a, b)) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-  let pairSet = seen.get(a);
-  if (pairSet?.has(b)) return true;
-  if (!pairSet) seen.set(a, (pairSet = new Set()));
-  pairSet.add(b);
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== 'object' ||
+    typeof b !== 'object'
+  ) {
+    return false;
+  }
+  const aObj = a;
+  const bObj = b;
+  let pairSet = seen.get(aObj);
+  if (pairSet?.has(bObj)) return true;
+  if (!pairSet) {
+    pairSet = new Set<object>();
+    seen.set(aObj, pairSet);
+  }
+  pairSet.add(bObj);
 
-  if (objectTag(a) !== objectTag(b)) return false;
-  if (a instanceof Date || b instanceof Date) {
-    return (
-      a instanceof Date &&
-      b instanceof Date &&
-      Object.is(a.getTime(), b.getTime())
+  const aDate = a instanceof Date;
+  const bDate = b instanceof Date;
+  if (aDate || bDate) {
+    return aDate && bDate && Object.is(a.getTime(), b.getTime());
+  }
+  const aReg = a instanceof RegExp;
+  const bReg = b instanceof RegExp;
+  if (aReg || bReg) {
+    return aReg && bReg && a.source === b.source && a.flags === b.flags;
+  }
+  const aBuf = a instanceof ArrayBuffer;
+  const bBuf = b instanceof ArrayBuffer;
+  if (aBuf || bBuf) {
+    return aBuf && bBuf && sameBytes(new Uint8Array(a), new Uint8Array(b));
+  }
+  const aView = ArrayBuffer.isView(a);
+  const bView = ArrayBuffer.isView(b);
+  if (aView || bView) {
+    return aView && bView && sameBytes(a, b);
+  }
+  const aSet = a instanceof Set;
+  const bSet = b instanceof Set;
+  if (aSet || bSet) {
+    if (!aSet || !bSet || a.size !== b.size) return false;
+    return sameUnordered(a, [...b], (item, other) =>
+      sameInternal(item, other, seen)
     );
   }
-  if (a instanceof RegExp || b instanceof RegExp) {
-    return (
-      a instanceof RegExp &&
-      b instanceof RegExp &&
-      a.source === b.source &&
-      a.flags === b.flags
-    );
-  }
-  if (a instanceof ArrayBuffer || b instanceof ArrayBuffer) {
-    return (
-      a instanceof ArrayBuffer &&
-      b instanceof ArrayBuffer &&
-      sameBytes(new Uint8Array(a), new Uint8Array(b))
-    );
-  }
-  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
-    return ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && sameBytes(a, b);
-  }
-  if (a instanceof Set || b instanceof Set) {
-    return (
-      a instanceof Set &&
-      b instanceof Set &&
-      a.size === b.size &&
-      sameUnordered(a, [...b], (x, y) => sameInternal(x, y, seen))
-    );
-  }
-  if (a instanceof Map || b instanceof Map) {
-    return (
-      a instanceof Map &&
-      b instanceof Map &&
-      a.size === b.size &&
-      sameUnordered(
-        a,
-        [...b.entries()],
-        ([k, v], o) =>
-          sameInternal(k, o[0], seen) && sameInternal(v, o[1], seen)
-      )
+  const aMap = a instanceof Map;
+  const bMap = b instanceof Map;
+  if (aMap || bMap) {
+    if (!aMap || !bMap || a.size !== b.size) return false;
+    return sameUnordered(
+      a,
+      [...b.entries()],
+      ([k, v], other) =>
+        sameInternal(k, other[0], seen) && sameInternal(v, other[1], seen)
     );
   }
   if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((x, i) => sameInternal(x, b[i], seen))
-    );
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameInternal(a[i], b[i], seen)) return false;
+    }
+    return true;
   }
   const aRec = a as Record<string, unknown>;
   const bRec = b as Record<string, unknown>;
   const aKeys = Object.keys(aRec);
-  return (
-    aKeys.length === Object.keys(bRec).length &&
-    aKeys.every(
-      (k) => Object.hasOwn(bRec, k) && sameInternal(aRec[k], bRec[k], seen)
-    )
-  );
+  const bKeys = Object.keys(bRec);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (!Object.hasOwn(bRec, k) || !sameInternal(aRec[k], bRec[k], seen)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Performs deep structural value equality across document nodes and collections. */
@@ -302,23 +319,16 @@ export function pathEquals(a: Path, b: Path): boolean {
   return a.length === b.length && pathStartsWith(a, b);
 }
 
-const cmpNum = (a: number, b: number): -1 | 0 | 1 =>
-  a < b ? -1 : a > b ? 1 : 0;
-
 /** Compares two node paths lexicographically (-1, 0, or 1). */
 export function pathCompare(a: Path, b: Path): -1 | 0 | 1 {
   const min = Math.min(a.length, b.length);
   for (let i = 0; i < min; i += 1) {
-    if (a[i] !== b[i]) return cmpNum(a[i], b[i]);
+    if (a[i] < b[i]) return -1;
+    if (a[i] > b[i]) return 1;
   }
-  return cmpNum(a.length, b.length);
-}
-
-export function comparePoints(
-  a: { readonly offset: number; readonly path: Path },
-  b: { readonly offset: number; readonly path: Path }
-): -1 | 0 | 1 {
-  return pathCompare(a.path, b.path) || cmpNum(a.offset, b.offset);
+  if (a.length < b.length) return -1;
+  if (a.length > b.length) return 1;
+  return 0;
 }
 
 /** Returns true when the first path is a strict ancestor of the second. */

@@ -2,8 +2,15 @@ import {
   isStoredSchemaIdentity,
   validateSharedStateRecords,
 } from '../core/persistence';
-import { isPlainRecord } from '../core/step-validate';
 import type { PersistedDocument } from './editor-types';
+
+function isPlainObjectLike(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
 
 const FORBIDDEN_PERSISTED_KEYS = new Set([
   '__proto__',
@@ -27,10 +34,6 @@ function hasAccessorOrForbiddenKey(
   return false;
 }
 
-function isDataRecord(value: unknown): value is Record<string, unknown> {
-  return isPlainRecord(value) && !hasAccessorOrForbiddenKey(value);
-}
-
 function isSafePersistedJsonTree(value: unknown, depth = 0): boolean {
   if (depth > 64) return false;
   if (
@@ -49,7 +52,8 @@ function isSafePersistedJsonTree(value: unknown, depth = 0): boolean {
     }
     return true;
   }
-  if (!isDataRecord(value)) return false;
+  if (!isPlainObjectLike(value)) return false;
+  if (hasAccessorOrForbiddenKey(value)) return false;
   for (const key of Object.keys(value)) {
     const val = value[key];
     if (val === undefined) continue;
@@ -64,7 +68,7 @@ function isValidPersistedNodeList(nodes: unknown, depth = 0): boolean {
     const desc = Object.getOwnPropertyDescriptor(nodes, i);
     if (desc && (desc.get || desc.set)) return false;
     const node = nodes[i];
-    if (!isDataRecord(node)) {
+    if (!isPlainObjectLike(node) || hasAccessorOrForbiddenKey(node)) {
       return false;
     }
     if (typeof node.text === 'string') {
@@ -79,21 +83,24 @@ function isValidPersistedNodeList(nodes: unknown, depth = 0): boolean {
   return true;
 }
 
-function isIndex(value: unknown) {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
-}
-
-function isPath(value: unknown) {
-  return Array.isArray(value) && value.every(isIndex);
-}
-
 function isValidPersistedPoint(point: unknown): boolean {
-  return isDataRecord(point) && isPath(point.path) && isIndex(point.offset);
+  if (!isPlainObjectLike(point) || hasAccessorOrForbiddenKey(point)) {
+    return false;
+  }
+  return (
+    Array.isArray(point.path) &&
+    point.path.every(
+      (seg) => typeof seg === 'number' && Number.isInteger(seg) && seg >= 0
+    ) &&
+    typeof point.offset === 'number' &&
+    Number.isInteger(point.offset) &&
+    point.offset >= 0
+  );
 }
 
 function isValidPersistedSelection(selection: unknown): boolean {
   if (selection === undefined || selection === null) return true;
-  if (!isDataRecord(selection)) {
+  if (!isPlainObjectLike(selection) || hasAccessorOrForbiddenKey(selection)) {
     return false;
   }
   const { kind } = selection;
@@ -105,7 +112,10 @@ function isValidPersistedSelection(selection: unknown): boolean {
       return false;
     }
     if (selection.marks !== undefined && selection.marks !== null) {
-      if (!isDataRecord(selection.marks)) {
+      if (
+        !isPlainObjectLike(selection.marks) ||
+        hasAccessorOrForbiddenKey(selection.marks)
+      ) {
         return false;
       }
       for (const markKey of Object.keys(selection.marks)) {
@@ -118,7 +128,17 @@ function isValidPersistedSelection(selection: unknown): boolean {
     return true;
   }
   if (kind === 'node') {
-    return Array.isArray(selection.paths) && selection.paths.every(isPath);
+    return (
+      Array.isArray(selection.paths) &&
+      selection.paths.every(
+        (p) =>
+          Array.isArray(p) &&
+          p.every(
+            (seg) =>
+              typeof seg === 'number' && Number.isInteger(seg) && seg >= 0
+          )
+      )
+    );
   }
   if (kind === 'grid') {
     return (
@@ -130,19 +150,26 @@ function isValidPersistedSelection(selection: unknown): boolean {
   return false;
 }
 
+function isValidPersistedSchemaIdentity(schema: unknown): boolean {
+  if (!isPlainObjectLike(schema) || hasAccessorOrForbiddenKey(schema)) {
+    return false;
+  }
+  return isStoredSchemaIdentity(schema);
+}
+
 function isValidPersistedRecords(records: unknown): boolean {
   if (records === undefined) return true;
-  if (!isDataRecord(records)) {
+  if (!isPlainObjectLike(records) || hasAccessorOrForbiddenKey(records)) {
     return false;
   }
   for (const recordSet of Object.values(records)) {
-    if (!isPlainRecord(recordSet)) return false;
+    if (!isPlainObjectLike(recordSet)) return false;
     for (const id of Object.keys(recordSet)) {
       const entry: unknown = Object.getOwnPropertyDescriptor(
         recordSet,
         id
       )?.value;
-      if (!isPlainRecord(entry) || !isSafePersistedJsonTree(entry)) {
+      if (!isPlainObjectLike(entry) || !isSafePersistedJsonTree(entry)) {
         return false;
       }
     }
@@ -152,7 +179,7 @@ function isValidPersistedRecords(records: unknown): boolean {
 
 function isValidPersistedRoots(roots: unknown): boolean {
   if (roots === undefined) return true;
-  if (!isDataRecord(roots)) {
+  if (!isPlainObjectLike(roots) || hasAccessorOrForbiddenKey(roots)) {
     return false;
   }
   if (Object.hasOwn(roots, 'main')) return false;
@@ -172,24 +199,36 @@ const LIVE_DOC_ALLOWED_GETTERS = new Set([
 export function hasDocumentEnvelope(
   value: unknown
 ): value is PersistedDocument {
-  if (!isDataRecord(value)) {
+  if (!isPlainObjectLike(value) || hasAccessorOrForbiddenKey(value)) {
     return false;
   }
-  if (!isPlainRecord(value.document)) return false;
+  if (!isPlainObjectLike(value.document)) return false;
   const doc = value.document;
   if (hasAccessorOrForbiddenKey(doc, LIVE_DOC_ALLOWED_GETTERS)) {
     return false;
   }
-  return (
-    isDataRecord(value.schema) &&
-    isStoredSchemaIdentity(value.schema) &&
-    isValidPersistedSelection(value.selection) &&
-    isValidPersistedNodeList(doc.children) &&
-    (doc.meta === undefined ||
-      (isPlainRecord(doc.meta) && isSafePersistedJsonTree(doc.meta))) &&
-    isValidPersistedRoots(doc.roots) &&
-    isValidPersistedRecords(doc.records)
-  );
+  if (!isValidPersistedSchemaIdentity(value.schema)) {
+    return false;
+  }
+  if (!isValidPersistedSelection(value.selection)) {
+    return false;
+  }
+  if (!isValidPersistedNodeList(doc.children)) {
+    return false;
+  }
+  if (
+    doc.meta !== undefined &&
+    (!isPlainObjectLike(doc.meta) || !isSafePersistedJsonTree(doc.meta))
+  ) {
+    return false;
+  }
+  if (!isValidPersistedRoots(doc.roots)) {
+    return false;
+  }
+  if (!isValidPersistedRecords(doc.records)) {
+    return false;
+  }
+  return true;
 }
 
 /** Check the document envelope and its shared state before loading a persisted snapshot. */

@@ -1,6 +1,5 @@
 import {
   cloneValue,
-  comparePoints,
   getNodeAt,
   isSafeObjectKey,
   pathCompare,
@@ -58,7 +57,6 @@ import {
   commonPathLength,
   findInListDir,
   isPointLike,
-  isRangeLike,
   orderRangePoints,
 } from './tx-delete';
 import type {
@@ -74,6 +72,17 @@ import type {
 } from './types';
 import { isElementNode, isTextNode } from './types';
 
+function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
+  const cmp = pathCompare(a.path, b.path);
+  return cmp !== 0
+    ? cmp
+    : a.offset < b.offset
+      ? -1
+      : a.offset > b.offset
+        ? 1
+        : 0;
+}
+
 type PointWithRoot = Point & { readonly root?: string };
 type RangeLike = {
   readonly anchor: PointWithRoot;
@@ -87,6 +96,15 @@ interface PointStepOptions {
   readonly unit?: 'block' | 'character' | 'line' | 'offset' | 'word';
   readonly voids?: boolean;
 }
+
+const isRangeLike = (value: unknown): value is RangeLike =>
+  Boolean(
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    isPointLike((value as { readonly anchor?: unknown }).anchor) &&
+    isPointLike((value as { readonly focus?: unknown }).focus)
+  );
 
 function locationRoot(target: unknown) {
   if (isPointLike(target)) return target.root;
@@ -481,12 +499,12 @@ export function createEditorRead(
       })[0];
     },
     blocks: (opts?: {
-      readonly at?: any;
+      readonly type?: unknown;
       readonly coverage?: string;
+      readonly at?: any;
       readonly match?: (node: ElementNode, path: Path) => boolean;
       readonly mode?: 'all' | 'highest' | 'lowest';
       readonly root?: string;
-      readonly type?: unknown;
     }) => {
       const sel = read.selection();
       const at =
@@ -999,10 +1017,8 @@ export function createEditorRead(
         : null;
     };
 
-  type ReadLocation = Path | Point | RangeLike | Descendant | NodeKey | string;
-
   const resolveRangeEdgePoint = (
-    loc: ReadLocation,
+    loc: Path | Point | RangeLike | Descendant | NodeKey | string,
     edge: 'end' | 'start',
     root?: string
   ): Point | null => {
@@ -1034,7 +1050,7 @@ export function createEditorRead(
 
   const stepPoint = (
     reverse: boolean,
-    target: ReadLocation,
+    target: Path | Point | RangeLike | Descendant | NodeKey | string,
     optsOrRoot?: string | PointStepOptions
   ): Point | null => {
     const opts = isString(optsOrRoot)
@@ -1337,20 +1353,38 @@ export function createEditorRead(
     },
     nodes: readNodesHelper,
     points: {
-      after: (target: ReadLocation, opts?: string | PointStepOptions) =>
-        stepPoint(false, target, opts),
-      before: (target: ReadLocation, opts?: string | PointStepOptions) =>
-        stepPoint(true, target, opts),
+      after: (
+        target: Path | Point | RangeLike | Descendant | NodeKey | string,
+        opts?: string | PointStepOptions
+      ) => stepPoint(false, target, opts),
+      before: (
+        target: Path | Point | RangeLike | Descendant | NodeKey | string,
+        opts?: string | PointStepOptions
+      ) => stepPoint(true, target, opts),
       end: edgePoint(true),
       start: edgePoint(false),
     },
     ranges: {
       get: (
-        anchorOrAt?: ReadLocation,
-        focusOrRoot?: ReadLocation | null,
+        anchorOrAt?: Path | Point | RangeLike | Descendant | NodeKey | string,
+        focusOrRoot?:
+          | Path
+          | Point
+          | RangeLike
+          | Descendant
+          | NodeKey
+          | string
+          | null,
         rootArg?: string
       ) => {
-        let toLoc: ReadLocation | undefined;
+        let toLoc:
+          | Path
+          | Point
+          | RangeLike
+          | Descendant
+          | NodeKey
+          | string
+          | undefined;
         let explicitRoot = rootArg;
         if (isString(focusOrRoot)) {
           const docRoots = rt.getProjectedRead().roots;

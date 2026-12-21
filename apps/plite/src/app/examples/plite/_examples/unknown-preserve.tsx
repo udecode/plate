@@ -3,14 +3,14 @@
 import { defineEditorSchema, type EditorDocumentValue, schema } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
+  type RenderElementProps,
   type RenderUnknownElementProps,
   useCreateEditor,
 } from 'platejs/react';
 import React, { useState } from 'react';
-
-import { paragraphDOM } from './rich-text-dom';
 
 const UNKNOWN_PRESERVE_SCHEMA = defineEditorSchema('unknownPreserveExample', {
   elements: {
@@ -55,6 +55,10 @@ const INITIAL_VALUE: EditorDocumentValue = {
     ],
   },
 };
+
+const renderElement = ({ attributes, children }: RenderElementProps) => (
+  <p {...attributes}>{children}</p>
+);
 
 const renderUnknownElement = ({
   attributes,
@@ -137,7 +141,7 @@ const UnknownPreserveExample = () => {
           aria-label="Unknown preserve editor"
           className="min-h-[160px] rounded border p-3"
           id="unknown-preserve"
-          domSpec={paragraphDOM}
+          stages={[registryWidgetAdapter({ renderElement })]}
         />
       </EditorRoot>
     </div>

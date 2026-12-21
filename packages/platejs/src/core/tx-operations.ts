@@ -282,19 +282,26 @@ export const pushStep = (draft: TxDraft, step: Step) => {
   }
   let effectiveStep = step;
   if (draft.activeSchema.hasPropertyDefaults) {
-    const list =
-      step.kind === 'spliceChildren' && step.insert.length
-        ? step.insert
-        : step.kind === 'rootOp' && step.op === 'create' && step.next?.length
-          ? step.next
-          : null;
-    if (list) {
-      const defaulted = applyTreePropertyDefaults(list, draft.activeSchema);
-      if (defaulted !== list) {
-        effectiveStep =
-          step.kind === 'spliceChildren'
-            ? { ...step, insert: defaulted }
-            : ({ ...step, next: defaulted } as Step);
+    if (step.kind === 'spliceChildren' && step.insert.length > 0) {
+      const defaulted = applyTreePropertyDefaults(
+        step.insert,
+        draft.activeSchema
+      );
+      if (defaulted !== step.insert) {
+        effectiveStep = { ...step, insert: defaulted };
+      }
+    } else if (
+      step.kind === 'rootOp' &&
+      step.op === 'create' &&
+      step.next &&
+      step.next.length > 0
+    ) {
+      const defaulted = applyTreePropertyDefaults(
+        step.next,
+        draft.activeSchema
+      );
+      if (defaulted !== step.next) {
+        effectiveStep = { ...step, next: defaulted };
       }
     }
   }

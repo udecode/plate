@@ -82,44 +82,48 @@ export function isCleanContentWidgetStable(
 
 export function composePlateDomSpec(
   editor: Editor,
+  hasStaticElement: boolean,
   hasCustomLeaf: boolean,
   getProps: () => ResolvedViewProps
 ): DOMSpec {
-  const { domSpec, registry } = getProps();
-  if (!registry || !hasCustomLeaf) return { ...domSpec };
+  const { domSpec: baseDomSpec, registry } = getProps();
+  if (!registry) return { ...baseDomSpec };
   return {
-    ...domSpec,
-    leaf: registry.buildLeafSpecFn(editor, () => getProps().domSpec?.leaf),
+    ...baseDomSpec,
+    ...(hasStaticElement && !baseDomSpec?.element
+      ? {
+          element: registry.buildElementSpecFn(
+            editor,
+            () => getProps().renderElement
+          ),
+        }
+      : {}),
+    ...(hasCustomLeaf
+      ? {
+          leaf: registry.buildLeafSpecFn(
+            editor,
+            () => getProps().domSpec?.leaf,
+            () => getProps().renderLeaf,
+            () => getProps().renderText
+          ),
+        }
+      : {}),
   };
 }
 
 export function compileWidgetMap(
   kit: CompiledKit,
   registry: ResolvedViewProps['registry'],
-  widgets: PlateViewProps['widgets'],
-  components: ResolvedViewProps['components']
+  widgets?: PlateViewProps['widgets']
 ): ReadonlyMap<string, BoundWidgetConfig<any>> {
   const kitMap = getBoundWidgetMap(kit);
   const widgetEntries = widgets ? Object.entries(widgets) : [];
-  if (
-    widgetEntries.length === 0 &&
-    !(registry && (kit.components?.size || components))
-  ) {
+  if (widgetEntries.length === 0 && !(registry && kit.components?.size)) {
     return kitMap;
   }
 
   const merged = new Map<string, BoundWidgetConfig<any>>(kitMap);
   registry?.mergeKitComponentsIntoWidgetMap(kit, merged);
-  if (registry && components) {
-    for (const [type, component] of Object.entries(components)) {
-      merged.set(type, {
-        component: kit.schema.isVoid(type)
-          ? registry.adaptVoidComponent(component)
-          : registry.adaptRegistryComponent(component, true),
-        eager: true,
-      });
-    }
-  }
   for (const [type, component] of widgetEntries) {
     const existing = merged.get(type);
     merged.set(type, {
@@ -132,8 +136,8 @@ export function compileWidgetMap(
 }
 
 export function shallowEqualWidgets(
-  a: PlateViewProps['widgets'] | ResolvedViewProps['components'],
-  b: PlateViewProps['widgets'] | ResolvedViewProps['components']
+  a: PlateViewProps['widgets'],
+  b: PlateViewProps['widgets']
 ): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -155,9 +159,10 @@ export function widgetOptions(
     baseElementSpec: props.domSpec?.element,
     decoratedBlockIndices,
     hasRenderPlaceholder,
-    wildcard: Boolean(props.components?.['*']),
+    hasRenderVoid: Boolean(props.renderVoid),
     hasUnknownRenderer: Boolean(props.unknownWidget),
     hasWrapNode,
+    renderElement: props.renderElement,
   };
 }
 
@@ -177,18 +182,17 @@ function matchesWidgetElementPred(
       el,
       path,
       root,
-      widgetMap.has('table') || opts.wildcard
+      widgetMap.has('table') || Boolean(opts.renderElement)
     )
   ) {
     return false;
   }
   if (
     widgetMap.has(el.type) ||
-    (opts.wildcard && opts.baseElementSpec?.(el, path) == null) ||
+    (opts.hasRenderVoid && editor.kit.schema.isVoid(el.type)) ||
     (opts.hasRenderPlaceholder &&
       path.length === 1 &&
       path[0] === 0 &&
-      !opts.baseElementSpec &&
       isSingleEmptyDefaultBlock(editor, root) &&
       !el.children.some(isElementNode)) ||
     (opts.hasUnknownRenderer && isUnknownPreservedElement(editor, el)) ||
@@ -198,7 +202,15 @@ function matchesWidgetElementPred(
   ) {
     return true;
   }
-  return opts.registry?.isRegistryWidgetElement(editor, el, path) ?? false;
+  return (
+    opts.registry?.isRegistryWidgetElement(
+      editor,
+      el,
+      path,
+      opts.renderElement,
+      opts.baseElementSpec
+    ) ?? false
+  );
 }
 
 // Decoration-only portals leave the editable children in their DOM host.
@@ -217,8 +229,9 @@ export function buildSharedWidgetHookPreds(
       if (isFast?.()) return m.has(el.type);
       const opts = getOpts();
       return (
-        opts.wildcard ||
+        isValidReactComponent(opts.renderElement) ||
         opts.hasRenderPlaceholder ||
+        (opts.hasRenderVoid && editor.kit.schema.isVoid(el.type)) ||
         m.has(el.type) ||
         (opts.hasUnknownRenderer && isUnknownPreservedElement(editor, el)) ||
         Boolean(
@@ -257,7 +270,7 @@ export function renderInitialEditableHtml(
   decoratedBlockIndices: ReadonlySet<number>,
   hasRenderPlaceholder: boolean
 ): { readonly __html: string } {
-  if (virtualize || !hydrationKeys) return { __html: '' };
+  if (virtualize || (!hydrationKeys && !props.registry)) return { __html: '' };
   const predOpts = widgetOptions(
     props,
     decoratedBlockIndices,
@@ -272,6 +285,10 @@ export function renderInitialEditableHtml(
     !needsPerElementCheck && widgetMap.size > 0
       ? new Set(widgetMap.keys())
       : undefined;
+  const ssrExternalMarkers: Array<{
+    readonly html: string;
+    readonly marker: string;
+  }> = [];
   const sharedPreds = buildSharedWidgetHookPreds(
     editor,
     root,
@@ -281,18 +298,24 @@ export function renderInitialEditableHtml(
   const widgetHooks =
     widgetMap.size > 0 || needsPerElementCheck
       ? {
-          externalTextLabels: props.externalTextLabels,
           hasWidgetComponent: sharedPreds.hasWidgetComponent,
           hasWidgets: () => true,
           isWidgetElement: needsPerElementCheck
             ? sharedPreds.isWidgetElement
             : undefined,
           renderWidgetStatic: (el: ElementNode, childrenHtml: string) =>
-            renderStaticWidget(widgetMap, el, childrenHtml, true),
+            renderStaticWidget(widgetMap, el, childrenHtml, true) ??
+            props.registry?.probeSsrExternalWidget(
+              editor,
+              root,
+              el,
+              props.renderElement,
+              ssrExternalMarkers
+            ),
           widgetTypes: () => widgetTypes,
         }
       : undefined;
-
+  const render = props.registry?.renderViewMarkup ?? renderViewMarkup;
   const children = editor.read.children(root);
   // The HTML and DOM backends can omit different compact leaves.
   const tokens = new Map<Descendant, string>();
@@ -305,7 +328,7 @@ export function renderInitialEditableHtml(
     };
     children.forEach(visit);
   }
-  const renderedHtml = renderViewMarkup(
+  let renderedHtml = render(
     children,
     0,
     runtimeDecorateTextLeaf
@@ -318,6 +341,9 @@ export function renderInitialEditableHtml(
     readOnly,
     editor
   );
+  for (const item of ssrExternalMarkers) {
+    renderedHtml = renderedHtml.replace(item.marker, () => item.html);
+  }
   return { __html: renderedHtml };
 }
 
@@ -325,14 +351,16 @@ export function classifyHoleWidget(
   editor: Editor,
   hole: WidgetHoleInfo,
   widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  hasUnknownWidget: boolean
+  hasUnknownWidget: boolean,
+  hasVoidWidget: boolean
 ) {
   const isUnknown =
     hasUnknownWidget && isUnknownPreservedElement(editor, hole.node);
-  const cfg = isUnknown
-    ? undefined
-    : (widgetMap.get(hole.node.type) ?? widgetMap.get('*'));
-  return { cfg, isUnknown };
+  const isVoidNode =
+    !isUnknown && hasVoidWidget && editor.kit.schema.isVoid(hole.node.type);
+  const cfg =
+    isUnknown || isVoidNode ? undefined : widgetMap.get(hole.node.type);
+  return { cfg, isUnknown, isVoidNode };
 }
 
 export function hasDynamicWidgetPreds(
@@ -340,8 +368,11 @@ export function hasDynamicWidgetPreds(
   opts: WidgetOptions
 ): boolean {
   return Boolean(
-    opts.wildcard ||
+    isValidReactComponent(opts.renderElement) ||
+    (!opts.baseElementSpec &&
+      opts.registry?.hasPureStaticRegistryComponent(editor.kit)) ||
     opts.registry?.hasDynamicDomSpecRegistryComponent(editor.kit) ||
+    opts.hasRenderVoid ||
     opts.hasRenderPlaceholder ||
     opts.hasUnknownRenderer ||
     opts.decoratedBlockIndices.size ||

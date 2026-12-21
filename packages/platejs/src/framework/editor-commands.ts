@@ -20,7 +20,8 @@ export function dispatchTransactionCommand(
       : isPlainRecord(cmd)
         ? (cmd.key ?? cmd.name)
         : undefined;
-  if (typeof cmdName !== 'string' || !cmdName) return false;
+  if (typeof cmdName !== 'string') return false;
+  if (!cmdName) return false;
 
   const pluginsOrdered = editor.kit?.pluginsOrdered ?? [];
   for (const entry of pluginsOrdered) {
@@ -43,15 +44,10 @@ export function dispatchTransactionCommand(
 
   const input = (rawInput ?? {}) as Readonly<Record<string, unknown>>;
   switch (cmdName) {
-    case 'addMark':
-    case 'toggleMark':
-    case 'removeMark': {
-      const { key } = input;
-      if (typeof key !== 'string' || !key) return false;
-      if (cmdName === 'removeMark') tx.marks.remove(key);
-      else if (cmdName === 'toggleMark') {
-        tx.marks.toggle(key, input.value ?? true);
-      } else tx.marks.add(key, input.value ?? true);
+    case 'addMark': {
+      const key = typeof input.key === 'string' ? input.key : null;
+      if (!key) return false;
+      tx.marks.add(key, input.value ?? true);
       return true;
     }
     case 'insertBreak':
@@ -91,6 +87,12 @@ export function dispatchTransactionCommand(
       else tx.text.insert(text, opts);
       return true;
     }
+    case 'removeMark': {
+      const key = typeof input.key === 'string' ? input.key : null;
+      if (!key) return false;
+      tx.marks.remove(key);
+      return true;
+    }
     case 'replaceSlice': {
       const replace = (value: unknown) => {
         if (
@@ -108,6 +110,12 @@ export function dispatchTransactionCommand(
       return runtime
         ? runtime.runWithCommandMiddleware(cmdName, input, replace, editor)
         : replace(input);
+    }
+    case 'toggleMark': {
+      const key = typeof input.key === 'string' ? input.key : null;
+      if (!key) return false;
+      tx.marks.toggle(key, input.value ?? true);
+      return true;
     }
     default: {
       const runtime = getEditorPluginRuntime(editor);

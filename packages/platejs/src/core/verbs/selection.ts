@@ -54,31 +54,73 @@ export function isNonEditableElement(draft: TxDraft, type: string) {
 }
 
 export const getSelectionRoot = (
-  _draft: TxDraft,
+  draft: TxDraft,
   sel: Selection | null
-): string | undefined =>
-  !sel || sel.kind === 'record'
-    ? undefined
-    : normalizeRoot(
-        sel.kind === 'text' ? resolveSelectionRoot(sel) : explicitRootOf(sel)
-      );
-
-const getSelectionMember = (sel: Selection | null): number | null => {
-  if (!sel || sel.kind === 'record') return null;
-  if (sel.kind === 'grid') return sel.tablePath[0] ?? null;
-  if (sel.kind === 'node') {
-    const s = sel.paths[0]?.[0];
-    return s !== undefined && sel.paths.every((p) => p[0] === s) ? s : null;
+): string | undefined => {
+  if (!sel || sel.kind === 'record') return undefined;
+  const explicit = explicitRootOf(sel);
+  if (explicit !== undefined) return normalizeRoot(explicit);
+  if (sel.kind === 'text') {
+    return normalizeRoot(resolveSelectionRoot(sel));
   }
-  if (sel.kind === 'multi-range') {
-    const s = sel.ranges[0]?.anchor.path[0];
-    return s !== undefined &&
-      sel.ranges.every((r) => r.anchor.path[0] === s && r.focus.path[0] === s)
-      ? s
+  return undefined;
+};
+
+const getSelectionMember = (
+  draft: TxDraft,
+  sel: Selection | null
+): number | null => {
+  if (!sel) return null;
+  if (sel.kind === 'node') {
+    const slot = sel.paths[0]?.[0];
+    return slot !== undefined && sel.paths.every((p) => p[0] === slot)
+      ? slot
       : null;
   }
-  const s = sel.anchor.path[0];
-  return s !== undefined && s === sel.focus.path[0] ? s : null;
+  if (sel.kind === 'grid') {
+    return sel.tablePath[0] ?? null;
+  }
+  if (sel.kind === 'multi-range') {
+    const slot = sel.ranges[0]?.anchor.path[0];
+    return slot !== undefined &&
+      sel.ranges.every(
+        (r) => r.anchor.path[0] === slot && r.focus.path[0] === slot
+      )
+      ? slot
+      : null;
+  }
+  if (sel.kind === 'record') return null;
+  const anchorSlot = sel.anchor.path[0];
+  const focusSlot = sel.focus.path[0];
+  return anchorSlot !== undefined && anchorSlot === focusSlot
+    ? anchorSlot
+    : null;
+};
+
+const clampRangeToSetMember = (
+  draft: TxDraft,
+  rootName: string,
+  anchor: Point,
+  focus: Point,
+  slot: number
+): { readonly anchor: Point; readonly focus: Point } | null => {
+  const start = findEdgeTextPoint(draft, [slot], false, rootName);
+  const end = findEdgeTextPoint(draft, [slot], true, rootName);
+  if (!start || !end) return null;
+  const clampPoint = (pt: Point): Point => {
+    const at = pt.path[0] ?? slot;
+    if (at === slot) return pt;
+    const edge = at < slot ? start : end;
+    return {
+      offset: edge.offset,
+      path: edge.path,
+      ...optRoot(pt.root),
+    };
+  };
+  return {
+    anchor: clampPoint(anchor),
+    focus: clampPoint(focus),
+  };
 };
 
 const settleSetRootSelection = (
@@ -86,20 +128,22 @@ const settleSetRootSelection = (
   next: Selection | null,
   prev: Selection | null
 ): Selection | null => {
-  if (!next || next.kind === 'record' || next.kind === 'grid') return next;
+  if (!next || next.kind === 'record') return next;
   const nextRoot = getSelectionRoot(draft, next);
   if (!nextRoot || !isSetContentRoot(draft, nextRoot)) return next;
   const prevMember =
     getSelectionRoot(draft, prev) === nextRoot
-      ? getSelectionMember(prev)
+      ? getSelectionMember(draft, prev)
       : null;
 
   if (next.kind === 'node') {
-    if (!next.paths.length || next.paths.every((p) => p.length === 1)) {
+    if (next.paths.length === 0 || next.paths.every((p) => p.length === 1)) {
       return next;
     }
     const slots = new Set(
-      next.paths.map((p) => p[0]).filter((s): s is number => s !== undefined)
+      next.paths
+        .map((p) => p[0])
+        .filter((slot): slot is number => slot !== undefined)
     );
     if (slots.size <= 1) return next;
     const keep =
@@ -107,12 +151,15 @@ const settleSetRootSelection = (
         ? prevMember
         : (next.anchorPath?.[0] ?? next.paths[0][0]);
     const paths = next.paths.filter((p) => p[0] === keep);
-    if (!paths.length) return prev;
+    if (paths.length === 0) return prev;
     return {
       ...next,
-      anchorPath: next.anchorPath?.[0] === keep ? next.anchorPath : paths[0],
+      anchorPath:
+        next.anchorPath && next.anchorPath[0] === keep
+          ? next.anchorPath
+          : paths[0],
       focusPath:
-        next.focusPath?.[0] === keep
+        next.focusPath && next.focusPath[0] === keep
           ? next.focusPath
           : (paths.at(-1) ?? paths[0]),
       mode: paths.length === 1 ? next.mode : 'block',
@@ -120,40 +167,49 @@ const settleSetRootSelection = (
     };
   }
 
+  if (next.kind === 'grid') return next;
   const primary = next.kind === 'multi-range' ? next.ranges[0] : next;
   if (!primary) return next;
-  const [aSlot, fSlot] = [primary.anchor.path[0], primary.focus.path[0]];
+  const anchorSlot = primary.anchor.path[0];
+  const focusSlot = primary.focus.path[0];
   if (
     next.kind === 'text' &&
-    (aSlot === undefined || fSlot === undefined || aSlot === fSlot)
+    (anchorSlot === undefined ||
+      focusSlot === undefined ||
+      anchorSlot === focusSlot)
   ) {
     return next;
   }
   const keep =
     prevMember !== null &&
-    aSlot !== undefined &&
-    fSlot !== undefined &&
-    prevMember >= Math.min(aSlot, fSlot) &&
-    prevMember <= Math.max(aSlot, fSlot)
+    anchorSlot !== undefined &&
+    focusSlot !== undefined &&
+    prevMember >= Math.min(anchorSlot, focusSlot) &&
+    prevMember <= Math.max(anchorSlot, focusSlot)
       ? prevMember
-      : (aSlot ?? 0);
-  const start = findEdgeTextPoint(draft, [keep], false, nextRoot);
-  const end = start && findEdgeTextPoint(draft, [keep], true, nextRoot);
-  if (start && end) {
-    const clampPt = (pt: Point): Point => {
-      const at = pt.path[0] ?? keep;
-      if (at === keep) return pt;
-      const edge = at < keep ? start : end;
-      return { offset: edge.offset, path: edge.path, ...optRoot(pt.root) };
-    };
-    const clampR = (r: { readonly anchor: Point; readonly focus: Point }) => ({
-      anchor: clampPt(r.anchor),
-      focus: clampPt(r.focus),
-    });
-    if (next.kind === 'multi-range') {
-      const ranges = next.ranges.map(clampR);
-      if (ranges.length) return { ...next, ranges };
-    } else return { ...next, ...clampR(next) };
+      : (anchorSlot ?? 0);
+  if (next.kind === 'multi-range') {
+    const ranges = [];
+    for (const range of next.ranges) {
+      const clamped = clampRangeToSetMember(
+        draft,
+        nextRoot,
+        range.anchor,
+        range.focus,
+        keep
+      );
+      if (clamped) ranges.push(clamped);
+    }
+    if (ranges.length) return { ...next, ranges };
+  } else {
+    const clamped = clampRangeToSetMember(
+      draft,
+      nextRoot,
+      next.anchor,
+      next.focus,
+      keep
+    );
+    if (clamped) return { ...next, ...clamped };
   }
   return {
     anchorPath: [keep],

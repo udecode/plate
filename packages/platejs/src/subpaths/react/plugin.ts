@@ -26,7 +26,6 @@ import type {
   RenderNodeWrapperDescriptor,
   WrapRootProps,
 } from './elements';
-import { ScopedEditorRoot } from './provider';
 import type { Editor, NodeComponent } from './types';
 
 /** Encode, decode, and match callbacks for serializing a React plugin in external formats. */
@@ -37,49 +36,18 @@ export interface PluginCodecSpec {
   readonly [key: string]: unknown;
 }
 
-type ReactPluginCorrectFn = (ctx: {
-  readonly editor: Editor;
-  readonly entry: readonly [any, Path];
-  readonly node: any;
-  readonly path: Path;
-  readonly tx: import('../../core').Transaction;
-}) => void;
-
-type ReactPluginAroundHook = (
-  ctx: Record<string, unknown>,
-  hooks: {
-    readonly around: (
-      cmd: any,
-      fn: (c: {
-        readonly editor: Editor;
-        readonly next: (...args: any[]) => any;
-        readonly state: any;
-        readonly tx: import('../../core').Transaction;
-        readonly [key: string]: unknown;
-      }) => any
-    ) => void;
-    readonly [key: string]: unknown;
-  }
-) => any;
-
 /** Normalization or event rule entry configured on a React plugin. */
 export interface ReactPluginRuleEntry {
-  readonly correct?: ReactPluginCorrectFn;
+  readonly correct?: (ctx: {
+    readonly editor: Editor;
+    readonly entry: readonly [any, Path];
+    readonly node: any;
+    readonly path: Path;
+    readonly tx: import('../../core').Transaction;
+  }) => void;
   readonly event?: string;
   readonly [key: string]: unknown;
 }
-
-type ReactPluginBaseCtx<TState extends object> = {
-  readonly api: any;
-  readonly editor: Editor;
-  readonly options: any;
-  readonly plugin: any;
-  readonly slots: any;
-  readonly state: any;
-  readonly store: import('../../core').StateStore<TState>;
-  readonly update: any;
-  readonly viewStore: any;
-};
 
 /** Configuration and extension options accepted by React plugins and definePlugin. */
 export interface ReactPluginConfigOptions<
@@ -89,48 +57,71 @@ export interface ReactPluginConfigOptions<
   'api' | 'commands' | 'initialState' | 'shortcuts' | 'slots'
 > {
   readonly aboveNodes?: (ctx: Record<string, unknown>) => any;
-  readonly api?: (ctx: ReactPluginBaseCtx<TState>) => Record<string, unknown>;
+  readonly api?: (ctx: {
+    readonly api: any;
+    readonly editor: Editor;
+    readonly options: any;
+    readonly plugin: any;
+    readonly slots: any;
+    readonly state: any;
+    readonly store: import('../../core').StateStore<TState>;
+    readonly update: any;
+    readonly viewStore: any;
+  }) => Record<string, unknown>;
   readonly belowNodes?: (ctx: Record<string, unknown>) => any;
-  readonly commands?: (
-    ctx: ReactPluginBaseCtx<TState> & {
-      readonly around: (
-        cmd: any,
-        fn: (c: {
-          readonly editor: Editor;
-          readonly input: any;
-          readonly next: ((...args: any[]) => any) & {
-            readonly after: (...args: any[]) => any;
+  readonly commands?: (ctx: {
+    readonly api: any;
+    readonly around: (
+      cmd: any,
+      fn: (c: {
+        readonly editor: Editor;
+        readonly input: any;
+        readonly next: ((...args: any[]) => any) & {
+          readonly after: (...args: any[]) => any;
+          readonly [key: string]: unknown;
+        };
+        readonly state: {
+          readonly marks: () => Readonly<Record<string, unknown>> | null;
+          readonly nodes: import('../../core').ReadNodesHelper & {
+            readonly block: (
+              opts?: any
+            ) => readonly [ElementNode, Path] | undefined;
+          };
+          readonly selection: any;
+          readonly text: {
+            readonly string: (at?: any, root?: string) => string;
             readonly [key: string]: unknown;
           };
-          readonly state: {
-            readonly marks: () => Readonly<Record<string, unknown>> | null;
-            readonly nodes: import('../../core').ReadNodesHelper & {
-              readonly block: (
-                opts?: any
-              ) => readonly [ElementNode, Path] | undefined;
-            };
-            readonly selection: any;
-            readonly text: {
-              readonly string: (at?: any, root?: string) => string;
-              readonly [key: string]: unknown;
-            };
-            readonly transaction: ((
+          readonly transaction: ((
+            fn: (tx: import('../../core').Transaction) => void
+          ) => any) & {
+            readonly extend: (
+              base: any,
               fn: (tx: import('../../core').Transaction) => void
-            ) => any) & {
-              readonly extend: (
-                base: any,
-                fn: (tx: import('../../core').Transaction) => void
-              ) => any;
-              readonly [key: string]: unknown;
-            };
+            ) => any;
+            readonly [key: string]: unknown;
           };
-          readonly tx: import('../../core').Transaction;
-        }) => any
-      ) => any;
-    }
-  ) => Record<string, unknown> | readonly any[];
+        };
+        readonly tx: import('../../core').Transaction;
+      }) => any
+    ) => any;
+    readonly editor: Editor;
+    readonly options: any;
+    readonly plugin: any;
+    readonly slots: any;
+    readonly state: any;
+    readonly store: import('../../core').StateStore<TState>;
+    readonly update: any;
+    readonly viewStore: any;
+  }) => Record<string, unknown> | readonly any[];
   readonly component?: NodeComponent | string;
-  readonly correct?: ReactPluginCorrectFn;
+  readonly correct?: (ctx: {
+    readonly editor: Editor;
+    readonly entry: readonly [any, Path];
+    readonly node: any;
+    readonly path: Path;
+    readonly tx: import('../../core').Transaction;
+  }) => void;
   readonly corrections?: readonly ReactPluginRuleEntry[];
   readonly decode?: (ctx: any) => any;
   readonly decorate?:
@@ -161,8 +152,38 @@ export interface ReactPluginConfigOptions<
   }) => any;
   readonly initialState?: Partial<TState> | (() => TState);
   readonly initialViewState?: (() => any) | Record<string, unknown>;
-  readonly intercept?: ReactPluginAroundHook;
-  readonly middleware?: ReactPluginAroundHook;
+  readonly intercept?: (
+    ctx: Record<string, unknown>,
+    hooks: {
+      readonly around: (
+        cmd: any,
+        fn: (c: {
+          readonly editor: Editor;
+          readonly next: (...args: any[]) => any;
+          readonly state: any;
+          readonly tx: import('../../core').Transaction;
+          readonly [key: string]: unknown;
+        }) => any
+      ) => void;
+      readonly [key: string]: unknown;
+    }
+  ) => any;
+  readonly middleware?: (
+    ctx: Record<string, unknown>,
+    hooks: {
+      readonly around: (
+        cmd: any,
+        fn: (c: {
+          readonly editor: Editor;
+          readonly next: (...args: any[]) => any;
+          readonly state: any;
+          readonly tx: import('../../core').Transaction;
+          readonly [key: string]: unknown;
+        }) => any
+      ) => void;
+      readonly [key: string]: unknown;
+    }
+  ) => any;
   readonly node?: Record<string, unknown>;
   readonly on?: {
     readonly commit?: (ctx: { editor: Editor; commit: Commit }) => unknown;
@@ -471,7 +492,6 @@ export function toReactPlugin(
   options?: any
 ): any {
   const runtime: ContentRuntime = {
-    Root: ScopedEditorRoot,
     registry: registryWidgetAdapter(),
     pointer: bindContentPointer,
   };
@@ -480,16 +500,6 @@ export function toReactPlugin(
     if (!configuredRuntimes.has(base)) configuredRuntimes.set(base, runtime);
     return base;
   }
-  return wrapReactHandle(base, runtime, options);
-}
-
-/** A non-rendering plugin can expose React configuration without a widget adapter. */
-export function wrapReactHandle<T extends AnyPluginHandle>(
-  base: T,
-  runtime?: ContentRuntime,
-  options?: any
-): ReactPluginHandle<T> {
-  const capabilities = runtime ? { [CONTENT_RUNTIME]: runtime } : {};
   const wrap = (inner: AnyPluginHandle, component?: unknown): any => {
     const configure = (next: any) =>
       Object.freeze({
@@ -500,13 +510,13 @@ export function wrapReactHandle<T extends AnyPluginHandle>(
               ? (ctx: any) => ({ component, ...next(ctx) })
               : { component, ...next }
         ),
-        ...capabilities,
+        [CONTENT_RUNTIME]: runtime,
         base: inner,
       });
     return Object.freeze({
       ...inner,
       ...(component !== undefined ? configure({}) : {}),
-      ...capabilities,
+      [CONTENT_RUNTIME]: runtime,
       base: inner,
       configure,
       dependencies: inner.spec.dependencies ?? [],

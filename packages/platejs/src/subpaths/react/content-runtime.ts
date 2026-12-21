@@ -1,16 +1,10 @@
 import type { CompiledKit } from '../../core';
 
-type RootProvider = typeof import('./provider').ScopedEditorRoot;
-
-/** React editors support scoped views even with an empty plugin list. */
-export const editorProviders = new WeakMap<object, RootProvider>();
-
 export const CONTENT_RUNTIME = Symbol('react.content');
 // The kit matches frozen configured inputs by identity.
 export const configuredRuntimes = new WeakMap<object, ContentRuntime>();
 
 export interface ContentRuntime {
-  readonly Root: RootProvider;
   readonly registry: import('../../react').PlateViewStage;
   readonly pointer: typeof import('./content-pointer').bindContentPointer;
 }

@@ -15,13 +15,13 @@ import {
   authored,
 } from 'platejs/authored';
 import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
-import type { DOMSpec } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
   registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
+  type RenderLeafProps,
   type RenderVoidProps,
   useCreateEditor,
   useEditor,
@@ -29,7 +29,7 @@ import {
   useEditorSelector,
   useElementSelected,
 } from 'platejs/react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -210,7 +210,7 @@ const kindsOf = (node: object) =>
     )
   );
 
-const ReviewVoid = ({ attributes, element }: RenderVoidProps) => {
+const ReviewVoid = ({ element }: RenderVoidProps) => {
   const selected = useElementSelected();
   const kinds = kindsOf(element);
   const marks = cn(
@@ -218,35 +218,32 @@ const ReviewVoid = ({ attributes, element }: RenderVoidProps) => {
     kinds.has('delete') && 'bg-red-50 text-red-700 line-through'
   );
   return element.type === 'mention' ? (
-    <span {...attributes}>
-      <span
-        className={cn(
-          'rounded bg-blue-100 px-1 text-gray-900',
-          marks,
-          'data-[selected=true]:bg-blue-300'
-        )}
-        data-authored-atomic="mention"
-        data-selected={selected}
-      >
-        @{String(element.label)}
-      </span>
+    <span
+      className={cn(
+        'rounded bg-blue-100 px-1 text-gray-900',
+        marks,
+        'data-[selected=true]:bg-blue-300'
+      )}
+      data-authored-atomic="mention"
+      data-selected={selected}
+    >
+      @{String(element.label)}
     </span>
   ) : (
-    <div {...attributes}>
-      <div
-        className={cn(
-          'my-2 rounded border bg-gray-100 p-3 text-gray-900',
-          marks,
-          'data-[selected=true]:bg-blue-300'
-        )}
-        data-authored-atomic="media"
-        data-selected={selected}
-      >
-        {String(element.label)}
-      </div>
+    <div
+      className={cn(
+        'my-2 rounded border bg-gray-100 p-3 text-gray-900',
+        marks,
+        'data-[selected=true]:bg-blue-300'
+      )}
+      data-authored-atomic="media"
+      data-selected={selected}
+    >
+      {String(element.label)}
     </div>
   );
 };
+const renderVoid = (props: RenderVoidProps) => <ReviewVoid {...props} />;
 
 const splitJoinMark = (element: object) => {
   const kinds = kindsOf(element);
@@ -260,51 +257,103 @@ const splitJoinMark = (element: object) => {
   );
 };
 
-const reviewDOM: DOMSpec = {
-  leaf: (marks) => {
-    const kinds = kindsOf(marks);
-    return {
-      className: cn(
+const ReviewLeaf = ({ attributes, children, leaf }: RenderLeafProps) => {
+  const kinds = kindsOf(leaf);
+  return (
+    <span
+      {...attributes}
+      className={cn(
         kinds.has('insert') &&
           'bg-emerald-100 text-emerald-800 underline dark:bg-emerald-950 dark:text-emerald-200',
         kinds.has('delete') &&
           'bg-red-50 text-red-700 line-through dark:bg-red-950 dark:text-red-300',
         kinds.has('format') &&
           'bg-amber-100 text-gray-900 dark:bg-amber-950 dark:text-amber-100'
-      ),
+      )}
+    >
+      {children}
+    </span>
+  );
+};
+const renderLeaf = (props: RenderLeafProps) => <ReviewLeaf {...props} />;
+
+const reviewBlock = ({ element }: Pick<RenderElementProps, 'element'>) => {
+  if (element.type === 'quote') {
+    return {
+      tag: 'blockquote',
+      className: cn('my-2 border-l-2 pl-3', splitJoinMark(element)),
     };
-  },
-  element: (element) => {
-    if (element.type === 'link') {
-      return {
-        tag: 'a',
-        className: 'text-blue-600 underline',
-        attrs: { href: String(element.url) },
-      };
-    }
-    if (element.type === 'quote') {
-      return {
-        tag: 'blockquote',
-        className: cn('my-2 border-l-2 pl-3', splitJoinMark(element)),
-      };
-    }
-    return element.type === 'paragraph'
-      ? { tag: 'div', className: splitJoinMark(element) }
-      : null;
-  },
+  }
+  return element.type === 'paragraph'
+    ? { tag: 'div', className: splitJoinMark(element) }
+    : null;
 };
 
-const ReviewTable = ({ attributes, children }: RenderElementProps) => (
-  <table {...attributes} className="w-full border-collapse">
-    <tbody>{children}</tbody>
-  </table>
-);
-
-const ReviewCell = ({ attributes, children }: RenderElementProps) => (
-  <td {...attributes} className="border p-2 align-top">
-    {children}
-  </td>
-);
+const ReviewElement = ({
+  external,
+  label,
+  props: { attributes, element, slots },
+}: {
+  external?: 'codemirror' | 'textarea';
+  label: string;
+  props: RenderElementProps;
+}) => {
+  switch (element.type) {
+    case 'code': {
+      return (
+        <div {...attributes} className={splitJoinMark(element)}>
+          {external
+            ? external === 'codemirror'
+              ? slots.externalText({
+                  adapter: codeMirrorAdapter,
+                  ariaLabel: `${label} code`,
+                  config: {},
+                })
+              : slots.externalText({
+                  adapter: textareaAdapter,
+                  ariaLabel: `${label} text`,
+                })
+            : slots.children()}
+        </div>
+      );
+    }
+    case 'link': {
+      return (
+        <a
+          {...attributes}
+          className="text-blue-600 underline"
+          href={String(element.url)}
+        >
+          {slots.children()}
+        </a>
+      );
+    }
+    case 'table': {
+      return (
+        <table {...attributes} className="w-full border-collapse">
+          <tbody>{slots.children()}</tbody>
+        </table>
+      );
+    }
+    case 'table-row': {
+      return <tr {...attributes}>{slots.children()}</tr>;
+    }
+    case 'table-cell': {
+      return (
+        <td {...attributes} className="border p-2 align-top">
+          {slots.children()}
+        </td>
+      );
+    }
+    default: {
+      return (
+        <div {...attributes} className={splitJoinMark(element)}>
+          {slots.children()}
+        </div>
+      );
+    }
+  }
+};
 
 const ReviewEditable = ({
   external,
@@ -313,23 +362,14 @@ const ReviewEditable = ({
   external?: 'codemirror' | 'textarea';
   label: string;
 }) => {
-  const Code = useCallback(
-    ({ attributes, element, slots }: RenderElementProps) => (
-      <div {...attributes} className={splitJoinMark(element)}>
-        {external
-          ? external === 'codemirror'
-            ? slots.externalText({
-                adapter: codeMirrorAdapter,
-                ariaLabel: `${label} code`,
-                config: {},
-              })
-            : slots.externalText({
-                adapter: textareaAdapter,
-                ariaLabel: `${label} text`,
-              })
-          : slots.children()}
-      </div>
-    ),
+  const renderElement = useMemo(
+    () =>
+      Object.assign(
+        (props: RenderElementProps) => (
+          <ReviewElement external={external} label={label} props={props} />
+        ),
+        { domSpec: reviewBlock }
+      ),
     [external, label]
   );
 
@@ -337,17 +377,8 @@ const ReviewEditable = ({
     <EditorContent
       aria-label={label}
       className="min-h-44 rounded-lg border p-4 outline-none focus:ring-2 focus:ring-blue-500/30"
-      domSpec={reviewDOM}
       stages={[
-        registryWidgetAdapter({
-          components: {
-            code: Code,
-            media: ReviewVoid,
-            mention: ReviewVoid,
-            table: ReviewTable,
-            'table-cell': ReviewCell,
-          },
-        }),
+        registryWidgetAdapter({ renderElement, renderLeaf, renderVoid }),
       ]}
     />
   );

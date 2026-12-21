@@ -73,7 +73,7 @@ export function isSelectionInTargetRoot(
   return Boolean(
     sel &&
     sel.kind !== 'record' &&
-    normalizeRoot(sel.root ?? undefined) === normalizeRoot(root)
+    normalizeRoot(sel.root) === normalizeRoot(root)
   );
 }
 

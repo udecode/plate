@@ -416,7 +416,7 @@ export const SHAPES_EDITABLE = `[data-editor-content-root-slot="${BOARD_SHAPES_S
 // Prepending a private layer keeps both rules below every host CSS layer and
 // unlayered stylesheet, and keeps them paired so a strict style-src-elem CSP
 // that blocks the sheet still leaves visible shapes and handles clickable.
-const SHAPE_POINTER_EVENTS_RULE = `@layer board-shapes { :where([data-editor-content-root-slot="${BOARD_SHAPES_SLOT}"] > [data-editor="true"] > div) { pointer-events: none; } :where([data-board-shape]) { pointer-events: auto; } :where([data-board-fill-host="true"]) { height: 100%; } }`;
+const SHAPE_POINTER_EVENTS_RULE = `@layer board-shapes { :where([data-editor-content-root-slot="${BOARD_SHAPES_SLOT}"] > [data-editor="true"] > div) { pointer-events: none; } :where([data-board-shape]) { pointer-events: auto; } :where([data-editor-widget="element"]:has(> [data-widget-portal="true"] > [data-board-fill="true"]), [data-widget-portal="true"]:has(> [data-board-fill="true"])) { height: 100%; } }`;
 
 const mountedPointerStyles = new WeakMap<
   Document | ShadowRoot,

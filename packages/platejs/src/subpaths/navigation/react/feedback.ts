@@ -12,7 +12,6 @@ import {
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../../../core/edit-only';
 import type { MountedEditorHandle } from '../../../dom';
-import { renderDecoratedLeaf } from '../../../dom/mount-decorators';
 import { viewRangeDecorations } from '../../../react/plate-view-shared';
 import { compareAnchorPoints } from '../../anchors/react/tracking';
 import {
@@ -22,7 +21,7 @@ import {
   NAV_RESERVED_ATTRS,
   applyViewAttributes,
 } from '../../react/attributes';
-import { wrapReactHandle } from '../../react/plugin';
+import { toReactPlugin } from '../../react/plugin';
 
 type NavigationRootFeedback = {
   clearRange?: () => void;
@@ -198,7 +197,7 @@ const NAV_FEEDBACK_PORT = createPortToken<{
 /** React plugin highlighting navigated targets with a temporary visual flash. */
 export const NavigationFeedbackPlugin =
   /*#__PURE__*/
-  wrapReactHandle(
+  toReactPlugin(
     /*#__PURE__*/
     defineCorePlugin({
       api: ({ editor, state }) => ({
@@ -342,36 +341,30 @@ export const NavigationFeedbackPlugin =
             const attrs = Object.fromEntries(
               [...marker.attributes].map(({ name, value }) => [name, value])
             );
-            viewRangeDecorations.set(
-              owner,
-              Object.assign(
-                (leaf: import('../../../core').TextNode, path: Path) => {
-                  const range = rangeAnchor.resolve();
-                  if (!range) return [];
-                  const { anchor, focus } = range;
-                  const [start, end] =
-                    compareAnchorPoints(anchor, focus) < 0
-                      ? [anchor, focus]
-                      : [focus, anchor];
-                  if (
-                    pathCompare(path, start.path) < 0 ||
-                    pathCompare(path, end.path) > 0
-                  ) {
-                    return [];
-                  }
-                  const anchorOffset = pathEquals(path, start.path)
-                    ? start.offset
-                    : 0;
-                  const focusOffset = pathEquals(path, end.path)
-                    ? end.offset
-                    : leaf.text.length;
-                  return anchorOffset < focusOffset
-                    ? [{ anchorOffset, focusOffset, attrs }]
-                    : [];
-                },
-                { render: renderDecoratedLeaf }
-              )
-            );
+            viewRangeDecorations.set(owner, (leaf, path) => {
+              const range = rangeAnchor.resolve();
+              if (!range) return [];
+              const { anchor, focus } = range;
+              const [start, end] =
+                compareAnchorPoints(anchor, focus) < 0
+                  ? [anchor, focus]
+                  : [focus, anchor];
+              if (
+                pathCompare(path, start.path) < 0 ||
+                pathCompare(path, end.path) > 0
+              ) {
+                return [];
+              }
+              const anchorOffset = pathEquals(path, start.path)
+                ? start.offset
+                : 0;
+              const focusOffset = pathEquals(path, end.path)
+                ? end.offset
+                : leaf.text.length;
+              return anchorOffset < focusOffset
+                ? [{ anchorOffset, focusOffset, attrs }]
+                : [];
+            });
             handle.flush();
             const unsub = onlyEditable
               ? EDITOR_INTERNALS.get(editor)?.subscribeViewState?.(() => {

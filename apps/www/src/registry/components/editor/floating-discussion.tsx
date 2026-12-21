@@ -38,7 +38,6 @@ import {
 import {
   buildDiscussionMarginStyle,
   buildDiscussionPendingStyle,
-  syncDiscussionHostAttr,
   DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH,
   DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH,
   isDiscussionMarginVariantEligible,
@@ -755,16 +754,6 @@ function FloatingColumn({
     setActiveSuggestionId?.(item.id);
   };
 
-  React.useLayoutEffect(
-    () =>
-      syncDiscussionHostAttr(
-        editableRef.current,
-        'data-floating-discussion-pending-active',
-        hasPending
-      ),
-    [editableRef, hasPending]
-  );
-
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Keyboard shortcut container: Escape dismisses the active discussion card from any control inside the margin column.
     <div
@@ -897,24 +886,24 @@ function SuggestionFloatingColumn(
 // While the column shows every card, the block buttons that open the popover
 // would only duplicate it.
 const HIDE_BLOCK_TRIGGERS =
-  '[data-floating-discussion-active="true"] [data-discussion-block-trigger] { display: none; }';
+  '*:has(> [data-floating-discussion]) [data-discussion-block-trigger] { display: none; }';
 
 const PENDING_HIGHLIGHT_STYLE = buildDiscussionPendingStyle(
-  'data-floating-discussion-pending-active',
+  '[data-floating-discussion][data-floating-discussion-pending="true"]',
   '[data-floating-discussion]'
 );
 
 // Room for the text column beside a 284px card column, with the text column
 // centered when the page is wide enough. The page title follows the text.
 const RESERVE_MARGIN = buildDiscussionMarginStyle(
-  'data-floating-discussion-margin-active',
+  '[data-floating-discussion-margin="true"]',
   '[data-floating-discussion]'
 );
 
 // Narrows the paged shell from the right so the sheet and its page surfaces
 // center together in the space left of the card column.
 const reservePagedMarginRule = (px: number) =>
-  `[data-floating-discussion-paged-active="true"] [data-editor-pagination-shell="true"][data-editor-paged="true"]:not([data-floating-discussion] *) { width: calc(100% - ${px}px) !important; }`;
+  `*:has(> [data-floating-discussion-paged-margin]) [data-editor-pagination-shell="true"][data-editor-paged="true"]:not([data-floating-discussion] *) { width: calc(100% - ${px}px) !important; }`;
 
 /**
  * Right-margin floating discussion column: cards beside the editable when the
@@ -946,29 +935,6 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   const PopoverDiscussion = DiscussionSlots.afterEditable;
   const layoutSettled = reservationSettled && columnSettled;
   const showColumn = !commentsPanel.open && column !== null;
-
-  React.useLayoutEffect(() => {
-    const cleanups = [
-      syncDiscussionHostAttr(
-        editableRef.current,
-        'data-floating-discussion-margin-active',
-        reserveMargin
-      ),
-      syncDiscussionHostAttr(
-        editableRef.current,
-        'data-floating-discussion-paged-active',
-        reservePagedPx > 0
-      ),
-      syncDiscussionHostAttr(
-        editableRef.current,
-        'data-floating-discussion-active',
-        Boolean(layoutSettled && showColumn)
-      ),
-    ];
-    return () => {
-      for (const cleanup of cleanups) cleanup();
-    };
-  }, [editableRef, layoutSettled, reserveMargin, reservePagedPx, showColumn]);
 
   return (
     <PendingCommentFocusGuardProvider editableRef={editableRef}>

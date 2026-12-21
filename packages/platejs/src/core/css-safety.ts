@@ -1,5 +1,3 @@
-import { isSafeObjectKey } from './clone';
-
 const STANDARD_PROPERTY_RE = /^-?[a-z][a-z0-9-]*$/;
 const CSS_ESCAPE_RE = /\\(?:([\da-f]{1,6})[\t\n\f\r ]?|([^\n\f\r\da-f]))/giu;
 const CSS_UNSAFE_FUNCTION_RE =
@@ -7,6 +5,11 @@ const CSS_UNSAFE_FUNCTION_RE =
 const CSS_UNSAFE_UNQUOTED_PUNCT_RE = /[;:{}]|\/\*|\*\//;
 const CSS_UNSAFE_ATTR_UNQUOTED_PUNCT_RE = /[{}]|\/\*|\*\//;
 const CSS_UNSAFE_IMPORTANT_RE = /!\s*important\b/iu;
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const isSafeObjectKey = (key: string): boolean =>
+  key.length > 0 && !FORBIDDEN_KEYS.has(key);
 
 const freezeSortedStringMap = (
   map: ReadonlyMap<string, string>

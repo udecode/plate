@@ -64,9 +64,7 @@ export function registerMountedView(entry: MountedViewEntry): () => void {
     };
     forget(currentSessionKey);
     if (initialSessionKey !== currentSessionKey) forget(initialSessionKey);
-    (globalThis as { [DROP_INDICATOR_BUS_SYMBOL]?: DropIndicatorBus })[
-      DROP_INDICATOR_BUS_SYMBOL
-    ]?.clear?.(entry.editable);
+    publishDropIndicator(entry.editable, null);
   };
 }
 
@@ -183,7 +181,6 @@ interface DropIndicatorBusEntry {
 }
 
 interface DropIndicatorBus {
-  clear?: (target: object) => void;
   readonly entries: WeakMap<object, DropIndicatorBusEntry>;
   readonly painted: Set<object>;
 }
@@ -193,7 +190,6 @@ function getDropIndicatorBus(): DropIndicatorBus {
     [DROP_INDICATOR_BUS_SYMBOL]?: DropIndicatorBus;
   };
   return (registry[DROP_INDICATOR_BUS_SYMBOL] ??= {
-    clear: (target) => publishDropIndicator(target, null),
     entries: new WeakMap(),
     painted: new Set(),
   });

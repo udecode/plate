@@ -40,11 +40,12 @@ import {
 } from './shortcut-compiler';
 import { isPlainRecord } from './step-validate';
 import {
+  compileTransferFormats,
   snapshotTransferFormats,
-  type compileTransferFormats,
   type PluginDataTransferFormatDeclaration,
 } from './transfer-formats';
 import type { Transaction } from './tx';
+import { isElementNode } from './types';
 import type { Commit, CommitDraft, CommitMeta, DocumentValue } from './types';
 
 export const updateLocators = new WeakMap<
@@ -242,16 +243,16 @@ function clearRecordActivations(rec: ActivationBucket): void {
 
 export function makePluginViewStoreAdapter(
   store: StateStore<Record<string, unknown>>
-): {
-  readonly get: (k?: string) => any;
-  readonly set: (
-    updater: ((current: any) => any) | Record<string, unknown> | string,
-    value?: any
-  ) => void;
-  readonly snapshot: StateStore<Record<string, unknown>>['snapshot'];
-  readonly subscribe: (l: () => void) => () => void;
-} {
-  return store;
+) {
+  return {
+    get: store.get as (k?: string) => any,
+    set: store.set as (
+      updater: ((current: any) => any) | Record<string, unknown> | string,
+      value?: any
+    ) => void,
+    snapshot: store.snapshot,
+    subscribe: store.subscribe as (l: () => void) => () => void,
+  };
 }
 
 const DEFAULT_PLUGIN_READS = {
@@ -434,12 +435,6 @@ export function getTransferFormats(editor: Editor) {
   );
 }
 
-type PluginViewResolution = {
-  readonly access: PluginHandleAccess<any, any, any, any>;
-  readonly readMeta: PluginReadMeta;
-  readonly viewStore: StateStore<Record<string, unknown>>;
-};
-
 interface PluginRuntime {
   readonly lifecycleErrorSink?: (error: unknown) => void;
   readonly extensionFormats: (handle: AnyPluginHandle) => readonly unknown[];
@@ -501,8 +496,16 @@ interface PluginRuntime {
     key: string,
     handle: AnyPluginHandle,
     wrapState: <T extends object>(store: StateStore<T>) => StateStore<T>,
-    onPartial?: (partial: PluginViewResolution) => void
-  ) => PluginViewResolution;
+    onPartial?: (partial: {
+      readonly access: PluginHandleAccess<any, any, any, any>;
+      readonly readMeta: PluginReadMeta;
+      readonly viewStore: StateStore<Record<string, unknown>>;
+    }) => void
+  ) => {
+    readonly access: PluginHandleAccess<any, any, any, any>;
+    readonly readMeta: PluginReadMeta;
+    readonly viewStore: StateStore<Record<string, unknown>>;
+  };
   readonly runWithCommandMiddleware: <T>(
     cmdName: string,
     initialInput: unknown,
@@ -1278,21 +1281,6 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     return result;
   };
 
-  const buildPluginSchemaObj = (
-    activeKit: CompiledKit,
-    activeHandle: AnyPluginHandle,
-    nodeType: string,
-    fallbackKey: string
-  ) =>
-    makePluginSchemaObj(
-      activeKit.schema.element(nodeType),
-      nodeType,
-      resolvePluginSchemaKey(
-        activeHandle.spec as unknown as Record<string, unknown>,
-        fallbackKey
-      )
-    );
-
   const evaluatePluginSpec = (
     activeHandle: AnyPluginHandle,
     key: string,
@@ -1301,7 +1289,11 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     viewStore: StateStore<Record<string, unknown>>,
     targetEditor: Editor,
     collectLifecycle: boolean,
-    onPartial?: (partial: PluginViewResolution) => void
+    onPartial?: (partial: {
+      readonly access: PluginHandleAccess<any, any, any, any>;
+      readonly readMeta: PluginReadMeta;
+      readonly viewStore: StateStore<Record<string, unknown>>;
+    }) => void
   ): PluginStaticBucket &
     Pick<PluginLifecycleRecord, 'access' | 'readMeta'> => {
     const activeKit = host.getActiveKit();
@@ -1367,11 +1359,13 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     const nodeType =
       activeKit.pluginsByKey.get(activeHandle.key)?.elementType ??
       activeHandle.key;
-    const pluginSchemaObj = buildPluginSchemaObj(
-      activeKit,
-      activeHandle,
+    const pluginSchemaObj = makePluginSchemaObj(
+      activeKit.schema.element(nodeType),
       nodeType,
-      activeHandle.key
+      resolvePluginSchemaKey(
+        activeHandle.spec as unknown as Record<string, unknown>,
+        activeHandle.key
+      )
     );
     const txForwarder = new Proxy({} as Transaction, {
       get(_target, prop) {
@@ -1553,6 +1547,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
           (layer.update as (c: Record<string, unknown>) => unknown)({
             ...fullCtx,
             tx: txForwarder,
+            ...(isBase ? {} : { view: viewStore, viewStore }),
           })
         );
       }
@@ -1643,21 +1638,136 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         throw new TypeError(`${command} matches both update and API commands`);
       }
     }
-    if (
-      (activeHandle.spec.node || activeKit.schema.element(nodeType)) &&
-      activeKit.surfaces.editor?.createDefaultNodeUpdates
-    ) {
-      attachUpdateResult(
-        activeKit.surfaces.editor.createDefaultNodeUpdates(
-          activeKit.schema,
-          nodeType,
-          txForwarder,
-          targetEditor,
-          mergedUpdates,
-          mergedCommands,
-          allowsGenericToggle(activeKit.schema, nodeType)
-        )
-      );
+    if (activeHandle.spec.node || activeKit.schema.element(nodeType)) {
+      const defaults: Record<string, unknown> = {};
+      const inline = activeKit.schema.isInline(nodeType);
+      type Landing = NonNullable<
+        Parameters<Transaction['blocks']['insert']>[1]
+      > & { at?: unknown };
+      const resolveTarget = (at: unknown) => {
+        if (isObj(at) && isString(at.id)) {
+          return targetEditor.read.nodes.byId(at.id);
+        }
+        if (Array.isArray(at)) return { path: at, root: undefined };
+        return null;
+      };
+      if (
+        !mergedUpdates.toggle &&
+        !mergedCommands.toggle &&
+        allowsGenericToggle(activeKit.schema, nodeType)
+      ) {
+        defaults.toggle = () => {
+          const sel = txForwarder.selection();
+          if (sel?.kind !== 'text') return false;
+          const path = sel.anchor.path.slice(0, -1);
+          const block = txForwarder.nodes.get(path, sel.root)?.[0];
+          if (!isElementNode(block)) return false;
+          const type = block.type === nodeType ? 'paragraph' : nodeType;
+          const patch: Record<string, unknown> = { type };
+          for (const propertyKey of Object.keys(block)) {
+            const property = activeKit.schema.property({
+              key: propertyKey,
+              placement: 'element',
+              type: block.type,
+            });
+            if (!property) continue;
+            const policy =
+              property.lifecycle?.typeChange ?? property.typeChange;
+            if (
+              policy === 'drop' ||
+              !activeKit.schema.property({
+                key: propertyKey,
+                placement: 'element',
+                type,
+              })
+            ) {
+              patch[propertyKey] = undefined;
+            }
+          }
+          txForwarder.setNodeProps(path, patch, sel.root);
+          for (const [i, child] of block.children.entries()) {
+            if (!('text' in child)) continue;
+            for (const mark of Object.keys(child)) {
+              if (
+                mark !== 'text' &&
+                activeKit.schema.property({ key: mark, placement: 'text' })
+                  ?.lifecycle?.typeChange === 'drop'
+              ) {
+                txForwarder.setLeafMarks(
+                  [...path, i],
+                  { [mark]: undefined },
+                  sel.root
+                );
+              }
+            }
+          }
+          return true;
+        };
+      }
+      if (!mergedUpdates.insert && !mergedCommands.insert) {
+        defaults.insert = (
+          props: Record<string, unknown> = {},
+          opts: Landing = {}
+        ) => {
+          if (opts.before !== undefined && opts.replaceEmpty !== undefined) {
+            throw new TypeError(
+              'replaceEmpty applies only to an after landing'
+            );
+          }
+          if (!inline && typeof mergedUpdates.upsert === 'function') {
+            return mergedUpdates.upsert(props, { ...opts, reuse: false });
+          }
+          const node = activeKit.schema.create(nodeType, props);
+          if (!inline) {
+            return (
+              txForwarder.blocks.insert(node, {
+                replaceEmpty: true,
+                ...opts,
+              }) !== false
+            );
+          }
+          const at = resolveTarget(opts.at);
+          if (opts.at !== undefined && !at) return false;
+          txForwarder.nodes.insert(node, {
+            ...opts,
+            at: at?.path,
+            root: at?.root ?? opts.root,
+          });
+          return true;
+        };
+      }
+      const matchingTarget = (target: unknown) => {
+        const at = resolveTarget(target);
+        return at &&
+          txForwarder.nodes.get(at.path, at.root)?.[0]?.type === nodeType
+          ? at
+          : null;
+      };
+      if (!mergedUpdates.set && !mergedCommands.set) {
+        defaults.set = (
+          props: Record<string, unknown>,
+          opts?: { at?: unknown }
+        ) => {
+          const at = matchingTarget(opts?.at);
+          if (!at) return false;
+          txForwarder.setNodeProps(at.path, props, at.root);
+          return true;
+        };
+      }
+      if (!mergedUpdates.remove && !mergedCommands.remove) {
+        defaults.remove = (opts?: { at?: unknown }) => {
+          const at = matchingTarget(opts?.at);
+          if (!at) return false;
+          txForwarder.removeNodes(
+            at.path.slice(0, -1),
+            at.path.at(-1) ?? 0,
+            1,
+            at.root
+          );
+          return true;
+        };
+      }
+      attachUpdateResult(defaults);
     }
     const wrappedByKey = new Map<string, readonly [unknown, unknown]>();
     const wrapMap = (target: Record<string, unknown>) => {
@@ -1902,7 +2012,11 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     key: string,
     handle: AnyPluginHandle,
     wrapState: <T extends object>(store: StateStore<T>) => StateStore<T>,
-    onPartial?: (partial: PluginViewResolution) => void
+    onPartial?: (partial: {
+      readonly access: PluginHandleAccess<any, any, any, any>;
+      readonly readMeta: PluginReadMeta;
+      readonly viewStore: StateStore<Record<string, unknown>>;
+    }) => void
   ) => {
     const { activeHandle, resolvedOptions } = preparePluginEntry(key, handle);
     const viewStore = wrapState(
@@ -2033,7 +2147,14 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         true
       ),
       meta?.readProxy ?? { ...DEFAULT_PLUGIN_READS, ...access.api },
-      buildPluginSchemaObj(activeKit, activeHandle, nodeType, pluginKey),
+      makePluginSchemaObj(
+        activeKit.schema.element(nodeType),
+        nodeType,
+        resolvePluginSchemaKey(
+          activeHandle.spec as unknown as Record<string, unknown>,
+          pluginKey
+        )
+      ),
       updateSurface,
       activeHandle.spec as unknown as Record<string, unknown>,
       meta?.slots,
@@ -2084,17 +2205,21 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
           }
           if (
             isFunction(entry.options.__configure) ||
-            spec.shortcuts ||
+            Boolean(spec.shortcuts) ||
             Array.isArray(spec.dataTransferFormats) ||
             LIFECYCLE_FN_KEYS.some((k) => isFunction(spec[k])) ||
             isObj(spec.on) ||
             isObj(entry.options.on) ||
-            spec.decorate ||
-            entry.options.decorate ||
-            (spec.render as Record<string, unknown> | undefined)
-              ?.contentAttributes ||
-            (entry.options.render as Record<string, unknown> | undefined)
-              ?.contentAttributes ||
+            Boolean(spec.decorate) ||
+            Boolean(entry.options.decorate) ||
+            Boolean(
+              (spec.render as Record<string, unknown> | undefined)
+                ?.contentAttributes
+            ) ||
+            Boolean(
+              (entry.options.render as Record<string, unknown> | undefined)
+                ?.contentAttributes
+            ) ||
             (Array.isArray(spec.corrections) && spec.corrections.length > 0) ||
             (Array.isArray(spec.invariants) && spec.invariants.length > 0) ||
             getPluginExtendFns(entry.handle).length > 0
@@ -2106,10 +2231,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
             if (formats?.length) rows.push({ owner: entry, formats });
           }
         }
-        transferFormats =
-          rows.length > 0 && kitToScan.surfaces.editor?.compileTransferFormats
-            ? kitToScan.surfaces.editor.compileTransferFormats(rows)
-            : [];
+        transferFormats = compileTransferFormats(rows);
       } catch (error) {
         runCleanups(batch.newCleanups);
         for (const [lineage, prevRec] of batch.prevRecs) {

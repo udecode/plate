@@ -10,7 +10,12 @@ import {
   type Descendant,
 } from 'platejs';
 import { history } from 'platejs/history';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import {
+  registryWidgetAdapter,
+  EditorContent,
+  EditorRoot,
+  useCreateEditor,
+} from 'platejs/react';
 
 import type {
   BulletedListElement,
@@ -18,7 +23,7 @@ import type {
   CustomValue,
   NumberedListItemElement,
 } from './custom-types.d';
-import { richTextBlock } from './rich-text-dom';
+import { RichTextBlock } from './rich-text-dom';
 
 const SHORTCUTS: Record<string, CustomElementType> = {
   '+': 'list-item',
@@ -88,7 +93,7 @@ const MarkdownShortcutsExample = () => {
       <EditorContent
         autoFocus
         placeholder="Write some markdown..."
-        domSpec={{ element: richTextBlock }}
+        stages={[registryWidgetAdapter({ renderElement: RichTextBlock })]}
         spellCheck
       />
     </EditorRoot>

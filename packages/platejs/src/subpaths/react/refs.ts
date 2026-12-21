@@ -89,20 +89,23 @@ export function useComposedRef<T>(
   });
 
   return useCallback((node: T | null) => {
-    const detachAll = () => {
-      for (const ref of [...prevRefsRef.current]) detachRef(ref);
-      for (const cleanup of [...cleanupsRef.current.values()]) cleanup();
-      cleanupsRef.current.clear();
-    };
     if (node === null) {
       if (nodeRef.current === null && cleanupsRef.current.size === 0) {
         return undefined;
       }
       nodeRef.current = null;
-      detachAll();
+      const active = [...prevRefsRef.current];
+      for (const ref of active) detachRef(ref);
+      for (const cleanup of [...cleanupsRef.current.values()]) cleanup();
+      cleanupsRef.current.clear();
       return undefined;
     }
-    if (nodeRef.current !== null) detachAll();
+    if (nodeRef.current !== null) {
+      const active = [...prevRefsRef.current];
+      for (const ref of active) detachRef(ref);
+      for (const cleanup of [...cleanupsRef.current.values()]) cleanup();
+      cleanupsRef.current.clear();
+    }
     nodeRef.current = node;
     const currentRefs = [...refsRef.current];
     prevRefsRef.current = currentRefs;
@@ -110,7 +113,10 @@ export function useComposedRef<T>(
     return () => {
       if (nodeRef.current !== node && cleanupsRef.current.size === 0) return;
       nodeRef.current = null;
-      detachAll();
+      const active = [...prevRefsRef.current];
+      for (const ref of active) detachRef(ref);
+      for (const cleanup of [...cleanupsRef.current.values()]) cleanup();
+      cleanupsRef.current.clear();
     };
   }, []);
 }

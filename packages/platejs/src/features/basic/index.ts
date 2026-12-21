@@ -24,7 +24,7 @@ import {
   type Selection,
   type Transaction,
 } from '../../core';
-import { comparePoints, hasSameLeafMarks } from '../../core/clone';
+import { hasSameLeafMarks } from '../../core/clone';
 import { inputStages } from '../../core/input-stages';
 import { nodesBlocks } from '../../core/verbs/nodes';
 import type { FeatureStage } from '../../dom/input/features';
@@ -37,6 +37,17 @@ import {
   insertTextExitingInlineLink,
 } from './link-input';
 import { extractSingleUrlMatchingHtml, tryPasteSingleUrl } from './link-paste';
+
+const comparePoints = (a: Point, b: Point): -1 | 0 | 1 => {
+  const cmp = pathCompare(a.path, b.path);
+  return cmp !== 0
+    ? cmp
+    : a.offset < b.offset
+      ? -1
+      : a.offset > b.offset
+        ? 1
+        : 0;
+};
 
 const nextSiblingPath = (p: Path, delta = 1): Path => [
   ...p.slice(0, -1),

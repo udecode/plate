@@ -59,6 +59,7 @@ import {
   isDecorationChrome,
   collectTextNodesInSubtree,
 } from './dom-tree';
+import { estimateBlockHeight } from './height-map';
 import * as points from './input/points';
 import {
   type DOMSpec,
@@ -95,22 +96,21 @@ function kitHasPathDependentInject(kit: CompiledKit | undefined): boolean {
 
 const TABLE_SECTIONS = new Set(['TBODY', 'TFOOT', 'THEAD']);
 
-/** Safely detaches a DOM node, blurring active descendants outside external text hosts. */
-export function safeRemoveNode(node: ChildNode | null | undefined): void {
+function safeRemoveNode(node: ChildNode | null | undefined): void {
   if (!node?.parentNode) return;
   const doc = node.ownerDocument;
-  const a = doc?.activeElement;
+  const active = doc?.activeElement;
   if (
-    a instanceof HTMLElement &&
-    a !== doc?.body &&
-    a !== doc?.documentElement &&
-    node.contains(a) &&
-    !a.closest('[data-editor-external-text]')
+    active instanceof HTMLElement &&
+    active !== doc?.body &&
+    active !== doc?.documentElement &&
+    node.contains(active) &&
+    !active.closest('[data-editor-external-text]')
   ) {
     try {
-      a.blur();
+      active.blur();
     } catch {
-      // ignore focus blur errors during detach
+      // Ignore blur errors on detached/inert nodes.
     }
   }
   if (!node.parentNode) return;
@@ -138,17 +138,43 @@ function getTableWidgetContentDOM(el: HTMLElement): HTMLElement | null {
     : null;
 }
 
-/** Returns whether a DOM node carries React fiber or props ownership markers. */
-export function isReactOwnedNode(node: Node): boolean {
+function isReactOwnedNode(node: Node): boolean {
   return Object.keys(node).some((key) =>
     /^__react(Fiber|Props|InternalInstance)\$/.test(key)
   );
 }
 
-/** Returns whether an element is editor-managed chrome ignored during DOM reconciliation. */
-export const isEditorChrome = (el: Element) =>
+const isEditorChrome = (el: Element) =>
   getAttr(el, 'data-editor-root-chrome-ignore') === 'true' ||
   hasAttr(el, 'data-node-selection-highlight');
+
+function stripStrayWidgetPortalTextNodes(
+  portalEl: HTMLElement,
+  contentDOM: HTMLElement | null
+): void {
+  if (!contentDOM || !portalEl.contains(contentDOM)) return;
+  for (
+    let parent = contentDOM === portalEl ? portalEl : contentDOM.parentElement;
+    parent;
+    parent = parent.parentElement
+  ) {
+    const host =
+      parent !== portalEl &&
+      getAttr(parent, 'data-editor-content-host') === 'true';
+    for (const child of Array.from(parent.childNodes)) {
+      if (
+        child === contentDOM ||
+        (!host && !isTextDOM(child)) ||
+        isReactOwnedNode(child) ||
+        (child.nodeType === 1 && isEditorChrome(child as Element))
+      ) {
+        continue;
+      }
+      safeRemoveNode(child);
+    }
+    if (parent === portalEl) break;
+  }
+}
 
 function stripStrayWidgetHostChildren(
   widgetEl: HTMLElement,
@@ -169,21 +195,110 @@ function stripStrayWidgetHostChildren(
   }
 }
 
+function styleVoidContentDOM(
+  el: HTMLElement,
+  readOnly: boolean,
+  inline: boolean
+) {
+  const styles = {
+    display: inline ? 'inline' : 'block',
+    height: inline ? '' : '0px',
+    overflow: inline ? '' : 'hidden',
+    lineHeight: inline ? '' : '0',
+    fontSize: inline ? '' : '0',
+    caretColor: inline ? '' : 'transparent',
+    color: 'transparent',
+    outline: 'none',
+    pointerEvents: 'none',
+    ...(inline ? { width: '', verticalAlign: '' } : {}),
+  };
+  for (const [key, value] of Object.entries(styles)) {
+    if (Reflect.get(el.style, key) !== value) Reflect.set(el.style, key, value);
+  }
+  syncAttr(el, ATTR_CE, inline || readOnly ? 'false' : null);
+  syncAttr(el, 'data-editor-spacer', inline ? null : 'true');
+  el.removeAttribute('aria-hidden');
+}
+
+function ensureVoidSpacer(
+  isInline: boolean,
+  readOnly: boolean,
+  widgetEl: HTMLElement,
+  portalEl: HTMLElement,
+  existing: HTMLElement | null,
+  modelNode: ElementNode,
+  resolveKey: (node: Descendant) => NodeKey
+): HTMLElement | null {
+  const doc = widgetEl.ownerDocument;
+  if (isInline) syncAttr(widgetEl, ATTR_CE, 'false');
+  if (portalEl !== widgetEl) {
+    syncAttr(portalEl, ATTR_CE, 'false');
+    if (!isInline) {
+      if (portalEl.style.display === 'contents') portalEl.style.display = '';
+      if (!readOnly && getAttr(widgetEl, ATTR_CE) === 'false') {
+        widgetEl.removeAttribute(ATTR_CE);
+      }
+    }
+  }
+  const contentEl = existing ?? doc.createElement(isInline ? 'span' : 'div');
+  if (!existing) {
+    contentEl.setAttribute(ATTR_WIDGET_CONTENT, 'true');
+    widgetEl.appendChild(contentEl);
+  }
+  styleVoidContentDOM(contentEl, readOnly, isInline);
+  const leaf = modelNode.children[0];
+  let host = contentEl.querySelector<HTMLElement>(
+    ':scope > [data-editor-node="text"]'
+  );
+  if (!host) {
+    host = createEmptyTextSpan(doc, { text: '' });
+    contentEl.prepend(host);
+  }
+  if (
+    !isInline &&
+    !contentEl.lastElementChild?.hasAttribute('data-editor-slot')
+  ) {
+    // WebKit needs a selectable boundary beyond the non-editable decorator.
+    const end = doc.createElement('span');
+    end.setAttribute('data-editor-slot', 'end');
+    end.setAttribute('aria-hidden', 'true');
+    end.contentEditable = 'false';
+    end.style.cssText =
+      'display:inline-block;position:absolute;width:0;height:0;pointer-events:none';
+    contentEl.append(end);
+  }
+  if (modelNode.children.length === 1 && isTextNode(leaf)) {
+    syncAttr(host, ATTR_NODE_KEY, String(resolveKey(leaf)));
+  }
+  const zw = host.querySelector<HTMLElement>('[data-editor-zero-width]');
+  if (zw) {
+    if (zw.style.caretColor !== 'transparent') {
+      zw.style.caretColor = 'transparent';
+    }
+    if (zw.style.userSelect !== 'text') {
+      zw.style.userSelect = 'text';
+      zw.style.setProperty('-webkit-user-select', 'text');
+    }
+  }
+  return isInline ? null : contentEl;
+}
+
 function wrapTrailingSoftBreak(tn: Text, text: string) {
-  const p = tn.parentElement;
-  if (!p) return;
-  if (getAttr(p, 'data-editor-string') === 'true') {
-    syncAttr(p, 'data-editor-length', String(text.length));
+  const parent = tn.parentElement;
+  if (!parent) return;
+  if (getAttr(parent, 'data-editor-string') === 'true') {
+    syncAttr(parent, 'data-editor-length', String(text.length));
     return;
   }
-  const d = tn.ownerDocument;
-  const ts = d.createElement('span');
-  const ss = d.createElement('span');
-  ts.setAttribute(ATTR_NODE, 'text');
-  ss.setAttribute('data-editor-string', 'true');
-  ss.setAttribute('data-editor-length', String(text.length));
-  tn.before(ts);
-  ts.appendChild(ss).appendChild(tn);
+  const doc = tn.ownerDocument;
+  const textSpan = doc.createElement('span');
+  textSpan.setAttribute(ATTR_NODE, 'text');
+  const stringSpan = doc.createElement('span');
+  stringSpan.setAttribute('data-editor-string', 'true');
+  stringSpan.setAttribute('data-editor-length', String(text.length));
+  tn.before(textSpan);
+  textSpan.appendChild(stringSpan);
+  stringSpan.appendChild(tn);
 }
 
 const getChildAt = (
@@ -284,44 +399,36 @@ function patchTextNodeMinimal(
   if (track && track.node === tn) track.written = true;
 }
 
-function findDescendantEl(
-  parent: HTMLElement,
-  skip: (el: HTMLElement) => boolean,
-  match: (el: HTMLElement) => boolean
-): HTMLElement | null {
-  for (const sub of parent.children as Iterable<HTMLElement>) {
-    if (skip(sub)) continue;
-    if (match(sub)) return sub;
-    const nested = findDescendantEl(sub, skip, match);
-    if (nested) return nested;
-  }
-  return null;
-}
-
 function findReparentedContent(
   parent: HTMLElement,
   ownerWidgetEl?: HTMLElement
 ): HTMLElement | null {
-  const ownerKey = ownerWidgetEl && getAttr(ownerWidgetEl, ATTR_WIDGET_KEY);
-  return findDescendantEl(
-    parent,
-    (sub) =>
+  for (const sub of parent.children as unknown as Iterable<HTMLElement>) {
+    if (
       isWidgetHost(sub) ||
       getAttr(sub, ATTR_DECORATED_CONTENT) === 'true' ||
       hasAttr(sub, 'data-editor-root') ||
-      getAttr(sub, 'data-editor') === 'true',
-    (sub) => {
-      if (getAttr(sub, ATTR_WIDGET_CONTENT) !== 'true') return false;
-      const lp = (sub as { readonly __edLogicalParent?: HTMLElement | null })
-        .__edLogicalParent;
-      return (
-        !ownerWidgetEl ||
-        !lp ||
-        lp === ownerWidgetEl ||
-        (Boolean(ownerKey) && getAttr(lp, ATTR_WIDGET_KEY) === ownerKey)
-      );
+      getAttr(sub, 'data-editor') === 'true'
+    ) {
+      continue;
     }
-  );
+    if (getAttr(sub, ATTR_WIDGET_CONTENT) === 'true') {
+      const logicalParent = (
+        sub as { readonly __edLogicalParent?: HTMLElement | null }
+      ).__edLogicalParent;
+      if (ownerWidgetEl && logicalParent && logicalParent !== ownerWidgetEl) {
+        const ownerKey = getAttr(ownerWidgetEl, ATTR_WIDGET_KEY);
+        const logicalKey = getAttr(logicalParent, ATTR_WIDGET_KEY);
+        if (!ownerKey || logicalKey !== ownerKey) {
+          continue;
+        }
+      }
+      return sub;
+    }
+    const nested = findReparentedContent(sub, ownerWidgetEl);
+    if (nested) return nested;
+  }
+  return null;
 }
 
 function isLogicallyConnected(el: HTMLElement): boolean {
@@ -344,24 +451,28 @@ function extractWidgetContainers(widgetEl: EditorDomElement): {
   let contentDOM = findWidgetChild(widgetEl, ATTR_WIDGET_CONTENT);
   if (!contentDOM) {
     for (const child of widgetEl.children) {
-      if ((contentDOM = getTableWidgetContentDOM(child as HTMLElement))) break;
+      contentDOM = getTableWidgetContentDOM(child as HTMLElement);
+      if (contentDOM) break;
     }
   }
   if (!contentDOM) {
-    const t = widgetEl.__edWidgetContent;
+    const tracked = widgetEl.__edWidgetContent;
     if (
-      t &&
-      (widgetEl.contains(t) ||
-        ((t as { readonly __edLogicalParent?: HTMLElement | null })
+      tracked &&
+      (widgetEl.contains(tracked) ||
+        ((tracked as { readonly __edLogicalParent?: HTMLElement | null })
           .__edLogicalParent === widgetEl &&
-          (t.isConnected ||
+          (tracked.isConnected ||
             (isLogicallyConnected(widgetEl) &&
-              (Boolean((t as SlicedContentDOM).__edSliceState) ||
-                (hasAttr(t, ATTR_WIDGET_CONTENT) &&
+              (Boolean((tracked as SlicedContentDOM).__edSliceState) ||
+                (hasAttr(tracked, ATTR_WIDGET_CONTENT) &&
                   !hasAttr(widgetEl, 'data-editor-void')))))))
     ) {
-      contentDOM = t;
-    } else if (portalEl) contentDOM = findReparentedContent(portalEl, widgetEl);
+      contentDOM = tracked;
+    }
+    if (!contentDOM && portalEl) {
+      contentDOM = findReparentedContent(portalEl, widgetEl);
+    }
   }
   if (contentDOM) {
     widgetEl.__edWidgetContent = contentDOM;
@@ -382,17 +493,29 @@ function isIgnoredWrapperSibling(el: Element): boolean {
   );
 }
 
-const findContent = (parent: HTMLElement, wrapped: boolean) =>
-  findDescendantEl(
-    parent,
-    (child) =>
+function findContent(
+  parent: HTMLElement,
+  wrapped: boolean
+): HTMLElement | null {
+  for (const child of parent.children as Iterable<HTMLElement>) {
+    if (
       isEditorElementHost(child) ||
-      (wrapped ? isIgnoredWrapperSibling(child) : isOutsideContent(child)),
-    (child) =>
+      (wrapped ? isIgnoredWrapperSibling(child) : isOutsideContent(child))
+    ) {
+      continue;
+    }
+    if (
       wrapped
         ? getAttr(child, 'data-dom-content') === 'true'
         : isReparentedCellContent(child)
-  );
+    ) {
+      return child;
+    }
+    const nested = findContent(child, wrapped);
+    if (nested) return nested;
+  }
+  return null;
+}
 
 /** Returns the inner DOM element holding a rendered block or widget's direct children. */
 export function getContentContainer(el: HTMLElement): HTMLElement {
@@ -480,8 +603,7 @@ function scanDirectChildren(
   return scan(container);
 }
 
-/** Creates the DOM span representing an empty text leaf with a zero-width placeholder. */
-export function createEmptyTextSpan(
+function createEmptyTextSpan(
   doc: Document,
   leaf: TextNode,
   resolveKey?: (node: Descendant) => NodeKey
@@ -651,11 +773,13 @@ export function resolveLeafTextNode(
       if (wrapped) return (blockEl.__edTextNode = wrapped);
     }
   }
+
   const descended = descendDomPath(blockEl, blockModel, leafPathInBlock, true);
   if (!descended) return null;
   const { dom: curDom, model: curModel } = descended;
   const ownTextNodes = collectOwnLeafTextNodes(getContentContainer(curDom));
   const leafIdx = leafPathInBlock.at(-1) ?? 0;
+
   if (curModel && isElementNode(curModel)) {
     const targetLeaf = curModel.children[leafIdx];
     if (
@@ -675,6 +799,7 @@ export function resolveLeafTextNode(
     }
     return nonZwTextNodes[textOrdinal] ?? null;
   }
+
   return ownTextNodes[leafIdx] ?? ownTextNodes[0] ?? null;
 }
 
@@ -719,11 +844,14 @@ export function toDOMPoint(
   );
 }
 
-const PRESERVED_TEXT_HOST_ATTRS = new Set(
-  'data-editor-dom-sync data-editor-leaf data-editor-length data-editor-string data-editor-text-flow data-editor-text-flow-host'.split(
-    ' '
-  )
-);
+const PRESERVED_TEXT_HOST_ATTRS = new Set([
+  'data-editor-dom-sync',
+  'data-editor-leaf',
+  'data-editor-length',
+  'data-editor-string',
+  'data-editor-text-flow',
+  'data-editor-text-flow-host',
+]);
 
 function getWrappedPlainTextNode(host: HTMLElement): globalThis.Text | null {
   let el = host;
@@ -770,9 +898,14 @@ function patchWrappedText(host: HTMLElement, next: Text, track?: DOMSyncTrack) {
 function patchAttrs(el: HTMLElement, next: HTMLElement) {
   const virtual = hasAttr(el, 'data-virtual-slot');
   if (virtual) {
-    for (const name of 'left right position top transform inset-inline'.split(
-      ' '
-    )) {
+    for (const name of [
+      'left',
+      'right',
+      'position',
+      'top',
+      'transform',
+      'inset-inline',
+    ]) {
       const value = el.style.getPropertyValue(name);
       if (value) next.style.setProperty(name, value);
     }
@@ -977,8 +1110,10 @@ export function createDomReconcilerCore(
   const activeHoles = new Map<NodeKey, WidgetHoleInfo>();
   const portalCache = new Map<NodeKey, HTMLElement>();
   let holesDirtyInPass = false;
+
   const hasActiveWidgets = () =>
     !!widgetHooks && widgetHooks.widgetTypes?.()?.size !== 0;
+
   const emitHolesSynced = (force = false): void => {
     for (const key of portalCache.keys()) {
       if (activeHoles.delete(key)) {
@@ -991,6 +1126,7 @@ export function createDomReconcilerCore(
     holesDirtyInPass = false;
     widgetHooks?.onSyncHoles?.(activeHoles);
   };
+
   const clearHoles = (): boolean => {
     const hadHoles = activeHoles.size > 0;
     for (const k of activeHoles.keys()) widgetHooks?.onHoleRemoved?.(k);
@@ -998,6 +1134,7 @@ export function createDomReconcilerCore(
     portalCache.clear();
     return hadHoles;
   };
+
   const syncHolesInSubtree = (
     rootEl: HTMLElement,
     modelNode: Descendant,
@@ -1026,22 +1163,20 @@ export function createDomReconcilerCore(
         !el.contains(prevHole.container)
           ? prevHole.container
           : undefined);
-      const reparented =
-        cachedPortal && cachedPortal !== portalEl
-          ? findReparentedContent(cachedPortal, el)
-          : null;
-      let contentDOM = extracted.contentDOM ?? reparented;
+      let { contentDOM } = extracted;
+      if (!contentDOM && cachedPortal && cachedPortal !== portalEl) {
+        contentDOM = findReparentedContent(cachedPortal, el);
+      }
       if (hasAttr(el, 'data-editor-void')) {
-        contentDOM =
-          widgetHooks?.ensureVoidSpacer?.(
-            getSchema()?.isInline(matched.type) ?? false,
-            isReadOnly(),
-            el,
-            portalEl,
-            contentDOM,
-            matched,
-            resolveKey
-          ) ?? contentDOM;
+        contentDOM = ensureVoidSpacer(
+          getSchema()?.isInline(matched.type) ?? false,
+          isReadOnly(),
+          el,
+          portalEl,
+          contentDOM,
+          matched,
+          resolveKey
+        );
       } else if (contentDOM) {
         if (isReadOnly()) syncAttr(contentDOM, ATTR_CE, 'false');
         else if (
@@ -1061,14 +1196,17 @@ export function createDomReconcilerCore(
         cachedPortal !== portalEl &&
         !hasAttr(cachedPortal, 'data-widget-static')
       ) {
-        if (contentDOM && reparented && reparented !== contentDOM) {
-          reparented.replaceWith(contentDOM);
+        if (contentDOM) {
+          const oldContent = findReparentedContent(cachedPortal, el);
+          if (oldContent && oldContent !== contentDOM) {
+            oldContent.replaceWith(contentDOM);
+          }
         }
         portalEl.replaceWith(cachedPortal);
         activePortal = cachedPortal;
       }
       if (activePortal !== el) {
-        widgetHooks?.stripPortalText?.(activePortal, contentDOM);
+        stripStrayWidgetPortalTextNodes(activePortal, contentDOM);
         (
           activePortal as { __edLogicalParent?: HTMLElement | null }
         ).__edLogicalParent = el;
@@ -1099,6 +1237,7 @@ export function createDomReconcilerCore(
     if (changed) holesDirtyInPass = true;
     return changed;
   };
+
   const removeHolesInSubtree = (
     rootEl: HTMLElement,
     preservePortals = false
@@ -1124,6 +1263,7 @@ export function createDomReconcilerCore(
     if (changed) holesDirtyInPass = true;
     return changed;
   };
+
   // Keep the portal alive until all destinations have been patched. A widget
   // can leave one parent and enter another in the same commit.
   const detach = (child: ChildNode, track?: DOMSyncTrack) => {
@@ -1134,6 +1274,7 @@ export function createDomReconcilerCore(
     }
     safeRemoveNode(child);
   };
+
   function cursor(
     parent: HTMLElement,
     track?: DOMSyncTrack,
@@ -1223,6 +1364,7 @@ export function createDomReconcilerCore(
       },
     };
   }
+
   const patchElementInPlace: DomReconcilerCore['patchElementInPlace'] = (
     domEl,
     oldNode,
@@ -1361,6 +1503,7 @@ export function createDomReconcilerCore(
     syncHolesInSubtree(result, node, resolveKey);
     return result;
   };
+
   return {
     activeHoles,
     clearHoles,
@@ -1380,9 +1523,9 @@ export function createLinearSlotView(
   editable: HTMLElement,
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
-  getSchema?: () => CompiledSchema | undefined,
-  getKit?: () => CompiledKit | undefined,
-  isReadOnly?: () => boolean,
+  getSchema: () => CompiledSchema | undefined = () => undefined,
+  getKit: () => CompiledKit | undefined = () => undefined,
+  isReadOnly: () => boolean = () => false,
   editor?: Editor,
   options?: MountOptions
 ): MountedBlockSlotView {
@@ -1408,12 +1551,7 @@ export function createLinearSlotView(
   let prevChildren: readonly Descendant[] = [];
   let prevChunks: ChunkedList<Descendant> | null = null;
   let lastResolveKey: ((node: Descendant) => NodeKey) | undefined;
-  const doc = editable.ownerDocument;
-  const spacer = options?.virtualize ? doc.createElement('div') : null;
-  spacer?.setAttribute('data-virtual-spacer', 'true');
-  const step = Math.max(1, options?.estimatedBlockSize ?? 32);
-  const mounted = new Map<number, EditorDomElement>();
-  let scroller: HTMLElement | null = null;
+
   const setSnapshot = (
     children: readonly Descendant[] | null | undefined,
     chunks: ChunkedList<Descendant> | null | undefined
@@ -1423,105 +1561,131 @@ export function createLinearSlotView(
     mountedCount = prevChunks
       ? prevChunks.length
       : (children?.length ?? mountedCount);
-    if (spacer) spacer.style.height = `${mountedCount * step}px`;
-  };
-  const at = (index: number) => getChildAt(prevChunks, prevChildren, index);
-  const rowH = (n: Descendant | undefined) => {
-    if (!n || !isElementNode(n)) return step;
-    let lines = 1;
-    for (const c of n.children) {
-      if (isTextNode(c)) lines += c.text.split('\n').length - 1;
+    if (spacer) {
+      for (let i = 0; i < mountedCount; i++) {
+        const node = at(i);
+        offsets[i + 1] =
+          offsets[i] +
+          Math.max(
+            1,
+            options?.estimatedBlockSize ??
+              (node ? estimateBlockHeight(node) : 32)
+          );
+      }
+      spacer.style.height = `${offsets[mountedCount]}px`;
     }
-    return Math.max(step, lines * (n.type === 'code_block' ? 24 : step));
   };
+
+  const doc = editable.ownerDocument;
+  const spacer = options?.virtualize ? doc.createElement('div') : null;
+  spacer?.setAttribute('data-virtual-spacer', 'true');
+  const offsets = [0];
+  const mounted = new Map<number, EditorDomElement>();
+  let scroller: HTMLElement | null = null;
+  let changed: (() => void) | undefined;
+  const { position } = editable.style;
+  const at = (index: number) => getChildAt(prevChunks, prevChildren, index);
+  const positionRow = (el: EditorDomElement, index: number) => {
+    el.style.position = 'absolute';
+    el.style.top = '0';
+    el.style.insetInline = '0';
+    el.style.transform = `translateY(${offsets[index]}px)`;
+    el.setAttribute('data-virtual-slot', 'true');
+    mounted.set(index, el);
+  };
+  const tracked = (el: Element | null) =>
+    el && getAttr(el, 'data-editor-root-chrome-ignore') !== 'true';
   const getBlockElement = (i: number): EditorDomElement | null => {
     if (spacer) return mounted.get(i) ?? null;
     if (i < 0 || i >= mountedCount) return null;
     const el = (
       editable.children.length === mountedCount
         ? editable.children[i]
-        : [...editable.children].filter(
-            (c) => getAttr(c, 'data-editor-root-chrome-ignore') !== 'true'
-          )[i]
+        : Array.from(editable.children).filter(tracked)[i]
     ) as EditorDomElement | undefined;
-    if (el) el.__edBlockIdx = i;
-    return el ?? null;
+    if (!el) return null;
+    el.__edBlockIdx = i;
+    return el;
   };
   const draw = (
-    rawStart = 0,
+    startIndex = 0,
     prevEnd = mountedCount,
-    rawNextEnd = mountedCount,
+    endIndex = mountedCount,
     track?: DOMSyncTrack
   ) => {
+    let indices: number[] | undefined;
     const resolveKey = lastResolveKey;
-    let start = rawStart;
-    let nextEnd = rawNextEnd;
-    let y = 0;
     if (spacer) {
       const top = scroller?.scrollTop ?? 0;
-      const vh = options?.viewportHeightPx || scroller?.clientHeight || 600;
-      const os = Math.max(0, options?.overscan ?? 8);
-      start = Math.max(0, Math.floor(top / step) - os);
-      nextEnd = Math.min(mountedCount, Math.ceil((top + vh) / step) + os);
-      for (let j = 0; j < start; j++) y += rowH(at(j));
+      const bottom =
+        top + (options?.viewportHeightPx || scroller?.clientHeight || 600);
+      const overscan = Math.max(0, options?.overscan ?? 8);
+      let i = 0;
+      while (i < mountedCount && offsets[i + 1] <= top) i += 1;
+      const from = Math.max(0, i - overscan);
+      while (i < mountedCount && offsets[i] < bottom) i += 1;
+      const visible = new Set(pins.masks.keys());
+      for (let j = from; j < Math.min(mountedCount, i + overscan); j++) {
+        visible.add(j);
+      }
+      indices = [...visible].sort((a, b) => a - b);
       mounted.clear();
     }
+    const start = indices ? 0 : startIndex;
+    const nextEnd = indices?.length ?? endIndex;
     const first = spacer
       ? spacer.nextSibling
       : start === 0
         ? editable.firstChild
         : (editable.children[start] ?? null);
-    const range = cursor(
-      editable,
-      track,
-      first,
-      spacer ? null : (editable.children[prevEnd] ?? null)
-    );
-    for (let i = start; i < nextEnd; i++) {
+    const end = spacer ? null : (editable.children[prevEnd] ?? null);
+    const range = cursor(editable, track, first, end);
+    for (let n = start; n < nextEnd; n++) {
+      const i = indices?.[n] ?? n;
       const node = at(i);
       if (!node) continue;
       const old = resolveKey && range.take(resolveKey(node));
-      const el =
-        old && resolveKey
-          ? pins.isPinned(i, 'composition')
-            ? old
-            : patchElementInPlace(
-                old,
-                old.__edNode,
-                node,
-                [i],
-                resolveKey,
-                track,
-                false,
-                true
-              )
-          : createBlockElement(
-              doc,
+      let el: EditorDomElement;
+      if (old && resolveKey) {
+        el = pins.isPinned(i, 'composition')
+          ? old
+          : patchElementInPlace(
+              old,
+              old.__edNode,
               node,
-              i,
-              domSpec,
-              widgetHooks,
-              resolveKey,
-              getSchema?.(),
-              getKit?.(),
               [i],
-              isReadOnly?.() ?? false,
+              resolveKey,
+              track,
               false,
-              editor
+              true
             );
+      } else {
+        el = createBlockElement(
+          doc,
+          node,
+          i,
+          domSpec,
+          widgetHooks,
+          resolveKey,
+          getSchema(),
+          getKit(),
+          [i],
+          isReadOnly(),
+          false,
+          editor
+        );
+      }
       range.place(el);
       if (!old && resolveKey) syncHolesInSubtree(el, node, resolveKey);
-      if (spacer) {
-        el.style.cssText = `position:absolute;inset-inline:0;top:0;transform:translateY(${y}px)`;
-        el.setAttribute('data-virtual-slot', 'true');
-        mounted.set(i, el);
-        y += rowH(node);
-      }
+      if (spacer) positionRow(el, i);
     }
     range.finish();
     emitHolesSynced();
   };
-  const scroll = () => draw();
+  const scroll = () => {
+    draw();
+    changed?.();
+  };
   const mountAll: MountedBlockSlotView['mountAll'] = (
     children,
     resolveKey,
@@ -1530,7 +1694,8 @@ export function createLinearSlotView(
     const hadHoles = clearHoles();
     lastResolveKey = resolveKey;
     setSnapshot(children, chunks);
-    editable.replaceChildren(...(spacer ? [spacer] : []));
+    if (spacer) editable.replaceChildren(spacer);
+    else editable.replaceChildren();
     draw();
     if (hadHoles && !activeHoles.size) emitHolesSynced(true);
   };
@@ -1540,9 +1705,10 @@ export function createLinearSlotView(
     chunks?: ChunkedList<Descendant> | null
   ) => {
     const widgets = hasActiveWidgets() && resolveKey;
-    const curKit = getKit?.();
-    const curSchema = getSchema?.();
-    const curReadOnly = isReadOnly?.() ?? false;
+    const kit = getKit();
+    const schema = getSchema();
+    const readOnly = isReadOnly();
+    // SSR keys belong to a different editor. Verify model order before publishing holes.
     const adopt = (
       el: EditorDomElement,
       node: Descendant,
@@ -1555,16 +1721,16 @@ export function createLinearSlotView(
         return false;
       }
       const tile =
-        curKit?.injects.length || domSpec?.element || widgets
+        kit?.injects.length || domSpec?.element || widgets
           ? resolveTile(
               node,
               path,
               domSpec,
-              curKit,
-              curSchema,
+              kit,
+              schema,
               widgetHooks,
               insideInline,
-              curReadOnly,
+              readOnly,
               editor
             )
           : undefined;
@@ -1585,9 +1751,9 @@ export function createLinearSlotView(
             `[${ATTR_NODE_KEY}="${key}"]:not([data-editor-node="text"])`
           )
         ) {
-          for (const a of [ATTR_NODE_KEY, ATTR_NODE, 'data-node-key']) {
-            el.removeAttribute(a);
-          }
+          el.removeAttribute(ATTR_NODE_KEY);
+          el.removeAttribute(ATTR_NODE);
+          el.removeAttribute('data-node-key');
         } else syncAttr(el, ATTR_NODE_KEY, key);
       }
       if (tile) syncExtraEditorSpecAttrs(el, tile.spec, node);
@@ -1609,12 +1775,12 @@ export function createLinearSlotView(
       const inline = Boolean(
         tile && tile.flags & (TileFlag.Inline | TileFlag.Phrasing)
       );
-      for (let i = 0; i < kids.length; i += 1) {
-        if (isElementNode(kids[i])) {
-          const elChild = elements[index];
-          index += 1;
-          if (!adopt(elChild, kids[i], [...path, i], inline)) return false;
+      for (let i = 0; i < kids.length; i++) {
+        if (!isElementNode(kids[i])) continue;
+        if (!adopt(elements[index], kids[i], [...path, i], inline)) {
+          return false;
         }
+        index += 1;
       }
       return index === elements.length;
     };
@@ -1637,6 +1803,7 @@ export function createLinearSlotView(
     }
     emitHolesSynced(hadHoles || activeHoles.size > 0);
   };
+
   const reconcileRange: NonNullable<MountedBlockSlotView['reconcileRange']> = (
     start,
     prevEnd,
@@ -1654,12 +1821,13 @@ export function createLinearSlotView(
     } else if (
       !spacer &&
       nextEnd !== prevEnd &&
-      kitHasPathDependentInject(getKit?.())
+      kitHasPathDependentInject(getKit())
     ) {
       draw(start, oldCount, mountedCount, track);
     } else draw(start, prevEnd, nextEnd, track);
     return true;
   };
+
   const patchBlock = (
     index: number,
     node: Descendant,
@@ -1668,7 +1836,7 @@ export function createLinearSlotView(
   ) => {
     const el = getBlockElement(index);
     if (!el || pins.isPinned(index, 'composition')) return;
-    patchElementInPlace(
+    const result = patchElementInPlace(
       el,
       el.__edNode ?? at(index),
       node,
@@ -1679,9 +1847,10 @@ export function createLinearSlotView(
       true,
       false
     );
-    if (spacer) draw();
-    else emitHolesSynced();
+    if (spacer) positionRow(result, index);
+    emitHolesSynced();
   };
+
   return {
     adoptAll,
     attach(_, target) {
@@ -1690,15 +1859,23 @@ export function createLinearSlotView(
       editable.style.position = 'relative';
       scroller.addEventListener('scroll', scroll, { passive: true });
     },
+    onViewportChange(fn) {
+      changed = fn;
+      return () => {
+        changed = undefined;
+      };
+    },
+    getMountedBlockIndices: spacer ? () => mounted.keys() : undefined,
     scrollTo: spacer
       ? (top) => {
           if (scroller) scroller.scrollTop = top;
-          draw();
+          scroll();
         }
       : undefined,
     clearPins: pins.clearPins,
     destroy: () => {
       scroller?.removeEventListener('scroll', scroll);
+      if (spacer) editable.style.position = position;
       mounted.clear();
       clearHoles();
       pins.masks.clear();
@@ -1766,6 +1943,7 @@ export function reconcileCommitToDOM(
 ): boolean {
   const nextChunks = editor.read.chunks(root);
   const nextChildren = nextChunks ? null : editor.read.children(root);
+
   if (commit.sessionSwapped) {
     slotView.mountAll(
       nextChildren ?? editor.read.children(root),
@@ -1774,32 +1952,38 @@ export function reconcileCommitToDOM(
     );
     return true;
   }
+
   if (commit.kitChanged) {
     const { affectedNodeTypes, hasNewLeafSpecs } = commit.kitChanged;
-    if (!affectedNodeTypes.length && !hasNewLeafSpecs) return false;
+    if (affectedNodeTypes.length === 0 && !hasNewLeafSpecs) return false;
     const typeSet = new Set(affectedNodeTypes);
-    const flags = hasNewLeafSpecs
+    const kitDirtyFlags = hasNewLeafSpecs
       ? SLOT_DIRTY_ALL
       : SLOT_DIRTY_ALL & ~SLOT_DIRTY_MARKS;
-    let patched = false;
-    const len = nextChunks ? nextChunks.length : (nextChildren?.length ?? 0);
+    let patchedAny = false;
     const patchIfAffected = (i: number) => {
       const block = getChildAt(nextChunks, nextChildren, i);
       if (
         block &&
         (hasNewLeafSpecs || subtreeContainsAnyType(block, typeSet))
       ) {
-        slotView.patchBlock(i, block, flags, resolveKey);
-        patched = true;
+        slotView.patchBlock(i, block, kitDirtyFlags, resolveKey);
+        patchedAny = true;
       }
     };
     if (slotView.isVirtualized && slotView.getMountedBlockIndices) {
-      for (const i of slotView.getMountedBlockIndices()) patchIfAffected(i);
+      for (const i of [...slotView.getMountedBlockIndices()]) {
+        patchIfAffected(i);
+      }
     } else {
-      for (let i = 0; i < len; i++) patchIfAffected(i);
+      const total = nextChunks
+        ? nextChunks.length
+        : (nextChildren?.length ?? 0);
+      for (let i = 0; i < total; i += 1) patchIfAffected(i);
     }
-    return patched;
+    return patchedAny;
   }
+
   const prevChunks = slotView.getPrevChunks?.() ?? null;
   const diff =
     prevChunks && nextChunks
@@ -1809,6 +1993,7 @@ export function reconcileCommitToDOM(
           nextChildren ?? editor.read.children(root)
         );
   if (!diff) return false;
+
   const { nextEnd, prevEnd, start } = diff;
   if (
     prevEnd - start === 1 &&
@@ -1819,6 +2004,7 @@ export function reconcileCommitToDOM(
     deferComposingBlock?.(start);
     return false;
   }
+
   const refreshNeighbors = () => {
     if (
       !editor.kit.injects.some(
@@ -1848,15 +2034,18 @@ export function reconcileCommitToDOM(
     refreshNeighbors();
     return changed;
   }
+
+  // Virtualized slotView fallback
   const oldSpan = prevEnd - start;
   const single =
     oldSpan === 1 && nextEnd - start === 1
       ? getChildAt(nextChunks, nextChildren, start)
       : undefined;
-  if (single) slotView.patchBlock(start, single, 0, resolveKey);
-  else {
+  if (single) {
+    slotView.patchBlock(start, single, 0, resolveKey);
+  } else {
     const inserted: Descendant[] = [];
-    for (let i = start; i < nextEnd; i++) {
+    for (let i = start; i < nextEnd; i += 1) {
       const b = getChildAt(nextChunks, nextChildren, i);
       if (b) inserted.push(b);
     }

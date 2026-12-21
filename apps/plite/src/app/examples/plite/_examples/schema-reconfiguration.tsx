@@ -7,7 +7,6 @@ import {
   HtmlPlugin,
   schema,
 } from 'platejs';
-import type { DOMSpec } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
   registryWidgetAdapter,
@@ -93,61 +92,58 @@ const ProbeElement = ({
   children,
   element,
 }: Pick<RenderElementProps, 'attributes' | 'children' | 'element'>) => {
-  const mode = useEditorSelector((current) => {
-    const behavior = current.read.schema.getElementBehavior(element);
-    return behavior.void
-      ? 'void'
-      : behavior.readOnly
-        ? 'read-only'
-        : 'editable';
-  });
-  if (mode === 'void') {
-    return (
-      <span {...attributes} data-test-id="schema-reconfiguration-void">
-        void probe
-      </span>
-    );
-  }
+  const isReadOnly = useEditorSelector(
+    (current) => current.read.schema.getElementBehavior(element).readOnly
+  );
 
   return (
-    <div
-      {...attributes}
-      data-probe-read-only={mode === 'read-only' ? 'true' : undefined}
-    >
+    <div {...attributes} data-probe-read-only={isReadOnly ? 'true' : undefined}>
       <span contentEditable={false}>probe</span>
       {children}
     </div>
   );
 };
 
-const ContentCard = ({ attributes, slots }: RenderElementProps) => (
-  <section {...attributes} data-test-id="schema-reconfiguration-card">
-    <span contentEditable={false}>Projected root</span>
-    {slots.contentRoot('body', {
-      ariaLabel: 'Projected root editor',
-      id: 'schema-reconfiguration-projected',
-    })}
-  </section>
-);
+const renderElement = ({
+  attributes,
+  children,
+  element,
+  slots,
+}: RenderElementProps) => {
+  if (element.type === 'content-card') {
+    return (
+      <section {...attributes} data-test-id="schema-reconfiguration-card">
+        <span contentEditable={false}>Projected root</span>
+        {slots.contentRoot('body', {
+          ariaLabel: 'Projected root editor',
+          id: 'schema-reconfiguration-projected',
+        })}
+      </section>
+    );
+  }
 
-const domSpec: DOMSpec = {
-  element: ({ type }) => {
-    if (type === 'line') return { tag: 'p' };
-    if (type === 'guard') {
-      return {
-        tag: 'span',
-        attrs: { 'data-test-id': 'schema-reconfiguration-guard' },
-      };
-    }
-    return null;
-  },
+  if (element.type === 'line') {
+    return <p {...attributes}>{children}</p>;
+  }
+
+  if (element.type === 'guard') {
+    return (
+      <span {...attributes} data-test-id="schema-reconfiguration-guard">
+        {children}
+      </span>
+    );
+  }
+
+  return (
+    <ProbeElement attributes={attributes} element={element}>
+      {children}
+    </ProbeElement>
+  );
 };
 
-const stages = [
-  registryWidgetAdapter({
-    components: { 'content-card': ContentCard, probe: ProbeElement },
-  }),
-];
+const renderVoid = () => (
+  <span data-test-id="schema-reconfiguration-void">void probe</span>
+);
 
 const SchemaControls = () => {
   const editor = useEditor();
@@ -249,14 +245,12 @@ const SchemaReconfigurationExample = () => {
         <EditorContent
           aria-label="Primary root editor"
           id="schema-reconfiguration-main"
-          domSpec={domSpec}
-          stages={stages}
+          stages={[registryWidgetAdapter({ renderElement, renderVoid })]}
         />
         <EditorContent
           aria-label="Named root editor"
           id="schema-reconfiguration-notes"
-          domSpec={domSpec}
-          stages={stages}
+          stages={[registryWidgetAdapter({ renderElement, renderVoid })]}
           root="notes"
         />
       </div>

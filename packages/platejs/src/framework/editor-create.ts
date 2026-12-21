@@ -25,7 +25,6 @@ import {
   assertEnvelopeSchema,
   isStoredSchemaIdentity,
 } from '../core/persistence';
-import { isObj } from '../core/plugin-utils';
 import { StandardSurfacesPlugin } from '../core/standard-surfaces';
 import {
   isPlainRecord,
@@ -111,9 +110,14 @@ function checkInitialFields(input: unknown) {
           'Plate initialValue must encode to JSON-compatible data.'
         );
       }
-      if (key === 'selection' || key === 'document') {
+      if (key === 'selection') {
         throw new TypeError(
-          `Plate initialValue field "${key}" is not supported.${key === 'selection' ? ' Pass the initialSelection option instead.' : ''}`
+          'Plate initialValue field "selection" is not supported. Pass the initialSelection option instead.'
+        );
+      }
+      if (key === 'document') {
+        throw new TypeError(
+          'Plate initialValue field "document" is not supported.'
         );
       }
     }
@@ -132,11 +136,11 @@ function fitSelection(editor: Editor, input: unknown) {
       'editor selection must encode to JSON-compatible data.'
     );
   }
+  const kind = isPlainRecord(input) ? input.kind : undefined;
   if (!isValidSelectionValue(input)) {
-    const kind = isPlainRecord(input) ? input.kind : undefined;
-    throw new TypeError(
-      `Invalid ${kind === 'node' || kind === 'text' ? `${kind} ` : ''}editor selection.`
-    );
+    if (kind === 'node') throw new TypeError('Invalid node editor selection.');
+    if (kind === 'text') throw new TypeError('Invalid text editor selection.');
+    throw new TypeError('Invalid editor selection.');
   }
   if (!input || !('anchor' in input)) return input;
   if (input.anchor.root !== input.focus.root) {
@@ -227,27 +231,16 @@ const assertClosedSchemaElementsMatch = (
   }
 };
 
-type InitialDocument = DocumentValue | readonly Descendant[];
-type EditorOptions = {
-  readonly id?: string;
-  readonly lifecycleErrorSink?: (error: unknown) => void;
-  readonly readOnly?: boolean;
-  readonly schema?: import('../core').SchemaIdentityConfig;
-  readonly unknownRecords?: 'omit' | 'reject';
-  readonly userId?: string;
-};
-
-function isEnvelope(
+const normalizeInitialDocValue = (
   raw: unknown
-): raw is { document: unknown; selection?: unknown } {
-  return isObj(raw) && !Array.isArray(raw) && 'document' in raw;
-}
-
-function normalizeInitialDocValue(raw: unknown) {
-  return (isEnvelope(raw) && raw.document ? raw.document : raw) as
-    | InitialDocument
-    | undefined;
-}
+): DocumentValue | readonly Descendant[] | undefined =>
+  raw &&
+  typeof raw === 'object' &&
+  !Array.isArray(raw) &&
+  'document' in raw &&
+  (raw as { document?: unknown }).document
+    ? (raw as { document: DocumentValue }).document
+    : (raw as DocumentValue | readonly Descendant[] | undefined);
 
 const _ElementIdStampPlugin =
   /*#__PURE__*/
@@ -284,7 +277,11 @@ export type EditorWithPlugins<P extends readonly unknown[]> = Omit<
   Editor,
   'api'
 > & {
-  readonly api: ApiFields<Editor['api']> & {
+  readonly api: {
+    [
+      K in keyof Editor['api'] as string extends K ? never : K
+    ]: Editor['api'][K];
+  } & {
     readonly [
       H in P[number] | Dependencies<P[number]> as ApiName<H>
     ]: InstalledApi<H>;
@@ -301,31 +298,55 @@ export function createEditor<const P extends readonly unknown[]>(options: {
 /** Creates a headless Plate editor instance configured with plugins and initial content. */
 export function createEditor(
   kitOrOptions?: any,
-  initialValue?: InitialDocument,
-  opts?: EditorOptions
+  initialValue?: DocumentValue | readonly Descendant[],
+  opts?: {
+    readonly id?: string;
+    readonly lifecycleErrorSink?: (error: unknown) => void;
+    readonly readOnly?: boolean;
+    readonly schema?: import('../core').SchemaIdentityConfig;
+    readonly unknownRecords?: 'omit' | 'reject';
+    readonly userId?: string;
+  }
 ): Editor;
 export function createEditor(
   kitOrOptions: any = {},
-  initialValue?: InitialDocument,
-  opts?: EditorOptions
+  initialValue?: DocumentValue | readonly Descendant[],
+  opts?: {
+    readonly id?: string;
+    readonly lifecycleErrorSink?: (error: unknown) => void;
+    readonly readOnly?: boolean;
+    readonly schema?: import('../core').SchemaIdentityConfig;
+    readonly unknownRecords?: 'omit' | 'reject';
+    readonly userId?: string;
+  }
 ): Editor {
-  const isKit = isObj(kitOrOptions) && 'pluginsOrdered' in kitOrOptions;
+  const isKit =
+    typeof kitOrOptions === 'object' &&
+    kitOrOptions !== null &&
+    'pluginsOrdered' in kitOrOptions;
   const o = (isKit ? opts : kitOrOptions) as
-    | (EditorOptions & {
+    | {
         readonly history?: boolean | HistoryOptions;
+        readonly id?: string;
         readonly initialSelection?: CoreSelection | 'start' | 'end' | null;
         readonly maxLength?: number;
         readonly initialValue?:
-          | InitialDocument
+          | DocumentValue
+          | readonly Descendant[]
           | { readonly document: DocumentValue }
           | ((ctx: {
               readonly editor: Editor;
               readonly schema: CompiledSchema;
             }) => unknown);
+        readonly lifecycleErrorSink?: (error: unknown) => void;
         readonly plugins?: readonly AnyPlugin[];
+        readonly readOnly?: boolean;
+        readonly schema?: import('../core').SchemaIdentityConfig;
         readonly selection?: CoreSelection | null;
-        readonly value?: InitialDocument;
-      })
+        readonly unknownRecords?: 'omit' | 'reject';
+        readonly userId?: string;
+        readonly value?: DocumentValue | readonly Descendant[];
+      }
     | undefined;
   if (!isKit && o) {
     for (const key of [
@@ -366,56 +387,62 @@ export function createEditor(
   }
   const init = isKit ? initialValue : (o?.value ?? o?.initialValue);
   const rawInit = typeof init === 'function' ? undefined : init;
-  let kit = kitOrOptions;
-  if (!isKit) {
-    const basePlugins = o?.plugins ?? [];
-    const finalPlugins = [...basePlugins];
-    const installed = (key: string) => basePlugins.some((p) => p?.key === key);
-    if (o?.history !== false && !installed('history')) {
-      finalPlugins.push(
-        typeof o?.history === 'object'
-          ? _HistoryPlugin.configure(o.history)
-          : _HistoryPlugin
-      );
-    }
-    if (!installed('__elementIdStamp')) {
-      finalPlugins.push(_ElementIdStampPlugin);
-    }
-    kit = _createCoreKit(finalPlugins, {
-      schema: o?.schema,
-      surfaces: StandardSurfacesPlugin.spec.surfaces,
-    });
-  }
+  const kit = isKit
+    ? kitOrOptions
+    : (() => {
+        const basePlugins = o?.plugins ?? [];
+        const finalPlugins = [...basePlugins];
+        const installed = (key: string) =>
+          basePlugins.some((p) => p?.key === key);
+        if (o?.history !== false && !installed('history')) {
+          finalPlugins.push(
+            typeof o?.history === 'object'
+              ? _HistoryPlugin.configure(o.history)
+              : _HistoryPlugin
+          );
+        }
+        if (!installed('__elementIdStamp')) {
+          finalPlugins.push(_ElementIdStampPlugin);
+        }
+        return _createCoreKit(finalPlugins, {
+          schema: o?.schema,
+          surfaces: StandardSurfacesPlugin.spec.surfaces,
+        });
+      })();
   assertAuthoringKit(kit);
   checkInitialFields(rawInit);
   assertEnvelopeSchema(rawInit, kit.schema.identity());
   let rawInitialDoc = normalizeInitialDocValue(rawInit) ?? initialChildren(kit);
   if (Array.isArray(rawInitialDoc)) {
-    if (!rawInitialDoc.length) {
-      if (kit.schema.rootMin !== 0) {
-        throw new TypeError(
-          'initialValue must contain at least one primary-root element'
-        );
-      }
-      rawInitialDoc = { children: [] };
-    } else if (
+    if (!rawInitialDoc.length && kit.schema.rootMin !== 0) {
+      throw new TypeError(
+        'initialValue must contain at least one primary-root element'
+      );
+    }
+    if (
+      rawInitialDoc.length &&
       isTextNode(rawInitialDoc[0]) &&
       rawInitialDoc.every(isTextNode)
     ) {
       rawInitialDoc = [{ type: 'paragraph', children: rawInitialDoc }];
     }
   }
+  if (Array.isArray(rawInitialDoc) && rawInitialDoc.length === 0) {
+    rawInitialDoc = { children: [] };
+  }
   assertClosedSchemaElementsMatch(rawInitialDoc, kit, o?.schema);
   const editor = _createCoreEditor(kit, rawInitialDoc, {
     ...(isKit && !kit.surfaces.editor
       ? { overrides: [StandardSurfacesPlugin.configure({})] }
       : {}),
-    id: o?.id || undefined,
-    maxLength: o?.maxLength,
-    lifecycleErrorSink: o?.lifecycleErrorSink || undefined,
-    schema: isKit ? o?.schema || undefined : undefined,
-    unknownRecords: o?.unknownRecords || undefined,
-    userId: o?.userId || undefined,
+    ...(o?.id ? { id: o?.id } : {}),
+    ...(o?.maxLength !== undefined ? { maxLength: o?.maxLength } : {}),
+    ...(o?.lifecycleErrorSink
+      ? { lifecycleErrorSink: o?.lifecycleErrorSink }
+      : {}),
+    ...(isKit && o?.schema ? { schema: o?.schema } : {}),
+    ...(o?.unknownRecords ? { unknownRecords: o?.unknownRecords } : {}),
+    ...(o?.userId ? { userId: o?.userId } : {}),
   });
   const initTxOpts = { origin: 'editor:init', save: false } as const;
   if (typeof init === 'function') {
@@ -427,8 +454,16 @@ export function createEditor(
     }
   }
   const envelopeSelection =
-    isEnvelope(rawInit) && 'selection' in rawInit
-      ? rawInit.selection
+    rawInit &&
+    typeof rawInit === 'object' &&
+    !Array.isArray(rawInit) &&
+    'document' in rawInit &&
+    'selection' in rawInit
+      ? (
+          rawInit as Readonly<{
+            selection?: import('../core').Selection | null;
+          }>
+        ).selection
       : undefined;
   const initSel = isKit
     ? undefined
@@ -481,11 +516,14 @@ export const getEditorRuntimeOwner = (editor: Editor): Editor => {
       ?.getViewScopeChain?.()
       ?.find((s) => Boolean(s.lens));
     if (lensedScope?.lens) {
-      const msg =
-        'Cannot access underlying runtime owner of a lensed EditorView';
       throw (
-        lensedScope.lens.createLensError?.(msg, 'LENS_OWNER_ESCAPE') ??
-        new Error(msg)
+        lensedScope.lens.createLensError?.(
+          'Cannot access underlying runtime owner of a lensed EditorView',
+          'LENS_OWNER_ESCAPE'
+        ) ??
+        new Error(
+          'Cannot access underlying runtime owner of a lensed EditorView'
+        )
       );
     }
     const parent =

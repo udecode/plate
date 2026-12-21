@@ -7,6 +7,7 @@ import type {
   TextSelection,
   Transaction,
 } from '../../core';
+import type { fromDOMPoint } from '../input';
 import type {
   findEnclosingBlockEl,
   isInsideNestedEditorRoot,
@@ -25,7 +26,6 @@ import type {
   InputClipboardContext,
   InputClipboardController,
 } from './clipboard-types';
-import type { fromDOMPoint } from './controller';
 
 /** The editor owns the selection and transaction even when a plugin owns the transfer. */
 export interface TransferMount {

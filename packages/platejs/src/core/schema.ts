@@ -1,9 +1,9 @@
 import {
   hasSameLeafMarks,
   cloneValue,
-  comparePoints,
   getNodeAt,
   getOwn,
+  pathCompare,
   pathEquals,
 } from './clone';
 import {
@@ -29,6 +29,7 @@ import {
   mapElements,
 } from './schema-content';
 import { fnv1a64Hex } from './schema-targets';
+import { setRootStorageContract } from './set-root-storage';
 import type {
   Descendant,
   DocumentValue,
@@ -320,12 +321,7 @@ export function validateRecordSets(
 export function compileSchema(
   defs: readonly NodeSchema[],
   schemaConfig?: SchemaIdentityConfig,
-  aliases?: ReadonlyMap<string, string>,
-  buildStorageContract?: (
-    nodes: ReadonlyMap<string, NodeSchema>,
-    config: SchemaIdentityConfig,
-    flatTextBlocks?: boolean
-  ) => string | undefined
+  aliases?: ReadonlyMap<string, string>
 ): CompiledSchema {
   const map = new Map<string, NodeSchema>();
   const contentRules = new Map<string, ParsedContentRule>();
@@ -604,28 +600,35 @@ export function compileSchema(
   ): boolean => {
     const parentType = resolveTypeName(options?.parentType ?? options?.parent);
     if (!parentType) return true;
-    const items = asArr(nodes);
+    const items = Array.isArray(nodes) ? nodes : [nodes];
     const rule = contentRules.get(parentType);
     const parentNode = isElementNode(options?.parent) ? options.parent : null;
     if (rule && parentNode) {
       const nextCount =
         parentNode.children.length - (options?.replace ? 1 : 0) + items.length;
+      if (rule.max !== undefined && nextCount > rule.max) return false;
       if (
-        (rule.max !== undefined && nextCount > rule.max) ||
-        (rule.min !== undefined &&
-          nextCount < parentNode.children.length &&
-          nextCount < rule.min)
+        rule.min !== undefined &&
+        nextCount < parentNode.children.length &&
+        nextCount < rule.min
       ) {
         return false;
       }
     }
-    return items.every((item) => {
-      if (isTextNode(item)) return !rule || rule.allowText || rule.allowInline;
-      const type = resolveTypeName(item);
-      return (
-        !(type || isString(item)) || allowsElementType(parentType, type ?? '')
-      );
-    });
+    for (const item of items) {
+      if (isTextNode(item)) {
+        if (rule && !rule.allowText && !rule.allowInline) return false;
+      } else {
+        const type = resolveTypeName(item);
+        if (
+          (type || isString(item)) &&
+          !allowsElementType(parentType, type ?? '')
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
   };
 
   const canWrap = (
@@ -634,12 +637,12 @@ export function compileSchema(
   ): boolean => {
     const wType = resolveTypeName(wrapperType);
     if (!wType || isVoid(wType)) return false;
-    return childType === undefined
-      ? !isInline(wType)
-      : asArr(childType).every((item) => {
-          const cType = resolveTypeName(item);
-          return !cType || allowsElementType(wType, cType);
-        });
+    if (childType === undefined) return !isInline(wType);
+    for (const item of Array.isArray(childType) ? childType : [childType]) {
+      const cType = resolveTypeName(item);
+      if (cType && !allowsElementType(wType, cType)) return false;
+    }
+    return true;
   };
 
   const isBlockContent = (input?: ElementNode | string): boolean => {
@@ -647,15 +650,17 @@ export function compileSchema(
     const t = typeOf(input);
     const def = map.get(t);
     if (!def) return true;
-    if (def.blockContent === false || def.void === true) return false;
+    if (def.blockContent === false) return false;
+    if (def.void === true) return false;
     const rule = contentRules.get(t);
-    return !rule
-      ? !isInline(t)
-      : rule.allowBlocks ||
-          [...rule.explicitTokens].some((tok) => {
-            const entry = map.get(tok);
-            return entry ? entry.inline !== true : tok !== 'inline';
-          });
+    if (!rule) return !isInline(t);
+    return (
+      rule.allowBlocks ||
+      Array.from(rule.explicitTokens).some((tok) => {
+        const memberDef = map.get(tok);
+        return memberDef ? memberDef.inline !== true : tok !== 'inline';
+      })
+    );
   };
 
   const createDefaultChild = (parentType?: string | ElementNode) => {
@@ -1017,27 +1022,29 @@ export function compileSchema(
   };
 
   const getElementBehavior = (input: ElementNode | string) => {
-    const def = map.get(typeOf(input));
-    const isV = def?.void === true;
+    const t = typeOf(input);
+    const def = map.get(t);
     return {
-      atom: isV,
+      atom: def?.void === true,
       markableVoid: def?.markableVoid === true,
-      voidKind: isV
-        ? def?.markableVoid
+      voidKind: def?.void
+        ? def.markableVoid
           ? ('markable-inline' as const)
-          : def?.inline
+          : def.inline
             ? ('inline' as const)
             : ('block' as const)
         : undefined,
       inline: def?.inline === true,
       readOnly: def?.readOnly === true,
       selectable: def?.selectable !== false,
-      void: isV,
+      void: def?.void === true,
     };
   };
 
   const getElementSlicePolicy = (input: ElementNode | string) => {
-    const slice = map.get(typeOf(input))?.slice;
+    const t = typeOf(input);
+    const def = map.get(t);
+    const slice = def?.slice;
     const preserveContext = slice?.preserveContext === true;
     return {
       endMatter: slice?.endMatter === true,
@@ -1059,15 +1066,28 @@ export function compileSchema(
   function getElementContentRoots(
     input: ElementNode | string
   ): Readonly<Record<string, unknown>> {
-    const cr = map.get(typeOf(input))?.contentRoots;
-    const out: Record<string, unknown> = Array.isArray(cr)
-      ? Object.fromEntries(cr.map((s) => [s, s]))
-      : isObj(cr)
-        ? { ...cr }
-        : {};
-    if (isObj(input) && isObj(input.childRoots)) {
+    const t = typeOf(input);
+    const def = map.get(t);
+    const out: Record<string, unknown> = {};
+    if (def?.contentRoots) {
+      if (Array.isArray(def.contentRoots)) {
+        for (const slot of def.contentRoots) {
+          out[slot] = slot;
+        }
+      } else if (typeof def.contentRoots === 'object') {
+        Object.assign(out, def.contentRoots);
+      }
+    }
+    if (
+      typeof input === 'object' &&
+      input !== null &&
+      input.childRoots &&
+      typeof input.childRoots === 'object'
+    ) {
       for (const [slot, rootName] of Object.entries(input.childRoots)) {
-        if (rootName !== undefined) out[slot] = rootName;
+        if (rootName !== undefined) {
+          out[slot] = rootName;
+        }
       }
     }
     return out;
@@ -1075,8 +1095,8 @@ export function compileSchema(
 
   const hasNamedSchema = isNamed(schemaConfig);
   const contract =
-    !hasNamedSchema && schemaConfig && buildStorageContract
-      ? buildStorageContract(
+    !hasNamedSchema && schemaConfig
+      ? setRootStorageContract(
           map,
           schemaConfig,
           defs.every((def) => Object.keys(def).every((key) => key === 'type'))
@@ -1150,8 +1170,9 @@ export function compileSchema(
       const rem = Array.isArray(rawRoot.remainder)
         ? undefined
         : asObject(rawRoot.remainder);
-      const rawDef = rem?.default;
+      const remMin = contentLimit(rem?.min) || 0;
       let remainderDefault: CompiledRootConstraint['remainderDefault'];
+      const rawDef = rem?.default;
       if (isObj(rawDef) && !Array.isArray(rawDef) && isString(rawDef.type)) {
         const { type, ...props } = rawDef;
         remainderDefault = Object.freeze({
@@ -1174,7 +1195,7 @@ export function compileSchema(
       rootConstraint = Object.freeze({
         prefix: Object.freeze(prefixSlots),
         ...(remainderDefault ? { remainderDefault } : {}),
-        remainderMin: contentLimit(rem?.min) || 0,
+        remainderMin: remMin,
       });
     }
   }
@@ -1326,6 +1347,9 @@ export interface Slice {
   readonly openEnd: number;
   readonly openStart: number;
 }
+
+const comparePoints = (a: Point, b: Point): number =>
+  pathCompare(a.path, b.path) || a.offset - b.offset;
 
 function sliceNodesRange(
   nodes: readonly Descendant[],

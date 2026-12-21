@@ -14,7 +14,7 @@ import {
   stopDragAutoscroll,
 } from './drag-session';
 
-export function escapeAttrValue(value: string): string {
+function escapeAttrValue(value: string): string {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 }
 
@@ -69,10 +69,6 @@ export function markDragging(
   }
   for (const el of markedDraggingElements) {
     el.setAttribute(DRAGGING_ATTR, 'true');
-    el.closest<HTMLElement>('[data-editor="true"]')?.setAttribute(
-      'data-editor-has-dragging',
-      'true'
-    );
   }
 
   return markedDraggingElements;
@@ -341,7 +337,7 @@ export function retainCopyModifierTracker(doc: Document): () => void {
   };
 }
 
-export function rectOf(host: HTMLElement | null): DOMRect | null {
+function rectOf(host: HTMLElement | null): DOMRect | null {
   const rect = host?.getBoundingClientRect?.();
   return rect && (rect.width > 0 || rect.height > 0) ? rect : null;
 }

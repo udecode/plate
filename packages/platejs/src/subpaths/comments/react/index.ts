@@ -28,7 +28,6 @@ import {
   useEditorRootAreas,
   useOptionalEditor,
 } from '../../react';
-import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
 
 type AnnotationPointerEvent = {
   readonly button: number;
@@ -443,7 +442,6 @@ const clearActiveForViewRoot = (editor: Editor): void => {
 export { BaseCommentsPlugin };
 /** React plugin for anchored inline comment threads and active selection state. */
 export const CommentsPlugin = toReactPlugin(BaseCommentsPlugin).extend({
-  slots: { runtimeDecorators: runtimeDecoratorOps },
   on: createCommentPointerHandlers({
     clear: (editor) => {
       clearActiveForViewRoot(editor);
