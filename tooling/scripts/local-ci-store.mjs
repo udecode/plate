@@ -58,60 +58,256 @@ export const isGitAncestor = (cwd, ancestor, descendant, gitArgs = []) => {
   );
 };
 
-// Moves a shared last-green ref forward only, so a run on an older tip
-// never takes it back.
-export const pushGreenRef = (root, ref, tip) => {
-  if (!root || !ref || !tip) return false;
+const DEFAULT_GREEN_REF_TIMEOUT_MS = 30_000;
+const PUSH_OK_FLAGS = new Set([' ', '+', '*', '=']);
+
+const formatGitError = (result, timeoutMs) => {
+  const detail = (result.stderr || result.stdout || '').trim().split('\n')[0];
+  if (result.error?.code === 'ETIMEDOUT') {
+    const signal = result.signal ? ` (${result.signal})` : '';
+    return `ETIMEDOUT after ${timeoutMs}ms${signal}${detail ? `: ${detail}` : ''}`;
+  }
+  if (result.error) {
+    const code = result.error.code || result.error.message || 'error';
+    return `${code}${detail ? `: ${detail}` : ''}`;
+  }
+  if (result.signal) {
+    return `signal ${result.signal}${detail ? `: ${detail}` : ''}`;
+  }
+  return detail || `exit ${result.status}`;
+};
+
+const parsePushPorcelain = (stdout) => {
+  const statuses = new Map();
+  for (const line of (stdout || '').split('\n')) {
+    const parts = line.split('\t');
+    if (parts.length < 2) continue;
+    const [flag, refspec, summary = ''] = parts;
+    const colon = refspec.indexOf(':');
+    if (colon === -1) continue;
+    const destRef = refspec.slice(colon + 1);
+    if (!destRef) continue;
+    if (PUSH_OK_FLAGS.has(flag)) {
+      statuses.set(destRef, { ok: true, summary });
+    } else if (flag === '!') {
+      statuses.set(destRef, { ok: false, summary });
+    }
+  }
+  return statuses;
+};
+
+// Moves shared last-green refs forward only in one batched remote round-trip
+// sequence, keeping independent lane eligibility and fail-closed leases.
+export const pushGreenRefs = (
+  root,
+  refs,
+  tip,
+  { timeoutMs = DEFAULT_GREEN_REF_TIMEOUT_MS } = {}
+) => {
+  const uniqueRefs = [...new Set((refs ?? []).filter(Boolean))];
+  if (uniqueRefs.length === 0) return { failed: [], ok: true, pushed: [] };
+  if (!root || !tip) return { failed: uniqueRefs, ok: false, pushed: [] };
+
   const runGit = (args) =>
     spawnSync('git', args, {
       cwd: root,
       encoding: 'utf-8',
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       maxBuffer: 64 << 20,
-      timeout: 30_000,
+      timeout: timeoutMs,
     });
-  const lsRemote = runGit(['ls-remote', 'origin', ref]);
+
+  const lsRemote = runGit(['ls-remote', 'origin', ...uniqueRefs]);
   if (lsRemote.status !== 0) {
-    const detail = (lsRemote.stderr || lsRemote.stdout || '')
-      .trim()
-      .split('\n')[0];
     console.error(
-      `[local-ci] failed to read ${ref}: ${detail || `exit ${lsRemote.status}`}`
+      `[local-ci] failed to read ${uniqueRefs.join(', ')}: ${formatGitError(lsRemote, timeoutMs)}`
     );
-    return false;
+    return { failed: uniqueRefs, ok: false, pushed: [] };
   }
-  const remote = lsRemote.stdout.split('\t')[0]?.trim() || '';
-  if (remote === tip) return true;
-  if (remote) {
-    const fetched = runGit(['fetch', '--quiet', 'origin', ref]);
-    if (fetched.status !== 0) {
-      const detail = (fetched.stderr || fetched.stdout || '')
-        .trim()
-        .split('\n')[0];
-      console.error(
-        `[local-ci] failed to fetch ${ref}: ${detail || `exit ${fetched.status}`}`
+
+  const refSet = new Set(uniqueRefs);
+  const remoteByRef = new Map();
+  for (const line of lsRemote.stdout.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const [sha, ref] = trimmed.split(/\s+/u);
+    if (sha && ref && refSet.has(ref)) remoteByRef.set(ref, sha);
+  }
+
+  const pushedSet = new Set();
+  const failedSet = new Set();
+  const localCommitCache = new Map();
+  const hasLocalCommit = (sha) => {
+    if (!localCommitCache.has(sha)) {
+      localCommitCache.set(
+        sha,
+        runGit(['cat-file', '-e', `${sha}^{commit}`]).status === 0
       );
-      return false;
     }
-    if (runGit(['merge-base', '--is-ancestor', remote, tip]).status !== 0) {
-      return false;
+    return localCommitCache.get(sha);
+  };
+
+  const missingRefs = [];
+  for (const ref of uniqueRefs) {
+    const remote = remoteByRef.get(ref) ?? '';
+    if (remote === tip) {
+      pushedSet.add(ref);
+      continue;
+    }
+    if (remote && !hasLocalCommit(remote)) {
+      missingRefs.push(ref);
     }
   }
-  const pushed = runGit([
-    'push',
-    '--quiet',
-    `--force-with-lease=${ref}:${remote}`,
-    'origin',
-    `${tip}:${ref}`,
-  ]);
-  if (pushed.status !== 0) {
-    const detail = (pushed.stderr || pushed.stdout || '').trim().split('\n')[0];
-    console.error(
-      `[local-ci] failed to push ${ref} (${tip.slice(0, 10)}): ${detail || `exit ${pushed.status}`}`
-    );
-    return false;
+
+  if (missingRefs.length > 0) {
+    const fetched = runGit([
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      'origin',
+      ...missingRefs,
+    ]);
+    if (fetched.status === 0) {
+      for (const ref of missingRefs) {
+        const remote = remoteByRef.get(ref);
+        if (remote) localCommitCache.delete(remote);
+      }
+    } else if (
+      fetched.error?.code === 'ETIMEDOUT' ||
+      missingRefs.length === 1
+    ) {
+      console.error(
+        `[local-ci] failed to fetch ${missingRefs.join(', ')}: ${formatGitError(fetched, timeoutMs)}`
+      );
+      for (const ref of missingRefs) failedSet.add(ref);
+    } else {
+      for (let i = 0; i < missingRefs.length; i += 1) {
+        const ref = missingRefs[i];
+        const single = runGit(['fetch', '--quiet', '--no-tags', 'origin', ref]);
+        if (single.status === 0) {
+          const remote = remoteByRef.get(ref);
+          if (remote) localCommitCache.delete(remote);
+        } else {
+          console.error(
+            `[local-ci] failed to fetch ${ref}: ${formatGitError(single, timeoutMs)}`
+          );
+          failedSet.add(ref);
+          if (single.error?.code === 'ETIMEDOUT') {
+            for (const rest of missingRefs.slice(i + 1)) failedSet.add(rest);
+            break;
+          }
+        }
+      }
+    }
   }
-  return true;
+
+  const ancestorCache = new Map();
+  const isRemoteAncestor = (remote) => {
+    if (!ancestorCache.has(remote)) {
+      ancestorCache.set(
+        remote,
+        runGit(['merge-base', '--is-ancestor', remote, tip]).status === 0
+      );
+    }
+    return ancestorCache.get(remote);
+  };
+
+  const toPush = [];
+  for (const ref of uniqueRefs) {
+    if (pushedSet.has(ref) || failedSet.has(ref)) continue;
+    const remote = remoteByRef.get(ref) ?? '';
+    if (remote && !isRemoteAncestor(remote)) {
+      failedSet.add(ref);
+      continue;
+    }
+    toPush.push({ ref, remote });
+  }
+
+  if (toPush.length > 0) {
+    const batchPush = runGit([
+      'push',
+      '--porcelain',
+      '--no-progress',
+      ...toPush.map(({ ref, remote }) => `--force-with-lease=${ref}:${remote}`),
+      'origin',
+      ...toPush.map(({ ref }) => `${tip}:${ref}`),
+    ]);
+    if (batchPush.status === 0) {
+      for (const { ref } of toPush) pushedSet.add(ref);
+    } else if (
+      batchPush.error?.code === 'ETIMEDOUT' ||
+      batchPush.error ||
+      batchPush.signal
+    ) {
+      console.error(
+        `[local-ci] failed to push ${toPush.map((item) => item.ref).join(', ')} (${tip.slice(0, 10)}): ${formatGitError(batchPush, timeoutMs)}`
+      );
+      for (const { ref } of toPush) failedSet.add(ref);
+    } else {
+      const statuses = parsePushPorcelain(batchPush.stdout);
+      const retryIndividually = [];
+      const unreported = [];
+      for (const item of toPush) {
+        const status = statuses.get(item.ref);
+        if (status?.ok) {
+          pushedSet.add(item.ref);
+        } else if (status && !status.ok) {
+          if (
+            toPush.length > 1 &&
+            status.summary.includes('[remote rejected]')
+          ) {
+            retryIndividually.push(item);
+          } else {
+            console.error(
+              `[local-ci] failed to push ${item.ref} (${tip.slice(0, 10)}): ${status.summary || formatGitError(batchPush, timeoutMs)}`
+            );
+            failedSet.add(item.ref);
+          }
+        } else {
+          unreported.push(item.ref);
+        }
+      }
+      if (unreported.length > 0) {
+        console.error(
+          `[local-ci] failed to push ${unreported.join(', ')} (${tip.slice(0, 10)}): ${formatGitError(batchPush, timeoutMs)}`
+        );
+        for (const ref of unreported) failedSet.add(ref);
+      }
+      for (let i = 0; i < retryIndividually.length; i += 1) {
+        const { ref, remote } = retryIndividually[i];
+        const single = runGit([
+          'push',
+          '--quiet',
+          `--force-with-lease=${ref}:${remote}`,
+          'origin',
+          `${tip}:${ref}`,
+        ]);
+        if (single.status === 0) {
+          pushedSet.add(ref);
+        } else {
+          console.error(
+            `[local-ci] failed to push ${ref} (${tip.slice(0, 10)}): ${formatGitError(single, timeoutMs)}`
+          );
+          failedSet.add(ref);
+          if (single.error?.code === 'ETIMEDOUT') {
+            for (const rest of retryIndividually.slice(i + 1)) {
+              failedSet.add(rest.ref);
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const pushed = uniqueRefs.filter((ref) => pushedSet.has(ref));
+  const failed = uniqueRefs.filter((ref) => !pushedSet.has(ref));
+  return { failed, ok: failed.length === 0, pushed };
+};
+
+export const pushGreenRef = (root, ref, tip, options) => {
+  if (!root || !ref || !tip) return false;
+  return pushGreenRefs(root, [ref], tip, options).ok;
 };
 
 const DEPLOY_HISTORY_LIMIT = 80;
