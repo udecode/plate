@@ -2283,6 +2283,8 @@
       "cache": true,
       "dependsOn": [],
       "inputs": [
+        "!$TURBO_ROOT$/config/*.tsbuildinfo",
+        "!$TURBO_ROOT$/tooling/config/*.tsbuildinfo",
         "$TURBO_ROOT$/bunfig.toml",
         "$TURBO_ROOT$/config/*",
         "$TURBO_ROOT$/config/plite-source-aliases.ts",

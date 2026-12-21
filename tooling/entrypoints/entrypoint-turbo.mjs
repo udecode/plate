@@ -58,12 +58,15 @@ export {
 
 // Bun and Vitest read their config files without importing them, so the
 // load trace cannot report them.
-// Top-level files only: Playwright writes its results under tooling/config.
+// Top-level files only: Playwright writes its results under tooling/config,
+// and incremental typechecks write gitignored *.tsbuildinfo caches beside tsconfigs.
 const runtimeTestHarnessInputs = () => [
   ...runnerInputs('tooling/scripts/run-entrypoint-task.mjs'),
   '$TURBO_ROOT$/bunfig.toml',
   '$TURBO_ROOT$/config/*',
+  '!$TURBO_ROOT$/config/*.tsbuildinfo',
   '$TURBO_ROOT$/tooling/config/*',
+  '!$TURBO_ROOT$/tooling/config/*.tsbuildinfo',
   'bunfig.toml',
   'vitest.config.*',
 ];
