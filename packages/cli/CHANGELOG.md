@@ -1,5 +1,15 @@
 # @platejs/cli
 
+## 54.0.0-beta.107
+
+### Patch Changes
+
+- [`5265d5b`](https://github.com/udecode/plate/commit/5265d5b198e6e2ccfe20ee30bb9fb49d74de7cfb) by [@zbeyens](https://github.com/zbeyens) – Auto-merge disjoint local and upstream edits in `plate sync` and add `--json` output to `plate sync` and `plate skills sync`
+
+- [`b406bc2`](https://github.com/udecode/plate/commit/b406bc2f649dde9242469a01f4fc7423c732de53) by [@zbeyens](https://github.com/zbeyens) – Upgrade `typescript` dependency to `7.1.2` and use stable `typescript/async` and `typescript/ast` compiler APIs
+
+- [`8bf4033`](https://github.com/udecode/plate/commit/8bf4033caa6f3a895ccbde1cb9bf2e91e3bf0107) by [@zbeyens](https://github.com/zbeyens) – Print usage, suites, and setup steps for `plate verify --help` and `plate help verify` without failing when `plate-verify` is absent, diagnose legacy `@udecode/plate-*` packages and imports in `v53-to-v54`, remove the unconditional `plate generate` codemod nudge, and reframe CLI copy around runtime-first workflows
+
 ## 54.0.0-beta.106
 
 ## 54.0.0-beta.105
