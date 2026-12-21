@@ -4,9 +4,9 @@ import {
   type ElementNode,
   escapeHtmlAttr,
   escapeHtmlText,
-  getNodeAtDoc,
-  isTextNode,
+  type Path,
   pluginNodeType,
+  type Point,
   type Transaction,
 } from '../../core';
 
@@ -211,9 +211,14 @@ export const BaseDatePlugin = definePlugin({
   update: (ctx) => {
     const tx = ctx.tx as Transaction;
     return {
-      insert: ({
-        value = new Date(),
-      }: Readonly<{ value?: Date | string }> = {}): boolean => {
+      insert: (
+        { value = new Date() }: Readonly<{ value?: Date | string }> = {},
+        opts?: {
+          readonly at?: Path | Point;
+          readonly root?: string;
+          readonly select?: boolean;
+        }
+      ): boolean => {
         const stored =
           value instanceof Date
             ? Number.isNaN(value.getTime())
@@ -222,38 +227,49 @@ export const BaseDatePlugin = definePlugin({
             : value.trim();
         if (!stored) return false;
         const sel = tx.selection();
-        if (!sel || sel.kind !== 'text' || sel.focus.path.length < 2) {
-          return false;
-        }
-        const pt = sel.focus;
-        const parentPath = pt.path.slice(0, -1);
-        const leafIdx = pt.path.at(-1) ?? 0;
-        const leaf = getNodeAtDoc(tx.getValue(), pt.path, sel.root);
-        if (!leaf || !isTextNode(leaf)) return false;
-
+        const root =
+          opts?.root ??
+          (sel && typeof sel.root === 'string' ? sel.root : undefined);
         const dateNode: DateElement = {
           children: [{ text: '' }],
           type: 'date',
           value: stored,
         };
-        const safeOffset = Math.max(0, Math.min(pt.offset, leaf.text.length));
-        const tailText = leaf.text.slice(safeOffset);
-        if (tailText.length > 0) {
-          tx.deleteText(pt.path, safeOffset, tailText.length, sel.root);
+
+        if (Array.isArray(opts?.at)) {
+          if (opts.at.length < 2) return false;
+          const parentPath = opts.at.slice(0, -1);
+          const idx = opts.at.at(-1) ?? 0;
+          tx.insertNodes(parentPath, idx, [dateNode, { text: ' ' }], root);
+          const afterPath = [...parentPath, idx + 1];
+          tx.setSelection({
+            anchor: { offset: 1, path: afterPath },
+            focus: { offset: 1, path: afterPath },
+            kind: 'text',
+            ...(root !== undefined ? { root } : {}),
+          });
+          return true;
         }
-        tx.insertNodes(
-          parentPath,
-          leafIdx + 1,
-          [dateNode, { text: ` ${tailText}` }],
-          sel.root
-        );
-        const afterPath = [...parentPath, leafIdx + 2];
-        tx.setSelection({
-          anchor: { offset: 1, path: afterPath },
-          focus: { offset: 1, path: afterPath },
-          kind: 'text',
-          ...(sel.root ? { root: sel.root } : {}),
+
+        const isPointAt =
+          opts?.at !== undefined &&
+          typeof opts.at === 'object' &&
+          'path' in opts.at &&
+          'offset' in opts.at;
+        if (isPointAt) {
+          if (opts.at.path.length < 2) return false;
+        } else if (!sel || sel.kind !== 'text' || sel.anchor.path.length < 2) {
+          return false;
+        }
+
+        const before = tx.getValue();
+        tx.nodes.insert(dateNode, {
+          ...(isPointAt ? { at: opts.at } : {}),
+          ...(root !== undefined ? { root } : {}),
+          select: false,
         });
+        if (tx.getValue() === before) return false;
+        tx.text.insert(' ', root !== undefined ? { root } : undefined);
         return true;
       },
     };

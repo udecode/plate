@@ -21,7 +21,6 @@ import {
   LockPolicyPort,
   mapPath,
   type Path,
-  pathCompare,
   pluginNodeType,
   type StateStore,
   type Step,
@@ -1336,42 +1335,18 @@ function applyFieldInsert(
   }
 
   const sel = tx.selection();
-  if (sel?.kind === 'text' && sel.anchor.path.length >= 2) {
-    const isExpanded =
-      pathCompare(sel.anchor.path, sel.focus.path) !== 0 ||
-      sel.anchor.offset !== sel.focus.offset;
-    if (isExpanded) {
-      tx.slice?.delete?.();
-    }
-    const curSel = tx.selection();
-    const pt = curSel?.kind === 'text' ? curSel.anchor : sel.anchor;
-    const targetRoot =
-      options?.root ?? (curSel?.kind === 'text' ? curSel.root : sel.root);
-    const parentPath = pt.path.slice(0, -1);
-    const leafIdx = pt.path.at(-1) ?? 0;
-    const leaf = getNodeAtDoc(tx.getValue(), pt.path, targetRoot);
-
-    if (leaf && isTextNode(leaf)) {
-      const safeOffset = Math.max(0, Math.min(pt.offset, leaf.text.length));
-      const tailText = leaf.text.slice(safeOffset);
-      if (tailText.length > 0) {
-        tx.deleteText(pt.path, safeOffset, tailText.length, targetRoot);
-      }
-      tx.insertNodes(
-        parentPath,
-        leafIdx + 1,
-        [fieldNode, { text: tailText }],
-        targetRoot
-      );
-      if (shouldSelect) {
-        const afterPath = [...parentPath, leafIdx + 2];
-        tx.setSelection({
-          anchor: { offset: 0, path: afterPath },
-          focus: { offset: 0, path: afterPath },
-          kind: 'text',
-          ...(targetRoot ? { root: targetRoot } : {}),
-        });
-      }
+  if (
+    sel?.kind === 'text' &&
+    sel.anchor.path.length >= 2 &&
+    (options?.root === undefined || options.root === sel.root)
+  ) {
+    const targetRoot = options?.root ?? sel.root;
+    const before = tx.getValue();
+    tx.nodes.insert(fieldNode, {
+      ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+      select: false,
+    });
+    if (tx.getValue() !== before) {
       return fieldId;
     }
   }

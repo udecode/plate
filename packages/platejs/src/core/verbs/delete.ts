@@ -17,7 +17,6 @@ import {
   insertNodes,
   removeNodes,
   setNodeProps,
-  splitLeaf,
 } from '../tx-operations';
 import type { TxDraft } from '../tx-types';
 import { copyOwnSafeProps, parentAndIndex } from '../tx-utils';
@@ -239,7 +238,9 @@ export const splitForInsertion = (
   if (!isTextNode(leaf) || !leaf.text.length || !(pt.offset > 0)) {
     return index;
   }
-  if (pt.offset < leaf.text.length) splitLeaf(draft, pt.path, pt.offset, root);
+  if (pt.offset < leaf.text.length) {
+    draft.txHandle.splitLeaf(pt.path, pt.offset, root);
+  }
   return index + 1;
 };
 

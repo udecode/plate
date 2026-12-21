@@ -1191,21 +1191,17 @@ function footnoteActions(tx: Transaction, editor: Editor) {
           },
         ];
       }
-      const parent = path.slice(0, -1);
-      const insertAt = (path.at(-1) ?? 0) + 1;
-      if (leaf.text.length > offset) {
-        tx.deleteText(path, offset, leaf.text.length - offset, root);
+      if (end > offset) {
+        tx.deleteText(path, offset, end - offset, root);
       }
-      tx.insertNodes(
-        parent,
-        insertAt,
-        [
-          { type: 'footnoteReference', ref, children: [{ text: '' }] },
-          { ...leaf, text: leaf.text.slice(end) },
-        ],
-        root
+      tx.nodes.insert(
+        { type: 'footnoteReference', ref, children: [{ text: '' }] },
+        {
+          at: { offset, path },
+          ...(root !== undefined ? { root } : {}),
+          select: false,
+        }
       );
-      if (input?.focusDefinition === false) select([...parent, insertAt + 1]);
       createDefinition({ ref, fragment, focus: input?.focusDefinition });
       return true;
     },

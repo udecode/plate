@@ -891,11 +891,9 @@ export const BaseInlineEquationPlugin = definePlugin({
         (sel && typeof sel.root === 'string' ? sel.root : undefined);
 
       let latex = props ? readEquationLatex(props) : '';
-      let targetPoint: Point | null = null;
 
-      if (isPointLike(opts?.at)) {
-        targetPoint = opts.at;
-      } else if (Array.isArray(opts?.at) && opts.at.length >= 2) {
+      if (Array.isArray(opts?.at)) {
+        if (opts.at.length < 2) return false;
         const eqNode: ElementNode = {
           ...props,
           children: [{ text: '' }],
@@ -910,39 +908,21 @@ export const BaseInlineEquationPlugin = definePlugin({
           if (pt) tx.selection.set(pt);
         }
         return true;
-      } else if (sel && sel.kind === 'text' && sel.anchor.path.length >= 2) {
+      }
+
+      if (isPointLike(opts?.at)) {
+        if (opts.at.path.length < 2) return false;
+      } else {
+        if (!sel || sel.kind !== 'text' || sel.anchor.path.length < 2) {
+          return false;
+        }
         const isExpanded =
           sel.anchor.offset !== sel.focus.offset ||
           sel.anchor.path.length !== sel.focus.path.length ||
           sel.anchor.path.some((v, idx) => v !== sel.focus.path[idx]);
-        if (isExpanded) {
-          if (!hasExplicitLatex(props)) {
-            latex = tx.text.string(sel, root);
-          }
-          // Delete selected range before inserting
-          const [start, end] =
-            sel.anchor.path.every((v, i) => v === sel.focus.path[i]) &&
-            sel.anchor.offset <= sel.focus.offset
-              ? [sel.anchor, sel.focus]
-              : [sel.focus, sel.anchor];
-          if (start.path.every((v, i) => v === end.path[i])) {
-            tx.deleteText(
-              start.path,
-              start.offset,
-              end.offset - start.offset,
-              root
-            );
-          } else {
-            tx.text.delete({ at: sel });
-          }
-          targetPoint = start;
-        } else {
-          targetPoint = sel.anchor;
+        if (isExpanded && !hasExplicitLatex(props)) {
+          latex = tx.text.string(sel, root);
         }
-      }
-
-      if (!targetPoint || targetPoint.path.length < 2) {
-        return false;
       }
 
       const eqNode: ElementNode = {
@@ -951,74 +931,13 @@ export const BaseInlineEquationPlugin = definePlugin({
         latex,
         type: 'inlineEquation',
       };
-      const parentPath = targetPoint.path.slice(0, -1);
-      const leafIdx = targetPoint.path.at(-1) ?? 0;
-      const parentNode = tx.nodes.get(parentPath, root)?.[0];
-      const nextSibling =
-        parentNode && isElementNode(parentNode)
-          ? parentNode.children[leafIdx + 1]
-          : undefined;
-      const hasFollowingText = Boolean(nextSibling && isTextNode(nextSibling));
-      const leaf = tx.nodes.get(targetPoint.path, root)?.[0];
-      const eqIdx = leafIdx + 1;
-      if (leaf && isTextNode(leaf)) {
-        if (targetPoint.offset === 0) {
-          if (leaf.text.length === 0) {
-            tx.insertNodes(
-              parentPath,
-              leafIdx + 1,
-              hasFollowingText ? [eqNode] : [eqNode, { text: '' }],
-              root
-            );
-          } else {
-            tx.insertNodes(parentPath, leafIdx, [{ text: '' }, eqNode], root);
-          }
-        } else if (targetPoint.offset >= leaf.text.length) {
-          tx.insertNodes(
-            parentPath,
-            leafIdx + 1,
-            hasFollowingText ? [eqNode] : [eqNode, { text: '' }],
-            root
-          );
-        } else {
-          tx.splitLeaf(targetPoint.path, targetPoint.offset, root);
-          tx.insertNodes(parentPath, leafIdx + 1, [eqNode], root);
-        }
-      } else {
-        tx.insertNodes(
-          parentPath,
-          leafIdx + 1,
-          hasFollowingText ? [eqNode] : [eqNode, { text: '' }],
-          root
-        );
-      }
-      const eqPath = [...parentPath, eqIdx];
-      if (opts?.select) {
-        const eqStart: Point = {
-          offset: 0,
-          path: [...eqPath, 0],
-          ...(root !== undefined ? { root } : {}),
-        };
-        tx.setSelection({
-          anchor: eqStart,
-          focus: eqStart,
-          kind: 'text',
-          ...(root !== undefined ? { root } : {}),
-        });
-      } else {
-        const afterPt: Point = {
-          offset: 0,
-          path: [...parentPath, eqIdx + 1],
-          ...(root !== undefined ? { root } : {}),
-        };
-        tx.setSelection({
-          anchor: afterPt,
-          focus: afterPt,
-          kind: 'text',
-          ...(root !== undefined ? { root } : {}),
-        });
-      }
-      return true;
+      const before = tx.getValue();
+      tx.nodes.insert(eqNode, {
+        ...(isPointLike(opts?.at) ? { at: opts.at } : {}),
+        ...(root !== undefined ? { root } : {}),
+        ...(opts?.select !== undefined ? { select: opts.select } : {}),
+      });
+      return tx.getValue() !== before;
     };
     return {
       insert: insertInline,

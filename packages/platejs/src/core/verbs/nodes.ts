@@ -690,17 +690,29 @@ export const nodesInsert = (
     return;
   }
   if (
-    isImplicitTextSel &&
+    (isImplicitTextSel || isPointInput) &&
     !insertingBlock &&
     list.some(isInline.bind(null, draft))
   ) {
-    const [start] = orderRangePoints(sel.anchor, sel.focus);
-    if (!canInsertNodesAt(draft, start.path.slice(0, -1), list, targetRoot)) {
+    const start = isPointInput
+      ? {
+          offset:
+            (opts?.at as { readonly offset?: number } | undefined)?.offset ?? 0,
+          path: loc.path,
+          ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+        }
+      : sel
+        ? orderRangePoints(sel.anchor, sel.focus)[0]
+        : null;
+    if (
+      !start ||
+      !canInsertNodesAt(draft, start.path.slice(0, -1), list, targetRoot)
+    ) {
       return;
     }
     const proposing = beginSuggestion(draft);
     let pt: Point = start;
-    if (isRangeExpanded(sel.anchor, sel.focus)) {
+    if (isImplicitTextSel && sel && isRangeExpanded(sel.anchor, sel.focus)) {
       if (proposing) {
         tx.slice.delete({ at: sel });
         const collapsed = tx.selection();
