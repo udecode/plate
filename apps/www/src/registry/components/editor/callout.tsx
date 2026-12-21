@@ -589,7 +589,7 @@ function CalloutActionsSection({
     }
   };
 
-  const handleAddAction = (event: React.FormEvent) => {
+  const handleAddAction = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (actions.length >= MAX_CALLOUT_ACTIONS) return;
     const label = draftLabel.trim().slice(0, MAX_ACTION_LABEL_LEN);

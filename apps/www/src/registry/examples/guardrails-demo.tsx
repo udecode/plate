@@ -147,7 +147,7 @@ export function ComplianceGuardrailsPanel({
     });
   };
 
-  const addRule = (event: React.FormEvent) => {
+  const addRule = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     const term = customTerm.trim();
     if (!term) return;

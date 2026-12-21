@@ -209,7 +209,7 @@ export default function ContextChipsDemo({
     onRun: ({ args, insertText }) => run(spec.name, args, insertText),
   }));
 
-  const send = (event: React.FormEvent) => {
+  const send = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     const text = draft.trim();
     if (!text || thinking) return;

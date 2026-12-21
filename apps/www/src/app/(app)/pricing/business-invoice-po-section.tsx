@@ -161,7 +161,7 @@ export function BusinessInvoicePoSection({
     return true;
   };
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!validate()) return;
 

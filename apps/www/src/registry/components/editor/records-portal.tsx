@@ -776,7 +776,7 @@ export function PortalIntakeForm({
   );
   const owner = readOwnerScope(portal, actor);
 
-  const submit = (event: React.FormEvent) => {
+  const submit = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     setAttempted(true);
     const cells: Record<string, unknown> = {};

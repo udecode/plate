@@ -405,7 +405,7 @@ function AccountPageContent({
     }
   };
 
-  const handleCreateKey = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleCreateKey = async (event: React.SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const ownerUserId =
       state.status === 'signed-in' ? state.data.user.id : null;

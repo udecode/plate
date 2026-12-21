@@ -1510,7 +1510,7 @@ export function AgentStarterWorkspace({
     dispatchQueue({ runId, type: 'run-ended' });
   }
 
-  const send = (event: React.FormEvent) => {
+  const send = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     const item = composer.submit();
 

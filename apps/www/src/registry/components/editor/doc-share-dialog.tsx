@@ -434,7 +434,7 @@ function ShareMembersSection({
     return true;
   };
 
-  const invite = async (event: React.FormEvent) => {
+  const invite = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     const address = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
@@ -1213,7 +1213,7 @@ export function CommentTasksPanel({
     return true;
   };
 
-  const create = (event: React.FormEvent) => {
+  const create = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     // Epoch ms of the submit event.
     const at = Math.round(performance.timeOrigin + event.timeStamp);
@@ -1725,7 +1725,7 @@ export function NamedVersionHistoryPanel({
     });
   const probe = decide(versions[0] ?? null);
 
-  const saveName = (event: React.FormEvent) => {
+  const saveName = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = naming?.name.trim();
     if (!naming || !name) return;

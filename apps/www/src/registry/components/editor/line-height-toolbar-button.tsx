@@ -104,7 +104,7 @@ export function LineHeightToolbarButton() {
     }
   };
 
-  const handleApplySpacing = (event: React.FormEvent) => {
+  const handleApplySpacing = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (editor.read.view.isReadOnly()) return;
 

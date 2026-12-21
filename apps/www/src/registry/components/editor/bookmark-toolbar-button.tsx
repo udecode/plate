@@ -1042,7 +1042,7 @@ function MountedBookmarkToolbarButton(
     }
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     if (editor.read.view.isReadOnly()) return;

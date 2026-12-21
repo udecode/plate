@@ -192,7 +192,7 @@ function TemplateEmbedAttempt({
                   posterLoaded ? 'opacity-100' : 'opacity-0'
                 )}
                 height={760}
-                priority
+                preload
                 src={activeTheme === 'dark' ? poster.dark : poster.light}
                 width={1200}
                 onLoad={() => setPosterLoaded(true)}

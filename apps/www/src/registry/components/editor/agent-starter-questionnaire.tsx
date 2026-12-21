@@ -131,7 +131,7 @@ function PendingQuestionnaireForm({
   }, [hasAnswer, question, total]);
 
   const submit = React.useCallback(
-    (event?: React.FormEvent) => {
+    (event?: React.SyntheticEvent<HTMLFormElement>) => {
       event?.preventDefault();
       if (disabled) return;
 

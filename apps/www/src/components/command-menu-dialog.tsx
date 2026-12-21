@@ -1,7 +1,7 @@
 'use client';
 
 import { createMarkdownRenderer } from 'fumadocs-core/content/md';
-import { useDocsSearch as useFumadocsSearch } from 'fumadocs-core/search/client';
+import { useFetchSearch } from 'fumadocs-core/search/client';
 import {
   ArrowRight,
   Circle,
@@ -177,15 +177,16 @@ export function CommandMenuDialog({
   >(undefined);
 
   const {
-    query,
+    data: searchData,
+    isLoading: isDocsSearchLoading,
+    onSearchChange: setDocsSearch,
     search: docsSearch,
-    setSearch: setDocsSearch,
-  } = useFumadocsSearch({ delayMs: 0, locale, type: 'fetch' });
+  } = useFetchSearch({ delayMs: 0, locale });
 
   const docsSearchState = getCommandMenuSearchState({
     docsSearch,
     inputSearch: commandSearch,
-    isQueryLoading: query.isLoading,
+    isQueryLoading: isDocsSearchLoading,
     minSearchLength: MIN_DOC_SEARCH_LENGTH,
   });
 
@@ -280,13 +281,18 @@ export function CommandMenuDialog({
   const searchResultGroups = React.useMemo(
     () =>
       docsSearchState.shouldShowSearchResults && docsSearch.trim()
-        ? groupCommandSearchResults(query.data, pageTitleByHref)
+        ? groupCommandSearchResults(
+            searchData?.items.flatMap((item) =>
+              item.type === 'table' ? item.rows : [item]
+            ),
+            pageTitleByHref
+          )
         : [],
     [
       docsSearch,
       docsSearchState.shouldShowSearchResults,
       pageTitleByHref,
-      query.data,
+      searchData,
     ]
   );
 

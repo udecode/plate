@@ -357,7 +357,7 @@ function MarkdownImageToolbarButton({ disabled }: { disabled?: boolean }) {
   const [url, setUrl] = React.useState('');
   const [alt, setAlt] = React.useState('');
 
-  const handleInsert = (event: React.FormEvent) => {
+  const handleInsert = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = url.trim();
     if (!trimmed) return;

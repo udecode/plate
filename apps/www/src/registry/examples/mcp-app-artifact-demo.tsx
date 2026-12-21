@@ -27,7 +27,7 @@ export function McpAppArtifactDemo() {
   const editorRef = React.useRef<{ focus: () => void }>(null);
   const listRef = React.useRef<HTMLOListElement>(null);
 
-  const send = (event: React.FormEvent<HTMLFormElement>) => {
+  const send = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const text = draft.trim();

@@ -573,7 +573,9 @@ function DeckDesignPanel({
   const contrastPoor = textContrast < 4.5;
   const sampleTitle = previewTitle.trim() || 'Slide headline';
 
-  const handleImportBrand = async (event: React.FormEvent) => {
+  const handleImportBrand = async (
+    event: React.SyntheticEvent<HTMLFormElement>
+  ) => {
     event.preventDefault();
     const raw = brandInput.trim();
 

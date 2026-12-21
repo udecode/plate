@@ -189,7 +189,7 @@ function AgentComposerPanel({
 
   React.useEffect(() => () => session.cancel(), [session]);
 
-  const send = (event: React.FormEvent) => {
+  const send = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     const item = composer.submit();
 

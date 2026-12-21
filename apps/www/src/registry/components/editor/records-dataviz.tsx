@@ -966,7 +966,7 @@ export function RecordsCalendarView({
     onUpdateRecord(rowId, patch);
   };
 
-  const handleCreateEvent = (event: React.FormEvent) => {
+  const handleCreateEvent = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canCreate || !onCreateRecord || !focusedDay) return;
     const title = draftTitle.trim();

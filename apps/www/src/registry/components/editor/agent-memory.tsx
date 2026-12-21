@@ -344,7 +344,7 @@ function WorkspaceSidebar({
     </li>
   );
 
-  const submitProject = (event: React.FormEvent) => {
+  const submitProject = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = draftName?.trim().slice(0, MAX_PROJECT_NAME_CHARS);
     if (name) onCreateProject?.(name);

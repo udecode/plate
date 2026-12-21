@@ -140,7 +140,7 @@ export function IndentToolbarButton(
     }
   };
 
-  const handleApply = (event: React.FormEvent) => {
+  const handleApply = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (editor.read.view.isReadOnly()) return;
 

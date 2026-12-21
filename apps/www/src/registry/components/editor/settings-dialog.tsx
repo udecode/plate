@@ -284,7 +284,7 @@ export function SettingsDialog({
     };
   }, [gatewayModels.length, openModel]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     const normalizedModel =

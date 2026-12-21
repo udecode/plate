@@ -232,7 +232,7 @@ export function usePromptQueue({
     items,
     onKeyDown,
     /** The form's `onSubmit`: saves an edit, queues, or sends. */
-    onSubmit: (event: React.FormEvent) => {
+    onSubmit: (event: React.SyntheticEvent<HTMLFormElement>) => {
       event.preventDefault();
       submit();
     },

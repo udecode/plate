@@ -883,7 +883,7 @@ function MountedPinToolbarButton(
     setOpen(nextOpen);
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const targetRange =
