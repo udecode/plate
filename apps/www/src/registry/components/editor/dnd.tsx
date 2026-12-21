@@ -1447,6 +1447,7 @@ const resolveChildDraggableAtPoint = (
 
   if (
     hasDraggableBlockChildren(editor, element) &&
+    !isBlockDraggable(editor, element, path) &&
     clientX >= hit.rect.left &&
     clientX <= hit.rect.right
   ) {
@@ -1480,6 +1481,49 @@ const resolveChildDraggableAtPoint = (
   }
 
   return null;
+};
+
+const resolveActiveHoveredDescendant = (
+  editor: Editor,
+  editable: HTMLElement,
+  containerPath: readonly number[],
+  clientX: number,
+  clientY: number,
+  currentHoveredKey: NodeKey | null
+): ResolvedDraggable | null => {
+  if (!currentHoveredKey) return null;
+
+  const hoveredEntry = editor.read.nodes.get(currentHoveredKey);
+
+  if (!hoveredEntry || !ElementApi.isElement(hoveredEntry[0])) return null;
+
+  const [, hoveredPath] = hoveredEntry;
+
+  if (
+    hoveredPath.length <= containerPath.length ||
+    !containerPath.every((segment, index) => hoveredPath[index] === segment)
+  ) {
+    return null;
+  }
+
+  const blockEl = findBlockElement(editable, currentHoveredKey);
+
+  if (!blockEl) return null;
+
+  const candidate = resolveDraggableElement(editor, editable, blockEl);
+
+  if (!candidate) return null;
+
+  return isPointInBlockGutterZone(
+    editor,
+    candidate,
+    blockEl.getBoundingClientRect(),
+    clientX,
+    clientY,
+    currentHoveredKey
+  )
+    ? candidate
+    : null;
 };
 
 const resolveDraggableFromTarget = (
@@ -1547,17 +1591,30 @@ const resolveDraggableAtPoint = (
           ElementApi.isElement(nearestEntry[0]) &&
           hasDraggableBlockChildren(editor, nearestEntry[0])
         ) {
-          const childMatch = resolveChildDraggableAtPoint(
+          const activeChild = resolveActiveHoveredDescendant(
             editor,
             editable,
-            nearestEntry[0],
             nearestEntry[1],
             clientX,
             clientY,
             currentHoveredKey
           );
 
-          if (childMatch) return childMatch;
+          if (activeChild) return activeChild;
+
+          if (!isBlockDraggable(editor, nearestEntry[0], nearestEntry[1])) {
+            const childMatch = resolveChildDraggableAtPoint(
+              editor,
+              editable,
+              nearestEntry[0],
+              nearestEntry[1],
+              clientX,
+              clientY,
+              currentHoveredKey
+            );
+
+            if (childMatch) return childMatch;
+          }
         }
       }
 

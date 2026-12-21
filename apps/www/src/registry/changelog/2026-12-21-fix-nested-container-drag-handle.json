@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-fix-nested-container-drag-handle",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-fix-nested-container-drag-handle.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Mount nested container drag handles on cold hover while keeping active child handles reachable",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-dnd-mount-nested-container-drag-b6d3392b",
+      "kind": "fix",
+      "summary": "Mount nested container drag handles on cold hover while keeping active child handles reachable across parent padding.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-fix-nested-container-drag-handle",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

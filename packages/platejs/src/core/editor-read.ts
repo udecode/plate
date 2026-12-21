@@ -2253,6 +2253,7 @@ export function evaluateTransferPlan(
     const [targetNode, targetPath] = targetEntry;
     const sameRoot = fromRoot === targetRoot;
     if (
+      intent === 'move' &&
       sameRoot &&
       sourceEntries.some(
         ([, p]) =>
@@ -2404,6 +2405,9 @@ export function evaluateTransferPlan(
       ) {
         return refuseTransfer('schema');
       }
+    }
+    if (intent === 'copy') {
+      return admitTarget(edge, targetNode, targetPath, []);
     }
     if (!sameRoot) {
       // Remove from the end so earlier source paths stay valid.
