@@ -9,7 +9,42 @@ export const FRICTION_WORKER_COOLDOWN_MS = 6 * 3_600_000;
 export const RED_WORKER_AWAIT_RERUN_TIMEOUT_MS = 60 * 60_000;
 export const PENDING_RED_GRACE_MS = 10 * 60_000;
 export const MAX_RED_WORKER_ATTEMPTS = 2;
-export const MAX_EPHEMERAL_RED_WORKERS_PER_RUN = 3;
+export const MAX_EPHEMERAL_RED_WORKERS_PER_RUN = 2;
+export const MAX_EPHEMERAL_FLAKE_WORKERS_PER_RUN = 1;
+export const EPHEMERAL_LOAD_BUSY_RATIO = 1;
+export const EPHEMERAL_LOAD_OVERLOADED_RATIO = 1.75;
+
+export const resolveEphemeralWorkerCaps = ({
+  cpuCount = 1,
+  loadAvg1m = 0,
+  maxFlakePerRun = MAX_EPHEMERAL_FLAKE_WORKERS_PER_RUN,
+  maxRedPerRun = MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
+} = {}) => {
+  const baseRed = Math.max(0, maxRedPerRun);
+  const baseFlake = Math.max(0, maxFlakePerRun);
+  const cores = Math.max(1, Number.isFinite(cpuCount) ? cpuCount : 1);
+  const load = Number.isFinite(loadAvg1m) && loadAvg1m > 0 ? loadAvg1m : 0;
+  const ratio = load / cores;
+  if (ratio >= EPHEMERAL_LOAD_OVERLOADED_RATIO) {
+    return { flakeCap: 0, load, ratio, redCap: 0, throttled: 'overloaded' };
+  }
+  if (ratio >= EPHEMERAL_LOAD_BUSY_RATIO) {
+    return {
+      flakeCap: 0,
+      load,
+      ratio,
+      redCap: Math.min(baseRed, 1),
+      throttled: 'busy',
+    };
+  }
+  return {
+    flakeCap: baseFlake,
+    load,
+    ratio,
+    redCap: baseRed,
+    throttled: null,
+  };
+};
 
 const EPHEMERAL_ACTIVE_STATUSES = new Set([
   'preparing',
@@ -850,6 +885,17 @@ export const countLiveRedFixerThreads = (threads = []) => {
     if (!isLiveEphemeralThread(thread, list)) continue;
     const cleaned = stripStatusEmojiPrefix(thread.title);
     if (matchesPrefixToken(cleaned, 'CI fix:')) count += 1;
+  }
+  return count;
+};
+
+export const countLiveFlakeFixerThreads = (threads = []) => {
+  const list = Array.isArray(threads) ? threads : [];
+  let count = 0;
+  for (const thread of list) {
+    if (!isLiveEphemeralThread(thread, list)) continue;
+    const cleaned = stripStatusEmojiPrefix(thread.title);
+    if (matchesPrefixToken(cleaned, 'CI flake:')) count += 1;
   }
   return count;
 };

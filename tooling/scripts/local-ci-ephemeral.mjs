@@ -1,12 +1,13 @@
 // Ephemeral auto-settling ops worker spawning, CI run dispatch, and friction handling.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { availableParallelism, homedir, loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import {
   buildEphemeralOpsWorkerPlan,
   buildRedEpisodeFollowUpMessage,
   collectDeliveredStepsForThread,
+  countLiveFlakeFixerThreads,
   countLiveRedFixerThreads,
   evaluateRedWorkerRetryState,
   findMatchingActiveEphemeralThread,
@@ -16,8 +17,10 @@ import {
   isLiveEphemeralThread,
   isOrangeEscalatedThread,
   isRedStepStale,
+  MAX_EPHEMERAL_FLAKE_WORKERS_PER_RUN,
   MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
   PENDING_RED_GRACE_MS,
+  resolveEphemeralWorkerCaps,
   sortRedRecoveryEntries,
 } from './local-ci-ephemeral-plan.mjs';
 import { frictionCommand } from './local-ci-friction.mjs';
@@ -520,6 +523,7 @@ export async function spawnEphemeralOpsWorker(
 export async function dispatchCiRunEphemeralWorkers({
   callLocalMcp = callLocalT3McpTools,
   common = null,
+  cpuCount = availableParallelism(),
   currentPrivateTip = null,
   currentTip = null,
   cwd = process.cwd(),
@@ -531,7 +535,9 @@ export async function dispatchCiRunEphemeralWorkers({
   isAncestor = () => false,
   listProjects = null,
   listThreads = null,
+  loadAvg1m = null,
   log = (msg) => console.info(msg),
+  maxFlakePerRun = MAX_EPHEMERAL_FLAKE_WORKERS_PER_RUN,
   maxRedPerRun = MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
   now = Date.now(),
   projectId = null,
@@ -629,9 +635,19 @@ export async function dispatchCiRunEphemeralWorkers({
     }
   }
 
-  const redCap = Math.max(0, maxRedPerRun);
+  const effectiveLoad =
+    loadAvg1m ?? (callLocalMcp === callLocalT3McpTools ? loadavg()[0] : 0);
+  const { flakeCap, redCap, throttled } = resolveEphemeralWorkerCaps({
+    cpuCount,
+    loadAvg1m: effectiveLoad,
+    maxFlakePerRun,
+    maxRedPerRun,
+  });
   let liveRedFixers = sharedThreads
     ? countLiveRedFixerThreads(sharedThreads)
+    : 0;
+  let liveFlakeFixers = sharedThreads
+    ? countLiveFlakeFixerThreads(sharedThreads)
     : 0;
   let offlineCount = 0;
 
@@ -693,9 +709,10 @@ export async function dispatchCiRunEphemeralWorkers({
     if (sharedThreads && liveRedFixers >= redCap) {
       const plan = buildEphemeralOpsWorkerPlan(spec, { cwd, now });
       if (!findMatchingActiveEphemeralThread(sharedThreads, plan)) {
-        log(
-          `[local-ci] deferred ephemeral worker "${plan.title}" (red-slot-cap: ${liveRedFixers}/${redCap} live)`
-        );
+        const why = throttled
+          ? `host-load-${throttled}: load=${effectiveLoad.toFixed(1)}/${cpuCount}, ${liveRedFixers}/${redCap} live`
+          : `red-slot-cap: ${liveRedFixers}/${redCap} live`;
+        log(`[local-ci] deferred ephemeral worker "${plan.title}" (${why})`);
         continue;
       }
     }
@@ -704,7 +721,18 @@ export async function dispatchCiRunEphemeralWorkers({
     else if (lookupError) offlineCount += 1;
   }
   for (const spec of otherSpecs) {
-    await runSpec(spec);
+    if (spec.kind === 'flake' && sharedThreads && liveFlakeFixers >= flakeCap) {
+      const plan = buildEphemeralOpsWorkerPlan(spec, { cwd, now });
+      if (!findMatchingActiveEphemeralThread(sharedThreads, plan)) {
+        const why = throttled
+          ? `host-load-${throttled}: load=${effectiveLoad.toFixed(1)}/${cpuCount}, ${liveFlakeFixers}/${flakeCap} live`
+          : `flake-slot-cap: ${liveFlakeFixers}/${flakeCap} live`;
+        log(`[local-ci] deferred ephemeral worker "${plan.title}" (${why})`);
+        continue;
+      }
+    }
+    const res = await runSpec(spec);
+    if (spec.kind === 'flake' && res.spawned) liveFlakeFixers += 1;
   }
   return results;
 }
