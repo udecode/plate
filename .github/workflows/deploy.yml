@@ -152,15 +152,132 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
       - name: Check deployed routes
+        shell: bash
         env:
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/" > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/docs/installation/react" > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/docs/installation.md" | grep -F "Source: https://platejs.org/docs/installation" > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 -H "Accept: text/markdown" "$DEPLOYMENT_URL/docs/installation" | grep -F "Source: https://platejs.org/docs/installation" > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/api/search?query=controlled&locale=en" | jq --exit-status 'type == "array" and length > 0' > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/r/installation-docs.json" | jq --exit-status '.files | length > 0' > /dev/null
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+
+          curl_config="$tmp_dir/curl.cfg"
+          (
+            umask 077
+            : > "$curl_config"
+          )
+
+          bypass_secret="${VERCEL_AUTOMATION_BYPASS_SECRET:-}"
+          if [[ -z "$bypass_secret" ]]; then
+            for env_file in .vercel/.env.production.local .vercel/.env.preview.local; do
+              if [[ -f "$env_file" ]]; then
+                candidate="$(sed -n 's/^VERCEL_AUTOMATION_BYPASS_SECRET=//p' "$env_file" | head -n 1 | tr -d "\r\"'" || true)"
+                if [[ -n "$candidate" ]]; then
+                  bypass_secret="$candidate"
+                  break
+                fi
+              fi
+            done
+          fi
+
+          if [[ -z "$bypass_secret" ]]; then
+            project_json="$(curl --fail --silent --show-error --max-time 30 \
+              --header "Authorization: Bearer $VERCEL_TOKEN" \
+              "https://api.vercel.com/v9/projects/$VERCEL_PROJECT_ID?teamId=$VERCEL_ORG_ID")"
+            bypass_secret="$(jq --raw-output '(.protectionBypass // {}) | to_entries | map(select(.value.scope == "automation-bypass")) | .[0].key // empty' <<< "$project_json")"
+            if [[ -z "$bypass_secret" ]] && jq --exit-status '.ssoProtection != null' <<< "$project_json" > /dev/null; then
+              echo '::error::Vercel Deployment Protection is enabled, but no automation-bypass secret is configured. Add VERCEL_AUTOMATION_BYPASS_SECRET to GitHub Actions secrets or configure an automation-bypass secret in Vercel project settings.'
+              exit 1
+            fi
+          fi
+
+          if [[ -n "$bypass_secret" ]]; then
+            printf '::add-mask::%s\n' "$bypass_secret"
+            (
+              umask 077
+              printf 'header = %s\n' "$(jq -Rn --arg v "x-vercel-protection-bypass: $bypass_secret" '$v')" > "$curl_config"
+            )
+          fi
+
+          run_probe() {
+            local name="$1"
+            local url="$2"
+            local mode="$3"
+            local expect="${4:-}"
+            local log_file="$tmp_dir/$name.log"
+            local body_file="$tmp_dir/$name.body"
+            local start_ts http_code rc=0
+            start_ts="$(date +%s)"
+
+            local -a curl_args=(
+              --config "$curl_config"
+              --fail
+              --silent
+              --show-error
+              --retry 2
+              --max-time 180
+              --output "$body_file"
+              --write-out '%{http_code}'
+            )
+            if [[ "$mode" == "accept-markdown" ]]; then
+              curl_args+=(-H 'Accept: text/markdown')
+            fi
+
+            http_code="$(curl "${curl_args[@]}" "$url" 2> "$log_file")" || rc=$?
+            if (( rc != 0 )); then
+              printf '::error::Probe %s failed (HTTP %s, exit %s, %ss)\n' "$name" "${http_code:-unknown}" "$rc" "$(( $(date +%s) - start_ts ))"
+              cat "$log_file" >&2
+              return "$rc"
+            fi
+            if [[ "$http_code" != 200 ]]; then
+              printf '::error::Probe %s failed (expected HTTP 200, got %s, %ss)\n' "$name" "$http_code" "$(( $(date +%s) - start_ts ))"
+              return 1
+            fi
+
+            case "$mode" in
+              status)
+                ;;
+              grep|accept-markdown)
+                if ! grep -F "$expect" "$body_file" > /dev/null 2>> "$log_file"; then
+                  printf '::error::Probe %s failed (HTTP %s, missing expected text, %ss)\n' "$name" "$http_code" "$(( $(date +%s) - start_ts ))"
+                  cat "$log_file" >&2
+                  return 1
+                fi
+                ;;
+              jq)
+                if ! jq --exit-status "$expect" "$body_file" > /dev/null 2>> "$log_file"; then
+                  printf '::error::Probe %s failed (HTTP %s, jq assertion failed, %ss)\n' "$name" "$http_code" "$(( $(date +%s) - start_ts ))"
+                  cat "$log_file" >&2
+                  return 1
+                fi
+                ;;
+            esac
+
+            printf 'PASS %s (HTTP %s, %ss)\n' "$name" "$http_code" "$(( $(date +%s) - start_ts ))"
+          }
+
+          pids=()
+          run_probe "home" "$DEPLOYMENT_URL/" status &
+          pids+=($!)
+          run_probe "docs-installation-react" "$DEPLOYMENT_URL/docs/installation/react" status &
+          pids+=($!)
+          run_probe "docs-installation-md" "$DEPLOYMENT_URL/docs/installation.md" grep "Source: https://platejs.org/docs/installation" &
+          pids+=($!)
+          run_probe "docs-installation-accept-md" "$DEPLOYMENT_URL/docs/installation" accept-markdown "Source: https://platejs.org/docs/installation" &
+          pids+=($!)
+          run_probe "api-search" "$DEPLOYMENT_URL/api/search?query=controlled&locale=en" jq 'type == "array" and length > 0' &
+          pids+=($!)
+          run_probe "registry-installation-docs" "$DEPLOYMENT_URL/r/installation-docs.json" jq '.files | length > 0' &
+          pids+=($!)
+
+          failed=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       - name: Publish the current branch deployment
         shell: bash
