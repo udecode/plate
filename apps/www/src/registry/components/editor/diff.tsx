@@ -5377,7 +5377,7 @@ export function DocumentDiff({
     measureActiveOutlinesRef.current?.();
   }, []);
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (hunks && importedIds && hunks.importedIds !== importedIds) {
       measureActiveOutlinesRef.current = null;
       return undefined;
@@ -5649,7 +5649,7 @@ export function DocumentDiff({
 
   const keyStateRef = React.useRef({ hunks, navigateHunk });
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     keyStateRef.current = { hunks, navigateHunk };
   });
 
