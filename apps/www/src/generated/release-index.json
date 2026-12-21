@@ -585,7 +585,7 @@
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/d142cfb5b9358d97b3ec67448e7e00be41f067a4/packages/plate/CHANGELOG.md",
-    "content": "`@platejs/core`\n\n### Breaking Changes\n\n- Prepare v54 beta prerelease versioning. ([#5031](https://github.com/udecode/plate/pull/5031))\n\n`@platejs/slate`\n\n### Breaking Changes\n\n- Prepare v54 beta prerelease versioning for Slate. ([#5031](https://github.com/udecode/plate/pull/5031))\n\n[`v53.5.12...v54.0.0-beta.0`](https://github.com/udecode/plate/compare/%40platejs%2Fai%4053.5.12...platejs%4054.0.0-beta.0) · By [@felixfeng33](https://github.com/felixfeng33)",
+    "content": "`@platejs/core`\n\n### Breaking Changes\n\n- Prepare v54 beta prerelease versioning. ([#5031](https://github.com/udecode/plate/pull/5031))\n\n`@platejs/slate`\n\n### Breaking Changes\n\n- Prepare v54 beta prerelease versioning for Slate. ([#5031](https://github.com/udecode/plate/pull/5031))\n\n[`v53.6.0...v54.0.0-beta.0`](https://github.com/udecode/plate/compare/%40platejs%2Fmath%4053.6.0...platejs%4054.0.0-beta.0) · By [@felixfeng33](https://github.com/felixfeng33)",
     "contributors": [
       {
         "url": "https://github.com/felixfeng33",
@@ -601,8 +601,25 @@
     "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.0"
   },
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/math/CHANGELOG.md",
+    "content": "`@platejs/math`\n\n### Features\n\n-   - Update `katex` from `0.16.22` to `0.18.4` to fix GHSA-238p-pmpm-9mq7 while preserving Node 18/20 compatibility (`commander@^8.3.0`) and existing `KatexOptions` types. ([#5512](https://github.com/udecode/plate/pull/5512))\n  - Remove the `@types/katex` dev dependency now that KaTeX ships bundled types.\n\n  **Migration:** KaTeX `0.18.0` prefixed 20 internal CSS classes (`base`, `strut`, `sizing`, `newline`, `tag`, `hline`, `rule`, `stretchy`, `accent`, `overline`, `underline`, `root`, and others). Update previously copied `export-toolbar-button` or `slate-to-html` HTML export stylesheets to `katex@0.18.4`, update custom selectors or HTML sanitizer allowlists targeting KaTeX internal classes, and re-export stored HTML generated under KaTeX `0.16.x`.\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5514) · [`v53.5.12...v53.6.0`](https://github.com/udecode/plate/compare/%40platejs%2Fai%4053.5.12...%40platejs%2Fmath%4053.6.0) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-21",
+    "packageTag": "@platejs/math@53.6.0",
+    "tag": "v53.6.0",
+    "title": "v53.6.0",
+    "type": "minor",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5514",
+    "url": "https://github.com/udecode/plate/pull/5514"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/ai/CHANGELOG.md",
-    "content": "`@platejs/ai`\n\n### Bug Fixes\n\n- Updated `@platejs/suggestion`.\n\n`@platejs/suggestion`\n\n### Bug Fixes\n\n- Remove inserted inline elements in the same `removeNodes` pass as inserted text when rejecting a suggestion, so an inline void element that follows inserted text is removed along with the suggestion instead of removing the text after it. ([#5481](https://github.com/udecode/plate/pull/5481))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5482) · [`v53.5.11...v53.5.12`](https://github.com/udecode/plate/compare/%40platejs%2Fdocx-io%4053.5.11...%40platejs%2Fai%4053.5.12) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`@platejs/ai`\n\n### Bug Fixes\n\n- Updated `@platejs/suggestion`.\n\n`@platejs/suggestion`\n\n### Bug Fixes\n\n- Remove inserted inline elements in the same `removeNodes` pass as inserted text when rejecting a suggestion, so an inline void element that follows inserted text is removed along with the suggestion instead of removing the text after it. ([#5481](https://github.com/udecode/plate/pull/5481))\n\n[`v53.5.11...v53.5.12`](https://github.com/udecode/plate/compare/v53.5.11...v53.5.12) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -615,7 +632,7 @@
     "title": "v53.5.12",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5482",
-    "url": "https://github.com/udecode/plate/pull/5482"
+    "url": "https://github.com/udecode/plate/releases/tag/v53.5.12"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/docx-io/CHANGELOG.md",
