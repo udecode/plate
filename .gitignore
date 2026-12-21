@@ -208,6 +208,7 @@ packages/platejs/docs/
 /private-apps/*/src/lib/agent-starter/
 /private-apps/*/src/lib/deep-research/
 /private-apps/*/src/lib/live-blocks/
+/private-apps/*/tests/e2e/live-blocks.spec.ts
 /private-apps/*/src/lib/mcp-apps/
 /private-apps/*/src/lib/sync/agent-room-mcp.ts
 /private-apps/*/src/lib/sync/blind-relay-room.ts

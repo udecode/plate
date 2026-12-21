@@ -194,17 +194,15 @@ export const steps = [
     quick: true,
     private: true,
     run: 'node private-apps/shared/template-sync/check-registry-reachability.mjs',
-    fix: 'Run `bun run sync:plate --local --ui-only` in closure templates or delete unreferenced src/registry files, then rerun pnpm check private-template-registry-reachability',
+    fix: 'Run `bun run sync:plate --local --ui-only` in closure templates, remove bare/escaping imports from private-apps/shared/template-sync/, and untrack git-ignored private-apps/ files with `git --git-dir=.git-private --work-tree=. rm --cached -- <path>`, then rerun pnpm check private-template-registry-reachability',
     invariant:
-      'Every tracked file under private-apps/{space,paper,agent} src/registry is reachable from template app source.',
+      'Every tracked file under private-apps/{space,paper,agent} src/registry is reachable from template app source, buyer sync-engine exports import cleanly in isolation with zero external npm dependencies, and .git-private tracks zero git-ignored files under private-apps/.',
     affected: touches(
-      'private-apps/shared/template-sync/',
-      'private-apps/space/apps/web/src/',
-      'private-apps/space/tooling/sync-manifest.json',
-      'private-apps/paper/src/',
-      'private-apps/paper/tooling/sync-manifest.json',
-      'private-apps/agent/src/',
-      'private-apps/agent/tooling/sync-manifest.json'
+      '.gitignore',
+      'private-apps/',
+      'tooling/scripts/private-files.mjs',
+      'tooling/scripts/publish-templates.materialize.mjs',
+      'tooling/scripts/template-deploy.guards.mjs'
     ),
     key: [],
   },
