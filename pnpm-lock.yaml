@@ -1464,8 +1464,8 @@ importers:
   packages/math:
     dependencies:
       katex:
-        specifier: 0.16.22
-        version: 0.16.22
+        specifier: 0.19.1
+        version: 0.19.1
       react-compiler-runtime:
         specifier: ^1.0.0
         version: 1.0.0(react@19.2.8)
@@ -1473,9 +1473,6 @@ importers:
       '@plate/scripts':
         specifier: workspace:*
         version: link:../plate-scripts
-      '@types/katex':
-        specifier: 0.16.7
-        version: 0.16.7
       platejs:
         specifier: workspace:^
         version: link:../plate
@@ -7693,6 +7690,10 @@ packages:
 
   katex@0.16.22:
     resolution: {integrity: sha512-XCHRdUw4lf3SKBaJe4EvgqIuWwkPSo9XoeO8GjQW94Bp7TWv9hNhzZjZ+OH9yf1UmLygb7DIT5GSFQiyt16zYg==}
+    hasBin: true
+
+  katex@0.19.1:
+    resolution: {integrity: sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA==}
     hasBin: true
 
   keyv@4.5.4:
@@ -16805,6 +16806,10 @@ snapshots:
   katex@0.16.22:
     dependencies:
       commander: 8.3.0
+
+  katex@0.19.1:
+    dependencies:
+      commander: 15.0.0
 
   keyv@4.5.4:
     dependencies:

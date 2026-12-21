@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-update-katex-stylesheet",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-update-katex-stylesheet.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Update the KaTeX stylesheet for exported HTML",
+  "targets": [
+    {
+      "name": "export-toolbar-button",
+      "files": ["apps/www/src/registry/ui/export-toolbar-button.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-ui.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slate-to-html",
+      "files": ["apps/www/src/registry/components/editor/slate-to-html.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-export-toolbar-update-katex-stylesheet-exported-95d475fd",
+      "kind": "fix",
+      "summary": "Load the KaTeX `0.19.1` stylesheet in exported HTML so equations rendered by `@platejs/math` keep their layout.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["export-toolbar-button", "slate-to-html"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-update-katex-stylesheet",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
