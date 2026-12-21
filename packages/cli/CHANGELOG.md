@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.118
+
+### Patch Changes
+
+- [`9d50952`](https://github.com/udecode/plate/commit/9d50952b886fa1178349c4f3564af4c9150302d2) by [@zbeyens](https://github.com/zbeyens) – Upgrade runtime dependencies (`zod` to `4.6.7` and `esbuild` to `0.28.2`)
+
 ## 54.0.0-beta.117
 
 ## 54.0.0-beta.116

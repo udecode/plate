@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.118
+
+### Patch Changes
+
+- [`9d50952`](https://github.com/udecode/plate/commit/9d50952b886fa1178349c4f3564af4c9150302d2) by [@zbeyens](https://github.com/zbeyens) – Upgrade runtime dependencies (`nanoid` to `^5.1.16`, `fractional-indexing` to `3.4.0`, `parse5` to `^8.1.1`, and `perfect-freehand` to `1.2.3`)
+
 ## 54.0.0-beta.117
 
 ### Patch Changes
