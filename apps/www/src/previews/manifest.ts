@@ -102,12 +102,8 @@ export const APP_PREVIEW_MANIFEST: Readonly<
       'Ask a field journal page a question and watch the answer handwrite onto a ruled Plate Ink sheet, in your own hand once you clone it from two words.',
     files: [
       'previews/pengpt/pengpt-demo.tsx',
-      'previews/pengpt/pengpt-sheet.tsx',
       'previews/pengpt/pengpt-worker.ts',
       'previews/pengpt/pengpt-engine.ts',
-      'previews/pengpt/pengpt-npz.ts',
-      'previews/pengpt/pengpt-math.ts',
-      'previews/pengpt/pengpt-strokes.ts',
     ],
     name: 'pengpt-demo',
     title: 'Handwriting-back (PenGPT)',
