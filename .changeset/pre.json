@@ -93,6 +93,7 @@
     "find-cross-root-visibility",
     "fix-ai-markdown-serialize-fallback",
     "fix-clean-room-deps-platejs",
+    "fix-copilot-escape-and-nested-focus-last",
     "fix-explainer-diagram-latex",
     "fix-ink-replay-settle",
     "fix-ink-void-box-clip",
