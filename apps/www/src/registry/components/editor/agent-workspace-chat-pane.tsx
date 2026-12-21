@@ -734,7 +734,7 @@ export function AgentWorkspaceChatPane({
         ) : null}
         {!isEmptyThread && starterPrompts && starterPrompts.length > 0 ? (
           <div
-            className="flex min-w-0 gap-1.5 overflow-x-auto [scrollbar-width:none]"
+            className="flex min-w-0 [scrollbar-width:none] gap-1.5 overflow-x-auto"
             data-slot="agent-starter-prompts"
           >
             {starterPrompts.map((item) => (

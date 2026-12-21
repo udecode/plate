@@ -465,7 +465,7 @@ function RowAutomationsDemoWorkbench({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
           <div
             aria-label="View as"
-            className="flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-muted/40 p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="flex max-w-full [scrollbar-width:none] flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-muted/40 p-0.5 [&::-webkit-scrollbar]:hidden"
             role="radiogroup"
           >
             {ROW_AUTOMATIONS_PEOPLE.map((person) => {
@@ -508,7 +508,7 @@ function RowAutomationsDemoWorkbench({
           </div>
 
           <SectorPresetPicker
-            className="max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="max-w-full [scrollbar-width:none] flex-nowrap overflow-x-auto [&::-webkit-scrollbar]:hidden"
             options={ROW_AUTOMATIONS_SECTOR_PRESETS}
             value={preset.id}
             onValueChange={onPresetChange}
@@ -597,7 +597,7 @@ export default function RecordsHost({
     <div className="@container w-full" data-slot="records-demo">
       <div className="mx-auto w-full max-w-6xl p-4">
         <div className="overflow-hidden rounded-lg border border-border bg-background">
-          <div className="flex items-center gap-1 overflow-x-auto border-b bg-muted/40 px-3 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex [scrollbar-width:none] items-center gap-1 overflow-x-auto border-b bg-muted/40 px-3 py-1.5 [&::-webkit-scrollbar]:hidden">
             <div
               aria-label="Records capabilities"
               className="flex flex-nowrap items-center gap-1"

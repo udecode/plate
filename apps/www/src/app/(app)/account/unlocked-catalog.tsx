@@ -255,7 +255,7 @@ export function CommandBar({
       )}
     >
       <code
-        className="min-w-0 flex-1 overflow-x-auto px-3 py-1.5 font-mono text-xs break-all whitespace-normal [scrollbar-width:none] sm:break-normal sm:whitespace-pre"
+        className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto px-3 py-1.5 font-mono text-xs break-all whitespace-normal sm:break-normal sm:whitespace-pre"
         title={command}
       >
         {command}

@@ -688,7 +688,7 @@ function RawSpanPane({
       <div className="relative h-[min(60vh,520px)] min-h-72">
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 overflow-hidden p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-transparent [scrollbar-gutter:stable]"
+          className="pointer-events-none absolute inset-0 [scrollbar-gutter:stable] overflow-hidden p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-transparent"
           ref={backdropRef}
         >
           {patched ? (
@@ -710,7 +710,7 @@ function RawSpanPane({
         </div>
         <textarea
           aria-label="Raw Markdown file"
-          className="absolute inset-0 size-full resize-none overflow-y-auto bg-transparent p-3 font-mono text-xs leading-5 text-foreground outline-none [scrollbar-gutter:stable] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset"
+          className="absolute inset-0 size-full resize-none [scrollbar-gutter:stable] overflow-y-auto bg-transparent p-3 font-mono text-xs leading-5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset"
           onChange={(event) => onChange(event.target.value)}
           onScroll={(event) => {
             if (backdropRef.current) {

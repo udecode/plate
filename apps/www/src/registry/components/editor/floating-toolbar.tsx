@@ -1490,7 +1490,7 @@ function PositionedFloatingToolbar({
       data-slot="floating-toolbar"
       onOverlayOpenChange={onOverlayOpenChange}
       style={floating.style}
-      className="fixed z-50 no-scrollbar flex w-fit max-w-[calc(100vw-1rem)] animate-none items-center overflow-x-auto rounded-lg border border-border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md transition-none [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
+      className="fixed z-50 no-scrollbar flex w-fit max-w-[calc(100vw-1rem)] animate-none [scrollbar-width:none] items-center overflow-x-auto rounded-lg border border-border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md transition-none print:hidden [&::-webkit-scrollbar]:hidden"
     >
       {children}
     </Toolbar>,

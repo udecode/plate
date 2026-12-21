@@ -264,7 +264,7 @@ export default function DocAudioDemo() {
         <header className="flex shrink-0 flex-col border-b border-border md:h-11 md:flex-row md:items-stretch md:justify-between md:gap-4 md:px-3">
           <nav
             aria-label="Document tabs"
-            className="flex h-10 shrink-0 flex-nowrap items-stretch overflow-x-auto px-2 [scrollbar-width:none] md:h-auto md:px-0"
+            className="flex h-10 shrink-0 [scrollbar-width:none] flex-nowrap items-stretch overflow-x-auto px-2 md:h-auto md:px-0"
           >
             {visibleTabs.map((tab) => {
               const active = activeTab === tab.id;

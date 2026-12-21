@@ -225,7 +225,7 @@ function SetupPanel({
         <SetupItem index={1} title=".env.local">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <code
-              className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap [scrollbar-width:none]"
+              className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap"
               title={`PLATE_API_KEY=${token}`}
             >
               PLATE_API_KEY=<span>{token}</span>
@@ -271,7 +271,7 @@ function SetupPanel({
         <SetupItem index={3} title="/whoami">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <code
-              className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap [scrollbar-width:none]"
+              className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap"
               title={getWhoamiCommand(PLATE_API_URL).replace(
                 '$PLATE_API_KEY',
                 token
@@ -528,7 +528,7 @@ export function AccountApiKeysSection({
   locale: AccountLocale;
   revokingKeyId: string | null;
   visibleCreatedToken: string | null;
-  onCreateKey: (event: React.FormEvent<HTMLFormElement>) => void;
+  onCreateKey: (event: React.SubmitEvent<HTMLFormElement>) => void;
   onDismissCreatedToken: () => void;
   onKeyNameChange: (value: string) => void;
   onKeyScopePresetChange: (value: ApiKeyScopePreset) => void;

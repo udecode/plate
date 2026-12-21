@@ -97,7 +97,7 @@ function RecordsWorkbench({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5 text-xs">
         <div className="flex min-w-0 items-center gap-2">
           <SectorPresetPicker
-            className="max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="max-w-full [scrollbar-width:none] flex-nowrap overflow-x-auto [&::-webkit-scrollbar]:hidden"
             options={RECORDS_SECTOR_PRESETS}
             value={preset.id}
             onValueChange={onPresetChange}

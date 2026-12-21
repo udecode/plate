@@ -1120,7 +1120,7 @@ function MobileKeyboardToolbarButtons() {
         <div className="relative flex min-w-0 flex-1 items-center overflow-hidden">
           <div
             ref={setScrollElement}
-            className="no-scrollbar flex min-w-0 flex-1 touch-pan-x items-center overflow-x-auto overscroll-none whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="no-scrollbar flex min-w-0 flex-1 touch-pan-x [scrollbar-width:none] items-center overflow-x-auto overscroll-none whitespace-nowrap [&::-webkit-scrollbar]:hidden"
           >
             {selectionMode === 'node' ? (
               <>

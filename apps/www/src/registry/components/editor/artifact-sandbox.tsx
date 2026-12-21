@@ -1405,7 +1405,7 @@ function ArtifactSandboxEditableSource({
         autoCapitalize="off"
         autoComplete="off"
         autoCorrect="off"
-        className="min-h-0 w-full flex-1 resize-none bg-background p-3 font-mono text-xs leading-5 text-foreground outline-none [font-feature-settings:'liga'_0,'calt'_0] [font-variant-ligatures:none] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:text-base"
+        className="min-h-0 w-full flex-1 resize-none bg-background p-3 font-mono [font-feature-settings:'liga'_0,'calt'_0] text-xs leading-5 text-foreground outline-none [font-variant-ligatures:none] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:text-base"
         onChange={(event) => onHtmlChange(event.target.value)}
         spellCheck={false}
         value={html}

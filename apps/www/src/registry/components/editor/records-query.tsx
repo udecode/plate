@@ -692,7 +692,7 @@ export function RecordsQueryElement(
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
           <div
             aria-label="Query views"
-            className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="flex max-w-full [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden"
             role="tablist"
           >
             {parsed.spec.views.map((view, idx) => {
