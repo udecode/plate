@@ -20,7 +20,10 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import { hasRegistryOutputs } from './registry-cache.mjs';
-import { orderPrewarmRoutes, routeFamily } from './www-browser-prewarm.mjs';
+import {
+  orderPrewarmRoutes,
+  staticParamsFamily,
+} from './www-browser-prewarm.mjs';
 
 export const SERVER_START_TIMEOUT_MS = 300_000;
 const READY_POLL_INTERVAL_MS = 50;
@@ -261,22 +264,27 @@ export const prewarmRoutes = async (
   );
   if (pending.length === 0) return [];
 
-  const warmedFamilies = new Set(
-    [...alreadyWarmed].map((route) => routeFamily(route))
+  const warmedStaticFamilies = new Set(
+    [...alreadyWarmed].map((route) => staticParamsFamily(route)).filter(Boolean)
   );
-  const sequential = [];
-  const parallel = [];
+  const sequentialStatic = [];
+  const parallelStatic = [];
+  const parallelIndependent = [];
 
   // Next.js dev updates prerender-manifest.json with non-atomic readFile +
-  // writeFile inside getStaticPaths. Warm one route per unwarmed handler
-  // family sequentially first, then warm sibling routes concurrently.
+  // writeFile inside getStaticPaths. Warm one route per unwarmed
+  // generateStaticParams family sequentially first, then warm sibling routes
+  // concurrently. Routes without generateStaticParams (such as /dev/* or
+  // dedicated /blocks/* routes) compile independently in parallel.
   for (const route of pending) {
-    const family = routeFamily(route);
-    if (warmedFamilies.has(family)) {
-      parallel.push(route);
+    const spFamily = staticParamsFamily(route);
+    if (!spFamily) {
+      parallelIndependent.push(route);
+    } else if (warmedStaticFamilies.has(spFamily)) {
+      parallelStatic.push(route);
     } else {
-      warmedFamilies.add(family);
-      sequential.push(route);
+      warmedStaticFamilies.add(spFamily);
+      sequentialStatic.push(route);
     }
   }
 
@@ -295,24 +303,39 @@ export const prewarmRoutes = async (
     }
   };
 
-  for (const route of sequential) {
-    await warmOne(route);
-  }
-
-  if (parallel.length > 0 && !signal?.aborted) {
+  const warmPool = async (batch, limit) => {
+    if (batch.length === 0 || signal?.aborted) return;
     let cursor = 0;
-    const workerCount = Math.min(concurrency, parallel.length);
+    const workerCount = Math.min(limit, batch.length);
     await Promise.all(
       Array.from({ length: workerCount }, async () => {
-        while (cursor < parallel.length) {
+        while (cursor < batch.length) {
           if (signal?.aborted) return;
           const index = cursor;
           cursor += 1;
-          await warmOne(parallel[index]);
+          await warmOne(batch[index]);
         }
       })
     );
-  }
+  };
+
+  const warmStaticFamilies = async () => {
+    for (const route of sequentialStatic) {
+      await warmOne(route);
+    }
+    await warmPool(parallelStatic, concurrency);
+  };
+
+  const independentLimit = Math.max(
+    1,
+    concurrency -
+      (sequentialStatic.length > 0 || parallelStatic.length > 0 ? 1 : 0)
+  );
+
+  await Promise.all([
+    warmStaticFamilies(),
+    warmPool(parallelIndependent, independentLimit),
+  ]);
 
   return pending;
 };
