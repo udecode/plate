@@ -26,13 +26,21 @@ const cloneRange = (range: TRange | null | undefined) =>
  * The `withHistory` plugin keeps track of the operation history of a Slate
  * editor as operations are applied to it, using undo and redo stacks.
  */
-export const withHistory = <T extends Editor>(editor: T) => {
+export type WithHistoryOptions = {
+  keepRemoteContent?: boolean;
+};
+
+export const withHistory = <T extends Editor>(
+  editor: T,
+  { keepRemoteContent = false }: WithHistoryOptions = {}
+) => {
   const e = editor as Editor & LegacyEditorMethods;
   const { apply, setChildren } = e;
   const normalizing = e as unknown as Pick<Editor['tf'], 'normalize'>;
   const { normalize } = normalizing;
   let isSettled = true;
   let isReplaying = false;
+  let isNormalizingReplay = false;
   e.history = { redos: [], undos: [] };
 
   e.redo = () => {
@@ -42,18 +50,26 @@ export const withHistory = <T extends Editor>(editor: T) => {
     if (redos.length > 0) {
       const batch = redos.at(-1)!;
 
-      isReplaying = true;
-
       try {
         e.tf.withoutSaving(() => {
           e.tf.withoutNormalizing(() => {
-            for (const op of batch.operations) {
-              e.apply(op);
+            isReplaying = true;
+
+            try {
+              for (const op of batch.operations) {
+                e.apply(op);
+              }
+            } finally {
+              isReplaying = false;
             }
+
+            history.redos.pop();
+            e.writeHistory('undos', batch);
+            isNormalizingReplay = true;
           });
         });
       } finally {
-        isReplaying = false;
+        isNormalizingReplay = false;
       }
 
       const selectionAfter = batch.selectionAfter ?? batch.selectionBefore;
@@ -61,9 +77,6 @@ export const withHistory = <T extends Editor>(editor: T) => {
       if (selectionAfter) {
         e.tf.select(selectionAfter);
       }
-
-      history.redos.pop();
-      e.writeHistory('undos', batch);
     }
   };
 
@@ -75,33 +88,38 @@ export const withHistory = <T extends Editor>(editor: T) => {
       const batch = undos.at(-1)!;
       const selectionAfter = cloneRange(e.selection);
 
-      isReplaying = true;
-
       try {
         e.tf.withoutSaving(() => {
           e.tf.withoutNormalizing(() => {
-            const inverseOps = batch.operations
-              .map(OperationApi.inverse)
-              .reverse();
+            isReplaying = true;
 
-            for (const op of inverseOps) {
-              e.apply(op);
+            try {
+              const inverseOps = batch.operations
+                .map(OperationApi.inverse)
+                .reverse();
+
+              for (const op of inverseOps) {
+                e.apply(op);
+              }
+
+              if (batch.selectionBefore) {
+                e.tf.select(batch.selectionBefore);
+              }
+            } finally {
+              isReplaying = false;
             }
 
-            if (batch.selectionBefore) {
-              e.tf.select(batch.selectionBefore);
-            }
+            e.writeHistory('redos', {
+              ...batch,
+              selectionAfter,
+            });
+            history.undos.pop();
+            isNormalizingReplay = true;
           });
         });
       } finally {
-        isReplaying = false;
+        isNormalizingReplay = false;
       }
-
-      e.writeHistory('redos', {
-        ...batch,
-        selectionAfter,
-      });
-      history.undos.pop();
     }
   };
 
@@ -155,7 +173,12 @@ export const withHistory = <T extends Editor>(editor: T) => {
 
       history.redos = [];
     } else if (!isReplaying && op.type !== 'set_selection') {
-      rebaseHistory(history, op);
+      rebaseHistory(
+        history as any,
+        op as any,
+        isNormalizingReplay ? 'before' : 'after',
+        keepRemoteContent
+      );
     }
 
     isSettled = false;
