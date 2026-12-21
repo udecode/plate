@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.120
+
+### Patch Changes
+
+- [`72bacb5`](https://github.com/udecode/plate/commit/72bacb54d45d1bc7191db8f0827f9bce12be81ac) by [@zbeyens](https://github.com/zbeyens) – Speed up Playwright selection, focus, paste, readiness, and warm-page viewport restoration paths and make `writeClipboardHtml` plain text optional.
+
 ## 54.0.0-beta.119
 
 ## 54.0.0-beta.118
