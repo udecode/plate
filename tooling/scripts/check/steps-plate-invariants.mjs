@@ -166,7 +166,6 @@ export const steps = [
       'private-apps/space/apps/web/src/registry/components/editor/block-list-static.tsx',
       'private-apps/space/apps/web/src/registry/components/editor/list-presets.tsx',
       'private-apps/space/apps/web/src/registry/components/editor/list-marker-context-menu.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/list-toolbar-button.tsx',
       'private-apps/paper/src/registry/components/editor/block-list.tsx',
       'private-apps/paper/src/registry/components/editor/block-list-static.tsx',
       'private-apps/paper/src/registry/components/editor/list-presets.tsx',
@@ -175,8 +174,7 @@ export const steps = [
       'private-apps/agent/src/registry/components/editor/block-list.tsx',
       'private-apps/agent/src/registry/components/editor/block-list-static.tsx',
       'private-apps/agent/src/registry/components/editor/list-presets.tsx',
-      'private-apps/agent/src/registry/components/editor/list-marker-context-menu.tsx',
-      'private-apps/agent/src/registry/components/editor/list-toolbar-button.tsx'
+      'private-apps/agent/src/registry/components/editor/list-marker-context-menu.tsx'
     ),
   },
   {

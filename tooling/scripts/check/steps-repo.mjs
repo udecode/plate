@@ -168,6 +168,26 @@ export const steps = [
     filesOnly: true,
   },
   {
+    name: 'private-template-registry-reachability',
+    land: true,
+    quick: true,
+    private: true,
+    run: 'node private-apps/shared/template-sync/check-registry-reachability.mjs',
+    fix: 'Run `bun run sync:plate --local --ui-only` in closure templates or delete unreferenced src/registry files, then rerun pnpm check private-template-registry-reachability',
+    invariant:
+      'Every tracked file under private-apps/{space,paper,agent} src/registry is reachable from template app source.',
+    affected: touches(
+      'private-apps/shared/template-sync/',
+      'private-apps/space/apps/web/src/',
+      'private-apps/space/tooling/sync-manifest.json',
+      'private-apps/paper/src/',
+      'private-apps/paper/tooling/sync-manifest.json',
+      'private-apps/agent/src/',
+      'private-apps/agent/tooling/sync-manifest.json'
+    ),
+    key: [],
+  },
+  {
     name: 'private-template-consumers',
     cores: 2,
     holds: ['packages/platejs/dist'],
