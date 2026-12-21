@@ -53,6 +53,7 @@ const PRO_STEPS = new Set([
   'private-pro-workbench',
   'private-space',
   'private-template-consumers',
+  'private-template-registry-reachability',
 ]);
 
 const WWW_STEPS = new Set([

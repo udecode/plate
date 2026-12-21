@@ -1046,7 +1046,8 @@ export const evaluateRedWorkerRetryState = (
 
   const activeStepNames = new Set(activeSteps.map((s) => s.step));
   const unclearedSteps = new Set(activeStepNames);
-  let episodeAttempts = 0;
+  let totalEpisodeSpawns = 0;
+  const attemptsByStep = new Map([...activeStepNames].map((step) => [step, 0]));
   let lastSpawnMs = Number.NEGATIVE_INFINITY;
   let latestRedMs = Number.NEGATIVE_INFINITY;
   let latestRedTip = null;
@@ -1113,9 +1114,10 @@ export const evaluateRedWorkerRetryState = (
       continue;
     }
     if (!matchesEpisodeWorkerEvent(event, plan)) continue;
-    // Count a prior spawn against retry-cap only when it actually covered at
-    // least one active failing step (initial brief or delivered follow-up);
-    // an undelivered step must not be stranded at retry-cap.
+    totalEpisodeSpawns += 1;
+    // Track delivered attempts per active step so an undelivered step in a
+    // multi-step episode is never stranded at retry-cap while another step
+    // already exhausted its attempts.
     if (activeStepNames.size > 0) {
       const covered = new Set();
       if (filled(event.step)) covered.add(event.step.trim());
@@ -1128,27 +1130,38 @@ export const evaluateRedWorkerRetryState = (
           covered.add(s);
         }
       }
-      if (
-        covered.size > 0 &&
-        ![...activeStepNames].some((step) => covered.has(step))
-      ) {
-        continue;
+      const matchedSteps =
+        covered.size > 0
+          ? [...activeStepNames].filter((step) => covered.has(step))
+          : [...activeStepNames];
+      if (matchedSteps.length === 0) continue;
+      for (const step of matchedSteps) {
+        attemptsByStep.set(step, (attemptsByStep.get(step) ?? 0) + 1);
       }
     }
-    episodeAttempts += 1;
     const atMs = Date.parse(event.at ?? '');
     if (Number.isFinite(atMs) && atMs > lastSpawnMs) {
       lastSpawnMs = atMs;
     }
   }
 
+  const episodeAttempts =
+    activeStepNames.size > 0
+      ? Math.min(...attemptsByStep.values())
+      : totalEpisodeSpawns;
+
   if (episodeAttempts === 0) {
-    return { allow: true, attempt: 0, episodeAttempts: 0, reason: null };
+    return {
+      allow: true,
+      attempt: totalEpisodeSpawns,
+      episodeAttempts: 0,
+      reason: null,
+    };
   }
   if (episodeAttempts >= MAX_RED_WORKER_ATTEMPTS) {
     return {
       allow: false,
-      attempt: episodeAttempts,
+      attempt: totalEpisodeSpawns,
       episodeAttempts,
       reason: 'retry-cap',
     };
@@ -1171,7 +1184,7 @@ export const evaluateRedWorkerRetryState = (
   if ((tipAdvanced || privateTipAdvanced) && withinAwaitTimeout) {
     return {
       allow: false,
-      attempt: episodeAttempts,
+      attempt: totalEpisodeSpawns,
       episodeAttempts,
       reason: 'awaiting-rerun',
     };
@@ -1187,14 +1200,14 @@ export const evaluateRedWorkerRetryState = (
   if (!deadUnsettledThread && !confirmedPostSpawnRed && withinAwaitTimeout) {
     return {
       allow: false,
-      attempt: episodeAttempts,
+      attempt: totalEpisodeSpawns,
       episodeAttempts,
       reason: 'awaiting-rerun',
     };
   }
   return {
     allow: true,
-    attempt: episodeAttempts,
+    attempt: totalEpisodeSpawns,
     episodeAttempts,
     reason: 'recovery-retry',
   };
