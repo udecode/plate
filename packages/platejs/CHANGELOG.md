@@ -1,5 +1,27 @@
 # platejs
 
+## 54.0.0-beta.107
+
+### Patch Changes
+
+- [`9347087`](https://github.com/udecode/plate/commit/9347087a52d6c2c915a5fb60161528515a70fce4) by [@zbeyens](https://github.com/zbeyens) – Fix `InkPlugin.api.replayMarks()` stopping early when the ink settle audit produces unchanged mark placement
+
+- [`1abe4a0`](https://github.com/udecode/plate/commit/1abe4a05b714d0c6928f152828eaa68e449e36ac) by [@zbeyens](https://github.com/zbeyens) – Avoid scrolling the editor back to the caret after composition starts when no software keyboard is open
+
+- [`8697317`](https://github.com/udecode/plate/commit/869731746239f6bf7bf16e47454efb292c222b56) by [@zbeyens](https://github.com/zbeyens) – Editors start with linear undo. Add `HtmlPlugin` for HTML conversion, rich clipboard and custom transfer formats and `HistoryPlugin` for rebasing or replaying effects such as completed uploads.
+
+  ```ts
+  import { createEditor, HistoryPlugin, HtmlPlugin } from 'platejs';
+
+  const editor = createEditor({ plugins: [HtmlPlugin, HistoryPlugin] });
+  ```
+
+  Pass `stages` to `EditorContent` or `PlateView` for nested roots, overlays, external text hosts and hidden boundaries. Import the stages you use from `platejs/react`. Rename `renderUnknownElement` to `unknownWidget`. Move custom rendering callbacks into `registryWidgetAdapter({ renderElement, renderLeaf, renderText })`.
+
+  Use `ElementNode` for element and ancestor types, `Descendant` for document nodes and `TextNode` for text. Import DOCX readers and writers from `platejs/docx`, browser paste handling from `platejs/docx/paste`, and sync server adapters from `platejs/sync/server`.
+
+- [`6b1d519`](https://github.com/udecode/plate/commit/6b1d51928bc431c185447a82ebf424cdb508e81d) by [@zbeyens](https://github.com/zbeyens) – Keep text selected when a formatting menu closes and focus returns to the editor.
+
 ## 54.0.0-beta.106
 
 ## 54.0.0-beta.105
