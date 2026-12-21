@@ -229,12 +229,13 @@ const nextConfig = (_phase: string) => {
 
     experimental: {
       externalDir: isDev,
-      // Turbopack's dev disk cache pays back mostly when a server restarts on
-      // the same folder (main checkout and the persistent Local CI worktree).
-      // Ephemeral agent worktrees keep it off to avoid multi-gigabyte churn.
+      // Turbopack's dev disk cache pays back for interactive dev in the main
+      // checkout, but triggers Next.js 16.4.6 HMR hash mismatch reload loops
+      // across checkout switches in automated browser servers and Local CI.
       turbopackFileSystemCacheForDev:
         process.env.PLATE_WWW_TURBOPACK_FS_CACHE === '1' ||
-        isMainCheckout(REPO_ROOT),
+        (process.env.PLATE_WWW_TURBOPACK_FS_CACHE !== '0' &&
+          isMainCheckout(REPO_ROOT)),
       turbopackSharedRuntime: false,
       instantInsights: {
         validationLevel: 'manual-warning',

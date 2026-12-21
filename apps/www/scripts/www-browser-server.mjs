@@ -440,6 +440,10 @@ export const startManagedWwwServer = async ({
     PLATE_WWW_DYNAMIC_DOCS: '1',
     PLATE_WWW_PLITE: '1',
     PLATE_WWW_SYNC_DEMO: '1',
+    // Keep Turbopack's dev FS cache off for automated browser servers unless
+    // explicitly opted in: reusing dev/cache/turbopack across checkout switches
+    // triggers Next.js 16.4.6 HMR hash mismatch reload loops.
+    PLATE_WWW_TURBOPACK_FS_CACHE: env.PLATE_WWW_TURBOPACK_FS_CACHE ?? '0',
     ...(distDirName ? { PLATE_WWW_DIST_DIR: distDirName } : {}),
   };
 
