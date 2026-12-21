@@ -3,8 +3,7 @@
 // tests with a clean private TMPDIR so esbuild, Bun, and tsgo avoid scanning
 // bloated macOS /var/folders temp directories on ancestor walks.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,15 +12,9 @@ import {
   needsCliDistBuild,
   needsPlateDistBuild,
 } from './ensure-platejs-dist.mjs';
+import { resolveIsolatedTempParent } from './isolated-tmpdir.mjs';
 
-export function resolveIsolatedTempParent({
-  hasSlashTmp = existsSync('/tmp'),
-  osTmpdir = tmpdir(),
-  platform = process.platform,
-} = {}) {
-  if (platform !== 'win32' && hasSlashTmp) return '/tmp';
-  return osTmpdir;
-}
+export { resolveIsolatedTempParent };
 
 export function parseCliTestFlags(rawArgs = []) {
   const force = rawArgs.includes('--force');

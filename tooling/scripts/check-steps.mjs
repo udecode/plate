@@ -77,7 +77,10 @@ export const lockfileInstalled = (root) => {
  * Installs `root`'s pnpm-lock.yaml, from the store first and then from the
  * network, and returns null, or pnpm's output when both installs fail.
  */
-export const installLockfile = (root, { ignoreWorkspace = false } = {}) => {
+export const installLockfile = (
+  root,
+  { env = process.env, ignoreWorkspace = false } = {}
+) => {
   let output = '';
   for (const offline of [true, false]) {
     const result = spawnSync(
@@ -88,7 +91,7 @@ export const installLockfile = (root, { ignoreWorkspace = false } = {}) => {
         ...(ignoreWorkspace ? ['--ignore-workspace'] : []),
         ...(offline ? ['--offline'] : []),
       ],
-      { cwd: root, encoding: 'utf-8', maxBuffer: 64 << 20 }
+      { cwd: root, encoding: 'utf-8', env, maxBuffer: 64 << 20 }
     );
     if (result.status === 0) return null;
     output = result.error?.message ?? `${result.stdout}${result.stderr}`;
@@ -128,12 +131,12 @@ export const standaloneLockfileDirs = (root) =>
  */
 export const ensureStandaloneLockfiles = (
   root,
-  { dirs = standaloneLockfileDirs(root), onInstall } = {}
+  { dirs = standaloneLockfileDirs(root), env = process.env, onInstall } = {}
 ) => {
   for (const dir of dirs) {
     if (lockfileInstalled(dir) === true) continue;
     onInstall?.(dir);
-    const output = installLockfile(dir, { ignoreWorkspace: true });
+    const output = installLockfile(dir, { env, ignoreWorkspace: true });
     if (output !== null) return { dir, output };
   }
   return null;

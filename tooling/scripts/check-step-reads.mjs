@@ -125,10 +125,14 @@ const runTraced = ({ command, dir }) =>
     const stderrChunks = [];
     child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
     const finish = (status) => {
-      const processes = readdirSync(log)
-        .filter((name) => name.endsWith('.json'))
-        .map((name) => readJson(path.join(log, name)));
-      rmSync(log, { force: true, recursive: true });
+      let processes = [];
+      try {
+        processes = readdirSync(log)
+          .filter((name) => name.endsWith('.json'))
+          .map((name) => readJson(path.join(log, name)));
+      } finally {
+        rmSync(log, { force: true, recursive: true });
+      }
       resolveRun({
         processes,
         seconds: (Date.now() - started) / 1000,

@@ -87,6 +87,7 @@ export const steps = [
       'packages/cli/',
       'packages/platejs/',
       'tooling/scripts/ensure-platejs-dist.mjs',
+      'tooling/scripts/isolated-tmpdir.mjs',
       'tooling/scripts/run-cli-test.mjs'
     ),
     // CLI acceptance tests invoke ensure-registry.mjs, whose tracked inputs are owned by www-registry.

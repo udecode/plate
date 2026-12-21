@@ -3,7 +3,6 @@ import {
   appendFileSync,
   closeSync,
   existsSync,
-  mkdtempSync,
   openSync,
   readFileSync,
   rmSync,
@@ -50,6 +49,7 @@ import {
   manualOnly,
   steps,
 } from './check/steps.mjs';
+import { createIsolatedTempRoot, isolatedTempEnv } from './isolated-tmpdir.mjs';
 import { changedSince, hasPrivateHalf } from './private-files.mjs';
 import { ensureSharedPlaywrightBrowserPool } from './shared-playwright-browser.mjs';
 import { workerBudget } from './worker-budget.mjs';
@@ -332,10 +332,26 @@ const killStepGroup = (child, signal) => {
   }
 };
 
+export const buildStepEnv = (baseEnv, tmpDir, hostTmpdir) => ({
+  ...isolatedTempEnv(baseEnv, tmpDir),
+  PLITE_BROWSER_LOCK_DIR:
+    baseEnv.PLITE_BROWSER_LOCK_DIR ?? join(hostTmpdir, 'plite-browser-lock'),
+});
+
 const runStep = (
   step,
   command,
-  { cores, extraEnv, forceBuild, fresh, log, running, watchMemory, writing }
+  {
+    baseEnv = process.env,
+    cores,
+    extraEnv,
+    forceBuild,
+    fresh,
+    log,
+    running,
+    watchMemory,
+    writing,
+  }
 ) => {
   const started = Date.now();
   const watch = !writing && step.unchangedFiles;
@@ -347,7 +363,7 @@ const runStep = (
       : { PLITE_BROWSER_FORCE_PROOF: '1' }
     : {};
   const env = {
-    ...process.env,
+    ...baseEnv,
     ...extraEnv,
     ...freshEnv,
     CHECK_CORES: String(cores),
@@ -714,20 +730,13 @@ const main = async () => {
     });
   }
   saveRuntimeImports();
-  if (selected.some(({ step }) => step.standaloneLockfiles)) {
-    const standalone = ensureStandaloneLockfiles(root, {
-      onInstall: (dir) =>
-        console.info(
-          `[check] ${relative(root, dir)}/${LOCKFILE} is missing or out of date in node_modules; installing it.`
-        ),
-    });
-    if (standalone !== null) {
-      console.error(
-        `[check] pnpm install in ${relative(root, standalone.dir)} failed, so the steps would run against missing or stale node_modules:\n${standalone.output}`
-      );
-      return 1;
-    }
-  }
+  const hostTmpdir = tmpdir();
+  const checkTmp = createIsolatedTempRoot({
+    prefix: 'plate-check-',
+    subdirs: ['logs', 'tmp'],
+  });
+  const { logs } = checkTmp.dirs;
+  const stepBaseEnv = buildStepEnv(process.env, checkTmp.dirs.tmp, hostTmpdir);
   const compact = args.includes('--compact');
   const group = Boolean(process.env.GITHUB_ACTIONS);
   const results = new Map();
@@ -748,7 +757,6 @@ const main = async () => {
         reserve: () => () => {},
         watchMemory: () => () => {},
       };
-  const logs = mkdtempSync(join(tmpdir(), 'plate-check-'));
   const running = new Set();
   let interrupted = 0;
   // Steps share this process group, so a terminal's or supervisor's signal to
@@ -771,9 +779,6 @@ const main = async () => {
   const initialUntracked = enforceCleanTree ? cache.untrackedFiles() : null;
   const needsSharedBrowser =
     !writing && selected.some(({ step }) => step.optIn === '--browser');
-  const sharedBrowserPool = needsSharedBrowser
-    ? await ensureSharedPlaywrightBrowserPool()
-    : null;
   const isWwwBrowserStep = (step) =>
     step.optIn === '--browser' &&
     step.name.startsWith('www-') &&
@@ -782,6 +787,7 @@ const main = async () => {
     !writing &&
     !process.env.PLAYWRIGHT_BASE_URL &&
     selected.filter(({ step }) => isWwwBrowserStep(step)).length >= 2;
+  let sharedBrowserPool = null;
   let sharedWwwServer = null;
   let sharedWwwServerPromise = null;
   const ensureSharedWwwServer = () => {
@@ -789,7 +795,7 @@ const main = async () => {
     if (sharedWwwServer) return Promise.resolve(sharedWwwServer);
     sharedWwwServerPromise ??= startSharedWwwBrowserServer({
       appRoot: join(root, 'apps/www'),
-      env: process.env,
+      env: stepBaseEnv,
     }).then((server) => {
       sharedWwwServer = server;
       return server;
@@ -828,6 +834,7 @@ const main = async () => {
         : {}),
     };
     const result = await runStep(step, command, {
+      baseEnv: stepBaseEnv,
       cores: Math.min(step.cores ?? 1, budget),
       extraEnv: Object.keys(stepExtraEnv).length > 0 ? stepExtraEnv : undefined,
       forceBuild,
@@ -911,6 +918,27 @@ const main = async () => {
   const stopped = () =>
     interrupted !== 0 || (affected && firstFailure !== null);
   try {
+    if (selected.some(({ step }) => step.standaloneLockfiles)) {
+      const standalone = ensureStandaloneLockfiles(root, {
+        env: stepBaseEnv,
+        onInstall: (dir) =>
+          console.info(
+            `[check] ${relative(root, dir)}/${LOCKFILE} is missing or out of date in node_modules; installing it.`
+          ),
+      });
+      if (standalone !== null) {
+        console.error(
+          `[check] pnpm install in ${relative(root, standalone.dir)} failed, so the steps would run against missing or stale node_modules:\n${standalone.output}`
+        );
+        return 1;
+      }
+    }
+    if (needsSharedBrowser) {
+      sharedBrowserPool = await ensureSharedPlaywrightBrowserPool({
+        baseEnv: stepBaseEnv,
+        env: stepBaseEnv,
+      });
+    }
     if (writing) {
       for (const entry of selected) {
         if (stopped()) break;
@@ -938,7 +966,7 @@ const main = async () => {
         try {
           const upfront = await ensureUpfrontDistBuilds({
             entries: tier,
-            env: process.env,
+            env: stepBaseEnv,
             fresh,
             prebuiltDist,
             root,
@@ -965,7 +993,7 @@ const main = async () => {
     }
     await sharedWwwServer?.close();
     await sharedBrowserPool?.close();
-    rmSync(logs, { force: true, recursive: true });
+    checkTmp.cleanup();
   }
   if (interrupted) return interrupted;
   const { dropped } = cache.flush();

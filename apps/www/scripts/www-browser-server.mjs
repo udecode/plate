@@ -146,8 +146,10 @@ const isProcessAlive = (pid) => {
 
 export const sharedDistLockPath = (appRoot) => {
   const expectedRoot = realpathSync(appRoot);
+  const lockDir =
+    process.platform !== 'win32' && existsSync('/tmp') ? '/tmp' : tmpdir();
   return path.join(
-    tmpdir(),
+    lockDir,
     `plate-www-browser-${createHash('sha256').update(expectedRoot).digest('hex').slice(0, 12)}.lock`
   );
 };
@@ -709,7 +711,7 @@ export const startSharedWwwBrowserServer = async ({
       ? path.join(appRoot, managedDistDirName)
       : null;
   const warmStatePath = path.join(
-    tmpdir(),
+    env.TMPDIR || tmpdir(),
     `plate-www-warm-${process.pid}-${Date.now()}.json`
   );
   writeFileSync(warmStatePath, '[]\n', 'utf-8');

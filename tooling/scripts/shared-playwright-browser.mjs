@@ -272,7 +272,10 @@ export const normalizeSharedLaunchOptions = (
   ) {
     const firefoxEnv = {
       ...envOverrides,
-      MOZ_APP_DATA: path.join(os.tmpdir(), 'playwright-firefox-app-data'),
+      MOZ_APP_DATA: path.join(
+        baseEnv.TMPDIR || os.tmpdir(),
+        'playwright-firefox-app-data'
+      ),
     };
     normalized.envOverrides = sortPlainObject(firefoxEnv);
   } else if (envOverrides) {
