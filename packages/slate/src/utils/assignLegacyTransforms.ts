@@ -105,7 +105,6 @@ const LEGACY_API = new Set([
   'next',
   'node',
   'nodes',
-  'normalize',
   'onChange',
   'operations',
   'parent',
