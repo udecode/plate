@@ -1,13 +1,16 @@
 import {
   applyStepsToValue,
   cloneValue,
+  type Descendant,
   type DocumentValue,
   getNodeAtDoc,
+  isElementNode,
   isTextNode,
+  sameValue,
   type Step,
 } from '../../core';
 import { cloneDocument } from '../../core/clone';
-import { composeStepLists, transformStepLists } from '../ot';
+import { transformStepLists } from '../ot';
 import { encodeInjectiveFields, signEd25519, verifyEd25519 } from './crypto';
 
 /** Globally unique causal event identifier pairing an actor ID with a monotonic sequence number. */
@@ -23,10 +26,22 @@ export interface EgWalkerBaseAnchor {
   readonly revision: number;
 }
 
+/** Internal run-boundary metadata allowing lossless splitting of coalesced spans at interior seqs. */
+export type EgWalkerSpanOpMeta =
+  | Readonly<{
+      readonly charLengths: readonly number[];
+      readonly kind: 'text-run';
+    }>
+  | Readonly<{
+      readonly kind: 'step-runs';
+      readonly stepCounts: readonly number[];
+    }>;
+
 /** Run-length coalesced causal event span in an Eg-walker event graph. */
 export interface EgWalkerEventSpan {
   readonly actor: string;
   readonly baseAnchor?: EgWalkerBaseAnchor;
+  readonly opMeta?: EgWalkerSpanOpMeta;
   readonly parents: readonly EgWalkerEventId[];
   readonly signature?: string;
   readonly signerPublicKey?: string;
@@ -190,22 +205,40 @@ export async function verifyEgWalkerSpan(
 
 interface TransientTextItem {
   readonly actor: string;
+  readonly chunkOffset: number;
+  readonly deletedBy: Set<string>;
   deletedInEffect: boolean;
   deletedInPrepare: boolean;
   readonly id: string;
   inPrepare: boolean;
-  readonly originLeft: string | null;
-  readonly originRight: string | null;
+  originLeft: string | null;
+  readonly originOpKey: string;
+  originRight: string | null;
   readonly seq: number;
+  readonly stepIndex: number;
   readonly text: string;
 }
 
+function compareInsertPriority(
+  aActor: string,
+  aSeq: number,
+  aStep: number,
+  bActor: string,
+  bSeq: number,
+  bStep: number
+): number {
+  if (aActor !== bActor) return aActor < bActor ? -1 : 1;
+  if (aSeq !== bSeq) return aSeq - bSeq;
+  return aStep - bStep;
+}
+
 /**
- * Ephemeral per-leaf RGA sequence allocated strictly during divergent branch
- * merges and discarded immediately once a critical version is reached.
+ * Ephemeral per-leaf YATA/Fugue sequence allocated strictly during divergent
+ * branch merges and discarded immediately once a critical version is reached.
  *
- * Uses a cursor-locality cache (`lastIndex`, `lastVisibleOffset`) so sequential
- * character runs resolve in O(1) without rescanning from the start of the leaf.
+ * Tracks immutable `originOpKey` and per-chunk `deletedBy` sets across splits
+ * so prepare-state projection never loses split chunks or multi-step spans, and
+ * uses a cursor-locality cache for O(1) sequential runs.
  */
 class TransientTextLeaf {
   private readonly items: TransientTextItem[] = [];
@@ -216,13 +249,17 @@ class TransientTextLeaf {
     if (initialText.length > 0) {
       this.items.push({
         actor: '',
+        chunkOffset: 0,
+        deletedBy: new Set(),
         deletedInEffect: false,
         deletedInPrepare: false,
-        id: 'base:0',
+        id: 'base#0',
         inPrepare: true,
         originLeft: null,
+        originOpKey: 'base',
         originRight: null,
         seq: 0,
+        stepIndex: 0,
         text: initialText,
       });
     }
@@ -236,25 +273,20 @@ class TransientTextLeaf {
     return count;
   }
 
-  syncPrepareState(
-    activeEventKeys: ReadonlySet<string>,
-    deletedByEventKeys: ReadonlyMap<string, ReadonlySet<string>>
-  ): void {
+  syncPrepareState(activeOpKeys: ReadonlySet<string>): void {
     for (const item of this.items) {
-      const present = item.id === 'base:0' || activeEventKeys.has(item.id);
+      const present =
+        item.originOpKey === 'base' || activeOpKeys.has(item.originOpKey);
       item.inPrepare = present;
       if (!present) {
         item.deletedInPrepare = false;
         continue;
       }
-      const deleters = deletedByEventKeys.get(item.id);
       let del = false;
-      if (deleters) {
-        for (const d of deleters) {
-          if (activeEventKeys.has(d)) {
-            del = true;
-            break;
-          }
+      for (const d of item.deletedBy) {
+        if (activeOpKeys.has(d)) {
+          del = true;
+          break;
         }
       }
       item.deletedInPrepare = del;
@@ -263,18 +295,54 @@ class TransientTextLeaf {
     this.lastVisibleOffset = 0;
   }
 
+  private splitChunkAt(
+    index: number,
+    splitAt: number
+  ): {
+    readonly leftHalf: TransientTextItem;
+    readonly rightHalf: TransientTextItem;
+  } {
+    const it = this.items[index];
+    const rightChunkOffset = it.chunkOffset + splitAt;
+    const rightId = `${it.originOpKey}#${rightChunkOffset}`;
+    const leftHalf: TransientTextItem = {
+      ...it,
+      deletedBy: new Set(it.deletedBy),
+      originRight: rightId,
+      text: it.text.slice(0, splitAt),
+    };
+    const rightHalf: TransientTextItem = {
+      ...it,
+      chunkOffset: rightChunkOffset,
+      deletedBy: new Set(it.deletedBy),
+      id: rightId,
+      originLeft: leftHalf.id,
+      originRight: it.originRight,
+      text: it.text.slice(splitAt),
+    };
+    for (const other of this.items) {
+      if (other !== it && other.originLeft === it.id) {
+        other.originLeft = rightHalf.id;
+      }
+    }
+    this.items.splice(index, 1, leftHalf, rightHalf);
+    return { leftHalf, rightHalf };
+  }
+
   private findPrepareInsertSlot(offset: number): {
-    readonly index: number;
+    readonly leftIndex: number;
     readonly originLeft: string | null;
     readonly originRight: string | null;
+    readonly rightIndex: number;
   } {
-    // Cursor-locality fast path: start from cached cursor when target >= cached offset.
     let i = offset >= this.lastVisibleOffset ? this.lastIndex : 0;
     let vis = offset >= this.lastVisibleOffset ? this.lastVisibleOffset : 0;
+    let leftIndex = -1;
     let leftId: string | null = null;
     for (let k = i - 1; k >= 0; k -= 1) {
       const it = this.items[k];
       if (it.inPrepare && !it.deletedInPrepare) {
+        leftIndex = k;
         leftId = it.id;
         break;
       }
@@ -286,34 +354,28 @@ class TransientTextLeaf {
         const len = it.text.length;
         if (vis + len > offset) {
           const splitAt = offset - vis;
-          const leftHalf: TransientTextItem = {
-            ...it,
-            text: it.text.slice(0, splitAt),
-          };
-          const rightHalf: TransientTextItem = {
-            ...it,
-            id: `${it.id}@${splitAt}`,
-            originLeft: leftHalf.id,
-            text: it.text.slice(splitAt),
-          };
-          this.items.splice(i, 1, leftHalf, rightHalf);
+          const { leftHalf, rightHalf } = this.splitChunkAt(i, splitAt);
           this.lastIndex = i + 1;
           this.lastVisibleOffset = offset;
           return {
-            index: i + 1,
+            leftIndex: i,
             originLeft: leftHalf.id,
             originRight: rightHalf.id,
+            rightIndex: i + 1,
           };
         }
         vis += len;
+        leftIndex = i;
         leftId = it.id;
       }
       i += 1;
     }
 
+    let rightIndex = this.items.length;
     let rightId: string | null = null;
     for (let k = i; k < this.items.length; k += 1) {
       if (this.items[k].inPrepare && !this.items[k].deletedInPrepare) {
+        rightIndex = k;
         rightId = this.items[k].id;
         break;
       }
@@ -321,54 +383,92 @@ class TransientTextLeaf {
 
     this.lastIndex = i;
     this.lastVisibleOffset = vis;
-    return { index: i, originLeft: leftId, originRight: rightId };
+    return {
+      leftIndex,
+      originLeft: leftId,
+      originRight: rightId,
+      rightIndex,
+    };
   }
 
   applyInsert(
-    eventKey: string,
+    opKey: string,
     actor: string,
     seq: number,
+    stepIndex: number,
     offset: number,
     text: string
   ): void {
     if (text.length === 0) return;
     const slot = this.findPrepareInsertSlot(offset);
-    let insertIdx = slot.index;
-    // Deterministic Fugue/RGA sibling tie-break for concurrent inserts at the same originLeft.
-    while (insertIdx < this.items.length) {
-      const existing = this.items[insertIdx];
-      if (existing.id === slot.originRight) break;
-      if (
-        existing.originLeft === slot.originLeft &&
-        (actor > existing.actor ||
-          (actor === existing.actor && seq > existing.seq))
+
+    // Textbook YATA/Fugue integration between `originLeft` and `originRight`:
+    // skips full right-descendant subtrees of higher-priority siblings to preserve
+    // strong convergence and non-interleaving across arbitrary replay orders.
+    let dest = slot.leftIndex + 1;
+    let scanning = false;
+    const itemsBeforeOrigin = new Set<string>();
+    const conflictingItems = new Set<string>();
+
+    for (let scan = slot.leftIndex + 1; scan < slot.rightIndex; scan += 1) {
+      const existing = this.items[scan];
+      itemsBeforeOrigin.add(existing.id);
+      conflictingItems.add(existing.id);
+
+      if (existing.originLeft === slot.originLeft) {
+        const cmp = compareInsertPriority(
+          actor,
+          seq,
+          stepIndex,
+          existing.actor,
+          existing.seq,
+          existing.stepIndex
+        );
+        if (cmp < 0) {
+          if (existing.originRight === slot.originRight) {
+            break;
+          }
+          scanning = true;
+        } else {
+          scanning = false;
+        }
+      } else if (
+        existing.originLeft !== null &&
+        itemsBeforeOrigin.has(existing.originLeft)
       ) {
-        insertIdx += 1;
-        continue;
+        if (!conflictingItems.has(existing.originLeft)) {
+          scanning = false;
+        }
+      } else {
+        break;
       }
-      break;
+
+      if (!scanning) {
+        dest = scan + 1;
+        conflictingItems.clear();
+      }
     }
-    this.items.splice(insertIdx, 0, {
+
+    this.items.splice(dest, 0, {
       actor,
+      chunkOffset: 0,
+      deletedBy: new Set(),
       deletedInEffect: false,
       deletedInPrepare: false,
-      id: eventKey,
+      id: `${opKey}#0`,
       inPrepare: true,
       originLeft: slot.originLeft,
+      originOpKey: opKey,
       originRight: slot.originRight,
       seq,
+      stepIndex,
       text,
     });
-    this.lastIndex = insertIdx + 1;
+    this.lastIndex = dest + 1;
     this.lastVisibleOffset = offset + text.length;
   }
 
-  applyDelete(
-    eventKey: string,
-    offset: number,
-    length: number,
-    deletedByEventKeys: Map<string, Set<string>>
-  ): void {
+  applyDelete(opKey: string, offset: number, length: number): void {
     if (length <= 0) return;
     let remaining = length;
     let vis = 0;
@@ -382,51 +482,21 @@ class TransientTextLeaf {
       }
       const localStart = Math.max(0, offset - vis);
       if (localStart > 0) {
-        const leftHalf: TransientTextItem = {
-          ...it,
-          text: it.text.slice(0, localStart),
-        };
-        const rightHalf: TransientTextItem = {
-          ...it,
-          id: `${it.id}@${localStart}`,
-          originLeft: leftHalf.id,
-          text: it.text.slice(localStart),
-        };
-        this.items.splice(i, 1, leftHalf, rightHalf);
+        this.splitChunkAt(i, localStart);
         vis += localStart;
         continue;
       }
       if (len > remaining) {
-        const delHalf: TransientTextItem = {
-          ...it,
-          deletedInEffect: true,
-          deletedInPrepare: true,
-          text: it.text.slice(0, remaining),
-        };
-        const keepHalf: TransientTextItem = {
-          ...it,
-          id: `${it.id}@${remaining}`,
-          originLeft: delHalf.id,
-          text: it.text.slice(remaining),
-        };
-        this.items.splice(i, 1, delHalf, keepHalf);
-        let set = deletedByEventKeys.get(delHalf.id);
-        if (!set) {
-          set = new Set();
-          deletedByEventKeys.set(delHalf.id, set);
-        }
-        set.add(eventKey);
+        const { leftHalf } = this.splitChunkAt(i, remaining);
+        leftHalf.deletedInEffect = true;
+        leftHalf.deletedInPrepare = true;
+        leftHalf.deletedBy.add(opKey);
         remaining = 0;
         break;
       }
       it.deletedInPrepare = true;
       it.deletedInEffect = true;
-      let set = deletedByEventKeys.get(it.id);
-      if (!set) {
-        set = new Set();
-        deletedByEventKeys.set(it.id, set);
-      }
-      set.add(eventKey);
+      it.deletedBy.add(opKey);
       remaining -= len;
     }
     this.lastIndex = 0;
@@ -455,35 +525,217 @@ function leafPathKey(
   return `${root ?? ''}::${path.join('.')}`;
 }
 
-function computeAncestorKeys(
-  spansByEndKey: ReadonlyMap<string, EgWalkerEventSpan>,
-  startParents: readonly EgWalkerEventId[]
-): Set<string> {
-  const visited = new Set<string>();
-  const stack = [...startParents];
-  while (stack.length > 0) {
-    const id = stack.pop();
-    if (!id) continue;
-    const key = eventIdKey(id);
-    if (visited.has(key)) continue;
-    visited.add(key);
-    const parentSpan = spansByEndKey.get(key);
-    if (parentSpan) {
-      for (const grandParent of parentSpan.parents) {
-        stack.push(grandParent);
-      }
+/** Splits a coalesced span losslessly at an interior sequence number `splitSeq`. */
+function splitSpanAtSeq(
+  span: EgWalkerEventSpan,
+  splitSeq: number
+): [EgWalkerEventSpan, EgWalkerEventSpan] {
+  const leftLen = splitSeq - span.startSeq + 1;
+  const rightLen = span.spanLength - leftLen;
+  const rightStart = splitSeq + 1;
+  const rightParents: readonly EgWalkerEventId[] = [
+    { actor: span.actor, seq: splitSeq },
+  ];
+
+  if (
+    span.opMeta?.kind === 'text-run' &&
+    span.steps.length === 1 &&
+    span.steps[0].kind === 'spliceText'
+  ) {
+    const step = span.steps[0];
+    const leftChars = span.opMeta.charLengths
+      .slice(0, leftLen)
+      .reduce((acc, n) => acc + n, 0);
+    const leftStep: Step = {
+      ...step,
+      insert: step.insert.slice(0, leftChars),
+    };
+    const rightStep: Step = {
+      ...step,
+      insert: step.insert.slice(leftChars),
+      offset: step.offset + leftChars,
+    };
+    return [
+      {
+        actor: span.actor,
+        baseAnchor: span.baseAnchor,
+        opMeta: {
+          charLengths: span.opMeta.charLengths.slice(0, leftLen),
+          kind: 'text-run',
+        },
+        parents: span.parents,
+        spanLength: leftLen,
+        startSeq: span.startSeq,
+        steps: [leftStep],
+        timestamp: span.timestamp,
+      },
+      {
+        actor: span.actor,
+        baseAnchor: span.baseAnchor,
+        opMeta: {
+          charLengths: span.opMeta.charLengths.slice(leftLen),
+          kind: 'text-run',
+        },
+        parents: rightParents,
+        spanLength: rightLen,
+        startSeq: rightStart,
+        steps: [rightStep],
+        timestamp: span.timestamp,
+      },
+    ];
+  }
+
+  if (span.opMeta?.kind === 'step-runs') {
+    const leftStepCount = span.opMeta.stepCounts
+      .slice(0, leftLen)
+      .reduce((acc, n) => acc + n, 0);
+    return [
+      {
+        actor: span.actor,
+        baseAnchor: span.baseAnchor,
+        opMeta: {
+          kind: 'step-runs',
+          stepCounts: span.opMeta.stepCounts.slice(0, leftLen),
+        },
+        parents: span.parents,
+        spanLength: leftLen,
+        startSeq: span.startSeq,
+        steps: span.steps.slice(0, leftStepCount),
+        timestamp: span.timestamp,
+      },
+      {
+        actor: span.actor,
+        baseAnchor: span.baseAnchor,
+        opMeta: {
+          kind: 'step-runs',
+          stepCounts: span.opMeta.stepCounts.slice(leftLen),
+        },
+        parents: rightParents,
+        spanLength: rightLen,
+        startSeq: rightStart,
+        steps: span.steps.slice(leftStepCount),
+        timestamp: span.timestamp,
+      },
+    ];
+  }
+
+  const splitStepIdx =
+    span.steps.length === span.spanLength ? leftLen : span.steps.length;
+  return [
+    {
+      actor: span.actor,
+      baseAnchor: span.baseAnchor,
+      parents: span.parents,
+      spanLength: leftLen,
+      startSeq: span.startSeq,
+      steps: span.steps.slice(0, splitStepIdx),
+      timestamp: span.timestamp,
+    },
+    {
+      actor: span.actor,
+      baseAnchor: span.baseAnchor,
+      parents: rightParents,
+      spanLength: rightLen,
+      startSeq: rightStart,
+      steps: span.steps.slice(splitStepIdx),
+      timestamp: span.timestamp,
+    },
+  ];
+}
+
+/**
+ * Deduplicates overlapping runs and splits coalesced spans at any interior
+ * sequence number referenced by another span's `parents`, preserving exact
+ * causal parent resolution across concurrent run-length coalescing.
+ */
+function normalizeSpansForReplay(
+  spans: readonly EgWalkerEventSpan[]
+): EgWalkerEventSpan[] {
+  // Keep the longest span when two spans from the same actor share a startSeq.
+  const byStart = new Map<string, EgWalkerEventSpan>();
+  for (const span of spans) {
+    const key = `${span.actor}:${span.startSeq}`;
+    const existing = byStart.get(key);
+    if (!existing || span.spanLength > existing.spanLength) {
+      byStart.set(key, span);
     }
   }
-  return visited;
+
+  // Drop spans strictly subsumed by a wider span from the same actor.
+  const deduped: EgWalkerEventSpan[] = [];
+  const allUnique = [...byStart.values()];
+  for (const span of allUnique) {
+    const end = spanEndSeq(span);
+    const subsumed = allUnique.some(
+      (other) =>
+        other !== span &&
+        other.actor === span.actor &&
+        other.startSeq <= span.startSeq &&
+        spanEndSeq(other) >= end
+    );
+    if (!subsumed) deduped.push(span);
+  }
+
+  // Collect all parent seq references per actor that fall inside a coalesced span.
+  const splitPointsByActor = new Map<string, Set<number>>();
+  for (const span of deduped) {
+    for (const parent of span.parents) {
+      let set = splitPointsByActor.get(parent.actor);
+      if (!set) {
+        set = new Set();
+        splitPointsByActor.set(parent.actor, set);
+      }
+      set.add(parent.seq);
+    }
+  }
+
+  const out: EgWalkerEventSpan[] = [];
+  for (const span of deduped) {
+    const pts = splitPointsByActor.get(span.actor);
+    if (!pts || span.spanLength <= 1) {
+      out.push(span);
+      continue;
+    }
+    const end = spanEndSeq(span);
+    const cuts = [...pts]
+      .filter((seq) => seq >= span.startSeq && seq < end)
+      .sort((a, b) => a - b);
+    if (cuts.length === 0) {
+      out.push(span);
+      continue;
+    }
+    let current = span;
+    for (const cut of cuts) {
+      const [left, right] = splitSpanAtSeq(current, cut);
+      out.push(left);
+      current = right;
+    }
+    out.push(current);
+  }
+  return out;
+}
+
+function buildSpanLookup(
+  spans: readonly EgWalkerEventSpan[]
+): Map<string, EgWalkerEventSpan> {
+  const bySeqKey = new Map<string, EgWalkerEventSpan>();
+  for (const span of spans) {
+    const end = spanEndSeq(span);
+    for (let seq = span.startSeq; seq <= end; seq += 1) {
+      bySeqKey.set(`${span.actor}:${seq}`, span);
+    }
+  }
+  return bySeqKey;
+}
+
+function spanOpKey(span: EgWalkerEventSpan, stepIdx: number): string {
+  return `${span.actor}:${spanEndSeq(span)}#${stepIdx}`;
 }
 
 function topologicalOrderSpans(
   spans: readonly EgWalkerEventSpan[]
 ): EgWalkerEventSpan[] {
-  const byEndKey = new Map<string, EgWalkerEventSpan>();
-  for (const span of spans) {
-    byEndKey.set(eventIdKey(spanEndId(span)), span);
-  }
+  const bySeqKey = buildSpanLookup(spans);
   const depthMemo = new Map<string, number>();
   const getDepth = (span: EgWalkerEventSpan, visiting: Set<string>): number => {
     const key = eventIdKey(spanEndId(span));
@@ -493,8 +745,8 @@ function topologicalOrderSpans(
     visiting.add(key);
     let maxParent = -1;
     for (const p of span.parents) {
-      const parentSpan = byEndKey.get(eventIdKey(p));
-      if (parentSpan) {
+      const parentSpan = bySeqKey.get(eventIdKey(p));
+      if (parentSpan && parentSpan !== span) {
         const d = getDepth(parentSpan, visiting);
         if (d > maxParent) maxParent = d;
       }
@@ -537,9 +789,484 @@ function computeFrontiers(
 }
 
 /**
+ * Splits a topologically ordered span list into maximal critical-version
+ * windows. Between critical versions, every span before the boundary is a
+ * causal ancestor of every span after it, so all transient CRDT/OT state is
+ * safely discarded at each boundary.
+ */
+function partitionCriticalWindows(
+  ordered: readonly EgWalkerEventSpan[]
+): Array<readonly EgWalkerEventSpan[]> {
+  if (ordered.length === 0) return [];
+  const indexByEndKey = new Map<string, number>();
+  for (let i = 0; i < ordered.length; i += 1) {
+    indexByEndKey.set(eventIdKey(spanEndId(ordered[i])), i);
+  }
+
+  // Track which earlier spans are still referenced as direct parents by spans >= i.
+  const minParentIndexFromSuffix = new Array<number>(ordered.length);
+  let suffixMin = ordered.length;
+  for (let i = ordered.length - 1; i >= 0; i -= 1) {
+    minParentIndexFromSuffix[i] = suffixMin;
+    const span = ordered[i];
+    if (span.parents.length === 0) {
+      suffixMin = -1;
+    } else {
+      for (const p of span.parents) {
+        const idx = indexByEndKey.get(eventIdKey(p));
+        if (idx === undefined) {
+          suffixMin = -1;
+        } else if (idx < suffixMin) {
+          suffixMin = idx;
+        }
+      }
+    }
+  }
+
+  const windows: Array<readonly EgWalkerEventSpan[]> = [];
+  const activeTips = new Set<number>();
+  let windowStart = 0;
+
+  for (let i = 0; i < ordered.length; i += 1) {
+    const span = ordered[i];
+    for (const p of span.parents) {
+      const idx = indexByEndKey.get(eventIdKey(p));
+      if (idx !== undefined) activeTips.delete(idx);
+    }
+    activeTips.add(i);
+
+    const isCritical =
+      activeTips.size === 1 &&
+      activeTips.has(i) &&
+      (i === ordered.length - 1 || minParentIndexFromSuffix[i] >= i);
+    if (isCritical) {
+      windows.push(ordered.slice(windowStart, i + 1));
+      windowStart = i + 1;
+    }
+  }
+  if (windowStart < ordered.length) {
+    windows.push(ordered.slice(windowStart));
+  }
+  return windows;
+}
+
+function replayPureTextWindow(
+  baseDoc: DocumentValue,
+  windowSpans: readonly EgWalkerEventSpan[]
+): { readonly document: DocumentValue; readonly peakTombstones: number } {
+  // Single-span non-divergent fast path: zero transient CRDT allocation.
+  if (windowSpans.length === 1) {
+    const { steps } = windowSpans[0];
+    return {
+      document:
+        steps.length > 0
+          ? applyStepsToValue(baseDoc, steps)
+          : cloneDocument(baseDoc),
+      peakTombstones: 0,
+    };
+  }
+
+  const indexByEndKey = new Map<string, number>();
+  for (let i = 0; i < windowSpans.length; i += 1) {
+    indexByEndKey.set(eventIdKey(spanEndId(windowSpans[i])), i);
+  }
+
+  // Precompute causal ancestor sets inside this window in O(W^2) once per window.
+  const ancestorOpKeysByIndex: Array<Set<string>> = [];
+  for (const span of windowSpans) {
+    const opKeys = new Set<string>();
+    for (const p of span.parents) {
+      const pIdx = indexByEndKey.get(eventIdKey(p));
+      if (pIdx === undefined) continue;
+      for (const k of ancestorOpKeysByIndex[pIdx]) opKeys.add(k);
+      const pSpan = windowSpans[pIdx];
+      for (let s = 0; s < pSpan.steps.length; s += 1) {
+        opKeys.add(spanOpKey(pSpan, s));
+      }
+    }
+    ancestorOpKeysByIndex.push(opKeys);
+  }
+
+  const leaves = new Map<
+    string,
+    {
+      readonly leaf: TransientTextLeaf;
+      readonly path: readonly number[];
+      readonly root?: string;
+    }
+  >();
+  let doc = cloneDocument(baseDoc);
+
+  for (let idx = 0; idx < windowSpans.length; idx += 1) {
+    const span = windowSpans[idx];
+    const activeOps = new Set<string>(ancestorOpKeysByIndex[idx]);
+    for (let s = 0; s < span.steps.length; s += 1) {
+      const step = span.steps[s];
+      if (step.kind !== 'spliceText') continue;
+      const lKey = leafPathKey(step.root, step.path);
+      let entry = leaves.get(lKey);
+      if (!entry) {
+        const node = getNodeAtDoc(doc, step.path, step.root);
+        const initialText = node && isTextNode(node) ? node.text : '';
+        entry = {
+          leaf: new TransientTextLeaf(initialText),
+          path: step.path,
+          root: step.root,
+        };
+        leaves.set(lKey, entry);
+      }
+      entry.leaf.syncPrepareState(activeOps);
+      const opKey = spanOpKey(span, s);
+      if (step.removed.length > 0) {
+        entry.leaf.applyDelete(opKey, step.offset, step.removed.length);
+      }
+      if (step.insert.length > 0) {
+        entry.leaf.applyInsert(
+          opKey,
+          span.actor,
+          span.startSeq,
+          s,
+          step.offset,
+          step.insert
+        );
+      }
+      activeOps.add(opKey);
+    }
+  }
+
+  let peakTombstones = 0;
+  for (const entry of leaves.values()) {
+    peakTombstones += entry.leaf.tombstoneCount;
+    const finalText = entry.leaf.readEffectText();
+    const existing = getNodeAtDoc(doc, entry.path, entry.root);
+    const existingText = existing && isTextNode(existing) ? existing.text : '';
+    if (finalText !== existingText) {
+      doc = applyStepsToValue(doc, [
+        {
+          insert: finalText,
+          kind: 'spliceText',
+          offset: 0,
+          path: entry.path,
+          removed: existingText,
+          ...(entry.root !== undefined ? { root: entry.root } : {}),
+        },
+      ]);
+    }
+  }
+  leaves.clear();
+  return { document: doc, peakTombstones };
+}
+
+function replayMixedOtWindow(
+  baseDoc: DocumentValue,
+  windowSpans: readonly EgWalkerEventSpan[]
+): DocumentValue {
+  if (windowSpans.length === 0) return cloneDocument(baseDoc);
+  if (windowSpans.length === 1) {
+    const { steps } = windowSpans[0];
+    return steps.length > 0
+      ? applyStepsToValue(baseDoc, steps)
+      : cloneDocument(baseDoc);
+  }
+
+  const indexByEndKey = new Map<string, number>();
+  for (let i = 0; i < windowSpans.length; i += 1) {
+    indexByEndKey.set(eventIdKey(spanEndId(windowSpans[i])), i);
+  }
+
+  // Compute exact causal ancestor index sets within this window.
+  const ancestorsByIdx: Array<Set<number>> = [];
+  for (const span of windowSpans) {
+    const anc = new Set<number>();
+    for (const p of span.parents) {
+      const pIdx = indexByEndKey.get(eventIdKey(p));
+      if (pIdx === undefined) continue;
+      anc.add(pIdx);
+      for (const grand of ancestorsByIdx[pIdx]) anc.add(grand);
+    }
+    ancestorsByIdx.push(anc);
+  }
+
+  const spanWinsTie = (aIdx: number, bIdx: number): boolean => {
+    const a = windowSpans[aIdx];
+    const b = windowSpans[bIdx];
+    if (a.actor !== b.actor) return a.actor < b.actor;
+    return a.startSeq < b.startSeq;
+  };
+
+  // Exact causal-DAG OT rebase by structural induction on downward-closed
+  // state sets: every transformStepLists(X, Y) call compares two step lists
+  // authored on the exact same intermediate document `doc(prevSet)`.
+  const memo = new Map<string, readonly Step[]>();
+  const rebaseToSet = (
+    spanIdx: number,
+    targetIndices: readonly number[]
+  ): readonly Step[] => {
+    const anc = ancestorsByIdx[spanIdx];
+    // Pick the last span in targetIndices that is not an ancestor of spanIdx.
+    // Because targetIndices is in topological order, removing the last element
+    // preserves downward-closure for both spanIdx and that element.
+    let lastConcurrentPos = -1;
+    for (let k = targetIndices.length - 1; k >= 0; k -= 1) {
+      if (!anc.has(targetIndices[k])) {
+        lastConcurrentPos = k;
+        break;
+      }
+    }
+    if (lastConcurrentPos === -1) {
+      return windowSpans[spanIdx].steps;
+    }
+
+    const cacheKey = `${spanIdx}|${targetIndices.join(',')}`;
+    const cached = memo.get(cacheKey);
+    if (cached !== undefined) return cached;
+
+    const uIdx = targetIndices[lastConcurrentPos];
+    const prevSet = targetIndices.filter((_, pos) => pos !== lastConcurrentPos);
+    const spanOnPrev = rebaseToSet(spanIdx, prevSet);
+    if (spanOnPrev.length === 0) {
+      memo.set(cacheKey, []);
+      return [];
+    }
+    const uOnPrev = rebaseToSet(uIdx, prevSet);
+    if (uOnPrev.length === 0) {
+      memo.set(cacheKey, spanOnPrev);
+      return spanOnPrev;
+    }
+
+    const transformed = transformStepLists(
+      spanOnPrev,
+      uOnPrev,
+      spanWinsTie(spanIdx, uIdx)
+    ).aPrime;
+    memo.set(cacheKey, transformed);
+    return transformed;
+  };
+
+  let doc = cloneDocument(baseDoc);
+  const appliedPrefix: number[] = [];
+  for (let idx = 0; idx < windowSpans.length; idx += 1) {
+    const curSteps = rebaseToSet(idx, appliedPrefix);
+    if (curSteps.length > 0) {
+      doc = applyStepsToValue(doc, curSteps);
+    }
+    appliedPrefix.push(idx);
+  }
+  memo.clear();
+  return doc;
+}
+
+function diffChildLists(
+  fromChildren: readonly Descendant[],
+  toChildren: readonly Descendant[],
+  parentPath: readonly number[],
+  root: string | undefined,
+  out: Step[]
+): void {
+  if (sameValue(fromChildren, toChildren)) return;
+  if (fromChildren.length !== toChildren.length) {
+    out.push({
+      index: 0,
+      insert: cloneValue([...toChildren]),
+      kind: 'spliceChildren',
+      path: [...parentPath],
+      removed: cloneValue([...fromChildren]),
+      ...(root !== undefined ? { root } : {}),
+    });
+    return;
+  }
+
+  for (let i = 0; i < fromChildren.length; i += 1) {
+    const a = fromChildren[i];
+    const b = toChildren[i];
+    if (sameValue(a, b)) continue;
+    const childPath = [...parentPath, i];
+
+    if (isTextNode(a) && isTextNode(b)) {
+      if (a.text !== b.text) {
+        let prefix = 0;
+        const maxPrefix = Math.min(a.text.length, b.text.length);
+        while (prefix < maxPrefix && a.text[prefix] === b.text[prefix]) {
+          prefix += 1;
+        }
+        let suffix = 0;
+        const maxSuffix = Math.min(
+          a.text.length - prefix,
+          b.text.length - prefix
+        );
+        while (
+          suffix < maxSuffix &&
+          a.text[a.text.length - 1 - suffix] ===
+            b.text[b.text.length - 1 - suffix]
+        ) {
+          suffix += 1;
+        }
+        out.push({
+          insert: b.text.slice(prefix, b.text.length - suffix),
+          kind: 'spliceText',
+          offset: prefix,
+          path: childPath,
+          removed: a.text.slice(prefix, a.text.length - suffix),
+          ...(root !== undefined ? { root } : {}),
+        });
+      }
+      const aRec = a as Readonly<Record<string, unknown>>;
+      const bRec = b as Readonly<Record<string, unknown>>;
+      const markKeys = new Set([...Object.keys(aRec), ...Object.keys(bRec)]);
+      markKeys.delete('text');
+      const prev: Record<string, unknown> = {};
+      const next: Record<string, unknown> = {};
+      let hasMarkDiff = false;
+      for (const k of markKeys) {
+        if (!sameValue(aRec[k], bRec[k])) {
+          prev[k] = Object.hasOwn(aRec, k) ? cloneValue(aRec[k]) : undefined;
+          next[k] = Object.hasOwn(bRec, k) ? cloneValue(bRec[k]) : undefined;
+          hasMarkDiff = true;
+        }
+      }
+      if (hasMarkDiff) {
+        out.push({
+          kind: 'setLeafMarks',
+          next,
+          path: childPath,
+          prev,
+          ...(root !== undefined ? { root } : {}),
+        });
+      }
+      continue;
+    }
+
+    if (isElementNode(a) && isElementNode(b) && a.type === b.type) {
+      const aRec = a as Readonly<Record<string, unknown>>;
+      const bRec = b as Readonly<Record<string, unknown>>;
+      const propKeys = new Set([...Object.keys(aRec), ...Object.keys(bRec)]);
+      propKeys.delete('children');
+      const prev: Record<string, unknown> = {};
+      const next: Record<string, unknown> = {};
+      let hasPropDiff = false;
+      for (const k of propKeys) {
+        if (!sameValue(aRec[k], bRec[k])) {
+          prev[k] = Object.hasOwn(aRec, k) ? cloneValue(aRec[k]) : undefined;
+          next[k] = Object.hasOwn(bRec, k) ? cloneValue(bRec[k]) : undefined;
+          hasPropDiff = true;
+        }
+      }
+      if (hasPropDiff) {
+        out.push({
+          kind: 'setProps',
+          next,
+          path: childPath,
+          prev,
+          ...(root !== undefined ? { root } : {}),
+        });
+      }
+      diffChildLists(a.children, b.children, childPath, root, out);
+      continue;
+    }
+
+    out.push({
+      index: i,
+      insert: [cloneValue(b)],
+      kind: 'spliceChildren',
+      path: [...parentPath],
+      removed: [cloneValue(a)],
+      ...(root !== undefined ? { root } : {}),
+    });
+  }
+}
+
+/**
+ * Computes minimal steps transforming `fromDoc` into `toDoc`, preserving
+ * fine-grained `spliceText` leaf diffs for concurrent Eg-walker branch merges.
+ */
+export function diffDocumentsToSteps(
+  fromDoc: DocumentValue,
+  toDoc: DocumentValue
+): Step[] {
+  const out: Step[] = [];
+  diffChildLists(fromDoc.children, toDoc.children, [], undefined, out);
+
+  const fromRoots = fromDoc.roots ?? {};
+  const toRoots = toDoc.roots ?? {};
+  const rootNames = new Set([
+    ...Object.keys(fromRoots),
+    ...Object.keys(toRoots),
+  ]);
+  for (const rootName of rootNames) {
+    const a = Object.hasOwn(fromRoots, rootName)
+      ? fromRoots[rootName]
+      : undefined;
+    const b = Object.hasOwn(toRoots, rootName) ? toRoots[rootName] : undefined;
+    if (a === undefined && b !== undefined) {
+      out.push({
+        kind: 'rootOp',
+        next: cloneValue([...b]),
+        op: 'create',
+        root: rootName,
+      });
+    } else if (a !== undefined && b === undefined) {
+      out.push({
+        kind: 'rootOp',
+        op: 'delete',
+        prev: cloneValue([...a]),
+        root: rootName,
+      });
+    } else if (a !== undefined && b !== undefined) {
+      diffChildLists(a, b, [], rootName, out);
+    }
+  }
+
+  const fromRecords = fromDoc.records ?? {};
+  const toRecords = toDoc.records ?? {};
+  const collections = new Set([
+    ...Object.keys(fromRecords),
+    ...Object.keys(toRecords),
+  ]);
+  for (const collection of collections) {
+    const aCol = fromRecords[collection] ?? {};
+    const bCol = toRecords[collection] ?? {};
+    const ids = new Set([...Object.keys(aCol), ...Object.keys(bCol)]);
+    for (const id of ids) {
+      const prevVal = Object.hasOwn(aCol, id) ? aCol[id] : undefined;
+      const nextVal = Object.hasOwn(bCol, id) ? bCol[id] : undefined;
+      if (!sameValue(prevVal, nextVal)) {
+        out.push({
+          collection,
+          id,
+          kind: 'recordOp',
+          next: nextVal !== undefined ? cloneValue(nextVal) : undefined,
+          prev: prevVal !== undefined ? cloneValue(prevVal) : undefined,
+        });
+      }
+    }
+  }
+
+  const fromMeta = fromDoc.meta ?? {};
+  const toMeta = toDoc.meta ?? {};
+  const metaKeys = new Set([...Object.keys(fromMeta), ...Object.keys(toMeta)]);
+  const metaPrev: Record<string, unknown> = {};
+  const metaNext: Record<string, unknown> = {};
+  let hasMetaDiff = false;
+  for (const k of metaKeys) {
+    const pv = Object.hasOwn(fromMeta, k) ? fromMeta[k] : undefined;
+    const nv = Object.hasOwn(toMeta, k) ? toMeta[k] : undefined;
+    if (!sameValue(pv, nv)) {
+      metaPrev[k] = pv !== undefined ? cloneValue(pv) : undefined;
+      metaNext[k] = nv !== undefined ? cloneValue(nv) : undefined;
+      hasMetaDiff = true;
+    }
+  }
+  if (hasMetaDiff) {
+    out.push({ kind: 'setMeta', next: metaNext, prev: metaPrev });
+  }
+
+  return out;
+}
+
+/**
  * Replays a causal event DAG from `baseDocument` using Eg-walker's transient
- * CRDT workspace, returning the converged `DocumentValue` and discarding all
- * temporary CRDT tombstones before returning.
+ * CRDT/OT workspace partitioned at critical versions, returning the converged
+ * `DocumentValue` and discarding all temporary state before returning.
  */
 export function replayEgWalkerDag(
   baseDocument: DocumentValue,
@@ -557,141 +1284,23 @@ export function replayEgWalkerDag(
     };
   }
 
-  const ordered = topologicalOrderSpans(spans);
-  const byEndKey = new Map<string, EgWalkerEventSpan>();
-  for (const span of ordered) {
-    byEndKey.set(eventIdKey(spanEndId(span)), span);
-  }
+  const normalized = normalizeSpansForReplay(spans);
+  const ordered = topologicalOrderSpans(normalized);
+  const windows = partitionCriticalWindows(ordered);
 
-  // Fast path: when all spans touch ONLY text splices on existing leaves, run
-  // Eg-walker's transient per-leaf RGA with cursor-locality cache and discard
-  // all tombstones immediately after producing the final document.
-  const allPureText = ordered.every(isPureTextSpliceSpan);
+  let doc = cloneDocument(baseDocument);
   let peakTransientTombstones = 0;
 
-  if (allPureText) {
-    const leaves = new Map<
-      string,
-      {
-        readonly deletedBy: Map<string, Set<string>>;
-        readonly leaf: TransientTextLeaf;
-        readonly path: readonly number[];
-        readonly root?: string;
+  for (const windowSpans of windows) {
+    if (windowSpans.every(isPureTextSpliceSpan)) {
+      const res = replayPureTextWindow(doc, windowSpans);
+      doc = res.document;
+      if (res.peakTombstones > peakTransientTombstones) {
+        peakTransientTombstones = res.peakTombstones;
       }
-    >();
-    const working = cloneDocument(baseDocument);
-
-    for (const span of ordered) {
-      const ancestors = computeAncestorKeys(byEndKey, span.parents);
-      const spanKey = eventIdKey(spanEndId(span));
-      for (let i = 0; i < span.steps.length; i += 1) {
-        const step = span.steps[i];
-        if (step.kind !== 'spliceText') continue;
-        const lKey = leafPathKey(step.root, step.path);
-        let entry = leaves.get(lKey);
-        if (!entry) {
-          const node = getNodeAtDoc(working, step.path, step.root);
-          const initialText = node && isTextNode(node) ? node.text : '';
-          entry = {
-            deletedBy: new Map(),
-            leaf: new TransientTextLeaf(initialText),
-            path: step.path,
-            root: step.root,
-          };
-          leaves.set(lKey, entry);
-        }
-        entry.leaf.syncPrepareState(ancestors, entry.deletedBy);
-        const stepKey = i === 0 ? spanKey : `${spanKey}#${i}`;
-        if (step.removed.length > 0) {
-          entry.leaf.applyDelete(
-            stepKey,
-            step.offset,
-            step.removed.length,
-            entry.deletedBy
-          );
-        }
-        if (step.insert.length > 0) {
-          entry.leaf.applyInsert(
-            stepKey,
-            span.actor,
-            span.startSeq + i,
-            step.offset,
-            step.insert
-          );
-        }
-        ancestors.add(stepKey);
-      }
+    } else {
+      doc = replayMixedOtWindow(doc, windowSpans);
     }
-
-    let doc = working;
-    for (const entry of leaves.values()) {
-      peakTransientTombstones += entry.leaf.tombstoneCount;
-      const finalText = entry.leaf.readEffectText();
-      const existing = getNodeAtDoc(doc, entry.path, entry.root);
-      const existingText =
-        existing && isTextNode(existing) ? existing.text : '';
-      if (finalText !== existingText) {
-        doc = applyStepsToValue(doc, [
-          {
-            insert: finalText,
-            kind: 'spliceText',
-            offset: 0,
-            path: entry.path,
-            removed: existingText,
-            ...(entry.root !== undefined ? { root: entry.root } : {}),
-          },
-        ]);
-      }
-    }
-    // Discard transient workspace completely before returning (0 steady-state tombstones).
-    leaves.clear();
-    return {
-      document: doc,
-      frontiers: computeFrontiers(ordered),
-      peakTransientTombstones,
-    };
-  }
-
-  // Mixed structural + mark + prop + record + text causal DAG replay:
-  // replay in deterministic causal topological order, transforming each span
-  // across concurrent non-ancestor spans with symmetric OT.
-  let doc = cloneDocument(baseDocument);
-  const applied: Array<{
-    readonly actor: string;
-    readonly endKey: string;
-    readonly startSeq: number;
-    readonly transformedSteps: readonly Step[];
-  }> = [];
-
-  for (const span of ordered) {
-    const ancestors = computeAncestorKeys(byEndKey, span.parents);
-    let curSteps: readonly Step[] = cloneValue([...span.steps]);
-    for (const prev of applied) {
-      if (ancestors.has(prev.endKey)) continue;
-      if (prev.transformedSteps.length === 0 || curSteps.length === 0) continue;
-      const spanWinsTie =
-        span.actor < prev.actor ||
-        (span.actor === prev.actor && span.startSeq < prev.startSeq);
-      curSteps = transformStepLists(
-        curSteps,
-        prev.transformedSteps,
-        spanWinsTie
-      ).aPrime;
-    }
-    if (curSteps.length > 0) {
-      try {
-        doc = applyStepsToValue(doc, curSteps);
-      } catch {
-        // Skip invalidated step slice if concurrent structural deletion removed its target.
-        curSteps = [];
-      }
-    }
-    applied.push({
-      actor: span.actor,
-      endKey: eventIdKey(spanEndId(span)),
-      startSeq: span.startSeq,
-      transformedSteps: curSteps,
-    });
   }
 
   return {
@@ -710,7 +1319,9 @@ export class EgWalkerBranchSession {
   private readonly actorId: string;
   private readonly baseAnchor: EgWalkerBaseAnchor;
   private readonly baseDocument: DocumentValue;
+  private criticalDocument: DocumentValue;
   private criticalFrontiers: EgWalkerEventId[] = [];
+  private criticalSpanIndex = 0;
   private criticalVersionCount = 1;
   private currentDocument: DocumentValue;
   private frontiers: EgWalkerEventId[] = [];
@@ -722,12 +1333,15 @@ export class EgWalkerBranchSession {
   private readonly signer?: EgWalkerSigner;
   private readonly spans: EgWalkerEventSpan[] = [];
   private totalCoalescedOps = 0;
+  private transientStateAllocated = false;
+  private transientTombstones = 0;
   private readonly verifier?: EgWalkerVerifier;
 
   constructor(options: EgWalkerBranchOptions) {
     this.actorId = options.actorId;
     this.baseAnchor = options.baseAnchor ?? { revision: 0 };
     this.baseDocument = cloneDocument(options.baseDocument);
+    this.criticalDocument = cloneDocument(options.baseDocument);
     this.currentDocument = cloneDocument(options.baseDocument);
     this.signer = options.signer;
     this.verifier = options.verifier;
@@ -758,11 +1372,46 @@ export class EgWalkerBranchSession {
         if (end >= session.nextSeq) session.nextSeq = end + 1;
       }
     }
-    const replayed = replayEgWalkerDag(session.baseDocument, session.spans);
-    session.currentDocument = replayed.document;
-    session.frontiers = [...replayed.frontiers];
+    session.replayCurrentSpans();
     session.criticalFrontiers = cloneValue([...serialized.criticalFrontiers]);
+    if (session.frontiers.length <= 1) {
+      session.criticalDocument = cloneDocument(session.currentDocument);
+      session.criticalSpanIndex = session.spans.length;
+    }
     return session;
+  }
+
+  private evictStaleProvenanceRemaps(): number {
+    const activeKey = canonicalFrontierKey(this.frontiers);
+    let evicted = 0;
+    for (const [id, entry] of [...this.provenanceRemaps.entries()]) {
+      if (entry.createdAtFrontier !== activeKey) {
+        this.provenanceRemaps.delete(id);
+        evicted += 1;
+      }
+    }
+    return evicted;
+  }
+
+  private replayCurrentSpans(canUseCriticalSuffix = false): void {
+    this.transientStateAllocated = true;
+    try {
+      const startDoc = canUseCriticalSuffix
+        ? this.criticalDocument
+        : this.baseDocument;
+      const replaySpans = canUseCriticalSuffix
+        ? this.spans.slice(this.criticalSpanIndex)
+        : this.spans;
+      const replayed = replayEgWalkerDag(startDoc, replaySpans);
+      this.currentDocument = replayed.document;
+      this.frontiers = canUseCriticalSuffix
+        ? [...computeFrontiers(normalizeSpansForReplay(this.spans))]
+        : [...replayed.frontiers];
+      this.transientTombstones = 0;
+    } finally {
+      this.transientStateAllocated = false;
+      this.transientTombstones = 0;
+    }
   }
 
   /** Returns the current converged document value. */
@@ -780,19 +1429,19 @@ export class EgWalkerBranchSession {
     return cloneValue(this.baseAnchor);
   }
 
-  /** Returns steady-state memory stats (proving 0 steady-state tombstones). */
+  /** Returns live steady-state memory stats (0 steady-state tombstones outside replay). */
   getMemoryStats(): EgWalkerMemoryStats {
     return {
       coalescedOps: this.totalCoalescedOps,
       criticalVersionCount: this.criticalVersionCount,
       provenanceRemaps: this.provenanceRemaps.size,
       spanCount: this.spans.length,
-      transientStateAllocated: false,
-      transientTombstones: 0,
+      transientStateAllocated: this.transientStateAllocated,
+      transientTombstones: this.transientTombstones,
     };
   }
 
-  /** Appends local steps with run-length span coalescing and zero CRDT tombstones. */
+  /** Appends local steps with lossless run-length span coalescing and zero CRDT tombstones. */
   appendLocal(
     steps: readonly Step[],
     timestamp = Date.now()
@@ -812,21 +1461,77 @@ export class EgWalkerBranchSession {
       spanEndSeq(lastSpan) + 1 === this.nextSeq;
 
     if (canCoalesce && lastSpan) {
-      const mergedSteps = composeStepLists(lastSpan.steps, filtered);
-      const updated: EgWalkerEventSpan = {
-        ...lastSpan,
-        spanLength: lastSpan.spanLength + 1,
-        steps: mergedSteps,
-        timestamp,
-      };
-      this.spans[this.spans.length - 1] = updated;
-      this.nextSeq += 1;
-      this.totalCoalescedOps += 1;
-      this.frontiers = [spanEndId(updated)];
-      this.criticalFrontiers = [...this.frontiers];
-      return cloneValue(updated);
+      const prevStep =
+        lastSpan.steps.length === 1 ? lastSpan.steps[0] : undefined;
+      const nextStep = filtered.length === 1 ? filtered[0] : undefined;
+      const isContiguousTextInsert =
+        prevStep?.kind === 'spliceText' &&
+        nextStep?.kind === 'spliceText' &&
+        prevStep.removed.length === 0 &&
+        nextStep.removed.length === 0 &&
+        prevStep.root === nextStep.root &&
+        prevStep.path.length === nextStep.path.length &&
+        prevStep.path.every((v, idx) => v === nextStep.path[idx]) &&
+        nextStep.offset === prevStep.offset + prevStep.insert.length &&
+        (lastSpan.opMeta === undefined || lastSpan.opMeta.kind === 'text-run');
+
+      if (isContiguousTextInsert && prevStep && nextStep) {
+        const prevLengths =
+          lastSpan.opMeta?.kind === 'text-run'
+            ? lastSpan.opMeta.charLengths
+            : [prevStep.insert.length];
+        const updated: EgWalkerEventSpan = {
+          ...lastSpan,
+          opMeta: {
+            charLengths: [...prevLengths, nextStep.insert.length],
+            kind: 'text-run',
+          },
+          spanLength: lastSpan.spanLength + 1,
+          steps: [
+            {
+              ...prevStep,
+              insert: prevStep.insert + nextStep.insert,
+            },
+          ],
+          timestamp,
+        };
+        this.spans[this.spans.length - 1] = updated;
+        this.nextSeq += 1;
+        this.totalCoalescedOps += 1;
+        this.frontiers = [spanEndId(updated)];
+        this.criticalFrontiers = [...this.frontiers];
+        this.criticalDocument = cloneDocument(this.currentDocument);
+        this.criticalSpanIndex = this.spans.length;
+        return cloneValue(updated);
+      }
+
+      if (lastSpan.opMeta?.kind !== 'text-run') {
+        const prevCounts =
+          lastSpan.opMeta?.kind === 'step-runs'
+            ? lastSpan.opMeta.stepCounts
+            : [lastSpan.steps.length];
+        const updated: EgWalkerEventSpan = {
+          ...lastSpan,
+          opMeta: {
+            kind: 'step-runs',
+            stepCounts: [...prevCounts, filtered.length],
+          },
+          spanLength: lastSpan.spanLength + 1,
+          steps: [...lastSpan.steps, ...cloneValue([...filtered])],
+          timestamp,
+        };
+        this.spans[this.spans.length - 1] = updated;
+        this.nextSeq += 1;
+        this.totalCoalescedOps += 1;
+        this.frontiers = [spanEndId(updated)];
+        this.criticalFrontiers = [...this.frontiers];
+        this.criticalDocument = cloneDocument(this.currentDocument);
+        this.criticalSpanIndex = this.spans.length;
+        return cloneValue(updated);
+      }
     }
 
+    const wasDivergent = this.frontiers.length > 1;
     const span: EgWalkerEventSpan = {
       actor: this.actorId,
       baseAnchor: this.baseAnchor,
@@ -840,9 +1545,12 @@ export class EgWalkerBranchSession {
     this.totalCoalescedOps += 1;
     this.spans.push(span);
     this.frontiers = [spanEndId(span)];
-    if (this.frontiers.length === 1) {
-      this.criticalFrontiers = [...this.frontiers];
-      this.criticalVersionCount += 1;
+    this.criticalFrontiers = [...this.frontiers];
+    this.criticalDocument = cloneDocument(this.currentDocument);
+    this.criticalSpanIndex = this.spans.length;
+    this.criticalVersionCount += 1;
+    if (wasDivergent) {
+      this.evictStaleProvenanceRemaps();
     }
     return cloneValue(span);
   }
@@ -857,6 +1565,7 @@ export class EgWalkerBranchSession {
     if (filtered.length > 0) {
       this.currentDocument = applyStepsToValue(this.currentDocument, filtered);
     }
+    const wasDivergent = this.frontiers.length > 1;
     const raw: EgWalkerEventSpan = {
       actor: this.actorId,
       baseAnchor: this.baseAnchor,
@@ -872,7 +1581,12 @@ export class EgWalkerBranchSession {
     this.spans.push(signed);
     this.frontiers = [spanEndId(signed)];
     this.criticalFrontiers = [...this.frontiers];
+    this.criticalDocument = cloneDocument(this.currentDocument);
+    this.criticalSpanIndex = this.spans.length;
     this.criticalVersionCount += 1;
+    if (wasDivergent) {
+      this.evictStaleProvenanceRemaps();
+    }
     return cloneValue(signed);
   }
 
@@ -914,7 +1628,8 @@ export class EgWalkerBranchSession {
 
   /**
    * Merges a remote serialized Eg-walker branch DAG into this session via
-   * transient CRDT replay, discarding temporary merge state once merged.
+   * transient CRDT/OT replay, discarding temporary merge state once merged and
+   * advancing critical checkpoints when the DAG unifies to a single frontier.
    */
   async mergeBranch(
     remote: SerializedEgWalkerDag,
@@ -927,6 +1642,17 @@ export class EgWalkerBranchSession {
       const s = this.spans[i];
       existingByStart.set(`${s.actor}:${s.startSeq}`, i);
     }
+
+    const criticalTipKeys = new Set(this.criticalFrontiers.map(eventIdKey));
+    const incomingSeqKeys = new Set<string>();
+    for (const incoming of remote.spans) {
+      const end = spanEndSeq(incoming);
+      for (let seq = incoming.startSeq; seq <= end; seq += 1) {
+        incomingSeqKeys.add(`${incoming.actor}:${seq}`);
+      }
+    }
+    let canUseCriticalSuffix =
+      this.criticalSpanIndex > 0 && this.criticalFrontiers.length === 1;
 
     let mergedSpanCount = 0;
     for (const incoming of remote.spans) {
@@ -941,14 +1667,29 @@ export class EgWalkerBranchSession {
       const key = `${incoming.actor}:${incoming.startSeq}`;
       const existingIdx = existingByStart.get(key);
       if (existingIdx !== undefined) {
-        // Keep the longer coalesced span when both peers observed the same run start.
         if (incoming.spanLength > this.spans[existingIdx].spanLength) {
           this.totalCoalescedOps +=
             incoming.spanLength - this.spans[existingIdx].spanLength;
           this.spans[existingIdx] = cloneValue(incoming);
           mergedSpanCount += 1;
+          if (existingIdx < this.criticalSpanIndex) {
+            canUseCriticalSuffix = false;
+          }
         }
         continue;
+      }
+      if (canUseCriticalSuffix) {
+        if (incoming.parents.length === 0) {
+          canUseCriticalSuffix = false;
+        } else {
+          for (const p of incoming.parents) {
+            const pKey = eventIdKey(p);
+            if (!criticalTipKeys.has(pKey) && !incomingSeqKeys.has(pKey)) {
+              canUseCriticalSuffix = false;
+              break;
+            }
+          }
+        }
       }
       const cloned = cloneValue(incoming);
       existingByStart.set(key, this.spans.length);
@@ -957,16 +1698,17 @@ export class EgWalkerBranchSession {
       mergedSpanCount += 1;
     }
 
-    const replayed = replayEgWalkerDag(this.baseDocument, this.spans);
-    this.currentDocument = replayed.document;
-    this.frontiers = [...replayed.frontiers];
+    if (mergedSpanCount > 0) {
+      this.replayCurrentSpans(canUseCriticalSuffix);
+    }
 
-    // If all concurrent branches have unified into a single critical frontier,
-    // record the critical version and release stale provenance remaps.
     const criticalVersionReached = this.frontiers.length <= 1;
-    if (criticalVersionReached) {
+    if (criticalVersionReached && mergedSpanCount > 0) {
       this.criticalFrontiers = [...this.frontiers];
+      this.criticalDocument = cloneDocument(this.currentDocument);
+      this.criticalSpanIndex = this.spans.length;
       this.criticalVersionCount += 1;
+      this.evictStaleProvenanceRemaps();
     }
 
     return {

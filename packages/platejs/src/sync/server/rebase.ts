@@ -1,17 +1,17 @@
 import type { Step } from '../../core';
-import { composeStepLists, transformStepLists } from '../ot';
+import {
+  composeStepLists,
+  type SymmetricCorrectionFn,
+  transformStepLists,
+} from '../ot';
 import type { WireEnvelopeV4 } from '../wire';
+
+export type { SymmetricCorrectionFn } from '../ot';
 
 /** Result returned when rebasing an incoming plaintext update onto the room head. */
 export type RebasePipelinedResult =
   | { readonly ok: false; readonly reason: 'base-revision-compacted' }
   | { readonly ok: true; readonly steps: readonly Step[] };
-
-/** Deterministic symmetric correction callback shared by server and client OT. */
-export type SymmetricCorrectionFn = (
-  steps: readonly Step[],
-  envelope: WireEnvelopeV4
-) => readonly Step[];
 
 /** Server-side committed update slice used for single-pass dual-bucket OT transforms. */
 export interface ServerCommittedUpdate {

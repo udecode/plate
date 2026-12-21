@@ -1,8 +1,9 @@
-import { cloneValue, type DocumentValue } from '../../core';
+import { cloneValue, type DocumentValue, sameValue } from '../../core';
 import { cloneDocument } from '../../core/clone';
 import type { PersistedClientSyncState } from '../index';
-import type { WireEnvelopeV4 } from '../wire';
+import { isEncryptedEnvelope, type WireEnvelopeV4 } from '../wire';
 import {
+  diffDocumentsToSteps,
   type EgWalkerBaseAnchor,
   EgWalkerBranchSession,
   type EgWalkerMergeOptions,
@@ -158,17 +159,51 @@ export class LocalSyncStore {
   ): Promise<EgWalkerMergeResult> {
     const existing = await this.load(docId);
     const actorId = options?.actorId ?? existing?.syncState.actorId ?? 'local';
-    const session = existing?.eventDag
-      ? EgWalkerBranchSession.fromSerialized(existing.eventDag, {
-          actorId,
-          verifier: options?.verifier,
-        })
-      : new EgWalkerBranchSession({
-          actorId,
-          baseAnchor: existing?.baseAnchor ?? remoteDag.baseAnchor,
-          baseDocument: existing?.value ?? remoteDag.baseDocument,
-          verifier: options?.verifier,
-        });
+    let session: EgWalkerBranchSession;
+    if (existing?.eventDag) {
+      session = EgWalkerBranchSession.fromSerialized(existing.eventDag, {
+        actorId,
+        verifier: options?.verifier,
+      });
+    } else {
+      session = new EgWalkerBranchSession({
+        actorId,
+        baseAnchor: remoteDag.baseAnchor,
+        baseDocument: remoteDag.baseDocument,
+        verifier: options?.verifier,
+      });
+      if (existing) {
+        const pendingKeys = new Set(
+          existing.syncState.pendingOutbound.map(
+            (env) => `${env.actorId}:${env.clientSeq}`
+          )
+        );
+        const committedAfterAnchor = [...existing.syncState.committedLog]
+          .filter(
+            (env) =>
+              (env.revision ?? 0) > remoteDag.baseAnchor.revision &&
+              !pendingKeys.has(`${env.actorId}:${env.clientSeq}`) &&
+              !isEncryptedEnvelope(env) &&
+              env.steps.length > 0
+          )
+          .sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
+        for (const env of committedAfterAnchor) {
+          session.appendLocal(env.steps, env.timestamp);
+        }
+        for (const pending of existing.syncState.pendingOutbound) {
+          if (!isEncryptedEnvelope(pending) && pending.steps.length > 0) {
+            session.appendLocal(pending.steps, pending.timestamp);
+          }
+        }
+        const replayedLocal = session.getDocument();
+        if (!sameValue(replayedLocal, existing.value)) {
+          const diffSteps = diffDocumentsToSteps(replayedLocal, existing.value);
+          if (diffSteps.length > 0) {
+            session.appendLocal(diffSteps);
+          }
+        }
+      }
+    }
     const merged = await session.mergeBranch(remoteDag, options);
     const serialized = session.serialize();
     const nextSyncState: PersistedClientSyncState = existing?.syncState ?? {

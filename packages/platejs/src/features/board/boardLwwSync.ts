@@ -1,4 +1,12 @@
-import { cloneValue, sameValue } from '../../core';
+import {
+  cloneValue,
+  type Descendant,
+  type Editor,
+  isElementNode,
+  sameValue,
+} from '../../core';
+import { shapeIdOf } from './boardCopy.internal';
+import { isBoardFramePlace, isBoardShapePlace } from './boardFrame.internal';
 
 /** Printable ASCII base-95 digit alphabet (`0x20`..`0x7e`) preserving UTF-16 lexicographic order. */
 export const BASE95_DIGITS =
@@ -109,6 +117,7 @@ export interface BoardGraphNode {
   readonly placement: BoardLwwField<BoardParentOrder>;
   readonly props: Readonly<Record<string, BoardLwwField>>;
   readonly syncGroup: string;
+  readonly syncGroupField: BoardLwwField<string>;
   readonly type: string;
 }
 
@@ -175,6 +184,9 @@ function compareLww(
 /**
  * Checks whether assigning `proposedParent` to `nodeId` would create a cycle in
  * the child-to-parent object graph (Figma multiplayer server cycle rejection).
+ *
+ * Traverses all nodes including tombstones so reparenting across a deleted
+ * ancestor cannot create a latent cycle that resurrects upon undelete.
  */
 export function wouldCreateParentCycle(
   nodes: ReadonlyMap<string, BoardGraphNode>,
@@ -190,7 +202,7 @@ export function wouldCreateParentCycle(
 
   while (cursor !== null) {
     const parentNode = nodes.get(cursor);
-    if (!parentNode || parentNode.deleted.value) return null;
+    if (!parentNode) return null;
     const nextParent = parentNode.placement.value.parent;
     if (nextParent === null) return null;
     if (nextParent === nodeId) {
@@ -206,6 +218,55 @@ export function wouldCreateParentCycle(
     cursor = nextParent;
   }
 
+  return null;
+}
+
+/**
+ * Checks a live board root's child nodes for any parent-frame cycle
+ * (`shape.place.frame` forming a loop). Returns the cycle path or `null`.
+ */
+export function findBoardRootParentCycle(
+  nodes: readonly Descendant[]
+): readonly string[] | null {
+  const parentById = new Map<string, string | null>();
+  for (const node of nodes) {
+    if (!isElementNode(node)) continue;
+    const id = shapeIdOf(node);
+    if (!id) continue;
+    let parent: string | null = null;
+    if (isBoardShapePlace(node.place) && 'frame' in node.place) {
+      parent = node.place.frame;
+    } else if (
+      isBoardFramePlace(node.place) &&
+      'frame' in node.place &&
+      typeof (node.place as { readonly frame?: unknown }).frame === 'string'
+    ) {
+      parent = (node.place as { readonly frame: string }).frame;
+    }
+    parentById.set(id, parent);
+  }
+  for (const [id, parent] of parentById) {
+    if (parent === null) continue;
+    if (parent === id) return [id, id];
+    const path: string[] = [id, parent];
+    const visited = new Set<string>([id, parent]);
+    let cursor: string | null = parent;
+    while (cursor !== null) {
+      const next: string | null = parentById.get(cursor) ?? null;
+      if (next === null) break;
+      if (next === id) {
+        path.push(id);
+        return path;
+      }
+      if (visited.has(next)) {
+        path.push(next);
+        return path;
+      }
+      visited.add(next);
+      path.push(next);
+      cursor = next;
+    }
+  }
   return null;
 }
 
@@ -297,24 +358,38 @@ export class BoardLwwGraphStore {
     }
 
     const existing = this.nodes.get(mutation.id);
-    if (mutation.placement) {
-      const winsPlacement =
-        !existing ||
+    const winsPlacement =
+      mutation.placement !== undefined &&
+      (!existing ||
         compareLww(
           mutation.lamport,
           mutation.actorId,
           existing.placement.lamport,
           existing.placement.actorId
-        ) > 0;
-      if (winsPlacement) {
-        const cyclePath = wouldCreateParentCycle(
-          this.nodes,
-          mutation.id,
-          mutation.placement.parent
-        );
-        if (cyclePath) {
-          return { cyclePath, ok: false, reason: 'parent-cycle' };
-        }
+        ) > 0);
+    const winsUndelete =
+      mutation.deleted === false &&
+      existing !== undefined &&
+      existing.deleted.value &&
+      compareLww(
+        mutation.lamport,
+        mutation.actorId,
+        existing.deleted.lamport,
+        existing.deleted.actorId
+      ) > 0;
+
+    if (winsPlacement || winsUndelete) {
+      const candidateParent =
+        winsPlacement && mutation.placement
+          ? mutation.placement.parent
+          : (existing?.placement.value.parent ?? null);
+      const cyclePath = wouldCreateParentCycle(
+        this.nodes,
+        mutation.id,
+        candidateParent
+      );
+      if (cyclePath) {
+        return { cyclePath, ok: false, reason: 'parent-cycle' };
       }
     }
 
@@ -322,8 +397,38 @@ export class BoardLwwGraphStore {
       this.lamport = mutation.lamport;
     }
 
-    const syncGroup = mutation.syncGroup ?? existing?.syncGroup ?? 'default';
     let changed = false;
+
+    const existingSyncGroupField: BoardLwwField<string> | undefined =
+      existing?.syncGroupField ??
+      (existing
+        ? {
+            actorId: existing.placement.actorId,
+            lamport: existing.placement.lamport,
+            value: existing.syncGroup,
+          }
+        : undefined);
+    const nextSyncGroupField: BoardLwwField<string> = existingSyncGroupField
+      ? mutation.syncGroup !== undefined &&
+        compareLww(
+          mutation.lamport,
+          mutation.actorId,
+          existingSyncGroupField.lamport,
+          existingSyncGroupField.actorId
+        ) > 0
+        ? ((changed ||= mutation.syncGroup !== existingSyncGroupField.value),
+          {
+            actorId: mutation.actorId,
+            lamport: mutation.lamport,
+            value: mutation.syncGroup,
+          })
+        : existingSyncGroupField
+      : {
+          actorId: mutation.actorId,
+          lamport: mutation.lamport,
+          value: mutation.syncGroup ?? 'default',
+        };
+    const syncGroup = nextSyncGroupField.value;
 
     const nextDeleted: BoardLwwField<boolean> = existing
       ? mutation.deleted !== undefined &&
@@ -412,6 +517,7 @@ export class BoardLwwGraphStore {
       placement: nextPlacement,
       props: nextProps,
       syncGroup,
+      syncGroupField: nextSyncGroupField,
       type: mutation.type ?? existing?.type ?? 'boardNode',
     };
     this.nodes.set(mutation.id, node);
@@ -524,10 +630,79 @@ export class BoardLwwGraphStore {
     this.nodes.clear();
     this.actionLog.length = 0;
     for (const node of checkpoint.nodes) {
-      this.nodes.set(node.id, cloneValue(node));
+      const cloned = cloneValue(node);
+      const normalized: BoardGraphNode = cloned.syncGroupField
+        ? cloned
+        : {
+            ...cloned,
+            syncGroupField: {
+              actorId: cloned.placement.actorId,
+              lamport: cloned.placement.lamport,
+              value: cloned.syncGroup,
+            },
+          };
+      this.nodes.set(normalized.id, normalized);
     }
     this.lamport = checkpoint.lamport;
     this.lastSyncId = checkpoint.lastSyncId;
     this.notify();
   }
+}
+
+/**
+ * Projects a live `BaseBoardPlugin` board root's shapes and frames into a
+ * `BoardLwwGraphStore` using base-95 fractional paint order and parent-frame links.
+ */
+export function syncBoardRootToLwwStore(
+  editor: Editor,
+  boardRoot: string,
+  store: BoardLwwGraphStore,
+  options?: Readonly<{
+    readonly actorId?: string;
+    readonly syncGroup?: string;
+  }>
+): readonly BoardGraphMutationResult[] {
+  const actorId = options?.actorId ?? 'local';
+  const doc = editor.read.value();
+  const rootChildren =
+    doc.roots && Object.hasOwn(doc.roots, boardRoot)
+      ? doc.roots[boardRoot]
+      : [];
+  const elements = rootChildren.filter(isElementNode);
+  const indices = generateBase95KeysBetween(null, null, elements.length);
+  const results: BoardGraphMutationResult[] = [];
+
+  for (let i = 0; i < elements.length; i += 1) {
+    const el = elements[i];
+    const id = shapeIdOf(el);
+    if (!id) continue;
+    const parent =
+      isBoardShapePlace(el.place) && 'frame' in el.place
+        ? el.place.frame
+        : null;
+    const props: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(
+      el as Readonly<Record<string, unknown>>
+    )) {
+      if (k === 'children' || k === 'id' || k === 'shapeId' || k === 'type') {
+        continue;
+      }
+      props[k] = cloneValue(v);
+    }
+    results.push(
+      store.applyMutation({
+        actorId,
+        deleted: false,
+        id,
+        lamport: store.nextLamport(),
+        placement: { index: indices[i], parent },
+        props,
+        ...(options?.syncGroup !== undefined
+          ? { syncGroup: options.syncGroup }
+          : {}),
+        type: el.type,
+      })
+    );
+  }
+  return results;
 }

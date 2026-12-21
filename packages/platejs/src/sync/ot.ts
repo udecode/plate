@@ -14,6 +14,7 @@ import {
   invertMarkModifications,
   type MarkModification,
   markModificationsToPatch,
+  setValuedMarkElementKey,
   transformMarkModifications,
 } from './ot-marks';
 import {
@@ -30,6 +31,13 @@ import {
   transformSpliceChildrenAgainstSplit,
   transformSplitOverSplit,
 } from './ot-structural';
+import type { WireEnvelopeV4 } from './wire';
+
+/** Deterministic symmetric correction callback shared by server and client OT. */
+export type SymmetricCorrectionFn = (
+  steps: readonly Step[],
+  envelope: WireEnvelopeV4
+) => readonly Step[];
 
 export {
   composeMarkModifications,
@@ -854,14 +862,8 @@ function transformStepPair(
       Step,
       { kind: 'setLeafMarks' | 'setMeta' | 'setProps' }
     >;
-    // Disjoint { rem, add } mark Modification algebra for non-authored leaf marks (WG-10).
-    if (
-      a.kind === 'setLeafMarks' &&
-      !Object.hasOwn(a.prev, 'authored') &&
-      !Object.hasOwn(a.next, 'authored') &&
-      !Object.hasOwn(bProp.prev, 'authored') &&
-      !Object.hasOwn(bProp.next, 'authored')
-    ) {
+    // Disjoint { rem, add } mark Modification algebra for scalar and set-valued leaf marks (WG-10).
+    if (a.kind === 'setLeafMarks') {
       const aMods = diffMarkRecords(a.prev, a.next);
       const bMods = diffMarkRecords(bProp.prev, bProp.next);
       const aTransformed = transformMarkModifications(aMods, bMods, !aWinsTie);
@@ -876,8 +878,33 @@ function transformStepPair(
       for (const k of Object.keys(a.prev)) {
         if (!Object.hasOwn(a.next, k)) bBase[k] = undefined;
       }
-      const aPatch = markModificationsToPatch(aBase, aTransformed);
-      const bPatch = markModificationsToPatch(bBase, bTransformed);
+      const baseOrderByKey = new Map<string, Map<string, number>>();
+      const authoredBaseA = Array.isArray(a.prev.authored)
+        ? a.prev.authored
+        : [];
+      const authoredBaseB = Array.isArray(bProp.prev.authored)
+        ? bProp.prev.authored
+        : [];
+      if (authoredBaseA.length > 0 || authoredBaseB.length > 0) {
+        const order = new Map<string, number>();
+        const firstBase = aWinsTie ? authoredBaseA : authoredBaseB;
+        const secondBase = aWinsTie ? authoredBaseB : authoredBaseA;
+        let rank = 0;
+        for (const list of [firstBase, secondBase]) {
+          for (const item of list) {
+            const k = setValuedMarkElementKey(item);
+            if (!order.has(k)) {
+              order.set(k, rank);
+              rank += 1;
+            }
+          }
+        }
+        baseOrderByKey.set('authored', order);
+      }
+      const patchOpts =
+        baseOrderByKey.size > 0 ? { baseOrderByKey } : undefined;
+      const aPatch = markModificationsToPatch(aBase, aTransformed, patchOpts);
+      const bPatch = markModificationsToPatch(bBase, bTransformed, patchOpts);
       return {
         aPrime: aPatch.hasChanges
           ? [{ ...a, next: aPatch.next, prev: aPatch.prev }]

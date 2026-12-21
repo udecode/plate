@@ -164,9 +164,17 @@ export type EnvelopeKind =
   | 'snap-chunk'
   | 'snap-manifest';
 
+/** Base-version anchor metadata linking an E2EE blind-relay envelope to a causal DAG checkpoint. */
+export interface RelayBaseVersionAnchor {
+  readonly baseFrontiers?: readonly string[];
+  readonly dagDigest?: string;
+  readonly revision?: number;
+}
+
 /** Version 1 AES-256-GCM encrypted envelope bound to a key epoch. */
 export interface EncryptedEnvelopeV1 {
   readonly algorithm: 'aes-256-gcm+hkdf+ed25519';
+  readonly baseAnchor?: RelayBaseVersionAnchor;
   readonly ciphertext: string;
   readonly docId: string;
   readonly epochId: KeyEpochId;
@@ -182,6 +190,7 @@ export interface EncryptedEnvelopeV1 {
 /** Version 2 encrypted envelope using a shreddable retention-bucket DEK. */
 export interface EncryptedEnvelopeV2 {
   readonly algorithm: 'aes-256-gcm+hkdf+ed25519';
+  readonly baseAnchor?: RelayBaseVersionAnchor;
   readonly ciphertext: string;
   readonly dekId: string;
   readonly docId: string;
@@ -372,8 +381,43 @@ const DOMAIN_ENVELOPE_AAD_V1 = 'local-sync-envelope-v1';
 const DOMAIN_ENVELOPE_AAD_V2 = 'local-sync-envelope-v2';
 const DOMAIN_ENVELOPE_SIG = 'local-sync-envelope-sig-v2';
 
+const DOMAIN_ENVELOPE_BASE_ANCHOR = 'local-sync-envelope-base-anchor-v1';
+
+/** Validates the structural shape of an optional E2EE `RelayBaseVersionAnchor`. */
+export function isValidRelayBaseVersionAnchor(
+  value: unknown
+): value is RelayBaseVersionAnchor {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const rec = value as Record<string, unknown>;
+  if (
+    rec.revision !== undefined &&
+    (typeof rec.revision !== 'number' ||
+      !Number.isSafeInteger(rec.revision) ||
+      rec.revision < 0)
+  ) {
+    return false;
+  }
+  if (
+    rec.dagDigest !== undefined &&
+    (typeof rec.dagDigest !== 'string' || rec.dagDigest.length === 0)
+  ) {
+    return false;
+  }
+  if (
+    rec.baseFrontiers !== undefined &&
+    (!Array.isArray(rec.baseFrontiers) ||
+      !rec.baseFrontiers.every((f) => typeof f === 'string' && f.length > 0))
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** Encodes canonical length-prefixed signature input bytes for an encrypted envelope. */
 export function buildEnvelopeSigData(params: {
+  readonly baseAnchor?: RelayBaseVersionAnchor;
   readonly ciphertext: string;
   readonly dekId?: string;
   readonly docId: string;
@@ -386,7 +430,7 @@ export function buildEnvelopeSigData(params: {
   readonly version: 1 | 2;
   readonly writerDeviceId: string;
 }): Uint8Array<ArrayBuffer> {
-  return encodeInjectiveFields([
+  const fields: string[] = [
     DOMAIN_ENVELOPE_SIG,
     String(params.version),
     params.spaceId,
@@ -399,7 +443,19 @@ export function buildEnvelopeSigData(params: {
     params.salt,
     params.iv,
     params.ciphertext,
-  ]);
+  ];
+  if (params.baseAnchor !== undefined) {
+    const anchor = params.baseAnchor;
+    fields.push(
+      DOMAIN_ENVELOPE_BASE_ANCHOR,
+      anchor.revision !== undefined ? String(anchor.revision) : '',
+      anchor.dagDigest ?? '',
+      anchor.baseFrontiers !== undefined
+        ? [...anchor.baseFrontiers].sort().join('\0')
+        : ''
+    );
+  }
+  return encodeInjectiveFields(fields);
 }
 
 function deepEqualRecords(a: unknown, b: unknown): boolean {
@@ -1381,6 +1437,7 @@ async function resolveEnvelopeAesKey(
 /** Encrypts and signs plaintext into a v1 or v2 encrypted envelope. */
 export async function encryptEnvelope(
   options: Readonly<{
+    baseAnchor?: RelayBaseVersionAnchor;
     dek?: Readonly<{
       dekId: string;
       dekKey: CryptoKey;
@@ -1396,6 +1453,12 @@ export async function encryptEnvelope(
     spaceId: string;
   }>
 ): Promise<EncryptedEnvelope> {
+  if (
+    options.baseAnchor !== undefined &&
+    !isValidRelayBaseVersionAnchor(options.baseAnchor)
+  ) {
+    throw new TypeError('Invalid baseAnchor payload on encrypted envelope.');
+  }
   const iv = new Uint8Array(new ArrayBuffer(12));
   const salt = new Uint8Array(new ArrayBuffer(16));
   globalThis.crypto.getRandomValues(iv);
@@ -1428,6 +1491,9 @@ export async function encryptEnvelope(
   const sig = await signEd25519(
     options.identity.signingKeyPair.privateKey,
     buildEnvelopeSigData({
+      ...(options.baseAnchor !== undefined
+        ? { baseAnchor: options.baseAnchor }
+        : {}),
       ciphertext,
       dekId: options.dek?.dekId,
       docId: options.docId,
@@ -1442,8 +1508,28 @@ export async function encryptEnvelope(
     })
   );
 
+  const normalizedAnchor: RelayBaseVersionAnchor | undefined =
+    options.baseAnchor !== undefined
+      ? Object.freeze({
+          ...(options.baseAnchor.baseFrontiers !== undefined
+            ? {
+                baseFrontiers: Object.freeze([
+                  ...options.baseAnchor.baseFrontiers,
+                ]),
+              }
+            : {}),
+          ...(options.baseAnchor.dagDigest !== undefined
+            ? { dagDigest: options.baseAnchor.dagDigest }
+            : {}),
+          ...(options.baseAnchor.revision !== undefined
+            ? { revision: options.baseAnchor.revision }
+            : {}),
+        })
+      : undefined;
+
   const common = {
     algorithm: 'aes-256-gcm+hkdf+ed25519' as const,
+    ...(normalizedAnchor !== undefined ? { baseAnchor: normalizedAnchor } : {}),
     ciphertext,
     docId: options.docId,
     epochId: options.epochRecord.epochId,

@@ -1,6 +1,12 @@
 import { cloneValue, sameValue } from '../../core';
 import { fromBase64Url, isAllZero, verifyEd25519 } from './crypto';
-import { buildEnvelopeSigData } from './e2ee';
+import {
+  buildEnvelopeSigData,
+  isValidRelayBaseVersionAnchor,
+  type RelayBaseVersionAnchor,
+} from './e2ee';
+
+export type { RelayBaseVersionAnchor } from './e2ee';
 
 const DEFAULT_MAX_ENVELOPE_BYTES = 1024 * 1024;
 const DEFAULT_MAX_EPOCH_BYTES = 1024 * 1024;
@@ -78,13 +84,6 @@ export function isRelayStorageAdapter(
     typeof v.remove === 'function' &&
     typeof v.removeRange === 'function'
   );
-}
-
-/** Base-version anchor metadata linking an E2EE blind-relay envelope to a causal DAG checkpoint. */
-export interface RelayBaseVersionAnchor {
-  readonly baseFrontiers?: readonly string[];
-  readonly dagDigest?: string;
-  readonly revision?: number;
 }
 
 interface RelayEnvelopeLike {
@@ -392,35 +391,6 @@ export function mapRelayErrorToFailure<TReason extends string>(
   return { message, ok: false, reason: reason as TReason };
 }
 
-function isValidBaseAnchor(value: unknown): value is RelayBaseVersionAnchor {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const rec = value as Record<string, unknown>;
-  if (
-    rec.revision !== undefined &&
-    (typeof rec.revision !== 'number' ||
-      !Number.isSafeInteger(rec.revision) ||
-      rec.revision < 0)
-  ) {
-    return false;
-  }
-  if (
-    rec.dagDigest !== undefined &&
-    (typeof rec.dagDigest !== 'string' || rec.dagDigest.length === 0)
-  ) {
-    return false;
-  }
-  if (
-    rec.baseFrontiers !== undefined &&
-    (!Array.isArray(rec.baseFrontiers) ||
-      !rec.baseFrontiers.every((f) => typeof f === 'string' && f.length > 0))
-  ) {
-    return false;
-  }
-  return true;
-}
-
 function isValidEnvelopeShape(value: unknown): value is RelayEnvelopeLike {
   if (typeof value !== 'object' || value === null) return false;
   const r = value as Record<string, unknown>;
@@ -438,7 +408,7 @@ function isValidEnvelopeShape(value: unknown): value is RelayEnvelopeLike {
     !nonEmpty(r.writerDeviceId) ||
     !nonEmpty(r.spaceId) ||
     !nonEmpty(r.docId) ||
-    (r.baseAnchor !== undefined && !isValidBaseAnchor(r.baseAnchor))
+    (r.baseAnchor !== undefined && !isValidRelayBaseVersionAnchor(r.baseAnchor))
   ) {
     return false;
   }

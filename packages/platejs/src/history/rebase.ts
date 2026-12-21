@@ -722,7 +722,7 @@ function captureLiveInverseSteps(
           : step.removed;
       const effectiveInsert = sameValue(liveRemoved, step.removed)
         ? step.removed
-        : liveRemoved;
+        : cloneValue(liveRemoved);
       inv = {
         ...step,
         insert: effectiveInsert,
@@ -739,6 +739,24 @@ function captureLiveInverseSteps(
         insert: liveRemoved,
         removed: step.insert,
       };
+    } else if (step.kind === 'joinNodes') {
+      const liveRight = getNodeAtDoc(curDoc, step.path, step.root);
+      const baseInv = invertStep(step);
+      if (liveRight && baseInv.kind === 'splitNode') {
+        const liveProps: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(
+          liveRight as Readonly<Record<string, unknown>>
+        )) {
+          if (k === 'children' || k === 'text') continue;
+          liveProps[k] = cloneValue(v);
+        }
+        inv = {
+          ...baseInv,
+          props: liveProps,
+        };
+      } else {
+        inv = baseInv;
+      }
     } else if (step.kind === 'rootOp') {
       if (step.op === 'delete') {
         const liveRoot =
@@ -747,7 +765,7 @@ function captureLiveInverseSteps(
             : undefined;
         inv = {
           kind: 'rootOp',
-          next: liveRoot ?? step.prev ?? [],
+          next: cloneValue(liveRoot ?? step.prev ?? []),
           op: 'create',
           root: step.root,
         };

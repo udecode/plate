@@ -31,12 +31,17 @@ import type {
   SyncTransport,
 } from './compat-contracts';
 import {
+  diffDocumentsToSteps,
   EgWalkerBranchSession,
   type EgWalkerMergeOptions,
   type EgWalkerMergeResult,
   type SerializedEgWalkerDag,
 } from './local/eg-walker';
-import { composeStepLists, transformStepLists } from './ot';
+import {
+  composeStepLists,
+  type SymmetricCorrectionFn,
+  transformStepLists,
+} from './ot';
 import {
   type E2EECipher,
   isEncryptedEnvelope,
@@ -54,6 +59,7 @@ export interface SyncPluginOptions {
   readonly actor?: string | ((editor: Editor) => string);
   readonly actorId?: string;
   readonly cipher?: E2EECipher;
+  readonly correct?: SymmetricCorrectionFn;
   readonly delegatedActors?: ReadonlyArray<
     string | Readonly<{ readonly prefix: string }>
   >;
@@ -114,6 +120,7 @@ export interface SyncControllerApi {
   readonly getDualBucketState: () => Readonly<{
     readonly nextUpdate: WireEnvelopeV4 | null;
     readonly openUpdate: WireEnvelopeV4 | null;
+    readonly queuedUpdates?: readonly WireEnvelopeV4[];
   }>;
   readonly getKeptEntry: (id: string) => Readonly<{
     readonly item: SyncKeptItem;
@@ -518,6 +525,29 @@ export function createSyncCapability(
       );
       let lockedNextKey: string | null = null;
 
+      const composeOpenBucket = (
+        tail: readonly WireEnvelopeV4[]
+      ): WireEnvelopeV4 | null => {
+        if (tail.length === 0) return null;
+        if (tail.length === 1) return tail[0];
+        const first = tail[0];
+        const allPlainSameActor = tail.every(
+          (env) => !isEncryptedEnvelope(env) && env.actorId === first.actorId
+        );
+        if (!allPlainSameActor) {
+          return first;
+        }
+        let steps: Step[] = [];
+        for (const env of tail) {
+          steps = composeStepLists(steps, env.steps);
+        }
+        return {
+          ...first,
+          steps,
+          timestamp: tail.at(-1)?.timestamp ?? first.timestamp,
+        };
+      };
+
       const syncDualBucketView = () => {
         const head = state.pendingOutbound[0] ?? null;
         if (!head) {
@@ -533,10 +563,10 @@ export function createSyncCapability(
           headKey === awaitingHeadKey;
         if (headLocked) {
           state.nextUpdate = head;
-          state.openUpdate = state.pendingOutbound[1] ?? null;
+          state.openUpdate = composeOpenBucket(state.pendingOutbound.slice(1));
         } else {
           state.nextUpdate = null;
-          state.openUpdate = head;
+          state.openUpdate = composeOpenBucket(state.pendingOutbound);
         }
       };
 
@@ -1006,122 +1036,197 @@ export function createSyncCapability(
             ? envelope.revision
             : state.revision;
 
+        // Detect server-side or client-configured symmetric corrections on the
+        // acknowledged envelope (Wordgard collab.ts ack reconciliation) and
+        // rebase remaining pending outbound frames across the correction delta.
+        let ackCorrectionDelta: Step[] = [];
+        if (
+          currentPending !== undefined &&
+          !isEncryptedEnvelope(currentPending) &&
+          !isEncryptedEnvelope(envelope)
+        ) {
+          const targetSteps: readonly Step[] | null =
+            Array.isArray(envelope.steps) && envelope.steps.length > 0
+              ? envelope.steps
+              : options.correct && currentPending.steps.length > 0
+                ? options.correct(currentPending.steps, envelope)
+                : null;
+          if (
+            targetSteps !== null &&
+            !sameValue(currentPending.steps, targetSteps)
+          ) {
+            const pendingLen = currentPending.steps.length;
+            if (
+              targetSteps.length > pendingLen &&
+              sameValue(targetSteps.slice(0, pendingLen), currentPending.steps)
+            ) {
+              ackCorrectionDelta = cloneValue(targetSteps.slice(pendingLen));
+            } else if (options.correct) {
+              const expectedCorrected = options.correct(
+                currentPending.steps,
+                envelope
+              );
+              if (sameValue(expectedCorrected, targetSteps)) {
+                ackCorrectionDelta = [
+                  ...invertSteps(currentPending.steps),
+                  ...cloneValue([...targetSteps]),
+                ];
+              }
+            }
+          }
+        }
+
         // Re-pack remaining pending envelopes atomically BEFORE mutating state so
         // encrypted pending envelopes always carry AAD matching their updated baseRevision.
         const nextPending: WireEnvelopeV4[] = [];
+        let curCorrectionSteps: Step[] = ackCorrectionDelta.slice();
         for (let i = 0; i < state.pendingOutbound.length; i += 1) {
           if (i === idx) continue;
           const pending = state.pendingOutbound[i];
-          if (
+          const nextBase =
             nextRevision > state.revision &&
             pending.clientSeq > envelope.clientSeq
-          ) {
-            const nextBase = Math.max(pending.baseRevision, nextRevision);
-            if (nextBase !== pending.baseRevision) {
-              if (isEncryptedEnvelope(pending)) {
-                const pendingSteps = unpackWireV4(pending, options.cipher);
-                nextPending.push(
-                  packWireV4({
-                    actorId: pending.actorId,
-                    baseRevision: nextBase,
-                    cipher: options.cipher,
-                    clientSeq: pending.clientSeq,
-                    steps: pendingSteps,
-                    timestamp: pending.timestamp,
-                  })
-                );
-              } else {
-                nextPending.push({ ...pending, baseRevision: nextBase });
-              }
-              continue;
+              ? Math.max(pending.baseRevision, nextRevision)
+              : pending.baseRevision;
+          if (curCorrectionSteps.length > 0) {
+            const pendingSteps = isEncryptedEnvelope(pending)
+              ? unpackWireV4(pending, options.cipher)
+              : pending.steps;
+            const { aPrime, bPrime } = transformStepLists(
+              pendingSteps,
+              curCorrectionSteps,
+              'pending'
+            );
+            curCorrectionSteps = bPrime;
+            nextPending.push(
+              packWireV4({
+                actorId: pending.actorId,
+                baseRevision: nextBase,
+                cipher: isEncryptedEnvelope(pending)
+                  ? options.cipher
+                  : undefined,
+                clientSeq: pending.clientSeq,
+                steps: aPrime,
+                timestamp: pending.timestamp,
+              })
+            );
+            continue;
+          }
+          if (nextBase !== pending.baseRevision) {
+            if (isEncryptedEnvelope(pending)) {
+              const pendingSteps = unpackWireV4(pending, options.cipher);
+              nextPending.push(
+                packWireV4({
+                  actorId: pending.actorId,
+                  baseRevision: nextBase,
+                  cipher: options.cipher,
+                  clientSeq: pending.clientSeq,
+                  steps: pendingSteps,
+                  timestamp: pending.timestamp,
+                })
+              );
+            } else {
+              nextPending.push({ ...pending, baseRevision: nextBase });
             }
+            continue;
           }
           nextPending.push(pending);
         }
 
-        state.seenKeys.add(key);
-        state.pendingOutbound.length = 0;
-        state.pendingOutbound.push(...nextPending);
-        if (lockedNextKey === key) lockedNextKey = null;
-        syncDualBucketView();
-        state.revision = nextRevision;
+        const effectiveAckCorrections = stripNoOpSteps(curCorrectionSteps);
 
-        if (envelope.revision !== undefined) {
-          for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
-            const item = state.committedLog[i];
-            if (
-              item.actorId === 'redacted' &&
-              item.clientSeq === 0 &&
-              item.revision === envelope.revision &&
-              item.steps.length === 0
-            ) {
-              state.committedLog.splice(i, 1);
+        const applyAckState = () => {
+          state.seenKeys.add(key);
+          state.pendingOutbound.length = 0;
+          state.pendingOutbound.push(...nextPending);
+          if (lockedNextKey === key) lockedNextKey = null;
+          syncDualBucketView();
+          state.revision = nextRevision;
+
+          if (envelope.revision !== undefined) {
+            for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
+              const item = state.committedLog[i];
+              if (
+                item.actorId === 'redacted' &&
+                item.clientSeq === 0 &&
+                item.revision === envelope.revision &&
+                item.steps.length === 0
+              ) {
+                state.committedLog.splice(i, 1);
+              }
             }
           }
-        }
 
-        const existingIdx = state.committedLog.findIndex(
-          (e) =>
-            e.actorId === envelope.actorId && e.clientSeq === envelope.clientSeq
-        );
-        if (existingIdx !== -1) {
-          const prev = state.committedLog[existingIdx];
-          const minBaseRevision = Math.max(
-            prev.baseRevision,
-            currentPending?.baseRevision ?? -1
+          const existingIdx = state.committedLog.findIndex(
+            (e) =>
+              e.actorId === envelope.actorId &&
+              e.clientSeq === envelope.clientSeq
           );
-          const incomingFresh = envelope.baseRevision >= minBaseRevision;
-          const pendingFresh =
-            currentPending !== undefined &&
-            currentPending.baseRevision >= prev.baseRevision;
-          let payloadPatch: Partial<WireEnvelopeV4> = {};
-          if (isEncryptedEnvelope(prev)) {
-            if (isEncryptedEnvelope(envelope) && incomingFresh) {
+          if (existingIdx !== -1) {
+            const prev = state.committedLog[existingIdx];
+            const minBaseRevision = Math.max(
+              prev.baseRevision,
+              currentPending?.baseRevision ?? -1
+            );
+            const incomingFresh = envelope.baseRevision >= minBaseRevision;
+            const pendingFresh =
+              currentPending !== undefined &&
+              currentPending.baseRevision >= prev.baseRevision;
+            let payloadPatch: Partial<WireEnvelopeV4> = {};
+            if (isEncryptedEnvelope(prev)) {
+              if (isEncryptedEnvelope(envelope) && incomingFresh) {
+                payloadPatch = {
+                  baseRevision: envelope.baseRevision,
+                  encryptedPayload: envelope.encryptedPayload,
+                  steps: [],
+                };
+              } else if (pendingFresh && isEncryptedEnvelope(currentPending)) {
+                payloadPatch = {
+                  baseRevision: currentPending.baseRevision,
+                  encryptedPayload: currentPending.encryptedPayload,
+                  steps: [],
+                };
+              }
+            } else if (
+              !isEncryptedEnvelope(envelope) &&
+              Array.isArray(envelope.steps) &&
+              envelope.steps.length > 0 &&
+              incomingFresh
+            ) {
               payloadPatch = {
                 baseRevision: envelope.baseRevision,
-                encryptedPayload: envelope.encryptedPayload,
-                steps: [],
+                steps: cloneValue(envelope.steps),
               };
-            } else if (pendingFresh && isEncryptedEnvelope(currentPending)) {
+            } else if (
+              pendingFresh &&
+              !isEncryptedEnvelope(currentPending) &&
+              currentPending.steps.length > 0
+            ) {
               payloadPatch = {
                 baseRevision: currentPending.baseRevision,
-                encryptedPayload: currentPending.encryptedPayload,
-                steps: [],
+                steps: cloneValue(currentPending.steps),
               };
             }
-          } else if (
-            !isEncryptedEnvelope(envelope) &&
-            Array.isArray(envelope.steps) &&
-            envelope.steps.length > 0 &&
-            incomingFresh
-          ) {
-            payloadPatch = {
-              baseRevision: envelope.baseRevision,
-              steps: cloneValue(envelope.steps),
-            };
-          } else if (
-            pendingFresh &&
-            !isEncryptedEnvelope(currentPending) &&
-            currentPending.steps.length > 0
-          ) {
-            payloadPatch = {
-              baseRevision: currentPending.baseRevision,
-              steps: cloneValue(currentPending.steps),
-            };
-          }
 
-          state.committedLog[existingIdx] = {
-            ...prev,
-            ...payloadPatch,
-            ...(envelope.entryMeta !== undefined
-              ? { entryMeta: cloneValue(envelope.entryMeta) }
-              : {}),
-            ...(envelope.revision !== undefined
-              ? { revision: envelope.revision }
-              : {}),
-          };
-        } else if (!selectiveUndoKeys.has(key) && !undoneKeys.has(key)) {
-          recordCommittedLogEntry(envelope);
+            state.committedLog[existingIdx] = {
+              ...prev,
+              ...payloadPatch,
+              ...(envelope.entryMeta !== undefined
+                ? { entryMeta: cloneValue(envelope.entryMeta) }
+                : {}),
+              ...(envelope.revision !== undefined
+                ? { revision: envelope.revision }
+                : {}),
+            };
+          } else if (!selectiveUndoKeys.has(key) && !undoneKeys.has(key)) {
+            recordCommittedLogEntry(envelope);
+          }
+        };
+
+        if (effectiveAckCorrections.length > 0) {
+          applyTrustedRemoteSteps(effectiveAckCorrections, applyAckState);
+        } else {
+          applyAckState();
         }
       };
 
@@ -1427,9 +1532,15 @@ export function createSyncCapability(
         getCommittedLog: () => cloneValue(state.committedLog),
         getDualBucketState: () => {
           syncDualBucketView();
+          const openTail = state.nextUpdate
+            ? state.pendingOutbound.slice(1)
+            : state.pendingOutbound;
           return {
             nextUpdate: state.nextUpdate ? cloneValue(state.nextUpdate) : null,
             openUpdate: state.openUpdate ? cloneValue(state.openUpdate) : null,
+            ...(openTail.length > 1
+              ? { queuedUpdates: cloneValue(openTail) }
+              : {}),
           };
         },
         getKeptEntry: (id: string) =>
@@ -1450,12 +1561,33 @@ export function createSyncCapability(
         isReadOnly: () => state.readOnly,
         kept: (): readonly SyncKeptItem[] => cachedKept,
         mergeOfflineBranch: async (remoteDag, mergeOptions) => {
+          const currentDoc = host.getValue();
           const session = new EgWalkerBranchSession({
             actorId: state.actorId,
-            baseAnchor: { revision: state.revision },
+            baseAnchor: remoteDag.baseAnchor,
             baseDocument: remoteDag.baseDocument,
             verifier: mergeOptions?.verifier,
           });
+          const pendingKeys = new Set(
+            state.pendingOutbound.map((p) =>
+              envelopeKey(p.actorId, p.clientSeq)
+            )
+          );
+          const committedAfterAnchor = [...state.committedLog]
+            .filter(
+              (env) =>
+                (env.revision ?? 0) > remoteDag.baseAnchor.revision &&
+                !pendingKeys.has(envelopeKey(env.actorId, env.clientSeq))
+            )
+            .sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
+          for (const env of committedAfterAnchor) {
+            const envSteps = isEncryptedEnvelope(env)
+              ? unpackWireV4(env, options.cipher)
+              : env.steps;
+            if (envSteps.length > 0) {
+              session.appendLocal(envSteps, env.timestamp);
+            }
+          }
           for (const pending of state.pendingOutbound) {
             const pendingSteps = isEncryptedEnvelope(pending)
               ? unpackWireV4(pending, options.cipher)
@@ -1464,8 +1596,18 @@ export function createSyncCapability(
               session.appendLocal(pendingSteps, pending.timestamp);
             }
           }
+          const replayedLocal = session.getDocument();
+          if (!sameValue(replayedLocal, currentDoc)) {
+            const localDiff = diffDocumentsToSteps(replayedLocal, currentDoc);
+            if (localDiff.length > 0) {
+              session.appendLocal(localDiff);
+            }
+          }
           const result = await session.mergeBranch(remoteDag, mergeOptions);
-          hydrateSnapshotValue(result.document, state.revision);
+          const deltaSteps = diffDocumentsToSteps(currentDoc, result.document);
+          if (deltaSteps.length > 0) {
+            host.applySteps(deltaSteps, { origin: 'sync:offline-merge' });
+          }
           persistLocalState();
           updateSyncStatus();
           return result;

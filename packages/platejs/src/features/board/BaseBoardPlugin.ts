@@ -54,6 +54,7 @@ import {
   resolvePictureBoardSize,
 } from './boardHeights.internal';
 import { createBoardHtmlCodec } from './boardHtml.internal';
+import { findBoardRootParentCycle } from './boardLwwSync';
 import {
   type BoardFrameEntry,
   type BoardMemberEntry,
@@ -1130,6 +1131,18 @@ export const BaseBoardPlugin: PluginHandle<
       }) => {
         if (!Array.isArray(ctx.steps)) return true;
         const frameType = boardTypesOf(ctx.editor).frame();
+        const touchedRoots = new Set(
+          ctx.steps.flatMap((step) => (step.root ? [step.root] : []))
+        );
+        for (const root of touchedRoots) {
+          const afterRoot =
+            ctx.after?.roots && Object.hasOwn(ctx.after.roots, root)
+              ? ctx.after.roots[root]
+              : undefined;
+          if (afterRoot && findBoardRootParentCycle(afterRoot)) {
+            return { allow: false, reason: 'board-parent-cycle' };
+          }
+        }
         if (frameType && ctx.editor.kit.pluginsByKey.has('lock')) {
           const touched = new Set(
             ctx.steps.flatMap((step) => (step.root ? [step.root] : []))
