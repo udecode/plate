@@ -934,15 +934,15 @@ export const htmlExportValue: EditorDocumentValue = {
       level: 2,
       children: [
         {
-          text: 'Columns',
+          text: 'Marlow R2 launch brief',
         },
       ],
     },
     {
-      type: 'paragraph',
+      type: 'horizontalRule',
       children: [
         {
-          text: 'Drag the divider between two columns to resize them. Click inside a column group to pick a layout preset from its toolbar, and hover a column to drag it or open its actions.',
+          text: '',
         },
       ],
     },
@@ -957,7 +957,7 @@ export const htmlExportValue: EditorDocumentValue = {
               level: 3,
               children: [
                 {
-                  text: 'Equal',
+                  text: 'Why now',
                 },
               ],
             },
@@ -965,7 +965,27 @@ export const htmlExportValue: EditorDocumentValue = {
               type: 'paragraph',
               children: [
                 {
-                  text: 'Each column has a weight of 1.',
+                  text: 'Reporters lose hours typing up tape.',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              indent: 1,
+              listType: 'bulleted',
+              children: [
+                {
+                  text: 'Phone mics clip in wind',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              indent: 1,
+              listType: 'bulleted',
+              children: [
+                {
+                  text: 'Transcripts land a day late',
                 },
               ],
             },
@@ -979,7 +999,7 @@ export const htmlExportValue: EditorDocumentValue = {
               level: 3,
               children: [
                 {
-                  text: 'Columns',
+                  text: 'Before launch',
                 },
               ],
             },
@@ -987,7 +1007,29 @@ export const htmlExportValue: EditorDocumentValue = {
               type: 'paragraph',
               children: [
                 {
-                  text: 'They share the row evenly.',
+                  text: 'Mara signs these off on Friday.',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              checked: true,
+              indent: 1,
+              listType: 'task',
+              children: [
+                {
+                  text: 'Battery drain test',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              checked: false,
+              indent: 1,
+              listType: 'task',
+              children: [
+                {
+                  text: 'Print the start cards',
                 },
               ],
             },
@@ -1007,7 +1049,7 @@ export const htmlExportValue: EditorDocumentValue = {
               level: 3,
               children: [
                 {
-                  text: 'Main',
+                  text: 'What ships',
                 },
               ],
             },
@@ -1015,7 +1057,35 @@ export const htmlExportValue: EditorDocumentValue = {
               type: 'paragraph',
               children: [
                 {
-                  text: 'This column has a weight of 7.',
+                  text: 'The R2 is a pocket recorder that transcribes while people talk. ',
+                },
+                {
+                  text: 'Ten of twelve',
+                  bold: true,
+                },
+                {
+                  text: ' test newsrooms asked to keep theirs.',
+                },
+              ],
+            },
+            {
+              type: 'callout',
+              variant: 'warning',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Cartons must leave the printer by ',
+                    },
+                    {
+                      text: '19 Feb',
+                      bold: true,
+                    },
+                    {
+                      text: ', or launch slips a week.',
+                    },
+                  ],
                 },
               ],
             },
@@ -1030,7 +1100,7 @@ export const htmlExportValue: EditorDocumentValue = {
               level: 3,
               children: [
                 {
-                  text: 'Sidebar',
+                  text: 'Facts',
                 },
               ],
             },
@@ -1038,7 +1108,145 @@ export const htmlExportValue: EditorDocumentValue = {
               type: 'paragraph',
               children: [
                 {
-                  text: 'This one has a weight of 3.',
+                  text: 'Cost',
+                  bold: true,
+                },
+                {
+                  text: ' $249',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'Out',
+                  bold: true,
+                },
+                {
+                  text: ' 9 Mar',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'Lead',
+                  bold: true,
+                },
+                {
+                  text: ' Mara',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'Run',
+                  bold: true,
+                },
+                {
+                  text: ' 4k',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: 'columnGroup',
+      children: [
+        {
+          type: 'column',
+          children: [
+            {
+              type: 'heading',
+              level: 3,
+              children: [
+                {
+                  text: 'Pilot',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: '1 Feb',
+                  bold: true,
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'Twelve newsrooms record live interviews.',
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'column',
+          children: [
+            {
+              type: 'heading',
+              level: 3,
+              children: [
+                {
+                  text: 'Presale',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: '16 Feb',
+                  bold: true,
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'The site opens with an early price of $199.',
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'column',
+          children: [
+            {
+              type: 'heading',
+              level: 3,
+              children: [
+                {
+                  text: 'Launch',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: '9 Mar',
+                  bold: true,
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'Orders ship to 14 countries on day one.',
                 },
               ],
             },
