@@ -36,11 +36,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     containerClassName: 'h-dvh',
     description:
       'Drop animated agent fairies onto a Plate board sticky cluster and watch their expressive cursors cluster notes into frames, draw bound arrows, and draft a summary block live.',
-    files: [
-      'previews/board-fairies/board-fairies-demo.tsx',
-      'previews/board-fairies/board-fairies.tsx',
-      'previews/board-fairies/board-fairies-engine.ts',
-    ],
+    files: ['previews/board-fairies/board-fairies-demo.tsx'],
     name: 'board-fairies-demo',
     title: 'Board fairies',
   },
