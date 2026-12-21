@@ -7,16 +7,12 @@ jsx;
 
 export const dndTableValue: Value = (
   <fragment>
-    <hheading level={2}>Tables and columns</hheading>
-    <hp>
-      Drag a row by its handle to reorder the table. Rows land only beside rows
-      of the same table, and a paragraph can drop into a cell.
-    </hp>
-    <htable columnWidths={[160, 160, 160]}>
+    <hheading level={2}>Offline mode launch readiness</hheading>
+    <htable>
       <htr>
         <hth>
           <hp>
-            <htext bold>Task</htext>
+            <htext bold>Milestone</htext>
           </hp>
         </hth>
         <hth>
@@ -29,55 +25,104 @@ export const dndTableValue: Value = (
             <htext bold>Status</htext>
           </hp>
         </hth>
+        <hth>
+          <hp>
+            <htext bold>Target</htext>
+          </hp>
+        </hth>
       </htr>
       <htr>
         <htd>
-          <hp>Write the spec</hp>
+          <hp>Sync freeze</hp>
         </htd>
         <htd>
-          <hp>Ada</hp>
+          <hp>Maya Chen</hp>
         </htd>
         <htd>
           <hp>Done</hp>
         </htd>
+        <htd>
+          <hp>Sep 11</hp>
+        </htd>
       </htr>
       <htr>
         <htd>
-          <hp>Build the editor</hp>
+          <hp>Migration guide</hp>
         </htd>
         <htd>
-          <hp>Grace</hp>
+          <hp>Theo Park</hp>
+        </htd>
+        <htd>
+          <hp>In review</hp>
+        </htd>
+        <htd>
+          <hp>Sep 17</hp>
+        </htd>
+      </htr>
+      <htr>
+        <htd>
+          <hp>Pricing page</hp>
+        </htd>
+        <htd>
+          <hp>Ines Costa</hp>
         </htd>
         <htd>
           <hp>In progress</hp>
         </htd>
+        <htd>
+          <hp>Sep 21</hp>
+        </htd>
       </htr>
       <htr>
         <htd>
-          <hp>Ship it</hp>
+          <hp>Public launch</hp>
         </htd>
         <htd>
-          <hp>Linus</hp>
+          <hp>Maya Chen</hp>
         </htd>
         <htd>
-          <hp>Planned</hp>
+          <hp>Scheduled</hp>
+        </htd>
+        <htd>
+          <hp>Sep 24</hp>
         </htd>
       </htr>
     </htable>
-    <hp>
-      Drag a column by its handle to reorder the layout, or drag a block inside
-      a column into the other column or out of the layout.
-    </hp>
     <hcolumngroup>
       <hcolumn>
-        <hp>Left one</hp>
-        <hp>Left two</hp>
+        <hp>
+          <htext bold>In Scope</htext>
+        </hp>
+        <hp indent={1} listType="bulleted">
+          Offline edits on web and desktop
+        </hp>
+        <hp indent={1} listType="bulleted">
+          Automatic merge on reconnect
+        </hp>
+        <hp indent={1} listType="bulleted">
+          Sync status in the sidebar
+        </hp>
       </hcolumn>
       <hcolumn>
-        <hp>Right one</hp>
-        <hp>Right two</hp>
+        <hp>
+          <htext bold>Next Cycle</htext>
+        </hp>
+        <hp indent={1} listType="bulleted">
+          Offline edits on iOS and Android
+        </hp>
+        <hp indent={1} listType="bulleted">
+          Per-folder sync controls
+        </hp>
+        <hp indent={1} listType="bulleted">
+          Storage limits for admins
+        </hp>
       </hcolumn>
     </hcolumngroup>
-    <hp>Drop blocks here, below the layout.</hp>
+    <hcallout icon="📌">
+      <hp>
+        <htext bold>Go/no-go:</htext>
+        {' Tuesday, Sep 22 at 10\u00A0AM\u00A0PT. Maya decides.'}
+      </hp>
+    </hcallout>
   </fragment>
 );

@@ -7,25 +7,54 @@ jsx;
 
 export const dndDocumentValue: Value = (
   <fragment>
-    <hp>
-      Both views show this document. Drag a block from one view to the other and
-      it moves.
+    <hheading level={3}>Q3 launch: Offline mode</hheading>
+    <hcallout icon="🚀">
+      <hp>
+        <htext bold>Ships Thu, Sep 24</htext> at 9 AM PT
+      </hp>
+    </hcallout>
+    <hp checked={true} indent={1} listType="task">
+      Sync engine passes the soak test
     </hp>
-    <hp>
-      Hold Option on macOS, or Ctrl elsewhere, when you drop to copy it instead.
+    <hp checked={true} indent={1} listType="task">
+      Beta feedback sorted with Support
     </hp>
-    <hp>Alpha</hp>
-    <hp>Beta</hp>
-    <hp>Gamma</hp>
+    <hp checked={false} indent={1} listType="task">
+      Record the 60-second demo
+    </hp>
+    <hp checked={false} indent={1} listType="task">
+      Verify offline queue on slow 3G
+    </hp>
+    <hp>Owner: Maya Chen. Fallback is Sep 29.</hp>
   </fragment>
 );
 
 export const dndOtherEditorValue: Value = (
   <fragment>
-    <hp>
-      This is a separate editor. A block dropped here is copied, and its source
-      keeps it.
+    <hheading level={3}>Week of September 14</hheading>
+    <hp indent={1} listType="bulleted">
+      Sync conflicts down 38% since beta 2
     </hp>
-    <hp>Delta</hp>
+    <hp indent={1} listType="bulleted">
+      Docs review closed on all 12 pages
+    </hp>
+    <hp indent={1} listType="bulleted">
+      Next: confirm the launch-day rota
+    </hp>
+    <hheading level={4}>Decisions</hheading>
+    <hp indent={1} listType="bulleted">
+      Ship web and desktop together on Sep 24
+    </hp>
+    <hp indent={1} listType="bulleted">
+      Hold mobile offline sync for Q4
+    </hp>
+    <hheading level={4}>Open risks</hheading>
+    <hp indent={1} listType="bulleted">
+      Large attachments pause on metered links
+    </hp>
+    <hp indent={1} listType="bulleted">
+      Support needs final FAQ macros by Tue
+    </hp>
+    <hp>Compiled by Theo Park for Friday review.</hp>
   </fragment>
 );
