@@ -108,12 +108,26 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiArrowLeftLine',
     tabler: 'IconArrowLeft',
   },
+  ArrowLeftToLine: {
+    hugeicons: 'ArrowLeftToLineIcon',
+    lucide: 'ArrowLeftToLineIcon',
+    phosphor: 'ArrowLineLeftIcon',
+    remixicon: 'RiContractLeftLine',
+    tabler: 'IconArrowBarToLeft',
+  },
   ArrowRight: {
     hugeicons: 'ArrowRight01Icon',
     lucide: 'ArrowRight',
     phosphor: 'ArrowRightIcon',
     remixicon: 'RiArrowRightLine',
     tabler: 'IconArrowRight',
+  },
+  ArrowRightToLine: {
+    hugeicons: 'ArrowRightToLineIcon',
+    lucide: 'ArrowRightToLineIcon',
+    phosphor: 'ArrowLineRightIcon',
+    remixicon: 'RiContractRightLine',
+    tabler: 'IconArrowBarToRight',
   },
   ArrowUp: {
     hugeicons: 'ArrowUpIcon',

@@ -445,9 +445,11 @@ const getTurnIntoIcon = (value: LeafFormat | undefined, code: boolean) => {
  * trailing chevron, and opens the menu to the side without animation.
  */
 export function TurnIntoToolbarButton({
+  label,
   side,
   variant = 'default',
 }: {
+  label?: string;
   side?: 'bottom' | 'left' | 'right' | 'top';
   variant?: 'card' | 'default';
 }) {
@@ -520,10 +522,10 @@ export function TurnIntoToolbarButton({
   ];
 
   getHeadingLeafFormats(headingLevels, { activeFormat: leafValue }).forEach(
-    ([value, label]) => {
+    ([value, itemLabel]) => {
       leafItems.push({
         icon: HEADING_ICONS[value],
-        label,
+        label: itemLabel,
         shortcut: formatShortcut(getLeafFormatShortcutKeys(editor, value)),
         value,
         onSelect: () => setLeafFormat(editor, value, { skipIfActive: true }),
@@ -532,10 +534,10 @@ export function TurnIntoToolbarButton({
   );
 
   if (list.installed) {
-    LIST_LEAF_FORMATS.forEach(([type, label]) => {
+    LIST_LEAF_FORMATS.forEach(([type, itemLabel]) => {
       leafItems.push({
         icon: LIST_ICONS[type],
-        label,
+        label: itemLabel,
         value: type,
         onSelect: () => {
           if (editor.read.selection()?.kind === 'grid') {
@@ -719,7 +721,7 @@ export function TurnIntoToolbarButton({
             tooltip="Turn into"
             isDropdown
           >
-            {triggerLabel}
+            {label ?? triggerLabel}
           </ToolbarButton>
         )}
       </DropdownMenuTrigger>

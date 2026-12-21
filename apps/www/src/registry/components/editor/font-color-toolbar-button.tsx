@@ -429,12 +429,14 @@ function useRecentEditorColors(editor: Editor): readonly RecentTextColor[] {
 export function TextColorToolbarButton({
   children,
   className,
+  isDropdown = true,
   side,
   tooltip = 'Text color',
   variant = 'default',
 }: {
   children?: React.ReactNode;
   className?: string;
+  isDropdown?: boolean;
   side?: 'bottom' | 'left' | 'right' | 'top';
   tooltip?: string;
   variant?: 'default' | 'swatch';
@@ -531,11 +533,11 @@ export function TextColorToolbarButton({
           </ToolbarButton>
         ) : (
           <ToolbarButton
-            className={cn('gap-0.5 px-1.5', className)}
+            className={cn(isDropdown ? 'gap-0.5 px-1.5' : 'px-2', className)}
             disabled={readOnly}
+            isDropdown={isDropdown}
             pressed={open}
             tooltip={tooltip}
-            isDropdown
           >
             <span className="relative inline-flex">
               {children}

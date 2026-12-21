@@ -9,9 +9,10 @@ import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 import { linkPlugin } from './link';
 
-export function LinkToolbarButton(
-  props: React.ComponentProps<typeof ToolbarButton>
-) {
+export function LinkToolbarButton({
+  children,
+  ...props
+}: React.ComponentProps<typeof ToolbarButton>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const portal = editor.plugin(linkPlugin);
@@ -49,7 +50,7 @@ export function LinkToolbarButton(
       }}
       data-editor-keep-selection-visible
     >
-      <Link />
+      {children ?? <Link />}
     </ToolbarButton>
   );
 }
