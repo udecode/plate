@@ -206,9 +206,13 @@ function syncBooleanDataAttr(
   prev: boolean | undefined,
   next: boolean | undefined
 ): void {
-  if (Boolean(prev) === Boolean(next)) return;
-  if (next) element.setAttribute(attr, 'true');
-  else element.removeAttribute(attr);
+  if (next) {
+    if (element.getAttribute(attr) !== 'true') {
+      element.setAttribute(attr, 'true');
+    }
+    return;
+  }
+  if (prev) element.removeAttribute(attr);
 }
 
 function syncAppliedTableAttrs(
@@ -228,19 +232,21 @@ function syncAppliedTableAttrs(
     prev?.gridSelected,
     next?.gridSelected
   );
-  if (prev?.edges !== next?.edges) {
-    if (next?.edges) {
+  if (next?.edges) {
+    if (
+      element.getAttribute('data-table-cell-selection-edges') !== next.edges
+    ) {
       element.setAttribute('data-table-cell-selection-edges', next.edges);
-    } else {
-      element.removeAttribute('data-table-cell-selection-edges');
     }
+  } else if (prev?.edges) {
+    element.removeAttribute('data-table-cell-selection-edges');
   }
-  if (Boolean(prev?.caretColor) !== Boolean(next?.caretColor)) {
-    if (next?.caretColor) {
+  if (next?.caretColor) {
+    if (element.style.caretColor !== 'transparent') {
       element.style.caretColor = 'transparent';
-    } else {
-      element.style.removeProperty('caret-color');
     }
+  } else if (prev?.caretColor) {
+    element.style.removeProperty('caret-color');
   }
   syncBooleanDataAttr(
     element,
@@ -1121,7 +1127,7 @@ function TableSelectionAttributesSync({
       }
 
       domObserver?.disconnect();
-      domObserver ??= new MutationObserver(() => {
+      domObserver ??= new MutationObserver((records) => {
         if (disposed) return;
         if (missingDomRef.current || pendingPostCommitSyncRef.current) {
           pendingPostCommitSyncRef.current = false;
@@ -1133,6 +1139,15 @@ function TableSelectionAttributesSync({
           syncSelectionAttributes();
           return;
         }
+        for (const record of records) {
+          if (
+            record.type === 'attributes' &&
+            appliedRef.current.has(record.target as HTMLElement)
+          ) {
+            syncSelectionAttributes();
+            return;
+          }
+        }
         for (const element of appliedRef.current.keys()) {
           if (!element.isConnected) {
             syncSelectionAttributes();
@@ -1142,7 +1157,19 @@ function TableSelectionAttributesSync({
       });
 
       if (targetTable) {
-        domObserver.observe(targetTable, { childList: true, subtree: true });
+        domObserver.observe(targetTable, {
+          attributeFilter: [
+            'data-multi-row-selection',
+            'data-table-block-selected',
+            'data-table-cell-selected',
+            'data-table-cell-selection-edges',
+            'data-table-expanded-selection',
+            'data-table-row-selected',
+          ],
+          attributes: true,
+          childList: true,
+          subtree: true,
+        });
         if (targetParent && targetParent !== targetTable) {
           domObserver.observe(targetParent, { childList: true });
         }
