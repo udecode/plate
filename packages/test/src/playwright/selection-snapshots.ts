@@ -968,6 +968,12 @@ export const waitForSelectionSync = async (
       }
     );
 
+  const initialState = await readSyncState().catch(() => null);
+
+  if (initialState?.synced) {
+    return;
+  }
+
   await expect
     .poll(() => readSyncState(), FAST_POLL_OPTIONS)
     .toMatchObject({ synced: true })

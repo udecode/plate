@@ -28,7 +28,6 @@ const SHARED_BROWSER_PREFIXES = [
   'apps/plite/src/lib/',
   'apps/plite/tsconfig.json',
   'apps/plite/tests/plite-browser/global-setup.ts',
-  'apps/plite/tests/plite-browser/donor/tsconfig.json',
   'apps/www/package.json',
   'apps/www/postcss.config.js',
   'apps/www/src/app/globals.css',

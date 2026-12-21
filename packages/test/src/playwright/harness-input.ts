@@ -1,7 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 
 import {
-  clearKernelTraceThroughHandle,
   copyPayloadThroughNativeEvent,
   copyPayloadThroughEvent,
   cutPayloadThroughNativeEvent,
@@ -11,12 +10,11 @@ import {
   readClipboardHtml,
   readClipboardText,
   readClipboardTypes,
-  toPlainText,
   withExclusiveClipboardAccess,
   writeClipboardHtml,
   writeClipboardText,
 } from './clipboard';
-import { FAST_POLL_INTERVALS } from './constants';
+import { BROWSER_HANDLE_KEY, FAST_POLL_INTERVALS } from './constants';
 import {
   commitSyntheticCompositionText,
   composeText,
@@ -62,25 +60,81 @@ export const readProjectClipboardTransport = ():
 };
 
 const PASTE_REACHED_ROOT_KEY = '__editorHarnessPasteReachedRoot';
+const PASTE_LOCK_POLL_INTERVALS = [2, 5, 10, 20, 40];
 
-const watchPasteReachesRoot = async (root: Locator) => {
-  await root.evaluate((element: HTMLElement, key: string) => {
-    Reflect.set(window, key, false);
-    element.addEventListener(
-      'paste',
-      () => {
-        Reflect.set(window, key, true);
-      },
-      { capture: true, once: true }
-    );
-  }, PASTE_REACHED_ROOT_KEY);
+const preparePasteTracking = async (root: Locator, watchRoot: boolean) =>
+  root.evaluate(
+    (
+      element: HTMLElement,
+      {
+        handleKey,
+        reachedKey,
+        watch,
+      }: { handleKey: string; reachedKey: string; watch: boolean }
+    ) => {
+      const handle = (element as Record<string, any>)[handleKey];
 
-  return async () =>
-    (await root.evaluate(
-      (_element: HTMLElement, key: string) => Reflect.get(window, key),
-      PASTE_REACHED_ROOT_KEY
-    )) === true;
-};
+      if (!handle?.clearKernelTrace) {
+        throw new Error('This editor surface does not expose clearKernelTrace');
+      }
+
+      handle.clearKernelTrace();
+      const before = handle.getLastPasteVersion?.();
+
+      if (watch) {
+        Reflect.set(window, reachedKey, false);
+        element.addEventListener(
+          'paste',
+          () => {
+            Reflect.set(window, reachedKey, true);
+          },
+          { capture: true, once: true }
+        );
+      }
+
+      return before as number | undefined;
+    },
+    {
+      handleKey: BROWSER_HANDLE_KEY,
+      reachedKey: PASTE_REACHED_ROOT_KEY,
+      watch: watchRoot,
+    }
+  );
+
+const readPasteStatus = async (
+  root: Locator,
+  before: number,
+  checkReached: boolean
+) =>
+  root.evaluate(
+    (
+      element: HTMLElement,
+      {
+        beforeVersion,
+        checkRoot,
+        handleKey,
+        reachedKey,
+      }: {
+        beforeVersion: number;
+        checkRoot: boolean;
+        handleKey: string;
+        reachedKey: string;
+      }
+    ) => {
+      const handle = (element as Record<string, any>)[handleKey];
+      const after = handle?.getLastPasteVersion?.();
+      const applied = typeof after === 'number' && after !== beforeVersion;
+      const reached = !checkRoot || Reflect.get(window, reachedKey) === true;
+
+      return { applied, reached };
+    },
+    {
+      beforeVersion: before,
+      checkRoot: checkReached,
+      handleKey: BROWSER_HANDLE_KEY,
+      reachedKey: PASTE_REACHED_ROOT_KEY,
+    }
+  );
 
 const pasteThroughTransport = async ({
   getHarness,
@@ -93,7 +147,7 @@ const pasteThroughTransport = async ({
 }: {
   getHarness: () => BrowserEditorHarness;
   page: Page;
-  payload: { html?: string; text: string };
+  payload: { html?: string; text?: string };
   root: Locator;
   surface: SurfaceTarget;
   timeoutMs?: number;
@@ -112,20 +166,18 @@ const pasteThroughTransport = async ({
 
   const harness = getHarness();
   await harness.focus();
-  await clearKernelTraceThroughHandle(root);
+  const checkReached = transport !== 'handle';
 
   // Clipboard inserts commit under the paste tag, and an applied paste changes
   // the document; a traced insert-data command only shows that the kernel
   // planned one, and a handler can still cancel it or only move the selection.
-  const before = await harness.get.lastPasteVersion();
+  const before = await preparePasteTracking(root, checkReached);
 
   if (before === undefined) {
     throw new Error(
       "The page's browser handle does not record pastes. Pair @platejs/test with the platejs release of its own version."
     );
   }
-  const pasteReachedRoot =
-    transport === 'handle' ? null : await watchPasteReachesRoot(root);
   // A handler can apply part of a paste and then throw.
   const pageErrors: Error[] = [];
   const onPageError = (error: Error) => pageErrors.push(error);
@@ -133,17 +185,14 @@ const pasteThroughTransport = async ({
   page.on('pageerror', onPageError);
 
   try {
+    let appliedInLock = false;
+
     const waitForApplied = () =>
       expect
         .poll(
           async () => {
-            const after = await harness.get.lastPasteVersion();
-
-            return (
-              typeof after === 'number' &&
-              after !== before &&
-              (pasteReachedRoot === null || (await pasteReachedRoot()))
-            );
+            const status = await readPasteStatus(root, before, checkReached);
+            return status.applied && status.reached;
           },
           {
             intervals: FAST_POLL_INTERVALS,
@@ -161,7 +210,7 @@ const pasteThroughTransport = async ({
       await withExclusiveClipboardAccess(async () => {
         await (payload.html
           ? writeClipboardHtml(surface, payload.html, payload.text)
-          : writeClipboardText(surface, payload.text));
+          : writeClipboardText(surface, payload.text ?? ''));
         await page.keyboard.press('ControlOrMeta+V');
         // Keep the OS clipboard locked only until Chromium delivers the paste
         // event (or a short handoff cap for prevented pastes), so failing
@@ -169,11 +218,16 @@ const pasteThroughTransport = async ({
         // waitForApplied timeout.
         await expect
           .poll(
-            async () =>
-              (pasteReachedRoot !== null && (await pasteReachedRoot())) ||
-              (await harness.get.lastPasteVersion()) !== before,
+            async () => {
+              const status = await readPasteStatus(root, before, true);
+              if (status.applied && status.reached) {
+                appliedInLock = true;
+                return true;
+              }
+              return status.reached || status.applied;
+            },
             {
-              intervals: FAST_POLL_INTERVALS,
+              intervals: PASTE_LOCK_POLL_INTERVALS,
               timeout: Math.min(timeoutMs, 150),
             }
           )
@@ -181,7 +235,9 @@ const pasteThroughTransport = async ({
           .catch(() => {});
       });
     }
-    await waitForApplied();
+    if (!appliedInLock) {
+      await waitForApplied();
+    }
   } finally {
     page.off('pageerror', onPageError);
   }
@@ -293,14 +349,12 @@ export const createEditorHarnessClipboard = ({
     plainText?: string,
     options?: { timeoutMs?: number }
   ) => {
-    const text = plainText ?? (await toPlainText(surface, html));
-
     await pasteThroughTransport({
       getHarness,
       page,
       payload: {
         html,
-        text,
+        text: plainText,
       },
       root,
       surface,

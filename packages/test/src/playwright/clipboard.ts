@@ -18,7 +18,7 @@ const resolveClipboardLockPath = () => {
 };
 
 const CLIPBOARD_LOCK_PATH = resolveClipboardLockPath();
-const CLIPBOARD_LOCK_RETRY_MS = 10;
+const CLIPBOARD_LOCK_RETRY_MS = 2;
 const CLIPBOARD_LOCK_TIMEOUT_MS = 30_000;
 const clipboardLockContext = new AsyncLocalStorage<boolean>();
 
@@ -95,13 +95,20 @@ export const writeClipboardText = async (
 export const writeClipboardHtml = async (
   surface: SurfaceTarget,
   html: string,
-  text: string
+  text?: string
 ) => {
   await surface.evaluate(
     async ({ html: nextHtml, text: nextText }) => {
+      const plain =
+        nextText ??
+        (() => {
+          const container = document.createElement('div');
+          container.innerHTML = nextHtml;
+          return container.textContent ?? '';
+        })();
       const item = new ClipboardItem({
         'text/html': new Blob([nextHtml], { type: 'text/html' }),
-        'text/plain': new Blob([nextText], { type: 'text/plain' }),
+        'text/plain': new Blob([plain], { type: 'text/plain' }),
       });
 
       await navigator.clipboard.write([item]);
@@ -315,7 +322,7 @@ export const cutPayloadThroughNativeEvent = async (root: Locator) =>
 
 export const pastePayloadThroughEvent = async (
   root: Locator,
-  payload: { html?: string | null; fragment?: string | null; text: string }
+  payload: { html?: string | null; fragment?: string | null; text?: string }
 ) =>
   root.evaluate(
     async (
@@ -323,10 +330,18 @@ export const pastePayloadThroughEvent = async (
       nextPayload: {
         html?: string | null;
         fragment?: string | null;
-        text: string;
+        text?: string;
       }
     ) => {
       const data = new DataTransfer();
+      const plain =
+        nextPayload.text ??
+        (() => {
+          if (!nextPayload.html) return '';
+          const container = element.ownerDocument.createElement('div');
+          container.innerHTML = nextPayload.html;
+          return container.textContent ?? '';
+        })();
 
       if (nextPayload.html) {
         data.setData('text/html', nextPayload.html);
@@ -334,7 +349,7 @@ export const pastePayloadThroughEvent = async (
       if (nextPayload.fragment) {
         data.setData('application/x-editor-fragment', nextPayload.fragment);
       }
-      data.setData('text/plain', nextPayload.text);
+      data.setData('text/plain', plain);
 
       const event = new ClipboardEvent('paste', {
         bubbles: true,
@@ -366,7 +381,7 @@ export const pastePayloadThroughEvent = async (
 
 export const insertDataThroughHandle = async (
   root: Locator,
-  payload: { html?: string | null; fragment?: string | null; text: string }
+  payload: { html?: string | null; fragment?: string | null; text?: string }
 ) =>
   root.evaluate(
     (
@@ -375,7 +390,7 @@ export const insertDataThroughHandle = async (
         html?: string | null;
         key: string;
         fragment?: string | null;
-        text: string;
+        text?: string;
       }
     ) => {
       const handle = (element as Record<string, any>)[nextPayload.key];
@@ -384,10 +399,19 @@ export const insertDataThroughHandle = async (
         throw new Error('This editor surface does not expose insertData');
       }
 
+      const plain =
+        nextPayload.text ??
+        (() => {
+          if (!nextPayload.html) return '';
+          const container = element.ownerDocument.createElement('div');
+          container.innerHTML = nextPayload.html;
+          return container.textContent ?? '';
+        })();
+
       handle.insertData({
         html: nextPayload.html ?? undefined,
         fragment: nextPayload.fragment ?? undefined,
-        text: nextPayload.text,
+        text: plain,
       });
     },
     { ...payload, key: BROWSER_HANDLE_KEY }

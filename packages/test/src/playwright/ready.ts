@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 
 import {
   BROWSER_HANDLE_KEY,
@@ -7,14 +7,50 @@ import {
 } from './constants';
 import { waitForSelectionIfPresent } from './selection-handle';
 import type { SurfaceTarget } from './surface';
-import type { BrowserEditorHarness, EditorRoot, ReadyOptions } from './types';
+import type { BrowserEditorHarness, ReadyOptions } from './types';
 
-type ReadyState = 'missing-handle' | 'pending-portals' | 'ready';
+type ReadyState =
+  | 'missing-handle'
+  | 'not-visible'
+  | 'pending-portals'
+  | 'ready';
 
-const readEditorReadyState = async (root: EditorRoot): Promise<ReadyState> =>
+const readEditorReadyState = async (
+  root: Locator,
+  {
+    checkVisible = false,
+    timeout,
+  }: { checkVisible?: boolean; timeout?: number } = {}
+): Promise<ReadyState> =>
   root
     .evaluate(
-      (element: HTMLElement, { key }: { key: string }): ReadyState => {
+      (
+        element: HTMLElement,
+        {
+          checkVisible: verifyVisible,
+          key,
+        }: { checkVisible: boolean; key: string }
+      ): ReadyState => {
+        if (verifyVisible) {
+          if (typeof element.checkVisibility === 'function') {
+            if (!element.checkVisibility({ checkVisibilityCSS: true })) {
+              return 'not-visible';
+            }
+          } else {
+            const style =
+              element.ownerDocument.defaultView?.getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            if (
+              !style ||
+              style.display === 'none' ||
+              style.visibility === 'hidden' ||
+              rect.width <= 0 ||
+              rect.height <= 0
+            ) {
+              return 'not-visible';
+            }
+          }
+        }
         if (!(element as Record<string, any>)[key]?.selectRange) {
           return 'missing-handle';
         }
@@ -40,9 +76,10 @@ const readEditorReadyState = async (root: EditorRoot): Promise<ReadyState> =>
         }
         return 'ready';
       },
-      { key: BROWSER_HANDLE_KEY }
+      { checkVisible, key: BROWSER_HANDLE_KEY },
+      timeout === undefined ? undefined : { timeout }
     )
-    .catch((): ReadyState => 'missing-handle');
+    .catch((): ReadyState => (checkVisible ? 'not-visible' : 'missing-handle'));
 
 export const waitForReady = async (
   editor: BrowserEditorHarness,
@@ -57,23 +94,29 @@ export const waitForReady = async (
   }: ReadyOptions
 ) => {
   if (editorState === 'visible') {
-    await expect(editor.root).toBeVisible({ timeout: timeoutMs });
-    let lastState: ReadyState = await readEditorReadyState(editor.root);
-    if (lastState !== 'ready') {
-      await expect
-        .poll(
-          async () => {
-            lastState = await readEditorReadyState(editor.root);
-            return lastState;
-          },
-          {
-            intervals: FAST_POLL_INTERVALS,
-            message:
-              'editor did not finish installing browserHandle or committing eager widget portals',
-            timeout: timeoutMs,
-          }
-        )
-        .toBe('ready');
+    const fastState = await readEditorReadyState(editor.root, {
+      checkVisible: true,
+      timeout: Math.min(timeoutMs, 250),
+    });
+    if (fastState !== 'ready') {
+      await expect(editor.root).toBeVisible({ timeout: timeoutMs });
+      let lastState: ReadyState = await readEditorReadyState(editor.root);
+      if (lastState !== 'ready') {
+        await expect
+          .poll(
+            async () => {
+              lastState = await readEditorReadyState(editor.root);
+              return lastState;
+            },
+            {
+              intervals: FAST_POLL_INTERVALS,
+              message:
+                'editor did not finish installing browserHandle or committing eager widget portals',
+              timeout: timeoutMs,
+            }
+          )
+          .toBe('ready');
+      }
     }
   }
 

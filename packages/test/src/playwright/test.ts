@@ -424,6 +424,7 @@ const restoreListeners = (
 type WarmPageEntry = {
   context: BrowserContext;
   contextListeners: Map<string | symbol, Set<ListenerCallback>>;
+  defaultViewport: { height: number; width: number } | null;
   hasPageRoutes: boolean;
   heldKeys: number;
   heldMouseButtons: number;
@@ -431,6 +432,7 @@ type WarmPageEntry = {
   page: Page;
   pageListeners: Map<string | symbol, Set<ListenerCallback>>;
   tainted: boolean;
+  viewportDirty: boolean;
 };
 
 type WarmPagePool = {
@@ -488,10 +490,12 @@ const instrumentWarmEntry = (entry: WarmPageEntry) => {
       'exposeFunction',
       'routeFromHAR',
       'setExtraHTTPHeaders',
-      'setViewportSize',
     ],
     taint
   );
+  markOnCall(entry.page, ['setViewportSize'], () => {
+    entry.viewportDirty = true;
+  });
   markOnCall(entry.page.clock, ['install'], taint);
   markOnCall(entry.page, ['route'], () => {
     entry.hasPageRoutes = true;
@@ -748,6 +752,7 @@ export const test: TestType<
       const entry: WarmPageEntry = {
         context,
         contextListeners: snapshotListeners(context),
+        defaultViewport: effectiveOptions.viewport ?? null,
         hasPageRoutes: false,
         heldKeys: 0,
         heldMouseButtons: 0,
@@ -755,6 +760,7 @@ export const test: TestType<
         page,
         pageListeners: snapshotListeners(page),
         tainted: false,
+        viewportDirty: false,
       };
       instrumentWarmEntry(entry);
       _warmPagePool.entry = entry;
@@ -765,6 +771,7 @@ export const test: TestType<
     entry.heldKeys = 0;
     entry.heldMouseButtons = 0;
     entry.tainted = false;
+    entry.viewportDirty = false;
 
     try {
       await provide(entry);
@@ -790,6 +797,7 @@ export const test: TestType<
         !failed &&
         testInfo.status === 'passed' &&
         !entry.tainted &&
+        (!entry.viewportDirty || entry.defaultViewport !== null) &&
         entry.heldKeys === 0 &&
         entry.heldMouseButtons === 0 &&
         !entry.page.isClosed() &&
@@ -802,6 +810,9 @@ export const test: TestType<
           restoreListeners(entry.page, entry.pageListeners);
           restoreListeners(entry.context, entry.contextListeners);
           await Promise.all([
+            entry.viewportDirty && entry.defaultViewport
+              ? entry.page.setViewportSize(entry.defaultViewport)
+              : Promise.resolve(),
             entry.hasPageRoutes
               ? entry.page.unrouteAll({ behavior: 'ignoreErrors' })
               : Promise.resolve(),
