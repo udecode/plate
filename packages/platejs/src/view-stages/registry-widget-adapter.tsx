@@ -16,6 +16,7 @@ import {
   isTextNode,
   type NodeKey,
   type Path,
+  pathEquals,
   pathStartsWith,
   subscribeEditorViewState,
 } from '../core';
@@ -23,20 +24,27 @@ import type { WidgetHoleInfo } from '../dom';
 import {
   ADAPTED_REGISTRY_WIDGETS,
   collectNodeWrapperDescriptors,
+  componentDomSpec,
+  HIDDEN_BOUNDARY_DETACH_COUNTS,
   isBlockElementNode,
+  isOwnEditableActive,
+  isUnknownPreservedElement,
   isValidReactComponent,
+  normalizeRoot,
+  hasDOMSelectionInEl,
   PlateViewRenderersContext,
   PortalContainerContext,
   PortalPlaceholderContext,
   PortalReadOnlyContext,
   type PortalViewDispatcher,
   PortalViewDispatcherContext,
-  ViewAttributesContext,
   resolveNodePath,
   subscribeRootFocus,
   TABLE_INLINE_CHILD_TYPES,
   TABLE_ROW_TYPES,
+  ViewAttributesContext,
 } from '../react/plate-view-shared';
+import { adaptUnknownWidget } from '../react/unknown-widget';
 import { useLiveNodePath } from '../react/widget-subscriptions';
 import type { BoundWidgetConfig, WidgetComponentProps } from '../react/widgets';
 import {
@@ -45,12 +53,19 @@ import {
   renderAdaptedWidgetBody,
 } from './registry-component';
 import {
+  detachHiddenTableWrapper,
+  invertWidgetChromeEditable,
   isEditableFocusedElement,
   retainHiddenContentDOMDetach,
 } from './registry-content';
-import { isPureStaticRegistryComponent } from './registry-dom-spec';
+import {
+  buildElementSpecFn,
+  buildLeafSpecFn,
+  hasDynamicDomSpecRegistryComponent,
+  isRegistryWidgetElement,
+} from './registry-dom-spec';
 import { syncWidgetVoidHostEffect } from './registry-host';
-import { matchesWrapperDesc } from './registry-renderers';
+import { adaptVoidComponent, matchesWrapperDesc } from './registry-renderers';
 
 export function ownsPlaceholder(component: object): boolean {
   return ADAPTED_REGISTRY_WIDGETS.has(component);
@@ -174,18 +189,19 @@ export function adaptRegistryComponent(
           : undefined,
       [dispatcher, editor, meta.watchEmptyInjects, nodeKey]
     );
-    useLayoutEffect(
-      () =>
-        syncWidgetVoidHostEffect(
-          portalContainer,
-          contentDOM,
-          'registry',
-          meta.isInline,
-          readOnly,
-          meta.isVoid
-        ),
-      [contentDOM, meta.isInline, meta.isVoid, portalContainer, readOnly]
-    );
+    useLayoutEffect(() => {
+      if (!meta.isVoid && contentDOM) {
+        invertWidgetChromeEditable(portalContainer, contentDOM, readOnly);
+      }
+      return syncWidgetVoidHostEffect(
+        portalContainer,
+        contentDOM,
+        'registry',
+        meta.isInline,
+        readOnly,
+        meta.isVoid
+      );
+    }, [contentDOM, meta.isInline, meta.isVoid, portalContainer, readOnly]);
     const tableRef = useRef({ path, readOnly });
     useLayoutEffect(() => {
       tableRef.current = { path, readOnly };
@@ -277,9 +293,7 @@ export function mergeKitComponentsIntoWidgetMap(
     if (
       merged.has(type) ||
       !isValidReactComponent(rawComp) ||
-      typeof (rawComp as { readonly domSpec?: unknown }).domSpec ===
-        'function' ||
-      isPureStaticRegistryComponent(kit, type, rawComp)
+      componentDomSpec(rawComp)
     ) {
       continue;
     }
@@ -382,13 +396,9 @@ export function shouldSkipTableInlineChildHole(
 export {
   buildElementSpecFn,
   buildLeafSpecFn,
-  buildPreRenderedHoles,
-  canProbeRenderElementPurely,
   hasDynamicDomSpecRegistryComponent,
-  hasPureStaticRegistryComponent,
   isRegistryWidgetElement,
-  probeSsrExternalWidget,
-} from './registry-dom-spec';
+};
 export { adaptVoidComponent } from './registry-renderers';
 export {
   isCodeBoundary,
@@ -399,6 +409,103 @@ export { createPortalViewDispatcher } from '../react/widget-subscriptions';
 export { detachHiddenTableWrapper } from './registry-content';
 export { hasAnyNodeWrappers } from '../react/plate-view-shared';
 export { subscribeWrappers } from './registry-wrappers';
-export { renderViewMarkup } from '../react/server-markup';
 
+export function detachTableHoleIfMounted(
+  hole: WidgetHoleInfo,
+  mounted: boolean
+): void {
+  if (
+    hole.node.type === 'table' &&
+    hole.contentDOM &&
+    hole.node.children.length > 0 &&
+    (mounted || (HIDDEN_BOUNDARY_DETACH_COUNTS.get(hole.contentDOM) ?? 0) > 0)
+  ) {
+    detachHiddenTableWrapper(hole.contentDOM);
+  }
+}
+
+export function mergeComponentsIntoWidgetMap(
+  kit: CompiledKit,
+  merged: Map<string, BoundWidgetConfig<any>>,
+  components: Readonly<Record<string, React.ComponentType<any>>> | undefined
+): void {
+  mergeKitComponentsIntoWidgetMap(kit, merged);
+  if (!components) return;
+  for (const [type, comp] of Object.entries(components)) {
+    merged.set(type, {
+      component: kit.schema.isVoid(type)
+        ? adaptVoidComponent(comp)
+        : adaptRegistryComponent(comp, true),
+      eager: true,
+    });
+  }
+}
+
+export function resolveFallbackWidget(
+  activeKit: CompiledKit,
+  type: string,
+  needsRegistry: boolean,
+  hasRenderPlaceholder: boolean
+): React.ComponentType<WidgetComponentProps<any>> | null {
+  const raw = activeKit.components?.get(type);
+  if (isValidReactComponent(raw)) return adaptRegistryComponent(raw);
+  return needsRegistry || hasRenderPlaceholder ? DefaultPromotedWidget : null;
+}
+
+export function syncPortalMountSelection(
+  el: HTMLElement,
+  editor: Editor,
+  root: string | undefined,
+  pointerDownInEditable: boolean,
+  syncSelectionToDOM: (() => void) | undefined
+): void {
+  if (
+    pointerDownInEditable ||
+    !isOwnEditableActive(el, el.ownerDocument?.activeElement)
+  ) {
+    return;
+  }
+  const sel = editor.read.selection();
+  if (
+    sel?.kind !== 'text' ||
+    normalizeRoot(sel.root) !== normalizeRoot(root) ||
+    (sel.anchor.offset === sel.focus.offset &&
+      pathEquals(sel.anchor.path, sel.focus.path))
+  ) {
+    return;
+  }
+  if (!hasDOMSelectionInEl(el, true)) syncSelectionToDOM?.();
+}
+
+export function hasRegistryComponent(
+  editor: Editor,
+  el: ElementNode,
+  hasUnknown: boolean
+): boolean {
+  return Boolean(
+    (hasUnknown && isUnknownPreservedElement(editor, el)) ||
+    isValidReactComponent(editor.kit.components?.get(el.type))
+  );
+}
+
+export function isRegistryHole(
+  editor: Editor,
+  el: ElementNode,
+  path: Path,
+  root: string | undefined,
+  hasTable: boolean,
+  hasUnknown: boolean,
+  hasWrapNode: boolean
+): boolean | 'skip' {
+  if (shouldSkipTableChildWidgetHole(editor, el, path, root, hasTable)) {
+    return 'skip';
+  }
+  return Boolean(
+    (hasUnknown && isUnknownPreservedElement(editor, el)) ||
+    (hasWrapNode && hasMatchingNodeWrapper(editor, el, path)) ||
+    isRegistryWidgetElement(editor, el, path)
+  );
+}
+
+export { adaptUnknownWidget, isUnknownPreservedElement };
 export { syncRegistryHost } from './registry-host';

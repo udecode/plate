@@ -1,60 +1,125 @@
 import { cloneValue, isSafeObjectKey } from '../clone';
 import type { Editor } from '../editor-types';
 import { collectNodeText } from '../node-query';
-import { isObj, isNumber, isString, nonEmptyString } from '../plugin-utils';
+import { isNumber, isObj, isString, nonEmptyString } from '../plugin-utils';
 import { createDefaultChildForElement, isInline } from '../repair';
 import { gridPaths } from '../selected-cells';
 import { explicitRootOf, trySelectionRoot } from '../selection-root';
 import { allocateElementId } from '../session';
 import { normalizeRoot } from '../step-validate';
 import { getTxDraft } from '../tx';
-import { isPointLike, isRangeExpanded } from '../tx-delete';
+import { isPointLike, isRangeExpanded, isRangeLike } from '../tx-delete';
 import {
   canInsertNodesAt,
+  createRoot,
   getDefaultBlockType,
-  isSharedChildRootSlot,
   getNode,
   getRootChildren,
-  createRoot,
+  isSharedChildRootSlot,
 } from '../tx-operations';
 import type { Transaction, TxDraft } from '../tx-types';
 import {
   dedupeNodeSelectionPaths,
-  readRootSafe,
   optRoot,
-  visitAllRootRefs,
-  reserveRootKey,
+  readRootSafe,
   remapShapeIdsInRoot,
+  reserveRootKey,
+  visitAllRootRefs,
 } from '../tx-utils';
 import {
   type Descendant,
   type ElementNode,
+  isElementNode,
+  isTextNode,
   type Path,
   type Point,
   type Selection,
-  isElementNode,
-  isTextNode,
 } from '../types';
 import {
-  coversWholeRoot,
-  resetWholeRootBlock,
   beginSuggestion,
-  splitForInsertion,
-  insertInlineSliceAtPoint,
+  coversWholeRoot,
   deleteAndCollapse,
-  deletion,
+  insertInlineSliceAtPoint,
+  resetWholeRootBlock,
+  splitForInsertion,
 } from './delete';
 import { coalesceAdjacentLeaves } from './marks';
-import { removeSelectedPaths, nodesReplace } from './nodes';
+import {
+  collapseExpandedRange,
+  nodesReplace,
+  removeSelectedPaths,
+} from './nodes';
 import { pointsEnd, pointsStart } from './points';
 import { applyCopyPropertyPolicies, rootsCreate } from './roots';
-import { setCollapsedSelection, selectEdge } from './selection';
-import { rootTextLength, insertTextAtSelection, textString } from './text';
+import { selectEdge, setCollapsedSelection } from './selection';
+import { insertTextAtSelection, rootTextLength, textString } from './text';
+
+const syncProp = (
+  dst: Record<string, unknown>,
+  src: Record<string, unknown>,
+  k: string
+) => {
+  if (src[k] !== undefined) dst[k] = src[k];
+  else delete dst[k];
+};
+
+const getListKind = (
+  el: ElementNode
+): 'bulleted' | 'numbered' | 'task' | null => {
+  if (/^(?:bulleted|numbered|task)$/.test(String(el.listType))) {
+    return el.listType as 'bulleted' | 'numbered' | 'task';
+  }
+  const s = nonEmptyString(el.listStyleType)?.toLowerCase();
+  return !s
+    ? null
+    : s === 'todo' || s === 'task'
+      ? 'task'
+      : /^(?:disc|circle|square|bulleted)$/.test(s)
+        ? 'bulleted'
+        : 'numbered';
+};
+
+const getListDepth = (el: Descendant): number =>
+  isNumber(el.indent) && el.indent >= 1 ? Math.floor(el.indent) : 1;
+
+const mapChildRootRefs = (
+  list: readonly Descendant[],
+  resolveRef: (
+    ref: string,
+    node: ElementNode,
+    slot: string
+  ) => string | undefined,
+  transformEl?: (node: ElementNode) => ElementNode
+): Descendant[] =>
+  list.map((item) => {
+    if (!isElementNode(item)) return transformEl ? cloneValue(item) : item;
+    const node = transformEl ? transformEl(cloneValue(item)) : item;
+    let nextCr: Record<string, string | undefined> | undefined;
+    if (isObj(node.childRoots)) {
+      for (const [slot, ref] of Object.entries(node.childRoots)) {
+        const mapped = isString(ref) ? resolveRef(ref, node, slot) : undefined;
+        if (mapped !== undefined) {
+          (nextCr ??= { ...node.childRoots })[slot] = mapped;
+        }
+      }
+    }
+    const nextChildren = mapChildRootRefs(
+      node.children,
+      resolveRef,
+      transformEl
+    );
+    return transformEl || nextCr || nextChildren !== node.children
+      ? {
+          ...node,
+          ...(nextCr ? { childRoots: nextCr } : {}),
+          children: nextChildren,
+        }
+      : node;
+  });
 
 export const acceptsMarks = (draft: TxDraft, path: Path, root?: string) => {
   const parent = getNode(draft, path.slice(0, -1), root);
   return (
-    !parent ||
     !isElementNode(parent) ||
     draft.activeSchema.nodes.get(parent.type)?.marks?.length !== 0
   );
@@ -65,54 +130,46 @@ export const copyWithRoots = (
   nodes: readonly Descendant[],
   fork?: Map<string, string>
 ): Descendant[] => {
-  const used = new Set(Object.keys(draft.curValue.roots ?? {}));
-  if (fork) for (const key of fork.values()) used.add(key);
+  const used = new Set([
+    ...Object.keys(draft.curValue.roots ?? {}),
+    ...(fork?.values() ?? []),
+  ]);
   const copies: Array<readonly [string, Descendant[]]> = [];
-  const retainedLists = fork
+  const retained = fork
     ? undefined
-    : new Set(nodes.filter(isElementNode).map((node) => node.listId));
+    : new Set(nodes.filter(isElementNode).map((n) => n.listId));
   const nestedLists = new Map<string, string>();
   const copyList = (list: readonly Descendant[]): Descendant[] =>
-    list.map((item) => {
-      if (!isElementNode(item)) return cloneValue(item);
-      const copy = cloneValue(item);
-      let { listId } = copy;
-      if (retainedLists && isString(listId) && !retainedLists.has(listId)) {
-        const id = nestedLists.get(listId) ?? `list_${allocateElementId()}`;
-        nestedLists.set(listId, id);
-        listId = id;
-      }
-      const refs = copy.childRoots;
-      let childRoots: Record<string, string | undefined> | undefined;
-      if (isObj(refs)) {
-        for (const [slot, ref] of Object.entries(refs)) {
-          if (
-            !isString(ref) ||
-            !isSafeObjectKey(ref) ||
-            isSharedChildRootSlot(draft, copy.type, slot)
-          ) {
-            continue;
-          }
-          const source = readRootSafe(draft.curValue.roots, ref);
-          if (!source) continue;
-          let key = fork?.get(ref);
-          if (!key) {
-            key = reserveRootKey(used, ref);
-            fork?.set(ref, key);
-            const children = applyCopyPropertyPolicies(draft, copyList(source));
-            copies.push([key, fork ? children : remapShapeIdsInRoot(children)]);
-          }
-          childRoots ??= { ...refs };
-          childRoots[slot] = key;
+    mapChildRootRefs(
+      list,
+      (ref, node, slot) => {
+        if (
+          !isSafeObjectKey(ref) ||
+          isSharedChildRootSlot(draft, node.type, slot)
+        ) {
+          return undefined;
         }
+        const source = readRootSafe(draft.curValue.roots, ref);
+        if (!source) return undefined;
+        let key = fork?.get(ref);
+        if (!key) {
+          key = reserveRootKey(used, ref);
+          fork?.set(ref, key);
+          const children = applyCopyPropertyPolicies(draft, copyList(source));
+          copies.push([key, fork ? children : remapShapeIdsInRoot(children)]);
+        }
+        return key;
+      },
+      (copy) => {
+        if (retained && isString(copy.listId) && !retained.has(copy.listId)) {
+          const id =
+            nestedLists.get(copy.listId) ?? `list_${allocateElementId()}`;
+          nestedLists.set(copy.listId, id);
+          return { ...copy, listId: id };
+        }
+        return copy;
       }
-      return {
-        ...copy,
-        ...(listId !== copy.listId ? { listId } : {}),
-        ...(childRoots ? { childRoots } : {}),
-        children: copyList(copy.children),
-      };
-    });
+    );
   const result = applyCopyPropertyPolicies(draft, copyList(nodes));
   for (const [key, children] of copies) createRoot(draft, key, children);
   return result;
@@ -123,35 +180,26 @@ export const sliceDelete = (
   opts?: Record<string, unknown>
 ) => {
   const draft = getTxDraft(tx);
-  const at = opts?.at as Selection | undefined;
-  const targetSel = at ?? draft.curSel;
+  const targetSel = (opts?.at as Selection | undefined) ?? draft.curSel;
   if (!targetSel) return;
-  if (
-    targetSel.kind === 'text' ||
-    ('anchor' in targetSel && 'focus' in targetSel)
-  ) {
+  if (targetSel.kind === 'text' || isRangeLike(targetSel)) {
     const textSel = targetSel as {
       readonly anchor: Point & { readonly root?: string };
       readonly focus: Point & { readonly root?: string };
       readonly root?: string;
     };
-    const resolvedRoot = normalizeRoot(
+    const root = normalizeRoot(
       explicitRootOf(textSel) ?? trySelectionRoot(textSel)
     );
-    const wasWholeRoot = coversWholeRoot(
-      draft,
-      textSel.anchor,
-      textSel.focus,
-      resolvedRoot
-    );
-    deleteAndCollapse(draft, textSel, resolvedRoot);
-    if (wasWholeRoot) {
-      resetWholeRootBlock(draft, resolvedRoot);
-    }
+    const whole = coversWholeRoot(draft, textSel.anchor, textSel.focus, root);
+    deleteAndCollapse(draft, textSel, root);
+    if (whole) resetWholeRootBlock(draft, root);
   } else if (targetSel.kind === 'node') {
-    const deduped = dedupeNodeSelectionPaths(targetSel.paths);
-    const nodeRoot = explicitRootOf(targetSel);
-    removeSelectedPaths(draft, deduped, nodeRoot);
+    removeSelectedPaths(
+      draft,
+      dedupeNodeSelectionPaths(targetSel.paths),
+      explicitRootOf(targetSel)
+    );
     tx.setSelection(null);
   }
 };
@@ -159,10 +207,9 @@ export const sliceDelete = (
 export const sliceGet = (tx: Transaction) => {
   const draft = getTxDraft(tx);
   const editor = draft.params.editor as Editor | undefined;
-  if (!editor || !draft.curSel) {
-    return { content: [], openEnd: 0, openStart: 0 };
-  }
-  return editor.read.slice.export({ at: draft.curSel });
+  return editor && draft.curSel
+    ? editor.read.slice.export({ at: draft.curSel })
+    : { content: [], openEnd: 0, openStart: 0 };
 };
 
 export const sliceReplace = (
@@ -171,8 +218,7 @@ export const sliceReplace = (
   opts?: Record<string, unknown>
 ): boolean => {
   const draft = getTxDraft(tx);
-  const schema = draft.activeSchema;
-  if (!slice || typeof slice !== 'object') return false;
+  if (!isObj(slice)) return false;
   let rawNodes: readonly Descendant[] = Array.isArray(slice.content)
     ? slice.content
     : Array.isArray(slice.fragment)
@@ -194,25 +240,28 @@ export const sliceReplace = (
     (targetSel && 'anchor' in targetSel
       ? explicitRootOf(targetSel.anchor)
       : undefined);
+
   if (draft.params.maxLength !== undefined) {
-    const used = rootTextLength(draft, selRoot);
     const released =
       targetSel?.kind === 'node'
         ? dedupeNodeSelectionPaths(targetSel.paths).reduce(
-            (sum, path) => sum + textString(tx, path, selRoot).length,
+            (s, p) => s + textString(tx, p, selRoot).length,
             0
           )
         : targetSel?.kind === 'text'
           ? textString(tx, targetSel, selRoot).length
           : 0;
-    let remaining = Math.max(0, draft.params.maxLength - used + released);
+    let rem = Math.max(
+      0,
+      draft.params.maxLength - rootTextLength(draft, selRoot) + released
+    );
     const trim = (node: Descendant): Descendant[] => {
       if (isTextNode(node)) {
-        const text = node.text.slice(0, remaining);
-        remaining -= text.length;
+        const text = node.text.slice(0, rem);
+        rem -= text.length;
         return text === node.text ? [node] : text ? [{ ...node, text }] : [];
       }
-      if (!remaining && collectNodeText(node).length) return [];
+      if (!rem && collectNodeText(node).length) return [];
       const children = node.children.flatMap(trim);
       return children.length || !node.children.length
         ? [{ ...node, children }]
@@ -232,21 +281,18 @@ export const sliceReplace = (
     });
     if (incomplete.size) {
       rawNodes = rawNodes.map((node) => {
-        if (!isElementNode(node) || !isString(node.shapeId)) {
-          return node;
-        }
+        if (!isElementNode(node) || !isString(node.shapeId)) return node;
         const copy = { ...node };
-        for (const key of ['start', 'end'] as const) {
-          const end = node[key];
+        for (const k of ['start', 'end'] as const) {
+          const e = node[k];
           if (
-            isObj(end) &&
-            'shape' in end &&
-            isString(end.shape) &&
-            incomplete.has(end.shape) &&
-            'x' in end &&
-            'y' in end
+            isObj(e) &&
+            isString(e.shape) &&
+            incomplete.has(e.shape) &&
+            'x' in e &&
+            'y' in e
           ) {
-            copy[key] = { x: end.x, y: end.y };
+            copy[k] = { x: e.x, y: e.y };
           }
         }
         return copy;
@@ -254,10 +300,12 @@ export const sliceReplace = (
     }
     if (!rawNodes.length) return false;
   }
+
   const originalCount = Array.isArray(slice.content)
     ? slice.content.length
     : rawNodes.length;
   if (
+    isNumber(slice.openStart) &&
     slice.openStart > 1 &&
     rawNodes.length === 1 &&
     isElementNode(rawNodes[0]) &&
@@ -266,106 +314,72 @@ export const sliceReplace = (
   ) {
     rawNodes = rawNodes[0].children;
   }
+
   const rootKeyMap = new Map<string, string>();
-  const rewriteChildRoots = (
-    list: Descendant[],
-    remap: ReadonlyMap<string, string>
-  ): Descendant[] => {
-    if (remap.size === 0) return list;
-    return list.map((node) => {
-      if (!isElementNode(node)) return node;
-      const cr = node.childRoots;
-      let nextCr: Record<string, string | undefined> | undefined;
-      if (isObj(cr)) {
-        for (const [slot, refKey] of Object.entries(cr)) {
-          if (isString(refKey) && remap.has(refKey)) {
-            nextCr ??= { ...cr };
-            nextCr[slot] = remap.get(refKey);
-          }
-        }
-      }
-      const nextChildren = rewriteChildRoots(
-        node.children as Descendant[],
-        remap
-      );
-      return nextCr || nextChildren !== node.children
-        ? {
-            ...node,
-            ...(nextCr ? { childRoots: nextCr } : {}),
-            children: nextChildren,
-          }
-        : node;
-    });
-  };
-  if (slice.roots && typeof slice.roots === 'object') {
-    const sliceRoots = slice.roots as Record<string, unknown>;
+  const rewrite = (list: readonly Descendant[]) =>
+    applyCopyPropertyPolicies(
+      draft,
+      rootKeyMap.size
+        ? mapChildRootRefs(cloneValue(list), (ref) => rootKeyMap.get(ref))
+        : cloneValue(list as Descendant[])
+    );
+
+  if (isObj(slice.roots)) {
+    const sliceRoots = slice.roots;
     const listSlice =
       Array.isArray(slice.content) &&
       slice.content.some((n: Descendant) => isElementNode(n) && n.listType);
-    const sharedSliceRoots = new Set<string>();
+    const shared = new Set<string>();
     visitAllRootRefs(rawNodes, sliceRoots, (ref, node, slot) => {
-      if (isSharedChildRootSlot(draft, node.type, slot)) {
-        sharedSliceRoots.add(ref);
-      }
+      if (isSharedChildRootSlot(draft, node.type, slot)) shared.add(ref);
     });
-    const usedRootKeys = new Set<string>(
-      Object.keys(draft.curValue.roots ?? {})
-    );
-    const reservedSliceKeys = new Set<string>(Object.keys(sliceRoots));
-    const entriesToCreate: Array<readonly [string, readonly Descendant[]]> = [];
-    for (const [rootKey, rootNodes] of Object.entries(sliceRoots)) {
-      if (!isSafeObjectKey(rootKey) || !Array.isArray(rootNodes)) {
-        continue;
-      }
-      if (
-        (!listSlice || sharedSliceRoots.has(rootKey)) &&
-        !usedRootKeys.has(rootKey)
-      ) {
-        usedRootKeys.add(rootKey);
-        entriesToCreate.push([rootKey, rootNodes as readonly Descendant[]]);
-      } else if (!sharedSliceRoots.has(rootKey)) {
-        const freshKey = reserveRootKey(
-          usedRootKeys,
+    const used = new Set(Object.keys(draft.curValue.roots ?? {}));
+    const reserved = new Set(Object.keys(sliceRoots));
+    const toCreate: Array<readonly [string, readonly Descendant[]]> = [];
+    for (const [key, rootNodes] of Object.entries(sliceRoots)) {
+      if (!isSafeObjectKey(key) || !Array.isArray(rootNodes)) continue;
+      if ((!listSlice || shared.has(key)) && !used.has(key)) {
+        used.add(key);
+        toCreate.push([key, rootNodes]);
+      } else if (!shared.has(key)) {
+        const fresh = reserveRootKey(
+          used,
           listSlice
-            ? `${rootKey}:copy`
-            : rootNodes.some((node) => isString(node?.shapeId))
-              ? `${rootKey}:${allocateElementId()}`
-              : rootKey,
+            ? `${key}:copy`
+            : rootNodes.some((n) => isString(n?.shapeId))
+              ? `${key}:${allocateElementId()}`
+              : key,
           listSlice ? 1 : 2,
-          reservedSliceKeys
+          reserved
         );
-        rootKeyMap.set(rootKey, freshKey);
-        entriesToCreate.push([freshKey, rootNodes as readonly Descendant[]]);
+        rootKeyMap.set(key, fresh);
+        toCreate.push([fresh, rootNodes]);
       }
     }
-    for (const [targetKey, rootNodes] of entriesToCreate) {
-      rootsCreate(
-        tx,
-        targetKey,
-        applyCopyPropertyPolicies(
-          draft,
-          rewriteChildRoots(cloneValue(rootNodes as Descendant[]), rootKeyMap)
-        )
-      );
+    for (const [key, rootNodes] of toCreate) {
+      rootsCreate(tx, key, rewrite(rootNodes));
     }
   }
-  if (rawNodes.length === 0) return false;
-  const nodes = coalesceAdjacentLeaves(
-    applyCopyPropertyPolicies(
-      draft,
-      rewriteChildRoots(cloneValue(rawNodes as Descendant[]), rootKeyMap)
-    )
-  );
+  if (!rawNodes.length) return false;
+  const nodes = coalesceAdjacentLeaves(rewrite(rawNodes));
   const proposing = beginSuggestion(draft);
-
-  const allTextOnly = nodes.every((n) => isTextNode(n));
+  const schema = draft.activeSchema;
   const isInlineOrText = (n: Descendant): boolean =>
     isTextNode(n) || isInline(draft, n);
-  if (
-    targetSel &&
-    (targetSel.kind === 'text' ||
-      ('anchor' in targetSel && 'focus' in targetSel))
-  ) {
+  const isMergeable = (
+    n: Descendant | null | undefined,
+    allowObj = false
+  ): n is ElementNode =>
+    Boolean(
+      isElementNode(n) &&
+      !schema.isVoid(n.type) &&
+      !schema.isInline(n.type) &&
+      (allowObj || !schema.isObject(n.type)) &&
+      n.children.length > 0 &&
+      n.children.every(isInlineOrText)
+    );
+
+  if (targetSel && (targetSel.kind === 'text' || isRangeLike(targetSel))) {
     const textSel = targetSel as {
       readonly anchor: Point & { readonly root?: string };
       readonly focus: Point & { readonly root?: string };
@@ -379,43 +393,42 @@ export const sliceReplace = (
       isExpanded &&
       coversWholeRoot(draft, textSel.anchor, textSel.focus, root);
     let pt = textSel.anchor;
-    if (isExpanded && proposing) {
-      tx.slice.delete({ at: { ...textSel, kind: 'text', root } });
-      const collapsed = tx.selection();
-      if (!collapsed || collapsed.kind !== 'text') return false;
-      pt = collapsed.anchor;
-    } else if (isExpanded) {
-      pt =
-        deletion(draft).deleteExpandedTextRange(
-          textSel.anchor,
-          textSel.focus,
-          root
-        ) ?? pt;
+    if (isExpanded) {
+      const collapsed = collapseExpandedRange(
+        tx,
+        draft,
+        textSel,
+        root,
+        proposing
+      );
+      if (proposing && !collapsed) return false;
+      pt = collapsed ?? pt;
     }
     if (wasWholeRoot) {
       resetWholeRootBlock(draft, root);
-      const resetStart = pointsStart(tx, [0], root);
-      if (resetStart) pt = resetStart;
+      pt = pointsStart(tx, [0], root) ?? pt;
     }
 
-    if (allTextOnly) {
-      const combinedText = nodes
-        .map((n) => (n as { text: string }).text)
-        .join('');
-      if (combinedText.length > 0) {
+    if (nodes.every(isTextNode)) {
+      const combined = nodes.map((n) => n.text).join('');
+      if (combined) {
         if (activeStoredMarks !== null) {
           setCollapsedSelection(draft, pt, root);
           tx.setStoredMarks(activeStoredMarks);
-          insertTextAtSelection(draft, combinedText, { root });
-          return true;
+          insertTextAtSelection(draft, combined, { root });
+        } else {
+          tx.insertText(pt.path, pt.offset, combined, root);
+          setCollapsedSelection(
+            draft,
+            { offset: pt.offset + combined.length, path: pt.path },
+            root
+          );
         }
-        tx.insertText(pt.path, pt.offset, combinedText, root);
-        setCollapsedSelection(
-          draft,
-          { offset: pt.offset + combinedText.length, path: pt.path },
-          root
-        );
       }
+      return true;
+    }
+    if (nodes.every(isInlineOrText)) {
+      insertInlineSliceAtPoint(draft, pt, nodes, root);
       return true;
     }
 
@@ -424,53 +437,38 @@ export const sliceReplace = (
     const parentPath = blockPath.slice(0, -1);
     const blockIdx = blockPath.at(-1) ?? 0;
     const curBlock = getNode(draft, blockPath, root);
-    if (nodes.every(isInlineOrText)) {
-      insertInlineSliceAtPoint(draft, pt, nodes, root);
-      return true;
-    }
-    const isEmptyTextBlock =
+    const isEmptyBlock =
       isElementNode(curBlock) &&
       !schema.isVoid(curBlock.type) &&
       !schema.isInline(curBlock.type) &&
       curBlock.children.length === 1 &&
       isTextNode(curBlock.children[0]) &&
-      curBlock.children[0].text.length === 0;
-    const isEmptyParagraph =
-      isEmptyTextBlock &&
-      (curBlock.type === 'paragraph' || curBlock.type === 'p');
+      !curBlock.children[0].text.length;
+    const isEmptyPara =
+      isEmptyBlock && (curBlock.type === 'paragraph' || curBlock.type === 'p');
     const first = nodes[0];
-    const startsWithNonTextBlock =
-      isElementNode(first) &&
-      !schema.isInline(first.type) &&
-      (schema.isVoid(first.type) ||
-        schema.isObject(first.type) ||
-        first.type === 'image' ||
-        first.type === 'img' ||
-        !first.children.every(isInlineOrText));
     const openStart = isNumber(slice.openStart) ? slice.openStart : 0;
     const openEnd = isNumber(slice.openEnd) ? slice.openEnd : 0;
     const single = nodes.length === 1 && isElementNode(first) ? first : null;
-    if (
-      single &&
-      !schema.isInline(single.type) &&
-      !schema.isVoid(single.type) &&
-      single.children.length > 0 &&
-      single.children.every(isInlineOrText)
-    ) {
+
+    if (single && isMergeable(single, true)) {
       const openBlock =
         (openStart > 0 || openEnd > 0) &&
-        (!isEmptyParagraph || (single.listType && originalCount === 1)) &&
+        (!isEmptyPara || (single.listType && originalCount === 1)) &&
         !schema.isObject(single.type);
-      const plainParagraph =
+      const plainPara =
         (single.type === 'paragraph' || single.type === 'p') &&
-        !Object.entries(single).some(
-          ([k, v]) =>
-            k !== 'type' && k !== 'children' && k !== 'id' && v !== undefined
+        Object.keys(single).every(
+          (k) =>
+            k === 'type' ||
+            k === 'children' ||
+            k === 'id' ||
+            single[k] === undefined
         ) &&
         isElementNode(curBlock) &&
-        !isEmptyTextBlock &&
+        !isEmptyBlock &&
         curBlock.children.every(isInlineOrText);
-      if (openBlock || plainParagraph) {
+      if (openBlock || plainPara) {
         insertInlineSliceAtPoint(draft, pt, single.children, root);
         return true;
       }
@@ -479,142 +477,102 @@ export const sliceReplace = (
       proposing &&
       single?.type === 'paragraph' &&
       single.children.every(isTextNode) &&
-      !isEmptyParagraph &&
+      !isEmptyPara &&
       isElementNode(curBlock) &&
       curBlock.type === 'paragraph'
     ) {
       const inlineNodes = single.children.filter(
         (c) => isTextNode(c) && c.text.length > 0
       );
-      if (inlineNodes.length > 0) {
-        const insertChildIdx = splitForInsertion(draft, pt, root);
-        tx.insertNodes(blockPath, insertChildIdx, inlineNodes, root);
-        const lastInsertedPath: Path = [
-          ...blockPath,
-          insertChildIdx + inlineNodes.length - 1,
-        ];
-        selectEdge(draft, lastInsertedPath, root);
+      if (inlineNodes.length) {
+        const idx = splitForInsertion(draft, pt, root);
+        tx.insertNodes(blockPath, idx, inlineNodes, root);
+        selectEdge(draft, [...blockPath, idx + inlineNodes.length - 1], root);
       }
       return true;
     }
 
-    const getListKind = (
-      el: ElementNode
-    ): 'bulleted' | 'numbered' | 'task' | null => {
-      if (
-        el.listType === 'bulleted' ||
-        el.listType === 'numbered' ||
-        el.listType === 'task'
-      ) {
-        return el.listType;
-      }
-      const raw = nonEmptyString(el.listStyleType)?.toLowerCase();
-      if (!raw) return null;
-      if (raw === 'todo' || raw === 'task') return 'task';
-      return raw === 'disc' ||
-        raw === 'circle' ||
-        raw === 'square' ||
-        raw === 'bulleted'
-        ? 'bulleted'
-        : 'numbered';
-    };
-    const getListDepth = (el: Descendant): number =>
-      isNumber(el.indent) && el.indent >= 1 ? Math.floor(el.indent) : 1;
-    const rebaseListSliceNodes = (
+    const rootPrefixLen =
+      !parentPath.length && (!root || root === 'main')
+        ? (schema.rootConstraint?.prefix.length ?? 0)
+        : 0;
+    const inPrefix = rootPrefixLen > 0 && blockIdx < rootPrefixLen;
+
+    const rebaseList = (
       sliceNodes: readonly Descendant[],
       target: Descendant | null | undefined,
       outside = false
     ): readonly Descendant[] => {
-      const hasTopLevelList = sliceNodes.some(
-        (n) => isElementNode(n) && getListKind(n) !== null
-      );
-      if (!hasTopLevelList) return sliceNodes;
+      if (!sliceNodes.some((n) => isElementNode(n) && getListKind(n))) {
+        return sliceNodes;
+      }
       const head = sliceNodes[0];
-      const previous =
-        !outside && blockIdx > 0 && isEmptyTextBlock
+      const prev =
+        !outside && blockIdx > 0 && isEmptyBlock
           ? getNode(draft, [...parentPath, blockIdx - 1], root)
           : null;
-      const candidate =
-        isElementNode(target) && getListKind(target) ? target : previous;
+      const cand = isElementNode(target) && getListKind(target) ? target : prev;
+      const headKind = isElementNode(head) ? getListKind(head) : null;
       const targetEl =
-        candidate &&
-        isElementNode(candidate) &&
+        isElementNode(cand) &&
         isElementNode(head) &&
-        getListKind(candidate) === getListKind(head) &&
-        getListKind(head) &&
-        (candidate.type !== 'heading' || head.type === 'heading') &&
-        !inRequiredPrefix
-          ? candidate
+        headKind &&
+        getListKind(cand) === headKind &&
+        (cand.type !== 'heading' || head.type === 'heading') &&
+        !inPrefix
+          ? cand
           : null;
       const targetKind = targetEl ? getListKind(targetEl) : null;
-      const landingDepth = targetEl ? getListDepth(targetEl) : 1;
-      const ancestors: Array<{
-        readonly landed: number;
-        readonly source: number;
-      }> = [];
-      let firstListSourceId: string | null | undefined;
-      const remappedListIds = new Map<string, string>();
-      const getRemappedListId = (srcKey: string): string => {
-        let minted = remappedListIds.get(srcKey);
-        if (!minted) {
-          minted = `list_${allocateElementId()}`;
-          remappedListIds.set(srcKey, minted);
-        }
-        return minted;
-      };
+      const landDepth = targetEl ? getListDepth(targetEl) : 1;
+      const ancs: Array<readonly [number, number]> = [];
+      let firstId: string | null | undefined;
+      const remapped = new Map<string, string>();
       return sliceNodes.map((n) => {
         const kind = isElementNode(n) ? getListKind(n) : null;
-        if (kind === null) {
-          ancestors.length = 0;
+        if (!kind) {
+          ancs.length = 0;
           return n;
         }
-        const source = getListDepth(n);
-        while (ancestors.length > 0) {
-          const top = ancestors.at(-1);
-          if (!top || top.source < source) break;
-          ancestors.pop();
-        }
-        const parent = ancestors.at(-1);
-        const landed = parent
-          ? parent.landed + source - parent.source
-          : landingDepth;
-        ancestors.push({ landed, source });
-        const sourceId = nonEmptyString(n.listId) ?? null;
-        const isJoinedHead = firstListSourceId === undefined;
-        if (isJoinedHead) firstListSourceId = sourceId;
+        const src = getListDepth(n);
+        while ((ancs.at(-1)?.[1] ?? -1) >= src) ancs.pop();
+        const anc = ancs.at(-1);
+        const landed = anc ? anc[0] + src - anc[1] : landDepth;
+        ancs.push([landed, src]);
+        const srcId = nonEmptyString(n.listId) ?? null;
+        const joinedHead = firstId === undefined;
+        if (joinedHead) firstId = srcId;
         const next: Record<string, unknown> = { ...n, indent: landed };
-        if (targetEl && sourceId === firstListSourceId) {
-          const syncProp = (key: string, value: unknown) => {
-            if (value !== undefined) next[key] = value;
-            else delete next[key];
-          };
-          syncProp('listId', nonEmptyString(targetEl.listId) ?? undefined);
-          syncProp('listLevels', targetEl.listLevels);
-          if (landed === landingDepth && kind === targetKind) {
-            syncProp('listStyle', targetEl.listStyle);
+        if (targetEl && srcId === firstId) {
+          syncProp(next, { listId: nonEmptyString(targetEl.listId) }, 'listId');
+          syncProp(next, targetEl, 'listLevels');
+          if (landed === landDepth && kind === targetKind) {
+            syncProp(next, targetEl, 'listStyle');
           }
-          if (isJoinedHead && targetEl === target && isEmptyTextBlock) {
+          if (joinedHead && targetEl === target && isEmptyBlock) {
             for (const k of ['listRestart', 'listStart'] as const) {
               if (targetEl[k] !== undefined) next[k] = targetEl[k];
             }
           }
         } else {
-          next.listId = getRemappedListId(sourceId ?? `__anon_${kind}`);
-          const delta = landed - source;
-          if (delta && n.listLevels && typeof n.listLevels === 'object') {
+          const sk = srcId ?? `__anon_${kind}`;
+          const minted = remapped.get(sk) ?? `list_${allocateElementId()}`;
+          remapped.set(sk, minted);
+          next.listId = minted;
+          const delta = landed - src;
+          if (delta && isObj(n.listLevels)) {
             const levels: Record<string, unknown> = {};
-            for (const [key, rule] of Object.entries(n.listLevels)) {
-              const depth = Number(key) + delta;
-              if (depth > 0) {
-                levels[depth] = isNumber(rule?.restartAfter)
-                  ? {
-                      ...rule,
-                      restartAfter:
-                        rule.restartAfter === 0
-                          ? 0
-                          : Math.max(0, rule.restartAfter + delta),
-                    }
-                  : rule;
+            for (const [k, rule] of Object.entries(n.listLevels)) {
+              const d = Number(k) + delta;
+              if (d > 0) {
+                levels[d] =
+                  isObj(rule) && isNumber(rule.restartAfter)
+                    ? {
+                        ...rule,
+                        restartAfter: rule.restartAfter
+                          ? Math.max(0, rule.restartAfter + delta)
+                          : 0,
+                      }
+                    : rule;
               }
             }
             next.listLevels = levels;
@@ -624,20 +582,14 @@ export const sliceReplace = (
       });
     };
 
-    const rootPrefixLen =
-      parentPath.length === 0 && (!root || root === 'main')
-        ? (schema.rootConstraint?.prefix.length ?? 0)
-        : 0;
-    const inRequiredPrefix = rootPrefixLen > 0 && blockIdx < rootPrefixLen;
-
     if (
-      isEmptyTextBlock &&
+      isEmptyBlock &&
       openStart &&
       nodes.length === 1 &&
       originalCount > 1 &&
-      isElementNode(nodes[0]) &&
-      !schema.isObject(nodes[0].type) &&
-      !collectNodeText(nodes[0])
+      isElementNode(first) &&
+      !schema.isObject(first.type) &&
+      !collectNodeText(first)
     ) {
       return false;
     }
@@ -645,16 +597,15 @@ export const sliceReplace = (
       ? getNode(draft, parentPath, root)
       : undefined;
     if (
-      isEmptyTextBlock &&
-      parent &&
+      isEmptyBlock &&
       isElementNode(parent) &&
-      isElementNode(nodes[0]) &&
-      getListKind(nodes[0]) &&
+      isElementNode(first) &&
+      getListKind(first) &&
       !schema.canPlace(nodes, { parent, replace: true })
     ) {
       const at = (parentPath.at(-1) ?? 0) + 1;
       const outer = parentPath.slice(0, -1);
-      const landed = rebaseListSliceNodes(nodes, null, true);
+      const landed = rebaseList(nodes, null, true);
       if (
         !outer.length &&
         landed.some(
@@ -667,219 +618,191 @@ export const sliceReplace = (
       selectEdge(draft, [...outer, at + landed.length - 1], root);
       return true;
     }
-    const rebasedNodes = [...rebaseListSliceNodes(nodes, curBlock)];
-    const head = rebasedNodes[0];
-    const listHead = isElementNode(head) && !!getListKind(head);
+
+    const rebased = [...rebaseList(nodes, curBlock)];
+    const head = rebased[0];
+    const listHead = isElementNode(head) && Boolean(getListKind(head));
     const keepTarget =
-      isEmptyTextBlock &&
+      isEmptyBlock &&
       isElementNode(curBlock) &&
       isElementNode(head) &&
       openStart > 0 &&
       head.children.every(isInlineOrText) &&
-      (inRequiredPrefix ||
+      (inPrefix ||
         (!parentPath.length && !schema.allowsElementType('root', head.type)) ||
         !listHead ||
-        (!!head.childRoots && !slice.roots));
-    if (keepTarget) {
-      rebasedNodes[0] = { ...curBlock, children: head.children };
-    } else if (
+        (Boolean(head.childRoots) && !slice.roots));
+    if (keepTarget) rebased[0] = { ...curBlock, children: head.children };
+    else if (
       listHead &&
-      isEmptyTextBlock &&
+      isEmptyBlock &&
       isElementNode(curBlock) &&
       !head.id &&
       curBlock.id
     ) {
-      rebasedNodes[0] = {
+      rebased[0] = {
         ...head,
         id: curBlock.id,
         ...(curBlock.textAlign ? { textAlign: curBlock.textAlign } : {}),
       };
     }
-    const violatesRootConstraints = (netDelta: number) =>
-      parentPath.length === 0 &&
-      (root === undefined || root === 'main') &&
-      (rebasedNodes.some(
+
+    const violatesRoot = (delta: number) =>
+      !parentPath.length &&
+      (!root || root === 'main') &&
+      (rebased.some(
         (n) => isElementNode(n) && !schema.allowsElementType('root', n.type)
       ) ||
         (isNumber(schema.rootMax) &&
-          getRootChildren(draft, root).length + netDelta > schema.rootMax));
+          getRootChildren(draft, root).length + delta > schema.rootMax));
+
+    const startsNonText =
+      isElementNode(first) &&
+      !schema.isInline(first.type) &&
+      (schema.isVoid(first.type) ||
+        schema.isObject(first.type) ||
+        first.type === 'image' ||
+        first.type === 'img' ||
+        !first.children.every(isInlineOrText));
 
     if (
-      (keepTarget || !inRequiredPrefix) &&
-      (isEmptyParagraph ||
-        (isEmptyTextBlock &&
-          (startsWithNonTextBlock || listHead || keepTarget)))
+      (keepTarget || !inPrefix) &&
+      (isEmptyPara ||
+        (isEmptyBlock && (startsNonText || listHead || keepTarget)))
     ) {
-      if (violatesRootConstraints(rebasedNodes.length - 1)) return false;
-      nodesReplace(tx, rebasedNodes, { at: blockPath, root });
-      selectEdge(
-        draft,
-        [...parentPath, blockIdx + rebasedNodes.length - 1],
-        root
-      );
+      if (violatesRoot(rebased.length - 1)) return false;
+      nodesReplace(tx, rebased, { at: blockPath, root });
+      selectEdge(draft, [...parentPath, blockIdx + rebased.length - 1], root);
       return true;
     }
 
-    const isMergeableTextBlock = (
-      n: Descendant | null | undefined
-    ): n is ElementNode =>
-      Boolean(
-        n &&
-        isElementNode(n) &&
-        !schema.isVoid(n.type) &&
-        !schema.isObject(n.type) &&
-        !schema.isInline(n.type) &&
-        n.children.length > 0 &&
-        n.children.every(isInlineOrText)
-      );
-
     if (
-      !inRequiredPrefix &&
-      isMergeableTextBlock(curBlock) &&
-      (rebasedNodes.length > 1 || !isMergeableTextBlock(rebasedNodes[0]))
+      !inPrefix &&
+      isMergeable(curBlock) &&
+      (rebased.length > 1 || !isMergeable(rebased[0]))
     ) {
       const atEdge = (edge: Point | null) =>
-        !!edge && !isRangeExpanded(pt, edge);
+        Boolean(edge && !isRangeExpanded(pt, edge));
       const atStart = atEdge(pointsStart(tx, blockPath, root));
       const atEnd = atEdge(pointsEnd(tx, blockPath, root));
       const split = !atStart && !atEnd;
-      const firstNode = rebasedNodes[0];
-      const last = rebasedNodes.at(-1);
-      const multiple = rebasedNodes.length > 1;
-      const mergeLast =
-        multiple && (atStart || split) && isMergeableTextBlock(last);
+      const last = rebased.at(-1);
+      const multi = rebased.length > 1;
+      const mergeLast = multi && (atStart || split) && isMergeable(last);
       const mergeFirst =
-        multiple &&
+        multi &&
         (split || (atEnd && !mergeLast)) &&
-        isMergeableTextBlock(firstNode) &&
+        isMergeable(head) &&
         (split ||
           openStart ||
           !isElementNode(last) ||
           !schema.getElementSlicePolicy?.(last.type)?.endMatter);
-      if (mergeFirst || mergeLast || (split && !multiple)) {
-        const middle = multiple
-          ? rebasedNodes.slice(mergeFirst ? 1 : 0, mergeLast ? -1 : undefined)
-          : rebasedNodes;
-        if (violatesRootConstraints(middle.length + (split ? 1 : 0))) {
-          return false;
-        }
-        if (split) {
-          tx.splitNode(pt.path, pt.offset, undefined, root);
-        }
+      if (mergeFirst || mergeLast || (split && !multi)) {
+        const middle = multi
+          ? rebased.slice(mergeFirst ? 1 : 0, mergeLast ? -1 : undefined)
+          : rebased;
+        if (violatesRoot(middle.length + (split ? 1 : 0))) return false;
+        if (split) tx.splitNode(pt.path, pt.offset, undefined, root);
         if (mergeFirst) {
           const end = split ? pointsEnd(tx, blockPath, root) : pt;
           if (end) {
-            insertInlineSliceAtPoint(draft, end, firstNode.children, root);
+            insertInlineSliceAtPoint(draft, end, head.children, root);
           }
         }
         const index = blockIdx + (split || mergeFirst ? 1 : 0);
-        if (middle.length) {
-          tx.insertNodes(parentPath, index, middle, root);
-        }
+        if (middle.length) tx.insertNodes(parentPath, index, middle, root);
         const right = index + middle.length;
         if (mergeLast) {
           const start = pointsStart(tx, [...parentPath, right], root);
           if (start) {
             insertInlineSliceAtPoint(draft, start, last.children, root);
           }
-        } else {
-          selectEdge(draft, [...parentPath, right - 1], root);
-        }
+        } else selectEdge(draft, [...parentPath, right - 1], root);
         return true;
       }
     }
 
-    if (violatesRootConstraints(rebasedNodes.length)) return false;
-    const insertIdx = inRequiredPrefix
+    if (violatesRoot(rebased.length)) return false;
+    const insertIdx = inPrefix
       ? Math.max(blockIdx + 1, rootPrefixLen)
       : pt.offset === 0 &&
           pt.path.at(-1) === 0 &&
-          !isEmptyTextBlock &&
+          !isEmptyBlock &&
           !openStart &&
           !openEnd
         ? blockIdx
         : blockIdx + 1;
-    tx.insertNodes(parentPath, insertIdx, rebasedNodes, root);
-    selectEdge(
-      draft,
-      [...parentPath, insertIdx + rebasedNodes.length - 1],
-      root
-    );
+    tx.insertNodes(parentPath, insertIdx, rebased, root);
+    selectEdge(draft, [...parentPath, insertIdx + rebased.length - 1], root);
     return true;
   }
 
   if (targetSel?.kind === 'grid') {
-    const gridCellPaths = gridPaths(targetSel);
-    if (gridCellPaths.length > 0) {
-      const normalizeCellBlocks = (
-        cellType: string,
-        rawList: readonly Descendant[]
-      ): Descendant[] => {
-        const defaultChild = createDefaultChildForElement(draft, cellType);
-        const defaultBlockType = isElementNode(defaultChild)
-          ? defaultChild.type
+    const cellPaths = gridPaths(targetSel);
+    if (cellPaths.length) {
+      for (const cellPath of cellPaths) {
+        const cell = getNode(draft, cellPath, selRoot);
+        if (!isElementNode(cell)) continue;
+        const defChild = createDefaultChildForElement(draft, cell.type);
+        const defType = isElementNode(defChild)
+          ? defChild.type
           : getDefaultBlockType(draft);
-        const cellBlocks: Descendant[] = [];
-        let inlineBuf: Descendant[] = [];
-        const flushInline = () => {
-          if (inlineBuf.length === 0) return;
-          cellBlocks.push({
-            children: coalesceAdjacentLeaves(inlineBuf),
-            type: defaultBlockType,
-          });
-          inlineBuf = [];
+        const blocks: Descendant[] = [];
+        let buf: Descendant[] = [];
+        const flush = () => {
+          if (buf.length) {
+            blocks.push({
+              children: coalesceAdjacentLeaves(buf),
+              type: defType,
+            });
+            buf = [];
+          }
         };
         const visit = (list: readonly Descendant[]) => {
           for (const item of list) {
             if (isInlineOrText(item)) {
-              inlineBuf.push(item);
+              buf.push(item);
               continue;
             }
-            flushInline();
+            flush();
             if (!isElementNode(item)) continue;
-            if (schema.allowsElementType(cellType, item.type)) {
-              cellBlocks.push(item);
+            if (schema.allowsElementType(cell.type, item.type)) {
+              blocks.push(item);
             } else {
               visit(item.children);
-              flushInline();
+              flush();
             }
           }
         };
-        visit(rawList);
-        flushInline();
-        return cellBlocks.length > 0 ? cellBlocks : [defaultChild];
-      };
-      for (const cellPath of gridCellPaths) {
-        const cellNode = getNode(draft, cellPath, selRoot);
-        if (!isElementNode(cellNode)) continue;
-        const cellBlocks = normalizeCellBlocks(
-          cellNode.type,
-          cloneValue(nodes)
+        visit(cloneValue(nodes));
+        flush();
+        if (cell.children.length) {
+          tx.removeNodes(cellPath, 0, cell.children.length, selRoot);
+        }
+        tx.insertNodes(
+          cellPath,
+          0,
+          blocks.length ? blocks : [defChild],
+          selRoot
         );
-        tx.removeNodes(cellPath, 0, cellNode.children.length, selRoot);
-        tx.insertNodes(cellPath, 0, cellBlocks, selRoot);
       }
       return true;
     }
   }
 
-  if (targetSel?.kind === 'node' && targetSel.paths.length > 0) {
+  if (targetSel?.kind === 'node' && targetSel.paths.length) {
     const deduped = dedupeNodeSelectionPaths(targetSel.paths);
-    if (deduped.length === 0) return false;
+    if (!deduped.length) return false;
     const firstPath = deduped[0];
     const parentPath = firstPath.slice(0, -1);
     const insertIdx = firstPath.at(-1) ?? 0;
-    const destination = getNode(draft, firstPath, selRoot);
+    const dest = getNode(draft, firstPath, selRoot);
     const first = nodes[0];
     let inserted: readonly Descendant[] = nodes;
-    if (isElementNode(destination) && isElementNode(first) && first.listType) {
-      if (
-        slice.openStart &&
-        nodes.length === 1 &&
-        !collectNodeText(destination)
-      ) {
-        inserted = [{ ...destination, children: first.children }];
-      } else if (destination.listType === first.listType) {
+    if (isElementNode(dest) && isElementNode(first) && first.listType) {
+      if (slice.openStart && nodes.length === 1 && !collectNodeText(dest)) {
+        inserted = [{ ...dest, children: first.children }];
+      } else if (dest.listType === first.listType) {
         const join = (n: Descendant): Descendant => {
           if (!isElementNode(n)) return n;
           const out: ElementNode & { listId?: unknown } = {
@@ -887,8 +810,7 @@ export const sliceReplace = (
             children: n.children.map(join),
           };
           if (n.listType && n.listId === first.listId) {
-            if (destination.listId === undefined) delete out.listId;
-            else out.listId = destination.listId;
+            syncProp(out, dest, 'listId');
           }
           return out;
         };
@@ -907,13 +829,13 @@ export const sliceReplace = (
     if (isElementNode(parentNode) && !allows(parentNode.type)) {
       if (
         deduped.length !== 1 ||
-        !isElementNode(destination) ||
-        schema.isVoid(destination.type) ||
-        !allows(destination.type)
+        !isElementNode(dest) ||
+        schema.isVoid(dest.type) ||
+        !allows(dest.type)
       ) {
         return canInsertNodesAt(draft, parentPath, inserted, selRoot);
       }
-      tx.removeNodes(firstPath, 0, destination.children.length, selRoot);
+      tx.removeNodes(firstPath, 0, dest.children.length, selRoot);
       targetPath = firstPath;
       at = 0;
     } else {

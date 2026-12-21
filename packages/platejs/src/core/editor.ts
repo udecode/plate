@@ -1,32 +1,18 @@
 import type { AnchorHandle, RangeAnchorHandle } from './anchors';
-import {
-  hasSameLeafMarks,
-  getOwn,
-  cloneValue,
-  isSafeObjectKey,
-  pathStartsWith,
-  sameValue,
-} from './clone';
-import {
-  commandBuilder,
-  commandCancelled,
-  runCommandBuild,
-} from './command-middleware';
+import { hasSameLeafMarks, isSafeObjectKey, pathStartsWith } from './clone';
 import {
   applyDocumentPropertyDefaults,
   attachMetadataAlias,
   AUTHORED_CAPABILITY_ID,
-  collectChangedNodeKeys,
   DESTROYED_READ_VIEW,
   EDITOR_INTERNALS,
   type EditorInternalControls,
   type EditorSurfaceRuntime,
+  findElement,
   getBranchSourceMeta,
   isInternalReadOnlyBypassActive,
   isMeaningfulDocStep,
   localAnnotationChecks,
-  findElement,
-  findRootOwner,
   mapInitialTrees,
   normalizeInitialMetadata,
   projectSessionReadView,
@@ -38,9 +24,9 @@ import {
 } from './commit-pipeline';
 import { decodePluginTransferFormats } from './editor-api';
 import {
-  BUILTIN_EDITOR_COMMANDS,
-  createPluginRuntime,
+  createKernelPluginRuntime,
   EDITOR_PLUGIN_RUNTIMES,
+  type PluginRuntime,
   resolveCommandName,
 } from './editor-plugins';
 import type {
@@ -49,36 +35,24 @@ import type {
   EditorApi,
   EditorKeyHelper,
   EditorRead,
+  EditorRuntimeMeta,
   EditorUpdateHelper,
   PluginInstanceAccess,
   RootScope,
 } from './editor-types';
-import type { elementIdServices, ElementIdDraft } from './element-ids';
+import type { ElementIdDraft, elementIdServices } from './element-ids';
 import { afterInputCommit, inputSteps } from './input-rules';
 import { createKernelRead } from './kernel-read';
-import {
-  assertEnvelopeSchema,
-  validateSharedStateRecords,
-} from './persistence';
 import {
   refreshPluginProperties,
   withPluginProperties,
 } from './plugin-properties';
-import {
-  isString,
-  isFunction,
-  asObject,
-  asString,
-  getOrInit,
-  flattenPlugins,
-  isObj,
-} from './plugin-utils';
+import { flattenPlugins, getOrInit, isObj, isString } from './plugin-utils';
 import {
   type AnyPlugin,
   type AnyPluginHandle,
   type CompiledKit,
   createKit,
-  getPluginExtendFns,
   getPluginLineage,
   isConfiguredPlugin,
   type PluginHandle,
@@ -101,10 +75,9 @@ import {
   repairRootPrefix,
 } from './repair';
 import {
-  type CompiledSchema,
   assertValidRootKey,
+  type CompiledSchema,
   EditorSchemaValidationError,
-  type NodeSchema,
   type SchemaIdentity,
 } from './schema';
 import { mapElements } from './schema-content';
@@ -112,13 +85,16 @@ import {
   createDocumentSession,
   type DocumentSession,
   type InternalSession,
-  type StagedNodeTracker,
   isDocumentSession,
   sessionSteps,
+  type StagedNodeTracker,
 } from './session';
 import { normalizeMappedRoot } from './step-mapping';
 import { applyStep, getNodeAtDoc, mapPoint, mapSelection } from './steps';
-import { isTrustedRemoteActive } from './trusted-remote';
+import {
+  isTrustedInternalOriginActive,
+  isTrustedRemoteActive,
+} from './trusted-remote';
 import { createTransactionHandle, type Transaction } from './tx';
 import { gcOrphanedChildRoots } from './tx-operations';
 import type { TxDraft } from './tx-types';
@@ -132,7 +108,6 @@ import type {
   DocumentValue,
   ElementNode,
   HistoryReplayExtensions,
-  NodeKey,
   Path,
   Point,
   ReadView,
@@ -152,186 +127,41 @@ declare module './commit-pipeline' {
 
 export { decodePluginTransferFormats };
 export type * from './editor-types';
-
-const EMPTY_EFFECTS: readonly CommitEffect[] = Object.freeze([]);
-const EMPTY_STRING_LIST: readonly string[] = Object.freeze([]);
-const EMPTY_ROOT_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
-
-const HISTORY_POLICY_TAGS: Readonly<Record<string, string>> = {
-  isolate: 'history-isolate',
-  merge: 'history-merge',
-  'new-batch': 'history-push',
-  skip: 'history-skip',
-};
-const BYPASS_INTERCEPT_ORIGINS = new Set([
-  'authored:remap',
-  'authored:accept',
-  'authored:reject',
-  'sync:remote',
-  'history:undo',
-  'history:redo',
-  'read:invalidate',
-]);
-const HISTORY_POLICY_TAG_SET = new Set(Object.values(HISTORY_POLICY_TAGS));
-
 export { runNormalizedCommandMiddleware } from './command-middleware';
 
-const normalizeCommitRoot = (root?: string): string | null =>
-  !root || root === 'main' ? null : root;
+type AnyFn = (...args: any[]) => any;
+const isFn = (v: unknown): v is AnyFn => typeof v === 'function';
+const { freeze } = Object;
+const EMPTY_EFFECTS: readonly CommitEffect[] =
+  /*#__PURE__*/
+  freeze([]);
+const EMPTY_STRING_LIST: readonly string[] =
+  /*#__PURE__*/
+  freeze([]);
+const EMPTY_ROOT_SET: ReadonlySet<string> =
+  /*#__PURE__*/
+  freeze(new Set<string>());
 
-const stepMatchesRoot = (step: Step, targetRoot: string | null): boolean => {
-  if (step.kind === 'moveNode') {
-    return (
-      normalizeCommitRoot(step.fromRoot) === targetRoot ||
-      normalizeCommitRoot(step.toRoot) === targetRoot
-    );
-  }
-  if (step.kind !== undefined && ('path' in step || step.kind === 'rootOp')) {
-    return normalizeCommitRoot(step.root) === targetRoot;
-  }
-  return false;
-};
-
-type CommitChangesWithRoots = Commit['changes'] & {
-  readonly createRoots: ReadonlySet<string>;
-  readonly deleteRoots: ReadonlySet<string>;
-  readonly iterChangedRanges: (
-    visit: (
-      root: string | null,
-      fromA: number,
-      toA: number,
-      fromB: number,
-      toB: number
-    ) => void
-  ) => void;
-};
-
-const collectDirtyStateKeysFromSteps = (
-  steps: readonly Step[],
-  meta?: CommitMeta
-): readonly string[] => {
-  const keys = new Set<string>();
-  for (const step of steps) {
-    if (
-      step.kind === 'recordOp' &&
-      (step.collection === 'shared-state' || step.collection === 'v4.registers')
-    ) {
-      keys.add(step.id);
-    }
-  }
-  const extra = (meta as { readonly __dirtyStateKeys?: unknown } | undefined)
-    ?.__dirtyStateKeys;
-  if (Array.isArray(extra)) {
-    for (const k of extra) {
-      if (isString(k) && k.length > 0) keys.add(k);
-    }
-  }
-  return keys.size === 0 ? EMPTY_STRING_LIST : Object.freeze([...keys]);
-};
-
-interface CommitChangeFlags {
-  readonly changedNodeKeys?: readonly NodeKey[];
-  readonly hasFieldUpdates?: boolean;
-  readonly replaced?: boolean;
-  readonly storedMarksChanged?: boolean;
-}
-
-const buildRichCommitChanged = (
-  steps: readonly Step[],
-  dirtyStateKeys: readonly string[],
-  {
-    docChanged = false,
-    selectionChanged = false,
-    kitChanged,
-    sessionSwapped,
-  }: Partial<Commit>,
-  {
-    changedNodeKeys = [],
-    hasFieldUpdates,
-    replaced,
-    storedMarksChanged,
-  }: CommitChangeFlags = {}
-): CommitChangedSet => {
-  const nodeKeys = Object.freeze([...changedNodeKeys]);
-  const kinds = new Set<string>();
-  if (docChanged) kinds.add('document');
-  if (selectionChanged) kinds.add('selection');
-  if (storedMarksChanged) kinds.add('marks');
-  if (dirtyStateKeys.length > 0 || hasFieldUpdates) kinds.add('state');
-  if (kitChanged) kinds.add('configuration');
-  if (sessionSwapped || replaced) kinds.add('replace');
-
-  for (const step of steps) {
-    switch (step.kind ?? step.op) {
-      case 'spliceText':
-      case 'insert_text':
-      case 'delete_text': {
-        kinds.add('text');
-        break;
-      }
-      case 'rootOp':
-      case 'create_root':
-      case 'delete_root': {
-        kinds.add('structure');
-        kinds.add('root-order');
-        break;
-      }
-      case 'setLeafMarks':
-      case 'format_text': {
-        kinds.add('marks');
-        kinds.add('properties');
-        break;
-      }
-      case 'setProps':
-      case 'setMeta':
-      case 'set_props': {
-        kinds.add('properties');
-        break;
-      }
-      case 'recordOp':
-      case 'patch_record': {
-        kinds.add('records');
-        break;
-      }
-      case 'setSelection': {
-        break;
-      }
-      default: {
-        kinds.add('structure');
-      }
-    }
-  }
-  if (
-    docChanged ||
-    selectionChanged ||
-    storedMarksChanged ||
-    dirtyStateKeys.length > 0 ||
-    hasFieldUpdates ||
-    replaced
-  ) {
-    kinds.add('snapshot');
-  }
-
-  const has = (kind: string, root?: string): boolean => {
-    if (!kinds.has(kind)) return false;
-    if (root === undefined) return true;
-    const targetRoot = normalizeCommitRoot(root);
-    return steps.some((step) => stepMatchesRoot(step, targetRoot));
-  };
-
-  return {
-    document: docChanged,
-    has,
-    hasAny: (...ks: string[]) => ks.some((k) => kinds.has(k)),
-    nodeKeys: () => nodeKeys,
-    selection: selectionChanged,
-    anchors: () => [],
-  };
-};
 const noop = () => {};
-function fail(msg: string): never {
+const emptyPara = (): readonly Descendant[] => [
+  { children: [{ text: '' }], type: 'paragraph' },
+];
+const fail: (msg: string) => never = (msg) => {
   throw new Error(msg);
-}
+};
+const bestEffort = (fn: () => void) => {
+  try {
+    fn();
+  } catch {
+    // isolate rollback / cleanup errors
+  }
+};
+const assertSyncTx = <T>(value: T): T => {
+  if (value && isFn((value as { readonly then?: unknown }).then)) {
+    throw new TypeError('Transaction authors must be synchronous');
+  }
+  return value;
+};
 const arrChanged = (a: readonly unknown[], b: readonly unknown[]) =>
   a.length !== b.length || a.some((v, i) => b[i] !== v);
 const makeSub =
@@ -342,288 +172,158 @@ const makeSub =
       set.delete(fn);
     };
   };
-
-const pluginInput = (entry: CompiledKit['pluginsOrdered'][number]): AnyPlugin =>
-  entry.source ??
-  (Object.keys(entry.options).length
-    ? entry.handle.configure(entry.options)
-    : entry.handle);
-
+const pluginInput = (e: CompiledKit['pluginsOrdered'][number]): AnyPlugin =>
+  e.source ??
+  (Object.keys(e.options).length ? e.handle.configure(e.options) : e.handle);
 const isRefusedResult = (res: unknown): boolean =>
   res === false || (isObj(res) && (res.allow === false || res.ok === false));
+const normTags = (tags: unknown): readonly string[] =>
+  isString(tags) ? [tags] : Array.isArray(tags) ? tags : EMPTY_STRING_LIST;
 
 const runCollectingFirstError = <T>(
   items: Iterable<T>,
   invoke: (item: T) => void
 ): void => {
-  let firstError: unknown;
-  let hasError = false;
+  let first: unknown;
+  let failed = false;
   for (const item of items) {
     try {
       invoke(item);
     } catch (error) {
-      if (!hasError) {
-        hasError = true;
-        firstError = error;
+      if (!failed) {
+        failed = true;
+        first = error;
       }
     }
   }
-  if (hasError) throw firstError;
+  if (failed) throw first;
 };
 
-const NAMED_SCHEMA_ELEMENT_ALIASES: Readonly<
-  Record<string, readonly string[]>
-> = {
-  a: ['link'],
-  boardArrow: ['board_arrow'],
-  boardFrame: ['board_frame'],
-  boardGeo: ['board_geo'],
-  boardImage: ['board_image'],
-  boardNote: ['board_note'],
-  boardStroke: ['board_stroke'],
-  boardText: ['board_text'],
-  code_block: ['codeBlock'],
-  code_line: ['codeLine', 'codeBlock'],
-  codeLine: ['code_line', 'codeBlock'],
-  columnGroup: ['column_group'],
-  column_group: ['columnGroup'],
-  documentTab: ['document_tab'],
-  document_tab: ['documentTab'],
-  footnoteDefinition: ['footnote_definition'],
-  footnoteReference: ['footnote'],
-  h1: ['heading'],
-  h2: ['heading'],
-  h3: ['heading'],
-  h4: ['heading'],
-  h5: ['heading'],
-  h6: ['heading'],
-  hr: ['horizontalRule'],
-  image: ['img'],
-  img: ['image'],
-  inlineEquation: ['inline_equation'],
-  inline_equation: ['inlineEquation'],
-  mediaEmbed: ['media_embed'],
-  media_embed: ['mediaEmbed'],
-  p: ['paragraph'],
-  tableCell: ['td', 'th'],
-  tableHeaderCell: ['th', 'td'],
-  tableRow: ['tr'],
-  td: ['tableCell'],
-  th: ['tableHeaderCell', 'tableCell', 'td'],
-  tr: ['tableRow'],
-};
-
-function persistedEnvelope(initial: unknown) {
-  if (
-    !isObj(initial) ||
-    Array.isArray(initial) ||
-    isDocumentSession(initial) ||
-    Array.isArray(initial.children) ||
-    !isObj(initial.document)
-  ) {
-    return undefined;
-  }
-  return initial;
+interface CommitChangeFlags {
+  readonly afterValue?: DocumentValue;
+  readonly hasFieldUpdates?: boolean;
+  readonly replaced?: boolean;
+  readonly session?: InternalSession;
+  readonly storedMarksChanged?: boolean;
 }
 
-function normalizeInlineBoundariesInElement(
-  node: ElementNode,
-  schema: CompiledSchema
-): ElementNode {
-  if (schema.isVoid(node.type) || node.children.length === 0) return node;
-  const { children } = node;
-  let normalized: Descendant[] | undefined;
-  let lastInline = false;
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-    if (!child) {
-      normalized ??= children.slice(0, i);
-      continue;
-    }
-    const prev = normalized ? normalized.at(-1) : children[i - 1];
-    const element = isElementNode(child);
-    lastInline = element && schema.isInline(child.type);
-    if (element) {
-      if (lastInline && !isTextNode(prev)) {
-        (normalized ??= children.slice(0, i)).push({ text: '' });
-      }
-      const next = normalizeInlineBoundariesInElement(child, schema);
-      if (next !== child) normalized ??= children.slice(0, i);
-      normalized?.push(next);
-    } else if (
-      isTextNode(child) &&
-      isTextNode(prev) &&
-      hasSameLeafMarks(prev, child)
-    ) {
-      normalized ??= children.slice(0, i);
-      normalized[normalized.length - 1] = {
-        ...prev,
-        text: prev.text + child.text,
-      };
-    } else {
-      normalized?.push(child);
-    }
-  }
-  if (lastInline) (normalized ??= children.slice()).push({ text: '' });
-  return normalized ? { ...node, children: normalized } : node;
-}
-
-function normalizeDocumentInlineBoundaries(
-  input: DocumentValue | InternalSession | readonly Descendant[],
-  schema: CompiledSchema
-): DocumentValue | InternalSession | readonly Descendant[] {
-  if (isDocumentSession(input)) return input;
-  for (const def of schema.nodes.values()) {
-    if (def.inline === true) {
-      return mapInitialTrees(
-        input,
-        (nodes) =>
-          mapElements(nodes, (node) =>
-            normalizeInlineBoundariesInElement(node, schema)
-          ),
-        true
-      );
-    }
-  }
-  return input;
-}
-
-function ensureDeclaredChildRoots(
-  input: DocumentValue | InternalSession | readonly Descendant[],
-  schema: CompiledSchema
-): DocumentValue | InternalSession | readonly Descendant[] {
-  if (isDocumentSession(input)) return input;
-  if (![...schema.nodes.values()].some((def) => def.contentRoots)) return input;
-  const baseDoc: DocumentValue = Array.isArray(input)
-    ? { children: input as readonly Descendant[] }
-    : input && typeof input === 'object' && 'children' in input
-      ? input
-      : { children: [{ children: [{ text: '' }], type: 'paragraph' }] };
-  const missingRoots: Record<string, readonly Descendant[]> = {};
-  const existingRoots = baseDoc.roots ?? {};
-  const scanNodes = (nodes: readonly Descendant[]) =>
-    findElement(nodes, (node) => {
-      if (!isObj(node.childRoots)) return null;
-      const declared = schema.getElementContentRoots(node.type);
-      for (const [slot, key] of Object.entries(node.childRoots)) {
-        if (
-          isString(key) &&
-          isSafeObjectKey(key) &&
-          Object.hasOwn(declared, slot) &&
-          !Object.hasOwn(existingRoots, key) &&
-          !Object.hasOwn(missingRoots, key)
-        ) {
-          missingRoots[key] = [{ children: [{ text: '' }], type: 'paragraph' }];
-        }
-      }
-      return null;
-    });
-  scanNodes(baseDoc.children);
-  for (const nodes of Object.values(existingRoots)) scanNodes(nodes);
-  if (Object.keys(missingRoots).length === 0) return input;
-  return {
-    ...baseDoc,
-    roots: {
-      ...existingRoots,
-      ...missingRoots,
-    },
-  };
-}
-
-function collectDeclaredRecordSets(
-  kit: CompiledKit,
-  explicitSchemaConfig?: unknown
-): {
-  readonly exact: Set<string>;
-  readonly prefixes: string[];
-} {
-  const exact = new Set<string>();
-  const prefixes: string[] = [];
-
-  for (const raw of [kit.schemaConfig, explicitSchemaConfig]) {
-    const records = asObject(raw)?.records;
-    if (isObj(records) && !Array.isArray(records)) {
-      for (const key of Object.keys(records)) exact.add(key);
-    }
-  }
-  for (const [plugin, sets, prefix] of [
-    ['authored', ['suggestions'], 'authored-'],
-    [
-      'ink',
-      [
-        'ink-copies',
-        'ink-digitized',
-        'ink-marks',
-        'ink-rounds',
-        'ink-stroke-text',
-      ],
-      'ink:',
-    ],
-    [
-      'comments',
-      [
-        'comments',
-        'commentAnchors',
-        'comment-anchors',
-        'comment-messages',
-        'comment-threads',
-      ],
-    ],
-    ['board', [], 'board:'],
-    ['database', [], 'db:'],
-    ['pagination', ['shared-state']],
-    ['pageSettings', ['shared-state']],
-  ] as const) {
-    if (!kit.pluginsByKey.has(plugin)) continue;
-    for (const key of sets) exact.add(key);
-    if (prefix) prefixes.push(prefix);
-  }
-  return { exact, prefixes };
-}
-
-function validateInitialRecords(
+function normalizeInitialInput(
   input: DocumentValue | InternalSession | readonly Descendant[],
   kit: CompiledKit,
   explicitSchemaConfig?: unknown,
   unknownRecords?: 'omit' | 'reject'
 ): DocumentValue | InternalSession | readonly Descendant[] {
-  if (isDocumentSession(input) || Array.isArray(input)) return input;
-  const doc = input as DocumentValue;
-  const { records, roots } = doc;
-  if (isObj(roots)) {
-    for (const key of Object.keys(roots)) assertValidRootKey(key);
+  if (isDocumentSession(input)) return input;
+  let doc = normalizeInitialMetadata(input) as
+    | DocumentValue
+    | readonly Descendant[];
+  if (!Array.isArray(doc) && isObj(doc)) {
+    const { roots } = doc;
+    if (isObj(roots)) for (const k of Object.keys(roots)) assertValidRootKey(k);
+    const normalizeRecords = (
+      kit.surfaces.editor as
+        | {
+            readonly normalizeInitialRecords?: (
+              doc: DocumentValue,
+              kit: CompiledKit,
+              explicitSchemaConfig?: unknown,
+              unknownRecords?: 'omit' | 'reject'
+            ) => DocumentValue;
+          }
+        | undefined
+    )?.normalizeInitialRecords;
+    if (normalizeRecords && 'children' in doc) {
+      doc = normalizeRecords(
+        doc as DocumentValue,
+        kit,
+        explicitSchemaConfig,
+        unknownRecords
+      );
+    }
   }
-  validateSharedStateRecords(records);
-  if (!isObj(records)) return input;
-  const keys = Object.keys(records);
-  if (keys.length === 0) return input;
-
-  const declared = collectDeclaredRecordSets(kit, explicitSchemaConfig);
-  if (
-    !unknownRecords &&
-    declared.exact.size === 0 &&
-    declared.prefixes.length === 0
-  ) {
-    return input;
+  const { schema } = kit;
+  const schemaNodes = [...schema.nodes.values()];
+  if (schemaNodes.some((d) => d.contentRoots)) {
+    const baseDoc: DocumentValue = Array.isArray(doc)
+      ? { children: doc as readonly Descendant[] }
+      : isObj(doc) && 'children' in doc
+        ? (doc as DocumentValue)
+        : { children: emptyPara() };
+    const existingRoots = baseDoc.roots ?? {};
+    const missingRoots: Record<string, readonly Descendant[]> = {};
+    const scan = (nodes: readonly Descendant[]) =>
+      findElement(nodes, (node) => {
+        if (!isObj(node.childRoots)) return null;
+        const declared = schema.getElementContentRoots(node.type);
+        for (const [slot, key] of Object.entries(node.childRoots)) {
+          if (
+            isString(key) &&
+            isSafeObjectKey(key) &&
+            Object.hasOwn(declared, slot) &&
+            !Object.hasOwn(existingRoots, key) &&
+            !Object.hasOwn(missingRoots, key)
+          ) {
+            missingRoots[key] = emptyPara();
+          }
+        }
+        return null;
+      });
+    scan(baseDoc.children);
+    for (const nodes of Object.values(existingRoots)) scan(nodes);
+    if (Object.keys(missingRoots).length) {
+      doc = { ...baseDoc, roots: { ...existingRoots, ...missingRoots } };
+    }
   }
-  const invalid = keys.filter(
-    (name) =>
-      name !== 'shared-state' &&
-      name !== 'record-meta' &&
-      !declared.exact.has(name) &&
-      !declared.prefixes.some((prefix) => name.startsWith(prefix))
-  );
-  if (!invalid.length) return input;
-  if (unknownRecords !== 'omit') {
-    throw new Error(`Undeclared record set "${invalid[0]}" in editor schema.`);
+  doc = applyDocumentPropertyDefaults(doc, schema) as
+    | DocumentValue
+    | readonly Descendant[];
+  if (schemaNodes.some((d) => d.inline === true)) {
+    const normalizeInlineEl = (node: ElementNode): ElementNode => {
+      if (schema.isVoid(node.type) || !node.children.length) return node;
+      const { children } = node;
+      let out: Descendant[] | undefined;
+      let lastInline = false;
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (!child) {
+          out ??= children.slice(0, i);
+          continue;
+        }
+        const prev = out ? out.at(-1) : children[i - 1];
+        const el = isElementNode(child);
+        lastInline = el && schema.isInline(child.type);
+        if (el) {
+          if (lastInline && !isTextNode(prev)) {
+            (out ??= children.slice(0, i)).push({ text: '' });
+          }
+          const next = normalizeInlineEl(child);
+          if (next !== child) out ??= children.slice(0, i);
+          out?.push(next);
+        } else if (
+          isTextNode(child) &&
+          isTextNode(prev) &&
+          hasSameLeafMarks(prev, child)
+        ) {
+          const nextOut = out ?? children.slice(0, i);
+          out = nextOut;
+          nextOut[nextOut.length - 1] = {
+            ...prev,
+            text: prev.text + child.text,
+          };
+        } else {
+          out?.push(child);
+        }
+      }
+      if (lastInline) (out ??= children.slice()).push({ text: '' });
+      return out ? { ...node, children: out } : node;
+    };
+    doc = mapInitialTrees(
+      doc,
+      (nodes) => mapElements(nodes, normalizeInlineEl),
+      true
+    );
   }
-  if (invalid.length === keys.length) {
-    const { records: _dropped, ...rest } = doc;
-    return rest;
-  }
-  const kept = { ...records };
-  for (const name of invalid) delete kept[name];
-  return { ...doc, records: kept };
+  return doc;
 }
 
 /** Binding registered by `HistoryCoordinator.attach()` so `useEditorHistory()` tracks coordinator actions. */
@@ -641,11 +341,20 @@ interface CoordinatorState {
   detach?: () => void;
   readonly invalidate: () => void;
 }
-const HISTORY_COORDINATORS = new WeakMap<Editor, CoordinatorState>();
-const RECONFIGURE_PLUGINS = new WeakMap<
-  Editor,
-  (slotOrPlugin: unknown, next?: unknown) => void
->();
+const HISTORY_COORDINATORS =
+  /*#__PURE__*/
+  new WeakMap<Editor, CoordinatorState>();
+const RECONFIGURE_PLUGINS =
+  /*#__PURE__*/
+  new WeakMap<Editor, (slotOrPlugin: unknown, next?: unknown) => void>();
+
+const getInternals = (editor: Editor) => EDITOR_INTERNALS.get(editor);
+const getSelfOrParent = <T>(map: WeakMap<Editor, T>, editor: Editor) => {
+  const hit = map.get(editor);
+  if (hit !== undefined) return hit;
+  const parent = getInternals(editor)?.parentEditor;
+  return parent ? map.get(parent) : undefined;
+};
 
 /** Reconfigures a plugin compartment or plugin binding on an editor instance. */
 export function reconfigureEditorPlugins(
@@ -653,23 +362,14 @@ export function reconfigureEditorPlugins(
   slotOrPlugin: unknown,
   next?: unknown
 ): void {
-  const fn =
-    RECONFIGURE_PLUGINS.get(editor) ??
-    (() => {
-      const parent = EDITOR_INTERNALS.get(editor)?.parentEditor;
-      return parent ? RECONFIGURE_PLUGINS.get(parent) : undefined;
-    })();
-  fn?.(slotOrPlugin, next);
+  getSelfOrParent(RECONFIGURE_PLUGINS, editor)?.(slotOrPlugin, next);
 }
 
 /** Returns the active HistoryCoordinator binding for an editor (or its parent view editor), if any. */
 export function getEditorHistoryCoordinator(
   editor: Editor
 ): HistoryCoordinatorBinding | null {
-  const direct = HISTORY_COORDINATORS.get(editor)?.binding;
-  if (direct) return direct;
-  const parent = EDITOR_INTERNALS.get(editor)?.parentEditor;
-  return parent ? (HISTORY_COORDINATORS.get(parent)?.binding ?? null) : null;
+  return getSelfOrParent(HISTORY_COORDINATORS, editor)?.binding ?? null;
 }
 
 /** Creates an editor bound to a compiled kit and document session or value. */
@@ -681,7 +381,7 @@ export function createEditor(
   const explicitSchemaConfig = options?.schema ?? kit.explicitSchemaConfig;
   const resolvedSchemaConfig = options?.schema ?? kit.schemaConfig;
   let activeKit =
-    (options?.overrides && options.overrides.length > 0) ||
+    options?.overrides?.length ||
     (options?.schema !== undefined && options.schema !== kit.schemaConfig)
       ? createKit(
           [
@@ -692,28 +392,24 @@ export function createEditor(
         )
       : kit;
 
-  assertEnvelopeSchema(initial, activeKit.schema.identity());
-  const envelope = persistedEnvelope(initial);
+  const envelope =
+    isObj(initial) &&
+    !Array.isArray(initial) &&
+    !isDocumentSession(initial) &&
+    !Array.isArray(initial.children) &&
+    isObj(initial.document)
+      ? initial
+      : undefined;
   const persistedSelection = isObj(envelope?.selection)
     ? (envelope.selection as unknown as Selection)
     : null;
-  const rawNormalizedInitial = normalizeInitialMetadata(
+  const fitted = normalizeInitialInput(
     envelope && !Array.isArray(envelope.document)
       ? (envelope.document as DocumentValue)
-      : (initial as DocumentValue | InternalSession | readonly Descendant[])
-  );
-  const validatedInitial = validateInitialRecords(
-    rawNormalizedInitial,
+      : (initial as DocumentValue | InternalSession | readonly Descendant[]),
     activeKit,
     explicitSchemaConfig,
     options?.unknownRecords
-  );
-  const fitted = normalizeDocumentInlineBoundaries(
-    applyDocumentPropertyDefaults(
-      ensureDeclaredChildRoots(validatedInitial, activeKit.schema),
-      activeKit.schema
-    ),
-    activeKit.schema
   );
   const idService =
     activeKit.schema.unknown === 'reject' && !activeKit.schema.property?.('id')
@@ -741,17 +437,14 @@ export function createEditor(
   if (idService) {
     idIndexes.set(session, idService.createElementIdIndex(session.valueRef));
   }
-  const beginIds = (target: InternalSession, origin?: string) => {
-    if (!idService) return undefined;
-    const index = getOrInit(idIndexes, target, () =>
+  const beginIds = (target: InternalSession, origin?: string) =>
+    idService &&
+    getOrInit(idIndexes, target, () =>
       idService.createElementIdIndex(target.valueRef)
-    );
-    return index(origin?.startsWith('authored:') || origin === 'sync:remote');
-  };
+    )(origin?.startsWith('authored:') || origin === 'sync:remote');
   if (persistedSelection && session.selection === null) {
     session.selection = persistedSelection;
   }
-
   if (session.destroyed) fail(`Destroyed session "${session.id}"`);
 
   const listeners = new Set<(commit: Commit) => void>();
@@ -761,24 +454,21 @@ export function createEditor(
   };
   const viewStateListeners = new Set<() => void>();
   const notifyViewState = () => {
-    for (const listener of [...viewStateListeners]) listener();
+    for (const l of [...viewStateListeners]) l();
   };
   const optionOverrides = new Map<string, Record<string, unknown>>();
-  const mergeOptionOverride = (key: string, opts: unknown) => {
+  const mergeOptionOverride = (key: string, opts: unknown) =>
     optionOverrides.set(key, {
       ...optionOverrides.get(key),
       ...(opts as Record<string, unknown>),
     });
-  };
   for (const ov of options?.overrides ?? []) {
     mergeOptionOverride(ov.handle.key, ov.options);
   }
 
   const resolvedUserId = options?.userId || 'local';
   if (resolvedUserId.includes('\u0000')) {
-    throw new Error(
-      'createEditor({ userId }) cannot contain a NUL character, because authored changes store it as the author ID.'
-    );
+    fail('createEditor({ userId }) cannot contain a NUL character.');
   }
 
   let destroying = false;
@@ -792,6 +482,7 @@ export function createEditor(
   let activeDryUserTx: Transaction | null = null;
   let activeTxRunner: TxDraft | null = null;
   let activeUpdateTx: Transaction | null = null;
+  let lastAdmissionRefusal: unknown = undefined;
 
   const viewFlags: {
     focused: boolean;
@@ -842,6 +533,8 @@ export function createEditor(
   const getSession = () => session;
   const getEditor = () => editor;
   const getPort = <T>(token: PortToken<T>) => session.getPort(token);
+  const getActiveTx = () => activeUpdateTx ?? activeTxRunner?.txHandle ?? null;
+  const getLastRefusal = () => lastAdmissionRefusal;
   const isDryRun = () => dryRunDepth > 0;
   const isDestroyed = () => destroyed || session.destroyed;
   const isEditorReadOnlyNow = (ignoreHost?: unknown): boolean => {
@@ -870,99 +563,6 @@ export function createEditor(
     !isInternalReadOnlyBypassActive(targetSession) &&
     !isTrustedRemoteActive(targetSession);
 
-  const buildCommitChanges = (
-    docChanged: boolean,
-    steps: readonly Step[]
-  ): CommitChangesWithRoots => {
-    const createRoots = new Set<string>();
-    const deleteRoots = new Set<string>();
-    for (const step of steps) {
-      if (step.kind !== 'rootOp' && step.kind !== undefined) continue;
-      if (step.op === (step.kind ? 'create' : 'create_root')) {
-        if (!deleteRoots.delete(step.root)) createRoots.add(step.root);
-      } else if (
-        step.op === (step.kind ? 'delete' : 'delete_root') &&
-        !createRoots.delete(step.root)
-      ) {
-        deleteRoots.add(step.root);
-      }
-    }
-    const frozenCreateRoots: ReadonlySet<string> =
-      createRoots.size === 0 ? EMPTY_ROOT_SET : createRoots;
-    const frozenDeleteRoots: ReadonlySet<string> =
-      deleteRoots.size === 0 ? EMPTY_ROOT_SET : deleteRoots;
-    return {
-      createRoots: frozenCreateRoots,
-      deleteRoots: frozenDeleteRoots,
-      empty: !docChanged && createRoots.size === 0 && deleteRoots.size === 0,
-      iterChangedRanges: (visit) => {
-        for (const step of steps) {
-          switch (step.kind) {
-            case 'spliceText':
-            case 'spliceChildren': {
-              const index =
-                step.kind === 'spliceText' ? step.offset : step.index;
-              visit(
-                normalizeCommitRoot(step.root),
-                index,
-                index + step.removed.length,
-                index,
-                index + step.insert.length
-              );
-              break;
-            }
-            case 'setProps':
-            case 'setLeafMarks':
-            case 'splitNode':
-            case 'joinNodes': {
-              const join = step.kind === 'joinNodes';
-              const index = join
-                ? Math.max(0, (step.path[0] ?? 1) - 1)
-                : (step.path[0] ?? 0);
-              visit(
-                normalizeCommitRoot(step.root),
-                index,
-                index + (join ? 2 : 1),
-                index,
-                index + (step.kind === 'splitNode' ? 2 : 1)
-              );
-              break;
-            }
-            case 'moveNode': {
-              const fromIdx = step.from[0] ?? 0;
-              const toIdx = step.to[0] ?? 0;
-              visit(
-                normalizeCommitRoot(step.fromRoot),
-                fromIdx,
-                fromIdx + 1,
-                fromIdx,
-                fromIdx
-              );
-              visit(
-                normalizeCommitRoot(step.toRoot),
-                toIdx,
-                toIdx,
-                toIdx,
-                toIdx + 1
-              );
-              break;
-            }
-            default: {
-              break;
-            }
-          }
-        }
-      },
-      steps,
-      toJSON: () =>
-        Object.freeze({
-          empty: !docChanged,
-          steps: cloneValue(steps),
-          version: 4,
-        }),
-    };
-  };
-
   const makeCommit = (
     originOrMeta: string | CommitMeta,
     overrides: Partial<Commit>,
@@ -976,14 +576,54 @@ export function createEditor(
     const resolvedMeta = isString(originOrMeta)
       ? { origin: originOrMeta, save: false }
       : originOrMeta;
+    const richSurface = activeKit.surfaces.editor as
+      | {
+          readonly buildCommitSummary?: (
+            steps: readonly Step[],
+            dirtyStateKeys: readonly string[],
+            overrides: Partial<Commit>,
+            flags?: CommitChangeFlags
+          ) => {
+            readonly changed: CommitChangedSet;
+            readonly changes: Commit['changes'];
+          };
+          readonly collectDirtyStateKeys?: (
+            steps: readonly Step[],
+            meta?: CommitMeta
+          ) => readonly string[];
+        }
+      | undefined;
     const dirtyStateKeys =
       overrides.dirtyStateKeys ??
-      collectDirtyStateKeysFromSteps(steps, resolvedMeta);
+      richSurface?.collectDirtyStateKeys?.(steps, resolvedMeta) ??
+      EMPTY_STRING_LIST;
+    const richMeta = richSurface?.buildCommitSummary?.(
+      steps,
+      dirtyStateKeys,
+      overrides,
+      flags
+    );
     return {
       after: session.valueRef,
       before: session.valueRef,
-      changed: buildRichCommitChanged(steps, dirtyStateKeys, overrides, flags),
-      changes: buildCommitChanges(docChanged, steps),
+      changed: richMeta?.changed ?? {
+        anchors: () => [],
+        document: docChanged,
+        has: () => false,
+        hasAny: () => false,
+        nodeKeys: () => EMPTY_STRING_LIST,
+        selection: selectionChanged,
+      },
+      changes:
+        richMeta?.changes ??
+        ({
+          createRoots: EMPTY_ROOT_SET,
+          deleteRoots: EMPTY_ROOT_SET,
+          empty: !docChanged,
+          iterChangedRanges: noop,
+          steps,
+          toJSON: () => freeze({ empty: !docChanged, steps, version: 4 }),
+        } as Commit['changes']),
       dirtyStateKeys,
       docChanged,
       effects: EMPTY_EFFECTS,
@@ -1023,20 +663,16 @@ export function createEditor(
   const sessionHost: SessionHost & {
     readonly getSchemaIdentity: () => SchemaIdentity;
   } = {
-    steps: sessionSteps,
     applySteps: (steps, meta) =>
       meta?.origin === 'local-sync:hydrate'
         ? runWithInternalReadOnlyBypass(session, () => applySteps(steps, meta))
         : applySteps(steps, meta),
-    canMutate: () => !isWriteBlocked() && dryRunDepth === 0,
+    canMutate: () => !isWriteBlocked() && !dryRunDepth,
     emitEffectCommit: (payload) => {
       if (isDestroyed() || session.detached) return;
       const effectCommit = makeCommit(
         payload.meta ?? { origin: 'history:effect', save: false },
-        {
-          effects: payload.effects ?? EMPTY_EFFECTS,
-          tags: payload.tags ?? [],
-        }
+        { effects: payload.effects ?? EMPTY_EFFECTS, tags: payload.tags ?? [] }
       );
       lastCommitRef = effectCommit;
       deliverCommit(session, effectCommit, true);
@@ -1071,6 +707,7 @@ export function createEditor(
     reportError: (error) => {
       options?.lifecycleErrorSink?.(error);
     },
+    steps: sessionSteps,
     userId: resolvedUserId,
   };
 
@@ -1080,7 +717,7 @@ export function createEditor(
   const projectReadView = (
     rawValue: DocumentValue,
     skipCapIds?: ReadonlySet<symbol>
-  ): ReadView =>
+  ) =>
     projectSessionReadView(
       session,
       rawValue,
@@ -1092,7 +729,7 @@ export function createEditor(
   const getProjectedRead = (): ReadView => {
     if (isDestroyed()) return DESTROYED_READ_VIEW;
     if (
-      readCache !== null &&
+      readCache &&
       readCache.session === session &&
       readCache.version === session.version &&
       readCache.epoch === session.readEpoch &&
@@ -1117,49 +754,8 @@ export function createEditor(
 
   const abortCapabilities = (targetSession: InternalSession): void => {
     for (const inst of targetSession.capabilityInstances.values()) {
-      try {
-        inst.onAbort?.();
-      } catch {
-        // isolate abort failures
-      }
+      bestEffort(() => inst.onAbort?.());
     }
-  };
-
-  const deliverOneCommit = (
-    targetSession: InternalSession,
-    commit: Commit,
-    skipCapabilities = false
-  ): void => {
-    const callbacks: Array<(c: Commit) => void> = [];
-    if (!skipCapabilities) {
-      forEachCapHook(targetSession, activeKit.stages.commit.observe, (inst) => {
-        if (inst.onCommit) callbacks.push(inst.onCommit);
-      });
-      callbacks.push(...pluginRuntime.getCommitHandlers());
-    }
-    for (const event of ['nodeChange', 'textChange'] as const) {
-      const handlers = pluginRuntime.getChangeHandlers(event);
-      const subscribers = changeListeners[event];
-      if (!handlers.length && !subscribers.size) continue;
-      if (
-        event === 'nodeChange'
-          ? commit.changed.hasAny('structure', 'properties')
-          : commit.changed.has('text')
-      ) {
-        countWork('subscriber.visit', subscribers.size);
-        callbacks.push(...handlers, ...subscribers);
-      }
-    }
-    countWork('subscriber.visit', listeners.size);
-    callbacks.push(...listeners);
-    runCollectingFirstError(callbacks, (cb) => {
-      try {
-        cb(commit);
-      } catch (error) {
-        if (!options?.lifecycleErrorSink) throw error;
-        options.lifecycleErrorSink(error);
-      }
-    });
   };
 
   const deliverCommit = (
@@ -1170,74 +766,70 @@ export function createEditor(
     pendingDeliveries.push({ commit, skipCapabilities, targetSession });
     if (deliveringCommit) return;
     deliveringCommit = true;
+    const drain = function* () {
+      while (pendingDeliveries.length) {
+        if (destroyed) break;
+        const next = pendingDeliveries.shift();
+        if (next) yield next;
+      }
+    };
     try {
-      runCollectingFirstError(
-        (function* drainDeliveries() {
-          while (pendingDeliveries.length > 0) {
-            if (destroyed) break;
-            const next = pendingDeliveries.shift();
-            if (next) yield next;
-          }
-        })(),
-        (d) => {
-          deliverOneCommit(d.targetSession, d.commit, d.skipCapabilities);
-          if (!d.skipCapabilities && !destroyed) {
-            runCollectingFirstError(
-              pluginRuntime.getAfterPublishHandlers(),
-              (handler) => handler(d.commit)
-            );
+      runCollectingFirstError(drain(), (d) => {
+        const callbacks: Array<(c: Commit) => void> = [];
+        const derived = pluginRuntime.getDerived();
+        if (!d.skipCapabilities) {
+          forEachCapHook(
+            d.targetSession,
+            activeKit.stages.commit.observe,
+            (inst) => {
+              if (inst.onCommit) callbacks.push(inst.onCommit);
+            }
+          );
+          callbacks.push(...derived.commit);
+        }
+        for (const ev of ['nodeChange', 'textChange'] as const) {
+          const handlers = derived[ev];
+          const subs = changeListeners[ev];
+          if (
+            (handlers.length || subs.size) &&
+            (ev === 'nodeChange'
+              ? d.commit.changed.hasAny('structure', 'properties')
+              : d.commit.changed.has('text'))
+          ) {
+            countWork('subscriber.visit', subs.size);
+            callbacks.push(...handlers, ...subs);
           }
         }
-      );
+        countWork('subscriber.visit', listeners.size);
+        callbacks.push(...listeners);
+        runCollectingFirstError(callbacks, (cb) => {
+          try {
+            cb(d.commit);
+          } catch (error) {
+            if (!options?.lifecycleErrorSink) throw error;
+            options.lifecycleErrorSink(error);
+          }
+        });
+        if (!d.skipCapabilities && !destroyed) {
+          runCollectingFirstError(derived.afterPublish, (h) => h(d.commit));
+        }
+      });
     } finally {
       deliveringCommit = false;
       pendingDeliveries.length = 0;
     }
   };
 
-  const isSessionOwned = (target: InternalSession): boolean =>
+  const isSessionOwned = (t: InternalSession) =>
     !destroyed &&
-    !target.destroyed &&
-    !target.detached &&
-    target.getActiveHost() === sessionHost;
-
-  const isActiveOwned = (target: InternalSession): boolean =>
-    isSessionOwned(target) && session === target;
-
-  let lastAdmissionRefusal: unknown = undefined;
-
-  const checkAdmission = (
-    targetSession: InternalSession,
-    draft: CommitDraft
-  ): boolean => {
-    lastAdmissionRefusal = undefined;
-    for (const check of [...admissionChecks, ...scopedAdmissionChecks]) {
-      const res = check(draft);
-      if (isRefusedResult(res)) {
-        lastAdmissionRefusal = res;
-        return false;
-      }
-    }
-    const invariants = pluginRuntime.getInvariants();
-    if (invariants.length > 0) {
-      const invCtx = { ...draft, document: draft.after, draft, editor };
-      for (const inv of [...invariants]) {
-        const res = inv.check(invCtx);
-        if (isRefusedResult(res)) {
-          lastAdmissionRefusal = res;
-          return false;
-        }
-      }
-    }
-    return forEachCapHook(targetSession, activeKit.stages.admit, (inst) => {
-      if (!inst.beforeCommit) return true;
-      const res = inst.beforeCommit(draft);
-      if (!res.allow) {
-        lastAdmissionRefusal = res.refusal ?? res;
-        return false;
-      }
-      return true;
-    });
+    !t.destroyed &&
+    !t.detached &&
+    t.getActiveHost() === sessionHost;
+  const isActiveOwned = (t: InternalSession) =>
+    isSessionOwned(t) && session === t;
+  const rejectAdmit = (res: unknown) => {
+    lastAdmissionRefusal = res;
+    return false;
   };
 
   const admitDraft = (
@@ -1245,29 +837,44 @@ export function createEditor(
     draft: CommitDraft,
     docChanged: boolean,
     hasMutableChange: boolean,
-    includeReadOnlyGuard: boolean
+    includeGuard: boolean
   ): boolean => {
     if (
       hasMutableChange &&
-      isMutationBlockedByReadOnly(targetSession, includeReadOnlyGuard) &&
+      isMutationBlockedByReadOnly(targetSession, includeGuard) &&
       !(
         docChanged &&
         canAnnotate() &&
         localAnnotationChecks.get(editor)?.(draft)
       )
     ) {
-      lastAdmissionRefusal = { allow: false, reason: 'read-only' };
-      return false;
+      return rejectAdmit({ allow: false, reason: 'read-only' });
     }
     if (
       docChanged &&
-      includeReadOnlyGuard &&
+      includeGuard &&
       !validateStepsSchemaProps(draft.steps, draft.after, activeKit.schema)
     ) {
-      lastAdmissionRefusal = { allow: false, reason: 'schema-validation' };
-      return false;
+      return rejectAdmit({ allow: false, reason: 'schema-validation' });
     }
-    return checkAdmission(targetSession, draft);
+    lastAdmissionRefusal = undefined;
+    for (const check of [...admissionChecks, ...scopedAdmissionChecks]) {
+      const res = check(draft);
+      if (isRefusedResult(res)) return rejectAdmit(res);
+    }
+    const { invariants } = pluginRuntime.getDerived();
+    if (invariants.length) {
+      const ctx = { ...draft, document: draft.after, draft, editor };
+      for (const inv of [...invariants]) {
+        const res = inv.check(ctx);
+        if (isRefusedResult(res)) return rejectAdmit(res);
+      }
+    }
+    return forEachCapHook(targetSession, activeKit.stages.admit, (inst) => {
+      if (!inst.beforeCommit) return true;
+      const res = inst.beforeCommit(draft);
+      return res.allow ? true : rejectAdmit(res.refusal ?? res);
+    });
   };
 
   const admitStandaloneChange = (meta: CommitMeta) =>
@@ -1319,8 +926,7 @@ export function createEditor(
       : EMPTY_EFFECTS;
     const isValueReplace =
       valueReplaced ||
-      Boolean(extraTags?.has('replace')) ||
-      Boolean(extraTags?.has('value:replace'));
+      Boolean(extraTags?.has('replace') || extraTags?.has('value:replace'));
     if (
       !docChanged &&
       !selectionChanged &&
@@ -1332,18 +938,12 @@ export function createEditor(
       return abort();
     }
 
-    const frozenSteps = Object.freeze(steps.slice());
-    const baseTags = isString(meta.tags)
-      ? [meta.tags]
-      : Array.isArray(meta.tags)
-        ? meta.tags
-        : EMPTY_STRING_LIST;
+    const frozenSteps = freeze(steps.slice());
+    const baseTags = normTags(meta.tags);
     const draft: CommitDraft = {
       ...(pureReplacement ? { replaced: true } : {}),
       after: afterValue,
       before: beforeValue,
-      // Admission runs after transaction interception unwinds. Include tags
-      // added by the transaction before asking plugins to admit the change.
       meta: extraTags?.size
         ? { ...meta, tags: [...baseTags, ...extraTags] }
         : meta,
@@ -1351,86 +951,48 @@ export function createEditor(
       selectionBefore: beforeSel,
       steps: frozenSteps,
     };
-
     const veto = (): null => {
       countWork('commit.veto');
       return abort();
     };
+    const rejectWith = (error: Error): never => {
+      veto();
+      throw error;
+    };
 
+    const isTrustedRemote =
+      meta.origin === 'sync:remote' && isTrustedRemoteActive(targetSession);
     const isHistoryReplay =
-      meta.origin === 'history:undo' || meta.origin === 'history:redo';
-    const schemaIdentity = activeKit.schema.identity();
-    if (
-      docChanged &&
-      schemaIdentity.kind === 'named' &&
-      meta.origin !== 'sync:remote' &&
-      meta.origin !== 'migrations:load' &&
-      !isHistoryReplay
-    ) {
-      const undeclaredType = ({ type }: ElementNode) =>
-        type === 'paragraph' ||
-        type === 'p' ||
-        activeKit.schema.element(type) ||
-        NAMED_SCHEMA_ELEMENT_ALIASES[type]?.some((alias) =>
-          activeKit.schema.element(alias)
-        )
-          ? null
-          : type;
-      for (const step of frozenSteps) {
-        if (step.kind === 'spliceChildren' && step.insert.length > 0) {
-          const undeclared = findElement(step.insert, undeclaredType);
-          if (undeclared !== null) {
-            veto();
-            throw new Error(
-              `Undeclared element type "${undeclared}" is not permitted in named schema "${schemaIdentity.id}".`
-            );
-          }
-        }
-      }
-    }
-
-    if (docChanged && activeKit.schema.findForbiddenContentRootType) {
-      const findForbidden = activeKit.schema.findForbiddenContentRootType;
-      for (const step of frozenSteps) {
-        const roots = activeKit.schemaConfig?.roots;
-        if (
-          roots &&
-          step.kind === 'rootOp' &&
-          step.op === 'create' &&
-          !Object.hasOwn(roots, step.root) &&
-          !findRootOwner(afterValue, step.root)
-        ) {
-          veto();
-          throw new Error(`Unowned content root ${step.root}`);
-        }
-        if (
-          step.kind === 'spliceChildren' &&
-          isString(step.root) &&
-          step.insert.length > 0
-        ) {
-          const owner = findRootOwner(afterValue, step.root);
-          if (owner) {
-            const badType = findForbidden(
-              owner.ownerType,
-              owner.slot,
-              step.insert,
-              step.path.length
-            );
-            if (badType) {
-              veto();
-              throw new EditorSchemaValidationError(
-                `Content root "${owner.slot}" of "${owner.ownerType}" cannot contain "${badType}"`
-              );
+      (meta.origin === 'history:undo' || meta.origin === 'history:redo') &&
+      isTrustedInternalOriginActive(targetSession, meta.origin);
+    if (docChanged) {
+      const checkCommitSchema = (
+        activeKit.surfaces.editor as
+          | {
+              readonly validateCommitSchemaSteps?: (
+                kit: CompiledKit,
+                afterValue: DocumentValue,
+                steps: readonly Step[],
+                origin: string | undefined,
+                isHistoryReplay: boolean,
+                isTrustedRemote?: boolean
+              ) => Error | null;
             }
-          }
-        }
-      }
+          | undefined
+      )?.validateCommitSchemaSteps;
+      const schemaErr = checkCommitSchema?.(
+        activeKit,
+        afterValue,
+        frozenSteps,
+        meta.origin,
+        isHistoryReplay,
+        isTrustedRemote
+      );
+      if (schemaErr) rejectWith(schemaErr);
     }
 
     const validateDraft = (meta as Record<string, unknown>).__validateDraft;
-    if (isFunction(validateDraft)) {
-      (validateDraft as (d: CommitDraft) => void)(draft);
-    }
+    if (isFn(validateDraft)) validateDraft(draft);
 
     let invalidProperty: string | undefined;
     if (
@@ -1439,15 +1001,18 @@ export function createEditor(
         draft.steps,
         draft.after,
         activeKit.schema,
-        (property) => {
-          invalidProperty = property;
+        (p) => {
+          invalidProperty = p;
         }
       )
     ) {
       veto();
       if (
-        meta.origin !== 'sync:remote' &&
-        meta.origin !== 'sync:selective-undo'
+        !(
+          isTrustedRemote ||
+          (meta.origin === 'sync:selective-undo' &&
+            isTrustedRemoteActive(targetSession))
+        )
       ) {
         throw new EditorSchemaValidationError(
           invalidProperty
@@ -1474,22 +1039,18 @@ export function createEditor(
     forEachCapHook(targetSession, activeKit.stages.commit.prepare, (inst) => {
       inst.prepareCommit?.(draft);
     });
-    const beforePublishHandlers = pluginRuntime.getBeforePublishHandlers();
-    if (beforePublishHandlers.length > 0) {
-      for (const handler of [...beforePublishHandlers]) {
-        const res = handler({
-          commit: draft,
-          draft,
-          editor,
-          tx: beforePublishTx ?? null,
-        });
-        if (isRefusedResult(res)) {
-          lastAdmissionRefusal = res;
-          return veto();
-        }
+    for (const handler of [...pluginRuntime.getDerived().beforePublish]) {
+      const res = handler({
+        commit: draft,
+        draft,
+        editor,
+        tx: beforePublishTx ?? null,
+      });
+      if (isRefusedResult(res)) {
+        lastAdmissionRefusal = res;
+        return veto();
       }
     }
-
     if (!isActiveOwned(targetSession)) return abort();
     if (docChanged) targetSession.anchors.mapSteps(frozenSteps);
 
@@ -1502,47 +1063,51 @@ export function createEditor(
     clearReadCache();
     countWork('commit.publish');
 
-    const rawHistory = (meta as { readonly history?: unknown }).history;
-    const historyPolicyTag = isString(rawHistory)
-      ? getOwn(HISTORY_POLICY_TAGS, rawHistory)
-      : undefined;
-    let finalTags: readonly string[];
-    if (isHistoryReplay || historyPolicyTag || extraTags?.size) {
-      const tags = new Set(
-        isHistoryReplay ? ['semantic-command', 'history-skip', 'historic'] : []
-      );
-      for (const tag of baseTags) tags.add(tag);
-      if (extraTags) for (const tag of extraTags) tags.add(tag);
-      if (historyPolicyTag) {
-        if (!isHistoryReplay) {
-          for (const policy of HISTORY_POLICY_TAG_SET) tags.delete(policy);
-        }
-        tags.add(historyPolicyTag);
-      }
-      finalTags = [...tags];
-    } else {
-      finalTags = meta.tags === undefined ? EMPTY_STRING_LIST : [...baseTags];
-    }
-    const dirtyStateKeys = collectDirtyStateKeysFromSteps(frozenSteps, meta);
+    const resolveTags = (
+      activeKit.surfaces.editor as
+        | {
+            readonly resolveCommitTags?: (
+              meta: CommitMeta,
+              tags: readonly string[],
+              isHistoryReplay: boolean
+            ) => readonly string[];
+          }
+        | undefined
+    )?.resolveCommitTags;
+    const rawTags =
+      isHistoryReplay || extraTags?.size
+        ? [
+            ...new Set([
+              ...(isHistoryReplay
+                ? ['semantic-command', 'history-skip', 'historic']
+                : []),
+              ...baseTags,
+              ...(extraTags ?? []),
+            ]),
+          ]
+        : meta.tags === undefined
+          ? EMPTY_STRING_LIST
+          : [...baseTags];
+    const finalTags = resolveTags
+      ? resolveTags(meta, rawTags, isHistoryReplay)
+      : rawTags;
     onPublish?.();
     const commit = makeCommit(
       meta,
       {
         ...draft,
-        dirtyStateKeys,
         docChanged,
         effects: commitEffects,
-        meta: finalTags.length > 0 ? { ...meta, tags: finalTags } : meta,
+        meta: finalTags.length ? { ...meta, tags: finalTags } : meta,
         selectionChanged,
         tags: finalTags,
         version: targetSession.version,
       },
       {
-        changedNodeKeys: docChanged
-          ? collectChangedNodeKeys(targetSession, frozenSteps, afterValue)
-          : [],
+        afterValue,
         hasFieldUpdates,
         replaced: isValueReplace,
+        session: targetSession,
         storedMarksChanged,
       }
     );
@@ -1583,16 +1148,12 @@ export function createEditor(
   };
 
   function applySteps(steps: readonly Step[], meta: ReplayMeta): Commit | null {
-    if (
-      readOnlyGuardDepth > 0 ||
-      !isSessionOwned(session) ||
-      steps.length === 0
-    ) {
+    if (readOnlyGuardDepth > 0 || !isSessionOwned(session) || !steps.length) {
       return null;
     }
     if (dryRunDepth > 0) {
-      if (activeDryRunner === null) fail('applySteps() in editor.can()');
-      for (const step of steps) activeDryRunner.txHandle.pushStep(step);
+      if (!activeDryRunner) fail('applySteps() in editor.can()');
+      for (const s of steps) activeDryRunner.txHandle.pushStep(s);
       return null;
     }
     if (
@@ -1602,8 +1163,8 @@ export function createEditor(
       countWork('commit.veto');
       return null;
     }
-    if (inCommitLock && activeTxRunner !== null) {
-      for (const step of steps) activeTxRunner.txHandle.pushStep(step);
+    if (inCommitLock && activeTxRunner) {
+      for (const s of steps) activeTxRunner.txHandle.pushStep(s);
       return null;
     }
     return runLockedCommit(
@@ -1613,76 +1174,64 @@ export function createEditor(
         const beforeSel = targetSession.selection;
         let curValue = beforeValue;
         let curSel = beforeSel;
-        const relocateRemovedTextLeafPoint = (
+        const isRemote = meta?.origin === 'sync:remote';
+        const selAssoc: -1 | 1 = isRemote ? -1 : 1;
+        const ids = beginIds(targetSession, meta?.origin);
+        const prepared: Step[] = [];
+        const relocate = (
           pt: Point,
           step: Extract<Step, { readonly kind: 'spliceChildren' }>,
-          doc: DocumentValue,
           root?: string
         ): Point | null => {
           const mapped = mapPoint(pt, step, root);
-          if (mapped) return mapped;
           if (
+            mapped ||
             pt.path.length !== step.path.length + 1 ||
-            !pathStartsWith(pt.path, step.path)
+            !pathStartsWith(pt.path, step.path) ||
+            !isTextNode(step.removed[pt.path[step.path.length] - step.index])
           ) {
-            return null;
+            return mapped;
           }
-          const relIdx = pt.path[step.path.length] - step.index;
-          if (!isTextNode(step.removed[relIdx])) return null;
-          for (const index of [step.index - 1, step.index]) {
-            if (index < 0) continue;
-            const path = [...step.path, index];
-            const node = getNodeAtDoc(doc, path, root);
+          for (const idx of [step.index - 1, step.index]) {
+            if (idx < 0) continue;
+            const path = [...step.path, idx];
+            const node = getNodeAtDoc(curValue, path, root);
             if (isTextNode(node)) {
               return {
-                offset: index === step.index ? 0 : node.text.length,
+                offset: idx === step.index ? 0 : node.text.length,
                 path,
               };
             }
           }
           return null;
         };
-        const selAssoc: -1 | 1 = meta?.origin === 'sync:remote' ? -1 : 1;
-        const ids = beginIds(targetSession, meta?.origin);
-        const prepared: Step[] = [];
         for (const rawStep of steps) {
           const step = ids?.prepare(curValue, rawStep) ?? rawStep;
           prepared.push(step);
-          if (step.kind === 'setSelection') curSel = step.next;
-          else {
-            const prevSel = curSel;
-            curValue = applyStep(curValue, step, stagedTracker);
-            let nextSel = mapSelection(prevSel, step, selAssoc);
-            if (
-              nextSel === null &&
-              prevSel?.kind === 'text' &&
-              step.kind === 'spliceChildren' &&
-              step.removed.length > 0 &&
-              step.path.length > 0 &&
-              step.root === prevSel.root
-            ) {
-              const anchor = relocateRemovedTextLeafPoint(
-                prevSel.anchor,
-                step,
-                curValue,
-                prevSel.root
-              );
-              const focus = relocateRemovedTextLeafPoint(
-                prevSel.focus,
-                step,
-                curValue,
-                prevSel.root
-              );
-              if (anchor && focus) {
-                nextSel = { ...prevSel, anchor, focus };
-              }
-            }
-            curSel = nextSel;
+          if (step.kind === 'setSelection') {
+            curSel = step.next;
+            continue;
           }
+          const prevSel = curSel;
+          curValue = applyStep(curValue, step, stagedTracker);
+          let nextSel = mapSelection(prevSel, step, selAssoc);
+          if (
+            !nextSel &&
+            prevSel?.kind === 'text' &&
+            step.kind === 'spliceChildren' &&
+            step.removed.length &&
+            step.path.length &&
+            step.root === prevSel.root
+          ) {
+            const anchor = relocate(prevSel.anchor, step, prevSel.root);
+            const focus = anchor && relocate(prevSel.focus, step, prevSel.root);
+            if (anchor && focus) nextSel = { ...prevSel, anchor, focus };
+          }
+          curSel = nextSel;
         }
         if (
           !curSel &&
-          meta?.origin === 'sync:remote' &&
+          isRemote &&
           beforeSel &&
           'root' in beforeSel &&
           beforeSel.root
@@ -1693,9 +1242,9 @@ export function createEditor(
             Object.values(node.childRoots ?? {}).includes(selectedRoot);
           const owner = beforeValue.children.find(ownsRoot);
           if (isElementNode(owner) && activeKit.schema.isVoid(owner.type)) {
-            const index = curValue.children.findIndex(ownsRoot);
-            if (index !== -1) {
-              curSel = { kind: 'node', mode: 'block', paths: [[index]] };
+            const idx = curValue.children.findIndex(ownsRoot);
+            if (idx !== -1) {
+              curSel = { kind: 'node', mode: 'block', paths: [[idx]] };
             } else {
               const next = beforeValue.children.indexOf(owner);
               const path = [next];
@@ -1705,13 +1254,13 @@ export function createEditor(
                 node = node.children[0];
               }
               if (isTextNode(node)) {
-                const point = { path, offset: 0 };
-                curSel = { kind: 'text', anchor: point, focus: point };
+                const pt = { offset: 0, path };
+                curSel = { anchor: pt, focus: pt, kind: 'text' };
               }
             }
           }
         }
-        if (ids && idService && meta?.origin === 'sync:remote') {
+        if (ids && idService && isRemote) {
           for (const repair of idService.decisionRepairs(
             curValue,
             steps,
@@ -1742,14 +1291,11 @@ export function createEditor(
   }
 
   const resolveActiveTxProjector = (): TxProjectorContext | undefined => {
-    if (txProjectorStack.length > 0) return txProjectorStack.at(-1);
+    if (txProjectorStack.length) return txProjectorStack.at(-1);
     if ((activeKit.hookMask & HOOK_PROJECT_READ) === 0) return undefined;
     const wrap = options?.projectTransaction ?? activeKit.surfaces.project;
-    if (!wrap) {
-      throw new Error('A read projection requires a transaction projection.');
-    }
+    if (!wrap) fail('A read projection requires a transaction projection.');
     return {
-      wrap,
       projectView: (val, sel, marks) =>
         runReadProjectionCaps(
           session,
@@ -1763,6 +1309,7 @@ export function createEditor(
           },
           activeKit.stages.project
         ),
+      wrap,
     };
   };
 
@@ -1782,9 +1329,7 @@ export function createEditor(
       : targetSession.selection;
     const txProjector = readSource ? undefined : resolveActiveTxProjector();
     const txEditor = readSource ?? txProjector?.txEditor ?? editor;
-    const txKeySession = isFunction(onReplaceNode)
-      ? targetSession
-      : onReplaceNode;
+    const txKeySession = isFn(onReplaceNode) ? targetSession : onReplaceNode;
     const runner = createTransactionHandle({
       beforeSel,
       beforeStoredMarks: readSource
@@ -1792,12 +1337,12 @@ export function createEditor(
         : targetSession.storedMarks,
       beforeValue,
       editor: readSource ?? liveEditorRef,
-      maxLength: options?.maxLength,
-      ids,
       getNodeKey: txKeySession.getNodeKey,
-      kit: activeKit,
+      ids,
       isSuggesting: () =>
         targetSession.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting',
+      kit: activeKit,
+      maxLength: options?.maxLength,
       onReplaceNode,
       projectForRead: txProjector
         ? (doc) =>
@@ -1805,67 +1350,12 @@ export function createEditor(
               txProjector.projectView(doc, beforeSel, targetSession.storedMarks)
             )
         : undefined,
-      resolvePlugin: (handle) => {
-        const inst = txEditor.plugin(handle);
-        const { api, commands, do: d, update } = inst;
-        const rawHandle = (handle?.handle || handle) as AnyPluginHandle;
-        const spec = rawHandle?.spec as unknown as
-          | Record<string, unknown>
-          | undefined;
-        const nodeType = inst.schema?.type ?? rawHandle?.key;
-        const updateMethods = isFunction(spec?.update)
-          ? ((
-              spec.update as (
-                ctx: Record<string, unknown>
-              ) => Record<string, unknown>
-            )({
-              editor: txEditor,
-              options: inst.options,
-              schema: { type: nodeType ?? '' },
-              store: inst.store,
-              tx: activeUpdateTx ?? runner.txHandle,
-            }) ?? {})
-          : {};
-        for (const [command, fn] of Object.entries(updateMethods)) {
-          if (!isFunction(fn)) continue;
-          const name = `${rawHandle.key}.${command}`;
-          updateMethods[command] = (...args: unknown[]) => {
-            const result = pluginRuntime.hasCommandMiddleware(name)
-              ? pluginRuntime.runWithCommandMiddleware(
-                  name,
-                  args[0],
-                  (input) =>
-                    Reflect.apply(
-                      fn,
-                      updateMethods,
-                      input === args[0] ? args : [input, ...args.slice(1)]
-                    ),
-                  txEditor
-                )
-              : Reflect.apply(fn, updateMethods, args);
-            if (result && isFunction(result.then)) {
-              throw new TypeError('Transaction authors must be synchronous');
-            }
-            return result;
-          };
-        }
-        const merged: Record<string, unknown> = {
-          ...api,
-          ...commands,
-          ...updateMethods,
-          api,
-          commands,
-          do: d,
-          ...(!('update' in updateMethods) ? { update } : {}),
-        };
-        activeKit.surfaces.editor?.addNodeCommands(
-          merged,
-          nodeType,
-          runner.txHandle,
-          activeKit.schema
-        );
-        return merged;
-      },
+      resolvePlugin: (handle) =>
+        pluginRuntime.resolveTxPlugin(
+          txEditor,
+          handle as AnyPluginHandle,
+          runner.txHandle
+        ),
       stateFields,
     });
     const userTx = txProjector
@@ -1882,24 +1372,69 @@ export function createEditor(
     return { beforeSel, beforeValue, runner, userTx };
   };
 
-  const buildEffectiveMeta = (
+  const finalizeRunnerMeta = (
     runner: TxDraft,
     targetSession: InternalSession,
-    baseMeta: CommitMeta
+    baseMeta: CommitMeta,
+    extraTags?: Set<string>,
+    applyHistoryStack = false
   ): Record<string, unknown> => {
-    const out: Record<string, unknown> = { ...baseMeta };
-    const runnerEffects = runner.emittedEffects;
-    if (runnerEffects?.length) {
-      out.effects = [
-        ...(Array.isArray(baseMeta.effects) ? baseMeta.effects : []),
-        ...runnerEffects,
-      ];
+    let mergedSave: boolean | undefined;
+    let mergedMerge: boolean | undefined;
+    if (applyHistoryStack) {
+      const h = (baseMeta as { readonly history?: unknown }).history;
+      mergedSave =
+        runner.saveFlag ??
+        (h === 'skip' || extraTags?.has('history-skip')
+          ? false
+          : baseMeta.save);
+      mergedMerge =
+        runner.mergeFlag ??
+        (h === 'new-batch' || h === 'isolate'
+          ? false
+          : h === 'merge' || extraTags?.has('history-merge')
+            ? true
+            : baseMeta.merge);
+      for (const s of historyMetaStack) {
+        if (s.save === false) mergedSave = false;
+        if (s.merge === false) mergedMerge = false;
+        else if (s.merge === true && mergedMerge === undefined) {
+          mergedMerge = true;
+        }
+      }
     }
-    if (runner.stagedFields?.size) out.__hasFieldChanges = true;
-    if (runner.curStoredMarks !== targetSession.storedMarks) {
-      out.__hasStoredMarksChange = true;
+    const effects = runner.emittedEffects;
+    const hasFields = Boolean(runner.stagedFields?.size);
+    const marksChanged = runner.curStoredMarks !== targetSession.storedMarks;
+    const saveChanged =
+      mergedSave !== undefined && mergedSave !== baseMeta.save;
+    const mergeChanged =
+      mergedMerge !== undefined &&
+      mergedMerge !== (baseMeta as Record<string, unknown>).merge;
+    if (
+      !effects?.length &&
+      !hasFields &&
+      !marksChanged &&
+      !saveChanged &&
+      !mergeChanged
+    ) {
+      return baseMeta;
     }
-    return out;
+    return {
+      ...baseMeta,
+      ...(effects?.length
+        ? {
+            effects: [
+              ...(Array.isArray(baseMeta.effects) ? baseMeta.effects : []),
+              ...effects,
+            ],
+          }
+        : {}),
+      ...(hasFields ? { __hasFieldChanges: true } : {}),
+      ...(marksChanged ? { __hasStoredMarksChange: true } : {}),
+      ...(saveChanged ? { save: mergedSave } : {}),
+      ...(mergeChanged ? { merge: mergedMerge } : {}),
+    };
   };
 
   const runTransactionBody = (
@@ -1908,7 +1443,8 @@ export function createEditor(
     userTx: Transaction,
     fn: (tx: Transaction) => void,
     bypassInterceptOrigins: boolean,
-    dryRun = false
+    dryRun = false,
+    bypassCorrections = bypassInterceptOrigins
   ) =>
     withActiveUpdateTx(userTx, () => {
       const interceptors: Array<(t: Transaction, next: () => void) => void> =
@@ -1921,21 +1457,21 @@ export function createEditor(
       let idx = 0;
       const dispatch = (): void => {
         if (idx < interceptors.length) {
-          const cur = interceptors[idx];
+          const fnNext = interceptors[idx];
           idx += 1;
-          cur(runner.txHandle, dispatch);
+          fnNext(runner.txHandle, dispatch);
         } else fn(userTx);
       };
       dispatch();
       const pureReplacement =
         !dryRun && runner.recordedSteps.length === runner.replacementEnd;
-      activeKit.stages.correct(
-        runner,
-        editor,
-        pluginRuntime.getCorrections(),
-        !dryRun && runner.repairRequested
-      );
-      if (!bypassInterceptOrigins) {
+      if (!bypassCorrections) {
+        activeKit.stages.correct(
+          runner,
+          editor,
+          pluginRuntime.getDerived().corrections,
+          !dryRun && runner.repairRequested
+        );
         repairEmptyElements(runner);
         repairInlineBoundaries(runner);
         repairRootPrefix(runner);
@@ -1944,16 +1480,21 @@ export function createEditor(
       return pureReplacement;
     });
 
-  const invokeTx = (target: Transaction, fn: (tx: Transaction) => void) =>
-    withActiveUpdateTx(target, () => fn(target));
-
-  function runTxNow(
+  function tx(
     fn: (t: Transaction) => void,
-    meta: CommitMeta
+    meta: CommitMeta = {}
   ): Commit | null {
+    if (!isSessionOwned(session)) return null;
+    if (dryRunDepth > 0) {
+      if (!activeDryRunner) fail('editor.tx() in editor.can()');
+      const target = activeDryUserTx ?? activeDryRunner.txHandle;
+      withActiveUpdateTx(target, () => fn(target));
+      return null;
+    }
     if (readOnlyGuardDepth > 0) return null;
-    if (inCommitLock && activeTxRunner !== null) {
-      invokeTx(activeUpdateTx ?? activeTxRunner.txHandle, fn);
+    if (inCommitLock && activeTxRunner) {
+      const target = activeUpdateTx ?? activeTxRunner.txHandle;
+      withActiveUpdateTx(target, () => fn(target));
       return null;
     }
     lastAdmissionRefusal = undefined;
@@ -1968,8 +1509,8 @@ export function createEditor(
           targetSession.stateFields,
           ids
         );
-        const dispatch = controls.dispatchCommand;
-        if (dispatch) {
+        if (controls.dispatchCommand) {
+          const dispatch = controls.dispatchCommand;
           Object.assign(runner.txHandle, {
             command: (command: unknown, input?: unknown) =>
               dispatch(userTx, command, input),
@@ -1980,99 +1521,70 @@ export function createEditor(
         if (activeKit.inputRules.length) {
           inputSteps.set(targetSession, () => runner.recordedSteps);
         }
-        const bypassInterceptOrigins =
-          meta.origin !== undefined &&
-          BYPASS_INTERCEPT_ORIGINS.has(meta.origin);
+        const bypassCorrections =
+          meta.origin === 'sync:remote' && isTrustedRemoteActive(targetSession);
         const pureReplacement = runTransactionBody(
           targetSession,
           runner,
           userTx,
           fn,
-          bypassInterceptOrigins
+          bypassCorrections ||
+            meta.origin === 'authored:accept' ||
+            meta.origin === 'authored:reject',
+          false,
+          bypassCorrections
         );
         activeTxRunner = null;
-
-        const change = runner.reconfiguration;
-        if (change) {
+        if (runner.reconfiguration) {
           if (
             runner.recordedSteps.length ||
             runner.stagedFields?.size ||
             runner.emittedEffects?.length
           ) {
-            throw new Error(
-              'A plugin configuration change requires its own transaction.'
-            );
+            fail('A plugin configuration change requires its own transaction.');
           }
           runner.sealed = true;
-          return reconfigurePlugins(...change, markCommitted) ?? null;
+          return (
+            reconfigurePlugins(...runner.reconfiguration, markCommitted) ?? null
+          );
         }
-
-        const rawHistoryPolicy = (meta as { readonly history?: unknown })
-          .history;
-        const runnerTags = runner.txTags;
-        const beforePublishHandlers = pluginRuntime.getBeforePublishHandlers();
+        const beforePublishHandlers = pluginRuntime.getDerived().beforePublish;
         const extraTags =
-          runnerTags?.size || beforePublishHandlers.length > 0
-            ? new Set(runnerTags)
+          runner.txTags?.size || beforePublishHandlers.length
+            ? new Set(runner.txTags)
             : undefined;
-        let mergedSave =
-          runner.saveFlag ??
-          (rawHistoryPolicy === 'skip' || extraTags?.has('history-skip')
-            ? false
-            : meta.save);
-        let mergedMerge =
-          runner.mergeFlag ??
-          (rawHistoryPolicy === 'new-batch' || rawHistoryPolicy === 'isolate'
-            ? false
-            : rawHistoryPolicy === 'merge' || extraTags?.has('history-merge')
-              ? true
-              : meta.merge);
-        for (const scope of historyMetaStack) {
-          if (scope.save === false) mergedSave = false;
-          if (scope.merge === false) mergedMerge = false;
-          else if (scope.merge === true && mergedMerge === undefined) {
-            mergedMerge = true;
-          }
-        }
-        const { curValue, curSel, curStoredMarks, recordedSteps } = runner;
-        const needsMetaCopy =
-          (mergedSave !== undefined && mergedSave !== meta.save) ||
-          (mergedMerge !== undefined &&
-            mergedMerge !== (meta as Record<string, unknown>).merge) ||
-          runner.emittedEffects?.length ||
-          runner.stagedFields?.size ||
-          curStoredMarks !== targetSession.storedMarks;
-        const effectiveMeta = needsMetaCopy
-          ? buildEffectiveMeta(runner, targetSession, meta)
-          : (meta as Record<string, unknown>);
-        if (needsMetaCopy) {
-          if (mergedSave !== undefined) effectiveMeta.save = mergedSave;
-          if (mergedMerge !== undefined) effectiveMeta.merge = mergedMerge;
-        }
+        const effectiveMeta = finalizeRunnerMeta(
+          runner,
+          targetSession,
+          meta,
+          extraTags,
+          true
+        );
         runner.sealed = true;
-        let beforePublishTx: Transaction | undefined;
-        if (beforePublishHandlers.length > 0 && extraTags) {
-          const bpTags = {
-            add: (tag: string) => {
-              extraTags.add(tag);
-            },
-            has: (tag: string) => extraTags.has(tag),
-          };
-          beforePublishTx = Object.create(userTx, { tags: { value: bpTags } });
-        }
+        const beforePublishTx =
+          beforePublishHandlers.length && extraTags
+            ? Object.create(userTx, {
+                tags: {
+                  value: {
+                    add: (tag: string) => extraTags.add(tag),
+                    has: (tag: string) => extraTags.has(tag),
+                  },
+                },
+              })
+            : undefined;
         return commitSteps(
           targetSession,
           beforeValue,
-          curValue,
+          runner.curValue,
           beforeSel,
-          curSel,
-          curStoredMarks,
-          recordedSteps,
+          runner.curSel,
+          runner.curStoredMarks,
+          runner.recordedSteps,
           effectiveMeta,
           () => {
             if (runner.stagedFields) {
-              for (const [field, value] of runner.stagedFields) {
-                targetSession.stateFields.set(field, value);
+              for (const [f, v] of runner.stagedFields) {
+                targetSession.stateFields.set(f, v);
               }
             }
             ids?.commit();
@@ -2092,38 +1604,37 @@ export function createEditor(
     );
   }
 
-  function tx(
-    fn: (t: Transaction) => void,
-    meta: CommitMeta = {}
-  ): Commit | null {
-    if (!isSessionOwned(session)) return null;
-    if (dryRunDepth > 0) {
-      if (activeDryRunner === null) fail('editor.tx() in editor.can()');
-      invokeTx(activeDryUserTx ?? activeDryRunner.txHandle, fn);
-      return null;
-    }
-    return runTxNow(fn, meta);
-  }
-
-  const pluginRuntime = createPluginRuntime({
-    lifecycleErrorSink: options?.lifecycleErrorSink,
+  const pluginHost = {
     clonePluginOptions: options?.clonePluginOptions,
     getActiveKit: () => activeKit,
-    getActiveUpdateTx: () => activeUpdateTx ?? activeTxRunner?.txHandle ?? null,
+    getActiveUpdateTx: getActiveTx,
     getEditor,
     getSession,
+    lifecycleErrorSink: options?.lifecycleErrorSink,
     optionOverrides,
-    setActiveUpdateTx: (nextTx) => {
+    setActiveUpdateTx: (nextTx: Transaction | null) => {
       activeUpdateTx = nextTx;
     },
     skipPluginActivation: options?.skipPluginActivation,
     tx,
-  });
+  };
+  const createRuntime = () =>
+    (
+      (
+        activeKit.surfaces.editor as
+          | {
+              readonly createPluginRuntime?: (
+                h: typeof pluginHost
+              ) => PluginRuntime;
+            }
+          | undefined
+      )?.createPluginRuntime ?? createKernelPluginRuntime
+    )(pluginHost);
+  let pluginRuntime: PluginRuntime = createRuntime();
 
   const getHistoryPort = ():
     | (HistoryReplayPortApi & HistoryReplayExtensions)
     | undefined => getPort(HistoryReplayPort);
-  const getLastCommit = () => lastCommitRef;
 
   const surface: EditorSurfaceRuntime = {
     canAnnotate,
@@ -2133,11 +1644,11 @@ export function createEditor(
     },
     getEditor,
     getHistoryPort,
-    getLastCommit,
-    getLastRefusal: () => lastAdmissionRefusal,
+    getLastCommit: () => lastCommitRef,
+    getLastRefusal,
     getProjectedRead,
     getSession,
-    hasReadMiddleware: pluginRuntime.hasReadMiddleware,
+    hasReadMiddleware: (n) => pluginRuntime.hasReadMiddleware(n),
     historyMetaStack,
     isDestroyed,
     isFocused: () => getPort(DOMHostPort)?.isFocused() ?? viewFlags.focused,
@@ -2156,13 +1667,13 @@ export function createEditor(
     isReadOnly: isEditorReadOnlyNow,
     isViewing: () => Boolean(viewFlags.viewing),
     isWriteBlocked,
-    resolveInstalledPluginApi: pluginRuntime.resolveInstalledPluginApi,
+    resolveInstalledPluginApi: (k) =>
+      pluginRuntime.resolveInstalledPluginApi(k),
     rootName: () => viewFlags.root,
-    runWithCommandMiddleware: pluginRuntime.runWithCommandMiddleware,
-    runWithReadMiddleware: pluginRuntime.runWithReadMiddleware,
-    setFocused: (focused: boolean) => {
-      setEditorViewState(editor, { focused });
-    },
+    runWithCommandMiddleware: (...a) =>
+      pluginRuntime.runWithCommandMiddleware(...a),
+    runWithReadMiddleware: (...a) => pluginRuntime.runWithReadMiddleware(...a),
+    setFocused: (focused: boolean) => setEditorViewState(editor, { focused }),
     tx,
   };
 
@@ -2171,15 +1682,9 @@ export function createEditor(
   );
   let cachedUpdate: EditorUpdateHelper | null = null;
   let cachedApi: EditorApi | null = null;
-  const requireSurfaces = () => {
-    const surfaces = activeKit.surfaces.editor;
-    if (!surfaces) {
-      throw new Error(
-        'Install StandardSurfacesPlugin to use this editor surface.'
-      );
-    }
-    return surfaces;
-  };
+  const requireSurfaces = () =>
+    activeKit.surfaces.editor ??
+    fail('Install StandardSurfacesPlugin to use this editor surface.');
   const getEditorUpdate = (): EditorUpdateHelper =>
     (cachedUpdate ??= refreshPluginProperties(
       requireSurfaces().createEditorUpdate(surface, read),
@@ -2200,70 +1705,93 @@ export function createEditor(
       );
       cachedUpdate = null;
       cachedApi = null;
+      if (
+        !previous.surfaces.editor &&
+        (
+          activeKit.surfaces.editor as
+            | { readonly createPluginRuntime?: unknown }
+            | undefined
+        )?.createPluginRuntime
+      ) {
+        pluginRuntime.cleanupAll();
+        pluginRuntime = createRuntime();
+        EDITOR_PLUGIN_RUNTIMES.set(editor, pluginRuntime);
+      }
     }
-    refreshPluginProperties(read, activeKit);
-    refreshPluginProperties(cachedUpdate, activeKit);
-    refreshPluginProperties(cachedApi, activeKit);
+    for (const target of [read, cachedUpdate, cachedApi]) {
+      refreshPluginProperties(target, activeKit);
+    }
   };
+  const withDryRun = <T>(
+    runner: TxDraft,
+    userTx: Transaction,
+    fn: () => T
+  ): T => {
+    const prevRunner = activeDryRunner;
+    const prevTx = activeDryUserTx;
+    dryRunDepth += 1;
+    activeDryRunner = runner;
+    activeDryUserTx = userTx;
+    try {
+      return fn();
+    } finally {
+      runner.sealed = true;
+      activeDryRunner = prevRunner;
+      activeDryUserTx = prevTx;
+      dryRunDepth -= 1;
+    }
+  };
+
   let cachedCan: Editor['can'] | null = null;
   const getEditorCan = (): Editor['can'] =>
     (cachedCan ??= Object.assign(
       (fn: (tx: Transaction) => unknown) => {
         if (!isSessionOwned(session)) return false;
-        dryRunDepth += 1;
         let result: unknown;
-        const prevDryRunner = activeDryRunner;
-        const prevDryUserTx = activeDryUserTx;
         try {
-          const { runner: dryRunner, userTx: dryUserTx } = createPreparedTx(
+          const { runner, userTx } = createPreparedTx(
             session,
             noop,
             new Map(session.stateFields)
           );
-          activeDryRunner = dryRunner;
-          activeDryUserTx = dryUserTx;
-          try {
+          return withDryRun(runner, userTx, () => {
             runTransactionBody(
               session,
-              dryRunner,
-              dryUserTx,
+              runner,
+              userTx,
               (draftTx) => {
                 result = fn(draftTx);
               },
               false,
               true
             );
-          } finally {
-            activeDryRunner = null;
-            activeDryUserTx = null;
-            dryRunner.sealed = true;
-          }
-          const steps = Object.freeze(dryRunner.recordedSteps.slice());
-          const dryMeta = buildEffectiveMeta(dryRunner, session, {
-            origin: 'dry-run',
-            save: false,
+            const steps = freeze(runner.recordedSteps.slice());
+            const dryMeta = finalizeRunnerMeta(runner, session, {
+              origin: 'dry-run',
+              save: false,
+            });
+            const hasFieldOrMarks = Boolean(
+              dryMeta.__hasFieldChanges || dryMeta.__hasStoredMarksChange
+            );
+            if (!steps.length && !hasFieldOrMarks) return result === true;
+            const docChanged =
+              steps.some(isMeaningfulDocStep) &&
+              runner.curValue !== session.valueRef;
+            return admitDraft(
+              session,
+              {
+                after: runner.curValue,
+                before: session.valueRef,
+                meta: dryMeta,
+                selectionAfter: runner.curSel,
+                selectionBefore: session.selection,
+                steps,
+              },
+              docChanged,
+              docChanged || hasFieldOrMarks,
+              true
+            );
           });
-          const hasFieldOrMarks = Boolean(
-            dryMeta.__hasFieldChanges || dryMeta.__hasStoredMarksChange
-          );
-          if (steps.length === 0 && !hasFieldOrMarks) return result === true;
-          const afterValue = dryRunner.curValue;
-          const docChanged =
-            steps.some(isMeaningfulDocStep) && afterValue !== session.valueRef;
-          return admitDraft(
-            session,
-            {
-              after: afterValue,
-              before: session.valueRef,
-              meta: dryMeta,
-              selectionAfter: dryRunner.curSel,
-              selectionBefore: session.selection,
-              steps,
-            },
-            docChanged,
-            docChanged || hasFieldOrMarks,
-            true
-          );
         } catch (error) {
           if (
             error instanceof Error &&
@@ -2274,86 +1802,36 @@ export function createEditor(
           }
           return false;
         } finally {
-          if (!inCommitLock && dryRunDepth === 1) {
-            abortCapabilities(session);
-          }
-          activeDryRunner = prevDryRunner;
-          activeDryUserTx = prevDryUserTx;
-          dryRunDepth -= 1;
+          if (!inCommitLock && !dryRunDepth) abortCapabilities(session);
         }
       },
       {
         command: (name: unknown, input?: unknown) => {
-          const build = commandBuilder(name);
-          if (build) {
-            if (isWriteBlocked()) return false;
-            let cancelled = false;
-            const admitted = editor.can((dryTx) => {
-              if (!runCommandBuild(build, editor, read, dryTx, input)) {
-                cancelled = true;
-                throw commandCancelled;
-              }
-            });
-            return !cancelled && admitted;
-          }
           const cmdName = resolveCommandName(name);
-          if (
-            !cmdName ||
-            (cmdName === 'select' ? isDestroyed() : isWriteBlocked())
-          ) {
+          if (cmdName === 'select' ? isDestroyed() : isWriteBlocked()) {
             return false;
           }
-          if (
-            cmdName === 'insertBreak' &&
-            pluginRuntime.hasCommandMiddleware(cmdName)
-          ) {
-            return editor.can((dryTx) =>
-              pluginRuntime.runWithCommandMiddleware(
-                cmdName,
-                input,
-                () => dryTx.break.insert(),
-                editor
-              )
-            );
-          }
           if (cmdName === 'undo' || cmdName === 'redo') {
-            const history = coordinator.binding ?? getHistoryPort();
             return (
-              history?.[cmdName === 'undo' ? 'canUndo' : 'canRedo']() ?? false
+              (coordinator.binding ?? getHistoryPort())?.[
+                cmdName === 'undo' ? 'canUndo' : 'canRedo'
+              ]() ?? false
             );
           }
-          if (
-            BUILTIN_EDITOR_COMMANDS.has(cmdName) ||
-            pluginRuntime.hasCommandMiddleware(cmdName)
-          ) {
-            return true;
-          }
-          for (const entry of activeKit.pluginsOrdered) {
-            const { spec } = entry.handle;
-            if (
-              !isFunction(spec.commands) &&
-              !isFunction(spec.update) &&
-              getPluginExtendFns(entry.handle).length === 0
-            ) {
-              continue;
-            }
-            const inst = pluginRuntime.getPluginInstance(entry.handle);
-            const sub = cmdName.startsWith(`${entry.key}.`)
-              ? cmdName.slice(entry.key.length + 1)
-              : cmdName;
-            for (const bag of [
-              inst.do as Record<string, unknown>,
-              inst.update as Record<string, unknown>,
-            ]) {
-              if (isFunction(bag[cmdName]) || isFunction(bag[sub])) {
-                return true;
-              }
-            }
-          }
-          return false;
+          const surfaceCan = activeKit.surfaces.editor?.canCommand;
+          return surfaceCan
+            ? Boolean(
+                surfaceCan(
+                  { activeKit, editor, pluginRuntime, read },
+                  name,
+                  input
+                )
+              )
+            : Boolean(cmdName && pluginRuntime.hasCommandMiddleware(cmdName));
         },
       }
     ));
+
   const editorKeyId = options?.id ?? `ed_${session.id}`;
   const editorKey: EditorKeyHelper = Object.assign(
     (node?: Descendant | Path) => {
@@ -2369,32 +1847,39 @@ export function createEditor(
   const subscribe = makeSub(listeners);
 
   const editor: Editor = {
-    _resolvePlugin: pluginRuntime.resolvePlugin,
-    _runtimeContentAttributes: pluginRuntime.runtimeContentAttributes,
-    _runtimeDecorators: pluginRuntime.runtimeDecorators,
-    _runtimeShortcuts: pluginRuntime.runtimeShortcuts,
+    _resolvePlugin: (k, h) => pluginRuntime.resolvePlugin(k, h),
+    get _runtimeContentAttributes() {
+      return pluginRuntime.runtimeContentAttributes;
+    },
+    get _runtimeDecorators() {
+      return pluginRuntime.runtimeDecorators;
+    },
+    get _runtimeShortcuts() {
+      return pluginRuntime.runtimeShortcuts;
+    },
     anchor: <T = any>(target: any) => {
       let released = false;
-      const isObject = Boolean(target && typeof target === 'object');
-      const anchorVal =
-        isObject && 'anchor' in target && 'focus' in target
+      const a = isObj(target)
+        ? 'anchor' in target && 'focus' in target
           ? session.anchors.createRange(
-              target.anchor,
-              target.focus,
-              target.root
+              target.anchor as Point,
+              target.focus as Point,
+              target.root as string | undefined
             )
-          : isObject && 'path' in target
-            ? session.anchors.createPoint(target, target.root)
-            : null;
+          : 'path' in target
+            ? session.anchors.createPoint(
+                target as unknown as Point,
+                target.root as string | undefined
+              )
+            : null
+        : null;
       return {
         release: () => {
           released = true;
-          anchorVal?.destroy();
+          a?.destroy();
         },
         resolve: () =>
-          released
-            ? null
-            : (((anchorVal ? anchorVal.read() : target) ?? null) as T | null),
+          released ? null : (((a ? a.read() : target) ?? null) as T | null),
       };
     },
     get api() {
@@ -2402,17 +1887,18 @@ export function createEditor(
     },
     applySteps,
     attach: (lazyPlugins) => {
-      if (!isSessionOwned(session) || lazyPlugins.length === 0) return;
+      if (!isSessionOwned(session) || !lazyPlugins.length) return;
       if (inCommitLock) fail('editor.attach() in tx');
-      const applyKit = prepareKitChange();
-      const nextKit = createKit(
-        [...activeKit.pluginsOrdered.map(pluginInput), ...lazyPlugins],
-        {
-          schema: activeKit.schemaConfig,
-          surfaces: activeKit.surfaces.defaults,
-        }
+      prepareKitChange()(
+        createKit(
+          [...activeKit.pluginsOrdered.map(pluginInput), ...lazyPlugins],
+          {
+            schema: activeKit.schemaConfig,
+            surfaces: activeKit.surfaces.defaults,
+          }
+        ),
+        lazyPlugins
       );
-      applyKit(nextKit, lazyPlugins);
     },
     get can() {
       return getEditorCan();
@@ -2430,10 +1916,14 @@ export function createEditor(
       destroyed = true;
       clearReadCache();
       lastCommitRef = null;
-      listeners.clear();
-      changeListeners.nodeChange.clear();
-      changeListeners.textChange.clear();
-      viewStateListeners.clear();
+      for (const s of [
+        listeners,
+        changeListeners.nodeChange,
+        changeListeners.textChange,
+        viewStateListeners,
+      ]) {
+        s.clear();
+      }
       pendingDeliveries.length = 0;
       if (!session.detached && session.getActiveHost() === sessionHost) {
         session.destroy();
@@ -2444,24 +1934,25 @@ export function createEditor(
     id: editorKeyId,
     install: (...plugins: any[]) => {
       const flat = flattenPlugins(plugins, 3);
-      if (flat.length > 0) editor.attach(flat);
-      const installed = flat.map((plugin) => {
-        const key = isConfiguredPlugin(plugin) ? plugin.handle.key : plugin.key;
+      if (flat.length) editor.attach(flat);
+      const installed = flat.map((p) => {
+        const key = isConfiguredPlugin(p) ? p.handle.key : p.key;
         return [key, activeKit.pluginsByKey.get(key)] as const;
       });
       return () => {
-        const current = installed.filter(
-          ([key, entry]) => entry && activeKit.pluginsByKey.get(key) === entry
-        );
-        for (const [key] of current) reconfigurePlugins(key, []);
+        for (const [key, entry] of installed) {
+          if (entry && activeKit.pluginsByKey.get(key) === entry) {
+            reconfigurePlugins(key, []);
+          }
+        }
       };
     },
     key: editorKey,
     get kit() {
       return activeKit;
     },
-    lastCommit: getLastCommit,
-    plugin: pluginRuntime.getPluginInstance,
+    lastCommit: () => lastCommitRef,
+    plugin: (h) => pluginRuntime.getPluginInstance(h),
     get read() {
       return read;
     },
@@ -2487,10 +1978,11 @@ export function createEditor(
       }
       return unsubscribe;
     },
-    swapSession: (next) => {
+    swapSession: (nextArg) => {
       if (destroyed) return session;
       if (inCommitLock) fail('editor.swapSession() in tx');
-      if (!isDocumentSession(next)) fail('Invalid DocumentSession');
+      if (!isDocumentSession(nextArg)) fail('Invalid DocumentSession');
+      const next = nextArg;
       if (next.destroyed) fail(`Destroyed session "${next.id}"`);
       if (next === session) return session;
       const nextHost = next.getActiveHost();
@@ -2499,30 +1991,24 @@ export function createEditor(
       }
       const prev = session;
       const prevDomHost = prev.getPort(DOMHostPort);
-      const moveDomHost = (from: InternalSession, to: InternalSession) => {
+      const switchSession = (from: InternalSession, to: InternalSession) => {
         if (prevDomHost) {
           from.unregisterPort(DOMHostPort, prevDomHost);
           to.replacePort(DOMHostPort, prevDomHost);
         }
+        session = to;
+        clearReadCache();
       };
       const beforeValue = prev.valueRef;
       const beforeSel = prev.selection;
       next.resume(activeKit.capabilities, sessionHost);
       pluginRuntime.onSessionSwapped(
+        () => switchSession(prev, next),
         () => {
-          moveDomHost(prev, next);
-          session = next;
-          clearReadCache();
-        },
-        () => {
-          moveDomHost(next, prev);
-          session = prev;
-          clearReadCache();
-          try {
+          switchSession(next, prev);
+          bestEffort(() => {
             if (!next.detached && !next.destroyed) next.detach();
-          } catch {
-            // isolate rollback detach error
-          }
+          });
         }
       );
       let detachErr: Error | undefined;
@@ -2559,7 +2045,6 @@ export function createEditor(
     userId: resolvedUserId,
   };
 
-  // React inspects enumerable props when replacing an editor, even on a kit without update helpers.
   Object.defineProperties(editor, {
     update: { enumerable: false },
     userId: { configurable: false, writable: false },
@@ -2571,22 +2056,18 @@ export function createEditor(
     },
   };
   HISTORY_COORDINATORS.set(editor, coordinator);
-
   EDITOR_PLUGIN_RUNTIMES.set(editor, pluginRuntime);
+
   const controls: EditorInternalControls = {
-    admitStandaloneChange,
-    admissionChecks,
-    getLastRefusal: () => lastAdmissionRefusal,
-    getRawSession: getSession,
     activeEffectCount: () =>
       activeTxRunner ? (activeTxRunner.emittedEffects?.length ?? 0) : undefined,
-    getActiveTransaction: () =>
-      activeUpdateTx ?? activeTxRunner?.txHandle ?? null,
-    queuedCommits: () => pendingDeliveries.map((d) => d.commit),
+    admissionChecks,
+    admitStandaloneChange,
+    getActiveTransaction: getActiveTx,
+    getLastRefusal,
+    getRawSession: getSession,
     getStoredMarks: () =>
-      activeTxRunner !== null
-        ? activeTxRunner.curStoredMarks
-        : session.storedMarks,
+      activeTxRunner ? activeTxRunner.curStoredMarks : session.storedMarks,
     getViewFlags: () => ({ ...viewFlags }),
     isDestroyed: () => destroying || isDestroyed(),
     isDryRun,
@@ -2597,6 +2078,15 @@ export function createEditor(
       isDestroyed()
         ? DESTROYED_READ_VIEW
         : projectReadView(session.valueRef, skipCapIds),
+    queuedCommits: () => pendingDeliveries.map((d) => d.commit),
+    runReadOnlyGuarded: <T>(fn: () => T): T => {
+      readOnlyGuardDepth += 1;
+      try {
+        return fn();
+      } finally {
+        readOnlyGuardDepth -= 1;
+      }
+    },
     runReadTransaction: <T>(source: Editor, fn: (tx: Transaction) => T): T => {
       const { runner, userTx } = createPreparedTx(
         session,
@@ -2605,36 +2095,9 @@ export function createEditor(
         undefined,
         source
       );
-      const previousRunner = activeDryRunner;
-      const previousTx = activeDryUserTx;
-      dryRunDepth += 1;
-      activeDryRunner = runner;
-      activeDryUserTx = userTx;
-      try {
-        return withActiveUpdateTx(userTx, () => {
-          const value = fn(userTx);
-          if (
-            value &&
-            typeof (value as { then?: unknown }).then === 'function'
-          ) {
-            throw new TypeError('Transaction authors must be synchronous');
-          }
-          return value;
-        });
-      } finally {
-        runner.sealed = true;
-        activeDryRunner = previousRunner;
-        activeDryUserTx = previousTx;
-        dryRunDepth -= 1;
-      }
-    },
-    runReadOnlyGuarded: <T>(fn: () => T): T => {
-      readOnlyGuardDepth += 1;
-      try {
-        return fn();
-      } finally {
-        readOnlyGuardDepth -= 1;
-      }
+      return withDryRun(runner, userTx, () =>
+        withActiveUpdateTx(userTx, () => assertSyncTx(fn(userTx)))
+      );
     },
     runWithAdmissionCheck: withScope(scopedAdmissionChecks),
     runWithTxProjector: withScope(txProjectorStack),
@@ -2645,10 +2108,10 @@ export function createEditor(
         viewFlags.focused = patch.focused;
         changed = true;
       }
-      for (const key of ['readOnly', 'viewing'] as const) {
-        if (key in patch) {
-          if (Boolean(viewFlags[key]) !== Boolean(patch[key])) changed = true;
-          viewFlags[key] = patch[key];
+      for (const k of ['readOnly', 'viewing'] as const) {
+        if (k in patch) {
+          if (Boolean(viewFlags[k]) !== Boolean(patch[k])) changed = true;
+          viewFlags[k] = patch[k];
         }
       }
       if ('root' in patch) {
@@ -2658,13 +2121,10 @@ export function createEditor(
           changed = true;
         }
       }
-      if (changed) {
-        if (!isDestroyed() && !session.detached && !inCommitLock) {
-          sessionHost.invalidateRead?.();
-        } else {
-          notifyViewState();
-        }
-      }
+      if (!changed) return;
+      if (!isDestroyed() && !session.detached && !inCommitLock) {
+        sessionHost.invalidateRead?.();
+      } else notifyViewState();
     },
     subscribeChange: (event, listener) =>
       makeSub(changeListeners[event])(listener),
@@ -2676,19 +2136,18 @@ export function createEditor(
     const prevKit = activeKit;
     const prevOverrides = new Map(optionOverrides);
     const prevCapIds = new Set(session.capabilityInstances.keys());
-
     return (
       nextKit: CompiledKit,
       plugins: readonly AnyPlugin[],
-      removedKeys?: ReadonlySet<string>
+      removedKeys?: ReadonlySet<string>,
+      extraAffected?: Iterable<string>
     ) => {
       const removedEntries = removedKeys
-        ? prevKit.pluginsOrdered.filter((entry) => {
-            const nextEntry = nextKit.pluginsByKey.get(entry.key);
+        ? prevKit.pluginsOrdered.filter((e) => {
+            const next = nextKit.pluginsByKey.get(e.key);
             return (
-              !nextEntry ||
-              getPluginLineage(nextEntry.handle) !==
-                getPluginLineage(entry.handle)
+              !next ||
+              getPluginLineage(next.handle) !== getPluginLineage(e.handle)
             );
           })
         : [];
@@ -2699,7 +2158,6 @@ export function createEditor(
         : [];
       const reconfiguredCapIds = new Set<symbol>();
       const replacedReconfiguredIds = new Set<symbol>();
-
       try {
         if (removedKeys) for (const k of removedKeys) optionOverrides.delete(k);
         for (const lp of plugins) {
@@ -2708,23 +2166,16 @@ export function createEditor(
           mergeOptionOverride(handle.key, lp.options);
           const { capabilities: caps } = handle.spec;
           if (!caps) continue;
-          const list =
-            typeof caps === 'function'
-              ? caps({
-                  ...(handle.defaultOptions as Record<string, unknown>),
-                  ...optionOverrides.get(handle.key),
-                })
-              : caps;
+          const list = isFn(caps)
+            ? caps({
+                ...(handle.defaultOptions as Record<string, unknown>),
+                ...optionOverrides.get(handle.key),
+              })
+            : caps;
           for (const c of list) reconfiguredCapIds.add(c.id);
         }
-
-        for (const oldEntry of removedEntries) {
-          pluginRuntime.deactivate(oldEntry.handle);
-        }
-        for (const capId of removedCapIds) {
-          session.removeCapability(capId);
-        }
-
+        for (const old of removedEntries) pluginRuntime.deactivate(old.handle);
+        for (const capId of removedCapIds) session.removeCapability(capId);
         activeKit = nextKit;
         refreshSurfaces(prevKit);
         clearReadCache();
@@ -2753,82 +2204,42 @@ export function createEditor(
           (c) =>
             removedCapIds.includes(c.id) || replacedReconfiguredIds.has(c.id)
         );
-        if (restoreCaps.length > 0) {
-          try {
-            session.mountCapabilities(restoreCaps, sessionHost, true);
-          } catch {
-            // best-effort restore of previous capabilities
-          }
+        if (restoreCaps.length) {
+          bestEffort(() =>
+            session.mountCapabilities(restoreCaps, sessionHost, true)
+          );
         }
         if (removedKeys) {
-          try {
-            pluginRuntime.activateKitLifecyclePlugins(prevKit);
-          } catch {
-            // best-effort restore of previous plugin lifecycles
-          }
+          bestEffort(() => pluginRuntime.activateKitLifecyclePlugins(prevKit));
         }
         throw error;
       }
-
-      const affectedSet = new Set<string>();
-      for (const [type, fn] of activeKit.domElementSpecs) {
-        if (prevKit.domElementSpecs.get(type) !== fn) affectedSet.add(type);
+      const affected = new Set<string>(extraAffected);
+      for (const [t, fn] of activeKit.domElementSpecs) {
+        if (prevKit.domElementSpecs.get(t) !== fn) affected.add(t);
       }
-      if (removedKeys) {
-        for (const [type] of prevKit.domElementSpecs) {
-          if (!activeKit.domElementSpecs.has(type)) affectedSet.add(type);
+      for (const [t, entry] of activeKit.renderStaticByType) {
+        if (prevKit.renderStaticByType.get(t)?.render !== entry.render) {
+          affected.add(t);
         }
       }
-      for (const [type, entry] of activeKit.renderStaticByType) {
-        if (prevKit.renderStaticByType.get(type)?.render !== entry.render) {
-          affectedSet.add(type);
+      for (const e of [...activeKit.pluginsOrdered, ...removedEntries]) {
+        if (
+          removedEntries.includes(e) ||
+          prevKit.pluginsByKey.get(e.key)?.handle !== e.handle
+        ) {
+          affected.add(e.handle.spec.node?.type ?? e.key);
         }
       }
-      for (const entry of activeKit.pluginsOrdered) {
-        if (prevKit.pluginsByKey.get(entry.key)?.handle !== entry.handle) {
-          affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
-        }
-      }
-      for (const entry of removedEntries) {
-        affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
-      }
-      if (removedKeys) {
-        const schemaNodeChanged = (
-          prevNode: NodeSchema | undefined,
-          nextNode: NodeSchema | undefined
-        ): boolean => {
-          if (!prevNode || !nextNode) return prevNode !== nextNode;
-          return (
-            (['void', 'inline', 'readOnly'] as const).some(
-              (key) => Boolean(prevNode[key]) !== Boolean(nextNode[key])
-            ) ||
-            (prevNode.selectable !== false) !==
-              (nextNode.selectable !== false) ||
-            !sameValue(prevNode.content, nextNode.content) ||
-            !sameValue(prevNode.contentRoots, nextNode.contentRoots)
-          );
-        };
-        for (const [type, nextNode] of activeKit.schema.nodes) {
-          if (schemaNodeChanged(prevKit.schema.nodes.get(type), nextNode)) {
-            affectedSet.add(type);
-          }
-        }
-        for (const [type] of prevKit.schema.nodes) {
-          if (!activeKit.schema.nodes.has(type)) {
-            affectedSet.add(type);
-          }
-        }
-      }
-      const hasGlobalSpecRefresh =
-        arrChanged(activeKit.domLeafSpecs, prevKit.domLeafSpecs) ||
-        arrChanged(activeKit.injects, prevKit.injects);
-
       const commit = makeCommit(
         removedKeys ? 'kit:reconfigure' : 'kit:attach',
         {
           kitChanged: {
-            affectedNodeTypes: [...affectedSet],
-            ...(hasGlobalSpecRefresh ? { hasNewLeafSpecs: true } : {}),
+            affectedNodeTypes: [...affected],
+            ...(arrChanged(activeKit.domLeafSpecs, prevKit.domLeafSpecs) ||
+            arrChanged(activeKit.injects, prevKit.injects)
+              ? { hasNewLeafSpecs: true }
+              : {}),
           },
         }
       );
@@ -2850,87 +2261,32 @@ export function createEditor(
       return undefined;
     }
     admit?.();
-
-    const validNext = flattenPlugins(next);
-    const slot = asObject(slotOrPlugin);
-    const key = asString(slotOrPlugin) ?? asString(slot?.key);
-    if (!key) {
-      if (validNext.length > 0) editor.attach(validNext);
-      return undefined;
-    }
-    const named = `compartment:${key}`;
-    const prefixed = key.startsWith('compartment:');
-    const compartment =
-      prefixed ||
-      (slot
-        ? isFunction(slot.of) && !('spec' in slot)
-        : activeKit.pluginsByKey.has(named) ||
-          !activeKit.pluginsByKey.has(key));
-    const anchorKey = compartment && !prefixed ? named : key;
-
-    const applyKit = prepareKitChange();
-    const prevKit = activeKit;
-    const removedKeys = new Set([anchorKey]);
-    if (compartment) {
-      for (const ownedKey of prevKit.compartmentPlugins?.get(anchorKey) ?? []) {
-        removedKeys.add(ownedKey);
-      }
-    }
-
-    const replacementInputs: AnyPlugin[] = compartment
-      ? [requireSurfaces().createCompartment(anchorKey, validNext)]
-      : validNext;
-
-    const nextInputs = prevKit.pluginsOrdered.flatMap((entry) =>
-      entry.key === anchorKey
-        ? replacementInputs
-        : removedKeys.has(entry.key)
-          ? []
-          : [pluginInput(entry)]
+    const surfaces = requireSurfaces();
+    return surfaces.reconfigurePlugins(
+      {
+        activeKit,
+        createCompartment: surfaces.createCompartment,
+        editor,
+        explicitSchemaConfig,
+        pluginInput,
+        prepareKitChange,
+        session,
+      },
+      slotOrPlugin,
+      next
     );
-    if (!prevKit.pluginsByKey.has(anchorKey)) {
-      nextInputs.push(...replacementInputs);
-    }
-
-    const nextKit = createKit(nextInputs, {
-      schema: explicitSchemaConfig,
-      surfaces: activeKit.surfaces.defaults,
-    });
-
-    if (session.getPort(SyncPolicyPort)) {
-      const prevId = prevKit.schema.identity();
-      const nextId = nextKit.schema.identity();
-      if (
-        prevId.kind === 'named' &&
-        (nextId.kind !== 'named' ||
-          prevId.id !== nextId.id ||
-          prevId.version !== nextId.version ||
-          prevId.fingerprint !== nextId.fingerprint)
-      ) {
-        throw new Error(
-          `Cannot reconfigure synced schema "${prevId.id}@${prevId.version}" while sync is active.`
-        );
-      }
-    }
-
-    return applyKit(nextKit, validNext, removedKeys);
   };
 
   liveEditorRef = editor;
   refreshSurfaces();
   RECONFIGURE_PLUGINS.set(editor, reconfigurePlugins);
-
   pluginRuntime.activateKitLifecyclePlugins(activeKit);
   return editor;
 }
 
-const getInternals = (editor: Editor) => EDITOR_INTERNALS.get(editor);
-
 /** Executes `fn` while refusing any `tx` or `applySteps` mutations on `editor`. */
-export function withEditorReadOnlyGuard<T>(editor: Editor, fn: () => T): T {
-  const controls = getInternals(editor);
-  return controls ? controls.runReadOnlyGuarded(fn) : fn();
-}
+export const withEditorReadOnlyGuard = <T>(editor: Editor, fn: () => T): T =>
+  getInternals(editor)?.runReadOnlyGuarded(fn) ?? fn();
 
 /** Updates reactive view state flags (`focused`, `readOnly`, `viewing`, `root`) for an editor. */
 export function setEditorViewState(
@@ -2946,40 +2302,26 @@ export function setEditorViewState(
 }
 
 /** Sets an editor or editor view's read-only flag and notifies view-state subscribers. */
-export function setEditorReadOnly(editor: Editor, readOnly: boolean): void {
+export const setEditorReadOnly = (editor: Editor, readOnly: boolean): void =>
   setEditorViewState(editor, { readOnly });
-}
 
 /** Sets an editor or editor view's viewing flag and notifies view-state subscribers. */
-export function setEditorViewing(editor: Editor, viewing: boolean): void {
+export const setEditorViewing = (editor: Editor, viewing: boolean): void =>
   setEditorViewState(editor, { viewing });
-}
 
 /** Reads an editor or editor view's explicit read-only state if set. */
-export function getEditorReadOnlyState(editor: Editor): boolean | undefined {
-  return getInternals(editor)?.getViewFlags().readOnly;
-}
+export const getEditorReadOnlyState = (editor: Editor): boolean | undefined =>
+  getInternals(editor)?.getViewFlags().readOnly;
 
 /** Reads an editor or editor view's explicit viewing state if set. */
-export function getEditorViewingState(editor: Editor): boolean | undefined {
-  return getInternals(editor)?.getViewFlags().viewing;
-}
+export const getEditorViewingState = (editor: Editor): boolean | undefined =>
+  getInternals(editor)?.getViewFlags().viewing;
 
 /** Subscribes to reactive view state changes (readOnly, viewing, focused, root). */
-export function subscribeEditorViewState(
+export const subscribeEditorViewState = (
   editor: Editor,
   listener: () => void
-): () => void {
-  return getInternals(editor)?.subscribeViewState(listener) ?? noop;
-}
-
-/** Subscribes to core reactive view flag changes (`focused`, `readOnly`, `viewing`, `root`). */
-export function subscribeEditorViewFlags(
-  editor: Editor,
-  listener: () => void
-): () => void {
-  return subscribeEditorViewState(editor, listener);
-}
+): (() => void) => getInternals(editor)?.subscribeViewState(listener) ?? noop;
 
 /** Returns the compiled schema for an editor's active kit. */
 export function getCompiledEditorSchema(
@@ -2994,9 +2336,8 @@ export function getCompiledEditorSchema(
 }
 
 /** Returns true while the editor is executing inside an `editor.can(...)` dry-run probe. */
-export function isEditorDryRun(editor: Editor): boolean {
-  return getInternals(editor)?.isDryRun() ?? false;
-}
+export const isEditorDryRun = (editor: Editor): boolean =>
+  getInternals(editor)?.isDryRun() ?? false;
 
 /** Binds a `HistoryCoordinator` to `editor` so `editor.api.history` and `useEditorHistory()` mirror coordinator state. */
 export function bindHistoryCoordinator(
@@ -3005,34 +2346,28 @@ export function bindHistoryCoordinator(
 ): () => void {
   const state = HISTORY_COORDINATORS.get(editor);
   if (!state) return noop;
-  state.detach?.();
-  state.binding = binding;
-  state.detach = binding?.subscribe(state.invalidate);
-  state.invalidate();
-  return () => {
-    if (state.binding !== binding) return;
+  const setBinding = (next: HistoryCoordinatorBinding | null) => {
     state.detach?.();
-    state.detach = undefined;
-    state.binding = null;
+    state.binding = next;
+    state.detach = next?.subscribe(state.invalidate);
     state.invalidate();
+  };
+  setBinding(binding);
+  return () => {
+    if (state.binding === binding) setBinding(null);
   };
 }
 
 /** Unified headless editor instance managing transactions, sessions, plugins, and reads. */
-export interface Editor<_T = any, _U = any, _V = any> {
+export interface Editor<
+  _T = any,
+  _U = any,
+  _V = any,
+> extends EditorRuntimeMeta {
   readonly _resolvePlugin: (
     key: string,
     handle: AnyPluginHandle
   ) => PluginHandleAccess<any, any, any, any>;
-  readonly _runtimeContentAttributes?: ReadonlyArray<{
-    readonly attributes: Readonly<Record<string, unknown>>;
-    readonly pluginKey: string;
-  }>;
-  readonly _runtimeDecorators?: ReadonlyArray<{
-    readonly decorate: unknown;
-    readonly pluginKey: string;
-  }>;
-  readonly _runtimeShortcuts?: CompiledKit['shortcuts'];
   readonly anchor: <T = any>(
     target: any,
     options?: Record<string, unknown>
@@ -3097,9 +2432,8 @@ export function registerEditorAdmissionCheck(
   check: EditorAdmissionCheck
 ): () => void {
   const controls = getInternals(editor);
-  if (!controls) return noop;
-  if (controls.registerAdmissionCheck) {
-    return controls.registerAdmissionCheck(check);
-  }
-  return makeSub(controls.admissionChecks)(check);
+  return controls
+    ? (controls.registerAdmissionCheck?.(check) ??
+        makeSub(controls.admissionChecks)(check))
+    : noop;
 }

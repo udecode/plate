@@ -15,7 +15,6 @@ import {
   type RenderElementProps,
   EditorRoot,
   useEditor,
-  useEditorReadOnly,
   useCreateEditor,
 } from 'platejs/react';
 import type { ChangeEvent } from 'react';
@@ -27,6 +26,7 @@ import type {
   ParagraphElement as ParagraphElementType,
 } from './custom-types.d';
 import { replaceQueryOptions } from './query-controls';
+import { paragraphDOM } from './rich-text-dom';
 
 const checklistExampleCases = ['default', 'leading-item'] as const;
 
@@ -126,7 +126,12 @@ const CheckListsEditor = ({
       <EditorContent
         autoFocus
         placeholder="Get to work…"
-        stages={[registryWidgetAdapter({ renderElement })]}
+        domSpec={paragraphDOM}
+        stages={[
+          registryWidgetAdapter({
+            components: { 'check-list-item': CheckListItemElement },
+          }),
+        ]}
         spellCheck
       />
     </EditorRoot>
@@ -170,36 +175,6 @@ const checklist = () =>
     ],
   });
 
-const renderElement = (
-  props: RenderElementProps<CheckListItemType | ParagraphElementType>
-) => {
-  switch (props.element.type) {
-    case 'check-list-item': {
-      return (
-        <CheckListItemElement
-          {...(props as RenderElementProps<CheckListItemType>)}
-        />
-      );
-    }
-    case 'paragraph': {
-      return (
-        <ParagraphElement
-          {...(props as RenderElementProps<ParagraphElementType>)}
-        />
-      );
-    }
-  }
-
-  return undefined;
-};
-
-const ParagraphElement = ({
-  attributes,
-  children,
-}: RenderElementProps<ParagraphElementType>) => (
-  <p {...attributes}>{children}</p>
-);
-
 const CheckListItemElement = ({
   attributes,
   children,
@@ -207,7 +182,6 @@ const CheckListItemElement = ({
 }: RenderElementProps<CheckListItemType>) => {
   const { checked } = element;
   const editor = useEditor();
-  const readOnly = useEditorReadOnly();
   return (
     <div {...attributes} className="editor-check-lists-item">
       <span className="editor-check-lists-checkbox" contentEditable={false}>
@@ -223,8 +197,6 @@ const CheckListItemElement = ({
       </span>
       <span
         className={cn('editor-check-lists-content', checked && 'is-checked')}
-        contentEditable={!readOnly}
-        suppressContentEditableWarning
       >
         {children}
       </span>

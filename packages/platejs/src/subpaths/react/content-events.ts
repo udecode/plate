@@ -4,12 +4,11 @@ import {
   type Editor,
   HistoryReplayPort,
   mapSelection,
+  pathEquals,
   type Selection,
-  type TextSelection,
 } from '../../core';
-import { FORM_CONTROL_TAGS, isComposingKeyEvent } from '../../dom';
+import { isComposingKeyEvent } from '../../dom';
 import { registerEditableKeyDownHandler } from '../../dom/editable-keydown.internal';
-import { isCollapsedSelection } from '../../dom/input-helpers';
 import { historyKey } from '../../dom/input/android';
 import type {
   EditorPresentationStandaloneEntry,
@@ -23,48 +22,19 @@ import type {
 import {
   getOrCreateDomRuntime,
   isDomElementEditorFocused,
+  NOOP,
   notifyDomRuntime,
   setLastFocusedEditor,
-  NOOP,
 } from './dom-state';
 import { getEditorHandlersByEvent, subscribeOptionalMouseMove } from './events';
 
-export type DragBridge = {
-  readonly dispatchDragOver: (
-    ev: Event,
-    reactEvent: React.DragEvent<HTMLDivElement>,
-    propPrevented: boolean
-  ) => boolean;
-  readonly dispatchPluginOn: (
-    handlerName: string,
-    ev: Event,
-    existingSynth?: Event
-  ) => boolean;
-  readonly isOwnedTarget: (target: EventTarget | null) => boolean;
-};
+const OWNED_STOP_SEL =
+  '[data-editor="true"],[data-foreign-surface],[data-editor-foreign-surface],input,textarea,select';
 
-type ContentEventHandlers = Pick<
-  EditorContentProps,
-  | 'onBlur'
-  | 'onCopy'
-  | 'onCut'
-  | 'onDOMBeforeInput'
-  | 'onDragEnd'
-  | 'onDragLeave'
-  | 'onDragOver'
-  | 'onDragStart'
-  | 'onDrop'
-  | 'onFocus'
-  | 'onHistoryReplay'
-  | 'onInput'
-  | 'onInputCapture'
-  | 'onKeyDown'
-  | 'onKeyDownCapture'
-  | 'onMounted'
-  | 'onPaste'
-  | 'onPasteResult'
-  | 'onPointerSelectionEnd'
->;
+export type DragBridge = (
+  kind: 0 | 1 | 2,
+  event: React.DragEvent<HTMLDivElement>
+) => void;
 
 export type ContentBindings = {
   controller: EditorControllerStore | null;
@@ -72,28 +42,12 @@ export type ContentBindings = {
   dragBridgeRef: RefObject<DragBridge | null>;
   editor: Editor | null;
   el: HTMLDivElement;
-  handlersRef: RefObject<ContentEventHandlers>;
+  handlersRef: RefObject<EditorContentProps>;
   parentEditor: Editor | null;
   presentationStore: EditorPresentationStore | null;
   resolvedContentRoot?: string;
   standaloneEntryRef: RefObject<EditorPresentationStandaloneEntry | null>;
 };
-
-export function proxyEvent<
-  TEvent extends object,
-  TOverrides extends Record<PropertyKey, unknown>,
->(ev: TEvent, overrides: TOverrides): TEvent & TOverrides {
-  return new Proxy(ev, {
-    get(target, prop) {
-      if (Object.hasOwn(overrides, prop)) return Reflect.get(overrides, prop);
-      const value = Reflect.get(target, prop, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-    has(target, prop) {
-      return Object.hasOwn(overrides, prop) || Reflect.has(target, prop);
-    },
-  }) as TEvent & TOverrides;
-}
 
 /** Bind the active root's plugin handlers and controller to one editable. */
 export function bindContentEvents(
@@ -101,77 +55,79 @@ export function bindContentEvents(
     pointer?: typeof import('./content-pointer').bindContentPointer;
   }
 ) {
-  const { editor, el, handlersRef, dragBridgeRef } = options;
+  const { dragBridgeRef, editor, el, handlersRef } = options;
   const setFlag = (key: 'composing' | 'focused', val: boolean) => {
-    if (editor) {
-      getOrCreateDomRuntime(editor)[key] = val;
-      if (key === 'focused' && val) setLastFocusedEditor(editor);
-      notifyDomRuntime(editor);
-    }
+    if (!editor) return;
+    getOrCreateDomRuntime(editor)[key] = val;
+    if (key === 'focused' && val) setLastFocusedEditor(editor);
+    notifyDomRuntime(editor);
   };
-  const deferredStopPropagation = new WeakSet<Event>();
-  const preventedBeforeEditable = new WeakSet<Event>();
-  const preventedByEditable = new WeakSet<Event>();
-  const toSyntheticEventLike = <TEvent extends Event>(
+  const deferredStop = new WeakSet<Event>();
+  const prevBeforeEd = new WeakSet<Event>();
+  const prevByEd = new WeakSet<Event>();
+  const proxyEvent = <T extends object, O extends Record<string, unknown>>(
+    ev: T,
+    overrides: O
+  ) =>
+    new Proxy(ev, {
+      get(target, prop) {
+        if (Object.hasOwn(overrides, prop)) {
+          return Reflect.get(overrides, prop);
+        }
+        const v = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+      has: (target, prop) => Object.hasOwn(overrides, prop) || prop in target,
+    }) as T & O;
+  const toSynth = <TEvent extends Event>(
     ev: TEvent,
     deferStop = false,
-    ignorePreexistingDefaultPrevented = false,
+    ignorePre = false,
     deferDefault = false
   ) => {
-    let propagationStopped = false;
-    let locallyPrevented = false;
-    const capturedCurrentTarget = ev.currentTarget ?? el;
+    let stopped = false;
+    let prevented = false;
+    const curTarget = ev.currentTarget ?? el;
     const isDefaultPrevented = () =>
-      locallyPrevented ||
-      (!ignorePreexistingDefaultPrevented && ev.defaultPrevented);
-    const overrides = {
+      prevented || (!ignorePre && ev.defaultPrevented);
+    return proxyEvent(ev, {
       get currentTarget() {
-        return ev.currentTarget ?? capturedCurrentTarget;
+        return ev.currentTarget ?? curTarget;
       },
       get defaultPrevented() {
         return isDefaultPrevented();
       },
       isDefaultPrevented,
-      isPropagationStopped: () => propagationStopped,
+      isPropagationStopped: () => stopped,
       nativeEvent: ev,
       persist: NOOP,
       preventDefault() {
-        locallyPrevented = true;
+        prevented = true;
         // native-override: a key handler can still decline by returning false.
         if (!deferDefault) ev.preventDefault();
       },
       stopPropagation() {
-        propagationStopped = true;
-        if (deferStop) deferredStopPropagation.add(ev);
+        stopped = true;
+        if (deferStop) deferredStop.add(ev);
         else ev.stopPropagation();
       },
-    };
-
-    return proxyEvent(ev, overrides);
-  };
-  const consumeEvent = (ev: Event) => {
-    // native-override: prevent native browser handling when a handler explicitly consumes the event
-    ev.preventDefault();
-    if ((ev as KeyboardEvent).key === 'Escape') ev.stopPropagation();
+    });
   };
   const dispatchPluginOn = (
-    handlerName: string,
+    name: string,
     ev: Event,
     existingSynth?: Event & { readonly isPropagationStopped?: () => boolean }
   ): boolean => {
-    if (!editor) return false;
-    const list = getEditorHandlersByEvent(editor).get(handlerName);
-    if (!list || list.length === 0) return false;
-    const wasDefaultPrevented = ev.defaultPrevented;
-    const keyDown = handlerName === 'keyDown';
+    const list = editor ? getEditorHandlersByEvent(editor).get(name) : null;
+    if (!editor || !list?.length) return false;
+    const wasPrev = ev.defaultPrevented;
+    const keyDown = name === 'keyDown';
     let shared = existingSynth;
     for (const item of list) {
-      if (item.handle.spec.editOnly && editor.read.view.isReadOnly()) {
-        continue;
-      }
+      if (item.handle.spec.editOnly && editor.read.view.isReadOnly()) continue;
       const synth = keyDown
-        ? toSyntheticEventLike(ev, false, false, true)
-        : (shared ??= toSyntheticEventLike(ev));
+        ? toSynth(ev, false, false, true)
+        : (shared ??= toSynth(ev));
       const res = item.fn({
         api: editor.plugin(item.handle).api,
         editor,
@@ -179,12 +135,14 @@ export function bindContentEvents(
         onPasteResult: handlersRef.current.onPasteResult,
       });
       if (res === true) {
-        consumeEvent(ev);
+        // native-override: prevent native browser handling when a plugin event handler explicitly consumes the event
+        ev.preventDefault();
+        if ((ev as KeyboardEvent).key === 'Escape') ev.stopPropagation();
         return true;
       }
       if (res === false) continue;
       if (!keyDown && synth.isPropagationStopped?.()) return true;
-      if (!wasDefaultPrevented && synth.defaultPrevented) {
+      if (!wasPrev && synth.defaultPrevented) {
         // native-override: honor cancellation requested through the deferred plugin event.
         if (!ev.defaultPrevented) ev.preventDefault();
         return true;
@@ -192,78 +150,114 @@ export function bindContentEvents(
     }
     return false;
   };
+  const isOwned = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Node) || target === el) return true;
+    const m = (
+      target instanceof Element ? target : target.parentElement
+    )?.closest(OWNED_STOP_SEL);
+    return !m || m === el;
+  };
   const fwd =
     (
-      key: Exclude<
-        keyof typeof handlersRef.current,
-        | 'onDOMBeforeInput'
-        | 'onHistoryReplay'
-        | 'onKeyDown'
-        | 'onMounted'
-        | 'onPasteResult'
-        | 'onPointerSelectionEnd'
-      >,
+      key:
+        | 'onBlur'
+        | 'onCopy'
+        | 'onCut'
+        | 'onDragEnd'
+        | 'onFocus'
+        | 'onInput'
+        | 'onInputCapture'
+        | 'onKeyDownCapture'
+        | 'onPaste',
       before?: (ev: Event) => void,
-      requireOwnedTarget = false,
-      pluginOnName?: string,
+      requireOwned = false,
+      pluginOn?: string,
       deferStop = false
     ): EventListener =>
     (ev) => {
-      if (requireOwnedTarget && !isOwnedKeyTarget(ev.target)) return;
+      if (requireOwned && !isOwned(ev.target)) return;
       before?.(ev);
-      const propHandler = handlersRef.current[key];
-      const synth =
-        propHandler || pluginOnName
-          ? toSyntheticEventLike(ev, deferStop)
-          : undefined;
-      if (pluginOnName && dispatchPluginOn(pluginOnName, ev, synth)) return;
-      if (propHandler && synth) propHandler(synth as any, { editor });
+      const handler = handlersRef.current[key];
+      const synth = handler || pluginOn ? toSynth(ev, deferStop) : undefined;
+      if (pluginOn && dispatchPluginOn(pluginOn, ev, synth)) return;
+      if (handler && synth) handler(synth as any, { editor });
     };
-  const isOwnedKeyTarget = (target: EventTarget | null): boolean => {
-    if (!(target instanceof Node)) return true;
-    let cur: HTMLElement | null =
-      target instanceof HTMLElement ? target : target.parentElement;
-    while (cur && cur !== el) {
-      if (
-        cur.getAttribute('data-editor') === 'true' ||
-        cur.hasAttribute('data-foreign-surface') ||
-        cur.hasAttribute('data-editor-foreign-surface') ||
-        FORM_CONTROL_TAGS.has(cur.tagName)
-      ) {
-        return false;
+  const ownedPlugin =
+    (name: string, composing?: boolean): EventListener =>
+    (ev) => {
+      if (composing !== undefined) setFlag('composing', composing);
+      if (isOwned(ev.target)) dispatchPluginOn(name, ev);
+    };
+
+  dragBridgeRef.current = (kind, event) => {
+    if (kind > 0 && !isOwned(event.target)) return;
+    const ev = event.nativeEvent;
+    if (kind === 1) {
+      let propPrevented = false;
+      handlersRef.current.onDragOver?.(
+        proxyEvent(event, {
+          preventDefault() {
+            propPrevented = true;
+            // native-override: forward synthetic preventDefault call from EditorContent onDragOver prop to underlying drag event
+            event.preventDefault();
+          },
+        }),
+        { editor }
+      );
+      if (propPrevented) return;
+      if (prevByEd.has(ev)) {
+        dispatchPluginOn('dragOver', ev, toSynth(ev, false, true));
+      } else if (!event.isDefaultPrevented() && !ev.defaultPrevented) {
+        dispatchPluginOn('dragOver', ev, event as unknown as Event);
       }
-      cur = cur.parentElement;
+      return;
     }
-    return true;
+    handlersRef.current[kind === 0 ? 'onDragLeave' : 'onDrop']?.(event, {
+      editor,
+    });
+    if (!event.isDefaultPrevented() && !ev.defaultPrevented) {
+      dispatchPluginOn(
+        kind === 0 ? 'dragLeave' : 'drop',
+        ev,
+        event as unknown as Event
+      );
+    }
   };
-  const onKeyDownAfterShortcuts = (ev: KeyboardEvent, composing: boolean) => {
-    if (!isOwnedKeyTarget(ev.target)) return;
-    if (composing) {
-      if (dispatchPluginOn('compositionKeyDown', ev)) return;
-      if (!ev.isComposing && ev.key === 'Process') {
-        handlersRef.current.onKeyDown?.(toSyntheticEventLike(ev), { editor });
+
+  const unregisterKeyDown = registerEditableKeyDownHandler(
+    el,
+    (ev, composing) => {
+      if (!isOwned(ev.target)) return;
+      if (composing) {
+        if (
+          !dispatchPluginOn('compositionKeyDown', ev) &&
+          !ev.isComposing &&
+          ev.key === 'Process'
+        ) {
+          handlersRef.current.onKeyDown?.(toSynth(ev), { editor });
+        }
+        return;
       }
-      return;
-    }
-    if (dispatchPluginOn('keyDown', ev)) return;
-    if (
-      handlersRef.current.onKeyDown?.(toSyntheticEventLike(ev), {
-        editor,
-      }) === true
-    ) {
-      consumeEvent(ev);
-      return;
-    }
-    if (
-      !ev.defaultPrevented &&
-      typeof handlersRef.current.onHistoryReplay === 'function'
-    ) {
-      const isRedo = historyKey(ev);
-      if (isRedo !== undefined) {
-        const histPort = editor?.getPort(HistoryReplayPort) as
-          | { readonly pending?: () => 'redo' | 'undo' | null }
-          | undefined;
-        if (histPort?.pending?.() != null) {
+      if (dispatchPluginOn('keyDown', ev)) return;
+      if (handlersRef.current.onKeyDown?.(toSynth(ev), { editor }) === true) {
+        // native-override: the editable prop consumed the key.
+        ev.preventDefault();
+        if (ev.key === 'Escape') ev.stopPropagation();
+        return;
+      }
+      if (
+        !ev.defaultPrevented &&
+        typeof handlersRef.current.onHistoryReplay === 'function'
+      ) {
+        const isRedo = historyKey(ev);
+        if (
+          isRedo !== undefined &&
+          (
+            editor?.getPort(HistoryReplayPort) as
+              | { readonly pending?: () => 'redo' | 'undo' | null }
+              | undefined
+          )?.pending?.() != null
+        ) {
           handlersRef.current.onHistoryReplay({
             direction: isRedo ? 'redo' : 'undo',
             result: { status: 'busy' },
@@ -271,199 +265,168 @@ export function bindContentEvents(
         }
       }
     }
-  };
-  dragBridgeRef.current = {
-    dispatchDragOver: (ev, reactEvent, propPrevented) =>
-      !propPrevented &&
-      (preventedByEditable.has(ev)
-        ? dispatchPluginOn(
-            'dragOver',
-            ev,
-            toSyntheticEventLike(ev, false, true)
-          )
-        : !reactEvent.isDefaultPrevented() &&
-          !ev.defaultPrevented &&
-          dispatchPluginOn('dragOver', ev, reactEvent as unknown as Event)),
-    dispatchPluginOn,
-    isOwnedTarget: isOwnedKeyTarget,
-  };
-  const unregisterKeyDown = registerEditableKeyDownHandler(
-    el,
-    onKeyDownAfterShortcuts
   );
-  const onBeforeInputCapture: EventListener = (ev) => {
-    if (ev.defaultPrevented || !isOwnedKeyTarget(ev.target)) return;
-    const handled = handlersRef.current.onDOMBeforeInput?.(ev as InputEvent, {
-      editor,
-    });
-    if (handled === true) {
-      // native-override: prevent native contenteditable mutation when onDOMBeforeInput prop explicitly consumes the event
-      ev.preventDefault();
-    }
-  };
-  const pointer = options.pointer?.(options, isOwnedKeyTarget);
+
+  const pointer = options.pointer?.(options, isOwned);
   let pressed = false;
-  const ownedOn =
-    (name: string, before?: () => void): EventListener =>
+  const ac = new AbortController();
+  const flushStop: EventListener = (ev) => {
+    if (deferredStop.has(ev)) ev.stopPropagation();
+  };
+  const onKeyCap = fwd('onKeyDownCapture', undefined, true, 'keyDownCapture');
+  const on = (type: string, fn: EventListener, capture = false) =>
+    el.addEventListener(type, fn, { capture, signal: ac.signal });
+  on(
+    'beforeinput',
     (ev) => {
-      before?.();
-      if (isOwnedKeyTarget(ev.target)) dispatchPluginOn(name, ev);
-    };
-  const onMouseDownCapture: EventListener = (ev) => {
-    pressed = ev.target === el && !ev.defaultPrevented;
-    if (isOwnedKeyTarget(ev.target)) dispatchPluginOn('mouseDownCapture', ev);
-  };
-  const onDragStartCapture: EventListener = (ev) => {
-    pressed = false;
-    const propHandler = handlersRef.current.onDragStart;
-    if (!propHandler) return;
-    if (propHandler(toSyntheticEventLike(ev) as any, { editor }) === true) {
-      ev.stopImmediatePropagation();
-    }
-  };
-  const onClickPlugin: EventListener = (ev) => {
-    if (isOwnedKeyTarget(ev.target) && !dispatchPluginOn('click', ev)) {
-      pointer?.onClick(ev);
-    }
-  };
-  const flushDeferredStop: EventListener = (ev) => {
-    if (deferredStopPropagation.has(ev)) ev.stopPropagation();
-  };
-  const onKeyDownCapture = fwd(
-    'onKeyDownCapture',
-    undefined,
-    true,
-    'keyDownCapture'
+      if (
+        !ev.defaultPrevented &&
+        isOwned(ev.target) &&
+        handlersRef.current.onDOMBeforeInput?.(ev as InputEvent, { editor }) ===
+          true
+      ) {
+        // native-override: prevent native contenteditable mutation when onDOMBeforeInput prop explicitly consumes the event
+        ev.preventDefault();
+      }
+    },
+    true
   );
-  const onKeyCapture: EventListener = (ev) => {
-    if (!isComposingKeyEvent(ev as KeyboardEvent)) onKeyDownCapture(ev);
-  };
-  const onPointerUp: EventListener = (ev) => {
-    if (!editor || !isOwnedKeyTarget(ev.target)) return;
+  on(
+    'keydown',
+    (ev) => {
+      if (!isComposingKeyEvent(ev as KeyboardEvent)) onKeyCap(ev);
+    },
+    true
+  );
+  on('input', fwd('onInputCapture', undefined, true, 'inputCapture'), true);
+  on(
+    'mousedown',
+    (ev) => {
+      pressed = ev.target === el && !ev.defaultPrevented;
+      if (isOwned(ev.target)) dispatchPluginOn('mouseDownCapture', ev);
+    },
+    true
+  );
+  on(
+    'dragstart',
+    (ev) => {
+      pressed = false;
+      if (
+        handlersRef.current.onDragStart?.(toSynth(ev) as any, { editor }) ===
+        true
+      ) {
+        ev.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+  on(
+    'dragover',
+    (ev) => {
+      if (ev.defaultPrevented) prevBeforeEd.add(ev);
+    },
+    true
+  );
+  on(
+    'focus',
+    fwd('onFocus', () => setFlag('focused', true), false, 'focus')
+  );
+  on('focusin', (ev) => {
+    if ((ev.target as Element)?.closest?.('[data-editor="true"]') === el) {
+      pointer?.markContent(ev.target);
+    }
+    if (isOwned(ev.target)) setFlag('focused', true);
+  });
+  on('dblclick', () => {
+    const a = el.ownerDocument?.activeElement;
+    if (a === el || (a instanceof Node && el.contains(a) && isOwned(a))) {
+      setFlag('focused', true);
+    }
+  });
+  on(
+    'blur',
+    fwd('onBlur', () => setFlag('focused', false), false, 'blur')
+  );
+  on('compositionstart', ownedPlugin('compositionStart', true));
+  on('compositionupdate', ownedPlugin('compositionUpdate'));
+  on('compositionend', ownedPlugin('compositionEnd', false));
+  on('input', fwd('onInput', undefined, true));
+  on('mouseup', (ev) => {
+    if (
+      pressed &&
+      ev.target === el &&
+      !ev.defaultPrevented &&
+      !editor?.read.view.isReadOnly()
+    ) {
+      el.focus();
+    }
+    pressed = false;
+  });
+  on('pointerup', (ev) => {
+    if (!editor || !isOwned(ev.target)) return;
     const listeners = getEditorHandlersByEvent(editor).get(
       'pointerSelectionEnd'
     );
     if (!listeners && !handlersRef.current.onPointerSelectionEnd) return;
     let mapped: Selection | null = editor.read.selection();
-    if (mapped?.kind !== 'text' || isCollapsedSelection(mapped)) {
+    if (
+      mapped?.kind !== 'text' ||
+      (mapped.anchor.offset === mapped.focus.offset &&
+        pathEquals(mapped.anchor.path, mapped.focus.path))
+    ) {
       return;
     }
-    const stop = editor.subscribe((commit) => {
-      for (const step of commit.steps) mapped = mapSelection(mapped, step);
+    const stop = editor.subscribe((c) => {
+      for (const step of c.steps) mapped = mapSelection(mapped, step);
     });
     try {
-      const rangeOf = (sel: TextSelection) => ({
-        anchor: sel.anchor,
-        focus: sel.focus,
-      });
-      for (const { handle, fn } of listeners ?? []) {
+      for (const { fn, handle } of listeners ?? []) {
         if (mapped?.kind !== 'text') return;
         if (handle.spec.editOnly && editor.read.view.isReadOnly()) continue;
         fn({
           api: editor.plugin(handle).api,
           editor,
-          selection: rangeOf(mapped),
+          selection: { anchor: mapped.anchor, focus: mapped.focus },
         });
       }
       if (mapped?.kind === 'text') {
-        handlersRef.current.onPointerSelectionEnd?.(rangeOf(mapped));
+        handlersRef.current.onPointerSelectionEnd?.({
+          anchor: mapped.anchor,
+          focus: mapped.focus,
+        });
       }
     } finally {
       stop();
     }
-  };
-  const events: ReadonlyArray<readonly [string, EventListener, boolean?]> = [
-    ['beforeinput', onBeforeInputCapture, true],
-    ['keydown', onKeyCapture, true],
-    ['input', fwd('onInputCapture', undefined, true, 'inputCapture'), true],
-    ['mousedown', onMouseDownCapture, true],
-    ['dragstart', onDragStartCapture, true],
-    [
-      'dragover',
-      (ev) => {
-        if (ev.defaultPrevented) preventedBeforeEditable.add(ev);
-      },
-      true,
-    ],
-    ['copy', fwd('onCopy', undefined, true, 'copy', true), true],
-    ['cut', fwd('onCut', undefined, true, 'cut', true), true],
-    ['paste', fwd('onPaste', undefined, true, 'paste', true), true],
-    ['focus', fwd('onFocus', () => setFlag('focused', true), false, 'focus')],
-    [
-      'focusin',
-      (ev) => {
-        if ((ev.target as Element)?.closest?.('[data-editor="true"]') === el) {
-          pointer?.markContent(ev.target);
-        }
-        if (isOwnedKeyTarget(ev.target)) setFlag('focused', true);
-      },
-    ],
-    [
-      'dblclick',
-      () => {
-        const active = el.ownerDocument.activeElement;
-        if (
-          active === el ||
-          (active && el.contains(active) && isOwnedKeyTarget(active))
-        ) {
-          setFlag('focused', true);
-        }
-      },
-    ],
-    ['blur', fwd('onBlur', () => setFlag('focused', false), false, 'blur')],
-    [
-      'compositionstart',
-      ownedOn('compositionStart', () => setFlag('composing', true)),
-    ],
-    ['compositionupdate', ownedOn('compositionUpdate')],
-    [
-      'compositionend',
-      ownedOn('compositionEnd', () => setFlag('composing', false)),
-    ],
-    ['input', fwd('onInput', undefined, true)],
-    [
-      'mouseup',
-      (ev) => {
-        if (
-          pressed &&
-          ev.target === el &&
-          !ev.defaultPrevented &&
-          !editor?.read.view.isReadOnly()
-        ) {
-          el.focus();
-        }
-        pressed = false;
-      },
-    ],
-    ['pointerup', onPointerUp],
-    [
-      'dragover',
-      (ev) => {
-        if (!preventedBeforeEditable.has(ev) && ev.defaultPrevented) {
-          preventedByEditable.add(ev);
-        }
-      },
-    ],
-    ['dragend', fwd('onDragEnd')],
-    ['copy', flushDeferredStop],
-    ['cut', flushDeferredStop],
-    ['paste', flushDeferredStop],
-    ['click', onClickPlugin],
-    ['mouseleave', ownedOn('mouseLeave')],
-  ];
-  const unsubKitMouseMove = subscribeOptionalMouseMove(
+  });
+  on('dragover', (ev) => {
+    if (!prevBeforeEd.has(ev) && ev.defaultPrevented) prevByEd.add(ev);
+  });
+  on('dragend', fwd('onDragEnd'));
+  on('click', (ev) => {
+    if (isOwned(ev.target) && !dispatchPluginOn('click', ev)) {
+      pointer?.onClick(ev);
+    }
+  });
+  on('mouseleave', ownedPlugin('mouseLeave'));
+  for (const [ev, prop] of [
+    ['copy', 'onCopy'],
+    ['cut', 'onCut'],
+    ['paste', 'onPaste'],
+  ] as const) {
+    on(ev, fwd(prop, undefined, true, ev, true), true);
+    on(ev, flushStop);
+  }
+  const unsubMouseMove = subscribeOptionalMouseMove(
     el,
     editor,
-    ownedOn('mouseMove')
+    ownedPlugin('mouseMove')
   );
-  for (const [name, fn, capture] of events) {
-    el.addEventListener(name, fn, capture);
-  }
-  const activeAfterAttach = el.ownerDocument.activeElement;
+  const active = el.ownerDocument.activeElement;
   if (
-    activeAfterAttach &&
+    active &&
     isDomElementEditorFocused(el) &&
-    (activeAfterAttach === el || isOwnedKeyTarget(activeAfterAttach))
+    (active === el || isOwned(active))
   ) {
     setFlag('focused', true);
     pointer?.markContent();
@@ -472,9 +435,7 @@ export function bindContentEvents(
     pointer?.destroy();
     dragBridgeRef.current = null;
     unregisterKeyDown();
-    unsubKitMouseMove();
-    for (const [name, fn, capture] of events) {
-      el.removeEventListener(name, fn, capture);
-    }
+    unsubMouseMove();
+    ac.abort();
   };
 }

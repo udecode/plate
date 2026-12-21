@@ -1,90 +1,61 @@
-import {
-  type HTMLAttributes,
-  type Ref,
-  type ReactNode,
+import React, {
+  createElement,
   type CSSProperties,
+  type HTMLAttributes,
   type ReactElement,
-  type DragEvent,
-  type ClipboardEvent,
+  type ReactNode,
+  type Ref,
+  useCallback,
   useContext,
-  useId,
-  useInsertionEffect,
-  useReducer,
+  useEffect,
+  useMemo,
   useRef,
   useState,
-  useMemo,
-  useCallback,
-  useEffect,
-  createElement,
 } from 'react';
 
 import {
-  type Range,
   type Editor as CoreEditor,
   HistoryReplayPort,
+  type Range,
 } from '../../core';
-import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../../core/edit-only';
 import type { MountedEditorHandle } from '../../dom';
-import { syncAttr } from '../../dom/dom-tree';
 import {
-  type PlateViewProps,
-  useOptionalEditor as useCoreOptionalEditor,
   EditorReadOnlyContext,
   getLastFocusedModelEditor,
+  type PlateViewProps,
   setLastFocusedModelEditor,
-  Plate,
+  useOptionalEditor as useCoreOptionalEditor,
 } from '../../react';
 import {
-  useEditorKit,
-  useEditorPresentation,
   type EditorPresentationStandaloneEntry,
-  bindEditorPresentation,
+  type EditorPresentationStore,
   FollowCaretContext,
+  useEditorKit,
 } from '../../react/context';
-import { setEditorViewAuthored } from '../../view/authored-state';
 import type { EditableHistoryReplayEvent } from '../history/react/hooks';
-import {
-  NAV_FEEDBACK_BY_ROOT,
-  restoreNavigationFeedback,
-  NAV_MOUNTS,
-} from '../navigation/react/feedback';
-import {
-  getEditorReadOnlyState,
-  setEditorReadOnly,
-  setEditorViewing,
-} from '../root/base';
-import { type ViewAttributeHook, ViewAttributeLayer } from './attributes';
-import {
-  bindContentEvents,
-  proxyEvent,
-  type DragBridge,
-} from './content-events';
+import type { ViewAttributeHook } from './attributes';
+import { bindContentEvents, type DragBridge } from './content-events';
 import { findContentRuntime } from './content-runtime';
 import {
   EditorControllerContext,
   EditorControllerRootContext,
-  EditorUnknownElementContext,
-  EditorDecorationsContext,
-  EditorAuthoredContext,
-  initialAreaOwner,
 } from './controller';
 import {
-  useIsomorphicLayoutEffect,
-  useDomRuntimeValue,
-  unwrapModelEditor,
-  useLatestRef,
-  isObj,
   assignRef,
-  getOrCreateDomRuntime,
   findScrollContainer,
+  getOrCreateDomRuntime,
   isDomElementEditorFocused,
+  isObj,
+  NAV_CLEANUP_BY_ROOT,
+  NAV_MOUNTS,
   notifyDomRuntime,
-  UNITLESS_CSS,
+  unwrapModelEditor,
+  useDomRuntimeValue,
+  useIsomorphicLayoutEffect,
+  useLatestRef,
 } from './dom-state';
 import type { RenderUnknownElementRenderer } from './elements';
-import { EditorLock } from './lock';
-import { EditorOverlayAttributeEffect } from './overlay';
 import { PlateView } from './plate-view';
 
 /** Props for the editable EditorContent surface component. */
@@ -118,41 +89,47 @@ export interface EditorContentProps
   readonly disabled?: boolean;
   readonly onBlur?: (event: any, context?: any) => any;
   readonly onCopy?: (
-    event: ClipboardEvent<HTMLDivElement>,
+    event: React.ClipboardEvent<HTMLDivElement>,
     context?: any
   ) => any;
   readonly onCut?: (
-    event: ClipboardEvent<HTMLDivElement>,
+    event: React.ClipboardEvent<HTMLDivElement>,
     context?: any
   ) => any;
   readonly onDOMBeforeInput?: (event: InputEvent, context?: any) => any;
-  readonly onDragEnd?: (event: DragEvent<HTMLDivElement>, context?: any) => any;
+  readonly onDragEnd?: (
+    event: React.DragEvent<HTMLDivElement>,
+    context?: any
+  ) => any;
   readonly onDragLeave?: (
-    event: DragEvent<HTMLDivElement>,
+    event: React.DragEvent<HTMLDivElement>,
     context?: any
   ) => any;
   readonly onDragOver?: (
-    event: DragEvent<HTMLDivElement>,
+    event: React.DragEvent<HTMLDivElement>,
     context?: any
   ) => any;
   readonly onDragStart?: (
-    event: DragEvent<HTMLDivElement>,
+    event: React.DragEvent<HTMLDivElement>,
     context?: any
   ) => any;
-  readonly onDrop?: (event: DragEvent<HTMLDivElement>, context?: any) => any;
+  readonly onDrop?: (
+    event: React.DragEvent<HTMLDivElement>,
+    context?: any
+  ) => any;
   readonly onFocus?: (event: any, context?: any) => any;
   readonly onHistoryReplay?: (event: EditableHistoryReplayEvent) => void;
   readonly onInput?: (event: any, context?: any) => any;
   readonly onKeyDown?: (event: any, context?: any) => any;
   readonly onPaste?: (
-    event: ClipboardEvent<HTMLDivElement>,
+    event: React.ClipboardEvent<HTMLDivElement>,
     context?: any
   ) => any;
-  readonly onPointerSelectionEnd?: (selection: Range) => void;
   readonly onPasteResult?: (result: {
     readonly diagnostics: readonly unknown[];
     readonly inserted: boolean;
   }) => void;
+  readonly onPointerSelectionEnd?: (selection: Range) => void;
   readonly ref?: Ref<HTMLDivElement>;
   readonly renderPlaceholder?: (props: any) => ReactNode;
   readonly unknownWidget?: RenderUnknownElementRenderer;
@@ -165,202 +142,97 @@ export interface EditorContentProps
       }>;
 }
 
-const DEFAULT_EDITABLE_STYLE: CSSProperties = Object.freeze({
-  outline: 'none',
-  overflowWrap: 'break-word',
-  position: 'relative',
-  whiteSpace: 'pre-wrap',
-  wordWrap: 'break-word',
-  zIndex: 0,
-});
+const DEFAULT_EDITABLE_STYLE: CSSProperties =
+  /*#__PURE__*/
+  Object.freeze({
+    outline: 'none',
+    overflowWrap: 'break-word',
+    position: 'relative',
+    whiteSpace: 'pre-wrap',
+    wordWrap: 'break-word',
+    zIndex: 0,
+  });
 
-const PLATE_VIEW_KEYS = new Set(
-  'className decorations domSpec dragRuntime highlights inspect maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick peerViews placeholder root spellCheck toroidal viewportHeightPx widgets'.split(
-    ' '
-  )
-);
+const PLATE_VIEW_KEYS =
+  /*#__PURE__*/
+  new Set(
+    'className decorations domSpec dragRuntime highlights inspect maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick peerViews placeholder root spellCheck toroidal viewportHeightPx widgets'.split(
+      ' '
+    )
+  );
 
-const normalizeRoot = (r?: string) => (r === 'main' ? undefined : r);
-
-const isAttrValue = (v: unknown): v is string | number | boolean =>
+const isPrimitive = (v: unknown) =>
   typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
-const readExplicitScroll = (
+const pickScroll = (
   _ed: CoreEditor | null,
-  rt?: { readonly explicitScrollElement: HTMLElement | null }
+  rt?: { explicitScrollElement: HTMLElement | null }
 ) => rt?.explicitScrollElement ?? null;
 
-/** Renders the contenteditable document surface bound to the active Plate editor. */
-export function EditorContent({
-  attributes,
-  autoComplete,
-  autoFocus,
-  autoFocusOnEditable,
-  decorations,
-  disableDefaultStyles,
-  disabled,
-  onBlur,
-  onCopy,
-  onCut,
-  onDOMBeforeInput,
-  onDragEnd,
-  onDragLeave,
-  onDragOver,
-  onDragStart,
-  onDrop,
-  onFocus,
-  onHistoryReplay,
-  onInput,
-  onInputCapture,
-  onKeyDown,
-  onKeyDownCapture,
-  onMounted,
-  onPaste,
-  onPointerSelectionEnd,
-  readOnly,
-  ref,
-  renderPlaceholder,
-  unknownWidget,
-  root,
-  scrollContainer,
-  stages,
-  style,
-  virtualize,
-  virtualized,
-  ...rest
-}: EditorContentProps): ReactElement {
-  const parentEditor = useCoreOptionalEditor();
-  const presentationStore = useEditorPresentation();
+const normRoot = (r?: string) => (r === 'main' ? undefined : r);
+
+interface AreaHostContext {
+  readonly areaEditor: CoreEditor | null;
+  readonly mountedElRef: React.RefObject<HTMLDivElement | null>;
+  readonly onAreaHostMounted?: (dom: HTMLDivElement | null) => void;
+  readonly presentationStore: EditorPresentationStore | null;
+  readonly rootEditor?: CoreEditor | null;
+  readonly standaloneEntryRef: React.RefObject<EditorPresentationStandaloneEntry | null>;
+}
+
+function EditorContentSurface({
+  area,
+  props,
+}: {
+  readonly area?: AreaHostContext;
+  readonly props: EditorContentProps;
+}): ReactElement {
+  const {
+    attributes,
+    autoFocus,
+    autoFocusOnEditable,
+    decorations,
+    disableDefaultStyles,
+    disabled,
+    onHistoryReplay,
+    readOnly,
+    ref,
+    renderPlaceholder,
+    root,
+    scrollContainer,
+    stages,
+    style,
+    unknownWidget,
+    virtualize,
+    virtualized,
+    ...rest
+  } = props;
+  const optionalEditor = useCoreOptionalEditor();
+  const parentEditor = area?.rootEditor ?? optionalEditor;
   const controller = useContext(EditorControllerContext);
-  const controllerRootMeta = useContext(EditorControllerRootContext);
+  const rootContext = useContext(EditorControllerRootContext);
+  const meta = rootContext?.meta;
   const ctxReadOnly = useContext(EditorReadOnlyContext);
-  const ctxUnknownWidget = useContext(EditorUnknownElementContext);
-  const ctxDecorations = useContext(EditorDecorationsContext);
-  const mountedElRef = useRef<HTMLDivElement | null>(null);
-  const dragBridgeRef = useRef<DragBridge | null>(null);
-  const standaloneEntryRef = useRef<EditorPresentationStandaloneEntry | null>(
+  const localMountedRef = useRef<HTMLDivElement | null>(null);
+  const localStandaloneRef = useRef<EditorPresentationStandaloneEntry | null>(
     null
   );
+  const mountedElRef = area?.mountedElRef ?? localMountedRef;
+  const standaloneEntryRef = area?.standaloneEntryRef ?? localStandaloneRef;
+  const presentationStore = area?.presentationStore ?? null;
+  const dragBridgeRef = useRef<DragBridge | null>(null);
   const [mountSeq, setMountSeq] = useState(0);
-  const authored = useContext(EditorAuthoredContext);
-  const preview = authored?.preview;
-  const intent = authored?.intent;
   const effectiveReadOnly = Boolean(
-    disabled || (readOnly ?? controllerRootMeta?.readOnly ?? ctxReadOnly)
+    disabled || (readOnly ?? meta?.readOnly ?? ctxReadOnly)
   );
-  const isPrimaryContent = controllerRootMeta?.isPrimary ?? true;
-  const isNestedContent = Boolean(controllerRootMeta?.nested);
-  const normalizedParentRoot = normalizeRoot(
-    parentEditor?.read?.view?.root?.()
-  );
-  const resolvedContentRoot =
-    root !== undefined ? normalizeRoot(root) : normalizedParentRoot;
-  const source = controllerRootMeta?.source ?? parentEditor;
-  const [hostGeneration, replaceHost] = useReducer((n: number) => n + 1, 0);
-  const lastHost = useRef<HTMLDivElement | null>(null);
-  const areaId = useId();
-  const initialView = controllerRootMeta?.initialView;
-  const createView = controllerRootMeta?.createView;
-  const areaEditor = useMemo(() => {
-    if (isNestedContent || !source || !createView) return null;
-    if (
-      !hostGeneration &&
-      initialView &&
-      initialView === parentEditor &&
-      normalizedParentRoot === resolvedContentRoot &&
-      (!initialAreaOwner.has(initialView) ||
-        initialAreaOwner.get(initialView) === areaId)
-    ) {
-      initialAreaOwner.set(initialView, areaId);
-      return initialView;
-    }
-    return createView(source, {
-      root: resolvedContentRoot ?? 'main',
-      authored,
-    });
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Authored mode updates in place to preserve mounted content.
-  }, [
-    createView,
-    hostGeneration,
-    initialView,
-    isNestedContent,
-    source,
-    resolvedContentRoot,
-    authored?.authorId,
-    authored?.mode,
-    authored?.proposeOnly,
-  ]);
-  useIsomorphicLayoutEffect(() => {
-    if (
-      !areaEditor ||
-      authored?.proposeOnly ||
-      authored?.mode === 'propose-only'
-    ) {
-      return;
-    }
-    setEditorViewAuthored(
-      areaEditor,
-      typeof preview === 'string'
-        ? { preview }
-        : intent
-          ? { intent }
-          : undefined
-    );
-  }, [areaEditor, intent, preview, authored?.proposeOnly, authored?.mode]);
-
-  useInsertionEffect(() => {
-    if (!areaEditor) return undefined;
-    if (areaEditor === initialView) {
-      return () => {
-        if (initialAreaOwner.get(areaEditor) === areaId) {
-          initialAreaOwner.delete(areaEditor);
-        }
-      };
-    }
-    return () => EDITOR_INTERNALS.get(areaEditor)?.retireView?.();
-  }, [areaEditor, areaId, initialView]);
-  useIsomorphicLayoutEffect(() => {
-    if (!areaEditor) return;
-    const wasLocked = getEditorReadOnlyState(areaEditor);
-    setEditorReadOnly(areaEditor, effectiveReadOnly);
-    if (effectiveReadOnly || wasLocked) {
-      setEditorViewing(areaEditor, effectiveReadOnly);
-    }
-  }, [areaEditor, effectiveReadOnly]);
-  const editor = areaEditor ?? parentEditor;
-  if (editor && presentationStore) {
-    bindEditorPresentation(editor, presentationStore);
-  }
-  useIsomorphicLayoutEffect(() => {
-    if (
-      isNestedContent ||
-      !editor ||
-      !presentationStore ||
-      !mountedElRef.current
-    ) {
-      return undefined;
-    }
-    const registration = presentationStore.registerStandalone(
-      editor,
-      resolvedContentRoot ?? 'main'
-    );
-    standaloneEntryRef.current = registration.entry;
-    return () => {
-      if (standaloneEntryRef.current === registration.entry) {
-        standaloneEntryRef.current = null;
-      }
-      registration.unregister();
-    };
-  }, [
-    editor,
-    isNestedContent,
-    mountSeq,
-    presentationStore,
-    resolvedContentRoot,
-  ]);
+  const isPrimaryContent = meta?.isPrimary ?? rootContext?.primary ?? true;
+  const isNestedContent = Boolean(meta?.nested);
+  const normalizedParentRoot = normRoot(parentEditor?.read?.view?.root?.());
+  const contentRoot = root ?? rootContext?.root ?? normalizedParentRoot;
+  const resolvedContentRoot = normRoot(contentRoot);
+  const editor = area?.areaEditor ?? parentEditor;
 
   const controllerTargetEditor = isNestedContent ? null : editor;
-
   const controllerEntry = useMemo(
     () =>
       controller && controllerTargetEditor
@@ -373,120 +245,86 @@ export function EditorContent({
   useIsomorphicLayoutEffect(() => {
     if (!controller || !controllerEntry) return undefined;
     controller.attachRoot(controllerEntry);
-    return () => {
-      controller.unregisterRoot(controllerEntry);
-    };
+    return () => controller.unregisterRoot(controllerEntry);
   }, [controller, controllerEntry]);
 
   useIsomorphicLayoutEffect(() => {
-    if (!controller || !controllerEntry) return undefined;
-    controller.setPrimary(controllerEntry, isPrimaryContent);
-    return undefined;
+    if (controller && controllerEntry) {
+      controller.setPrimary(controllerEntry, isPrimaryContent);
+    }
   }, [controller, controllerEntry, isPrimaryContent]);
 
-  const modelScrollElement = useDomRuntimeValue(
+  const modelScrollEl = useDomRuntimeValue(
     editor ? unwrapModelEditor(editor) : null,
-    readExplicitScroll
+    pickScroll
   );
-  const externalScrollElement = useDomRuntimeValue(editor, readExplicitScroll);
+  const extScrollEl = useDomRuntimeValue(editor, pickScroll);
   const resolvedScrollContainer =
     scrollContainer ??
-    modelScrollElement ??
-    (externalScrollElement && externalScrollElement !== mountedElRef.current
-      ? externalScrollElement
+    modelScrollEl ??
+    (extScrollEl && extScrollEl !== mountedElRef.current
+      ? extScrollEl
       : undefined);
 
-  const handlersRef = useLatestRef({
-    onBlur,
-    onCopy,
-    onCut,
-    onDOMBeforeInput,
-    onDragEnd,
-    onDragLeave,
-    onDragOver,
-    onDragStart,
-    onDrop,
-    onFocus,
-    onHistoryReplay,
-    onInput,
-    onInputCapture,
-    onKeyDown,
-    onKeyDownCapture,
-    onMounted,
-    onPaste,
-    onPasteResult: rest.onPasteResult,
-    onPointerSelectionEnd,
-  });
+  const handlersRef = useLatestRef(props);
 
-  const { mergedAttributes, mergedStyle, viewProps } = useMemo(() => {
+  const [mergedAttributes, mergedStyle, viewProps] = useMemo(() => {
     const out: Record<string, string | undefined> = {};
     const vp: Record<string, unknown> = {};
     let extraClass = '';
     let extraStyle: Record<string, unknown> | undefined;
-    const runtimeContentAttrs = editor?._runtimeContentAttributes ?? [];
-    for (const item of runtimeContentAttrs) {
+    for (const item of editor?._runtimeContentAttributes ?? []) {
       const entry = editor?.kit.pluginsByKey.get(item.pluginKey);
       if (
         entry?.options.enabled === false ||
-        (effectiveReadOnly && entry && isEditOnly(entry, 'render')) ||
+        (effectiveReadOnly && isEditOnly(entry, 'render')) ||
         (isObj(entry?.options.render) &&
           entry.options.render.contentAttributes === null)
       ) {
         continue;
       }
       for (const [k, v] of Object.entries(item.attributes)) {
-        if (v === undefined || v === null || v === false) continue;
+        if (v == null || v === false) continue;
         if (k === 'className' && typeof v === 'string' && v) {
           extraClass = extraClass ? `${extraClass} ${v}` : v;
-        } else if (isObj(v) && !Array.isArray(v) && k === 'style') {
+        } else if (k === 'style' && isObj(v) && !Array.isArray(v)) {
           extraStyle = Object.assign(extraStyle ?? {}, v);
-        } else if (isAttrValue(v)) {
+        } else if (isPrimitive(v)) {
           out[k] = v === true ? '' : String(v);
         }
       }
     }
-    if (attributes) {
-      for (const [k, v] of Object.entries(attributes)) {
-        if (v !== undefined || k === 'aria-multiline') out[k] = v;
-      }
+    for (const [k, v] of Object.entries(attributes ?? {})) {
+      if (v !== undefined || k === 'aria-multiline') out[k] = v;
     }
-    if (autoComplete !== undefined) out.autoComplete = autoComplete;
     for (const [k, v] of Object.entries(rest)) {
-      if (PLATE_VIEW_KEYS.has(k)) {
-        vp[k] = v;
-        continue;
-      }
-      if (k === 'aria-multiline' && v === undefined) {
-        out['aria-multiline'] = undefined;
-        continue;
-      }
-      if (
-        !isAttrValue(v) ||
-        k === 'children' ||
-        k === 'dangerouslySetInnerHTML'
+      if (PLATE_VIEW_KEYS.has(k)) vp[k] = v;
+      else if (k === 'aria-multiline' && v === undefined) out[k] = undefined;
+      else if (
+        isPrimitive(v) &&
+        k !== 'children' &&
+        k !== 'dangerouslySetInnerHTML'
       ) {
-        continue;
+        out[k === 'readOnly' ? 'aria-readonly' : k] = String(v);
       }
-      out[k === 'readOnly' ? 'aria-readonly' : k] = String(v);
     }
     out['data-readonly'] = effectiveReadOnly ? 'true' : undefined;
     if (extraClass) {
-      const baseClass = typeof vp.className === 'string' ? vp.className : '';
-      vp.className = baseClass ? `${extraClass} ${baseClass}` : extraClass;
+      vp.className =
+        typeof vp.className === 'string' && vp.className
+          ? `${extraClass} ${vp.className}`
+          : extraClass;
     }
     const baseStyle = disableDefaultStyles ? undefined : DEFAULT_EDITABLE_STYLE;
-    const finalStyle =
+    return [
+      out,
       baseStyle || extraStyle || style
         ? { ...baseStyle, ...extraStyle, ...style }
-        : style;
-    return {
-      mergedAttributes: Object.keys(out).length > 0 ? out : undefined,
-      mergedStyle: finalStyle,
-      viewProps: vp,
-    };
+        : style,
+      vp,
+    ] as const;
   }, [
     attributes,
-    autoComplete,
     disableDefaultStyles,
     editor,
     effectiveReadOnly,
@@ -495,12 +333,11 @@ export function EditorContent({
   ]);
 
   const kit = useEditorKit(editor);
-  const runtime = controllerRootMeta ?? findContentRuntime(kit ?? undefined);
-  const pointer = runtime?.pointer;
+  const runtime = findContentRuntime(kit ?? undefined);
+  const pointer = meta?.pointer ?? runtime?.pointer;
   const bindEvents = useCallback(
     (el: HTMLDivElement) =>
       bindContentEvents({
-        pointer,
         controller,
         controllerEntry,
         dragBridgeRef,
@@ -508,6 +345,7 @@ export function EditorContent({
         el,
         handlersRef,
         parentEditor,
+        pointer,
         presentationStore,
         resolvedContentRoot,
         standaloneEntryRef,
@@ -521,173 +359,138 @@ export function EditorContent({
       parentEditor,
       presentationStore,
       resolvedContentRoot,
+      standaloneEntryRef,
     ]
   );
 
-  const bound = useRef<{ bind: typeof bindEvents; release: () => void } | null>(
-    null
-  );
+  const bound = useRef<readonly [typeof bindEvents, () => void] | null>(null);
   const syncEvents = useCallback(
     (el: HTMLDivElement | null) => {
-      bound.current?.release();
-      bound.current = el ? { bind: bindEvents, release: bindEvents(el) } : null;
+      bound.current?.[1]();
+      bound.current = el ? [bindEvents, bindEvents(el)] : null;
     },
     [bindEvents]
   );
   useIsomorphicLayoutEffect(() => {
-    if (mountedElRef.current && bound.current?.bind !== bindEvents) {
+    if (mountedElRef.current && bound.current?.[0] !== bindEvents) {
       syncEvents(mountedElRef.current);
     }
-  }, [bindEvents, syncEvents]);
+  }, [bindEvents, mountedElRef, syncEvents]);
 
+  const onAreaHostMounted = area?.onAreaHostMounted;
+  const lastDomRef = useRef<HTMLDivElement | null>(null);
   const handleMounted = useCallback(
     (handle: MountedEditorHandle | null) => {
-      const prevDom = mountedElRef.current ?? lastHost.current;
+      const prevDom = mountedElRef.current ?? lastDomRef.current;
       const dom = (handle?.dom as HTMLDivElement | null) ?? null;
-      if (dom && areaEditor) {
-        if (lastHost.current && lastHost.current !== dom) {
-          if (initialAreaOwner.has(areaEditor)) {
-            initialAreaOwner.set(areaEditor, null);
-          }
-          setEditorReadOnly(areaEditor, true);
-          lastHost.current = null;
-          replaceHost();
-        } else lastHost.current = dom;
-      }
+      if (dom) lastDomRef.current = dom;
+      onAreaHostMounted?.(dom);
       mountedElRef.current = dom;
       syncEvents(dom);
       setMountSeq((seq) => seq + 1);
       assignRef(ref, dom);
-      const syncTargetRuntime = (targetEd: CoreEditor) => {
-        const rt = getOrCreateDomRuntime(targetEd);
-        if (!dom) {
-          if (rt.editableElement === prevDom) {
-            if (
-              prevDom &&
-              getLastFocusedModelEditor(prevDom.ownerDocument) ===
-                unwrapModelEditor(targetEd) &&
-              rt.focused
-            ) {
-              setLastFocusedModelEditor(null, prevDom.ownerDocument);
-            }
-            rt.editableElement = null;
-            rt.editableRef.current = null;
-            rt.rootElement = null;
-            rt.scrollElement = null;
-            rt.focused = false;
-            rt.composing = false;
-          }
-        } else {
-          rt.editableElement = dom;
-          rt.editableRef.current = dom;
-          rt.rootElement = dom;
-          rt.scrollElement =
-            scrollContainer ??
-            (rt.explicitScrollElement !== prevDom
-              ? rt.explicitScrollElement
-              : null) ??
-            (rt.scrollElement !== prevDom ? rt.scrollElement : null) ??
-            findScrollContainer(dom);
-          if (isDomElementEditorFocused(dom)) {
-            rt.focused = true;
-          }
-        }
-        notifyDomRuntime(targetEd);
-      };
       if (prevDom && prevDom !== dom) {
-        const feedback = NAV_FEEDBACK_BY_ROOT.get(prevDom);
-        if (feedback) restoreNavigationFeedback(feedback);
+        NAV_CLEANUP_BY_ROOT.get(prevDom)?.();
         NAV_MOUNTS.delete(prevDom);
       }
       if (handle && editor) NAV_MOUNTS.set(handle.dom, { editor, handle });
-      const normalizedRoot = normalizeRoot(root);
-      if (
-        editor &&
-        normalizedRoot === normalizeRoot(editor.read?.view?.root?.())
-      ) {
-        syncTargetRuntime(editor);
-        if (
-          parentEditor &&
-          parentEditor !== editor &&
-          normalizedRoot === normalizedParentRoot
-        ) {
-          syncTargetRuntime(parentEditor);
+      if (editor && resolvedContentRoot === normRoot(editor.read.view.root())) {
+        const targets = new Set<CoreEditor>([
+          editor,
+          unwrapModelEditor(editor),
+        ]);
+        if (parentEditor && resolvedContentRoot === normalizedParentRoot) {
+          targets.add(parentEditor);
         }
-        const model = unwrapModelEditor(editor);
-        if (model !== editor) {
-          syncTargetRuntime(model);
+        const setDom = (
+          rt: ReturnType<typeof getOrCreateDomRuntime>,
+          el: HTMLDivElement | null
+        ) => {
+          rt.editableElement = el;
+          rt.editableRef.current = el;
+          rt.rootElement = el;
+        };
+        for (const t of targets) {
+          const rt = getOrCreateDomRuntime(t);
+          if (!dom) {
+            if (rt.editableElement === prevDom) {
+              prevDom?.removeAttribute('data-editor-overlay-open');
+              if (
+                prevDom &&
+                rt.focused &&
+                getLastFocusedModelEditor(prevDom.ownerDocument) ===
+                  unwrapModelEditor(t)
+              ) {
+                setLastFocusedModelEditor(null, prevDom.ownerDocument);
+              }
+              setDom(rt, null);
+              rt.scrollElement = null;
+              rt.focused = false;
+              rt.composing = false;
+            }
+          } else {
+            setDom(rt, dom);
+            if (rt.overlayOpen) {
+              dom.setAttribute('data-editor-overlay-open', 'true');
+            }
+            const pick = (el: HTMLElement | null) =>
+              el && el !== prevDom ? el : null;
+            rt.scrollElement =
+              scrollContainer ??
+              pick(rt.explicitScrollElement) ??
+              pick(rt.scrollElement) ??
+              findScrollContainer(dom);
+            if (isDomElementEditorFocused(dom)) rt.focused = true;
+          }
+          notifyDomRuntime(t);
         }
       }
       handlersRef.current.onMounted?.(handle);
     },
     [
-      areaEditor,
       editor,
       handlersRef,
+      mountedElRef,
       normalizedParentRoot,
+      onAreaHostMounted,
       parentEditor,
       ref,
-      root,
+      resolvedContentRoot,
       scrollContainer,
       syncEvents,
     ]
   );
-
-  useEffect(() => {
-    const el = mountedElRef.current;
-    if (!el) return;
-    if (style) {
-      for (const [prop, val] of Object.entries(style)) {
-        if (val !== undefined && val !== null) {
-          (el.style as unknown as Record<string, unknown>)[prop] =
-            typeof val === 'number' && !UNITLESS_CSS.has(prop)
-              ? `${val}px`
-              : String(val);
-        }
-      }
-    }
-    if (
-      mergedAttributes &&
-      'aria-multiline' in mergedAttributes &&
-      mergedAttributes['aria-multiline'] === undefined
-    ) {
-      el.removeAttribute('aria-multiline');
-    }
-    syncAttr(el, 'data-readonly', effectiveReadOnly ? 'true' : null);
-  }, [effectiveReadOnly, mergedAttributes, mountSeq, style]);
 
   const resolvedAutoFocus = Boolean(
     autoFocus ?? (autoFocusOnEditable && !effectiveReadOnly)
   );
   const lastFocusedAutoFocusRef = useRef(false);
   useEffect(() => {
+    const el = mountedElRef.current;
     if (!resolvedAutoFocus) {
       lastFocusedAutoFocusRef.current = false;
       return;
     }
-    const el = mountedElRef.current;
     if (!el || lastFocusedAutoFocusRef.current) return;
     lastFocusedAutoFocusRef.current = true;
     const active = el.ownerDocument.activeElement;
-    if (!active || !el.contains(active)) {
-      if (autoFocusOnEditable && editor && !effectiveReadOnly) {
-        queueMicrotask(() => {
-          if (mountedElRef.current !== el || editor.read.view.isReadOnly()) {
-            return;
-          }
-          const end = editor.read.points.end([], resolvedContentRoot);
-          if (end) editor.update.selection.set(end);
-          el.focus({ preventScroll: true });
-        });
-      } else {
-        el.focus();
-      }
-    }
+    if (active === el || (active && el.contains(active))) return;
+    if (autoFocusOnEditable && editor && !effectiveReadOnly) {
+      queueMicrotask(() => {
+        if (mountedElRef.current !== el || editor.read.view.isReadOnly()) {
+          return;
+        }
+        const end = editor.read.points.end([], resolvedContentRoot);
+        if (end) editor.update.selection.set(end);
+        el.focus({ preventScroll: true });
+      });
+    } else el.focus();
   }, [
     autoFocusOnEditable,
     editor,
     effectiveReadOnly,
     mountSeq,
+    mountedElRef,
     resolvedAutoFocus,
     resolvedContentRoot,
   ]);
@@ -695,56 +498,34 @@ export function EditorContent({
   const hasOnHistoryReplay = typeof onHistoryReplay === 'function';
   useEffect(() => {
     if (!editor || !hasOnHistoryReplay) return undefined;
-    type RawReplayEvent = {
-      readonly direction: 'redo' | 'undo';
-      readonly reason?: unknown;
-      readonly result?: EditableHistoryReplayEvent['result'];
-      readonly status?: string;
-    };
-    const rawPort = editor.getPort(HistoryReplayPort) as
-      | {
-          readonly onReplay?: (
-            listener: (event: RawReplayEvent) => void
-          ) => () => void;
-          readonly subscribeReplay?: (
-            listener: (event: RawReplayEvent) => void
-          ) => () => void;
-          readonly subscribeReplayOutcome?: (
-            listener: (event: RawReplayEvent) => void
-          ) => () => void;
-        }
+    const p = editor.getPort(HistoryReplayPort) as
+      | Record<string, ((fn: (ev: any) => void) => () => void) | undefined>
       | undefined;
-    const subscribeReplay =
-      rawPort?.subscribeReplayOutcome ??
-      rawPort?.subscribeReplay ??
-      rawPort?.onReplay;
-    const emitReplay = (payload: EditableHistoryReplayEvent) =>
-      handlersRef.current.onHistoryReplay?.(payload);
-    if (typeof subscribeReplay === 'function') {
-      return subscribeReplay((event) => {
-        const result =
-          event.result ??
-          (typeof event.status === 'string'
-            ? {
-                ...(event.reason !== undefined ? { reason: event.reason } : {}),
-                status: event.status,
-              }
-            : undefined);
-        emitReplay({
-          direction: event.direction,
-          ...(result !== undefined ? { result } : {}),
+    const sub = p?.subscribeReplayOutcome ?? p?.subscribeReplay ?? p?.onReplay;
+    return typeof sub === 'function'
+      ? sub((ev) => {
+          const result =
+            ev.result ??
+            (typeof ev.status === 'string'
+              ? {
+                  ...(ev.reason !== undefined && { reason: ev.reason }),
+                  status: ev.status,
+                }
+              : undefined);
+          handlersRef.current.onHistoryReplay?.({
+            direction: ev.direction,
+            ...(result !== undefined && { result }),
+          });
+        })
+      : editor.subscribeCommit((c) => {
+          const o = c.meta?.origin;
+          if (o === 'history:undo' || o === 'history:redo') {
+            handlersRef.current.onHistoryReplay?.({
+              direction: o === 'history:undo' ? 'undo' : 'redo',
+              result: { status: 'applied' },
+            });
+          }
         });
-      });
-    }
-    return editor.subscribeCommit((commit) => {
-      const origin = commit.meta?.origin;
-      if (origin === 'history:undo' || origin === 'history:redo') {
-        emitReplay({
-          direction: origin === 'history:undo' ? 'undo' : 'redo',
-          result: { status: 'applied' },
-        });
-      }
-    });
   }, [editor, handlersRef, hasOnHistoryReplay]);
 
   const virtualizedOpts = isObj(virtualized)
@@ -755,70 +536,16 @@ export function EditorContent({
       })
     : undefined;
 
-  const dispatchReactDrag = useCallback(
-    (
-      event: DragEvent<HTMLDivElement>,
-      prop: 'onDragLeave' | 'onDrop',
-      pluginEvent: 'dragLeave' | 'drop',
-      requireOwned?: boolean
-    ) => {
-      if (
-        requireOwned &&
-        dragBridgeRef.current &&
-        !dragBridgeRef.current.isOwnedTarget(event.target)
-      ) {
-        return;
-      }
-      handlersRef.current[prop]?.(event, { editor });
-      if (!event.isDefaultPrevented() && !event.nativeEvent.defaultPrevented) {
-        dragBridgeRef.current?.dispatchPluginOn(
-          pluginEvent,
-          event.nativeEvent,
-          event as unknown as Event
-        );
-      }
-    },
-    [editor, handlersRef]
-  );
-  const handleReactDragLeave = useCallback(
-    (event: DragEvent<HTMLDivElement>) =>
-      dispatchReactDrag(event, 'onDragLeave', 'dragLeave'),
-    [dispatchReactDrag]
-  );
-  const handleReactDragOver = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      if (
-        dragBridgeRef.current &&
-        !dragBridgeRef.current.isOwnedTarget(event.target)
-      ) {
-        return;
-      }
-      let propPrevented = false;
-      const propHandler = handlersRef.current.onDragOver;
-      if (propHandler) {
-        propHandler(
-          proxyEvent(event, {
-            preventDefault() {
-              propPrevented = true;
-              // native-override: forward synthetic preventDefault call from EditorContent onDragOver prop to underlying drag event
-              event.preventDefault();
-            },
-          }),
-          { editor }
-        );
-      }
-      dragBridgeRef.current?.dispatchDragOver(
-        event.nativeEvent,
-        event,
-        propPrevented
-      );
-    },
-    [editor, handlersRef]
-  );
-  const handleReactDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) =>
-      dispatchReactDrag(event, 'onDrop', 'drop', true),
-    [dispatchReactDrag]
+  const dragHandlers = useMemo(
+    () => ({
+      onDragLeave: (ev: React.DragEvent<HTMLDivElement>) =>
+        dragBridgeRef.current?.(0, ev),
+      onDragOver: (ev: React.DragEvent<HTMLDivElement>) =>
+        dragBridgeRef.current?.(1, ev),
+      onDrop: (ev: React.DragEvent<HTMLDivElement>) =>
+        dragBridgeRef.current?.(2, ev),
+    }),
+    []
   );
 
   const registry = runtime?.registry;
@@ -826,82 +553,73 @@ export function EditorContent({
     () => (registry ? [registry, ...(stages ?? [])] : stages),
     [registry, stages]
   );
-  const viewNode = createElement(PlateView, {
-    ...viewProps,
-    attributes: disabled
-      ? { ...mergedAttributes, 'aria-disabled': 'true' }
-      : mergedAttributes,
-    decorations: decorations ?? ctxDecorations,
-    disableDefaultStyles,
-    estimatedBlockSize: virtualizedOpts?.estimatedBlockSize,
-    onDragLeave: handleReactDragLeave,
-    onDragOver: handleReactDragOver,
-    onDrop: handleReactDrop,
-    onMounted: handleMounted,
-    overscan: virtualizedOpts?.overscan,
-    readOnly: effectiveReadOnly,
-    renderPlaceholder,
-    unknownWidget: unknownWidget ?? ctxUnknownWidget,
-    root,
-    stages: contentStages,
-    scrollContainer: resolvedScrollContainer,
-    style: mergedStyle,
-    virtualize:
-      virtualize ??
-      (typeof virtualizedOpts?.threshold === 'number'
-        ? (editor?.read.blockCount(root) ?? 0) >= virtualizedOpts.threshold
-        : Boolean(virtualized)),
-  });
-
   let attributed: ReactNode = createElement(
     EditorReadOnlyContext.Provider,
     { value: effectiveReadOnly },
-    viewNode
-  );
-  for (const entry of editor?.kit.pluginsOrdered ?? []) {
-    const render: { useViewElementAttributes?: ViewAttributeHook } | undefined =
-      entry.options.render ?? entry.handle.spec.render;
-    const hook = render?.useViewElementAttributes;
-    if (editor && hook) {
-      attributed = createElement(
-        ViewAttributeLayer,
-        {
-          key: entry.key,
-          editor,
-          hook,
-          disabled: effectiveReadOnly && isEditOnly(entry, 'render'),
-        },
-        attributed
-      );
-    }
-  }
-  const contentElement = createElement(
-    FollowCaretContext.Provider,
-    { value: false },
-    attributed,
-    createElement(EditorOverlayAttributeEffect, {
-      editableRef: mountedElRef,
-      mountSeq,
+    createElement(PlateView, {
+      ...viewProps,
+      ...dragHandlers,
+      attributes: disabled
+        ? { ...mergedAttributes, 'aria-disabled': 'true' }
+        : mergedAttributes,
+      decorations: decorations ?? rootContext?.decorations,
+      disableDefaultStyles,
+      estimatedBlockSize: virtualizedOpts?.estimatedBlockSize,
+      localReadOnly: Boolean(rootContext && !meta),
+      onMounted: handleMounted,
+      overscan: virtualizedOpts?.overscan,
+      readOnly: effectiveReadOnly,
+      renderPlaceholder,
+      root: contentRoot,
+      scrollContainer: resolvedScrollContainer,
+      stages: contentStages,
+      style: mergedStyle,
+      unknownWidget: unknownWidget ?? rootContext?.unknownWidget,
+      unknownWidgetAdapter: rootContext?.unknownWidgetAdapter,
+      virtualize:
+        virtualize ??
+        (typeof virtualizedOpts?.threshold === 'number'
+          ? (editor?.read.blockCount(contentRoot) ?? 0) >=
+            virtualizedOpts.threshold
+          : Boolean(virtualized)),
     })
   );
 
-  if (areaEditor) {
-    return createElement(
-      FollowCaretContext.Provider,
-      { value: false },
-      createElement(
-        Plate,
-        { editor: areaEditor, editableRef: mountedElRef },
-        contentElement,
-        areaEditor === initialView &&
-          controllerRootMeta &&
-          createElement(EditorLock, {
-            meta: controllerRootMeta,
-            contentReadOnly: effectiveReadOnly,
-          })
-      )
-    );
+  const AttrLayer = runtime?.ViewAttributeLayer;
+  if (editor && AttrLayer) {
+    for (const entry of editor.kit.pluginsOrdered) {
+      const render:
+        | { useViewElementAttributes?: ViewAttributeHook }
+        | undefined = entry.options.render ?? entry.handle.spec.render;
+      if (render?.useViewElementAttributes) {
+        attributed = createElement(
+          AttrLayer,
+          {
+            disabled: effectiveReadOnly && isEditOnly(entry, 'render'),
+            editor,
+            hook: render.useViewElementAttributes,
+            key: entry.key,
+          },
+          attributed
+        );
+      }
+    }
   }
+  return createElement(
+    FollowCaretContext.Provider,
+    { value: false },
+    attributed
+  );
+}
 
-  return contentElement;
+/** Renders the contenteditable document surface bound to the active Plate editor. */
+export function EditorContent(props: EditorContentProps): ReactElement {
+  const Host = useContext(EditorControllerRootContext)?.meta?.ContentHost;
+  return Host
+    ? createElement(Host, {
+        props,
+        renderContent: (area) =>
+          createElement(EditorContentSurface, { area, props }),
+      })
+    : createElement(EditorContentSurface, { props });
 }

@@ -24,11 +24,12 @@ export interface BoundWidgetConfig<TNode extends ElementNode = ElementNode> {
   readonly renderStatic?: (node: TNode, childrenHtml: string) => string;
 }
 
-const WIDGET_REGISTRY = new WeakMap<AnyPluginHandle, BoundWidgetConfig<any>>();
-const KIT_WIDGET_MAP_CACHE = new WeakMap<
-  CompiledKit,
-  ReadonlyMap<string, BoundWidgetConfig<any>>
->();
+const WIDGET_REGISTRY =
+  /*#__PURE__*/
+  new WeakMap<AnyPluginHandle, BoundWidgetConfig<any>>();
+const KIT_WIDGET_MAP_CACHE =
+  /*#__PURE__*/
+  new WeakMap<CompiledKit, ReadonlyMap<string, BoundWidgetConfig<any>>>();
 
 /**
  * Binds a React.memo widget component onto a fresh derived PluginHandle (Layer 4 `/react`).

@@ -1,14 +1,19 @@
+import { collectShadowRoots } from './foreign-surface';
 import type { DecorationDriver, HighlightHitResult } from './types';
+
+type CSSHighlightType = 'grammar-error' | 'highlight' | 'spelling-error';
 
 interface CSSHighlightLike {
   priority?: number;
+  type?: CSSHighlightType;
 }
 
 interface CSSHighlightRegistryLike {
   delete: (name: string) => void;
   highlightsFromPoint?: (
     x: number,
-    y: number
+    y: number,
+    options?: { readonly shadowRoots?: readonly ShadowRoot[] }
   ) => ReadonlyArray<{
     readonly highlight: unknown;
     readonly ranges: readonly AbstractRange[];
@@ -19,6 +24,7 @@ interface CSSHighlightRegistryLike {
 interface HighlightOwnerEntry {
   readonly priority: number;
   readonly ranges: readonly StaticRange[];
+  readonly type?: CSSHighlightType;
 }
 
 interface HighlightGlobals {
@@ -115,25 +121,28 @@ function flushGlobalHighlightName(name: string): void {
   if (!HighlightCtor) return;
   const merged: StaticRange[] = [];
   let maxPriority = 0;
+  let resolvedType: CSSHighlightType | undefined;
   for (const [id, entry] of [...owners.entries()]) {
-    let anyConnected = false;
+    let any = false;
     for (const r of entry.ranges) {
-      const startConn = (r.startContainer as { isConnected?: boolean } | null)
-        ?.isConnected;
-      const endConn = (r.endContainer as { isConnected?: boolean } | null)
-        ?.isConnected;
-      if (startConn !== false && endConn !== false) {
-        anyConnected = true;
+      if (
+        (r.startContainer as { isConnected?: boolean } | null)?.isConnected !==
+          false &&
+        (r.endContainer as { isConnected?: boolean } | null)?.isConnected !==
+          false
+      ) {
+        any = true;
         merged.push(r);
       }
     }
-    if (!anyConnected) {
+    if (!any) {
       owners.delete(id);
       continue;
     }
     if (entry.priority > maxPriority) maxPriority = entry.priority;
+    resolvedType ??= entry.type;
   }
-  if (merged.length === 0) {
+  if (!merged.length) {
     globalOwners.delete(name);
     reg.delete(name);
     return;
@@ -142,17 +151,13 @@ function flushGlobalHighlightName(name: string): void {
   try {
     hl = new HighlightCtor();
     const addFn = (hl as { add?: (r: StaticRange) => void }).add;
-    if (typeof addFn === 'function') {
-      for (const r of merged) addFn.call(hl, r);
-    } else {
-      hl = new HighlightCtor(...merged);
-    }
+    if (typeof addFn === 'function') for (const r of merged) addFn.call(hl, r);
+    else hl = new HighlightCtor(...merged);
   } catch {
     hl = new HighlightCtor(...merged);
   }
-  if (maxPriority !== 0) {
-    hl.priority = maxPriority;
-  }
+  if (maxPriority) hl.priority = maxPriority;
+  if (resolvedType) hl.type = resolvedType;
   if (typeof hl === 'object' && hl !== null) {
     getHighlightNameByObj().set(hl, name);
   }
@@ -168,7 +173,6 @@ export function createHighlightDecorationDriver(): DecorationDriver {
   const activeNames = new Set<string>();
   const localRangesByName = new Map<string, readonly StaticRange[]>();
   let lastEditable: HTMLElement | null = null;
-
   return {
     destroy: () => {
       for (const name of activeNames) {
@@ -187,32 +191,36 @@ export function createHighlightDecorationDriver(): DecorationDriver {
       y: number
     ): readonly HighlightHitResult[] => {
       const reg = getHighlightRegistry();
-      if (reg && typeof reg.highlightsFromPoint === 'function') {
-        const hits = reg.highlightsFromPoint(x, y);
-        const out: HighlightHitResult[] = [];
-        for (const hit of hits) {
+      const out: HighlightHitResult[] = [];
+      if (typeof reg?.highlightsFromPoint === 'function') {
+        const shadowRoots = lastEditable
+          ? collectShadowRoots(lastEditable)
+          : [];
+        for (const hit of reg.highlightsFromPoint(
+          x,
+          y,
+          shadowRoots.length ? { shadowRoots } : undefined
+        )) {
           const name =
             typeof hit.highlight === 'object' && hit.highlight !== null
               ? getHighlightNameByObj().get(hit.highlight)
               : undefined;
           if (!name || !activeNames.has(name)) continue;
-          const ownRanges = localRangesByName.get(name);
-          const ownSet = ownRanges ? new Set<AbstractRange>(ownRanges) : null;
+          const own = localRangesByName.get(name);
+          const ownSet = own ? new Set<AbstractRange>(own) : null;
           for (const range of hit.ranges) {
-            const belongsHere =
-              (ownSet !== null && ownSet.has(range)) ||
-              (lastEditable !== null &&
-                range.startContainer !== null &&
-                lastEditable.contains(range.startContainer));
-            if (belongsHere) {
+            if (
+              ownSet?.has(range) ||
+              (lastEditable &&
+                range.startContainer &&
+                lastEditable.contains(range.startContainer))
+            ) {
               out.push({ name, range });
             }
           }
         }
         return out;
       }
-      // Rect fallback for browsers without CSS.highlights.highlightsFromPoint
-      const out: HighlightHitResult[] = [];
       for (const [name, ranges] of localRangesByName) {
         for (const sr of ranges) {
           const doc = sr.startContainer.ownerDocument;
@@ -221,18 +229,15 @@ export function createHighlightDecorationDriver(): DecorationDriver {
           try {
             live.setStart(sr.startContainer, sr.startOffset);
             live.setEnd(sr.endContainer, sr.endOffset);
-            const rects = live.getClientRects?.();
-            if (rects) {
-              for (const rc of rects) {
-                if (
-                  x >= rc.left &&
-                  x <= rc.right &&
-                  y >= rc.top &&
-                  y <= rc.bottom
-                ) {
-                  out.push({ name, range: sr });
-                  break;
-                }
+            for (const rc of live.getClientRects?.() ?? []) {
+              if (
+                x >= rc.left &&
+                x <= rc.right &&
+                y >= rc.top &&
+                y <= rc.bottom
+              ) {
+                out.push({ name, range: sr });
+                break;
               }
             }
           } catch {
@@ -258,7 +263,6 @@ export function createHighlightDecorationDriver(): DecorationDriver {
           }) => StaticRange;
         }
       ).StaticRange;
-
       if (!reg || !HighlightCtor || !StaticRangeCtor) {
         if (ranges.length > 0) {
           editable.setAttribute('data-highlight-count', String(ranges.length));
@@ -267,10 +271,9 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         }
         return;
       }
-
       const byName = new Map<
         string,
-        { priority: number; ranges: StaticRange[] }
+        { priority: number; ranges: StaticRange[]; type?: CSSHighlightType }
       >();
       for (const r of ranges) {
         const aDom = toDOMPoint(r.anchor);
@@ -298,14 +301,16 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         });
         let group = byName.get(r.name);
         if (!group) {
-          group = { priority: r.priority ?? 0, ranges: [] };
+          group = { priority: r.priority ?? 0, ranges: [], type: r.type };
           byName.set(r.name, group);
-        } else if ((r.priority ?? 0) > group.priority) {
-          group.priority = r.priority ?? 0;
+        } else {
+          if ((r.priority ?? 0) > group.priority) {
+            group.priority = r.priority ?? 0;
+          }
+          if (r.type && !group.type) group.type = r.type;
         }
         group.ranges.push(sr);
       }
-
       const globalOwners = getGlobalHighlightOwners();
       for (const prevName of activeNames) {
         if (!byName.has(prevName)) {
@@ -316,7 +321,6 @@ export function createHighlightDecorationDriver(): DecorationDriver {
           localRangesByName.delete(prevName);
         }
       }
-
       for (const [name, group] of byName) {
         let owners = globalOwners.get(name);
         if (!owners) {

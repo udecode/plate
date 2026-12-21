@@ -13,7 +13,6 @@ import {
   type NodeKey,
   type Path,
   type TextNode,
-  SAFE_HTML_TAGS,
   sanitizeTag,
   VALID_ALIGNS,
   VOID_TAGS,
@@ -22,7 +21,6 @@ import { editOnly } from '../core/edit-only';
 import { injectedAnchors } from '../core/injected-anchor';
 import {
   applyAttrs,
-  authoredAttrs,
   canRenderPlainText,
   createLeafDomNode,
   isPlainTextLeaf,
@@ -106,15 +104,13 @@ export function resolveTile(
   return { flags, hostTag, spec, tablePart };
 }
 
-export const extraAttrs = new WeakMap<HTMLElement, Set<string>>();
+export const extraAttrs =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, Set<string>>();
 
-export function syncExtraEditorSpecAttrs(
-  el: HTMLElement,
-  spec: DOMElementSpecHint,
-  node?: ElementNode
-) {
+function syncExtraEditorSpecAttrs(el: HTMLElement, spec: DOMElementSpecHint) {
   const prev = extraAttrs.get(el);
-  if (!spec.attrs && !node?.authored && !prev) return;
+  if (!spec.attrs && !prev) return;
   let next: Set<string> | undefined;
   const set = (key: string, value: string) => {
     syncAttr(el, key, value);
@@ -122,7 +118,6 @@ export function syncExtraEditorSpecAttrs(
   };
   const anchor = spec.attrs && injectedAnchors.get(spec.attrs);
   if (anchor) set('id', anchor);
-  let authored = false;
   for (const [key, value] of Object.entries(spec.attrs ?? {})) {
     const name = key.toLowerCase();
     if (
@@ -131,20 +126,27 @@ export function syncExtraEditorSpecAttrs(
       name !== 'data-editor-value' &&
       !CORE_INTERNAL_EDITOR_ATTRS.has(name)
     ) {
-      if (name.startsWith('data-editor-authored-')) authored = true;
       set(name, value);
     }
   }
-  if (!authored && node?.authored) {
-    for (const [k, v] of Object.entries(authoredAttrs(node.authored))) {
-      set(k, v);
-    }
-  }
-  if (prev) {
-    for (const key of prev) if (!next?.has(key)) el.removeAttribute(key);
-  }
+  if (prev) for (const k of prev) if (!next?.has(k)) el.removeAttribute(k);
   if (next) extraAttrs.set(el, next);
   else if (prev) extraAttrs.delete(el);
+}
+
+/** Pre-allocates all EditorDomElement expandos in fixed order for a single V8 hidden class. */
+export function initEditorDomElementSlots(
+  el: EditorDomElement,
+  blockIdx: number | undefined,
+  key: NodeKey | undefined,
+  node: Descendant | undefined
+): EditorDomElement {
+  el.__edBlockIdx = blockIdx;
+  el.__edKey = key;
+  el.__edNode = node;
+  el.__edTextNode = undefined;
+  if (el.__edWidgetContent === undefined) el.__edWidgetContent = null;
+  return el;
 }
 
 /** Associates adopted or newly created elements with their model identity. */
@@ -154,9 +156,12 @@ export function hydrateNewBlockElement(
   blockIndex: number | undefined,
   resolveKey?: (node: Descendant) => NodeKey
 ): EditorDomElement {
-  el.__edBlockIdx = blockIndex;
-  el.__edNode = node;
-  if (resolveKey) el.__edKey = resolveKey(node);
+  initEditorDomElementSlots(
+    el,
+    blockIndex,
+    resolveKey ? resolveKey(node) : el.__edKey,
+    node
+  );
   el.__edTextNode =
     isElementNode(node) &&
     node.children.length === 1 &&
@@ -174,61 +179,21 @@ function slot(parent: HTMLElement, tag: string, attr?: string) {
   return el;
 }
 
-// The static widget hook returns markup. Only copy allowlisted elements and
-// sanitized attributes out of the inert template, never its original nodes.
-function appendStaticContent(source: Node, target: HTMLElement) {
-  for (const child of source.childNodes) {
-    if (child.nodeType === 3) target.append(child.textContent ?? '');
-    if (child.nodeType !== 1) continue;
-    const element = child as Element;
-    const tag = element.localName;
-    if (
-      /^(iframe|math|noembed|noframes|noscript|object|plaintext|script|style|svg|template|textarea|title|xmp)$/.test(
-        tag
-      )
-    ) {
-      continue;
-    }
-    let parent = target;
-    if (SAFE_HTML_TAGS.has(tag)) {
-      parent = target.ownerDocument.createElement(tag);
-      applyAttrs(parent, {
-        attrs: Object.fromEntries(
-          Array.from(element.attributes, (a) => [a.name, a.value])
-        ),
-      });
-      target.append(parent);
-    }
-    appendStaticContent(child, parent);
-  }
-}
-
-/** Restore a widget fallback using the same inert allowlist as the initial mount. */
-export function setStaticContent(portal: HTMLElement, html: string) {
-  const template = portal.ownerDocument.createElement('template');
-  template.innerHTML = html;
-  portal.replaceChildren();
-  appendStaticContent(template.content, portal);
-  if (portal.hasChildNodes()) {
-    portal.setAttribute('data-widget-static', 'true');
-  }
-}
-
 export interface ChildPatch {
-  take: (key: NodeKey) => EditorDomElement | undefined;
-  place: (child: Node) => void;
   finish: () => void;
+  place: (child: Node) => void;
+  take: (key: NodeKey) => EditorDomElement | undefined;
 }
 
 export interface BlockPatch {
   current: EditorDomElement;
-  refresh: boolean;
   open: (
     current: EditorDomElement,
     shell: HTMLElement,
     content: HTMLElement,
     node: ElementNode
   ) => ChildPatch | undefined;
+  refresh: boolean;
 }
 
 /** Builds an editor subtree directly in the editable's owner document. */
@@ -280,6 +245,7 @@ export function createBlockElement(
       resolveKey
     );
   }
+  const plainDom = canRenderPlainText(domSpec, kit);
   const build = (
     node: ElementNode,
     path: Path,
@@ -311,23 +277,24 @@ export function createBlockElement(
       kids.some((k) => !isTextNode(k) || k.text);
     const el = doc.createElement(figure ? 'figure' : hostTag);
     const key = resolveKey?.(node);
+    const set = (k: string, v: string) => el.setAttribute(k, v);
     if (!component && !figure) applyAttrs(el, spec);
     if (component && tablePart) el.style.display = 'contents';
-    el.setAttribute(component ? ATTR_WIDGET : ATTR_NODE, 'element');
-    el.setAttribute(ATTR_TYPE, node.type);
+    set(component ? ATTR_WIDGET : ATTR_NODE, 'element');
+    set(ATTR_TYPE, node.type);
     if (key != null) {
-      el.setAttribute(ATTR_NODE_KEY, String(key));
-      if (widget) el.setAttribute(ATTR_WIDGET_KEY, String(key));
+      set(ATTR_NODE_KEY, String(key));
+      if (widget) set(ATTR_WIDGET_KEY, String(key));
     }
-    if (spec.foreignSurface) el.setAttribute(ATTR_FOREIGN, spec.foreignSurface);
-    if (isVoid) el.setAttribute('data-editor-void', 'true');
+    if (spec.foreignSurface) set(ATTR_FOREIGN, spec.foreignSurface);
+    if (isVoid) set('data-editor-void', 'true');
     if (isVoid || spec.attrs?.contentEditable === 'false') {
-      el.setAttribute(ATTR_CE, 'false');
+      set(ATTR_CE, 'false');
     }
     if (typeof node.align === 'string' && VALID_ALIGNS.has(node.align)) {
-      el.setAttribute('data-align', node.align);
+      set('data-align', node.align);
     }
-    syncExtraEditorSpecAttrs(el, spec, node);
+    syncExtraEditorSpecAttrs(el, spec);
 
     let container = el;
     let portal: HTMLElement | undefined;
@@ -362,7 +329,7 @@ export function createBlockElement(
         container = child;
       }
       if (container !== el) {
-        el.setAttribute(ATTR_WRAPPERS, 'true');
+        set(ATTR_WRAPPERS, 'true');
         container.setAttribute('data-dom-content', 'true');
       }
     }
@@ -372,7 +339,7 @@ export function createBlockElement(
       (!portal || !isVoid || (!cursor && widgetHooks?.renderWidgetStatic))
     ) {
       const compact =
-        canRenderPlainText(domSpec, kit) &&
+        plainDom &&
         !isVoid &&
         (widget
           ? kids.length === 1 && isTextNode(kids[0]) && isPlainTextLeaf(kids[0])
@@ -445,9 +412,7 @@ export function createBlockElement(
       }
       if (!cursor && portal && widgetHooks?.renderWidgetStatic) {
         const html = widgetHooks.renderWidgetStatic(node, container.innerHTML);
-        if (html) {
-          setStaticContent(portal, html);
-        }
+        if (html) widgetHooks.applyStaticContent?.(portal, html);
       }
     }
     cursor?.finish();

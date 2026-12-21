@@ -1,7 +1,12 @@
-import React, { useMemo, useEffect } from 'react';
+import React, { useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 
 import type { Editor, Path } from '../core';
-import { EditorContext, getEditorPresentation } from '../react/context';
+import {
+  bindEditorPresentation,
+  EditorContext,
+  getEditorPresentation,
+  useEditorPresentation,
+} from '../react/context';
 import type {
   ContentRootSlotOptions,
   PlateViewProps,
@@ -42,15 +47,40 @@ export function NestedContentRootSlot({
     reviveEditorView(rootView);
     return () => rootView.destroy();
   }, [rootView]);
+  const presentationStore = useEditorPresentation();
+  if (presentationStore) bindEditorPresentation(rootView, presentationStore);
+  const editableRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!presentationStore || !rootKey) return undefined;
+    const unregister = presentationStore.registerNested(rootView, rootKey);
+    const el = editableRef.current;
+    const ac = new AbortController();
+    const track = ({ target }: Event) => {
+      if (target instanceof Element && target.closest('[data-editor]') === el) {
+        presentationStore.markNestedUsed(
+          rootView,
+          !target.closest('button,input,textarea,select,a[href]')
+        );
+      }
+    };
+    el?.addEventListener('focusin', track, { signal: ac.signal });
+    el?.addEventListener('mousedown', track, { signal: ac.signal });
+    return () => {
+      unregister();
+      ac.abort();
+    };
+  }, [presentationStore, rootKey, rootView]);
 
   const viewEl = React.createElement(
     EditorContext.Provider,
     { value: rootView },
     React.createElement(PlateViewComponent, {
       ...inheritedRenderers.drivers,
+      domSpec: inheritedRenderers.domSpec,
       attributes: Object.keys(attrs).length > 0 ? attrs : undefined,
       autoFocus: rootOpts?.autoFocus,
       className: rootOpts?.className,
+      editableRef,
       isNestedContentRoot: true,
       key: `root-${slotName}`,
       nodeSelectionFocus: rootOpts?.nodeSelectionFocus,

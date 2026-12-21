@@ -15,7 +15,7 @@ import {
   type InactiveSelectionCoordinator,
 } from './plate-view-shared';
 
-export * from '../dom/input/root-helpers';
+export * from '../dom/roots/normalize';
 export * from './plate-view-shared';
 
 export const DOCUMENT_TO_INACTIVE_SEL_COORDINATOR =

@@ -55,7 +55,9 @@ export interface NodeLiveTracker {
 /** Observer accepted by step application to preserve NodeKeys and track live nodes. */
 export type StepNodeObserver = NodeReplaceObserver | NodeLiveTracker;
 
-const STRUCTURAL_NODE_KEYS = new Set(['children', 'text']);
+const STRUCTURAL_NODE_KEYS =
+  /*#__PURE__*/
+  new Set(['children', 'text']);
 
 function fail(msg: string): never {
   throw new Error(msg);
@@ -206,14 +208,13 @@ export function invertStep(step: Step): Step {
       return { ...step, next: step.prev, prev: step.next } as Step;
     }
     case 'moveNode': {
-      const out: Record<string, unknown> = {
+      return {
         from: step.to,
         kind: 'moveNode',
         to: step.from,
+        ...(step.toRoot !== undefined ? { fromRoot: step.toRoot } : {}),
+        ...(step.fromRoot !== undefined ? { toRoot: step.fromRoot } : {}),
       };
-      if (step.toRoot !== undefined) out.fromRoot = step.toRoot;
-      if (step.fromRoot !== undefined) out.toRoot = step.fromRoot;
-      return out as unknown as Step;
     }
     case 'splitNode':
     case 'joinNodes': {
@@ -233,15 +234,14 @@ export function invertStep(step: Step): Step {
       ) as Step;
     }
     case 'rootOp': {
-      const out: Record<string, unknown> = {
+      return {
         kind: 'rootOp',
         op:
           step.op === 'create' && step.prev === undefined ? 'delete' : 'create',
         root: step.root,
+        ...(step.prev !== undefined ? { next: step.prev } : {}),
+        ...(step.next !== undefined ? { prev: step.next } : {}),
       };
-      if (step.prev !== undefined) out.next = step.prev;
-      if (step.next !== undefined) out.prev = step.next;
-      return out as unknown as Step;
     }
     default: {
       return fail('Unsupported step');
@@ -621,31 +621,25 @@ export function applyStep(
       const prevNode = getNodeAtDoc(value, [...parentPath, idx - 1], step.root);
       const curNode = getNodeAtDoc(value, step.path, step.root);
       if (!prevNode || !curNode) fail(`Missing join nodes [${step.path}]`);
-      let merged: Descendant;
-      if (isTextNode(prevNode) && isTextNode(curNode)) {
-        assertValidIndex(
-          step.position,
-          prevNode.text.length,
-          prevNode.text.length,
-          'joinNodes'
-        );
-        merged = { ...prevNode, text: prevNode.text + curNode.text };
-        tracker?.unmarkLiveTree(curNode);
-      } else if (isElementNode(prevNode) && isElementNode(curNode)) {
-        assertValidIndex(
-          step.position,
-          prevNode.children.length,
-          prevNode.children.length,
-          'joinNodes'
-        );
-        merged = {
-          ...prevNode,
-          children: [...prevNode.children, ...curNode.children],
-        };
-        tracker?.unmarkNode?.(curNode);
-      } else {
+      const textPair = isTextNode(prevNode) && isTextNode(curNode);
+      if (!textPair && !(isElementNode(prevNode) && isElementNode(curNode))) {
         fail('Cannot join mismatched nodes');
       }
+      const prevLen = textPair
+        ? prevNode.text.length
+        : (prevNode as ElementNode).children.length;
+      assertValidIndex(step.position, prevLen, prevLen, 'joinNodes');
+      const merged: Descendant = textPair
+        ? { ...prevNode, text: prevNode.text + curNode.text }
+        : {
+            ...prevNode,
+            children: [
+              ...(prevNode as ElementNode).children,
+              ...(curNode as ElementNode).children,
+            ],
+          };
+      if (textPair) tracker?.unmarkLiveTree(curNode);
+      else tracker?.unmarkNode?.(curNode);
       onReplaceNode?.(prevNode, merged);
       return spliceInRoot(
         value,

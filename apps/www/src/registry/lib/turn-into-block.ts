@@ -177,7 +177,11 @@ export const applyLeafFormat = (
       ? tx.blocks.reset({ unset: ['level'] })
       : tx.plugin(BaseHeadingPlugin).setLevel(level);
 
-  if (applied && listInstalled) tx.plugin(BaseListPlugin).clear();
+  if (applied && listInstalled) {
+    tx.plugin(BaseListPlugin).clear(
+      level !== undefined ? { preserveProps: true } : undefined
+    );
+  }
 
   return applied;
 };
@@ -281,7 +285,7 @@ export const toggleBlockquote = (editor: Editor) => {
       tx.plugin(BaseBlockquotePlugin).toggle() &&
       editor.plugin(BaseListPlugin).installed
     ) {
-      tx.plugin(BaseListPlugin).clear();
+      tx.plugin(BaseListPlugin).clear({ preserveProps: true });
     }
   });
 };

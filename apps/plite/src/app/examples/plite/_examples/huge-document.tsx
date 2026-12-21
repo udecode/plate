@@ -61,11 +61,6 @@ interface Config {
   virtualizedEstimatedBlockSize: number;
 }
 
-type RenderConfig = {
-  contentVisibility: boolean;
-  showSelectedHeadings: boolean;
-};
-
 type SetConfig = (partialConfig: Partial<Config>) => void;
 
 type EventTimingEntry = PerformanceEntry & {
@@ -77,11 +72,6 @@ type EventTimingObserverInit = PerformanceObserverInit & {
   durationThreshold: number;
   type: 'event';
 };
-
-const RenderConfigContext = React.createContext<RenderConfig>({
-  contentVisibility: false,
-  showSelectedHeadings: false,
-});
 
 const blocksOptions = [
   2, 1000, 2500, 5000, 7500, 10_000, 15_000, 20_000, 25_000, 30_000, 40_000,
@@ -326,38 +316,49 @@ const HugeDocumentExample = () => {
     [config.editorHeight]
   );
 
-  const renderConfig = useMemo(
-    () => ({
-      contentVisibility: config.contentVisibilityMode === 'element',
-      showSelectedHeadings: config.showSelectedHeadings,
-    }),
-    [config.contentVisibilityMode, config.showSelectedHeadings]
-  );
-
   const editable = isRendering ? (
     <div>Rendering&hellip;</div>
   ) : (
-    <RenderConfigContext.Provider value={renderConfig}>
-      <EditorRoot editor={editor} key={editorVersion}>
-        <EditorContent
-          autoFocus
-          id="huge-document-editor"
-          placeholder="Enter some text…"
-          ref={editableRef}
-          stages={[registryWidgetAdapter({ renderElement: Element })]}
-          spellCheck
-          style={editableStyle}
-          virtualized={
-            config.renderingMode === 'virtualized'
-              ? {
-                  estimatedBlockSize: config.virtualizedEstimatedBlockSize,
-                  overscan: config.virtualizedOverscan,
-                }
-              : false
-          }
-        />
-      </EditorRoot>
-    </RenderConfigContext.Provider>
+    <EditorRoot editor={editor} key={editorVersion}>
+      <EditorContent
+        autoFocus
+        className={
+          config.contentVisibilityMode === 'element'
+            ? 'editor-huge-document-visibility'
+            : undefined
+        }
+        id="huge-document-editor"
+        placeholder="Enter some text…"
+        ref={editableRef}
+        domSpec={{
+          element: ({ type }) =>
+            type === 'heading-one'
+              ? config.showSelectedHeadings
+                ? null
+                : { tag: 'h1' }
+              : { tag: 'p' },
+        }}
+        stages={
+          config.showSelectedHeadings
+            ? [
+                registryWidgetAdapter({
+                  components: { 'heading-one': SelectedHeading },
+                }),
+              ]
+            : undefined
+        }
+        spellCheck
+        style={editableStyle}
+        virtualized={
+          config.renderingMode === 'virtualized'
+            ? {
+                estimatedBlockSize: config.virtualizedEstimatedBlockSize,
+                overscan: config.virtualizedOverscan,
+              }
+            : false
+        }
+      />
+    </EditorRoot>
   );
 
   const editableWithStrictMode = config.strictMode ? (
@@ -380,54 +381,13 @@ const HugeDocumentExample = () => {
   );
 };
 
-const SelectedHeading = ({
-  children,
-  style: styleProp,
-  ...props
-}: React.ComponentProps<'h1'>) => {
+const SelectedHeading = ({ attributes, children }: RenderElementProps) => {
   const selected = useElementSelected();
-  const style = { ...styleProp, color: selected ? 'green' : undefined };
   return (
-    <h1 {...props} style={style}>
+    <h1 {...attributes} style={{ color: selected ? 'green' : undefined }}>
       {children}
     </h1>
   );
-};
-
-const Paragraph = 'p';
-
-const Element = ({ attributes, children, element }: RenderElementProps) => {
-  const { contentVisibility, showSelectedHeadings } =
-    React.useContext(RenderConfigContext);
-  const style = {
-    containIntrinsicSize: contentVisibility ? 'auto 64px' : undefined,
-    contentVisibility: contentVisibility ? 'auto' : undefined,
-  } satisfies CSSProperties;
-
-  switch (element.type) {
-    case 'heading-one': {
-      if (showSelectedHeadings) {
-        return (
-          <SelectedHeading {...attributes} style={style}>
-            {children}
-          </SelectedHeading>
-        );
-      }
-
-      return (
-        <h1 {...attributes} style={style}>
-          {children}
-        </h1>
-      );
-    }
-    default: {
-      return (
-        <Paragraph {...attributes} style={style}>
-          {children}
-        </Paragraph>
-      );
-    }
-  }
 };
 
 const PerformanceControls = ({

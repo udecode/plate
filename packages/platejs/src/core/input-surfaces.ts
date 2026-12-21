@@ -1,261 +1,190 @@
 import {
-  createMountedApi,
   createEditorUpdate,
+  createMountedApi,
   createRootScope,
 } from '../framework/editor-api';
+import { definePlugin } from './define-plugin';
 import { createMountedRead } from './editor-read';
-import { definePlugin } from './plugins';
-import { defineTxExtension, defineSurface } from './surfaces';
+import { defineSurface, defineTxExtension } from './surfaces';
+import { compileTransferFormats } from './transfer-formats';
 import { getTxDraft } from './tx';
-import type { Transaction, TxNodesHelper } from './tx-types';
-import type { Selection, Point } from './types';
+import type { Transaction } from './tx-types';
+import type { Point, Selection } from './types';
+import * as blocks from './verbs/blocks';
+import * as brk from './verbs/break';
+import * as marks from './verbs/marks';
+import * as nodes from './verbs/nodes';
 import {
-  blocksDuplicate,
-  blocksInsert,
-  blocksReset,
-  blocksSet,
-} from './verbs/blocks';
-import { breakExit, breakInsert } from './verbs/break';
-import {
-  marksAdd,
-  marksRemove,
-  marksSet,
-  marksSetStored,
-  marksToggle,
-} from './verbs/marks';
-import {
-  nodesAbove,
-  nodesBlock,
-  nodesBlocks,
-  nodesById,
-  nodesEntries,
-  nodesFind,
-  nodesGet,
-  nodesInsert,
-  nodesMerge,
-  nodesMove,
-  nodesRemove,
-  nodesReplace,
-  nodesReplaceChildren,
-  nodesSet,
-  nodesSome,
-  nodesSplit,
-  nodesToArray,
-  nodesUnset,
-  nodesUnwrap,
-  nodesWrap,
-} from './verbs/nodes';
-import { pluginsSurface, addNodeCommands } from './verbs/plugins';
-import {
-  pointsAfter,
-  pointsBefore,
-  pointsEnd,
-  pointsStart,
-} from './verbs/points';
+  addNodeCommands,
+  canCommand,
+  createDefaultNodeUpdates,
+  pluginsSurface,
+  reconfigurePlugins,
+} from './verbs/plugins';
+import * as points from './verbs/points';
 import { rangesGet } from './verbs/ranges';
-import {
-  recordsDelete,
-  recordsEntries,
-  recordsGet,
-  recordsHas,
-  recordsPatch,
-  recordsSet,
-} from './verbs/records';
-import {
-  rootsCreate,
-  rootsDelete,
-  rootsFork,
-  rootsReplace,
-} from './verbs/roots';
-import {
-  selectionCollapse,
-  selectionMove,
-  selectionNodeMode,
-  selectionSelect,
-  selectionSet,
-  selectionSetNodes,
-} from './verbs/selection';
-import { sliceDelete, sliceGet, sliceReplace } from './verbs/slice';
-import {
-  textDelete,
-  textDeleteBackward,
-  textDeleteForward,
-  textInsert,
-  textString,
-  insertText,
-} from './verbs/text';
+import * as records from './verbs/records';
+import * as roots from './verbs/roots';
+import * as sel from './verbs/selection';
+import * as slice from './verbs/slice';
+import * as text from './verbs/text';
 import { uniqueSurface } from './verbs/unique';
-import { valueGet, valueRepair, valueReplace } from './verbs/value';
+import * as value from './verbs/value';
 
-function blocksSurface(tx: Transaction) {
-  return {
-    duplicate: blocksDuplicate.bind(null, tx),
-    insert: blocksInsert.bind(null, tx),
-    reset: blocksReset.bind(null, tx),
-    set: blocksSet.bind(null, tx),
-  };
-}
+type TxFn = (tx: Transaction, ...args: any[]) => any;
+type BoundFns<T extends Record<string, TxFn>> = {
+  [K in keyof T]: T[K] extends (tx: Transaction, ...args: infer A) => infer R
+    ? (...args: A) => R
+    : never;
+};
+const bindAll = <T extends Record<string, TxFn>>(
+  tx: Transaction,
+  fns: T
+): BoundFns<T> => {
+  const out: Record<string, (...args: any[]) => any> = {};
+  for (const [k, fn] of Object.entries(fns)) out[k] = fn.bind(null, tx);
+  return out as BoundFns<T>;
+};
+const ext = <K extends keyof Transaction>(name: K, fns: Record<string, TxFn>) =>
+  defineTxExtension(name, (tx) => bindAll(tx, fns) as Transaction[K]);
 
-function breaks(tx: Transaction) {
-  return { exit: breakExit.bind(null, tx), insert: breakInsert.bind(null, tx) };
-}
-
-function marksSurface(tx: Transaction) {
-  return {
-    add: marksAdd.bind(null, tx),
-    remove: marksRemove.bind(null, tx),
-    set: marksSet.bind(null, tx),
-    setStored: marksSetStored.bind(null, tx),
-    toggle: marksToggle.bind(null, tx),
-  };
-}
-
-function nodesSurface(tx: Transaction) {
-  return {
-    above: nodesAbove.bind(null, tx),
-    block: nodesBlock.bind(null, tx),
-    blocks: nodesBlocks.bind(null, tx),
-    byId: nodesById.bind(null, tx),
-    entries: nodesEntries.bind(null, tx),
-    find: nodesFind.bind(null, tx),
-    get: nodesGet.bind(null, tx) as TxNodesHelper['get'],
-    insert: nodesInsert.bind(null, tx),
-    merge: nodesMerge.bind(null, tx),
-    move: nodesMove.bind(null, tx),
-    remove: nodesRemove.bind(null, tx),
-    replace: nodesReplace.bind(null, tx),
-    replaceChildren: nodesReplaceChildren.bind(null, tx),
-    set: nodesSet.bind(null, tx),
-    some: nodesSome.bind(null, tx),
-    split: nodesSplit.bind(null, tx),
-    toArray: nodesToArray.bind(null, tx),
-    unset: nodesUnset.bind(null, tx),
-    unwrap: nodesUnwrap.bind(null, tx),
-    wrap: nodesWrap.bind(null, tx),
-  };
-}
-
-function pointsSurface(tx: Transaction) {
-  return {
-    after: pointsAfter.bind(null, tx),
-    before: pointsBefore.bind(null, tx),
-    end: pointsEnd.bind(null, tx),
-    start: pointsStart.bind(null, tx),
-  };
-}
-
-function rangesSurface(tx: Transaction) {
-  return { get: rangesGet.bind(null, tx) };
-}
-
-function recordsSurface(tx: Transaction) {
-  return {
-    delete: recordsDelete.bind(null, tx),
-    drop: recordsDelete.bind(null, tx),
-    entries: recordsEntries.bind(null, tx),
-    get: recordsGet.bind(null, tx),
-    has: recordsHas.bind(null, tx),
-    patch: recordsPatch.bind(null, tx),
-    put: recordsSet.bind(null, tx),
-    set: recordsSet.bind(null, tx),
-  };
-}
-
-function rootsSurface(tx: Transaction) {
-  return {
-    create: rootsCreate.bind(null, tx),
-    delete: rootsDelete.bind(null, tx),
-    fork: rootsFork.bind(null, tx),
-    replace: rootsReplace.bind(null, tx),
-  };
-}
-
-function selectionSurface(tx: Transaction) {
-  return Object.assign(
-    () =>
-      getTxDraft(tx).curSel as
-        | (Selection & {
-            readonly anchor: Point;
-            readonly focus: Point;
-            readonly root?: string;
-          })
-        | null,
-    {
-      collapse: selectionCollapse.bind(null, tx),
-      move: selectionMove.bind(null, tx),
-      nodeMode: selectionNodeMode.bind(null, tx),
-      select: selectionSelect.bind(null, tx),
-      set: selectionSet.bind(null, tx),
-      setNodes: selectionSetNodes.bind(null, tx),
-    }
-  );
-}
-
-function sliceSurface(tx: Transaction) {
-  return {
-    delete: sliceDelete.bind(null, tx),
-    get: sliceGet.bind(null, tx),
-    replace: sliceReplace.bind(null, tx),
-  };
-}
-
-function textSurface(tx: Transaction) {
-  return {
-    delete: textDelete.bind(null, tx),
-    deleteBackward: textDeleteBackward.bind(null, tx),
-    deleteForward: textDeleteForward.bind(null, tx),
-    insert: textInsert.bind(null, tx),
-    string: textString.bind(null, tx),
-  };
-}
-
-function valueSurface(tx: Transaction) {
-  return Object.assign(valueGet.bind(null, tx), {
-    get: valueGet.bind(null, tx),
-    repair: valueRepair.bind(null, tx),
-    replace: valueReplace.bind(null, tx),
-  });
-}
-
-const commands = [
-  defineTxExtension('blocks', blocksSurface),
-  defineTxExtension('break', breaks),
-  defineTxExtension('marks', marksSurface),
-  defineTxExtension('nodes', nodesSurface),
+const makeCommands = () => [
+  ext('blocks', {
+    duplicate: blocks.blocksDuplicate,
+    insert: blocks.blocksInsert,
+    reset: blocks.blocksReset,
+    set: blocks.blocksSet,
+  }),
+  ext('break', { exit: brk.breakExit, insert: brk.breakInsert }),
+  ext('marks', {
+    add: marks.marksAdd,
+    remove: marks.marksRemove,
+    set: marks.marksSet,
+    setStored: marks.marksSetStored,
+    toggle: marks.marksToggle,
+  }),
+  ext('nodes', {
+    above: nodes.nodesAbove,
+    block: nodes.nodesBlock,
+    blocks: nodes.nodesBlocks,
+    byId: nodes.nodesById,
+    entries: nodes.nodesEntries,
+    find: nodes.nodesFind,
+    get: nodes.nodesGet,
+    insert: nodes.nodesInsert,
+    merge: nodes.nodesMerge,
+    move: nodes.nodesMove,
+    remove: nodes.nodesRemove,
+    replace: nodes.nodesReplace,
+    replaceChildren: nodes.nodesReplaceChildren,
+    set: nodes.nodesSet,
+    some: nodes.nodesSome,
+    split: nodes.nodesSplit,
+    toArray: nodes.nodesToArray,
+    unset: nodes.nodesUnset,
+    unwrap: nodes.nodesUnwrap,
+    wrap: nodes.nodesWrap,
+  }),
   defineTxExtension('plugins', pluginsSurface),
-  defineTxExtension('points', pointsSurface),
-  defineTxExtension('ranges', rangesSurface),
-  defineTxExtension('records', recordsSurface),
-  defineTxExtension('roots', rootsSurface),
-  defineTxExtension('selection', selectionSurface),
-  defineTxExtension('slice', sliceSurface),
-  defineTxExtension('text', textSurface),
+  ext('points', {
+    after: points.pointsAfter,
+    before: points.pointsBefore,
+    end: points.pointsEnd,
+    start: points.pointsStart,
+  }),
+  ext('ranges', { get: rangesGet }),
+  ext('records', {
+    delete: records.recordsDelete,
+    drop: records.recordsDelete,
+    entries: records.recordsEntries,
+    get: records.recordsGet,
+    has: records.recordsHas,
+    patch: records.recordsPatch,
+    put: records.recordsSet,
+    set: records.recordsSet,
+  }),
+  ext('roots', {
+    create: roots.rootsCreate,
+    delete: roots.rootsDelete,
+    fork: roots.rootsFork,
+    replace: roots.rootsReplace,
+  }),
+  defineTxExtension('selection', (tx) =>
+    Object.assign(
+      () =>
+        getTxDraft(tx).curSel as
+          | (Selection & {
+              readonly anchor: Point;
+              readonly focus: Point;
+              readonly root?: string;
+            })
+          | null,
+      bindAll(tx, {
+        collapse: sel.selectionCollapse,
+        move: sel.selectionMove,
+        nodeMode: sel.selectionNodeMode,
+        select: sel.selectionSet,
+        set: sel.selectionSet,
+        setNodes: sel.selectionSetNodes,
+      })
+    )
+  ),
+  ext('slice', {
+    delete: slice.sliceDelete,
+    get: slice.sliceGet,
+    replace: slice.sliceReplace,
+  }),
+  ext('text', {
+    delete: text.textDelete,
+    deleteBackward: text.textDeleteBackward,
+    deleteForward: text.textDeleteForward,
+    insert: text.textInsert,
+    string: text.textString,
+  }),
   defineTxExtension('unique', uniqueSurface),
-  defineTxExtension('value', valueSurface),
+  defineTxExtension('value', (tx) => {
+    const get = value.valueGet.bind(null, tx);
+    return Object.assign(
+      get,
+      bindAll(tx, {
+        repair: value.valueRepair,
+        replace: value.valueReplace,
+      }),
+      { get }
+    );
+  }),
 ];
 
 export function inputSurfaces(
   createEditorRead: typeof createMountedRead,
-  createEditorApi: import('./surfaces').EditorSurface['createEditorApi']
+  createEditorApi: import('./surfaces').EditorSurface['createEditorApi'],
+  extra?: Readonly<Record<string, unknown>>
 ) {
   return [
     defineSurface({
       addNodeCommands,
+      canCommand,
+      compileTransferFormats,
       createCompartment: (key, input) =>
         definePlugin({ key, options: { input } }),
-      createEditorRead,
+      createDefaultNodeUpdates,
       createEditorApi,
+      createEditorRead,
       createEditorUpdate,
       createRootScope,
-      insertText,
+      insertText: text.insertText,
+      reconfigurePlugins,
+      settleSetRootSelection: sel.settleSetRootSelection,
+      ...extra,
     }),
-    ...commands,
+    ...makeCommands(),
   ];
 }
 
 export const MountedSurfacesPlugin =
   /*#__PURE__*/
-  definePlugin({
-    key: '__mountedSurfaces',
-    surfaces: inputSurfaces(createMountedRead, createMountedApi),
-  });
+  (() =>
+    definePlugin({
+      key: '__mountedSurfaces',
+      surfaces: inputSurfaces(createMountedRead, createMountedApi),
+    }))();

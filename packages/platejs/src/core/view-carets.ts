@@ -54,11 +54,21 @@ interface CaretBook {
   readonly place: typeof getActiveViewCaretActor;
 }
 
-const CARET_BOOKS = new WeakMap<Editor, CaretBook>();
-const VIEW_ROOTS = new WeakMap<Editor, string>();
-const VIEW_ALIASES = new WeakMap<Editor, Editor>();
-const ACTIVE_ACTORS = new WeakMap<Editor, Editor[]>();
-const PLACEMENTS = new WeakMap<Selection, Editor>();
+const CARET_BOOKS =
+  /*#__PURE__*/
+  new WeakMap<Editor, CaretBook>();
+const VIEW_ROOTS =
+  /*#__PURE__*/
+  new WeakMap<Editor, string>();
+const VIEW_ALIASES =
+  /*#__PURE__*/
+  new WeakMap<Editor, Editor>();
+const ACTIVE_ACTORS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Editor[]>();
+const PLACEMENTS =
+  /*#__PURE__*/
+  new WeakMap<Selection, Editor>();
 
 /** Links an aliased view editor so its caret state tracks a target editor. */
 export function aliasViewCaret(alias: Editor, target: Editor): void {

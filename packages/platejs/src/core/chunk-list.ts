@@ -3,7 +3,16 @@ import type { Descendant, DocumentValue } from './types';
 
 const CHUNK_TARGET = 64;
 const CHUNK_MAX = 128;
-const EMPTY_ARRAY: readonly never[] = Object.freeze([]);
+const EMPTY_ARRAY: readonly never[] =
+  /*#__PURE__*/
+  Object.freeze([]);
+
+/** Multi-dimensional SumTree summary tuple per chunk (blocks, utf16, bytes). */
+export interface ChunkSummary {
+  readonly blocks: number;
+  readonly bytes: number;
+  readonly utf16: number;
+}
 
 /** Structural-sharing COW chunked list for O(log N) root-block edits and diffs. */
 export interface ChunkedList<T> {
@@ -11,6 +20,118 @@ export interface ChunkedList<T> {
   flatCache?: readonly T[];
   readonly length: number;
   readonly offsets: readonly number[];
+  summaryCache?: {
+    readonly prefixUtf16: Int32Array;
+    readonly total: ChunkSummary;
+  };
+}
+
+/** Measures total UTF-16 code units and UTF-8 byte length across a node subtree. */
+export function measureNodeUtf16AndBytes(
+  node: unknown
+): readonly [number, number] {
+  if (!node || typeof node !== 'object') return [0, 0];
+  const rec = node as {
+    readonly children?: readonly unknown[];
+    readonly text?: string;
+  };
+  if (typeof rec.text === 'string') {
+    let bytes = 0;
+    const s = rec.text;
+    for (let i = 0; i < s.length; i += 1) {
+      const c = s.charCodeAt(i);
+      if (
+        c >= 0xd8_00 &&
+        c <= 0xdb_ff &&
+        i + 1 < s.length &&
+        s.charCodeAt(i + 1) >= 0xdc_00 &&
+        s.charCodeAt(i + 1) <= 0xdf_ff
+      ) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += c < 0x80 ? 1 : c < 0x8_00 ? 2 : 3;
+      }
+    }
+    return [s.length, bytes];
+  }
+  if (Array.isArray(rec.children)) {
+    let utf16 = 0;
+    let bytes = 0;
+    for (const child of rec.children) {
+      const [u, b] = measureNodeUtf16AndBytes(child);
+      utf16 += u;
+      bytes += b;
+    }
+    return [utf16, bytes];
+  }
+  return [0, 0];
+}
+
+const CHUNK_METRICS_CACHE =
+  /*#__PURE__*/
+  new WeakMap<readonly unknown[], readonly [number, number]>();
+
+function getChunkMetrics<T>(chunk: readonly T[]): readonly [number, number] {
+  const cached = CHUNK_METRICS_CACHE.get(chunk);
+  if (cached) return cached;
+  let utf16 = 0;
+  let bytes = 0;
+  for (const item of chunk) {
+    const [u, b] = measureNodeUtf16AndBytes(item);
+    utf16 += u;
+    bytes += b;
+  }
+  const res = [utf16, bytes] as const;
+  CHUNK_METRICS_CACHE.set(chunk, res);
+  return res;
+}
+
+/** Returns cached copy-on-write multi-dimensional summary (blocks, utf16, bytes) for a ChunkedList. */
+export function chunkedSummary<T>(list: ChunkedList<T>): ChunkSummary {
+  if (list.summaryCache) return list.summaryCache.total;
+  const n = list.chunks.length;
+  const prefixUtf16 = new Int32Array(n + 1);
+  let totalUtf16 = 0;
+  let totalBytes = 0;
+  for (let i = 0; i < n; i += 1) {
+    const [u, b] = getChunkMetrics(list.chunks[i]);
+    totalUtf16 += u;
+    totalBytes += b;
+    prefixUtf16[i + 1] = totalUtf16;
+  }
+  const total: ChunkSummary = {
+    blocks: list.length,
+    bytes: totalBytes,
+    utf16: totalUtf16,
+  };
+  list.summaryCache = { prefixUtf16, total };
+  return total;
+}
+
+/** Locates the chunk index containing `utf16Offset` in O(log(N/64)) via prefix sums. */
+export function locateChunkByUtf16<T>(
+  list: ChunkedList<T>,
+  utf16Offset: number
+): { readonly chunkIndex: number; readonly chunkStartUtf16: number } {
+  const total = chunkedSummary(list);
+  const prefix = list.summaryCache?.prefixUtf16;
+  const n = list.chunks.length;
+  if (!prefix || n === 0 || utf16Offset <= 0) {
+    return { chunkIndex: 0, chunkStartUtf16: 0 };
+  }
+  if (utf16Offset >= total.utf16) {
+    const last = n - 1;
+    return { chunkIndex: last, chunkStartUtf16: prefix[last] ?? 0 };
+  }
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (prefix[mid + 1] > utf16Offset) hi = mid;
+    else lo = mid + 1;
+  }
+  return { chunkIndex: lo, chunkStartUtf16: prefix[lo] ?? 0 };
 }
 
 /** Index span describing the changed slice between two ChunkedList versions. */
@@ -191,7 +312,9 @@ export function chunkedSplice<T>(
   };
 }
 
-const childReaders = new WeakSet<() => readonly Descendant[]>();
+const childReaders =
+  /*#__PURE__*/
+  new WeakSet<() => readonly Descendant[]>();
 /** Mark a lazy children getter so snapshots can reuse it without reading the nodes. */
 export function snapshotReader(read: () => readonly Descendant[]) {
   childReaders.add(read);
@@ -202,15 +325,16 @@ export function isSnapshotReader(get: PropertyDescriptor['get']) {
   return !!get && childReaders.has(get);
 }
 
-const ownedSequences = new WeakSet<readonly Descendant[]>();
+const ownedSequences =
+  /*#__PURE__*/
+  new WeakSet<readonly Descendant[]>();
 /** Check whether the editor owns this sequence of descendants. */
 export const isOwnedSequence = (nodes: readonly Descendant[]) =>
   ownedSequences.has(nodes);
 
-const rootChunks = new WeakMap<
-  readonly Descendant[],
-  ChunkedList<Descendant>
->();
+const rootChunks =
+  /*#__PURE__*/
+  new WeakMap<readonly Descendant[], ChunkedList<Descendant>>();
 
 /** Index a named root once and reuse untouched chunks across edits. */
 export function getRootChunks(nodes: readonly Descendant[]) {
@@ -260,7 +384,9 @@ export function readChunkedRoot(
   return nodes;
 }
 
-const snapshots = new WeakMap<DocumentValue, DocumentValue>();
+const snapshots =
+  /*#__PURE__*/
+  new WeakMap<DocumentValue, DocumentValue>();
 
 /** Materialize named sequences only when a consumer reads the snapshot's roots. */
 export function snapshotDocument(value: DocumentValue): DocumentValue {
@@ -338,7 +464,9 @@ export function diffChunkedLists<T>(
   return { nextEnd, prevEnd, start };
 }
 
-const DOC_MAIN_CHUNKS = new WeakMap<DocumentValue, ChunkedList<Descendant>>();
+const DOC_MAIN_CHUNKS =
+  /*#__PURE__*/
+  new WeakMap<DocumentValue, ChunkedList<Descendant>>();
 
 /** Returns the ChunkedList backing a DocumentValue's main root, creating and caching it lazily. */
 export function getDocMainChunks(

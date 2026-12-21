@@ -1,68 +1,19 @@
-import React, {
-  createElement,
-  Fragment,
-  useContext,
-  useLayoutEffect,
-} from 'react';
+import React, { createElement, useContext, useLayoutEffect } from 'react';
 
+import { isElementNode, isTextNode } from '../core';
 import {
-  type ElementNode,
-  isElementNode,
-  isTextNode,
-  type NodeKey,
-  type Path,
-} from '../core';
-import {
+  ElementProvider,
   PortalContainerContext,
   resolveNodePath,
-  setElementDisplay,
-  syncAttrs,
-  clearAttrs,
 } from './plate-view-shared';
-import { wrapElementContext, resolveWidgetHostEl } from './widget-host';
 import type { WidgetComponentProps } from './widgets';
-
-function unknownWidgetBody(
-  unknownWidget: (props: any) => React.ReactNode,
-  node: ElementNode,
-  nodeKey: NodeKey,
-  path: Path,
-  root: string | undefined,
-  inline: boolean
-): React.ReactElement {
-  return wrapElementContext(
-    node,
-    nodeKey,
-    path,
-    root,
-    createElement(
-      Fragment,
-      null,
-      unknownWidget({
-        attributes: {
-          contentEditable: false,
-          ...(inline ? { 'data-editor-inline': true } : {}),
-          'data-editor-node': 'element',
-          'data-editor-node-key': String(nodeKey),
-          'data-editor-void': 'true',
-          'data-node-key': String(nodeKey),
-          'data-node-type': node.type,
-          'data-unknown-element': node.type,
-        },
-        children: null,
-        element: node,
-        inline,
-      })
-    )
-  );
-}
 
 export function adaptUnknownWidget(
   unknownWidget: (props: any) => React.ReactNode,
   root: string | undefined
 ): React.ComponentType<WidgetComponentProps<any>> {
   return ({ contentDOM, editor, node, nodeKey }) => {
-    const portalContainer = useContext(PortalContainerContext);
+    const portal = useContext(PortalContainerContext);
     const path = resolveNodePath(editor, node, nodeKey, root) ?? [0];
     const parent =
       path.length > 1 ? editor.read.node(path.slice(0, -1), root) : null;
@@ -70,41 +21,62 @@ export function adaptUnknownWidget(
       parent && isElementNode(parent) && parent.children.some(isTextNode)
     );
     useLayoutEffect(() => {
-      const host = resolveWidgetHostEl(portalContainer, contentDOM);
-      const oldContent = contentDOM?.style.display ?? '';
-      const oldHost = host?.style.display ?? '';
-      const oldPortal = portalContainer?.style.display ?? '';
+      const host =
+        portal?.parentElement ??
+        (contentDOM?.closest?.('[data-widget-key]') as HTMLElement | null) ??
+        null;
+      const prevContent = contentDOM?.style.display;
+      const prevContentCe = contentDOM?.getAttribute('contenteditable');
+      const prevHost = host?.style.display;
+      const prevPortal = portal?.style.display;
       if (contentDOM) {
-        setElementDisplay(contentDOM, 'none');
-        syncAttrs(contentDOM, [
-          ['contenteditable', 'false'],
-          ['aria-hidden', 'true'],
-        ]);
+        contentDOM.style.display = 'none';
+        contentDOM.setAttribute('contenteditable', 'false');
+        contentDOM.setAttribute('aria-hidden', 'true');
       }
       if (host) {
-        syncAttrs(host, [
-          ['contenteditable', 'false'],
-          ['data-editor-void', 'true'],
-        ]);
-        if (inline) setElementDisplay(host, 'inline');
+        host.setAttribute('contenteditable', 'false');
+        host.setAttribute('data-editor-void', 'true');
+        if (inline) host.style.display = 'inline';
       }
-      if (inline && portalContainer) {
-        setElementDisplay(portalContainer, 'inline');
-      }
+      if (inline && portal) portal.style.display = 'inline';
       return () => {
         if (contentDOM) {
-          setElementDisplay(contentDOM, oldContent);
           contentDOM.removeAttribute('aria-hidden');
+          if (prevContentCe === null || prevContentCe === undefined) {
+            contentDOM.removeAttribute('contenteditable');
+          } else {
+            contentDOM.setAttribute('contenteditable', prevContentCe);
+          }
+          contentDOM.style.display = prevContent ?? '';
         }
         if (host) {
-          clearAttrs(host, ['contenteditable', 'data-editor-void']);
-          if (inline) setElementDisplay(host, oldHost);
+          host.removeAttribute('contenteditable');
+          host.removeAttribute('data-editor-void');
+          if (inline) host.style.display = prevHost ?? '';
         }
-        if (inline && portalContainer) {
-          setElementDisplay(portalContainer, oldPortal);
-        }
+        if (inline && portal) portal.style.display = prevPortal ?? '';
       };
-    }, [contentDOM, inline, portalContainer]);
-    return unknownWidgetBody(unknownWidget, node, nodeKey, path, root, inline);
+    }, [contentDOM, inline, portal]);
+    const keyStr = String(nodeKey);
+    return createElement(
+      ElementProvider,
+      { value: { element: node, nodeKey, path, root } },
+      unknownWidget({
+        attributes: {
+          contentEditable: false,
+          ...(inline && { 'data-editor-inline': true }),
+          'data-editor-node': 'element',
+          'data-editor-node-key': keyStr,
+          'data-editor-void': 'true',
+          'data-node-key': keyStr,
+          'data-node-type': node.type,
+          'data-unknown-element': node.type,
+        },
+        children: null,
+        element: node,
+        inline,
+      })
+    );
   };
 }

@@ -13,6 +13,7 @@ import { AuthoredPlugin } from 'platejs/authored';
 import {
   isComposingKeyEvent,
   isHotkey,
+  runtimeDecorators,
   usesAppleDOMHotkeys,
 } from 'platejs/dom';
 import { BaseFindPlugin, type FindOptions } from 'platejs/find';
@@ -2126,6 +2127,7 @@ export const FindKit = [
       },
     },
     slots: {
+      runtimeDecorators: runtimeDecorators(),
       wrapContent: FindRoot,
       wrapRoot: FindRootContextProvider,
     },

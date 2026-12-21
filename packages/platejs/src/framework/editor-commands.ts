@@ -1,7 +1,7 @@
 import {
   type Editor,
-  type Transaction,
   runNormalizedCommandMiddleware,
+  type Transaction,
 } from '../core';
 import { getEditorPluginRuntime } from '../core/editor-plugins';
 import { isPlainRecord } from '../core/step-validate';
@@ -20,58 +20,66 @@ export function dispatchTransactionCommand(
       : isPlainRecord(cmd)
         ? (cmd.key ?? cmd.name)
         : undefined;
-  if (typeof cmdName !== 'string') return false;
-  if (!cmdName) return false;
+  if (typeof cmdName !== 'string' || !cmdName) return false;
 
-  const pluginsOrdered = editor.kit?.pluginsOrdered ?? [];
-  for (const entry of pluginsOrdered) {
-    const inst = editor.plugin(entry.handle);
-    const apiBag = inst?.api as unknown as
-      | Readonly<{
-          readonly [TX_COMMAND_HANDLER]?: (
-            tx: Transaction,
-            name: string,
-            input?: unknown
-          ) => boolean | undefined;
-        }>
-      | undefined;
-    const handler = apiBag?.[TX_COMMAND_HANDLER];
+  for (const entry of editor.kit?.pluginsOrdered ?? []) {
+    const handler = (
+      editor.plugin(entry.handle)?.api as
+        | Record<PropertyKey, unknown>
+        | undefined
+    )?.[TX_COMMAND_HANDLER];
     if (typeof handler === 'function') {
       const handled = handler(tx, cmdName, rawInput);
       if (handled !== undefined) return handled;
     }
   }
 
+  const runtime = getEditorPluginRuntime(editor);
   const input = (rawInput ?? {}) as Readonly<Record<string, unknown>>;
+  const runMw = (fn: (resolved: unknown) => boolean, norm = false): boolean =>
+    runtime
+      ? norm
+        ? runNormalizedCommandMiddleware(
+            runtime.runWithCommandMiddleware,
+            cmdName,
+            input,
+            fn,
+            editor
+          )
+        : Boolean(runtime.runWithCommandMiddleware(cmdName, input, fn, editor))
+      : fn(input);
+
   switch (cmdName) {
-    case 'addMark': {
-      const key = typeof input.key === 'string' ? input.key : null;
-      if (!key) return false;
-      tx.marks.add(key, input.value ?? true);
+    case 'addMark':
+    case 'toggleMark':
+    case 'removeMark': {
+      const { key } = input;
+      if (typeof key !== 'string' || !key) return false;
+      if (cmdName === 'removeMark') tx.marks.remove(key);
+      else {
+        tx.marks[cmdName === 'toggleMark' ? 'toggle' : 'add'](
+          key,
+          input.value ?? true
+        );
+      }
       return true;
     }
     case 'insertBreak':
     case 'deleteSlice':
     case 'delete': {
-      const execute = (resolved: unknown) => {
-        const options = isPlainRecord(resolved) ? resolved : input;
-        if (cmdName === 'insertBreak') tx.break.insert(options);
-        else if (cmdName === 'deleteSlice') tx.slice.delete(options);
-        else if (options.direction === 'forward' || options.reverse === false) {
-          tx.text.deleteForward(options);
-        } else tx.text.deleteBackward(options);
+      return runMw((resolved) => {
+        const o = isPlainRecord(resolved) ? resolved : input;
+        if (cmdName === 'insertBreak') tx.break.insert(o);
+        else if (cmdName === 'deleteSlice') tx.slice.delete(o);
+        else {
+          tx.text[
+            o.direction === 'forward' || o.reverse === false
+              ? 'deleteForward'
+              : 'deleteBackward'
+          ](o);
+        }
         return true;
-      };
-      const runtime = getEditorPluginRuntime(editor);
-      return runtime
-        ? runNormalizedCommandMiddleware(
-            runtime.runWithCommandMiddleware,
-            cmdName,
-            input,
-            execute,
-            editor
-          )
-        : execute(input);
+      }, true);
     }
     case 'insertData': {
       tx.tags.add('paste');
@@ -79,54 +87,36 @@ export function dispatchTransactionCommand(
     }
     case 'insertText': {
       const text = typeof input.text === 'string' ? input.text : '';
-      const opts =
-        input.options && typeof input.options === 'object'
-          ? (input.options as Record<string, unknown>)
-          : undefined;
+      const opts = isPlainRecord(input.options) ? input.options : undefined;
       if (editor.kit.inputRules.length) editor.update.text.insert(text, opts);
       else tx.text.insert(text, opts);
       return true;
     }
-    case 'removeMark': {
-      const key = typeof input.key === 'string' ? input.key : null;
-      if (!key) return false;
-      tx.marks.remove(key);
-      return true;
-    }
     case 'replaceSlice': {
-      const replace = (value: unknown) => {
+      return runMw((v) => {
         if (
-          !value ||
-          typeof value !== 'object' ||
-          !('slice' in value) ||
-          value.slice === undefined
+          !v ||
+          typeof v !== 'object' ||
+          !('slice' in v) ||
+          v.slice === undefined
         ) {
           return false;
         }
-        tx.slice.replace(value.slice, value);
+        tx.slice.replace(v.slice, v);
         return true;
-      };
-      const runtime = getEditorPluginRuntime(editor);
-      return runtime
-        ? runtime.runWithCommandMiddleware(cmdName, input, replace, editor)
-        : replace(input);
-    }
-    case 'toggleMark': {
-      const key = typeof input.key === 'string' ? input.key : null;
-      if (!key) return false;
-      tx.marks.toggle(key, input.value ?? true);
-      return true;
+      });
     }
     default: {
-      const runtime = getEditorPluginRuntime(editor);
-      return (
-        runtime?.runWithCommandMiddleware(
-          cmdName,
-          input,
-          () => false,
-          editor
-        ) ?? false
-      );
+      return runtime
+        ? Boolean(
+            runtime.runWithCommandMiddleware(
+              cmdName,
+              input,
+              () => false,
+              editor
+            )
+          )
+        : false;
     }
   }
 }

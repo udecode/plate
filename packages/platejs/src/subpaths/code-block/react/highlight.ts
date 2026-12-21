@@ -8,6 +8,7 @@ import {
   isTextNode,
   type NodeKey,
 } from '../../../core';
+import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import { toReactPlugin } from '../../react/plugin';
 import { BaseCodeHighlightPlugin } from '../../root/base';
 
@@ -418,6 +419,7 @@ function computeFastCodeBlockDecorations(
 export const CodeHighlightPlugin =
   /*#__PURE__*/
   toReactPlugin(BaseCodeHighlightPlugin).extend({
+    slots: { runtimeDecorators: runtimeDecoratorOps },
     decorate: {
       observe: ({
         editor,

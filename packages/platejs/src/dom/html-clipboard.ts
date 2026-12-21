@@ -11,6 +11,7 @@ import {
   renderNodeToHtml,
   sanitizeHtmlFragment,
 } from '../core';
+import { toTrustedHtml } from './trusted-html';
 
 export { encodeEditorFragment } from '../core/transfer-formats';
 
@@ -27,14 +28,15 @@ export function parseClipboardHtmlDoc(
 ): Document | null {
   const docCtor = doc.defaultView?.Document;
   if (typeof docCtor?.parseHTMLUnsafe === 'function') {
-    return docCtor.parseHTMLUnsafe(html);
+    return docCtor.parseHTMLUnsafe(toTrustedHtml(html, doc.defaultView));
   }
   const inertDoc = doc.implementation?.createHTMLDocument?.('');
   if (!inertDoc) return null;
   const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
-  inertDoc.body.innerHTML = bodyMatch
-    ? bodyMatch[1]
-    : html.replace(/<meta\b[^>]*>/gi, '');
+  inertDoc.body.innerHTML = toTrustedHtml(
+    bodyMatch ? bodyMatch[1] : html.replace(/<meta\b[^>]*>/gi, ''),
+    doc.defaultView
+  );
   return inertDoc;
 }
 

@@ -346,6 +346,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:history",
+        "source-hash:partition:interchange",
         "source-hash:partition:lens",
         "source-hash:tsconfig"
       ],

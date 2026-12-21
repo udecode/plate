@@ -3,11 +3,8 @@
 import { defineEditorSchema, property, schema } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
-  type RenderElementProps,
-  type RenderLeafProps,
   useCreateEditor,
   useEditor,
 } from 'platejs/react';
@@ -57,29 +54,6 @@ const initialValue: CustomElement[] = [
   paragraph('Other line'),
 ];
 
-const renderElement = ({
-  attributes,
-  children,
-  element,
-}: RenderElementProps<CustomElement>) => {
-  if (element.type === 'title') return <h1 {...attributes}>{children}</h1>;
-  if (element.type === 'block-quote') {
-    return (
-      <section {...attributes} className="border-l-2 pl-3">
-        {children}
-      </section>
-    );
-  }
-
-  return <p {...attributes}>{children}</p>;
-};
-
-const renderLeaf = ({ attributes, children, leaf }: RenderLeafProps) => (
-  <span {...attributes}>
-    {leaf.bold ? <strong>{children}</strong> : children}
-  </span>
-);
-
 const Commands = () => {
   const editor = useEditor();
   const command = (label: string, run: () => void) => (
@@ -125,7 +99,15 @@ const ContentCompletionExample = () => {
         <EditorContent
           aria-label="Content completion editor"
           id="content-completion"
-          stages={[registryWidgetAdapter({ renderElement, renderLeaf })]}
+          domSpec={{
+            element: ({ type }) => {
+              if (type === 'title') return { tag: 'h1' };
+              if (type === 'block-quote') {
+                return { tag: 'section', className: 'border-l-2 pl-3' };
+              }
+              return { tag: 'p' };
+            },
+          }}
         />
       </div>
     </EditorRoot>

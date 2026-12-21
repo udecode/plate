@@ -7,6 +7,8 @@ export type Path = readonly number[];
 
 /** Caret location defined by a text leaf Path and UTF-16 character offset. */
 export interface Point {
+  /** Soft-wrap visual caret side (-1 = end of previous visual line, 1 = start of next). */
+  readonly assoc?: -1 | 1;
   readonly offset: number;
   readonly path: Path;
   readonly root?: string;

@@ -7,27 +7,27 @@ import React, {
 
 import { observeElementResize } from '../dom/clip-rect';
 
-export { observeElementResize };
+const BASE_SPAN_STYLE: React.CSSProperties = {
+  display: 'block',
+  inlineSize: '100%',
+  maxInlineSize: '100%',
+  verticalAlign: 'top',
+};
+const ANCHOR_STYLE: React.CSSProperties = {
+  ...BASE_SPAN_STYLE,
+  position: 'relative',
+};
+const OVERLAY_SPAN_STYLE: React.CSSProperties = {
+  display: 'contents',
+  pointerEvents: 'none',
+  userSelect: 'none',
+};
 
-const PLACEHOLDER_CONTAINER_STYLE: React.CSSProperties =
-  /*#__PURE__*/
-  Object.freeze({
-    display: 'block',
-    inlineSize: '100%',
-    maxInlineSize: '100%',
-    verticalAlign: 'top',
-  });
-
-const PLACEHOLDER_ANCHOR_STYLE: React.CSSProperties =
-  /*#__PURE__*/
-  Object.freeze({
-    ...PLACEHOLDER_CONTAINER_STYLE,
-    position: 'relative',
-  });
-
-export const PLACEHOLDER_STYLE: React.CSSProperties =
-  /*#__PURE__*/
-  Object.freeze({
+export const PLACEHOLDER_BASE_ATTRS = {
+  'aria-hidden': true as const,
+  contentEditable: false as const,
+  'data-editor-placeholder': true as const,
+  style: {
     display: 'block',
     left: 0,
     maxWidth: '100%',
@@ -39,28 +39,68 @@ export const PLACEHOLDER_STYLE: React.CSSProperties =
     top: 0,
     userSelect: 'none',
     width: '100%',
-  });
+  } as React.CSSProperties,
+  suppressContentEditableWarning: true,
+} as const;
 
-export function defaultRenderPlaceholder({
+export const findPlaceholderEl = (root: HTMLElement | null) =>
+  root?.querySelector<HTMLElement>('[data-editor-placeholder="true"]') ?? null;
+
+export const defaultRenderPlaceholder = ({
   attributes,
   children,
 }: {
   readonly attributes?: Record<string, unknown>;
   readonly children?: React.ReactNode;
-}): React.ReactElement {
-  return createElement(
+}): React.ReactElement =>
+  createElement(
     'span',
     {
       ...attributes,
       style: {
-        ...(attributes?.style && typeof attributes.style === 'object'
-          ? (attributes.style as React.CSSProperties)
-          : undefined),
+        ...(attributes?.style as React.CSSProperties | undefined),
         opacity: 0.333,
       },
     },
     children
   );
+
+/** Both native blocks and registry widgets reserve space for a measured placeholder. */
+export function usePlaceholderMeasure(
+  containerRef: React.RefObject<HTMLElement | null>,
+  disabled?: boolean
+) {
+  const cleanup = useRef<(() => void) | null>(null);
+  const detachObserver = useCallback(() => {
+    cleanup.current?.();
+    cleanup.current = null;
+  }, []);
+  const attachMeasure = useCallback(
+    (element: HTMLElement | null) => {
+      detachObserver();
+      const host = containerRef.current;
+      if (!host || !element || disabled) return;
+      const { minHeight } = host.style;
+      const measure = () => {
+        const { height } = element.getBoundingClientRect();
+        const css = host.ownerDocument.defaultView?.getComputedStyle(host);
+        const pad =
+          css?.boxSizing === 'border-box'
+            ? (Number.parseFloat(css.paddingTop) || 0) +
+              (Number.parseFloat(css.paddingBottom) || 0)
+            : 0;
+        host.style.minHeight = height > 0 ? `${height + pad}px` : minHeight;
+      };
+      measure();
+      const stop = observeElementResize(element, measure);
+      cleanup.current = () => {
+        stop();
+        host.style.minHeight = minHeight;
+      };
+    },
+    [containerRef, detachObserver, disabled]
+  );
+  return { attachMeasure, cleanup, detachObserver };
 }
 
 export function PlaceholderPortalWrapper({
@@ -78,36 +118,9 @@ export function PlaceholderPortalWrapper({
 }) {
   const containerRef = useRef<HTMLSpanElement | null>(null);
   const anchorRef = useRef<HTMLSpanElement | null>(null);
-  const measureStateRef = useRef<{
-    el: HTMLElement | null;
-    unobserve: (() => void) | null;
-  }>({ el: null, unobserve: null });
-
-  const detachObserver = useCallback(() => {
-    measureStateRef.current.unobserve?.();
-    measureStateRef.current.unobserve = null;
-    measureStateRef.current.el = null;
-    containerRef.current?.style.removeProperty('min-height');
-  }, []);
-
-  const attachMeasure = useCallback(
-    (placeholderEl: HTMLElement | null) => {
-      detachObserver();
-      const container = containerRef.current;
-      if (!placeholderEl || disableDefaultStyles || !container) return;
-      measureStateRef.current.el = placeholderEl;
-      const measure = () => {
-        const h = placeholderEl.getBoundingClientRect().height;
-        if (h > 0) container.style.minHeight = `${h}px`;
-        else container.style.removeProperty('min-height');
-      };
-      measure();
-      measureStateRef.current.unobserve = observeElementResize(
-        placeholderEl,
-        measure
-      );
-    },
-    [detachObserver, disableDefaultStyles]
+  const { attachMeasure, cleanup, detachObserver } = usePlaceholderMeasure(
+    containerRef,
+    disableDefaultStyles
   );
 
   useLayoutEffect(() => {
@@ -115,57 +128,40 @@ export function PlaceholderPortalWrapper({
       detachObserver();
       return undefined;
     }
-    if (!measureStateRef.current.el) {
-      const found = anchorRef.current?.querySelector<HTMLElement>(
-        '[data-editor-placeholder="true"]'
-      );
+    if (!cleanup.current) {
+      const found = findPlaceholderEl(anchorRef.current);
       if (found) attachMeasure(found);
     }
     return detachObserver;
-  }, [attachMeasure, detachObserver, placeholder, showPlaceholder]);
+  }, [attachMeasure, cleanup, detachObserver, placeholder, showPlaceholder]);
 
-  return React.createElement(
-    'span',
-    {
-      'data-editor-placeholder-container': showPlaceholder ? 'true' : undefined,
-      ref: containerRef,
-      style: PLACEHOLDER_CONTAINER_STYLE,
-    },
-    React.createElement(
-      'span',
-      {
-        'data-editor-placeholder-anchor': showPlaceholder ? 'true' : undefined,
-        ref: anchorRef,
-        style: PLACEHOLDER_ANCHOR_STYLE,
-      },
-      children,
-      showPlaceholder && placeholder
-        ? React.createElement(
-            'span',
-            {
-              contentEditable: false,
-              'data-foreign-surface': 'placeholder',
-              style: {
-                display: 'contents',
-                pointerEvents: 'none',
-                userSelect: 'none',
-              },
-              suppressContentEditableWarning: true,
-            },
-            // oxlint-disable-next-line react/refs -- renderPlaceholder attaches the ref callback to its returned element and never invokes it during render
-            renderPlaceholder({
-              attributes: {
-                'aria-hidden': true as const,
-                contentEditable: false as const,
-                'data-editor-placeholder': true as const,
-                ref: attachMeasure,
-                style: PLACEHOLDER_STYLE,
-                suppressContentEditableWarning: true,
-              },
+  const flag = showPlaceholder ? 'true' : undefined;
+  return (
+    <span
+      ref={containerRef}
+      style={BASE_SPAN_STYLE}
+      data-editor-placeholder-container={flag}
+    >
+      <span
+        ref={anchorRef}
+        style={ANCHOR_STYLE}
+        data-editor-placeholder-anchor={flag}
+      >
+        {children}
+        {showPlaceholder && placeholder ? (
+          <span
+            style={OVERLAY_SPAN_STYLE}
+            contentEditable={false}
+            data-foreign-surface="placeholder"
+            suppressContentEditableWarning
+          >
+            {renderPlaceholder({
+              attributes: { ...PLACEHOLDER_BASE_ATTRS, ref: attachMeasure },
               children: placeholder,
-            })
-          )
-        : null
-    )
+            })}
+          </span>
+        ) : null}
+      </span>
+    </span>
   );
 }

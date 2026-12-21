@@ -1,6 +1,8 @@
 import { chunkedGet, getDocMainChunks } from './chunk-list';
 import { cloneValue } from './clone';
+import { mapDirtyTargetsAcrossStep } from './commit-pipeline';
 import { isString } from './plugin-utils';
+import { TABLE_BOUNDARY_TYPES } from './selected-cells';
 import { advanceTarget } from './step-mapping';
 import { normalizeRoot } from './step-validate';
 import {
@@ -18,7 +20,6 @@ import {
   isElementNode,
   isTextNode,
 } from './types';
-import { isTableElementType } from './verbs/delete';
 import { setCollapsedSelection } from './verbs/selection';
 
 export const createDefaultChildForElement = (
@@ -148,151 +149,95 @@ const repairInlineBoundariesAt = (
 };
 
 export const repairInlineBoundaries = (draft: TxDraft): void => {
-  const stepCount = draft.recordedSteps.length;
-  if (stepCount === 0) return;
+  if (!draft.recordedSteps.length) return;
   type InlineTarget = [path: Path, root: string | undefined, recurse: boolean];
   const targets: InlineTarget[] = [];
-  const pushTarget = (
-    path: Path,
-    root: string | undefined,
-    recurse: boolean
-  ): void => {
+  const push = (path: Path, root: string | undefined, recurse = false) => {
     targets.push([path, normalizeRoot(root), recurse]);
   };
-
-  for (let i = 0; i < stepCount; i += 1) {
-    const step = draft.recordedSteps[i];
-    for (let t = targets.length - 1; t >= 0; t -= 1) {
-      const cur = targets[t];
-      if (cur[0].length === 0) {
-        if (
-          step.kind === 'rootOp' &&
-          normalizeRoot(step.root) === cur[1] &&
-          step.op === 'delete'
-        ) {
-          targets.splice(t, 1);
+  for (const step of draft.recordedSteps) {
+    mapDirtyTargetsAcrossStep(targets, step, false);
+    if (step.kind === 'spliceChildren') {
+      if (step.path.length) push(step.path, step.root);
+      for (let j = 0; j < step.insert.length; j += 1) {
+        const ins = step.insert[j];
+        if (isElementNode(ins) && !draft.activeSchema.isVoid(ins.type)) {
+          push([...step.path, step.index + j], step.root, true);
         }
-        continue;
       }
-      if (!advanceTarget(cur, step)) targets.splice(t, 1);
-    }
-
-    switch (step.kind) {
-      case 'spliceChildren': {
-        const r = normalizeRoot(step.root);
-        if (step.path.length > 0) {
-          pushTarget(step.path, r, false);
-        }
-        for (let j = 0; j < step.insert.length; j += 1) {
-          const ins = step.insert[j];
-          if (isElementNode(ins) && !draft.activeSchema.isVoid(ins.type)) {
-            pushTarget([...step.path, step.index + j], r, true);
-          }
-        }
-        break;
+    } else if (step.kind === 'splitNode' || step.kind === 'joinNodes') {
+      const { path, root } = step;
+      const split = step.kind === 'splitNode';
+      if (path.length > 1) push(path.slice(0, -1), root);
+      if (split) push(path, root);
+      const idx = path.at(-1);
+      if (idx !== undefined && (split || idx > 0)) {
+        push([...path.slice(0, -1), idx + (split ? 1 : -1)], root);
       }
-      case 'splitNode':
-      case 'joinNodes': {
-        const { path, root } = step;
-        if (path.length > 1) pushTarget(path.slice(0, -1), root, false);
-        const split = step.kind === 'splitNode';
-        if (split) pushTarget(path, root, false);
-        const index = path.at(-1);
-        if (index !== undefined && (split || index > 0)) {
-          const sibling = path.slice();
-          sibling[path.length - 1] = index + (split ? 1 : -1);
-          pushTarget(sibling, root, false);
-        }
-        break;
-      }
-      case 'moveNode': {
-        if (step.from.length > 1) {
-          pushTarget(step.from.slice(0, -1), step.fromRoot, false);
-        }
-        if (step.to.length > 1) {
-          pushTarget(step.to.slice(0, -1), step.toRoot, false);
-        }
-        pushTarget(step.to, step.toRoot, true);
-        break;
-      }
-      case 'rootOp': {
-        if (step.op === 'create') {
-          pushTarget([], step.root, true);
-        }
-        break;
-      }
-      default: {
-        break;
-      }
+    } else if (step.kind === 'moveNode') {
+      if (step.from.length > 1) push(step.from.slice(0, -1), step.fromRoot);
+      if (step.to.length > 1) push(step.to.slice(0, -1), step.toRoot);
+      push(step.to, step.toRoot, true);
+    } else if (step.kind === 'rootOp' && step.op === 'create') {
+      push([], step.root, true);
     }
   }
-
   if (!targets.length) return;
   const byKey = new Map<string, InlineTarget>();
-  for (const target of targets) {
-    const [path, root, recurse] = target;
-    const key = `${root ?? ''}:${path.join(',')}`;
+  for (const t of targets) {
+    const key = `${t[1] ?? ''}:${t[0].join(',')}`;
     const prev = byKey.get(key);
-    if (!prev || (recurse && !prev[2])) byKey.set(key, target);
+    if (!prev || (t[2] && !prev[2])) byKey.set(key, t);
   }
-  const ordered = [...byKey.values()].sort((a, b) => b[0].length - a[0].length);
-  for (const target of ordered) {
-    repairInlineBoundariesAt(draft, ...target);
+  for (const t of [...byKey.values()].sort(
+    (a, b) => b[0].length - a[0].length
+  )) {
+    repairInlineBoundariesAt(draft, ...t);
   }
 };
 
 export const repairRootPrefix = (draft: TxDraft): void => {
   const constraint = draft.activeSchema.rootConstraint;
-  if (!constraint || constraint.prefix.length === 0) return;
-  const hasMainRootChange = draft.recordedSteps.some(
+  if (!constraint?.prefix.length) return;
+  const hasMainChange = draft.recordedSteps.some(
     (s) =>
       s.kind !== 'setSelection' &&
       s.kind !== 'setMeta' &&
       s.kind !== 'recordOp' &&
       s.kind !== 'setLeafMarks' &&
       s.kind !== 'spliceText' &&
-      (!('root' in s) || s.root === undefined || s.root === 'main')
+      (!('root' in s) || !s.root || s.root === 'main')
   );
-  if (!hasMainRootChange) return;
+  if (!hasMainChange) return;
 
-  const makeFreshBlock = (
+  const makeBlock = (
     type: string,
     props?: Readonly<Record<string, unknown>>
-  ): ElementNode => {
-    const child = createDefaultChildForElement(draft, type);
-    return {
-      ...(props ? cloneValue(props) : {}),
-      children: [child],
-      type,
-    };
-  };
+  ): ElementNode => ({
+    ...(props ? cloneValue(props) : {}),
+    children: [createDefaultChildForElement(draft, type)],
+    type,
+  });
 
   const beforeChunks = getDocMainChunks(draft.params.beforeValue);
-  const getVacatedSlotId = (slotIdx: number): string | undefined => {
-    if (slotIdx >= beforeChunks.length) return undefined;
-    const prev = chunkedGet(beforeChunks, slotIdx);
-    if (
-      !prev ||
-      !isElementNode(prev) ||
-      !isString(prev.id) ||
-      prev.id.length === 0
-    ) {
+  const getVacatedId = (slotIdx: number): string | undefined => {
+    const prev =
+      slotIdx < beforeChunks.length ? chunkedGet(beforeChunks, slotIdx) : null;
+    if (!prev || !isElementNode(prev) || !isString(prev.id) || !prev.id) {
       return undefined;
     }
     const curChunks = getDocMainChunks(draft.curValue);
     for (let j = 0; j < curChunks.length; j += 1) {
       const n = chunkedGet(curChunks, j);
-      if (isElementNode(n) && n.id === prev.id) {
-        return undefined;
-      }
+      if (isElementNode(n) && n.id === prev.id) return undefined;
     }
     return prev.id;
   };
-
-  const isNonConvertibleBlock = (type: string): boolean =>
+  const lockedType = (type: string) =>
     draft.activeSchema.isVoid(type) ||
     type === 'grid' ||
-    isTableElementType(draft, type);
+    type === 'table_grid' ||
+    TABLE_BOUNDARY_TYPES.has(type);
 
   for (let i = 0; i < constraint.prefix.length; i += 1) {
     const slot = constraint.prefix[i];
@@ -300,40 +245,38 @@ export const repairRootPrefix = (draft: TxDraft): void => {
     const chunks = getDocMainChunks(draft.curValue);
     const child = i < chunks.length ? chunkedGet(chunks, i) : undefined;
     if (
-      !isElementNode(child) ||
-      child.type !== slot.type ||
-      Object.entries(slot.properties).some(([k, v]) => !Object.is(child[k], v))
+      isElementNode(child) &&
+      child.type === slot.type &&
+      !Object.entries(slot.properties).some(([k, v]) => !Object.is(child[k], v))
     ) {
-      const slotWasRemoved = draft.recordedSteps.some(
-        (s) =>
-          s.kind === 'spliceChildren' &&
-          s.path.length === 0 &&
-          (!s.root || s.root === 'main') &&
-          s.index <= i &&
-          s.removed.length > s.insert.length
-      );
-      const vacatedId = getVacatedSlotId(i);
-      if (
-        !slotWasRemoved &&
-        vacatedId === undefined &&
-        child &&
-        isElementNode(child) &&
-        !isNonConvertibleBlock(child.type) &&
-        !isNonConvertibleBlock(slot.type)
-      ) {
-        draft.txHandle.setNodeProps([i], {
-          ...slot.properties,
-          type: slot.type,
-        });
-      } else {
-        const nextProps =
+      continue;
+    }
+    const removed = draft.recordedSteps.some(
+      (s) =>
+        s.kind === 'spliceChildren' &&
+        !s.path.length &&
+        (!s.root || s.root === 'main') &&
+        s.index <= i &&
+        s.removed.length > s.insert.length
+    );
+    const vacatedId = getVacatedId(i);
+    if (
+      !removed &&
+      vacatedId === undefined &&
+      isElementNode(child) &&
+      !lockedType(child.type) &&
+      !lockedType(slot.type)
+    ) {
+      draft.txHandle.setNodeProps([i], { ...slot.properties, type: slot.type });
+    } else {
+      draft.txHandle.insertNodes([], i, [
+        makeBlock(
+          slot.type,
           vacatedId !== undefined
             ? { ...slot.properties, id: vacatedId }
-            : slot.properties;
-        draft.txHandle.insertNodes([], i, [
-          makeFreshBlock(slot.type, nextProps),
-        ]);
-      }
+            : slot.properties
+        ),
+      ]);
     }
   }
 
@@ -344,7 +287,7 @@ export const repairRootPrefix = (draft: TxDraft): void => {
       const def = constraint.remainderDefault ?? { type: 'paragraph' };
       const extra: ElementNode[] = [];
       for (let k = curLen; k < targetLen; k += 1) {
-        extra.push(makeFreshBlock(def.type, def.properties));
+        extra.push(makeBlock(def.type, def.properties));
       }
       draft.txHandle.insertNodes([], curLen, extra);
     }

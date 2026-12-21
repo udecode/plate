@@ -13,21 +13,22 @@ import {
   subscribeEditorViewState,
 } from '../../../core';
 import {
-  buildCommentRootStream,
-  resolveCommentAnchor,
-} from '../../../core/comment-anchor.internal';
-import {
   BaseCommentsPlugin,
   type CommentThread,
   isValidCommentThread,
   type PendingComment,
 } from '../../../features/comments';
 import {
+  buildCommentRootStream,
+  resolveCommentAnchor,
+} from '../../../interchange/comment-anchor.internal';
+import {
   type Editor,
   toReactPlugin,
   useEditorRootAreas,
   useOptionalEditor,
 } from '../../react';
+import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
 
 type AnnotationPointerEvent = {
   readonly button: number;
@@ -442,6 +443,7 @@ const clearActiveForViewRoot = (editor: Editor): void => {
 export { BaseCommentsPlugin };
 /** React plugin for anchored inline comment threads and active selection state. */
 export const CommentsPlugin = toReactPlugin(BaseCommentsPlugin).extend({
+  slots: { runtimeDecorators: runtimeDecoratorOps },
   on: createCommentPointerHandlers({
     clear: (editor) => {
       clearActiveForViewRoot(editor);

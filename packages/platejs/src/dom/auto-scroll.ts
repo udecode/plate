@@ -1,15 +1,15 @@
 import {
-  definePlugin,
   type Editor,
-  type PluginContext,
   mapSelection,
-  pathEquals,
   type Path,
+  pathEquals,
+  type PluginContext,
   type Point,
   type Selection,
   type Step,
   type Transaction,
 } from '../core';
+import { definePlugin } from '../core/define-plugin';
 import type { MountScrollIntoViewOptions } from './mount-scroll';
 
 interface AutoScrollOptions {

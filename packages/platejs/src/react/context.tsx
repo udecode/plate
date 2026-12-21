@@ -20,8 +20,11 @@ import {
 import { EDITOR_PRESENTATIONS } from '../core/presentation-bindings';
 import { isValidReactComponent } from './plate-view-shared';
 
-export const EditorContext = createContext<Editor | null>(null);
+export const EditorContext =
+  /*#__PURE__*/
+  createContext<Editor | null>(null);
 const EditableRefContext =
+  /*#__PURE__*/
   createContext<React.RefObject<HTMLDivElement | null> | null>(null);
 
 export function usePlateEditableRef(): React.RefObject<HTMLDivElement | null> | null {
@@ -47,7 +50,9 @@ export interface EditorPresentationStandaloneEntry {
   readonly root: string;
 }
 
-export const FollowCaretContext = createContext<boolean | 'root'>(false);
+export const FollowCaretContext =
+  /*#__PURE__*/
+  createContext<boolean | 'root'>(false);
 export interface EditorPresentationStore {
   readonly identity: object;
   readonly resolveView: (
@@ -73,7 +78,9 @@ export interface EditorPresentationStore {
   readonly subscribe: (listener: () => void) => () => void;
 }
 
-const NESTED_PRESENTATION_EDITORS = new WeakMap<Editor, number>();
+const NESTED_PRESENTATION_EDITORS =
+  /*#__PURE__*/
+  new WeakMap<Editor, number>();
 
 function normalizePresentationRoot(root: string | undefined): string {
   return !root || root === 'main' ? 'main' : root;
@@ -290,6 +297,7 @@ export function createEditorPresentationStore(
 }
 
 export const EditorPresentationContext =
+  /*#__PURE__*/
   createContext<EditorPresentationStore | null>(null);
 
 export function subscribeCaretView(
@@ -350,37 +358,31 @@ export function collectPluginSlotComponents(
     out.push({ component: comp, key });
   };
   const fromKit = kit.slots?.get(slotName) ?? [];
+  const handled = new Set<string>();
   if (rtReplacesKit) {
-    const handled = new Set<string>();
     for (const entry of kit.pluginsOrdered) {
       handled.add(entry.key);
       const rt = getEditorRuntimePluginSlots(editor, entry);
       if (rt && Object.hasOwn(rt, slotName)) {
         push(rt[slotName], `slot-${slotName}-${entry.key}`);
       } else {
-        let matchCount = 0;
-        for (const item of fromKit) {
-          if (item.pluginKey === entry.key) {
+        fromKit
+          .filter((item) => item.pluginKey === entry.key)
+          .forEach((item, n) =>
             push(
               item.component,
-              matchCount === 0
-                ? `slot-${slotName}-${entry.key}`
-                : `slot-${slotName}-${entry.key}-${matchCount}`
-            );
-            matchCount += 1;
-          }
-        }
+              `slot-${slotName}-${entry.key}${n ? `-${n}` : ''}`
+            )
+          );
       }
     }
-    fromKit.forEach((item, i) => {
-      if (!handled.has(item.pluginKey)) {
-        push(item.component, `slot-${slotName}-${item.pluginKey}-${i}`);
-      }
-    });
-  } else {
-    fromKit.forEach((item, i) =>
-      push(item.component, `slot-${slotName}-${item.pluginKey}-${i}`)
-    );
+  }
+  fromKit.forEach((item, i) => {
+    if (!handled.has(item.pluginKey)) {
+      push(item.component, `slot-${slotName}-${item.pluginKey}-${i}`);
+    }
+  });
+  if (!rtReplacesKit) {
     for (const entry of kit.pluginsOrdered) {
       push(
         getEditorRuntimePluginSlots(editor, entry)?.[slotName],
@@ -396,13 +398,15 @@ type CommitGroup = {
   listeners: Set<(commit: Commit) => void>;
 };
 
-const channels = new WeakMap<
-  Editor,
-  {
-    groups: Map<string, CommitGroup>;
-    stop: () => void;
-  }
->();
+const channels =
+  /*#__PURE__*/
+  new WeakMap<
+    Editor,
+    {
+      groups: Map<string, CommitGroup>;
+      stop: () => void;
+    }
+  >();
 
 // Check each dependency group once before visiting its mounted consumers.
 export function subscribeReactCommits(

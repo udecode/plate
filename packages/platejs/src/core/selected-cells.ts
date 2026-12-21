@@ -68,21 +68,21 @@ export function rectanglePaths({
   return paths;
 }
 
-export const TABLE_CELL_TYPES = new Set([
-  'tableCell',
-  'tableHeader',
-  'table-cell',
-  'table-header',
-  'td',
-  'th',
-]);
+export const TABLE_CELL_TYPES =
+  /*#__PURE__*/
+  (() =>
+    new Set(
+      'tableCell tableHeader tableHeaderCell table-cell table-header td th'.split(
+        ' '
+      )
+    ))();
 
-export const TABLE_ROW_TYPES = new Set(['table-row', 'tableRow', 'tr']);
-export const TABLE_BOUNDARY_TYPES = new Set([
-  'table',
-  ...TABLE_ROW_TYPES,
-  ...TABLE_CELL_TYPES,
-]);
+export const TABLE_ROW_TYPES =
+  /*#__PURE__*/
+  (() => new Set(['table-row', 'tableRow', 'tr']))();
+export const TABLE_BOUNDARY_TYPES =
+  /*#__PURE__*/
+  (() => new Set(['table', ...TABLE_ROW_TYPES, ...TABLE_CELL_TYPES]))();
 
 export function selectedCells(
   selection: Selection | null,

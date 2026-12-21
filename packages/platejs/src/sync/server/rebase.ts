@@ -6,6 +6,20 @@ export type RebasePipelinedResult =
   | { readonly ok: false; readonly reason: 'base-revision-compacted' }
   | { readonly ok: true; readonly steps: readonly Step[] };
 
+export type SymmetricCorrectionFn = (
+  steps: readonly Step[],
+  envelope: WireEnvelopeV4
+) => readonly Step[];
+
+function applySymmetricCorrections(
+  steps: readonly Step[],
+  envelope: WireEnvelopeV4,
+  correct?: SymmetricCorrectionFn
+): readonly Step[] {
+  if (!correct || steps.length === 0) return steps;
+  return correct(steps, envelope);
+}
+
 /**
  * Reconstructs the sender's pendingOutbound queue at `envelope.baseRevision`
  * from committed room log history and rebases incoming pipelined steps onto
@@ -17,15 +31,20 @@ export function rebasePipelinedPlaintextSteps(
   envelope: WireEnvelopeV4,
   incomingSteps: readonly Step[],
   currentRevision: number,
-  logFloor: number
+  logFloor: number,
+  options?: { readonly correct?: SymmetricCorrectionFn }
 ): RebasePipelinedResult {
+  const finish = (steps: readonly Step[]): RebasePipelinedResult => ({
+    ok: true,
+    steps: applySymmetricCorrections(steps, envelope, options?.correct),
+  });
   const baseRev = envelope.baseRevision;
   if (baseRev === currentRevision) {
-    return { ok: true, steps: incomingSteps };
+    return finish(incomingSteps);
   }
   const intervening = activeLog.filter((e) => (e.revision ?? 0) > baseRev);
   if (intervening.length === 0) {
-    return { ok: true, steps: incomingSteps };
+    return finish(incomingSteps);
   }
 
   let minOrigBase = baseRev;
@@ -110,5 +129,5 @@ export function rebasePipelinedPlaintextSteps(
       curSteps = transformStepLists(curSteps, remoteDelta, 'pending').aPrime;
     }
   }
-  return { ok: true, steps: curSteps };
+  return finish(curSteps);
 }

@@ -64,7 +64,11 @@ export const BaseListPlugin =
           if (!isElementNode(node)) return;
           const kind = normalizeElementListKind(node);
           const patch: Record<string, unknown> = {};
-          if (node.checked !== undefined && kind !== 'task') {
+          if (
+            node.checked !== undefined &&
+            kind !== 'task' &&
+            !tx.tags.has?.('list:preserve-props')
+          ) {
             patch.checked = undefined;
           }
           if (
@@ -503,7 +507,7 @@ export const BaseListPlugin =
       return {
         ordinal: (node: ElementNode) =>
           readListMarker(tx.children(), node)?.ordinal,
-        clear: (options?: { at?: unknown }) => {
+        clear: (options?: { at?: unknown; preserveProps?: boolean }) => {
           const sel = tx.selection();
           const root = getSelectionRoot(sel);
           const blocks = resolveListTargetBlocks(options?.at ?? sel, root);
@@ -515,10 +519,13 @@ export const BaseListPlugin =
               el.listType !== undefined ||
               el.type === 'list'
             ) {
+              if (options?.preserveProps) {
+                tx.tags.add('list:preserve-props');
+              }
               tx.setNodeProps(
                 path,
                 {
-                  checked: undefined,
+                  ...(options?.preserveProps ? {} : { checked: undefined }),
                   indent: undefined,
                   listId: undefined,
                   listLevels: undefined,

@@ -1,57 +1,59 @@
-import {
-  useLayoutEffect,
-  useEffect,
-  useState,
-  useCallback,
-  useSyncExternalStore,
-  type RefObject,
-} from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 
+import type { Editor as CoreEditor } from '../../core';
+import { subscribeSet } from '../../dom/roots/state';
 import { useContextOrControllerEditor } from './controller';
+import {
+  getOrCreateDomRuntime,
+  NOOP,
+  useIsomorphicLayoutEffect,
+} from './dom-state';
 
 type EditorOverlayRecord = {
   readonly listeners: Set<() => void>;
   readonly tokens: Set<symbol>;
 };
 
-const EDITOR_OVERLAY_RECORDS = new WeakMap<object, EditorOverlayRecord>();
+const RECORDS =
+  /*#__PURE__*/
+  new WeakMap<object, EditorOverlayRecord>();
+const RET_FALSE = () => false;
 
-const GET_OVERLAY_FALSE = () => false;
-
-const NOOP_OVERLAY_UNSUB = () => {};
-
-function getOrCreateOverlayRecord(editor: object): EditorOverlayRecord {
-  let record = EDITOR_OVERLAY_RECORDS.get(editor);
-  if (!record) {
-    record = { listeners: new Set(), tokens: new Set() };
-    EDITOR_OVERLAY_RECORDS.set(editor, record);
+function getRecord(editor: object): EditorOverlayRecord {
+  let rec = RECORDS.get(editor);
+  if (!rec) {
+    RECORDS.set(editor, (rec = { listeners: new Set(), tokens: new Set() }));
   }
-  return record;
+  return rec;
 }
 
-function notifyOverlayListeners(record: EditorOverlayRecord): void {
-  for (const listener of record.listeners) {
-    listener();
+const syncOverlayState = (editor: CoreEditor, rec: EditorOverlayRecord) => {
+  const open = rec.tokens.size > 0;
+  const rt = getOrCreateDomRuntime(editor);
+  rt.overlayOpen = open;
+  const el = rt.editableElement;
+  if (el) {
+    if (open) el.setAttribute('data-editor-overlay-open', 'true');
+    else el.removeAttribute('data-editor-overlay-open');
   }
-}
-
-const useOverlayLayoutEffect =
-  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+  for (const fn of rec.listeners) fn();
+};
 
 /** Registers an open modal or popover overlay with the active editor while mounted. */
 export function useEditorOverlay(open: boolean): void {
   const editor = useContextOrControllerEditor();
   const [token] = useState(() => Symbol('editor-overlay'));
-  useOverlayLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!editor || !open) return undefined;
-    const record = getOrCreateOverlayRecord(editor);
-    const wasOpen = record.tokens.size > 0;
-    record.tokens.add(token);
-    if (!wasOpen) notifyOverlayListeners(record);
+    const rec = getRecord(editor);
+    const wasOpen = rec.tokens.size > 0;
+    rec.tokens.add(token);
+    if (!wasOpen) syncOverlayState(editor, rec);
     return () => {
-      const cur = EDITOR_OVERLAY_RECORDS.get(editor);
-      if (!cur?.tokens.delete(token)) return;
-      if (cur.tokens.size === 0) notifyOverlayListeners(cur);
+      const cur = RECORDS.get(editor);
+      if (cur?.tokens.delete(token) && !cur.tokens.size) {
+        syncOverlayState(editor, cur);
+      }
     };
   }, [editor, open, token]);
 }
@@ -60,45 +62,13 @@ export function useEditorOverlay(open: boolean): void {
 export function useEditorOverlayOpen(): boolean {
   const editor = useContextOrControllerEditor();
   const subscribe = useCallback(
-    (listener: () => void) => {
-      if (!editor) return NOOP_OVERLAY_UNSUB;
-      const record = getOrCreateOverlayRecord(editor);
-      record.listeners.add(listener);
-      return () => {
-        record.listeners.delete(listener);
-      };
-    },
+    (fn: () => void) =>
+      editor ? subscribeSet(getRecord(editor).listeners, fn) : NOOP,
     [editor]
   );
   const getSnapshot = useCallback(
-    () =>
-      editor
-        ? (EDITOR_OVERLAY_RECORDS.get(editor)?.tokens.size ?? 0) > 0
-        : false,
+    () => (editor ? (RECORDS.get(editor)?.tokens.size ?? 0) > 0 : false),
     [editor]
   );
-  return useSyncExternalStore(subscribe, getSnapshot, GET_OVERLAY_FALSE);
-}
-
-export function EditorOverlayAttributeEffect({
-  editableRef,
-  mountSeq,
-}: {
-  readonly editableRef: RefObject<HTMLDivElement | null>;
-  readonly mountSeq: number;
-}): null {
-  const overlayOpen = useEditorOverlayOpen();
-  useOverlayLayoutEffect(() => {
-    const editable = editableRef.current;
-    if (!editable) return undefined;
-    if (overlayOpen) {
-      editable.setAttribute('data-editor-overlay-open', 'true');
-    } else {
-      editable.removeAttribute('data-editor-overlay-open');
-    }
-    return () => {
-      editable.removeAttribute('data-editor-overlay-open');
-    };
-  }, [editableRef, mountSeq, overlayOpen]);
-  return null;
+  return useSyncExternalStore(subscribe, getSnapshot, RET_FALSE);
 }

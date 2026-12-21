@@ -25,14 +25,14 @@ import {
 } from './plate-view-overlay-primitives';
 import {
   type BlockDecorationBundle,
+  MissingElementError,
   type PlaceholderSlotConfig,
   PortalContainerContext,
   PortalPlaceholderContext,
-  MissingElementError,
-  samePlaceholderConfig,
 } from './plate-view-shared';
 import type { ResolvedViewProps } from './view-stages';
 import { syncWidgetHostElementAttr } from './widget-host';
+import { shallowEqualObj } from './widget-map';
 import type { WidgetComponentProps } from './widgets';
 
 export const sameHole = (
@@ -62,76 +62,57 @@ export class WidgetErrorBoundary extends Component<
   }
 }
 
-function createWeakIdAssigner<T extends object>(): (obj: T) => number {
-  const ids = new WeakMap<T, number>();
-  let next = 1;
-  return (obj: T) => {
-    let id = ids.get(obj);
-    if (id === undefined) {
-      id = next;
-      next += 1;
-      ids.set(obj, id);
-    }
-    return id;
-  };
+const WEAK_IDS =
+  /*#__PURE__*/
+  new WeakMap<object, number>();
+let nextWeakId = 1;
+
+export function getPortalContainerId(obj: object): number {
+  let id = WEAK_IDS.get(obj);
+  if (id === undefined) {
+    id = nextWeakId;
+    nextWeakId += 1;
+    WEAK_IDS.set(obj, id);
+  }
+  return id;
 }
 
-export const getPortalContainerId =
-  /*#__PURE__*/
-  createWeakIdAssigner<HTMLElement>();
-const getSlotComponentIdRaw =
-  /*#__PURE__*/
-  createWeakIdAssigner<object>();
-
-export function getSlotComponentId(comp: unknown): number {
-  return comp && (typeof comp === 'object' || typeof comp === 'function')
-    ? getSlotComponentIdRaw(comp)
+export const getSlotComponentId = (comp: unknown): number =>
+  comp && (typeof comp === 'object' || typeof comp === 'function')
+    ? getPortalContainerId(comp)
     : 0;
-}
 
 const REACT_LAZY_TYPE = Symbol.for('react.lazy');
 
-export function isLazyReactComponent(comp: unknown): boolean {
-  return (
-    typeof comp === 'object' &&
-    comp !== null &&
-    (comp as { readonly $$typeof?: symbol }).$$typeof === REACT_LAZY_TYPE
-  );
-}
+export type PortalHoleStore = readonly [
+  (key: NodeKey, fallback: WidgetHoleInfo) => WidgetHoleInfo,
+  (key: NodeKey) => boolean,
+  (key: NodeKey, listener: () => void) => () => void,
+];
 
-export interface PortalHoleStore {
-  readonly getHole: (
-    key: NodeKey,
-    fallback: WidgetHoleInfo,
-    version?: number
-  ) => WidgetHoleInfo;
-  readonly notifyKey: (key: NodeKey) => boolean;
-  readonly subscribe: (key: NodeKey, listener: () => void) => () => void;
-}
+export type PortalSlotEnv = readonly [
+  PortalHoleStore,
+  (container: HTMLElement, mounted: boolean) => void,
+  (
+    | NonNullable<ResolvedViewProps['overlayHost']>['DecoratedBlockPortal']
+    | undefined
+  ),
+  typeof import('../view-stages/registry-host').syncRegistryHost | undefined,
+];
 
 interface PortalSlotProps {
-  readonly syncRegistry?: typeof import('../view-stages/registry-host').syncRegistryHost;
-  readonly DecoratedBlockPortal?: NonNullable<
-    ResolvedViewProps['overlayHost']
-  >['DecoratedBlockPortal'];
-  readonly ownsPlaceholder: boolean;
-  readonly blockDeco?: BlockDecorationBundle;
-  readonly blockIndex?: number;
+  readonly comp: React.ComponentType<WidgetComponentProps<any>>;
+  readonly deco?: BlockDecorationBundle;
   readonly editor: Editor;
+  readonly env: PortalSlotEnv;
+  readonly gen?: number;
   readonly hole: WidgetHoleInfo;
-  readonly holeStore: PortalHoleStore;
-  readonly isRegistryWidget: boolean;
-  readonly isPreRendered?: boolean;
+  readonly idx?: number;
   readonly kit: CompiledKit;
-  readonly mountedPortalContainers: WeakSet<HTMLElement>;
-  readonly onPortalMountChange: (
-    container: HTMLElement,
-    mounted: boolean
-  ) => void;
-  readonly placeholderConfig?: PlaceholderSlotConfig;
-  readonly readOnly: boolean;
-  readonly redrawGen?: number;
-  readonly WidgetComponent: React.ComponentType<WidgetComponentProps<any>>;
+  readonly ownsPh: boolean;
+  readonly ph?: PlaceholderSlotConfig;
+  readonly reg: boolean;
+  readonly ro: boolean;
 }
 
 export function wrapProviders(
@@ -153,49 +134,39 @@ function PortalSlotInner(props: PortalSlotProps) {
   'use no memo';
 
   const {
-    blockDeco,
-    blockIndex,
+    comp: WidgetComponent,
+    deco: blockDeco,
     editor,
+    env: [holeStore, onPortalMountChange, DecoratedBlockPortal, syncRegistry],
+    gen: redrawGen,
     hole: initialHole,
-    holeStore,
-    isRegistryWidget,
-    isPreRendered,
-    mountedPortalContainers,
-    onPortalMountChange,
-    placeholderConfig,
-    readOnly,
-    redrawGen,
-    WidgetComponent,
+    idx: blockIndex,
+    ownsPh,
+    ph: placeholderConfig,
+    reg: isRegistryWidget,
+    ro: readOnly,
   } = props;
   const holeKey = initialHole.key;
-  const getHoleSnapshot = () => holeStore.getHole(holeKey, initialHole);
+  const getSnap = () => holeStore[0](holeKey, initialHole);
   const subscribe = useCallback(
-    (notify: () => void) => holeStore.subscribe(holeKey, notify),
+    (notify: () => void) => holeStore[2](holeKey, notify),
     [holeKey, holeStore]
   );
-  const hole = useSyncExternalStore(
-    subscribe,
-    getHoleSnapshot,
-    getHoleSnapshot
-  );
+  const hole = useSyncExternalStore(subscribe, getSnap, getSnap);
   const { container } = hole;
   useLayoutEffect(() => {
-    mountedPortalContainers.add(container);
     onPortalMountChange(container, true);
     return () => {
-      mountedPortalContainers.delete(container);
       onPortalMountChange(container, false);
     };
-  }, [container, mountedPortalContainers, onPortalMountChange]);
+  }, [container, onPortalMountChange]);
   useLayoutEffect(() => {
-    if (isRegistryWidget) {
-      syncWidgetHostElementAttr(hole, editor, props.syncRegistry);
-    }
+    if (isRegistryWidget) syncWidgetHostElementAttr(hole, editor, syncRegistry);
   });
 
-  const widgetContent =
-    blockDeco && props.DecoratedBlockPortal
-      ? createElement(props.DecoratedBlockPortal, {
+  const content =
+    blockDeco && DecoratedBlockPortal
+      ? createElement(DecoratedBlockPortal, {
           blockDeco,
           blockIndex: blockIndex ?? 0,
           editor,
@@ -210,44 +181,42 @@ function PortalSlotInner(props: PortalSlotProps) {
           node: hole.node,
           nodeKey: hole.key,
         });
-  const widgetOwnsPlaceholder = props.ownsPlaceholder;
   let slotNode: React.ReactNode =
-    placeholderConfig && !widgetOwnsPlaceholder
+    placeholderConfig && !ownsPh
       ? createElement(
           PlaceholderPortalWrapper,
           {
-            disableDefaultStyles: placeholderConfig.disableDefaultStyles,
-            placeholder: placeholderConfig.placeholder,
+            ...placeholderConfig,
             renderPlaceholder:
               placeholderConfig.renderPlaceholder ?? defaultRenderPlaceholder,
-            showPlaceholder: placeholderConfig.showPlaceholder,
           },
-          widgetContent
+          content
         )
-      : widgetContent;
+      : content;
   if (
-    !isPreRendered &&
-    (isRegistryWidget ||
-      placeholderConfig !== undefined ||
-      isLazyReactComponent(WidgetComponent))
+    isRegistryWidget ||
+    placeholderConfig !== undefined ||
+    (typeof WidgetComponent === 'object' &&
+      WidgetComponent !== null &&
+      (WidgetComponent as { readonly $$typeof?: symbol }).$$typeof ===
+        REACT_LAZY_TYPE)
   ) {
     slotNode = createElement(Suspense, { fallback: null }, slotNode);
   }
-  slotNode = createElement(WidgetErrorBoundary, null, slotNode);
-  if (widgetOwnsPlaceholder && placeholderConfig !== undefined) {
-    slotNode = createElement(
-      PortalPlaceholderContext.Provider,
-      { value: placeholderConfig },
-      slotNode
-    );
-  }
-  if (isRegistryWidget || blockDeco !== undefined) {
-    slotNode = createElement(
-      PortalContainerContext.Provider,
-      { value: container },
-      slotNode
-    );
-  }
+  slotNode = wrapProviders(
+    [
+      (isRegistryWidget || blockDeco !== undefined) && [
+        PortalContainerContext.Provider,
+        container,
+      ],
+      ownsPh &&
+        placeholderConfig !== undefined && [
+          PortalPlaceholderContext.Provider,
+          placeholderConfig,
+        ],
+    ],
+    createElement(WidgetErrorBoundary, null, slotNode)
+  );
   return createPortal(
     slotNode,
     container,
@@ -257,68 +226,28 @@ function PortalSlotInner(props: PortalSlotProps) {
 
 export const PortalSlot =
   /*#__PURE__*/
-  memo(
-    PortalSlotInner,
-    (prev, next) =>
-      prev.WidgetComponent === next.WidgetComponent &&
-      prev.editor === next.editor &&
-      prev.holeStore === next.holeStore &&
-      prev.ownsPlaceholder === next.ownsPlaceholder &&
-      prev.DecoratedBlockPortal === next.DecoratedBlockPortal &&
-      prev.syncRegistry === next.syncRegistry &&
-      prev.isRegistryWidget === next.isRegistryWidget &&
-      prev.isPreRendered === next.isPreRendered &&
-      prev.kit === next.kit &&
-      prev.mountedPortalContainers === next.mountedPortalContainers &&
-      prev.onPortalMountChange === next.onPortalMountChange &&
-      prev.readOnly === next.readOnly &&
-      prev.hole.key === next.hole.key &&
-      prev.blockDeco === next.blockDeco &&
-      prev.blockIndex === next.blockIndex &&
-      prev.redrawGen === next.redrawGen &&
-      samePlaceholderConfig(prev.placeholderConfig, next.placeholderConfig) &&
-      sameHole(prev.hole, next.hole)
-  );
-
-function FastPortalSlotInner({
-  editor,
-  hole,
-  slotKey,
-  WidgetComponent,
-}: {
-  readonly editor: Editor;
-  readonly hole: WidgetHoleInfo;
-  readonly redrawGen?: number;
-  readonly slotKey: string;
-  readonly WidgetComponent: React.ComponentType<WidgetComponentProps<any>>;
-}) {
-  return createPortal(
-    createElement(
-      WidgetErrorBoundary,
-      null,
-      createElement(WidgetComponent, {
-        contentDOM: hole.contentDOM,
-        editor,
-        node: hole.node,
-        nodeKey: hole.key,
-      })
-    ),
-    hole.container,
-    slotKey
-  );
-}
-
-export const FastPortalSlot =
-  /*#__PURE__*/
-  memo(
-    FastPortalSlotInner,
-    (prev, next) =>
-      prev.WidgetComponent === next.WidgetComponent &&
-      prev.editor === next.editor &&
-      prev.hole.key === next.hole.key &&
-      prev.redrawGen === next.redrawGen &&
-      sameHole(prev.hole, next.hole)
-  );
+  memo(PortalSlotInner, (a, b) => {
+    if (
+      a.hole.key !== b.hole.key ||
+      !shallowEqualObj(
+        a.ph as Record<string, unknown> | undefined,
+        b.ph as Record<string, unknown> | undefined
+      ) ||
+      !sameHole(a.hole, b.hole)
+    ) {
+      return false;
+    }
+    for (const k in a) {
+      if (
+        k !== 'hole' &&
+        k !== 'ph' &&
+        a[k as keyof PortalSlotProps] !== b[k as keyof PortalSlotProps]
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
 
 function normalizeSlotRenderOutput(output: React.ReactNode): React.ReactNode {
   return Array.isArray(output)
@@ -344,7 +273,7 @@ interface SlotComponentProps {
 
 export function CaretSlot(props: SlotComponentProps) {
   const store = useEditorPresentation();
-  const { editor, editableRef } = props;
+  const { editableRef, editor } = props;
   const subscribe = useCallback(
     (notify: () => void) => subscribeCaretView(editor, store, notify),
     [editor, store]
@@ -354,20 +283,21 @@ export function CaretSlot(props: SlotComponentProps) {
     () => store?.resolveView(editor, undefined, editableRef.current) ?? editor,
     () => editor
   );
-  const child =
-    view === editor
-      ? props
-      : {
-          Comp: props.Comp,
-          editor: view,
-          editableRef: {
-            current: view.api.dom.editable() as HTMLDivElement | null,
-          },
-        };
   return createElement(
     EditorContext.Provider,
     { value: view },
-    createElement(SlotComponentHost, child)
+    createElement(
+      SlotComponentHost,
+      view === editor
+        ? props
+        : {
+            Comp: props.Comp,
+            editableRef: {
+              current: view.api.dom.editable() as HTMLDivElement | null,
+            },
+            editor: view,
+          }
+    )
   );
 }
 

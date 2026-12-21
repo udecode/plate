@@ -226,10 +226,12 @@ export function isValidSelectionValue(
         isValidStepPath(value.tablePath) &&
         isGridCell(value.anchorCell) &&
         isGridCell(value.focusCell) &&
-        optionalPath(value.anchorCellPath) &&
-        optionalPath(value.anchorPath) &&
-        optionalPath(value.focusCellPath) &&
-        optionalPath(value.focusPath) &&
+        [
+          value.anchorCellPath,
+          value.anchorPath,
+          value.focusCellPath,
+          value.focusPath,
+        ].every(optionalPath) &&
         (value.paths === undefined || validPaths(value.paths))
       );
     }

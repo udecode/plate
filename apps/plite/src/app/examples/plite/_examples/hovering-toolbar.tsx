@@ -1,9 +1,7 @@
 import { RangeApi } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
   EditorContent,
-  type RenderLeafProps,
   EditorRoot,
   useEditor,
   useEditorFocused,
@@ -79,31 +77,9 @@ const HoveringMenuExample = () => {
           return undefined;
         }}
         placeholder="Enter some text..."
-        stages={[registryWidgetAdapter({ renderLeaf: Leaf })]}
       />
     </EditorRoot>
   );
-};
-
-const Leaf = ({
-  attributes,
-  children: initialChildren,
-  leaf,
-}: RenderLeafProps) => {
-  let children = initialChildren;
-  if (leaf.bold) {
-    children = <strong>{children}</strong>;
-  }
-
-  if (leaf.italic) {
-    children = <em>{children}</em>;
-  }
-
-  if (leaf.underline) {
-    children = <u>{children}</u>;
-  }
-
-  return <span {...attributes}>{children}</span>;
 };
 
 const HoveringToolbar = ({

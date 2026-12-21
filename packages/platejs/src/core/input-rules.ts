@@ -58,11 +58,7 @@ export function isVetoedInputAncestor(
     const t = anc.type;
     if (
       schema.getElementSlicePolicy?.(t)?.plainText ||
-      (legacyCode &&
-        (t === 'codeBlock' ||
-          t === 'code_block' ||
-          t === 'codeLine' ||
-          t === 'code_line')) ||
+      (legacyCode && /^code_?(?:block|line)$/i.test(t)) ||
       hasInputRuleVeto(editor, t)
     ) {
       return true;
@@ -145,8 +141,12 @@ export function inputContext(
   };
 }
 
-export const inputSteps = new WeakMap<object, () => readonly Step[]>();
-const pending = new WeakMap<Step, (commit: Commit) => void>();
+export const inputSteps =
+  /*#__PURE__*/
+  new WeakMap<object, () => readonly Step[]>();
+const pending =
+  /*#__PURE__*/
+  new WeakMap<Step, (commit: Commit) => void>();
 export function afterInputCommit(commit: Commit) {
   if (!commit.tags.includes('paste')) return;
   for (const step of commit.steps) {
@@ -293,12 +293,7 @@ export function dispatchInput(
       !rt.getHistoryPort() ||
       editor.kit.pluginsByKey.get('history')?.options.enabled === false ||
       commit.tags.some((t) =>
-        [
-          'collaboration',
-          'replace-range',
-          'skip-collab',
-          'history-skip',
-        ].includes(t)
+        /^(?:collaboration|replace-range|skip-collab|history-skip)$/.test(t)
       ) ||
       sameValue(commit.before, commit.after)
     ) {
@@ -321,10 +316,9 @@ export function dispatchInput(
   });
 }
 
-const revert = new WeakMap<
-  Editor,
-  { steps: readonly Step[]; version: number }
->();
+const revert =
+  /*#__PURE__*/
+  new WeakMap<Editor, { steps: readonly Step[]; version: number }>();
 export function armRevert(
   rt: EditorSurfaceRuntime,
   tx: Transaction,

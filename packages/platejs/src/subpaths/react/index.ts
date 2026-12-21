@@ -73,14 +73,28 @@ export {
 export * from './editor';
 export { useIsomorphicLayoutEffect, ReactUpdatePolicy } from './dom-state';
 export * from '../authored/react/view';
-export * from './plugin';
+export {
+  definePlugin,
+  type PluginCodecSpec,
+  type ReactPluginConfigOptions,
+  type ReactPluginExtendInput,
+  type ReactPluginHandle,
+  type ReactPluginRuleEntry,
+  toReactPlugin,
+} from './plugin';
 export * from '../basic/react/plugins';
 export * from '../code-block/react/highlight';
 export * from '../list/react/markers';
 export * from '../basic/react/placeholder';
 export { type NavigationFlashTargetOptions } from './attributes';
 export { NavigationFeedbackPlugin } from '../navigation/react/feedback';
-export * from './provider';
+export {
+  EditorProvider,
+  type EditorProviderProps,
+  EditorRoot,
+  type EditorRootNestedOptions,
+  type EditorRootProps,
+} from './provider';
 export * from './content';
 export { useEditorOverlay, useEditorOverlayOpen } from './overlay';
 export * from './container';

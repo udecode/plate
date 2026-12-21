@@ -11,15 +11,20 @@ import type { insertText } from './verbs/text';
 
 export interface EditorSurface {
   readonly addNodeCommands: typeof import('./verbs/plugins').addNodeCommands;
+  readonly canCommand: typeof import('./verbs/plugins').canCommand;
+  readonly compileTransferFormats: typeof import('./transfer-formats').compileTransferFormats;
   readonly createCompartment: (
     key: string,
     input: ReadonlyArray<import('./plugins').AnyPlugin>
   ) => import('./plugins').AnyPlugin;
+  readonly createDefaultNodeUpdates: typeof import('./verbs/plugins').createDefaultNodeUpdates;
   readonly createEditorApi: typeof createEditorApi;
   readonly createEditorRead: typeof createEditorRead;
   readonly createEditorUpdate: typeof createEditorUpdate;
   readonly createRootScope: typeof createRootScope;
   readonly insertText: typeof insertText;
+  readonly reconfigurePlugins: typeof import('./verbs/plugins').reconfigurePlugins;
+  readonly settleSetRootSelection?: typeof import('./verbs/selection').settleSetRootSelection;
 }
 
 export interface TxExtension {

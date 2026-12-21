@@ -10,8 +10,9 @@ import {
 import { isObj, isNumber, isString } from './plugin-utils';
 import { countWork } from './ports';
 import type { CompiledSchema } from './schema';
+import { findElement } from './schema-content';
 import { normalizeMappedRoot as normalizeSelectionRoot } from './step-mapping';
-import type { RecordCollectionRef, RootVisitor } from './tx-types';
+import type { RecordCollectionRef } from './tx-types';
 import {
   type Descendant,
   type DocumentValue,
@@ -22,19 +23,22 @@ import {
   isElementNode,
 } from './types';
 
-export const EMPTY_META: Readonly<Record<string, unknown>> = Object.freeze({});
+export const EMPTY_META: Readonly<Record<string, unknown>> =
+  /*#__PURE__*/
+  Object.freeze({});
 
-export const STRUCTURAL_KEYS = new Set(['children', 'text', 'type']);
+export const STRUCTURAL_KEYS =
+  /*#__PURE__*/
+  (() => new Set(['children', 'text', 'type']))();
 
 let splitPersistedIdCounter = 0;
 
 const SPLIT_ID_ALPHABET =
   '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-';
 
-export const setContentRootsCache = new WeakMap<
-  DocumentValue,
-  WeakMap<CompiledSchema, ReadonlySet<string>>
->();
+export const setContentRootsCache =
+  /*#__PURE__*/
+  new WeakMap<DocumentValue, WeakMap<CompiledSchema, ReadonlySet<string>>>();
 
 function allocateSplitId(_prevId?: string): string {
   countWork('id.generatorDraw');
@@ -83,15 +87,14 @@ export function normalizeSelectionInput(
   ) {
     const normRoot = normalizeSelectionRoot(cloned.root);
     const rootProp = normRoot ? { root: normRoot } : {};
-    const anchorPt: Point = {
+    const anchor: Point = {
       offset: cloned.offset,
       path: cloned.path as Path,
       ...rootProp,
     };
-    const focusPt: Point = { ...anchorPt, path: anchorPt.path.slice() };
     return {
-      anchor: anchorPt,
-      focus: focusPt,
+      anchor,
+      focus: { ...anchor, path: anchor.path.slice() },
       kind: 'text',
       ...rootProp,
     };
@@ -106,16 +109,16 @@ export function normalizeSelectionInput(
     cloned.kind = 'text';
   }
   if (cloned.kind === 'text') {
-    const anchorRec = cloned.anchor as Record<string, unknown> | undefined;
-    const focusRec = cloned.focus as Record<string, unknown> | undefined;
+    const a = cloned.anchor as Record<string, unknown> | undefined;
+    const f = cloned.focus as Record<string, unknown> | undefined;
     const normRoot =
       normalizeSelectionRoot(cloned.root) ??
-      normalizeSelectionRoot(anchorRec?.root) ??
-      normalizeSelectionRoot(focusRec?.root);
-    for (const point of [cloned, anchorRec, focusRec]) {
-      if (!point) continue;
-      if (normRoot) point.root = normRoot;
-      else delete point.root;
+      normalizeSelectionRoot(a?.root) ??
+      normalizeSelectionRoot(f?.root);
+    for (const pt of [cloned, a, f]) {
+      if (!pt) continue;
+      if (normRoot) pt.root = normRoot;
+      else delete pt.root;
     }
   } else if (cloned.root === 'main' || cloned.root === '') {
     delete cloned.root;
@@ -219,41 +222,7 @@ export const parentAndIndex = (path: Path): readonly [Path, number] => [
   path.at(-1) ?? 0,
 ];
 
-export function visitRootRefs(
-  nodes: readonly Descendant[],
-  visit: RootVisitor,
-  owner?: string
-): boolean {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    const refs = node.childRoots;
-    if (isObj(refs)) {
-      for (const [slot, ref] of Object.entries(refs)) {
-        if (isString(ref) && visit(ref, node, slot, owner)) {
-          return true;
-        }
-      }
-    }
-    if (node.children.length && visitRootRefs(node.children, visit, owner)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function visitAllRootRefs(
-  nodes: readonly Descendant[],
-  roots: Readonly<Record<string, unknown>> | undefined,
-  visit: RootVisitor
-): boolean {
-  if (visitRootRefs(nodes, visit)) return true;
-  if (roots) {
-    for (const [name, list] of Object.entries(roots)) {
-      if (Array.isArray(list) && visitRootRefs(list, visit, name)) return true;
-    }
-  }
-  return false;
-}
+export { visitAllRootRefs, visitRootRefs } from './commit-pipeline';
 
 export function reserveRootKey(
   used: Set<string>,
@@ -315,28 +284,19 @@ export function isUnknownPreserveSchema(schema: CompiledSchema): boolean {
   );
 }
 
-export function findLockedUnknownChildRootNode(
+export const findLockedUnknownChildRootNode = (
   nodes: readonly Descendant[],
   schema: CompiledSchema
-): ElementNode | null {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    const cr = (node as { readonly childRoots?: unknown }).childRoots;
-    const hasChildRoots =
-      typeof cr === 'object' &&
-      cr !== null &&
+): ElementNode | null =>
+  findElement(nodes, (node) => {
+    const cr = node.childRoots;
+    return isObj(cr) &&
       !Array.isArray(cr) &&
-      Object.keys(cr).length > 0;
-    if (hasChildRoots && schema.element(node.type) === undefined) {
-      return node;
-    }
-    if (node.children.length > 0) {
-      const nested = findLockedUnknownChildRootNode(node.children, schema);
-      if (nested) return nested;
-    }
-  }
-  return null;
-}
+      Object.keys(cr).length &&
+      !schema.element(node.type)
+      ? node
+      : null;
+  });
 
 export function diffRecordMaps<V>(
   prev: Readonly<Record<string, V>> | undefined,

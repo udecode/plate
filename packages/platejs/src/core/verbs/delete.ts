@@ -1,4 +1,4 @@
-import { pathCompare, sameValue } from '../clone';
+import { hasSameLeafMarks, pathCompare } from '../clone';
 import { collectNodeText } from '../node-query';
 import { isInline } from '../repair';
 import { TABLE_BOUNDARY_TYPES } from '../selected-cells';
@@ -9,34 +9,34 @@ import {
   orderRangePoints,
 } from '../tx-delete';
 import {
-  isSetContentRoot,
-  getNode,
-  getRootChildren,
   childrenAt,
   findEdgeTextPoint,
+  getDefaultBlockType,
+  getNode,
+  getRootChildren,
   insertNodes,
+  isSetContentRoot,
   removeNodes,
   setNodeProps,
 } from '../tx-operations';
 import type { TxDraft } from '../tx-types';
-import { copyOwnSafeProps, parentAndIndex } from '../tx-utils';
+import { parentAndIndex } from '../tx-utils';
 import {
   type Descendant,
-  type Path,
-  type Point,
   isElementNode,
   isTextNode,
+  type Point,
 } from '../types';
-import { mergeAdjacentEqualMarkLeaves, coalesceAdjacentLeaves } from './marks';
+import { coalesceAdjacentLeaves, mergeAdjacentEqualMarkLeaves } from './marks';
 import { nodesBlock, nodesRemove, nodesUnwrap } from './nodes';
 import { pointsAfter } from './points';
 import {
   isNonEditableElement,
-  setCollapsedSelection,
   selectEdge,
+  setCollapsedSelection,
 } from './selection';
 
-export const isTableElementType = (draft: TxDraft, type: string): boolean =>
+const isTableType = (type: string): boolean =>
   type === 'table_grid' || TABLE_BOUNDARY_TYPES.has(type);
 
 export const coversWholeRoot = (
@@ -46,23 +46,20 @@ export const coversWholeRoot = (
   root?: string
 ): boolean => {
   const normRoot = normalizeRoot(root);
-  // Clearing all text in a set still leaves its members in place.
   if (isSetContentRoot(draft, normRoot)) return false;
-  const rootChildren = getRootChildren(draft, normRoot);
-  if (rootChildren.length === 0) return false;
-  const firstTop = rootChildren[0];
+  const kids = getRootChildren(draft, normRoot);
   if (
-    firstTop &&
-    isElementNode(firstTop) &&
-    draft.activeSchema.isVoid(firstTop.type)
+    !kids.length ||
+    (isElementNode(kids[0]) && draft.activeSchema.isVoid(kids[0].type))
   ) {
     return false;
   }
   const [start, end] = orderRangePoints(anchor, focus);
   const firstPt = findEdgeTextPoint(draft, [], false, normRoot);
   const lastPt = findEdgeTextPoint(draft, [], true, normRoot);
-  if (!firstPt || !lastPt) return false;
-  return (
+  return Boolean(
+    firstPt &&
+    lastPt &&
     pathCompare(start.path, firstPt.path) === 0 &&
     start.offset === 0 &&
     pathCompare(end.path, lastPt.path) === 0 &&
@@ -72,20 +69,13 @@ export const coversWholeRoot = (
 
 export const resetWholeRootBlock = (draft: TxDraft, root?: string): void => {
   const normRoot = normalizeRoot(root);
-  const defaultType =
-    draft.activeSchema.identity().kind === 'named' &&
-    draft.activeSchema.element('paragraph') === undefined &&
-    draft.activeSchema.element('p') !== undefined
-      ? 'p'
-      : 'paragraph';
-  const currentChildren = getRootChildren(draft, normRoot);
+  const defaultType = getDefaultBlockType(draft);
+  const kids = getRootChildren(draft, normRoot);
   if (
-    currentChildren.some(
-      (child) => isElementNode(child) && isTableElementType(draft, child.type)
-    ) &&
-    currentChildren.every((child) => collectNodeText(child).length === 0)
+    kids.some((c) => isElementNode(c) && isTableType(c.type)) &&
+    kids.every((c) => !collectNodeText(c).length)
   ) {
-    removeNodes(draft, [], 0, currentChildren.length, normRoot);
+    removeNodes(draft, [], 0, kids.length, normRoot);
     insertNodes(
       draft,
       [],
@@ -96,14 +86,13 @@ export const resetWholeRootBlock = (draft: TxDraft, root?: string): void => {
     setCollapsedSelection(draft, { offset: 0, path: [0, 0] }, normRoot);
     return;
   }
-  if (getRootChildren(draft, normRoot).length !== 1) return;
-  while (true) {
+  if (kids.length !== 1) return;
+  for (;;) {
     const top = getNode(draft, [0], normRoot);
     if (
-      !top ||
       !isElementNode(top) ||
       draft.activeSchema.isVoid(top.type) ||
-      isTableElementType(draft, top.type) ||
+      isTableType(top.type) ||
       top.children.length !== 1 ||
       !isElementNode(top.children[0]) ||
       draft.activeSchema.isInline(top.children[0].type) ||
@@ -115,51 +104,19 @@ export const resetWholeRootBlock = (draft: TxDraft, root?: string): void => {
   }
   const kept = getNode(draft, [0], normRoot);
   if (
-    kept &&
     isElementNode(kept) &&
     !draft.activeSchema.isVoid(kept.type) &&
-    !isTableElementType(draft, kept.type) &&
-    kept.children.every((c) => isTextNode(c) && c.text.length === 0)
+    !isTableType(kept.type) &&
+    kept.children.every((c) => isTextNode(c) && !c.text.length)
   ) {
     const patch: Record<string, unknown> = {};
-    if (kept.type !== defaultType) {
-      patch.type = defaultType;
-    }
+    if (kept.type !== defaultType) patch.type = defaultType;
     for (const k of Object.keys(kept)) {
-      if (k !== 'children' && k !== 'id' && k !== 'type') {
-        patch[k] = undefined;
-      }
+      if (k !== 'children' && k !== 'id' && k !== 'type') patch[k] = undefined;
     }
-    if (Object.keys(patch).length > 0) {
-      setNodeProps(draft, [0], patch, normRoot);
-    }
+    if (Object.keys(patch).length) setNodeProps(draft, [0], patch, normRoot);
   }
-  if (draft.curSel === null) {
-    const startPt = findEdgeTextPoint(draft, [0], false, normRoot);
-    if (startPt) setCollapsedSelection(draft, startPt, normRoot);
-  }
-};
-
-const getEmptyEditableInlinePathAtPoint = (
-  draft: TxDraft,
-  at: Point,
-  root?: string
-): Path | null => {
-  if (at.offset !== 0 || at.path.length < 2) return null;
-  const normRoot = normalizeRoot(root);
-  const leaf = getNode(draft, at.path, normRoot);
-  if (!isTextNode(leaf) || leaf.text.length > 0) return null;
-  const parentPath = at.path.slice(0, -1);
-  const parent = getNode(draft, parentPath, normRoot);
-  if (!isElementNode(parent)) return null;
-  if (
-    !draft.activeSchema.isInline(parent.type) ||
-    draft.activeSchema.isVoid(parent.type) ||
-    isNonEditableElement(draft, parent.type)
-  ) {
-    return null;
-  }
-  return collectNodeText(parent).length === 0 ? parentPath : null;
+  if (draft.curSel === null) selectEdge(draft, [0], normRoot, false);
 };
 
 export const deleteEmptyInline = (
@@ -167,10 +124,23 @@ export const deleteEmptyInline = (
   pt: Point,
   root?: string
 ): boolean => {
-  const path = getEmptyEditableInlinePathAtPoint(draft, pt, root);
-  if (!path) return false;
+  if (pt.offset !== 0 || pt.path.length < 2) return false;
+  const normRoot = normalizeRoot(root);
+  const leaf = getNode(draft, pt.path, normRoot);
+  if (!isTextNode(leaf) || leaf.text.length) return false;
+  const parentPath = pt.path.slice(0, -1);
+  const parent = getNode(draft, parentPath, normRoot);
+  if (
+    !isElementNode(parent) ||
+    !draft.activeSchema.isInline(parent.type) ||
+    draft.activeSchema.isVoid(parent.type) ||
+    isNonEditableElement(draft, parent.type) ||
+    collectNodeText(parent).length
+  ) {
+    return false;
+  }
   const next = deletion(draft).removeAndSettleInline(
-    path,
+    parentPath,
     undefined,
     root,
     true
@@ -179,16 +149,14 @@ export const deleteEmptyInline = (
   return true;
 };
 
-export const moveExpandedInlineEdgeDeleteOutside = (
+const moveExpandedInlineEdgeDeleteOutside = (
   draft: TxDraft,
   anchor: Point,
   focus: Point,
   landed: Point,
   root?: string
 ): Point => {
-  if (!isRangeExpanded(anchor, focus) || landed.path.length < 2) {
-    return landed;
-  }
+  if (!isRangeExpanded(anchor, focus) || landed.path.length < 2) return landed;
   const normRoot = normalizeRoot(root);
   const [start, end] = orderRangePoints(anchor, focus);
   const parentPath = landed.path.slice(0, -1);
@@ -202,12 +170,11 @@ export const moveExpandedInlineEdgeDeleteOutside = (
   if (!isInline(draft, parent) || draft.activeSchema.isVoid(parent.type)) {
     return landed;
   }
-  const remainingText = collectNodeText(parent);
-  if (remainingText.length === 0) return landed;
+  const remaining = collectNodeText(parent);
+  if (!remaining.length) return landed;
   const [grandParentPath, inlineIdx] = parentAndIndex(parentPath);
   const before = start.offset === 0 && inlineIdx > 0;
-  const after =
-    end.offset > start.offset && start.offset >= remainingText.length;
+  const after = end.offset > start.offset && start.offset >= remaining.length;
   if (before || after) {
     const edge = findEdgeTextPoint(draft, parentPath, after, normRoot);
     if (edge && !isRangeExpanded(landed, edge)) {
@@ -281,10 +248,7 @@ export const insertInlineAtPoint = (
     if (
       isTextNode(last) &&
       isTextNode(nextSib) &&
-      sameValue(
-        copyOwnSafeProps(last, 'text'),
-        copyOwnSafeProps(nextSib, 'text')
-      )
+      hasSameLeafMarks(last, nextSib)
     ) {
       draft.txHandle.joinNodes([...parentPath, lastIndex + 1], root);
     }
@@ -298,9 +262,7 @@ export const insertInlineAtPoint = (
     isTextNode(getNode(draft, trailingPath, root))
   ) {
     setCollapsedSelection(draft, { offset: 0, path: trailingPath }, root);
-  } else {
-    selectEdge(draft, lastPath, root);
-  }
+  } else selectEdge(draft, lastPath, root);
   mergeAdjacentEqualMarkLeaves(
     draft,
     parentPath,
@@ -328,41 +290,40 @@ export const adjacentVoidBlock = (
   if (!block) return null;
   const [parent, index] = parentAndIndex(block[1]);
   const edge = findEdgeTextPoint(draft, block[1], !backward, root);
-  if (!edge || isRangeExpanded(pt, edge) || (backward && !index)) {
-    return null;
-  }
+  if (!edge || isRangeExpanded(pt, edge) || (backward && !index)) return null;
   const adjacent = [...parent, index + (backward ? -1 : 1)];
   const node = getNode(draft, adjacent, root);
-  if (
-    !node ||
-    !isElementNode(node) ||
-    !draft.activeSchema.isVoid(node.type) ||
-    !draft.activeSchema.getElementBehavior(node.type).selectable
-  ) {
-    return null;
-  }
-  return findEdgeTextPoint(draft, adjacent, backward, root);
+  return isElementNode(node) &&
+    draft.activeSchema.isVoid(node.type) &&
+    draft.activeSchema.getElementBehavior(node.type).selectable
+    ? findEdgeTextPoint(draft, adjacent, backward, root)
+    : null;
 };
 
 export const deleteAndCollapse = (
   draft: TxDraft,
   { anchor, focus }: { anchor: Point; focus: Point },
   root?: string,
-  unhang = true
+  unhang = true,
+  adjustEdge = true,
+  alwaysSelect = true
 ) => {
+  const before = draft.recordedSteps.length;
+  const hadSelection = draft.curSel !== null;
   const next = deletion(draft).deleteExpandedTextRange(
     anchor,
     focus,
     root,
     unhang
   );
-  if (next) {
-    setCollapsedSelection(
-      draft,
-      moveExpandedInlineEdgeDeleteOutside(draft, anchor, focus, next, root),
-      root
-    );
+  if (next && (alwaysSelect || (hadSelection && draft.curSel === null))) {
+    const landed =
+      adjustEdge && draft.recordedSteps.length !== before
+        ? moveExpandedInlineEdgeDeleteOutside(draft, anchor, focus, next, root)
+        : next;
+    setCollapsedSelection(draft, landed, root);
   }
+  return draft.recordedSteps.length !== before;
 };
 
 export const deleteInDirection = (
@@ -374,12 +335,10 @@ export const deleteInDirection = (
     readonly unit?: 'character' | 'line' | 'word';
   }
 ): void => {
-  if (!draft.curSel || draft.curSel.kind !== 'text') return;
   const sel = draft.curSel;
+  if (sel?.kind !== 'text') return;
   const selRoot = normalizeRoot(sel.root);
-  if (opts?.root !== undefined && normalizeRoot(opts.root) !== selRoot) {
-    return;
-  }
+  if (opts?.root !== undefined && normalizeRoot(opts.root) !== selRoot) return;
   if (isRangeExpanded(sel.anchor, sel.focus)) {
     deleteAndCollapse(draft, sel, selRoot, false);
     return;
@@ -413,7 +372,9 @@ export const deleteInDirection = (
   });
 };
 
-const cache = new WeakMap<TxDraft, ReturnType<typeof createTxDeleteHelpers>>();
+const cache =
+  /*#__PURE__*/
+  new WeakMap<TxDraft, ReturnType<typeof createTxDeleteHelpers>>();
 export function deletion(draft: TxDraft) {
   let helpers = cache.get(draft);
   if (!helpers) {
@@ -422,7 +383,8 @@ export function deletion(draft: TxDraft) {
       setCollapsedSelection.bind(null, draft),
       getNode.bind(null, draft),
       childrenAt.bind(null, draft),
-      findEdgeTextPoint.bind(null, draft)
+      findEdgeTextPoint.bind(null, draft),
+      () => Boolean(draft.txHandle.tags.has?.('defer-composition-merge'))
     );
     cache.set(draft, helpers);
   }

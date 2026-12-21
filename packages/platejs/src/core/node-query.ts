@@ -2,6 +2,7 @@ import { pathCompare, pathIsAncestor, pathStartsWith } from './clone';
 import { asObject, nonEmptyString } from './plugin-utils';
 import type { CompiledSchema } from './schema';
 import { gridPaths, validPaths } from './selected-cells';
+import { explicitRootOf, trySelectionRoot } from './selection-root';
 import { isRangeLike, orderRangePoints } from './tx-delete';
 import {
   type Descendant,
@@ -13,13 +14,10 @@ import {
   type Selection,
 } from './types';
 
-export function collectNodeText(node: Descendant): string {
-  return isElementNode(node)
-    ? node.children.map(collectNodeText).join('')
-    : node.text;
-}
+export const collectNodeText = (node: Descendant): string =>
+  isElementNode(node) ? node.children.map(collectNodeText).join('') : node.text;
 
-export function rangeText(
+function rangeText(
   range: { readonly anchor: Point; readonly focus: Point },
   root: string | undefined,
   getNode: (path: Path, root?: string) => Descendant | null,
@@ -45,55 +43,78 @@ export function rangeText(
   return out;
 }
 
+export function readTextString(
+  getNode: (path: Path, root?: string) => Descendant | null,
+  getChildren: (root?: string) => readonly Descendant[],
+  entries: (opts: { root?: string }) => Iterable<readonly [Descendant, Path]>,
+  at: unknown,
+  root: string | undefined,
+  filterVoidRoot?: (node: ElementNode) => boolean
+): string {
+  if (Array.isArray(at)) {
+    if (!at.length) {
+      const kids = getChildren(root);
+      return filterVoidRoot
+        ? kids
+            .filter((n) => !isElementNode(n) || !filterVoidRoot(n))
+            .map(collectNodeText)
+            .join('')
+        : kids.map(collectNodeText).join('\n');
+    }
+    const n = getNode(at, root);
+    return n ? collectNodeText(n) : '';
+  }
+  return isRangeLike(at)
+    ? rangeText(
+        at,
+        root ?? explicitRootOf(at) ?? trySelectionRoot(at),
+        getNode,
+        entries
+      )
+    : getChildren(root).map(collectNodeText).join('\n');
+}
+
 export function queryBounds(at: unknown): readonly [Path, Path] | null {
   if (isRangeLike(at)) {
     const a = at.anchor.path;
     const b = at.focus.path;
     return pathCompare(a, b) <= 0 ? [a, b] : [b, a];
   }
-  if (at && typeof at === 'object' && 'path' in at && Array.isArray(at.path)) {
-    return [at.path, at.path];
-  }
-  return null;
+  return at && typeof at === 'object' && 'path' in at && Array.isArray(at.path)
+    ? [at.path, at.path]
+    : null;
 }
 
-export function intersectsRange(
+export const intersectsRange = (
   path: Path,
   bounds: readonly [Path, Path] | null
-): boolean {
-  if (!bounds) return true;
-  const [start, end] = bounds;
-  return (
-    pathStartsWith(start, path) ||
-    (pathCompare(start, path) <= 0 && pathCompare(path, end) <= 0)
-  );
-}
+): boolean =>
+  !bounds ||
+  pathStartsWith(bounds[0], path) ||
+  (pathCompare(bounds[0], path) <= 0 && pathCompare(path, bounds[1]) <= 0);
 
 export function extractFilterNodeTypes(
   typeSpec: unknown
 ): ReadonlySet<string> | null {
-  if (typeSpec === undefined || typeSpec === null) return null;
-  const items = Array.isArray(typeSpec) ? typeSpec : [typeSpec];
+  if (typeSpec == null) return null;
   const out = new Set<string>();
-  for (const item of items) {
-    if (typeof item === 'string') {
-      out.add(item);
-    } else if (item && typeof item === 'object') {
+  for (const item of Array.isArray(typeSpec) ? typeSpec : [typeSpec]) {
+    if (typeof item === 'string') out.add(item);
+    else if (item && typeof item === 'object') {
       const rec = item as Record<string, unknown>;
-      const handle = asObject(rec.handle) ?? asObject(rec.base);
-      const spec = asObject(handle?.spec) ?? asObject(rec.spec);
-      const schema =
-        asObject(rec.schema) ??
-        asObject(handle?.schema) ??
-        asObject(spec?.schema);
-      const node =
-        asObject(rec.node) ?? asObject(handle?.node) ?? asObject(spec?.node);
+      const h = asObject(rec.handle) ?? asObject(rec.base);
+      const s = asObject(h?.spec) ?? asObject(rec.spec);
       const resolved =
-        nonEmptyString(schema?.type) ??
-        nonEmptyString(node?.type) ??
-        nonEmptyString(handle?.key) ??
+        nonEmptyString(
+          (asObject(rec.schema) ?? asObject(h?.schema) ?? asObject(s?.schema))
+            ?.type
+        ) ??
+        nonEmptyString(
+          (asObject(rec.node) ?? asObject(h?.node) ?? asObject(s?.node))?.type
+        ) ??
+        nonEmptyString(h?.key) ??
         nonEmptyString(rec.key) ??
-        nonEmptyString(handle?.name) ??
+        nonEmptyString(h?.name) ??
         nonEmptyString(rec.name);
       if (resolved) out.add(resolved);
     }
@@ -107,9 +128,10 @@ export function findAncestor(
   root: string | undefined,
   types: ReadonlySet<string> | null,
   match?: (node: ElementNode, path: Path) => boolean,
-  start = path.length - 1
+  start = path.length - 1,
+  min = 1
 ) {
-  for (let len = start; len >= 1; len--) {
+  for (let len = start; len >= min; len--) {
     const at = path.slice(0, len);
     const node = getNode(at, root);
     if (
@@ -137,68 +159,55 @@ export function collectBlocks({
   getNode: (path: Path, root?: string) => Descendant | null;
   getRootChildren: (root?: string) => readonly Descendant[];
   match?: (node: ElementNode, path: Path) => boolean;
-  mode?: 'highest' | 'lowest' | 'all';
+  mode?: 'all' | 'highest' | 'lowest';
   root?: string;
   schema: CompiledSchema;
   types?: ReadonlySet<string> | null;
 }) {
-  const selection = at && typeof at === 'object' && 'kind' in at ? at : null;
-  const scopedCellPaths =
-    selection?.kind === 'grid' ? gridPaths(selection) : null;
-  const nodePaths =
-    selection?.kind === 'node' ? validPaths(selection.paths) : null;
-  const scopePath: Path | null = Array.isArray(at) && at.length ? at : null;
-  const scopeNode = scopePath && getNode(scopePath, root);
-  const scopeIsBlock =
+  const sel = at && typeof at === 'object' && 'kind' in at ? at : null;
+  const cells = sel?.kind === 'grid' ? gridPaths(sel) : null;
+  const nodePaths = sel?.kind === 'node' ? validPaths(sel.paths) : null;
+  const scope: Path | null = Array.isArray(at) && at.length ? at : null;
+  const scopeNode = scope && getNode(scope, root);
+  const scopeBlock =
     isElementNode(scopeNode) && !schema.isInline(scopeNode.type);
   const bounds =
-    !scopedCellPaths && !nodePaths?.length && !scopePath
-      ? queryBounds(at)
-      : null;
+    !cells && !nodePaths?.length && !scope ? queryBounds(at) : null;
   const out: Array<readonly [ElementNode, Path]> = [];
   const walk = (nodes: readonly Descendant[], prefix: Path): boolean => {
-    const initialCount = out.length;
+    const start = out.length;
     for (let i = 0; i < nodes.length; i += 1) {
       const n = nodes[i];
       const p = [...prefix, i];
       if (!isElementNode(n) || schema.isInline(n.type)) continue;
-      if (scopePath && pathIsAncestor(p, scopePath) && scopeIsBlock) {
-        walk(n.children, p);
-        continue;
+      if (scope) {
+        if (pathIsAncestor(p, scope) && scopeBlock) {
+          walk(n.children, p);
+          continue;
+        }
+        if (!pathStartsWith(p, scope) && !pathIsAncestor(p, scope)) continue;
       }
       if (
-        scopePath &&
-        !pathStartsWith(p, scopePath) &&
-        !pathIsAncestor(p, scopePath)
+        (nodePaths?.length &&
+          !nodePaths.some(
+            (np) => pathStartsWith(p, np) || pathIsAncestor(p, np)
+          )) ||
+        !intersectsRange(p, bounds)
       ) {
         continue;
       }
-      if (
-        nodePaths?.length &&
-        !nodePaths.some((np) => pathStartsWith(p, np) || pathIsAncestor(p, np))
-      ) {
-        continue;
-      }
-      if (!intersectsRange(p, bounds)) continue;
-      const selfMatches =
-        (!types || types.has(n.type)) && (!match || match(n, p));
-      if (selfMatches && mode !== 'lowest') out.push([n, p]);
-      if (selfMatches && mode === 'highest') continue;
-      if (!walk(n.children, p) && selfMatches && mode === 'lowest') {
-        out.push([n, p]);
-      }
+      const ok = (!types || types.has(n.type)) && (!match || match(n, p));
+      if (ok && mode !== 'lowest') out.push([n, p]);
+      if (ok && mode === 'highest') continue;
+      if (!walk(n.children, p) && ok && mode === 'lowest') out.push([n, p]);
     }
-    return out.length > initialCount;
+    return out.length > start;
   };
-  if (scopedCellPaths !== null) {
-    for (const cellPath of scopedCellPaths) {
-      const cellNode = getNode(cellPath, root);
-      if (isElementNode(cellNode)) {
-        walk(cellNode.children, cellPath);
-      }
+  if (cells !== null) {
+    for (const cellPath of cells) {
+      const cell = getNode(cellPath, root);
+      if (isElementNode(cell)) walk(cell.children, cellPath);
     }
-    return out;
-  }
-  walk(getRootChildren(root), []);
+  } else walk(getRootChildren(root), []);
   return out;
 }

@@ -25,11 +25,15 @@ export type MountScrollIntoViewOptions =
 const hasOverflow = (el: HTMLElement | null | undefined): el is HTMLElement =>
   !!el && el.scrollHeight > el.clientHeight + 1;
 
-const scrollable = (el: HTMLElement) =>
-  hasOverflow(el) &&
-  /^(auto|scroll|overlay)$/.test(
+export const SCROLL_Y = /^(auto|scroll|overlay)$/;
+
+export const hasScrollY = (el: HTMLElement) =>
+  SCROLL_Y.test(
     el.ownerDocument.defaultView?.getComputedStyle?.(el).overflowY ?? ''
   );
+
+export const scrollable = (el: HTMLElement) =>
+  hasOverflow(el) && hasScrollY(el);
 
 function walkScrollables(
   el: HTMLElement | null,
@@ -82,7 +86,6 @@ export function scrollTargetIntoView(
     el.scrollIntoView?.({ behavior, block, inline });
     return;
   }
-
   const style = win.getComputedStyle?.(el);
   const px = (k: 'top' | 'bottom', css?: string) =>
     (typeof scrollMargin === 'number' ? scrollMargin : scrollMargin?.[k]) ??
@@ -127,12 +130,11 @@ export function scrollTargetIntoView(
   if (hasOverflow(root)) step(root, 0, win.innerHeight);
 }
 
-/** Keeps the caret inside the editor's scroll host or the document viewport. */
-export function ensureSelectionVisible(
+export const ensureSelectionVisible = (
   editable: HTMLElement,
   scrollContainer?: HTMLElement | null,
   marginPx = 24
-): void {
+): void => {
   const rect = getCaretViewportRect(editable);
   if (!rect) return;
   if (scrollContainer) {
@@ -152,25 +154,24 @@ export function ensureSelectionVisible(
     { scrollMargin: marginPx, scrollMode: 'if-needed' },
     rect
   );
-}
+};
 
-export function scrollCaretIntoVisualViewportHelper(
+export const scrollCaretIntoVisualViewportHelper = (
   editable: HTMLElement,
   scrollContainer?: HTMLElement | null,
   marginPx = 16
-): void {
+): void => {
   const win = editable.ownerDocument.defaultView;
   const rect = win && getCaretViewportRect(editable);
-  if (!rect) return;
-  const vv = win.visualViewport;
-  const height = vv?.height ?? win.innerHeight;
-  if (height <= 0) return;
-  let remaining = caretDelta(rect, vv?.offsetTop ?? 0, height, marginPx);
+  const vv = win?.visualViewport;
+  const height = vv?.height ?? win?.innerHeight ?? 0;
+  if (!rect || height <= 0) return;
+  let rem = caretDelta(rect, vv?.offsetTop ?? 0, height, marginPx);
   const apply = (el: HTMLElement) => {
-    const before = el.scrollTop;
-    el.scrollTop += remaining;
-    remaining -= el.scrollTop - before;
-    return Math.abs(remaining) < 1;
+    const prev = el.scrollTop;
+    el.scrollTop += rem;
+    rem -= el.scrollTop - prev;
+    return Math.abs(rem) < 1;
   };
   walkScrollables(
     scrollContainer && scrollContainer !== editable
@@ -178,7 +179,7 @@ export function scrollCaretIntoVisualViewportHelper(
       : editable.parentElement,
     apply
   );
-  if (Math.abs(remaining) >= 1 && !(scrollable(editable) && apply(editable))) {
-    win.scrollBy?.(0, remaining);
+  if (Math.abs(rem) >= 1 && !(scrollable(editable) && apply(editable))) {
+    win.scrollBy?.(0, rem);
   }
-}
+};

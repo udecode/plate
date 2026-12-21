@@ -39,6 +39,17 @@ export function createCoreBranch(
   let destroyed = false;
   let id: string;
   let branchEditor: Editor;
+  const initEmptyChunkedValue = (
+    session: InternalSession,
+    initialVal: DocumentValue
+  ) => {
+    session.valueRef = createChunkedDocValue(
+      chunkedFromArray([]),
+      initialVal.roots ? cloneValue(initialVal.roots) : undefined,
+      initialVal.records ? cloneRecords(initialVal.records) : undefined,
+      initialVal.meta ? cloneValue(initialVal.meta) : undefined
+    );
+  };
 
   if (typeof editorOrId === 'string') {
     id = editorOrId;
@@ -52,14 +63,7 @@ export function createCoreBranch(
     const branchSession = createDocumentSession(initialVal, {
       id: `${id}_session`,
     }) as InternalSession;
-    if (isExplicitEmpty) {
-      branchSession.valueRef = createChunkedDocValue(
-        chunkedFromArray([]),
-        initialVal.roots ? cloneValue(initialVal.roots) : undefined,
-        initialVal.records ? cloneRecords(initialVal.records) : undefined,
-        initialVal.meta ? cloneValue(initialVal.meta) : undefined
-      );
-    }
+    if (isExplicitEmpty) initEmptyChunkedValue(branchSession, initialVal);
     branchEditor = createEditor(
       createKit([], { surfaces: defaultSurfaces }),
       branchSession,
@@ -150,12 +154,7 @@ export function createCoreBranch(
       Array.isArray(initialVal.children) &&
       initialVal.children.length === 0
     ) {
-      branchSession.valueRef = createChunkedDocValue(
-        chunkedFromArray([]),
-        initialVal.roots ? cloneValue(initialVal.roots) : undefined,
-        initialVal.records ? cloneRecords(initialVal.records) : undefined,
-        initialVal.meta ? cloneValue(initialVal.meta) : undefined
-      );
+      initEmptyChunkedValue(branchSession, initialVal);
     }
     if (rawSession) {
       branchSession.docVersion = rawSession.docVersion;

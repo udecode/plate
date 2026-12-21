@@ -2,10 +2,7 @@ import { definePlugin, NodeApi, schema } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
   EditorContent,
-  type RenderElementProps,
-  type RenderLeafProps,
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -15,6 +12,7 @@ import { tableInputSlots } from 'platejs/table/react';
 import { failInvariant } from '@/lib/failInvariant';
 
 import type { CustomValue } from './custom-types.d';
+import { paragraphDOM } from './rich-text-dom';
 
 const initialValue: CustomValue = [
   {
@@ -182,9 +180,12 @@ const TablesEditor = () => {
           event.preventDefault();
         }
       }}
-      stages={[
-        registryWidgetAdapter({ renderElement: Element, renderLeaf: Leaf }),
-      ]}
+      domSpec={{
+        element: (node) =>
+          node.type === 'table'
+            ? { tag: 'table', className: 'editor-tables-table' }
+            : paragraphDOM.element(node),
+      }}
     />
   );
 };
@@ -222,46 +223,5 @@ const table = () =>
       },
     },
   });
-
-const Element = ({ attributes, children, element }: RenderElementProps) => {
-  switch (element.type) {
-    case 'table': {
-      return (
-        <table className="editor-tables-table">
-          <tbody {...attributes}>{children}</tbody>
-        </table>
-      );
-    }
-    case 'table-row': {
-      return <tr {...attributes}>{children}</tr>;
-    }
-    case 'table-cell': {
-      return <td {...attributes}>{children}</td>;
-    }
-    default: {
-      return <p {...attributes}>{children}</p>;
-    }
-  }
-};
-
-Element.domSpec = ({ element }: { element: { readonly type: string } }) =>
-  element.type === 'table' ||
-  element.type === 'table-row' ||
-  element.type === 'table-cell'
-    ? null
-    : { tag: 'p' };
-
-const Leaf = ({
-  attributes,
-  children: initialChildren,
-  leaf,
-}: RenderLeafProps) => {
-  let children = initialChildren;
-  if (leaf.bold) {
-    children = <strong>{children}</strong>;
-  }
-
-  return <span {...attributes}>{children}</span>;
-};
 
 export default TablesExample;

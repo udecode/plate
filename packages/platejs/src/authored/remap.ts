@@ -66,7 +66,8 @@ function remapSuggestionAcrossSteps(
   for (const step of steps) {
     if (!stepAffectsPositions(step)) continue;
 
-    // Never absorb text inserted at/after or strictly inside an existing delete suggestion.
+    // Peritext bounded mark law: delete suggestions attach after(end) so trailing
+    // inserts never expand into the suggestion even past deleted tombstones.
     if (
       endPoint &&
       step.kind === 'spliceText' &&
@@ -83,6 +84,21 @@ function remapSuggestionAcrossSteps(
         step.offset < endPoint.offset
       ) {
         endPoint = { offset: step.offset, path: startPoint.path };
+        continue;
+      }
+      if (
+        step.removed.length > 0 &&
+        step.insert.length > 0 &&
+        step.offset <= endPoint.offset &&
+        step.offset + step.removed.length >= endPoint.offset
+      ) {
+        if (step.offset <= startPoint.offset) {
+          return null;
+        }
+        endPoint = {
+          offset: step.offset,
+          path: startPoint.path,
+        };
         continue;
       }
     }

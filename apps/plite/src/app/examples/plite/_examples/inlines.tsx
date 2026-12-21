@@ -18,7 +18,6 @@ import {
   EditorContent,
   type Editor,
   type RenderElementProps,
-  type RenderTextProps,
   useCreateEditor,
   useEditor,
   useEditorSelector,
@@ -33,10 +32,9 @@ import { Button, Icon, Toolbar } from './components';
 import type {
   BadgeElement,
   ButtonElement,
-  CustomElement,
   LinkElement,
-  ParagraphElement,
 } from './custom-types.d';
+import { paragraphDOM } from './rich-text-dom';
 
 const InlinesExample = () => {
   const editor = useCreateEditor({
@@ -123,8 +121,22 @@ const InlinesExample = () => {
       <EditorContent
         onKeyDown={onKeyDown}
         placeholder="Enter some text..."
+        domSpec={{
+          ...paragraphDOM,
+          // Keeps end-of-block clicks outside the trailing inline in Chromium.
+          leaf: (_, text) => ({
+            className:
+              text.text === '' ? 'editor-inlines-empty-text' : undefined,
+          }),
+        }}
         stages={[
-          registryWidgetAdapter({ renderElement, renderText: InlineText }),
+          registryWidgetAdapter({
+            components: {
+              badge: BadgeComponent,
+              button: EditableButtonComponent,
+              link: LinkComponent,
+            },
+          }),
         ]}
       />
     </PliteReact.EditorRoot>
@@ -297,36 +309,6 @@ const insertLinkText = (tx: EditorTransactionSpecBuilder, url: string) => {
   tx.selection.move({ unit: 'offset' });
 };
 
-const renderElement = (props: RenderElementProps<CustomElement>) => {
-  switch (props.element.type) {
-    case 'badge': {
-      return (
-        <BadgeComponent {...(props as RenderElementProps<BadgeElement>)} />
-      );
-    }
-    case 'button': {
-      return (
-        <EditableButtonComponent
-          {...(props as RenderElementProps<ButtonElement>)}
-        />
-      );
-    }
-    case 'link': {
-      return <LinkComponent {...(props as RenderElementProps<LinkElement>)} />;
-    }
-    case 'paragraph': {
-      return (
-        <ParagraphComponent
-          {...(props as RenderElementProps<ParagraphElement>)}
-        />
-      );
-    }
-    default: {
-      return null;
-    }
-  }
-};
-
 const isLinkActive = (editor: Editor): boolean =>
   editor.read.nodes.some({
     match: (n) => NodeApi.isElement(n) && n.type === 'link',
@@ -490,25 +472,6 @@ const BadgeComponent = ({
       <InlineChromiumBugfix />
       {children}
       <InlineChromiumBugfix />
-    </span>
-  );
-};
-
-const ParagraphComponent = ({
-  attributes,
-  children,
-}: RenderElementProps<ParagraphElement>) => <p {...attributes}>{children}</p>;
-
-const InlineText = (props: RenderTextProps) => {
-  const { attributes, children, text } = props;
-  return (
-    <span
-      // Keeps end-of-block clicks outside the trailing inline in Chromium.
-      // https://github.com/ianstormtaylor/slate/issues/4704#issuecomment-1006696364
-      className={cn(text.text === '' && 'editor-inlines-empty-text')}
-      {...attributes}
-    >
-      {children}
     </span>
   );
 };

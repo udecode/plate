@@ -9,59 +9,70 @@ import { isObj, nonEmptyString } from '../plugin-utils';
 import { getTxDraft } from '../tx';
 import {
   assertOpen,
-  setMeta,
   createRoot,
   deleteRecord,
   deleteRoot,
   getValue,
+  setMeta,
   setRecord,
 } from '../tx-operations';
 import type { Transaction, TxDraft } from '../tx-types';
-import { EMPTY_META, diffRecordMaps } from '../tx-utils';
+import { diffRecordMaps, EMPTY_META } from '../tx-utils';
 import {
   type Descendant,
   type DocumentValue,
   type ElementNode,
+  isElementNode,
   type Path,
   type Selection,
-  isElementNode,
 } from '../types';
+
+const skipProp = (target: ElementNode, k: string) =>
+  k === 'children' || (target.id === undefined && k === 'id');
 
 export const nodesEqual = (
   a: Descendant | undefined,
   b: Descendant | undefined
 ): boolean => {
   if (a === b) return true;
-  if (a === undefined || b === undefined) return false;
-  if (!isElementNode(a) || !isElementNode(b)) {
-    return sameValue(a, b);
-  }
-  if (a.type !== b.type || a.children.length !== b.children.length) {
-    return false;
-  }
-  const ignoreId = b.id === undefined;
-  const aKeys = Object.keys(a);
-  const bKeys = Object.keys(b);
-  for (const k of aKeys) {
-    if (k === 'children' || (ignoreId && k === 'id')) continue;
-    if (!Object.hasOwn(b, k) || !sameValue(a[k], b[k])) return false;
-  }
-  for (const k of bKeys) {
-    if (k === 'children' || (ignoreId && k === 'id')) continue;
-    if (!Object.hasOwn(a, k)) return false;
-  }
-  for (let i = 0; i < a.children.length; i += 1) {
-    if (!nodesEqual(a.children[i], b.children[i])) return false;
-  }
-  return true;
+  if (!a || !b) return false;
+  if (!isElementNode(a) || !isElementNode(b)) return sameValue(a, b);
+  return (
+    a.type === b.type &&
+    a.children.length === b.children.length &&
+    Object.keys(a).every(
+      (k) => skipProp(b, k) || (Object.hasOwn(b, k) && sameValue(a[k], b[k]))
+    ) &&
+    Object.keys(b).every((k) => skipProp(b, k) || Object.hasOwn(a, k)) &&
+    a.children.every((c, i) => nodesEqual(c, b.children[i]))
+  );
 };
 
-const getDiffNodeId = (draft: TxDraft, n: Descendant): string | null => {
-  if (!isElementNode(n)) return null;
-  const id = nonEmptyString(n.id);
-  if (id) return id;
-  const shapeId = nonEmptyString(n.shapeId);
-  return shapeId ? `shapeId:${shapeId}` : null;
+const getDiffNodeId = (n: Descendant): string | null =>
+  !isElementNode(n)
+    ? null
+    : (nonEmptyString(n.id) ??
+      (nonEmptyString(n.shapeId)
+        ? `shapeId:${nonEmptyString(n.shapeId)}`
+        : null));
+
+const collectPatch = (
+  prev: Readonly<Record<string, unknown>>,
+  next: Readonly<Record<string, unknown>>,
+  skip?: (k: string) => boolean
+) => {
+  const patch: Record<string, unknown> = {};
+  diffRecordMaps(
+    prev,
+    next,
+    (k) => {
+      if (!skip?.(k)) patch[k] = undefined;
+    },
+    (k, v) => {
+      if (!skip?.(k)) patch[k] = v;
+    }
+  );
+  return Object.keys(patch).length ? patch : null;
 };
 
 const patchElementInPlace = (
@@ -71,28 +82,8 @@ const patchElementInPlace = (
   nextEl: ElementNode,
   root: string
 ): void => {
-  const ignoreId = nextEl.id === undefined;
-  const propPatch: Record<string, unknown> = {};
-  let hasPropPatch = false;
-  const prevRec = prevEl as Readonly<Record<string, unknown>>;
-  const nextRec = nextEl as Readonly<Record<string, unknown>>;
-  for (const k of Object.keys(prevRec)) {
-    if (k === 'children' || (ignoreId && k === 'id')) continue;
-    if (!Object.hasOwn(nextRec, k)) {
-      propPatch[k] = undefined;
-      hasPropPatch = true;
-    }
-  }
-  for (const k of Object.keys(nextRec)) {
-    if (k === 'children' || (ignoreId && k === 'id')) continue;
-    if (!Object.hasOwn(prevRec, k) || !sameValue(prevRec[k], nextRec[k])) {
-      propPatch[k] = nextRec[k];
-      hasPropPatch = true;
-    }
-  }
-  if (hasPropPatch) {
-    draft.txHandle.setNodeProps(path, propPatch, root);
-  }
+  const patch = collectPatch(prevEl, nextEl, (k) => skipProp(nextEl, k));
+  if (patch) draft.txHandle.setNodeProps(path, patch, root);
   diffChildList(
     draft,
     path,
@@ -113,39 +104,36 @@ export const diffChildList = (
   root: string | undefined,
   allowInPlacePatch: boolean
 ): void => {
+  const tx = draft.txHandle;
   const nextLen = nextList.length;
-  let prefix = 0;
   const minLen = Math.min(prevLen, nextLen);
+  let prefix = 0;
   while (prefix < minLen && nodesEqual(getPrev(prefix), nextList[prefix])) {
     prefix += 1;
   }
   let suffix = 0;
-  const maxSuffix = minLen - prefix;
   while (
-    suffix < maxSuffix &&
+    suffix < minLen - prefix &&
     nodesEqual(getPrev(prevLen - 1 - suffix), nextList[nextLen - 1 - suffix])
   ) {
     suffix += 1;
   }
   const removeCount = prevLen - prefix - suffix;
   const insertSlice = nextList.slice(prefix, nextLen - suffix);
-  if (removeCount === 0 && insertSlice.length === 0) return;
-  let handledWithMoves = false;
+  if (!removeCount && !insertSlice.length) return;
   if (
     removeCount > 0 &&
     insertSlice.length > 0 &&
     removeCount <= 512 &&
     insertSlice.length <= 512
   ) {
-    const oldSpan: Descendant[] = [];
-    for (let i = 0; i < removeCount; i += 1) {
-      const node = getPrev(prefix + i);
-      if (node !== undefined) oldSpan.push(node);
-    }
+    const oldSpan = Array.from({ length: removeCount }, (_, i) =>
+      getPrev(prefix + i)
+    ).filter((n): n is Descendant => n !== undefined);
     const usedOld = new Set<number>();
     const matchForInsert = new Array<number>(insertSlice.length).fill(-1);
     const matchNeedsPatch = new Set<number>();
-    const matchSpan = (mode: 'exact' | 'content' | 'patch') => {
+    const matchSpan = (mode: 'content' | 'exact' | 'patch') => {
       for (
         let j = 0;
         j < insertSlice.length && usedOld.size < oldSpan.length;
@@ -153,12 +141,12 @@ export const diffChildList = (
       ) {
         if (matchForInsert[j] !== -1) continue;
         const target = insertSlice[j];
-        const id = mode === 'content' ? null : getDiffNodeId(draft, target);
+        const id = mode === 'content' ? null : getDiffNodeId(target);
         if (mode !== 'content' && id === null) continue;
         for (let i = 0; i < oldSpan.length; i += 1) {
           if (usedOld.has(i)) continue;
           const prev = oldSpan[i];
-          if (id !== null && getDiffNodeId(draft, prev) !== id) continue;
+          if (id !== null && getDiffNodeId(prev) !== id) continue;
           if (mode === 'patch') matchNeedsPatch.add(j);
           else if (!nodesEqual(prev, target)) continue;
           usedOld.add(i);
@@ -177,11 +165,9 @@ export const diffChildList = (
           const cand = oldSpan[j];
           const target = insertSlice[j];
           if (!isElementNode(cand) || !isElementNode(target)) continue;
-          const candId = getDiffNodeId(draft, cand);
-          const targetId = getDiffNodeId(draft, target);
-          if (candId !== null && targetId !== null && candId !== targetId) {
-            continue;
-          }
+          const a = getDiffNodeId(cand);
+          const b = getDiffNodeId(target);
+          if (a !== null && b !== null && a !== b) continue;
           usedOld.add(j);
           matchForInsert[j] = j;
           matchNeedsPatch.add(j);
@@ -189,77 +175,55 @@ export const diffChildList = (
       }
     }
     if (usedOld.size) {
-      handledWithMoves = true;
-      const liveIds: number[] = [];
-      for (let i = 0; i < oldSpan.length; i += 1) liveIds.push(i);
-      let k = liveIds.length - 1;
-      while (k >= 0) {
-        if (!usedOld.has(liveIds[k])) {
-          let runStart = k;
-          while (runStart > 0 && !usedOld.has(liveIds[runStart - 1])) {
-            runStart -= 1;
-          }
-          const runLen = k - runStart + 1;
-          draft.txHandle.removeNodes(
-            parentPath,
-            prefix + runStart,
-            runLen,
-            root
-          );
-          liveIds.splice(runStart, runLen);
-          k = runStart - 1;
-        } else {
+      const liveIds = oldSpan.map((_, i) => i);
+      for (let k = liveIds.length - 1; k >= 0;) {
+        if (usedOld.has(liveIds[k])) {
           k -= 1;
+          continue;
         }
+        let s = k;
+        while (s > 0 && !usedOld.has(liveIds[s - 1])) s -= 1;
+        tx.removeNodes(parentPath, prefix + s, k - s + 1, root);
+        liveIds.splice(s, k - s + 1);
+        k = s - 1;
       }
-      for (let j = 0; j < insertSlice.length; j += 1) {
-        const matchedOldId = matchForInsert[j];
-        if (matchedOldId !== -1) {
-          const curPos = liveIds.indexOf(matchedOldId);
-          if (curPos !== -1 && curPos !== j) {
-            draft.txHandle.moveNode(
-              [...parentPath, prefix + curPos],
+      insertSlice.forEach((node, j) => {
+        const m = matchForInsert[j];
+        if (m !== -1) {
+          const cur = liveIds.indexOf(m);
+          if (cur !== -1 && cur !== j) {
+            tx.moveNode(
+              [...parentPath, prefix + cur],
               [...parentPath, prefix + j],
               root,
               root
             );
-            const [moved] = liveIds.splice(curPos, 1);
-            liveIds.splice(j, 0, moved);
+            liveIds.splice(j, 0, liveIds.splice(cur, 1)[0]);
           }
         } else {
-          draft.txHandle.insertNodes(
-            parentPath,
-            prefix + j,
-            [insertSlice[j]],
-            root
-          );
+          tx.insertNodes(parentPath, prefix + j, [node], root);
           liveIds.splice(j, 0, -1);
         }
-      }
+      });
       if (allowInPlacePatch && root !== undefined) {
-        for (let j = 0; j < insertSlice.length; j += 1) {
-          if (!matchNeedsPatch.has(j)) continue;
-          const matchedOldId = matchForInsert[j];
-          if (matchedOldId === -1) continue;
-          patchElementInPlace(
-            draft,
-            [...parentPath, prefix + j],
-            oldSpan[matchedOldId] as ElementNode,
-            insertSlice[j] as ElementNode,
-            root
-          );
+        for (const j of matchNeedsPatch) {
+          const m = matchForInsert[j];
+          if (m !== -1) {
+            patchElementInPlace(
+              draft,
+              [...parentPath, prefix + j],
+              oldSpan[m] as ElementNode,
+              insertSlice[j] as ElementNode,
+              root
+            );
+          }
         }
       }
+      return;
     }
   }
-  if (!handledWithMoves) {
-    if (removeCount > 0) {
-      draft.txHandle.removeNodes(parentPath, prefix, removeCount, root);
-    }
-    if (insertSlice.length > 0) {
-      draft.txHandle.insertNodes(parentPath, prefix, insertSlice, root);
-    }
-  }
+  if (removeCount > 0) tx.removeNodes(parentPath, prefix, removeCount, root);
+  if (insertSlice.length) tx.insertNodes(parentPath, prefix, insertSlice, root);
 };
 
 export const valueGet = (tx: Transaction) => getValue(getTxDraft(tx));
@@ -285,18 +249,15 @@ export const valueReplace = (
   const standalone = draft.recordedSteps.length === 0;
   draft.valueReplaced = true;
   const doc = Array.isArray(next) ? null : (next as DocumentValue);
-  draft.replacing = !!doc && !!draft.params.ids;
+  draft.replacing = Boolean(doc && draft.params.ids);
   const nextDoc = doc && draft.params.ids ? draft.params.ids.fill(doc) : doc;
-  const nextChildren = nextDoc
-    ? nextDoc.children
-    : (next as readonly Descendant[]);
   const prevChunks = getDocMainChunks(draft.curValue);
   diffChildList(
     draft,
     [],
     (i) => chunkedGet(prevChunks, i),
     prevChunks.length,
-    nextChildren,
+    nextDoc ? nextDoc.children : (next as readonly Descendant[]),
     undefined,
     false
   );
@@ -304,35 +265,30 @@ export const valueReplace = (
     if (standalone) draft.replacementEnd = draft.recordedSteps.length;
     return;
   }
-
-  for (const rName of Object.keys(nextDoc.roots ?? {})) {
-    assertSafeObjectKey(rName, 'root name');
-  }
   const prevRoots = draft.curValue.roots ?? {};
   const nextRoots = nextDoc.roots ?? {};
+  for (const rName of Object.keys(nextRoots)) {
+    assertSafeObjectKey(rName, 'root name');
+  }
   for (const rName of Object.keys(prevRoots)) {
     if (!Object.hasOwn(nextRoots, rName)) deleteRoot(draft, rName);
   }
-  for (const rName of Object.keys(nextRoots)) {
-    const nextRootNodes = Object.hasOwn(nextRoots, rName)
-      ? nextRoots[rName]
-      : undefined;
+  for (const [rName, nextRootNodes] of Object.entries(nextRoots)) {
     if (nextRootNodes === undefined) continue;
     if (!Object.hasOwn(prevRoots, rName)) {
       createRoot(draft, rName, nextRootNodes);
-      continue;
+    } else if (prevRoots[rName] !== nextRootNodes) {
+      const prevRootNodes = prevRoots[rName];
+      diffChildList(
+        draft,
+        [],
+        (i) => prevRootNodes[i],
+        prevRootNodes.length,
+        nextRootNodes,
+        rName,
+        true
+      );
     }
-    const prevRootNodes = prevRoots[rName];
-    if (prevRootNodes === nextRootNodes) continue;
-    diffChildList(
-      draft,
-      [],
-      (i) => prevRootNodes[i],
-      prevRootNodes.length,
-      nextRootNodes,
-      rName,
-      true
-    );
   }
   const prevRecs = draft.curValue.records ?? {};
   const nextRecs = nextDoc.records ?? {};
@@ -363,24 +319,12 @@ export const valueReplace = (
   draft.replacing = false;
   draft.params.ids?.replace(draft.curValue);
   const rawMeta = (nextDoc as { metadata?: unknown }).metadata;
-  const metaPatch: Record<string, unknown> = {};
-  diffRecordMaps(
-    draft.curValue.meta ?? EMPTY_META,
-    {
-      ...(isObj(rawMeta) ? rawMeta : {}),
-      ...(nextDoc.meta && typeof nextDoc.meta === 'object' ? nextDoc.meta : {}),
-    },
-    (k) => {
-      metaPatch[k] = undefined;
-    },
-    (k, v) => {
-      metaPatch[k] = v;
-    }
-  );
-  if (Object.keys(metaPatch).length > 0) setMeta(draft, metaPatch);
-  const { selection } = input as {
-    readonly selection?: Selection | null;
-  };
+  const metaPatch = collectPatch(draft.curValue.meta ?? EMPTY_META, {
+    ...(isObj(rawMeta) ? rawMeta : {}),
+    ...(isObj(nextDoc.meta) ? nextDoc.meta : {}),
+  });
+  if (metaPatch) setMeta(draft, metaPatch);
+  const { selection } = input as { readonly selection?: Selection | null };
   if (selection !== undefined) tx.setSelection(selection);
   if (standalone) draft.replacementEnd = draft.recordedSteps.length;
 };

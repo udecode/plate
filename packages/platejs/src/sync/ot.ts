@@ -40,6 +40,47 @@ const primitiveArraysEqual = (
 ): boolean =>
   a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
 
+/** Peritext mark boundary behavior: expanding styles inherit on trailing inserts, bounded marks stay outside. */
+export type PeritextMarkBoundary = 'bounded' | 'expanding';
+
+const BOUNDED_MARK_KEYS = new Set([
+  'a',
+  'authored',
+  'citation',
+  'comment',
+  'footnote',
+  'kbd',
+  'link',
+  'suggestion',
+]);
+
+/** Classifies a mark key under Peritext semantics (expanding -> before(end+1), bounded -> after(end)). */
+export function classifyPeritextMarkBoundary(
+  key: string,
+  affinityMode?: string
+): PeritextMarkBoundary {
+  if (affinityMode === 'hard' || affinityMode === 'outward') return 'bounded';
+  if (affinityMode === 'directional') return 'expanding';
+  if (
+    BOUNDED_MARK_KEYS.has(key) ||
+    key.startsWith('comment_') ||
+    key.startsWith('suggestion_')
+  ) {
+    return 'bounded';
+  }
+  return 'expanding';
+}
+
+/** Returns Peritext end-edge attachment side: 'before' for expanding styles, 'after' for bounded marks. */
+export function peritextEndAttachment(
+  key: string,
+  affinityMode?: string
+): 'after' | 'before' {
+  return classifyPeritextMarkBoundary(key, affinityMode) === 'bounded'
+    ? 'after'
+    : 'before';
+}
+
 function isAuthoredMarkEntry(
   value: unknown
 ): value is Readonly<Record<string, unknown>> {

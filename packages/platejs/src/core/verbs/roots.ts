@@ -1,282 +1,300 @@
 import {
-  assertSafeObjectKey,
+  assertSafeObjectKey as assertKey,
   cloneValue,
-  isSafeObjectKey,
+  isSafeObjectKey as safeKey,
   pathCompare,
   pathIsAncestor,
 } from '../clone';
-import { isString, isFunction, asObject } from '../plugin-utils';
+import type { Editor } from '../editor-types';
+import { asObject, isFunction, isString } from '../plugin-utils';
 import { resolveSelectionRoot, trySelectionRoot } from '../selection-root';
-import { normalizeRoot } from '../step-validate';
-import { getTxDraft } from '../tx';
+import { normalizeRoot as normR } from '../step-validate';
+import { getTxDraft as draftOf } from '../tx';
 import {
   assertOpen,
-  getNode,
-  setNodeProps,
   createRoot,
   deleteRoot,
+  getNode,
+  setNodeProps,
 } from '../tx-operations';
 import type { Transaction, TxDraft } from '../tx-types';
-import { readRootSafe, visitAllRootRefs } from '../tx-utils';
+import { readRootSafe as readR, visitAllRootRefs } from '../tx-utils';
 import {
   type Descendant,
   type DocumentValue,
+  type NodeKey,
   type Path,
   type Point,
   isElementNode,
+  isTextNode,
 } from '../types';
 import { resolveLocationPath } from './nodes';
 import { setSelection } from './selection';
 import { copyWithRoots } from './slice';
 import { diffChildList } from './value';
 
-export const applyCopyPropertyPolicies = (
-  draft: TxDraft,
+export interface ChildRootOwner {
+  readonly childRoot: string;
+  readonly ownerPath: Path;
+  readonly ownerRoot: string;
+  readonly slot?: string;
+}
+
+const pick = (r: Record<string, unknown>, k: string) => {
+  const v = asObject(r.value);
+  return (
+    r[k] ??
+    asObject(r.lifecycle)?.[k] ??
+    v?.[k] ??
+    asObject(v?.opts)?.[k] ??
+    asObject(r.opts)?.[k]
+  );
+};
+
+export function applyCopyPropertyPolicies(
+  d: TxDraft,
   list: readonly Descendant[]
-): Descendant[] =>
-  list.map((node) => {
+): Descendant[] {
+  return list.map((node) => {
     if (!isElementNode(node)) return node;
     const copy = { ...node };
-    const def = draft.activeSchema.element(node.type) as
-      | import('../schema').NodeSchema
+    const elDef = d.activeSchema.element(node.type) as
+      | { properties?: Record<string, unknown> }
       | undefined;
-    if (def?.properties) {
-      for (const [key, raw] of Object.entries(def.properties)) {
-        const rec = asObject(raw);
-        if (!rec || !isSafeObjectKey(key)) continue;
-        const lifecycle = asObject(rec.lifecycle);
-        const val = asObject(rec.value);
-        const valOpts = asObject(val?.opts);
-        const recOpts = asObject(rec.opts);
-        const copyMode =
-          rec.copy ??
-          lifecycle?.copy ??
-          val?.copy ??
-          valOpts?.copy ??
-          recOpts?.copy;
-        if (copyMode !== 'drop') continue;
-        const gen = isFunction(rec.generate)
-          ? rec.generate
-          : isFunction(val?.generate)
-            ? val.generate
-            : isFunction(valOpts?.generate)
-              ? valOpts.generate
-              : isFunction(recOpts?.generate)
-                ? recOpts.generate
-                : undefined;
-        if (gen) copy[key] = gen();
-        else delete copy[key];
-      }
-    }
-    for (const key of Object.keys(node)) {
-      if (
-        key === 'type' ||
-        key === 'children' ||
-        (def?.properties && Object.hasOwn(def.properties, key))
-      ) {
-        continue;
-      }
-      if (
-        draft.activeSchema.property({
-          key,
-          type: node.type,
+    const props = elDef?.properties;
+    const allKeys = new Set([
+      ...Object.keys(props ?? {}),
+      ...Object.keys(node),
+    ]);
+    for (const k of allKeys) {
+      if (k === 'type' || k === 'children') continue;
+      if (props && Object.hasOwn(props, k)) {
+        const rec = asObject(props[k]);
+        if (!rec || !safeKey(k) || pick(rec, 'copy') !== 'drop') continue;
+        const gen = pick(rec, 'generate');
+        if (isFunction(gen)) copy[k] = gen();
+        else delete copy[k];
+      } else {
+        const p = d.activeSchema.property({
+          key: k,
           placement: 'element',
-        })?.lifecycle?.copy === 'drop'
-      ) {
-        delete copy[key];
+          type: node.type,
+        });
+        if (p?.lifecycle?.copy === 'drop') delete copy[k];
       }
     }
-    copy.children = applyCopyPropertyPolicies(draft, node.children);
+    copy.children = applyCopyPropertyPolicies(d, node.children);
     return copy;
   });
+}
 
 export const rootsCreate = (
   tx: Transaction,
   name: string,
-  children?: readonly Descendant[]
-) => createRoot(getTxDraft(tx), name, children);
-
+  kids?: readonly Descendant[]
+) => createRoot(draftOf(tx), name, kids);
 export const rootsDelete = (tx: Transaction, name: string) =>
-  deleteRoot(getTxDraft(tx), name);
+  deleteRoot(draftOf(tx), name);
 
-export const rootsFork = (
+export function rootsFork(
   tx: Transaction,
   newRoot: string,
-  options: Readonly<{
-    readonly at: Path | Descendant | import('../types').NodeKey | string;
-    readonly root?: string;
-    readonly slot: string;
+  o: Readonly<{
+    at: Path | Descendant | NodeKey | string;
+    root?: string;
+    slot: string;
   }>
-) => {
-  const draft = getTxDraft(tx);
-  assertOpen(draft);
-  assertSafeObjectKey(newRoot, 'root name');
-  if (
-    newRoot === 'main' ||
-    readRootSafe(draft.curValue.roots, newRoot) !== undefined
-  ) {
+) {
+  const d = draftOf(tx);
+  assertOpen(d);
+  assertKey(newRoot, 'root name');
+  if (newRoot === 'main' || readR(d.curValue.roots, newRoot) !== undefined) {
     throw new Error(`Root "${newRoot}" exists`);
   }
-
-  const loc = resolveLocationPath(
-    draft,
-    options.at,
-    normalizeRoot(options.root)
-  );
-  const ownerPath = loc?.path;
-  const ownerRoot = loc?.root;
-  const ownerNode = ownerPath ? getNode(draft, ownerPath, ownerRoot) : null;
-  if (!ownerPath || !isElementNode(ownerNode)) {
-    throw new Error(`Invalid target for root slot "${options.slot}"`);
+  const loc = resolveLocationPath(d, o.at, normR(o.root));
+  const oNode = loc ? getNode(d, loc.path, loc.root) : null;
+  if (!loc || !isElementNode(oNode)) {
+    throw new Error(`Invalid target for root slot "${o.slot}"`);
   }
-
-  const existingChildRoots =
-    ownerNode.childRoots && typeof ownerNode.childRoots === 'object'
-      ? (ownerNode.childRoots as Readonly<Record<string, string>>)
-      : undefined;
-  const oldRoot =
-    existingChildRoots && Object.hasOwn(existingChildRoots, options.slot)
-      ? existingChildRoots[options.slot]
-      : undefined;
-  if (!isString(oldRoot) || !isSafeObjectKey(oldRoot)) {
-    throw new Error(`No root in slot "${options.slot}"`);
+  const cr = asObject(oNode.childRoots) as Record<string, string> | undefined;
+  const oldR = cr && Object.hasOwn(cr, o.slot) ? cr[o.slot] : undefined;
+  if (!isString(oldR) || !safeKey(oldR)) {
+    throw new Error(`No root in slot "${o.slot}"`);
   }
-
-  const sourceChildren = readRootSafe(draft.curValue.roots, oldRoot);
-  if (sourceChildren === undefined) {
-    throw new Error(`Missing root "${oldRoot}"`);
-  }
-
-  let seenOwner = false;
-  const hasOtherHolder = visitAllRootRefs(
-    draft.curValue.children,
-    draft.curValue.roots,
-    (ref, node, slot, owner) => {
-      if (ref !== oldRoot) return false;
-      if (
-        seenOwner ||
-        node !== ownerNode ||
-        slot !== options.slot ||
-        owner !== ownerRoot
-      ) {
-        return true;
-      }
-      seenOwner = true;
+  const src = readR(d.curValue.roots, oldR);
+  if (src === undefined) throw new Error(`Missing root "${oldR}"`);
+  let seen = false;
+  const shared = visitAllRootRefs(
+    d.curValue.children,
+    d.curValue.roots,
+    (ref, n, s, or) => {
+      if (ref !== oldR) return false;
+      if (seen || n !== oNode || s !== o.slot || or !== loc.root) return true;
+      seen = true;
       return false;
     }
   );
-  const rootRemap = new Map<string, string>([[oldRoot, newRoot]]);
-  const prevSel = draft.curSel;
-  const forkedContent = hasOtherHolder
-    ? copyWithRoots(draft, sourceChildren, rootRemap)
-    : cloneValue(sourceChildren as Descendant[]);
-  createRoot(draft, newRoot, forkedContent);
-
-  setNodeProps(
-    draft,
-    ownerPath,
-    {
-      childRoots: {
-        ...existingChildRoots,
-        [options.slot]: newRoot,
-      },
-    },
-    ownerRoot
-  );
-
-  if (!hasOtherHolder) {
-    deleteRoot(draft, oldRoot);
-  }
-
-  const focusedCopy = (
-    draft.params.editor as
-      | {
-          readonly __focusedContentRootCopy?: {
-            readonly ownerPath?: readonly number[];
-            readonly ownerRoot?: string;
-            readonly slot?: string;
-          } | null;
-        }
+  const remap = new Map([[oldR, newRoot]]);
+  const prev = d.curSel;
+  const kids = shared
+    ? copyWithRoots(d, src, remap)
+    : cloneValue(src as Descendant[]);
+  createRoot(d, newRoot, kids);
+  const nextCr = { ...cr, [o.slot]: newRoot };
+  setNodeProps(d, loc.path, { childRoots: nextCr }, loc.root);
+  if (!shared) deleteRoot(d, oldR);
+  const fc = (
+    d.params.editor as
+      | { __focusedContentRootCopy?: Partial<ChildRootOwner> | null }
       | undefined
   )?.__focusedContentRootCopy;
-  if (hasOtherHolder && focusedCopy) {
-    const copyRoot = normalizeRoot(focusedCopy.ownerRoot);
-    const path = focusedCopy.ownerPath;
-    const matches =
-      copyRoot === ownerRoot &&
-      Array.isArray(path) &&
-      (pathIsAncestor(ownerPath, path) ||
-        (pathCompare(path, ownerPath) === 0 &&
-          (focusedCopy.slot === undefined ||
-            focusedCopy.slot === options.slot)));
-    if (!matches && !(copyRoot !== undefined && rootRemap.has(copyRoot))) {
+  if (shared && fc) {
+    const cR = normR(fc.ownerRoot);
+    const p = fc.ownerPath;
+    const sameSlot = !fc.slot || fc.slot === o.slot;
+    const sameP =
+      Array.isArray(p) &&
+      (pathIsAncestor(loc.path, p) || (!pathCompare(p, loc.path) && sameSlot));
+    if (!(cR === loc.root && sameP) && !(cR !== undefined && remap.has(cR))) {
       return;
     }
   }
-  if (!prevSel || prevSel.kind === 'record') return;
-  const multi = prevSel.kind === 'multi-range';
-  const selRoot = normalizeRoot(
-    prevSel.root ??
-      (multi
-        ? trySelectionRoot(prevSel.ranges[0])
-        : prevSel.kind === 'text'
-          ? trySelectionRoot(prevSel)
-          : undefined)
-  );
-  const root = selRoot && rootRemap.get(selRoot);
+  if (!prev || prev.kind === 'record') return;
+  const multi = prev.kind === 'multi-range';
+  const r0 = multi
+    ? trySelectionRoot(prev.ranges[0])
+    : prev.kind === 'text'
+      ? trySelectionRoot(prev)
+      : undefined;
+  const selR = normR(prev.root ?? r0);
+  const root = selR && remap.get(selR);
   if (!root) return;
-  const remap = (range: { anchor: Point; focus: Point }) => ({
-    anchor: { ...range.anchor, root },
-    focus: { ...range.focus, root },
+  const rm = (r: { anchor: Point; focus: Point }) => ({
+    anchor: { ...r.anchor, root },
+    focus: { ...r.focus, root },
   });
   if (multi) {
     try {
-      if (
-        prevSel.ranges.some(
-          (r) =>
-            normalizeRoot(resolveSelectionRoot(r) ?? prevSel.root) !== selRoot
-        )
-      ) {
-        return;
-      }
+      const ok = !prev.ranges.some(
+        (r) => normR(resolveSelectionRoot(r) ?? prev.root) !== selR
+      );
+      if (ok) setSelection(d, { ...prev, ranges: prev.ranges.map(rm), root });
     } catch {
-      return;
+      // ignore mixed-root multi-range
     }
-    setSelection(draft, {
-      ...prevSel,
-      ranges: prevSel.ranges.map(remap),
-      root,
-    });
-  } else if (prevSel.kind === 'text') {
-    setSelection(draft, { ...prevSel, ...remap(prevSel), root });
-  } else if (prevSel.kind === 'node' || prevSel.kind === 'grid') {
-    setSelection(draft, { ...prevSel, root });
+  } else if (prev.kind === 'text') {
+    setSelection(d, { ...prev, ...rm(prev), root });
+  } else if (prev.kind === 'node' || prev.kind === 'grid') {
+    setSelection(d, { ...prev, root });
   }
-};
+}
 
 export const rootsReplace = (
   tx: Transaction,
   name: string,
-  children: DocumentValue | readonly Descendant[]
+  kids: DocumentValue | readonly Descendant[]
 ) => {
-  const draft = getTxDraft(tx);
-  const nextKids = Array.isArray(children)
-    ? children
-    : (children as DocumentValue).children;
-  const existing = readRootSafe(draft.curValue.roots, name);
-  if (existing !== undefined) {
-    if (existing !== nextKids) {
-      diffChildList(
-        draft,
-        [],
-        (i) => existing[i],
-        existing.length,
-        nextKids,
-        name,
-        true
-      );
-    }
-    return;
+  const d = draftOf(tx);
+  const next = Array.isArray(kids) ? kids : (kids as DocumentValue).children;
+  const cur = readR(d.curValue.roots, name);
+  if (cur === undefined) tx.createRoot(name, next);
+  else if (cur !== next) {
+    diffChildList(d, [], (i) => cur[i], cur.length, next, name, true);
   }
-  tx.createRoot(name, nextKids);
 };
+
+function scanRefs(
+  n: Descendant | null | undefined,
+  tgt?: string
+): string | null {
+  if (!n || !isElementNode(n)) return null;
+  const rec = n as Record<string, unknown>;
+  for (const f of ['childRoots', 'contentRoots'] as const) {
+    for (const [slot, val] of Object.entries(asObject(rec[f]) ?? {})) {
+      if (tgt !== undefined) {
+        if (val === tgt) return slot;
+      } else if (typeof val === 'string' && val.length) return val;
+    }
+  }
+  if (tgt !== undefined) return rec.childRoot === tgt ? 'default' : null;
+  return typeof rec.childRoot === 'string' && rec.childRoot.length
+    ? rec.childRoot
+    : null;
+}
+
+export const elementReferencesChildRoot = (
+  n: Descendant | null | undefined,
+  t: string
+) => scanRefs(n, t);
+export const getFirstChildRootOfElement = (n: Descendant) => scanRefs(n);
+
+function leafEdge(
+  ns: readonly Descendant[],
+  end: boolean,
+  pre: Path = []
+): Point | null {
+  const s = end ? -1 : 1;
+  for (let i = end ? ns.length - 1 : 0; end ? i >= 0 : i < ns.length; i += s) {
+    const n = ns[i];
+    const p = [...pre, i];
+    if (isTextNode(n)) return { offset: end ? n.text.length : 0, path: p };
+    const hit = isElementNode(n) ? leafEdge(n.children, end, p) : null;
+    if (hit) return hit;
+  }
+  return null;
+}
+
+export const getRootBoundaryPointInEditor = (
+  e: Editor,
+  k: string,
+  edge: 'end' | 'start'
+) => leafEdge(e.read.children(k === 'main' ? undefined : k), edge === 'end');
+
+export const getBlockBoundaryPointInEditor = (
+  e: Editor,
+  i: number,
+  r: string | undefined,
+  edge: 'end' | 'start'
+) => {
+  const b = e.read.blockAt(i, r);
+  if (!b) return null;
+  const end = edge === 'end';
+  return isElementNode(b)
+    ? leafEdge(b.children, end, [i])
+    : { offset: end ? b.text.length : 0, path: [i] };
+};
+
+export function findChildRootOwner(
+  e: Editor,
+  ck: string
+): ChildRootOwner | null {
+  const val = e.read.value();
+  const scan = (
+    ns: readonly Descendant[],
+    ownerRoot: string,
+    pre: Path
+  ): ChildRootOwner | null => {
+    for (let i = 0; i < ns.length; i += 1) {
+      const n = ns[i];
+      if (!isElementNode(n)) continue;
+      const p = [...pre, i];
+      const slot = scanRefs(n, ck);
+      if (slot !== null) {
+        return { childRoot: ck, ownerPath: p, ownerRoot, slot };
+      }
+      const hit = scan(n.children, ownerRoot, p);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const roots: Array<readonly [string, unknown]> = [
+    ['main', val.children],
+    ...Object.entries(val.roots ?? {}),
+  ];
+  for (const [rk, ns] of roots) {
+    if (rk === ck || !Array.isArray(ns)) continue;
+    const hit = scan(ns, rk, []);
+    if (hit) return hit;
+  }
+  return null;
+}

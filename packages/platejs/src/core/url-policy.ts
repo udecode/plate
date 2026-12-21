@@ -27,16 +27,20 @@ const RASTER_DATA_URL =
   /^data:image\/(?:avif|bmp|gif|ico|jpe?g|png|webp|x-icon);base64,[a-z\d+/]+={0,2}$/iu;
 
 // Script-capable destinations a reader must never open, whatever the app allows.
-const NAVIGATION_FLOOR = new Set([
-  'blob',
-  'data',
-  'filesystem',
-  'javascript',
-  'jscript',
-  'livescript',
-  'vbscript',
-]);
-const WEB_SCHEMES = new Set(['http', 'https']);
+const NAVIGATION_FLOOR =
+  /*#__PURE__*/
+  new Set([
+    'blob',
+    'data',
+    'filesystem',
+    'javascript',
+    'jscript',
+    'livescript',
+    'vbscript',
+  ]);
+const WEB_SCHEMES =
+  /*#__PURE__*/
+  new Set(['http', 'https']);
 const BARE_AUTOLINK_LITERAL_RE = /^https?:\/\/[^\s<>\\]+$/i;
 const SCRIPT_SCHEME = /^(?:javascript|jscript|livescript|vbscript):/iu;
 const DANGEROUS_DATA_SCHEME = /^data:/iu;

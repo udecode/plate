@@ -10,8 +10,12 @@ type InkValidator = (
 ) => boolean;
 
 // The sync server only loads the Ink codec when its editor installs Ink.
-export const inkValidators = new WeakMap<CompiledSchema, InkValidator>();
-const digitizations = new WeakMap<object, { id: string; value: unknown }>();
+export const inkValidators =
+  /*#__PURE__*/
+  new WeakMap<CompiledSchema, InkValidator>();
+const digitizations =
+  /*#__PURE__*/
+  new WeakMap<object, { id: string; value: unknown }>();
 
 export function recordInkDigitization(doc: DocumentValue, id: string) {
   const value = doc.records?.['ink-digitized']?.[id];

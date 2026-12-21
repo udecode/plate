@@ -3,15 +3,16 @@ import type {
   Descendant,
   Editor,
   ElementNode,
+  Path,
   Point,
   Selection,
+  TextSelection,
   Transaction,
 } from '../../core';
 import { compileIntents, type Binding } from '../intents';
 import type { toDOMPoint } from '../reconciler';
 import type { InputStage } from '../stages';
 import type { MountedBlockSlotView } from '../types';
-import type { objectArrow } from './arrows';
 import type { InputHandlers, RichDragDropCtx } from './handler-types';
 import type { InputPointerDragContext } from './pointer-types';
 import type { TableHandlers } from './table-types';
@@ -64,6 +65,21 @@ export type FileDropContext = Pick<
   | 'findEnclosingBlockEl'
 >;
 
+export interface ObjectArrowContext {
+  readonly doc: Document;
+  readonly editable: HTMLElement;
+  readonly editor: Editor;
+  readonly getBlock: (index: number) => Descendant | null;
+  readonly isSetRoot: () => boolean;
+  readonly readNode: (path: Path) => Descendant | null | undefined;
+  readonly root?: string;
+  readonly slotView: MountedBlockSlotView;
+  readonly syncSelectionToDOM: (
+    track?: undefined,
+    forceResetRanges?: boolean
+  ) => void;
+}
+
 type Handlers = Pick<
   InputHandlers,
   | 'getUploadSubmitFn'
@@ -108,7 +124,13 @@ type Handlers = Pick<
     coords: { clientX: number; clientY: number; target?: EventTarget | null },
     files: FileList
   ) => boolean;
-  readonly objectArrow: typeof objectArrow;
+  readonly objectArrow: (
+    ctx: ObjectArrowContext,
+    event: KeyboardEvent,
+    current: Selection | null,
+    sel: TextSelection | null,
+    blockPath: (path: Path) => Path
+  ) => boolean;
 };
 
 type Registration<T, K extends string> = {

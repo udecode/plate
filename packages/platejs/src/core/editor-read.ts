@@ -1,5 +1,6 @@
 import {
   cloneValue,
+  comparePoints,
   getNodeAt,
   isSafeObjectKey,
   pathCompare,
@@ -10,7 +11,6 @@ import {
   EDITOR_INTERNALS,
   type EditorSurfaceRuntime,
   findElement,
-  findRootOwner,
 } from './commit-pipeline';
 import { getEditorHistoryCoordinator } from './editor';
 import type {
@@ -28,37 +28,47 @@ import {
 import { createNodeLookup } from './node-index';
 import {
   collectBlocks,
-  collectNodeText,
-  rangeText,
   extractFilterNodeTypes,
   findAncestor,
   queryBounds,
+  readTextString,
 } from './node-query';
 import {
-  isNumber,
-  isString,
-  isFunction,
   asObject,
-  isObj,
   getOrInit,
+  isFunction,
+  isNumber,
+  isObj,
+  isString,
 } from './plugin-utils';
 import { countWork } from './ports';
+import { graphemeStep } from './render-values';
 import { extractSlice } from './schema';
 import {
   gridPaths,
   rectanglePaths,
   selectedCells,
+  TABLE_BOUNDARY_TYPES,
   validPaths,
 } from './selected-cells';
 import { explicitRootOf, trySelectionRoot } from './selection-root';
 import { mapPath } from './step-mapping';
 import type { ContentSlice } from './tree-api';
 import {
+  clampLeafOffset,
   commonPathLength,
-  findInListDir,
+  findAdjacentNode,
   isPointLike,
+  isRangeLike,
   orderRangePoints,
 } from './tx-delete';
+import { isSetRootInDoc } from './tx-operations';
+import {
+  dedupeNodeSelectionPaths,
+  optRoot,
+  parentAndIndex,
+  visitAllRootRefs,
+} from './tx-utils';
 import type {
   Descendant,
   ElementNode,
@@ -71,17 +81,9 @@ import type {
   TextNode,
 } from './types';
 import { isElementNode, isTextNode } from './types';
-
-function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
-  const cmp = pathCompare(a.path, b.path);
-  return cmp !== 0
-    ? cmp
-    : a.offset < b.offset
-      ? -1
-      : a.offset > b.offset
-        ? 1
-        : 0;
-}
+import { findFirstRangeLeaf } from './verbs/marks';
+import { walkNodeEntries } from './verbs/nodes';
+import { resolveRangeShared } from './verbs/ranges';
 
 type PointWithRoot = Point & { readonly root?: string };
 type RangeLike = {
@@ -89,28 +91,90 @@ type RangeLike = {
   readonly focus: PointWithRoot;
   readonly root?: string;
 };
-
+type ReadLocation = Path | Point | RangeLike | Descendant | NodeKey | string;
 interface PointStepOptions {
   readonly distance?: number;
   readonly root?: string;
   readonly unit?: 'block' | 'character' | 'line' | 'offset' | 'word';
   readonly voids?: boolean;
 }
+type BlockQueryOpts = {
+  readonly at?: any;
+  readonly coverage?: string;
+  readonly match?: (node: ElementNode, path: Path) => boolean;
+  readonly mode?: 'all' | 'highest' | 'lowest';
+  readonly root?: string;
+  readonly type?: unknown;
+};
 
-const isRangeLike = (value: unknown): value is RangeLike =>
-  Boolean(
-    value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    isPointLike((value as { readonly anchor?: unknown }).anchor) &&
-    isPointLike((value as { readonly focus?: unknown }).focus)
-  );
+const NON_COLUMN_WRAPPABLE =
+  /*#__PURE__*/
+  (() =>
+    new Set(
+      'column columnGroup detailsSummary summary tableCell tableHeaderCell tableRow table_cell table_row td th tr'.split(
+        ' '
+      )
+    ))();
 
-function locationRoot(target: unknown) {
-  if (isPointLike(target)) return target.root;
-  if (isRangeLike(target)) return target.root ?? trySelectionRoot(target);
-  return undefined;
+const locationRoot = (t: unknown) =>
+  isPointLike(t)
+    ? t.root
+    : isRangeLike(t)
+      ? (t.root ?? trySelectionRoot(t))
+      : undefined;
+
+const normRoot = (r: unknown): string | undefined =>
+  isString(r) && r && r !== 'main' ? r : undefined;
+
+export function historyQueryMethods(rt: EditorSurfaceRuntime) {
+  const src = () =>
+    getEditorHistoryCoordinator(rt.getEditor()) ?? rt.getHistoryPort();
+  const can = (m: 'canRedo' | 'canUndo') => () =>
+    !rt.isWriteBlocked() && Boolean(src()?.[m]?.());
+  const canRedo = can('canRedo');
+  const canUndo = can('canUndo');
+  return {
+    canRedo,
+    canUndo,
+    hasRedo: canRedo,
+    hasUndo: canUndo,
+    pending: (): 'redo' | 'undo' | null => src()?.pending?.() ?? null,
+  };
 }
+
+export function collectContributions(
+  editor: ReturnType<EditorSurfaceRuntime['getEditor']>,
+  pointId: string,
+  includeInstance = false
+) {
+  const seen = new Set<(...args: any[]) => unknown>();
+  const scan = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      const fn =
+        includeInstance && isFunction(item)
+          ? item
+          : isObj(item) &&
+              (isObj(item.point) || isFunction(item.point)) &&
+              (item.point as { readonly id?: unknown }).id === pointId &&
+              isFunction(item.value)
+            ? item.value
+            : undefined;
+      if (fn) seen.add(fn as (...args: any[]) => unknown);
+    }
+  };
+  for (const { handle } of editor.kit.pluginsOrdered) {
+    scan(handle.spec.contributions);
+    if (includeInstance) scan(editor.plugin(handle).contributions);
+  }
+  return [...seen];
+}
+
+export const isSetContentRoot = (
+  rt: EditorSurfaceRuntime,
+  rootName: string | undefined
+): boolean =>
+  isSetRootInDoc(rt.getEditor().kit.schema, rt.getProjectedRead(), rootName);
 
 // Word movement treats CJK scalars separately and adjacent emoji as one unit.
 // Keep explicit ranges so boundaries do not depend on the host's Unicode version.
@@ -118,75 +182,35 @@ const cjk = String.raw`[\u2E80-\u2FFF\u3007\u3040-\u312F\u31A0-\u31BF\u31F0-\u31
 const combining = String.raw`[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\u302A-\u302F\u3099-\u309A\uFE00-\uFE0F\uFE20-\uFE2F\u{16FE4}\u{16FF0}-\u{16FF1}\u{E0100}-\u{E01EF}]`;
 const emojiBase = String.raw`[\u00A9\u00AE\u203C\u2049\u2122\u2139\u2194-\u21FF\u2300-\u23FF\u2500-\u27BF\u2B00-\u2BFF\u{1F000}-\u{1FAFF}]`;
 const emojiMark = String.raw`[\u20E3\uFE00-\uFE0F\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]`;
-const keycap = String.raw`[#*0-9]\uFE0F?\u20E3`;
 const separator = String.raw`[\u0000-\u002F\u003A-\u0040\u005B-\u0060\u007B-\u00BF\u00D7\u00F7\u2000-\u20CF\u2100-\u23FF\u2500-\u2BFF\u2E00-\u2E7F\u3000-\u303F\uFE10-\uFE1F\uFE30-\uFE4F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65\uFFF0-\uFFFF]`;
-
 const core = `(?!${cjk}|${emojiBase}|${separator}).`;
-const word = `${core}(?:${combining}|['\u2019]?${core})*`;
-const emoji = `${emojiBase}(?:${emojiMark}|\\u200d${emojiBase})*`;
-const wordUnits = new RegExp(
-  `(?:${keycap}|${emoji})+|${cjk}${combining}*|${word}`,
-  'gu'
-);
+const wordUnits =
+  /*#__PURE__*/
+  (() =>
+    new RegExp(
+      `(?:[#*0-9]\\uFE0F?\\u20E3|${emojiBase}(?:${emojiMark}|\\u200d${emojiBase})*)+|${cjk}${combining}*|${core}(?:${combining}|['\u2019]?${core})*`,
+      'gu'
+    ))();
 
 function wordPositions(text: string, reverse: boolean) {
-  const positions: number[] = reverse ? [] : [0];
-  for (const match of text.matchAll(wordUnits)) {
-    positions.push(reverse ? match.index : match.index + match[0].length);
+  const pos: number[] = reverse ? [] : [0];
+  for (const m of text.matchAll(wordUnits)) {
+    pos.push(reverse ? m.index : m.index + m[0].length);
   }
-  // Separators travel with the following unit in the direction of movement.
   if (reverse) {
-    positions.push(text.length);
-    positions.reverse();
+    pos.push(text.length);
+    pos.reverse();
   }
   const end = reverse ? 0 : text.length;
-  if (positions.at(-1) !== end) positions.push(end);
-  return positions;
+  if (pos.at(-1) !== end) pos.push(end);
+  return pos;
 }
 
-const GRAPHEME_SEGMENTER =
-  typeof Intl !== 'undefined' && isFunction(Intl.Segmenter)
-    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-    : null;
-
-const stepCharacterOffset = (
-  text: string,
-  offset: number,
-  reverse: boolean
-): number => {
-  if (reverse) {
-    if (offset <= 0) return 0;
-    if (GRAPHEME_SEGMENTER) {
-      let prev = 0;
-      for (const seg of GRAPHEME_SEGMENTER.segment(text.slice(0, offset))) {
-        if (seg.index < offset) prev = seg.index;
-      }
-      return prev;
-    }
-    const low = text.charCodeAt(offset - 1);
-    const high = offset >= 2 ? text.charCodeAt(offset - 2) : 0;
-    return low >= 0xdc_00 &&
-      low <= 0xdf_ff &&
-      high >= 0xd8_00 &&
-      high <= 0xdb_ff
-      ? offset - 2
-      : offset - 1;
-  }
-  if (offset >= text.length) return text.length;
-  if (GRAPHEME_SEGMENTER) {
-    const iter = GRAPHEME_SEGMENTER.segment(text.slice(offset))[
-      Symbol.iterator
-    ]();
-    const first = iter.next();
-    if (!first.done) {
-      return Math.min(text.length, offset + first.value.segment.length);
-    }
-  }
-  const cp = text.codePointAt(offset);
-  return Math.min(
-    text.length,
-    offset + (cp !== undefined && cp > 0xff_ff ? 2 : 1)
-  );
+const stepCharOffset = (text: string, offset: number, reverse: boolean) => {
+  const delta = graphemeStep(text, offset, !reverse);
+  return reverse
+    ? Math.max(0, offset - delta)
+    : Math.min(text.length, offset + delta);
 };
 
 export function getOrderedSelectionEndpointsFromView(view: ReadView): {
@@ -195,22 +219,16 @@ export function getOrderedSelectionEndpointsFromView(view: ReadView): {
   readonly start: Point;
 } | null {
   const sel = view.selection;
-  if (!sel || sel.kind !== 'text') return null;
-  const anchorFirst = comparePoints(sel.anchor, sel.focus) <= 0;
-  return {
-    end: anchorFirst ? sel.focus : sel.anchor,
-    root: sel.root,
-    start: anchorFirst ? sel.anchor : sel.focus,
-  };
+  if (sel?.kind !== 'text') return null;
+  const [start, end] = orderRangePoints(sel.anchor, sel.focus);
+  return { end, root: sel.root, start };
 }
 
 function searchRoots<T>(
   rt: EditorSurfaceRuntime,
   lookup: (root: string) => T | null
 ): T | null {
-  const { roots } = rt.getProjectedRead();
-  for (const root of Object.keys(roots)) {
-    if (!Object.hasOwn(roots, root)) continue;
+  for (const root of Object.keys(rt.getProjectedRead().roots)) {
     const hit = lookup(root);
     if (hit !== null) return hit;
   }
@@ -219,72 +237,43 @@ function searchRoots<T>(
 
 const noopUndef = () => undefined;
 
-const hasAuthoredDeleteMark = (node: Descendant): boolean => {
+const hasAuthoredDeleteMark = (node: Descendant) => {
   const raw = (node as Record<string, unknown>).authored;
-  if (!raw) return false;
-  const entries = Array.isArray(raw) ? raw : [raw];
-  for (const item of entries) {
-    if (
-      item &&
-      typeof item === 'object' &&
-      (item as Record<string, unknown>).kind === 'delete'
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return Boolean(
+    raw &&
+    (Array.isArray(raw) ? raw : [raw]).some(
+      (item) => isObj(item) && item.kind === 'delete'
+    )
+  );
 };
 
-interface IndexCacheEntry {
-  readonly projectedView: ReadView | undefined;
-  readonly readEpoch: number;
-  readonly value: unknown;
-  readonly version: number;
-}
-
-interface IndexArgCache {
-  readonly objects: WeakMap<object, IndexCacheEntry>;
-  readonly primitives: Map<unknown, IndexCacheEntry>;
-}
+type IndexCacheEntry = readonly [number, number, ReadView | undefined, unknown];
+type IndexArgCache = readonly [
+  WeakMap<object, IndexCacheEntry>,
+  Map<unknown, IndexCacheEntry>,
+];
 
 function readNodeAccess(rt: EditorSurfaceRuntime, read: EditorRead) {
   const lookup = createNodeLookup(rt, read);
   const { findByKeyOrRef } = lookup;
   return {
-    lookup,
-    get: ((
-      at?: Path | Selection | NodeKey | Descendant | string,
-      opts?: string | Record<string, unknown>
-    ) => {
+    get: ((at?: any, opts?: string | Record<string, unknown>) => {
       const root = isString(opts) ? opts : explicitRootOf(opts);
+      const direct = Array.isArray(at) ? read.node(at, root) : undefined;
       const found = Array.isArray(at)
-        ? (() => {
-            const node = read.node(at, root);
-            return node ? ([node, at] as const) : undefined;
-          })()
+        ? direct
+          ? ([direct, at] as const)
+          : undefined
         : findByKeyOrRef(at, root);
-      if (!found) return undefined;
-      if (opts && typeof opts === 'object') {
-        const targetTypes = extractFilterNodeTypes(opts.type);
-        if (
-          targetTypes &&
-          (!isElementNode(found[0]) || !targetTypes.has(found[0].type))
-        ) {
-          return undefined;
-        }
-        if (
-          isFunction(opts.match) &&
-          !(opts.match as (node: Descendant, path: Path) => boolean)(
-            found[0],
-            found[1]
-          )
-        ) {
-          return undefined;
-        }
-      }
-      return found;
+      if (!found || !isObj(opts)) return found;
+      const types = extractFilterNodeTypes(opts.type);
+      return (types &&
+        (!isElementNode(found[0]) || !types.has(found[0].type))) ||
+        (isFunction(opts.match) && !(opts.match as any)(found[0], found[1]))
+        ? undefined
+        : found;
     }) as ReadNodesHelper['get'],
-
+    lookup,
     path: (at: Path | Descendant | NodeKey | string, root?: string) =>
       Array.isArray(at)
         ? (at as Path)
@@ -306,119 +295,81 @@ export function createEditorRead(
   selectionRoot = rt.scopedRoot
 ): EditorRead {
   const { scopedRoot } = rt;
-
   const read = createKernelRead(rt, selectionRoot);
   const withReadMw = readMiddleware(rt);
-  const { get, path: getPath, lookup } = readNodeAccess(rt, read);
+  const { get, lookup, path: getPath } = readNodeAccess(rt, read);
   const {
-    findByKeyOrRefWithRoot,
-    findByKeyOrRef,
-    getRootNodeLookupIndex,
     ensurePropMap,
+    findByKeyOrRef,
+    findByKeyOrRefWithRoot,
+    getRootNodeLookupIndex,
   } = lookup;
+
   let indexCache: WeakMap<object, Map<object, IndexArgCache>> | undefined;
-  let cachedRawSchema: ReturnType<typeof rt.getEditor>['kit']['schema'] | null =
-    null;
-  let cachedBoundSchema:
-    | ReturnType<typeof rt.getEditor>['kit']['schema']
-    | null = null;
+  type EditorSchema = ReturnType<typeof rt.getEditor>['kit']['schema'];
+  let cachedRawSchema: EditorSchema | null = null;
+  let cachedBoundSchema: EditorSchema | null = null;
   const getSchema = () => {
     const raw = rt.getEditor().kit.schema;
-    if (cachedRawSchema === raw && cachedBoundSchema) {
-      return cachedBoundSchema;
-    }
+    if (cachedRawSchema === raw && cachedBoundSchema) return cachedBoundSchema;
     cachedRawSchema = raw;
-    cachedBoundSchema = {
+    return (cachedBoundSchema = {
       ...raw,
-      canPlace: (
-        nodes: unknown,
-        options?: Record<string, unknown>
-      ): boolean => {
+      canPlace: (nodes: unknown, options?: Record<string, unknown>) => {
         if (
           options &&
           options.parentType === undefined &&
           options.parent === undefined &&
           Array.isArray(options.at) &&
           options.at.length >= 2 &&
-          options.at.every((n) => isNumber(n))
+          options.at.every(isNumber)
         ) {
-          const parentPath = (options.at as Path).slice(0, -1);
-          const sel = read.selection();
-          const rawRoot = isString(options.root)
-            ? options.root
-            : (scopedRoot ?? (sel ? sel.root : undefined));
-          const targetRoot = rawRoot === 'main' ? undefined : rawRoot;
-          const parentNode = read.node(parentPath, targetRoot);
-          if (parentNode && isElementNode(parentNode)) {
+          const parent = read.node(
+            (options.at as Path).slice(0, -1),
+            normRoot(
+              isString(options.root)
+                ? options.root
+                : (scopedRoot ?? read.selection()?.root)
+            )
+          );
+          if (isElementNode(parent)) {
             return raw.canPlace(nodes, {
               ...options,
-              parent: parentNode,
-              parentType: parentNode.type,
+              parent,
+              parentType: parent.type,
             });
           }
         }
         return raw.canPlace(nodes, options);
       },
-    };
-    return cachedBoundSchema;
+    });
   };
+
   const collectNodes = (
     opts?: ReadNodesOptions
   ): Array<readonly [Descendant, Path]> => {
-    const targetTypes = extractFilterNodeTypes(opts?.type);
     const rawAt = opts?.at;
-    let scopePath: Path | null = null;
-    let rangeStart: Path | null = null;
-    let rangeEnd: Path | null = null;
-    let effectiveRoot = opts?.root;
-    if (Array.isArray(rawAt)) {
-      scopePath = rawAt.length > 0 ? (rawAt as Path) : null;
-    } else if (rawAt && typeof rawAt === 'object') {
-      if (effectiveRoot === undefined) effectiveRoot = explicitRootOf(rawAt);
-      const bounds = queryBounds(rawAt);
-      if (bounds) [rangeStart, rangeEnd] = bounds;
-    }
-    const entries: Array<readonly [Descendant, Path]> = [];
-    const visit = (item: Descendant, p: Path, checkRange: boolean) => {
-      countWork('walkedSlots');
-      if (checkRange) countWork('tokenRangeVisits');
-      if (
-        checkRange &&
-        rangeStart !== null &&
-        rangeEnd !== null &&
-        !pathStartsWith(rangeStart, p) &&
-        !pathStartsWith(rangeEnd, p) &&
-        !pathStartsWith(p, rangeEnd) &&
-        (pathCompare(rangeStart, p) > 0 || pathCompare(p, rangeEnd) > 0)
-      ) {
-        return;
-      }
-      const matchesType =
-        !targetTypes || (isElementNode(item) && targetTypes.has(item.type));
-      if (matchesType && (!opts?.match || opts.match(item, p))) {
-        entries.push([item, p]);
-      }
-      if (isElementNode(item)) {
-        for (let i = 0; i < item.children.length; i += 1) {
-          visit(item.children[i], [...p, i], checkRange);
+    const root =
+      opts?.root ?? (!Array.isArray(rawAt) ? explicitRootOf(rawAt) : undefined);
+    const entries = [
+      ...walkNodeEntries(
+        (p) => read.node(p, root),
+        read.blockCount(root),
+        (i) => read.blockAt(i, root) ?? undefined,
+        {
+          bounds:
+            !Array.isArray(rawAt) && isObj(rawAt) ? queryBounds(rawAt) : null,
+          match: opts?.match,
+          onVisit: (checkRange) => {
+            countWork('walkedSlots');
+            if (checkRange) countWork('tokenRangeVisits');
+          },
+          scopePath:
+            Array.isArray(rawAt) && rawAt.length ? (rawAt as Path) : null,
+          types: extractFilterNodeTypes(opts?.type),
         }
-      }
-    };
-    if (scopePath !== null) {
-      const target = read.node(scopePath, effectiveRoot);
-      if (target) visit(target, [...scopePath], false);
-    } else {
-      const total = read.blockCount(effectiveRoot);
-      const from = rangeStart?.length ? Math.max(0, rangeStart[0]) : 0;
-      const to = rangeEnd?.length
-        ? Math.min(total - 1, rangeEnd[0])
-        : total - 1;
-      const ranged = rangeStart !== null && rangeEnd !== null;
-      for (let i = from; i <= to; i += 1) {
-        const blk = read.blockAt(i, effectiveRoot);
-        if (blk) visit(blk, [i], ranged);
-      }
-    }
+      ),
+    ];
     if (opts?.reverse) entries.reverse();
     return entries;
   };
@@ -429,159 +380,121 @@ export function createEditorRead(
     yield* collectNodes(opts);
   };
 
+  const getSel = read.selection;
+  const withTextSel = (opts?: ReadNodesOptions, checkRoot = false) => {
+    const sel = opts?.at === undefined ? getSel() : null;
+    return sel?.kind === 'text' &&
+      (!checkRoot ||
+        opts?.root === undefined ||
+        normRoot(opts.root) === normRoot(sel.root))
+      ? { ...opts, at: sel }
+      : opts;
+  };
+
   const readNodesHelper: ReadNodesHelper = Object.assign(nodesIter, {
     above: (opts?: ReadNodesOptions) => {
-      const targetTypes = extractFilterNodeTypes(opts?.type);
-      const sel = read.selection();
-      const rawAt = opts?.at !== undefined ? opts.at : sel;
-      const isKeyAt = isNumber(rawAt) || isString(rawAt);
-      const resolvedKey = isKeyAt
-        ? findByKeyOrRefWithRoot(rawAt, opts?.root)
-        : undefined;
-      const targetRoot = isKeyAt
-        ? resolvedKey?.root
-        : (opts?.root ?? explicitRootOf(rawAt));
-      let paths: readonly Path[] = [];
-      if (Array.isArray(rawAt)) {
-        paths = [rawAt];
-      } else if (resolvedKey) {
-        paths = [resolvedKey.entry[1]];
-      } else if (rawAt && typeof rawAt === 'object') {
-        if ('anchor' in rawAt && 'focus' in rawAt) {
-          if (
-            Array.isArray(rawAt.anchor?.path) &&
-            Array.isArray(rawAt.focus?.path)
-          ) {
-            paths = [rawAt.anchor.path, rawAt.focus.path];
-          }
-        } else if (
-          'kind' in rawAt &&
-          rawAt.kind === 'node' &&
-          Array.isArray(rawAt.paths)
-        ) {
-          ({ paths } = rawAt);
-        } else if ('path' in rawAt && Array.isArray(rawAt.path)) {
-          paths = [rawAt.path];
-        }
-      }
-      const targetPath = paths[0];
-      if (!targetPath) return undefined;
-      let startLen = targetPath.length;
+      const rawAt = opts?.at !== undefined ? opts.at : getSel();
+      const isKey = isNumber(rawAt) || isString(rawAt);
+      const hit = isKey ? findByKeyOrRefWithRoot(rawAt, opts?.root) : undefined;
+      const paths: readonly Path[] = Array.isArray(rawAt)
+        ? [rawAt]
+        : hit
+          ? [hit.entry[1]]
+          : isRangeLike(rawAt) &&
+              Array.isArray(rawAt.anchor.path) &&
+              Array.isArray(rawAt.focus.path)
+            ? [rawAt.anchor.path, rawAt.focus.path]
+            : isObj(rawAt) &&
+                rawAt.kind === 'node' &&
+                Array.isArray(rawAt.paths)
+              ? (rawAt.paths as readonly Path[])
+              : isObj(rawAt) && Array.isArray(rawAt.path)
+                ? [rawAt.path as Path]
+                : [];
+      const first = paths[0];
+      if (!first) return undefined;
+      let startLen = first.length;
       let allEqual = true;
-      for (let i = 1; i < paths.length; i++) {
-        const shared = commonPathLength(targetPath, paths[i]);
-        if (shared !== targetPath.length || shared !== paths[i].length) {
+      for (let i = 1; i < paths.length; i += 1) {
+        const shared = commonPathLength(first, paths[i]);
+        if (shared !== first.length || shared !== paths[i].length) {
           allEqual = false;
         }
         startLen = Math.min(startLen, shared);
       }
-      if (allEqual) startLen -= 1;
       return findAncestor(
         read.node,
-        targetPath,
-        targetRoot,
-        targetTypes,
+        first,
+        isKey ? hit?.root : (opts?.root ?? explicitRootOf(rawAt)),
+        extractFilterNodeTypes(opts?.type),
         opts?.match,
-        startLen
+        allEqual ? startLen - 1 : startLen
       );
     },
-    block: (opts?: {
-      readonly at?: any;
-      readonly match?: (node: ElementNode, path: Path) => boolean;
-      readonly mode?: 'all' | 'highest' | 'lowest';
-      readonly root?: string;
-    }) => {
-      const sel = read.selection();
+    block: (opts?: BlockQueryOpts) => {
+      const sel = getSel();
       return readNodesHelper.blocks({
         ...(opts?.at === undefined && sel !== null ? { at: sel } : {}),
         mode: opts?.mode ?? 'lowest',
         ...opts,
       })[0];
     },
-    blocks: (opts?: {
-      readonly type?: unknown;
-      readonly coverage?: string;
-      readonly at?: any;
-      readonly match?: (node: ElementNode, path: Path) => boolean;
-      readonly mode?: 'all' | 'highest' | 'lowest';
-      readonly root?: string;
-    }) => {
-      const sel = read.selection();
+    blocks: (opts?: BlockQueryOpts) => {
       const at =
         opts?.at !== undefined
           ? opts.at
           : opts?.mode !== undefined || opts?.coverage !== undefined
-            ? sel
+            ? getSel()
             : undefined;
-      const root =
-        opts?.root ??
-        (at && typeof at === 'object'
-          ? isString(at.root)
-            ? at.root
-            : trySelectionRoot(at)
-          : undefined);
       return collectBlocks({
         at,
         getNode: read.node,
         getRootChildren: read.children,
         match: opts?.match,
         mode: opts?.mode,
-        root,
+        root:
+          opts?.root ??
+          (isObj(at)
+            ? (explicitRootOf(at) ?? trySelectionRoot(at as any))
+            : undefined),
         schema: getSchema(),
         types: extractFilterNodeTypes(opts?.type),
       });
     },
     byId: (id: string | undefined, root?: string) => {
-      if (!id) return null;
-      const hit = findByKeyOrRefWithRoot(id, root ?? scopedRoot, true);
-      if (!hit) return null;
+      const hit = id
+        ? findByKeyOrRefWithRoot(id, root ?? scopedRoot, true)
+        : null;
+      if (!hit || !isElementNode(hit.entry[0]) || hit.entry[0].id !== id) {
+        return null;
+      }
       const [node, path] = hit.entry;
-      if (!isElementNode(node) || node.id !== id) return null;
       return {
+        key: String(rt.getSession().getNodeKey(node)),
         node,
         path,
-        key: String(rt.getSession().getNodeKey(node)),
-        ...(hit.root !== undefined ? { root: hit.root } : {}),
+        ...optRoot(hit.root),
       };
     },
-    byType: (
-      type:
-        | string
-        | { readonly key: string }
-        | ReadonlyArray<string | { readonly key: string }>,
-      opts?: ReadNodesOptions
-    ) => {
-      const targetTypes = extractFilterNodeTypes(type) ?? new Set<string>();
-      return readNodesHelper
-        .blocks({ ...opts, match: (n) => targetTypes.has(n.type) })
-        .map(([node, path]) => ({ node, path }));
-    },
+    byType: (type: any, opts?: ReadNodesOptions) =>
+      extractFilterNodeTypes(type)?.size
+        ? readNodesHelper
+            .blocks({ ...opts, match: undefined, type })
+            .map(([node, path]) => ({ node, path }))
+        : [],
     children: (at?: Path | Selection | string, root?: string) => {
       if (isString(at)) return read.children(at);
-      const path = Array.isArray(at) ? at : [];
-      if (path.length === 0) return read.children(root);
-      const parent = read.node(path, root);
-      return parent && isElementNode(parent) ? parent.children : [];
+      if (!Array.isArray(at) || !at.length) return read.children(root);
+      const p = read.node(at, root);
+      return isElementNode(p) ? p.children : [];
     },
     elementReadOnly: () => false,
     entries: nodesIter as ReadNodesHelper['entries'],
-    find: (options?: ReadNodesOptions) => {
-      const sel = options?.at === undefined ? read.selection() : null;
-      const effectiveOpts =
-        options?.at === undefined &&
-        sel?.kind === 'text' &&
-        (options?.root === undefined ||
-          normalizeTransferRoot(options.root) ===
-            normalizeTransferRoot(sel.root))
-          ? { ...options, at: sel }
-          : options;
-      const first = readNodesHelper(effectiveOpts)[Symbol.iterator]().next();
-      return first.done ? undefined : first.value;
-    },
+    find: (opts?: ReadNodesOptions) => collectNodes(withTextSel(opts, true))[0],
     first: (at?: Path | Selection) => {
-      const p = Array.isArray(at) ? at : [];
-      const n = p.length === 0 ? read.children()[0] : read.node(p);
-      return n ? ([n, p.length === 0 ? [0] : p] as const) : undefined;
+      const p = Array.isArray(at) && at.length ? at : [0];
+      const n = read.node(p);
+      return n ? ([n, p] as const) : undefined;
     },
     fragment: (at?: Path | Selection) => read.fragment(at),
     get,
@@ -589,24 +502,19 @@ export function createEditorRead(
       !hasAuthoredDeleteMark(node) &&
       (!isElementNode(node) || !getSchema().isVoid(node.type)),
     isEmpty: (at?: Descendant | Path | Selection) => {
-      if (!at) return read.children().length === 0;
+      if (!at) return !read.children().length;
       const node = Array.isArray(at)
         ? read.node(at)
         : 'children' in at || 'text' in at
           ? at
           : null;
       if (!node) return true;
-      if (!isElementNode(node)) return node.text.length === 0;
       const schema = getSchema();
-      const hasContent = (cur: Descendant): boolean => {
-        if (!isElementNode(cur)) return cur.text.length > 0;
-        if (schema.isVoid(cur.type)) return true;
-        for (const child of cur.children) {
-          if (hasContent(child)) return true;
-        }
-        return false;
-      };
-      return !hasContent(node);
+      const has = (c: Descendant): boolean =>
+        isElementNode(c)
+          ? schema.isVoid(c.type) || c.children.some(has)
+          : c.text.length > 0;
+      return !has(node);
     },
     isInline: (node: Descendant) =>
       isElementNode(node) && getSchema().isInline(node.type),
@@ -619,374 +527,34 @@ export function createEditorRead(
     },
     leaf: (at?: Path | Selection) => {
       const n = Array.isArray(at) ? read.node(at) : null;
-      return n && !isElementNode(n) ? n : null;
+      return isTextNode(n) ? n : null;
     },
     levels: nodesIter,
     next: noopUndef,
     parent: (at: Path | Descendant | NodeKey, root?: string) => {
-      const resolvedPath = Array.isArray(at)
-        ? (at as Path)
-        : readNodesHelper.path(at, root);
-      if (!resolvedPath || resolvedPath.length <= 1) return undefined;
-      const p = resolvedPath.slice(0, -1);
+      const r = Array.isArray(at) ? at : getPath(at, root);
+      if (!r || r.length <= 1) return undefined;
+      const p = r.slice(0, -1);
       const n = read.node(p, root);
-      return n && isElementNode(n) ? ([n, p] as const) : undefined;
+      return isElementNode(n) ? ([n, p] as const) : undefined;
     },
     path: getPath,
     previous: noopUndef,
-    some: (opts?: ReadNodesOptions) => {
-      if (opts && opts.at === undefined) {
-        const sel = read.selection();
-        if (sel?.kind === 'text') {
-          return collectNodes({ ...opts, at: sel }).length > 0;
-        }
-      }
-      return collectNodes(opts).length > 0;
-    },
-    string: (at?: Path | Selection, root?: string) => {
-      if (Array.isArray(at)) {
-        if (at.length === 0) {
-          return read
-            .children(root)
-            .filter(
-              (n) =>
-                !isElementNode(n) ||
-                !n.childRoots ||
-                !getSchema().isVoid(n.type)
-            )
-            .map(collectNodeText)
-            .join('');
-        }
-        const n = read.node(at, root);
-        return n ? collectNodeText(n) : '';
-      }
-      if (
-        at &&
-        typeof at === 'object' &&
-        'anchor' in at &&
-        'focus' in at &&
-        at.anchor &&
-        at.focus
-      ) {
-        const rangeRoot = root ?? explicitRootOf(at) ?? trySelectionRoot(at);
-        return rangeText(at, rangeRoot, read.node, nodesIter);
-      }
-      return read.children(root).map(collectNodeText).join('\n');
-    },
+    some: (opts?: ReadNodesOptions) =>
+      collectNodes(opts ? withTextSel(opts) : opts).length > 0,
+    string: (at?: Path | Selection, root?: string) =>
+      readTextString(read.node, read.children, nodesIter, at, root, (n) =>
+        Boolean(n.childRoots && getSchema().isVoid(n.type))
+      ),
     toArray: collectNodes,
   });
 
   const isSelectionInScope = selectionInScope(selectionRoot);
-  const getSel = read.selection;
   const getOrderedEndpoints = () => {
     const view = rt.getProjectedRead();
     return isSelectionInScope(view)
       ? getOrderedSelectionEndpointsFromView(view)
       : null;
-  };
-
-  const matchSelectionTarget = (
-    target: Path | Point | { readonly anchor: Point; readonly focus: Point },
-    intersect: boolean
-  ): boolean => {
-    const ep = getOrderedEndpoints();
-    if (!ep) return false;
-    if (Array.isArray(target)) {
-      return (
-        (intersect &&
-          (pathStartsWith(ep.start.path, target) ||
-            pathStartsWith(ep.end.path, target))) ||
-        (pathCompare(ep.start.path, target) <= 0 &&
-          pathCompare(target, ep.end.path) <= 0)
-      );
-    }
-    if ('anchor' in target && 'focus' in target) {
-      const fwd = comparePoints(target.anchor, target.focus) <= 0;
-      const s = fwd ? target.anchor : target.focus;
-      const e = fwd ? target.focus : target.anchor;
-      return (
-        comparePoints(ep.start, intersect ? e : s) <= 0 &&
-        comparePoints(intersect ? s : e, ep.end) <= 0
-      );
-    }
-    return 'path' in target && 'offset' in target
-      ? comparePoints(ep.start, target) <= 0 &&
-          comparePoints(target, ep.end) <= 0
-      : false;
-  };
-
-  const getTextRange = () => {
-    const sel = getSel();
-    return sel?.kind === 'text'
-      ? { anchor: sel.anchor, focus: sel.focus }
-      : null;
-  };
-
-  const readSelectionHelper: ReadSelectionHelper = Object.assign(getSel, {
-    contains: (
-      target: Path | Point | { readonly anchor: Point; readonly focus: Point }
-    ) => matchSelectionTarget(target, false),
-    grid: (target?: unknown) => {
-      const sel = (
-        target !== undefined ? target : getSel()
-      ) as Selection | null;
-      if (!sel || sel.kind !== 'grid') return null;
-      const paths = 'paths' in sel ? sel.paths : undefined;
-      const cellPaths =
-        Array.isArray(paths) && paths.length
-          ? validPaths(paths)
-          : rectanglePaths(sel);
-      return {
-        ...sel,
-        cellPaths,
-      };
-    },
-    intersects: (
-      target: Path | Point | { readonly anchor: Point; readonly focus: Point }
-    ) => matchSelectionTarget(target, true),
-    isAcrossBlocks: () => {
-      const ep = getOrderedEndpoints();
-      return Boolean(ep && ep.start.path[0] !== ep.end.path[0]);
-    },
-    isAtBlockEnd: () => {
-      const ep = getOrderedEndpoints();
-      if (!ep || ep.end.path.length === 0) return false;
-      const focusPath = ep.end.path;
-      const block = read.node(focusPath.slice(0, 1), ep.root);
-      const lastLeaf = read.node(focusPath, ep.root);
-      if (
-        !block ||
-        !isElementNode(block) ||
-        !lastLeaf ||
-        isElementNode(lastLeaf) ||
-        ep.end.offset !== lastLeaf.text.length
-      ) {
-        return false;
-      }
-      let cur: Descendant = block;
-      for (let depth = 1; depth < focusPath.length; depth += 1) {
-        if (
-          !isElementNode(cur) ||
-          focusPath[depth] !== cur.children.length - 1
-        ) {
-          return false;
-        }
-        cur = cur.children[focusPath[depth]];
-      }
-      return true;
-    },
-    isCollapsed: () => {
-      const sel = getSel();
-      return (
-        !sel ||
-        sel.kind !== 'text' ||
-        comparePoints(sel.anchor, sel.focus) === 0
-      );
-    },
-    isExpanded: () => !readSelectionHelper.isCollapsed(),
-    isValid: () => getSel() !== null,
-    nodeMode: () => {
-      const sel = getSel();
-      return sel?.kind === 'node' ? (sel.mode ?? 'block') : null;
-    },
-    nodes: (opts?: Record<string, unknown>) => {
-      const sel = getSel();
-      if (!sel || (sel.kind !== 'node' && sel.kind !== 'grid')) return [];
-      const root = explicitRootOf(opts) ?? explicitRootOf(sel);
-      const match = isFunction(opts?.match)
-        ? (opts.match as (node: Descendant, path: Path) => boolean)
-        : undefined;
-      const out: Array<readonly [Descendant, Path]> = [];
-      for (const p of sel.kind === 'grid' ? gridPaths(sel) : sel.paths) {
-        const n = read.node(p, root);
-        if (n && (!match || match(n, p))) {
-          out.push([n, p] as const);
-        }
-      }
-      return out;
-    },
-    range: getTextRange,
-    ranges: () => {
-      const sel = getSel();
-      if (sel?.kind === 'grid') {
-        return readSelectionHelper.nodes().flatMap(([, path]) => {
-          const anchor = read.points.start(path, sel.root);
-          const focus = read.points.end(path, sel.root);
-          return anchor && focus ? [{ anchor, focus }] : [];
-        });
-      }
-      const r = getTextRange();
-      return r ? [r] : [];
-    },
-    value: getSel,
-  });
-
-  const getCoordinator = () => getEditorHistoryCoordinator(rt.getEditor());
-  const getHistoryPending = (): 'redo' | 'undo' | null =>
-    getCoordinator()?.pending?.() ?? rt.getHistoryPort()?.pending?.() ?? null;
-  const historyCan = (method: 'canRedo' | 'canUndo') => () =>
-    !rt.isWriteBlocked() &&
-    (getCoordinator()?.[method]() ?? rt.getHistoryPort()?.[method]() ?? false);
-  const canRedo = historyCan('canRedo');
-  const canUndo = historyCan('canUndo');
-  const readHistoryHelper = Object.assign(
-    (): HistoryReadSnapshot =>
-      rt.getHistoryPort()?.getSnapshot?.() ?? {
-        pending: getHistoryPending,
-        redos: [],
-        undos: [],
-      },
-    {
-      canRedo,
-      canUndo,
-      hasRedo: canRedo,
-      hasUndo: canUndo,
-      pending: getHistoryPending,
-    }
-  );
-
-  interface TextSegment {
-    readonly end: number;
-    readonly path: Path;
-    readonly start: number;
-    readonly text: string;
-  }
-
-  const findEnclosingBlockPath = (leafPath: Path, root?: string): Path => {
-    const schema = getSchema();
-    for (let len = leafPath.length - 1; len >= 1; len -= 1) {
-      const ancPath = leafPath.slice(0, len);
-      const anc = read.node(ancPath, root);
-      if (anc && isElementNode(anc) && !schema.isInline(anc.type)) {
-        return ancPath;
-      }
-    }
-    return leafPath.slice(0, 1);
-  };
-
-  const findEdgeTraversableLeaf = (
-    node: Descendant,
-    path: Path,
-    fromEnd: boolean,
-    voids: boolean
-  ): readonly [TextNode, Path] | null => {
-    if (isTextNode(node)) return [node, path];
-    if (!voids && getSchema().isVoid(node.type)) return null;
-    return findInListDir(node.children, fromEnd, (child, i) =>
-      findEdgeTraversableLeaf(child, [...path, i], fromEnd, voids)
-    );
-  };
-
-  const findAdjacentLeaf = (
-    fromPath: Path,
-    dirReverse: boolean,
-    voids: boolean,
-    root?: string
-  ): {
-    readonly crossedVoid: boolean;
-    readonly leaf: TextNode;
-    readonly path: Path;
-  } | null => {
-    const schema = getSchema();
-    let curPath = fromPath;
-    let crossedVoid = false;
-    while (curPath.length > 0) {
-      const parentPath = curPath.slice(0, -1);
-      const idx = curPath.at(-1) ?? 0;
-      const siblings = readNodesHelper.children(parentPath, root);
-      const inc = dirReverse ? -1 : 1;
-      for (
-        let sibIdx = idx + inc;
-        sibIdx >= 0 && sibIdx < siblings.length;
-        sibIdx += inc
-      ) {
-        const sib = siblings[sibIdx];
-        if (!voids && isElementNode(sib) && schema.isVoid(sib.type)) {
-          crossedVoid = true;
-          continue;
-        }
-        const hit = findEdgeTraversableLeaf(
-          sib,
-          [...parentPath, sibIdx],
-          dirReverse,
-          voids
-        );
-        if (hit) {
-          return { crossedVoid, leaf: hit[0], path: hit[1] };
-        }
-      }
-      curPath = parentPath;
-    }
-    return null;
-  };
-
-  const collectBlockRuns = (
-    blockPath: Path,
-    voids: boolean,
-    root?: string
-  ): Array<Array<{ readonly leaf: TextNode; readonly path: Path }>> => {
-    const block = read.node(blockPath, root);
-    if (!block) return [];
-    const schema = getSchema();
-    const runs: Array<Array<{ readonly leaf: TextNode; readonly path: Path }>> =
-      [];
-    let curRun: Array<{ readonly leaf: TextNode; readonly path: Path }> = [];
-    const flush = () => {
-      if (curRun.length > 0) {
-        runs.push(curRun);
-        curRun = [];
-      }
-    };
-    const visit = (node: Descendant, path: Path) => {
-      if (isTextNode(node)) {
-        curRun.push({ leaf: node, path });
-        return;
-      }
-      if (!voids && schema.isVoid(node.type)) {
-        flush();
-        return;
-      }
-      if (path.length > blockPath.length && !schema.isInline(node.type)) {
-        flush();
-        return;
-      }
-      for (let i = 0; i < node.children.length; i += 1) {
-        visit(node.children[i], [...path, i]);
-      }
-    };
-    visit(block, blockPath);
-    flush();
-    return runs;
-  };
-
-  const mapLogicalOffsetToPoint = (
-    segments: readonly TextSegment[],
-    logicalOffset: number,
-    boundary: 'backward' | 'forward'
-  ): Point => {
-    let consumed = 0;
-    for (let i = 0; i < segments.length; i += 1) {
-      const seg = segments[i];
-      const end = consumed + seg.text.length;
-      if (logicalOffset < end) {
-        return {
-          offset: seg.start + (logicalOffset - consumed),
-          path: seg.path,
-        };
-      }
-      if (logicalOffset === end) {
-        if (i === segments.length - 1 || boundary === 'backward') {
-          return { offset: seg.end, path: seg.path };
-        }
-        const next = segments[i + 1];
-        return { offset: next.start, path: next.path };
-      }
-      consumed = end;
-    }
-    const last = segments.at(-1);
-    return last
-      ? { offset: last.end, path: last.path }
-      : { offset: 0, path: [] };
   };
 
   const edgePoint =
@@ -995,7 +563,7 @@ export function createEditorRead(
       const path =
         target === undefined || Array.isArray(target)
           ? (target ?? [])
-          : readNodesHelper.path(target, root);
+          : getPath(target, root);
       if (!path) return null;
       const p = path.length
         ? [...path]
@@ -1007,50 +575,177 @@ export function createEditorRead(
         p.push(i);
         cur = cur.children[i];
       }
-      const resolved = root ?? scopedRoot;
       return isTextNode(cur)
         ? {
             offset: last ? cur.text.length : 0,
             path: p,
-            ...(resolved ? { root: resolved } : {}),
+            ...optRoot(root ?? scopedRoot),
           }
         : null;
     };
+  const startPoint = edgePoint(false);
+  const endPoint = edgePoint(true);
+
+  const matchSelTarget = (target: any, intersect: boolean) => {
+    const ep = getOrderedEndpoints();
+    if (!ep) return false;
+    if (Array.isArray(target)) {
+      return (
+        (intersect &&
+          (pathStartsWith(ep.start.path, target) ||
+            pathStartsWith(ep.end.path, target))) ||
+        (pathCompare(ep.start.path, target) <= 0 &&
+          pathCompare(target, ep.end.path) <= 0)
+      );
+    }
+    if (isRangeLike(target)) {
+      const [s, e] = orderRangePoints(target.anchor, target.focus);
+      return (
+        comparePoints(ep.start, intersect ? e : s) <= 0 &&
+        comparePoints(intersect ? s : e, ep.end) <= 0
+      );
+    }
+    return (
+      isPointLike(target) &&
+      comparePoints(ep.start, target) <= 0 &&
+      comparePoints(target, ep.end) <= 0
+    );
+  };
+
+  const getTextRange = () => {
+    const sel = getSel();
+    return sel?.kind === 'text'
+      ? { anchor: sel.anchor, focus: sel.focus }
+      : null;
+  };
+
+  const readSelectionHelper: ReadSelectionHelper = Object.assign(getSel, {
+    contains: (t: any) => matchSelTarget(t, false),
+    grid: (target?: unknown) => {
+      const sel = (
+        target !== undefined ? target : getSel()
+      ) as Selection | null;
+      if (sel?.kind !== 'grid') return null;
+      const paths = 'paths' in sel ? sel.paths : undefined;
+      return {
+        ...sel,
+        cellPaths:
+          Array.isArray(paths) && paths.length
+            ? validPaths(paths)
+            : rectanglePaths(sel),
+      };
+    },
+    intersects: (t: any) => matchSelTarget(t, true),
+    isAcrossBlocks: () => {
+      const ep = getOrderedEndpoints();
+      return Boolean(ep && ep.start.path[0] !== ep.end.path[0]);
+    },
+    isAtBlockEnd: () => {
+      const ep = getOrderedEndpoints();
+      const end =
+        ep &&
+        ep.end.path.length > 1 &&
+        endPoint(ep.end.path.slice(0, 1), ep.root);
+      return Boolean(end && comparePoints(ep.end, end) === 0);
+    },
+    isCollapsed: () => {
+      const sel = getSel();
+      return sel?.kind !== 'text' || comparePoints(sel.anchor, sel.focus) === 0;
+    },
+    isExpanded: () => !readSelectionHelper.isCollapsed(),
+    isValid: () => getSel() !== null,
+    nodeMode: () => {
+      const sel = getSel();
+      return sel?.kind === 'node' ? (sel.mode ?? 'block') : null;
+    },
+    nodes: (opts?: Record<string, unknown>) => {
+      const sel = getSel();
+      if (sel?.kind !== 'node' && sel?.kind !== 'grid') return [];
+      const root = explicitRootOf(opts) ?? explicitRootOf(sel);
+      const match = isFunction(opts?.match) ? (opts.match as any) : undefined;
+      return (sel.kind === 'grid' ? gridPaths(sel) : sel.paths).flatMap((p) => {
+        const n = read.node(p, root);
+        return n && (!match || match(n, p)) ? ([[n, p]] as const) : [];
+      });
+    },
+    range: getTextRange,
+    ranges: () => {
+      const sel = getSel();
+      if (sel?.kind === 'grid') {
+        return readSelectionHelper.nodes().flatMap(([, p]) => {
+          const anchor = startPoint(p, sel.root);
+          const focus = anchor && endPoint(p, sel.root);
+          return anchor && focus ? [{ anchor, focus }] : [];
+        });
+      }
+      const r = getTextRange();
+      return r ? [r] : [];
+    },
+    value: getSel,
+  });
+
+  const histQueries = historyQueryMethods(rt);
+  const enclosingBlockPath = (leafPath: Path, root?: string): Path =>
+    findAncestor(
+      read.node,
+      leafPath,
+      root,
+      null,
+      (n) => !getSchema().isInline(n.type)
+    )?.[1] ?? leafPath.slice(0, 1);
+
+  const findAdjacentLeaf = (
+    fromPath: Path,
+    dirReverse: boolean,
+    voids: boolean,
+    root?: string
+  ) => {
+    const schema = getSchema();
+    let crossedVoid = false;
+    return findAdjacentNode(
+      fromPath,
+      dirReverse,
+      (p) => readNodesHelper.children(p, root),
+      (leaf, path) => [leaf, path, crossedVoid] as const,
+      (el) =>
+        !voids && schema.isVoid(el.type)
+          ? ((crossedVoid = true), null)
+          : undefined
+    );
+  };
 
   const resolveRangeEdgePoint = (
-    loc: Path | Point | RangeLike | Descendant | NodeKey | string,
+    loc: ReadLocation,
     edge: 'end' | 'start',
     root?: string
   ): Point | null => {
     if (isPointLike(loc)) {
       const r = root ?? loc.root;
       const leaf = read.node(loc.path, r);
-      if (!leaf || !isTextNode(leaf)) return null;
-      return {
-        offset: Math.max(0, Math.min(leaf.text.length, loc.offset)),
-        path: loc.path,
-        ...(r !== undefined ? { root: r } : {}),
-      };
+      return isTextNode(leaf)
+        ? {
+            offset: clampLeafOffset(loc.offset, leaf),
+            path: loc.path,
+            ...optRoot(r),
+          }
+        : null;
     }
     if (isRangeLike(loc)) {
-      const r = root ?? loc.root ?? trySelectionRoot(loc);
       const [start, end] = orderRangePoints(loc.anchor, loc.focus);
-      return resolveRangeEdgePoint(edge === 'start' ? start : end, edge, r);
+      return resolveRangeEdgePoint(
+        edge === 'start' ? start : end,
+        edge,
+        root ?? loc.root ?? trySelectionRoot(loc)
+      );
     }
-    const targetPath = Array.isArray(loc)
-      ? loc
-      : readNodesHelper.path(loc, root);
-    if (!targetPath) return null;
-    const pt =
-      edge === 'start'
-        ? read.points.start(targetPath, root)
-        : read.points.end(targetPath, root);
+    const p = Array.isArray(loc) ? loc : getPath(loc, root);
+    const pt = p ? (edge === 'start' ? startPoint : endPoint)(p, root) : null;
     return pt && root !== undefined ? { ...pt, root } : pt;
   };
 
   const stepPoint = (
     reverse: boolean,
-    target: Path | Point | RangeLike | Descendant | NodeKey | string,
+    target: ReadLocation,
     optsOrRoot?: string | PointStepOptions
   ): Point | null => {
     const opts = isString(optsOrRoot)
@@ -1060,166 +755,175 @@ export function createEditorRead(
     const unit = opts.unit ?? 'offset';
     const distance = Math.max(1, opts.distance ?? 1);
     const voids = Boolean(opts.voids);
-    const attachRoot = (pt: Point): Point =>
-      targetRoot !== undefined ? { ...pt, root: targetRoot } : pt;
+    const withRoot = (pt: Point): Point => ({ ...pt, ...optRoot(targetRoot) });
 
-    let originPt: Point | null = null;
-    if (isPointLike(target) || isRangeLike(target)) {
-      const point = isPointLike(target)
-        ? target
-        : orderRangePoints(target.anchor, target.focus)[reverse ? 0 : 1];
-      const leaf = read.node(point.path, targetRoot);
-      if (!leaf || !isTextNode(leaf)) return null;
-      originPt = {
-        offset: Math.max(0, Math.min(leaf.text.length, point.offset)),
-        path: point.path,
-      };
-    } else {
-      const targetPath = Array.isArray(target)
-        ? target
-        : readNodesHelper.path(target, targetRoot);
-      if (!targetPath || targetPath.length === 0) return null;
-      const edgePt = reverse
-        ? read.points.start(targetPath, targetRoot)
-        : read.points.end(targetPath, targetRoot);
-      if (edgePt) {
-        originPt = { offset: edgePt.offset, path: edgePt.path };
-      } else {
-        const adj = findAdjacentLeaf(targetPath, reverse, voids, targetRoot);
-        if (!adj) return null;
-        return attachRoot({
-          offset: reverse ? adj.leaf.text.length : 0,
-          path: adj.path,
-        });
-      }
+    let origin = resolveRangeEdgePoint(
+      target,
+      reverse ? 'start' : 'end',
+      targetRoot
+    );
+    if (!origin) {
+      if (isPointLike(target) || isRangeLike(target)) return null;
+      const p = Array.isArray(target) ? target : getPath(target, targetRoot);
+      const adj = p?.length
+        ? findAdjacentLeaf(p, reverse, voids, targetRoot)
+        : null;
+      return adj
+        ? withRoot({ offset: reverse ? adj[0].text.length : 0, path: adj[1] })
+        : null;
     }
+    origin = { offset: origin.offset, path: origin.path };
 
     if (unit === 'offset' || unit === 'character') {
-      let cur = originPt;
+      const isChar = unit === 'character';
+      let cur = origin;
       for (let s = 0; s < distance; s += 1) {
         const leaf = read.node(cur.path, targetRoot);
-        if (!leaf || !isTextNode(leaf)) return null;
-        const character = unit === 'character';
+        if (!isTextNode(leaf)) return null;
         if (reverse ? cur.offset > 0 : cur.offset < leaf.text.length) {
           cur = {
-            offset: character
-              ? stepCharacterOffset(leaf.text, cur.offset, reverse)
+            offset: isChar
+              ? stepCharOffset(leaf.text, cur.offset, reverse)
               : cur.offset + (reverse ? -1 : 1),
             path: cur.path,
           };
           continue;
         }
-        const adjacent = findAdjacentLeaf(cur.path, reverse, voids, targetRoot);
-        if (!adjacent) return null;
+        const adj = findAdjacentLeaf(cur.path, reverse, voids, targetRoot);
+        if (!adj) return null;
+        const [adjLeaf, adjPath, crossedVoid] = adj;
+        const edge = reverse ? adjLeaf.text.length : 0;
         const sameBlock =
-          character &&
-          !adjacent.crossedVoid &&
+          isChar &&
+          !crossedVoid &&
           pathCompare(
-            findEnclosingBlockPath(cur.path, targetRoot),
-            findEnclosingBlockPath(adjacent.path, targetRoot)
+            enclosingBlockPath(cur.path, targetRoot),
+            enclosingBlockPath(adjPath, targetRoot)
           ) === 0;
-        const { text } = adjacent.leaf;
-        const edge = reverse ? text.length : 0;
         cur = {
           offset:
-            sameBlock && text.length > 0
-              ? stepCharacterOffset(text, edge, reverse)
+            sameBlock && adjLeaf.text.length
+              ? stepCharOffset(adjLeaf.text, edge, reverse)
               : edge,
-          path: adjacent.path,
+          path: adjPath,
         };
       }
-      return attachRoot(cur);
+      return withRoot(cur);
     }
 
-    // unit === 'word' | 'line' | 'block'
+    const schema = getSchema();
     let d = 0;
     let best: Point | null = null;
-    let curLeafPath: Path | null = originPt.path;
-    let isFirstBlock = true;
-    const boundary = reverse ? 'forward' : 'backward';
+    let curLeafPath: Path | null = origin.path;
+    for (
+      let firstBlock = true;
+      curLeafPath && d <= distance;
+      firstBlock = false
+    ) {
+      const blockPath = enclosingBlockPath(curLeafPath, targetRoot);
+      const runs: Array<Array<readonly [TextNode, Path]>> = [];
+      let curRun: Array<readonly [TextNode, Path]> = [];
+      const flush = () => {
+        if (curRun.length) {
+          runs.push(curRun);
+          curRun = [];
+        }
+      };
+      const visit = (node: Descendant, path: Path) => {
+        if (isTextNode(node)) curRun.push([node, path]);
+        else if (
+          (!voids && schema.isVoid(node.type)) ||
+          (path.length > blockPath.length && !schema.isInline(node.type))
+        ) {
+          flush();
+        } else node.children.forEach((child, i) => visit(child, [...path, i]));
+      };
+      const block = read.node(blockPath, targetRoot);
+      if (block) visit(block, blockPath);
+      flush();
 
-    while (curLeafPath && d <= distance) {
-      const blockPath = findEnclosingBlockPath(curLeafPath, targetRoot);
-      const runs = collectBlockRuns(blockPath, voids, targetRoot);
-      const orderedRuns = reverse ? [...runs].reverse() : runs;
-      let edgeLeafPath: Path = curLeafPath;
-
-      for (const run of orderedRuns) {
-        if (run.length === 0) continue;
-        const segments: TextSegment[] = [];
-        for (const { path, leaf } of run) {
-          const cmp = isFirstBlock
-            ? pathCompare(path, originPt.path)
-            : undefined;
+      let edgePath: Path = curLeafPath;
+      for (const run of reverse ? runs.reverse() : runs) {
+        const segs: Array<readonly [Path, number, number, string]> = [];
+        for (const [leaf, path] of run) {
+          const cmp = firstBlock ? pathCompare(path, origin.path) : undefined;
           if (cmp !== undefined && (reverse ? cmp > 0 : cmp < 0)) continue;
-          const start = cmp === 0 && !reverse ? originPt.offset : 0;
-          const end = cmp === 0 && reverse ? originPt.offset : leaf.text.length;
-          segments.push({
+          const s = cmp === 0 && !reverse ? origin.offset : 0;
+          const e = cmp === 0 && reverse ? origin.offset : leaf.text.length;
+          segs.push([
             path,
-            start,
-            end,
-            text: cmp === 0 ? leaf.text.slice(start, end) : leaf.text,
-          });
+            s,
+            e,
+            cmp === 0 ? leaf.text.slice(s, e) : leaf.text,
+          ]);
         }
-        if (segments.length === 0) continue;
-        const firstSeg = segments[0];
-        const lastSeg = segments.at(-1);
+        const firstSeg = segs[0];
+        const lastSeg = segs.at(-1);
         if (!firstSeg || !lastSeg) continue;
-        edgeLeafPath = reverse ? firstSeg.path : lastSeg.path;
+        edgePath = reverse ? firstSeg[0] : lastSeg[0];
 
-        let runPoints: Point[];
-        if (unit === 'line' || unit === 'block') {
-          const runStart: Point = {
-            offset: firstSeg.start,
-            path: firstSeg.path,
-          };
-          const runEnd: Point = { offset: lastSeg.end, path: lastSeg.path };
-          runPoints =
-            comparePoints(runStart, runEnd) === 0
-              ? [runStart]
-              : reverse
-                ? [runEnd, runStart]
-                : [runStart, runEnd];
-        } else {
-          const text = segments.map((s) => s.text).join('');
-          runPoints = wordPositions(text, reverse).map((pos) =>
-            mapLogicalOffsetToPoint(segments, pos, boundary)
-          );
-        }
+        const runPoints: Point[] =
+          unit === 'line' || unit === 'block'
+            ? (() => {
+                const s = { offset: firstSeg[1], path: firstSeg[0] };
+                const e = { offset: lastSeg[2], path: lastSeg[0] };
+                return comparePoints(s, e) === 0
+                  ? [s]
+                  : reverse
+                    ? [e, s]
+                    : [s, e];
+              })()
+            : wordPositions(segs.map((s) => s[3]).join(''), reverse).map(
+                (logical): Point => {
+                  let consumed = 0;
+                  for (let i = 0; i < segs.length; i += 1) {
+                    const [path, start, endOff, text] = segs[i];
+                    const end = consumed + text.length;
+                    if (logical < end) {
+                      return { offset: start + logical - consumed, path };
+                    }
+                    if (logical === end) {
+                      return i === segs.length - 1 || !reverse
+                        ? { offset: endOff, path }
+                        : { offset: segs[i + 1][1], path: segs[i + 1][0] };
+                    }
+                    consumed = end;
+                  }
+                  return { offset: lastSeg[2], path: lastSeg[0] };
+                }
+              );
 
         for (const pt of runPoints) {
-          if (d === 0 && comparePoints(pt, originPt) === 0) {
+          if (d === 0) {
             d = 1;
-            continue;
+            if (comparePoints(pt, origin) === 0) continue;
           }
-          if (d === 0) d = 1;
           if (d > distance) break;
           best = pt;
           d += 1;
         }
         if (d > distance) break;
       }
-
       if (d > distance) break;
-      isFirstBlock = false;
-      const adj = findAdjacentLeaf(edgeLeafPath, reverse, voids, targetRoot);
-      if (!adj) break;
-      curLeafPath = adj.path;
+      curLeafPath =
+        findAdjacentLeaf(edgePath, reverse, voids, targetRoot)?.[1] ?? null;
     }
-
-    return best ? attachRoot(best) : null;
+    return best ? withRoot(best) : null;
   };
 
   function selectionSlice(selection: Selection | null): ContentSlice {
-    const root = selection && 'root' in selection ? selection.root : undefined;
-    const nodes = read.children(root ?? undefined);
-    let content: readonly Descendant[];
+    const nodes = read.children(explicitRootOf(selection));
     if (selection?.kind === 'node') {
-      content = selection.paths.flatMap((path) => {
-        const node = getNodeAt(nodes, path);
-        return node ? [cloneValue(node)] : [];
-      });
-    } else if (selection && (selection.kind === 'text' || !selection.kind)) {
+      return {
+        content: selection.paths.flatMap((p) => {
+          const n = getNodeAt(nodes, p);
+          return n ? [cloneValue(n)] : [];
+        }),
+        openEnd: 0,
+        openStart: 0,
+      };
+    }
+    if (selection && (selection.kind === 'text' || !selection.kind)) {
       const { anchor, focus } = selection;
       if (comparePoints(anchor, focus)) {
         const { fragment, openEnd, openStart } = extractSlice(
@@ -1230,19 +934,25 @@ export function createEditorRead(
         );
         return { content: fragment, openEnd, openStart };
       }
-      const block = nodes[anchor.path[0] ?? 0];
-      content = block ? [cloneValue(block)] : [];
-    } else {
-      content = nodes.map((node) => cloneValue(node));
+      const blk = nodes[anchor.path[0] ?? 0];
+      return {
+        content: blk ? [cloneValue(blk)] : [],
+        openEnd: 0,
+        openStart: 0,
+      };
     }
-    return { content, openEnd: 0, openStart: 0 };
+    return {
+      content: cloneValue(nodes),
+      openEnd: 0,
+      openStart: 0,
+    };
   }
 
   Object.assign(read, {
     fragment: (at?: Selection | Path) => {
-      const target = at ?? read.selection();
+      const target = at ?? getSel();
       if (Array.isArray(target)) {
-        if (target.length === 0) return read.children();
+        if (!target.length) return read.children();
         const n = read.node(target);
         return n ? [cloneValue(n)] : [];
       }
@@ -1250,7 +960,15 @@ export function createEditorRead(
         ? selectionSlice(target as Selection).content
         : read.children();
     },
-    history: readHistoryHelper,
+    history: Object.assign(
+      (): HistoryReadSnapshot =>
+        rt.getHistoryPort()?.getSnapshot?.() ?? {
+          pending: histQueries.pending,
+          redos: [],
+          undos: [],
+        },
+      histQueries
+    ),
     index: <T>(
       index: {
         readonly compute?: (ctx: any, arg?: any) => T;
@@ -1258,48 +976,32 @@ export function createEditorRead(
       },
       arg?: any
     ): T => {
-      if (!index || !isFunction(index.compute)) {
-        return undefined as T;
-      }
+      if (!isFunction(index?.compute)) return undefined as T;
       const session = rt.getSession();
-      const byIndex = getOrInit(
-        (indexCache ??= new WeakMap<object, Map<object, IndexArgCache>>()),
-        session,
-        () => new Map<object, IndexArgCache>()
+      const argCache = getOrInit(
+        getOrInit((indexCache ??= new WeakMap()), session, () => new Map()),
+        index,
+        (): IndexArgCache => [new WeakMap(), new Map()]
       );
-      const argCache = getOrInit(byIndex, index, () => ({
-        objects: new WeakMap<object, IndexCacheEntry>(),
-        primitives: new Map<unknown, IndexCacheEntry>(),
-      }));
-      const cache =
-        isObj(arg) || isFunction(arg) ? argCache.objects : argCache.primitives;
-      const prevEntry = cache.get(arg);
+      const cache = isObj(arg) || isFunction(arg) ? argCache[0] : argCache[1];
+      const prev = cache.get(arg);
       const { readEpoch, version } = session;
-      const projected = rt.isProjected();
-      const projectedView = projected ? rt.getProjectedRead() : undefined;
+      const pv = rt.isProjected() ? rt.getProjectedRead() : undefined;
       if (
-        prevEntry &&
-        prevEntry.version === version &&
-        prevEntry.readEpoch === readEpoch &&
-        (!projected || prevEntry.projectedView === projectedView)
+        prev &&
+        prev[0] === version &&
+        prev[1] === readEpoch &&
+        (!pv || prev[2] === pv)
       ) {
-        return prevEntry.value as T;
+        return prev[3] as T;
       }
       const next = index.compute(read, arg);
-      const resolved =
-        prevEntry &&
-        isFunction(index.equals) &&
-        index.equals(prevEntry.value, next)
-          ? (prevEntry.value as T)
+      const value =
+        prev && isFunction(index.equals) && index.equals(prev[3], next)
+          ? (prev[3] as T)
           : next;
-      const nextEntry: IndexCacheEntry = {
-        projectedView,
-        readEpoch,
-        value: resolved,
-        version,
-      };
-      cache.set(arg, nextEntry);
-      return resolved;
+      cache.set(arg, [version, readEpoch, pv, value]);
+      return value;
     },
     marks: () => {
       const view = rt.getProjectedRead();
@@ -1311,133 +1013,70 @@ export function createEditorRead(
         for (const at of cells.paths) {
           for (const [leaf] of collectNodes({
             at,
-            root: cells.root,
             match: isTextNode,
+            root: cells.root,
           })) {
-            if (!shared) {
-              shared = extractLeafMarks(leaf) ?? {};
-            } else {
-              for (const key of Object.keys(shared)) {
-                if (!sameValue(leaf[key], shared[key])) delete shared[key];
+            if (!shared) shared = extractLeafMarks(leaf) ?? {};
+            else {
+              for (const k of Object.keys(shared)) {
+                if (!sameValue(leaf[k], shared[k])) delete shared[k];
               }
             }
-            if (Object.keys(shared).length === 0) return shared;
+            if (!Object.keys(shared).length) return shared;
           }
         }
         return shared ?? {};
       }
       if (view.storedMarks !== null) return view.storedMarks;
-      if (!sel || sel.kind !== 'text') return null;
-      const pathCmp = pathCompare(sel.anchor.path, sel.focus.path);
-      if (pathCmp === 0) {
+      if (sel?.kind !== 'text') return null;
+      if (pathCompare(sel.anchor.path, sel.focus.path) === 0) {
         return extractLeafMarks(read.node(sel.anchor.path, sel.root));
       }
-      const [start, end] =
-        pathCmp < 0 ? [sel.anchor, sel.focus] : [sel.focus, sel.anchor];
-      for (const [node, path] of collectNodes({ at: sel, root: sel.root })) {
-        if (!isTextNode(node)) continue;
-        const cmpS = pathCompare(path, start.path);
-        const cmpE = pathCompare(path, end.path);
-        if (cmpS < 0 || cmpE > 0) continue;
-        if (
-          cmpS === 0 &&
-          node.text.length > 0 &&
-          start.offset >= node.text.length
-        ) {
-          continue;
-        }
-        if (cmpE === 0 && end.offset === 0) continue;
-        return extractLeafMarks(node);
-      }
-      return extractLeafMarks(read.node(start.path, sel.root));
+      const [start, end] = orderRangePoints(sel.anchor, sel.focus);
+      return extractLeafMarks(
+        findFirstRangeLeaf(
+          collectNodes({ at: sel, root: sel.root }),
+          start,
+          end
+        ) ?? read.node(start.path, sel.root)
+      );
     },
     nodes: readNodesHelper,
     points: {
-      after: (
-        target: Path | Point | RangeLike | Descendant | NodeKey | string,
-        opts?: string | PointStepOptions
-      ) => stepPoint(false, target, opts),
-      before: (
-        target: Path | Point | RangeLike | Descendant | NodeKey | string,
-        opts?: string | PointStepOptions
-      ) => stepPoint(true, target, opts),
-      end: edgePoint(true),
-      start: edgePoint(false),
+      after: (target: ReadLocation, opts?: string | PointStepOptions) =>
+        stepPoint(false, target, opts),
+      before: (target: ReadLocation, opts?: string | PointStepOptions) =>
+        stepPoint(true, target, opts),
+      end: endPoint,
+      start: startPoint,
     },
     ranges: {
       get: (
-        anchorOrAt?: Path | Point | RangeLike | Descendant | NodeKey | string,
-        focusOrRoot?:
-          | Path
-          | Point
-          | RangeLike
-          | Descendant
-          | NodeKey
-          | string
-          | null,
+        anchorOrAt?: ReadLocation,
+        focusOrRoot?: ReadLocation | null,
         rootArg?: string
-      ) => {
-        let toLoc:
-          | Path
-          | Point
-          | RangeLike
-          | Descendant
-          | NodeKey
-          | string
-          | undefined;
-        let explicitRoot = rootArg;
-        if (isString(focusOrRoot)) {
-          const docRoots = rt.getProjectedRead().roots;
-          const isRootName =
-            rootArg === undefined &&
-            (focusOrRoot === 'main' ||
-              Object.hasOwn(docRoots, focusOrRoot) ||
-              !findByKeyOrRef(focusOrRoot, rootArg));
-          if (isRootName) {
-            explicitRoot = focusOrRoot;
-          } else {
-            toLoc = focusOrRoot;
-          }
-        } else if (focusOrRoot !== undefined && focusOrRoot !== null) {
-          toLoc = focusOrRoot;
-        }
-
-        const single =
-          toLoc === undefined && isRangeLike(anchorOrAt)
-            ? anchorOrAt
-            : undefined;
-        const resolvedRoot =
-          explicitRoot ??
-          locationRoot(anchorOrAt) ??
-          (anchorOrAt === undefined ? undefined : locationRoot(toLoc));
-        const anchor = resolveRangeEdgePoint(
-          single?.anchor ?? anchorOrAt ?? [],
-          'start',
-          resolvedRoot
-        );
-        const focus = resolveRangeEdgePoint(
-          anchorOrAt === undefined
-            ? []
-            : (single?.focus ?? toLoc ?? anchorOrAt),
-          'end',
-          resolvedRoot
-        );
-        if (!anchor || !focus) return null;
-        return {
-          anchor,
-          focus,
-          ...(resolvedRoot !== undefined ? { root: resolvedRoot } : {}),
-        };
-      },
+      ) =>
+        resolveRangeShared(anchorOrAt, focusOrRoot, rootArg, {
+          fallbackRoot: (pt) => pt.root,
+          getEdge: (target, isEnd, r) => {
+            const pt = (isEnd ? endPoint : startPoint)(
+              (target as Path | Descendant | undefined) ?? [],
+              r
+            );
+            return pt && r !== undefined ? { ...pt, root: r } : pt;
+          },
+          getNode: read.node,
+          hasRoot: (name) => Object.hasOwn(rt.getProjectedRead().roots, name),
+          isRootName: (name) => !findByKeyOrRef(name, rootArg),
+        }),
     },
     roots: () => {
       const projected = rt.getProjectedRead();
-      const allRoots = projected.roots;
-      const rootNames = Object.keys(allRoots);
-      if (rootNames.length === 0) return [];
+      const rootNames = Object.keys(projected.roots);
+      if (!rootNames.length) return [];
       const session = rt.getSession();
       countWork('orderedRoots', rootNames.length);
-      const ownersByRoot = new Map<
+      const owners = new Map<
         string,
         Array<{
           readonly key: NodeKey;
@@ -1445,64 +1084,31 @@ export function createEditorRead(
           readonly root: string;
           readonly slot: string;
         }>
-      >();
-      for (const name of rootNames) {
-        ownersByRoot.set(name, []);
-      }
-      const collectOwners = (
-        nodes: readonly Descendant[],
-        ownerRoot: string,
-        prefix: Path
-      ): void => {
-        for (let i = 0; i < nodes.length; i += 1) {
-          const n = nodes[i];
-          if (!isElementNode(n)) continue;
-          const p = [...prefix, i];
-          const rec = n as Readonly<Record<string, unknown>>;
-          for (const field of ['childRoots', 'contentRoots'] as const) {
-            const map = rec[field];
-            if (!map || typeof map !== 'object') continue;
-            for (const [slot, target] of Object.entries(
-              map as Record<string, unknown>
-            )) {
-              if (!isString(target)) continue;
-              countWork('ownerPathWalks');
-              const list = ownersByRoot.get(target);
-              if (!list) continue;
-              if (
-                !list.some((o) => {
-                  countWork('rootListCompares');
-                  return (
-                    o.root === ownerRoot &&
-                    o.slot === slot &&
-                    pathCompare(o.path, p) === 0
-                  );
-                })
-              ) {
-                list.push({
-                  key: session.getNodeKey(n),
-                  path: p,
-                  root: ownerRoot,
-                  slot,
-                });
-              }
-            }
+      >(rootNames.map((name) => [name, []]));
+      const seen = new Set<string>();
+      visitAllRootRefs(
+        projected.children,
+        projected.roots,
+        (target, n, slot, owner, p) => {
+          countWork('ownerPathWalks');
+          const list = owners.get(target);
+          const ownerRoot = owner ?? 'main';
+          const sig = `${target}:${ownerRoot}:${slot}:${p}`;
+          if (list && !seen.has(sig)) {
+            seen.add(sig);
+            list.push({
+              key: session.getNodeKey(n),
+              path: p,
+              root: ownerRoot,
+              slot,
+            });
           }
-          if (n.children.length > 0) {
-            collectOwners(n.children, ownerRoot, p);
-          }
-        }
-      };
-      collectOwners(projected.children, 'main', []);
-      for (const name of rootNames) {
-        if (!Object.hasOwn(allRoots, name)) continue;
-        const nodes = allRoots[name];
-        if (Array.isArray(nodes)) {
-          collectOwners(nodes, name, []);
-        }
-      }
+          return false;
+        },
+        true
+      );
       return rootNames.map((root) => ({
-        owners: ownersByRoot.get(root) ?? [],
+        owners: owners.get(root) ?? [],
         root,
       }));
     },
@@ -1510,32 +1116,27 @@ export function createEditorRead(
     slice: {
       export: ({ at }: { at?: Selection } = {}): ContentSlice => {
         const selection =
-          at && !at.kind
-            ? { ...at, kind: 'text' as const }
-            : (at ?? read.selection());
+          at && !at.kind ? { ...at, kind: 'text' as const } : (at ?? getSel());
         const slice = withReadMw('slice.export', { selection }, () =>
           selectionSlice(selection)
         );
         const source = read.value().roots ?? {};
         const roots: Record<string, readonly Descendant[]> = { ...slice.roots };
-        function collect(nodes: readonly Descendant[]) {
+        const collect = (nodes: readonly Descendant[]) => {
           findElement(nodes, (node) => {
             for (const key of Object.values(node.childRoots ?? {})) {
               if (
-                !isString(key) ||
-                !isSafeObjectKey(key) ||
-                !Object.hasOwn(source, key) ||
-                Object.hasOwn(roots, key)
+                isString(key) &&
+                isSafeObjectKey(key) &&
+                Object.hasOwn(source, key) &&
+                !Object.hasOwn(roots, key)
               ) {
-                continue;
+                collect((roots[key] = cloneValue(source[key])));
               }
-              const children = cloneValue(source[key]);
-              roots[key] = children;
-              collect(children);
             }
             return null;
           });
-        }
+        };
         collect(slice.content);
         return Object.keys(roots).length ? { ...slice, roots } : slice;
       },
@@ -1547,96 +1148,68 @@ export function createEditorRead(
         }
       ): readonly Descendant[] => {
         const schema = getSchema();
-        const rawNodes: readonly Descendant[] = Array.isArray(input)
-          ? (input as readonly Descendant[])
-          : input &&
-              typeof input === 'object' &&
-              Array.isArray((input as { readonly content?: unknown }).content)
-            ? (input as { readonly content: readonly Descendant[] }).content
+        const raw: readonly Descendant[] = Array.isArray(input)
+          ? input
+          : isObj(input) && Array.isArray(input.content)
+            ? (input.content as readonly Descendant[])
             : [];
-        const parentType =
-          options?.parentType ??
-          (isString(options?.parent)
-            ? options.parent
-            : options?.parent && typeof options.parent === 'object'
-              ? options.parent.type
-              : 'root');
-        const fitNodesForParent = (
+        const fit = (
           nodes: readonly Descendant[],
-          targetParentType: string
+          target: string
         ): Descendant[] => {
           const out: Descendant[] = [];
-          const pendingInline: Descendant[] = [];
-          const flushInline = () => {
-            if (pendingInline.length === 0) return;
-            const wrapper = schema.createDefaultChild(targetParentType);
-            if (isElementNode(wrapper)) {
-              out.push({
-                ...cloneValue(wrapper),
-                children: [...pendingInline],
-              });
-            } else {
-              out.push(...pendingInline);
-            }
-            pendingInline.length = 0;
+          const pending: Descendant[] = [];
+          const flush = () => {
+            if (!pending.length) return;
+            const w = schema.createDefaultChild(target);
+            out.push(
+              ...(isElementNode(w)
+                ? [{ ...cloneValue(w), children: pending.splice(0) }]
+                : pending.splice(0))
+            );
           };
-          const allowsText = schema.allowsElementType(targetParentType, 'text');
-          const expectsBlock =
-            !allowsText && schema.isBlockContent(targetParentType);
-          for (const node of nodes) {
-            if (isTextNode(node)) {
-              const cloned = cloneValue(node);
-              if (allowsText) {
-                out.push(cloned);
-              } else if (expectsBlock) {
-                pendingInline.push(cloned);
-              }
-              continue;
-            }
-            if (isElementNode(node)) {
-              if (schema.isInline(node.type)) {
-                const cloned: ElementNode = {
-                  ...cloneValue(node),
-                  children: fitNodesForParent(node.children, node.type),
-                };
-                if (schema.allowsElementType(targetParentType, node.type)) {
-                  out.push(cloned);
-                } else if (expectsBlock) {
-                  pendingInline.push(cloned);
-                }
-                continue;
-              }
-              flushInline();
-              if (schema.allowsElementType(targetParentType, node.type)) {
+          const allowsText = schema.allowsElementType(target, 'text');
+          const expectsBlock = !allowsText && schema.isBlockContent(target);
+          for (const n of nodes) {
+            const leaf = isTextNode(n);
+            const allow = leaf
+              ? allowsText
+              : schema.allowsElementType(target, n.type);
+            if (leaf || schema.isInline(n.type)) {
+              const copy = leaf
+                ? cloneValue(n)
+                : { ...cloneValue(n), children: fit(n.children, n.type) };
+              if (allow) out.push(copy);
+              else if (expectsBlock) pending.push(copy);
+            } else {
+              flush();
+              if (allow) {
                 out.push({
-                  ...cloneValue(node),
-                  children: schema.isVoid(node.type)
-                    ? cloneValue(node.children)
-                    : fitNodesForParent(node.children, node.type),
+                  ...cloneValue(n),
+                  children: schema.isVoid(n.type)
+                    ? cloneValue(n.children)
+                    : fit(n.children, n.type),
                 });
-              } else {
-                const unwrapped = fitNodesForParent(
-                  node.children,
-                  targetParentType
-                );
-                out.push(...unwrapped);
-              }
+              } else out.push(...fit(n.children, target));
             }
           }
-          flushInline();
+          flush();
           return out;
         };
-        return fitNodesForParent(rawNodes, parentType);
+        return fit(
+          raw,
+          options?.parentType ??
+            (isString(options?.parent)
+              ? options.parent
+              : (options?.parent?.type ?? 'root'))
+        );
       },
     },
     text: {
       string: (at?: Path | Selection, root?: string) =>
         withReadMw('text.string', { at, root }, (r: unknown) =>
-          r && typeof r === 'object' && !Array.isArray(r)
-            ? readNodesHelper.string(
-                (r as { at?: Path | Selection; root?: string }).at,
-                (r as { at?: Path | Selection; root?: string }).root
-              )
+          isObj(r) && !Array.isArray(r)
+            ? readNodesHelper.string(r.at as any, r.root as any)
             : readNodesHelper.string(at, root)
         ),
     },
@@ -1648,9 +1221,7 @@ export function createEditorRead(
         rt.isWriteBlocked()
           ? { admitted: false, reason: 'read-only-target' }
           : withReadMw('transfer.check', input, (resolved) => {
-              if (resolved === undefined || resolved === null) {
-                return { admitted: true };
-              }
+              if (resolved == null) return { admitted: true };
               const plan = evaluateTransferPlan(
                 rt,
                 read,
@@ -1671,82 +1242,45 @@ export function createEditorRead(
           if (rt.isDestroyed()) return [];
           const sel = getSel();
           const selRoot = explicitRootOf(sel);
-          const explicitRoot = explicitRootOf(opts);
           const nodeArg = opts?.node;
-
-          let targetRoot: string | undefined =
-            explicitRoot ??
+          let targetRoot =
+            explicitRootOf(opts) ??
             (nodeArg === undefined ? (selRoot ?? scopedRoot) : scopedRoot);
-          let resolvedNodePath: Path | null = null;
-
+          let resolvedPath: Path | null = null;
           if (nodeArg !== undefined) {
-            if (Array.isArray(nodeArg)) {
-              resolvedNodePath = nodeArg as Path;
-            } else {
-              const direct = findByKeyOrRef(nodeArg, targetRoot);
-              if (direct) {
-                const [node, path] = direct;
-                resolvedNodePath = path;
-                if (targetRoot === undefined && read.node(path) !== node) {
-                  targetRoot =
-                    searchRoots(rt, (root) =>
-                      read.node(path, root) === node ? root : null
-                    ) ?? undefined;
-                }
+            if (Array.isArray(nodeArg)) resolvedPath = nodeArg as Path;
+            else {
+              const hit = findByKeyOrRefWithRoot(nodeArg, targetRoot);
+              if (hit) {
+                resolvedPath = hit.entry[1];
+                targetRoot ??= hit.root;
               }
             }
-            if (!resolvedNodePath) return [];
+            if (!resolvedPath) return [];
           }
-
-          const sameRootAsSel = (selRoot ?? 'main') === (targetRoot ?? 'main');
-          const selectedPaths =
-            sel?.kind === 'node' && sameRootAsSel
-              ? readSelectionHelper
-                  .nodes(targetRoot ? { root: targetRoot } : undefined)
-                  .map(([, p]) => p)
+          const selPaths =
+            sel?.kind === 'node' &&
+            (selRoot ?? 'main') === (targetRoot ?? 'main')
+              ? readSelectionHelper.nodes(optRoot(targetRoot)).map(([, p]) => p)
               : [];
-
-          let rawPaths: Path[];
-          if (resolvedNodePath) {
-            rawPaths = selectedPaths.some(
-              (candidate) => pathCompare(candidate, resolvedNodePath) === 0
-            )
-              ? selectedPaths
-              : [resolvedNodePath];
-          } else if (selectedPaths.length > 0) {
-            rawPaths = selectedPaths;
-          } else if (sel?.kind === 'text') {
-            rawPaths = readNodesHelper
-              .blocks({
-                at: sel,
-                mode: 'lowest',
-                ...(targetRoot ? { root: targetRoot } : {}),
-              })
-              .map(([, blockPath]) => blockPath);
-          } else if (sel?.kind === 'grid') {
-            rawPaths = [sel.tablePath];
-          } else {
-            rawPaths = [];
-          }
-
-          if (rawPaths.length === 0) return [];
-
-          const sorted = [...rawPaths].sort(pathCompare);
-          const kept: Path[] = [];
-          for (const p of sorted) {
-            const prev = kept.at(-1);
-            if (prev && pathStartsWith(p, prev)) continue;
-            kept.push(p);
-          }
-
-          const keys: NodeKey[] = [];
-          for (const p of kept) {
+          const rawPaths = resolvedPath
+            ? selPaths.some((p) => pathCompare(p, resolvedPath) === 0)
+              ? selPaths
+              : [resolvedPath]
+            : selPaths.length
+              ? selPaths
+              : sel?.kind === 'text'
+                ? readNodesHelper
+                    .blocks({ at: sel, mode: 'lowest', ...optRoot(targetRoot) })
+                    .map(([, p]) => p)
+                : sel?.kind === 'grid'
+                  ? [sel.tablePath]
+                  : [];
+          return dedupeNodeSelectionPaths(rawPaths).flatMap((p) => {
             const node = read.node(p, targetRoot);
-            if (!node || !isElementNode(node)) continue;
-            const key = read.key(node, targetRoot);
-            if (key !== null) keys.push(key);
-          }
-          return keys;
+            const key = isElementNode(node) ? read.key(node, targetRoot) : null;
+            return key !== null ? [key] : [];
+          });
         }),
     },
     unique: {
@@ -1758,38 +1292,31 @@ export function createEditorRead(
         countWork('unique.holderQuery');
         if (rt.isDestroyed() || value === undefined) return null;
         const session = rt.getSession();
-        const lookupInRoot = (
-          rootName: string | undefined
-        ): Readonly<{
-          key: NodeKey;
-          path: Path;
-          root: string;
-        }> | null => {
-          const index = getRootNodeLookupIndex(rootName ?? 'main', session);
-          const propMap = ensurePropMap(index, property);
+        const lookupInRoot = (rootName: string | undefined) => {
+          const propMap = ensurePropMap(
+            getRootNodeLookupIndex(rootName ?? 'main', session),
+            property
+          );
           let match = propMap.get(value);
-          if (!match && value !== null && typeof value === 'object') {
-            for (const [candidate, entry] of propMap) {
-              if (sameValue(candidate, value)) {
+          if (!match && isObj(value)) {
+            for (const [cand, entry] of propMap) {
+              if (sameValue(cand, value)) {
                 match = entry;
                 break;
               }
             }
           }
-          if (!match) return null;
-          return Object.freeze({
-            key: session.getNodeKey(match[0]),
-            path: match[1],
-            root: rootName ?? 'main',
-          });
+          return match
+            ? Object.freeze({
+                key: session.getNodeKey(match[0]),
+                path: match[1],
+                root: rootName ?? 'main',
+              })
+            : null;
         };
-        const explicitRoot = opts?.root;
-        if (explicitRoot !== undefined) {
-          return lookupInRoot(
-            explicitRoot === 'main' ? undefined : explicitRoot
-          );
-        }
-        return lookupInRoot(undefined) ?? searchRoots(rt, lookupInRoot);
+        return opts?.root !== undefined
+          ? lookupInRoot(normRoot(opts.root))
+          : (lookupInRoot(undefined) ?? searchRoots(rt, lookupInRoot));
       },
     },
   });
@@ -1804,16 +1331,7 @@ export function createEditorRead(
 interface TransferMovePlan {
   readonly admitted: true;
   readonly fromRoot: string | undefined;
-  readonly moves: ReadonlyArray<{
-    readonly from: Path;
-    readonly to: Path;
-  }>;
-  readonly text?: {
-    readonly point: Point;
-    readonly range: RangeLike;
-    readonly slice?: ContentSlice;
-    readonly value: string;
-  };
+  readonly moves: ReadonlyArray<{ readonly from: Path; readonly to: Path }>;
   readonly sideDrop?: {
     readonly column?: { readonly path: Path; readonly weight: number };
     readonly side: 'end' | 'start';
@@ -1826,71 +1344,24 @@ interface TransferMovePlan {
     readonly path: Path;
   };
   readonly targetRoot: string | undefined;
+  readonly text?: {
+    readonly point: Point;
+    readonly range: RangeLike;
+    readonly slice?: ContentSlice;
+    readonly value: string;
+  };
 }
 
 export type TransferPlanResult =
   | TransferMovePlan
   | { readonly admitted: false; readonly reason: string };
 
-const normalizeTransferRoot = (root: unknown): string | undefined =>
-  isString(root) && root.length > 0 && root !== 'main' ? root : undefined;
-
-const collectTransferVetoes = (
-  editor: ReturnType<EditorSurfaceRuntime['getEditor']>
-): ReadonlyArray<(input: Record<string, unknown>, ed: unknown) => unknown> => {
-  const out: Array<(input: Record<string, unknown>, ed: unknown) => unknown> =
-    [];
-  for (const entry of editor.kit.pluginsOrdered) {
-    const contribs = entry.handle.spec.contributions;
-    if (!Array.isArray(contribs)) continue;
-    for (const item of contribs) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as {
-        readonly point?: { readonly id?: unknown };
-        readonly value?: unknown;
-      };
-      if (rec.point?.id === 'transfer.veto' && isFunction(rec.value)) {
-        out.push(
-          rec.value as (input: Record<string, unknown>, ed: unknown) => unknown
-        );
-      }
-    }
-  }
-  return out;
-};
-
-const isSetStructuredContentRoot = (
-  rt: EditorSurfaceRuntime,
-  rootName: string | undefined
-): boolean => {
-  if (!rootName) return false;
-  const setSlotsByType = new Map<string, Set<string>>();
-  for (const entry of rt.getEditor().kit.pluginsOrdered) {
-    const nodeSpec = entry.handle.spec.node as
-      | {
-          readonly contentRoots?: Readonly<
-            Record<string, { readonly structure?: { readonly kind?: string } }>
-          >;
-          readonly type?: string;
-        }
-      | undefined;
-    if (!nodeSpec?.contentRoots) continue;
-    const nodeType = isString(nodeSpec.type) ? nodeSpec.type : entry.key;
-    for (const [slot, cfg] of Object.entries(nodeSpec.contentRoots)) {
-      if (cfg?.structure?.kind !== 'set') continue;
-      getOrInit(setSlotsByType, nodeType, () => new Set<string>()).add(slot);
-    }
-  }
-  return (
-    setSlotsByType.size > 0 &&
-    Boolean(findRootOwner(rt.getProjectedRead(), rootName, setSlotsByType))
-  );
-};
-
-const refuseTransfer = (reason: string): TransferPlanResult => ({
+const fail = (reason: string): TransferPlanResult => ({
   admitted: false,
   reason,
 });
+const hasColumnGroup = (node: Descendant) =>
+  findElement([node], (n) => (n.type === 'columnGroup' ? true : null)) !== null;
 
 export function evaluateTransferPlan(
   rt: EditorSurfaceRuntime,
@@ -1899,50 +1370,41 @@ export function evaluateTransferPlan(
   defaultIntent: 'copy' | 'move' = 'move',
   execute = false
 ): TransferPlanResult {
-  if (rt.isDestroyed()) return refuseTransfer('destroyed');
-  if (rt.isWriteBlocked()) {
-    return refuseTransfer('read-only-target');
-  }
+  if (rt.isDestroyed()) return fail('destroyed');
+  if (rt.isWriteBlocked()) return fail('read-only-target');
   const input = asObject(rawInput) ?? {};
   const intent: 'copy' | 'move' =
     !execute && input.intent === 'copy' ? 'copy' : defaultIntent;
-  const sel = read.selection();
-  const selRoot =
-    sel && 'root' in sel ? normalizeTransferRoot(sel.root) : undefined;
-  const explicitRoot = normalizeTransferRoot(input.root);
-  const scoped = normalizeTransferRoot(rt.scopedRoot);
-  let targetRoot = explicitRoot ?? selRoot ?? scoped;
+  const explicitRoot = normRoot(input.root);
+  const scoped = normRoot(rt.scopedRoot);
+  let targetRoot =
+    explicitRoot ?? normRoot(explicitRootOf(read.selection())) ?? scoped;
 
-  const findEntryByKey = (
+  const findEntry = (
     key: unknown,
-    preferredRoot: string | undefined
+    pref: string | undefined
   ): readonly [ElementNode, Path, string | undefined] | null => {
-    if (key === null || key === undefined) return null;
-    const lookup = (root?: string) => {
-      const entry = read.nodes.get(key as NodeKey, root);
-      return entry && isElementNode(entry[0])
-        ? ([entry[0], entry[1], root] as const)
-        : null;
+    if (key == null) return null;
+    const lookup = (r?: string) => {
+      const e = read.nodes.get(key as NodeKey, r);
+      return e && isElementNode(e[0]) ? ([e[0], e[1], r] as const) : null;
     };
     return (
-      lookup(preferredRoot) ??
-      (preferredRoot === undefined ? searchRoots(rt, lookup) : null)
+      lookup(pref) ?? (pref === undefined ? searchRoots(rt, lookup) : null)
     );
   };
 
   const editor = rt.getEditor();
   const { from: sourceEditor } = input;
-  const hasSource = Boolean(
-    sourceEditor && typeof sourceEditor === 'object' && 'read' in sourceEditor
-  );
+  const hasSource = isObj(sourceEditor) && 'read' in sourceEditor;
   const source = hasSource
-    ? EDITOR_INTERNALS.get(sourceEditor as typeof editor)
+    ? EDITOR_INTERNALS.get(sourceEditor as any)
     : undefined;
   const copyFrom =
     source && intent === 'copy' && isRangeLike(input.range)
       ? (sourceEditor as typeof editor)
       : undefined;
-  if (hasSource && sourceEditor !== editor) {
+  if (hasSource && (sourceEditor as unknown) !== editor) {
     const owner = EDITOR_INTERNALS.get(editor)?.parentEditor ?? editor;
     if (
       !source ||
@@ -1950,34 +1412,43 @@ export function evaluateTransferPlan(
       source.isDestroyed() ||
       (intent === 'move' && source.isReadOnly?.())
     ) {
-      return refuseTransfer('policy');
+      return fail('policy');
     }
   }
-  if (source && !copyFrom) {
-    targetRoot = normalizeTransferRoot(source.getViewFlags().root);
-  }
+  if (source && !copyFrom) targetRoot = normRoot(source.getViewFlags().root);
+
+  const checkVetoes = (
+    editors: ReadonlyArray<typeof editor>,
+    ctx: Record<string, unknown>
+  ) =>
+    editors.some((ed) =>
+      collectContributions(ed, 'transfer.veto').some((v) => v(ctx, editor))
+    );
+
+  const failPolicy = () => fail('policy');
+  const failTarget = () => fail('target-missing');
+  const failSource = () => fail('source-missing');
+
   if (isRangeLike(input.range)) {
     const from = copyFrom ?? editor;
-    const sourceRead = from.read;
+    const srcRead = from.read;
     const { anchor, focus, root } = input.range;
-    const fromRoot = normalizeTransferRoot(
+    const fromRoot = normRoot(
       root ??
         anchor.root ??
         focus.root ??
-        (copyFrom ? sourceRead.view.root() : targetRoot)
+        (copyFrom ? srcRead.view.root() : targetRoot)
     );
     if (
       [anchor.root, focus.root, root, copyFrom?.read.view.root()].some(
-        (r) => r !== undefined && normalizeTransferRoot(r) !== fromRoot
+        (r) => r !== undefined && normRoot(r) !== fromRoot
       )
     ) {
-      return refuseTransfer('policy');
+      return failPolicy();
     }
-    const [start, last] =
-      comparePoints(anchor, focus) <= 0 ? [anchor, focus] : [focus, anchor];
-    let end = last;
-    const valid = (pt: Point, r?: string, reader = read) => {
-      const leaf = reader.node(pt.path, r);
+    const [start, last] = orderRangePoints(anchor, focus);
+    const valid = (pt: Point, r?: string, rdr = read) => {
+      const leaf = rdr.node(pt.path, r);
       return (
         isTextNode(leaf) &&
         Number.isSafeInteger(pt.offset) &&
@@ -1985,58 +1456,48 @@ export function evaluateTransferPlan(
         pt.offset <= leaf.text.length
       );
     };
-    if (
-      !valid(start, fromRoot, sourceRead) ||
-      !valid(end, fromRoot, sourceRead)
-    ) {
-      return refuseTransfer('source-missing');
+    if (!valid(start, fromRoot, srcRead) || !valid(last, fromRoot, srcRead)) {
+      return failSource();
     }
-    if (end.offset === 0 && pathCompare(start.path, end.path) !== 0) {
-      end = sourceRead.points.before(end, { root: fromRoot }) ?? end;
-    }
+    const end =
+      !last.offset && pathCompare(start.path, last.path) !== 0
+        ? (srcRead.points.before(last, { root: fromRoot }) ?? last)
+        : last;
     const range = { anchor: start, focus: end, root: fromRoot };
-    const value = sourceRead.text.string({ kind: 'text', ...range }, fromRoot);
-    if (!value) return refuseTransfer('source-missing');
-    const to = input.to as
-      | { point?: Point; key?: NodeKey; edge?: string }
+    const value = srcRead.text.string({ kind: 'text', ...range }, fromRoot);
+    if (!value) return failSource();
+    const to = asObject(input.to) as
+      | { edge?: string; key?: NodeKey; point?: Point }
       | undefined;
     let point = to?.point;
     if (!point && to?.key) {
-      const target = findEntryByKey(to.key, targetRoot);
+      const target = findEntry(to.key, targetRoot);
       if (target) {
         targetRoot = target[2];
-        point =
-          to.edge === 'before'
-            ? read.points.start(target[1], targetRoot)
-            : read.points.end(target[1], targetRoot);
+        point = read.points[to.edge === 'before' ? 'start' : 'end'](
+          target[1],
+          targetRoot
+        );
       }
     }
-    if (!isPointLike(point)) {
-      return refuseTransfer('target-missing');
-    }
-    targetRoot = normalizeTransferRoot(point.root ?? targetRoot);
-    if (!valid(point, targetRoot)) {
-      return refuseTransfer('target-missing');
-    }
+    if (!isPointLike(point)) return failTarget();
+    targetRoot = normRoot(point.root ?? targetRoot);
+    if (!valid(point, targetRoot)) return failTarget();
     const parent = point.path.slice(0, -1);
-    const target = [read.node(parent, targetRoot), parent];
-    const vetoInput = {
-      edge: 'inside',
-      execute,
-      from,
-      fromRoot,
-      intent,
-      payload: { kind: 'text', range },
-      relation: from === editor ? 'document' : 'foreign',
-      target,
-      targetRoot,
-    };
     if (
-      collectTransferVetoes(editor).some((veto) => veto(vetoInput, editor)) ||
-      (from !== editor &&
-        collectTransferVetoes(from).some((veto) => veto(vetoInput, editor)))
+      checkVetoes(from === editor ? [editor] : [editor, from], {
+        edge: 'inside',
+        execute,
+        from,
+        fromRoot,
+        intent,
+        payload: { kind: 'text', range },
+        relation: from === editor ? 'document' : 'foreign',
+        target: [read.node(parent, targetRoot), parent],
+        targetRoot,
+      })
     ) {
-      return refuseTransfer('policy');
+      return failPolicy();
     }
     if (
       intent === 'move' &&
@@ -2044,14 +1505,14 @@ export function evaluateTransferPlan(
       comparePoints(start, point) <= 0 &&
       comparePoints(point, end) <= 0
     ) {
-      return refuseTransfer('inside-source');
+      return fail('inside-source');
     }
-    const lastBlock = sourceRead.node([end.path[0]], fromRoot);
+    const lastBlock = srcRead.node([end.path[0]], fromRoot);
     const slice =
       start.path[0] !== end.path[0] &&
       isElementNode(lastBlock) &&
-      sourceRead.schema.getElementSlicePolicy?.(lastBlock.type)?.endMatter
-        ? sourceRead.slice.export({ at: { kind: 'text', ...range } })
+      srcRead.schema.getElementSlicePolicy?.(lastBlock.type)?.endMatter
+        ? srcRead.slice.export({ at: { kind: 'text', ...range } })
         : undefined;
     return {
       admitted: true,
@@ -2059,99 +1520,75 @@ export function evaluateTransferPlan(
       moves: [],
       sourceEntries: [],
       targetRoot,
-      text: { point, range, value, slice },
+      text: { point, range, slice, value },
     };
   }
+
   const rawEntries: Array<readonly [ElementNode, Path]> = [];
   if (Array.isArray(input.nodes)) {
-    if (input.nodes.length === 0) {
-      return refuseTransfer('source-missing');
-    }
     for (const key of input.nodes) {
-      const found = findEntryByKey(key, targetRoot);
-      if (!found) return refuseTransfer('source-missing');
-      if (targetRoot === undefined && found[2] !== undefined) {
-        targetRoot = found[2];
-      }
+      const found = findEntry(key, targetRoot);
+      if (!found) return failSource();
+      targetRoot ??= found[2];
       rawEntries.push([found[0], found[1]]);
     }
   } else {
-    const keys = read.transfer.nodes(
-      targetRoot !== undefined ? { root: targetRoot } : undefined
-    );
-    for (const key of keys) {
+    for (const key of read.transfer.nodes(optRoot(targetRoot))) {
       const found = read.nodes.get(key, targetRoot);
       if (found && isElementNode(found[0])) {
         rawEntries.push([found[0], found[1]]);
       }
     }
   }
+  if (!rawEntries.length) return failSource();
 
-  if (rawEntries.length === 0) {
-    return refuseTransfer('source-missing');
-  }
-
-  rawEntries.sort((a, b) => pathCompare(a[1], b[1]));
-  const sourceEntries: Array<readonly [ElementNode, Path]> = [];
-  for (const entry of rawEntries) {
-    const prev = sourceEntries.at(-1);
-    if (prev && pathStartsWith(entry[1], prev[1])) continue;
-    sourceEntries.push(entry);
-  }
+  const byPath = new Map(rawEntries.map((e) => [e[1].join(','), e]));
+  const sourceEntries = dedupeNodeSelectionPaths(
+    rawEntries.map(([, p]) => p)
+  ).flatMap((p) => {
+    const entry = byPath.get(p.join(','));
+    return entry ? [entry] : [];
+  });
 
   const fromRoot = targetRoot;
-  const prefixLength = (path: Path) => {
-    const parent = read.node(path, targetRoot);
-    return parent && isElementNode(parent)
-      ? (editor.kit.schema.nodes.get(parent.type)?.contentPrefix?.length ?? 0)
+  const { pluginsByKey, schema } = editor.kit;
+  const prefixLen = (path: Path) => {
+    const p = read.node(path, targetRoot);
+    return isElementNode(p)
+      ? (schema.nodes.get(p.type)?.contentPrefix?.length ?? 0)
       : 0;
   };
   if (
     sourceEntries.some(
-      ([, path]) =>
-        path.length > 1 && (path.at(-1) ?? 0) < prefixLength(path.slice(0, -1))
+      ([, p]) => p.length > 1 && (p.at(-1) ?? 0) < prefixLen(p.slice(0, -1))
     )
   ) {
-    return refuseTransfer('schema');
+    return fail('schema');
   }
-  const vetoes = collectTransferVetoes(editor);
   const sourceNodes = sourceEntries.map(([node]) => node);
-  const parentKeys = sourceEntries.map(([, path]) =>
-    path.length > 1 ? read.key(path.slice(0, -1), targetRoot) : null
+  const parentKeys = sourceEntries.map(([, p]) =>
+    p.length > 1 ? read.key(p.slice(0, -1), targetRoot) : null
   );
   const runVetoes = (
     edge: 'after' | 'before' | 'inside',
     target: readonly [ElementNode, Path],
-    side?: 'start' | 'end'
-  ): boolean => {
-    if (vetoes.length === 0) return false;
-    const vetoInput = {
+    side?: 'end' | 'start'
+  ) =>
+    checkVetoes([editor], {
       edge,
-      side,
       execute,
-      targetRoot,
-      fromRoot,
       from: editor,
+      fromRoot,
       intent,
-      payload: {
-        kind: 'nodes',
-        nodes: sourceNodes,
-        parentKeys,
-      },
+      payload: { kind: 'nodes', nodes: sourceNodes, parentKeys },
       relation: 'document',
+      side,
       target,
-    };
-    for (const veto of vetoes) {
-      if (veto(vetoInput, editor)) return true;
-    }
-    return false;
-  };
-
+      targetRoot,
+    });
   const blockedRootMove = (parent: Path) =>
-    intent === 'move' &&
-    parent.length === 0 &&
-    isSetStructuredContentRoot(rt, targetRoot);
-  const admitTarget = (
+    intent === 'move' && !parent.length && isSetContentRoot(rt, targetRoot);
+  const admit = (
     edge: 'after' | 'before' | 'inside',
     node: ElementNode,
     path: Path,
@@ -2169,286 +1606,215 @@ export function evaluateTransferPlan(
 
   const { to } = input;
   if (to === undefined) {
-    if (runVetoes('after', sourceEntries[0])) {
-      return refuseTransfer('policy');
-    }
-    return {
-      admitted: true,
-      fromRoot,
-      moves: [],
-      sourceEntries,
-      targetRoot,
-    };
+    return runVetoes('after', sourceEntries[0])
+      ? failPolicy()
+      : { admitted: true, fromRoot, moves: [], sourceEntries, targetRoot };
   }
-
   if (to === 'next' || to === 'previous') {
-    const parentPath = sourceEntries[0][1].slice(0, -1);
-    if (
-      sourceEntries.some(
-        ([, path]) =>
-          path.length !== parentPath.length + 1 ||
-          pathCompare(path.slice(0, -1), parentPath) !== 0
-      )
-    ) {
-      return refuseTransfer('policy');
-    }
-    const firstIdx = sourceEntries[0][1].at(-1) ?? 0;
+    const [parentPath, firstIdx] = parentAndIndex(sourceEntries[0][1]);
     const lastIdx = sourceEntries.at(-1)?.[1].at(-1) ?? 0;
-    if (lastIdx - firstIdx + 1 !== sourceEntries.length) {
-      return refuseTransfer('policy');
-    }
-    if (blockedRootMove(parentPath)) {
-      return refuseTransfer('policy');
-    }
-    const siblings = read.nodes.children(parentPath, targetRoot);
-    const edge: 'after' | 'before' = to === 'previous' ? 'before' : 'after';
-    if (to === 'previous' ? firstIdx <= 0 : lastIdx >= siblings.length - 1) {
-      if (runVetoes(edge, sourceEntries[0])) {
-        return refuseTransfer('policy');
-      }
-      return refuseTransfer('no-op');
-    }
-    const targetIdx = to === 'previous' ? firstIdx - 1 : lastIdx + 1;
-    const targetSibling = siblings[targetIdx];
-    if (!targetSibling || !isElementNode(targetSibling)) {
-      return refuseTransfer('target-missing');
-    }
-    const targetPath = [...parentPath, targetIdx];
-    if (runVetoes(edge, [targetSibling, targetPath])) {
-      return refuseTransfer('policy');
-    }
-    const moves: Array<{ readonly from: Path; readonly to: Path }> = [];
-    const delta = to === 'previous' ? -1 : 1;
-    for (let k = 0; k < sourceEntries.length; k++) {
-      const index =
-        firstIdx + (delta === -1 ? k : sourceEntries.length - 1 - k);
-      moves.push({
-        from: [...parentPath, index],
-        to: [...parentPath, index + delta],
-      });
-    }
-    return admitTarget(edge, targetSibling, targetPath, moves);
-  }
-
-  if (typeof to === 'object' && to !== null) {
-    const toRec = to as {
-      readonly edge?: 'after' | 'before' | 'inside';
-      readonly key?: NodeKey;
-      readonly path?: Path;
-      readonly side?: 'end' | 'start';
-    };
-    if (source) targetRoot = explicitRoot ?? scoped;
-    let targetEntry: readonly [ElementNode, Path] | null = null;
-    if (Array.isArray(toRec.path)) {
-      const n = read.node(toRec.path, targetRoot);
-      if (n && isElementNode(n)) targetEntry = [n, toRec.path];
-    } else if (toRec.key !== undefined) {
-      const found = findEntryByKey(toRec.key, targetRoot);
-      if (found) {
-        targetEntry = [found[0], found[1]];
-        targetRoot = found[2];
-      }
-    }
-    if (!targetEntry) return refuseTransfer('target-missing');
-    const [targetNode, targetPath] = targetEntry;
-    const sameRoot = fromRoot === targetRoot;
     if (
-      intent === 'move' &&
-      sameRoot &&
+      lastIdx - firstIdx + 1 !== sourceEntries.length ||
+      blockedRootMove(parentPath) ||
       sourceEntries.some(
         ([, p]) =>
-          pathCompare(p, targetPath) === 0 || pathStartsWith(targetPath, p)
+          p.length !== parentPath.length + 1 ||
+          pathCompare(p.slice(0, -1), parentPath) !== 0
       )
     ) {
-      return refuseTransfer('inside-source');
+      return failPolicy();
     }
-    const containsGroup = (node: Descendant): boolean =>
-      isElementNode(node) &&
-      (node.type === 'columnGroup' || node.children.some(containsGroup));
-    const column = read.nodes.above({
-      at: targetPath,
-      type: 'column',
-      root: targetRoot,
-    });
-    if (column && sourceNodes.some(containsGroup)) {
-      return refuseTransfer('policy');
+    const siblings = read.nodes.children(parentPath, targetRoot);
+    const isPrev = to === 'previous';
+    const edge: 'after' | 'before' = isPrev ? 'before' : 'after';
+    if (isPrev ? firstIdx <= 0 : lastIdx >= siblings.length - 1) {
+      return fail(runVetoes(edge, sourceEntries[0]) ? 'policy' : 'no-op');
     }
-    if (toRec.side === 'start' || toRec.side === 'end') {
-      if (containsGroup(targetNode) || sourceNodes.some(containsGroup)) {
-        return refuseTransfer('policy');
-      }
-      let join: { path: Path; weight: number } | undefined;
-      if (column) {
-        const path = column[1];
-        const group = read.node(path.slice(0, -1), targetRoot);
-        if (
-          !isElementNode(group) ||
-          group.type !== 'columnGroup' ||
-          !read.nodes.isContent(column[0])
-        ) {
-          return refuseTransfer('policy');
-        }
-        const live = group.children.filter(
-          (node) => !hasAuthoredDeleteMark(node)
-        );
-        if (
-          live.length >= 5 ||
-          sourceEntries.some(
-            ([, src]) => sameRoot && pathStartsWith(src, path.slice(0, -1))
-          )
-        ) {
-          return refuseTransfer('policy');
-        }
-        const weight = live.reduce(
-          (avg, col, i) =>
-            avg + ((isNumber(col.width) ? col.width : 1) - avg) / (i + 1),
-          0
-        );
-        join = { path, weight };
-      } else if (targetNode.listType && isNumber(targetNode.indent)) {
-        const next = read.node(
-          [...targetPath.slice(0, -1), (targetPath.at(-1) ?? 0) + 1],
-          targetRoot
-        );
-        if (isNumber(next?.indent) && next.indent > targetNode.indent) {
-          return refuseTransfer('policy');
-        }
-      }
-      const hasColumnPlugin =
-        editor.kit.pluginsByKey.has('columnGroup') ||
-        editor.kit.pluginsByKey.has('column') ||
-        (Boolean(editor.kit.schema.element('columnGroup')) &&
-          Boolean(editor.kit.schema.element('column')));
-      if (!hasColumnPlugin) {
-        return refuseTransfer('policy');
-      }
-      const nonColumnWrappable = new Set([
-        'column',
-        'columnGroup',
-        'detailsSummary',
-        'summary',
-        'tableCell',
-        'tableHeaderCell',
-        'tableRow',
-        'table_cell',
-        'table_row',
-        'td',
-        'th',
-        'tr',
-      ]);
-      if (
-        targetPath.length === 0 ||
-        nonColumnWrappable.has(targetNode.type) ||
-        sourceEntries.some(
-          ([n, p]) =>
-            nonColumnWrappable.has(n.type) ||
-            (sameRoot && pathStartsWith(p, targetPath))
-        )
-      ) {
-        return refuseTransfer('policy');
-      }
-      const destParent = targetPath.slice(0, -1);
-      if (blockedRootMove(destParent)) {
-        return refuseTransfer('policy');
-      }
-      for (let len = 1; len < targetPath.length; len += 1) {
-        const ancestor = read.node(targetPath.slice(0, len), targetRoot);
-        if (
-          ancestor &&
-          isElementNode(ancestor) &&
-          ((!join &&
-            (ancestor.type === 'column' || ancestor.type === 'columnGroup')) ||
-            ancestor.type === 'table' ||
-            ancestor.type === 'tableRow' ||
-            ancestor.type === 'tableCell' ||
-            ancestor.type === 'tableHeaderCell' ||
-            ancestor.type === 'tr' ||
-            ancestor.type === 'td' ||
-            ancestor.type === 'th')
-        ) {
-          return refuseTransfer('policy');
-        }
-      }
-      const sideEdge: 'after' | 'before' =
-        toRec.side === 'start' ? 'before' : 'after';
-      if (runVetoes(sideEdge, targetEntry, toRec.side)) {
-        return refuseTransfer('policy');
-      }
-      return admitTarget(sideEdge, targetNode, targetPath, [], {
-        column: join,
-        side: toRec.side,
-        targetEntry,
-      });
-    }
-    const edge: 'after' | 'before' | 'inside' =
-      toRec.edge === 'before' || toRec.edge === 'inside' ? toRec.edge : 'after';
-    const destParent = edge === 'inside' ? targetPath : targetPath.slice(0, -1);
-    if (blockedRootMove(destParent)) {
-      return refuseTransfer('policy');
-    }
-    if (runVetoes(edge, targetEntry)) {
-      return refuseTransfer('policy');
-    }
-    const insertIdx =
-      edge === 'inside'
-        ? targetNode.children.length
-        : (targetPath.at(-1) ?? 0) + (edge === 'after' ? 1 : 0);
-    const moves: Array<{ readonly from: Path; readonly to: Path }> = [];
-    if (destParent.length) {
-      const parent = read.node(destParent, targetRoot);
-      if (
-        !isElementNode(parent) ||
-        insertIdx < prefixLength(destParent) ||
-        sourceNodes.some(
-          (n) => !editor.kit.schema.canInsert(parent.type, n.type)
-        )
-      ) {
-        return refuseTransfer('schema');
-      }
-    }
-    if (intent === 'copy') {
-      return admitTarget(edge, targetNode, targetPath, []);
-    }
-    if (!sameRoot) {
-      // Remove from the end so earlier source paths stay valid.
-      for (const [, from] of sourceEntries.slice().reverse()) {
-        moves.push({ from, to: [...destParent, insertIdx] });
-      }
-      return admitTarget(edge, targetNode, targetPath, moves);
-    }
-    const currentPaths: Path[] = sourceEntries.map(([, p]) => p.slice());
-    const landing = destParent.slice();
-    let nextInsert = insertIdx;
-    for (let i = 0; i < currentPaths.length; i += 1) {
-      const from = currentPaths[i];
-      const fromIndex = from.at(-1) ?? 0;
-      const parent = from.slice(0, -1);
-      const sameParent = pathCompare(parent, landing) === 0;
-      if (sameParent && fromIndex < nextInsert) nextInsert -= 1;
-      if (
-        pathStartsWith(landing, parent) &&
-        landing[parent.length] > fromIndex
-      ) {
-        landing[parent.length] -= 1;
-      }
-      const destination = [...landing, nextInsert];
-      nextInsert += 1;
-      if (pathCompare(from, destination) === 0) continue;
-      moves.push({ from, to: destination });
-      for (let j = i + 1; j < currentPaths.length; j++) {
-        currentPaths[j] =
-          mapPath(currentPaths[j], {
-            kind: 'moveNode',
-            from,
-            to: destination,
-          }) ?? currentPaths[j];
-      }
-    }
-    if (intent === 'move' && moves.length === 0) {
-      return refuseTransfer('no-op');
-    }
-    return admitTarget(edge, targetNode, targetPath, moves);
+    const delta = isPrev ? -1 : 1;
+    const targetIdx = (isPrev ? firstIdx : lastIdx) + delta;
+    const sibling = siblings[targetIdx];
+    const targetPath = [...parentPath, targetIdx];
+    if (!isElementNode(sibling)) return failTarget();
+    if (runVetoes(edge, [sibling, targetPath])) return failPolicy();
+    return admit(
+      edge,
+      sibling,
+      targetPath,
+      sourceEntries.map((_, k) => {
+        const idx = firstIdx + (isPrev ? k : sourceEntries.length - 1 - k);
+        return { from: [...parentPath, idx], to: [...parentPath, idx + delta] };
+      })
+    );
   }
 
-  return refuseTransfer('target-missing');
+  if (!isObj(to)) return failTarget();
+  const toRec = to as {
+    readonly edge?: 'after' | 'before' | 'inside';
+    readonly key?: NodeKey;
+    readonly path?: Path;
+    readonly side?: 'end' | 'start';
+  };
+  if (source) targetRoot = explicitRoot ?? scoped;
+  let targetEntry: readonly [ElementNode, Path] | null = null;
+  if (Array.isArray(toRec.path)) {
+    const n = read.node(toRec.path, targetRoot);
+    if (isElementNode(n)) targetEntry = [n, toRec.path];
+  } else if (toRec.key !== undefined) {
+    const found = findEntry(toRec.key, targetRoot);
+    if (found) {
+      targetEntry = [found[0], found[1]];
+      targetRoot = found[2];
+    }
+  }
+  if (!targetEntry) return failTarget();
+  const [targetNode, targetPath] = targetEntry;
+  const sameRoot = fromRoot === targetRoot;
+  if (
+    intent === 'move' &&
+    sameRoot &&
+    sourceEntries.some(([, p]) => pathStartsWith(targetPath, p))
+  ) {
+    return fail('inside-source');
+  }
+  const column = read.nodes.above({
+    at: targetPath,
+    root: targetRoot,
+    type: 'column',
+  });
+  if (column && sourceNodes.some(hasColumnGroup)) return failPolicy();
+
+  if (toRec.side === 'start' || toRec.side === 'end') {
+    if (hasColumnGroup(targetNode) || sourceNodes.some(hasColumnGroup)) {
+      return failPolicy();
+    }
+    let join: { path: Path; weight: number } | undefined;
+    if (column) {
+      const path = column[1];
+      const groupPath = path.slice(0, -1);
+      const group = read.node(groupPath, targetRoot);
+      const live = isElementNode(group)
+        ? group.children.filter((n) => !hasAuthoredDeleteMark(n))
+        : [];
+      if (
+        !isElementNode(group) ||
+        group.type !== 'columnGroup' ||
+        !read.nodes.isContent(column[0]) ||
+        live.length >= 5 ||
+        (sameRoot &&
+          sourceEntries.some(([, src]) => pathStartsWith(src, groupPath)))
+      ) {
+        return failPolicy();
+      }
+      join = {
+        path,
+        weight:
+          live.reduce(
+            (s, col) => s + (isNumber(col.width) ? col.width : 1),
+            0
+          ) / live.length,
+      };
+    } else if (targetNode.listType && isNumber(targetNode.indent)) {
+      const [tp, ti] = parentAndIndex(targetPath);
+      const next = read.node([...tp, ti + 1], targetRoot);
+      if (isNumber(next?.indent) && next.indent > targetNode.indent) {
+        return failPolicy();
+      }
+    }
+    if (
+      !(
+        pluginsByKey.has('columnGroup') ||
+        pluginsByKey.has('column') ||
+        (schema.element('columnGroup') && schema.element('column'))
+      ) ||
+      !targetPath.length ||
+      NON_COLUMN_WRAPPABLE.has(targetNode.type) ||
+      blockedRootMove(targetPath.slice(0, -1)) ||
+      sourceEntries.some(
+        ([n, p]) =>
+          NON_COLUMN_WRAPPABLE.has(n.type) ||
+          (sameRoot && pathStartsWith(p, targetPath))
+      ) ||
+      findAncestor(
+        read.node,
+        targetPath,
+        targetRoot,
+        null,
+        (anc) =>
+          TABLE_BOUNDARY_TYPES.has(anc.type) ||
+          (!join && (anc.type === 'column' || anc.type === 'columnGroup'))
+      )
+    ) {
+      return failPolicy();
+    }
+    const sideEdge: 'after' | 'before' =
+      toRec.side === 'start' ? 'before' : 'after';
+    return runVetoes(sideEdge, targetEntry, toRec.side)
+      ? failPolicy()
+      : admit(sideEdge, targetNode, targetPath, [], {
+          column: join,
+          side: toRec.side,
+          targetEntry,
+        });
+  }
+
+  const edge: 'after' | 'before' | 'inside' =
+    toRec.edge === 'before' || toRec.edge === 'inside' ? toRec.edge : 'after';
+  const destParent = edge === 'inside' ? targetPath : targetPath.slice(0, -1);
+  if (blockedRootMove(destParent) || runVetoes(edge, targetEntry)) {
+    return failPolicy();
+  }
+  const insertIdx =
+    edge === 'inside'
+      ? targetNode.children.length
+      : (targetPath.at(-1) ?? 0) + (edge === 'after' ? 1 : 0);
+  if (destParent.length) {
+    const parent = read.node(destParent, targetRoot);
+    if (
+      !isElementNode(parent) ||
+      insertIdx < prefixLen(destParent) ||
+      sourceNodes.some((n) => !schema.canInsert(parent.type, n.type))
+    ) {
+      return fail('schema');
+    }
+  }
+  if (intent === 'copy') {
+    return admit(edge, targetNode, targetPath, []);
+  }
+  if (!sameRoot) {
+    return admit(
+      edge,
+      targetNode,
+      targetPath,
+      sourceEntries
+        .slice()
+        .reverse()
+        .map(([, from]) => ({ from, to: [...destParent, insertIdx] }))
+    );
+  }
+  const moves: Array<{ readonly from: Path; readonly to: Path }> = [];
+  const currentPaths: Path[] = sourceEntries.map(([, p]) => p.slice());
+  const landing: number[] = destParent.slice();
+  let nextInsert = insertIdx;
+  for (let i = 0; i < currentPaths.length; i += 1) {
+    const from = currentPaths[i];
+    const [parent, fromIndex] = parentAndIndex(from);
+    if (pathCompare(parent, landing) === 0 && fromIndex < nextInsert) {
+      nextInsert -= 1;
+    }
+    if (pathStartsWith(landing, parent) && landing[parent.length] > fromIndex) {
+      landing[parent.length] -= 1;
+    }
+    const destination = [...landing, nextInsert];
+    nextInsert += 1;
+    if (pathCompare(from, destination) === 0) continue;
+    moves.push({ from, to: destination });
+    for (let j = i + 1; j < currentPaths.length; j += 1) {
+      currentPaths[j] =
+        mapPath(currentPaths[j], { from, kind: 'moveNode', to: destination }) ??
+        currentPaths[j];
+    }
+  }
+  return intent === 'move' && !moves.length
+    ? fail('no-op')
+    : admit(edge, targetNode, targetPath, moves);
 }

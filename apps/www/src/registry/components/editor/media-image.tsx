@@ -59,8 +59,10 @@ const hasCustomFocus = (focus: ImageFocus | undefined): focus is ImageFocus =>
   focus !== undefined &&
   (Math.round(focus.x) !== 50 || Math.round(focus.y) !== 50);
 
+const IMAGE_WRAP_COUNTS = new WeakMap<HTMLElement, number>();
+
 const IMAGE_WRAP_CSS = `
-[data-editor="true"]:has([data-image-wrap])::after {
+[data-editor="true"][data-has-image-wrap="true"]::after {
   content: "";
   display: table;
   clear: both;
@@ -573,6 +575,24 @@ function ImageElementView({
     event.stopPropagation();
     setDraftCrop((current) => applyCropHandleDelta(current, direction, dx, dy));
   };
+
+  React.useLayoutEffect(() => {
+    if (!isWrapped) return undefined;
+    const editable = editor.api.dom.editable();
+    if (!editable) return undefined;
+    const next = (IMAGE_WRAP_COUNTS.get(editable) ?? 0) + 1;
+    IMAGE_WRAP_COUNTS.set(editable, next);
+    editable.setAttribute('data-has-image-wrap', 'true');
+    return () => {
+      const count = (IMAGE_WRAP_COUNTS.get(editable) ?? 1) - 1;
+      if (count <= 0) {
+        IMAGE_WRAP_COUNTS.delete(editable);
+        editable.removeAttribute('data-has-image-wrap');
+      } else {
+        IMAGE_WRAP_COUNTS.set(editable, count);
+      }
+    };
+  }, [editor, isWrapped]);
 
   const setWrap = (nextWrap: ImageWrap | undefined) => {
     editor.update((tx) => {

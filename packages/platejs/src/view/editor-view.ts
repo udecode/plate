@@ -30,7 +30,6 @@ import {
 import {
   buildEmptyPluginInstance,
   EDITOR_PLUGIN_RUNTIMES,
-  makePluginViewStoreAdapter,
   type PluginReadMeta,
 } from '../core/editor-plugins';
 import { createMountedRead } from '../core/editor-read';
@@ -3700,9 +3699,8 @@ export function createCoreEditorView(
               : guardedUpdateMethods,
           guardedUpdateMethods
         ) as PluginInstanceAccess<THandle>['update'],
-        viewStore: makePluginViewStoreAdapter(
-          viewStoreObj
-        ) as unknown as PluginInstanceAccess<THandle>['viewStore'],
+        viewStore:
+          viewStoreObj as unknown as PluginInstanceAccess<THandle>['viewStore'],
       };
       if (canCache) {
         viewPluginInstanceCache.set(pluginKey, instance);

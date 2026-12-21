@@ -1,12 +1,15 @@
 import type { Editor } from './editor-types';
 import type { PortToken } from './ports';
 
-export const VIEW_LOCAL_PORTS = new WeakMap<
-  Editor,
-  Map<PortToken<any>, unknown>
->();
-export const EDITOR_VIEW_PROXY_TARGET = new WeakMap<Editor, Editor>();
-export const VIEW_REVIVERS = new WeakMap<Editor, () => boolean>();
+export const VIEW_LOCAL_PORTS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Map<PortToken<any>, unknown>>();
+export const EDITOR_VIEW_PROXY_TARGET =
+  /*#__PURE__*/
+  new WeakMap<Editor, Editor>();
+export const VIEW_REVIVERS =
+  /*#__PURE__*/
+  new WeakMap<Editor, () => boolean>();
 
 /** Reconnects a view before its mounted DOM subscribes again. */
 export function reviveEditorView(editor: Editor): boolean {

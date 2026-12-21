@@ -1517,10 +1517,12 @@ export function createSyncCapability(
               undoneKeys.add(entryKey);
               continue;
             }
-            const committed = host.applySteps(effectiveInverse, {
-              origin: 'sync:selective-undo',
-              save: false,
-            });
+            const committed = runWithTrustedRemote(host, () =>
+              host.applySteps(effectiveInverse, {
+                origin: 'sync:selective-undo',
+                save: false,
+              })
+            );
             if (committed !== null) {
               undoneKeys.add(entryKey);
               return true;

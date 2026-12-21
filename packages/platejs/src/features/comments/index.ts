@@ -29,11 +29,6 @@ import {
   type Transaction,
 } from '../../core';
 import {
-  buildCommentRootStream,
-  encodeCommentAnchorFromStream,
-  resolveCommentAnchor,
-} from '../../core/comment-anchor.internal';
-import {
   EDITOR_INTERNALS,
   getRawDocumentValue,
   getRawSession,
@@ -42,6 +37,11 @@ import { countWork } from '../../core/ports';
 import { EDITOR_PRESENTATIONS } from '../../core/presentation-bindings';
 import { mapPoint } from '../../core/steps';
 import { registerCollabHistory } from '../../history/rebase';
+import {
+  buildCommentRootStream,
+  encodeCommentAnchorFromStream,
+  resolveCommentAnchor,
+} from '../../interchange/comment-anchor.internal';
 import { fnv1a64Hex } from '../../lens/sensitivity';
 
 function snapshotComment<T>(value: T): T {

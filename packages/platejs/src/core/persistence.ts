@@ -108,9 +108,8 @@ export function isStoredSchemaIdentity(
     value.kind === 'named' &&
     isString(value.id) &&
     value.id.length > 0 &&
-    typeof value.version === 'number' &&
     Number.isSafeInteger(value.version) &&
-    value.version >= 1
+    (value.version as number) >= 1
   );
 }
 

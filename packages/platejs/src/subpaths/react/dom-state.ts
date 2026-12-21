@@ -1,16 +1,18 @@
 import {
-  useLayoutEffect,
-  useEffect,
-  useSyncExternalStore,
   type RefObject,
-  useRef,
-  type Ref,
   useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
 } from 'react';
 
 import type { Editor as CoreEditor } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { isObj } from '../../core/plugin-utils';
+import type { MountedEditorHandle } from '../../dom';
 import { setLastFocusedModelEditor } from '../../react';
+import { assignRef, subscribeSet } from '../../react/plate-view-shared';
 import type { EditorRootProps } from './provider';
 
 interface EditorDomRuntimeState {
@@ -23,14 +25,14 @@ interface EditorDomRuntimeState {
   explicitScrollElement: HTMLElement | null;
   focused: boolean;
   readonly listeners: Set<() => void>;
+  overlayOpen: boolean;
   rootElement: HTMLElement | null;
   scrollElement: HTMLElement | null;
 }
 
-export const NOOP = () => {};
+export { assignRef, isObj };
 
-export const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null;
+export const NOOP = () => {};
 
 /** Uses useLayoutEffect in browser environments and falls back to useEffect on the server. */
 export const useIsomorphicLayoutEffect =
@@ -49,65 +51,67 @@ export function useLatestRef<T>(value: T): RefObject<T> {
   return ref;
 }
 
-export function assignRef<T>(ref: Ref<T> | undefined, node: T | null): void {
-  if (!ref) return;
-  if (typeof ref === 'function') ref(node);
-  else (ref as { current: T | null }).current = node;
-}
+export const UNITLESS_CSS =
+  /*#__PURE__*/
+  new Set('fontWeight lineHeight opacity zIndex'.split(' '));
 
-export const UNITLESS_CSS = new Set(
-  'fontWeight lineHeight opacity zIndex'.split(' ')
-);
+export const EDITOR_DOM_RUNTIME =
+  /*#__PURE__*/
+  new WeakMap<CoreEditor, EditorDomRuntimeState>();
 
-export const EDITOR_DOM_RUNTIME = new WeakMap<
-  CoreEditor,
-  EditorDomRuntimeState
->();
+export const NAV_MOUNTS =
+  /*#__PURE__*/
+  new WeakMap<
+    HTMLElement,
+    { editor: CoreEditor; handle: MountedEditorHandle }
+  >();
+
+export const NAV_CLEANUP_BY_ROOT =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, () => void>();
 
 export function getOrCreateDomRuntime(
   editor: CoreEditor
 ): EditorDomRuntimeState {
   let state = EDITOR_DOM_RUNTIME.get(editor);
   if (!state) {
-    state = {
-      anchors: new Map(),
-      authored: undefined,
-      composing: false,
-      containerRef: { current: null },
-      editableElement: null,
-      editableRef: { current: null },
-      explicitScrollElement: null,
-      focused: false,
-      listeners: new Set(),
-      rootElement: null,
-      scrollElement: null,
-    };
-    EDITOR_DOM_RUNTIME.set(editor, state);
+    EDITOR_DOM_RUNTIME.set(
+      editor,
+      (state = {
+        anchors: new Map(),
+        authored: undefined,
+        composing: false,
+        containerRef: { current: null },
+        editableElement: null,
+        editableRef: { current: null },
+        explicitScrollElement: null,
+        focused: false,
+        listeners: new Set(),
+        overlayOpen: false,
+        rootElement: null,
+        scrollElement: null,
+      })
+    );
   }
   return state;
 }
 
 export function notifyDomRuntime(editor: CoreEditor): void {
   const state = EDITOR_DOM_RUNTIME.get(editor);
-  if (!state) return;
-  for (const listener of state.listeners) listener();
+  if (state) for (const fn of state.listeners) fn();
 }
 
-export function subscribeDomRuntime(
+export const subscribeDomRuntime = (
   editor: CoreEditor | null,
   listener: () => void
-): () => void {
-  if (!editor) return NOOP;
-  const { listeners } = getOrCreateDomRuntime(editor);
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+): (() => void) =>
+  editor
+    ? subscribeSet(getOrCreateDomRuntime(editor).listeners, listener)
+    : NOOP;
 
 export function unwrapModelEditor(editor: CoreEditor): CoreEditor {
   let cur = editor;
-  for (let depth = 0; depth < 16; depth += 1) {
+  for (let i = 0; i < 16; i += 1) {
     const parent = EDITOR_INTERNALS.get(cur)?.parentEditor;
     if (!parent || parent === cur) break;
     cur = parent;
@@ -138,36 +142,34 @@ export function findScrollContainer(
   el: HTMLElement | null
 ): HTMLElement | null {
   if (!el || typeof getComputedStyle !== 'function') return el;
-  const isScroll = (v: string) => v === 'auto' || v === 'scroll';
   for (let cur = el.parentElement; cur; cur = cur.parentElement) {
     const s = getComputedStyle(cur);
-    if (isScroll(s.overflowY) || isScroll(s.overflow)) return cur;
+    if (
+      /^(auto|scroll)$/.test(s.overflowY) ||
+      /^(auto|scroll)$/.test(s.overflow)
+    ) {
+      return cur;
+    }
   }
   return el;
 }
 
 /** Predefined update policy presets such as preserving DOM selection across commits. */
-export const ReactUpdatePolicy = Object.freeze({
-  preserveSelection: Object.freeze({
-    tags: Object.freeze(['react:preserve-selection'] as const),
-  }),
-});
+export const ReactUpdatePolicy =
+  /*#__PURE__*/
+  Object.freeze({
+    preserveSelection: Object.freeze({
+      tags: Object.freeze(['react:preserve-selection'] as const),
+    }),
+  });
 
 export function isDomElementEditorFocused(dom: HTMLElement | null): boolean {
-  if (!dom) return false;
-  const active = dom.ownerDocument.activeElement;
-  if (!active) return false;
-  if (active === dom) return true;
-  if (!dom.contains(active)) return false;
-  const nearestCE = active.closest?.('[contenteditable]');
-  if (
-    nearestCE &&
-    nearestCE !== dom &&
-    nearestCE.getAttribute('contenteditable') === 'false'
-  ) {
+  const active = dom?.ownerDocument.activeElement;
+  if (!dom || !active || (active !== dom && !dom.contains(active))) {
     return false;
   }
-  return true;
+  const ce = active === dom ? null : active.closest?.('[contenteditable]');
+  return !ce || ce === dom || ce.getAttribute('contenteditable') !== 'false';
 }
 
 export function useDomRuntimeValue<T>(
@@ -185,17 +187,12 @@ export function useDomRuntimeValue<T>(
   );
 }
 
-export function isEditorLike(value: unknown): value is CoreEditor {
-  return (
-    isObj(value) &&
-    typeof value.plugin === 'function' &&
-    typeof value.subscribe === 'function'
-  );
-}
+export const isEditorLike = (value: unknown): value is CoreEditor =>
+  isObj(value) &&
+  typeof value.plugin === 'function' &&
+  typeof value.subscribe === 'function';
 
-export function subscribeOptionalEditor(
+export const subscribeOptionalEditor = (
   editor: CoreEditor | null,
   listener: () => void
-): () => void {
-  return editor ? editor.subscribe(listener) : NOOP;
-}
+): (() => void) => (editor ? editor.subscribe(listener) : NOOP);

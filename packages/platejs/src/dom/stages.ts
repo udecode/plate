@@ -5,10 +5,6 @@ import { isInsideNestedEditorRoot } from './input-helpers';
 import { historyKey } from './input/android';
 import { inputFeatures } from './input/features';
 import {
-  getEventTargetElement,
-  isInsideNonEditableDescendant,
-} from './input/root-state';
-import {
   compileIntents,
   type Intent,
   type Binding,
@@ -16,6 +12,15 @@ import {
 } from './intents';
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
+
+const eventTargetEl = (t: EventTarget | null) =>
+  t instanceof Element ? t : t instanceof Node ? t.parentElement : null;
+const inNonEditableChild = (el: HTMLElement, a: Element) => {
+  const ce = a.closest('[contenteditable]');
+  return Boolean(
+    ce && ce !== el && ce.getAttribute('contenteditable') === 'false'
+  );
+};
 
 /** A native event handler, passive observer, or override for a shared intent. */
 export type InputStage<T extends Binding['intent'] = Intent> =
@@ -122,7 +127,7 @@ function bindStages(
         if (target === editable && ev.target !== editable) {
           if (isInsideNestedEditorRoot(editable, ev.target)) return;
           if (input) {
-            const el = getEventTargetElement(ev.target);
+            const el = eventTargetEl(ev.target);
             const foreign = surfaces.contains(ev.target);
             const doc = editable.ownerDocument;
             // A closed shadow tree retargets key events and activeElement to its host.
@@ -133,9 +138,7 @@ function bindStages(
               source?.closest('input,textarea,select') ||
               ((foreign ||
                 source?.closest('button') ||
-                (keydown &&
-                  el &&
-                  isInsideNonEditableDescendant(editable, el))) &&
+                (keydown && el && inNonEditableChild(editable, el))) &&
                 (!keydown ||
                   historyKey(ev as KeyboardEvent) === undefined ||
                   (source as HTMLElement | null)?.isContentEditable))

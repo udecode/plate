@@ -38,7 +38,7 @@ import { setSelection } from './verbs/selection';
 import { spliceText } from './verbs/text';
 
 export type { Transaction, TxCore } from './tx-types';
-export { dedupeNodeSelectionPaths, visitAllRootRefs } from './tx-utils';
+export { dedupeNodeSelectionPaths } from './tx-utils';
 
 const TX_DRAFT = Symbol('draft');
 export function getTxDraft(tx: Transaction): TxDraft {
@@ -62,6 +62,16 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     activeSchema: params.kit.schema,
   };
   Object.defineProperty(txHandle, TX_DRAFT, { value: draft });
+  type TxStateField<T> = {
+    readonly collab?: string;
+    readonly initial: () => T;
+    readonly key?: string;
+    readonly persist?: {
+      readonly decode?: (raw: unknown) => T;
+      readonly encode?: (value: T) => unknown;
+      readonly version?: number;
+    };
+  };
   const primitives: TxCore = {
     effects: {
       emit: (type: unknown, value: unknown) => {
@@ -69,15 +79,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
         (draft.emittedEffects ??= []).push({ type, value });
       },
     },
-    getField: <T>(field: {
-      readonly collab?: string;
-      readonly initial: () => T;
-      readonly key?: string;
-      readonly persist?: {
-        readonly decode?: (raw: unknown) => T;
-        readonly encode?: (value: T) => unknown;
-      };
-    }): T => {
+    getField: <T>(field: TxStateField<T>): T => {
       const key = persistedFieldKey(field);
       if (key) {
         return field.persist || field.collab === 'shared'
@@ -99,19 +101,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     get steps() {
       return Object.freeze(draft.recordedSteps.slice());
     },
-    setField: <T>(
-      field: {
-        readonly collab?: string;
-        readonly initial: () => T;
-        readonly key?: string;
-        readonly persist?: {
-          readonly decode?: (raw: unknown) => T;
-          readonly encode?: (value: T) => unknown;
-          readonly version?: number;
-        };
-      },
-      value: T
-    ) => {
+    setField: <T>(field: TxStateField<T>, value: T) => {
       assertOpen(draft);
       const key = persistedFieldKey(field);
       if (key) {
@@ -217,7 +207,8 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
               right &&
               isTextNode(left) &&
               isTextNode(right) &&
-              hasSameLeafMarks(left, right)
+              hasSameLeafMarks(left, right) &&
+              !draft.txTags?.has('defer-composition-merge')
             ) {
               pushJoin([...prevPath, pos], left.text.length, right, 'text');
             }

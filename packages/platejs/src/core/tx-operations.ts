@@ -48,49 +48,55 @@ import {
 import { pruneRedundantEmptyLeaves } from './verbs/marks';
 import { recordViewPlacement } from './view-carets';
 
-const rootSlot = (draft: TxDraft, elType: string, slot: string) => {
-  const declared = draft.activeSchema.getElementContentRoots(elType);
-  return asObject(getOwn(declared, slot));
-};
+const rootSlot = (
+  schema: TxDraft['activeSchema'],
+  elType: string,
+  slot: string
+) => asObject(getOwn(schema.getElementContentRoots(elType), slot));
 
 export const isSharedChildRootSlot = (
   draft: TxDraft,
   elType: string,
   slot: string
-) => rootSlot(draft, elType, slot)?.ownership === 'shared';
+) => rootSlot(draft.activeSchema, elType, slot)?.ownership === 'shared';
 
-const isSetChildRootSlot = (draft: TxDraft, elType: string, slot: string) =>
-  asObject(rootSlot(draft, elType, slot)?.structure)?.kind === 'set';
-
-const getSetContentRoots = (draft: TxDraft): ReadonlySet<string> => {
+export const isSetRootInDoc = (
+  schema: TxDraft['activeSchema'],
+  doc: Pick<TxDraft['curValue'], 'children' | 'roots'>,
+  rootName: string | undefined
+): boolean => {
+  if (
+    !rootName ||
+    rootName === 'main' ||
+    !doc.roots ||
+    !Object.hasOwn(doc.roots, rootName)
+  ) {
+    return false;
+  }
   const bySchema = getOrInit(
     setContentRootsCache,
-    draft.curValue,
+    doc as TxDraft['curValue'],
     () => new WeakMap()
   );
-  return getOrInit(bySchema, draft.activeSchema, () => {
-    const found = new Set<string>();
-    visitAllRootRefs(
-      draft.curValue.children,
-      draft.curValue.roots,
-      (ref, node, slot) => {
-        if (ref && isSetChildRootSlot(draft, node.type, slot)) found.add(ref);
+  const found = getOrInit(bySchema, schema, () => {
+    const set = new Set<string>();
+    visitAllRootRefs(doc.children, doc.roots, (ref, node, slot) => {
+      if (
+        ref &&
+        asObject(rootSlot(schema, node.type, slot)?.structure)?.kind === 'set'
+      ) {
+        set.add(ref);
       }
-    );
-    return found;
+    });
+    return set;
   });
+  return found.has(rootName);
 };
 
 export const isSetContentRoot = (
   draft: TxDraft,
   rootName: string | undefined
-): boolean => {
-  if (!rootName || rootName === 'main') return false;
-  if (!draft.curValue.roots || !Object.hasOwn(draft.curValue.roots, rootName)) {
-    return false;
-  }
-  return getSetContentRoots(draft).has(rootName);
-};
+): boolean => isSetRootInDoc(draft.activeSchema, draft.curValue, rootName);
 
 export const collectExclusiveChildRoots = (
   draft: TxDraft,
@@ -282,26 +288,19 @@ export const pushStep = (draft: TxDraft, step: Step) => {
   }
   let effectiveStep = step;
   if (draft.activeSchema.hasPropertyDefaults) {
-    if (step.kind === 'spliceChildren' && step.insert.length > 0) {
-      const defaulted = applyTreePropertyDefaults(
-        step.insert,
-        draft.activeSchema
-      );
-      if (defaulted !== step.insert) {
-        effectiveStep = { ...step, insert: defaulted };
-      }
-    } else if (
-      step.kind === 'rootOp' &&
-      step.op === 'create' &&
-      step.next &&
-      step.next.length > 0
-    ) {
-      const defaulted = applyTreePropertyDefaults(
-        step.next,
-        draft.activeSchema
-      );
-      if (defaulted !== step.next) {
-        effectiveStep = { ...step, next: defaulted };
+    const list =
+      step.kind === 'spliceChildren' && step.insert.length
+        ? step.insert
+        : step.kind === 'rootOp' && step.op === 'create' && step.next?.length
+          ? step.next
+          : null;
+    if (list) {
+      const defaulted = applyTreePropertyDefaults(list, draft.activeSchema);
+      if (defaulted !== list) {
+        effectiveStep =
+          step.kind === 'spliceChildren'
+            ? { ...step, insert: defaulted }
+            : ({ ...step, next: defaulted } as Step);
       }
     }
   }

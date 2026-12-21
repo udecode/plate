@@ -26,6 +26,7 @@ import {
 } from '../../../core';
 import { clearDOMSelection, readDropIndicator } from '../../../dom';
 import { readShadowAwareSelectionPoints } from '../../../dom/foreign-surface';
+import { caretPointFromCoords } from '../../../dom/pointer';
 import { useOptionalEditor as useCoreOptionalEditor } from '../../../react';
 import {
   getMountedRootEditable,
@@ -796,32 +797,14 @@ function nsResolveCaretAtClientPoint(
   const rawRoot = editable.getAttribute('data-editor-root');
   const root =
     rawRoot && rawRoot.length > 0 && rawRoot !== 'main' ? rawRoot : undefined;
-  const caretDoc = editable.ownerDocument as unknown as {
-    readonly caretPositionFromPoint?: (
-      x: number,
-      y: number
-    ) => { readonly offset: number; readonly offsetNode: Node } | null;
-    readonly caretRangeFromPoint?: (
-      x: number,
-      y: number
-    ) => globalThis.Range | null;
-  };
-
-  let hitNode: Node | null = null;
-  let hitOffset = 0;
-  if (typeof caretDoc.caretRangeFromPoint === 'function') {
-    const r = caretDoc.caretRangeFromPoint(clientX, clientY);
-    if (r) {
-      hitNode = r.startContainer;
-      hitOffset = r.startOffset;
-    }
-  } else if (typeof caretDoc.caretPositionFromPoint === 'function') {
-    const pos = caretDoc.caretPositionFromPoint(clientX, clientY);
-    if (pos) {
-      hitNode = pos.offsetNode;
-      hitOffset = pos.offset;
-    }
-  }
+  const hit = caretPointFromCoords(
+    editable.ownerDocument,
+    clientX,
+    clientY,
+    editable
+  );
+  const hitNode = hit?.node ?? null;
+  const hitOffset = hit?.offset ?? 0;
 
   if (hitNode && nsContainsShadowAware(editable, hitNode)) {
     const textHostEl =

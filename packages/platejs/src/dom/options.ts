@@ -6,9 +6,11 @@ import {
   resolveParkedViewCaret,
 } from '../core/view-carets';
 import { attachDragRuntime } from './drag-runtime';
+import { attachDrawCursorLayer, type DrawCursorOptions } from './drawcursor';
 import { createHighlightDecorationDriver } from './highlights';
-import { attachCrossRootController } from './input/roots';
-import { ViewSelectionClaims } from './selection-claims';
+import { runtimeDecoratorOps } from './mount-decorators';
+import { attachCrossRootController } from './roots/coordinator';
+import { ViewSelectionClaims } from './roots/peers';
 import { createToroidalSlotView } from './toroidal';
 
 /** Mount a measured, recyclable viewport for large documents. */
@@ -46,4 +48,17 @@ export function dragRuntime() {
 /** Coordinate keyboard, pointer, clipboard and history across mounted content roots. */
 export function nestedRoots() {
   return { nestedRoots: attachCrossRootController };
+}
+
+/** Attach the optional library-drawn cursor layer with focus-scoped transparency, scale division, and blockImg separators. */
+export function drawCursor(options?: DrawCursorOptions) {
+  return {
+    drawCursor: attachDrawCursorLayer,
+    ...(options ? { drawCursorOptions: options } : {}),
+  } as const;
+}
+
+/** Return the DOM runtime decorator operations for plugins declaring live text or node decorators. */
+export function runtimeDecorators() {
+  return runtimeDecoratorOps;
 }

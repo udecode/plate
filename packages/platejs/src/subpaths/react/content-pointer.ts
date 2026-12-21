@@ -1,4 +1,4 @@
-import type { ContentBindings, DragBridge } from './content-events';
+import type { ContentBindings } from './content-events';
 import { isNativeTextControlTarget } from './shortcuts';
 import { mountTapOrder } from './tap-order';
 import {
@@ -20,7 +20,7 @@ export function bindContentPointer(
     resolvedContentRoot,
     standaloneEntryRef,
   }: ContentBindings,
-  isOwnedKeyTarget: DragBridge['isOwnedTarget']
+  isOwnedKeyTarget: (target: EventTarget | null) => boolean
 ) {
   const stopTapOrder = mountTapOrder(el.ownerDocument.defaultView);
   const widgetOwner = (target?: EventTarget | null) =>
@@ -73,42 +73,38 @@ export function bindContentPointer(
     controller && controllerEntry
       ? controller.mountContent(controllerEntry)
       : undefined;
-  const onControllerFocusOrClick = (ev: Event) => {
-    if (!controller || !controllerEntry) return;
-    if (!isOwnedKeyTarget(ev.target)) return;
-    controller.markUsed(controllerEntry, widgetOwner(ev.target));
-  };
-  const onControllerPointerDown = (ev: Event) => {
-    if (!controller || !controllerEntry) return;
-    if (!isOwnedKeyTarget(ev.target)) return;
-    // Editable views switch on focusin (after any toolbar input blur commits);
-    // read-only views don't focus so switch on pointerdown unless a native
-    // text control is currently focused and still needs to commit on blur.
-    if (el.isContentEditable) return;
-    const active = el.ownerDocument.activeElement;
-    if (isNativeTextControlTarget(active)) return;
-    controller.markUsed(controllerEntry, widgetOwner(ev.target));
+  const ac = new AbortController();
+  const cap = { capture: true, signal: ac.signal };
+  const markOwned = (ev: Event) => {
+    if (controller && controllerEntry && isOwnedKeyTarget(ev.target)) {
+      controller.markUsed(controllerEntry, widgetOwner(ev.target));
+    }
   };
   if (controller && controllerEntry) {
-    el.addEventListener('focusin', onControllerFocusOrClick, true);
-    el.addEventListener('click', onControllerFocusOrClick, true);
-    el.addEventListener('pointerdown', onControllerPointerDown, true);
+    el.addEventListener('focusin', markOwned, cap);
+    el.addEventListener('click', markOwned, cap);
+    el.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (
+          !el.isContentEditable &&
+          !isNativeTextControlTarget(el.ownerDocument.activeElement)
+        ) {
+          markOwned(ev);
+        }
+      },
+      cap
+    );
   }
 
-  el.addEventListener('pointerdown', onTrailingPress);
-  el.addEventListener('mousedown', activate, true);
+  el.addEventListener('pointerdown', onTrailingPress, { signal: ac.signal });
+  el.addEventListener('mousedown', activate, cap);
   return {
     onClick,
     markContent,
     destroy() {
-      el.removeEventListener('pointerdown', onTrailingPress);
-      el.removeEventListener('mousedown', activate, true);
+      ac.abort();
       stopTapOrder?.();
-      if (controller && controllerEntry) {
-        el.removeEventListener('focusin', onControllerFocusOrClick, true);
-        el.removeEventListener('click', onControllerFocusOrClick, true);
-        el.removeEventListener('pointerdown', onControllerPointerDown, true);
-      }
       releaseControllerContent?.();
     },
   };

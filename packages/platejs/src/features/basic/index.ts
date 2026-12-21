@@ -24,7 +24,7 @@ import {
   type Selection,
   type Transaction,
 } from '../../core';
-import { hasSameLeafMarks } from '../../core/clone';
+import { comparePoints, hasSameLeafMarks } from '../../core/clone';
 import { inputStages } from '../../core/input-stages';
 import { nodesBlocks } from '../../core/verbs/nodes';
 import type { FeatureStage } from '../../dom/input/features';
@@ -37,17 +37,6 @@ import {
   insertTextExitingInlineLink,
 } from './link-input';
 import { extractSingleUrlMatchingHtml, tryPasteSingleUrl } from './link-paste';
-
-const comparePoints = (a: Point, b: Point): -1 | 0 | 1 => {
-  const cmp = pathCompare(a.path, b.path);
-  return cmp !== 0
-    ? cmp
-    : a.offset < b.offset
-      ? -1
-      : a.offset > b.offset
-        ? 1
-        : 0;
-};
 
 const nextSiblingPath = (p: Path, delta = 1): Path => [
   ...p.slice(0, -1),
@@ -2145,7 +2134,7 @@ function editLinkRange(
 }
 
 /** Headless plugin providing inline hyperlinks, paste rules, and URL sanitization. */
-export const LinkPlugin =
+const BaseLinkPluginDef =
   /*#__PURE__*/
   definePlugin({
     __nodeType:
@@ -2216,11 +2205,7 @@ export const LinkPlugin =
           ) {
             return;
           }
-          if (
-            tx.tags.has?.('historic') ||
-            tx.tags.has?.('collaboration') ||
-            tx.tags.has?.('sync:remote')
-          ) {
+          if (tx.tags.has?.('historic') || tx.tags.has?.('collaboration')) {
             return;
           }
           const authoredPort = editor.getPort(AuthoredPolicyPort);
@@ -2550,7 +2535,12 @@ export const LinkPlugin =
         },
       };
     },
-  }).extend(() => ({
+  });
+
+/** Headless plugin providing inline hyperlinks, paste rules, and URL sanitization. */
+export const LinkPlugin =
+  /*#__PURE__*/
+  BaseLinkPluginDef.extend(() => ({
     commands: ({ around }) => [
       around('insertText', ({ editor, input, tx, next }) => {
         const sel = tx.selection();

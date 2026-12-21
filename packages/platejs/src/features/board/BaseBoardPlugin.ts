@@ -12,6 +12,8 @@ import {
   SelectionApi,
   type Transaction,
 } from '../../core';
+import { registerStorageContractBuilder } from '../../core/schema';
+import { setRootStorageContract } from '../../core/set-root-storage';
 import type { SpatialRect } from '../../spatial';
 import { BaseBoardArrowPlugin } from './BaseBoardArrowPlugin';
 import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
@@ -924,6 +926,7 @@ export const BaseBoardPlugin: PluginHandle<
     options: { targetPlugins?: ReadonlyArray<string | { key: string }> };
     plugins: { targetType: (key: string) => string | undefined };
   }) => {
+    registerStorageContractBuilder(setRootStorageContract);
     const members = (options.targetPlugins ?? boardShapePlugins).flatMap(
       (target) =>
         plugins.targetType(typeof target === 'string' ? target : target.key) ??

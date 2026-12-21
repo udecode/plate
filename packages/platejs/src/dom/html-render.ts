@@ -19,6 +19,7 @@ import {
   serializeStyle,
   type TextNode,
 } from '../core';
+import { toTrustedHtml } from './trusted-html';
 import type { DOMSpec, WidgetHoleHooks } from './types';
 
 export {
@@ -49,6 +50,35 @@ export function renderLeafHtml(
   });
 }
 
+function makeHtmlRenderOpts(
+  domSpec?: DOMSpec,
+  widgetHooks?: WidgetHoleHooks,
+  resolveKey?: (node: Descendant) => NodeKey,
+  schema?: CompiledSchema,
+  kit?: CompiledKit,
+  readOnly?: boolean,
+  editor?: unknown
+) {
+  const widgetTypes = widgetHooks?.widgetTypes?.();
+  return {
+    domSpec,
+    editor,
+    externalTextLabels: widgetHooks?.externalTextLabels,
+    hasWidgetComponent: widgetHooks?.hasWidgetComponent,
+    includeEditorAttrs: true,
+    isWidgetElement:
+      widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+    kit,
+    readOnly,
+    renderWidgetStatic: widgetHooks?.renderWidgetStatic,
+    resolveKey,
+    sanitizeCustomHtml: sanitizeHtmlFragment,
+    schema: schema ?? kit?.schema,
+    widgetTypes,
+    wrapStringSpan: true,
+  };
+}
+
 /** Renders a single document node into editor DOM HTML markup. */
 export function renderNodeHtml(
   node: Descendant,
@@ -62,26 +92,18 @@ export function renderNodeHtml(
   insideInline = false,
   editor?: unknown
 ): string {
-  const widgetTypes = widgetHooks?.widgetTypes?.();
   return renderNodeToHtml(
     node,
     path,
-    {
+    makeHtmlRenderOpts(
       domSpec,
-      editor,
-      hasWidgetComponent: widgetHooks?.hasWidgetComponent,
-      includeEditorAttrs: true,
-      isWidgetElement:
-        widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+      widgetHooks,
+      resolveKey,
+      schema,
       kit,
       readOnly,
-      renderWidgetStatic: widgetHooks?.renderWidgetStatic,
-      resolveKey,
-      sanitizeCustomHtml: sanitizeHtmlFragment,
-      schema: schema ?? kit?.schema,
-      widgetTypes,
-      wrapStringSpan: true,
-    },
+      editor
+    ),
     insideInline,
     false
   );
@@ -99,23 +121,15 @@ export function renderNodesBatchHtml(
   readOnly?: boolean,
   editor?: unknown
 ): string {
-  const widgetTypes = widgetHooks?.widgetTypes?.();
-  const renderOpts = {
+  const renderOpts = makeHtmlRenderOpts(
     domSpec,
-    editor,
-    hasWidgetComponent: widgetHooks?.hasWidgetComponent,
-    includeEditorAttrs: true,
-    isWidgetElement:
-      widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+    widgetHooks,
+    resolveKey,
+    schema,
     kit,
     readOnly,
-    renderWidgetStatic: widgetHooks?.renderWidgetStatic,
-    resolveKey,
-    sanitizeCustomHtml: sanitizeHtmlFragment,
-    schema: schema ?? kit?.schema,
-    widgetTypes,
-    wrapStringSpan: true,
-  };
+    editor
+  );
   const sharedPath: number[] = [0];
   const hasCustom = Boolean(
     domSpec?.element ||
@@ -145,14 +159,16 @@ export {
   hydrateNewBlockElement,
 } from './create-dom';
 
-/** Parses an HTML fragment string into detached HTML elements. */
+/** Parses and sanitizes an HTML fragment string into detached HTML elements. */
 export function parseHtmlElements(doc: Document, html: string): HTMLElement[] {
-  const tpl = doc.createElement('template');
-  if ('content' in tpl && tpl.content) {
-    tpl.innerHTML = html;
-    return Array.from(tpl.content.children) as HTMLElement[];
-  }
-  const fallback = doc.createElement('div');
-  fallback.innerHTML = html;
-  return Array.from(fallback.children) as HTMLElement[];
+  const scratch = doc.implementation?.createHTMLDocument?.('') ?? doc;
+  const tpl = scratch.createElement('template');
+  const box =
+    'content' in tpl && tpl.content ? tpl : scratch.createElement('div');
+  box.innerHTML = toTrustedHtml(sanitizeHtmlFragment(html), doc.defaultView);
+  const host = 'content' in box && box.content ? box.content : box;
+  const els = Array.from(host.children) as HTMLElement[];
+  return scratch !== doc && typeof doc.importNode === 'function'
+    ? els.map((el) => doc.importNode(el, true))
+    : els;
 }

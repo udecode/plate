@@ -21,10 +21,11 @@ import {
 import { blocksReset } from './blocks';
 import { deletion } from './delete';
 import {
-  selectBlockStart,
-  resolveActiveTextPoint,
   enclosingBlock,
+  nodeSelectionAt,
   nodesReplace,
+  resolveActiveTextPoint,
+  selectBlockStart,
 } from './nodes';
 import { getSelectionRoot } from './selection';
 
@@ -39,82 +40,49 @@ export const breakExit = (
   }
 ): boolean => {
   const draft = getTxDraft(tx);
+  const at = opts?.at;
+  const nodeSel = nodeSelectionAt(draft, at);
   let startPath: Path | null = null;
   let selRoot = normalizeRoot(opts?.root);
-  if (Array.isArray(opts?.at)) {
-    startPath = opts.at;
-    if (selRoot === undefined) {
-      selRoot = getSelectionRoot(draft, draft.curSel);
-    }
-  } else if (opts?.at !== undefined && opts.at !== null) {
-    const pt = resolveActiveTextPoint(draft, opts.at, opts.root);
-    if (pt) {
-      startPath = pt.path;
-      selRoot = pt.root;
-    } else if (
-      typeof opts.at === 'object' &&
-      'kind' in opts.at &&
-      opts.at.kind === 'node' &&
-      opts.at.paths.length > 0
-    ) {
-      startPath = opts.at.paths[0];
-      if (selRoot === undefined) {
-        selRoot = getSelectionRoot(draft, opts.at);
-      }
-    }
-  } else if (draft.curSel?.kind === 'node' && draft.curSel.paths.length > 0) {
-    startPath = draft.curSel.paths[0];
-    if (selRoot === undefined) {
-      selRoot = getSelectionRoot(draft, draft.curSel);
-    }
+  if (Array.isArray(at)) {
+    startPath = at;
+    selRoot ??= getSelectionRoot(draft, draft.curSel);
+  } else if (nodeSel?.paths.length) {
+    startPath = nodeSel.paths[0];
+    selRoot ??= getSelectionRoot(draft, nodeSel as Selection);
   } else {
-    const pt = resolveActiveTextPoint(draft, undefined, opts?.root);
-    if (pt) {
-      startPath = pt.path;
-      selRoot = pt.root;
-    }
+    const pt = resolveActiveTextPoint(draft, at, opts?.root);
+    if (pt) ({ path: startPath, root: selRoot } = pt);
   }
-  if (!startPath || startPath.length === 0) return false;
+  if (!startPath?.length) return false;
 
   const defaultType = opts?.defaultType ?? getDefaultBlockType(draft);
-
-  const directNode = getNode(draft, startPath, selRoot);
+  const direct = getNode(draft, startPath, selRoot);
   const leafBlockPath =
-    isElementNode(directNode) && !draft.activeSchema.isInline(directNode.type)
+    isElementNode(direct) && !draft.activeSchema.isInline(direct.type)
       ? startPath
       : enclosingBlock(draft, startPath, selRoot);
   const parentBlockStatus = (path: Path): 'allowed' | 'disallowed' | 'full' => {
+    const schema = draft.activeSchema;
     if (path.length <= 1) {
-      if (
-        (selRoot === undefined || selRoot === 'main') &&
-        !draft.activeSchema.allowsElementType('root', defaultType)
-      ) {
-        return 'disallowed';
-      }
-      if (
-        (selRoot === undefined || selRoot === 'main') &&
-        isNumber(draft.activeSchema.rootMax) &&
-        getRootChildren(draft, selRoot).length >= draft.activeSchema.rootMax
-      ) {
-        return 'full';
-      }
-      return 'allowed';
+      if (selRoot && selRoot !== 'main') return 'allowed';
+      if (!schema.allowsElementType('root', defaultType)) return 'disallowed';
+      return isNumber(schema.rootMax) &&
+        getRootChildren(draft, selRoot).length >= schema.rootMax
+        ? 'full'
+        : 'allowed';
     }
     const parent = getNode(draft, path.slice(0, -1), selRoot);
-    if (!isElementNode(parent)) return 'disallowed';
-    if (!draft.activeSchema.allowsElementType(parent.type, defaultType)) {
+    if (
+      !isElementNode(parent) ||
+      !schema.allowsElementType(parent.type, defaultType)
+    ) {
       return 'disallowed';
     }
-    const parentSchema = draft.activeSchema.element(parent.type) as
-      | { readonly contentMax?: number }
-      | undefined;
-    if (
-      isNumber(parentSchema?.contentMax) &&
-      parent.children.length >= parentSchema.contentMax
-    ) {
-      return 'full';
-    }
-    return 'allowed';
+    const max = (
+      schema.element(parent.type) as { contentMax?: number } | undefined
+    )?.contentMax;
+    return isNumber(max) && parent.children.length >= max ? 'full' : 'allowed';
   };
   const match = isFunction(opts?.match);
   let exitedPath: Path | null = null;
@@ -132,10 +100,8 @@ export const breakExit = (
     }
     if (!match && status === 'full') return false;
   }
-  if (!exitedPath) return false;
-  if (!getNode(draft, exitedPath, selRoot)) return false;
-  const parentPath = exitedPath.slice(0, -1);
-  const idx = exitedPath.at(-1) ?? 0;
+  if (!exitedPath || !getNode(draft, exitedPath, selRoot)) return false;
+  const [parentPath, idx] = parentAndIndex(exitedPath);
   const insertIdx = opts?.before ? idx : idx + 1;
   tx.insertNodes(
     parentPath,
@@ -143,8 +109,7 @@ export const breakExit = (
     [{ children: [{ text: '' }], type: defaultType }],
     selRoot
   );
-  const insertedPath: Path = [...parentPath, insertIdx];
-  selectBlockStart(draft, insertedPath, selRoot);
+  selectBlockStart(draft, [...parentPath, insertIdx], selRoot);
   return true;
 };
 

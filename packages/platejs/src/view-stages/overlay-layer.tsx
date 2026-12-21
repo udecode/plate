@@ -6,12 +6,20 @@ import React, {
   useLayoutEffect,
   useInsertionEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 
-import { AuthoredPolicyPort, type Editor } from '../core';
+import {
+  AuthoredPolicyPort,
+  type Editor,
+  type NodeKey,
+  type Path,
+  type TextNode,
+} from '../core';
+import type { DOMSpec, WidgetHoleInfo } from '../dom';
 import { DRAG_INDEX_MIME, DRAG_SESSION_MIME } from '../dom/drag-registry';
 import { readActiveDragSession } from '../dom/drag-session';
 import {
@@ -25,47 +33,44 @@ import {
   EMPTY_STRUCTURAL_DECORATIONS,
   isEventOwnedByEditable,
   normalizeRoot,
+  resolveNodePath,
+  resolveNodeSelectionFocusElement,
   type StructuralDecorationSource,
+  viewRangeDecorations,
 } from '../react/plate-view-shared';
+import { createIsTargetWithinEditable } from './view-interactions';
 import type { ViewOverlaysHostState } from './view-overlays';
 
-const registerViewDecorationMarker = (editor: Editor): (() => void) => {
-  const marker = { decorate: {}, pluginKey: '__editor_view_decorations__' };
-  const carrier = editor as Editor & {
-    _runtimeDecorators?: Array<{
-      readonly decorate: unknown;
-      readonly pluginKey: string;
-    }>;
-  };
-  let createdOwn = false;
-  let list = carrier._runtimeDecorators;
-  if (!Array.isArray(list)) {
-    list = [];
+const VIEW_MARKER = '__editor_view_decorations__';
+
+function registerViewDecorationMarker(editor: Editor) {
+  const marker = { decorate: {}, pluginKey: VIEW_MARKER };
+  const existing = editor._runtimeDecorators;
+  const list = Array.isArray(existing) ? existing : [];
+  if (list !== existing) {
     try {
-      Object.defineProperty(carrier, '_runtimeDecorators', {
+      Object.defineProperty(editor, '_runtimeDecorators', {
         configurable: true,
         value: list,
         writable: true,
       });
-      createdOwn = true;
     } catch {
       return () => {};
     }
   }
-  const activeList = list;
-  activeList.push(marker);
+  list.push(marker);
   return () => {
-    const idx = activeList.indexOf(marker);
-    if (idx !== -1) activeList.splice(idx, 1);
-    if (createdOwn && activeList.length === 0) {
-      try {
-        delete carrier._runtimeDecorators;
-      } catch {
-        // ignore non-configurable cleanup
-      }
+    const index = list.indexOf(marker);
+    if (index !== -1) list.splice(index, 1);
+    if (
+      list !== existing &&
+      !list.length &&
+      editor._runtimeDecorators === list
+    ) {
+      Reflect.deleteProperty(editor, '_runtimeDecorators');
     }
   };
-};
+}
 
 export function PaginationBridgeSync({
   onBridgeChange,
@@ -75,9 +80,7 @@ export function PaginationBridgeSync({
   const bridge = useContext(PaginationViewportBridgeContext);
   useLayoutEffect(() => {
     onBridgeChange(bridge);
-    return () => {
-      onBridgeChange(null);
-    };
+    return () => onBridgeChange(null);
   }, [bridge, onBridgeChange]);
   return null;
 }
@@ -111,12 +114,8 @@ function useOverlayState(session: ViewSession) {
     isNestedContentRoot,
     overlayHost: overlays,
   } = props;
-  const rawDecorationSources = Array.isArray(decorations)
-    ? (decorations as readonly StructuralDecorationSource[])
-    : null;
-  const hasPropDecorationSources = Boolean(
-    rawDecorationSources && rawDecorationSources.length > 0
-  );
+  const rawDecorationSources: readonly StructuralDecorationSource[] | null =
+    Array.isArray(decorations) ? decorations : null;
   const [previousSources, setPreviousSources] = useState<
     readonly StructuralDecorationSource[]
   >([]);
@@ -145,15 +144,14 @@ function useOverlayState(session: ViewSession) {
   const handlePaginationBridgeChange = useCallback(
     (next: PaginationViewportBridge | null) => {
       paginationBridgeRef.current = next;
-      setPaginationBridge((prev) => (prev === next ? prev : next));
+      setPaginationBridge(next);
     },
     [paginationBridgeRef]
   );
-  const normRootForBridge = normalizeRoot(root);
   const isPagedVirtualized = Boolean(
     effectiveVirtualize &&
     !isNestedContentRoot &&
-    normRootForBridge === undefined &&
+    normalizeRoot(root) === undefined &&
     paginationBridge?.enabled
   );
   const isPagedVirtualizedRef = useRef(isPagedVirtualized);
@@ -167,12 +165,8 @@ function useOverlayState(session: ViewSession) {
     readonly number[]
   >(EMPTY_RETAINED_INDEXES);
   const pagedRetainedIndexes = useMemo<readonly number[]>(() => {
-    if (
-      !isPagedVirtualized ||
-      (pagedSelectionRetained.length === 0 && promotedPagedIndexes.length === 0)
-    ) {
-      return EMPTY_RETAINED_INDEXES;
-    }
+    if (!isPagedVirtualized) return EMPTY_RETAINED_INDEXES;
+    if (!promotedPagedIndexes.length) return pagedSelectionRetained;
     return Array.from(
       new Set([...pagedSelectionRetained, ...promotedPagedIndexes])
     ).sort((a, b) => a - b);
@@ -193,18 +187,11 @@ function useOverlayState(session: ViewSession) {
     };
   }, [editor, isPagedVirtualized, mountedEditable, overlays]);
 
-  const bridgeRegisterRef = useRef<
-    PaginationViewportBridge['registerVirtualizedChild'] | null
-  >(null);
+  const register = isPagedVirtualized
+    ? paginationBridge?.registerVirtualizedChild
+    : undefined;
+  useLayoutEffect(() => () => register?.(null), [register]);
   useLayoutEffect(() => {
-    const register =
-      isPagedVirtualized && paginationBridge
-        ? paginationBridge.registerVirtualizedChild
-        : null;
-    if (bridgeRegisterRef.current && bridgeRegisterRef.current !== register) {
-      bridgeRegisterRef.current(null);
-    }
-    bridgeRegisterRef.current = register;
     register?.({
       estimatedBlockSize: props.estimatedBlockSize ?? 40,
       overscan: props.overscan ?? 4,
@@ -214,22 +201,14 @@ function useOverlayState(session: ViewSession) {
       scrollElement: scrollContainer ?? null,
     });
   }, [
-    isPagedVirtualized,
+    register,
     isPrinting,
     mountedEditable,
     pagedRetainedIndexes,
-    paginationBridge,
     props.estimatedBlockSize,
     props.overscan,
     scrollContainer,
   ]);
-  useLayoutEffect(
-    () => () => {
-      bridgeRegisterRef.current?.(null);
-      bridgeRegisterRef.current = null;
-    },
-    []
-  );
 
   useLayoutEffect(() => {
     const b = paginationBridgeRef.current;
@@ -250,7 +229,10 @@ function useOverlayState(session: ViewSession) {
     pagedWidgetPinsRef,
     paginationBridgeRef,
   ]);
-  const [decoVersion, bumpDecoVersion] = useState(0);
+  const [decoVersion, bumpDecoVersion] = useReducer(
+    (version: number) => version + 1,
+    0
+  );
   const inactiveSelectionDecorationSource =
     useMemo<StructuralDecorationSource | null>(
       () =>
@@ -283,18 +265,16 @@ function useOverlayState(session: ViewSession) {
     setPreviousSources(decorationSources);
   }
   const hasRuntimeDecorators = Boolean(
-    Array.isArray(editor._runtimeDecorators) &&
-    editor._runtimeDecorators.some(
-      (entry) => entry && entry.pluginKey !== '__editor_view_decorations__'
+    editor._runtimeDecorators?.some(
+      (entry) => entry && entry.pluginKey !== VIEW_MARKER
     )
   );
   const hasMarkDecoSources = Boolean(
     overlays &&
-    (hasPropDecorationSources ||
+    (rawDecorationSources?.length ||
       inactiveSelectionVisible ||
       hasRuntimeDecorators)
   );
-  const decorationSourcesRef = useRef(decorationSources);
   const prevInactiveSelectionVisibleRef = useRef(inactiveSelectionVisible);
   const runtimeDecoRefreshSeqRef = useRef(0);
   const docVersionForDecos =
@@ -318,49 +298,45 @@ function useOverlayState(session: ViewSession) {
     root,
     overlays,
   ]);
+  compiledDecorationsRef.current ??= compiledDecorations;
+  const nonNullDecoRef = compiledDecorationsRef as React.RefObject<
+    import('../react/plate-view-shared').CompiledStructuralDecorations
+  >;
+  useInsertionEffect(() => {
+    compiledDecorationsRef.current = compiledDecorations;
+  });
   useEffect(() => {
     if (!overlays || !decorationSources.length) return undefined;
-    const hasCompiledDecos = (cur: typeof compiledDecorationsRef.current) =>
-      cur.hasAny ||
-      cur.markSignature.length > 0 ||
-      cur.externalDecorationsByLeafPath.size > 0;
     const triggerRefresh = (hint?: unknown) => {
-      if (isComposingRef.current) {
-        runtimeDecoRefreshSeqRef.current += 1;
-        pendingDecoRefreshRef.current = true;
-        return;
-      }
-      const isEmptyKeysHint = Boolean(
+      if (
+        !isComposingRef.current &&
+        compiledDecorationsRef.current === EMPTY_STRUCTURAL_DECORATIONS &&
         hint &&
         typeof hint === 'object' &&
         'nodeKeys' in hint &&
-        Array.isArray((hint as { readonly nodeKeys?: unknown }).nodeKeys) &&
-        (hint as { readonly nodeKeys: readonly unknown[] }).nodeKeys.length ===
-          0
-      );
-      if (
-        !hasCompiledDecos(compiledDecorationsRef.current) &&
-        isEmptyKeysHint
+        Array.isArray(hint.nodeKeys) &&
+        !hint.nodeKeys.length
       ) {
         return;
       }
       runtimeDecoRefreshSeqRef.current += 1;
-      bumpDecoVersion((v) => v + 1);
+      if (isComposingRef.current) pendingDecoRefreshRef.current = true;
+      else bumpDecoVersion();
     };
     const triggerInitialRefresh = () => {
-      const cur = compiledDecorationsRef.current;
+      const current =
+        compiledDecorationsRef.current ?? EMPTY_STRUCTURAL_DECORATIONS;
       if (
-        !hasCompiledDecos(cur) &&
-        !overlays.shouldRefreshDecorationsOnCommit(
+        current !== EMPTY_STRUCTURAL_DECORATIONS ||
+        overlays.shouldRefreshDecorationsOnCommit(
           editor,
           root,
-          decorationSourcesRef.current,
-          cur
+          decorationSources,
+          current
         )
       ) {
-        return;
+        triggerRefresh();
       }
-      triggerRefresh();
     };
     return overlays.observeDecorationSources(
       decorationSources,
@@ -391,11 +367,9 @@ function useOverlayState(session: ViewSession) {
     const inactiveSelectionJustCleared =
       prevInactiveSelectionVisibleRef.current && !inactiveSelectionVisible;
     prevInactiveSelectionVisibleRef.current = inactiveSelectionVisible;
-    compiledDecorationsRef.current = compiledDecorations;
-    externalTextRuntime.setDecorations(
+    externalTextRuntime.real?.setDecorations(
       compiledDecorations.externalDecorationsByLeafPath
     );
-    externalTextRuntime.getReal()?.refreshDecorations();
     return overlays?.syncCompiledDecorationsEffect({
       compiledDecorations,
       editor,
@@ -415,7 +389,6 @@ function useOverlayState(session: ViewSession) {
     compiledDecorations,
     pointerDownInEditableRef,
     handleRef,
-    compiledDecorationsRef,
     internalEditableRef,
     syncNativeInjectNodePropsRef,
     isComposingRef,
@@ -428,40 +401,38 @@ function useOverlayState(session: ViewSession) {
     root,
   ]);
 
-  useLayoutEffect(() => {
-    decorationSourcesRef.current = decorationSources;
-  });
   const onCompositionEnd = (hostState: ViewOverlaysHostState) => {
-    if (pendingDecoRefreshRef.current) {
-      pendingDecoRefreshRef.current = false;
-      setTimeout(() => {
-        if (!isComposingRef.current && handleRef.current === hostState.handle) {
-          bumpDecoVersion((v) => v + 1);
-        }
-      }, 0);
-    }
+    if (!pendingDecoRefreshRef.current) return;
+    pendingDecoRefreshRef.current = false;
+    setTimeout(() => {
+      if (!isComposingRef.current && handleRef.current === hostState.handle) {
+        bumpDecoVersion();
+      }
+    }, 0);
   };
   const refreshDocument = () => {
-    if (overlays && decorationSourcesRef.current.length > 0) {
-      if (isComposingRef.current) {
-        pendingDecoRefreshRef.current = true;
-      } else if (
-        overlays.shouldRefreshDecorationsOnCommit(
-          editor,
-          root,
-          decorationSourcesRef.current,
-          compiledDecorationsRef.current
-        )
-      ) {
-        bumpDecoVersion((v) => v + 1);
-      }
+    if (!overlays || !decorationSources.length) return;
+    if (isComposingRef.current) pendingDecoRefreshRef.current = true;
+    else if (
+      overlays.shouldRefreshDecorationsOnCommit(
+        editor,
+        root,
+        decorationSources,
+        compiledDecorationsRef.current ?? EMPTY_STRUCTURAL_DECORATIONS
+      )
+    ) {
+      bumpDecoVersion();
     }
   };
+  const detachedScrollerRef = useRef<HTMLDivElement | null>(null);
+  const pageGapsRef = useRef<Map<string, string> | null>(null);
   function mount(
     ctx: Omit<
       import('./view-overlays').ViewOverlaysHostContext,
+      | 'compiledDecorationsRef'
       | 'inactiveSelectionStore'
       | 'isPagedVirtualizedRef'
+      | 'isTargetWithinThisEditable'
       | 'pagedWidgetPinsRef'
       | 'paginationBridgeRef'
       | 'setPromotedPagedIndexes'
@@ -473,51 +444,73 @@ function useOverlayState(session: ViewSession) {
         capture?: boolean
       ) => void;
       onCleanup: (fn: () => void) => void;
+      setSuppressProjectedSelChange: (next: boolean) => void;
     }
   ) {
     if (!overlays) return undefined;
     const {
-      el,
-      effectiveReadOnlyRef,
-      isPreviewOnlyRef,
-      propsRef,
       addListener,
-      onCleanup,
+      effectiveReadOnlyRef,
+      el,
+      isPreviewOnlyRef,
       normViewRoot,
+      onCleanup,
+      propsRef,
+      setSuppressProjectedSelChange: _setSuppressProjectedSelChange,
     } = ctx;
     const overlaysHost = overlays.createViewOverlaysHost({
       ...ctx,
+      compiledDecorationsRef: nonNullDecoRef,
       inactiveSelectionStore,
       isPagedVirtualizedRef,
+      isTargetWithinThisEditable: createIsTargetWithinEditable(el, () =>
+        resolveNodeSelectionFocusElement(propsRef.current.nodeSelectionFocus)
+      ),
       pagedWidgetPinsRef,
       paginationBridgeRef,
       setPromotedPagedIndexes,
     });
+    const extReal = externalTextRuntime.real;
+    if (extReal) {
+      extReal.setRuntimeDecorationReader(
+        (leaf, path) =>
+          overlays.createExternalRuntimeDecorationReader(editor, root)?.(
+            leaf,
+            path
+          ) ?? []
+      );
+      extReal.setDecorations(
+        (compiledDecorationsRef.current ?? EMPTY_STRUCTURAL_DECORATIONS)
+          .externalDecorationsByLeafPath
+      );
+    }
     const initialRoots = editor.read.value().roots;
     if (
       isPreviewOnlyRef.current ||
       root !== undefined ||
       (initialRoots !== undefined && Object.keys(initialRoots).length > 0) ||
       editor.getPort(AuthoredPolicyPort) ||
-      decorationSourcesRef.current.length > 0 ||
-      (Array.isArray(editor._runtimeDecorators) &&
-        editor._runtimeDecorators.length > 0) ||
+      decorationSources.length > 0 ||
+      editor._runtimeDecorators?.length ||
       propsRef.current.decorations !== undefined
     ) {
-      overlaysHost?.ensureDeco();
+      overlaysHost.ensureDeco();
     }
 
-    const onLazyVoidHistoryKeyDown = (rawEv: Event) => {
-      if (overlaysHost?.hasDeco()) return;
-      if (rawEv.defaultPrevented || effectiveReadOnlyRef.current) return;
-      const ev = rawEv as KeyboardEvent;
-      if ((!ev.metaKey && !ev.ctrlKey) || !ev.key) return;
-      const k = ev.key.toLowerCase();
-      if ((k !== 'z' && k !== 'y') || rawEv.target === el) return;
-      overlaysHost?.runVoidHistoryKeyDown(rawEv);
-    };
-
-    addListener(el, 'keydown', onLazyVoidHistoryKeyDown);
+    addListener(el, 'keydown', (event) => {
+      if (
+        overlaysHost.hasDeco() ||
+        event.defaultPrevented ||
+        effectiveReadOnlyRef.current ||
+        event.target === el
+      ) {
+        return;
+      }
+      const { metaKey, ctrlKey, key } = event as KeyboardEvent;
+      if ((metaKey || ctrlKey) && /^[zy]$/i.test(key)) {
+        overlaysHost.runVoidHistoryKeyDown(event);
+      }
+    });
     if (propsRef.current.decorations !== undefined) {
       onCleanup(registerViewDecorationMarker(editor));
     }
@@ -534,11 +527,10 @@ function useOverlayState(session: ViewSession) {
       ) {
         return;
       }
-      const dtTypes = new Set(dt.types);
       if (
-        dtTypes.has(DRAG_SESSION_MIME) ||
-        dtTypes.has(DRAG_INDEX_MIME) ||
-        dtTypes.has('application/x-editor-fragment')
+        dt.types.includes(DRAG_SESSION_MIME) ||
+        dt.types.includes(DRAG_INDEX_MIME) ||
+        dt.types.includes('application/x-editor-fragment')
       ) {
         return;
       }
@@ -548,7 +540,7 @@ function useOverlayState(session: ViewSession) {
       // native-override: handle external drag-and-drop HTML or text insertion through model pipeline
       ev.preventDefault();
       if (normViewRoot !== undefined) ev.stopPropagation();
-      overlaysHost?.applyExternalDrop({
+      overlaysHost.applyExternalDrop({
         clientX: ev.clientX,
         clientY: ev.clientY,
         dataTransfer: dt,
@@ -557,27 +549,132 @@ function useOverlayState(session: ViewSession) {
       });
     };
 
+    if (isPagedVirtualized) {
+      detachedScrollerRef.current ??= el.ownerDocument.createElement('div');
+    }
     return {
       ...overlaysHost,
-      attachDrop: () => addListener(el, 'drop', onExternalDrop),
+      attachDrop: () => {
+        if (pageGapsRef.current) {
+          overlays?.restorePageGaps(el, pageGapsRef.current);
+          pageGapsRef.current = null;
+        }
+        addListener(el, 'drop', onExternalDrop);
+      },
+      cleanup: () => {
+        pageGapsRef.current = overlays?.snapshotPageGaps(el) ?? null;
+        overlaysHost.cleanup();
+      },
+      pagedMountOpts: isPagedVirtualized
+        ? {
+            overscan: 0,
+            slotScrollContainer: detachedScrollerRef.current ?? undefined,
+            viewportHeightPx: 1,
+          }
+        : undefined,
     };
   }
+  const renderBridgeSync = () =>
+    overlays && !isNestedContentRoot && !normalizeRoot(root)
+      ? createElement(overlays.PaginationBridgeSync, {
+          onBridgeChange: handlePaginationBridgeChange,
+        })
+      : null;
+  const renderInactive = (editable: HTMLElement | null) =>
+    overlays && inactiveSelectionVisible && editable
+      ? createElement(overlays.InactiveSelectionOverlay, {
+          editable,
+          editor,
+          root,
+        })
+      : null;
+  const decorateDomSpec = (
+    spec: DOMSpec,
+    getProps: () => ViewSession['props'],
+    getSlotOps: () =>
+      | import('../dom').MountOptions['runtimeDecoratorOps']
+      | undefined,
+    isLive: boolean,
+    skipLeaf?: (path: Path) => boolean
+  ): DOMSpec => {
+    let rtCache: DOMSpec['decorateTextLeaf'] | null | undefined;
+    const getRt = () =>
+      (rtCache ??=
+        overlays?.createPlateRuntimeDecorateTextLeaf(editor, root) ??
+        getSlotOps()?.createTextLeaf(editor) ??
+        null);
+    const getMarks = () =>
+      (isLive
+        ? (compiledDecorationsRef.current ?? EMPTY_STRUCTURAL_DECORATIONS)
+        : compiledDecorations
+      ).markSpansByLeafPath;
+    const combined: NonNullable<DOMSpec['decorateTextLeaf']> = (leaf, path) => {
+      if (skipLeaf?.(path)) return [];
+      const base = (getProps().domSpec?.decorateTextLeaf ?? getRt())?.(
+        leaf,
+        path
+      );
+      const marks = getMarks().get(path.join(','));
+      return !marks?.length
+        ? (base ?? [])
+        : base?.length
+          ? [...base, ...marks]
+          : marks;
+    };
+    return Object.defineProperties(spec, {
+      decorateTextLeaf: {
+        configurable: true,
+        enumerable: true,
+        get: () => {
+          const transient = viewRangeDecorations.get(editor);
+          if (transient) {
+            return (leaf: TextNode, path: Path) => [
+              ...combined(leaf, path),
+              ...transient(leaf, path),
+            ];
+          }
+          const dynamic = isLive
+            ? props.decorations !== undefined ||
+              hasRuntimeDecorators ||
+              getMarks().size > 0
+            : hasMarkDecoSources;
+          return dynamic || getProps().domSpec?.decorateTextLeaf || getRt()
+            ? combined
+            : undefined;
+        },
+      },
+      renderDecoratedLeaf: {
+        configurable: true,
+        enumerable: true,
+        get: () =>
+          overlays?.renderDecoratedLeaf ??
+          getSlotOps()?.renderLeaf ??
+          viewRangeDecorations.get(editor)?.render,
+      },
+    });
+  };
+  const getBlockDeco = (hole: WidgetHoleInfo, key: NodeKey) => {
+    if (!compiledDecorations.hasAny) return undefined;
+    const p = resolveNodePath(editor, hole.node, key, root);
+    if (p?.length !== 1) return undefined;
+    const blockDeco = compiledDecorations.blockBundles.get(p[0]);
+    return blockDeco ? ([blockDeco, p[0]] as const) : undefined;
+  };
   return {
-    onCompositionEnd,
-    refreshDocument,
-    mount,
     compiledDecorations,
+    decorateDomSpec,
+    getBlockDeco,
+    handlePaginationBridgeChange,
     hasMarkDecoSources,
     hasRuntimeDecorators,
-    isPagedVirtualized,
     inactiveSelectionVisible,
-    inactiveSelectionStore,
-    handlePaginationBridgeChange,
+    isPagedVirtualized,
     isPagedVirtualizedRef,
-    setPromotedPagedIndexes,
-    bumpDecoVersion,
-    pendingDecoRefreshRef,
-    decorationSourcesRef,
+    mount,
+    onCompositionEnd,
+    refreshDocument,
+    renderBridgeSync,
+    renderInactive,
   };
 }
 export type OverlayState = ReturnType<typeof useOverlayState>;

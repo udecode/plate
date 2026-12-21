@@ -3,15 +3,16 @@ import {
   type Editor,
   type Transaction,
   type Selection,
-  type TextNode,
   type TextSelection,
   type Path,
   type Point,
   isTextNode,
   isElementNode,
-  pathCompare,
   pathEquals,
 } from '../core';
+import { comparePoints, hasSameLeafMarks } from '../core/clone';
+import { nextSiblingPath } from '../core/commit-pipeline';
+import { graphemeStep } from '../core/render-values';
 import { explicitRootOf } from '../core/selection-root';
 import { normalizeRoot } from '../core/step-validate';
 import { getAttr, hasAttr } from './dom-tree';
@@ -62,25 +63,11 @@ export function moveCaret(
   );
 }
 
+export { nextSiblingPath };
 export const selectionRoot = (selection: Selection | null) =>
   normalizeRoot(explicitRootOf(selection));
 
-export function readPointRoot(point: {
-  readonly root?: string;
-}): string | undefined {
-  return point.root;
-}
-
-export const nextSiblingPath = (p: Path): Path => [
-  ...p.slice(0, -1),
-  (p.at(-1) ?? 0) + 1,
-];
-
-export function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
-  const cmp = pathCompare(a.path, b.path);
-  if (cmp !== 0) return cmp;
-  return a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : 0;
-}
+export { comparePoints };
 
 export function orderedSelectionPoints({
   anchor,
@@ -93,48 +80,9 @@ export const isCollapsedSelection = (sel: TextSelection): boolean =>
   sel.anchor.offset === sel.focus.offset &&
   pathEquals(sel.anchor.path, sel.focus.path);
 
-const GRAPHEME_SEGMENTER =
-  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
-    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-    : null;
+export { graphemeStep as codePointStep };
 
-// Grapheme-cluster safe backward/forward deletion step (ZWJ emoji, surrogate pairs, combining marks).
-export function codePointStep(
-  text: string,
-  offset: number,
-  forward: boolean
-): number {
-  if (forward ? offset >= text.length : offset <= 0) return 0;
-  if (GRAPHEME_SEGMENTER) {
-    const seg = forward
-      ? GRAPHEME_SEGMENTER.segment(text.slice(offset)).containing(0)
-      : GRAPHEME_SEGMENTER.segment(text.slice(0, offset)).containing(
-          offset - 1
-        );
-    if (seg) {
-      return Math.min(
-        forward ? text.length - offset : offset,
-        seg.segment.length
-      );
-    }
-  }
-  const pairIdx = forward ? offset : offset - 2;
-  return (text.codePointAt(pairIdx) ?? 0) > 0xff_ff ? 2 : 1;
-}
-
-export function sameTextLeafMarks(a: TextNode, b: TextNode): boolean {
-  const markKeys = (node: TextNode) =>
-    Object.keys(node).filter(
-      (k) => k !== 'text' && node[k] !== undefined && node[k] !== false
-    );
-  const aKeys = markKeys(a);
-  const bKeys = markKeys(b);
-  if (aKeys.length !== bKeys.length) return false;
-  for (const k of aKeys) {
-    if (!Object.is(a[k], b[k])) return false;
-  }
-  return true;
-}
+export { hasSameLeafMarks as sameTextLeafMarks };
 
 export function findFirstLeafPath(
   children: readonly Descendant[],

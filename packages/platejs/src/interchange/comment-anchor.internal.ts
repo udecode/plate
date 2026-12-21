@@ -7,8 +7,8 @@ import {
   RangeApi,
   SelectionApi,
   TextApi,
-} from './tree-api';
-import type { Descendant, ElementNode, Path, Point } from './types';
+} from '../core/tree-api';
+import type { Descendant, ElementNode, Path, Point } from '../core/types';
 /** Sentinel character representing an inline or block void element in comment quote streams. */
 const COMMENT_VOID_SENTINEL = '\uFFFC';
 

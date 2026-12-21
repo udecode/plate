@@ -4,8 +4,12 @@ import { getOrInit } from './plugin-utils';
 import { unwrapViewProxyTarget } from './view-local-ports';
 
 // Track each composing view independently so a sibling cannot end its session.
-const active = new WeakMap<Editor, Set<Editor>>();
-const listeners = new WeakMap<Editor, Set<() => void>>();
+const active =
+  /*#__PURE__*/
+  new WeakMap<Editor, Set<Editor>>();
+const listeners =
+  /*#__PURE__*/
+  new WeakMap<Editor, Set<() => void>>();
 
 export function isEditorViewComposing(editor: Editor) {
   return active.has(unwrapViewProxyTarget(editor));

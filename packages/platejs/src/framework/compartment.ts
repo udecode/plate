@@ -1,7 +1,5 @@
-import { definePlugin as _defineCorePlugin } from '../core';
+import { definePlugin as _defineCorePlugin } from '../core/define-plugin';
 import type { PluginCompartmentValue } from './editor-types';
-
-const COMPARTMENT_INPUTS = new WeakMap<object, unknown>();
 
 /** Creates a keyed compartment factory for dynamically reconfigurable plugins. */
 export function definePluginCompartment<const TKey extends string>(
@@ -27,15 +25,10 @@ export function definePluginCompartment<const TKey extends string>(
         const cached = cache.get(input);
         if (cached) return cached as PluginCompartmentValue<TKey, TInput>;
       }
-      const handle = _defineCorePlugin({
+      const descriptor = _defineCorePlugin({
         key: compartmentKey,
         options: { input },
-      });
-      COMPARTMENT_INPUTS.set(handle, input);
-      const descriptor = handle as unknown as PluginCompartmentValue<
-        TKey,
-        TInput
-      >;
+      }) as unknown as PluginCompartmentValue<TKey, TInput>;
       if (typeof input === 'object' && input !== null) {
         cache.set(input, descriptor);
       }

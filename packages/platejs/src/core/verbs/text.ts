@@ -1,5 +1,5 @@
 import { hasSameLeafMarks, sameValue } from '../clone';
-import { collectNodeText, rangeText } from '../node-query';
+import { collectNodeText, readTextString } from '../node-query';
 import { isObj, isNumber, isString, asObject } from '../plugin-utils';
 import { explicitRootOf } from '../selection-root';
 import { normalizeRoot } from '../step-validate';
@@ -22,7 +22,7 @@ import {
   splitLeaf,
 } from '../tx-operations';
 import type { Transaction, TxDraft } from '../tx-types';
-import { extractLeafMarks, parentAndIndex } from '../tx-utils';
+import { diffRecordMaps, extractLeafMarks, parentAndIndex } from '../tx-utils';
 import {
   type Path,
   type Point,
@@ -33,11 +33,11 @@ import {
 } from '../types';
 import {
   coversWholeRoot,
-  resetWholeRootBlock,
+  deleteAndCollapse,
   deleteEmptyInline,
-  moveExpandedInlineEdgeDeleteOutside,
   deleteInDirection,
   deletion,
+  resetWholeRootBlock,
 } from './delete';
 import { resolveActiveTextPoint } from './nodes';
 import { pointsEnd, pointsStart } from './points';
@@ -173,42 +173,50 @@ export const insertTextAtSelection = (
         );
       }
     };
+    const spliceAndFinish = (
+      offset: number,
+      keepMarks?: Readonly<Record<string, unknown>> | null
+    ) => {
+      const keep = Boolean(
+        keepMarks &&
+        safeOffset === leaf.text.length &&
+        Object.keys(keepMarks).some(isNonInclusiveMark)
+      );
+      spliceText(draft, pt.path, offset, text, pt.root);
+      finishInsertion(pt.path, offset);
+      if (keep && keepMarks) draft.curStoredMarks = { ...keepMarks };
+    };
     if (activeStoredMarks !== null) {
       const nextMarks = extractLeafMarks(activeStoredMarks);
       const leafMarks = extractLeafMarks(leaf);
       if (leaf.text.length === 0) {
         const markPatch: Record<string, unknown> = {};
-        for (const k of Object.keys(leafMarks)) {
-          if (!Object.hasOwn(nextMarks, k)) markPatch[k] = undefined;
-        }
-        for (const [k, v] of Object.entries(nextMarks)) {
-          markPatch[k] = v;
-        }
+        diffRecordMaps(
+          leafMarks,
+          nextMarks,
+          (k) => {
+            markPatch[k] = undefined;
+          },
+          (k, v) => {
+            markPatch[k] = v;
+          }
+        );
         if (Object.keys(markPatch).length > 0) {
           setLeafMarks(draft, pt.path, markPatch, pt.root);
         }
       }
       if (!leaf.text.length || sameValue(leafMarks, nextMarks)) {
-        const keepNonInclusive =
-          leaf.text.length > 0 &&
-          safeOffset === leaf.text.length &&
-          Object.keys(nextMarks).some(isNonInclusiveMark);
-        const offset = leaf.text.length ? safeOffset : 0;
-        spliceText(draft, pt.path, offset, text, pt.root);
-        finishInsertion(pt.path, offset);
-        if (keepNonInclusive) {
-          draft.curStoredMarks = nextMarks;
-        }
+        spliceAndFinish(
+          leaf.text.length ? safeOffset : 0,
+          leaf.text.length ? nextMarks : null
+        );
         return;
       }
       const [parentPath, leafIdx] = parentAndIndex(pt.path);
-      let insertIdx = leafIdx;
       if (safeOffset > 0 && safeOffset < leaf.text.length) {
         splitLeaf(draft, pt.path, safeOffset, pt.root);
-        insertIdx = leafIdx + 1;
-      } else if (safeOffset >= leaf.text.length) {
-        insertIdx = leafIdx + 1;
       }
+      const insertIdx = safeOffset > 0 ? leafIdx + 1 : leafIdx;
       insertNodes(
         draft,
         parentPath,
@@ -226,14 +234,19 @@ export const insertTextAtSelection = (
     ) {
       const leafMarks = extractLeafMarks(leaf);
       const markKeys = Object.keys(leafMarks);
-      if (markKeys.some(isNonInclusiveMark)) {
+      const [parentPath, leafIdx] = parentAndIndex(pt.path);
+      const nextSibPath: Path = [...parentPath, leafIdx + 1];
+      const nextSib = getNode(draft, nextSibPath, pt.root);
+      const nextMarks =
+        nextSib && isTextNode(nextSib) ? extractLeafMarks(nextSib) : null;
+      const shouldDrop = (k: string) =>
+        isNonInclusiveMark(k) &&
+        !(nextMarks && sameValue(nextMarks[k], leafMarks[k]));
+      if (markKeys.some(shouldDrop)) {
         const keptMarks: Record<string, unknown> = {};
         for (const k of markKeys) {
-          if (!isNonInclusiveMark(k)) keptMarks[k] = leafMarks[k];
+          if (!shouldDrop(k)) keptMarks[k] = leafMarks[k];
         }
-        const [parentPath, leafIdx] = parentAndIndex(pt.path);
-        const nextSibPath: Path = [...parentPath, leafIdx + 1];
-        const nextSib = getNode(draft, nextSibPath, pt.root);
         const targetLeaf: TextNode = { ...keptMarks, text };
         if (
           nextSib &&
@@ -248,18 +261,10 @@ export const insertTextAtSelection = (
         return;
       }
     }
-    const replacedMarks =
-      collapsedAfterDelete && safeOffset === leaf.text.length
-        ? extractLeafMarks(leaf)
-        : null;
-    const keepReplacedNonInclusive = Boolean(
-      replacedMarks && Object.keys(replacedMarks).some(isNonInclusiveMark)
+    spliceAndFinish(
+      safeOffset,
+      collapsedAfterDelete ? extractLeafMarks(leaf) : null
     );
-    spliceText(draft, pt.path, safeOffset, text, pt.root);
-    finishInsertion(pt.path, safeOffset);
-    if (keepReplacedNonInclusive && replacedMarks) {
-      draft.curStoredMarks = replacedMarks;
-    }
   } else if (
     opts?.at === undefined ||
     (Array.isArray(opts.at) && opts.at.length === 0)
@@ -335,31 +340,19 @@ export const textDelete = (
     const { anchor, focus } = range;
     if (isRangeExpanded(anchor, focus)) {
       const whole = coversWholeRoot(draft, anchor, focus, resolved);
-      const before = draft.recordedSteps.length;
-      const hadSelection = draft.curSel !== null;
-      const next = deletion(draft).deleteExpandedTextRange(
-        anchor,
-        focus,
-        resolved,
-        opts?.hanging !== true
-      );
-      if ((implicit || (hadSelection && draft.curSel === null)) && next) {
-        setCollapsedSelection(draft, next, resolved);
-      }
-      if (before === draft.recordedSteps.length) return;
-      if (implicit && draft.curSel?.kind === 'text') {
-        const adjusted = moveExpandedInlineEdgeDeleteOutside(
+      if (
+        deleteAndCollapse(
           draft,
-          anchor,
-          focus,
-          draft.curSel.anchor,
-          resolved
-        );
-        if (isRangeExpanded(adjusted, draft.curSel.anchor)) {
-          setCollapsedSelection(draft, adjusted, resolved);
-        }
+          { anchor, focus },
+          resolved,
+          opts?.hanging !== true,
+          implicit,
+          implicit
+        ) &&
+        whole
+      ) {
+        resetWholeRootBlock(draft, resolved);
       }
-      if (whole) resetWholeRootBlock(draft, resolved);
       return;
     }
     const distance = opts?.distance;
@@ -390,10 +383,7 @@ export const textDeleteBackward = (
     readonly root?: string;
     readonly unit?: 'character' | 'line' | 'word';
   }
-) => {
-  const draft = getTxDraft(tx);
-  deleteInDirection(draft, true, opts);
-};
+) => deleteInDirection(getTxDraft(tx), true, opts);
 
 export const textDeleteForward = (
   tx: Transaction,
@@ -402,10 +392,7 @@ export const textDeleteForward = (
     readonly root?: string;
     readonly unit?: 'character' | 'line' | 'word';
   }
-) => {
-  const draft = getTxDraft(tx);
-  deleteInDirection(draft, false, opts);
-};
+) => deleteInDirection(getTxDraft(tx), false, opts);
 
 export const textInsert = (
   tx: Transaction,
@@ -420,28 +407,15 @@ export const textString = (
   at?:
     | Path
     | Selection
-    | {
-        readonly anchor: Point;
-        readonly focus: Point;
-        readonly root?: string;
-      },
+    | { readonly anchor: Point; readonly focus: Point; readonly root?: string },
   root?: string
 ): string => {
   const draft = getTxDraft(tx);
-  if (Array.isArray(at) && at.length) {
-    const n = getNode(draft, at, root);
-    return n ? collectNodeText(n) : '';
-  }
-  if (isRangeLike(at)) {
-    const rangeRoot = normalizeRoot(
-      root ?? explicitRootOf(at) ?? explicitRootOf(at.anchor)
-    );
-    return rangeText(
-      at,
-      rangeRoot,
-      getNode.bind(null, draft),
-      tx.nodes.entries
-    );
-  }
-  return getRootChildren(draft, root).map(collectNodeText).join('\n');
+  return readTextString(
+    (p, r) => getNode(draft, p, normalizeRoot(r)),
+    (r) => getRootChildren(draft, normalizeRoot(r)),
+    tx.nodes.entries,
+    at,
+    normalizeRoot(root)
+  );
 };

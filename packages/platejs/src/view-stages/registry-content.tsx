@@ -38,6 +38,7 @@ import {
   snapshotDOMSelectionInSubtree,
   syncAttrs,
 } from '../react/plate-view-shared';
+import { invertNonEditableAncestor } from '../react/widget-host';
 import { isSelectionInTargetRoot } from '../react/widget-subscriptions';
 
 function reinsertBeforeSibling(
@@ -95,6 +96,47 @@ export function isEditableFocusedElement(
   );
 }
 
+/**
+ * Chrome inversion for single-editing-host invariant (SAT-06, WG-05):
+ * keeps the editable content hole naturally editable by inheritance from the single host,
+ * strips any `contenteditable="false"` between portal container and hole, and marks
+ * sibling chrome elements non-editable individually.
+ */
+export function invertWidgetChromeEditable(
+  portalContainer: HTMLElement | null,
+  contentDOM: HTMLElement | null,
+  readOnly: boolean
+): void {
+  if (
+    !portalContainer ||
+    !contentDOM ||
+    readOnly ||
+    !portalContainer.contains(contentDOM)
+  ) {
+    return;
+  }
+  for (
+    let cur = contentDOM.parentElement;
+    cur && cur !== portalContainer.parentElement;
+    cur = cur.parentElement
+  ) {
+    if (
+      cur.hasAttribute('data-editor-root') ||
+      cur.hasAttribute('data-editor-content-root-key') ||
+      cur.getAttribute('data-editor-void') === 'true'
+    ) {
+      break;
+    }
+    if (cur.getAttribute('contenteditable') === 'false') {
+      invertNonEditableAncestor(cur, contentDOM);
+    }
+    if (cur === portalContainer) break;
+  }
+  if (contentDOM.getAttribute('contenteditable') === 'true') {
+    contentDOM.removeAttribute('contenteditable');
+  }
+}
+
 function syncContentDOMEditable(
   host: HTMLElement | null,
   contentDOM: HTMLElement,
@@ -106,23 +148,7 @@ function syncContentDOMEditable(
     }
     return;
   }
-  if (!contentDOM.hasAttribute('data-editor-spacer')) {
-    for (
-      let p = host?.parentElement;
-      p && p.getAttribute('data-editor') !== 'true';
-      p = p.parentElement
-    ) {
-      const ce = p.getAttribute('contenteditable');
-      if (ce === 'false') {
-        contentDOM.setAttribute('contenteditable', 'true');
-        return;
-      }
-      if (ce === 'true' || ce === '') break;
-    }
-  }
-  if (contentDOM.hasAttribute('contenteditable')) {
-    contentDOM.removeAttribute('contenteditable');
-  }
+  invertWidgetChromeEditable(host, contentDOM, readOnly);
 }
 
 export function detachHiddenTableWrapper(contentDOM: HTMLElement): void {

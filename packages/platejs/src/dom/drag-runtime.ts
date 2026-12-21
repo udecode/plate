@@ -11,7 +11,6 @@ import {
   pathEquals,
   pathIsAncestor,
   pathStartsWith,
-  type Point,
   type Selection,
 } from '../core';
 import { getRawSession } from '../core/commit-pipeline';
@@ -44,9 +43,11 @@ import {
 import {
   cancelDragRest,
   clearDragScrollRepaint,
+  escapeAttrValue,
   handleBlockDragOver,
   markDragging,
   readDragOriginX,
+  rectOf,
   retainCopyModifierTracker,
   scheduleDragRest,
   setDragScrollRepaint,
@@ -56,138 +57,169 @@ import {
   attachFragmentMetadataToHtml,
   serializeClipboardSliceHtml,
 } from './html-clipboard';
+import { findLastLeafPoint } from './input-helpers';
 import type { DOMSyncTrack, EditorDomElement } from './types';
 
 export type { DragRuntimeHandle, MountedViewEntry };
 
 const FRAGMENT_MIME = 'application/x-editor-fragment';
-const VOID_BLOCK_TYPES = new Set(['hr', 'image', 'img']);
 const ELEMENT_HOST_SELECTOR =
   '[data-editor-node="element"]:not([data-editor-inline])';
+const BLOCK_HOST_SELECTOR = `${ELEMENT_HOST_SELECTOR}, [data-widget-key]`;
 const TABLE_OVERLAY_SELECTOR =
   '[data-table-overlay], [data-table-resize-handle], [data-table-column-handle], [data-table-row-handle-slot], [data-table-extend-bar]';
+const PORTAL_CHILD_SEL = ':scope > [data-widget-portal="true"] > :first-child';
 const BAND_PX = 8;
 const STRIP_PX = 24;
 const SIDE_CLEARANCE_PX = 20;
 const SHARED_EDGE_PX = 2;
 const REST_TO_OPEN_MS = 800;
-const PREVIEW_STYLE_PROPS = [
-  'color',
-  'direction',
-  'fontFamily',
-  'fontSize',
-  'fontStyle',
-  'fontWeight',
-  'letterSpacing',
-  'lineHeight',
-  'paddingBottom',
-  'paddingLeft',
-  'paddingRight',
-  'paddingTop',
-  'textAlign',
-  'textTransform',
-] as const;
-const TRANSIENT_PREVIEW_ATTRS = new Set([
-  'data-actions-open',
-  'data-gutter-active',
-  'data-hover-grace',
-  'data-hovered',
-]);
-const TABLE_ROW_TYPES = new Set(['tableRow', 'table_row', 'tr']);
-const TABLE_CELL_TYPES = new Set([
-  'tableCell',
-  'tableHeaderCell',
-  'table_cell',
-  'td',
-  'th',
-]);
-const COLUMN_GROUP_TYPES = new Set(['columnGroup', 'column_group']);
-const SUMMARY_TYPES = new Set(['detailsSummary', 'summary']);
-const CONTAINER_BLOCK_TYPES = new Set([
-  'blockquote',
-  'callout',
-  'column',
-  'columnGroup',
-  'column_group',
-  'details',
-  'table',
-  'tableCell',
-  'tableHeaderCell',
-  'tableRow',
-  'table_cell',
-  'table_row',
-  'td',
-  'th',
-  'tr',
-]);
+const PREVIEW_STYLE_PROPS =
+  'color direction fontFamily fontSize fontStyle fontWeight letterSpacing lineHeight paddingBottom paddingLeft paddingRight paddingTop textAlign textTransform'.split(
+    ' '
+  ) as ReadonlyArray<keyof CSSStyleDeclaration>;
+const words = (s: string) => new Set(s.split(' '));
+const VOID_BLOCK_TYPES = words('hr image img');
+const TRANSIENT_PREVIEW_ATTRS = words(
+  'data-actions-open data-gutter-active data-hover-grace data-hovered'
+);
+const TABLE_ROW_TYPES = words('tableRow table_row tr');
+const TABLE_CELL_TYPES = words('tableCell tableHeaderCell table_cell td th');
+const COLUMN_GROUP_TYPES = words('columnGroup column_group');
+const SUMMARY_TYPES = words('detailsSummary summary');
+const CONTAINER_BLOCK_TYPES = words(
+  'blockquote callout column columnGroup column_group details table tableCell tableHeaderCell tableRow table_cell table_row td th tr'
+);
+const NUMBERED_LIST_TYPES = words(
+  'numbered decimal decimal-leading-zero lower-alpha upper-alpha lower-roman upper-roman'
+);
+
+type DragListKind = 'bulleted' | 'numbered' | 'task';
+type Tx = Parameters<Parameters<Editor['tx']>[0]>[0];
+type Coords = {
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly target?: EventTarget | null;
+};
+interface ResolvedNodeEntry {
+  readonly key: NodeKey;
+  readonly node: ElementNode;
+  readonly path: Path;
+}
+interface Candidate extends ResolvedNodeEntry {
+  readonly host: HTMLElement | null;
+}
+interface DropLevel {
+  readonly host: HTMLElement;
+  readonly node: ElementNode | null;
+  readonly path: Path;
+}
+interface BandHit {
+  readonly candidate: Candidate;
+  readonly distance: number;
+  readonly edge: 'after' | 'before';
+  readonly line: number;
+  readonly width: number;
+}
+interface DetailsPluginLike {
+  readonly api?: {
+    readonly isOpen?: (key: NodeKey | string) => boolean;
+    readonly setOpen?: (key: NodeKey | string, open: boolean) => void;
+  };
+}
 
 let dragListIdSeq = 0;
 
-function getDragListKind(
-  node: Descendant | undefined
-): 'bulleted' | 'numbered' | 'task' | null {
+const nonEmptyStr = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.length > 0 ? v : undefined;
+const styleOf = (el: HTMLElement | null) =>
+  el?.ownerDocument.defaultView?.getComputedStyle?.(el) ?? null;
+const isRtl = (host: HTMLElement) => styleOf(host)?.direction === 'rtl';
+const closestHost = (el: Element | null) =>
+  el?.closest(BLOCK_HOST_SELECTOR) ?? null;
+const isSameDoc = (
+  a: Editor,
+  b: Editor,
+  aRoot: string | undefined,
+  bRoot: string | undefined
+) => getRawSession(a) === getRawSession(b) && aRoot === bRoot;
+const inRect = (r: DOMRect, x: number, y: number) =>
+  x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+const isNodeObj = (v: unknown): v is Node =>
+  Boolean(v && typeof v === 'object' && 'nodeType' in v);
+const isHardReject = (reason: unknown) =>
+  reason === 'no-op' || reason === 'inside-source';
+const elAt = (
+  editor: Editor,
+  path: Path,
+  root?: string
+): ElementNode | null => {
+  const n = editor.read.node(path, root);
+  return n && isElementNode(n) ? n : null;
+};
+const siblingsAt = (editor: Editor, parentPath: Path, root?: string) =>
+  parentPath.length
+    ? (elAt(editor, parentPath, root)?.children ?? [])
+    : editor.read.children(root);
+const isSameOrInside = (path: Path, entries: readonly ResolvedNodeEntry[]) =>
+  entries.some((e) => pathEquals(path, e.path) || pathStartsWith(path, e.path));
+const blockNodeSel = (paths: readonly Path[], root?: string): Selection => ({
+  ...(paths[0] && { anchorPath: paths[0] }),
+  ...(paths.at(-1) && { focusPath: paths.at(-1) }),
+  kind: 'node',
+  mode: 'block',
+  paths,
+  ...(root !== undefined && { root }),
+});
+const keyOf = (el: Element) =>
+  el.getAttribute('data-editor-node-key') ??
+  el.getAttribute('data-node-key') ??
+  el.getAttribute('data-widget-key');
+const cssPx = (val: string | undefined, scale: number) =>
+  (Number.parseFloat(val ?? '') || 0) * scale;
+const consumeDrag = (ev: Event, stop?: 'immediate' | 'prop') => {
+  // native-override: block drag runtime owns drag/drop behavior inside contenteditable
+  ev.preventDefault();
+  if (stop === 'immediate') ev.stopImmediatePropagation();
+  else if (stop === 'prop') ev.stopPropagation();
+};
+
+function getDragListKind(node: Descendant | undefined): DragListKind | null {
   if (!node || !isElementNode(node)) return null;
-  const raw =
-    typeof node.listType === 'string' && node.listType.length > 0
-      ? node.listType
-      : typeof node.listStyleType === 'string' && node.listStyleType.length > 0
-        ? node.listStyleType
-        : null;
+  const raw = nonEmptyStr(node.listType) ?? nonEmptyStr(node.listStyleType);
   if (!raw) return null;
   if (raw === 'task' || raw === 'todo') return 'task';
-  if (
-    raw === 'numbered' ||
-    raw === 'decimal' ||
-    raw === 'decimal-leading-zero' ||
-    raw === 'lower-alpha' ||
-    raw === 'upper-alpha' ||
-    raw === 'lower-roman' ||
-    raw === 'upper-roman'
-  ) {
-    return 'numbered';
-  }
-  return 'bulleted';
+  return NUMBERED_LIST_TYPES.has(raw) ? 'numbered' : 'bulleted';
 }
 
-function getDragListDepth(node: ElementNode): number {
-  return typeof node.indent === 'number' && node.indent >= 1
+const getDragListDepth = (node: ElementNode) =>
+  typeof node.indent === 'number' && node.indent >= 1
     ? Math.floor(node.indent)
     : 1;
-}
 
 function findDragListDonor(
   siblings: readonly Descendant[],
   beforeIdx: number,
   afterIdx: number,
-  kind: 'bulleted' | 'numbered' | 'task',
+  kind: DragListKind,
   indent: number
 ): ElementNode | null {
-  const prevSib = beforeIdx >= 0 ? siblings[beforeIdx] : undefined;
-  const nextSib = afterIdx < siblings.length ? siblings[afterIdx] : undefined;
-  const prevMatch =
-    getDragListKind(prevSib) === kind && isElementNode(prevSib)
-      ? prevSib
-      : null;
-  const nextMatch =
-    getDragListKind(nextSib) === kind && isElementNode(nextSib)
-      ? nextSib
-      : null;
-  if (prevMatch && nextMatch) {
-    return getDragListDepth(nextMatch) === indent &&
-      getDragListDepth(prevMatch) !== indent
-      ? nextMatch
-      : prevMatch;
-  }
-  return prevMatch ?? nextMatch;
+  const match = (i: number) => {
+    const s = siblings[i];
+    return isElementNode(s) && getDragListKind(s) === kind ? s : null;
+  };
+  const prev = beforeIdx >= 0 ? match(beforeIdx) : null;
+  const next = afterIdx < siblings.length ? match(afterIdx) : null;
+  return prev && next
+    ? getDragListDepth(next) === indent && getDragListDepth(prev) !== indent
+      ? next
+      : prev
+    : (prev ?? next);
 }
 
-function rebaseCopiedListNodes(
-  nodes: readonly Descendant[],
-  destSiblings: readonly Descendant[],
-  insertIdx: number
-): Descendant[] {
+function createDragListIdMinter() {
   const remapped = new Map<string, string>();
-  const mintId = (key: string): string => {
+  return (key: string) => {
     let next = remapped.get(key);
     if (!next) {
       dragListIdSeq += 1;
@@ -196,6 +228,14 @@ function rebaseCopiedListNodes(
     }
     return next;
   };
+}
+
+function rebaseCopiedListNodes(
+  nodes: readonly Descendant[],
+  destSiblings: readonly Descendant[],
+  insertIdx: number
+): Descendant[] {
+  const mintId = createDragListIdMinter();
   return nodes.map((node) => {
     const kind = getDragListKind(node);
     if (!kind || !isElementNode(node)) return node;
@@ -208,17 +248,11 @@ function rebaseCopiedListNodes(
     );
     const next: Record<string, unknown> = { ...node };
     if (donor) {
-      if (typeof donor.listId === 'string' && donor.listId.length > 0) {
-        next.listId = donor.listId;
-      } else {
-        delete next.listId;
-      }
+      const donorId = nonEmptyStr(donor.listId);
+      if (donorId) next.listId = donorId;
+      else delete next.listId;
     } else {
-      const srcId =
-        typeof node.listId === 'string' && node.listId.length > 0
-          ? node.listId
-          : `__anon_${kind}`;
-      next.listId = mintId(srcId);
+      next.listId = mintId(nonEmptyStr(node.listId) ?? `__anon_${kind}`);
     }
     return next as unknown as ElementNode;
   });
@@ -229,9 +263,8 @@ function syncDroppedListIds(
   landedPaths: readonly Path[],
   root?: string
 ): void {
-  if (landedPaths.length === 0) return;
   const firstPath = landedPaths[0];
-  if (!firstPath || firstPath.length === 0) return;
+  if (!firstPath?.length) return;
   const parentPath = firstPath.slice(0, -1);
   if (
     landedPaths.some(
@@ -245,27 +278,9 @@ function syncDroppedListIds(
   const firstIdx = indices[0] ?? 0;
   const lastIdx = indices.at(-1) ?? firstIdx;
   const landedSet = new Set(indices);
-  const parentNode =
-    parentPath.length === 0 ? null : editor.read.node(parentPath, root);
-  const siblings: readonly Descendant[] =
-    parentNode && isElementNode(parentNode)
-      ? parentNode.children
-      : editor.read.children(root);
-
-  const updates: Array<{
-    readonly listId: string | undefined;
-    readonly path: Path;
-  }> = [];
-  const remapped = new Map<string, string>();
-  const mintId = (key: string): string => {
-    let next = remapped.get(key);
-    if (!next) {
-      dragListIdSeq += 1;
-      next = `list_drop_${Date.now().toString(36)}_${dragListIdSeq.toString(36)}`;
-      remapped.set(key, next);
-    }
-    return next;
-  };
+  const siblings = siblingsAt(editor, parentPath, root);
+  const updates: Array<{ listId: string | undefined; path: Path }> = [];
+  const mintId = createDragListIdMinter();
 
   for (const idx of indices) {
     const moved = siblings[idx];
@@ -278,35 +293,22 @@ function syncDroppedListIds(
       kind,
       getDragListDepth(moved)
     );
-    const movedListId =
-      typeof moved.listId === 'string' && moved.listId.length > 0
-        ? moved.listId
-        : undefined;
+    const movedId = nonEmptyStr(moved.listId);
     if (donor) {
-      const donorListId =
-        typeof donor.listId === 'string' && donor.listId.length > 0
-          ? donor.listId
-          : undefined;
-      if (donorListId !== movedListId) {
-        updates.push({ listId: donorListId, path: [...parentPath, idx] });
+      const donorId = nonEmptyStr(donor.listId);
+      if (donorId !== movedId) {
+        updates.push({ listId: donorId, path: [...parentPath, idx] });
       }
-    } else if (movedListId) {
-      const sharedElsewhere = siblings.some(
-        (sib, sIdx) =>
-          !landedSet.has(sIdx) &&
-          isElementNode(sib) &&
-          sib.listId === movedListId
-      );
-      if (sharedElsewhere) {
-        updates.push({
-          listId: mintId(movedListId),
-          path: [...parentPath, idx],
-        });
-      }
+    } else if (
+      movedId &&
+      siblings.some(
+        (s, i) => !landedSet.has(i) && isElementNode(s) && s.listId === movedId
+      )
+    ) {
+      updates.push({ listId: mintId(movedId), path: [...parentPath, idx] });
     }
   }
-
-  if (updates.length === 0) return;
+  if (!updates.length) return;
   editor.tx(
     (tx) => {
       for (const u of updates) {
@@ -317,63 +319,48 @@ function syncDroppedListIds(
   );
 }
 
-function isVoidBlockNode(editor: Editor, node: Descendant): boolean {
-  if (!isElementNode(node)) return false;
-  if (editor.kit.schema.isInline(node.type)) return false;
-  return editor.kit.schema.isVoid(node.type) || VOID_BLOCK_TYPES.has(node.type);
-}
+const isVoidBlockNode = (editor: Editor, node: Descendant) =>
+  isElementNode(node) &&
+  !editor.kit.schema.isInline(node.type) &&
+  (editor.kit.schema.isVoid(node.type) || VOID_BLOCK_TYPES.has(node.type));
 
-function isBlockElement(editor: Editor, node: Descendant): node is ElementNode {
-  return isElementNode(node) && !editor.kit.schema.isInline(node.type);
-}
+const isBlockElement = (
+  editor: Editor,
+  node: Descendant
+): node is ElementNode =>
+  isElementNode(node) && !editor.kit.schema.isInline(node.type);
 
-function holdsBlockChildren(editor: Editor, node: ElementNode): boolean {
-  if (isVoidBlockNode(editor, node)) return false;
-  if (node.children.some((child) => isBlockElement(editor, child))) {
-    return true;
-  }
-  return (
-    CONTAINER_BLOCK_TYPES.has(node.type) &&
-    !node.children.some((child) => isTextNode(child))
-  );
-}
+const holdsBlockChildren = (editor: Editor, node: ElementNode) =>
+  !isVoidBlockNode(editor, node) &&
+  (node.children.some((c) => isBlockElement(editor, c)) ||
+    (CONTAINER_BLOCK_TYPES.has(node.type) && !node.children.some(isTextNode)));
 
-function isTableType(type: string): boolean {
-  return type === 'table';
-}
+const eventTargetElement = (target: EventTarget | null): Element | null =>
+  isNodeObj(target)
+    ? target.nodeType === 1
+      ? (target as Element)
+      : target.parentElement
+    : null;
 
-function isTableRowType(type: string): boolean {
-  return TABLE_ROW_TYPES.has(type);
-}
+const containsColumnTypes = (node: Descendant): boolean =>
+  isElementNode(node) &&
+  (node.type === 'column' ||
+    COLUMN_GROUP_TYPES.has(node.type) ||
+    node.children.some(containsColumnTypes));
 
-function isTableCellType(type: string): boolean {
-  return TABLE_CELL_TYPES.has(type);
-}
-
-function isColumnType(type: string): boolean {
-  return type === 'column';
-}
-
-function isColumnGroupType(type: string): boolean {
-  return COLUMN_GROUP_TYPES.has(type);
-}
-
-function isDetailsType(type: string): boolean {
-  return type === 'details';
-}
-
-function isSummaryType(type: string): boolean {
-  return SUMMARY_TYPES.has(type);
-}
-
-function containsColumnTypes(node: Descendant): boolean {
-  if (!isElementNode(node)) return false;
-  if (isColumnType(node.type) || isColumnGroupType(node.type)) return true;
-  return node.children.some((child) => containsColumnTypes(child));
-}
-
-function escapeAttrValue(value: string): string {
-  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+function resolveColumnContext(editor: Editor, path: Path, root?: string) {
+  if (path.length < 3) return null;
+  const colPath = path.slice(0, -1);
+  const groupPath = colPath.slice(0, -1);
+  const colIdx = colPath.at(-1);
+  const colNode = elAt(editor, colPath, root);
+  const groupNode = elAt(editor, groupPath, root);
+  return colIdx !== undefined &&
+    colNode?.type === 'column' &&
+    groupNode &&
+    COLUMN_GROUP_TYPES.has(groupNode.type)
+    ? { colIdx, colNode, colPath, groupNode, groupPath }
+    : null;
 }
 
 function resolveColumnGroupType(
@@ -382,41 +369,30 @@ function resolveColumnGroupType(
 ): 'columnGroup' | 'column_group' | null {
   const nodes = editor.kit?.schema?.nodes;
   const plugins = editor.kit?.pluginsByKey;
-  const hasSupport = Boolean(
-    nodes?.has('columnGroup') ||
-    nodes?.has('column_group') ||
-    nodes?.has('column') ||
-    plugins?.has('columnGroup') ||
-    plugins?.has('column_group') ||
-    plugins?.has('column')
-  );
-  if (!hasSupport) return null;
-  if (nodes?.has('columnGroup') || plugins?.has('columnGroup')) {
+  const has = (k: string) => Boolean(nodes?.has(k) || plugins?.has(k));
+  if (!has('columnGroup') && !has('column_group') && !has('column')) {
+    return null;
+  }
+  if (
+    has('columnGroup') ||
+    editor.read
+      .children(root)
+      .some((c) => isElementNode(c) && c.type === 'columnGroup')
+  ) {
     return 'columnGroup';
   }
-  const hasCamelInDoc = editor.read
-    .children(root)
-    .some((child) => isElementNode(child) && child.type === 'columnGroup');
-  if (hasCamelInDoc) return 'columnGroup';
-  if (nodes?.has('column_group')) return 'column_group';
-  return 'columnGroup';
+  return nodes?.has('column_group') ? 'column_group' : 'columnGroup';
 }
 
-interface DetailsPluginLike {
-  readonly api?: {
-    readonly isOpen?: (key: NodeKey | string) => boolean;
-    readonly setOpen?: (key: NodeKey | string, open: boolean) => void;
-  };
-}
-
-function readDetailsPlugin(editor: Editor): DetailsPluginLike | null {
+function readDetailsApi(editor: Editor) {
   const entry = editor.kit?.pluginsByKey?.get('details');
   if (!entry) return null;
   try {
-    const pluginLookup = editor.plugin as (
-      handle: unknown
-    ) => DetailsPluginLike | null | undefined;
-    return pluginLookup.call(editor, entry.handle) ?? null;
+    return (
+      (
+        editor.plugin as (h: unknown) => DetailsPluginLike | null | undefined
+      ).call(editor, entry.handle)?.api ?? null
+    );
   } catch {
     return null;
   }
@@ -428,29 +404,26 @@ function isClosedDetails(
   key: NodeKey | null,
   host: HTMLElement | null
 ): boolean {
-  if (!isDetailsType(node.type)) return false;
-  const detailsPlugin = readDetailsPlugin(editor);
-  if (key !== null && typeof detailsPlugin?.api?.isOpen === 'function') {
-    return !detailsPlugin.api.isOpen(key);
+  if (node.type !== 'details') return false;
+  const api = readDetailsApi(editor);
+  if (key !== null && typeof api?.isOpen === 'function') {
+    return !api.isOpen(key);
   }
-  if (host) {
-    if (host.tagName === 'DETAILS') {
-      return !host.hasAttribute('open');
-    }
-    const toggleBtn = host.querySelector<HTMLElement>('button[aria-expanded]');
-    if (toggleBtn) {
-      return toggleBtn.getAttribute('aria-expanded') === 'false';
-    }
+  if (!host) return false;
+  if (host.tagName === 'DETAILS') return !host.hasAttribute('open');
+  if (host.getAttribute('data-details-element') === 'true') {
+    const open = host.getAttribute('data-open');
+    if (open === 'false' || open === 'true') return open === 'false';
   }
-  if (node.children.length > 1 && host) {
-    const firstBody = node.children[1];
-    const bodyKey = editor.read.key(firstBody);
+  const btn = host.querySelector<HTMLElement>('button[aria-expanded]');
+  if (btn) return btn.getAttribute('aria-expanded') === 'false';
+  if (node.children.length > 1) {
+    const bodyKey = editor.read.key(node.children[1]);
     if (bodyKey !== null) {
       const esc = escapeAttrValue(String(bodyKey));
-      const mountedBody = host.querySelector(
+      return !host.querySelector(
         `[data-editor-node-key="${esc}"], [data-node-key="${esc}"]`
       );
-      if (!mountedBody) return true;
     }
   }
   return false;
@@ -461,28 +434,25 @@ function openClosedDetails(
   key: NodeKey,
   host: HTMLElement | null
 ): void {
-  const detailsPlugin = readDetailsPlugin(editor);
-  if (typeof detailsPlugin?.api?.setOpen === 'function') {
-    detailsPlugin.api.setOpen(key, true);
+  const setOpen = readDetailsApi(editor)?.setOpen;
+  if (typeof setOpen === 'function') {
+    setOpen(key, true);
     return;
   }
   if (!host) return;
-  if (host.tagName === 'DETAILS') {
-    (host as HTMLDetailsElement).open = true;
-    return;
+  if (host.tagName === 'DETAILS') (host as HTMLDetailsElement).open = true;
+  else {
+    host
+      .querySelector<HTMLButtonElement>('button[aria-expanded="false"]')
+      ?.click();
   }
-  const toggleBtn = host.querySelector<HTMLButtonElement>(
-    'button[aria-expanded="false"]'
-  );
-  toggleBtn?.click();
 }
 
 function encodeDragFragment(payload: unknown): string {
   const json = JSON.stringify(payload);
   try {
-    const bytes = new TextEncoder().encode(json);
     let binary = '';
-    for (const byte of bytes) {
+    for (const byte of new TextEncoder().encode(json)) {
       binary += String.fromCharCode(byte);
     }
     return btoa(binary);
@@ -504,26 +474,28 @@ function cloneNodeClean(
 ): Descendant {
   if (isTextNode(node)) return { ...node };
   const out: Record<string, unknown> = {
-    children: node.children.map((ch) =>
-      cloneNodeClean(ch, stripId, stripLocked)
-    ),
+    children: node.children.map((c) => cloneNodeClean(c, stripId, stripLocked)),
     type: node.type,
   };
   for (const [k, v] of Object.entries(node)) {
-    if (k === 'children' || k === 'type') continue;
-    if (stripId && k === 'id') continue;
-    if (stripLocked && k === 'locked') continue;
-    out[k] = v;
+    if (
+      k !== 'children' &&
+      k !== 'type' &&
+      !(stripId && k === 'id') &&
+      !(stripLocked && k === 'locked')
+    ) {
+      out[k] = v;
+    }
   }
   return out as unknown as ElementNode;
 }
 
-function isSessionSwapped(session: ActiveDragSession): boolean {
-  const current = (
+const isSessionSwapped = (session: ActiveDragSession) => {
+  const cur = (
     session.sourceEditor as unknown as { readonly getSession?: () => object }
   ).getSession?.();
-  return Boolean(current && session.sourceSession !== current);
-}
+  return Boolean(cur && session.sourceSession !== cur);
+};
 
 function findBlockPathByKey(
   editor: Editor,
@@ -539,10 +511,8 @@ function findBlockPathByKey(
       const child = nodes[i];
       const path = [...prefix, i];
       const childKey = editor.read.key(child, root);
-      if (childKey !== null && String(childKey) === keyStr) {
-        return path;
-      }
-      if (isElementNode(child) && child.children.length > 0) {
+      if (childKey !== null && String(childKey) === keyStr) return path;
+      if (isElementNode(child) && child.children.length) {
         const hit = walk(child.children, path);
         if (hit) return hit;
       }
@@ -552,12 +522,6 @@ function findBlockPathByKey(
   return walk(editor.read.children(root), []);
 }
 
-interface ResolvedNodeEntry {
-  readonly key: NodeKey;
-  readonly node: ElementNode;
-  readonly path: Path;
-}
-
 function findNodeEntryByKey(
   editor: Editor,
   rawKey: NodeKey | string,
@@ -565,100 +529,79 @@ function findNodeEntryByKey(
 ): ResolvedNodeEntry | null {
   const direct = editor.read.nodes.get(rawKey as NodeKey, root);
   if (direct && isElementNode(direct[0])) {
-    const key = editor.read.key(direct[0], root) ?? rawKey;
-    return { key, node: direct[0], path: direct[1] };
+    return {
+      key: editor.read.key(direct[0], root) ?? rawKey,
+      node: direct[0],
+      path: direct[1],
+    };
   }
   const path = findBlockPathByKey(editor, rawKey, root);
-  if (!path) return null;
-  const node = editor.read.node(path, root);
-  if (!node || !isElementNode(node)) return null;
-  const key = editor.read.key(node, root) ?? rawKey;
-  return { key, node, path };
+  const node = path ? elAt(editor, path, root) : null;
+  return path && node
+    ? { key: editor.read.key(node, root) ?? rawKey, node, path }
+    : null;
 }
 
-function findLastLeafPointInNode(node: Descendant, basePath: Path): Point {
-  if (isTextNode(node)) return { offset: node.text.length, path: basePath };
-  if (node.children.length === 0) return { offset: 0, path: [...basePath, 0] };
-  const lastIdx = node.children.length - 1;
-  return findLastLeafPointInNode(node.children[lastIdx], [
-    ...basePath,
-    lastIdx,
-  ]);
-}
-
-function transformPathAfterRemove(path: Path, removed: Path): Path {
-  if (removed.length === 0 || path.length < removed.length) return path;
-  const depth = removed.length - 1;
-  for (let i = 0; i < depth; i += 1) {
-    if (path[i] !== removed[i]) return path;
-  }
-  if (path[depth] > removed[depth]) {
+function shiftPathAt(path: Path, ref: Path, delta: -1 | 1): Path {
+  if (!ref.length || path.length < ref.length) return path;
+  const d = ref.length - 1;
+  for (let i = 0; i < d; i += 1) if (path[i] !== ref[i]) return path;
+  if (delta < 0 ? path[d] > ref[d] : path[d] >= ref[d]) {
     const next = path.slice();
-    next[depth] -= 1;
+    next[d] += delta;
     return next;
   }
   return path;
 }
 
-function transformPathAfterInsert(path: Path, inserted: Path): Path {
-  if (inserted.length === 0 || path.length < inserted.length) return path;
-  const depth = inserted.length - 1;
-  for (let i = 0; i < depth; i += 1) {
-    if (path[i] !== inserted[i]) return path;
+const shiftPaths = (paths: Path[] | undefined, ref: Path, delta: -1 | 1) => {
+  if (!paths) return;
+  for (let i = 0; i < paths.length; i += 1) {
+    paths[i] = shiftPathAt(paths[i], ref, delta);
   }
-  if (path[depth] >= inserted[depth]) {
-    const next = path.slice();
-    next[depth] += 1;
-    return next;
+};
+
+const remapMovedPaths = (paths: Path[], from: Path, to: Path, start = 0) => {
+  for (let i = start; i < paths.length; i += 1) {
+    paths[i] = shiftPathAt(shiftPathAt(paths[i], from, -1), to, 1);
   }
-  return path;
+};
+
+function nearestByAxis<T>(
+  items: readonly T[],
+  getRect: (item: T) => DOMRect | null,
+  coord: number,
+  axis: 'x' | 'y'
+): T | null {
+  let best: T | null = null;
+  let bestDist = Infinity;
+  for (const item of items) {
+    const r = getRect(item);
+    if (!r) continue;
+    const lo = axis === 'x' ? r.left : r.top;
+    const hi = axis === 'x' ? r.right : r.bottom;
+    if (coord >= lo && coord <= hi) return item;
+    const d = coord < lo ? lo - coord : coord - hi;
+    if (d < bestDist) {
+      bestDist = d;
+      best = item;
+    }
+  }
+  return best;
 }
 
-function rectOf(host: HTMLElement | null): DOMRect | null {
-  const rect = host?.getBoundingClientRect?.();
-  return rect && (rect.width > 0 || rect.height > 0) ? rect : null;
-}
-
-function isRtl(host: HTMLElement): boolean {
-  return (
-    host.ownerDocument.defaultView?.getComputedStyle?.(host)?.direction ===
-    'rtl'
-  );
-}
-
-function xOnePixelInside(rect: DOMRect, x: number): number {
-  return rect.width > 2
-    ? Math.min(Math.max(x, rect.left + 1), rect.right - 1)
-    : x;
-}
-
-function resolveBlockHostRect(
-  view: MountedViewEntry,
-  idx: number
-): { readonly el: HTMLElement; readonly rect: DOMRect } | null {
+function resolveBlockHostRect(view: MountedViewEntry, idx: number) {
   const rawEl = view.getBlockElement(idx);
-  if (!rawEl || !rawEl.isConnected) return null;
-  const portalChild = rawEl.querySelector<HTMLElement>(
-    ':scope > [data-widget-portal="true"] > :first-child'
-  );
-  if (portalChild) {
-    const portalRect = portalChild.getBoundingClientRect?.();
-    if (portalRect && (portalRect.width > 0 || portalRect.height > 0)) {
-      return { el: portalChild, rect: portalRect };
-    }
-  }
-  let rect = rawEl.getBoundingClientRect?.();
-  if (rect && (rect.width > 0 || rect.height > 0)) {
-    return { el: rawEl, rect };
-  }
-  const inner = rawEl.querySelector<HTMLElement>(
-    '[data-editor-node="element"], [data-dnd-path]'
-  );
-  if (inner) {
-    rect = inner.getBoundingClientRect?.();
-    if (rect && (rect.width > 0 || rect.height > 0)) {
-      return { el: inner, rect };
-    }
+  if (!rawEl?.isConnected) return null;
+  for (const el of [
+    rawEl.querySelector<HTMLElement>(PORTAL_CHILD_SEL),
+    rawEl,
+    rawEl.querySelector<HTMLElement>(
+      '[data-editor-node="element"], [data-dnd-path]'
+    ),
+  ]) {
+    const rect = el ? rectOf(el) : null;
+    if (el && rect) return { el, rect };
   }
   return null;
 }
@@ -673,74 +616,52 @@ function resolveHostForNode(
     const exact = view.editable.querySelector<HTMLElement>(
       `[data-editor-node="element"][data-editor-node-key="${esc}"], [data-editor-node="element"][data-node-key="${esc}"]`
     );
-    if (exact && exact.isConnected) return exact;
+    if (exact?.isConnected) return exact;
     const keyed = view.editable.querySelector<HTMLElement>(
       `[data-editor-node-key="${esc}"]:not([data-editor-node="text"]), [data-node-key="${esc}"]:not([data-editor-node="text"]), [data-widget-key="${esc}"]`
     );
-    if (keyed && keyed.isConnected) {
+    if (keyed?.isConnected) {
       const portalChild =
-        keyed.querySelector<HTMLElement>(
-          ':scope > [data-widget-portal="true"] > :first-child'
-        ) ??
+        keyed.querySelector<HTMLElement>(PORTAL_CHILD_SEL) ??
         keyed.querySelector<HTMLElement>(
           ':scope > [data-widget-portal="true"] [data-editor-node="element"]'
         );
-      if (portalChild && rectOf(portalChild) && !rectOf(keyed)) {
-        return portalChild;
-      }
-      return keyed;
+      return portalChild && rectOf(portalChild) && !rectOf(keyed)
+        ? portalChild
+        : keyed;
     }
   }
-  if (path.length === 1) {
-    return (
-      resolveBlockHostRect(view, path[0])?.el ?? view.getBlockElement(path[0])
-    );
-  }
-  return null;
-}
-
-function findDraggingMarkerElement(
-  view: MountedViewEntry,
-  path: Path,
-  key: NodeKey | null
-): HTMLElement | null {
-  return resolveHostForNode(view, path, key);
+  return path.length === 1
+    ? (resolveBlockHostRect(view, path[0])?.el ?? view.getBlockElement(path[0]))
+    : null;
 }
 
 function resolveTopLevelBlock(
   editable: HTMLElement,
   target: EventTarget | null
 ): { readonly el: HTMLElement; readonly idx: number } | null {
-  if (!target || typeof target !== 'object' || !('nodeType' in target)) {
-    return null;
-  }
-  let cur: Node | null = target as Node;
-  while (cur && cur.parentNode !== editable) {
-    cur = cur.parentNode;
-  }
+  if (!isNodeObj(target)) return null;
+  let cur: Node | null = target;
+  while (cur && cur.parentNode !== editable) cur = cur.parentNode;
   if (!cur || cur.parentNode !== editable || cur.nodeType !== 1) return null;
   const topEl = cur as HTMLElement;
   if (topEl.getAttribute('data-virtual-spacer') === 'true') return null;
-
   if (
     topEl.getAttribute('data-virtual-slot') === 'true' &&
     topEl.getAttribute('data-editor-node') !== 'element' &&
     !topEl.hasAttribute('data-widget-key')
   ) {
     const inner = topEl.firstElementChild as EditorDomElement | null;
-    if (inner && typeof inner.__edBlockIdx === 'number') {
-      return { el: inner, idx: inner.__edBlockIdx };
-    }
-    return null;
+    return inner && typeof inner.__edBlockIdx === 'number'
+      ? { el: inner, idx: inner.__edBlockIdx }
+      : null;
   }
-
   const blockEl = topEl as EditorDomElement;
   if (typeof blockEl.__edBlockIdx === 'number') {
     return { el: blockEl, idx: blockEl.__edBlockIdx };
   }
-  const kids = editable.children;
   let ordinal = 0;
-  for (const k of kids as unknown as Iterable<HTMLElement>) {
+  for (const k of editable.children as unknown as Iterable<HTMLElement>) {
     if (k.getAttribute('data-virtual-spacer') === 'true') continue;
     if (k === topEl) return { el: topEl, idx: ordinal };
     ordinal += 1;
@@ -753,60 +674,54 @@ function isNativeTextSelectionDrag(
   target: EventTarget | null,
   blockEl: HTMLElement
 ): boolean {
-  if (!target || typeof target !== 'object' || !('nodeType' in target)) {
-    return false;
-  }
-  const node = target as Node;
-  if (node.nodeType === 3) return true;
-  if (node.nodeType === 1) {
-    const el = node as HTMLElement;
-    if (
-      el.draggable ||
-      el.getAttribute('draggable') === 'true' ||
-      el.hasAttribute('data-drag-handle') ||
-      el.closest?.('[draggable="true"],[data-drag-handle]')
-    ) {
-      return false;
-    }
-  }
+  if (!isNodeObj(target)) return false;
+  if (target.nodeType === 3) return true;
+  const isDragEl = (el: HTMLElement) =>
+    el.draggable ||
+    el.getAttribute('draggable') === 'true' ||
+    el.hasAttribute('data-drag-handle');
   if (
-    blockEl.draggable ||
-    blockEl.getAttribute('draggable') === 'true' ||
-    blockEl.hasAttribute('data-drag-handle')
+    (target.nodeType === 1 &&
+      (isDragEl(target as HTMLElement) ||
+        Boolean(
+          (target as HTMLElement).closest?.(
+            '[draggable="true"],[data-drag-handle]'
+          )
+        ))) ||
+    isDragEl(blockEl)
   ) {
     return false;
   }
   const sel = editable.ownerDocument.defaultView?.getSelection?.();
-  if (
+  return Boolean(
     sel &&
     !sel.isCollapsed &&
     sel.anchorNode &&
     editable.contains(sel.anchorNode)
-  ) {
-    return true;
-  }
-  return false;
+  );
 }
 
 function previewOf(host: HTMLElement): HTMLElement {
   const preview = host.cloneNode(true) as HTMLElement;
-  const computed = host.ownerDocument.defaultView?.getComputedStyle?.(host);
+  const computed = styleOf(host);
   if (computed) {
     for (const prop of PREVIEW_STYLE_PROPS) {
-      const value = computed[prop];
-      if (value) preview.style[prop] = value;
+      if (computed[prop]) {
+        (preview.style as unknown as Record<string, unknown>)[prop as string] =
+          computed[prop];
+      }
     }
   }
   for (const media of preview.querySelectorAll('iframe, embed, object')) {
     media.remove();
   }
-  for (const element of [preview, ...preview.querySelectorAll('*')]) {
-    for (const attr of Array.from(element.attributes)) {
+  for (const el of [preview, ...preview.querySelectorAll('*')]) {
+    for (const attr of [...el.attributes]) {
       if (
         attr.name.startsWith('data-editor') ||
         TRANSIENT_PREVIEW_ATTRS.has(attr.name)
       ) {
-        element.removeAttribute(attr.name);
+        el.removeAttribute(attr.name);
       }
     }
   }
@@ -814,32 +729,6 @@ function previewOf(host: HTMLElement): HTMLElement {
   preview.setAttribute('aria-hidden', 'true');
   preview.contentEditable = 'false';
   return preview;
-}
-
-interface Candidate {
-  readonly host: HTMLElement | null;
-  readonly key: NodeKey;
-  readonly node: ElementNode;
-  readonly path: Path;
-}
-
-interface DropLevel {
-  readonly host: HTMLElement;
-  readonly node: ElementNode | null;
-  readonly path: Path;
-}
-
-interface BandHit {
-  readonly candidate: Candidate;
-  readonly distance: number;
-  readonly edge: 'after' | 'before';
-  readonly line: number;
-  readonly width: number;
-}
-
-interface EdgeAdmission {
-  readonly admitted: boolean;
-  readonly reason?: string;
 }
 
 function hitAt(root: HTMLElement, x: number, y: number): Element | null {
@@ -853,38 +742,28 @@ function resolveBlockEntryFromHost(
   view: MountedViewEntry,
   hostEl: Element
 ): Candidate | null {
-  if (!(hostEl instanceof HTMLElement)) return null;
-  if (hostEl.hasAttribute('data-editor-inline')) return null;
-  const rawKey =
-    hostEl.getAttribute('data-editor-node-key') ??
-    hostEl.getAttribute('data-node-key') ??
-    hostEl.getAttribute('data-widget-key');
+  if (
+    !(hostEl instanceof HTMLElement) ||
+    hostEl.hasAttribute('data-editor-inline')
+  ) {
+    return null;
+  }
+  const rawKey = keyOf(hostEl);
   if (rawKey !== null) {
     const found = findNodeEntryByKey(view.editor, rawKey, view.root);
     if (found && isBlockElement(view.editor, found.node)) {
-      return {
-        host: hostEl,
-        key: found.key,
-        node: found.node,
-        path: found.path,
-      };
+      return { ...found, host: hostEl };
     }
   }
   if (hostEl.parentNode === view.editable) {
     const top = resolveTopLevelBlock(view.editable, hostEl);
-    if (top) {
-      const block = view.editor.read.blockAt(top.idx, view.root);
-      if (block && isBlockElement(view.editor, block)) {
-        const key = view.editor.read.key(block, view.root);
-        if (key !== null) {
-          return {
-            host: top.el,
-            key,
-            node: block,
-            path: [top.idx],
-          };
-        }
-      }
+    const block = top ? view.editor.read.blockAt(top.idx, view.root) : null;
+    const key =
+      block && isBlockElement(view.editor, block)
+        ? view.editor.read.key(block, view.root)
+        : null;
+    if (top && block && isBlockElement(view.editor, block) && key !== null) {
+      return { host: top.el, key, node: block, path: [top.idx] };
     }
   }
   return null;
@@ -899,104 +778,53 @@ function resolveTableCellAtPoint(
     tableHost.tagName === 'TABLE'
       ? tableHost
       : (tableHost.querySelector('table') ?? tableHost);
-  const rows = Array.from(tableEl.querySelectorAll<HTMLElement>('tr')).filter(
-    (tr) => tr.closest('table') === tableEl
+  const bestRow = nearestByAxis(
+    [...tableEl.querySelectorAll<HTMLElement>('tr')].filter(
+      (tr) => tr.closest('table') === tableEl
+    ),
+    rectOf,
+    clientY,
+    'y'
   );
-  if (rows.length === 0) return null;
-
-  let bestRow: HTMLElement | null = null;
-  let bestRowDist = Number.POSITIVE_INFINITY;
-  for (const row of rows) {
-    const r = rectOf(row);
-    if (!r) continue;
-    if (clientY >= r.top && clientY <= r.bottom) {
-      bestRow = row;
-      break;
-    }
-    const d = clientY < r.top ? r.top - clientY : clientY - r.bottom;
-    if (d < bestRowDist) {
-      bestRowDist = d;
-      bestRow = row;
-    }
-  }
   if (!bestRow) return null;
-
-  const cells = Array.from(
-    bestRow.querySelectorAll<HTMLElement>('td, th')
-  ).filter((cell) => cell.closest('tr') === bestRow);
-  let bestCell: HTMLElement | null = null;
-  let bestCellDist = Number.POSITIVE_INFINITY;
-  for (const cell of cells) {
-    const r = rectOf(cell);
-    if (!r) continue;
-    if (clientX >= r.left && clientX <= r.right) {
-      bestCell = cell;
-      break;
-    }
-    const d = clientX < r.left ? r.left - clientX : clientX - r.right;
-    if (d < bestCellDist) {
-      bestCellDist = d;
-      bestCell = cell;
-    }
-  }
-  return bestCell;
+  return nearestByAxis(
+    [...bestRow.querySelectorAll<HTMLElement>('td, th')].filter(
+      (cell) => cell.closest('tr') === bestRow
+    ),
+    rectOf,
+    clientX,
+    'x'
+  );
 }
 
-function elementUnder(
-  editable: HTMLElement,
-  coords: {
-    readonly clientX: number;
-    readonly clientY: number;
-    readonly target?: EventTarget | null;
-  }
-): Element | null {
+function elementUnder(editable: HTMLElement, coords: Coords): Element | null {
   let hit: Node | null = null;
-  if (coords.clientX !== 0 || coords.clientY !== 0) {
-    const pointHit = hitAt(editable, coords.clientX, coords.clientY);
-    if (pointHit && editable.contains(pointHit)) {
-      hit = pointHit;
-    }
-  }
-  if (
-    !hit &&
-    coords.target &&
-    typeof coords.target === 'object' &&
-    'nodeType' in coords.target &&
-    editable.contains(coords.target as Node)
-  ) {
-    hit = coords.target as Node;
+  if (coords.clientX || coords.clientY) {
+    const pt = hitAt(editable, coords.clientX, coords.clientY);
+    if (pt && editable.contains(pt)) hit = pt;
   }
   if (!hit) {
-    hit = hitAt(editable, coords.clientX, coords.clientY);
+    const t = coords.target;
+    hit =
+      isNodeObj(t) && editable.contains(t)
+        ? t
+        : hitAt(editable, coords.clientX, coords.clientY);
   }
   if (!hit || !editable.contains(hit)) {
-    const rootRect = rectOf(editable);
-    if (
-      rootRect &&
-      coords.clientX >= rootRect.left &&
-      coords.clientX <= rootRect.right &&
-      coords.clientY >= rootRect.top &&
-      coords.clientY <= rootRect.bottom
-    ) {
-      return editable;
-    }
-    return null;
+    const r = rectOf(editable);
+    return r && inRect(r, coords.clientX, coords.clientY) ? editable : null;
   }
   const el = hit.nodeType === 1 ? (hit as Element) : hit.parentElement;
   if (!el) return null;
-
   if (el.closest(TABLE_OVERLAY_SELECTOR)) {
-    const tableWrapper =
+    const tw =
       el.closest<HTMLElement>(ELEMENT_HOST_SELECTOR) ??
       el.closest<HTMLElement>('table');
-    if (tableWrapper && editable.contains(tableWrapper)) {
-      const cell = resolveTableCellAtPoint(
-        tableWrapper,
-        coords.clientX,
-        coords.clientY
-      );
-      if (cell) return cell;
-    }
+    const cell =
+      tw && editable.contains(tw)
+        ? resolveTableCellAtPoint(tw, coords.clientX, coords.clientY)
+        : null;
+    if (cell) return cell;
   }
   return el;
 }
@@ -1004,259 +832,186 @@ function elementUnder(
 function levelAt(
   view: MountedViewEntry,
   start: Element,
-  coords: { readonly clientX: number; readonly clientY: number }
+  coords: Coords
 ): { readonly anchor: Candidate | null; readonly level: DropLevel } {
   const { editable, editor } = view;
+  const makeLevel = (entry: Candidate, anchor: Candidate | null) => ({
+    anchor,
+    level: { host: entry.host ?? editable, node: entry.node, path: entry.path },
+  });
   let anchor: Candidate | null = null;
-  let host = start.closest(`${ELEMENT_HOST_SELECTOR}, [data-widget-key]`);
-
-  while (host && host !== editable && editable.contains(host)) {
+  for (
+    let host = closestHost(start);
+    host && host !== editable && editable.contains(host);
+    host = closestHost(host.parentElement)
+  ) {
     const entry = resolveBlockEntryFromHost(view, host);
-    if (entry) {
-      if (holdsBlockChildren(editor, entry.node)) {
-        if (
-          anchor === null &&
-          (isTableType(entry.node.type) || isTableRowType(entry.node.type)) &&
-          entry.host
-        ) {
-          const tableEl = isTableType(entry.node.type)
+    if (!entry) continue;
+    if (holdsBlockChildren(editor, entry.node)) {
+      if (
+        !anchor &&
+        entry.host &&
+        (entry.node.type === 'table' || TABLE_ROW_TYPES.has(entry.node.type))
+      ) {
+        const tableEl =
+          entry.node.type === 'table'
             ? entry.host
             : (entry.host.closest<HTMLElement>('table') ?? entry.host);
-          const cellDom = resolveTableCellAtPoint(
-            tableEl,
-            coords.clientX,
-            coords.clientY
-          );
-          if (cellDom) {
-            const cellHost = cellDom.closest(ELEMENT_HOST_SELECTOR) ?? cellDom;
-            const cellEntry = resolveBlockEntryFromHost(view, cellHost);
-            if (cellEntry && isTableCellType(cellEntry.node.type)) {
-              return {
-                anchor: null,
-                level: {
-                  host: cellEntry.host ?? cellDom,
-                  node: cellEntry.node,
-                  path: cellEntry.path,
-                },
-              };
-            }
-          }
+        const cellDom = resolveTableCellAtPoint(
+          tableEl,
+          coords.clientX,
+          coords.clientY
+        );
+        const cellEntry = cellDom
+          ? resolveBlockEntryFromHost(
+              view,
+              cellDom.closest(ELEMENT_HOST_SELECTOR) ?? cellDom
+            )
+          : null;
+        if (cellDom && cellEntry && TABLE_CELL_TYPES.has(cellEntry.node.type)) {
+          return {
+            anchor: null,
+            level: {
+              host: cellEntry.host ?? cellDom,
+              node: cellEntry.node,
+              path: cellEntry.path,
+            },
+          };
         }
-        return {
-          anchor,
-          level: {
-            host: entry.host ?? editable,
-            node: entry.node,
-            path: entry.path,
-          },
-        };
       }
-      anchor = entry;
+      return makeLevel(entry, anchor);
     }
-    host =
-      host.parentElement?.closest(
-        `${ELEMENT_HOST_SELECTOR}, [data-widget-key]`
-      ) ?? null;
+    anchor = entry;
   }
 
   if (!anchor && start !== editable) {
     const top = resolveTopLevelBlock(editable, start);
-    if (top) {
-      const topEntry = resolveBlockEntryFromHost(view, top.el);
-      if (topEntry) {
-        if (holdsBlockChildren(editor, topEntry.node)) {
-          return {
-            anchor: null,
-            level: {
-              host: topEntry.host ?? top.el,
-              node: topEntry.node,
-              path: topEntry.path,
-            },
-          };
-        }
-        anchor = topEntry;
+    const topEntry = top ? resolveBlockEntryFromHost(view, top.el) : null;
+    if (top && topEntry) {
+      if (holdsBlockChildren(editor, topEntry.node)) {
+        return makeLevel({ ...topEntry, host: topEntry.host ?? top.el }, null);
       }
+      anchor = topEntry;
     }
   }
-
   return { anchor, level: { host: editable, node: null, path: [] } };
 }
 
 function axisOf(view: MountedViewEntry, candidate: Candidate): 'x' | 'y' {
-  if (isColumnType(candidate.node.type)) return 'x';
+  if (candidate.node.type === 'column') return 'x';
   const hostRect = rectOf(candidate.host);
-  if (!hostRect || candidate.path.length === 0) return 'y';
-  const parentPath = candidate.path.slice(0, -1);
   const idx = candidate.path.at(-1);
-  if (idx === undefined) return 'y';
-  const neighborIndices = [idx + 1, idx - 1];
-  for (const nIdx of neighborIndices) {
+  if (!hostRect || idx === undefined) return 'y';
+  const parentPath = candidate.path.slice(0, -1);
+  for (const nIdx of [idx + 1, idx - 1]) {
     if (nIdx < 0) continue;
     const siblingPath = [...parentPath, nIdx];
-    const sibling = view.editor.read.node(siblingPath, view.root);
-    if (!sibling || !isElementNode(sibling)) continue;
-    const siblingKey = view.editor.read.key(sibling, view.root);
-    const siblingHost = resolveHostForNode(view, siblingPath, siblingKey);
-    const siblingRect = rectOf(siblingHost);
-    if (!siblingRect) continue;
-    return Math.abs(hostRect.top - siblingRect.top) <
-      Math.min(hostRect.height, siblingRect.height) / 2 &&
-      (siblingRect.left >= hostRect.right - 1 ||
-        siblingRect.right <= hostRect.left + 1)
+    const sibling = elAt(view.editor, siblingPath, view.root);
+    if (!sibling) continue;
+    const sr = rectOf(
+      resolveHostForNode(
+        view,
+        siblingPath,
+        view.editor.read.key(sibling, view.root)
+      )
+    );
+    if (!sr) continue;
+    return Math.abs(hostRect.top - sr.top) <
+      Math.min(hostRect.height, sr.height) / 2 &&
+      (sr.left >= hostRect.right - 1 || sr.right <= hostRect.left + 1)
       ? 'x'
       : 'y';
   }
   return 'y';
 }
 
-function probeAt(
-  view: MountedViewEntry,
-  level: DropLevel,
-  coords: { readonly clientX: number; readonly clientY: number }
-): Candidate | null {
-  const box = rectOf(level.host);
-  if (!box) return null;
-  const hit = hitAt(view.editable, box.left + box.width / 2, coords.clientY);
-  let host =
-    hit?.closest(`${ELEMENT_HOST_SELECTOR}, [data-widget-key]`) ?? null;
-  while (host && host !== level.host && view.editable.contains(host)) {
-    const entry = resolveBlockEntryFromHost(view, host);
-    if (entry && pathEquals(entry.path.slice(0, -1), level.path)) {
-      return entry;
-    }
-    host =
-      host.parentElement?.closest(
-        `${ELEMENT_HOST_SELECTOR}, [data-widget-key]`
-      ) ?? null;
-  }
-  return null;
-}
-
 function anchorAt(
   view: MountedViewEntry,
   level: DropLevel,
-  coords: { readonly clientX: number; readonly clientY: number }
+  coords: Coords
 ): Candidate | null {
-  const probe = probeAt(view, level, coords);
-  if (probe && axisOf(view, probe) === 'y') return probe;
-
+  const box = rectOf(level.host);
+  if (box) {
+    for (
+      let host = closestHost(
+        hitAt(view.editable, box.left + box.width / 2, coords.clientY)
+      );
+      host && host !== level.host && view.editable.contains(host);
+      host = closestHost(host.parentElement)
+    ) {
+      const entry = resolveBlockEntryFromHost(view, host);
+      if (entry && pathEquals(entry.path.slice(0, -1), level.path)) {
+        if (axisOf(view, entry) === 'y') return entry;
+        break;
+      }
+    }
+  }
   const children = level.node
     ? level.node.children
     : view.editor.read.children(view.root);
-  const mounted: Array<{
-    readonly candidate: Candidate;
-    readonly rect: DOMRect;
-  }> = [];
-
+  const mounted: Array<{ candidate: Candidate; rect: DOMRect }> = [];
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i];
     if (!isBlockElement(view.editor, child)) continue;
     const path = [...level.path, i];
     const key = view.editor.read.key(child, view.root);
-    if (key === null) continue;
-    const host = resolveHostForNode(view, path, key);
+    const host = key !== null ? resolveHostForNode(view, path, key) : null;
     const rect = rectOf(host);
-    if (!host || !rect) continue;
-    mounted.push({ candidate: { host, key, node: child, path }, rect });
-  }
-
-  if (mounted.length === 0) return null;
-
-  if (axisOf(view, mounted[0].candidate) === 'x') {
-    let nearest = mounted[0].candidate;
-    let bestDx = Number.POSITIVE_INFINITY;
-    for (const item of mounted) {
-      const dx = Math.max(
-        item.rect.left - coords.clientX,
-        0,
-        coords.clientX - item.rect.right
-      );
-      if (dx < bestDx) {
-        bestDx = dx;
-        nearest = item.candidate;
-      }
-    }
-    return nearest;
-  }
-
-  let nearest = mounted[0].candidate;
-  let bestDy = Number.POSITIVE_INFINITY;
-  for (const item of mounted) {
-    if (coords.clientY >= item.rect.top && coords.clientY <= item.rect.bottom) {
-      return item.candidate;
-    }
-    const dy =
-      coords.clientY < item.rect.top
-        ? item.rect.top - coords.clientY
-        : coords.clientY - item.rect.bottom;
-    if (dy < bestDy) {
-      bestDy = dy;
-      nearest = item.candidate;
+    if (key !== null && host && rect) {
+      mounted.push({ candidate: { host, key, node: child, path }, rect });
     }
   }
-  return nearest;
+  if (!mounted.length) return null;
+  const axis = axisOf(view, mounted[0].candidate);
+  return (
+    nearestByAxis(
+      mounted,
+      (m) => m.rect,
+      axis === 'x' ? coords.clientX : coords.clientY,
+      axis
+    )?.candidate ?? mounted[0].candidate
+  );
 }
 
 function blocksAt(view: MountedViewEntry, path: Path): Candidate[] {
   const out: Candidate[] = [];
   for (let len = path.length; len > 0; len -= 1) {
-    const slicePath = path.slice(0, len);
-    const node = view.editor.read.node(slicePath, view.root);
-    if (!node || !isBlockElement(view.editor, node)) continue;
-    const key = view.editor.read.key(node, view.root);
-    if (key === null) continue;
-    out.push({
-      host: resolveHostForNode(view, slicePath, key),
-      key,
-      node,
-      path: slicePath,
-    });
+    const p = path.slice(0, len);
+    const node = view.editor.read.node(p, view.root);
+    const key =
+      node && isBlockElement(view.editor, node)
+        ? view.editor.read.key(node, view.root)
+        : null;
+    if (node && isBlockElement(view.editor, node) && key !== null) {
+      out.push({ host: resolveHostForNode(view, p, key), key, node, path: p });
+    }
   }
   return out;
 }
 
-function containerEdgeBands(
-  host: HTMLElement | null,
-  rect: DOMRect,
-  isContainerBlock = false
-): { readonly bottom: number; readonly top: number } {
-  const fallback = isContainerBlock
-    ? Math.min(BAND_PX, rect.height / 2)
-    : Math.min(BAND_PX, rect.height / 4);
-  const style = host?.ownerDocument.defaultView?.getComputedStyle?.(host);
-  if (!host || !style) return { bottom: fallback, top: fallback };
-  const maxBand = isContainerBlock
-    ? Math.max(fallback, rect.height / 3)
-    : rect.height / 3;
-  const scaleY = host.offsetHeight > 0 ? rect.height / host.offsetHeight : 1;
-  const topInset =
-    ((Number.parseFloat(style.borderTopWidth) || 0) +
-      (Number.parseFloat(style.paddingTop) || 0)) *
-    scaleY;
-  const bottomInset =
-    ((Number.parseFloat(style.borderBottomWidth) || 0) +
-      (Number.parseFloat(style.paddingBottom) || 0)) *
-    scaleY;
-  return {
-    bottom: Math.min(Math.max(fallback, bottomInset), maxBand),
-    top: Math.min(Math.max(fallback, topInset), maxBand),
-  };
-}
-
-function bandsAt(
-  containers: readonly Candidate[],
-  coords: { readonly clientY: number }
-): BandHit[] {
+function bandsAt(containers: readonly Candidate[], coords: Coords): BandHit[] {
   const out: BandHit[] = [];
   for (const candidate of containers) {
     const rect = rectOf(candidate.host);
     if (!rect) continue;
-    const isContainerBlock = CONTAINER_BLOCK_TYPES.has(candidate.node.type);
-    const { bottom: bottomBand, top: topBand } = containerEdgeBands(
-      candidate.host,
-      rect,
-      isContainerBlock
-    );
+    const isContainer = CONTAINER_BLOCK_TYPES.has(candidate.node.type);
+    const fallback = Math.min(BAND_PX, rect.height / (isContainer ? 2 : 4));
+    const style = styleOf(candidate.host);
+    const maxBand = isContainer
+      ? Math.max(fallback, rect.height / 3)
+      : rect.height / 3;
+    const scaleY = candidate.host?.offsetHeight
+      ? rect.height / candidate.host.offsetHeight
+      : 1;
+    const band = (bw: string | undefined, pw: string | undefined) =>
+      style
+        ? Math.min(
+            Math.max(fallback, cssPx(bw, scaleY) + cssPx(pw, scaleY)),
+            maxBand
+          )
+        : fallback;
+    const topBand = band(style?.borderTopWidth, style?.paddingTop);
+    const bottomBand = band(style?.borderBottomWidth, style?.paddingBottom);
     const top = coords.clientY - rect.top;
     const bottom = rect.bottom - coords.clientY;
     const inTop = top >= -BAND_PX && top <= topBand;
@@ -1282,98 +1037,67 @@ function bandsAt(
   return out;
 }
 
-function inEndStrip(
-  host: HTMLElement | null,
-  coords: { readonly clientX: number; readonly clientY: number }
-): boolean {
-  const rect = rectOf(host);
-  if (
-    !host ||
-    !rect ||
-    coords.clientY < rect.top + rect.height / 4 ||
-    coords.clientY > rect.bottom - rect.height / 4 ||
-    coords.clientX < rect.left ||
-    coords.clientX > rect.right
-  ) {
-    return false;
-  }
-  return (
-    (isRtl(host) ? coords.clientX - rect.left : rect.right - coords.clientX) <=
-    Math.min(STRIP_PX, rect.width / 4)
+function inEndStrip(host: HTMLElement | null, coords: Coords): boolean {
+  const r = rectOf(host);
+  return Boolean(
+    host &&
+    r &&
+    coords.clientY >= r.top + r.height / 4 &&
+    coords.clientY <= r.bottom - r.height / 4 &&
+    coords.clientX >= r.left &&
+    coords.clientX <= r.right &&
+    (isRtl(host) ? coords.clientX - r.left : r.right - coords.clientX) <=
+      Math.min(STRIP_PX, r.width / 4)
   );
 }
 
 function paddingSide(
   editable: HTMLElement,
   host: HTMLElement | null,
-  coords: { readonly clientX: number; readonly clientY: number }
+  coords: Coords
 ): 'end' | 'start' | null {
   const box = rectOf(editable);
   const rect = rectOf(host);
-  const win = editable.ownerDocument.defaultView;
+  const style = styleOf(editable);
   if (
     !host ||
     !box ||
     !rect ||
-    !win ||
+    !style ||
     coords.clientY < rect.top ||
     coords.clientY > rect.bottom
   ) {
     return null;
   }
-  const style = win.getComputedStyle(editable);
   const scaleX = editable.offsetWidth ? box.width / editable.offsetWidth : 1;
   const origin = readDragOriginX(editable.ownerDocument);
-  const padRight = (Number.parseFloat(style.paddingRight) || 0) * scaleX;
-  const padLeft = (Number.parseFloat(style.paddingLeft) || 0) * scaleX;
+  const padR = cssPx(style.paddingRight, scaleX);
+  const padL = cssPx(style.paddingLeft, scaleX);
   const right =
-    padRight > 0 &&
-    coords.clientX > box.right - padRight &&
+    padR > 0 &&
+    coords.clientX > box.right - padR &&
     (origin === undefined || coords.clientX > origin + SIDE_CLEARANCE_PX);
   const left =
-    padLeft > 0 &&
-    coords.clientX < box.left + padLeft &&
+    padL > 0 &&
+    coords.clientX < box.left + padL &&
     (origin === undefined || coords.clientX < origin - SIDE_CLEARANCE_PX);
-  if (!right && !left) return null;
-  return right !== isRtl(host) ? 'end' : 'start';
+  return right || left ? (right !== isRtl(host) ? 'end' : 'start') : null;
 }
 
 function edgeOf(
   candidate: Candidate,
   axis: 'x' | 'y',
-  coords: { readonly clientX: number; readonly clientY: number }
+  coords: Coords
 ): 'after' | 'before' {
-  const rect = rectOf(candidate.host);
-  if (!rect) return 'before';
+  const r = rectOf(candidate.host);
+  if (!r) return 'before';
   const before =
     axis === 'y'
-      ? coords.clientY < Math.floor(rect.top + rect.height / 2)
-      : candidate.host !== null && isRtl(candidate.host)
-        ? coords.clientX >= rect.left + rect.width / 2
-        : coords.clientX < rect.left + rect.width / 2;
+      ? coords.clientY < Math.floor(r.top + r.height / 2)
+      : candidate.host && isRtl(candidate.host)
+        ? coords.clientX >= r.left + r.width / 2
+        : coords.clientX < r.left + r.width / 2;
   return before ? 'before' : 'after';
-}
-
-function lineOf(
-  rect: DOMRect,
-  axis: 'x' | 'y',
-  edge: 'after' | 'before'
-): DropIndicator['line'] {
-  return Object.freeze(
-    axis === 'y'
-      ? {
-          height: 0,
-          width: rect.width,
-          x: rect.left,
-          y: edge === 'before' ? rect.top : rect.bottom,
-        }
-      : {
-          height: rect.height,
-          width: 0,
-          x: edge === 'before' ? rect.left : rect.right,
-          y: rect.top,
-        }
-  );
 }
 
 function computeIndicatorLine(
@@ -1383,51 +1107,57 @@ function computeIndicatorLine(
   visualEdge: 'after' | 'before',
   logicalEdge: 'after' | 'before' | 'inside'
 ): DropIndicator['line'] {
-  const hostRect = rectOf(candidate.host);
-  if (!hostRect) {
-    return Object.freeze({ height: 0, width: 0, x: 0, y: 0 });
-  }
+  const r = rectOf(candidate.host);
+  if (!r) return Object.freeze({ height: 0, width: 0, x: 0, y: 0 });
   if (logicalEdge === 'inside') {
     return Object.freeze({
       height: 0,
-      width: Math.max(0, hostRect.width - 8),
-      x: hostRect.left + 4,
-      y: hostRect.top + hostRect.height / 2,
+      width: Math.max(0, r.width - 8),
+      x: r.left + 4,
+      y: r.top + r.height / 2,
     });
   }
-  let line = lineOf(hostRect, axis, visualEdge);
-  if (axis === 'y' && candidate.path.length > 0) {
-    const parentPath = candidate.path.slice(0, -1);
-    const idx = candidate.path.at(-1);
-    const neighborIdx =
-      idx === undefined ? -1 : logicalEdge === 'after' ? idx + 1 : idx - 1;
-    if (neighborIdx >= 0) {
-      const neighborPath = [...parentPath, neighborIdx];
-      const neighbor = view.editor.read.node(neighborPath, view.root);
-      if (neighbor && isElementNode(neighbor)) {
-        const neighborKey = view.editor.read.key(neighbor, view.root);
-        const neighborHost = resolveHostForNode(
-          view,
-          neighborPath,
-          neighborKey
-        );
-        const neighborRect = rectOf(neighborHost);
-        if (neighborRect) {
-          const prevBottom =
-            logicalEdge === 'after' ? hostRect.bottom : neighborRect.bottom;
-          const nextTop =
-            logicalEdge === 'after' ? neighborRect.top : hostRect.top;
-          if (nextTop >= prevBottom - 4) {
-            const wider =
-              hostRect.width >= neighborRect.width ? hostRect : neighborRect;
-            line = Object.freeze({
-              height: 0,
-              width: wider.width,
-              x: wider.left,
-              y: (prevBottom + nextTop) / 2,
-            });
-          }
+  let line: DropIndicator['line'] = Object.freeze(
+    axis === 'y'
+      ? {
+          height: 0,
+          width: r.width,
+          x: r.left,
+          y: visualEdge === 'before' ? r.top : r.bottom,
         }
+      : {
+          height: r.height,
+          width: 0,
+          x: visualEdge === 'before' ? r.left : r.right,
+          y: r.top,
+        }
+  );
+  const idx = axis === 'y' ? candidate.path.at(-1) : undefined;
+  const nIdx =
+    idx === undefined ? -1 : logicalEdge === 'after' ? idx + 1 : idx - 1;
+  if (nIdx >= 0) {
+    const nPath = [...candidate.path.slice(0, -1), nIdx];
+    const neighbor = elAt(view.editor, nPath, view.root);
+    const nr = neighbor
+      ? rectOf(
+          resolveHostForNode(
+            view,
+            nPath,
+            view.editor.read.key(neighbor, view.root)
+          )
+        )
+      : null;
+    if (nr) {
+      const prevBottom = logicalEdge === 'after' ? r.bottom : nr.bottom;
+      const nextTop = logicalEdge === 'after' ? nr.top : r.top;
+      if (nextTop >= prevBottom - 4) {
+        const wider = r.width >= nr.width ? r : nr;
+        line = Object.freeze({
+          height: 0,
+          width: wider.width,
+          x: wider.left,
+          y: (prevBottom + nextTop) / 2,
+        });
       }
     }
   }
@@ -1436,33 +1166,27 @@ function computeIndicatorLine(
 
 function findClosedDetailsUnder(
   view: MountedViewEntry,
-  coords: {
-    readonly clientX: number;
-    readonly clientY: number;
-    readonly target?: EventTarget | null;
-  },
+  coords: Coords,
   draggedKeys: readonly NodeKey[]
 ): { readonly host: HTMLElement; readonly key: NodeKey } | null {
   const start = elementUnder(view.editable, coords);
   if (!start) return null;
-  let host = start.closest(`${ELEMENT_HOST_SELECTOR}, [data-widget-key]`);
-  const draggedKeyStrs = new Set(draggedKeys.map(String));
-  while (host && host !== view.editable && view.editable.contains(host)) {
+  const draggedSet = new Set(draggedKeys.map(String));
+  for (
+    let host = closestHost(start);
+    host && host !== view.editable && view.editable.contains(host);
+    host = closestHost(host.parentElement)
+  ) {
     const entry = resolveBlockEntryFromHost(view, host);
-    if (entry) {
-      if (draggedKeyStrs.has(String(entry.key))) return null;
-      if (
-        isDetailsType(entry.node.type) &&
-        entry.host &&
-        isClosedDetails(view.editor, entry.node, entry.key, entry.host)
-      ) {
-        return { host: entry.host, key: entry.key };
-      }
+    if (!entry) continue;
+    if (draggedSet.has(String(entry.key))) return null;
+    if (
+      entry.node.type === 'details' &&
+      entry.host &&
+      isClosedDetails(view.editor, entry.node, entry.key, entry.host)
+    ) {
+      return { host: entry.host, key: entry.key };
     }
-    host =
-      host.parentElement?.closest(
-        `${ELEMENT_HOST_SELECTOR}, [data-widget-key]`
-      ) ?? null;
   }
   return null;
 }
@@ -1472,216 +1196,55 @@ function allowsPayloadInParent(
   parentNode: ElementNode | null,
   payloadNodes: readonly Descendant[]
 ): boolean {
+  const pt = parentNode?.type;
   for (const item of payloadNodes) {
     if (!isElementNode(item)) continue;
-    const childType = item.type;
-    if (isColumnType(childType)) {
-      if (!parentNode || !isColumnGroupType(parentNode.type)) return false;
-      continue;
-    }
-    if (isTableRowType(childType)) {
-      if (!parentNode || !isTableType(parentNode.type)) return false;
-      continue;
-    }
-    if (isTableCellType(childType)) {
-      if (!parentNode || !isTableRowType(parentNode.type)) return false;
-      continue;
-    }
-    if (isSummaryType(childType)) {
-      if (!parentNode || !isDetailsType(parentNode.type)) return false;
-      continue;
-    }
-    if (!parentNode) continue;
-    if (isVoidBlockNode(editor, parentNode)) return false;
-    if (
-      isTableType(parentNode.type) ||
-      isTableRowType(parentNode.type) ||
-      isColumnGroupType(parentNode.type)
+    const t = item.type;
+    if (t === 'column') {
+      if (!pt || !COLUMN_GROUP_TYPES.has(pt)) return false;
+    } else if (TABLE_ROW_TYPES.has(t)) {
+      if (pt !== 'table') return false;
+    } else if (TABLE_CELL_TYPES.has(t)) {
+      if (!pt || !TABLE_ROW_TYPES.has(pt)) return false;
+    } else if (SUMMARY_TYPES.has(t)) {
+      if (pt !== 'details') return false;
+    } else if (
+      parentNode &&
+      (isVoidBlockNode(editor, parentNode) ||
+        parentNode.type === 'table' ||
+        TABLE_ROW_TYPES.has(parentNode.type) ||
+        COLUMN_GROUP_TYPES.has(parentNode.type) ||
+        (parentNode.type === 'column' && containsColumnTypes(item)) ||
+        !editor.kit.schema.allowsElementType(parentNode.type, t))
     ) {
-      return false;
-    }
-    if (isColumnType(parentNode.type) && containsColumnTypes(item)) {
-      return false;
-    }
-    if (!editor.kit.schema.allowsElementType(parentNode.type, childType)) {
       return false;
     }
   }
   return true;
 }
 
-function checkEdgeAdmission(params: {
-  readonly candidate: Candidate;
-  readonly draggedEntries: readonly ResolvedNodeEntry[];
-  readonly edge: 'after' | 'before' | 'inside';
-  readonly isCopy: boolean;
-  readonly payloadNodes: readonly Descendant[];
-  readonly sourceEditor: Editor;
-  readonly sourceRoot: string | undefined;
-  readonly targetView: MountedViewEntry;
-}): EdgeAdmission {
-  const {
-    candidate,
-    draggedEntries,
-    edge,
-    isCopy,
-    payloadNodes,
-    sourceEditor,
-    sourceRoot,
-    targetView,
-  } = params;
-  const targetEditor = targetView.editor;
-  const targetRoot = targetView.root;
-  const sameDoc =
-    getRawSession(sourceEditor) === getRawSession(targetEditor) &&
-    sourceRoot === targetRoot;
-
-  if (edge === 'inside' && !holdsBlockChildren(targetEditor, candidate.node)) {
-    return { admitted: false, reason: 'schema' };
-  }
-
-  const destParentPath =
-    edge === 'inside' ? candidate.path : candidate.path.slice(0, -1);
-  const destParentRaw =
-    destParentPath.length > 0
-      ? targetEditor.read.node(destParentPath, targetRoot)
-      : null;
-  const destParentNode =
-    destParentRaw && isElementNode(destParentRaw) ? destParentRaw : null;
-  const insertIdx =
-    edge === 'inside'
-      ? candidate.node.children.length
-      : (candidate.path.at(-1) ?? 0) + (edge === 'after' ? 1 : 0);
-
-  if (sameDoc && !isCopy && draggedEntries.length > 0) {
-    if (
-      draggedEntries.some(
-        (entry) =>
-          pathEquals(candidate.path, entry.path) ||
-          pathStartsWith(candidate.path, entry.path)
-      )
-    ) {
-      return { admitted: false, reason: 'inside-source' };
-    }
-    if (draggedEntries.length === 1) {
-      const from = draggedEntries[0].path;
-      if (
-        from.length === destParentPath.length + 1 &&
-        pathEquals(from.slice(0, -1), destParentPath)
-      ) {
-        const fromIdx = from.at(-1);
-        if (fromIdx !== undefined) {
-          let toIdx = insertIdx;
-          if (fromIdx < toIdx) toIdx -= 1;
-          if (toIdx === fromIdx) return { admitted: false, reason: 'no-op' };
-        }
-      }
-    }
-  }
-
-  if (destParentNode && isDetailsType(destParentNode.type)) {
-    if (insertIdx === 0) return { admitted: false, reason: 'policy' };
-    const detailsKey = targetEditor.read.key(destParentNode, targetRoot);
-    const detailsHost = resolveHostForNode(
-      targetView,
-      destParentPath,
-      detailsKey
-    );
-    if (
-      isClosedDetails(targetEditor, destParentNode, detailsKey, detailsHost)
-    ) {
-      return { admitted: false, reason: 'policy' };
-    }
-  }
-
-  if (!allowsPayloadInParent(targetEditor, destParentNode, payloadNodes)) {
-    return { admitted: false, reason: 'schema' };
-  }
-
+function canDropOnSide(
+  anchor: Candidate,
+  draggedEntries: readonly ResolvedNodeEntry[],
+  sourceEditor: Editor,
+  sourceRoot: string | undefined,
+  targetView: MountedViewEntry
+): boolean {
+  const { editor: targetEditor, root: targetRoot } = targetView;
   if (
-    sameDoc &&
-    draggedEntries.length > 0 &&
-    typeof targetEditor.read.transfer?.check === 'function'
-  ) {
-    const check = targetEditor.read.transfer.check(
-      {
-        nodes: draggedEntries.map((e) => e.key),
-        ...(targetRoot !== undefined ? { root: targetRoot } : {}),
-        to: { edge, key: candidate.key, path: candidate.path },
-      },
-      { intent: isCopy ? 'copy' : 'move' }
-    );
-    if (
-      check &&
-      !check.admitted &&
-      (!isCopy ||
-        (check.reason !== 'no-op' && check.reason !== 'inside-source'))
-    ) {
-      return {
-        admitted: false,
-        reason: typeof check.reason === 'string' ? check.reason : 'policy',
-      };
-    }
-  }
-
-  return { admitted: true };
-}
-
-function canDropOnSide(params: {
-  readonly anchor: Candidate;
-  readonly draggedEntries: readonly ResolvedNodeEntry[];
-  readonly sourceEditor: Editor;
-  readonly sourceRoot: string | undefined;
-  readonly targetView: MountedViewEntry;
-}): boolean {
-  const { anchor, draggedEntries, sourceEditor, sourceRoot, targetView } =
-    params;
-  const targetEditor = targetView.editor;
-  const targetRoot = targetView.root;
-
-  if (draggedEntries.length === 0) return false;
-  if (resolveColumnGroupType(targetEditor, targetRoot) === null) return false;
-  if (containsColumnTypes(anchor.node)) return false;
-  if (draggedEntries.some((entry) => containsColumnTypes(entry.node))) {
-    return false;
-  }
-
-  const sameDoc =
-    getRawSession(sourceEditor) === getRawSession(targetEditor) &&
-    sourceRoot === targetRoot;
-  if (
-    sameDoc &&
-    draggedEntries.some(
-      (entry) =>
-        pathEquals(anchor.path, entry.path) ||
-        pathStartsWith(anchor.path, entry.path)
-    )
+    !draggedEntries.length ||
+    !resolveColumnGroupType(targetEditor, targetRoot) ||
+    containsColumnTypes(anchor.node) ||
+    draggedEntries.some((e) => containsColumnTypes(e.node)) ||
+    (isSameDoc(sourceEditor, targetEditor, sourceRoot, targetRoot) &&
+      isSameOrInside(anchor.path, draggedEntries))
   ) {
     return false;
   }
-
-  if (anchor.path.length === 1) {
-    return true;
-  }
-
-  if (anchor.path.length >= 3) {
-    const colPath = anchor.path.slice(0, -1);
-    const groupPath = colPath.slice(0, -1);
-    const colNode = targetEditor.read.node(colPath, targetRoot);
-    const groupNode = targetEditor.read.node(groupPath, targetRoot);
-    if (
-      colNode &&
-      isElementNode(colNode) &&
-      isColumnType(colNode.type) &&
-      groupNode &&
-      isElementNode(groupNode) &&
-      isColumnGroupType(groupNode.type)
-    ) {
-      return true;
-    }
-  }
-
-  return false;
+  return (
+    anchor.path.length === 1 ||
+    resolveColumnContext(targetEditor, anchor.path, targetRoot) !== null
+  );
 }
 
 function findTargetViewForPoint(
@@ -1692,18 +1255,24 @@ function findTargetViewForPoint(
   preferredEditor?: Editor
 ): MountedViewEntry | null {
   const allViews = getAllMountedViews();
-  if (target && typeof target === 'object' && 'nodeType' in target) {
-    const node = target as Node;
+  const pickDeepest = (
+    views: readonly MountedViewEntry[],
+    match: (v: MountedViewEntry) => boolean
+  ) => {
     let deepest: MountedViewEntry | null = null;
-    for (const v of allViews) {
-      if (
-        (v.editable === node || v.editable.contains(node)) &&
-        (!deepest || deepest.editable.contains(v.editable))
-      ) {
+    for (const v of views) {
+      if (match(v) && (!deepest || deepest.editable.contains(v.editable))) {
         deepest = v;
       }
     }
-    if (deepest) return deepest;
+    return deepest;
+  };
+  if (isNodeObj(target)) {
+    const hit = pickDeepest(
+      allViews,
+      (v) => v.editable === target || v.editable.contains(target)
+    );
+    if (hit) return hit;
   }
   const ordered = preferredEditor
     ? [
@@ -1711,32 +1280,13 @@ function findTargetViewForPoint(
         ...allViews.filter((v) => v.editor !== preferredEditor),
       ]
     : allViews;
-  let deepestHit: MountedViewEntry | null = null;
-  for (const v of ordered) {
-    const r = v.editable.getBoundingClientRect?.();
-    if (!r || (r.width === 0 && r.height === 0)) continue;
-    if (
-      clientX >= r.left &&
-      clientX <= r.right &&
-      clientY >= r.top &&
-      clientY <= r.bottom &&
-      (!deepestHit || deepestHit.editable.contains(v.editable))
-    ) {
-      deepestHit = v;
-    }
-  }
+  const deepestHit = pickDeepest(ordered, (v) => {
+    const r = rectOf(v.editable);
+    return Boolean(r && inRect(r, clientX, clientY));
+  });
   if (deepestHit) return deepestHit;
-  const fallbackRect = fallbackView.editable.getBoundingClientRect?.();
-  if (
-    fallbackRect &&
-    clientX >= fallbackRect.left &&
-    clientX <= fallbackRect.right &&
-    clientY >= fallbackRect.top &&
-    clientY <= fallbackRect.bottom
-  ) {
-    return fallbackView;
-  }
-  return null;
+  const fbRect = rectOf(fallbackView.editable);
+  return fbRect && inRect(fbRect, clientX, clientY) ? fallbackView : null;
 }
 
 function makeResolvedTarget(
@@ -1746,47 +1296,63 @@ function makeResolvedTarget(
   logicalEdge: 'after' | 'before' | 'inside',
   side?: 'end' | 'start'
 ): ResolvedBlockDropTarget {
+  const rtl = Boolean(candidate.host && isRtl(candidate.host));
   const visualEdge: 'after' | 'before' =
     side !== undefined
-      ? (side === 'start') !== Boolean(candidate.host && isRtl(candidate.host))
+      ? (side === 'start') !== rtl
         ? 'before'
         : 'after'
       : logicalEdge === 'inside'
         ? 'after'
-        : axis === 'x' && candidate.host && isRtl(candidate.host)
+        : axis === 'x' && rtl
           ? logicalEdge === 'before'
             ? 'after'
             : 'before'
           : logicalEdge;
-  const line = computeIndicatorLine(
-    targetView,
-    candidate,
-    axis,
-    visualEdge,
-    logicalEdge
-  );
   return Object.freeze({
     axis,
     dropEdge: logicalEdge,
     edge: visualEdge,
     key: candidate.key,
-    line,
-    ...(side !== undefined ? { side } : {}),
+    line: computeIndicatorLine(
+      targetView,
+      candidate,
+      axis,
+      visualEdge,
+      logicalEdge
+    ),
+    ...(side !== undefined && { side }),
     targetIdx: candidate.path[0] ?? 0,
     targetPath: candidate.path,
     targetView,
   });
 }
 
+function resolveEntriesByKeys(
+  editor: Editor,
+  keys: readonly NodeKey[],
+  root: string | undefined
+): ResolvedNodeEntry[] | null {
+  const out: ResolvedNodeEntry[] = [];
+  for (const k of keys) {
+    const entry = findNodeEntryByKey(editor, k, root);
+    if (!entry) return null;
+    out.push(entry);
+  }
+  return out;
+}
+
 function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
   const { editable, editor, root } = view;
   const doc = editable.ownerDocument;
 
-  const dispatchIndicatorEvent = (
+  const publishIndicator = (
     targetEditable: HTMLElement,
     targetEditor: Editor,
     indicator: DropIndicator | null
   ) => {
+    publishDropIndicator(targetEditable, indicator);
+    publishDropIndicator(targetEditor, indicator);
     try {
       targetEditable.dispatchEvent(
         // oxlint-disable-next-line plate/no-branded-value -- legacy drop-indicator event name compatibility; expires 2027-03-15; approved zbeyens
@@ -1802,9 +1368,7 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
 
   const indicate: DOMDragPortApi['indicate'] = (target) => {
     if (!target) {
-      publishDropIndicator(editable, null);
-      publishDropIndicator(editor, null);
-      dispatchIndicatorEvent(editable, editor, null);
+      publishIndicator(editable, editor, null);
       return;
     }
     const targetView =
@@ -1813,18 +1377,12 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
       axis: target.axis,
       edge: target.edge,
       key: target.key,
-      line: Object.freeze({
-        height: target.line.height,
-        width: target.line.width,
-        x: target.line.x,
-        y: target.line.y,
-      }),
+      line: Object.freeze({ ...target.line }),
     });
-    const keep = new Set<object>([targetView.editable, targetView.editor]);
-    clearDropIndicators(keep);
-    publishDropIndicator(targetView.editable, indicator);
-    publishDropIndicator(targetView.editor, indicator);
-    dispatchIndicatorEvent(targetView.editable, targetView.editor, indicator);
+    clearDropIndicators(
+      new Set<object>([targetView.editable, targetView.editor])
+    );
+    publishIndicator(targetView.editable, targetView.editor, indicator);
   };
 
   const resolveTargetInternal = (
@@ -1841,28 +1399,20 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
         ? activeSession.sourceRoot
         : root;
 
-    const externalPayload: Descendant[] = [];
-    if (opts?.insert) {
-      if (Array.isArray(opts.insert)) externalPayload.push(...opts.insert);
-      else externalPayload.push(opts.insert as Descendant);
-    } else if (opts?.files) {
-      if (Array.isArray(opts.files)) externalPayload.push(...opts.files);
-      else externalPayload.push(opts.files as Descendant);
-    }
+    const rawExternal = opts?.insert ?? opts?.files;
+    const externalPayload: Descendant[] = rawExternal
+      ? Array.isArray(rawExternal)
+        ? rawExternal
+        : [rawExternal as Descendant]
+      : [];
     const isExternalInsert = externalPayload.length > 0;
-
-    // Determine dragged source nodes and verify they still exist (removed-source refusal).
     const draggedKeys =
       opts?.nodes ??
       (activeSession?.kind === 'block' ? activeSession.nodeKeys : []);
-    const draggedEntries: ResolvedNodeEntry[] = [];
-    if (!isExternalInsert && draggedKeys.length > 0) {
-      for (const k of draggedKeys) {
-        const entry = findNodeEntryByKey(sourceEditor, k, sourceRoot);
-        if (!entry) return null;
-        draggedEntries.push(entry);
-      }
-    }
+    const draggedEntries = isExternalInsert
+      ? []
+      : resolveEntriesByKeys(sourceEditor, draggedKeys, sourceRoot);
+    if (!draggedEntries) return null;
 
     const targetView = findTargetViewForPoint(
       view,
@@ -1871,11 +1421,21 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
       coords.target,
       opts?.nodes ? editor : undefined
     );
-    if (!targetView || targetView.isReadOnly()) return null;
+    if (
+      !targetView ||
+      targetView.isReadOnly() ||
+      targetView.editor.read.blockCount(targetView.root) === 0
+    ) {
+      return null;
+    }
 
-    const blockCount = targetView.editor.read.blockCount(targetView.root);
-    if (blockCount === 0) return null;
-
+    const { editor: targetEditor, root: targetRoot } = targetView;
+    const sameDoc = isSameDoc(
+      sourceEditor,
+      targetEditor,
+      sourceRoot,
+      targetRoot
+    );
     const isCopy = Boolean(
       isExternalInsert ||
       (opts?.copy ??
@@ -1883,67 +1443,128 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
           isCopyModifierActive(doc, rawInput) ||
           (activeSession &&
             getRawSession(activeSession.sourceEditor) !==
-              getRawSession(targetView.editor))))
+              getRawSession(targetEditor))))
     );
     const payloadNodes: readonly Descendant[] = isExternalInsert
       ? externalPayload
       : draggedEntries.map((e) => e.node);
 
-    // Handle synthetic zero-coordinate / zero-rect DOM environments (e.g., jsdom tests).
-    const directEl =
-      coords.target &&
-      typeof coords.target === 'object' &&
-      'nodeType' in coords.target &&
-      targetView.editable.contains(coords.target as Node)
-        ? (coords.target as Node).nodeType === 1
-          ? (coords.target as Element)
-          : (coords.target as Node).parentElement
+    const admit = (
+      candidate: Candidate,
+      edge: 'after' | 'before' | 'inside'
+    ): { readonly admitted: boolean; readonly reason?: string } => {
+      if (
+        edge === 'inside' &&
+        !holdsBlockChildren(targetEditor, candidate.node)
+      ) {
+        return { admitted: false, reason: 'schema' };
+      }
+      const destParentPath =
+        edge === 'inside' ? candidate.path : candidate.path.slice(0, -1);
+      const destParentNode = destParentPath.length
+        ? elAt(targetEditor, destParentPath, targetRoot)
         : null;
-    const directHost = directEl?.closest(
-      `${ELEMENT_HOST_SELECTOR}, [data-widget-key]`
-    );
+      const insertIdx =
+        edge === 'inside'
+          ? candidate.node.children.length
+          : (candidate.path.at(-1) ?? 0) + (edge === 'after' ? 1 : 0);
+
+      if (sameDoc && !isCopy && draggedEntries.length) {
+        if (isSameOrInside(candidate.path, draggedEntries)) {
+          return { admitted: false, reason: 'inside-source' };
+        }
+        if (draggedEntries.length === 1) {
+          const from = draggedEntries[0].path;
+          const fromIdx = from.at(-1);
+          if (
+            fromIdx !== undefined &&
+            from.length === destParentPath.length + 1 &&
+            pathEquals(from.slice(0, -1), destParentPath) &&
+            insertIdx - Number(fromIdx < insertIdx) === fromIdx
+          ) {
+            return { admitted: false, reason: 'no-op' };
+          }
+        }
+      }
+      if (destParentNode?.type === 'details') {
+        const dk = targetEditor.read.key(destParentNode, targetRoot);
+        if (
+          insertIdx === 0 ||
+          isClosedDetails(
+            targetEditor,
+            destParentNode,
+            dk,
+            resolveHostForNode(targetView, destParentPath, dk)
+          )
+        ) {
+          return { admitted: false, reason: 'policy' };
+        }
+      }
+      if (!allowsPayloadInParent(targetEditor, destParentNode, payloadNodes)) {
+        return { admitted: false, reason: 'schema' };
+      }
+      if (
+        sameDoc &&
+        draggedEntries.length &&
+        typeof targetEditor.read.transfer?.check === 'function'
+      ) {
+        const check = targetEditor.read.transfer.check(
+          {
+            nodes: draggedEntries.map((e) => e.key),
+            ...(targetRoot !== undefined && { root: targetRoot }),
+            to: { edge, key: candidate.key, path: candidate.path },
+          },
+          { intent: isCopy ? 'copy' : 'move' }
+        );
+        if (
+          check &&
+          !check.admitted &&
+          (!isCopy || !isHardReject(check.reason))
+        ) {
+          return {
+            admitted: false,
+            reason: typeof check.reason === 'string' ? check.reason : 'policy',
+          };
+        }
+      }
+      return { admitted: true };
+    };
+
+    // Synthetic zero-coordinate / zero-rect DOM environments (e.g., jsdom tests).
+    const directEl =
+      isNodeObj(coords.target) && targetView.editable.contains(coords.target)
+        ? eventTargetElement(coords.target)
+        : null;
+    const directHost =
+      closestHost(directEl) ??
+      (directEl
+        ? resolveTopLevelBlock(targetView.editable, directEl)?.el
+        : null);
     const directEntry = directHost
       ? resolveBlockEntryFromHost(targetView, directHost)
-      : directEl
-        ? (() => {
-            const top = resolveTopLevelBlock(targetView.editable, directEl);
-            return top ? resolveBlockEntryFromHost(targetView, top.el) : null;
-          })()
-        : null;
+      : null;
     const directRect = directEntry?.host?.getBoundingClientRect?.() ?? null;
-    const isSyntheticZeroCoords =
-      (!coords.clientX && !coords.clientY) ||
-      (directRect !== null &&
-        directRect.width === 0 &&
-        directRect.height === 0);
-
-    if (directEntry && isSyntheticZeroCoords) {
-      const syntheticEdge: 'after' | 'before' =
+    if (
+      directEntry &&
+      ((!coords.clientX && !coords.clientY) ||
+        (directRect !== null && !directRect.width && !directRect.height))
+    ) {
+      const edge: 'after' | 'before' =
         directRect && coords.clientY > directRect.top + directRect.height / 2
           ? 'after'
           : 'before';
-      const admission = checkEdgeAdmission({
-        candidate: directEntry,
-        draggedEntries,
-        edge: syntheticEdge,
-        isCopy,
-        payloadNodes,
-        sourceEditor,
-        sourceRoot,
-        targetView,
-      });
-      if (!admission.admitted) return null;
-      return makeResolvedTarget(
-        targetView,
-        directEntry,
-        axisOf(targetView, directEntry),
-        syntheticEdge
-      );
+      return admit(directEntry, edge).admitted
+        ? makeResolvedTarget(
+            targetView,
+            directEntry,
+            axisOf(targetView, directEntry),
+            edge
+          )
+        : null;
     }
 
     const start = elementUnder(targetView.editable, coords);
     if (!start) return null;
-
     const found = levelAt(targetView, start, coords);
     const { level } = found;
     const anchor = found.anchor ?? anchorAt(targetView, level, coords);
@@ -1955,153 +1576,113 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
     for (const band of bands) {
       if (grouped.has(band)) continue;
       const shared = bands.filter(
-        (other) =>
-          other.edge === band.edge &&
-          Math.abs(other.line - band.line) <= SHARED_EDGE_PX
+        (o) =>
+          o.edge === band.edge && Math.abs(o.line - band.line) <= SHARED_EDGE_PX
       );
-      for (const other of shared) grouped.add(other);
-      const checked = shared.map((other) => ({
-        check: checkEdgeAdmission({
-          candidate: other.candidate,
-          draggedEntries,
-          edge: other.edge,
-          isCopy,
-          payloadNodes,
-          sourceEditor,
-          sourceRoot,
-          targetView,
-        }),
-        other,
+      for (const o of shared) grouped.add(o);
+      const checked = shared.map((o) => ({
+        check: admit(o.candidate, o.edge),
+        o,
       }));
       const admitted = checked.filter(({ check }) => check.admitted);
-      if (admitted.length === 0) {
-        if (
-          checked.some(
-            ({ check }) =>
-              !check.admitted &&
-              (check.reason === 'no-op' || check.reason === 'inside-source')
-          )
-        ) {
+      if (!admitted.length) {
+        if (checked.some(({ check }) => isHardReject(check.reason))) {
           return null;
         }
         continue;
       }
-      const width = Math.min(...shared.map((other) => other.width));
+      const width = Math.min(...shared.map((o) => o.width));
       const slice = Math.min(
         admitted.length - 1,
         Math.floor((band.distance / Math.max(width, 1)) * admitted.length)
       );
-      const winner = admitted[admitted.length - 1 - slice];
+      const { o } = admitted[admitted.length - 1 - slice];
       return makeResolvedTarget(
         targetView,
-        winner.other.candidate,
-        axisOf(targetView, winner.other.candidate),
-        winner.other.edge
+        o.candidate,
+        axisOf(targetView, o.candidate),
+        o.edge
       );
     }
 
     // A move whose pointer is over its own dragged block(s) stays put.
-    const sameDoc =
-      getRawSession(sourceEditor) === getRawSession(targetView.editor) &&
-      sourceRoot === targetView.root;
-    if (!isCopy && !isExternalInsert && sameDoc && draggedEntries.length > 0) {
-      const draggedKeyStrs = new Set(draggedEntries.map((e) => String(e.key)));
-      const isDragged = (candidate: Candidate | null): boolean =>
-        Boolean(candidate && draggedKeyStrs.has(String(candidate.key)));
-      const alongside = (candidate: Candidate): boolean => {
-        const rect = rectOf(candidate.host);
-        if (!rect) return false;
-        return axisOf(targetView, candidate) === 'y'
-          ? coords.clientY >= rect.top && coords.clientY <= rect.bottom
-          : coords.clientX >= rect.left && coords.clientX <= rect.right;
-      };
+    if (!isCopy && !isExternalInsert && draggedEntries.length && sameDoc) {
+      const draggedSet = new Set(draggedEntries.map((e) => String(e.key)));
+      const isDragged = (c: Candidate | null) =>
+        Boolean(c && draggedSet.has(String(c.key)));
+      const ar = anchor ? rectOf(anchor.host) : null;
+      const alongside = Boolean(
+        anchor &&
+        ar &&
+        (axisOf(targetView, anchor) === 'y'
+          ? coords.clientY >= ar.top && coords.clientY <= ar.bottom
+          : coords.clientX >= ar.left && coords.clientX <= ar.right)
+      );
       if (
         [found.anchor, ...containers].some(isDragged) ||
-        (anchor && isDragged(anchor) && alongside(anchor))
+        (anchor && isDragged(anchor) && alongside)
       ) {
         return null;
       }
     }
 
-    // 2. Side drops (right strip inside block, or root left/right padding with SIDE_CLEARANCE).
-    if (anchor && !isCopy && !isExternalInsert && draggedEntries.length > 0) {
+    // 2. Side drops (right strip inside block, or root padding with SIDE_CLEARANCE).
+    if (anchor && !isCopy && !isExternalInsert && draggedEntries.length) {
       const side =
-        (level.path.length === 0 &&
+        (!level.path.length &&
           paddingSide(targetView.editable, anchor.host, coords)) ||
         (inEndStrip(anchor.host, coords) ? ('end' as const) : null);
       if (
         side &&
-        canDropOnSide({
+        canDropOnSide(
           anchor,
           draggedEntries,
           sourceEditor,
           sourceRoot,
-          targetView,
-        })
+          targetView
+        )
       ) {
         return makeResolvedTarget(targetView, anchor, 'x', 'after', side);
       }
     }
 
-    // 3. Ordered candidate edges (innermost anchor first, unless in container horizontal chrome).
+    // 3. Ordered candidate edges (innermost anchor first, unless in container chrome).
     const anchorRect = anchor ? rectOf(anchor.host) : null;
-    const inContainerChrome =
-      found.anchor === null &&
+    const inChrome =
+      !found.anchor &&
       containers.length > 0 &&
       anchorRect !== null &&
       (coords.clientX < anchorRect.left || coords.clientX > anchorRect.right);
-    const orderedCandidates: Candidate[] = inContainerChrome
+    const ordered = inChrome
       ? [containers[0], ...(anchor ? [anchor] : []), ...containers.slice(1)]
       : [...(anchor ? [anchor] : []), ...containers];
 
-    for (const candidate of orderedCandidates) {
+    for (const candidate of ordered) {
       const axis = axisOf(targetView, candidate);
-      const candidateEdge = edgeOf(candidate, axis, coords);
-      const check = checkEdgeAdmission({
-        candidate,
-        draggedEntries,
-        edge: candidateEdge,
-        isCopy,
-        payloadNodes,
-        sourceEditor,
-        sourceRoot,
-        targetView,
-      });
+      const edge = edgeOf(candidate, axis, coords);
+      const check = admit(candidate, edge);
       if (check.admitted) {
-        return makeResolvedTarget(targetView, candidate, axis, candidateEdge);
+        return makeResolvedTarget(targetView, candidate, axis, edge);
       }
-      if (
-        !check.admitted &&
-        (check.reason === 'no-op' || check.reason === 'inside-source')
-      ) {
-        return null;
-      }
+      if (isHardReject(check.reason)) return null;
     }
 
     // 4. Empty container fallback (e.g., dropping inside an empty tableCell/blockquote).
-    if (!anchor && containers.length > 0) {
-      const container = containers[0];
-      const insideCheck = checkEdgeAdmission({
-        candidate: container,
-        draggedEntries,
-        edge: 'inside',
-        isCopy,
-        payloadNodes,
-        sourceEditor,
-        sourceRoot,
-        targetView,
-      });
-      if (insideCheck.admitted) {
-        return makeResolvedTarget(targetView, container, 'y', 'inside');
-      }
+    if (
+      !anchor &&
+      containers.length &&
+      admit(containers[0], 'inside').admitted
+    ) {
+      return makeResolvedTarget(targetView, containers[0], 'y', 'inside');
     }
 
     // 5. Padding-clamped re-resolution (e.g., dragging a column past the last column).
-    if (allowPaddingClamp && level.path.length === 0) {
+    if (allowPaddingClamp && !level.path.length) {
       const box = rectOf(anchor?.host ?? null);
-      const contentX = box
-        ? xOnePixelInside(box, coords.clientX)
-        : coords.clientX;
+      const contentX =
+        box && box.width > 2
+          ? Math.min(Math.max(coords.clientX, box.left + 1), box.right - 1)
+          : coords.clientX;
       if (contentX !== coords.clientX) {
         return resolveTargetInternal(
           {
@@ -2116,7 +1697,6 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
         );
       }
     }
-
     return null;
   };
 
@@ -2126,12 +1706,11 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
   const start: DOMDragPortApi['start'] = (event, opts) => {
     const dt = event.dataTransfer;
     if (!dt) return null;
-
     const resolvedNodes: Array<{
-      readonly el: HTMLElement | null;
-      readonly key: NodeKey;
-      readonly node: Descendant;
-      readonly path: Path;
+      el: HTMLElement | null;
+      key: NodeKey;
+      node: Descendant;
+      path: Path;
     }> = [];
     const seenKeys = new Set<string>();
 
@@ -2143,64 +1722,46 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
         node = editor.read.node(path, root);
       } else if (typeof item === 'string' || typeof item === 'number') {
         const entry = findNodeEntryByKey(editor, item, root);
-        if (entry) {
-          ({ node, path } = entry);
-        }
+        if (entry) ({ node, path } = entry);
       } else if (item && typeof item === 'object') {
         node = item as Descendant;
         path = editor.read.nodes.path(node, root);
         if (!path) {
           const k = editor.read.key(node, root);
-          if (k !== null) {
-            const entry = findNodeEntryByKey(editor, k, root);
-            if (entry) {
-              ({ node, path } = entry);
-            }
-          }
+          const entry = k !== null ? findNodeEntryByKey(editor, k, root) : null;
+          if (entry) ({ node, path } = entry);
         }
       }
-      if (!path || !node) return;
-      const key = editor.read.key(node, root);
-      if (key === null) return;
-      const keyStr = String(key);
-      if (seenKeys.has(keyStr)) return;
-      seenKeys.add(keyStr);
-      const el = findDraggingMarkerElement(view, path, key);
-      resolvedNodes.push({ el, key, node, path });
+      const key = path && node ? editor.read.key(node, root) : null;
+      if (!path || !node || key === null || seenKeys.has(String(key))) return;
+      seenKeys.add(String(key));
+      resolvedNodes.push({
+        el: resolveHostForNode(view, path, key),
+        key,
+        node,
+        path,
+      });
     };
 
-    if (opts?.nodes && opts.nodes.length > 0) {
+    if (opts?.nodes?.length) {
       for (const n of opts.nodes) addItem(n);
     } else if (opts?.node) {
       const transferKeys = editor.read.transfer?.nodes?.({
         node: opts.node,
-        ...(root !== undefined ? { root } : {}),
+        ...(root !== undefined && { root }),
       });
-      if (Array.isArray(transferKeys) && transferKeys.length > 0) {
+      if (Array.isArray(transferKeys) && transferKeys.length) {
         for (const k of transferKeys) addItem(k);
       }
-      if (resolvedNodes.length === 0) {
-        addItem(opts.node);
-      }
+      if (!resolvedNodes.length) addItem(opts.node);
     } else {
-      const targetEl =
-        event.target &&
-        typeof event.target === 'object' &&
-        'nodeType' in event.target
-          ? (event.target as Node).nodeType === 1
-            ? (event.target as Element)
-            : (event.target as Node).parentElement
-          : null;
-      const hostEl = targetEl?.closest(
-        `${ELEMENT_HOST_SELECTOR}, [data-widget-key]`
-      );
+      const hostEl = closestHost(eventTargetElement(event.target));
       const entry =
         hostEl && editable.contains(hostEl)
           ? resolveBlockEntryFromHost(view, hostEl)
           : null;
-      if (entry) {
-        addItem(entry.path);
-      } else {
+      if (entry) addItem(entry.path);
+      else {
         const top = resolveTopLevelBlock(editable, event.target);
         if (top) addItem([top.idx]);
       }
@@ -2211,30 +1772,25 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
       if (isElementNode(base.node) && getDragListKind(base.node) !== null) {
         const baseDepth = getDragListDepth(base.node);
         const parentPath = base.path.slice(0, -1);
-        const baseIdx = base.path.at(-1) ?? 0;
-        const parentNode =
-          parentPath.length === 0 ? null : editor.read.node(parentPath, root);
-        const siblings =
-          parentNode && isElementNode(parentNode)
-            ? parentNode.children
-            : editor.read.children(root);
-        for (let i = baseIdx + 1; i < siblings.length; i += 1) {
+        const siblings = siblingsAt(editor, parentPath, root);
+        for (let i = (base.path.at(-1) ?? 0) + 1; i < siblings.length; i += 1) {
           const sib = siblings[i];
-          if (!sib || !isElementNode(sib)) break;
-          const sibIndent =
-            typeof sib.indent === 'number' && sib.indent >= 1
+          if (
+            !sib ||
+            !isElementNode(sib) ||
+            (typeof sib.indent === 'number' && sib.indent >= 1
               ? Math.floor(sib.indent)
-              : 0;
-          if (sibIndent <= baseDepth) break;
+              : 0) <= baseDepth
+          ) {
+            break;
+          }
           addItem([...parentPath, i]);
         }
       }
     }
-
-    if (resolvedNodes.length === 0) return null;
+    if (!resolvedNodes.length) return null;
 
     resolvedNodes.sort((a, b) => pathCompare(a.path, b.path));
-
     const content = resolvedNodes.map((r) => cloneNodeClean(r.node));
     const slicePayload: DragSlicePayload = {
       content,
@@ -2242,22 +1798,25 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
       openStart: 0,
     };
     const encoded = encodeDragFragment({ slice: slicePayload, version: 1 });
-    const rawHtml = serializeClipboardSliceHtml(editor, content);
     const wrappedHtml = attachFragmentMetadataToHtml(
-      rawHtml,
+      serializeClipboardSliceHtml(editor, content),
       encoded,
       'x-editor-fragment',
       false
     );
     const plainText = collectPlainText(content);
+    const singleTopIdx =
+      resolvedNodes.length === 1 && resolvedNodes[0].path.length === 1
+        ? resolvedNodes[0].path[0]
+        : undefined;
 
     try {
       dt.effectAllowed = 'copyMove';
       dt.setData(FRAGMENT_MIME, encoded);
       dt.setData('text/html', wrappedHtml);
       dt.setData('text/plain', plainText);
-      if (resolvedNodes.length === 1 && resolvedNodes[0].path.length === 1) {
-        dt.setData(DRAG_INDEX_MIME, String(resolvedNodes[0].path[0]));
+      if (singleTopIdx !== undefined) {
+        dt.setData(DRAG_INDEX_MIME, String(singleTopIdx));
       }
     } catch {
       // Ignore environments restricting DataTransfer writes.
@@ -2266,9 +1825,7 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
     const draggedElements = resolvedNodes
       .map((r) => r.el)
       .filter((el): el is HTMLElement => el !== null);
-
     const paths = resolvedNodes.map((r) => r.path);
-
     const session = beginDragSession({
       dataTransfer: dt,
       document: doc,
@@ -2282,56 +1839,38 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
       originX: event.clientX,
       plainText,
       slicePayload,
-      sourceBlockIndex:
-        resolvedNodes.length === 1 && resolvedNodes[0].path.length === 1
-          ? resolvedNodes[0].path[0]
-          : undefined,
+      sourceBlockIndex: singleTopIdx,
       sourceEditable: editable,
       sourceEditor: editor,
       sourceRoot: root,
     });
     if (!session) return null;
 
-    // Select the dragged block(s) synchronously after the drag session is active so
-    // `syncSelectionToDOM` skips focus stealing and DnD gutters keep the handle mounted
-    // when hover moves away during the drag.
     if (!isSessionSwapped(session)) {
-      const firstPath = paths[0];
-      const lastPath = paths.at(-1);
-      editor.tx(
-        (tx) => {
-          tx.setSelection({
-            ...(firstPath ? { anchorPath: firstPath } : {}),
-            ...(lastPath ? { focusPath: lastPath } : {}),
-            kind: 'node',
-            mode: 'block',
-            paths,
-            ...(root !== undefined ? { root } : {}),
-          });
-        },
-        { merge: false, origin: 'dom:drag-start', save: false }
-      );
+      editor.tx((tx) => tx.setSelection(blockNodeSel(paths, root)), {
+        merge: false,
+        origin: 'dom:drag-start',
+        save: false,
+      });
     }
 
-    const firstEl = draggedElements[0] ?? null;
-    const firstRect = firstEl?.getBoundingClientRect?.();
-    const origin = {
+    const firstRect = draggedElements[0]?.getBoundingClientRect?.();
+    const origin = Object.freeze({
       x: firstRect ? event.clientX - firstRect.left : 0,
       y: firstRect ? event.clientY - firstRect.top : 0,
-    };
+    });
     const previews = draggedElements.map(previewOf);
-    const firstPreview = previews[0];
+    if (previews[0]) {
+      Object.assign(previews[0].style, {
+        marginLeft: '0',
+        marginRight: '0',
+        marginTop: '0',
+      });
+    }
     const lastPreview = previews.at(-1);
-    if (firstPreview) {
-      firstPreview.style.marginTop = '0';
-      firstPreview.style.marginLeft = '0';
-      firstPreview.style.marginRight = '0';
-    }
-    if (lastPreview) {
-      lastPreview.style.marginBottom = '0';
-    }
+    if (lastPreview) lastPreview.style.marginBottom = '0';
 
-    return Object.freeze({ origin: Object.freeze(origin), previews });
+    return Object.freeze({ origin, previews });
   };
 
   return {
@@ -2358,7 +1897,6 @@ function buildPostDropSelection(
   root: string | undefined,
   collapseIndependent = false
 ): Selection {
-  const firstPath = landedPaths[0];
   const lastPath = landedPaths.at(-1);
   if (
     !collapseIndependent ||
@@ -2366,32 +1904,25 @@ function buildPostDropSelection(
     isVoidBlockNode(editor, lastNode) ||
     (isElementNode(lastNode) && holdsBlockChildren(editor, lastNode))
   ) {
-    return {
-      ...(firstPath ? { anchorPath: firstPath } : {}),
-      ...(lastPath ? { focusPath: lastPath } : {}),
-      kind: 'node',
-      mode: 'block',
-      paths: landedPaths,
-      ...(root !== undefined ? { root } : {}),
-    };
+    return blockNodeSel(landedPaths, root);
   }
-  const caret = findLastLeafPointInNode(lastNode, lastPath);
+  const caret = findLastLeafPoint(lastNode, lastPath);
   return {
     anchor: caret,
     focus: caret,
     kind: 'text',
-    ...(root !== undefined ? { root } : {}),
+    ...(root !== undefined && { root }),
   };
 }
 
 function repairEmptiedContainer(
-  tx: Parameters<Parameters<Editor['tx']>[0]>[0],
+  tx: Tx,
   editor: Editor,
   parentPath: Path,
   root: string | undefined,
   trackedPaths?: Path[]
 ): void {
-  if (parentPath.length === 0) return;
+  if (!parentPath.length) return;
   const currentParent = getNodeAt(tx.children(root), parentPath);
   if (
     !currentParent ||
@@ -2402,7 +1933,7 @@ function repairEmptiedContainer(
     return;
   }
 
-  if (isColumnType(currentParent.type) && parentPath.length >= 2) {
+  if (currentParent.type === 'column' && parentPath.length >= 2) {
     const groupPath = parentPath.slice(0, -1);
     const colIdx = parentPath.at(-1);
     const groupNode = getNodeAt(tx.children(root), groupPath);
@@ -2410,235 +1941,148 @@ function repairEmptiedContainer(
       colIdx !== undefined &&
       groupNode &&
       isElementNode(groupNode) &&
-      isColumnGroupType(groupNode.type)
+      COLUMN_GROUP_TYPES.has(groupNode.type)
     ) {
       if (groupNode.children.length <= 2) {
         const groupParentPath = groupPath.slice(0, -1);
         const groupIdx = groupPath.at(-1);
         if (groupIdx === undefined) return;
-        const remaining: Descendant[] = [];
-        for (let i = 0; i < groupNode.children.length; i += 1) {
-          if (i === colIdx) continue;
-          const sib = groupNode.children[i];
-          if (isElementNode(sib) && isColumnType(sib.type)) {
-            remaining.push(...sib.children.map((ch) => cloneNodeClean(ch)));
-          } else {
-            remaining.push(cloneNodeClean(sib));
-          }
-        }
+        const remaining = groupNode.children.flatMap((sib, i) =>
+          i === colIdx
+            ? []
+            : isElementNode(sib) && sib.type === 'column'
+              ? sib.children.map((ch) => cloneNodeClean(ch))
+              : [cloneNodeClean(sib)]
+        );
         tx.removeNodes(groupParentPath, groupIdx, 1, root);
-        if (trackedPaths) {
-          for (let i = 0; i < trackedPaths.length; i += 1) {
-            trackedPaths[i] = transformPathAfterRemove(
-              trackedPaths[i],
-              groupPath
-            );
-          }
-        }
-        if (remaining.length > 0) {
+        shiftPaths(trackedPaths, groupPath, -1);
+        if (remaining.length) {
           tx.insertNodes(groupParentPath, groupIdx, remaining, root);
-          if (trackedPaths) {
-            for (let k = 0; k < remaining.length; k += 1) {
-              const insPath = [...groupParentPath, groupIdx + k];
-              for (let i = 0; i < trackedPaths.length; i += 1) {
-                trackedPaths[i] = transformPathAfterInsert(
-                  trackedPaths[i],
-                  insPath
-                );
-              }
-            }
+          for (let k = 0; k < remaining.length; k += 1) {
+            shiftPaths(trackedPaths, [...groupParentPath, groupIdx + k], 1);
           }
         }
         return;
       }
       tx.removeNodes(groupPath, colIdx, 1, root);
-      if (trackedPaths) {
-        for (let i = 0; i < trackedPaths.length; i += 1) {
-          trackedPaths[i] = transformPathAfterRemove(
-            trackedPaths[i],
-            parentPath
-          );
-        }
-      }
+      shiftPaths(trackedPaths, parentPath, -1);
       return;
     }
   }
 
   const defaultChild = editor.read.schema.createDefaultChild?.(currentParent);
-  const fallback: Descendant = isElementNode(defaultChild)
-    ? defaultChild
-    : { children: [{ text: '' }], type: 'paragraph' };
-  tx.insertNodes(parentPath, 0, [fallback], root);
+  tx.insertNodes(
+    parentPath,
+    0,
+    [
+      isElementNode(defaultChild)
+        ? defaultChild
+        : { children: [{ text: '' }], type: 'paragraph' },
+    ],
+    root
+  );
 }
 
-function executeSideDrop(params: {
-  readonly sourceEditor: Editor;
-  readonly sourceEntries: readonly ResolvedNodeEntry[];
-  readonly sourceRoot: string | undefined;
-  readonly target: ResolvedBlockDropTarget;
-}): boolean {
-  const { sourceEditor, sourceEntries, sourceRoot, target } = params;
-  const targetEditor = target.targetView.editor;
-  const targetRoot = target.targetView.root;
+function executeSideDrop(
+  sourceEditor: Editor,
+  sourceEntries: readonly ResolvedNodeEntry[],
+  sourceRoot: string | undefined,
+  target: ResolvedBlockDropTarget
+): boolean {
+  const { editor: targetEditor, root: targetRoot } = target.targetView;
   const { side } = target;
-  if (!side || sourceEntries.length === 0) return false;
-
+  if (!side || !sourceEntries.length) return false;
   const groupType = resolveColumnGroupType(targetEditor, targetRoot);
   if (!groupType) return false;
 
-  const sameDoc =
-    getRawSession(sourceEditor) === getRawSession(targetEditor) &&
-    sourceRoot === targetRoot;
+  const sameDoc = isSameDoc(sourceEditor, targetEditor, sourceRoot, targetRoot);
+  const removeSources = (tx: Tx, tracked: Path[]) => {
+    if (!sameDoc) return;
+    for (const entry of [...sourceEntries].sort((a, b) =>
+      pathCompare(b.path, a.path)
+    )) {
+      const parentPath = entry.path.slice(0, -1);
+      const idx = entry.path.at(-1);
+      if (idx === undefined) continue;
+      tx.removeNodes(parentPath, idx, 1, sourceRoot);
+      shiftPaths(tracked, entry.path, -1);
+      repairEmptiedContainer(tx, targetEditor, parentPath, sourceRoot, tracked);
+    }
+  };
   const payloadClones = sourceEntries.map((e) =>
     cloneNodeClean(e.node, !sameDoc)
   );
   const lastPayload = payloadClones.at(-1);
   if (!lastPayload) return false;
 
-  // Case A: Wrap top-level block + dragged block(s) into a new 2-column group.
-  if (target.targetPath.length === 1) {
-    const targetBlock = targetEditor.read.node(target.targetPath, targetRoot);
-    if (!targetBlock || !isElementNode(targetBlock)) return false;
-
-    const targetCol: ElementNode = {
-      children: [cloneNodeClean(targetBlock)],
-      type: 'column',
-      width: 50,
-    };
-    const payloadCol: ElementNode = {
-      children: payloadClones,
-      type: 'column',
-      width: 50,
-    };
-    const groupNode: ElementNode = {
-      children:
-        side === 'start' ? [payloadCol, targetCol] : [targetCol, payloadCol],
-      type: groupType,
-    };
-    const payloadColIdx = side === 'start' ? 0 : 1;
-
-    const commit = targetEditor.tx(
-      (tx) => {
-        const tracked: Path[] = [target.targetPath.slice()];
-        if (sameDoc) {
-          const ordered = [...sourceEntries].sort((a, b) =>
-            pathCompare(b.path, a.path)
-          );
-          for (const entry of ordered) {
-            const parentPath = entry.path.slice(0, -1);
-            const idx = entry.path.at(-1);
-            if (idx === undefined) continue;
-            tx.removeNodes(parentPath, idx, 1, sourceRoot);
-            tracked[0] = transformPathAfterRemove(tracked[0], entry.path);
-            repairEmptiedContainer(
-              tx,
-              targetEditor,
-              parentPath,
-              sourceRoot,
-              tracked
-            );
-          }
-        }
-        const destIdx = tracked[0][0] ?? 0;
-        tx.removeNodes([], destIdx, 1, targetRoot);
-        tx.insertNodes([], destIdx, [groupNode], targetRoot);
-        const landedPaths = payloadClones.map(
-          (_, idx) => [destIdx, payloadColIdx, idx] as Path
-        );
+  const runSideTx = (fn: (tx: Tx) => Path[]) =>
+    targetEditor.tx(
+      (tx) =>
         tx.setSelection(
-          buildPostDropSelection(
-            targetEditor,
-            landedPaths,
-            lastPayload,
-            targetRoot
-          )
-        );
-      },
+          buildPostDropSelection(targetEditor, fn(tx), lastPayload, targetRoot)
+        ),
       { merge: false, origin: 'dom:drag-drop' }
-    );
-    return commit !== null;
+    ) !== null;
+
+  if (target.targetPath.length === 1) {
+    const targetBlock = elAt(targetEditor, target.targetPath, targetRoot);
+    if (!targetBlock) return false;
+    const cols: ElementNode[] = [
+      { children: [cloneNodeClean(targetBlock)], type: 'column', width: 50 },
+      { children: payloadClones, type: 'column', width: 50 },
+    ];
+    if (side === 'start') cols.reverse();
+    const payloadColIdx = side === 'start' ? 0 : 1;
+    return runSideTx((tx) => {
+      const tracked = [target.targetPath.slice()];
+      removeSources(tx, tracked);
+      const destIdx = tracked[0][0] ?? 0;
+      tx.removeNodes([], destIdx, 1, targetRoot);
+      tx.insertNodes(
+        [],
+        destIdx,
+        [{ children: cols, type: groupType }],
+        targetRoot
+      );
+      return payloadClones.map((_, i) => [destIdx, payloadColIdx, i]);
+    });
   }
 
-  // Case B: Insert a new column beside the target's column in an existing columnGroup.
-  if (target.targetPath.length >= 3) {
-    const colPath = target.targetPath.slice(0, -1);
-    const groupPath = colPath.slice(0, -1);
-    const colNode = targetEditor.read.node(colPath, targetRoot);
-    const groupNode = targetEditor.read.node(groupPath, targetRoot);
-    if (
-      !colNode ||
-      !isElementNode(colNode) ||
-      !isColumnType(colNode.type) ||
-      !groupNode ||
-      !isElementNode(groupNode) ||
-      !isColumnGroupType(groupNode.type)
-    ) {
-      return false;
-    }
-
-    const colIdx = colPath.at(-1);
-    if (colIdx === undefined) return false;
-    const insertSlotPath: Path = [
-      ...groupPath,
-      side === 'start' ? colIdx : colIdx + 1,
+  const colCtx = resolveColumnContext(
+    targetEditor,
+    target.targetPath,
+    targetRoot
+  );
+  if (!colCtx) return false;
+  const { colIdx, groupPath } = colCtx;
+  return runSideTx((tx) => {
+    const tracked: Path[] = [
+      groupPath.slice(),
+      [...groupPath, side === 'start' ? colIdx : colIdx + 1],
     ];
-
-    const commit = targetEditor.tx(
-      (tx) => {
-        const tracked: Path[] = [groupPath.slice(), insertSlotPath.slice()];
-        if (sameDoc) {
-          const ordered = [...sourceEntries].sort((a, b) =>
-            pathCompare(b.path, a.path)
-          );
-          for (const entry of ordered) {
-            const parentPath = entry.path.slice(0, -1);
-            const idx = entry.path.at(-1);
-            if (idx === undefined) continue;
-            tx.removeNodes(parentPath, idx, 1, sourceRoot);
-            tracked[0] = transformPathAfterRemove(tracked[0], entry.path);
-            tracked[1] = transformPathAfterRemove(tracked[1], entry.path);
-            repairEmptiedContainer(
-              tx,
-              targetEditor,
-              parentPath,
-              sourceRoot,
-              tracked
-            );
-          }
-        }
-        const adjGroupPath = tracked[0];
-        const liveGroup = getNodeAt(tx.children(targetRoot), adjGroupPath);
-        const currentCols =
-          liveGroup && isElementNode(liveGroup) ? liveGroup.children.length : 2;
-        const adjInsertIdx = Math.max(
-          0,
-          Math.min(tracked[1].at(-1) ?? currentCols, currentCols)
-        );
-        const equalWidth = Math.round((100 / (currentCols + 1)) * 100) / 100;
-        const newCol: ElementNode = {
+    removeSources(tx, tracked);
+    const adjGroupPath = tracked[0];
+    const liveGroup = getNodeAt(tx.children(targetRoot), adjGroupPath);
+    const currentCols =
+      liveGroup && isElementNode(liveGroup) ? liveGroup.children.length : 2;
+    const adjIdx = Math.max(
+      0,
+      Math.min(tracked[1].at(-1) ?? currentCols, currentCols)
+    );
+    tx.insertNodes(
+      adjGroupPath,
+      adjIdx,
+      [
+        {
           children: payloadClones,
           type: 'column',
-          width: equalWidth,
-        };
-        tx.insertNodes(adjGroupPath, adjInsertIdx, [newCol], targetRoot);
-        const landedPaths = payloadClones.map(
-          (_, idx) => [...adjGroupPath, adjInsertIdx, idx] as Path
-        );
-        tx.setSelection(
-          buildPostDropSelection(
-            targetEditor,
-            landedPaths,
-            lastPayload,
-            targetRoot
-          )
-        );
-      },
-      { merge: false, origin: 'dom:drag-drop' }
+          width: Math.round((100 / (currentCols + 1)) * 100) / 100,
+        },
+      ],
+      targetRoot
     );
-    return commit !== null;
-  }
-
-  return false;
+    return payloadClones.map((_, i) => [...adjGroupPath, adjIdx, i]);
+  });
 }
 
 /** Block drag-and-drop runtime supporting same-editor, multi-view, and cross-editor drags. */
@@ -2672,30 +2116,47 @@ export function attachDragRuntime(
   };
   const dragApi = createDOMDragApi(view);
 
-  const resetDrag = () => {
+  const clearRestAndRepaint = () => {
     cancelDragRest(doc, editable);
     clearDragScrollRepaint(doc, editable);
+  };
+  const resetDrag = () => {
+    clearRestAndRepaint();
     endActiveDragSession(doc);
     dragApi.indicate(null);
     stopDragAutoscroll(doc);
   };
+  const setDropEffect = (
+    dt: DataTransfer | null,
+    effect: DataTransfer['dropEffect']
+  ) => {
+    try {
+      if (dt) dt.dropEffect = effect;
+    } catch {
+      // Ignore environments disallowing dropEffect writes.
+    }
+  };
+  const readActiveBlockSession = (event: DragEvent) => {
+    const session = readMatchingDragSession(doc, event.dataTransfer);
+    if (!session || session.kind !== 'block') return null;
+    if (isSessionSwapped(session)) {
+      endActiveDragSession(doc);
+      return null;
+    }
+    return session;
+  };
+  const isCopyDrag = (session: ActiveDragSession, event: DragEvent) =>
+    session.copyOnly ||
+    getRawSession(session.sourceEditor) !== getRawSession(editor) ||
+    isCopyModifierActive(doc, event);
 
   const handleDragStart = (event: DragEvent) => {
-    if (options.isReadOnly()) return;
-    // Do not hijack a session already initiated by an explicit `drag.start(event, { node })` call.
-    if (readActiveDragSession(doc)) return;
-    const targetEl =
-      event.target &&
-      typeof event.target === 'object' &&
-      'nodeType' in event.target
-        ? (event.target as Node).nodeType === 1
-          ? (event.target as Element)
-          : (event.target as Node).parentElement
-        : null;
-    const inlineVoidHost = targetEl?.closest<HTMLElement>(
+    if (options.isReadOnly() || readActiveDragSession(doc)) return;
+    const targetEl = eventTargetElement(event.target);
+    const inlineVoid = targetEl?.closest<HTMLElement>(
       '[data-editor-inline="true"][data-editor-void="true"]'
     );
-    if (inlineVoidHost && editable.contains(inlineVoidHost)) return;
+    if (inlineVoid && editable.contains(inlineVoid)) return;
     const nestedHost = targetEl?.closest<HTMLElement>(
       `${ELEMENT_HOST_SELECTOR}[draggable="true"], ${ELEMENT_HOST_SELECTOR}[data-editor-void="true"]`
     );
@@ -2707,72 +2168,49 @@ export function attachDragRuntime(
       }
     }
     const resolved = resolveTopLevelBlock(editable, event.target);
-    if (!resolved) return;
-    if (isNativeTextSelectionDrag(editable, event.target, resolved.el)) return;
+    if (
+      !resolved ||
+      isNativeTextSelectionDrag(editable, event.target, resolved.el)
+    ) {
+      return;
+    }
     dragApi.start(event, { nodes: [[resolved.idx]] });
   };
 
-  const onDragEnter = (event: DragEvent) => {
-    if (options.isReadOnly()) return;
-    const session = readMatchingDragSession(doc, event.dataTransfer);
-    if (!session || session.kind !== 'block') return;
-    if (isSessionSwapped(session)) {
-      endActiveDragSession(doc);
-      return;
-    }
-    const isCopy =
-      session.copyOnly ||
-      getRawSession(session.sourceEditor) !== getRawSession(editor) ||
-      isCopyModifierActive(doc, event);
-    // native-override: prevent browser default copy (+) flash before dragover resolves
-    event.preventDefault();
-    try {
-      if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = isCopy ? 'copy' : 'move';
-      }
-    } catch {
-      // Ignore environments disallowing dropEffect writes.
-    }
+  const onDragEnter = (raw: Event) => {
+    const event = raw as DragEvent;
+    const session = options.isReadOnly() ? null : readActiveBlockSession(event);
+    if (!session) return;
+    consumeDrag(event);
+    setDropEffect(
+      event.dataTransfer,
+      isCopyDrag(session, event) ? 'copy' : 'move'
+    );
   };
 
-  const onDragOver = (event: DragEvent) => {
-    if (options.isReadOnly()) return;
-    const session = readMatchingDragSession(doc, event.dataTransfer);
-    if (!session || session.kind !== 'block') return;
-    if (isSessionSwapped(session)) {
-      endActiveDragSession(doc);
+  const onDragOver = (raw: Event) => {
+    const event = raw as DragEvent;
+    const session = options.isReadOnly() ? null : readActiveBlockSession(event);
+    if (!session) return;
+    const bounds = rectOf(editable);
+    if (
+      (event.clientX || event.clientY) &&
+      bounds &&
+      !inRect(bounds, event.clientX, event.clientY)
+    ) {
+      clearRestAndRepaint();
+      stopDragAutoscroll(doc);
+      dragApi.indicate(null);
       return;
     }
-    if (event.clientX !== 0 || event.clientY !== 0) {
-      const bounds = rectOf(editable);
-      if (
-        bounds &&
-        (event.clientX < bounds.left ||
-          event.clientX > bounds.right ||
-          event.clientY < bounds.top ||
-          event.clientY > bounds.bottom)
-      ) {
-        cancelDragRest(doc, editable);
-        clearDragScrollRepaint(doc, editable);
-        stopDragAutoscroll(doc);
-        dragApi.indicate(null);
-        return;
-      }
-    }
-    // native-override: allow block drop target inside contenteditable without browser text drag
-    event.preventDefault();
+    consumeDrag(event);
     recordDragOverCoordinates(doc, event);
     stepDragAutoscroll(doc, event.clientY, options.scrollContainer);
-    const isCopy =
-      session.copyOnly ||
-      getRawSession(session.sourceEditor) !== getRawSession(editor) ||
-      isCopyModifierActive(doc, event);
-    const target = dragApi.resolveTarget(event, {
-      copy: isCopy,
-      from: session.sourceEditor,
-      nodes: session.nodeKeys,
-    });
-    const closedDetails = findClosedDetailsUnder(view, event, session.nodeKeys);
+    const isCopy = isCopyDrag(session, event);
+    const { id: sessionId, nodeKeys, sourceEditor } = session;
+    const targetOpts = { copy: isCopy, from: sourceEditor, nodes: nodeKeys };
+    const target = dragApi.resolveTarget(event, targetOpts);
+    const closedDetails = findClosedDetailsUnder(view, event, nodeKeys);
     scheduleDragRest(
       doc,
       editable,
@@ -2783,96 +2221,61 @@ export function attachDragRuntime(
         openClosedDetails(editor, closedDetails.key, closedDetails.host);
         const curState = getGlobalDragStore().byDoc.get(doc);
         if (curState?.repaint) {
-          doc.defaultView?.requestAnimationFrame?.(() => {
-            curState.repaint?.repaint();
-          });
+          doc.defaultView?.requestAnimationFrame?.(() =>
+            curState.repaint?.repaint()
+          );
         }
       }
     );
-    const sessionId = session.id;
-    const sourceEditorRef = session.sourceEditor;
-    const nodeKeysRef = session.nodeKeys;
-    const repaintCopy = isCopy;
     setDragScrollRepaint(doc, editable, () => {
       const cur = readActiveDragSession(doc);
-      if (!cur || cur.id !== sessionId) return;
       const last = getGlobalDragStore().byDoc.get(doc)?.lastDragOver;
-      if (!last) return;
-      const bounds = rectOf(editable);
-      if (
-        !bounds ||
-        last.clientX < bounds.left ||
-        last.clientX > bounds.right ||
-        last.clientY < bounds.top ||
-        last.clientY > bounds.bottom
-      ) {
-        dragApi.indicate(null);
-        return;
-      }
-      const repainted = dragApi.resolveTarget(
-        { clientX: last.clientX, clientY: last.clientY },
-        { copy: repaintCopy, from: sourceEditorRef, nodes: nodeKeysRef }
+      if (!cur || cur.id !== sessionId || !last) return;
+      const b = rectOf(editable);
+      dragApi.indicate(
+        !b || !inRect(b, last.clientX, last.clientY)
+          ? null
+          : dragApi.resolveTarget(
+              { clientX: last.clientX, clientY: last.clientY },
+              targetOpts
+            )
       );
-      dragApi.indicate(repainted);
     });
-    try {
-      if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = target
-          ? isCopy
-            ? 'copy'
-            : 'move'
-          : 'none';
-      }
-    } catch {
-      // Ignore environments disallowing dropEffect writes.
-    }
+    setDropEffect(
+      event.dataTransfer,
+      target ? (isCopy ? 'copy' : 'move') : 'none'
+    );
     dragApi.indicate(target);
   };
 
-  const onDragLeave = (event: DragEvent) => {
+  const onDragLeave = (raw: Event) => {
+    const event = raw as DragEvent;
     const related = event.relatedTarget;
-    if (related instanceof Node && editable.contains(related)) {
-      return;
-    }
-    if (!related && (event.clientX !== 0 || event.clientY !== 0)) {
+    if (related instanceof Node && editable.contains(related)) return;
+    if (!related && (event.clientX || event.clientY)) {
       const r = rectOf(editable);
-      if (
-        r &&
-        event.clientX >= r.left &&
-        event.clientX <= r.right &&
-        event.clientY >= r.top &&
-        event.clientY <= r.bottom
-      ) {
-        return;
-      }
+      if (r && inRect(r, event.clientX, event.clientY)) return;
     }
-    cancelDragRest(doc, editable);
-    clearDragScrollRepaint(doc, editable);
+    clearRestAndRepaint();
     dragApi.indicate(null);
   };
 
-  const onDrop = (event: DragEvent) => {
+  const onDrop = (raw: Event) => {
+    const event = raw as DragEvent;
     const session = readMatchingDragSession(doc, event.dataTransfer);
     if (!session || session.kind !== 'block') {
-      // Swallow cancelled/stale block-index drops so text drop never inserts the numeric index.
       let rawIdx = '';
       try {
         rawIdx = event.dataTransfer?.getData(DRAG_INDEX_MIME) ?? '';
       } catch {
-        rawIdx = '';
+        // ignore restricted DataTransfer
       }
-      if (rawIdx && /^\d+$/.test(rawIdx)) {
-        // native-override: swallow cancelled or stale block-index drops so native drop never inserts raw index text
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
+      if (/^\d+$/.test(rawIdx)) consumeDrag(event, 'immediate');
       return;
     }
     if (isSessionSwapped(session)) {
       endActiveDragSession(doc);
-      // native-override: block drop already swapped via live reorder so native text drop must not duplicate content
-      event.preventDefault();
-      event.stopImmediatePropagation();
+      consumeDrag(event, 'immediate');
       return;
     }
     if (options.isReadOnly()) {
@@ -2880,74 +2283,79 @@ export function attachDragRuntime(
       return;
     }
     if (session.consumed) {
-      // native-override: prevent duplicate native drop handling after block drop session was already consumed
-      event.preventDefault();
-      event.stopPropagation();
+      consumeDrag(event, 'prop');
       return;
     }
-    // native-override: editor drag runtime owns structured block drop commit instead of native DOM insertion
-    event.preventDefault();
-    event.stopPropagation();
+    consumeDrag(event, 'prop');
 
-    const isCopy =
-      session.copyOnly ||
-      getRawSession(session.sourceEditor) !== getRawSession(editor) ||
-      isCopyModifierActive(doc, event);
+    const isCopy = isCopyDrag(session, event);
+    const { sourceEditor, sourceRoot } = session;
     const target = dragApi.resolveTarget(event, {
       copy: isCopy,
-      from: session.sourceEditor,
+      from: sourceEditor,
       nodes: session.nodeKeys,
     });
-
-    const { sourceEditor } = session;
-    const { sourceRoot } = session;
-    const rawEntries: ResolvedNodeEntry[] = [];
-    for (const k of session.nodeKeys) {
-      const entry = findNodeEntryByKey(sourceEditor, k, sourceRoot);
-      if (!entry) {
-        endActiveDragSession(doc);
-        return;
-      }
-      rawEntries.push(entry);
+    const rawEntries = resolveEntriesByKeys(
+      sourceEditor,
+      session.nodeKeys,
+      sourceRoot
+    );
+    if (!rawEntries) {
+      endActiveDragSession(doc);
+      return;
     }
-
     rawEntries.sort((a, b) => pathCompare(a.path, b.path));
-    const sourceEntries: ResolvedNodeEntry[] = [];
+    const topSources: ResolvedNodeEntry[] = [];
     for (const entry of rawEntries) {
-      const prev = sourceEntries.at(-1);
+      const prev = topSources.at(-1);
       if (
-        prev &&
-        (pathEquals(entry.path, prev.path) ||
-          pathIsAncestor(prev.path, entry.path))
+        !prev ||
+        (!pathEquals(entry.path, prev.path) &&
+          !pathIsAncestor(prev.path, entry.path))
       ) {
-        continue;
+        topSources.push(entry);
       }
-      sourceEntries.push(entry);
     }
-
     session.consumed = true;
     cancelDragRest(doc);
     endActiveDragSession(doc);
-    if (!target || sourceEntries.length === 0) return;
+    if (!target || !topSources.length) return;
 
-    const targetRoot = target.targetView.root;
-    const targetEditor = target.targetView.editor;
+    const { editor: targetEditor, root: targetRoot } = target.targetView;
     const logicalEdge = target.dropEdge ?? target.edge;
     const sameSession =
       getRawSession(sourceEditor) === getRawSession(targetEditor);
     const sameDoc = sameSession && sourceRoot === targetRoot;
+    const focusDropTarget = () => {
+      target.targetView.editable.focus({ preventScroll: true });
+      target.targetView.syncSelectionToDOM();
+    };
+    const invokeTransfer = (op: 'copy' | 'move'): string | null => {
+      const api = (
+        targetEditor.api as unknown as {
+          readonly transfer?: Record<
+            string,
+            ((input: unknown) => unknown) | undefined
+          >;
+        }
+      )?.transfer?.[op];
+      if (typeof api !== 'function') return null;
+      const res = api({
+        from: sourceEditor,
+        nodes: topSources.map((e) => e.key),
+        ...(targetRoot !== undefined && { root: targetRoot }),
+        to: { edge: logicalEdge, key: target.key, path: target.targetPath },
+      }) as { readonly status?: unknown } | null | undefined;
+      return res && typeof res === 'object' && 'status' in res
+        ? typeof res.status === 'string'
+          ? res.status
+          : ''
+        : null;
+    };
 
-    // 1. Side drop (column creation / horizontal placement).
     if (!isCopy && target.side) {
-      const ok = executeSideDrop({
-        sourceEditor,
-        sourceEntries,
-        sourceRoot,
-        target,
-      });
-      if (ok) {
-        target.targetView.editable.focus({ preventScroll: true });
-        target.targetView.syncSelectionToDOM();
+      if (executeSideDrop(sourceEditor, topSources, sourceRoot, target)) {
+        focusDropTarget();
       }
       return;
     }
@@ -2956,74 +2364,37 @@ export function attachDragRuntime(
       logicalEdge === 'inside'
         ? target.targetPath
         : target.targetPath.slice(0, -1);
-    const destParentNode =
-      destParentPath.length > 0
-        ? targetEditor.read.node(destParentPath, targetRoot)
-        : null;
-    const destSiblingsCount =
-      destParentPath.length === 0
-        ? targetEditor.read.blockCount(targetRoot)
-        : destParentNode && isElementNode(destParentNode)
-          ? destParentNode.children.length
-          : 0;
+    const destSiblings = siblingsAt(targetEditor, destParentPath, targetRoot);
+    const destSiblingsCount = destParentPath.length
+      ? destSiblings.length
+      : targetEditor.read.blockCount(targetRoot);
     const rawInsertIdx =
       logicalEdge === 'inside'
         ? destSiblingsCount
         : (target.targetPath.at(-1) ?? 0) + (logicalEdge === 'after' ? 1 : 0);
+    const insertIdx = Math.max(0, Math.min(rawInsertIdx, destSiblingsCount));
 
-    // 2. Copy drop (modifier-copy including copying onto self, or cross-editor drag).
     if (isCopy) {
-      const transferCopy = (
-        targetEditor.api as unknown as {
-          readonly transfer?: {
-            readonly copy?: (input: unknown) => unknown;
-          };
-        }
-      )?.transfer?.copy;
-      if (sameDoc && typeof transferCopy === 'function') {
-        const res = transferCopy({
-          from: sourceEditor,
-          nodes: sourceEntries.map((e) => e.key),
-          ...(targetRoot !== undefined ? { root: targetRoot } : {}),
-          to: {
-            edge: logicalEdge,
-            key: target.key,
-            path: target.targetPath,
-          },
-        });
-        if (res && typeof res === 'object' && 'status' in res) {
-          const { status } = res as { readonly status?: unknown };
-          if (status === 'refused') return;
-          if (status === 'copied' || status === 'moved') {
-            target.targetView.editable.focus({ preventScroll: true });
-            target.targetView.syncSelectionToDOM();
-            return;
-          }
-        }
+      const status = sameDoc ? invokeTransfer('copy') : null;
+      if (status === 'refused') return;
+      if (status === 'copied' || status === 'moved') {
+        focusDropTarget();
+        return;
       }
-
-      const insertIdx = Math.max(0, Math.min(rawInsertIdx, destSiblingsCount));
-      const destSiblings: readonly Descendant[] =
-        destParentNode && isElementNode(destParentNode)
-          ? destParentNode.children
-          : targetEditor.read.children(targetRoot);
       const clonedNodes = rebaseCopiedListNodes(
-        sourceEntries.map((e) => cloneNodeClean(e.node, true, true)),
+        topSources.map((e) => cloneNodeClean(e.node, true, true)),
         destSiblings,
         insertIdx
       );
       targetEditor.tx(
         (tx) => {
           tx.insertNodes(destParentPath, insertIdx, clonedNodes, targetRoot);
-          const landedPaths = clonedNodes.map(
-            (_, idx) => [...destParentPath, insertIdx + idx] as Path
-          );
           const lastNode = clonedNodes.at(-1);
           if (lastNode) {
             tx.setSelection(
               buildPostDropSelection(
                 targetEditor,
-                landedPaths,
+                clonedNodes.map((_, i) => [...destParentPath, insertIdx + i]),
                 lastNode,
                 targetRoot,
                 !sameSession
@@ -3033,215 +2404,141 @@ export function attachDragRuntime(
         },
         { merge: false, origin: 'dom:drag-drop' }
       );
-      target.targetView.editable.focus({ preventScroll: true });
-      target.targetView.syncSelectionToDOM();
+      focusDropTarget();
       return;
     }
 
-    // 3. Move drop (same-editor, same-root or cross-root).
     const wouldAncestorShift =
       sameDoc &&
-      sourceEntries.some(
-        (entry) =>
-          !pathEquals(
-            transformPathAfterRemove(destParentPath, entry.path),
-            destParentPath
-          )
+      topSources.some(
+        (e) =>
+          !pathEquals(shiftPathAt(destParentPath, e.path, -1), destParentPath)
       );
     const leavesEmptyContainer =
       sameDoc &&
-      sourceEntries.some((entry) => {
+      topSources.some((entry) => {
         if (entry.path.length <= 1) return false;
         const pPath = entry.path.slice(0, -1);
-        const pNode = sourceEditor.read.node(pPath, sourceRoot);
-        if (!pNode || !isElementNode(pNode)) return false;
-        const removedFromSameParent = sourceEntries.filter(
-          (other) =>
-            other.path.length === entry.path.length &&
-            pathEquals(other.path.slice(0, -1), pPath)
-        ).length;
-        return removedFromSameParent >= pNode.children.length;
+        const pNode = elAt(sourceEditor, pPath, sourceRoot);
+        return Boolean(
+          pNode &&
+          topSources.filter(
+            (o) =>
+              o.path.length === entry.path.length &&
+              pathEquals(o.path.slice(0, -1), pPath)
+          ).length >= pNode.children.length
+        );
       });
 
-    const transferMove = (
-      targetEditor.api as unknown as {
-        readonly transfer?: {
-          readonly move?: (input: unknown) => unknown;
-        };
-      }
-    )?.transfer?.move;
-
-    if (
-      sameDoc &&
-      !wouldAncestorShift &&
-      !leavesEmptyContainer &&
-      typeof transferMove === 'function'
-    ) {
-      const res = transferMove({
-        from: sourceEditor,
-        nodes: sourceEntries.map((e) => e.key),
-        ...(targetRoot !== undefined ? { root: targetRoot } : {}),
-        to: {
-          edge: logicalEdge,
-          key: target.key,
-          path: target.targetPath,
-        },
-      });
-      if (res && typeof res === 'object' && 'status' in res) {
-        const { status } = res as { readonly status?: unknown };
-        if (status === 'refused') return;
-        if (status === 'moved') {
-          const landedPaths: Path[] = [];
-          for (const entry of sourceEntries) {
-            const nextPath = findBlockPathByKey(
-              targetEditor,
-              entry.key,
-              targetRoot
-            );
-            if (nextPath) landedPaths.push(nextPath);
-          }
-          if (landedPaths.length > 0) {
-            syncDroppedListIds(targetEditor, landedPaths, targetRoot);
-            const lastPath = landedPaths.at(-1);
-            const lastNode =
-              (lastPath
-                ? targetEditor.read.node(lastPath, targetRoot)
-                : null) ?? sourceEntries.at(-1)?.node;
-            if (lastNode) {
-              targetEditor.tx(
-                (tx) => {
-                  tx.setSelection(
-                    buildPostDropSelection(
-                      targetEditor,
-                      landedPaths,
-                      lastNode,
-                      targetRoot
-                    )
-                  );
-                },
-                { merge: false, origin: 'dom:drag-drop', save: false }
-              );
-            }
-          }
-          target.targetView.editable.focus({ preventScroll: true });
-          target.targetView.syncSelectionToDOM();
-          return;
-        }
-      }
-    }
-
-    // Fallback / cross-depth / empty-container-repair single-tx moveNode execution.
-    if (sameSession) {
-      const currentPaths: Path[] = sourceEntries.map((e) => e.path.slice());
-      let nextDest: Path = [
-        ...destParentPath,
-        Math.max(0, Math.min(rawInsertIdx, destSiblingsCount)),
-      ];
-      const moves: Array<{ readonly from: Path; readonly to: Path }> = [];
-      for (let i = 0; i < currentPaths.length; i += 1) {
-        const from = currentPaths[i];
-        const to = sameDoc
-          ? transformPathAfterRemove(nextDest, from)
-          : nextDest.slice();
-        if (!sameDoc || !pathEquals(from, to)) {
-          moves.push({ from, to });
-          if (sameDoc) {
-            for (let j = i + 1; j < currentPaths.length; j += 1) {
-              currentPaths[j] = transformPathAfterInsert(
-                transformPathAfterRemove(currentPaths[j], from),
-                to
-              );
-            }
-          }
-        }
-        nextDest = [...to.slice(0, -1), (to.at(-1) ?? 0) + 1];
-      }
-      if (moves.length === 0) return;
-
-      const sourceParentsToCheck = sameDoc
-        ? sourceEntries
-            .map((e) => e.path.slice(0, -1))
-            .filter((p) => p.length > 0)
-        : [];
-
-      const finalLandedPaths: Path[] = [];
-      targetEditor.tx(
-        (tx) => {
-          const landedPaths: Path[] = [];
-          const trackedParents: Path[] = sourceParentsToCheck.map((p) =>
-            p.slice()
-          );
-          for (const step of moves) {
-            tx.moveNode(step.from, step.to, sourceRoot, targetRoot);
-            if (sameDoc) {
-              for (let i = 0; i < landedPaths.length; i += 1) {
-                landedPaths[i] = transformPathAfterInsert(
-                  transformPathAfterRemove(landedPaths[i], step.from),
-                  step.to
-                );
-              }
-              for (let i = 0; i < trackedParents.length; i += 1) {
-                trackedParents[i] = transformPathAfterInsert(
-                  transformPathAfterRemove(trackedParents[i], step.from),
-                  step.to
-                );
-              }
-            }
-            landedPaths.push(step.to.slice());
-          }
-          for (const parentPath of trackedParents) {
-            repairEmptiedContainer(
-              tx,
-              targetEditor,
-              parentPath,
-              sourceRoot,
-              landedPaths
-            );
-          }
-          finalLandedPaths.push(...landedPaths);
-          const lastNode = sourceEntries.at(-1)?.node;
+    if (sameDoc && !wouldAncestorShift && !leavesEmptyContainer) {
+      const status = invokeTransfer('move');
+      if (status === 'refused') return;
+      if (status === 'moved') {
+        const landedPaths = topSources
+          .map((e) => findBlockPathByKey(targetEditor, e.key, targetRoot))
+          .filter((p): p is Path => p !== null);
+        if (landedPaths.length) {
+          syncDroppedListIds(targetEditor, landedPaths, targetRoot);
+          const lastPath = landedPaths.at(-1);
+          const lastNode =
+            (lastPath ? targetEditor.read.node(lastPath, targetRoot) : null) ??
+            topSources.at(-1)?.node;
           if (lastNode) {
-            tx.setSelection(
-              buildPostDropSelection(
-                targetEditor,
-                landedPaths,
-                lastNode,
-                targetRoot
-              )
+            targetEditor.tx(
+              (tx) =>
+                tx.setSelection(
+                  buildPostDropSelection(
+                    targetEditor,
+                    landedPaths,
+                    lastNode,
+                    targetRoot
+                  )
+                ),
+              { merge: false, origin: 'dom:drag-drop', save: false }
             );
           }
-        },
-        { merge: false, origin: 'dom:drag-drop' }
-      );
-      syncDroppedListIds(targetEditor, finalLandedPaths, targetRoot);
-      target.targetView.editable.focus({ preventScroll: true });
-      target.targetView.syncSelectionToDOM();
+        }
+        focusDropTarget();
+        return;
+      }
     }
+
+    if (!sameSession) return;
+    const currentPaths = topSources.map((e) => e.path.slice());
+    let nextDest: Path = [...destParentPath, insertIdx];
+    const moves: Array<{ from: Path; to: Path }> = [];
+    for (let i = 0; i < currentPaths.length; i += 1) {
+      const from = currentPaths[i];
+      const to = sameDoc ? shiftPathAt(nextDest, from, -1) : nextDest.slice();
+      if (!sameDoc || !pathEquals(from, to)) {
+        moves.push({ from, to });
+        if (sameDoc) remapMovedPaths(currentPaths, from, to, i + 1);
+      }
+      nextDest = [...to.slice(0, -1), (to.at(-1) ?? 0) + 1];
+    }
+    if (!moves.length) return;
+    const sourceParents = sameDoc
+      ? topSources.map((e) => e.path.slice(0, -1)).filter((p) => p.length)
+      : [];
+    const finalLanded: Path[] = [];
+    targetEditor.tx(
+      (tx) => {
+        const landed: Path[] = [];
+        const trackedParents = sourceParents.map((p) => p.slice());
+        for (const step of moves) {
+          tx.moveNode(step.from, step.to, sourceRoot, targetRoot);
+          if (sameDoc) {
+            remapMovedPaths(landed, step.from, step.to);
+            remapMovedPaths(trackedParents, step.from, step.to);
+          }
+          landed.push(step.to.slice());
+        }
+        for (const parentPath of trackedParents) {
+          repairEmptiedContainer(
+            tx,
+            targetEditor,
+            parentPath,
+            sourceRoot,
+            landed
+          );
+        }
+        finalLanded.push(...landed);
+        const lastNode = topSources.at(-1)?.node;
+        if (lastNode) {
+          tx.setSelection(
+            buildPostDropSelection(targetEditor, landed, lastNode, targetRoot)
+          );
+        }
+      },
+      { merge: false, origin: 'dom:drag-drop' }
+    );
+    syncDroppedListIds(targetEditor, finalLanded, targetRoot);
+    focusDropTarget();
   };
 
   const onDragEnd = () => {
-    cancelDragRest(doc, editable);
-    clearDragScrollRepaint(doc, editable);
+    clearRestAndRepaint();
     endActiveDragSession(doc);
   };
 
+  const ac = new AbortController();
+  const sig = { signal: ac.signal };
   const releaseCopyModifierTracker = retainCopyModifierTracker(doc);
-
-  editable.addEventListener('dragenter', onDragEnter);
-  editable.addEventListener('dragover', onDragOver);
-  editable.addEventListener('dragleave', onDragLeave);
-  editable.addEventListener('drop', onDrop);
-  editable.addEventListener('dragend', onDragEnd);
+  for (const [type, fn] of [
+    ['dragenter', onDragEnter],
+    ['dragover', onDragOver],
+    ['dragleave', onDragLeave],
+    ['drop', onDrop],
+    ['dragend', onDragEnd],
+  ] as const) {
+    editable.addEventListener(type, fn, sig);
+  }
 
   return {
     destroy: () => {
       resetDrag();
       releaseCopyModifierTracker();
-      editable.removeEventListener('dragenter', onDragEnter);
-      editable.removeEventListener('dragover', onDragOver);
-      editable.removeEventListener('dragleave', onDragLeave);
-      editable.removeEventListener('drop', onDrop);
-      editable.removeEventListener('dragend', onDragEnd);
+      ac.abort();
     },
     dragApi,
     handleDragStart,

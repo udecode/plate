@@ -1,4 +1,6 @@
-const appleNavigatorCache = new WeakMap<Navigator, boolean>();
+const appleNavigatorCache =
+  /*#__PURE__*/
+  new WeakMap<Navigator, boolean>();
 
 /** Returns true when running in an Apple platform environment (macOS/iOS/iPadOS). */
 export function usesAppleDOMHotkeys(target?: unknown): boolean {
@@ -41,7 +43,9 @@ export function usesAppleDOMHotkeys(target?: unknown): boolean {
   return result;
 }
 
-const closedShadowRoots = new WeakMap<Element, ShadowRoot>();
+const closedShadowRoots =
+  /*#__PURE__*/
+  new WeakMap<Element, ShadowRoot>();
 
 /** Registers a closed ShadowRoot for its host element so `getActiveElement` can pierce it. */
 export function registerClosedShadowRoot(

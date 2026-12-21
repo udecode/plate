@@ -1,6 +1,7 @@
 import {
   type Descendant,
   type Editor,
+  isProtectedEditorAttr,
   type LeafDecorationSpan,
   type Path,
   pathEquals,
@@ -11,6 +12,7 @@ import {
   isObj,
   nonEmptyString,
 } from '../core/plugin-utils';
+import { applyAttrs } from './create-leaf';
 import { syncAttr } from './dom-tree';
 import type { DOMSpec, MountedBlockSlotView } from './types';
 
@@ -18,19 +20,13 @@ export function buildRuntimeDecoratorPluginCtx(
   editor: Editor,
   pluginKey: string | undefined
 ): Record<string, unknown> {
-  if (!pluginKey) return {};
-  const entry = editor.kit.pluginsByKey.get(pluginKey);
+  const entry = pluginKey ? editor.kit.pluginsByKey.get(pluginKey) : undefined;
   if (!entry) return {};
   try {
-    const inst = editor.plugin(entry.handle);
-    return {
-      api: inst.api,
-      options: inst.options,
-      plugin: entry.handle,
-      read: inst.read,
-      store: inst.store,
-      viewStore: inst.viewStore,
-    };
+    const { api, options, read, store, viewStore } = editor.plugin(
+      entry.handle
+    );
+    return { api, options, plugin: entry.handle, read, store, viewStore };
   } catch {
     return {};
   }
@@ -41,9 +37,52 @@ type RuntimeRead = {
   values: WeakMap<Descendant, Map<string, readonly unknown[]>>;
 };
 const runtimeReads = new WeakMap<Editor, WeakMap<object, RuntimeRead>>();
-export function invalidateRuntimeItems(editor: Editor, decorate: object) {
+export const invalidateRuntimeItems = (editor: Editor, decorate: object) => {
   runtimeReads.get(editor)?.delete(decorate);
+};
+
+export function observeRuntimeDecorators(
+  editor: Editor,
+  runtimeDecorators: ReadonlyArray<{ readonly decorate?: unknown }>,
+  refreshInPlace: (opts?: unknown) => void
+): () => void {
+  const cleanups: Array<() => void> = [];
+  for (const entry of runtimeDecorators) {
+    const dec = entry.decorate as
+      | {
+          readonly observe?: (ctx: {
+            readonly editor: Editor;
+            readonly refresh: (opts?: unknown) => void;
+          }) => (() => void) | void;
+        }
+      | undefined;
+    if (typeof dec?.observe !== 'function') continue;
+    try {
+      const unsub = dec.observe({
+        editor,
+        refresh: (opts?: unknown) => {
+          if (entry.decorate && typeof entry.decorate === 'object') {
+            invalidateRuntimeItems(editor, entry.decorate);
+          }
+          refreshInPlace(opts);
+        },
+      });
+      if (typeof unsub === 'function') cleanups.push(unsub);
+    } catch {
+      // ignore failed observer registration
+    }
+  }
+  return () => {
+    for (const cleanup of cleanups.splice(0)) {
+      try {
+        cleanup();
+      } catch {
+        // ignore observer cleanup failure
+      }
+    }
+  };
 }
+
 export function readRuntimeItems(
   editor: Editor,
   pluginKey: string | undefined,
@@ -58,15 +97,17 @@ export function readRuntimeItems(
   ) {
     return [];
   }
-  let sources = runtimeReads.get(editor);
-  if (!sources && cache) runtimeReads.set(editor, (sources = new WeakMap()));
   const version = editor.read.version();
+  const sources = cache
+    ? getOrInit(runtimeReads, editor, () => new WeakMap())
+    : runtimeReads.get(editor);
   let source = sources?.get(decorate);
   if (sources && source?.version !== version) {
     sources.set(decorate, (source = { version, values: new WeakMap() }));
   }
-  let paths = source?.values.get(node);
-  if (source && !paths) source.values.set(node, (paths = new Map()));
+  const paths = source
+    ? getOrInit(source.values, node, () => new Map())
+    : undefined;
   const key = `${pluginKey}:${path.join(',')}`;
   const cached = paths?.get(key);
   if (cached) return cached;
@@ -83,66 +124,44 @@ export function readRuntimeItems(
   return result;
 }
 
-const PROTECTED_NODE_DECO_ATTRS = new Set([
-  'contenteditable',
-  'data-editor',
-  'data-editor-inline',
-  'data-editor-node',
-  'data-editor-node-key',
-  'data-editor-root',
-  'data-editor-virtualized',
-  'data-editor-void',
-  'data-foreign-surface',
-  'data-node-key',
-  'data-node-type',
-  'data-widget-content',
-  'data-widget-key',
-  'data-widget-portal',
-  'role',
-]);
-
-export function hasDecoratorKind(decorate: unknown, kind: string): boolean {
+export const hasDecoratorKind = (decorate: unknown, kind: string): boolean => {
   const kinds = asObject(decorate)?.kinds;
   return !Array.isArray(kinds) || kinds.includes(kind);
-}
+};
 
 type RuntimeDecorator = {
   readonly decorate: unknown;
   readonly pluginKey?: string;
 };
 
-function readDOMItems(
+const readDOMItems = (
   editor: Editor,
   { decorate, pluginKey }: RuntimeDecorator,
   node: Descendant,
   path: Path
-) {
+) => {
   try {
     return readRuntimeItems(editor, pluginKey, decorate, node, path, false);
   } catch {
     return [];
   }
-}
+};
 
-export function serializeStyleAttr(value: Record<string, unknown>) {
-  const declarations = Object.entries(value)
+export const serializeStyleAttr = (value: Record<string, unknown>) =>
+  Object.entries(value)
     .filter(([, v]) => v != null && v !== '')
-    .map(([name, v]) => {
-      const prop = name.startsWith('--')
-        ? name
-        : name.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
-      return `${prop}:${String(v)}`;
-    });
-  return declarations.join(';');
-}
-function attributeValue(key: string, value: unknown) {
-  if (key === 'style' && isObj(value)) {
-    return serializeStyleAttr(value) || undefined;
-  }
-  return isObj(value) || typeof value === 'function'
-    ? JSON.stringify(value)
-    : String(value);
-}
+    .map(
+      ([n, v]) =>
+        `${n.startsWith('--') ? n : n.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}:${String(v)}`
+    )
+    .join(';');
+
+const attrValue = (key: string, value: unknown) =>
+  key === 'style' && isObj(value)
+    ? serializeStyleAttr(value) || undefined
+    : isObj(value) || typeof value === 'function'
+      ? JSON.stringify(value)
+      : String(value);
 
 /** Builds a `decorateTextLeaf` callback from an editor's installed runtime decorators. */
 export function createRuntimeDecorateTextLeaf(
@@ -180,10 +199,10 @@ export function createRuntimeDecorateTextLeaf(
           merged.style = { ...defaults.style, ...props.style };
         }
         let attrs: Record<string, string> | undefined;
-        for (const [key, value] of Object.entries(merged)) {
-          if (key === 'className' || value === undefined) continue;
-          const str = attributeValue(key, value);
-          if (str !== undefined) (attrs ??= {})[key] = str;
+        for (const [k, v] of Object.entries(merged)) {
+          if (k === 'className' || v === undefined) continue;
+          const str = attrValue(k, v);
+          if (str !== undefined) (attrs ??= {})[k] = str;
         }
         spans.push({
           anchorOffset: anchor.offset,
@@ -246,16 +265,18 @@ export function createRuntimeNodeDecoratorSync({
             const el = slotView.getBlockElement(at?.[0] ?? i);
             if (!el) continue;
             for (const [key, value] of Object.entries(item.attributes)) {
+              const lower = key.toLowerCase();
               if (
                 value == null ||
                 value === false ||
                 key === 'className' ||
-                /^on/i.test(key) ||
-                PROTECTED_NODE_DECO_ATTRS.has(key.toLowerCase())
+                lower === 'role' ||
+                lower.startsWith('on') ||
+                isProtectedEditorAttr(lower)
               ) {
                 continue;
               }
-              const str = value === true ? '' : attributeValue(key, value);
+              const str = value === true ? '' : attrValue(key, value);
               if (str !== undefined) {
                 getOrInit(desired, el, () => new Map()).set(key, str);
               }
@@ -276,3 +297,124 @@ export function createRuntimeNodeDecoratorSync({
     },
   };
 }
+
+const commentAttr = /^data-comment(?:-ids?|-active)?$/;
+
+export function renderDecoratedLeaf(
+  doc: Document,
+  text: string,
+  spans: readonly LeafDecorationSpan[],
+  ids: Set<string>
+): DocumentFragment {
+  const frag = doc.createDocumentFragment();
+  const cuts = new Set([0, text.length]);
+  const ranges = spans
+    .flatMap((span, order) => {
+      const start = Math.max(0, Math.min(span.anchorOffset, span.focusOffset));
+      const end = Math.min(
+        text.length,
+        Math.max(span.anchorOffset, span.focusOffset)
+      );
+      if (end <= start) return [];
+      cuts.add(start);
+      cuts.add(end);
+      const comments =
+        span.attrs?.['data-comment-id']?.split(/\s+/).filter(Boolean) ?? [];
+      for (const id of comments) ids.add(id);
+      return [{ start, end, span, comments, order }];
+    })
+    .sort((a, b) => a.start - b.start);
+  let active: typeof ranges = [];
+  let cursor = 0;
+  let start = 0;
+  for (const end of [...cuts].sort((a, b) => a - b)) {
+    if (end <= start) continue;
+    active = active.filter((r) => r.end > start);
+    while (cursor < ranges.length && ranges[cursor].start <= start) {
+      active.push(ranges[cursor]);
+      cursor += 1;
+    }
+    active.sort((a, b) => a.order - b.order);
+    const layers = new Map<
+      string,
+      {
+        attrs: Record<string, string | undefined>;
+        semantic: Record<string, string | undefined>;
+        classes: string[];
+      }
+    >();
+    for (const { span, comments } of active) {
+      for (const id of comments.length ? comments : ['']) {
+        let layer = layers.get(id);
+        if (!layer) {
+          layer = {
+            attrs: {},
+            semantic: { 'data-editor-decoration': 'true' },
+            classes: [],
+          };
+          layers.set(id, layer);
+          if (id) {
+            Object.assign(layer.semantic, {
+              'data-comment': 'true',
+              'data-comment-id': id,
+            });
+          }
+        }
+        if (span.className) layer.classes.push(span.className);
+        for (const [key, value] of Object.entries(span.attrs ?? {})) {
+          if (value === undefined) continue;
+          if (id && commentAttr.test(key)) {
+            if (
+              key === 'data-comment-active' &&
+              (value === 'true' || value === '')
+            ) {
+              layer.semantic[key] = 'true';
+            }
+          } else if (
+            commentAttr.test(key) ||
+            /^data-(editor-(node$|inactive-selection$|authored-)|authored(-|$))/.test(
+              key
+            )
+          ) {
+            const prev = layer.semantic[key];
+            layer.semantic[key] =
+              !id &&
+              prev &&
+              /^data-(editor-authored-(kind|groups|author|change)|authored-changes)$/.test(
+                key
+              )
+                ? [
+                    ...new Set(`${prev} ${value}`.split(' ').filter(Boolean)),
+                  ].join(' ')
+                : value;
+          } else layer.attrs[key] = value;
+        }
+      }
+    }
+    let chunk: Node = doc.createTextNode(text.slice(start, end));
+    const wrap = (id: string) => {
+      const layer = layers.get(id);
+      if (!layer) return;
+      const span = doc.createElement('span');
+      applyAttrs(
+        span,
+        { attrs: layer.attrs, className: layer.classes.join(' ') },
+        layer.semantic
+      );
+      span.append(chunk);
+      chunk = span;
+    };
+    wrap('');
+    for (const id of [...layers.keys()].reverse()) if (id) wrap(id);
+    frag.append(chunk);
+    start = end;
+  }
+  return frag;
+}
+
+export const runtimeDecoratorOps = {
+  createNodeSync: createRuntimeNodeDecoratorSync,
+  createTextLeaf: createRuntimeDecorateTextLeaf,
+  observe: observeRuntimeDecorators,
+  renderLeaf: renderDecoratedLeaf,
+};

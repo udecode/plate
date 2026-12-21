@@ -1,123 +1,132 @@
 import { isString } from '../plugin-utils';
+import { trySelectionRoot } from '../selection-root';
 import { normalizeRoot } from '../step-validate';
 import { getTxDraft } from '../tx';
-import { isPointLike, isRangeLike, orderRangePoints } from '../tx-delete';
-import { getNode, readPointRoot, findEdgeTextPoint } from '../tx-operations';
+import {
+  clampLeafOffset,
+  isPointLike,
+  isRangeLike,
+  orderRangePoints,
+} from '../tx-delete';
+import { findEdgeTextPoint, getNode, readPointRoot } from '../tx-operations';
 import type { Transaction } from '../tx-types';
 import { optRoot } from '../tx-utils';
 import {
   type Descendant,
+  isTextNode,
+  type NodeKey,
   type Path,
   type Point,
   type Selection,
-  isTextNode,
 } from '../types';
 import { resolveLocationPath } from './nodes';
 
-export const rangesGet = (
-  tx: Transaction,
-  at?:
-    | Path
-    | Point
-    | Selection
-    | Descendant
-    | import('../types').NodeKey
-    | string,
-  toOrRoot?:
-    | Path
-    | Point
-    | Selection
-    | Descendant
-    | import('../types').NodeKey
-    | string
-    | null,
-  rootArg?: string
-) => {
-  const draft = getTxDraft(tx);
-  let toLoc:
-    | Path
-    | Point
-    | Selection
-    | Descendant
-    | import('../types').NodeKey
-    | string
-    | undefined;
+export interface RangeResolverContext {
+  readonly getEdge: (
+    target: unknown,
+    isEnd: boolean,
+    root?: string
+  ) => Point | null;
+  readonly getNode: (path: Path, root?: string) => Descendant | null;
+  readonly hasRoot: (name: string) => boolean;
+  readonly isRootName?: (name: string) => boolean;
+  readonly fallbackRoot?: (pt: Point) => string | undefined;
+}
+
+export function resolveRangeShared(
+  at: unknown,
+  toOrRoot: unknown,
+  rootArg: string | undefined,
+  ctx: RangeResolverContext
+) {
+  let toLoc: unknown;
   let explicitRoot = rootArg;
   if (isString(toOrRoot)) {
-    const isRootName =
+    const isRoot =
       rootArg === undefined &&
       (toOrRoot === 'main' ||
-        Boolean(
-          draft.curValue.roots && Object.hasOwn(draft.curValue.roots, toOrRoot)
-        ));
-    if (isRootName) {
-      explicitRoot = toOrRoot;
-    } else {
-      toLoc = toOrRoot;
-    }
-  } else if (toOrRoot !== undefined && toOrRoot !== null) {
-    toLoc = toOrRoot;
-  }
+        ctx.hasRoot(toOrRoot) ||
+        Boolean(ctx.isRootName?.(toOrRoot)));
+    if (isRoot) explicitRoot = toOrRoot;
+    else toLoc = toOrRoot;
+  } else if (toOrRoot != null) toLoc = toOrRoot;
 
   const resolveEndpoint = (
     target: unknown,
-    edge: 'end' | 'start',
+    isEnd: boolean,
     r?: string
   ): Point | null => {
     if (isPointLike(target)) {
       const ptRoot = normalizeRoot(
         r ?? (target as { readonly root?: string }).root
       );
-      const leaf = getNode(draft, target.path, ptRoot);
-      if (!isTextNode(leaf)) return null;
-      return {
-        offset: Math.max(0, Math.min(leaf.text.length, target.offset)),
-        path: target.path,
-        ...optRoot(ptRoot),
-      };
+      const leaf = ctx.getNode(target.path, ptRoot);
+      return isTextNode(leaf)
+        ? {
+            offset: clampLeafOffset(target.offset, leaf),
+            path: target.path,
+            ...optRoot(ptRoot),
+          }
+        : null;
     }
     if (isRangeLike(target)) {
       const rRoot = normalizeRoot(
-        r ?? target.root ?? (target.anchor as { readonly root?: string }).root
+        r ??
+          target.root ??
+          ctx.fallbackRoot?.(target.anchor) ??
+          trySelectionRoot(target)
       );
       const [s, e] = orderRangePoints(target.anchor, target.focus);
-      return resolveEndpoint(edge === 'start' ? s : e, edge, rRoot);
+      return resolveEndpoint(isEnd ? e : s, isEnd, rRoot);
     }
-    const loc =
-      target === undefined
-        ? { path: [] as Path, root: normalizeRoot(r) }
-        : resolveLocationPath(draft, target, normalizeRoot(r));
-    if (!loc) return null;
-    return findEdgeTextPoint(draft, loc.path, edge === 'end', loc.root);
+    return ctx.getEdge(target, isEnd, r);
   };
 
-  const endpointRoot = (point: unknown) =>
-    isPointLike(point)
-      ? point.root
-      : isRangeLike(point)
-        ? (point.root ?? readPointRoot(draft, point.anchor))
+  const epRoot = (v: unknown) =>
+    isPointLike(v)
+      ? v.root
+      : isRangeLike(v)
+        ? (v.root ?? ctx.fallbackRoot?.(v.anchor) ?? trySelectionRoot(v))
         : undefined;
-  const singleRange = toLoc === undefined && isRangeLike(at) ? at : undefined;
+
+  const single = toLoc === undefined && isRangeLike(at) ? at : undefined;
   const resolvedRoot = normalizeRoot(
-    explicitRoot ??
-      (singleRange
-        ? (singleRange.root ?? readPointRoot(draft, singleRange.anchor))
-        : (endpointRoot(at) ?? endpointRoot(toLoc)))
+    explicitRoot ?? (single ? epRoot(single) : (epRoot(at) ?? epRoot(toLoc)))
   );
   const anchor = resolveEndpoint(
-    singleRange ? singleRange.anchor : at,
-    'start',
+    single ? single.anchor : at,
+    false,
     resolvedRoot
   );
   const focus = resolveEndpoint(
-    singleRange ? singleRange.focus : (toLoc ?? at),
-    'end',
+    single ? single.focus : (toLoc ?? at),
+    true,
     resolvedRoot
   );
-  if (!anchor || !focus) return null;
-  return {
-    anchor,
-    focus,
-    ...optRoot(resolvedRoot),
-  };
+  return anchor && focus ? { anchor, focus, ...optRoot(resolvedRoot) } : null;
+}
+
+export const rangesGet = (
+  tx: Transaction,
+  at?: Path | Point | Selection | Descendant | NodeKey | string,
+  toOrRoot?: Path | Point | Selection | Descendant | NodeKey | string | null,
+  rootArg?: string
+) => {
+  const draft = getTxDraft(tx);
+  return resolveRangeShared(at, toOrRoot, rootArg, {
+    fallbackRoot: (pt) => readPointRoot(draft, pt),
+    getEdge: (target, isEnd, r) => {
+      const normR = normalizeRoot(r);
+      const loc =
+        target === undefined
+          ? { path: [] as Path, root: normR }
+          : resolveLocationPath(draft, target, normR);
+      return loc ? findEdgeTextPoint(draft, loc.path, isEnd, loc.root) : null;
+    },
+    getNode: getNode.bind(null, draft),
+    hasRoot: (name) =>
+      Boolean(
+        draft.curValue.roots && Object.hasOwn(draft.curValue.roots, name)
+      ),
+  });
 };

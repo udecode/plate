@@ -289,15 +289,12 @@ export function ResizeHandle({
         initialSize,
       });
 
-    const handleMove = (pointer: PointerEvent) => {
-      if (pointer.pointerId !== pointerId) return;
-      if (!handle.isConnected || handle.parentElement !== parent) {
-        cleanup();
-        return;
-      }
-      publish(pointer, false);
+    const ac = new AbortController();
+    const { signal } = ac;
+    const cleanup = () => {
+      ac.abort();
+      cancelRef.current = null;
     };
-
     const handleEnd = (pointer: PointerEvent | null) => {
       cleanup();
       setIsResizing(false);
@@ -308,27 +305,26 @@ export function ResizeHandle({
         onHoverEnd?.();
       }
     };
-
-    const onUp = (pointer: PointerEvent) => {
-      if (pointer.pointerId === pointerId) handleEnd(pointer);
-    };
-    const onCancel = (pointer: PointerEvent) => {
-      if (pointer.pointerId === pointerId) handleEnd(null);
-    };
-    const onWindowBlur = () => handleEnd(null);
-
-    const cleanup = () => {
-      ownerWindow.removeEventListener('blur', onWindowBlur);
-      ownerWindow.removeEventListener('pointermove', handleMove);
-      ownerWindow.removeEventListener('pointerup', onUp);
-      ownerWindow.removeEventListener('pointercancel', onCancel);
-      cancelRef.current = null;
-    };
-
-    ownerWindow.addEventListener('blur', onWindowBlur);
-    ownerWindow.addEventListener('pointermove', handleMove);
-    ownerWindow.addEventListener('pointerup', onUp);
-    ownerWindow.addEventListener('pointercancel', onCancel);
+    ownerWindow.addEventListener('blur', () => handleEnd(null), { signal });
+    ownerWindow.addEventListener(
+      'pointermove',
+      (p) => {
+        if (p.pointerId !== pointerId) return;
+        if (!handle.isConnected || handle.parentElement !== parent) cleanup();
+        else publish(p, false);
+      },
+      { signal }
+    );
+    ownerWindow.addEventListener(
+      'pointerup',
+      (p) => p.pointerId === pointerId && handleEnd(p),
+      { signal }
+    );
+    ownerWindow.addEventListener(
+      'pointercancel',
+      (p) => p.pointerId === pointerId && handleEnd(null),
+      { signal }
+    );
     cancelRef.current = cleanup;
 
     // native-override: prevent native drag selection while dragging resize handle

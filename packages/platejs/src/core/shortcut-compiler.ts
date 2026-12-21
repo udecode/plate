@@ -29,7 +29,10 @@ export function pluginShortcutsFor(
   base: Readonly<Record<string, unknown>> | undefined,
   override: Readonly<Record<string, unknown>> | undefined
 ) {
-  return compilerOf(handle)?.merge(base, override, handle.key);
+  const compiler = compilerOf(handle);
+  if (compiler) return compiler.merge(base, override, handle.key);
+  if (!base && !override) return undefined;
+  return { ...base, ...override };
 }
 
 export function shortcutEntries<TOptions, TState extends object>(
@@ -43,7 +46,11 @@ export function shortcutEntries<TOptions, TState extends object>(
     readonly priority: number;
     readonly readOnly: boolean;
   }> = [];
-  visitShortcuts?.(shortcuts, pluginKey, (rawKey, binding, combo) => {
+  const push = (
+    rawKey: string,
+    binding: Record<string, unknown>,
+    combo: string
+  ) => {
     const handler: PluginShortcutHandler<TOptions, TState> = isFunction(
       binding.handler
     )
@@ -70,6 +77,19 @@ export function shortcutEntries<TOptions, TState extends object>(
           : 0,
       readOnly: readOnly === true,
     });
-  });
+  };
+  if (visitShortcuts) {
+    visitShortcuts(shortcuts, pluginKey, push);
+  } else if (shortcuts) {
+    for (const [k, b] of Object.entries(shortcuts)) {
+      if (isFunction(b)) push(k, { handler: b }, k);
+      else if (b && typeof b === 'object') {
+        const s = b as Record<string, unknown>;
+        for (const c of Array.isArray(s.keys) ? s.keys : [s.keys ?? k]) {
+          if (typeof c === 'string') push(k, s, c);
+        }
+      }
+    }
+  }
   return entries;
 }

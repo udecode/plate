@@ -1,14 +1,15 @@
+import { definePlugin } from '../core/define-plugin';
+import type { Editor } from '../core/editor-types';
 import {
   type CapabilitySlot,
-  definePlugin,
-  type Editor,
   HistoryReplayPort,
   type HistoryReplayPortApi,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
   type SessionHost,
-  type Step,
-} from '../core';
+} from '../core/ports';
+import { runWithTrustedInternalOrigin } from '../core/trusted-remote';
+import type { Step } from '../core/types';
 import {
   HISTORY_CAPABILITY_ID,
   HistoryRuntimePort,
@@ -161,12 +162,15 @@ function linearHistory(
             ? host.steps.invertSteps(entry.steps)
             : entry.steps.slice();
           steps.push({ kind: 'setSelection', next, prev: host.getSelection() });
+          const origin = `history:${pending}`;
           if (
-            !host.applySteps(steps, {
-              origin: `history:${pending}`,
-              save: false,
-              tags: ['historic'],
-            })
+            !runWithTrustedInternalOrigin(host, origin, () =>
+              host.applySteps(steps, {
+                origin,
+                save: false,
+                tags: ['historic'],
+              })
+            )
           ) {
             return false;
           }
@@ -269,8 +273,13 @@ function linearHistory(
             (merge ||
               (delay > 0 && timestamp - previous.view.timestamp <= delay)) &&
             (steps.length === 1 && steps[0].kind === 'spliceText'
-              ? mergeText(previous.steps, steps[0])
-              : merge && previous.steps.push(...steps));
+              ? mergeText(previous.steps, steps[0]) ||
+                Boolean(
+                  merge &&
+                  !previous.steps.some(structural) &&
+                  previous.steps.push(...steps)
+                )
+              : Boolean(merge && previous.steps.push(...steps)));
           if (group) {
             previous.effects.push(...recorded);
             previous.view = { ...previous.view, timestamp };

@@ -23,7 +23,7 @@ import {
   encodeCommentAnchorFromStream,
   prepareCommentAnchor,
   resolveCommentAnchor,
-} from '../core/comment-anchor.internal';
+} from '../interchange/comment-anchor.internal';
 import {
   findDocumentMigrationAuthoredCapability,
   registerDocumentMigrationAuthoredCapability,

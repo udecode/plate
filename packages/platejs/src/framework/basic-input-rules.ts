@@ -1,28 +1,30 @@
 import {
-  type Editor,
-  type Point,
-  isElementNode,
-  type TextNode,
-  type ElementNode,
-  isTextNode,
   AuthoredPolicyPort,
-  type Path,
-  LockPolicyPort,
   type Descendant,
+  type Editor,
+  isElementNode,
+  isTextNode,
+  LockPolicyPort,
+  type Path,
+  type Point,
+  type TextNode,
   type Transaction,
 } from '../core';
+import { optRoot, parentAndIndex } from '../core/tx-utils';
 import { sanitizeInterchangeUrl } from '../interchange/policy';
 import type {
   BaseInputRule,
-  ScriptValue,
   InsertDataInputRuleReadContext,
+  ScriptValue,
 } from './editor-types';
 import {
-  isInsideCodeBlock,
-  hasVetoedInlineMark,
-  makeInlineMarkRule,
-  isInsideLink,
   defineInputRule,
+  escapeRegExpLiteral,
+  hasVetoedInlineMark,
+  isInsideCodeBlock,
+  isInsideLink,
+  makeInlineMarkRule,
+  selectCaret,
 } from './input-rules';
 import { getLinkHref } from './link-url';
 
@@ -45,114 +47,76 @@ function canReplaceAt(editor: Editor, path: Path, root?: string) {
 
 function makeBlockPrefixRule(
   match: RegExp,
-  getProps: (m: RegExpMatchArray) => Readonly<Record<string, unknown>>,
-  extra?: { readonly on?: 'break' | 'paste' | 'space' }
+  getProps: (m: RegExpMatchArray) => Readonly<Record<string, unknown>>
 ): BaseInputRule {
   return {
     match,
-    ...(extra?.on ? { on: extra.on } : {}),
     run: (editor, m, point) => {
-      if (isInsideCodeBlock(editor, point)) return false;
       const full = m[0];
-      if (!full || point.path.length < 2) return false;
-      const start = point.offset - full.length;
-      if (start < 0) return false;
+      const start = full ? point.offset - full.length : -1;
+      if (
+        isInsideCodeBlock(editor, point) ||
+        point.path.length < 2 ||
+        start < 0
+      ) {
+        return false;
+      }
       const blockPath = point.path.slice(0, -1);
       const props = getProps(m);
       const current = editor.read.node(blockPath, point.root);
       if (!current || !isElementNode(current)) return false;
+      const isHeading = props.type === 'heading';
       if (
-        props.type === 'heading' &&
+        isHeading &&
         (current.type === 'summary' ||
           current.type === editor.plugin({ key: 'heading' }).schema.type)
       ) {
         if (current.level === props.level) return false;
-      } else if (!canReplaceAt(editor, blockPath, point.root)) return false;
+      } else if (!canReplaceAt(editor, blockPath, point.root)) {
+        return false;
+      }
       if (
-        props.type === 'heading' &&
+        isHeading &&
         !editor.plugin({ key: 'heading' }).read.canSetLevel(props.level)
       ) {
         return false;
       }
+      let applied = true;
       const committed = editor.tx((tx) => {
         tx.deleteText(point.path, start, full.length, point.root);
-        if (props.type === 'heading') {
+        if (props.type === 'blockquote') {
+          applied = Boolean(
+            tx.nodes.wrap(
+              { children: [], type: 'blockquote' },
+              { at: blockPath, ...optRoot(point.root) }
+            )
+          );
+          if (applied) {
+            selectCaret(tx, {
+              offset: 0,
+              path: [...blockPath, 0, 0],
+              ...optRoot(point.root),
+            });
+          }
+          return;
+        }
+        if (isHeading) {
           tx.plugin({ key: 'heading' }).setLevel(props.level, {
             at: blockPath,
             root: point.root,
           });
-        } else tx.setNodeProps(blockPath, props, point.root);
-        const nextPoint: Point = {
+        } else {
+          tx.setNodeProps(blockPath, props, point.root);
+        }
+        selectCaret(tx, {
           offset: start,
           path: point.path,
-          ...(point.root !== undefined ? { root: point.root } : {}),
-        };
-        tx.setSelection({
-          anchor: nextPoint,
-          focus: nextPoint,
-          kind: 'text',
-          ...(point.root !== undefined ? { root: point.root } : {}),
+          ...optRoot(point.root),
         });
       });
-      return committed !== null;
+      return committed !== null && applied;
     },
   };
-}
-
-function insertInlineLinkInTx(
-  tx: import('../core').Transaction,
-  point: Point,
-  start: number,
-  deleteLen: number,
-  leafTextLen: number,
-  label: string,
-  safeUrl: string,
-  trailingPrefix = ''
-): { readonly afterIdx: number; readonly afterOffset: number } {
-  const parentPath = point.path.slice(0, -1);
-  const leafIdx = point.path.at(-1) ?? 0;
-  const hasTrailing = start + deleteLen < leafTextLen;
-  if (deleteLen > 0) {
-    tx.deleteText(point.path, start, deleteLen, point.root);
-  }
-  const linkNode: ElementNode = {
-    children: [{ text: label }],
-    type: 'link',
-    url: safeUrl,
-  };
-  const afterIdx = leafIdx + 2;
-  if (start === 0 && !hasTrailing) {
-    tx.insertNodes(
-      parentPath,
-      leafIdx + 1,
-      [linkNode, { text: trailingPrefix }],
-      point.root
-    );
-  } else if (hasTrailing && start > 0) {
-    tx.splitLeaf(point.path, start, point.root);
-    if (trailingPrefix.length > 0) {
-      tx.insertText(
-        [...parentPath, leafIdx + 1],
-        0,
-        trailingPrefix,
-        point.root
-      );
-    }
-    tx.insertNodes(parentPath, leafIdx + 1, [linkNode], point.root);
-  } else if (hasTrailing && start === 0) {
-    if (trailingPrefix.length > 0) {
-      tx.insertText(point.path, 0, trailingPrefix, point.root);
-    }
-    tx.insertNodes(parentPath, leafIdx, [{ text: '' }, linkNode], point.root);
-  } else {
-    tx.insertNodes(
-      parentPath,
-      leafIdx + 1,
-      [linkNode, { text: trailingPrefix }],
-      point.root
-    );
-  }
-  return { afterIdx, afterOffset: trailingPrefix.length };
 }
 
 function makeInlineLinkRule(): BaseInputRule {
@@ -166,10 +130,12 @@ function makeInlineLinkRule(): BaseInputRule {
       const path = point.path.slice(0, -1);
       const parent =
         ctx?.getBlockEntry()?.[0] ?? editor.read.node(path, point.root);
-      if (!parent || !isElementNode(parent)) return false;
       const end = point.path.at(-1) ?? -1;
-      const last = parent.children[end];
-      if (!last || !isTextNode(last)) return false;
+      const last =
+        parent && isElementNode(parent) ? parent.children[end] : null;
+      if (!parent || !isElementNode(parent) || !last || !isTextNode(last)) {
+        return false;
+      }
       let first = end;
       let text = last.text.slice(0, point.offset);
       while (!text.includes('[') && first > 0) {
@@ -185,9 +151,8 @@ function makeInlineLinkRule(): BaseInputRule {
           .plugin({ key: 'link' })
           .state.get('allowedSchemes'),
       });
-      if (!url) return false;
       const start = parent.children[first];
-      if (!isTextNode(start)) return false;
+      if (!url || !isTextNode(start)) return false;
       const children: TextNode[] = [];
       let offset = 0;
       const from = match.index + 1;
@@ -215,13 +180,7 @@ function makeInlineLinkRule(): BaseInputRule {
             ],
             point.root
           );
-          const next = { ...point, path: [...path, first + 2], offset: 0 };
-          tx.setSelection({
-            anchor: next,
-            focus: next,
-            kind: 'text',
-            root: point.root,
-          });
+          selectCaret(tx, { ...point, offset: 0, path: [...path, first + 2] });
         }) !== null
       );
     },
@@ -229,210 +188,140 @@ function makeInlineLinkRule(): BaseInputRule {
 }
 
 function trimLinkTail(token: string) {
-  const opening = '([{<';
-  const closing = ')]}>';
   const balance = [0, 0, 0, 0];
-  for (const char of token) {
-    const open = opening.indexOf(char);
-    const close = closing.indexOf(char);
-    if (open !== -1) balance[open] += 1;
-    if (close !== -1) balance[close] -= 1;
+  for (const ch of token) {
+    const o = '([{<'.indexOf(ch);
+    const c = ')]}>'.indexOf(ch);
+    if (o !== -1) balance[o] += 1;
+    if (c !== -1) balance[c] -= 1;
   }
   let end = token.length;
   while (end) {
-    const char = token[end - 1];
-    const close = closing.indexOf(char);
-    if (close !== -1 && balance[close] < 0) balance[close] += 1;
-    else if (!'.,;:!?"\''.includes(char)) break;
+    const ch = token[end - 1];
+    const c = ')]}>'.indexOf(ch);
+    if (c !== -1 && balance[c] < 0) balance[c] += 1;
+    else if (!'.,;:!?"\''.includes(ch)) break;
     end -= 1;
   }
   return token.slice(0, end);
 }
 
+const md = <F>(markdown: F) => Object.freeze({ markdown });
+const MARK_COMBOS: Record<string, readonly [RegExp, Record<string, true>]> = {
+  boldItalicUnderline: [
+    /___\*\*\*([^*]+)\*\*\*___$/,
+    { bold: true, italic: true, underline: true },
+  ],
+  boldUnderline: [/__\*\*([^*]+)\*\*__$/, { bold: true, underline: true }],
+  italicUnderline: [/__\*([^*]+)\*__$/, { italic: true, underline: true }],
+};
+
 /** Markdown input rule builders for applying bold marks. */
 export const BoldRules =
   /*#__PURE__*/
-  Object.freeze({
-    markdown: (opts?: { readonly variant?: '*' | '_' }) =>
-      makeInlineMarkRule(
-        opts?.variant === '_' ? /__([^_]+)__$/ : /\*\*([^*]+)\*\*$/,
-        { bold: true },
-        opts?.variant === '_' ? { noIntrawordOpener: true } : undefined
-      ),
-  });
+  md((opts?: { readonly variant?: '*' | '_' }) =>
+    makeInlineMarkRule(
+      opts?.variant === '_' ? /__([^_]+)__$/ : /\*\*([^*]+)\*\*$/,
+      { bold: true },
+      opts?.variant === '_' ? { noIntrawordOpener: true } : undefined
+    )
+  );
 /** Markdown input rule builders for applying italic marks. */
 export const ItalicRules =
   /*#__PURE__*/
-  Object.freeze({
-    markdown: (opts?: { readonly variant?: '*' | '_' }) =>
-      makeInlineMarkRule(
-        opts?.variant === '_' ? /_([^_]+)_$/ : /\*([^*]+)\*$/,
-        { italic: true },
-        opts?.variant === '_' ? { noIntrawordOpener: true } : undefined
-      ),
-  });
+  md((opts?: { readonly variant?: '*' | '_' }) =>
+    makeInlineMarkRule(
+      opts?.variant === '_' ? /_([^_]+)_$/ : /\*([^*]+)\*$/,
+      { italic: true },
+      opts?.variant === '_' ? { noIntrawordOpener: true } : undefined
+    )
+  );
 /** Markdown input rule builders for applying inline code marks. */
 export const CodeRules =
   /*#__PURE__*/
-  Object.freeze({
-    markdown: (opts?: Pick<BaseInputRule, 'enabled'>) => ({
-      ...makeInlineMarkRule(/`([^`]+)`$/, { code: true }),
-      ...opts,
-    }),
-  });
+  md((opts?: Pick<BaseInputRule, 'enabled'>) => ({
+    ...makeInlineMarkRule(/`([^`]+)`$/, { code: true }),
+    ...opts,
+  }));
 /** Markdown input rule builders for applying strikethrough marks. */
 export const StrikethroughRules =
   /*#__PURE__*/
-  Object.freeze({
-    markdown: () => makeInlineMarkRule(/~~([^~]+)~~$/, { strikethrough: true }),
-  });
+  md(() => makeInlineMarkRule(/~~([^~]+)~~$/, { strikethrough: true }));
 /** Markdown input rule builders for applying text highlight marks. */
 export const HighlightRules =
   /*#__PURE__*/
-  Object.freeze({
-    markdown: (_opts?: { readonly variant?: string }) =>
-      makeInlineMarkRule(/[=]=([^=]+)==$/, { highlight: true }),
-  });
+  md((_opts?: { readonly variant?: string }) =>
+    makeInlineMarkRule(/[=]=([^=]+)==$/, { highlight: true })
+  );
 /** Markdown input rule builders for applying subscript and superscript marks. */
 export const ScriptRules =
   /*#__PURE__*/
-  Object.freeze({
-    markdown: (opts?: { readonly value?: ScriptValue }) =>
-      makeInlineMarkRule(
-        opts?.value === 'sup'
-          ? /(?<![^a-zA-Z0-9)\s])\^([a-zA-Z0-9]+[+-]?)\^$/
-          : /(?<![^a-zA-Z0-9)\s])~([a-zA-Z0-9]+[+-]?)~$/,
-        {
-          script: opts?.value === 'sup' ? 'sup' : 'sub',
-        }
-      ),
-  });
+  md((opts?: { readonly value?: ScriptValue }) =>
+    makeInlineMarkRule(
+      opts?.value === 'sup'
+        ? /(?<![^a-zA-Z0-9)\s])\^([a-zA-Z0-9]+[+-]?)\^$/
+        : /(?<![^a-zA-Z0-9)\s])~([a-zA-Z0-9]+[+-]?)~$/,
+      { script: opts?.value === 'sup' ? 'sup' : 'sub' }
+    )
+  );
 /** Markdown input rule builders for combined bold-italic marks. */
 export const MarkComboRules =
   /*#__PURE__*/
-  Object.freeze({
-    markdown: (opts?: { readonly variant?: string }) => {
-      switch (opts?.variant) {
-        case 'boldUnderline': {
-          return makeInlineMarkRule(/__\*\*([^*]+)\*\*__$/, {
-            bold: true,
-            underline: true,
-          });
-        }
-        case 'italicUnderline': {
-          return makeInlineMarkRule(/__\*([^*]+)\*__$/, {
-            italic: true,
-            underline: true,
-          });
-        }
-        case 'boldItalicUnderline': {
-          return makeInlineMarkRule(/___\*\*\*([^*]+)\*\*\*___$/, {
-            bold: true,
-            italic: true,
-            underline: true,
-          });
-        }
-        default: {
-          return makeInlineMarkRule(/\*\*\*([^*]+)\*\*\*$/, {
-            bold: true,
-            italic: true,
-          });
-        }
-      }
-    },
+  md((opts?: { readonly variant?: string }) => {
+    const [re, marks] = MARK_COMBOS[opts?.variant ?? ''] ?? [
+      /\*\*\*([^*]+)\*\*\*$/,
+      { bold: true, italic: true },
+    ];
+    return makeInlineMarkRule(re, marks);
   });
 /** Markdown input rule builders converting leading hash prefixes into headings. */
 export const HeadingRules =
   /*#__PURE__*/
-  Object.freeze({
-    markdown: (_opts?: Record<string, unknown>) =>
-      makeBlockPrefixRule(/^(#{1,6})\s$/, (m) => ({
-        level: Math.min(6, Math.max(1, m[1]?.length ?? 1)),
-        type: 'heading',
-      })),
-  });
+  md((_opts?: Record<string, unknown>) =>
+    makeBlockPrefixRule(/^(#{1,6})\s$/, (m) => ({
+      level: Math.min(6, Math.max(1, m[1]?.length ?? 1)),
+      type: 'heading',
+    }))
+  );
 /** Markdown input rule builders converting leading quote prefixes into blockquotes. */
 export const BlockquoteRules =
   /*#__PURE__*/
-  Object.freeze({
-    markdown: (_opts?: Record<string, unknown>): BaseInputRule => ({
-      match: /^>\s$/,
-      run: (editor, m, point) => {
-        if (isInsideCodeBlock(editor, point)) return false;
-        const full = m[0];
-        if (!full || point.path.length < 2) return false;
-        const start = point.offset - full.length;
-        if (start < 0) return false;
-        const blockPath = point.path.slice(0, -1);
-        const block = editor.read.node(blockPath, point.root);
-        if (!block || !isElementNode(block)) return false;
-        if (!canReplaceAt(editor, blockPath, point.root)) return false;
-        let wrapped = false;
-        const committed = editor.tx((tx) => {
-          tx.deleteText(point.path, start, full.length, point.root);
-          wrapped = Boolean(
-            tx.nodes.wrap(
-              { children: [], type: 'blockquote' },
-              {
-                at: blockPath,
-                ...(point.root !== undefined ? { root: point.root } : {}),
-              }
-            )
-          );
-          if (!wrapped) return;
-          const nextPoint: Point = {
-            offset: 0,
-            path: [...blockPath, 0, 0],
-            ...(point.root !== undefined ? { root: point.root } : {}),
-          };
-          tx.setSelection({
-            anchor: nextPoint,
-            focus: nextPoint,
-            kind: 'text',
-            ...(point.root !== undefined ? { root: point.root } : {}),
-          });
-        });
-        return committed !== null && wrapped;
-      },
-    }),
-  });
+  md((_opts?: Record<string, unknown>): BaseInputRule =>
+    makeBlockPrefixRule(/^>\s$/, () => ({ type: 'blockquote' }))
+  );
 /** Markdown input rule builders converting divider tokens into horizontal rules. */
 export const HorizontalRuleRules =
   /*#__PURE__*/
   Object.freeze({
     markdown: (_opts?: Record<string, unknown>): BaseInputRule => ({
-      match: /^(?:---|—-|___ |\*\*\* )$/,
       inline: true,
+      match: /^(?:---|—-|___ |\*\*\* )$/,
       run: (editor, m, point, ctx) => {
-        if (isInsideCodeBlock(editor, point)) return false;
         const full = m[0];
-        if (!full || point.path.length < 2) return false;
+        if (
+          !full ||
+          isInsideCodeBlock(editor, point) ||
+          point.path.length < 2
+        ) {
+          return false;
+        }
         const blockPath = point.path.slice(0, -1);
-        const parentPath = blockPath.slice(0, -1);
-        const blockIdx = blockPath.at(-1) ?? 0;
+        const [parentPath, blockIdx] = parentAndIndex(blockPath);
         const fallback = (
           editor.kit.schemaConfig?.root as {
-            default?: { type: string; properties?: { locked?: boolean } };
+            default?: { properties?: { locked?: boolean }; type: string };
           }
         )?.default;
-        if (
-          !parentPath.length &&
-          fallback &&
-          (fallback.properties?.locked ||
-            editor.kit.schema.getElementBehavior(fallback.type).readOnly)
-        ) {
-          return false;
-        }
         const variant = full.startsWith('—') ? '-' : full[0];
-        if (
-          Array.isArray(_opts?.variants) &&
-          !_opts.variants.includes(variant)
-        ) {
-          return false;
-        }
         const block =
           ctx?.getBlockEntry()?.[0] ?? editor.read.node(blockPath, point.root);
         if (
+          (!parentPath.length &&
+            fallback &&
+            (fallback.properties?.locked ||
+              editor.kit.schema.getElementBehavior(fallback.type).readOnly)) ||
+          (Array.isArray(_opts?.variants) &&
+            !_opts.variants.includes(variant)) ||
           !block ||
           !isElementNode(block) ||
           block.type === 'summary' ||
@@ -442,59 +331,54 @@ export const HorizontalRuleRules =
         ) {
           return false;
         }
-        const committed = editor.tx((tx) => {
-          const suggesting =
-            editor.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting';
-          if (suggesting) {
-            tx.removeNodes(parentPath, blockIdx, 1, point.root);
-          } else {
-            for (let i = block.children.length - 1; i >= 0; i--) {
-              const leaf = block.children[i];
-              if (isTextNode(leaf)) {
-                tx.deleteText(
-                  [...blockPath, i],
-                  0,
-                  leaf.text.length,
-                  point.root
-                );
+        return (
+          editor.tx((tx) => {
+            const suggesting =
+              editor.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting';
+            if (suggesting) {
+              tx.removeNodes(parentPath, blockIdx, 1, point.root);
+            } else {
+              for (let i = block.children.length - 1; i >= 0; i--) {
+                const leaf = block.children[i];
+                if (isTextNode(leaf)) {
+                  tx.deleteText(
+                    [...blockPath, i],
+                    0,
+                    leaf.text.length,
+                    point.root
+                  );
+                }
               }
+              tx.setNodeProps(
+                blockPath,
+                { type: 'horizontalRule' },
+                point.root
+              );
             }
-            tx.setNodeProps(blockPath, { type: 'horizontalRule' }, point.root);
-          }
-          const parent = parentPath.length
-            ? tx.nodes.get(parentPath, point.root)?.[0]
-            : undefined;
-          const rootSpec = editor.kit.schemaConfig?.root as
-            | { default?: { type: string } }
-            | undefined;
-          const type =
-            parent && isElementNode(parent)
-              ? tx.schema.createDefaultChild(parent).type
-              : (tx.schema.rootConstraint?.remainderDefault?.type ??
-                rootSpec?.default?.type);
-          const following = tx.schema.create(type ?? 'paragraph');
-          const nextIndex = blockIdx + (suggesting ? 2 : 1);
-          tx.insertNodes(
-            parentPath,
-            blockIdx + 1,
-            suggesting
-              ? [tx.schema.create('horizontalRule'), following]
-              : [following],
-            point.root
-          );
-          const nextPoint = tx.points.start(
-            [...parentPath, nextIndex],
-            point.root
-          );
-          if (!nextPoint) return;
-          tx.setSelection({
-            anchor: nextPoint,
-            focus: nextPoint,
-            kind: 'text',
-            ...(point.root !== undefined ? { root: point.root } : {}),
-          });
-        });
-        return committed !== null;
+            const parent = parentPath.length
+              ? tx.nodes.get(parentPath, point.root)?.[0]
+              : undefined;
+            const type =
+              parent && isElementNode(parent)
+                ? tx.schema.createDefaultChild(parent).type
+                : (tx.schema.rootConstraint?.remainderDefault?.type ??
+                  fallback?.type);
+            const following = tx.schema.create(type ?? 'paragraph');
+            tx.insertNodes(
+              parentPath,
+              blockIdx + 1,
+              suggesting
+                ? [tx.schema.create('horizontalRule'), following]
+                : [following],
+              point.root
+            );
+            const nextPoint = tx.points.start(
+              [...parentPath, blockIdx + (suggesting ? 2 : 1)],
+              point.root
+            );
+            if (nextPoint) selectCaret(tx, nextPoint, point.root);
+          }) !== null
+        );
       },
     }),
   });
@@ -505,22 +389,28 @@ export const CodeBlockRules =
     autoImage: (_opts?: Record<string, unknown>): BaseInputRule => ({
       match: /^!\[([^\]]*)\]\(([^)]+)\)$/,
       run: (editor, m, point) => {
-        if (isInsideCodeBlock(editor, point)) return false;
         const full = m[0];
         const safeUrl = sanitizeInterchangeUrl(m[2] ?? '');
-        if (!full || !safeUrl || point.path.length < 2) return false;
-        const start = point.offset - full.length;
-        if (start < 0) return false;
-        const blockPath = point.path.slice(0, -1);
-        const committed = editor.tx((tx) => {
-          tx.deleteText(point.path, start, full.length, point.root);
-          tx.setNodeProps(
-            blockPath,
-            { alt: m[1] ?? '', type: 'image', url: safeUrl },
-            point.root
-          );
-        });
-        return committed !== null;
+        const start = full ? point.offset - full.length : -1;
+        if (
+          isInsideCodeBlock(editor, point) ||
+          !full ||
+          !safeUrl ||
+          point.path.length < 2 ||
+          start < 0
+        ) {
+          return false;
+        }
+        return (
+          editor.tx((tx) => {
+            tx.deleteText(point.path, start, full.length, point.root);
+            tx.setNodeProps(
+              point.path.slice(0, -1),
+              { alt: m[1] ?? '', type: 'image', url: safeUrl },
+              point.root
+            );
+          }) !== null
+        );
       },
     }),
     markdown: (opts?: Record<string, unknown>) => {
@@ -528,48 +418,49 @@ export const CodeBlockRules =
         typeof opts?.normalizeLanguage === 'function'
           ? (opts.normalizeLanguage as (lang: string) => string | undefined)
           : undefined;
-      const fence = typeof opts?.fence === 'string' ? opts.fence : '```';
-      const escaped = fence.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escaped = escapeRegExpLiteral(
+        typeof opts?.fence === 'string' ? opts.fence : '```'
+      );
       const pattern = new RegExp(`^${escaped}([a-z0-9_+#.-]*)$`, 'i');
       const matchFence = (value: string) => {
         const match = pattern.exec(value);
         if (!match) return undefined;
-        const raw = match[1];
-        const language =
-          raw && (normalizeLanguage ? normalizeLanguage(raw) : raw)?.trim();
-        return { type: 'codeBlock', ...(language ? { language } : {}) };
+        const lang =
+          match[1] &&
+          (normalizeLanguage ? normalizeLanguage(match[1]) : match[1])?.trim();
+        return { type: 'codeBlock', ...(lang ? { language: lang } : {}) };
       };
+      const isPlainPara = (b: Descendant | null | undefined) =>
+        Boolean(
+          b &&
+          isElementNode(b) &&
+          b.type === 'paragraph' &&
+          b.children.every(isTextNode)
+        );
       if (opts?.on === 'break') {
         return defineInputRule({
-          target: 'insertBreak',
-          priority: 100,
-          resolve: (ctx) => {
-            const block = ctx.getBlockEntry();
-            if (
-              !block ||
-              block[0].type !== 'paragraph' ||
-              !block[0].children.every(isTextNode)
-            ) {
-              return undefined;
-            }
-            const props = matchFence(ctx.getBlockStartText());
-            if (
-              !props ||
-              !ctx.editor.kit.schema.canInsert('root', 'codeBlock')
-            ) {
-              return undefined;
-            }
-            return { path: block[1], range: ctx.getBlockStartRange(), props };
-          },
           apply: ({ tx }, match) => {
             tx.text.delete({ at: match.range });
             tx.setNodeProps(match.path, match.props, match.range.root);
           },
+          priority: 100,
+          resolve: (ctx) => {
+            const block = ctx.getBlockEntry();
+            const props =
+              block && isPlainPara(block[0])
+                ? matchFence(ctx.getBlockStartText())
+                : undefined;
+            return block &&
+              props &&
+              ctx.editor.kit.schema.canInsert('root', 'codeBlock')
+              ? { path: block[1], props, range: ctx.getBlockStartRange() }
+              : undefined;
+          },
+          target: 'insertBreak',
         });
       }
-      const onMatch = opts?.on === 'match';
       const rule = makeBlockPrefixRule(
-        onMatch
+        opts?.on === 'match'
           ? new RegExp(`^${escaped}$`)
           : new RegExp(`${pattern.source.slice(0, -1)}\\s$`, 'i'),
         (m) => matchFence(m[0].trimEnd()) ?? { type: 'codeBlock' }
@@ -578,12 +469,8 @@ export const CodeBlockRules =
         ...rule,
         priority: 100,
         run(editor: Editor, m: RegExpMatchArray, point: Point) {
-          const block = editor.read.node(point.path.slice(0, -1), point.root);
           if (
-            !block ||
-            !isElementNode(block) ||
-            block.type !== 'paragraph' ||
-            !block.children.every(isTextNode)
+            !isPlainPara(editor.read.node(point.path.slice(0, -1), point.root))
           ) {
             return false;
           }
@@ -597,7 +484,7 @@ export const CodeBlockRules =
                   editor.kit.schema.findForbiddenContentRootType?.(
                     node.type,
                     slot,
-                    [{ type: 'codeBlock', children: [{ text: '' }] }]
+                    [{ children: [{ text: '' }], type: 'codeBlock' }]
                   )
                 ) {
                   return false;
@@ -625,7 +512,7 @@ export const LinkRules =
         typeof opts?.isUrl === 'function'
           ? (opts.isUrl as (url: string) => boolean)
           : undefined;
-      const resolveAutolinkUrl = (editor: Editor, token: string) => {
+      const resolveUrl = (editor: Editor, token: string) => {
         if (customIsUrl && !customIsUrl(token)) return undefined;
         const { state } = editor.plugin({ key: 'link' });
         const parse = (value: string) => {
@@ -651,8 +538,7 @@ export const LinkRules =
           return url;
         };
         const custom = state.get('parseUrl');
-        const url = custom ? custom(token, parse) : parse(token);
-        return getLinkHref(url, {
+        return getLinkHref(custom ? custom(token, parse) : parse(token), {
           allowedSchemes: state.get('allowedSchemes'),
         });
       };
@@ -663,15 +549,14 @@ export const LinkRules =
           on: 'paste',
           run: (editor, m, point) => {
             const sel = editor.read.selection();
-            const text = m[1];
-            const trailingBreak = m[2];
+            const [, text, trailingBreak] = m;
             if (
               trailingBreak &&
               (sel?.kind !== 'text' || !editor.read.selection.isCollapsed())
             ) {
               return false;
             }
-            const url = resolveAutolinkUrl(editor, text);
+            const url = resolveUrl(editor, text);
             if (
               !url ||
               isInsideCodeBlock(editor, point) ||
@@ -693,8 +578,8 @@ export const LinkRules =
                 undefined,
                 sel.root ?? undefined
               );
-              if (!range) return false;
-              return (
+              return Boolean(
+                range &&
                 editor.tx((tx) => {
                   tx.setSelection({
                     ...range,
@@ -703,14 +588,19 @@ export const LinkRules =
                   });
                   tx.text.insert(text);
                   tx.tags.add('paste');
-                }) !== null
+                })
               );
             }
             if (sel?.kind !== 'text') return false;
             const leaf = editor.read.node(point.path, point.root);
-            if (!leaf || !isTextNode(leaf)) return false;
             const collapsed = editor.read.selection.isCollapsed();
-            if (collapsed && hasVetoedInlineMark(leaf)) return false;
+            if (
+              !leaf ||
+              !isTextNode(leaf) ||
+              (collapsed && hasVetoedInlineMark(leaf))
+            ) {
+              return false;
+            }
             const literal =
               collapsed &&
               (isInsideLink(editor, point) ||
@@ -780,51 +670,51 @@ export const LinkRules =
           return undefined;
         }
         const start = point.offset - token.length - (onBreak ? 0 : 1);
-        if (start < 0 || point.offset > leaf.text.length) return undefined;
-        const label = trimLinkTail(token);
-        if (!label) return undefined;
-        const url = resolveAutolinkUrl(editor, label);
-        if (!url) return undefined;
-        return {
-          point,
-          start,
-          label,
-          url,
-          length: leaf.text.length,
-          tail: leaf.text.slice(start + label.length, point.offset),
-        };
+        const label =
+          start >= 0 && point.offset <= leaf.text.length
+            ? trimLinkTail(token)
+            : '';
+        const url = label ? resolveUrl(editor, label) : undefined;
+        return url
+          ? {
+              label,
+              length: leaf.text.length,
+              point,
+              start,
+              tail: leaf.text.slice(start + label.length, point.offset),
+              url,
+            }
+          : undefined;
       };
       const apply = (
         tx: Transaction,
         {
+          label,
+          length,
           point,
           start,
-          label,
-          url,
-          length,
           tail,
+          url,
         }: NonNullable<ReturnType<typeof resolve>>
       ) => {
-        const { afterIdx, afterOffset } = insertInlineLinkInTx(
-          tx,
-          point,
-          start,
-          point.offset - start,
-          length,
-          label,
-          url,
-          tail
-        );
-        const next = {
+        const { offset, path, root } = point;
+        const [parent, index] = parentAndIndex(path);
+        const link = { children: [{ text: label }], type: 'link', url };
+        tx.deleteText(path, start, offset - start, root);
+        if (offset === length) {
+          tx.insertNodes(parent, index + 1, [link, { text: tail }], root);
+        } else if (start > 0) {
+          tx.splitLeaf(path, start, root);
+          if (tail) tx.insertText([...parent, index + 1], 0, tail, root);
+          tx.insertNodes(parent, index + 1, [link], root);
+        } else {
+          if (tail) tx.insertText(path, 0, tail, root);
+          tx.insertNodes(parent, index, [{ text: '' }, link], root);
+        }
+        selectCaret(tx, {
           ...point,
-          offset: afterOffset,
-          path: [...point.path.slice(0, -1), afterIdx],
-        };
-        tx.setSelection({
-          anchor: next,
-          focus: next,
-          kind: 'text',
-          root: point.root,
+          offset: tail.length,
+          path: [...parent, index + 2],
         });
       };
       return {
@@ -832,29 +722,30 @@ export const LinkRules =
         match: pattern,
         ...(onBreak
           ? {
-              on: 'break',
-              target: 'insertBreak',
-              resolve: ({
-                editor,
-                point,
-                isCollapsed,
-                getBlockStartText,
-                getBlockEntry,
-              }: InsertDataInputRuleReadContext) => {
-                const token =
-                  isCollapsed && pattern.exec(getBlockStartText())?.[1];
-                if (!token) return undefined;
-                return resolve(
-                  editor,
-                  point,
-                  token,
-                  getBlockEntry()?.[0].children[point.path.at(-1) ?? 0]
-                );
-              },
-              apply: ({ tx, next }, match) => {
+              apply: ({ next, tx }, match) => {
                 apply(tx, match);
                 next();
               },
+              on: 'break',
+              resolve: ({
+                editor,
+                getBlockEntry,
+                getBlockStartText,
+                isCollapsed,
+                point,
+              }: InsertDataInputRuleReadContext) => {
+                const token =
+                  isCollapsed && pattern.exec(getBlockStartText())?.[1];
+                return token
+                  ? resolve(
+                      editor,
+                      point,
+                      token,
+                      getBlockEntry()?.[0].children[point.path.at(-1) ?? 0]
+                    )
+                  : undefined;
+              },
+              target: 'insertBreak',
             }
           : {}),
         run: (editor, m, point, ctx) => {
@@ -862,12 +753,12 @@ export const LinkRules =
             ctx?.getBlockEntry()?.[0].children[point.path.at(-1) ?? 0] ??
             editor.read.node(point.path, point.root);
           const match = resolve(editor, point, m[1], leaf);
-          if (!match) return false;
-          return (
+          return Boolean(
+            match &&
             editor.tx((tx) => {
               apply(tx, match);
               if (onBreak) tx.break.insert();
-            }) !== null
+            })
           );
         },
       };

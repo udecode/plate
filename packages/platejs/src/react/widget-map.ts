@@ -13,7 +13,6 @@ import type { DOMSpec, WidgetHoleInfo } from '../dom';
 import {
   isSingleEmptyDefaultBlock,
   isUnknownPreservedElement,
-  isValidReactComponent,
   type PlateViewProps,
 } from './plate-view-shared';
 import type { ResolvedViewProps } from './view-stages';
@@ -32,186 +31,117 @@ export const renderStaticWidget = (
   includeEager = false
 ): string | undefined => {
   const cfg = map.get(el.type);
-  if (!cfg?.renderStatic) return undefined;
-  return includeEager || isLazyWidget(cfg)
+  return cfg?.renderStatic && (includeEager || !cfg.eager)
     ? cfg.renderStatic(el, childrenHtml)
     : undefined;
 };
 
-function sameElementOwnProps(a: ElementNode, b: ElementNode): boolean {
+export function shallowEqualObj(
+  a: Readonly<Record<string, unknown>> | undefined,
+  b: Readonly<Record<string, unknown>> | undefined,
+  skip?: string
+): boolean {
   if (a === b) return true;
-  if (a.type !== b.type) return false;
-  const aKeys = Object.keys(a);
-  if (aKeys.length !== Object.keys(b).length) return false;
-  const aRec = a as Record<string, unknown>;
-  const bRec = b as Record<string, unknown>;
-  for (const k of aKeys) {
-    if (
-      k !== 'children' &&
-      (!Object.hasOwn(bRec, k) || !Object.is(aRec[k], bRec[k]))
-    ) {
-      return false;
-    }
-  }
-  return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (k) => k === skip || (Object.hasOwn(b, k) && Object.is(a[k], b[k]))
+    )
+  );
 }
 
 export function isCleanContentWidgetStable(
-  prevHole: WidgetHoleInfo | undefined,
-  nextHole: WidgetHoleInfo,
+  prev: WidgetHoleInfo | undefined,
+  next: WidgetHoleInfo,
   liveWidgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
   hasCustomRendering: boolean
 ): boolean {
-  if (!prevHole || hasCustomRendering) return false;
   if (
-    prevHole.container !== nextHole.container ||
-    prevHole.contentDOM === null ||
-    prevHole.contentDOM !== nextHole.contentDOM
+    !prev ||
+    hasCustomRendering ||
+    prev.container !== next.container ||
+    !prev.contentDOM ||
+    prev.contentDOM !== next.contentDOM
   ) {
     return false;
   }
-  const cfg = liveWidgetMap.get(nextHole.node.type);
-  if (!cfg || isLazyWidget(cfg)) {
-    return false;
-  }
-  return (
-    prevHole.node.children.length === nextHole.node.children.length &&
-    sameElementOwnProps(prevHole.node, nextHole.node)
+  const cfg = liveWidgetMap.get(next.node.type);
+  return Boolean(
+    cfg &&
+    !isLazyWidget(cfg) &&
+    prev.node.type === next.node.type &&
+    prev.node.children.length === next.node.children.length &&
+    shallowEqualObj(
+      prev.node as Record<string, unknown>,
+      next.node as Record<string, unknown>,
+      'children'
+    )
   );
 }
 
 export function composePlateDomSpec(
   editor: Editor,
-  hasStaticElement: boolean,
   hasCustomLeaf: boolean,
   getProps: () => ResolvedViewProps
 ): DOMSpec {
-  const { domSpec: baseDomSpec, registry } = getProps();
-  if (!registry) return { ...baseDomSpec };
-  return {
-    ...baseDomSpec,
-    ...(hasStaticElement && !baseDomSpec?.element
-      ? {
-          element: registry.buildElementSpecFn(
-            editor,
-            () => getProps().renderElement
-          ),
-        }
-      : {}),
-    ...(hasCustomLeaf
-      ? {
-          leaf: registry.buildLeafSpecFn(
-            editor,
-            () => getProps().domSpec?.leaf,
-            () => getProps().renderLeaf,
-            () => getProps().renderText
-          ),
-        }
-      : {}),
-  };
+  const { domSpec, registry } = getProps();
+  return registry && hasCustomLeaf
+    ? {
+        ...domSpec,
+        leaf: registry.buildLeafSpecFn(editor, () => getProps().domSpec?.leaf),
+      }
+    : { ...domSpec };
 }
 
 export function compileWidgetMap(
   kit: CompiledKit,
   registry: ResolvedViewProps['registry'],
-  widgets?: PlateViewProps['widgets']
+  widgets: PlateViewProps['widgets'],
+  components: ResolvedViewProps['components']
 ): ReadonlyMap<string, BoundWidgetConfig<any>> {
   const kitMap = getBoundWidgetMap(kit);
-  const widgetEntries = widgets ? Object.entries(widgets) : [];
-  if (widgetEntries.length === 0 && !(registry && kit.components?.size)) {
+  const entries = widgets ? Object.entries(widgets) : [];
+  if (!entries.length && !(registry && (kit.components?.size || components))) {
     return kitMap;
   }
-
   const merged = new Map<string, BoundWidgetConfig<any>>(kitMap);
-  registry?.mergeKitComponentsIntoWidgetMap(kit, merged);
-  for (const [type, component] of widgetEntries) {
-    const existing = merged.get(type);
+  registry?.mergeComponentsIntoWidgetMap(kit, merged, components);
+  for (const [type, component] of entries) {
+    const prev = merged.get(type);
     merged.set(type, {
       component,
-      eager: existing?.eager ?? true,
-      renderStatic: existing?.renderStatic,
+      eager: prev?.eager ?? true,
+      renderStatic: prev?.renderStatic,
     });
   }
   return merged;
 }
 
-export function shallowEqualWidgets(
-  a: PlateViewProps['widgets'],
-  b: PlateViewProps['widgets']
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  const aKeys = Object.keys(a);
-  return (
-    aKeys.length === Object.keys(b).length &&
-    aKeys.every((k) => Object.hasOwn(b, k) && a[k] === b[k])
-  );
-}
+export const shallowEqualWidgets = shallowEqualObj as (
+  a: PlateViewProps['widgets'] | ResolvedViewProps['components'],
+  b: PlateViewProps['widgets'] | ResolvedViewProps['components']
+) => boolean;
 
 export function widgetOptions(
   props: ResolvedViewProps,
-  decoratedBlockIndices: ReadonlySet<number>,
+  decoratedBlockIndices: ReadonlySet<number> | undefined,
   hasRenderPlaceholder: boolean,
   hasWrapNode: boolean
 ) {
-  return {
-    registry: props.registry,
-    baseElementSpec: props.domSpec?.element,
+  return [
+    props.domSpec?.element,
     decoratedBlockIndices,
     hasRenderPlaceholder,
-    hasRenderVoid: Boolean(props.renderVoid),
-    hasUnknownRenderer: Boolean(props.unknownWidget),
+    Boolean(props.unknownWidget),
     hasWrapNode,
-    renderElement: props.renderElement,
-  };
+    props.registry,
+    Boolean(props.components?.['*']),
+  ] as const;
 }
 
 type WidgetOptions = ReturnType<typeof widgetOptions>;
-
-function matchesWidgetElementPred(
-  editor: Editor,
-  root: string | undefined,
-  el: ElementNode,
-  path: Path,
-  widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  opts: WidgetOptions
-): boolean {
-  if (
-    opts.registry?.shouldSkipTableChildWidgetHole(
-      editor,
-      el,
-      path,
-      root,
-      widgetMap.has('table') || Boolean(opts.renderElement)
-    )
-  ) {
-    return false;
-  }
-  if (
-    widgetMap.has(el.type) ||
-    (opts.hasRenderVoid && editor.kit.schema.isVoid(el.type)) ||
-    (opts.hasRenderPlaceholder &&
-      path.length === 1 &&
-      path[0] === 0 &&
-      isSingleEmptyDefaultBlock(editor, root) &&
-      !el.children.some(isElementNode)) ||
-    (opts.hasUnknownRenderer && isUnknownPreservedElement(editor, el)) ||
-    (path.length === 1 && opts.decoratedBlockIndices.has(path[0])) ||
-    (opts.hasWrapNode &&
-      opts.registry?.hasMatchingNodeWrapper(editor, el, path))
-  ) {
-    return true;
-  }
-  return (
-    opts.registry?.isRegistryWidgetElement(
-      editor,
-      el,
-      path,
-      opts.renderElement,
-      opts.baseElementSpec
-    ) ?? false
-  );
-}
 
 // Decoration-only portals leave the editable children in their DOM host.
 export const NativeBlockContent = () => null;
@@ -219,40 +149,52 @@ export const NativeBlockContent = () => null;
 export function buildSharedWidgetHookPreds(
   editor: Editor,
   root: string | undefined,
-  getWidgetMap: () => ReadonlyMap<string, BoundWidgetConfig<any>>,
+  getMap: () => ReadonlyMap<string, BoundWidgetConfig<any>>,
   getOpts: () => WidgetOptions,
   isFast?: () => boolean
 ) {
   return {
     hasWidgetComponent: (el: ElementNode) => {
-      const m = getWidgetMap();
+      const m = getMap();
       if (isFast?.()) return m.has(el.type);
       const opts = getOpts();
       return (
-        isValidReactComponent(opts.renderElement) ||
-        opts.hasRenderPlaceholder ||
-        (opts.hasRenderVoid && editor.kit.schema.isVoid(el.type)) ||
+        opts[6] ||
+        opts[2] ||
         m.has(el.type) ||
-        (opts.hasUnknownRenderer && isUnknownPreservedElement(editor, el)) ||
-        Boolean(
-          opts.registry &&
-          isValidReactComponent(editor.kit.components?.get(el.type))
-        )
+        (opts[3] && isUnknownPreservedElement(editor, el)) ||
+        Boolean(opts[5]?.hasRegistryComponent(editor, el, opts[3]))
       );
     },
-    isWidgetElement: (el: ElementNode, path?: Path) => {
-      const m = getWidgetMap();
+    isWidgetElement: (el: ElementNode, path: Path = [0]) => {
+      const m = getMap();
+      const [baseEl, decos, hasPh, hasUnk, hasWrap, reg, wild] = getOpts();
       if (isFast?.()) {
         if (!m.has(el.type)) return false;
-        if (!getOpts().registry) return true;
+        if (!reg) return true;
       }
-      return matchesWidgetElementPred(
+      const regRes = reg?.isRegistryHole(
         editor,
-        root,
         el,
-        path ?? [0],
-        m,
-        getOpts()
+        path,
+        root,
+        m.has('table') || wild,
+        hasUnk,
+        hasWrap
+      );
+      if (regRes === 'skip') return false;
+      return Boolean(
+        regRes ||
+        m.has(el.type) ||
+        (hasUnk && isUnknownPreservedElement(editor, el)) ||
+        (wild && baseEl?.(el, path) == null) ||
+        (path.length === 1 && decos?.has(path[0])) ||
+        (hasPh &&
+          path.length === 1 &&
+          path[0] === 0 &&
+          !baseEl &&
+          isSingleEmptyDefaultBlock(editor, root) &&
+          !el.children.some(isElementNode))
       );
     },
   };
@@ -267,84 +209,61 @@ export function renderInitialEditableHtml(
   hydrationKeys: Map<string, NodeKey> | undefined,
   props: ResolvedViewProps,
   readOnly: boolean,
-  decoratedBlockIndices: ReadonlySet<number>,
+  decoratedBlockIndices: ReadonlySet<number> | undefined,
   hasRenderPlaceholder: boolean
 ): { readonly __html: string } {
-  if (virtualize || (!hydrationKeys && !props.registry)) return { __html: '' };
+  if (virtualize || !hydrationKeys) return { __html: '' };
   const predOpts = widgetOptions(
     props,
     decoratedBlockIndices,
     hasRenderPlaceholder,
     props.registry?.hasAnyNodeWrappers(editor) ?? false
   );
-  const runtimeDecorateTextLeaf = domSpec?.decorateTextLeaf
+  const runtimeDeco = domSpec?.decorateTextLeaf
     ? undefined
     : props.overlayHost?.createPlateRuntimeDecorateTextLeaf(editor, root);
-  const needsPerElementCheck = hasDynamicWidgetPreds(editor, predOpts);
-  const widgetTypes: ReadonlySet<string> | undefined =
-    !needsPerElementCheck && widgetMap.size > 0
-      ? new Set(widgetMap.keys())
-      : undefined;
-  const ssrExternalMarkers: Array<{
-    readonly html: string;
-    readonly marker: string;
-  }> = [];
-  const sharedPreds = buildSharedWidgetHookPreds(
+  const dynamic = hasDynamicWidgetPreds(editor, predOpts);
+  const widgetTypes =
+    !dynamic && widgetMap.size ? new Set(widgetMap.keys()) : undefined;
+  const preds = buildSharedWidgetHookPreds(
     editor,
     root,
     () => widgetMap,
     () => predOpts
   );
-  const widgetHooks =
-    widgetMap.size > 0 || needsPerElementCheck
-      ? {
-          hasWidgetComponent: sharedPreds.hasWidgetComponent,
-          hasWidgets: () => true,
-          isWidgetElement: needsPerElementCheck
-            ? sharedPreds.isWidgetElement
-            : undefined,
-          renderWidgetStatic: (el: ElementNode, childrenHtml: string) =>
-            renderStaticWidget(widgetMap, el, childrenHtml, true) ??
-            props.registry?.probeSsrExternalWidget(
-              editor,
-              root,
-              el,
-              props.renderElement,
-              ssrExternalMarkers
-            ),
-          widgetTypes: () => widgetTypes,
-        }
-      : undefined;
-  const render = props.registry?.renderViewMarkup ?? renderViewMarkup;
   const children = editor.read.children(root);
   // The HTML and DOM backends can omit different compact leaves.
   const tokens = new Map<Descendant, string>();
-  if (hydrationKeys) {
-    const visit = (node: Descendant) => {
-      const token = `ssr-${tokens.size}`;
-      tokens.set(node, token);
-      hydrationKeys.set(token, editor.read.key(node, root) ?? '0');
-      if (isElementNode(node)) node.children.forEach(visit);
-    };
-    children.forEach(visit);
-  }
-  let renderedHtml = render(
-    children,
-    0,
-    runtimeDecorateTextLeaf
-      ? { ...domSpec, decorateTextLeaf: runtimeDecorateTextLeaf }
-      : domSpec,
-    widgetHooks,
-    (n: Descendant) => tokens.get(n) ?? editor.read.key(n, root) ?? '0',
-    editor.kit.schema,
-    editor.kit,
-    readOnly,
-    editor
-  );
-  for (const item of ssrExternalMarkers) {
-    renderedHtml = renderedHtml.replace(item.marker, () => item.html);
-  }
-  return { __html: renderedHtml };
+  const visit = (node: Descendant) => {
+    const token = `ssr-${tokens.size}`;
+    tokens.set(node, token);
+    hydrationKeys.set(token, editor.read.key(node, root) ?? '0');
+    if (isElementNode(node)) node.children.forEach(visit);
+  };
+  children.forEach(visit);
+  return {
+    __html: renderViewMarkup(
+      children,
+      0,
+      runtimeDeco ? { ...domSpec, decorateTextLeaf: runtimeDeco } : domSpec,
+      widgetMap.size || dynamic
+        ? {
+            externalTextLabels: props.externalTextLabels,
+            hasWidgetComponent: preds.hasWidgetComponent,
+            hasWidgets: () => true,
+            isWidgetElement: dynamic ? preds.isWidgetElement : undefined,
+            renderWidgetStatic: (el, html) =>
+              renderStaticWidget(widgetMap, el, html, true),
+            widgetTypes: () => widgetTypes,
+          }
+        : undefined,
+      (n) => tokens.get(n) ?? editor.read.key(n, root) ?? '0',
+      editor.kit.schema,
+      editor.kit,
+      readOnly,
+      editor
+    ),
+  };
 }
 
 export function classifyHoleWidget(
@@ -352,30 +271,29 @@ export function classifyHoleWidget(
   hole: WidgetHoleInfo,
   widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
   hasUnknownWidget: boolean,
-  hasVoidWidget: boolean
+  _registry?: ResolvedViewProps['registry']
 ) {
-  const isUnknown =
-    hasUnknownWidget && isUnknownPreservedElement(editor, hole.node);
-  const isVoidNode =
-    !isUnknown && hasVoidWidget && editor.kit.schema.isVoid(hole.node.type);
-  const cfg =
-    isUnknown || isVoidNode ? undefined : widgetMap.get(hole.node.type);
-  return { cfg, isUnknown, isVoidNode };
+  const isUnknown = Boolean(
+    hasUnknownWidget && isUnknownPreservedElement(editor, hole.node)
+  );
+  return [
+    isUnknown
+      ? undefined
+      : (widgetMap.get(hole.node.type) ?? widgetMap.get('*')),
+    isUnknown,
+  ] as const;
 }
 
 export function hasDynamicWidgetPreds(
   editor: Editor,
-  opts: WidgetOptions
+  [, decos, hasPh, hasUnk, hasWrap, reg, wild]: WidgetOptions
 ): boolean {
   return Boolean(
-    isValidReactComponent(opts.renderElement) ||
-    (!opts.baseElementSpec &&
-      opts.registry?.hasPureStaticRegistryComponent(editor.kit)) ||
-    opts.registry?.hasDynamicDomSpecRegistryComponent(editor.kit) ||
-    opts.hasRenderVoid ||
-    opts.hasRenderPlaceholder ||
-    opts.hasUnknownRenderer ||
-    opts.decoratedBlockIndices.size ||
-    opts.hasWrapNode
+    wild ||
+    reg?.hasDynamicDomSpecRegistryComponent(editor.kit) ||
+    hasPh ||
+    hasUnk ||
+    decos?.size ||
+    hasWrap
   );
 }

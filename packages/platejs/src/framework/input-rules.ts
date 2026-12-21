@@ -1,15 +1,18 @@
 import {
+  AuthoredPolicyPort,
   type Editor,
-  type Point,
-  isTextNode,
+  type ElementNode,
   isElementNode,
+  isTextNode,
+  type Path,
+  type Point,
   type Range,
   type TextNode,
-  type ElementNode,
-  type Path,
-  AuthoredPolicyPort,
+  type Transaction,
 } from '../core';
 import { hasInputRuleVeto } from '../core/input-rules';
+import { asString } from '../core/plugin-utils';
+import { optRoot, parentAndIndex } from '../core/tx-utils';
 import type {
   BaseInputRule,
   InsertDataInputRuleReadContext,
@@ -28,10 +31,7 @@ export function defineInputRule<TMatch = any>(
       match: TMatch
     ) => any;
     readonly followUp?: (
-      ctx: {
-        readonly editor: Editor;
-        readonly tx: import('../core').Transaction;
-      },
+      ctx: { readonly editor: Editor; readonly tx: Transaction },
       match: TMatch
     ) => any;
     readonly resolve?: (
@@ -51,84 +51,90 @@ export function defineInputRule<TMatch = any>(
         ? { ...maybeRule, plugin: ruleOrName }
         : { ...ruleOrName };
   if (
-    !raw.target &&
-    typeof raw.run !== 'function' &&
-    typeof raw.resolve === 'function' &&
-    typeof raw.apply === 'function'
+    raw.target ||
+    typeof raw.run === 'function' ||
+    typeof raw.resolve !== 'function' ||
+    typeof raw.apply !== 'function'
   ) {
-    const on = typeof raw.on === 'string' ? raw.on : 'insert';
-    const { match: rawMatch, trigger } = raw;
-    let match: RegExp;
-    if (rawMatch instanceof RegExp) {
-      match = rawMatch;
-    } else if (trigger instanceof RegExp) {
-      match = trigger;
-    } else if (typeof trigger === 'string' && trigger.length > 0) {
-      match = new RegExp(`${escapeRegExpLiteral(trigger)}$`);
-    } else if (Array.isArray(trigger)) {
-      const triggers = trigger.filter(
-        (t: unknown): t is string => typeof t === 'string' && t.length > 0
-      );
-      match =
-        triggers.length > 0
-          ? new RegExp(`(?:${triggers.map(escapeRegExpLiteral).join('|')})$`)
-          : /[\s\S]/;
-    } else {
-      match = /[\s\S]/;
-    }
-    const resolveFn = raw.resolve as (ctx: any) => TMatch | undefined;
-    const applyFn = raw.apply as (
-      ctx: {
-        readonly editor: Editor;
-        readonly tx: import('../core').Transaction;
-      },
-      matched: TMatch
-    ) => unknown;
-    return Object.freeze({
-      ...raw,
-      match,
-      on,
-      run: (editor: Editor, _match: RegExpMatchArray, point: Point) => {
-        if (isInsideCodeBlock(editor, point)) return false;
-        const leaf = editor.read.node(point.path, point.root);
-        if (!leaf || !isTextNode(leaf) || hasVetoedInlineMark(leaf)) {
-          return false;
-        }
-        const textBefore = leaf.text.slice(0, point.offset);
-        const charAfter = leaf.text.slice(point.offset, point.offset + 1);
-        const context = {
-          editor,
-          getBlockStartRange: () => ({
-            anchor: { offset: 0, path: point.path },
-            focus: point,
-          }),
-          getBlockStartText: () => textBefore,
-          getCharAfter: () => charAfter,
-          isCollapsed: true,
-          point,
-          selection: {
-            anchor: point,
-            focus: point,
-            kind: 'text' as const,
-          },
-          text: textBefore,
-        };
-        const resolved = resolveFn(context);
-        if (resolved === undefined || resolved === null || resolved === false) {
-          return false;
-        }
-        editor.tx((tx) => {
-          applyFn({ editor, tx }, resolved);
-        });
-        return true;
-      },
-    });
+    return Object.freeze(raw);
   }
-  return Object.freeze(raw);
+  const { match: rawMatch, trigger } = raw;
+  const triggers = Array.isArray(trigger)
+    ? trigger.filter(
+        (t: unknown): t is string => typeof t === 'string' && t.length > 0
+      )
+    : [];
+  const match =
+    rawMatch instanceof RegExp
+      ? rawMatch
+      : trigger instanceof RegExp
+        ? trigger
+        : typeof trigger === 'string' && trigger
+          ? new RegExp(`${escapeRegExpLiteral(trigger)}$`)
+          : triggers.length
+            ? new RegExp(`(?:${triggers.map(escapeRegExpLiteral).join('|')})$`)
+            : /[\s\S]/;
+  const resolveFn = raw.resolve as (ctx: any) => TMatch | undefined;
+  const applyFn = raw.apply as (
+    ctx: { readonly editor: Editor; readonly tx: Transaction },
+    matched: TMatch
+  ) => unknown;
+  return Object.freeze({
+    ...raw,
+    match,
+    on: typeof raw.on === 'string' ? raw.on : 'insert',
+    run: (editor: Editor, _match: RegExpMatchArray, point: Point) => {
+      if (isInsideCodeBlock(editor, point)) return false;
+      const leaf = editor.read.node(point.path, point.root);
+      if (!leaf || !isTextNode(leaf) || hasVetoedInlineMark(leaf)) return false;
+      const textBefore = leaf.text.slice(0, point.offset);
+      const resolved = resolveFn({
+        editor,
+        getBlockStartRange: () => ({
+          anchor: { offset: 0, path: point.path },
+          focus: point,
+        }),
+        getBlockStartText: () => textBefore,
+        getCharAfter: () => leaf.text.slice(point.offset, point.offset + 1),
+        isCollapsed: true,
+        point,
+        selection: { anchor: point, focus: point, kind: 'text' as const },
+        text: textBefore,
+      });
+      if (resolved === undefined || resolved === null || resolved === false) {
+        return false;
+      }
+      editor.tx((tx) => {
+        applyFn({ editor, tx }, resolved);
+      });
+      return true;
+    },
+  });
 }
 
-const escapeRegExpLiteral = (s: string): string =>
+export function selectCaret(tx: Transaction, point: Point, root = point.root) {
+  tx.setSelection({
+    anchor: point,
+    focus: point,
+    kind: 'text',
+    ...optRoot(root),
+  });
+}
+
+export const escapeRegExpLiteral = (s: string): string =>
   s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function replaceTextRange(
+  tx: Transaction,
+  path: Path,
+  start: number,
+  len: number,
+  replacement: string,
+  root?: string
+) {
+  tx.deleteText(path, start, len, root);
+  tx.insertText(path, start, replacement, root);
+}
 
 /** Builds an input rule that replaces matched text sequences with formatted output. */
 export function createTextSubstitutionInputRule(
@@ -155,27 +161,25 @@ export function createTextSubstitutionInputRule(
   ) {
     const triggerMap = new Map<string, string | readonly [string, string]>();
     for (const entry of matchOrOptions.patterns) {
-      const triggers = Array.isArray(entry.match) ? entry.match : [entry.match];
-      for (const trigger of triggers) {
-        if (typeof trigger === 'string' && trigger.length > 0) {
-          triggerMap.set(trigger + (entry.trigger ?? ''), entry.format);
+      for (const t of Array.isArray(entry.match)
+        ? entry.match
+        : [entry.match]) {
+        if (typeof t === 'string' && t) {
+          triggerMap.set(t + (entry.trigger ?? ''), entry.format);
         }
       }
     }
-    const sortedTriggers = [...triggerMap.keys()].sort(
-      (a, b) => b.length - a.length
-    );
-    const match =
-      sortedTriggers.length > 0
-        ? new RegExp(
-            `(?:${sortedTriggers.map(escapeRegExpLiteral).join('|')})$`
-          )
-        : /$^/;
+    const sorted = [...triggerMap.keys()].sort((a, b) => b.length - a.length);
+    const match = sorted.length
+      ? new RegExp(`(?:${sorted.map(escapeRegExpLiteral).join('|')})$`)
+      : /$^/;
     return {
+      apply: ({ next, tx }, { range, replacement }) => {
+        tx.selection.set(range);
+        next(replacement);
+      },
       match,
-      target: 'insertText',
       resolve: ({ editor, getBlockStartText, isCollapsed, point, text }) => {
-        // Suggestions split off the trigger character before a post-insert match can see it.
         if (
           !isCollapsed ||
           !editor.kit.pluginsByKey.has('authored') ||
@@ -187,15 +191,12 @@ export function createTextSubstitutionInputRule(
         if (!found || found.length <= text.length) return undefined;
         const replacement = triggerMap.get(found);
         const offset = point.offset - found.length + text.length;
-        if (typeof replacement !== 'string' || offset < 0) return undefined;
-        return {
-          range: { anchor: { ...point, offset }, focus: point },
-          replacement,
-        };
-      },
-      apply: ({ tx, next }, { range, replacement }) => {
-        tx.selection.set(range);
-        next(replacement);
+        return typeof replacement === 'string' && offset >= 0
+          ? {
+              range: { anchor: { ...point, offset }, focus: point },
+              replacement,
+            }
+          : undefined;
       },
       run: (editor, m, point) => {
         if (isInsideCodeBlock(editor, point)) return false;
@@ -209,50 +210,48 @@ export function createTextSubstitutionInputRule(
         if (typeof fmt === 'string') {
           replacement = fmt;
         } else {
-          const beforeText = m.input ?? '';
-          const prevChar = start > 0 ? beforeText[start - 1] : '';
-          const isOpening =
-            start === 0 || /[\s([{\u2014\u2013-]/.test(prevChar);
-          replacement = isOpening ? fmt[0] : fmt[1];
-          if (!isOpening) {
-            const parent = editor.read.node(
-              point.path.slice(0, -1),
-              point.root
-            );
-            if (parent && isElementNode(parent)) {
-              for (let i = point.path.at(-1) ?? 0; i >= 0; i--) {
-                const leaf = parent.children[i];
-                if (!isTextNode(leaf)) break;
-                const prefix =
-                  i === point.path.at(-1)
-                    ? leaf.text.slice(0, start)
-                    : leaf.text;
-                if (prefix.includes(fmt[0])) break;
-                const offset = prefix.lastIndexOf(matched);
-                if (offset === -1) continue;
-                if (hasVetoedInlineMark(leaf)) return false;
-                opener = { offset, path: [...point.path.slice(0, -1), i] };
-                break;
-              }
+          const isOpen =
+            start === 0 ||
+            /[\s([{\u2014\u2013-]/.test((m.input ?? '')[start - 1] ?? '');
+          replacement = fmt[isOpen ? 0 : 1];
+          const parent = !isOpen
+            ? editor.read.node(point.path.slice(0, -1), point.root)
+            : null;
+          if (parent && isElementNode(parent)) {
+            for (let i = point.path.at(-1) ?? 0; i >= 0; i--) {
+              const leaf = parent.children[i];
+              if (!isTextNode(leaf)) break;
+              const prefix =
+                i === point.path.at(-1) ? leaf.text.slice(0, start) : leaf.text;
+              if (prefix.includes(fmt[0])) break;
+              const offset = prefix.lastIndexOf(matched);
+              if (offset === -1) continue;
+              if (hasVetoedInlineMark(leaf)) return false;
+              opener = { offset, path: [...point.path.slice(0, -1), i] };
+              break;
             }
           }
         }
-        const nextOffset = start + replacement.length;
         editor.tx((tx) => {
-          tx.deleteText(point.path, start, len, point.root);
-          tx.insertText(point.path, start, replacement, point.root);
+          replaceTextRange(tx, point.path, start, len, replacement, point.root);
           if (opener) {
-            tx.deleteText(opener.path, opener.offset, len, point.root);
-            tx.insertText(opener.path, opener.offset, fmt[0], point.root);
+            replaceTextRange(
+              tx,
+              opener.path,
+              opener.offset,
+              len,
+              fmt[0],
+              point.root
+            );
           }
-          tx.setSelection({
-            anchor: { offset: nextOffset, path: point.path },
-            focus: { offset: nextOffset, path: point.path },
-            kind: 'text',
+          selectCaret(tx, {
+            offset: start + replacement.length,
+            path: point.path,
           });
         });
         return true;
       },
+      target: 'insertText',
     };
   }
   const match =
@@ -270,14 +269,11 @@ export function createTextSubstitutionInputRule(
       if (isInsideCodeBlock(editor, point)) return false;
       const len = m[0].length;
       const start = Math.max(0, point.offset - len);
-      const nextOffset = start + replacement.length;
       editor.tx((tx) => {
-        tx.deleteText(point.path, start, len);
-        tx.insertText(point.path, start, replacement);
-        tx.setSelection({
-          anchor: { offset: nextOffset, path: point.path },
-          focus: { offset: nextOffset, path: point.path },
-          kind: 'text',
+        replaceTextRange(tx, point.path, start, len, replacement);
+        selectCaret(tx, {
+          offset: start + replacement.length,
+          path: point.path,
         });
       });
       return true;
@@ -300,67 +296,56 @@ export function matchDelimitedInline(
   const text = isCtx
     ? (textOrContext.getBlockStartText?.() ?? textOrContext.text)
     : textOrContext;
-  if (typeof text !== 'string' || text.length === 0) return null;
+  if (typeof text !== 'string' || !text) return null;
   const opts =
     typeof delimiterOrOptions === 'string' ? null : delimiterOrOptions;
   const open =
-    typeof delimiterOrOptions === 'string'
-      ? delimiterOrOptions
-      : typeof opts?.open === 'string'
-        ? opts.open
-        : typeof opts?.delimiter === 'string'
-          ? opts.delimiter
-          : typeof opts?.trigger === 'string'
-            ? opts.trigger
-            : ':';
-  const close =
-    typeof delimiterOrOptions === 'string'
-      ? delimiterOrOptions
-      : typeof opts?.close === 'string'
-        ? opts.close
-        : open;
-  const requireClosingDelimiter = opts?.requireClosingDelimiter !== false;
-  const rejectRepeatedOpen = opts?.rejectRepeatedOpen !== false;
-  const trim = opts?.trim ?? 'reject';
-  const boundaryRe =
-    opts?.boundaryRe instanceof RegExp ? opts.boundaryRe : undefined;
-  const followRe = opts?.followRe instanceof RegExp ? opts.followRe : undefined;
-
-  let beforeClose: string;
-  const endOffset = text.length;
-  if (requireClosingDelimiter) {
-    if (text.length < close.length || !text.endsWith(close)) return null;
-    beforeClose = text.slice(0, -close.length);
-  } else {
-    beforeClose = text;
-  }
+    asString(delimiterOrOptions) ??
+    asString(opts?.open) ??
+    asString(opts?.delimiter) ??
+    asString(opts?.trigger) ??
+    ':';
+  const close = asString(opts?.close) ?? open;
+  const requireClose = opts?.requireClosingDelimiter !== false;
+  if (requireClose && !text.endsWith(close)) return null;
+  const beforeClose = requireClose ? text.slice(0, -close.length) : text;
   const startIdx = beforeClose.lastIndexOf(open);
   if (startIdx === -1) return null;
   const prefix = beforeClose.slice(0, startIdx);
   const content = beforeClose.slice(startIdx + open.length);
-  if (!content) return null;
-  if (trim === 'reject' && content.trim() !== content) return null;
-  if (rejectRepeatedOpen && open === close && prefix.endsWith(open)) {
+  if (
+    !content ||
+    ((opts?.trim ?? 'reject') === 'reject' && content.trim() !== content) ||
+    (opts?.rejectRepeatedOpen !== false &&
+      open === close &&
+      prefix.endsWith(open))
+  ) {
     return null;
   }
-  const previousChar = prefix.at(-1);
-  if (previousChar && boundaryRe && !boundaryRe.test(previousChar)) {
+  const prevChar = prefix.at(-1);
+  if (
+    prevChar &&
+    opts?.boundaryRe instanceof RegExp &&
+    !opts.boundaryRe.test(prevChar)
+  ) {
     return null;
   }
-  const getCharAfter = isCtx
-    ? (textOrContext as { readonly getCharAfter?: () => string | undefined })
-        .getCharAfter
-    : undefined;
   const nextChar =
-    typeof getCharAfter === 'function' ? getCharAfter() : undefined;
-  if (nextChar && followRe && !followRe.test(nextChar)) {
+    isCtx && typeof textOrContext.getCharAfter === 'function'
+      ? textOrContext.getCharAfter()
+      : undefined;
+  if (
+    nextChar &&
+    opts?.followRe instanceof RegExp &&
+    !opts.followRe.test(nextChar)
+  ) {
     return null;
   }
   const path = isCtx ? textOrContext.point.path : [0, 0];
   const anchor = isCtx
     ? textOrContext.pointAt(startIdx)
     : { offset: startIdx, path };
-  const focus = isCtx ? textOrContext.point : { offset: endOffset, path };
+  const focus = isCtx ? textOrContext.point : { offset: text.length, path };
   if (isCtx) {
     const block = textOrContext.getBlockEntry?.()?.[0];
     if (block) {
@@ -383,7 +368,7 @@ export function matchDelimitedInline(
       anchor,
       focus,
     },
-    end: endOffset,
+    end: text.length,
     start: startIdx,
   };
 }
@@ -410,14 +395,13 @@ export function matchBlockStart(
     return Object.freeze({ kind: 'block-start' as const, pattern });
   }
   const text = pattern.getBlockStartText();
-  if (
+  return (
     options?.match instanceof RegExp
       ? options.match.test(text)
       : options?.match === text
-  ) {
-    return { range: pattern.getBlockStartRange() };
-  }
-  return undefined;
+  )
+    ? { range: pattern.getBlockStartRange() }
+    : undefined;
 }
 
 /** Extension point allowing plugins to veto input rule execution. */
@@ -425,10 +409,7 @@ export const inputRuleVeto =
   /*#__PURE__*/
   Object.assign(
     (reason?: string): Readonly<{ kind: 'veto'; reason?: string }> =>
-      Object.freeze({
-        kind: 'veto' as const,
-        ...(reason ? { reason } : {}),
-      }),
+      Object.freeze({ kind: 'veto' as const, ...(reason ? { reason } : {}) }),
     {
       id: 'input-rules.veto',
       of: <T = any>(handler: T) =>
@@ -438,14 +419,14 @@ export const inputRuleVeto =
 
 /** Creates a descriptor for an inline mark input rule. */
 export function createMarkInputRule(spec: {
-  mark?: string | { readonly key: string };
-  trim?: 'allow' | 'reject';
-  marks?: readonly string[];
-  start?: string;
   end?: string;
-  trigger?: string;
+  mark?: string | { readonly key: string };
+  marks?: readonly string[];
   pattern?: RegExp;
   priority?: number;
+  start?: string;
+  trigger?: string;
+  trim?: 'allow' | 'reject';
 }): BaseInputRule {
   const marker = spec.start ?? '';
   const trigger = spec.trigger ?? marker.at(-1) ?? '';
@@ -460,27 +441,27 @@ export function createMarkInputRule(spec: {
   }
   return defineInputRule({
     ...spec,
-    target: 'insertText',
-    trigger,
+    apply: ({ tx }, match) => {
+      tx.text.delete({ at: match.range });
+      for (const name of match.names) tx.marks.add(name, true);
+      tx.text.insert(match.inner);
+      for (const name of match.names) tx.marks.remove(name);
+    },
     resolve: (ctx) => {
       const names = markNames.length
         ? markNames
         : spec.marks
           ? []
           : [ctx.plugin.name];
-      if (
-        !names.length ||
-        names.some((name) => !ctx.editor.kit.pluginsByKey.has(name))
-      ) {
-        return undefined;
-      }
       const text = ctx.getBlockStartText();
-      if (!text.endsWith(end)) return undefined;
       const block = ctx.getBlockEntry()?.[0];
       if (
-        block &&
-        !names.includes('code') &&
-        insideCodeOpener(ctx.editor, block, ctx.point)
+        !names.length ||
+        names.some((name) => !ctx.editor.kit.pluginsByKey.has(name)) ||
+        !text.endsWith(end) ||
+        (block &&
+          !names.includes('code') &&
+          insideCodeOpener(ctx.editor, block, ctx.point))
       ) {
         return undefined;
       }
@@ -488,80 +469,70 @@ export function createMarkInputRule(spec: {
         marker,
         text.length - end.length - marker.length
       );
-      if (start === -1) return undefined;
-      const inner = text.slice(start + marker.length, text.length - end.length);
-      if (!inner.trim()) return undefined;
-      return {
-        names,
-        inner,
-        range: { anchor: ctx.pointAt(start), focus: ctx.point },
-      };
+      const inner =
+        start === -1
+          ? ''
+          : text.slice(start + marker.length, text.length - end.length);
+      return inner.trim()
+        ? {
+            inner,
+            names,
+            range: { anchor: ctx.pointAt(start), focus: ctx.point },
+          }
+        : undefined;
     },
-    apply: ({ tx }, match) => {
-      tx.text.delete({ at: match.range });
-      for (const name of match.names) tx.marks.add(name, true);
-      tx.text.insert(match.inner);
-      for (const name of match.names) tx.marks.remove(name);
-    },
+    target: 'insertText',
+    trigger,
   });
 }
 
 /** Creates a descriptor for a fenced block input rule. */
 export function createBlockFenceInputRule(spec: {
-  readonly pattern?: RegExp;
-  readonly type?: string;
   readonly apply?: BaseInputRule['apply'];
   readonly block?: { readonly key: string };
-  readonly on?: string;
   readonly fence?: string;
+  readonly on?: string;
+  readonly pattern?: RegExp;
+  readonly type?: string;
 }): BaseInputRule {
   if (!spec.fence) return { kind: 'block-fence', ...spec };
   const { fence } = spec;
   return defineInputRule({
     ...spec,
-    target: 'insertText',
-    trigger: fence.at(-1),
     resolve: (ctx) =>
       ctx.getBlockEntry()?.[0].type === spec.block?.key &&
       ctx.getBlockStartText() + ctx.text === fence
         ? true
         : undefined,
+    target: 'insertText',
+    trigger: fence.at(-1),
   });
 }
 
-export function isInsideCodeBlock(editor: Editor, point: Point): boolean {
+function hasAncestorType(
+  editor: Editor,
+  point: Point,
+  type: string,
+  alias: string
+) {
   for (let len = point.path.length - 1; len >= 1; len -= 1) {
-    const ancestor = editor.read.node(point.path.slice(0, len), point.root);
-    if (
-      ancestor &&
-      isElementNode(ancestor) &&
-      (ancestor.type === 'codeBlock' || ancestor.type === 'code_block')
-    ) {
+    const anc = editor.read.node(point.path.slice(0, len), point.root);
+    if (isElementNode(anc) && (anc.type === type || anc.type === alias)) {
       return true;
     }
   }
   return false;
 }
 
-export function isInsideLink(editor: Editor, point: Point): boolean {
-  for (let len = point.path.length - 1; len >= 1; len -= 1) {
-    const ancestor = editor.read.node(point.path.slice(0, len), point.root);
-    if (
-      ancestor &&
-      isElementNode(ancestor) &&
-      (ancestor.type === 'link' || ancestor.type === 'a')
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
+export const isInsideCodeBlock = (editor: Editor, point: Point) =>
+  hasAncestorType(editor, point, 'codeBlock', 'code_block');
+export const isInsideLink = (editor: Editor, point: Point) =>
+  hasAncestorType(editor, point, 'link', 'a');
 
 const INTRAWORD_CHAR_RE = /[\p{L}\p{N}_]/u;
 
-export function hasVetoedInlineMark(leaf: TextNode): boolean {
-  return leaf.code === true || leaf.kbd === true;
-}
+export const hasVetoedInlineMark = (leaf: TextNode): boolean =>
+  leaf.code === true || leaf.kbd === true;
 
 function insideCodeOpener(
   editor: Editor,
@@ -576,15 +547,13 @@ function insideCodeOpener(
     .map((leaf, i) => {
       if (!isTextNode(leaf) || leaf.code) return ' ';
       const prev = block.children[i - 1];
-      const boundary =
+      const pad =
         i > 0 &&
         leaf.text.startsWith('`') &&
         (!isTextNode(prev) || !prev.text.endsWith('`'))
           ? ' '
           : '';
-      return (
-        boundary + (i === end ? leaf.text.slice(0, point.offset) : leaf.text)
-      );
+      return pad + (i === end ? leaf.text.slice(0, point.offset) : leaf.text);
     })
     .join('');
   for (const match of text.matchAll(/`+/g)) {
@@ -607,31 +576,26 @@ export function makeInlineMarkRule(
   opts?: { readonly noIntrawordOpener?: boolean }
 ): BaseInputRule {
   return {
-    match,
     inline: true,
+    match,
     run: (editor, m, point, ctx) => {
-      if (isInsideCodeBlock(editor, point)) return false;
       const full = m[0];
       const inner = m[1];
-      if (!full || inner === undefined) return false;
-      if (full.startsWith('*') && m.input?.[(m.index ?? 0) - 1] === '*') {
+      const parent = ctx?.getBlockEntry()?.[0];
+      if (
+        !full ||
+        inner === undefined ||
+        isInsideCodeBlock(editor, point) ||
+        (full.startsWith('*') && m.input?.[(m.index ?? 0) - 1] === '*') ||
+        (parent &&
+          !marks.code &&
+          insideCodeOpener(editor, parent, point, ctx)) ||
+        (Object.keys(marks).length > 1 &&
+          Object.keys(marks).some((k) => !editor.kit.pluginsByKey.has(k)))
+      ) {
         return false;
       }
       const start = point.offset - full.length;
-      const parent = ctx?.getBlockEntry()?.[0];
-      if (
-        parent &&
-        !marks.code &&
-        insideCodeOpener(editor, parent, point, ctx)
-      ) {
-        return false;
-      }
-      if (
-        Object.keys(marks).length > 1 &&
-        Object.keys(marks).some((key) => !editor.kit.pluginsByKey.has(key))
-      ) {
-        return false;
-      }
       if (start < 0 && ctx && parent) {
         const open = ctx.pointAt(m.index ?? 0);
         const first = open.path.at(-1) ?? 0;
@@ -659,7 +623,7 @@ export function makeInlineMarkRule(
           const deleted = (leaf: TextNode) =>
             authored
               .reviewOf?.(leaf)
-              ?.marks?.some((mark) => mark.kind === 'delete');
+              ?.marks?.some((mk) => mk.kind === 'delete');
           const end = ctx.pointAt((m.index ?? 0) + full.length - width);
           const stop = end.path.at(-1) ?? 0;
           const hidden = parent.children
@@ -673,7 +637,6 @@ export function makeInlineMarkRule(
           const length = inner.length - hidden;
           if (length <= 0) return false;
           editor.tx((tx) => {
-            // A proposed closing delimiter can span the original text and the newly inserted leaf.
             for (let i = last; i >= stop; i--) {
               const leaf = parent.children[i];
               if (!isTextNode(leaf)) continue;
@@ -697,27 +660,22 @@ export function makeInlineMarkRule(
               const leaf = block.children[i];
               if (!isTextNode(leaf)) break;
               if (deleted(leaf)) continue;
-              const startOffset = i === first ? open.offset : 0;
-              const count = Math.min(remaining, leaf.text.length - startOffset);
+              const startOff = i === first ? open.offset : 0;
+              const count = Math.min(remaining, leaf.text.length - startOff);
               if (count <= 0) continue;
-              if (startOffset) {
-                tx.splitLeaf([...prefix, i], startOffset, point.root);
+              if (startOff) {
+                tx.splitLeaf([...prefix, i], startOff, point.root);
                 shift += 1;
               }
               const path = [...prefix, i + shift];
-              if (startOffset + count < leaf.text.length) {
+              if (startOff + count < leaf.text.length) {
                 tx.splitLeaf(path, count, point.root);
               }
               tx.setLeafMarks(path, marks, point.root);
-              caret = { ...point, path, offset: count };
+              caret = { ...point, offset: count, path };
               remaining -= count;
             }
-            tx.setSelection({
-              kind: 'text',
-              anchor: caret,
-              focus: caret,
-              root: point.root,
-            });
+            selectCaret(tx, caret);
             tx.setStoredMarks({});
           });
           return true;
@@ -734,16 +692,10 @@ export function makeInlineMarkRule(
           for (let i = first; i <= last; i++) {
             tx.setLeafMarks([...prefix, i + shift], marks, point.root);
           }
-          const caret = {
+          selectCaret(tx, {
             ...point,
-            path: [...prefix, last + shift],
             offset: point.offset - width,
-          };
-          tx.setSelection({
-            kind: 'text',
-            anchor: caret,
-            focus: caret,
-            root: point.root,
+            path: [...prefix, last + shift],
           });
           tx.setStoredMarks({});
         });
@@ -757,58 +709,53 @@ export function makeInlineMarkRule(
         !leaf ||
         !isTextNode(leaf) ||
         hasVetoedInlineMark(leaf) ||
-        start + full.length > leaf.text.length
+        start + full.length > leaf.text.length ||
+        (opts?.noIntrawordOpener &&
+          start > 0 &&
+          INTRAWORD_CHAR_RE.test(leaf.text[start - 1] ?? ''))
       ) {
         return false;
       }
-      if (
-        opts?.noIntrawordOpener &&
-        start > 0 &&
-        INTRAWORD_CHAR_RE.test(leaf.text[start - 1] ?? '')
-      ) {
-        return false;
-      }
-      const parentPath = point.path.slice(0, -1);
-      const leafIdx = point.path.at(-1) ?? 0;
+      const [parentPath, leafIdx] = parentAndIndex(point.path);
       const afterLen = leaf.text.length - full.length + inner.length;
-      const committed = editor.tx((tx) => {
-        tx.deleteText(point.path, start, full.length, point.root);
-        tx.insertText(point.path, start, inner, point.root);
-        const endOffset = start + inner.length;
-        if (endOffset < afterLen) {
-          tx.splitLeaf(point.path, endOffset, point.root);
-        }
-        if (start > 0) {
-          tx.splitLeaf(point.path, start, point.root);
-        }
-        const markedPath: Path = [...parentPath, leafIdx + (start > 0 ? 1 : 0)];
-        tx.setLeafMarks(markedPath, marks, point.root);
-        const nextPoint: Point = {
-          offset: inner.length,
-          path: markedPath,
-          ...(point.root !== undefined ? { root: point.root } : {}),
-        };
-        tx.setSelection({
-          anchor: nextPoint,
-          focus: nextPoint,
-          kind: 'text',
-          ...(point.root !== undefined ? { root: point.root } : {}),
-        });
-        const nextStoredMarks: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(leaf)) {
-          if (
-            k === 'text' ||
-            v === undefined ||
-            v === false ||
-            Object.hasOwn(marks, k)
-          ) {
-            continue;
+      return (
+        editor.tx((tx) => {
+          replaceTextRange(
+            tx,
+            point.path,
+            start,
+            full.length,
+            inner,
+            point.root
+          );
+          if (start + inner.length < afterLen) {
+            tx.splitLeaf(point.path, start + inner.length, point.root);
           }
-          nextStoredMarks[k] = v;
-        }
-        tx.setStoredMarks(nextStoredMarks);
-      });
-      return committed !== null;
+          if (start > 0) tx.splitLeaf(point.path, start, point.root);
+          const markedPath: Path = [
+            ...parentPath,
+            leafIdx + (start > 0 ? 1 : 0),
+          ];
+          tx.setLeafMarks(markedPath, marks, point.root);
+          selectCaret(tx, {
+            offset: inner.length,
+            path: markedPath,
+            ...optRoot(point.root),
+          });
+          const nextStored: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(leaf)) {
+            if (
+              k !== 'text' &&
+              v !== undefined &&
+              v !== false &&
+              !Object.hasOwn(marks, k)
+            ) {
+              nextStored[k] = v;
+            }
+          }
+          tx.setStoredMarks(nextStored);
+        }) !== null
+      );
     },
   };
 }

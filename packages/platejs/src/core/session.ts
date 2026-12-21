@@ -49,9 +49,9 @@ export interface StagedNodeTracker extends NodeLiveTracker {
   readonly getNodeKey: (node: object) => NodeKey;
 }
 
-const EMPTY_DESTROYED_VALUE: DocumentValue = Object.freeze({
-  children: Object.freeze([]),
-});
+const EMPTY_DESTROYED_VALUE: DocumentValue =
+  /*#__PURE__*/
+  (() => Object.freeze({ children: Object.freeze([]) }))();
 
 /** Internal session state backing live editor mutations and NodeKey tracking. */
 export interface InternalSession extends DocumentSession {
@@ -118,12 +118,10 @@ function cloneDocNodesFast(
     const n = nodes[i] as Record<string, unknown>;
     let cloned: Descendant;
     if (isString(n.text)) {
-      const keys = Object.keys(n);
-      if (keys.length === 1) {
-        cloned = { text: n.text };
-      } else {
-        cloned = cloneValue(n) as unknown as Descendant;
-      }
+      cloned =
+        Object.keys(n).length === 1
+          ? { text: n.text }
+          : (cloneValue(n) as unknown as Descendant);
     } else if (Array.isArray(n.children)) {
       const kids = cloneDocNodesFast(
         n.children as readonly Descendant[],
@@ -135,39 +133,17 @@ function cloneDocNodesFast(
       } else {
         const copy: Record<string, unknown> = {};
         for (const key of keys) {
-          if (!isSafeObjectKey(key)) continue;
-          if (key === 'children') {
-            copy.children = kids;
-            continue;
+          if (isSafeObjectKey(key)) {
+            copy[key] = key === 'children' ? kids : cloneValue(n[key]);
           }
-          copy[key] = cloneValue(n[key]);
         }
         cloned = copy as unknown as Descendant;
       }
-    } else {
-      cloned = cloneValue(n) as unknown as Descendant;
-    }
+    } else cloned = cloneValue(n) as unknown as Descendant;
     liveNodes?.add(cloned);
     out[i] = Object.freeze(cloned);
   }
   return out;
-}
-
-function unwrapInitialDocumentInput(
-  initial: unknown
-): DocumentValue | readonly Descendant[] | null {
-  if (initial === null || initial === undefined) return null;
-  if (Array.isArray(initial)) return initial as readonly Descendant[];
-  if (typeof initial !== 'object') return null;
-  const rec = initial as Record<string, unknown>;
-  if (
-    !Array.isArray(rec.children) &&
-    isObj(rec.document) &&
-    !Array.isArray(rec.document)
-  ) {
-    return rec.document as unknown as DocumentValue;
-  }
-  return initial as DocumentValue;
 }
 
 /** Normalizes an initial block array, DocumentValue, or PersistedDocument into a valid root value. */
@@ -175,11 +151,22 @@ export function normalizeInitialValue(
   initial: DocumentValue | readonly Descendant[],
   liveNodes?: WeakSet<object>
 ): DocumentValue {
-  const unwrapped = unwrapInitialDocumentInput(initial);
-  if (unwrapped === null || Array.isArray(unwrapped)) {
-    const nodes = unwrapped?.length
-      ? unwrapped
-      : [{ children: [{ text: '' }], type: 'paragraph' }];
+  const rec =
+    initial && typeof initial === 'object' && !Array.isArray(initial)
+      ? (initial as unknown as Record<string, unknown>)
+      : null;
+  const unwrapped =
+    rec &&
+    !Array.isArray(rec.children) &&
+    isObj(rec.document) &&
+    !Array.isArray(rec.document)
+      ? (rec.document as unknown as DocumentValue)
+      : initial;
+  if (!unwrapped || typeof unwrapped !== 'object' || Array.isArray(unwrapped)) {
+    const nodes =
+      Array.isArray(unwrapped) && unwrapped.length
+        ? unwrapped
+        : [{ children: [{ text: '' }], type: 'paragraph' }];
     return createChunkedDocValue(
       chunkedFromArray(cloneDocNodesFast(nodes, liveNodes))
     );
@@ -187,14 +174,15 @@ export function normalizeInitialValue(
   const v = unwrapped as DocumentValue & {
     readonly metadata?: Readonly<Record<string, unknown>>;
   };
-  const rawChildren = Array.isArray(v.children) ? v.children : [];
-  const kids = cloneDocNodesFast(rawChildren, liveNodes);
+  const kids = cloneDocNodesFast(
+    Array.isArray(v.children) ? v.children : [],
+    liveNodes
+  );
   let clonedRoots: Record<string, readonly Descendant[]> | undefined;
   if (isObj(v.roots)) {
     clonedRoots = {};
     for (const [rk, rv] of Object.entries(v.roots)) {
-      if (!isSafeObjectKey(rk) || rk === 'main') continue;
-      if (!Array.isArray(rv)) continue;
+      if (!isSafeObjectKey(rk) || rk === 'main' || !Array.isArray(rv)) continue;
       const children = cloneDocNodesFast(rv, liveNodes);
       getRootChunks(children);
       clonedRoots[rk] = children;
@@ -474,14 +462,18 @@ export function createDocumentSession(
         session.valueRef = EMPTY_DESTROYED_VALUE;
         session.selection = null;
         session.storedMarks = null;
-        session.capabilityInstances.clear();
-        session.pluginStates.clear();
-        session.pluginViewStores.clear();
-        session.stateFields.clear();
-        session.ports.clear();
-        portOwners.clear();
-        liveKeyOwners.clear();
-        anchors.clear();
+        for (const c of [
+          session.capabilityInstances,
+          session.pluginStates,
+          session.pluginViewStores,
+          session.stateFields,
+          session.ports,
+          portOwners,
+          liveKeyOwners,
+          anchors,
+        ]) {
+          c.clear();
+        }
       }
     },
     destroyed: false,

@@ -39,6 +39,9 @@ export const getSingleTextChild = (el: Element) =>
   el.childNodes.length === 1 && isTextDOM(el.firstChild)
     ? el.firstChild
     : undefined;
+export const childIndex = (parent: Node, child: Node) =>
+  Array.prototype.indexOf.call(parent.childNodes, child);
+
 export const clampOffset = (offset: number, length: number) =>
   Math.max(0, Math.min(offset, length));
 
@@ -112,65 +115,62 @@ export function resolveTextHostPoint(
   if (node.nodeType !== 1) return null;
   const el = node as HTMLElement;
   if (isEditorElementHost(el) || isVoidHost(el)) return null;
-  const stringSpan =
+  const span =
     isZeroWidth(el) || getAttr(el, 'data-editor-string') === 'true'
       ? el
       : isTextHost(el)
         ? stringHost(el)
         : null;
-  if (!stringSpan) {
-    if (!isTextHost(el)) return null;
-    const hostBr = allowInlineVoidEscape ? el.querySelector('br') : null;
-    return [hostBr ?? el, 0];
+  if (!span) {
+    return isTextHost(el)
+      ? [(allowInlineVoidEscape ? el.querySelector('br') : null) ?? el, 0]
+      : null;
   }
-  const first = stringSpan.firstChild;
-  if (isTextDOM(first) && first.length && isZeroWidth(stringSpan)) {
-    if (
-      allowInlineVoidEscape &&
-      finalContainer &&
-      hasAttr(finalContainer, ATTR_WIDGET_CONTENT)
-    ) {
-      const voidHost = finalContainer.closest<HTMLElement>(
-        '[data-editor-void="true"]'
-      );
+  const first = span.firstChild;
+  if (isTextDOM(first)) {
+    if (first.length && isZeroWidth(span)) {
       if (
-        voidHost &&
-        (hasAttr(voidHost, 'data-editor-inline') ||
-          finalContainer.tagName === 'SPAN') &&
-        voidHost.parentNode
+        allowInlineVoidEscape &&
+        finalContainer &&
+        hasAttr(finalContainer, ATTR_WIDGET_CONTENT)
       ) {
-        const nextSib = voidHost.nextSibling;
-        if (nextSib?.nodeType === 3) return [nextSib, 0];
-        if (nextSib?.nodeType === 1 && isTextHost(nextSib as Element)) {
-          const s = stringHost(nextSib as Element);
+        const vh = finalContainer.closest<HTMLElement>(
+          '[data-editor-void="true"]'
+        );
+        if (
+          vh &&
+          (hasAttr(vh, 'data-editor-inline') ||
+            finalContainer.tagName === 'SPAN') &&
+          vh.parentNode
+        ) {
+          const next = vh.nextSibling;
+          if (next?.nodeType === 3) return [next, 0];
+          const s =
+            next?.nodeType === 1 && isTextHost(next as Element)
+              ? stringHost(next as Element)
+              : null;
           if (s && isTextDOM(s.firstChild)) {
             return [s.firstChild, isZeroWidth(s) ? 1 : 0];
           }
+          const idx = childIndex(vh.parentNode, vh);
+          if (idx >= 0) return [vh.parentNode, idx + 1];
         }
-        const idxInParent = Array.prototype.indexOf.call(
-          voidHost.parentNode.childNodes,
-          voidHost
-        );
-        if (idxInParent >= 0) return [voidHost.parentNode, idxInParent + 1];
       }
+      return [first, 1];
     }
-    return [first, 1];
+    return [first, clampOffset(offset, first.length)];
   }
-  if (isTextDOM(first)) return [first, clampOffset(offset, first.length)];
-  const br = allowInlineVoidEscape && stringSpan.querySelector('br');
-  if (br) return [br, 0];
-  return [stringSpan, 0];
+  return [(allowInlineVoidEscape ? span.querySelector('br') : null) ?? span, 0];
 }
 
 export function resolveContainerPoint(
   finalContainer: HTMLElement,
   offset: number
 ): readonly [Node, number] {
-  const directTextHost = finalContainer.querySelector<HTMLElement>(
-    ':scope > [data-editor-node="text"]'
-  );
   const hit = resolveTextHostPoint(
-    directTextHost,
+    finalContainer.querySelector<HTMLElement>(
+      ':scope > [data-editor-node="text"]'
+    ),
     offset,
     true,
     finalContainer
@@ -187,14 +187,21 @@ export function resolveContainerPoint(
         : clampOffset(offset, text.length),
     ];
   }
-  const fallbackBr = finalContainer.querySelector('br');
+  const br = finalContainer.querySelector('br');
   if (
-    fallbackBr &&
-    !fallbackBr.closest(
+    br &&
+    !br.closest(
       '[data-editor-root], [data-foreign-surface], [data-editor-void="true"]'
     )
   ) {
-    return [fallbackBr, 0];
+    return [br, 0];
   }
   return [finalContainer, offset === 0 ? 0 : finalContainer.childNodes.length];
 }
+
+export const withEditorClass = (className?: string) =>
+  className
+    ? className.split(/\s+/).includes('editor-editor')
+      ? className
+      : `editor-editor ${className}`
+    : 'editor-editor';

@@ -11,7 +11,7 @@ import {
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../../../core/edit-only';
-import type { MountedEditorHandle } from '../../../dom';
+import { renderDecoratedLeaf } from '../../../dom/mount-decorators';
 import { viewRangeDecorations } from '../../../react/plate-view-shared';
 import { compareAnchorPoints } from '../../anchors/react/tracking';
 import {
@@ -21,21 +21,18 @@ import {
   NAV_RESERVED_ATTRS,
   applyViewAttributes,
 } from '../../react/attributes';
-import { toReactPlugin } from '../../react/plugin';
+import { NAV_CLEANUP_BY_ROOT, NAV_MOUNTS } from '../../react/dom-state';
+import { wrapReactHandle } from '../../react/plugin';
 
 type NavigationRootFeedback = {
   clearRange?: () => void;
   applied: NavigationAppliedSnapshot[];
+  owner: CoreEditor | null;
   pulse: number;
   targetKey: NodeKey | string | null;
   timeout: ReturnType<typeof setTimeout> | null;
   unsubscribeCommit: (() => void) | null;
 };
-
-export const NAV_MOUNTS = new WeakMap<
-  HTMLElement,
-  { editor: CoreEditor; handle: MountedEditorHandle }
->();
 
 function navigationMount(editor: CoreEditor) {
   if (!EDITOR_INTERNALS.get(editor)?.isView) return undefined;
@@ -43,10 +40,7 @@ function navigationMount(editor: CoreEditor) {
   return el && NAV_MOUNTS.get(el);
 }
 
-export const NAV_FEEDBACK_BY_ROOT = new WeakMap<
-  HTMLElement,
-  NavigationRootFeedback
->();
+const NAV_FEEDBACK_BY_ROOT = new WeakMap<HTMLElement, NavigationRootFeedback>();
 
 function escapeNavAttrValue(value: string): string {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -55,7 +49,7 @@ function escapeNavAttrValue(value: string): string {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 }
 
-export function restoreNavigationFeedback(state: NavigationRootFeedback): void {
+function restoreNavigationFeedback(state: NavigationRootFeedback): void {
   if (state.timeout !== null) {
     clearTimeout(state.timeout);
     state.timeout = null;
@@ -192,12 +186,13 @@ const NAV_FEEDBACK_CAP_ID = Symbol('platejs.navigation_feedback');
 
 const NAV_FEEDBACK_PORT = createPortToken<{
   readonly trackRoot: (root: HTMLElement) => void;
+  readonly untrackRoot: (root: HTMLElement) => void;
 }>('navigation_feedback');
 
 /** React plugin highlighting navigated targets with a temporary visual flash. */
 export const NavigationFeedbackPlugin =
   /*#__PURE__*/
-  toReactPlugin(
+  wrapReactHandle(
     /*#__PURE__*/
     defineCorePlugin({
       api: ({ editor, state }) => ({
@@ -306,14 +301,26 @@ export const NavigationFeedbackPlugin =
 
           let feedback = NAV_FEEDBACK_BY_ROOT.get(root);
           if (!feedback) {
-            feedback = {
+            const created: NavigationRootFeedback = {
               applied: [],
+              owner: editor,
               pulse: 0,
               targetKey: null,
               timeout: null,
               unsubscribeCommit: null,
             };
-            NAV_FEEDBACK_BY_ROOT.set(root, feedback);
+            feedback = created;
+            NAV_FEEDBACK_BY_ROOT.set(root, created);
+            NAV_CLEANUP_BY_ROOT.set(root, () => {
+              restoreNavigationFeedback(created);
+              if (NAV_FEEDBACK_BY_ROOT.get(root) === created) {
+                NAV_FEEDBACK_BY_ROOT.delete(root);
+                NAV_CLEANUP_BY_ROOT.delete(root);
+              }
+              editor.getPort(NAV_FEEDBACK_PORT)?.untrackRoot(root);
+            });
+          } else {
+            feedback.owner = editor;
           }
           editor.getPort(NAV_FEEDBACK_PORT)?.trackRoot(root);
 
@@ -341,30 +348,36 @@ export const NavigationFeedbackPlugin =
             const attrs = Object.fromEntries(
               [...marker.attributes].map(({ name, value }) => [name, value])
             );
-            viewRangeDecorations.set(owner, (leaf, path) => {
-              const range = rangeAnchor.resolve();
-              if (!range) return [];
-              const { anchor, focus } = range;
-              const [start, end] =
-                compareAnchorPoints(anchor, focus) < 0
-                  ? [anchor, focus]
-                  : [focus, anchor];
-              if (
-                pathCompare(path, start.path) < 0 ||
-                pathCompare(path, end.path) > 0
-              ) {
-                return [];
-              }
-              const anchorOffset = pathEquals(path, start.path)
-                ? start.offset
-                : 0;
-              const focusOffset = pathEquals(path, end.path)
-                ? end.offset
-                : leaf.text.length;
-              return anchorOffset < focusOffset
-                ? [{ anchorOffset, focusOffset, attrs }]
-                : [];
-            });
+            viewRangeDecorations.set(
+              owner,
+              Object.assign(
+                (leaf: import('../../../core').TextNode, path: Path) => {
+                  const range = rangeAnchor.resolve();
+                  if (!range) return [];
+                  const { anchor, focus } = range;
+                  const [start, end] =
+                    compareAnchorPoints(anchor, focus) < 0
+                      ? [anchor, focus]
+                      : [focus, anchor];
+                  if (
+                    pathCompare(path, start.path) < 0 ||
+                    pathCompare(path, end.path) > 0
+                  ) {
+                    return [];
+                  }
+                  const anchorOffset = pathEquals(path, start.path)
+                    ? start.offset
+                    : 0;
+                  const focusOffset = pathEquals(path, end.path)
+                    ? end.offset
+                    : leaf.text.length;
+                  return anchorOffset < focusOffset
+                    ? [{ anchorOffset, focusOffset, attrs }]
+                    : [];
+                },
+                { render: renderDecoratedLeaf }
+              )
+            );
             handle.flush();
             const unsub = onlyEditable
               ? EDITOR_INTERNALS.get(editor)?.subscribeViewState?.(() => {
@@ -412,18 +425,42 @@ export const NavigationFeedbackPlugin =
         {
           createSessionState: (host) => {
             const activeRoots = new Set<HTMLElement>();
+            const pruneDisconnected = () => {
+              for (const tracked of activeRoots) {
+                if (!tracked.isConnected) {
+                  const active = NAV_FEEDBACK_BY_ROOT.get(tracked);
+                  if (active) {
+                    restoreNavigationFeedback(active);
+                    NAV_FEEDBACK_BY_ROOT.delete(tracked);
+                    NAV_CLEANUP_BY_ROOT.delete(tracked);
+                  }
+                  activeRoots.delete(tracked);
+                }
+              }
+            };
             host.registerPort(NAV_FEEDBACK_PORT, {
               trackRoot: (root) => {
+                pruneDisconnected();
                 activeRoots.add(root);
+              },
+              untrackRoot: (root) => {
+                activeRoots.delete(root);
               },
             });
             return {
               onDestroy: () => {
                 for (const root of activeRoots) {
                   const active = NAV_FEEDBACK_BY_ROOT.get(root);
-                  if (active) {
+                  if (
+                    active &&
+                    (!root.isConnected ||
+                      active.owner === null ||
+                      active.owner.getPort(NAV_FEEDBACK_PORT) ===
+                        host.getPort(NAV_FEEDBACK_PORT))
+                  ) {
                     restoreNavigationFeedback(active);
                     NAV_FEEDBACK_BY_ROOT.delete(root);
+                    NAV_CLEANUP_BY_ROOT.delete(root);
                   }
                 }
                 activeRoots.clear();

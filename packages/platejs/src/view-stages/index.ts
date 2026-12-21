@@ -5,33 +5,56 @@ import {
   toroidal,
 } from '../dom/options';
 import * as externalTextHost from '../react/external-text-host';
+import {
+  createHiddenBoundaryRegistry,
+  resolveNodeSelectionFocusElement,
+} from '../react/plate-view-shared';
 import type {
   PlateViewStage,
   RegistryWidgetAdapterOptions,
 } from '../react/view-stages';
 import { NestedContentRootSlot } from './cross-root-runtime';
 import * as registry from './registry-widget-adapter';
-import { attachUnmountedBoundaryController } from './unmounted-boundary-runtime';
-import { attachViewInteractions } from './view-interactions';
+import { attachLazyUnmountedBoundaryController } from './unmounted-boundary-runtime';
+import {
+  attachViewInteractions,
+  createIsTargetWithinEditable,
+} from './view-interactions';
 import * as overlayHost from './view-overlays';
 
-/** Adapt kit components and custom render functions to keyed widget portals. */
+/** Adapt kit components and explicit component maps to keyed widget portals. */
 export function registryWidgetAdapter(
   options?: RegistryWidgetAdapterOptions
 ): PlateViewStage {
   return {
-    view: { ...options, registry, interactions: attachViewInteractions },
+    view: {
+      ...options,
+      createHiddenBoundaryRegistry,
+      interactions: attachViewInteractions,
+      registry,
+    },
   };
 }
 
 /** Mount child documents and coordinate native input across their editable roots. */
 export function nestedRoots(): PlateViewStage {
+  const baseNestedRoots = rootInput().nestedRoots;
   return {
     view: {
-      ...rootInput(),
+      interactions: attachViewInteractions,
+      nestedRoots: (ctx) =>
+        baseNestedRoots({
+          ...ctx,
+          isTargetWithinThisEditable:
+            ctx.isTargetWithinThisEditable ??
+            createIsTargetWithinEditable(ctx.handle.dom, () =>
+              resolveNodeSelectionFocusElement(
+                (ctx as { nodeSelectionFocus?: any }).nodeSelectionFocus
+              )
+            ),
+        }),
       ...peerViews(),
       rootComponent: NestedContentRootSlot,
-      interactions: attachViewInteractions,
     },
   };
 }
@@ -40,9 +63,10 @@ export function nestedRoots(): PlateViewStage {
 export function overlays(): PlateViewStage {
   return {
     view: {
+      createHiddenBoundaryRegistry,
       ...highlights(),
-      overlayHost,
       interactions: attachViewInteractions,
+      overlayHost,
     },
   };
 }
@@ -56,9 +80,10 @@ export function externalText(): PlateViewStage {
 export function hiddenBoundaries(): PlateViewStage {
   return {
     view: {
-      boundaryController: attachUnmountedBoundaryController,
-      toroidal: toroidal().toroidal,
+      boundaryController: attachLazyUnmountedBoundaryController,
+      createHiddenBoundaryRegistry,
       interactions: attachViewInteractions,
+      toroidal: toroidal().toroidal,
     },
   };
 }

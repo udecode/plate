@@ -1,5 +1,6 @@
 import { getHtmlDocument } from '#html-platform-source';
 
+import { toTrustedHtml } from '../dom/trusted-html';
 import {
   domCreateElement,
   domDocumentBody,
@@ -117,7 +118,7 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
     const BrowserDOMParser = getHtmlDocument()?.defaultView?.DOMParser;
     if (kind === 'document' && BrowserDOMParser) {
       const parsedDoc = new BrowserDOMParser().parseFromString(
-        source,
+        toTrustedHtml(source, getHtmlDocument()?.defaultView),
         'text/html'
       );
       const limitErr = checkDomParseLimits([parsedDoc], limits);
@@ -215,7 +216,7 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
       'template'
     ) as HTMLTemplateElement;
 
-    template.innerHTML = source;
+    template.innerHTML = toTrustedHtml(source, targetDocument.defaultView);
 
     const limitErr = checkDomParseLimits([template.content], limits);
 

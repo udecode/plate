@@ -35,7 +35,6 @@ import {
   isInlineTypeName,
   isInsideNestedEditorRoot,
 } from '../../dom/input-helpers';
-import { objectArrow } from '../../dom/input/arrows';
 import { type FeatureStage, inputFeatures } from '../../dom/input/features';
 import type {
   PendingBottomPaddingClick,
@@ -48,6 +47,7 @@ import type {
   InputPointerDragController,
 } from '../../dom/input/pointer-types';
 import type { PointerMount, Transfer } from '../../dom/input/transfer';
+import { rangeForClick } from '../../dom/pointer';
 import { toDOMPoint } from '../../dom/reconciler';
 import { FORM_CONTROL_TAGS } from '../../dom/selection-writes';
 import type { EditorDomElement } from '../../dom/types';
@@ -60,6 +60,7 @@ import {
   handlePointerUpDocRich,
   resolveCaretPointFromCoordsRich,
   handleTripleClickRich,
+  objectArrow,
   captureBottomPaddingPointerDown as runCaptureBottomPaddingPointerDown,
 } from './dnd-gestures';
 import {
@@ -105,7 +106,7 @@ function mountPointer(m: PointerMount): Transfer {
         origin: 'dom:selection',
         save: false,
       });
-      m.syncSelectionToDOM();
+      m.syncSelectionToDOM(undefined, true);
     },
     clearProgrammaticExportGuard: () => m.setCachedDomSel(null, 0, null, 0),
     isCodeBlockType: (t) => !!schema.getElementSlicePolicy?.(t).plainText,
@@ -383,6 +384,10 @@ function createInputPointerDragController(
     }
   };
 
+  let pointerDownWasCollapsed = false;
+  let pointerDownX = 0;
+  let pointerDownY = 0;
+
   const setBlockDrag = (fromIdx: number) => {
     const boundSession = editor.getSession();
     dragState.block = { boundEpoch: boundSession.epoch, boundSession, fromIdx };
@@ -402,12 +407,6 @@ function createInputPointerDragController(
       return;
     }
     if (ctx.isReadOnly() || rawEvent.defaultPrevented) return;
-    pendingDraggableInlineVoidClick = null;
-    ps.pointerDownInEditable = false;
-    // Respect sessions already opened by explicit `editor.api.dom.drag.start(event, { node })`.
-    if (readActiveDragSession(doc)) return;
-    const event = rawEvent as DragEvent;
-    if (hasCustomDragPayload(event.dataTransfer)) return;
     const rawTargetEl =
       doc.defaultView && rawTarget instanceof doc.defaultView.HTMLElement
         ? rawTarget
@@ -418,6 +417,23 @@ function createInputPointerDragController(
         rawTargetEl.closest('input, textarea, select'))
     );
     const voidEl = !isFormTarget ? findEnclosingVoidEl(rawTarget) : null;
+    if (
+      ps.pointerDownInEditable &&
+      pointerDownWasCollapsed &&
+      !voidEl &&
+      !rawTargetEl?.closest('[draggable="true"],[data-drag-handle]') &&
+      !readActiveDragSession(doc)
+    ) {
+      // native-override: cancel browser text drag when dragging a selection from a collapsed press.
+      rawEvent.preventDefault();
+      return;
+    }
+    pendingDraggableInlineVoidClick = null;
+    ps.pointerDownInEditable = false;
+    // Respect sessions already opened by explicit `editor.api.dom.drag.start(event, { node })`.
+    if (readActiveDragSession(doc)) return;
+    const event = rawEvent as DragEvent;
+    if (hasCustomDragPayload(event.dataTransfer)) return;
     if (voidEl) {
       // The browser only allows writing the drag payload during dragstart.
       const path = resolveVoidElementPath(voidEl);
@@ -862,20 +878,86 @@ function createInputPointerDragController(
       ).__edVirtualHideSuppress = false;
     }
     ps.pointerDownInEditable = true;
+    pointerDownWasCollapsed = false;
+    pointerDownX = mouseEv.clientX;
+    pointerDownY = mouseEv.clientY;
+    const rawTarget = event.target as {
+      readonly closest?: (s: string) => unknown;
+      readonly isContentEditable?: boolean;
+      readonly nodeType?: number;
+      readonly parentElement?: {
+        readonly closest?: (s: string) => unknown;
+        readonly isContentEditable?: boolean;
+      } | null;
+    } | null;
+    const targetEl =
+      rawTarget?.nodeType === 1 ? rawTarget : rawTarget?.parentElement;
+    const isNonEditableChrome = Boolean(
+      targetEl &&
+      (!targetEl.isContentEditable ||
+        targetEl.closest?.(
+          'button,[data-editor-drag-handle],[draggable="true"]'
+        ))
+    );
     if (mouseEv.button === 0 && !mouseEv.shiftKey) {
-      const downPt =
-        resolveCaretPointFromCoords(mouseEv.clientX, mouseEv.clientY) ??
-        (isClipboardNode(doc, event.target)
-          ? fromDOMPoint(
-              editable,
-              getBlock,
-              event.target,
-              0,
-              getSelectionHintIdx()
-            )
-          : null);
+      const existingSel = getActiveSelection();
+      const downPt = isNonEditableChrome
+        ? null
+        : (resolveCaretPointFromCoords(mouseEv.clientX, mouseEv.clientY) ??
+          (isClipboardNode(doc, event.target)
+            ? fromDOMPoint(
+                editable,
+                getBlock,
+                event.target,
+                0,
+                getSelectionHintIdx()
+              )
+            : null));
       ps.pointerDownDragAnchor =
         downPt && !findEnclosingVoidPath(downPt.path) ? downPt : null;
+      const isTouchPointer = (event as PointerEvent).pointerType === 'touch';
+      const insideExisting = Boolean(
+        existingSel &&
+        !isCollapsedSelection(existingSel) &&
+        downPt &&
+        (() => {
+          const [a, b] = orderedSelectionPoints(existingSel);
+          return comparePoints(downPt, a) >= 0 && comparePoints(downPt, b) <= 0;
+        })()
+      );
+      pointerDownWasCollapsed =
+        !isNonEditableChrome &&
+        !isTouchPointer &&
+        mouseEv.detail <= 1 &&
+        !insideExisting;
+      if (
+        mouseEv.detail === 2 &&
+        !mouseEv.ctrlKey &&
+        !mouseEv.metaKey &&
+        !mouseEv.altKey &&
+        ps.pointerDownDragAnchor
+      ) {
+        const parentNode = readNode(ps.pointerDownDragAnchor.path.slice(0, -1));
+        if (
+          parentNode &&
+          isElementNode(parentNode) &&
+          isInlineTypeName(parentNode.type, ctx.isSchemaInline)
+        ) {
+          const clicked = rangeForClick(
+            editor,
+            ps.pointerDownDragAnchor,
+            2,
+            root
+          );
+          if (!isCollapsedSelection(clicked)) {
+            // native-override: select the double-clicked word cleanly inside inline links.
+            mouseEv.preventDefault();
+            editable.focus({ preventScroll: true });
+            ctx.applyClampedSelection(clicked.anchor, clicked.focus);
+            return;
+          }
+        }
+      }
       if (!mouseEv.ctrlKey && downPt) {
         const curSelNow = editor.read.selection();
         if (
@@ -925,6 +1007,30 @@ function createInputPointerDragController(
     }
     ps.lastDragClientX = mouseEv.clientX;
     ps.lastDragClientY = mouseEv.clientY;
+    if (
+      pointerDownWasCollapsed &&
+      !dragState.text &&
+      !dragState.block &&
+      !readActiveDragSession(doc) &&
+      !editable.hasAttribute('data-editor-has-dragging') &&
+      editor.read.selection()?.kind !== 'grid' &&
+      Math.max(
+        Math.abs(mouseEv.clientX - pointerDownX),
+        Math.abs(mouseEv.clientY - pointerDownY)
+      ) >= 3
+    ) {
+      const movePt = resolveCaretPointFromCoords(
+        mouseEv.clientX,
+        mouseEv.clientY
+      );
+      if (
+        movePt &&
+        !findEnclosingVoidPath(movePt.path) &&
+        comparePoints(movePt, ps.pointerDownDragAnchor) !== 0
+      ) {
+        ctx.applyClampedSelection(ps.pointerDownDragAnchor, movePt);
+      }
+    }
     extendDragOntoBlockVoid(rawEvent);
     handlePointerMoveEdgeScroll(
       Object.assign(

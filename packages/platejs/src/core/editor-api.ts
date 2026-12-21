@@ -1,5 +1,6 @@
 import { getTransferFormats } from './editor-plugins';
 import type { Editor } from './editor-types';
+import { isFunction } from './plugin-utils';
 import { reportTransferError } from './transfer-formats';
 import { ContentSlice } from './tree-api';
 
@@ -19,17 +20,16 @@ export function decodePluginTransferFormats(
 
   const formats = getTransferFormats(editor);
   if (!formats.length) return null;
-  const typesList: readonly string[] = Array.isArray(dataTransfer.types)
-    ? dataTransfer.types
-    : dataTransfer.types &&
-        typeof (dataTransfer.types as Iterable<string>)[Symbol.iterator] ===
-          'function'
-      ? Array.from(dataTransfer.types as Iterable<string>)
+  const rawTypes = dataTransfer.types;
+  const types: readonly string[] = Array.isArray(rawTypes)
+    ? rawTypes
+    : rawTypes && isFunction((rawTypes as Iterable<string>)[Symbol.iterator])
+      ? [...rawTypes]
       : [];
   const snapshot = {
     files: dataTransfer.files ?? { item: () => null, length: 0 },
     getData: (type: string) => dataTransfer.getData?.(type) ?? '',
-    types: typesList,
+    types,
   };
 
   for (const { format, context } of formats) {

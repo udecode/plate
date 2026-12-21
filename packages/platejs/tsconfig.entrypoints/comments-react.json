@@ -27,6 +27,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./interchange.json"
+    },
+    {
       "path": "./react.json"
     }
   ]

@@ -1,23 +1,40 @@
 import { type Descendant, isElementNode, isTextNode } from '../core';
+import { measureNodeUtf16AndBytes } from '../core/chunk-list';
 
 const LEAF_TARGET = 32;
 const LEAF_MAX = 64;
 const BRANCH_MAX = 12;
+const QUANT_SCALE = 64;
+const MAX_QUANT_SUM = 0x7f_ff_ff_00;
+
+/** Multi-dimensional SumTree summary tuple for O(log N) block, height, UTF-16, and byte lookups. */
+export interface HeightSummary {
+  readonly blocks: number;
+  readonly bytes: number;
+  readonly height: number;
+  readonly utf16: number;
+}
 
 function clampHeight(h: number): number {
   return typeof h === 'number' && Number.isFinite(h) && h >= 0 ? h : 0;
 }
 
 interface HeightNode {
+  bytes: number;
   count: number;
   depth: number;
   height: number;
   isLeaf: boolean;
+  utf16: number;
 }
 
 interface HeightLeaf extends HeightNode {
+  bytess?: number[];
   depth: 0;
   isLeaf: true;
+  /** Quantized 1/64px cumulative prefix sums when exact within Int32 range; null falls back to Float64 values. */
+  prefix32: Int32Array | null;
+  utf16s?: number[];
   values: number[];
 }
 
@@ -28,21 +45,57 @@ interface HeightBranch extends HeightNode {
 
 type HeightTreeNode = HeightBranch | HeightLeaf;
 
-function makeLeaf(values: number[]): HeightLeaf {
-  let height = 0;
-  for (const v of values) height += v;
-  return { count: values.length, depth: 0, height, isLeaf: true, values };
+function buildPrefix32(values: readonly number[]): Int32Array | null {
+  const n = values.length;
+  const out = new Int32Array(n + 1);
+  let acc = 0;
+  for (let i = 0; i < n; i += 1) {
+    const q = Math.round(values[i] * QUANT_SCALE);
+    if (Math.abs(q / QUANT_SCALE - values[i]) > 1e-6) return null;
+    acc += q;
+    if (acc > MAX_QUANT_SUM) return null;
+    out[i + 1] = acc;
+  }
+  return out;
+}
+
+function makeLeaf(
+  values: number[],
+  utf16s?: number[],
+  bytess?: number[]
+): HeightLeaf {
+  const sum = (arr?: readonly number[]) => {
+    let t = 0;
+    if (arr) for (const v of arr) t += v;
+    return t;
+  };
+  return {
+    bytes: sum(bytess),
+    bytess,
+    count: values.length,
+    depth: 0,
+    height: sum(values),
+    isLeaf: true,
+    prefix32: buildPrefix32(values),
+    utf16: sum(utf16s),
+    utf16s,
+    values,
+  };
 }
 
 function makeBranch(children: HeightTreeNode[]): HeightBranch {
   let count = 0;
   let height = 0;
+  let utf16 = 0;
+  let bytes = 0;
   for (const child of children) {
     count += child.count;
     height += child.height;
+    utf16 += child.utf16;
+    bytes += child.bytes;
   }
   const depth = (children[0]?.depth ?? 0) + 1;
-  return { children, count, depth, height, isLeaf: false };
+  return { bytes, children, count, depth, height, isLeaf: false, utf16 };
 }
 
 function buildBalancedFromLeaves(leaves: HeightLeaf[]): HeightTreeNode | null {
@@ -57,6 +110,8 @@ function buildBalancedFromLeaves(leaves: HeightLeaf[]): HeightTreeNode | null {
         prev.children.push(level[i]);
         prev.count += level[i].count;
         prev.height += level[i].height;
+        prev.utf16 += level[i].utf16;
+        prev.bytes += level[i].bytes;
       } else {
         next.push(makeBranch(level.slice(i, end)));
       }
@@ -66,14 +121,27 @@ function buildBalancedFromLeaves(leaves: HeightLeaf[]): HeightTreeNode | null {
   return level[0];
 }
 
-function buildFromHeights(heights: readonly number[]): HeightTreeNode | null {
+function buildFromHeights(
+  heights: readonly number[],
+  nodes?: readonly Descendant[]
+): HeightTreeNode | null {
   if (heights.length === 0) return null;
   const leaves: HeightLeaf[] = [];
   for (let i = 0; i < heights.length; i += LEAF_TARGET) {
     const end = Math.min(heights.length, i + LEAF_TARGET);
-    const vals = new Array<number>(end - i);
-    for (let j = i; j < end; j += 1) vals[j - i] = clampHeight(heights[j]);
-    leaves.push(makeLeaf(vals));
+    const vals: number[] = [];
+    const uArr = nodes ? ([] as number[]) : undefined;
+    const bArr = nodes ? ([] as number[]) : undefined;
+    for (let j = i; j < end; j += 1) {
+      vals.push(clampHeight(heights[j]));
+      if (uArr && bArr) {
+        const node = nodes?.[j];
+        const [u, b] = node ? measureNodeUtf16AndBytes(node) : [0, 0];
+        uArr.push(u);
+        bArr.push(b);
+      }
+    }
+    leaves.push(makeLeaf(vals, uArr, bArr));
   }
   return buildBalancedFromLeaves(leaves);
 }
@@ -94,8 +162,20 @@ function splitTree(
     const leftVals = node.values.slice(0, index);
     const rightVals = node.values.slice(index);
     return [
-      leftVals.length > 0 ? makeLeaf(leftVals) : null,
-      rightVals.length > 0 ? makeLeaf(rightVals) : null,
+      leftVals.length > 0
+        ? makeLeaf(
+            leftVals,
+            node.utf16s?.slice(0, index),
+            node.bytess?.slice(0, index)
+          )
+        : null,
+      rightVals.length > 0
+        ? makeLeaf(
+            rightVals,
+            node.utf16s?.slice(index),
+            node.bytess?.slice(index)
+          )
+        : null,
     ];
   }
   let rem = index;
@@ -131,7 +211,22 @@ function joinTrees(
   const dr = right.depth;
   if (dl === dr) {
     if (left.isLeaf && right.isLeaf && left.count + right.count <= LEAF_MAX) {
-      return makeLeaf([...left.values, ...right.values]);
+      const hasMeta = Boolean(left.utf16s || right.utf16s);
+      return makeLeaf(
+        [...left.values, ...right.values],
+        hasMeta
+          ? [
+              ...(left.utf16s ?? new Array<number>(left.count).fill(0)),
+              ...(right.utf16s ?? new Array<number>(right.count).fill(0)),
+            ]
+          : undefined,
+        hasMeta
+          ? [
+              ...(left.bytess ?? new Array<number>(left.count).fill(0)),
+              ...(right.bytess ?? new Array<number>(right.count).fill(0)),
+            ]
+          : undefined
+      );
     }
     if (
       !left.isLeaf &&
@@ -188,8 +283,8 @@ export class HeightMap {
     this.initialCapacity = initialCapacity;
   }
 
-  reset(newHeights: readonly number[]): void {
-    this.root = buildFromHeights(newHeights);
+  reset(newHeights: readonly number[], nodes?: readonly Descendant[]): void {
+    this.root = buildFromHeights(newHeights, nodes);
   }
 
   get length(): number {
@@ -198,6 +293,14 @@ export class HeightMap {
 
   totalHeight(): number {
     return this.root?.height ?? 0;
+  }
+
+  /** Returns the multi-dimensional SumTree summary across all blocks in O(1). */
+  summary(): HeightSummary {
+    const r = this.root;
+    return r
+      ? { blocks: r.count, bytes: r.bytes, height: r.height, utf16: r.utf16 }
+      : { blocks: 0, bytes: 0, height: 0, utf16: 0 };
   }
 
   getHeight(index: number): number {
@@ -248,6 +351,7 @@ export class HeightMap {
     const delta = height - cur.values[rem];
     if (Math.abs(delta) < 0.01) return;
     cur.values[rem] = height;
+    cur.prefix32 = buildPrefix32(cur.values);
     // Recompute exact sums bottom-up to prevent cumulative IEEE-754 float drift
     let leafSum = 0;
     for (const v of cur.values) {
@@ -279,6 +383,9 @@ export class HeightMap {
         sum += kid.height;
       }
     }
+    if (cur.prefix32) {
+      return sum + cur.prefix32[rem] / QUANT_SCALE;
+    }
     for (let i = 0; i < rem; i += 1) sum += cur.values[i];
     return sum;
   }
@@ -303,6 +410,17 @@ export class HeightMap {
       }
       if (!descended) return Math.max(0, this.length - 1);
     }
+    if (cur.prefix32) {
+      const targetQ = remY * QUANT_SCALE;
+      let lo = 0;
+      let hi = cur.values.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (cur.prefix32[mid + 1] > targetQ) hi = mid;
+        else lo = mid + 1;
+      }
+      return idx + lo;
+    }
     for (let i = 0; i < cur.values.length; i += 1) {
       if (remY < cur.values[i]) return idx + i;
       remY -= cur.values[i];
@@ -313,7 +431,8 @@ export class HeightMap {
   splice(
     index: number,
     deleteCount: number,
-    insertedHeights: readonly number[]
+    insertedHeights: readonly number[],
+    insertedNodes?: readonly Descendant[]
   ): void {
     const total = this.length;
     const start = Number.isInteger(index)
@@ -324,7 +443,7 @@ export class HeightMap {
       : 0;
     const [left, rest] = splitTree(this.root, start);
     const [, right] = splitTree(rest, del);
-    const middle = buildFromHeights(insertedHeights);
+    const middle = buildFromHeights(insertedHeights, insertedNodes);
     this.root = joinTrees(joinTrees(left, middle), right);
   }
 }

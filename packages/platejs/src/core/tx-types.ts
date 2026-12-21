@@ -386,7 +386,8 @@ export type RootVisitor = (
   ref: string,
   node: ElementNode,
   slot: string,
-  owner?: string
+  owner: string | undefined,
+  path: Path
 ) => boolean | void;
 
 export type TxOptions = {

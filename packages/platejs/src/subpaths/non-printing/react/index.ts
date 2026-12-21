@@ -25,6 +25,7 @@ import {
   useEditor,
   useOptionalEditor,
 } from '../../react';
+import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
 
 const EMPTY_SUBSCRIBE = () => () => {};
 const RETURN_FALSE = () => false;
@@ -220,6 +221,7 @@ export const NonPrintingPlugin = toReactPlugin(
     },
     slots: {
       afterEditable: NonPrintingBlockWidgets,
+      runtimeDecorators: runtimeDecoratorOps,
     },
   })
 );

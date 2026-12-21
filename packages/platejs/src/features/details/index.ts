@@ -589,7 +589,12 @@ function isTextBlockForSummary(editor: Editor, node: ElementNode): boolean {
 /** Headless plugin defining the summary child node of a details block. */
 export const BaseDetailsSummaryPlugin = definePlugin({
   __nodeType: pluginNodeType<DetailsSummaryElement>(),
-  dom: { element: () => ({ tag: 'summary' }) },
+  dom: {
+    element: () => ({
+      attrs: { 'data-details-summary': 'true' },
+      tag: 'div',
+    }),
+  },
   key: 'detailsSummary',
   node: { selectable: false, type: 'summary' },
   options: defaultDetailsOptions,
@@ -1088,7 +1093,16 @@ export const BaseDetailsPlugin = definePlugin({
   __nodeType: pluginNodeType<DetailsElement>(),
   capabilities: [createDetailsCapability()],
   dependencies: [BaseDetailsSummaryPlugin],
-  dom: { element: () => ({ tag: 'details' }) },
+  // Avoid native <details> inside contenteditable="true" where Chrome blocks cross-item selection (w3c/editing#538).
+  dom: {
+    element: (el) => ({
+      attrs: {
+        'data-details-element': 'true',
+        'data-open': el.open === true ? 'true' : 'false',
+      },
+      tag: 'div',
+    }),
+  },
   initialViewState: (): BaseDetailsViewState => ({
     openKeys: new Set<NodeKey | string>(),
   }),

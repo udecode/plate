@@ -3,10 +3,8 @@ import React, {
   type HTMLAttributes,
   type ReactElement,
   type Ref,
-  type RefObject,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -15,6 +13,7 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
+  getNodeAtDoc,
   isElementNode,
   isTextNode,
   type Path,
@@ -24,24 +23,9 @@ import {
 } from '../../core';
 import { readDOMSelectionRange } from '../../dom';
 import { writeDataTransferFragment } from '../../dom/html-clipboard-write';
+import { assignRef } from '../../react/plate-view-shared';
 import { EditorStatic } from '../../static';
-
-const useIsomorphicLayoutEffect =
-  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
-
-function useLatestRef<T>(value: T): RefObject<T> {
-  const ref = useRef(value);
-  useIsomorphicLayoutEffect(() => {
-    ref.current = value;
-  });
-  return ref;
-}
-
-function assignRef<T>(ref: Ref<T> | undefined, node: T | null): void {
-  if (!ref) return;
-  if (typeof ref === 'function') ref(node);
-  else (ref as { current: T | null }).current = node;
-}
+import { useLatestRef } from './dom-state';
 
 /** Props for the read-only EditorPreview renderer component. */
 export interface EditorPreviewProps<
@@ -65,28 +49,22 @@ function parsePreviewPathAttr(raw: string | null): Path | null {
   return out.length > 0 ? out : null;
 }
 
-function resolvePreviewNodeAtPath(
+const getDocRootChildren = (
+  doc: DocumentValue,
+  rootName: string
+): readonly Descendant[] =>
+  rootName === 'main'
+    ? doc.children
+    : doc.roots && Object.hasOwn(doc.roots, rootName)
+      ? doc.roots[rootName]
+      : [];
+
+const resolvePreviewNodeAtPath = (
   doc: DocumentValue,
   rootName: string,
   path: Path
-): Descendant | null {
-  let list: readonly Descendant[] =
-    rootName !== 'main'
-      ? doc.roots && Object.hasOwn(doc.roots, rootName)
-        ? doc.roots[rootName]
-        : []
-      : doc.children;
-  let cur: Descendant | undefined;
-  for (let i = 0; i < path.length; i += 1) {
-    cur = list[path[i]];
-    if (!cur) return null;
-    if (i < path.length - 1) {
-      if (!isElementNode(cur)) return null;
-      list = cur.children;
-    }
-  }
-  return cur ?? null;
-}
+): Descendant | null =>
+  getNodeAtDoc(doc, path, rootName === 'main' ? undefined : rootName);
 
 function collectPreviewChildRoots(
   nodes: readonly Descendant[],
@@ -224,8 +202,9 @@ export function EditorPreview<T = unknown>({
     if (!hostEl) return undefined;
     const onCopy = (rawEv: Event) => {
       const ev = rawEv as ClipboardEvent;
+      const { clipboardData } = ev;
       if (
-        !ev.clipboardData ||
+        !clipboardData ||
         (ev.target as Element | null)?.closest?.(
           'input, textarea, select, [contenteditable="true"]'
         )
@@ -279,6 +258,28 @@ export function EditorPreview<T = unknown>({
         }
       }
 
+      const writePreviewCopy = (
+        content: readonly Descendant[],
+        stripPlain: boolean
+      ) => {
+        const roots = collectPreviewChildRoots(content, doc);
+        const payload = roots ? { content, roots } : { content };
+        writeDataTransferFragment(ed, clipboardData, {
+          content,
+          toJSON: () => payload,
+        });
+        for (const mime of stripPlain
+          ? (['text/html', 'text/plain'] as const)
+          : (['text/html'] as const)) {
+          const val = clipboardData.getData(mime);
+          if (val.includes('\uFEFF')) {
+            clipboardData.setData(mime, val.replace(/\uFEFF/g, ''));
+          }
+        }
+        // native-override: write sanitized editor fragment without zero-width markers instead of raw preview DOM HTML
+        ev.preventDefault();
+      };
+
       if (directVoidEl) {
         const voidPath = parsePreviewPathAttr(
           directVoidEl.getAttribute('data-editor-path')
@@ -289,19 +290,7 @@ export function EditorPreview<T = unknown>({
           ? resolvePreviewNodeAtPath(doc, voidRoot, voidPath)
           : null;
         if (voidNode) {
-          const content = [voidNode];
-          const roots = collectPreviewChildRoots(content, doc);
-          const payload = roots ? { content, roots } : { content };
-          writeDataTransferFragment(ed, ev.clipboardData, {
-            content,
-            toJSON: () => payload,
-          });
-          const html = ev.clipboardData.getData('text/html');
-          if (html.includes('\uFEFF')) {
-            ev.clipboardData.setData('text/html', html.replace(/\uFEFF/g, ''));
-          }
-          // native-override: write structured editor fragment for copied void element instead of raw browser HTML
-          ev.preventDefault();
+          writePreviewCopy([voidNode], false);
           return;
         }
       }
@@ -361,34 +350,13 @@ export function EditorPreview<T = unknown>({
         return;
       }
 
-      const rootNodes =
-        startResolved.rootName !== 'main'
-          ? doc.roots && Object.hasOwn(doc.roots, startResolved.rootName)
-            ? doc.roots[startResolved.rootName]
-            : []
-          : doc.children;
       const content = slicePreviewNodesByRange(
-        rootNodes,
+        getDocRootChildren(doc, startResolved.rootName),
         startResolved.point,
         endResolved.point
       );
       if (content.length === 0) return;
-      const roots = collectPreviewChildRoots(content, doc);
-      const payload = roots ? { content, roots } : { content };
-      writeDataTransferFragment(ed, ev.clipboardData, {
-        content,
-        toJSON: () => payload,
-      });
-      const html = ev.clipboardData.getData('text/html');
-      if (html.includes('\uFEFF')) {
-        ev.clipboardData.setData('text/html', html.replace(/\uFEFF/g, ''));
-      }
-      const plain = ev.clipboardData.getData('text/plain');
-      if (plain.includes('\uFEFF')) {
-        ev.clipboardData.setData('text/plain', plain.replace(/\uFEFF/g, ''));
-      }
-      // native-override: write sanitized editor fragment without zero-width markers instead of raw preview DOM HTML
-      ev.preventDefault();
+      writePreviewCopy(content, true);
     };
     hostEl.addEventListener('copy', onCopy);
     return () => {

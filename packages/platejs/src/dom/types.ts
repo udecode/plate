@@ -47,6 +47,12 @@ export interface DOMSpec {
     text: TextNode,
     path: Path
   ) => DOMLeafSpecHint;
+  readonly renderDecoratedLeaf?: (
+    doc: Document,
+    text: string,
+    spans: ReadonlyArray<import('../core').LeafDecorationSpan>,
+    ids: Set<string>
+  ) => DocumentFragment;
 }
 
 /** Descriptor for a mounted widget portal container and optional content host. */
@@ -58,19 +64,83 @@ export interface WidgetHoleInfo {
 }
 
 /** Lifecycle callbacks connecting the DOM reconciler to custom framework widget portals. */
+export interface WidgetHoleTracker {
+  readonly activeHoles: Map<NodeKey, WidgetHoleInfo>;
+  readonly clearHoles: () => boolean;
+  readonly emitHolesSynced: (force?: boolean) => void;
+  readonly removeHolesInSubtree: (
+    rootEl: HTMLElement,
+    preservePortals?: boolean
+  ) => boolean;
+  readonly syncHolesInSubtree: (
+    rootEl: HTMLElement,
+    modelNode: Descendant,
+    resolveKey: (n: Descendant) => NodeKey
+  ) => boolean;
+}
+
+/** Framework integration callbacks invoked by the DOM reconciler when mounting or updating widget holes. */
 export interface WidgetHoleHooks {
+  readonly adoptElement?: (ctx: {
+    readonly el: EditorDomElement;
+    readonly node: ElementNode;
+    readonly path: Path;
+    readonly resolveKey?: (node: Descendant) => NodeKey;
+    readonly widget: boolean;
+  }) => void;
+  readonly applyStaticContent?: (portal: HTMLElement, html: string) => void;
+  readonly createHoleTracker?: (ctx: {
+    readonly getSchema: () => import('../core').CompiledSchema | undefined;
+    readonly hooks: WidgetHoleHooks;
+    readonly isReadOnly: () => boolean;
+  }) => WidgetHoleTracker;
+  readonly ensureVoidSpacer?: (
+    isInline: boolean,
+    readOnly: boolean,
+    widgetEl: HTMLElement,
+    portalEl: HTMLElement,
+    existing: HTMLElement | null,
+    modelNode: ElementNode,
+    resolveKey: (node: Descendant) => NodeKey
+  ) => HTMLElement | null;
+  readonly externalTextLabels?: Readonly<Record<string, string>>;
   readonly hasWidgetComponent?: (element: ElementNode) => boolean;
   readonly hasWidgets?: () => boolean;
   readonly isCleanTextOnlyWidget?: (element: ElementNode) => boolean;
+  readonly isFrameworkNode?: (node: Node) => boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly onHoleAdded?: (hole: WidgetHoleInfo) => void;
   readonly onHoleRemoved?: (key: NodeKey) => void;
   readonly onHoleUpdated?: (hole: WidgetHoleInfo) => void;
   readonly onSyncHoles?: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => void;
+  readonly openSliceCursor?: (
+    target: HTMLElement,
+    detach: (child: ChildNode) => void
+  ) =>
+    | {
+        readonly finish: () => void;
+        readonly place: (child: Node) => void;
+        readonly take: (key: NodeKey) => EditorDomElement | undefined;
+      }
+    | undefined;
   readonly renderWidgetStatic?: (
     element: ElementNode,
     childrenHtml: string
   ) => string | undefined;
+  readonly stripHostChildren?: (
+    widgetEl: HTMLElement,
+    portalEl: HTMLElement
+  ) => void;
+  readonly stripPortalText?: (
+    portalEl: HTMLElement,
+    contentDOM: HTMLElement | null
+  ) => void;
+  readonly syncContentReadOnly?: (
+    editable: HTMLElement,
+    ro: boolean,
+    activeHoles?: ReadonlyMap<NodeKey, WidgetHoleInfo>,
+    initialMount?: boolean
+  ) => void;
   readonly widgetTypes?: () => ReadonlySet<string> | undefined;
 }
 
@@ -105,6 +175,7 @@ export interface HighlightRange {
   readonly focus: Point;
   readonly name: string;
   readonly priority?: number;
+  readonly type?: 'grammar-error' | 'highlight' | 'spelling-error';
 }
 
 /** Highlight hit-test match pairing a highlight name with its browser range. */
@@ -219,6 +290,7 @@ export interface MountedBlockSlotView {
     resolveKey?: (node: Descendant) => NodeKey
   ) => void;
   readonly unpinBlock?: (index: number, reason: SlotPinReason) => void;
+  readonly runUpdate?: <T>(fn: () => T) => T;
   readonly updateBlockHeight?: (index: number, node: Descendant) => void;
 }
 
@@ -239,7 +311,7 @@ export interface MountInspection {
 
 /** Configuration options for mounting an editor instance into a DOM container. */
 export interface MountOptions {
-  readonly nestedRoots?: typeof import('./input/roots').attachCrossRootController;
+  readonly nestedRoots?: typeof import('./roots/coordinator').attachCrossRootController;
   readonly stages?: ReadonlyArray<import('./stages').InputStage>;
   readonly toroidal?: typeof import('./toroidal').createToroidalSlotView;
   readonly highlights?: typeof import('./highlights').createHighlightDecorationDriver;
@@ -248,11 +320,21 @@ export interface MountOptions {
   >['peerViews'];
   readonly dragRuntime?: typeof import('./drag-runtime').attachDragRuntime;
   readonly adopt?: boolean;
+  readonly runtimeDecoratorOps?: {
+    readonly createNodeSync: typeof import('./mount-decorators').createRuntimeNodeDecoratorSync;
+    readonly createTextLeaf: typeof import('./mount-decorators').createRuntimeDecorateTextLeaf;
+    readonly observe: typeof import('./mount-decorators').observeRuntimeDecorators;
+    readonly renderLeaf: typeof import('./mount-decorators').renderDecoratedLeaf;
+  };
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
   readonly className?: string;
   readonly decorations?: (editor: Editor) => readonly HighlightRange[];
   readonly domSpec?: DOMSpec;
+  /** Optional library-drawn cursor layer factory (`drawCursor()` from `platejs/dom`). */
+  readonly drawCursor?: typeof import('./drawcursor').attachDrawCursorLayer;
+  /** Options forwarded to the optional library-drawn cursor layer. */
+  readonly drawCursorOptions?: import('./drawcursor').DrawCursorOptions;
   readonly foreignSurfaces?: ForeignSurfaceRegistry;
   /** Attaches an inspector and releases it on destroy. */
   readonly inspect?: (view: MountInspection) => () => void;
@@ -268,6 +350,8 @@ export interface MountOptions {
     readonly event: MouseEvent;
   }) => void;
   readonly placeholder?: string;
+  /** Restrict input in this host while leaving programmatic writes to its source model available. */
+  readonly localReadOnly?: boolean;
   readonly readOnly?: boolean;
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;

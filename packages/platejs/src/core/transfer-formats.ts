@@ -1,10 +1,11 @@
 import type { Editor } from './editor-types';
 import { isObj } from './plugin-utils';
 import {
-  getPluginLineage,
-  type CompiledPluginEntry,
   type CompiledKit,
+  type CompiledPluginEntry,
+  getPluginLineage,
 } from './plugins';
+import { decodeHtmlEntities, words } from './render-values';
 import type { ContentSlice } from './tree-api';
 
 // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard MIME wire format compatibility; expires 2027-03-15; approved zbeyens
@@ -12,25 +13,18 @@ export const CLIPBOARD_SLICE_MIME = 'application/x-plate-slice';
 // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard MIME wire format compatibility; expires 2027-03-15; approved zbeyens
 export const CLIPBOARD_FRAGMENT_MIME = 'application/x-plate-fragment';
 
-export function readFragmentData(get: (mime: string) => string) {
-  return (
-    get(CLIPBOARD_SLICE_MIME) ||
-    get(CLIPBOARD_FRAGMENT_MIME) ||
-    get('application/x-editor-fragment')
-  );
-}
+export const readFragmentData = (get: (mime: string) => string) =>
+  get(CLIPBOARD_SLICE_MIME) ||
+  get(CLIPBOARD_FRAGMENT_MIME) ||
+  get('application/x-editor-fragment');
 
 export function embeddedFragment(html: string) {
-  const match =
+  const m =
     /data-(?:plate-slice|plate-fragment|editor-fragment)=(?:"([^"]*)"|'([^']*)')/i.exec(
       html
     );
-  return (match?.[1] ?? match?.[2])
-    ?.replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&amp;', '&');
+  const raw = m?.[1] ?? m?.[2];
+  return raw === undefined ? undefined : decodeHtmlEntities(raw);
 }
 
 export function parseFragment<T>(
@@ -48,42 +42,44 @@ export function parseFragment<T>(
   const direct = parse(raw);
   if (direct || typeof globalThis.atob !== 'function') return direct;
   try {
-    const binary = globalThis.atob(raw);
+    const bin = globalThis.atob(raw);
     const bytes =
       utf8 && typeof globalThis.TextDecoder === 'function'
         ? new globalThis.TextDecoder().decode(
-            Uint8Array.from(binary, (c) => c.charCodeAt(0))
+            Uint8Array.from(bin, (c) => c.charCodeAt(0))
           )
-        : binary;
+        : bin;
     return parse(bytes) ?? parse(decodeURIComponent(bytes));
   } catch {
     return null;
   }
 }
 
-export function encodeEditorFragment(payload: unknown): string {
-  const encoded = encodeURIComponent(JSON.stringify(payload));
-  return typeof globalThis.btoa === 'function' ? globalThis.btoa(encoded) : '';
-}
+export const encodeEditorFragment = (payload: unknown): string =>
+  typeof globalThis.btoa === 'function'
+    ? globalThis.btoa(encodeURIComponent(JSON.stringify(payload)))
+    : '';
 
-export const editorHtmlTransfers = new WeakMap<
-  Editor,
-  {
-    parse: (html: string) => ReadonlyArray<import('./types').Descendant>;
-    serialize: (nodes: ReadonlyArray<import('./types').Descendant>) => string;
-    decode: (
-      data: string,
-      snapshot: {
-        getData: (type: string) => string;
-        types: readonly string[];
-        files?: unknown;
-      }
-    ) => ContentSlice | null | undefined;
-    encode: (
-      nodes: ReadonlyArray<import('./types').Descendant>
-    ) => string | null | undefined;
-  }
->();
+export const editorHtmlTransfers =
+  /*#__PURE__*/
+  new WeakMap<
+    Editor,
+    {
+      decode: (
+        data: string,
+        snapshot: {
+          files?: unknown;
+          getData: (type: string) => string;
+          types: readonly string[];
+        }
+      ) => ContentSlice | null | undefined;
+      encode: (
+        nodes: ReadonlyArray<import('./types').Descendant>
+      ) => string | null | undefined;
+      parse: (html: string) => ReadonlyArray<import('./types').Descendant>;
+      serialize: (nodes: ReadonlyArray<import('./types').Descendant>) => string;
+    }
+  >();
 
 /** Look up installed plugin targets and their node types when converting clipboard data. */
 export interface PluginFormatRegistry {
@@ -112,9 +108,9 @@ export interface PluginDataTransferFormatDeclaration<TState = unknown> {
         message: string;
       }) => void;
       snapshot: {
+        files: unknown;
         getData: (type: string) => string;
         types: readonly string[];
-        files: unknown;
       };
     }
   ) => ContentSlice | null;
@@ -127,27 +123,26 @@ export interface PluginDataTransferFormatDeclaration<TState = unknown> {
 }
 
 interface Registration {
-  readonly owner: CompiledPluginEntry;
   readonly format: PluginDataTransferFormatDeclaration;
+  readonly owner: CompiledPluginEntry;
   readonly priority: number;
 }
 
-const allowed = new Set([
-  'accept',
-  'decode',
-  'encode',
-  'mimeType',
-  'priority',
-  'scope',
-]);
+const allowed =
+  /*#__PURE__*/
+  words('accept decode encode mimeType priority scope');
+
 export function compileTransferFormats(
   rows: ReadonlyArray<{
-    owner: CompiledPluginEntry;
     formats: readonly PluginDataTransferFormatDeclaration[];
+    owner: CompiledPluginEntry;
   }>
 ) {
   const entries: Registration[] = [];
-  for (const { owner, formats } of rows) {
+  const bad = (msg: string): never => {
+    throw new TypeError(msg);
+  };
+  for (const { formats, owner } of rows) {
     const label = `Plate format owner "${owner.key}"`;
     const declared = new Set<string>();
     for (const format of formats) {
@@ -156,43 +151,39 @@ export function compileTransferFormats(
         typeof mimeType !== 'string' ||
         !/^[^\s/]+\/[^\s/]+$/.test(mimeType)
       ) {
-        throw new TypeError(`${label} must use a MIME type.`);
+        bad(`${label} must use a MIME type.`);
       }
       if (declared.has(mimeType)) {
-        throw new TypeError(
+        bad(
           `${label} must declare "${mimeType}" once with decode and encode in the same object.`
         );
       }
       declared.add(mimeType);
       const id = `Plate format "${owner.key}/${mimeType}"`;
       for (const field of Object.keys(format)) {
-        if (!allowed.has(field)) {
-          throw new TypeError(`${id} has unknown field "${field}".`);
-        }
+        if (!allowed.has(field)) bad(`${id} has unknown field "${field}".`);
       }
       for (const field of ['accept', 'decode', 'encode'] as const) {
         if (
           format[field] !== undefined &&
           typeof format[field] !== 'function'
         ) {
-          throw new TypeError(`${id} field "${field}" must be a function.`);
+          bad(`${id} field "${field}" must be a function.`);
         }
       }
       if (!format.decode && !format.encode) {
-        throw new TypeError(`${id} must define decode or encode.`);
+        bad(`${id} must define decode or encode.`);
       }
-      if (!Number.isFinite(priority)) {
-        throw new TypeError(`${id} priority must be finite.`);
-      }
+      if (!Number.isFinite(priority)) bad(`${id} priority must be finite.`);
       if (scope !== undefined && scope !== 'document') {
-        throw new TypeError(`${label} has unknown scope "${String(scope)}".`);
+        bad(`${label} has unknown scope "${String(scope)}".`);
       }
       if (!scope && !owner.handle.spec.schema && !owner.handle.spec.node) {
-        throw new TypeError(
+        bad(
           `${label} must declare an element or property schema binding, or use document scope.`
         );
       }
-      entries.push({ owner, format, priority });
+      entries.push({ format, owner, priority });
     }
   }
   entries.sort(
@@ -203,17 +194,17 @@ export function compileTransferFormats(
   );
   const claims = new Map<string, Registration>();
   for (const entry of entries) {
-    for (const direction of ['decode', 'encode'] as const) {
-      if (!entry.format[direction]) continue;
+    for (const dir of ['decode', 'encode'] as const) {
+      if (!entry.format[dir]) continue;
       const mime = entry.format.mimeType;
-      const key = [entry.priority, direction, mime].join(':');
+      const key = `${entry.priority}:${dir}:${mime}`;
       const prev = claims.get(key);
       if (
         prev &&
         (entry.format.scope === 'document' || prev.format.scope === 'document')
       ) {
-        throw new TypeError(
-          `Plate formats "${prev.owner.key}/${mime}" and "${entry.owner.key}/${mime}" have equal priority and competing ${direction} claims.`
+        bad(
+          `Plate formats "${prev.owner.key}/${mime}" and "${entry.owner.key}/${mime}" have equal priority and competing ${dir} claims.`
         );
       }
       claims.set(key, entry);
@@ -229,26 +220,15 @@ export function snapshotTransferFormats(
   const { kit } = editor;
   const get = (target: unknown) => {
     if (typeof target === 'string') return kit.pluginsByKey.get(target);
-    if (
-      !isObj(target) ||
-      !('key' in target) ||
-      typeof target.key !== 'string'
-    ) {
-      return undefined;
-    }
+    if (!isObj(target) || typeof target.key !== 'string') return undefined;
     const entry = kit.pluginsByKey.get(target.key);
     const handle = 'handle' in target ? target.handle : target;
-    if (
-      entry &&
+    return entry &&
       isObj(handle) &&
       'spec' in handle &&
-      getPluginLineage(
-        handle as Record<string, unknown> & typeof entry.handle
-      ) === getPluginLineage(entry.handle)
-    ) {
-      return entry;
-    }
-    return undefined;
+      getPluginLineage(handle as any) === getPluginLineage(entry.handle)
+      ? entry
+      : undefined;
   };
   const registry = {
     get,
@@ -256,19 +236,18 @@ export function snapshotTransferFormats(
     type: (target: unknown) => get(target)?.elementType,
   };
   return entries.map(({ format, owner }) => ({
-    format,
     context: {
       editor,
-      registry,
-      schema: kit.schema,
       mimeType: format.mimeType,
       pluginState: editor.plugin(owner.handle).store.get(),
+      registry,
+      schema: kit.schema,
     },
+    format,
   }));
 }
 
-export function reportTransferError(error: unknown) {
-  if (typeof reportError === 'function') {
-    reportError(error);
-  } else console.error(error);
-}
+export const reportTransferError = (error: unknown) => {
+  if (typeof reportError === 'function') reportError(error);
+  else console.error(error);
+};

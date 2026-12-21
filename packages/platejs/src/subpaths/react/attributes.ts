@@ -1,9 +1,9 @@
 import {
+  createElement,
   type ReactNode,
   useContext,
-  useState,
   useMemo,
-  createElement,
+  useState,
 } from 'react';
 
 import type { NodeKey, Path, Range } from '../../core';
@@ -31,41 +31,24 @@ export type NavigationAppliedSnapshot = {
   readonly prevStyles: Array<readonly [string, string]>;
 };
 
-export const NAV_RESERVED_ATTRS = new Set([
-  'data-editor-decoration',
-  'data-editor-inactive-selection',
-  'data-editor-inactive-selection-caret',
-  'data-editor-inline',
-  'data-editor-leaf',
-  'data-editor-length',
-  'data-editor-node',
-  'data-editor-node-key',
-  'data-editor-placeholder',
-  'data-editor-spacer',
-  'data-editor-string',
-  'data-editor-view-selection',
-  'data-editor-void',
-  'data-editor-zero-width',
-]);
+export const NAV_RESERVED_ATTRS =
+  /*#__PURE__*/
+  new Set(
+    'decoration inactive-selection inactive-selection-caret inline leaf length node node-key placeholder spacer string view-selection void zero-width'
+      .split(' ')
+      .map((s) => `data-editor-${s}`)
+  );
 
 export function restoreViewAttributes(snapshots: NavigationAppliedSnapshot[]) {
-  for (const snap of snapshots) {
-    for (const cls of snap.addedClasses) {
-      snap.el.classList.remove(cls);
+  for (const { addedClasses, el, prevAttrs, prevStyles } of snapshots) {
+    for (const cls of addedClasses) el.classList.remove(cls);
+    for (const [k, v] of prevAttrs) {
+      if (v === null) el.removeAttribute(k);
+      else el.setAttribute(k, v);
     }
-    for (const [attrName, prevVal] of snap.prevAttrs) {
-      if (prevVal === null) {
-        snap.el.removeAttribute(attrName);
-      } else {
-        snap.el.setAttribute(attrName, prevVal);
-      }
-    }
-    for (const [prop, prevVal] of snap.prevStyles) {
-      if (prevVal) {
-        snap.el.style.setProperty(prop, prevVal);
-      } else {
-        snap.el.style.removeProperty(prop);
-      }
+    for (const [p, v] of prevStyles) {
+      if (v) el.style.setProperty(p, v);
+      else el.style.removeProperty(p);
     }
   }
 }
@@ -80,65 +63,58 @@ export function applyViewAttributes(
   const prevAttrs: Array<readonly [string, string | null]> = [];
   const prevStyles: Array<readonly [string, string]> = [];
   const addedClasses: string[] = [];
-
-  const setTrackedAttr = (name: string, val: string) => {
-    prevAttrs.push([name, el.getAttribute(name)]);
-    el.setAttribute(name, val);
+  const setA = (k: string, v: string) => {
+    prevAttrs.push([k, el.getAttribute(k)]);
+    el.setAttribute(k, v);
   };
-  const setTrackedStyle = (prop: string, val: string) => {
-    const cssProp = prop.startsWith('--')
-      ? prop
-      : prop.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
-    prevStyles.push([cssProp, el.style.getPropertyValue(cssProp)]);
-    el.style.setProperty(cssProp, val);
+  const setS = (p: string, v: string) => {
+    const css = p.startsWith('--')
+      ? p
+      : p.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+    prevStyles.push([css, el.style.getPropertyValue(css)]);
+    el.style.setProperty(css, v);
   };
 
-  if (extraAttrs) {
-    for (const [name, raw] of Object.entries(extraAttrs)) {
-      if (raw === undefined || NAV_RESERVED_ATTRS.has(name)) continue;
-      if (name === 'className' && typeof raw === 'string') {
-        for (const token of raw.split(/\s+/)) {
-          if (token && !el.classList.contains(token)) {
-            el.classList.add(token);
-            addedClasses.push(token);
-          }
+  for (const [k, raw] of Object.entries(extraAttrs ?? {})) {
+    if (raw === undefined || NAV_RESERVED_ATTRS.has(k)) continue;
+    if (k === 'className' && typeof raw === 'string') {
+      for (const t of raw.split(/\s+/)) {
+        if (t && !el.classList.contains(t)) {
+          el.classList.add(t);
+          addedClasses.push(t);
         }
-        continue;
       }
-      if (name === 'style' && isObj(raw) && !Array.isArray(raw)) {
-        for (const [sKey, sVal] of Object.entries(raw)) {
-          if (sVal === undefined || sVal === null) continue;
-          const formatted =
-            typeof sVal === 'number' && !UNITLESS_CSS.has(sKey)
-              ? `${sVal}px`
-              : typeof sVal === 'string' ||
-                  typeof sVal === 'number' ||
-                  typeof sVal === 'boolean'
-                ? String(sVal)
-                : '';
-          setTrackedStyle(sKey, formatted);
+    } else if (k === 'style' && isObj(raw) && !Array.isArray(raw)) {
+      for (const [sk, sv] of Object.entries(raw)) {
+        if (sv != null) {
+          setS(
+            sk,
+            typeof sv === 'number' && !UNITLESS_CSS.has(sk)
+              ? `${sv}px`
+              : typeof sv === 'string'
+                ? sv
+                : typeof sv === 'number' || typeof sv === 'boolean'
+                  ? String(sv)
+                  : ''
+          );
         }
-        continue;
       }
-      if (
-        (name.startsWith('aria-') || name.startsWith('data-')) &&
-        (typeof raw === 'string' ||
-          typeof raw === 'number' ||
-          typeof raw === 'boolean')
-      ) {
-        setTrackedAttr(name, String(raw));
-      }
+    } else if (
+      /^(aria|data)-/.test(k) &&
+      (typeof raw === 'string' ||
+        typeof raw === 'number' ||
+        typeof raw === 'boolean')
+    ) {
+      setA(k, String(raw));
     }
   }
 
   if (pulse !== undefined) {
-    setTrackedAttr('data-nav-target', 'true');
-    setTrackedAttr('data-nav-pulse', String(pulse));
-    setTrackedAttr('data-nav-cycle', String(pulse % 2));
-    if (kind === 'range') {
-      setTrackedAttr('data-nav-target-kind', 'range');
-    }
-    setTrackedStyle('--editor-nav-feedback-duration', `${duration}ms`);
+    setA('data-nav-target', 'true');
+    setA('data-nav-pulse', String(pulse));
+    setA('data-nav-cycle', String(pulse % 2));
+    if (kind === 'range') setA('data-nav-target-kind', 'range');
+    setS('--editor-nav-feedback-duration', `${duration}ms`);
   }
 
   return { addedClasses, el, prevAttrs, prevStyles };
@@ -146,7 +122,7 @@ export function applyViewAttributes(
 
 export type ViewAttributeHook = (ctx: {
   view: Editor;
-}) => ReadonlyArray<{ key: NodeKey; attributes: Record<string, unknown> }>;
+}) => ReadonlyArray<{ attributes: Record<string, unknown>; key: NodeKey }>;
 
 function ViewAttributeSource({
   editor,
@@ -173,15 +149,15 @@ function ViewAttributeSource({
 }
 
 export function ViewAttributeLayer({
+  children,
+  disabled,
   editor,
   hook,
-  disabled,
-  children,
 }: {
+  children?: ReactNode;
+  disabled: boolean;
   editor: Editor;
   hook: ViewAttributeHook;
-  disabled: boolean;
-  children?: ReactNode;
 }) {
   const parent = useContext(ViewAttributesContext);
   const [entries, set] = useState<ReturnType<ViewAttributeHook>>([]);
@@ -193,16 +169,16 @@ export function ViewAttributeLayer({
     [disabled, editor, hook]
   );
   const map = useMemo(() => {
-    const values = new Map(parent);
+    const m = new Map(parent);
     if (!disabled) {
-      for (const { key, attributes } of entries) values.set(key, attributes);
+      for (const { attributes, key } of entries) m.set(key, attributes);
     }
-    return values;
+    return m;
   }, [parent, entries, disabled]);
   useIsomorphicLayoutEffect(() => {
     if (disabled) return undefined;
     const applied: NavigationAppliedSnapshot[] = [];
-    for (const { key, attributes } of entries) {
+    for (const { attributes, key } of entries) {
       const node = editor.api.dom.resolveDOMNode(key);
       if (
         node instanceof HTMLElement &&

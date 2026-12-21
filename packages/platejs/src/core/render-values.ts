@@ -8,6 +8,18 @@ export const hasAsciiControl = (raw: string, includeC1 = false): boolean => {
   return false;
 };
 
+const UNSAFE_CSS_VALUE_RE =
+  /(?:[;{}\\]|\/\*|\*\/|!\s*important\b|(?:^|[^a-zA-Z0-9_-])(?:url|-webkit-image-set|image-set|image|src|cross-fade|attr|var|expression)\s*\(|javascript\s*:|vbscript\s*:|@import|behavior\s*:|-moz-binding)/i;
+
+/** Returns true when a CSS value contains script, URL, or injection tokens. */
+export function isUnsafeCssValue(raw: string): boolean {
+  return (
+    typeof raw !== 'string' ||
+    hasAsciiControl(raw) ||
+    UNSAFE_CSS_VALUE_RE.test(raw)
+  );
+}
+
 export const urlHead = (s: string): string => {
   const idx = s.search(/[/?#]/);
   return idx === -1 ? s : s.slice(0, idx);
@@ -146,4 +158,30 @@ export function escapeHtmlText(value: string): string {
 /** Escapes special characters for safe double-quoted HTML attribute values. */
 export function escapeHtmlAttr(value: string): string {
   return escapeBy(value, HTML_ATTR_ESCAPE_RE, HTML_ATTR_ESCAPE_G);
+}
+
+const GRAPHEME_SEGMENTER: Intl.Segmenter | null =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+
+/** Returns UTF-16 length of the grapheme cluster adjacent to `offset` in `forward` direction. */
+export function graphemeStep(
+  text: string,
+  offset: number,
+  forward: boolean
+): number {
+  if (forward ? offset >= text.length : offset <= 0) return 0;
+  const seg = GRAPHEME_SEGMENTER?.segment(
+    forward ? text.slice(offset) : text.slice(0, offset)
+  ).containing(forward ? 0 : offset - 1);
+  if (seg) {
+    return Math.min(
+      forward ? text.length - offset : offset,
+      seg.segment.length
+    );
+  }
+  return (text.codePointAt(forward ? offset : offset - 2) ?? 0) > 0xff_ff
+    ? 2
+    : 1;
 }

@@ -158,15 +158,25 @@ export const platejsEntrypointDag = {
       })
     ),
     comments: headless(
-      directory('features/comments', ['core', 'history', 'lens'], [], {
-        runtimeProof: 'plate-plugin',
-      })
+      directory(
+        'features/comments',
+        ['core', 'history', 'interchange', 'lens'],
+        [],
+        {
+          runtimeProof: 'plate-plugin',
+        }
+      )
     ),
     'comments/react': client(
-      directory('subpaths/comments/react', ['comments', 'core', 'react'], [], {
-        peerDependencies: ['react'],
-        runtimeProof: 'plate-plugin-client',
-      })
+      directory(
+        'subpaths/comments/react',
+        ['comments', 'core', 'interchange', 'react'],
+        [],
+        {
+          peerDependencies: ['react'],
+          runtimeProof: 'plate-plugin-client',
+        }
+      )
     ),
     compiler: headless(directory('compiler', ['core'], [])),
     context: headless(privateDirectory('subpaths/context', ['core'], [])),
@@ -380,7 +390,7 @@ export const platejsEntrypointDag = {
     markdown: headless(directory('subpaths/markdown', ['markdown-core'], [])),
     'markdown-core': headless(
       privateDirectory('markdown', ['authored', 'core', 'interchange'], [], {
-        peerDependencies: ['remark-parse', 'remark-stringify', 'unified'],
+        peerDependencies: ['remark-parse', 'remark-stringify'],
       })
     ),
     'markdown/react': client(

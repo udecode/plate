@@ -1,4 +1,4 @@
-import { type ElementNode, HtmlPlugin } from 'platejs';
+import { HtmlPlugin } from 'platejs';
 import { history } from 'platejs/history';
 import {
   registryWidgetAdapter,
@@ -10,17 +10,16 @@ import {
   type RenderElementProps,
   type RenderVoidProps,
 } from 'platejs/react';
-import type React from 'react';
 import { useMemo } from 'react';
 
 import { cn } from '@/utils/cn';
 
 import type {
-  CustomElement,
+  LinkElement,
   ImageElement as ImageElementType,
 } from './custom-types.d';
 import { html } from './paste-html-import';
-import { RichTextBlock } from './rich-text-dom';
+import { richTextBlock } from './rich-text-dom';
 
 const PasteHtmlExample = () => {
   const editor = useCreateEditor({
@@ -61,20 +60,27 @@ const PasteHtmlExample = () => {
         placeholder="Paste in some HTML..."
         stages={[
           registryWidgetAdapter({
-            renderElement: Element,
-            renderVoid: ({ element, slots }) => {
-              switch (element.type) {
-                case 'image': {
-                  return <ImageElement element={element} slots={slots} />;
-                }
-                default: {
-                  return null;
-                }
-              }
-            },
+            components: { image: ImageElement, link: SafeLink },
           }),
         ]}
         domSpec={{
+          element: (element) => {
+            switch (element.type) {
+              case 'code-block': {
+                return { tag: 'pre', wrappers: [{ tag: 'code' }] };
+              }
+              case 'image':
+              case 'link':
+              case 'table':
+              case 'table-cell':
+              case 'table-row': {
+                return null;
+              }
+              default: {
+                return richTextBlock(element);
+              }
+            }
+          },
           leaf: (marks) => {
             const tags: string[] = [];
             if (marks.strikethrough) tags.push('del');
@@ -94,69 +100,13 @@ const PasteHtmlExample = () => {
   );
 };
 
-const Element = (props: RenderElementProps<CustomElement>) => {
-  const { attributes, children, element } = props;
-  switch (element.type) {
-    case 'code-block': {
-      return (
-        <pre>
-          <code {...attributes}>{children}</code>
-        </pre>
-      );
-    }
-    case 'table': {
-      return (
-        <table>
-          <tbody {...attributes}>{children}</tbody>
-        </table>
-      );
-    }
-    case 'table-cell': {
-      return <td {...attributes}>{children}</td>;
-    }
-    case 'table-row': {
-      return <tr {...attributes}>{children}</tr>;
-    }
-    case 'link': {
-      return (
-        <SafeLink attributes={attributes} href={element.url}>
-          {children}
-        </SafeLink>
-      );
-    }
-    default: {
-      return <RichTextBlock {...props} />;
-    }
-  }
-};
-
-Element.domSpec = ({ element }: { element: ElementNode }) => {
-  switch (element.type) {
-    case 'code-block':
-    case 'image':
-    case 'link':
-    case 'table':
-    case 'table-cell':
-    case 'table-row': {
-      return null;
-    }
-    default: {
-      return RichTextBlock.domSpec({ element });
-    }
-  }
-};
-
 const allowedSchemes = new Set(['http:', 'https:', 'mailto:', 'tel:']);
 
 const SafeLink = ({
   children,
-  href,
+  element: { url: href },
   attributes,
-}: {
-  attributes: Record<string, unknown>;
-  children: React.ReactNode;
-  href: string;
-}) => {
+}: RenderElementProps<LinkElement>) => {
   const safeHref = useMemo(() => {
     let parsedUrl: URL | null = null;
     try {
@@ -177,20 +127,25 @@ const SafeLink = ({
   );
 };
 
-const ImageElement = ({ element }: RenderVoidProps<ImageElementType>) => {
+const ImageElement = ({
+  attributes,
+  element,
+}: RenderVoidProps<ImageElementType>) => {
   const focused = useEditorFocused();
   const selected = useElementSelected();
 
   return (
-    // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] This example renders the raw pasted image URL as editor content, which is the behavior under demonstration.
-    <img
-      alt=""
-      className={cn(
-        'editor-paste-html-image',
-        selected && focused && 'is-selected'
-      )}
-      src={element.url}
-    />
+    <div {...attributes}>
+      {/* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] This example renders the raw pasted image URL as editor content, which is the behavior under demonstration. */}
+      <img
+        alt=""
+        className={cn(
+          'editor-paste-html-image',
+          selected && focused && 'is-selected'
+        )}
+        src={element.url}
+      />
+    </div>
   );
 };
 
