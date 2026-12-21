@@ -261,10 +261,10 @@ export const steps = [
     cores: 3,
     reads: ['packages/platejs/dist', 'packages/cli/dist'],
     private: true,
-    run: `sh -c '(node tooling/scripts/ensure-platejs-dist.mjs --cli) & p1=$!; (cd api && pnpm run check:pro-catalog && pnpm run check:business && if [ -x ../node_modules/.bin/tsc ]; then ../node_modules/.bin/tsc --noEmit; else pnpm typecheck; fi) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && cd api && pnpm test'`,
-    fix: 'Fix api/ or business/ catalog, typecheck, or test failures and rerun pnpm check private-api',
+    run: `sh -c '(node tooling/scripts/ensure-platejs-dist.mjs --cli) & p1=$!; (cd api && pnpm run check:pro-catalog && pnpm run check:business && if [ -x ../node_modules/.bin/tsc ]; then ../node_modules/.bin/tsc --noEmit; else pnpm typecheck; fi) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && cd api && pnpm run check:pro-registry-types && pnpm test'`,
+    fix: 'Fix api/ or business/ catalog, Pro registry buyer typecheck, typecheck, or test failures and rerun pnpm check private-api',
     invariant:
-      'api/ and business/ pass Pro catalog, business boundary, typecheck, and unit tests.',
+      'api/ and business/ pass Pro catalog, 100% Pro registry buyer type coverage, business boundary, typecheck, and unit tests.',
     affected: touches(
       'api/',
       'business/',
