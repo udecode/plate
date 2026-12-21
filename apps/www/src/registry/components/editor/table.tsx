@@ -200,7 +200,7 @@ const TABLE_LAYOUT_FULL_CLASS =
   'md:-ms-20 md:-me-23 lg:-ms-32 lg:-me-35 [[data-readonly=true]_&]:md:-me-16 [[data-readonly=true]_&]:lg:-me-28';
 
 const TABLE_PASSIVE_SCROLL_FRAME_CLASS =
-  "relative min-w-0 before:pointer-events-none before:absolute before:top-5 before:bottom-7 before:start-0 before:z-30 before:w-8 before:bg-gradient-to-r before:from-background before:via-background/80 before:to-transparent before:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.12)] dark:before:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.4)] rtl:before:bg-gradient-to-l rtl:before:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.12)] before:opacity-0 before:transition-opacity before:duration-150 before:content-[''] data-[table-scroll-start=true]:before:opacity-100 after:pointer-events-none after:absolute after:top-5 after:bottom-7 after:end-0 after:z-30 after:w-8 after:bg-gradient-to-l after:from-background after:via-background/80 after:to-transparent after:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.12)] dark:after:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.4)] rtl:after:bg-gradient-to-r rtl:after:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.12)] after:opacity-0 after:transition-opacity after:duration-150 after:content-[''] data-[table-scroll-end=true]:after:opacity-100";
+  "relative min-w-0 before:pointer-events-none before:absolute before:top-5 before:bottom-7 before:start-0 before:z-30 before:w-8 before:bg-gradient-to-r before:from-background before:via-background/80 before:to-transparent before:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.12)] dark:before:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.4)] rtl:before:bg-gradient-to-l rtl:before:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.12)] before:opacity-0 before:transition-opacity before:duration-150 before:[mask-image:var(--table-scroll-fade-mask,none)] before:content-[''] data-[table-scroll-start=true]:before:opacity-100 print:before:hidden after:pointer-events-none after:absolute after:top-5 after:bottom-7 after:end-0 after:z-30 after:w-8 after:bg-gradient-to-l after:from-background after:via-background/80 after:to-transparent after:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.12)] dark:after:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.4)] rtl:after:bg-gradient-to-r rtl:after:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.12)] after:opacity-0 after:transition-opacity after:duration-150 after:[mask-image:var(--table-scroll-fade-mask,none)] after:content-[''] data-[table-scroll-end=true]:after:opacity-100 print:after:hidden";
 
 const TABLE_PASSIVE_SCROLL_CLASS =
   'w-full max-w-full overflow-x-auto pt-5 pb-7 md:pe-7 [[data-readonly=true]_&]:md:pe-0';
@@ -2706,6 +2706,102 @@ export function TableActiveOverlay() {
   return <ActiveTableOverlay />;
 }
 
+function buildTableScrollFadeMask(
+  frameEl: HTMLElement,
+  wrapperEl: HTMLElement,
+  table: HTMLTableElement
+): string {
+  const sections: HTMLTableSectionElement[] = [];
+
+  if (table.tHead) sections.push(table.tHead);
+  for (const tbody of table.tBodies) sections.push(tbody);
+  if (sections.length === 0) return '';
+
+  let hasGapRow = false;
+
+  for (const section of sections) {
+    for (const node of section.children) {
+      if (
+        node instanceof HTMLTableRowElement &&
+        node.getAttribute('data-editor-page-gap-row') === 'true'
+      ) {
+        hasGapRow = true;
+        break;
+      }
+    }
+    if (hasGapRow) break;
+  }
+
+  if (!hasGapRow) return '';
+
+  const frameRect = frameEl.getBoundingClientRect();
+  const wrapperRect = wrapperEl.getBoundingClientRect();
+  const scaleY =
+    wrapperEl.offsetHeight > 0 && wrapperRect.height > 0
+      ? wrapperRect.height / wrapperEl.offsetHeight
+      : 1;
+  const safeScaleY = scaleY > 0.01 ? scaleY : 1;
+  const beforeTop = Number.parseFloat(
+    getComputedStyle(frameEl, '::before').top
+  );
+  const originTop = Number.isFinite(beforeTop)
+    ? frameRect.top + beforeTop * safeScaleY
+    : wrapperRect.top;
+
+  const slices: Array<{ bottom: number; top: number }> = [];
+  let currentTop: number | null = null;
+  let currentBottom = 0;
+
+  const flush = () => {
+    if (currentTop === null || currentBottom <= currentTop + 0.5) return;
+    slices.push({
+      bottom: Math.round(currentBottom * 100) / 100,
+      top: Math.round(currentTop * 100) / 100,
+    });
+    currentTop = null;
+    currentBottom = 0;
+  };
+
+  for (const section of sections) {
+    for (const node of section.children) {
+      if (!(node instanceof HTMLTableRowElement)) continue;
+      if (node.getAttribute('data-editor-page-gap-row') === 'true') {
+        if (node.getBoundingClientRect().height > 0.5) flush();
+        continue;
+      }
+      const rect = node.getBoundingClientRect();
+
+      if (rect.height <= 0) continue;
+      const top = Math.max(0, (rect.top - originTop) / safeScaleY);
+      const bottom = Math.max(top, (rect.bottom - originTop) / safeScaleY);
+
+      if (currentTop === null) {
+        currentTop = top;
+        currentBottom = bottom;
+      } else {
+        currentTop = Math.min(currentTop, top);
+        currentBottom = Math.max(currentBottom, bottom);
+      }
+    }
+  }
+  flush();
+
+  if (slices.length <= 1) return '';
+
+  const stops: string[] = [];
+
+  for (const slice of slices) {
+    stops.push(
+      `transparent ${slice.top}px`,
+      `#000 ${slice.top}px`,
+      `#000 ${slice.bottom}px`,
+      `transparent ${slice.bottom}px`
+    );
+  }
+
+  return `linear-gradient(to bottom, ${stops.join(', ')})`;
+}
+
 function useTableScrollIndicators(editor: Editor) {
   // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- scrollers are observed lazily; cleanup disconnects the shared ResizeObserver
   React.useEffect(() => {
@@ -2716,11 +2812,17 @@ function useTableScrollIndicators(editor: Editor) {
     const observed = new Set<Element>();
     let frame = 0;
 
-    const syncScroller = (frameEl: HTMLElement, scroller: HTMLElement) => {
+    const syncScroller = (
+      frameEl: HTMLElement,
+      scroller: HTMLElement,
+      updateMask: boolean
+    ) => {
       const maxScroll = scroller.scrollWidth - scroller.clientWidth;
-      const table = scroller.querySelector<HTMLTableElement>(
-        ':scope > [data-table-wrapper="true"] > table'
+      const wrapperEl = scroller.querySelector<HTMLElement>(
+        ':scope > [data-table-wrapper="true"]'
       );
+      const table =
+        wrapperEl?.querySelector<HTMLTableElement>(':scope > table');
       const scrollerRect = scroller.getBoundingClientRect();
       const tableRect = table?.getBoundingClientRect();
       let scrollStart = false;
@@ -2753,8 +2855,32 @@ function useTableScrollIndicators(editor: Editor) {
         if (scrollEnd) frameEl.setAttribute('data-table-scroll-end', 'true');
         else frameEl.removeAttribute('data-table-scroll-end');
       }
+
+      if (updateMask) {
+        const nextMask =
+          table &&
+          wrapperEl &&
+          root.getAttribute('data-editor-paged') === 'true'
+            ? buildTableScrollFadeMask(frameEl, wrapperEl, table)
+            : '';
+        const currentMask = frameEl.style.getPropertyValue(
+          '--table-scroll-fade-mask'
+        );
+
+        if (nextMask !== currentMask) {
+          if (nextMask) {
+            frameEl.style.setProperty('--table-scroll-fade-mask', nextMask);
+          } else {
+            frameEl.style.removeProperty('--table-scroll-fade-mask');
+          }
+        }
+      }
     };
     const sync = () => {
+      if (root.getAttribute('data-editor-pagination-measuring') === 'true') {
+        scheduleSync();
+        return;
+      }
       for (const el of observed) {
         if (el.isConnected) continue;
         observed.delete(el);
@@ -2780,7 +2906,7 @@ function useTableScrollIndicators(editor: Editor) {
             resizeObserver.observe(el);
           }
         }
-        syncScroller(frameEl, scroller);
+        syncScroller(frameEl, scroller, true);
       }
     };
     const scheduleSync = () => {
@@ -2800,14 +2926,19 @@ function useTableScrollIndicators(editor: Editor) {
         const frameEl = target.parentElement;
 
         if (frameEl?.getAttribute('data-table-scroll-frame') === 'true') {
-          syncScroller(frameEl, target);
+          syncScroller(frameEl, target, false);
         }
       }
     };
     const mutationObserver = new MutationObserver(scheduleSync);
 
     mutationObserver.observe(root, {
-      attributeFilter: ['style', 'data-table-fit-width'],
+      attributeFilter: [
+        'style',
+        'data-table-fit-width',
+        'data-editor-paged',
+        'data-editor-pagination-measuring',
+      ],
       attributes: true,
       childList: true,
       subtree: true,
