@@ -53,7 +53,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
     ],
   }),
   Object.freeze({
-    cores: 4,
+    cores: 6,
     extraOwns: [],
     name: 'platejs-test-board-ink',
     partitions: ['board', 'board-react', 'ink', 'ink-react', 'media', 'upload'],

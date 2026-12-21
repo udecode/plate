@@ -2324,6 +2324,13 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:test-inputs:authored-react": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": ["src/react/utils/__tests__/safariTaps.ts"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:test-inputs:docx-core": {
       "cache": true,
       "dependsOn": [],
@@ -2498,20 +2505,25 @@
         "test:partition:ai-starter",
         "test:partition:ai-workspace",
         "test:partition:approvals",
+        "test:partition:authored-react",
         "test:partition:board",
+        "test:partition:board-react",
         "test:partition:calc",
         "test:partition:callout",
         "test:partition:column",
         "test:partition:comments",
+        "test:partition:comments-react",
         "test:partition:core",
         "test:partition:database",
         "test:partition:database-automations",
+        "test:partition:database-react",
         "test:partition:database-records",
         "test:partition:date",
         "test:partition:details",
         "test:partition:diagnostics",
         "test:partition:diff",
         "test:partition:dnd",
+        "test:partition:dnd-react",
         "test:partition:doc-share",
         "test:partition:docx-core",
         "test:partition:docx-export",
@@ -2522,13 +2534,17 @@
         "test:partition:edge-zip",
         "test:partition:explainer",
         "test:partition:field",
+        "test:partition:field-react",
         "test:partition:find",
         "test:partition:footnote",
+        "test:partition:footnote-react",
         "test:partition:format-blocks",
         "test:partition:ink",
+        "test:partition:ink-react",
         "test:partition:lens",
         "test:partition:lint",
         "test:partition:lock",
+        "test:partition:lock-react",
         "test:partition:markdown-core",
         "test:partition:math",
         "test:partition:mcp-apps",
@@ -2537,6 +2553,7 @@
         "test:partition:mention",
         "test:partition:migrations",
         "test:partition:non-printing",
+        "test:partition:non-printing-react",
         "test:partition:prompt-editor",
         "test:partition:react-core",
         "test:partition:reference",
@@ -2544,7 +2561,9 @@
         "test:partition:static",
         "test:partition:sync",
         "test:partition:table",
+        "test:partition:table-react",
         "test:partition:toc",
+        "test:partition:toc-react",
         "test:partition:upload",
         "test:partition:workspace-blobs",
         "test:partition:workspace-branch-inbox",
@@ -2896,6 +2915,35 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:authored-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored-react",
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:math",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:authored-react"
+      ],
+      "inputs": [
+        "src/subpaths/authored/react/**",
+        "!src/subpaths/authored/react/view.*",
+        "test/subpaths/authored/react/**",
+        "test/subpaths/authored/react.*",
+        "test/subpaths/authored/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:board": {
       "cache": true,
       "dependsOn": [
@@ -2913,6 +2961,38 @@
         "test/features/board/**",
         "test/features/board.*",
         "test/features/board-*",
+        "src/features/table/lib/__tests__/waitForSyncCondition.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:board-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored-react",
+        "source-hash:partition:board-react",
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:math",
+        "source-hash:partition:media",
+        "source-hash:partition:sync-react",
+        "source-hash:partition:sync-server",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/board/react/**",
+        "test/subpaths/board/react/**",
+        "test/subpaths/board/react.*",
+        "test/subpaths/board/react-*",
         "src/features/table/lib/__tests__/waitForSyncCondition.ts"
       ],
       "env": [
@@ -3053,6 +3133,37 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:comments-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:comments-react",
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:sync-server",
+        "source-hash:partition:table-react",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/comments/react/**",
+        "test/subpaths/comments/react/**",
+        "test/subpaths/comments/react.*",
+        "test/subpaths/comments/react-*",
+        "src/features/__tests__/featureTestUtils.ts",
+        "src/features/comments/__tests__/commentsFixture.ts",
+        "src/react/utils/__tests__/safariTaps.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:core": {
       "cache": true,
       "dependsOn": [
@@ -3136,6 +3247,32 @@
         "test/features/database/automations/**",
         "test/features/database/automations.*",
         "test/features/database/automations-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:database-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-react",
+        "source-hash:partition:hyperscript",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/database/react/**",
+        "test/subpaths/database/react/**",
+        "test/subpaths/database/react.*",
+        "test/subpaths/database/react-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3316,6 +3453,34 @@
         "test/features/dnd/**",
         "test/features/dnd.*",
         "test/features/dnd-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:dnd-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:dnd-react",
+        "source-hash:partition:hyperscript",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/dnd/react/**",
+        "!src/subpaths/dnd/react/drop-indicator.*",
+        "!src/subpaths/dnd/react/node-selection.*",
+        "test/subpaths/dnd/react/**",
+        "test/subpaths/dnd/react.*",
+        "test/subpaths/dnd/react-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3654,6 +3819,32 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:field-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:field-react",
+        "source-hash:partition:hyperscript",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/field/react/**",
+        "test/subpaths/field/react/**",
+        "test/subpaths/field/react.*",
+        "test/subpaths/field/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:find": {
       "cache": true,
       "dependsOn": [
@@ -3714,6 +3905,33 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:footnote-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:footnote-react",
+        "source-hash:partition:hyperscript",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/footnote/react/**",
+        "test/subpaths/footnote/react/**",
+        "test/subpaths/footnote/react.*",
+        "test/subpaths/footnote/react-*",
+        "src/react/__tests__/TestPlate.tsx"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:format-blocks": {
       "cache": true,
       "dependsOn": [
@@ -3758,6 +3976,37 @@
         "test/features/ink/**",
         "test/features/ink.*",
         "test/features/ink-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ink-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:ink-react",
+        "source-hash:partition:mention",
+        "source-hash:partition:sync-react",
+        "source-hash:partition:sync-server",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/ink/react/**",
+        "test/subpaths/ink/react/**",
+        "test/subpaths/ink/react.*",
+        "test/subpaths/ink/react-*",
+        "src/features/ink/lib/__tests__/inkMetrics.ts",
+        "src/features/ink/lib/__tests__/waitForSyncCondition.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3851,6 +4100,35 @@
         "test/features/lock.*",
         "test/features/lock-*",
         "src/features/__tests__/featureTestUtils.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:lock-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ai-react",
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:lock-react",
+        "source-hash:partition:table-react",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/lock/react/**",
+        "test/subpaths/lock/react/**",
+        "test/subpaths/lock/react.*",
+        "test/subpaths/lock/react-*",
+        "src/react/__tests__/TestPlate.tsx"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4126,6 +4404,33 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:non-printing-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:non-printing-react",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/non-printing/react/**",
+        "test/subpaths/non-printing/react/**",
+        "test/subpaths/non-printing/react.*",
+        "test/subpaths/non-printing/react-*",
+        "src/features/__tests__/featureTestUtils.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:prompt-editor": {
       "cache": true,
       "dependsOn": [
@@ -4157,26 +4462,20 @@
     "test:partition:react-core": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai-react",
-        "source-hash:partition:authored-react",
-        "source-hash:partition:board-react",
+        "source-hash:partition:ai",
+        "source-hash:partition:board",
         "source-hash:partition:comments-react",
-        "source-hash:partition:database-react",
-        "source-hash:partition:dnd-react",
+        "source-hash:partition:details",
+        "source-hash:partition:dnd",
         "source-hash:partition:field-react",
-        "source-hash:partition:footnote-react",
-        "source-hash:partition:ink-react",
-        "source-hash:partition:lock-react",
         "source-hash:partition:markdown",
         "source-hash:partition:math",
-        "source-hash:partition:media",
         "source-hash:partition:mention",
-        "source-hash:partition:non-printing-react",
+        "source-hash:partition:pagination-react",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
         "source-hash:partition:table-react",
         "source-hash:partition:testing",
-        "source-hash:partition:toc-react",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -4201,11 +4500,7 @@
         "test/react-*",
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "src/features/__tests__/featureTestUtils.ts",
-        "src/features/comments/__tests__/commentsFixture.ts",
-        "src/features/ink/lib/__tests__/inkMetrics.ts",
-        "src/features/ink/lib/__tests__/waitForSyncCondition.ts",
-        "src/features/table/lib/__tests__/waitForSyncCondition.ts"
+        "src/features/__tests__/featureTestUtils.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5034,6 +5329,34 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:table-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:lock",
+        "source-hash:partition:table-react",
+        "source-hash:partition:testing",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/table/react/**",
+        "test/subpaths/table/react/**",
+        "test/subpaths/table/react.*",
+        "test/subpaths/table/react-*",
+        "src/features/__tests__/featureTestUtils.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:toc": {
       "cache": true,
       "dependsOn": [
@@ -5052,6 +5375,32 @@
         "test/features/toc.*",
         "test/features/toc-*",
         "src/features/__tests__/featureTestUtils.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:toc-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:toc-react",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/toc/react/**",
+        "test/subpaths/toc/react/**",
+        "test/subpaths/toc/react.*",
+        "test/subpaths/toc/react-*"
       ],
       "env": [
         "BENCH_MEASURE",

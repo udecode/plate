@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-export const BUN_INTRA_FILE_SHARD_MIN_MS = 15_000;
+export const BUN_INTRA_FILE_SHARD_MIN_MS = 7000;
+export const BUN_INTRA_FILE_SHARD_TARGET_MS = 4000;
 export const BUN_INTRA_FILE_SHARD_MIN_TESTS = 16;
 export const BUN_INTRA_FILE_SHARD_FALLBACK_TESTS = 80;
 export const BUN_INTRA_FILE_SHARD_MAX = 6;
@@ -21,6 +22,8 @@ const UNSAFE_SHARD_PATTERNS = [
 
 const TEST_CALL_PATTERN =
   /(?<!\.)\b(?:it|test)(?:\.(?:concurrent|each|failing|if|skip|skipIf|todo))*\s*\(/gu;
+const TEST_EACH_CALL_PATTERN =
+  /(?<!\.)\b(?:it|test)(?:\.(?:concurrent|failing|if|skip|skipIf|todo))*\.each\s*\(/gu;
 
 export function analyzeBunTestShardCandidate(absFile, recordedMs) {
   const hasRecordedTime = Number.isFinite(recordedMs) && recordedMs > 0;
@@ -39,7 +42,9 @@ export function analyzeBunTestShardCandidate(absFile, recordedMs) {
     return { eligible: false, testCalls: 0 };
   }
 
-  const testCalls = source.match(TEST_CALL_PATTERN)?.length ?? 0;
+  const rawCalls = source.match(TEST_CALL_PATTERN)?.length ?? 0;
+  const eachCalls = source.match(TEST_EACH_CALL_PATTERN)?.length ?? 0;
+  const testCalls = rawCalls + eachCalls;
   const minTests = hasRecordedTime
     ? BUN_INTRA_FILE_SHARD_MIN_TESTS
     : BUN_INTRA_FILE_SHARD_FALLBACK_TESTS;
@@ -58,7 +63,7 @@ export function computeBunFileShardCount(
   if (maxShards < 2) return 1;
   const byTime =
     Number.isFinite(recordedMs) && recordedMs >= BUN_INTRA_FILE_SHARD_MIN_MS
-      ? Math.ceil(recordedMs / BUN_INTRA_FILE_SHARD_MIN_MS)
+      ? Math.ceil(recordedMs / BUN_INTRA_FILE_SHARD_TARGET_MS)
       : 0;
   const byCount =
     testCalls >= BUN_INTRA_FILE_SHARD_FALLBACK_TESTS

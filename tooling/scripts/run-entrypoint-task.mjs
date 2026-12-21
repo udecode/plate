@@ -182,7 +182,11 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
     // Turbo runs multiple partitions concurrently, so bound per-batch workers
     // tightly under Turbo to avoid CPU oversubscription and test timeouts, and
     // stay single-process on <= 4-core budgets except on large or heavy batches.
-    const turboCap = isolated ? 2 : fileCount >= 35 ? 3 : 2;
+    const turboCap = isolated
+      ? 2
+      : fileCount >= 35 || batchMs >= 15_000
+        ? 3
+        : 2;
     let maxWorkers;
     if (!process.env.TURBO_HASH) {
       maxWorkers = Math.min(6, Math.floor(cpus / 2));
@@ -207,7 +211,7 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
 
     if (maxWorkers <= 1) return 1;
 
-    return isolated
+    return isolated || batchMs >= 15_000
       ? Math.min(maxWorkers, fileCount)
       : Math.min(maxWorkers, Math.floor(fileCount / 2));
   };
