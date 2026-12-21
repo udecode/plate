@@ -37,6 +37,9 @@ const APP_PREVIEW_COMPONENTS: Readonly<
   'ink-steer-chat-demo': React.lazy(
     () => import('@/previews/ink-steer-chat/ink-steer-chat-demo')
   ),
+  'magic-ink-demo': React.lazy(
+    () => import('@/previews/magic-ink/magic-ink-demo')
+  ),
   'pengpt-demo': React.lazy(() => import('@/previews/pengpt/pengpt-demo')),
   'scrubbable-formatting-demo': React.lazy(
     () => import('@/previews/scrubbable-formatting/scrubbable-formatting-demo')

@@ -79,6 +79,19 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     name: 'ink-steer-chat-demo',
     title: 'Ink steer chat',
   },
+  'magic-ink-demo': {
+    containerClassName: 'h-dvh',
+    description:
+      'Toggle passive charcoal Ink vs executable violet Magic ink with a bottom Play trigger: pipe a voice memo into an editable Plate story, cross out words to rewrite every occurrence with a radial violet aura, recolor a live Pocket Pet shell, and turn sketched pills into playable waveform audio cards.',
+    files: [
+      'previews/magic-ink/magic-ink-demo.tsx',
+      'previews/magic-ink/magic-ink-workbench.tsx',
+      'previews/magic-ink/magic-ink-blocks.tsx',
+      'previews/magic-ink/magic-ink-model.ts',
+    ],
+    name: 'magic-ink-demo',
+    title: 'Executable Magic Ink studio',
+  },
   'pengpt-demo': {
     containerClassName: 'h-dvh',
     description:

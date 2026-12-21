@@ -346,6 +346,16 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
+        'Switch passive Ink vs executable violet Magic ink and press Play to turn a voice memo into a live Plate story, rewrite crossed-out words globally, recolor a live shell, and materialize playable audio cards.',
+      docHref: '/docs/ink',
+      slug: 'magic-ink-demo',
+      tier: 'Demo',
+      title: 'Executable Magic Ink studio',
+      topic: 'ink',
+    },
+    {
+      category: 'demos',
+      description:
         'Press and drag B, I, U, or Align to dial continuous font weight, forward/reverse slant, underline heft, and 2D alignment plus leading with 1-step Plate undo.',
       docHref: '/docs/basic-styles',
       previewHeight: 'compact',
