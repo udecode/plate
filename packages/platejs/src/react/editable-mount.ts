@@ -1030,45 +1030,31 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       let prevEmptyForPlaceholder = isSingleEmptyDefaultBlock(editor, root);
       let pendingPlaceholderFlush = false;
 
-      const onDecoCompositionStart = () => {
-        isComposingRef.current = true;
-        if (editor.kit.injects.length) {
-          queueMicrotask(() => {
-            notifyRootFocusListeners(editor);
-            syncNativeInjectNodePropsRef.current?.(true);
-          });
-        }
-        setEditorViewComposing(editor, true);
-        if (hasLivePlaceholderUi()) {
-          setIsComposingPlaceholder(true);
+      const flushMountedHandle = (handle: MountedEditorHandle | null) => {
+        if (handle && handleRef.current === handle) {
+          handle.flush();
+          syncNativeInjectNodePropsRef.current?.(true);
         }
       };
+      const setComposingState = (composing: boolean) => {
+        isComposingRef.current = composing;
+        setEditorViewComposing(editor, composing);
+        if (hasLivePlaceholderUi()) setIsComposingPlaceholder(composing);
+      };
+      const syncCompositionInjects = () => {
+        if (!editor.kit.injects.length) return;
+        notifyRootFocusListeners(editor);
+        syncNativeInjectNodePropsRef.current?.(true);
+      };
       const onDecoCompositionEnd = () => {
-        isComposingRef.current = false;
-        if (editor.kit.injects.length) {
-          queueMicrotask(() => notifyRootFocusListeners(editor));
-        }
-        setEditorViewComposing(editor, false);
-        if (hasLivePlaceholderUi()) {
-          setIsComposingPlaceholder(false);
-        }
-        const flushSoon = () => {
-          queueMicrotask(() => {
-            if (
-              !isComposingRef.current &&
-              hostState.handle &&
-              handleRef.current === hostState.handle
-            ) {
-              hostState.handle.flush();
-              syncNativeInjectNodePropsRef.current?.(true);
-            }
-          });
-        };
-        if (pendingPlaceholderFlush) {
+        setComposingState(false);
+        syncCompositionInjects();
+        if (pendingPlaceholderFlush || isPreviewOnlyRef.current) {
           pendingPlaceholderFlush = false;
-          flushSoon();
+          queueMicrotask(() => {
+            if (!isComposingRef.current) flushMountedHandle(hostState.handle);
+          });
         }
-        if (isPreviewOnlyRef.current) flushSoon();
         overlayRef.current?.onCompositionEnd(hostState);
       };
 
@@ -1231,7 +1217,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
         addListener,
         onCleanup,
       });
-      addListener(el, 'compositionstart', onDecoCompositionStart, true);
+      addListener(el, 'compositionstart', () => setComposingState(true), true);
       onCleanup(() => {
         if (isComposingRef.current) {
           isComposingRef.current = false;
@@ -1618,7 +1604,8 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
           bucket.holes.clear();
         }
       }
-      // Register compositionend in bubble phase after mountEditor so dom/input.ts commits composition first
+      // Register in bubble phase after mountEditor so dom/input.ts updates composition state and commits first.
+      addListener(el, 'compositionstart', syncCompositionInjects);
       addListener(el, 'compositionend', onDecoCompositionEnd);
 
       const activateLazyWidgetsAtSelection = () => {
@@ -1731,10 +1718,7 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
             if (nextEmpty !== prevEmptyForPlaceholder) {
               prevEmptyForPlaceholder = nextEmpty;
               if (isComposingRef.current) pendingPlaceholderFlush = true;
-              else if (handleRef.current === mountedHandle) {
-                mountedHandle.flush();
-                syncNativeInjectNodePropsRef.current?.(true);
-              }
+              else flushMountedHandle(mountedHandle);
             }
           }
           if (docOrSwap) overlayRef.current?.refreshDocument();
@@ -1749,13 +1733,13 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       );
 
       registry?.subscribeWrappers(editor, onCleanup, () => {
-        if (handleRef.current !== mountedHandle) return;
         if (isComposingRef.current) {
-          pendingPlaceholderFlush = true;
+          if (handleRef.current === mountedHandle) {
+            pendingPlaceholderFlush = true;
+          }
           return;
         }
-        mountedHandle.flush();
-        syncNativeInjectNodePropsRef.current?.(true);
+        flushMountedHandle(mountedHandle);
       });
       overlaysHost?.attachDrop();
 
