@@ -1,5 +1,46 @@
 # platejs
 
+## 54.0.0-beta.113
+
+### Patch Changes
+
+- [`2a1f92d`](https://github.com/udecode/plate/commit/2a1f92da1253c92d221af6834f750750085b27c6) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix typing after inline code (`Mod+E`) before trailing text so the caret stays inside editable text instead of landing in a non-editable boundary spacer.
+  - Fix Backspace at the start of a paragraph below an empty heading to remove the empty heading instead of merging the paragraph into it.
+  - Preserve required schema prefix blocks (such as forced-layout titles) when deleting backward or forward across an empty prefix slot so following content merges into the prefix block instead of recreating an empty one.
+
+- [`d751dff`](https://github.com/udecode/plate/commit/d751dff7101e6cebf2f893a4b06f2213bd5b8829) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix nested-root comments losing presentation activation, colliding on pending comment IDs across views, and keeping a child root on derived main views.
+  - Fix comment anchors on positional `fill.*` blocks becoming unavailable after cut-paste undo and redo.
+
+- [`0c153ae`](https://github.com/udecode/plate/commit/0c153ae80e270141b087a82720930b0563a4a180) by [@zbeyens](https://github.com/zbeyens) – Fix cross-block sibling deletes to emit `joinNodes` so concurrent collaborative edits and merge undo preserve peer text
+
+- [`623b315`](https://github.com/udecode/plate/commit/623b3159a0f3147552746fc133ead1fec991c2c2) by [@felixfeng33](https://github.com/felixfeng33) – Repair missing IndexedDB object stores on version upgrade in `indexedDbStorageAdapter` and close cached connections on `versionchange`
+
+- [`29eff88`](https://github.com/udecode/plate/commit/29eff88491bce2a6d420726aa87954a6a0727827) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Hide `BlockPlaceholderPlugin` placeholders during IME composition across React-adapted and native blocks and restore them if composition is cancelled.
+
+- [`523178d`](https://github.com/udecode/plate/commit/523178d42188c1207e9026785bad0e763de1f62b) by [@zbeyens](https://github.com/zbeyens) – Fix `compileEditor` throwing when a plugin's `.extend()` callback reads `context.schema`
+
+- [`ee8116e`](https://github.com/udecode/plate/commit/ee8116e64ed432b3f17d230287216bc2ceea01dd) by [@zbeyens](https://github.com/zbeyens) – Enforce `inputRuleVeto` element and mark guards for `defineInputRule` `insertText` and `insertBreak` rules inside `BaseCodeBlockPlugin`, inline code, and delimited inline spans
+
+- [`7e2bb79`](https://github.com/udecode/plate/commit/7e2bb79c62ad4bb27359110e5639c706aeeb35a3) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Restore arrow-key navigation into and out of object blocks and their visible captions (`ArrowDown`/`ArrowUp`/`ArrowLeft`/`ArrowRight`).
+
+- [`d1d7897`](https://github.com/udecode/plate/commit/d1d78971fdd27c414c587aa572ee19b05303bf0d) by [@felixfeng33](https://github.com/felixfeng33) – Preserve native browser caret and mobile keyboard activation on touch focus instead of clearing DOM selection during focus
+
+- [`d2b78c6`](https://github.com/udecode/plate/commit/d2b78c68c1b0e10e7f3e54b22fdf73a7eddb262c) by [@zbeyens](https://github.com/zbeyens) – Scope focus-change DOM spec refreshes to placeholder-eligible blocks and preserve runtime table selection attributes during in-place DOM patching
+
+- [`c22abce`](https://github.com/udecode/plate/commit/c22abce857903305b47cb22a1ecb4f946ef917c8) by [@zbeyens](https://github.com/zbeyens) – Replace the contents of a node-selected container element when its parent disallows the inserted slice instead of deleting the container.
+
+- [`6cb1388`](https://github.com/udecode/plate/commit/6cb13880c9adc604448c7dd58cc8b6338bc306aa) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix table cell-rectangle paste at a caret to emit `semantic-command` alongside `paste` and preserve grid selection.
+  - Fix table resize handles, column/row overlays, and pointer deltas drifting inside CSS-scaled paged tables.
+
 ## 54.0.0-beta.112
 
 ### Patch Changes
