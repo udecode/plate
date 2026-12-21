@@ -25,6 +25,7 @@ import {
   type Transaction,
 } from '../../core';
 import { comparePoints, hasSameLeafMarks } from '../../core/clone';
+import { definePlugin as defineLeafPlugin } from '../../core/define-plugin';
 import { inputStages } from '../../core/input-stages';
 import { nodesBlocks } from '../../core/verbs/nodes';
 import type { FeatureStage } from '../../dom/input/features';
@@ -32,6 +33,11 @@ import {
   handleCodeBlockPointerDown,
   resolveCodeBlockLineClickPoint,
 } from './code-block-input';
+import {
+  type CodeHighlightLowlight,
+  type CodeHighlightPluginState,
+  createBaseCodeHighlightPlugin,
+} from './code-highlight';
 import {
   findInlineLinkEndExit,
   insertTextExitingInlineLink,
@@ -743,14 +749,14 @@ function admitLinkUrl(
 /** Headless plugin providing paragraph block nodes and reset shortcuts. */
 export const ParagraphPlugin =
   /*#__PURE__*/
-  definePlugin({
+  defineLeafPlugin({
     key: 'paragraph',
     node: { type: 'paragraph' },
     shortcuts: {
       toggle: {
         handler: ({ editor }) =>
           editor.plugin({ key: 'paragraph' }).update.toggle(),
-        keys: ['mod+alt+digit0', 'mod+shift+digit0'],
+        keys: ['Mod+Alt+digit0', 'Mod+Shift+digit0'],
       },
     },
     update: (ctx) => {
@@ -2708,3 +2714,8 @@ export const CodePlugin =
 export const HighlightPlugin =
   /*#__PURE__*/
   defineMarkPlugin('highlight');
+/** Core plugin providing syntax highlighting decorations for code blocks. */
+export const BaseCodeHighlightPlugin =
+  /*#__PURE__*/
+  createBaseCodeHighlightPlugin(CodeBlockPlugin);
+export type { CodeHighlightLowlight, CodeHighlightPluginState };

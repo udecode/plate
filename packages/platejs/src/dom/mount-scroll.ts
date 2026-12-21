@@ -23,7 +23,7 @@ export type MountScrollIntoViewOptions =
     };
 
 const hasOverflow = (el: HTMLElement | null | undefined): el is HTMLElement =>
-  !!el && el.scrollHeight > el.clientHeight + 1;
+  Boolean(el && el.scrollHeight > el.clientHeight + 1);
 
 export const SCROLL_Y = /^(auto|scroll|overlay)$/;
 
@@ -49,33 +49,31 @@ function walkScrollables(
   }
 }
 
-function caretDelta(
+const caretDelta = (
   rect: DOMRect,
   top: number,
   height: number,
   margin: number
-) {
+) => {
   const pad = Math.max(0, Math.min(margin, (height - rect.height) / 2));
   return (
     Math.min(rect.top - top - pad, 0) ||
     Math.max(rect.bottom - top - height + pad, 0)
   );
-}
+};
 
 export function scrollTargetIntoView(
   target: HTMLElement | Range,
   options: Exclude<MountScrollIntoViewOptions, false | undefined>,
   explicitRect?: DOMRect
 ) {
-  const opts: Exclude<MountScrollIntoViewOptions, boolean | undefined> =
-    options === true ? { block: 'start' } : options;
   const {
     behavior = 'auto',
-    block = 'nearest',
+    block = options === true ? 'start' : 'nearest',
     inline,
     scrollMargin,
     scrollMode,
-  } = opts;
+  } = options === true ? {} : options;
   const el =
     'startContainer' in target ? target.startContainer.parentElement : target;
   if (!el) return;
@@ -122,7 +120,7 @@ export function scrollTargetIntoView(
   };
 
   walkScrollables(explicitRect ? el : el.parentElement, (cur) => {
-    const { top: boxTop } = cur.getBoundingClientRect();
+    const boxTop = cur.getBoundingClientRect().top;
     step(cur, boxTop, boxTop + cur.clientHeight);
   });
 

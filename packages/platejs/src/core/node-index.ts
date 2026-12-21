@@ -18,8 +18,6 @@ interface RootNodeLookupIndex {
   positions?: ReturnType<typeof indexPositions>;
 }
 
-// Store a parent ordinal and sibling offset per node. A path is only allocated
-// when a lookup hits, even for deeply nested documents.
 function indexPositions(
   kids: readonly Descendant[],
   session: InternalSession,
@@ -60,9 +58,9 @@ function indexPositions(
       slots[slot + 1] = i;
       length += 2;
       if (!byRef.has(node)) byRef.set(node, slot);
-      if (initialMode) {
-        const initialMap = nameMaps[initialMode];
-        if (initialMap) recordName(node, slot, initialMode, initialMap);
+      const initialMap = initialMode ? nameMaps[initialMode] : undefined;
+      if (initialMode && initialMap) {
+        recordName(node, slot, initialMode, initialMap);
       }
       if (isElementNode(node)) walk(node.children, slot);
     }
@@ -91,17 +89,16 @@ function indexPositions(
       if (isString(target)) {
         let map = nameMaps[mode];
         if (!map) {
-          map = new Map();
-          nameMaps[mode] = map;
+          map = new Map<string, number>();
           indexNames(list, mode, map);
+          nameMaps[mode] = map;
         }
         slot = map.get(target);
       } else slot = byRef.get(target);
       if (slot === undefined) return undefined;
       const path: number[] = [];
       for (; slot >= 0; slot = slots[slot]) path.push(slots[slot + 1]);
-      path.reverse();
-      const node = getNodeAt(list, path);
+      const node = getNodeAt(list, path.reverse());
       return node ? [node, path] : undefined;
     },
     replace(before: Descendant, after: Descendant) {
@@ -262,11 +259,8 @@ export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
     index: RootNodeLookupIndex,
     property: string
   ): Map<unknown, readonly [ElementNode, Path]> => {
-    let { byProp } = index;
-    if (!byProp) {
-      byProp = new Map();
-      index.byProp = byProp;
-    }
+    if (!index.byProp) index.byProp = new Map();
+    const { byProp } = index;
     const existing = byProp.get(property);
     if (existing) return existing;
     const propMap = new Map<unknown, readonly [ElementNode, Path]>();

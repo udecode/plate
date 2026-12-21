@@ -12,6 +12,7 @@ import {
   SelectionApi,
   type Transaction,
 } from '../../core';
+import { collectNodeText } from '../../core/node-query';
 import { registerStorageContractBuilder } from '../../core/schema';
 import { setRootStorageContract } from '../../core/set-root-storage';
 import type { SpatialRect } from '../../spatial';
@@ -192,6 +193,124 @@ type TransferVetoLikeInput = Readonly<{
 
 const TRANSFER_VETO_POINT = Object.freeze({ id: 'transfer.veto' });
 const NODE_WRITE_VETO_POINT = Object.freeze({ id: 'node.write.veto' });
+const SLICE_TRANSFORM_POINT = Object.freeze({ id: 'slice.transform' });
+
+function remapShapeIdsInRoot(items: Descendant[]): Descendant[] {
+  const shapeIdMap = new Map<string, string>();
+  let seq = 0;
+  for (const item of items) {
+    if (!isElementNode(item)) continue;
+    const rawSid = (item as Readonly<Record<string, unknown>>).shapeId;
+    if (typeof rawSid === 'string' && rawSid.length > 0) {
+      seq += 1;
+      const fresh = `${rawSid}_${Date.now().toString(36)}_${seq}_${Math.random().toString(36).slice(2, 6)}`;
+      shapeIdMap.set(rawSid, fresh);
+    }
+  }
+  if (shapeIdMap.size === 0) return items;
+  return items.map((item) => {
+    if (!isElementNode(item)) return item;
+    let next: ElementNode = item;
+    const id = typeof item.shapeId === 'string' && shapeIdMap.get(item.shapeId);
+    if (id) next = { ...item, shapeId: id };
+    for (const key of ['place', 'start', 'end'] as const) {
+      const target = item[key];
+      if (!target || typeof target !== 'object' || Array.isArray(target)) {
+        continue;
+      }
+      const field = key === 'place' ? 'frame' : 'shape';
+      const ref = (target as Readonly<Record<string, unknown>>)[field];
+      const mapped = typeof ref === 'string' && shapeIdMap.get(ref);
+      if (mapped) next = { ...next, [key]: { ...target, [field]: mapped } };
+    }
+    return next;
+  });
+}
+
+const boardSliceTransform = Object.freeze({
+  beforeDuplicate: ({
+    editor,
+    nodes,
+    parentPath,
+    root,
+    tx,
+  }: {
+    readonly editor: Editor;
+    readonly nodes: readonly Descendant[];
+    readonly parentPath: Path;
+    readonly root: string | undefined;
+    readonly tx: Transaction;
+  }) => {
+    if (
+      !root ||
+      parentPath.length ||
+      !nodes.every((n) => typeof (n as ElementNode).shapeId === 'string')
+    ) {
+      return undefined;
+    }
+    const board = editor.kit.pluginsByKey.get('board');
+    if (!board) return undefined;
+    const slice = editor
+      .plugin(board.handle)
+      .read.slice(nodes.map((n) => String((n as ElementNode).shapeId)));
+    if (!slice) return undefined;
+    const at = readTxRootChildren(tx, root).length;
+    return tx.plugin(board.handle).insertCopy(slice, { board: root })?.length
+      ? [at]
+      : false;
+  },
+  diffNodeId: (node: ElementNode) =>
+    typeof node.shapeId === 'string' && node.shapeId
+      ? `shapeId:${node.shapeId}`
+      : null,
+  onCopyRoot: remapShapeIdsInRoot,
+  onMaxLengthTrim: (
+    pairs: ReadonlyArray<readonly [Descendant, readonly Descendant[]]>,
+    nodes: readonly Descendant[]
+  ): readonly Descendant[] => {
+    const incomplete = new Set<string>();
+    for (const [orig, kept] of pairs) {
+      if (
+        isElementNode(orig) &&
+        typeof orig.shapeId === 'string' &&
+        (!kept.length ||
+          collectNodeText(kept[0]).length < collectNodeText(orig).length)
+      ) {
+        incomplete.add(orig.shapeId);
+      }
+    }
+    if (!incomplete.size) return nodes;
+    return nodes.map((node) => {
+      if (!isElementNode(node) || typeof node.shapeId !== 'string') return node;
+      const copy: Record<string, unknown> = { ...node };
+      for (const k of ['start', 'end'] as const) {
+        const e = node[k];
+        if (
+          e &&
+          typeof e === 'object' &&
+          typeof (e as Record<string, unknown>).shape === 'string' &&
+          incomplete.has((e as Record<string, unknown>).shape as string) &&
+          'x' in e &&
+          'y' in e
+        ) {
+          copy[k] = {
+            x: (e as Record<string, unknown>).x,
+            y: (e as Record<string, unknown>).y,
+          };
+        }
+      }
+      return copy as ElementNode;
+    });
+  },
+  rootKeyPrefix: (
+    key: string,
+    rootNodes: readonly Descendant[],
+    allocateId: () => string
+  ) =>
+    rootNodes.some((n) => isElementNode(n) && typeof n.shapeId === 'string')
+      ? `${key}:${allocateId()}`
+      : undefined,
+});
 
 type NodeWriteVetoLikeInput = Readonly<{
   kind?: string;
@@ -817,6 +936,10 @@ export const BaseBoardPlugin: PluginHandle<
     Object.freeze({
       point: NODE_WRITE_VETO_POINT,
       value: staticVetoBoardWrite,
+    }),
+    Object.freeze({
+      point: SLICE_TRANSFORM_POINT,
+      value: boardSliceTransform,
     }),
   ],
   commands: ({ editor }) => {

@@ -1,37 +1,35 @@
 import {
-  ElementApi,
-  TextApi,
-  type Descendant,
-  type ElementNode as EditorElement,
-  type TextNode,
-  type Editor,
-  type RootKey,
-  type DocumentValue as EditorDocumentValue,
-  type Path,
   type ContentSlice,
-  sameValue as isEqual,
+  type Descendant,
+  type DocumentValue as EditorDocumentValue,
+  type Editor,
+  ElementApi,
+  type ElementNode as EditorElement,
+  escapeHtmlAttr,
+  escapeHtmlText,
   getNodeAt,
+  type Path,
+  type RootKey,
+  sameValue as isEqual,
+  TextApi,
+  type TextNode,
 } from '../core';
-import { isSafeStyleAttribute, isSafeStyleValue } from '../core/css-safety';
+import {
+  isSafeStyleAttribute,
+  isSafeStyleValue,
+} from '../interchange/css-safety';
+import { VOID_HTML_TAGS, words } from './html-scan';
 import { HTML_ATTRIBUTE_RE, normalizeStyleName } from './htmlMatcher.internal';
 import {
   type CompiledHtmlProperty,
   type CompiledHtmlRule,
   type CompiledHtmlSerializerIndex,
   HTML_CONTENT_TOKEN,
-  HTML_FORMAT,
-  HTML_NODE_FIELDS,
-  HTML_PATCH_FIELDS,
-  HTML_STYLE_NAME_RE,
-  HTML_TAG_RE,
-  HTML_VOID_TAGS,
-  HTML_WRAPPER_FIELDS,
   type HtmlMappingLoss,
   type HtmlUnsafeOutput,
   type HtmlUnsafeReport,
-  type MutableHtmlNode,
   isRecord,
-  normalizeAttributeName,
+  type MutableHtmlNode,
   ruleClaimKeys,
 } from './htmlRules.internal';
 import {
@@ -40,49 +38,23 @@ import {
   type HtmlUnsafeRemoval,
 } from './htmlSafety';
 import {
-  reportEditorLifecycleError,
   failInvariant,
+  type FormatContext,
   type HtmlContentToken,
   type HtmlMappingContext,
-  type FormatContext,
   type HtmlMappingDiagnosticInput,
+  reportEditorLifecycleError,
 } from './mapping';
 
 export class ReportedHtmlEncodeError extends Error {
   override name = 'ReportedHtmlEncodeError';
 }
 
-const encodeWithRule = <T>(
-  editor: Editor,
-  rule: CompiledHtmlRule,
-  node: EditorElement | TextNode,
-  parentType: string | null,
-  run: () => T,
-  reportErrors = true
-): T => {
-  try {
-    return run();
-  } catch (error) {
-    if (!reportErrors) throw error;
-
-    reportEditorLifecycleError(
-      Object.freeze({
-        cause: new Error(
-          `Plate HTML encode failed for owner "${rule.owner}", node "${TextApi.isText(node) ? (parentType ?? 'text') : node.type}", claims "${ruleClaimKeys(rule).join(', ')}".`,
-          { cause: error }
-        ),
-        editor,
-        pluginName: 'core:html',
-        mimeType: HTML_FORMAT,
-        key: `${rule.owner}:html:encode`,
-        phase: 'encode' as const,
-        source: 'data-transfer-format' as const,
-      })
-    );
-
-    throw new ReportedHtmlEncodeError();
-  }
-};
+const NODE_FIELDS = words('attributes children patchTarget style tag');
+const PATCH_FIELDS = words('attributes children style tag');
+const WRAPPER_FIELDS = words('attributes style tag');
+const TAG_RE = /^[a-z][a-z0-9-]*$/;
+const STYLE_NAME_RE = /^(?:--[A-Za-z_][A-Za-z0-9_-]*|-?[a-z][a-z0-9-]*)$/;
 
 const normalizeHtmlValue = (
   value: unknown,
@@ -94,12 +66,11 @@ const normalizeHtmlValue = (
     typeof value !== 'string' &&
     typeof value !== 'number'
   ) {
-    throw new Error(`${label} must be a string, number, boolean, or null.`);
+    throw new Error(`${label} invalid type`);
   }
   if (typeof value === 'number' && !Number.isFinite(value)) {
-    throw new Error(`${label} number must be finite.`);
+    throw new Error(`${label} non-finite`);
   }
-
   return value;
 };
 
@@ -110,13 +81,11 @@ const setWrite = <T>(
   label: string
 ) => {
   if (writes.has(key) && !isEqual(writes.get(key), value)) {
-    throw new Error(`Plate HTML encode has conflicting ${label} "${key}".`);
+    throw new Error(`Conflicting ${label} "${key}"`);
   }
   writes.set(key, value);
 };
 
-// Emitted values come from documents and trusted callbacks, so a value that
-// fails its sink is removed and reported; an unsafe name is a mapping bug.
 const compileWrites = (
   value: Record<string, unknown>,
   label: string,
@@ -127,49 +96,37 @@ const compileWrites = (
   const styleWrites = new Map<string, number | string | null>();
 
   if (value.attributes !== undefined) {
-    if (!isRecord(value.attributes)) {
-      throw new Error(`${label} attributes must be an object.`);
-    }
-    Object.entries(value.attributes).forEach(([rawName, rawValue]) => {
-      const name = normalizeAttributeName(rawName);
-
+    if (!isRecord(value.attributes)) throw new Error(`${label} attributes`);
+    for (const [rawName, rawValue] of Object.entries(value.attributes)) {
+      const name = rawName.toLowerCase();
       if (
         !HTML_ATTRIBUTE_RE.test(name) ||
         name.startsWith('on') ||
         name === 'srcdoc'
       ) {
-        throw new Error(`${label} has unsafe attribute "${rawName}".`);
+        throw new Error(`${label} unsafe attr "${rawName}"`);
       }
-      const normalized = normalizeHtmlValue(
-        rawValue,
-        `${label} attribute "${name}"`
-      );
+      const normalized = normalizeHtmlValue(rawValue, `${label} ${name}`);
       if (name === 'style' && typeof normalized === 'string') {
         if (!isSafeStyleAttribute(normalized)) {
-          onUnsafe(
-            Object.freeze({
-              action: 'removed' as const,
-              impact: 'lossy' as const,
-              kind: 'style' as const,
-              message: `Removed unsafe HTML attribute "${rawName}" from <${tag}>.`,
-            })
-          );
-
-          return;
+          onUnsafe({
+            action: 'removed',
+            impact: 'lossy',
+            kind: 'style',
+            message: `Removed unsafe HTML attribute "${rawName}" from <${tag}>.`,
+          });
+          continue;
         }
         setWrite(attributeWrites, name, normalized, 'attribute');
-
-        return;
+        continue;
       }
       const decision =
         typeof normalized === 'string'
           ? decideHtmlAttribute(tag, name, normalized)
           : undefined;
-
       if (decision && 'removal' in decision) {
         onUnsafe(decision.removal);
-
-        return;
+        continue;
       }
       setWrite(
         attributeWrites,
@@ -177,46 +134,42 @@ const compileWrites = (
         decision && 'value' in decision ? decision.value : normalized,
         'attribute'
       );
-    });
+    }
   }
   if (value.style !== undefined) {
-    if (!isRecord(value.style)) {
-      throw new Error(`${label} style must be an object.`);
+    if (!isRecord(value.style) || attributeWrites.has('style')) {
+      throw new Error(`${label} invalid style`);
     }
-    if (attributeWrites.has('style')) {
-      throw new Error(`${label} cannot use two style channels.`);
-    }
-    Object.entries(value.style).forEach(([rawName, rawValue]) => {
+    for (const [rawName, rawValue] of Object.entries(value.style)) {
       const name = normalizeStyleName(rawName);
-
-      if (!HTML_STYLE_NAME_RE.test(name)) {
-        throw new Error(`${label} has unsafe style name "${rawName}".`);
+      if (!STYLE_NAME_RE.test(name)) {
+        throw new Error(`${label} unsafe style "${rawName}"`);
       }
-      const normalized = normalizeHtmlValue(
-        rawValue,
-        `${label} style "${name}"`
-      );
-
-      if (normalized === true) {
-        throw new Error(`${label} style "${name}" cannot be boolean.`);
-      }
+      const normalized = normalizeHtmlValue(rawValue, `${label} ${name}`);
+      if (normalized === true) throw new Error(`${label} bool style`);
       if (typeof normalized === 'string' && !isSafeStyleValue(normalized)) {
-        onUnsafe(
-          Object.freeze({
-            action: 'removed' as const,
-            impact: 'lossy' as const,
-            kind: 'style' as const,
-            message: `Removed unsafe CSS value for "${name}" from <${tag}>.`,
-          })
-        );
-
-        return;
+        onUnsafe({
+          action: 'removed',
+          impact: 'lossy',
+          kind: 'style',
+          message: `Removed unsafe CSS value for "${name}" from <${tag}>.`,
+        });
+        continue;
       }
       setWrite(styleWrites, name, normalized, 'style');
-    });
+    }
   }
-
   return { attributeWrites, styleWrites };
+};
+
+const checkFields = (
+  value: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+  label: string
+) => {
+  for (const f of Object.keys(value)) {
+    if (!allowed.has(f)) throw new Error(`Unknown ${label} field "${f}"`);
+  }
 };
 
 const compileNodeSpec = (
@@ -225,82 +178,54 @@ const compileNodeSpec = (
   onUnsafe: HtmlUnsafeReport,
   rootTokens: ReadonlyMap<unknown, RootKey> = new Map()
 ): MutableHtmlNode => {
-  const isContentToken = (child: unknown): child is HtmlContentToken =>
-    child === HTML_CONTENT_TOKEN || rootTokens.has(child);
-
-  if (!isRecord(value)) {
-    throw new Error('Plate HTML node encoder must return an object.');
-  }
-  if (seen.has(value)) {
-    throw new Error('Plate HTML node spec cannot be cyclic or reused.');
+  const isToken = (c: unknown): c is HtmlContentToken =>
+    c === HTML_CONTENT_TOKEN || rootTokens.has(c);
+  if (!isRecord(value) || seen.has(value)) {
+    throw new Error('Invalid or cyclic HTML node spec');
   }
   seen.add(value);
-  Object.keys(value).forEach((field) => {
-    if (!HTML_NODE_FIELDS.has(field)) {
-      throw new Error(`Plate HTML node spec has unknown field "${field}".`);
-    }
-  });
-  if (typeof value.tag !== 'string') {
-    throw new Error('Plate HTML node spec tag must be a string.');
-  }
+  checkFields(value, NODE_FIELDS, 'spec');
+  if (typeof value.tag !== 'string') throw new Error('Spec tag must be string');
   const tag = value.tag.toLowerCase();
-
-  if (!HTML_TAG_RE.test(tag) || HTML_UNSAFE_TAGS.has(tag)) {
-    throw new Error(`Plate HTML node spec has unsafe tag "${value.tag}".`);
+  if (!TAG_RE.test(tag) || HTML_UNSAFE_TAGS.has(tag)) {
+    throw new Error(`Unsafe tag "${value.tag}"`);
   }
   if (value.patchTarget !== undefined && value.patchTarget !== true) {
-    throw new Error('Plate HTML node spec patchTarget must be true.');
+    throw new Error('Invalid patchTarget');
   }
-  const writes = compileWrites(value, 'Plate HTML node spec', tag, onUnsafe);
+  const writes = compileWrites(value, 'HTML spec', tag, onUnsafe);
   const inputChildren =
     value.children === undefined
-      ? HTML_VOID_TAGS.has(tag)
+      ? VOID_HTML_TAGS.has(tag)
         ? []
         : [HTML_CONTENT_TOKEN]
-      : isContentToken(value.children)
+      : isToken(value.children)
         ? [value.children]
         : value.children;
-
-  if (!Array.isArray(inputChildren)) {
-    throw new Error(
-      'Plate HTML node spec children must be the content token or an array.'
-    );
-  }
+  if (!Array.isArray(inputChildren)) throw new Error('Invalid spec children');
   const children = inputChildren.map((child) => {
-    if (isContentToken(child)) return child;
+    if (isToken(child)) return child;
     if (isRecord(child) && Object.keys(child).length === 1 && 'text' in child) {
       if (typeof child.text !== 'string') {
-        throw new Error('Plate HTML literal text must be a string.');
+        throw new Error('Invalid literal text');
       }
-
-      return Object.freeze({ text: child.text });
+      return { text: child.text };
     }
-
     return compileNodeSpec(child, seen, onUnsafe, rootTokens);
   });
-
-  return {
-    ...writes,
-    children,
-    patchTarget: value.patchTarget === true,
-    tag,
-  };
+  return { ...writes, children, patchTarget: value.patchTarget === true, tag };
 };
 
 const findPatchTarget = (root: MutableHtmlNode) => {
   const targets: MutableHtmlNode[] = [];
   const visit = (node: MutableHtmlNode) => {
     if (node.patchTarget) targets.push(node);
-    node.children.forEach((child) => {
-      if (child !== HTML_CONTENT_TOKEN && 'tag' in child) visit(child);
-    });
+    for (const c of node.children) {
+      if (c !== HTML_CONTENT_TOKEN && 'tag' in c) visit(c);
+    }
   };
-
   visit(root);
-  if (targets.length > 1) {
-    throw new Error('Plate HTML node spec has duplicate patchTarget markers.');
-  }
-
+  if (targets.length > 1) throw new Error('Duplicate patchTarget');
   return targets[0] ?? root;
 };
 
@@ -309,42 +234,27 @@ const applyPatch = (
   value: unknown,
   onUnsafe: HtmlUnsafeReport
 ) => {
-  if (!isRecord(value)) {
-    throw new Error('Plate HTML property encoder must return a patch object.');
-  }
-  Object.keys(value).forEach((field) => {
-    if (!HTML_PATCH_FIELDS.has(field)) {
-      throw new Error(`Plate HTML patch has unknown field "${field}".`);
-    }
-  });
+  if (!isRecord(value)) throw new Error('Invalid patch');
+  checkFields(value, PATCH_FIELDS, 'patch');
   if (value.tag !== undefined || value.children !== undefined) {
-    throw new Error('Plate HTML patches cannot replace tag or children.');
+    throw new Error('Patch cannot set tag/children');
   }
-  const writes = compileWrites(value, 'Plate HTML patch', target.tag, onUnsafe);
-
+  const writes = compileWrites(value, 'HTML patch', target.tag, onUnsafe);
   if (
-    (target.attributeWrites.has('style') && writes.styleWrites.size > 0) ||
-    (target.styleWrites.size > 0 && writes.attributeWrites.has('style'))
+    (target.attributeWrites.has('style') && writes.styleWrites.size) ||
+    (target.styleWrites.size && writes.attributeWrites.has('style'))
   ) {
-    throw new Error('Plate HTML encode cannot use two style channels.');
+    throw new Error('Conflicting style channels');
   }
-  writes.attributeWrites.forEach((entry, key) => {
-    setWrite(target.attributeWrites, key, entry, 'attribute');
-  });
-  writes.styleWrites.forEach((entry, key) => {
-    setWrite(target.styleWrites, key, entry, 'style');
-  });
+  for (const [k, v] of writes.attributeWrites) {
+    setWrite(target.attributeWrites, k, v, 'attribute');
+  }
+  for (const [k, v] of writes.styleWrites) {
+    setWrite(target.styleWrites, k, v, 'style');
+  }
 };
 
-const escapeHtmlText = (value: string) =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-
-// The parser reads a raw carriage return in an attribute as a line feed.
-const escapeHtmlAttribute = (value: string) =>
-  escapeHtmlText(value).replaceAll('"', '&quot;').replaceAll('\r', '&#13;');
+const escAttr = (v: string) => escapeHtmlAttr(v).replaceAll('\r', '&#13;');
 
 const renderNodeSpec = (
   root: MutableHtmlNode,
@@ -355,81 +265,74 @@ const renderNodeSpec = (
   let contentTokens = 0;
   const placedRoots = new Set<unknown>();
   const render = (node: MutableHtmlNode): string => {
-    const attributes = [...node.attributeWrites.entries()]
-      .filter(([, value]) => value !== null)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([name, value]) =>
-        value === true
-          ? ` ${name}`
-          : ` ${name}="${escapeHtmlAttribute(String(value))}"`
+    const attrs = [...node.attributeWrites.entries()]
+      .filter(([, v]) => v !== null)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, v]) =>
+        v === true ? ` ${name}` : ` ${name}="${escAttr(String(v))}"`
       );
     const styles = [...node.styleWrites.entries()]
-      .filter(([, value]) => value !== null)
-      .sort(([left], [right]) => left.localeCompare(right));
-
-    if (styles.length > 0) {
-      const style = styles
-        .map(([name, value]) => `${name}: ${String(value)}`)
-        .join('; ');
-
-      attributes.push(` style="${escapeHtmlAttribute(style)}"`);
+      .filter(([, v]) => v !== null)
+      .sort(([a], [b]) => a.localeCompare(b));
+    if (styles.length) {
+      attrs.push(
+        ` style="${escAttr(styles.map(([n, v]) => `${n}: ${String(v)}`).join('; '))}"`
+      );
     }
-    const open = `<${node.tag}${attributes.join('')}>`;
-
-    if (HTML_VOID_TAGS.has(node.tag)) {
-      if (node.children.length > 0) {
-        throw new Error(
-          `Plate HTML void element "${node.tag}" cannot have children.`
-        );
+    const open = `<${node.tag}${attrs.join('')}>`;
+    if (VOID_HTML_TAGS.has(node.tag)) {
+      if (node.children.length) {
+        throw new Error(`Void "${node.tag}" has children`);
       }
-
       return open;
     }
     const children = node.children
       .map((child) => {
         if (child === HTML_CONTENT_TOKEN) {
           contentTokens += 1;
-
           return content;
         }
         const rooted = rootContent.get(child);
-
         if (rooted !== undefined) {
-          if (placedRoots.has(child)) {
-            throw new Error(
-              'Plate HTML node spec must place each content root token once.'
-            );
-          }
+          if (placedRoots.has(child)) throw new Error('Duplicate content root');
           placedRoots.add(child);
-
           return rooted;
         }
         if ('text' in child) return escapeHtmlText(child.text);
         if ('tag' in child) return render(child);
-
-        throw new Error('Plate HTML node spec contains an invalid child.');
+        throw new Error('Invalid spec child');
       })
       .join('');
-
     return `${open}${children}</${node.tag}>`;
   };
   const html = render(root);
-
-  if (HTML_VOID_TAGS.has(root.tag) && !allowVoidRoot) {
-    throw new Error(
-      `Plate HTML non-void schema element cannot encode as void tag "${root.tag}".`
-    );
+  if (VOID_HTML_TAGS.has(root.tag) && !allowVoidRoot) {
+    throw new Error(`Non-void element encoded as void "${root.tag}"`);
   }
-  if (!HTML_VOID_TAGS.has(root.tag) && contentTokens !== 1) {
-    throw new Error(
-      'Plate HTML node spec must consume the content token exactly once.'
-    );
+  if (!VOID_HTML_TAGS.has(root.tag) && contentTokens !== 1) {
+    throw new Error('Spec must consume content token once');
   }
-
   return html;
 };
 
-const propertyValue = (
+const readEffectiveProp = (
+  node: EditorElement | TextNode,
+  key: string,
+  property: Pick<
+    NonNullable<ReturnType<HtmlMappingContext['property']>>,
+    'role' | 'value'
+  >
+) => {
+  const d = property.value;
+  const value =
+    node[key] === undefined && 'default' in d ? d.default : node[key];
+  return value === undefined ||
+    (d.omitDefault && 'default' in d && isEqual(value, d.default))
+    ? undefined
+    : value;
+};
+
+const propVal = (
   node: EditorElement | TextNode,
   property: CompiledHtmlProperty,
   state: HtmlMappingContext,
@@ -441,55 +344,15 @@ const propertyValue = (
     placement: property.property.placement,
     ...(type ? { type } : {}),
   });
-
-  if (!compiled || compiled.id !== property.id) return undefined;
-  const descriptor = compiled.value;
-  const value =
-    node[property.key] === undefined && 'default' in descriptor
-      ? descriptor.default
-      : node[property.key];
-
-  if (
-    compiled.role === 'metadata' ||
-    value === undefined ||
-    (descriptor.omitDefault &&
-      'default' in descriptor &&
-      isEqual(value, descriptor.default))
-  ) {
-    return undefined;
-  }
-
-  return value;
+  return !compiled ||
+    compiled.id !== property.id ||
+    compiled.role === 'metadata'
+    ? undefined
+    : readEffectiveProp(node, property.key, compiled);
 };
 
-const readNamedChildren = (document: EditorDocumentValue, root: string) => {
-  const { roots } = document;
-  return roots && Object.hasOwn(roots, root) ? roots[root] : [];
-};
-const hasContentValue = (
-  node: EditorElement | TextNode,
-  key: string,
-  property: Pick<
-    NonNullable<ReturnType<HtmlMappingContext['property']>>,
-    'role' | 'value'
-  >
-) => {
-  const descriptor = property.value;
-  const value =
-    node[key] === undefined && 'default' in descriptor
-      ? descriptor.default
-      : node[key];
-
-  return (
-    property.role === 'content' &&
-    value !== undefined &&
-    !(
-      descriptor.omitDefault &&
-      'default' in descriptor &&
-      isEqual(value, descriptor.default)
-    )
-  );
-};
+const readNamedChildren = (doc: EditorDocumentValue, root: string) =>
+  doc.roots && Object.hasOwn(doc.roots, root) ? doc.roots[root] : [];
 
 type HtmlEncodeOperation = Readonly<{
   document?: EditorDocumentValue;
@@ -501,10 +364,6 @@ type HtmlEncodeOperation = Readonly<{
   reportMappingErrors?: boolean;
 }>;
 
-/**
- * Report each content property that no encoder of `node` claimed. Claims come
- * from retained output only, so an owner's encoder existing claims nothing.
- */
 const reportUnclaimedProperties = (
   node: EditorElement | TextNode,
   parentType: string | null,
@@ -514,193 +373,70 @@ const reportUnclaimedProperties = (
   root: RootKey,
   onLoss?: (loss: HtmlMappingLoss) => void
 ) => {
-  const placement = ElementApi.isElement(node) ? 'element' : 'text';
-  const type = ElementApi.isElement(node) ? node.type : parentType;
+  const isEl = ElementApi.isElement(node);
+  const placement = isEl ? 'element' : 'text';
+  const type = isEl ? node.type : parentType;
   const reported = new Set<string>();
-  const unsupported = (key: string, id: string) => {
-    if (reported.has(id)) return;
-    reported.add(id);
-    const message = `No HTML mapping represents content property "${key}" on ${ElementApi.isElement(node) ? `"${node.type}"` : 'text'}; it was omitted.`;
-
+  const check = (
+    key: string,
+    property: NonNullable<ReturnType<HtmlMappingContext['property']>>
+  ) => {
+    if (
+      claimed.has(property.id) ||
+      reported.has(property.id) ||
+      property.role !== 'content' ||
+      readEffectiveProp(node, key, property) === undefined
+    ) {
+      return;
+    }
+    reported.add(property.id);
+    const message = `No HTML mapping represents content property "${key}" on ${isEl ? `"${node.type}"` : 'text'}; it was omitted.`;
     if (!onLoss) throw new Error(message);
-    onLoss(
-      Object.freeze({
-        action: 'dropped' as const,
-        kind: 'attribute' as const,
-        message,
-        model: Object.freeze({ path, property: key, root }),
-        owner: 'core:html',
-      })
-    );
+    onLoss({
+      action: 'dropped',
+      kind: 'attribute',
+      message,
+      model: { path, property: key, root },
+      owner: 'core:html',
+    });
   };
-
   for (const key of Object.keys(node)) {
     if (key === 'children' || key === 'text' || key === 'type') continue;
-    const property = state.property({
-      key,
-      placement,
-      ...(type ? { type } : {}),
-    });
-
-    if (
-      property &&
-      !claimed.has(property.id) &&
-      hasContentValue(node, key, property)
-    ) {
-      unsupported(key, property.id);
-    }
+    const p = state.property({ key, placement, ...(type ? { type } : {}) });
+    if (p) check(key, p);
   }
-  for (const property of state.properties) {
-    const { id } = property;
-    if (type && !property.matches(type)) continue;
+  for (const p of state.properties) {
     if (
-      !property ||
-      typeof property.key !== 'string' ||
-      property.placement !== placement
+      p.placement !== placement ||
+      typeof p.key !== 'string' ||
+      (type && !p.matches(type)) ||
+      (!isEl &&
+        state.property({
+          key: p.key,
+          placement: 'text',
+          ...(parentType ? { type: parentType } : {}),
+        })?.id !== p.id)
     ) {
       continue;
     }
-    if (!ElementApi.isElement(node)) {
-      const resolved = state.property({
-        key: property.key,
-        placement: 'text',
-        ...(parentType ? { type: parentType } : {}),
-      });
-
-      if (resolved?.id !== id) continue;
-    }
-    if (!claimed.has(id) && hasContentValue(node, property.key, property)) {
-      unsupported(property.key, id);
-    }
+    check(p.key, p);
   }
-};
-
-const encodeContext = (
-  rule: CompiledHtmlRule,
-  node: EditorElement | TextNode,
-  state: HtmlMappingContext,
-  parentType: string | null,
-  document: EditorDocumentValue,
-  path: Path,
-  root: RootKey,
-  getFormatContext: FormatContext,
-  operationKey: object,
-  contentRoot: (slot: string) => HtmlContentToken,
-  onLoss?: (loss: HtmlMappingLoss) => void
-) => {
-  const values = new Map<string, unknown>();
-
-  rule.properties.forEach((property) => {
-    const value = propertyValue(node, property, state, parentType);
-
-    if (value !== undefined) values.set(property.key, value);
-  });
-  const record = Object.fromEntries(values);
-
-  const model = {
-    document,
-    node,
-    path,
-    root,
-    parent:
-      path.length > 1
-        ? getNodeAt(
-            root === 'main'
-              ? document.children
-              : readNamedChildren(document, root),
-            path.slice(0, -1)
-          )
-        : null,
-  };
-  const report = (diagnostic: HtmlMappingDiagnosticInput) => {
-    if (!onLoss) {
-      throw new Error(
-        `Plate HTML format "${rule.owner}" reported unsupported content without a diagnostic collector.`
-      );
-    }
-    onLoss(
-      Object.freeze({
-        ...diagnostic,
-        model: Object.freeze({ path, root }),
-        owner: rule.owner,
-      })
-    );
-  };
-  const operationContext = Object.freeze({
-    ...getFormatContext(rule.owner, state, operationKey),
-    ...model,
-    report,
-  });
-  const preserved = new Set<string>();
-  const preserve = (...keys: readonly string[]) => {
-    for (const key of keys) {
-      const id = rule.propertyIdsByKey.get(key);
-
-      if (id === undefined) {
-        throw new Error(
-          `Plate HTML mapping "${rule.owner}" cannot preserve "${key}": it is not a property of its target.`
-        );
-      }
-      preserved.add(id);
-    }
-  };
-  const structural = rule.kind === 'element' || rule.createsElement;
-
-  return {
-    context: structural
-      ? Object.freeze({
-          ...operationContext,
-          content: HTML_CONTENT_TOKEN,
-          contentRoot,
-          preserve,
-        })
-      : rule.properties.length === 1
-        ? Object.freeze({
-            ...operationContext,
-            value: values.get(rule.properties[0].key),
-          })
-        : Object.freeze({
-            ...operationContext,
-            preserve,
-            values: Object.freeze(record),
-          }),
-    hasValues: values.size > 0,
-    // A single-value mapping represents its value whenever it writes output;
-    // every other encoder claims what it represents with `preserve`.
-    retain: (claimed: Set<string>) => {
-      const ids =
-        !structural && rule.properties.length === 1
-          ? [rule.properties[0].id]
-          : preserved;
-
-      for (const id of ids) claimed.add(id);
-    },
-  };
 };
 
 const writesHtml = (patch: unknown) =>
   isRecord(patch) &&
   [patch.attributes, patch.style].some(
-    (writes) =>
-      isRecord(writes) &&
-      Object.values(writes).some(
-        (value) => value !== undefined && value !== null && value !== false
-      )
+    (w) =>
+      isRecord(w) &&
+      Object.values(w).some((v) => v !== undefined && v !== null && v !== false)
   );
 
 const compileWrapperSpec = (
   value: unknown,
   onUnsafe: HtmlUnsafeReport
 ): MutableHtmlNode => {
-  if (!isRecord(value)) {
-    throw new Error('Plate HTML mark encoder must return a wrapper object.');
-  }
-  Object.keys(value).forEach((field) => {
-    if (!HTML_WRAPPER_FIELDS.has(field)) {
-      throw new Error(`Plate HTML wrapper has unknown field "${field}".`);
-    }
-  });
-
+  if (!isRecord(value)) throw new Error('Invalid wrapper');
+  checkFields(value, WRAPPER_FIELDS, 'wrapper');
   return compileNodeSpec(
     { ...value, children: HTML_CONTENT_TOKEN },
     new WeakSet(),
@@ -718,24 +454,129 @@ export const encodeCompiledHtml = (
   const reportMappingErrors = operation.reportMappingErrors ?? true;
   const document = operation.document ?? {
     children: slice.content,
-    roots: slice.roots,
+    ...(slice.roots ? { roots: slice.roots } : {}),
   };
+
+  const withRule = <T>(
+    rule: CompiledHtmlRule,
+    node: EditorElement | TextNode,
+    parentType: string | null,
+    run: () => T
+  ): T => {
+    try {
+      return run();
+    } catch (error) {
+      if (!reportMappingErrors) throw error;
+      reportEditorLifecycleError({
+        cause: new Error(
+          `Plate HTML encode failed for "${rule.owner}", node "${TextApi.isText(node) ? (parentType ?? 'text') : node.type}", claims "${ruleClaimKeys(rule).join(', ')}".`,
+          { cause: error }
+        ),
+        editor,
+        key: `${rule.owner}:html:encode`,
+        phase: 'encode',
+      });
+      throw new ReportedHtmlEncodeError();
+    }
+  };
+
   const reportLoss = (path: Path, root: RootKey) =>
     operation.onLoss
       ? (loss: HtmlMappingLoss) =>
           operation.onLoss?.(
-            loss.model
-              ? loss
-              : Object.freeze({
-                  ...loss,
-                  model: Object.freeze({ path, root }),
-                })
+            loss.model ? loss : { ...loss, model: { path, root } }
           )
       : undefined;
+
+  const makeCtx = (
+    rule: CompiledHtmlRule,
+    node: EditorElement | TextNode,
+    parentType: string | null,
+    path: Path,
+    root: RootKey,
+    contentRoot: (slot: string) => HtmlContentToken,
+    onLoss?: (loss: HtmlMappingLoss) => void
+  ) => {
+    const values = new Map<string, unknown>();
+    for (const p of rule.properties) {
+      const v = propVal(node, p, state, parentType);
+      if (v !== undefined) values.set(p.key, v);
+    }
+    const baseCtx = {
+      ...operation.getFormatContext(rule.owner, state, operation.operationKey),
+      document,
+      node,
+      parent:
+        path.length > 1
+          ? getNodeAt(
+              root === 'main'
+                ? document.children
+                : readNamedChildren(document, root),
+              path.slice(0, -1)
+            )
+          : null,
+      path,
+      report: (diagnostic: HtmlMappingDiagnosticInput) => {
+        if (!onLoss) {
+          throw new Error(`Format "${rule.owner}" has no diagnostic collector`);
+        }
+        onLoss({ ...diagnostic, model: { path, root }, owner: rule.owner });
+      },
+      root,
+    };
+    const preserved = new Set<string>();
+    const preserve = (...keys: readonly string[]) => {
+      for (const key of keys) {
+        const id = rule.propertyIdsByKey.get(key);
+        if (id === undefined) {
+          throw new Error(
+            `Plate HTML mapping "${rule.owner}" cannot preserve "${key}": it is not a property of its target.`
+          );
+        }
+        preserved.add(id);
+      }
+    };
+    const structural = rule.kind === 'element' || rule.createsElement;
+    return {
+      context: structural
+        ? { ...baseCtx, content: HTML_CONTENT_TOKEN, contentRoot, preserve }
+        : rule.properties.length === 1
+          ? { ...baseCtx, value: values.get(rule.properties[0].key) }
+          : { ...baseCtx, preserve, values: Object.fromEntries(values) },
+      hasValues: values.size > 0,
+      retain: (claimed: Set<string>) => {
+        for (const id of !structural && rule.properties.length === 1
+          ? [rule.properties[0].id]
+          : preserved) {
+          claimed.add(id);
+        }
+      },
+    };
+  };
+
+  const renderWrappers = (
+    initialHtml: string,
+    wrappers: ReadonlyArray<
+      Readonly<{ root: MutableHtmlNode; rule: CompiledHtmlRule }>
+    >,
+    node: EditorElement | TextNode,
+    parentType: string | null
+  ) => {
+    let html = initialHtml;
+    for (let i = wrappers.length - 1; i >= 0; i -= 1) {
+      const w = wrappers[i];
+      html = withRule(w.rule, node, parentType, () =>
+        renderNodeSpec(w.root, html)
+      );
+    }
+    return html;
+  };
+
   const encodeRoot = (root: RootKey) =>
     readNamedChildren(document, root)
-      .map((node, index) => encodeNode(node, null, [index], [index], root))
+      .map((n, i) => encodeNode(n, null, [i], [i], root))
       .join('');
+
   const encodeNode = (
     node: Descendant,
     parentType: string | null,
@@ -745,114 +586,86 @@ export const encodeCompiledHtml = (
   ): string => {
     const path = state.nodes.path(node) ?? sourcePath;
     const onLoss = reportLoss(path, root);
-    const onUnsafe = (removal: HtmlUnsafeRemoval) =>
-      operation.onUnsafe(
-        Object.freeze({
-          ...removal,
-          model: Object.freeze({ path, root }),
-        })
-      );
+    const makeUnsafe = (p: Path) => (removal: HtmlUnsafeRemoval) =>
+      operation.onUnsafe({ ...removal, model: { path: p, root } });
+    const onUnsafe = makeUnsafe(path);
     const rootTokens = new Map<unknown, RootKey>();
     const contentRoot = (slot: string) => {
       const named = ElementApi.isElement(node)
         ? state.schema.getElementContentRoots(node)[slot]
         : undefined;
-
       if (named === undefined) {
-        throw new Error(
-          `Plate HTML encode read content root slot "${slot}", which its node does not own.`
-        );
+        throw new Error(`Unknown content root "${slot}"`);
       }
-      const token: HtmlContentToken = Object.freeze({
-        __htmlContentToken: true,
-      });
-
+      const token: HtmlContentToken = { __htmlContentToken: true };
       rootTokens.set(token, named);
-
       return token;
     };
     const placedRoots = (spec: MutableHtmlNode): Array<[unknown, RootKey]> =>
-      spec.children.flatMap((child) => {
-        const named = rootTokens.get(child);
-
-        if (named !== undefined) return [[child, named]];
-
-        return 'tag' in child ? placedRoots(child) : [];
+      spec.children.flatMap((c) => {
+        const named = rootTokens.get(c);
+        return named !== undefined
+          ? [[c, named]]
+          : 'tag' in c
+            ? placedRoots(c)
+            : [];
       });
+
+    const runEncode = (
+      rule: CompiledHtmlRule,
+      target: EditorElement | TextNode,
+      targetParent: string | null,
+      inv: ReturnType<typeof makeCtx>
+    ) =>
+      withRule(rule, target, targetParent, () =>
+        (rule.declaration.encode ?? failInvariant('Missing encode'))(
+          inv.context
+        )
+      );
 
     const collectTextWrappers = (
       textNode: TextNode,
       textParentType: string | null,
       textModelPath: Path,
-      textSourcePath: Path,
-      textContentRoot: (slot: string) => HtmlContentToken
+      textSourcePath: Path
     ) => {
       const textPath = state.nodes.path(textNode) ?? textSourcePath;
       const textOnLoss = reportLoss(textPath, root);
-      const textOnUnsafe = (removal: HtmlUnsafeRemoval) =>
-        operation.onUnsafe(
-          Object.freeze({
-            ...removal,
-            model: Object.freeze({ path: textPath, root }),
-          })
-        );
+      const textOnUnsafe = makeUnsafe(textPath);
       const collected: Array<
-        Readonly<{
-          root: MutableHtmlNode;
-          rule: CompiledHtmlRule;
-        }>
+        Readonly<{ root: MutableHtmlNode; rule: CompiledHtmlRule }>
       > = [];
       const handled = new Set<string>();
       const claimed = new Set<string>();
-
       for (const rule of textParentType
         ? (serializerIndex.marksByParentType.get(textParentType) ?? [])
         : []) {
         const pending = rule.properties.filter(
-          (property) =>
-            !handled.has(property.id) &&
-            propertyValue(textNode, property, state, textParentType) !==
-              undefined
+          (p) =>
+            !handled.has(p.id) &&
+            propVal(textNode, p, state, textParentType) !== undefined
         );
-
-        if (pending.length === 0) continue;
-        const invocation = encodeContext(
+        if (!pending.length) continue;
+        const inv = makeCtx(
           rule,
           textNode,
-          state,
           textParentType,
-          document,
           textModelPath,
           root,
-          operation.getFormatContext,
-          operation.operationKey,
-          textContentRoot,
+          contentRoot,
           textOnLoss
         );
-        const wrapperRoot = encodeWithRule(
-          editor,
-          rule,
-          textNode,
-          textParentType,
-          () => {
-            const value = (
-              rule.declaration.encode ??
-              failInvariant('Expected value to be defined')
-            )(invocation.context);
-
-            return value === null
-              ? null
-              : compileWrapperSpec(value, textOnUnsafe);
-          },
-          reportMappingErrors
-        );
-
-        pending.forEach(({ id }) => {
-          handled.add(id);
+        const wrapperRoot = withRule(rule, textNode, textParentType, () => {
+          const val = (
+            rule.declaration.encode ?? failInvariant('Missing encode')
+          )(inv.context);
+          return val === null ? null : compileWrapperSpec(val, textOnUnsafe);
         });
-        if (wrapperRoot === null) continue;
-        collected.push(Object.freeze({ root: wrapperRoot, rule }));
-        invocation.retain(claimed);
+        for (const { id } of pending) handled.add(id);
+        if (wrapperRoot !== null) {
+          collected.push({ root: wrapperRoot, rule });
+          inv.retain(claimed);
+        }
       }
       reportUnclaimedProperties(
         textNode,
@@ -863,215 +676,123 @@ export const encodeCompiledHtml = (
         root,
         textOnLoss
       );
-
       return collected;
     };
 
     if (TextApi.isText(node)) {
-      const wrappers = collectTextWrappers(
+      return renderWrappers(
+        escapeHtmlText(node.text),
+        collectTextWrappers(node, parentType, modelPath, sourcePath),
         node,
-        parentType,
-        modelPath,
-        sourcePath,
-        contentRoot
+        parentType
       );
-      let html = escapeHtmlText(node.text);
-
-      for (let index = wrappers.length - 1; index >= 0; index--) {
-        const wrapper = wrappers[index];
-
-        html = encodeWithRule(
-          editor,
-          wrapper.rule,
-          node,
-          parentType,
-          () => renderNodeSpec(wrapper.root, html),
-          reportMappingErrors
-        );
-      }
-
-      return html;
     }
     if (!ElementApi.isElement(node)) return '';
     const encodeChildren = () =>
       node.children
-        .map((child, index) =>
-          encodeNode(
-            child,
-            node.type,
-            [...modelPath, index],
-            [...path, index],
-            root
-          )
+        .map((c, i) =>
+          encodeNode(c, node.type, [...modelPath, i], [...path, i], root)
         )
         .join('');
-    const structuralRules = serializerIndex.elementsByType.get(node.type) ?? [];
     let structuralRule: CompiledHtmlRule | undefined;
-    let structural: ReturnType<typeof encodeContext> | undefined;
-
-    for (const rule of structuralRules) {
-      const invocation = encodeContext(
+    let structural: ReturnType<typeof makeCtx> | undefined;
+    for (const rule of serializerIndex.elementsByType.get(node.type) ?? []) {
+      const inv = makeCtx(
         rule,
         node,
-        state,
         parentType,
-        document,
         modelPath,
         root,
-        operation.getFormatContext,
-        operation.operationKey,
         contentRoot,
         onLoss
       );
-
-      if (rule.createsElement && !invocation.hasValues) continue;
+      if (rule.createsElement && !inv.hasValues) continue;
       structuralRule = rule;
-      structural = invocation;
+      structural = inv;
       break;
     }
-    // A lost element reports once; its properties are lost with it.
     if (!structuralRule || !structural || !structuralRule.declaration.encode) {
       const content = encodeChildren();
-      const message = `Plate HTML encode has no encoder for element "${node.type}".`;
-
+      const message = `No HTML encoder for element "${node.type}".`;
       if (!onLoss) throw new Error(message);
-      onLoss(
-        Object.freeze({
-          action: 'unwrapped' as const,
-          kind: 'element' as const,
-          message,
-          owner: 'core:html',
-        })
-      );
-
+      onLoss({
+        action: 'unwrapped',
+        kind: 'element',
+        message,
+        owner: 'core:html',
+      });
       return content;
     }
-    const structuralContext = structural.context;
-    const encoded = encodeWithRule(
-      editor,
-      structuralRule,
-      node,
-      parentType,
-      () => {
-        const spec = (
-          structuralRule.declaration.encode ??
-          failInvariant('Expected value to be defined')
-        )(structuralContext);
-
-        if (spec === null) return null;
-        const innerRoot = compileNodeSpec(
-          spec,
-          new WeakSet(),
-          onUnsafe,
-          rootTokens
-        );
-
-        return Object.freeze({
-          patchTarget: findPatchTarget(innerRoot),
-          root: innerRoot,
-        });
-      },
-      reportMappingErrors
-    );
-
-    // An encoder that returns null omits the element and its subtree.
+    const encoded = withRule(structuralRule, node, parentType, () => {
+      const spec = (
+        structuralRule.declaration.encode ?? failInvariant('Missing encode')
+      )(structural.context);
+      if (spec === null) return null;
+      const innerRoot = compileNodeSpec(
+        spec,
+        new WeakSet(),
+        onUnsafe,
+        rootTokens
+      );
+      return { patchTarget: findPatchTarget(innerRoot), root: innerRoot };
+    });
     if (encoded === null) return '';
+
     const { patchTarget, root: innerSpec } = encoded;
     const claimed = new Set<string>();
-    const handledProperties = new Set<string>(
-      structuralRule.properties.map(({ id }) => id)
-    );
-
+    const handledProps = new Set(structuralRule.properties.map(({ id }) => id));
     structural.retain(claimed);
     for (const rule of serializerIndex.elementPropertiesByType.get(node.type) ??
       []) {
       const pending = rule.properties.filter(
-        (property) =>
-          !handledProperties.has(property.id) &&
-          propertyValue(node, property, state, parentType) !== undefined
+        (p) =>
+          !handledProps.has(p.id) &&
+          propVal(node, p, state, parentType) !== undefined
       );
-
-      if (pending.length === 0) continue;
-      const invocation = encodeContext(
+      if (!pending.length) continue;
+      const inv = makeCtx(
         rule,
         node,
-        state,
         parentType,
-        document,
         modelPath,
         root,
-        operation.getFormatContext,
-        operation.operationKey,
         contentRoot,
         onLoss
       );
-
-      const patch = encodeWithRule(
-        editor,
-        rule,
-        node,
-        parentType,
-        () =>
-          (
-            rule.declaration.encode ??
-            failInvariant('Expected value to be defined')
-          )(invocation.context),
-        reportMappingErrors
-      );
-
+      const patch = runEncode(rule, node, parentType, inv);
       if (patch !== null) {
         applyPatch(patchTarget, patch, onUnsafe);
-        if (writesHtml(patch)) invocation.retain(claimed);
+        if (writesHtml(patch)) inv.retain(claimed);
       }
-      pending.forEach(({ id }) => {
-        handledProperties.add(id);
-      });
+      for (const { id } of pending) handledProps.add(id);
     }
-    const wrappers: Array<
-      Readonly<{
-        root: MutableHtmlNode;
-        rule: CompiledHtmlRule;
-      }>
-    > = [];
 
+    const wrappers: Array<
+      Readonly<{ root: MutableHtmlNode; rule: CompiledHtmlRule }>
+    > = [];
     for (const rule of serializerIndex.elementWrappersByType.get(node.type) ??
       []) {
-      const invocation = encodeContext(
+      const inv = makeCtx(
         rule,
         node,
-        state,
         parentType,
-        document,
         modelPath,
         root,
-        operation.getFormatContext,
-        operation.operationKey,
         contentRoot,
         onLoss
       );
-
-      if (!invocation.hasValues) continue;
-      const wrapper = encodeWithRule(
-        editor,
-        rule,
-        node,
-        parentType,
-        () => {
-          const spec = (
-            rule.declaration.encode ??
-            failInvariant('Expected value to be defined')
-          )(invocation.context);
-
-          return spec === null
-            ? null
-            : compileNodeSpec(spec, new WeakSet(), onUnsafe);
-        },
-        reportMappingErrors
-      );
-
-      if (wrapper === null) continue;
-      wrappers.push(Object.freeze({ root: wrapper, rule }));
-      invocation.retain(claimed);
+      if (!inv.hasValues) continue;
+      const spec = runEncode(rule, node, parentType, inv);
+      const wrapper =
+        spec === null
+          ? null
+          : withRule(rule, node, parentType, () =>
+              compileNodeSpec(spec, new WeakSet(), onUnsafe)
+            );
+      if (wrapper !== null) {
+        wrappers.push({ root: wrapper, rule });
+        inv.retain(claimed);
+      }
     }
     reportUnclaimedProperties(
       node,
@@ -1082,6 +803,7 @@ export const encodeCompiledHtml = (
       root,
       onLoss
     );
+
     const markableVoidChild =
       state.schema.isVoid(node) &&
       state.schema.isInline(node) &&
@@ -1094,65 +816,30 @@ export const encodeCompiledHtml = (
           markableVoidChild,
           node.type,
           [...modelPath, 0],
-          [...path, 0],
-          contentRoot
+          [...path, 0]
         )
       : [];
-    const content = markableVoidChild ? '' : encodeChildren();
     const rootContent = new Map(
       placedRoots(innerSpec).map(([token, named]) => {
         operation.readRoots?.add(named);
-
         return [token, encodeRoot(named)] as const;
       })
     );
-    let html = encodeWithRule(
-      editor,
-      structuralRule,
-      node,
-      parentType,
-      () =>
-        renderNodeSpec(
-          innerSpec,
-          content,
-          state.schema.element(node.type)?.behavior.void === true,
-          rootContent
-        ),
-      reportMappingErrors
+    let html = withRule(structuralRule, node, parentType, () =>
+      renderNodeSpec(
+        innerSpec,
+        markableVoidChild ? '' : encodeChildren(),
+        state.schema.element(node.type)?.behavior.void === true,
+        rootContent
+      )
     );
-
-    for (let index = wrappers.length - 1; index >= 0; index--) {
-      const wrapper = wrappers[index];
-
-      html = encodeWithRule(
-        editor,
-        wrapper.rule,
-        node,
-        parentType,
-        () => renderNodeSpec(wrapper.root, html),
-        reportMappingErrors
-      );
-    }
-
-    if (markableVoidChild) {
-      for (let index = markableVoidWrappers.length - 1; index >= 0; index--) {
-        const wrapper = markableVoidWrappers[index];
-
-        html = encodeWithRule(
-          editor,
-          wrapper.rule,
-          markableVoidChild,
-          node.type,
-          () => renderNodeSpec(wrapper.root, html),
-          reportMappingErrors
-        );
-      }
-    }
-
-    return html;
+    html = renderWrappers(html, wrappers, node, parentType);
+    return markableVoidChild
+      ? renderWrappers(html, markableVoidWrappers, markableVoidChild, node.type)
+      : html;
   };
 
   return slice.content
-    .map((node, index) => encodeNode(node, null, [index], [index], 'main'))
+    .map((n, i) => encodeNode(n, null, [i], [i], 'main'))
     .join('');
 };

@@ -1,4 +1,8 @@
-import { dndInputSlots, pointerInputSlots } from '#dnd-platform-source';
+import {
+  dndInputSlots,
+  dragRuntime as createDragRuntime,
+  pointerInputSlots,
+} from '#dnd-platform-source';
 
 import {
   definePlugin,
@@ -989,5 +993,9 @@ export const DndPlugin = definePlugin({
 });
 
 export { DndPlugin as BaseDndPlugin };
+/** Attach the block and file drag controller before the first pointer event. */
+export function dragRuntime() {
+  return createDragRuntime();
+}
 /** Type alias for the headless drag-and-drop plugin definition. */
 export type BaseDndDefinition = typeof DndPlugin;

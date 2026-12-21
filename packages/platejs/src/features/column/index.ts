@@ -1,6 +1,8 @@
 import {
   AuthoredPolicyPort,
+  cloneValue,
   pathEquals,
+  pathStartsWith,
   isTextNode,
   type NodeSelectionType,
   definePlugin,
@@ -16,7 +18,12 @@ import {
   pluginNodeType,
   type Transaction,
 } from '../../core';
+import { evaluateSideTransfer } from '../../core/editor-read';
 import { flattenNestedGroups } from '../../core/flatten-nested-groups';
+import { findAncestor } from '../../core/node-query';
+import { transferVeto } from '../../core/plugin-points';
+import { TABLE_BOUNDARY_TYPES } from '../../core/selected-cells';
+import { parentAndIndex } from '../../core/tx-utils';
 import { ParagraphPlugin } from '../basic';
 
 /** Element node representing a single column inside a column group. */
@@ -487,9 +494,186 @@ export const BaseColumnItemPlugin = definePlugin({
   },
 });
 
+const NON_COLUMN_WRAPPABLE =
+  /*#__PURE__*/
+  (() =>
+    new Set(
+      'column columnGroup detailsSummary summary tableCell tableHeaderCell tableRow table_cell table_row td th tr'.split(
+        ' '
+      )
+    ))();
+
+const hasAuthoredDeleteMark = (node: Descendant) => {
+  const raw = (node as Record<string, unknown>).authored;
+  return Boolean(
+    raw &&
+    (Array.isArray(raw) ? raw : [raw]).some(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        (item as { readonly kind?: unknown }).kind === 'delete'
+    )
+  );
+};
+
+const vetoColumnGroupInColumn = (
+  ctx: {
+    readonly edge?: string;
+    readonly payload?: {
+      readonly kind?: string;
+      readonly nodes?: readonly Descendant[];
+    };
+    readonly target?: readonly [ElementNode, Path];
+    readonly targetRoot?: string;
+  },
+  editor: Editor
+) =>
+  ctx.payload?.kind === 'nodes' &&
+  Array.isArray(ctx.payload.nodes) &&
+  ctx.payload.nodes.some(containsGroup) &&
+  Boolean(
+    ctx.target &&
+    ((ctx.edge === 'inside' && ctx.target[0].type === 'column') ||
+      editor.read.nodes.above({
+        at: ctx.target[1],
+        root: ctx.targetRoot,
+        type: 'column',
+      }))
+  );
+
+type SideDropPlan =
+  | { readonly admitted: false; readonly reason: string }
+  | {
+      readonly admitted: true;
+      readonly column?: { readonly path: Path; readonly weight: number };
+      readonly fromRoot: string | undefined;
+      readonly side: 'end' | 'start';
+      readonly sourceEntries: ReadonlyArray<readonly [ElementNode, Path]>;
+      readonly targetEdge: {
+        readonly edge: 'after' | 'before';
+        readonly key: NodeKey | null;
+        readonly path: Path;
+      };
+      readonly targetEntry: readonly [ElementNode, Path];
+      readonly targetRoot: string | undefined;
+    };
+
+function planSideDrop(
+  editor: Editor,
+  rawInput: Record<string, unknown>,
+  execute: boolean
+): SideDropPlan {
+  const fail = (reason: string): SideDropPlan => ({ admitted: false, reason });
+  return evaluateSideTransfer(editor, rawInput, execute, (base) => {
+    const { read } = editor;
+    const {
+      blockedRootMove,
+      fromRoot,
+      runVetoes,
+      sameRoot,
+      side,
+      sourceEntries,
+      sourceNodes,
+      targetEntry,
+      targetRoot,
+    } = base;
+    const [targetNode, targetPath] = targetEntry;
+    if (containsGroup(targetNode) || sourceNodes.some(containsGroup)) {
+      return fail('policy');
+    }
+    const column = read.nodes.above({
+      at: targetPath,
+      root: targetRoot,
+      type: 'column',
+    });
+    let join: { path: Path; weight: number } | undefined;
+    if (column) {
+      const path = column[1];
+      const groupPath = path.slice(0, -1);
+      const group = read.node(groupPath, targetRoot);
+      const live = isElementNode(group)
+        ? group.children.filter((n) => !hasAuthoredDeleteMark(n))
+        : [];
+      if (
+        !isElementNode(group) ||
+        group.type !== 'columnGroup' ||
+        !read.nodes.isContent(column[0]) ||
+        live.length >= 5 ||
+        (sameRoot &&
+          sourceEntries.some(([, src]) => pathStartsWith(src, groupPath)))
+      ) {
+        return fail('policy');
+      }
+      join = {
+        path,
+        weight:
+          live.reduce(
+            (s, col) => s + (typeof col.width === 'number' ? col.width : 1),
+            0
+          ) / live.length,
+      };
+    } else if (targetNode.listType && typeof targetNode.indent === 'number') {
+      const [tp, ti] = parentAndIndex(targetPath);
+      const next = read.node([...tp, ti + 1], targetRoot);
+      if (typeof next?.indent === 'number' && next.indent > targetNode.indent) {
+        return fail('policy');
+      }
+    }
+    if (
+      !targetPath.length ||
+      NON_COLUMN_WRAPPABLE.has(targetNode.type) ||
+      blockedRootMove(targetPath.slice(0, -1)) ||
+      sourceEntries.some(
+        ([n, p]) =>
+          NON_COLUMN_WRAPPABLE.has(n.type) ||
+          (sameRoot && pathStartsWith(p, targetPath))
+      ) ||
+      findAncestor(
+        read.node,
+        targetPath,
+        targetRoot,
+        null,
+        (anc) =>
+          TABLE_BOUNDARY_TYPES.has(anc.type) ||
+          (!join && (anc.type === 'column' || anc.type === 'columnGroup'))
+      )
+    ) {
+      return fail('policy');
+    }
+    const sideEdge: 'after' | 'before' = side === 'start' ? 'before' : 'after';
+    if (runVetoes(sideEdge, side)) return fail('policy');
+    return {
+      admitted: true,
+      ...(join ? { column: join } : {}),
+      fromRoot,
+      side,
+      sourceEntries,
+      targetEdge: {
+        edge: sideEdge,
+        key: read.key(targetNode, targetRoot),
+        path: targetPath,
+      },
+      targetEntry,
+      targetRoot,
+    };
+  });
+}
+
+function isSideDropInput(input: unknown): input is Record<string, unknown> {
+  if (!input || typeof input !== 'object' || 'range' in input) return false;
+  const { to } = input as { readonly to?: unknown };
+  return Boolean(
+    to &&
+    typeof to === 'object' &&
+    ((to as { readonly side?: unknown }).side === 'start' ||
+      (to as { readonly side?: unknown }).side === 'end')
+  );
+}
+
 /** Headless plugin providing multi-column layout blocks and commands. */
 export const BaseColumnGroupPlugin = definePlugin({
   __nodeType: pluginNodeType<ColumnGroupElement>(),
+  contributions: [transferVeto.of(vetoColumnGroupInColumn)],
   dependencies: [BaseColumnItemPlugin],
   dom: {
     element: () => ({
@@ -503,7 +687,82 @@ export const BaseColumnGroupPlugin = definePlugin({
   renderStatic: (_node, childrenHtml) =>
     `<div data-column-group="true">${childrenHtml}</div>`,
 }).extend(() => ({
+  readMiddleware: ({ around }) => [
+    around('transfer.check', ({ editor, input, next }) => {
+      if (!isSideDropInput(input)) return next();
+      const plan = planSideDrop(editor, input, false);
+      return plan.admitted
+        ? { admitted: true, to: plan.targetEdge }
+        : { admitted: false, reason: plan.reason };
+    }),
+  ],
   commands: ({ around }) => [
+    around('transfer.move', ({ editor, input, next }) => {
+      if (!isSideDropInput(input)) return next();
+      const plan = planSideDrop(editor, input, true);
+      if (!plan.admitted) {
+        return { reason: plan.reason, status: 'refused' as const };
+      }
+      const { column, side, targetEntry } = plan;
+      const [targetNode, targetPath] = targetEntry;
+      const copies = plan.sourceEntries.map(([node]) => cloneValue(node));
+      const pos = side === 'start' ? 0 : 1;
+      const adjusted = (column?.path ?? targetPath).slice();
+      const sameRoot = plan.fromRoot === plan.targetRoot;
+      return editor.tx(
+        (t) => {
+          for (let i = plan.sourceEntries.length - 1; i >= 0; i -= 1) {
+            const src = plan.sourceEntries[i][1];
+            const [parent, srcIdx] = parentAndIndex(src);
+            if (
+              sameRoot &&
+              src.length <= adjusted.length &&
+              pathStartsWith(adjusted, parent) &&
+              srcIdx < adjusted[src.length - 1]
+            ) {
+              adjusted[src.length - 1] -= 1;
+            }
+            t.removeNodes(parent, srcIdx, 1, plan.fromRoot);
+          }
+          const [destParent, targetIdx] = parentAndIndex(adjusted);
+          const index = targetIdx + (column ? pos : 0);
+          const weight = column?.weight ?? 50;
+          const moved = {
+            children: copies,
+            type: 'column',
+            ...(weight === 1 ? {} : { width: weight }),
+          };
+          const focusPath = [...destParent, index];
+          if (column) {
+            t.insertNodes(destParent, index, [moved], plan.targetRoot);
+          } else {
+            const kept = {
+              children: [cloneValue(targetNode)],
+              type: 'column',
+              width: 50,
+            };
+            t.removeNodes(destParent, index, 1, plan.targetRoot);
+            t.insertNodes(
+              destParent,
+              index,
+              [
+                {
+                  children: pos ? [kept, moved] : [moved, kept],
+                  type: 'columnGroup',
+                },
+              ],
+              plan.targetRoot
+            );
+            focusPath.push(pos);
+          }
+          const pt = t.points.start([...focusPath, 0], plan.targetRoot);
+          if (pt) t.selection.set(pt);
+        },
+        { merge: false, origin: 'transfer:move' }
+      )
+        ? { at: editor.read.selection(), status: 'moved' as const }
+        : { reason: 'policy', status: 'refused' as const };
+    }),
     around('replaceSlice', ({ tx, editor, input, next }) => {
       const slice = input?.slice;
       if (

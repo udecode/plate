@@ -14,13 +14,15 @@ import {
   type AuthoredView,
 } from '../../../authored';
 import { DOMHostPort } from '../../../core/ports';
+import { registerViewFactory } from '../../../core/service-registry';
 import {
   type Editor,
-  toReactPlugin,
   useEditor,
   useEditorSelector,
   useOptionalEditor,
 } from '../../react';
+import { wrapReactHandle } from '../../react/plugin';
+import { createEditorView as createAuthoredEditorView } from './view';
 
 export type { AuthoredGroupQuery };
 
@@ -250,8 +252,11 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
 }
 
 /** React plugin for tracking and interacting with authored change groups. */
-export const AuthoredReactPlugin = toReactPlugin(AuthoredPlugin).extend({
-  initialViewState: (): AuthoredReactViewState => ({ activeId: null }),
+export const AuthoredReactPlugin = wrapReactHandle(AuthoredPlugin).extend({
+  initialViewState: (): AuthoredReactViewState => {
+    registerViewFactory(createAuthoredEditorView as any, 3);
+    return { activeId: null };
+  },
   on: createAuthoredPointerHandlers({
     clear: (editor) => {
       writeActiveAuthored(editor, null);

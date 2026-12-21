@@ -1,124 +1,104 @@
 import { useCallback } from 'react';
 
 import {
-  subscribeRootFocus,
-  subscribeMountedRoots,
+  getLastFocusedModelEditor,
   getMountedRootKeys,
   isAnyMountedRootEditableFocused,
   subscribeLastFocusedModelEditor,
-  getLastFocusedModelEditor,
+  subscribeMountedRoots,
+  subscribeRootFocus,
 } from '../../react';
 import { getMountedRootEditable } from '../../react/plate-view-lazy-shared';
 import { useContextOrControllerEditor } from './controller';
 import {
-  useDomRuntimeValue,
-  unwrapModelEditor,
+  EDITOR_DOM_RUNTIME,
   getEditorOwnerDocument,
+  isDomElementEditorFocused,
   NOOP,
   subscribeDomRuntime,
+  unwrapModelEditor,
+  useDomRuntimeValue,
   useStore,
-  EDITOR_DOM_RUNTIME,
-  isDomElementEditorFocused,
 } from './dom-state';
 
-const useDomRuntimeBool = (
-  flag: 'composing' | 'focused',
-  apiMethod: 'isComposing' | 'isFocused'
-): boolean =>
-  useDomRuntimeValue(useContextOrControllerEditor(), (ed, rt) =>
-    ed
-      ? rt?.editableElement
-        ? rt[flag]
-        : Boolean(ed.api?.dom?.[apiMethod]?.())
-      : false
-  );
+const mergeUnsubs = (unsubs: ReadonlyArray<() => void>) => () => {
+  for (const fn of unsubs) fn();
+};
 
 /** Subscribes to whether the active editor or one of its roots currently has focus. */
 export function useEditorFocused(): boolean {
   const editor = useContextOrControllerEditor();
-  const modelEditor = editor ? unwrapModelEditor(editor) : null;
+  const model = editor ? unwrapModelEditor(editor) : null;
   const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!editor) return NOOP;
-      const unsubs: Array<() => void> = [
-        subscribeDomRuntime(editor, onStoreChange),
-        subscribeRootFocus(editor, onStoreChange),
-        subscribeMountedRoots(editor, onStoreChange),
-      ];
-      if (modelEditor && modelEditor !== editor) {
-        unsubs.push(
-          subscribeDomRuntime(modelEditor, onStoreChange),
-          subscribeMountedRoots(modelEditor, onStoreChange)
-        );
-      }
-      return () => {
-        for (const unsub of unsubs) unsub();
-      };
-    },
-    [editor, modelEditor]
+    (fn: () => void) =>
+      editor
+        ? mergeUnsubs([
+            subscribeDomRuntime(editor, fn),
+            subscribeRootFocus(editor, fn),
+            subscribeMountedRoots(editor, fn),
+            ...(model && model !== editor
+              ? [
+                  subscribeDomRuntime(model, fn),
+                  subscribeMountedRoots(model, fn),
+                ]
+              : []),
+          ])
+        : NOOP,
+    [editor, model]
   );
   return useStore(subscribe, () => {
     if (!editor) return false;
     const rt = EDITOR_DOM_RUNTIME.get(editor);
-    const isLensOrSubView = Boolean(modelEditor && modelEditor !== editor);
-    if (isLensOrSubView) {
+    if (model && model !== editor) {
       if (rt?.focused) return true;
-      if (rt?.editableElement) {
-        for (const rootKey of getMountedRootKeys(editor)) {
-          const el = getMountedRootEditable(editor, rootKey);
-          if (
-            el &&
-            el !== rt.editableElement &&
-            rt.editableElement.contains(el) &&
-            isDomElementEditorFocused(el)
-          ) {
-            return true;
-          }
+      if (!rt?.editableElement) return Boolean(editor.api?.dom?.isFocused?.());
+      for (const rootKey of getMountedRootKeys(editor)) {
+        const el = getMountedRootEditable(editor, rootKey);
+        if (
+          el &&
+          el !== rt.editableElement &&
+          rt.editableElement.contains(el) &&
+          isDomElementEditorFocused(el)
+        ) {
+          return true;
         }
-        return false;
       }
-      return Boolean(editor.api?.dom?.isFocused?.());
-    }
-    if (rt?.focused || isAnyMountedRootEditableFocused(editor)) {
-      return true;
-    }
-    if (rt?.editableElement) {
       return false;
     }
-    return Boolean(editor.api?.dom?.isFocused?.());
+    if (rt?.focused || isAnyMountedRootEditableFocused(editor)) return true;
+    return rt?.editableElement
+      ? false
+      : Boolean(editor.api?.dom?.isFocused?.());
   });
 }
 
 /** Subscribes to whether the current editor was the most recently focused editor. */
 export function useFocusedLast(): boolean {
   const editor = useContextOrControllerEditor();
-  const modelEditor = editor ? unwrapModelEditor(editor) : null;
+  const model = editor ? unwrapModelEditor(editor) : null;
   const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      const unsubs: Array<() => void> = [
-        subscribeLastFocusedModelEditor(onStoreChange),
-      ];
-      if (editor) {
-        unsubs.push(subscribeDomRuntime(editor, onStoreChange));
-        if (modelEditor && modelEditor !== editor) {
-          unsubs.push(subscribeDomRuntime(modelEditor, onStoreChange));
-        }
-      }
-      return () => {
-        for (const unsub of unsubs) unsub();
-      };
-    },
-    [editor, modelEditor]
+    (fn: () => void) =>
+      mergeUnsubs([
+        subscribeLastFocusedModelEditor(fn),
+        ...(editor ? [subscribeDomRuntime(editor, fn)] : []),
+        ...(model && model !== editor ? [subscribeDomRuntime(model, fn)] : []),
+      ]),
+    [editor, model]
   );
   return useStore(subscribe, () =>
     Boolean(
       editor &&
-      getLastFocusedModelEditor(getEditorOwnerDocument(editor)) === modelEditor
+      getLastFocusedModelEditor(getEditorOwnerDocument(editor)) === model
     )
   );
 }
 
 /** Subscribes to whether an IME composition session is active in the editor. */
-export function useEditorComposing(): boolean {
-  return useDomRuntimeBool('composing', 'isComposing');
-}
+export const useEditorComposing = (): boolean =>
+  useDomRuntimeValue(useContextOrControllerEditor(), (ed, rt) =>
+    ed
+      ? rt?.editableElement
+        ? rt.composing
+        : Boolean(ed.api?.dom?.isComposing?.())
+      : false
+  );

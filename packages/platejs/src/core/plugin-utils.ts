@@ -26,9 +26,7 @@ export function getOrInit<K, V>(
   return value;
 }
 
-export function isFunction(
-  value: unknown
-): value is (...args: never[]) => unknown {
+export function isFunction(value: unknown): value is (...args: any[]) => any {
   return typeof value === 'function';
 }
 export const isString = (v: unknown): v is string => typeof v === 'string';

@@ -1,12 +1,14 @@
+import { getEditorPluginRuntime } from './editor-plugins';
 import type { Editor } from './editor-types';
-import { isObj } from './plugin-utils';
+import { isFunction, isObj } from './plugin-utils';
 import {
   type CompiledKit,
   type CompiledPluginEntry,
   getPluginLineage,
 } from './plugins';
 import { decodeHtmlEntities, words } from './render-values';
-import type { ContentSlice } from './tree-api';
+import { registerTransferFormatsService } from './service-registry';
+import { ContentSlice } from './tree-api';
 
 // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard MIME wire format compatibility; expires 2027-03-15; approved zbeyens
 export const CLIPBOARD_SLICE_MIME = 'application/x-plate-slice';
@@ -251,3 +253,63 @@ export const reportTransferError = (error: unknown) => {
   if (typeof reportError === 'function') reportError(error);
   else console.error(error);
 };
+
+/** Try registered clipboard decoders in priority order and return the first accepted content slice. */
+export function decodePluginTransferFormats(
+  editor: Editor,
+  dataTransfer?: {
+    readonly files?: unknown;
+    readonly getData?: (type: string) => string;
+    readonly types?: readonly string[] | Iterable<string>;
+  },
+  onError?: (error: unknown) => void
+): unknown {
+  if (!dataTransfer?.getData) return null;
+  const rawFormats = getEditorPluginRuntime(editor)?.transferFormats;
+  if (!rawFormats?.length) return null;
+  const formats = snapshotTransferFormats(editor, rawFormats);
+  const rawTypes = dataTransfer.types;
+  const types: readonly string[] = Array.isArray(rawTypes)
+    ? rawTypes
+    : rawTypes && isFunction((rawTypes as Iterable<string>)[Symbol.iterator])
+      ? [...rawTypes]
+      : [];
+  const snapshot = {
+    files: dataTransfer.files ?? { item: () => null, length: 0 },
+    getData: (type: string) => dataTransfer.getData?.(type) ?? '',
+    types,
+  };
+
+  for (const { format, context } of formats) {
+    if (!format.decode) continue;
+    try {
+      const data = snapshot.getData(format.mimeType);
+      if (!data) continue;
+      const ctx = {
+        ...context,
+        data,
+        report: () => {},
+        snapshot,
+        state: editor.read,
+      };
+      if (format.accept && !format.accept(ctx)) continue;
+      const decoded = format.decode(ctx);
+      if (decoded == null) continue;
+      if (!ContentSlice.isContentSlice(decoded)) {
+        throw new TypeError(`Expected a content slice from ${format.mimeType}`);
+      }
+      return ContentSlice.fromJSON(decoded);
+    } catch (error) {
+      (onError ?? reportTransferError)(error);
+    }
+  }
+  return null;
+}
+
+export function ensureTransferFormatsService(): void {
+  registerTransferFormatsService({
+    compile: compileTransferFormats,
+    decode: decodePluginTransferFormats,
+    snapshot: snapshotTransferFormats,
+  });
+}

@@ -1,7 +1,5 @@
 import { isSafeObjectKey } from './clone';
-import { editOnly } from './edit-only';
-import { injectedAnchors } from './injected-anchor';
-import { isNumber, isObj, isString } from './plugin-utils';
+import { isNumber, isString } from './plugin-utils';
 import type {
   CompiledKit,
   DOMElementSpecHint,
@@ -9,15 +7,16 @@ import type {
 } from './plugins';
 import {
   decodeUrlEntities,
-  urlHead,
-  stripCssComments,
-  splitSrcsetCandidates,
   hasAsciiControl,
   isUnsafeCssValue,
+  splitSrcsetCandidates,
+  stripCssComments,
   tagMap,
+  urlHead,
   words,
 } from './render-values';
 import type { CompiledSchema } from './schema';
+import { getRichRuntimeHelpers } from './service-registry';
 import type { Descendant, ElementNode, Path } from './types';
 
 export const joinCls = (a: string, b?: string): string =>
@@ -32,11 +31,40 @@ const ALLOWED_URL_SCHEMES =
   /*#__PURE__*/
   words('http https mailto tel');
 const URL_INVISIBLE_RE = /[\p{Cf}\u180E\u2028\u2029]/u;
+const VALID_CSS_PROP_RE = /^(?:--[a-z0-9_-]+|-?[a-z_][a-z0-9_-]*)$/i;
+const UNDECODED_STYLE_ENTITY_RE =
+  /&(?:#[xX]?[0-9a-fA-F]+;?|[a-zA-Z][a-zA-Z0-9]{1,31};)/;
+const SAFE_CSS_CUSTOM_PROP_RE = /^--[a-zA-Z0-9_-]+$/;
+
+const prefWords = (
+  base: string,
+  groups: ReadonlyArray<readonly [string, string]>
+): ReadonlySet<string> => {
+  const out = new Set(base ? base.split(' ') : []);
+  for (const [p, s] of groups) {
+    for (const part of s.split(' ')) out.add(part ? `${p}${part}` : p);
+  }
+  return out;
+};
 
 const SAFE_CSS_PROPERTIES =
   /*#__PURE__*/
-  words(
-    'background background-color color direction display height letter-spacing line-height list-style-type max-height max-width min-height min-width opacity orphans vertical-align white-space widows width word-break break-after break-before break-inside page-break-after page-break-before page-break-inside border border-bottom border-collapse border-color border-left border-radius border-right border-style border-top border-width font-family font-size font-style font-weight text-align text-decoration text-indent text-transform margin margin-bottom margin-inline-end margin-inline-start margin-left margin-right margin-top padding padding-bottom padding-inline-end padding-inline-start padding-left padding-right padding-top'
+  prefWords(
+    'background background-color color direction display height letter-spacing line-height list-style-type opacity orphans vertical-align white-space widows width word-break',
+    [
+      ['max-', 'height width'],
+      ['min-', 'height width'],
+      ['break-', 'after before inside'],
+      ['page-break-', 'after before inside'],
+      [
+        'border',
+        ' -bottom -collapse -color -left -radius -right -style -top -width',
+      ],
+      ['font-', 'family size style weight'],
+      ['text-', 'align decoration indent transform'],
+      ['margin', ' -bottom -inline-end -inline-start -left -right -top'],
+      ['padding', ' -bottom -inline-end -inline-start -left -right -top'],
+    ]
   );
 
 /** Safe allowlisted HTML element tag names. */
@@ -50,6 +78,7 @@ export const SAFE_HTML_TAGS =
 export const VOID_TAGS =
   /*#__PURE__*/
   words('br col hr img wbr');
+
 /** HTML element tags whose direct children render in inline content flow. */
 export const INLINE_CONTENT_TAGS =
   /*#__PURE__*/
@@ -66,8 +95,14 @@ export const URL_ATTRS: ReadonlySet<string> =
 
 const BLOCKED_UNTRUSTED_ATTRS =
   /*#__PURE__*/
-  words(
-    'background contenteditable data data-authored data-dom-content data-dom-wrappers data-editor data-foreign-surface data-node-key data-node-type dynsrc id is lowsrc name slot srcdoc xml:base data-comment data-comment-id data-comment-ids data-suggestion data-suggestion-id data-suggestion-ids'
+  prefWords(
+    'background contenteditable data dynsrc id is lowsrc name slot srcdoc xml:base',
+    [
+      [
+        'data-',
+        'authored dom-content dom-wrappers editor foreign-surface node-key node-type comment comment-id comment-ids suggestion suggestion-id suggestion-ids',
+      ],
+    ]
   );
 
 const BLOCKED_EXTRA_ATTRS =
@@ -78,24 +113,21 @@ const BLOCKED_EXTRA_ATTRS =
 
 const isReservedInternalAttr = (lower: string): boolean =>
   BLOCKED_UNTRUSTED_ATTRS.has(lower) ||
-  lower.startsWith('data-authored-') ||
-  lower.startsWith('data-editor-') ||
-  lower.startsWith('data-slate-') ||
-  lower.startsWith('data-widget-');
+  /^data-(?:authored|editor|slate|widget)-/.test(lower);
+
+const trimCleanUrl = (raw: string): string | null =>
+  hasAsciiControl(raw, true) ? null : raw.trim() || null;
 
 const isSafeRasterDataImageUrl = (raw: string): string | null => {
-  if (hasAsciiControl(raw, true)) return null;
-  const trimmed = raw.trim();
-  if (!trimmed || !SAFE_RASTER_DATA_IMAGE_RE.test(trimmed)) return null;
-  return trimmed;
+  const trimmed = trimCleanUrl(raw);
+  return trimmed && SAFE_RASTER_DATA_IMAGE_RE.test(trimmed) ? trimmed : null;
 };
 
 const checkUrlTrimmed = (raw: string, rejectAmpHead = false): string | null => {
-  if (hasAsciiControl(raw, true)) return null;
-  const url = raw.trim();
+  const url = trimCleanUrl(raw);
+  if (!url) return null;
   const head = urlHead(url);
   if (
-    !url ||
     /^\\|^\/[/\\]/.test(url) ||
     URL_INVISIBLE_RE.test(head) ||
     (rejectAmpHead && head.includes('&'))
@@ -112,34 +144,26 @@ const checkUrlTrimmed = (raw: string, rejectAmpHead = false): string | null => {
   return url;
 };
 
-// Explicit URL scheme allowlist: http, https, mailto, tel, or safe relative URLs.
 /** Validates a URL against the allowlist (http, https, mailto, tel, or relative). */
 export function sanitizeUrl(raw: string): string | null {
   if (!isString(raw)) return null;
   const trimmed = checkUrlTrimmed(raw);
   if (!trimmed) return null;
-  if (
-    trimmed.includes('&') &&
+  return trimmed.includes('&') &&
     !checkUrlTrimmed(decodeUrlEntities(trimmed, 4), true)
-  ) {
-    return null;
-  }
-  return trimmed;
+    ? null
+    : trimmed;
 }
 
 /** Validates every candidate URL in an HTML srcset attribute. */
 export function sanitizeSrcset(raw: string): string | null {
   if (!isString(raw) || hasAsciiControl(raw)) return null;
   const candidates = splitSrcsetCandidates(raw);
-  return candidates.length === 0 ||
+  return !candidates.length ||
     candidates.some((item) => sanitizeUrl(item.url) === null)
     ? null
     : raw.trim();
 }
-
-const VALID_CSS_PROP_RE = /^(?:--[a-z0-9_-]+|-?[a-z_][a-z0-9_-]*)$/i;
-const UNDECODED_STYLE_ENTITY_RE =
-  /&(?:#[xX]?[0-9a-fA-F]+;?|[a-zA-Z][a-zA-Z0-9]{1,31};)/;
 
 export { isUnsafeCssValue };
 
@@ -154,15 +178,16 @@ export function isUnsafeStyleAttr(raw: string): boolean {
   }
   for (const decl of raw.split(';')) {
     const trimmed = decl.trim();
-    if (!trimmed) continue;
-    if (/^font-family\s*:\s*(?:"[^"\\;{}]*"|'[^'\\;{}]*')$/i.test(trimmed)) {
+    if (
+      !trimmed ||
+      /^font-family\s*:\s*(?:"[^"\\;{}]*"|'[^'\\;{}]*')$/i.test(trimmed)
+    ) {
       continue;
     }
-    if (isUnsafeCssValue(trimmed)) return true;
     const colon = trimmed.indexOf(':');
     if (
-      colon !== -1 &&
-      !VALID_CSS_PROP_RE.test(trimmed.slice(0, colon).trim())
+      isUnsafeCssValue(trimmed) ||
+      (colon !== -1 && !VALID_CSS_PROP_RE.test(trimmed.slice(0, colon).trim()))
     ) {
       return true;
     }
@@ -181,19 +206,12 @@ export function sanitizeTag(tag: string, fallback = 'div'): string {
   return safeLowerTag(tag) ?? safeLowerTag(fallback) ?? 'div';
 }
 
-const toKebab = (prop: string): string =>
-  prop.startsWith('--')
-    ? prop
-    : prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
-
-const SAFE_CSS_CUSTOM_PROP_RE = /^--[a-zA-Z0-9_-]+$/;
-
-const isSafeCssProperty = (prop: string): boolean =>
-  SAFE_CSS_PROPERTIES.has(prop) ||
-  (prop.startsWith('--') && SAFE_CSS_CUSTOM_PROP_RE.test(prop));
-
 const pushCss = (prop: string, val: string): string =>
-  prop && val && isSafeCssProperty(prop) && !isUnsafeCssValue(val)
+  prop &&
+  val &&
+  (SAFE_CSS_PROPERTIES.has(prop) ||
+    (prop.startsWith('--') && SAFE_CSS_CUSTOM_PROP_RE.test(prop))) &&
+  !isUnsafeCssValue(val)
     ? `${prop}:${val};`
     : '';
 
@@ -222,7 +240,9 @@ export function serializeStyle(
   for (const [key, val] of Object.entries(style)) {
     if (val !== undefined && val !== '') {
       out += pushCss(
-        key.startsWith('--') ? key : toKebab(key).toLowerCase(),
+        key.startsWith('--')
+          ? key
+          : key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`),
         String(val).trim()
       );
     }
@@ -255,46 +275,8 @@ export function resolveSanitizedAttrs(
   const emitted = new Map<string, { readonly name: string; value: string }>();
   let mergedClass = className ?? '';
   let mergedStyle = serializeStyle(style);
-
   const setAttr = (name: string, value: string, key = name) =>
     emitted.set(key, { name, value });
-
-  const applyEntry = (k: string, v: string, isProtected: boolean): void => {
-    const lower = k.toLowerCase();
-    if (
-      !isSafeObjectKey(k) ||
-      !isSafeObjectKey(lower) ||
-      lower.startsWith('on') ||
-      !SAFE_ATTR_NAME_RE.test(k)
-    ) {
-      return;
-    }
-    if (lower === 'class') {
-      mergedClass = joinCls(mergedClass, v);
-      return;
-    }
-    if (lower === 'style') {
-      mergedStyle += sanitizeStyleString(v);
-      return;
-    }
-    if (isProtected) {
-      setAttr(k, v, lower);
-      return;
-    }
-    if (isReservedInternalAttr(lower) || BLOCKED_EXTRA_ATTRS.has(lower)) return;
-    if (transformUrlAttr?.(lower, v, setAttr)) return;
-    if (lower === 'srcset') {
-      const safeSrcset = sanitizeSrcset(v);
-      if (safeSrcset !== null) setAttr(lower, safeSrcset);
-    } else if (URL_ATTRS.has(lower)) {
-      const safeUrl =
-        sanitizeUrl(v) ??
-        (lower === 'src' ? isSafeRasterDataImageUrl(v) : null);
-      if (safeUrl !== null) setAttr(lower, safeUrl);
-    } else {
-      setAttr(k, v, lower);
-    }
-  };
 
   for (const [src, isProtected] of [
     [attrs, false],
@@ -302,7 +284,39 @@ export function resolveSanitizedAttrs(
   ] as const) {
     if (!src) continue;
     for (const [k, v] of Object.entries(src)) {
-      if (v !== undefined) applyEntry(k, v, isProtected);
+      if (v === undefined) continue;
+      const lower = k.toLowerCase();
+      if (
+        !isSafeObjectKey(k) ||
+        !isSafeObjectKey(lower) ||
+        lower.startsWith('on') ||
+        !SAFE_ATTR_NAME_RE.test(k)
+      ) {
+        continue;
+      }
+      if (lower === 'class') {
+        mergedClass = joinCls(mergedClass, v);
+      } else if (lower === 'style') {
+        mergedStyle += sanitizeStyleString(v);
+      } else if (isProtected) {
+        setAttr(k, v, lower);
+      } else if (
+        isReservedInternalAttr(lower) ||
+        BLOCKED_EXTRA_ATTRS.has(lower) ||
+        transformUrlAttr?.(lower, v, setAttr)
+      ) {
+        continue;
+      } else if (lower === 'srcset') {
+        const safe = sanitizeSrcset(v);
+        if (safe !== null) setAttr(lower, safe);
+      } else if (URL_ATTRS.has(lower)) {
+        const safe =
+          sanitizeUrl(v) ??
+          (lower === 'src' ? isSafeRasterDataImageUrl(v) : null);
+        if (safe !== null) setAttr(lower, safe);
+      } else {
+        setAttr(k, v, lower);
+      }
     }
   }
 
@@ -317,13 +331,16 @@ export function isProtectedEditorAttr(attrName: string): boolean {
 /** Reserved internal DOM attributes managed by the core HTML renderer. */
 export const CORE_INTERNAL_EDITOR_ATTRS =
   /*#__PURE__*/
-  words(
-    'data-editor data-editor-align data-editor-external-text data-editor-external-text-path data-editor-inline data-editor-length data-editor-node data-editor-node-key data-editor-root data-editor-string data-editor-type data-editor-virtualized data-editor-void data-editor-zero-width'
-  );
+  prefWords('', [
+    [
+      'data-editor',
+      ' -align -external-text -external-text-path -inline -length -node -node-key -root -string -type -virtualized -void -zero-width',
+    ],
+  ]);
 
 const DEFAULT_TAG_MAP =
   /*#__PURE__*/
-  tagMap('blockquote li ol table tr ul', {
+  tagMap('blockquote hr li ol table tr ul', {
     'bulleted-list': 'ul',
     'code-block': 'pre',
     'code-line': 'code',
@@ -331,6 +348,7 @@ const DEFAULT_TAG_MAP =
     codeLine: 'code',
     code_block: 'pre',
     code_line: 'code',
+    horizontalRule: 'hr',
     'list-item': 'li',
     'numbered-list': 'ol',
     'table-row': 'tr',
@@ -351,7 +369,11 @@ export function defaultElementSpec(
 ): DOMElementSpecHint {
   const { type } = el;
   const mapped = DEFAULT_TAG_MAP[type];
-  if (mapped) return { tag: mapped };
+  if (mapped) {
+    return VOID_TAGS.has(mapped)
+      ? { tag: mapped, void: true }
+      : { tag: mapped };
+  }
   const ed = options?.includeEditorAttrs;
   if (type === 'paragraph' || type === 'p') {
     return ed
@@ -371,8 +393,8 @@ export function defaultElementSpec(
     const rs = clampTableSpan(el.rowSpan);
     return {
       attrs: {
-        ...(cs > 1 ? { colspan: String(cs) } : {}),
-        ...(rs > 1 ? { rowspan: String(rs) } : {}),
+        ...(cs > 1 && { colspan: String(cs) }),
+        ...(rs > 1 && { rowspan: String(rs) }),
       },
       tag: /h/i.test(type) ? 'th' : 'td',
     };
@@ -380,7 +402,7 @@ export function defaultElementSpec(
   if (type === 'a' || type === 'link') {
     const href = isString(el.url) ? sanitizeUrl(el.url) : null;
     return {
-      attrs: { 'data-semantic-link': 'true', ...(href ? { href } : {}) },
+      attrs: { 'data-semantic-link': 'true', ...(href && { href }) },
       tag: 'a',
     };
   }
@@ -391,20 +413,17 @@ export function defaultElementSpec(
       : null;
     return {
       attrs: {
-        ...(src ? { src } : {}),
-        ...(isString(el.alt) ? { alt: el.alt } : {}),
+        ...(src && { src }),
+        ...(isString(el.alt) && { alt: el.alt }),
       },
       tag: 'img',
       void: true,
     };
   }
-  if (type === 'horizontalRule' || type === 'hr') {
-    return { tag: 'hr', void: true };
-  }
   return {
     tag:
       options?.insideInline || options?.schema?.isInline(type) ? 'span' : 'div',
-    ...(options?.schema?.isVoid(type) ? { void: true } : {}),
+    ...(options?.schema?.isVoid(type) && { void: true }),
   };
 }
 
@@ -419,90 +438,19 @@ export function forEachInjectProp(
   getBaseProps: () => Record<string, unknown>,
   onEntry: (k: string, v: unknown) => void
 ): void {
-  for (const entry of kit.injects) {
-    if (readOnly && editOnly(kit.pluginsByKey.get(entry.pluginKey), 'inject')) {
-      continue;
-    }
-    if (isEl ? entry.inject.isLeaf === true : entry.inject.isElement === true) {
-      continue;
-    }
-    const targetPlugins =
-      entry.targetPlugins ??
-      (entry.inject.targetPlugins as readonly string[] | undefined);
-    if (
-      Array.isArray(targetPlugins) &&
-      targetPlugins.length > 0 &&
-      (!isEl || !targetPlugins.includes((node as ElementNode).type))
-    ) {
-      continue;
-    }
-    const cfg = entry.inject.nodeProps as
-      | ((ctx: Record<string, unknown>) => unknown)
-      | {
-          readonly nodeKey?: string;
-          readonly styleKey?: string;
-          readonly query?: (ctx: Record<string, unknown>) => boolean;
-          readonly transformProps?: (ctx: Record<string, unknown>) => unknown;
-        }
-      | undefined;
-    if (!cfg) continue;
-    const cfgObj = isObj(cfg) ? cfg : null;
-    const nodeKey =
-      cfgObj && isString(cfgObj.nodeKey) ? cfgObj.nodeKey : undefined;
-    const nodeValue =
-      nodeKey !== undefined
-        ? (node as Record<string, unknown>)[nodeKey]
-        : undefined;
-    if (nodeKey !== undefined && nodeValue === undefined) continue;
-    const baseProps = getBaseProps();
-    const roleProps = isEl ? { element: node } : { leaf: node, text: node };
-    const injectCtx: Record<string, unknown> = {
-      ...(editor !== undefined && { editor }),
-      ...roleProps,
+  if (kit.injects.length) {
+    getRichRuntimeHelpers()?.forEachInjectProp(
+      kit,
       node,
-      nodeProps: { ...baseProps, ...roleProps, node, path },
-      nodeValue,
-      ...(entry.options && { options: entry.options }),
       path,
-      props: baseProps,
-    };
-    if (
-      typeof cfgObj?.query === 'function' &&
-      !runSafe(() => cfgObj.query?.(injectCtx))
-    ) {
-      continue;
-    }
-    if (cfgObj?.styleKey && nodeValue != null && !cfgObj.transformProps) {
-      onEntry('style', { [cfgObj.styleKey]: nodeValue });
-    }
-    const fn = typeof cfg === 'function' ? cfg : cfgObj?.transformProps;
-    const extra =
-      typeof fn === 'function' ? runSafe(() => fn(injectCtx)) : null;
-    if (!isObj(extra) || Array.isArray(extra)) continue;
-    for (const [k, v] of Object.entries(extra)) {
-      if (
-        v == null ||
-        (v === false && k !== 'contentEditable' && k !== 'spellCheck') ||
-        !isSafeObjectKey(k) ||
-        !isSafeObjectKey(k.toLowerCase())
-      ) {
-        continue;
-      }
-      if (/^data-editor-(selected|selection-mode)$/i.test(k)) {
-        throw new Error(`${k} is reserved by the editor`);
-      }
-      onEntry(k, v === false ? 'false' : v);
-    }
+      isEl,
+      readOnly,
+      editor,
+      getBaseProps,
+      onEntry
+    );
   }
 }
-
-const runSafe = <T>(fn: () => T): T | undefined => {
-  try {
-    return fn();
-  } catch {
-    return undefined;
-  }
-};
 
 export function injectProps(
   spec: DOMLeafSpecHint,
@@ -513,73 +461,19 @@ export function injectProps(
   readOnly: boolean | undefined,
   leafAttr?: (key: string, value: unknown) => boolean
 ) {
-  let attrs: Record<string, string | undefined> | undefined;
-  let { className } = spec;
-  let style: Record<string, string | number | undefined> | undefined;
-  let modified = false;
-
-  const mergeClass = (prev: string | undefined, next: string): string => {
-    if (leafAttr) return joinCls(prev ?? '', next);
-    if (!prev) return next;
-    if (next === prev || next.startsWith(`${prev} `)) return next;
-    if (prev.includes(next)) return prev;
-    return `${prev} ${next}`;
-  };
-
-  forEachInjectProp(
-    kit,
-    node,
-    path,
-    !leafAttr,
-    readOnly,
-    editor,
-    () => ({
-      ...spec.attrs,
-      ...attrs,
-      ...(className ? { className } : {}),
-      ...(spec.style || style ? { style: { ...spec.style, ...style } } : {}),
-    }),
-    (k, v) => {
-      if (leafAttr && typeof v === 'function') {
-        leafAttr(k, v);
-        return;
-      }
-      if (k === 'className' || k === 'class') {
-        if (isString(v) && v) {
-          className = mergeClass(className, v);
-          modified = true;
-        }
-      } else if (k === 'style') {
-        if (isString(v)) {
-          attrs ??= { ...spec.attrs };
-          attrs.style = attrs.style ? `${attrs.style};${v}` : v;
-          modified = true;
-        } else if (typeof v === 'object' && !Array.isArray(v)) {
-          style ??= { ...spec.style };
-          for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
-            if (isSafeObjectKey(sk) && (isString(sv) || isNumber(sv))) {
-              style[sk] = sv;
-              modified = true;
-            }
-          }
-        }
-      } else if (v === true || isString(v) || isNumber(v)) {
-        if (leafAttr?.(k, v)) return;
-        attrs ??= { ...spec.attrs };
-        attrs[k] = String(v);
-        if (!leafAttr && k === 'id') {
-          if (isString(v) && /^[a-zA-Z]\w{0,31}-[\w-]{1,80}$/.test(v)) {
-            injectedAnchors.set(attrs, v);
-          } else {
-            injectedAnchors.delete(attrs);
-          }
-        }
-        modified = true;
-      }
-    }
-  );
-
-  return { attrs, className, style, modified };
+  const fn = kit.injects.length
+    ? getRichRuntimeHelpers()?.injectProps
+    : undefined;
+  return fn
+    ? fn(spec, node, path, kit, editor, readOnly, leafAttr)
+    : {
+        attrs: undefined as Record<string, string | undefined> | undefined,
+        className: spec.className,
+        modified: false,
+        style: undefined as
+          | Record<string, string | number | undefined>
+          | undefined,
+      };
 }
 
 /** Applies kit.injects `nodeProps.transformProps` to a DOMElementSpecHint safely. */
@@ -591,65 +485,22 @@ export function applyKitInjectsToSpec(
   editor?: unknown,
   readOnly?: boolean
 ): DOMElementSpecHint {
-  const wrapChildrenSlots = kit?.slots.get('wrapNodeChildren');
-  if (!kit || (kit.injects.length === 0 && !wrapChildrenSlots?.length)) {
+  if (
+    !kit ||
+    (!kit.injects.length && !kit.slots.get('wrapNodeChildren')?.length)
+  ) {
     return spec;
   }
-  const injected = injectProps(spec, el, path, kit, editor, readOnly);
-  const { attrs, className, style } = injected;
-  let { modified } = injected;
-  let wrappers = spec.wrappers ? [...spec.wrappers] : undefined;
-
-  if (
-    wrapChildrenSlots &&
-    wrapChildrenSlots.length > 0 &&
-    editor !== undefined
-  ) {
-    for (const slotEntry of [...wrapChildrenSlots].reverse()) {
-      if (
-        readOnly &&
-        editOnly(kit.pluginsByKey.get(slotEntry.pluginKey), 'slots')
-      ) {
-        continue;
-      }
-      const comp = slotEntry.component as
-        | {
-            readonly domSpec?: (ctx: {
-              readonly editor: unknown;
-              readonly element: ElementNode;
-              readonly path: Path;
-            }) => unknown;
-          }
-        | undefined;
-      if (typeof comp?.domSpec !== 'function') continue;
-      const res = runSafe(() => comp.domSpec?.({ editor, element: el, path }));
-      if (Array.isArray(res) && res.length > 0) {
-        wrappers ??= [];
-        for (const w of res) {
-          if (
-            w &&
-            typeof w === 'object' &&
-            typeof (w as { tag?: unknown }).tag === 'string'
-          ) {
-            wrappers.push(
-              w as NonNullable<DOMElementSpecHint['wrappers']>[number]
-            );
-            modified = true;
-          }
-        }
-      }
-    }
-  }
-
-  return modified
-    ? {
-        ...spec,
-        ...(attrs !== undefined ? { attrs } : {}),
-        ...(className !== undefined ? { className } : {}),
-        ...(style !== undefined ? { style } : {}),
-        ...(wrappers !== undefined ? { wrappers } : {}),
-      }
-    : spec;
+  return (
+    getRichRuntimeHelpers()?.applyKitInjectsToSpec(
+      spec,
+      el,
+      path,
+      kit,
+      editor,
+      readOnly
+    ) ?? spec
+  );
 }
 
 /** Allowed block text-alignment attribute values. */

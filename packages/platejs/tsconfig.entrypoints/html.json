@@ -17,6 +17,7 @@
     "../src/html/html-inline-style.*",
     "../src/html/html-parse.*",
     "../src/html/html-scan.*",
+    "../src/html/static-html.*",
     "../src/html/server/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
@@ -34,6 +35,9 @@
     },
     {
       "path": "./dom.json"
+    },
+    {
+      "path": "./interchange.json"
     }
   ]
 }

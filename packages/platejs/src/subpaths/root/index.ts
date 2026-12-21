@@ -1,4 +1,4 @@
-export { setEditorTargetRuntime } from '../../framework/override';
+export { setEditorTargetRuntime } from '../../core/override';
 export * from '../../core';
 export { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 export {
@@ -9,7 +9,7 @@ export {
 export * from '../../lens/sensitivity';
 export { HtmlPlugin } from '../../html';
 export * from './base';
-export * from '../../framework/fragment';
+export * from '../../core/fragment';
 export { createEditor } from './base';
 export {
   defineLens,
@@ -18,28 +18,33 @@ export {
   EditorLensError,
 } from '../../lens';
 export type { SchemaPropertyKey, SchemaTarget } from '../../compiler';
-export type { DecorationSource as DecorationSourceObject } from '../../framework/editor-types';
+export type { DecorationSource as DecorationSourceObject } from '../../core/public-types';
 export type { ListType as ListStyle } from './base';
-export type { DocxInline as DocxImportInline } from '../../framework/editor-types';
+export type { DocxInline as DocxImportInline } from '../../core/public-types';
 export type {
   EditorEffectHistoryReplayContext,
   EditorEffectHistoryReplayResult,
 } from '../../history';
-export { isPersistedDocument } from '../../framework/document-envelope.internal';
+export { isPersistedDocument } from '../../core/document-envelope.internal';
 export { ContentSlice as Slice } from '../../core';
-export * from '../../framework/plugin-definition';
-export { definePlugin } from '../../framework/plugin-definition';
-export * from '../../framework/editor-types';
-export type { NodeKey, Selection } from '../../framework/editor-types';
-export * from '../../framework/schema';
-export { compileSchema } from '../../framework/schema';
-export { definePluginCompartment } from '../../framework/compartment';
-export { PLUGINS } from '../../framework/plugin-keys';
-export * from '../../framework/block-constraints';
-export * from '../../framework/basic-input-rules';
-export * from '../../framework/link-url';
-export { serializePlainText } from '../../framework/plain-text';
-export * from '../../framework/editor-state';
+export * from '../../core/plugin-definition';
+export { definePlugin } from '../../core/plugin-definition';
+export * from '../../core/public-types';
+export type { NodeKey, Selection } from '../../core/public-types';
+export * from '../../core/schema-dsl';
+export { compileSchema } from '../../core/schema-dsl';
+export {
+  defineFacetSlot,
+  definePluginCompartment,
+  type FacetPrecedence,
+  type FacetSlot,
+} from '../../core/compartment';
+export { PLUGINS } from './plugin-keys';
+export * from '../../features/basic/block-constraints';
+export * from '../../features/basic/basic-input-rules';
+export * from '../../interchange/link-url';
+export { serializePlainText } from '../../features/basic/plain-text';
+export * from '../../core/editor-state';
 export {
   defineInputRule,
   createTextSubstitutionInputRule,
@@ -49,13 +54,10 @@ export {
   inputRuleVeto,
   createMarkInputRule,
   createBlockFenceInputRule,
-} from '../../framework/input-rules';
-export {
-  getEditorRuntimeOwner,
-  createEditorView,
-} from '../../framework/editor-view';
-export * from '../../framework/editor-branch';
-export * from '../../framework/editor-anchors';
+} from '../../core/input-rule-builders';
+export { getEditorRuntimeOwner, createEditorView } from './view';
+export * from '../../core/editor-branch';
+export * from '../../core/editor-anchors';
 export {
   revealTarget,
   target,
@@ -74,12 +76,12 @@ export {
   txSelection,
   nodeWriteVeto,
   formatting,
-} from '../../framework/plugin-points';
-export * from '../../framework/debug';
-export * from '../../framework/command-plugins';
+} from '../../core/plugin-points';
+export * from '../../core/debug';
+export * from '../../core/command-plugins';
 
 export * from '../context';
 export * from '../../lens';
 export * from '../../features/non-printing';
 
-export { BaseFormatPainterPlugin } from './format-painter';
+export { BaseFormatPainterPlugin } from '../../features/basic-styles/format-painter';

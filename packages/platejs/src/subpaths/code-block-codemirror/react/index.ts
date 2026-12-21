@@ -32,7 +32,7 @@ import type {
   ExternalTextSelection,
   ExternalTextSelectionState,
   ExternalTextState,
-} from '../../../react/external-text-host';
+} from './external-text-host';
 
 type CodeBlockCodeMirrorConfig = Readonly<{
   /** Reactive per-block extensions reconfigured in place via a Compartment. Keep referentially stable across renders. */

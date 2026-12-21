@@ -1,4 +1,4 @@
-export { setEditorViewComposing } from '../view/editor-view';
+export { setEditorViewComposing } from '../core/scope';
 export { createAuthoredCapability } from './capability/create-capability';
 export { AuthoredCollabPlugin } from './collab-bridge';
 export {

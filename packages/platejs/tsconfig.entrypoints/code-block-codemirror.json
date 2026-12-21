@@ -12,6 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/code-block-codemirror.tsbuildinfo"
   },
   "exclude": [
+    "../src/subpaths/code-block-codemirror/react/external-text-host.*",
+    "../src/subpaths/code-block-codemirror/react/external-text-stage.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -24,7 +26,7 @@
       "path": "./dom.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./external-text-host.json"
     }
   ]
 }

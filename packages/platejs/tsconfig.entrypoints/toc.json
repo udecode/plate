@@ -27,9 +27,6 @@
       "path": "./outline.json"
     },
     {
-      "path": "./view.json"
-    },
-    {
       "path": "./workspace-skeleton.json"
     }
   ]

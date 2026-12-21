@@ -1,8 +1,7 @@
 import type { Editor } from './editor-types';
 import { getOrInit } from './plugin-utils';
 import { countWork } from './ports';
-import type { CompiledSchema } from './schema';
-import { findElement } from './schema-content';
+import { type CompiledSchema, findElement } from './schema';
 import { getNodeAtDoc } from './steps';
 import {
   type Descendant,
@@ -24,9 +23,7 @@ function collectIds(doc: DocumentValue) {
   const ids = new Set<string>();
   const add = (id: string) => ids.add(id);
   visitIds(doc.children, add);
-  for (const children of Object.values(doc.roots ?? {})) {
-    visitIds(children, add);
-  }
+  for (const list of Object.values(doc.roots ?? {})) visitIds(list, add);
   return ids;
 }
 
@@ -34,26 +31,25 @@ function assignIds(
   nodes: readonly Descendant[],
   claim: (id?: string) => string
 ): readonly Descendant[] {
-  let result: Descendant[] | undefined;
+  let out: Descendant[] | undefined;
   for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    if (!isElementNode(node)) continue;
-    const id = claim(node.id);
-    const children = assignIds(node.children, claim);
-    if (id !== node.id || children !== node.children) {
-      result ??= nodes.slice();
-      result[i] = { ...node, children, id };
+    const n = nodes[i];
+    if (!isElementNode(n)) continue;
+    const id = claim(n.id);
+    const children = assignIds(n.children, claim);
+    if (id !== n.id || children !== n.children) {
+      (out ??= nodes.slice())[i] = { ...n, children, id };
     }
   }
-  return result ?? nodes;
+  return out ?? nodes;
 }
 
 function fillElementIds(doc: DocumentValue): DocumentValue {
   const reserved = collectIds(doc);
   const seen = new Set<string>();
   let seq = 0;
-  const claim = (original?: string) => {
-    let id = original;
+  const claim = (orig?: string) => {
+    let id = orig;
     if (!id || seen.has(id)) {
       do {
         id = `fill.${seq}`;
@@ -66,15 +62,12 @@ function fillElementIds(doc: DocumentValue): DocumentValue {
   const children = assignIds(doc.children, claim);
   const roots = doc.roots
     ? Object.fromEntries(
-        Object.entries(doc.roots).map(([name, nodes]) => [
-          name,
-          assignIds(nodes, claim),
-        ])
+        Object.entries(doc.roots).map(([k, v]) => [k, assignIds(v, claim)])
       )
     : undefined;
   return children === doc.children && !roots
     ? doc
-    : { ...doc, children, ...(roots ? { roots } : {}) };
+    : { ...doc, children, ...(roots && { roots }) };
 }
 
 const parsedIdTypes =
@@ -95,15 +88,14 @@ export function withParsedIds<T extends { readonly document: DocumentValue }>(
 ): T {
   const types = parsedIdTypes.get(editor);
   if (!types?.size) return parsed;
-  const needsIds = (nodes: readonly Descendant[]) =>
+  const needs = (nodes: readonly Descendant[]) =>
     findElement(nodes, (n) => (types.has(n.type) ? true : null)) !== null;
   const { children, roots } = parsed.document;
-  return needsIds(children) || Object.values(roots ?? {}).some(needsIds)
+  return needs(children) || Object.values(roots ?? {}).some(needs)
     ? Object.freeze({ ...parsed, document: fillElementIds(parsed.document) })
     : parsed;
 }
 
-// Only structural steps touch the index. A failed draft discards its changes.
 function createElementIdIndex(initial: DocumentValue) {
   const ids = collectIds(initial);
   countWork('id.indexNode', ids.size);
@@ -113,75 +105,73 @@ function createElementIdIndex(initial: DocumentValue) {
     let changes: Map<string, boolean> | undefined;
     let fill = 0;
     const has = (id: string) => changes?.get(id) ?? ids.has(id);
-    const change = (id: string, value: boolean) =>
-      (changes ??= new Map()).set(id, value);
+    const change = (id: string, live: boolean) =>
+      (changes ??= new Map()).set(id, live);
     const release = (id: string) => change(id, false);
-    const claim = (original?: string) => {
-      let id = original;
-      if (id !== undefined && (typeof id !== 'string' || !id)) {
+    const claim = (orig?: string) => {
+      if (orig !== undefined && (typeof orig !== 'string' || !orig)) {
         throw new Error('Element property "id" must be a non-empty string.');
       }
+      let id = orig;
       if (id === undefined || has(id)) {
-        if (deterministic) {
-          do {
+        if (!deterministic && !prefix) {
+          countWork('id.generatorDraw');
+          prefix =
+            globalThis.crypto?.randomUUID?.() ??
+            `el_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+        }
+        do {
+          if (deterministic) {
             id = `fill.${fill}`;
             fill += 1;
-          } while (has(id));
-        } else {
-          if (!prefix) {
-            countWork('id.generatorDraw');
-            prefix =
-              globalThis.crypto?.randomUUID?.() ??
-              `el_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
-          }
-          do {
+          } else {
             id = `${prefix}.${seq}`;
             seq += 1;
-          } while (has(id));
-        }
+          }
+        } while (has(id));
       }
       change(id, true);
       return id;
     };
     return {
       commit() {
-        if (changes) {
-          for (const [id, live] of changes) {
-            if (live) ids.add(id);
-            else ids.delete(id);
-          }
+        if (!changes) return;
+        for (const [id, live] of changes) {
+          if (live) ids.add(id);
+          else ids.delete(id);
         }
       },
       fill: fillElementIds,
       prepare(doc: DocumentValue, step: Step): Step {
-        if (step.kind === 'spliceChildren') {
+        const k = step.kind;
+        if (k === 'spliceChildren') {
           visitIds(step.removed, release);
           const insert = assignIds(step.insert, claim);
           return insert === step.insert ? step : { ...step, insert };
         }
-        if (step.kind === 'rootOp') {
+        if (k === 'rootOp') {
           if (step.prev) visitIds(step.prev, release);
           if (!step.next) return step;
           const next = assignIds(step.next, claim);
           return next === step.next ? step : { ...step, next };
         }
-        if (step.kind === 'splitNode') {
-          const node = getNodeAtDoc(doc, step.path, step.root);
-          return node && isElementNode(node)
-            ? {
-                ...step,
-                props: {
-                  ...step.props,
-                  id: claim(step.props?.id as string | undefined),
-                },
-              }
-            : step;
+        if (k === 'splitNode' || k === 'joinNodes') {
+          const n = getNodeAtDoc(doc, step.path, step.root);
+          if (!isElementNode(n)) return step;
+          if (k === 'joinNodes') {
+            if (n.id) release(n.id);
+            return step;
+          }
+          return {
+            ...step,
+            props: {
+              ...step.props,
+              id: claim(step.props?.id as string | undefined),
+            },
+          };
         }
-        if (step.kind === 'joinNodes') {
-          const node = getNodeAtDoc(doc, step.path, step.root);
-          if (node && isElementNode(node) && node.id) release(node.id);
-        } else if (
-          step.kind === 'setProps' &&
+        if (
+          k === 'setProps' &&
           Object.hasOwn(step.next, 'id') &&
           step.next.id !== step.prev.id
         ) {
@@ -202,8 +192,6 @@ export type ElementIdDraft = ReturnType<
   ReturnType<typeof createElementIdIndex>
 >;
 
-// Concurrent decisions can each leave enough children locally but violate the
-// minimum when merged. Materialize the same missing children on peers and room.
 export function decisionRepairs(
   doc: DocumentValue,
   steps: readonly Step[],
@@ -220,30 +208,26 @@ export function decisionRepairs(
   }
   let ids = draft;
   const seen = new Set<ElementNode>();
-  for (const step of steps) {
-    if (
-      step.kind !== 'spliceChildren' ||
-      !step.path.length ||
-      !step.removed.length
-    ) {
+  for (const s of steps) {
+    if (s.kind !== 'spliceChildren' || !s.path.length || !s.removed.length) {
       continue;
     }
-    const parent = getNodeAtDoc(doc, step.path, step.root);
-    if (!parent || !isElementNode(parent) || seen.has(parent)) continue;
-    seen.add(parent);
-    const min = schema.element(parent.type)?.contentMin ?? 0;
-    if (parent.children.length >= min) continue;
+    const p = getNodeAtDoc(doc, s.path, s.root);
+    if (!isElementNode(p) || seen.has(p)) continue;
+    seen.add(p);
+    const min = schema.element(p.type)?.contentMin ?? 0;
+    if (p.children.length >= min) continue;
     ids ??= createElementIdIndex(doc)(true);
     repairs.push(
       ids.prepare(doc, {
-        index: parent.children.length,
-        insert: Array.from({ length: min - parent.children.length }, () =>
-          schema.createDefaultChild(parent.type)
+        index: p.children.length,
+        insert: Array.from({ length: min - p.children.length }, () =>
+          schema.createDefaultChild(p.type)
         ),
         kind: 'spliceChildren',
-        path: step.path,
+        path: s.path,
         removed: [],
-        ...(step.root ? { root: step.root } : {}),
+        ...(s.root && { root: s.root }),
       })
     );
   }
@@ -252,6 +236,5 @@ export function decisionRepairs(
 
 export const elementIdServices = {
   createElementIdIndex,
-  decisionRepairs,
   fillElementIds,
 };

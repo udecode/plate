@@ -23,11 +23,11 @@ import {
   type Transaction,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
-import { getActiveViewCaretActor } from '../../core/view-carets';
 import {
   getEditorViewAuthored,
   isEditorViewProposeOnly,
-} from '../../view/editor-view';
+} from '../../core/scope';
+import { getActiveViewCaretActor } from '../../core/view-carets';
 
 export { ElementApi, NodeApi, PathApi, RangeApi, TextApi };
 

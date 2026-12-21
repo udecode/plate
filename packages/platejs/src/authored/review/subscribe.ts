@@ -6,7 +6,7 @@ import {
   SelectionApi,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
-import { getEditorViewAuthored } from '../../view/editor-view';
+import { getEditorViewAuthored } from '../../core/view-authored-state';
 import type { AuthoredApi } from '../contracts';
 import { buildRawIndexTables, resolveRawBlockIndex } from '../pre-view';
 import type { AuthoredChangesDelta } from '../types';

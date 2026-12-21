@@ -1,118 +1,179 @@
-const INLINE_TAG_NAMES = new Set([
-  'A',
-  'ABBR',
-  'ACRONYM',
-  'B',
-  'BDI',
-  'BDO',
-  'BIG',
-  'BR',
-  'BUTTON',
-  'CANVAS',
-  'CITE',
-  'CODE',
-  'CONTENT',
-  'DATA',
-  'DATALIST',
-  'DEL',
-  'DFN',
-  'EM',
-  'EMBED',
-  'FONT',
-  'I',
-  'IFRAME',
-  'IMG',
-  'INPUT',
-  'INS',
-  'KBD',
-  'LABEL',
-  'MAP',
-  'MARK',
-  'MARQUEE',
-  'MENUITEM',
-  'METER',
-  'NOBR',
-  'NOSCRIPT',
-  'OBJECT',
-  'OUTPUT',
-  'PICTURE',
-  'PORTAL',
-  'PROGRESS',
-  'Q',
-  'RP',
-  'RT',
-  'RUBY',
-  'S',
-  'SAMP',
-  'SELECT',
-  'SHADOW',
-  'SLOT',
-  'SMALL',
-  'SOURCE',
-  'SPAN',
-  'STRIKE',
-  'STRONG',
-  'SUB',
-  'SUP',
-  'svg',
-  'TEXTAREA',
-  'TIME',
-  'TRACK',
-  'TT',
-  'U',
-  'VAR',
-  'VIDEO',
-  'WBR',
-]);
+const INLINE_TAG_NAMES =
+  /*#__PURE__*/
+  new Set(
+    'A ABBR ACRONYM B BDI BDO BIG BR BUTTON CANVAS CITE CODE CONTENT DATA DATALIST DEL DFN EM EMBED FONT I IFRAME IMG INPUT INS KBD LABEL MAP MARK MARQUEE MENUITEM METER NOBR NOSCRIPT OBJECT OUTPUT PICTURE PORTAL PROGRESS Q RP RT RUBY S SAMP SELECT SHADOW SLOT SMALL SOURCE SPAN STRIKE STRONG SUB SUP svg TEXTAREA TIME TRACK TT U VAR VIDEO WBR'.split(
+      ' '
+    )
+  );
 
-const MATHML_ELEMENT_NAMES = [
-  'annotation',
-  'annotation-xml',
-  'maction',
-  'math',
-  'menclose',
-  'merror',
-  'mfenced',
-  'mfrac',
-  'mglyph',
-  'mi',
-  'mlabeledtr',
-  'mlongdiv',
-  'mmultiscripts',
-  'mn',
-  'mo',
-  'mover',
-  'mpadded',
-  'mphantom',
-  'mprescripts',
-  'mroot',
-  'mrow',
-  'ms',
-  'mscarries',
-  'mscarry',
-  'msgroup',
-  'msline',
-  'mspace',
-  'msqrt',
-  'msrow',
-  'mstack',
-  'mstyle',
-  'msub',
-  'msubsup',
-  'msup',
-  'mtable',
-  'mtd',
-  'mtext',
-  'mtr',
-  'munder',
-  'munderover',
-  'none',
-  'semantics',
-] as const;
+export const MATHML_ELEMENTS: ReadonlySet<string> =
+  /*#__PURE__*/
+  new Set(
+    'annotation annotation-xml maction math menclose merror mfenced mfrac mglyph mi mlabeledtr mlongdiv mmultiscripts mn mo mover mpadded mphantom mprescripts mroot mrow ms mscarries mscarry msgroup msline mspace msqrt msrow mstack mstyle msub msubsup msup mtable mtd mtext mtr munder munderover none semantics'.split(
+      ' '
+    )
+  );
 
-export const MATHML_ELEMENTS: ReadonlySet<string> = new Set(
-  MATHML_ELEMENT_NAMES
-);
+type AnyFn = (...args: never[]) => unknown;
+const DOM_INTRINSICS =
+  /*#__PURE__*/
+  new WeakMap<object, Map<string, AnyFn | null>>();
+
+const getIntrinsic = (
+  target: object,
+  key: string,
+  isGetter: boolean
+): AnyFn | undefined => {
+  const proto = Object.getPrototypeOf(target) as object | null;
+  if (!proto) return undefined;
+  let map = DOM_INTRINSICS.get(proto);
+  if (!map) DOM_INTRINSICS.set(proto, (map = new Map()));
+  const cacheKey = (isGetter ? 'g:' : 'm:') + key;
+  if (map.has(cacheKey)) return map.get(cacheKey) ?? undefined;
+  let fn: AnyFn | null = null;
+  for (
+    let cursor: object | null = proto;
+    cursor !== null;
+    cursor = Object.getPrototypeOf(cursor) as object | null
+  ) {
+    const desc = Object.getOwnPropertyDescriptor(cursor, key);
+    if (desc) {
+      const candidate: unknown = isGetter
+        ? Reflect.get(desc, 'get')
+        : desc.value;
+      if (typeof candidate === 'function') fn = candidate as AnyFn;
+      break;
+    }
+  }
+  map.set(cacheKey, fn);
+  return fn ?? undefined;
+};
+
+const domGet =
+  <T extends object, R>(key: string) =>
+  (target: T): R => {
+    const fn = getIntrinsic(target, key, true);
+    return (fn ? Reflect.apply(fn, target, []) : Reflect.get(target, key)) as R;
+  };
+
+const domCall =
+  <T extends object, A extends readonly unknown[], R>(key: string) =>
+  (target: T, ...args: A): R => {
+    const fn = getIntrinsic(target, key, false);
+    if (fn) return Reflect.apply(fn, target, args) as R;
+    return Reflect.apply(Reflect.get(target, key) as AnyFn, target, args) as R;
+  };
+
+const domDocFactory =
+  <R>(key: 'createElement' | 'createTextNode') =>
+  (doc: Document, arg: string): R => {
+    const own = Object.getOwnPropertyDescriptor(doc, key)?.value as unknown;
+    const fn =
+      typeof own === 'function'
+        ? (own as AnyFn)
+        : (getIntrinsic(doc, key, false) ?? Reflect.get(doc, key));
+    return Reflect.apply(fn, doc, [arg]) as R;
+  };
+
+export const domNodeType =
+  /*#__PURE__*/
+  domGet<Node, number>('nodeType');
+export const domParentElement =
+  /*#__PURE__*/
+  domGet<Node, Element | null>('parentElement');
+export const domParentNode =
+  /*#__PURE__*/
+  domGet<Node, ParentNode | null>('parentNode');
+export const domFirstChild =
+  /*#__PURE__*/
+  domGet<Node, ChildNode | null>('firstChild');
+export const domNextSibling =
+  /*#__PURE__*/
+  domGet<Node, ChildNode | null>('nextSibling');
+const domPreviousSibling =
+  /*#__PURE__*/
+  domGet<Node, ChildNode | null>('previousSibling');
+export const domChildNodes =
+  /*#__PURE__*/
+  domGet<Node, NodeListOf<ChildNode>>('childNodes');
+export const domPreviousElementSibling =
+  /*#__PURE__*/
+  domGet<Element, Element | null>('previousElementSibling');
+export const domTextContent =
+  /*#__PURE__*/
+  domGet<Node, string | null>('textContent');
+export const domTagName =
+  /*#__PURE__*/
+  domGet<Element, string>('tagName');
+const domLocalName =
+  /*#__PURE__*/
+  domGet<Element, string>('localName');
+export const domNamespaceURI =
+  /*#__PURE__*/
+  domGet<Element, string | null>('namespaceURI');
+export const domOwnerDocument =
+  /*#__PURE__*/
+  domGet<Node, Document | null>('ownerDocument');
+export const domStyle =
+  /*#__PURE__*/
+  domGet<
+    Element & Partial<ElementCSSInlineStyle>,
+    CSSStyleDeclaration | undefined
+  >('style');
+export const domAttributes =
+  /*#__PURE__*/
+  domGet<Element, NamedNodeMap>('attributes');
+export const domDocumentBody =
+  /*#__PURE__*/
+  domGet<Document, Element | null>('body');
+export const domDocumentElement =
+  /*#__PURE__*/
+  domGet<Document, Element | null>('documentElement');
+
+export const domGetAttribute =
+  /*#__PURE__*/
+  domCall<Element, [string], string | null>('getAttribute');
+export const domSetAttribute =
+  /*#__PURE__*/
+  domCall<Element, [string, string], void>('setAttribute');
+export const domRemoveAttribute =
+  /*#__PURE__*/
+  domCall<Element, [string], void>('removeAttribute');
+export const domRemove =
+  /*#__PURE__*/
+  domCall<ChildNode, [], void>('remove');
+export const domReplaceWith =
+  /*#__PURE__*/
+  domCall<ChildNode, Array<Node | string>, void>('replaceWith');
+export const domReplaceChildren =
+  /*#__PURE__*/
+  domCall<Element, Array<Node | string>, void>('replaceChildren');
+const domQuerySelectorAllRaw =
+  /*#__PURE__*/
+  domCall<ParentNode, [string], NodeListOf<Element>>('querySelectorAll');
+export const domQuerySelectorAll = <T extends Element = Element>(
+  root: ParentNode,
+  selectors: string
+): NodeListOf<T> => domQuerySelectorAllRaw(root, selectors) as NodeListOf<T>;
+const domImportNodeRaw =
+  /*#__PURE__*/
+  domCall<Document, [Node, boolean], Node>('importNode');
+export const domImportNode = (doc: Document, node: Node): Node =>
+  domImportNodeRaw(doc, node, true);
+export const domCreateElement =
+  /*#__PURE__*/
+  domDocFactory<Element>('createElement');
+export const domCreateTextNode =
+  /*#__PURE__*/
+  domDocFactory<Text>('createTextNode');
+
+export const domAttributeNames = (element: Element): string[] => {
+  const method = getIntrinsic(element, 'getAttributeNames', false);
+  if (method) return Reflect.apply(method, element, []) as string[];
+  const names: string[] = [];
+  for (const attr of domAttributes(element)) names.push(attr.name);
+  return names;
+};
 
 export const isHtmlComment = (node: Node): node is Comment =>
   domNodeType(node) === 8;
@@ -122,7 +183,7 @@ export const isHtmlElement = (node: Node): node is Element =>
 
 export const isHtmlText = (node: Node): node is Text => domNodeType(node) === 3;
 
-const hasMathAncestor = (element: Element): boolean => {
+export const hasMathAncestor = (element: Element | null): boolean => {
   for (
     let current: Element | null = element;
     current;
@@ -130,34 +191,21 @@ const hasMathAncestor = (element: Element): boolean => {
   ) {
     if (domTagName(current).toLowerCase() === 'math') return true;
   }
-
   return false;
 };
 
-/**
- * Return whether a DOM node participates in an inline formatting context.
- *
- * The fallback tag list mirrors browser defaults, except that it leaves out
- * `audio`.
- */
 const isHtmlInlineElement = (node: Node): boolean => {
   if (!isHtmlElement(node)) return false;
-
-  const element = node;
-  const tagName = domTagName(element);
-
-  if (MATHML_ELEMENTS.has(tagName.toLowerCase()) && hasMathAncestor(element)) {
+  const tagName = domTagName(node);
+  if (MATHML_ELEMENTS.has(tagName.toLowerCase()) && hasMathAncestor(node)) {
     return true;
   }
-  // Browsers lay out custom and namespaced elements inline by default.
   const tagNameIsInline = INLINE_TAG_NAMES.has(tagName) || /[-:]/.test(tagName);
-  const display = (domStyle(element)?.display ?? '').split(' ')[0];
-
+  const display = (domStyle(node)?.display ?? '').split(' ')[0];
   if (display === '') return tagNameIsInline;
   if (display.startsWith('inline')) return true;
   if (display === 'inherit') {
-    const parent = domParentElement(element);
-
+    const parent = domParentElement(node);
     if (parent) return isHtmlInlineElement(parent);
   }
   if (
@@ -167,7 +215,6 @@ const isHtmlInlineElement = (node: Node): boolean => {
   ) {
     return tagNameIsInline;
   }
-
   return false;
 };
 
@@ -183,46 +230,30 @@ export const traverseHtmlNode = (
   callback: (node: Node) => boolean
 ): void => {
   if (!callback(node)) return;
-
   let child = domFirstChild(node);
-
   while (child) {
     const currentChild = child;
     const previousChild = domPreviousSibling(child);
     child = domNextSibling(child);
-
     traverseHtmlNode(currentChild, callback);
-
     const currentDetached =
       !domPreviousSibling(currentChild) &&
       !domNextSibling(currentChild) &&
       !domParentNode(currentChild);
-
-    if (
-      currentDetached &&
-      child &&
-      previousChild !== domPreviousSibling(child) &&
-      domParentNode(child)
-    ) {
+    if (!currentDetached || !child) continue;
+    if (previousChild !== domPreviousSibling(child) && domParentNode(child)) {
       child = previousChild
         ? domNextSibling(previousChild)
         : domFirstChild(node);
     } else if (
-      currentDetached &&
-      child &&
       !domPreviousSibling(child) &&
       !domNextSibling(child) &&
       !domParentNode(child)
     ) {
-      if (previousChild) {
-        const nextAfterPrevious = domNextSibling(previousChild);
-
-        child = nextAfterPrevious ? domNextSibling(nextAfterPrevious) : null;
-      } else {
-        const firstChild = domFirstChild(node);
-
-        if (firstChild) child = domNextSibling(firstChild);
-      }
+      const nextAnchor = previousChild
+        ? domNextSibling(previousChild)
+        : domFirstChild(node);
+      child = nextAnchor ? domNextSibling(nextAnchor) : null;
     }
   }
 };
@@ -238,15 +269,12 @@ export const traverseHtmlElements = (
 
 export const getHtmlComments = (node: Node): string[] => {
   const comments: string[] = [];
-
   traverseHtmlNode(node, (currentNode) => {
     if (isHtmlComment(currentNode) && currentNode.nodeValue) {
       comments.push(currentNode.nodeValue);
     }
-
     return true;
   });
-
   return comments;
 };
 
@@ -256,27 +284,16 @@ export const removeHtmlNodesBetweenComments = (
   start: string,
   end: string
 ): void => {
-  const isClosingComment = (node: Node) =>
-    isHtmlComment(node) && node.data === end;
-
   traverseHtmlNode(rootNode, (node) => {
-    if (!isHtmlComment(node)) return true;
-
-    if (node.data === start) {
-      let sibling = domNextSibling(node);
-
-      domRemove(node);
-
-      while (sibling && !isClosingComment(sibling)) {
-        const next = domNextSibling(sibling);
-
-        domRemove(sibling);
-        sibling = next;
-      }
-
-      if (sibling && isClosingComment(sibling)) domRemove(sibling);
+    if (!isHtmlComment(node) || node.data !== start) return true;
+    let sibling = domNextSibling(node);
+    domRemove(node);
+    while (sibling && !(isHtmlComment(sibling) && sibling.data === end)) {
+      const next = domNextSibling(sibling);
+      domRemove(sibling);
+      sibling = next;
     }
-
+    if (sibling) domRemove(sibling);
     return true;
   });
 };
@@ -285,422 +302,19 @@ export const removeHtmlNodesBetweenComments = (
 export const postCleanHtml = (html: string): string =>
   `<body>${html.trim().replaceAll('\u200B', '')}</body>`;
 
-type DomProtoIntrinsics = Readonly<{
-  attributes?: () => NamedNodeMap;
-  body?: () => Element | null;
-  childNodes?: () => NodeListOf<ChildNode>;
-  createElement?: (tagName: string) => Element;
-  createTextNode?: (data: string) => Text;
-  documentElement?: () => Element | null;
-  firstChild?: () => ChildNode | null;
-  getAttribute?: (name: string) => string | null;
-  getAttributeNames?: () => string[];
-  importNode?: (node: Node, deep: boolean) => Node;
-  localName?: () => string;
-  namespaceURI?: () => string | null;
-  nextSibling?: () => ChildNode | null;
-  nodeType?: () => number;
-  ownerDocument?: () => Document | null;
-  parentElement?: () => Element | null;
-  parentNode?: () => ParentNode | null;
-  previousElementSibling?: () => Element | null;
-  previousSibling?: () => ChildNode | null;
-  querySelectorAll?: (selectors: string) => NodeListOf<Element>;
-  remove?: () => void;
-  removeAttribute?: (name: string) => void;
-  replaceChildren?: (...nodes: Array<Node | string>) => void;
-  replaceWith?: (...nodes: Array<Node | string>) => void;
-  setAttribute?: (name: string, value: string) => void;
-  style?: () => CSSStyleDeclaration | undefined;
-  tagName?: () => string;
-  textContent?: () => string | null;
-}>;
-
-const DOM_PROTO_INTRINSICS = new WeakMap<object, DomProtoIntrinsics>();
-const EMPTY_DOM_INTRINSICS: DomProtoIntrinsics = Object.freeze({});
-
-const findProtoDescriptor = (
-  proto: object,
-  key: string
-): PropertyDescriptor | undefined => {
-  for (
-    let cursor: object | null = proto;
-    cursor !== null;
-    cursor = Object.getPrototypeOf(cursor) as object | null
-  ) {
-    const descriptor = Object.getOwnPropertyDescriptor(cursor, key);
-
-    if (descriptor) return descriptor;
-  }
-
-  return undefined;
-};
-
-const getProtoGetter = <T>(
-  proto: object,
-  key: string
-): (() => T) | undefined => {
-  const descriptor = findProtoDescriptor(proto, key);
-  const getter: unknown = descriptor
-    ? Reflect.get(descriptor, 'get')
-    : undefined;
-
-  return typeof getter === 'function' ? (getter as () => T) : undefined;
-};
-
-const getProtoMethod = <T>(proto: object, key: string): T | undefined => {
-  const value: unknown = findProtoDescriptor(proto, key)?.value;
-
-  return typeof value === 'function' ? (value as T) : undefined;
-};
-
-const getDomIntrinsics = (target: object): DomProtoIntrinsics => {
-  const proto = Object.getPrototypeOf(target) as object | null;
-
-  if (!proto) return EMPTY_DOM_INTRINSICS;
-  let cached = DOM_PROTO_INTRINSICS.get(proto);
-
-  if (!cached) {
-    cached = Object.freeze({
-      attributes: getProtoGetter<NamedNodeMap>(proto, 'attributes'),
-      body: getProtoGetter<Element | null>(proto, 'body'),
-      childNodes: getProtoGetter<NodeListOf<ChildNode>>(proto, 'childNodes'),
-      createElement: getProtoMethod<(tagName: string) => Element>(
-        proto,
-        'createElement'
-      ),
-      createTextNode: getProtoMethod<(data: string) => Text>(
-        proto,
-        'createTextNode'
-      ),
-      documentElement: getProtoGetter<Element | null>(proto, 'documentElement'),
-      firstChild: getProtoGetter<ChildNode | null>(proto, 'firstChild'),
-      getAttribute: getProtoMethod<(name: string) => string | null>(
-        proto,
-        'getAttribute'
-      ),
-      getAttributeNames: getProtoMethod<() => string[]>(
-        proto,
-        'getAttributeNames'
-      ),
-      importNode: getProtoMethod<(node: Node, deep: boolean) => Node>(
-        proto,
-        'importNode'
-      ),
-      localName: getProtoGetter<string>(proto, 'localName'),
-      namespaceURI: getProtoGetter<string | null>(proto, 'namespaceURI'),
-      nextSibling: getProtoGetter<ChildNode | null>(proto, 'nextSibling'),
-      nodeType: getProtoGetter<number>(proto, 'nodeType'),
-      ownerDocument: getProtoGetter<Document | null>(proto, 'ownerDocument'),
-      parentElement: getProtoGetter<Element | null>(proto, 'parentElement'),
-      parentNode: getProtoGetter<ParentNode | null>(proto, 'parentNode'),
-      previousElementSibling: getProtoGetter<Element | null>(
-        proto,
-        'previousElementSibling'
-      ),
-      previousSibling: getProtoGetter<ChildNode | null>(
-        proto,
-        'previousSibling'
-      ),
-      querySelectorAll: getProtoMethod<
-        (selectors: string) => NodeListOf<Element>
-      >(proto, 'querySelectorAll'),
-      remove: getProtoMethod<() => void>(proto, 'remove'),
-      removeAttribute: getProtoMethod<(name: string) => void>(
-        proto,
-        'removeAttribute'
-      ),
-      replaceChildren: getProtoMethod<(...nodes: Array<Node | string>) => void>(
-        proto,
-        'replaceChildren'
-      ),
-      replaceWith: getProtoMethod<(...nodes: Array<Node | string>) => void>(
-        proto,
-        'replaceWith'
-      ),
-      setAttribute: getProtoMethod<(name: string, value: string) => void>(
-        proto,
-        'setAttribute'
-      ),
-      style: getProtoGetter<CSSStyleDeclaration | undefined>(proto, 'style'),
-      tagName: getProtoGetter<string>(proto, 'tagName'),
-      textContent: getProtoGetter<string | null>(proto, 'textContent'),
-    });
-    DOM_PROTO_INTRINSICS.set(proto, cached);
-  }
-
-  return cached;
-};
-
-export const domNodeType = (node: Node): number => {
-  const getter = getDomIntrinsics(node).nodeType;
-
-  return getter ? Reflect.apply(getter, node, []) : node.nodeType;
-};
-
-export const domParentElement = (node: Node): Element | null => {
-  const getter = getDomIntrinsics(node).parentElement;
-
-  return getter ? Reflect.apply(getter, node, []) : node.parentElement;
-};
-
-export const domParentNode = (node: Node): ParentNode | null => {
-  const getter = getDomIntrinsics(node).parentNode;
-
-  return getter ? Reflect.apply(getter, node, []) : node.parentNode;
-};
-
-export const domFirstChild = (node: Node): ChildNode | null => {
-  const getter = getDomIntrinsics(node).firstChild;
-
-  return getter ? Reflect.apply(getter, node, []) : node.firstChild;
-};
-
-export const domNextSibling = (node: Node): ChildNode | null => {
-  const getter = getDomIntrinsics(node).nextSibling;
-
-  return getter ? Reflect.apply(getter, node, []) : node.nextSibling;
-};
-
-const domPreviousSibling = (node: Node): ChildNode | null => {
-  const getter = getDomIntrinsics(node).previousSibling;
-
-  return getter ? Reflect.apply(getter, node, []) : node.previousSibling;
-};
-
-export const domChildNodes = (node: Node): NodeListOf<ChildNode> => {
-  const getter = getDomIntrinsics(node).childNodes;
-
-  return getter ? Reflect.apply(getter, node, []) : node.childNodes;
-};
-
-export const domPreviousElementSibling = (element: Element): Element | null => {
-  const getter = getDomIntrinsics(element).previousElementSibling;
-
-  return getter
-    ? Reflect.apply(getter, element, [])
-    : element.previousElementSibling;
-};
-
-export const domTextContent = (node: Node): string | null => {
-  const getter = getDomIntrinsics(node).textContent;
-
-  return getter ? Reflect.apply(getter, node, []) : node.textContent;
-};
-
-export const domTagName = (element: Element): string => {
-  const getter = getDomIntrinsics(element).tagName;
-
-  return getter ? Reflect.apply(getter, element, []) : element.tagName;
-};
-
-const domLocalName = (element: Element): string => {
-  const getter = getDomIntrinsics(element).localName;
-
-  return getter ? Reflect.apply(getter, element, []) : element.localName;
-};
-
-export const domNamespaceURI = (element: Element): string | null => {
-  const getter = getDomIntrinsics(element).namespaceURI;
-
-  return getter ? Reflect.apply(getter, element, []) : element.namespaceURI;
-};
-
-export const domOwnerDocument = (node: Node): Document | null => {
-  const getter = getDomIntrinsics(node).ownerDocument;
-
-  return getter ? Reflect.apply(getter, node, []) : node.ownerDocument;
-};
-
-export const domStyle = (
-  element: Element & Partial<ElementCSSInlineStyle>
-): CSSStyleDeclaration | undefined => {
-  const getter = getDomIntrinsics(element).style;
-
-  return getter ? Reflect.apply(getter, element, []) : element.style;
-};
-
-export const domAttributes = (element: Element): NamedNodeMap => {
-  const getter = getDomIntrinsics(element).attributes;
-
-  return getter ? Reflect.apply(getter, element, []) : element.attributes;
-};
-
-export const domAttributeNames = (element: Element): string[] => {
-  const method = getDomIntrinsics(element).getAttributeNames;
-
-  if (method) return Reflect.apply(method, element, []);
-
-  const names: string[] = [];
-
-  for (const attr of domAttributes(element)) {
-    names.push(attr.name);
-  }
-
-  return names;
-};
-
-export const domGetAttribute = (
-  element: Element,
-  name: string
-): string | null => {
-  const method = getDomIntrinsics(element).getAttribute;
-
-  return method
-    ? Reflect.apply(method, element, [name])
-    : element.getAttribute(name);
-};
-
-export const domSetAttribute = (
-  element: Element,
-  name: string,
-  value: string
-): void => {
-  const method = getDomIntrinsics(element).setAttribute;
-
-  if (method) {
-    Reflect.apply(method, element, [name, value]);
-  } else {
-    element.setAttribute(name, value);
-  }
-};
-
-export const domRemoveAttribute = (element: Element, name: string): void => {
-  const method = getDomIntrinsics(element).removeAttribute;
-
-  if (method) {
-    Reflect.apply(method, element, [name]);
-  } else {
-    element.removeAttribute(name);
-  }
-};
-
-export const domRemove = (node: ChildNode): void => {
-  const method = getDomIntrinsics(node).remove;
-
-  if (method) {
-    Reflect.apply(method, node, []);
-  } else {
-    node.remove();
-  }
-};
-
-export const domReplaceWith = (
-  node: ChildNode,
-  ...nodes: Array<Node | string>
-): void => {
-  const method = getDomIntrinsics(node).replaceWith;
-
-  if (method) {
-    Reflect.apply(method, node, nodes);
-  } else {
-    node.replaceWith(...nodes);
-  }
-};
-
-export const domReplaceChildren = (
-  node: Element,
-  ...nodes: Array<Node | string>
-): void => {
-  const method = getDomIntrinsics(node).replaceChildren;
-
-  if (method) {
-    Reflect.apply(method, node, nodes);
-  } else {
-    node.replaceChildren(...nodes);
-  }
-};
-
-export const domQuerySelectorAll = <T extends Element = Element>(
-  root: ParentNode,
-  selectors: string
-): NodeListOf<T> => {
-  const method = getDomIntrinsics(root).querySelectorAll;
-
-  return (
-    method
-      ? Reflect.apply(method, root, [selectors])
-      : root.querySelectorAll(selectors)
-  ) as NodeListOf<T>;
-};
-
-export const domDocumentBody = (doc: Document): Element | null => {
-  const getter = getDomIntrinsics(doc).body;
-
-  return getter ? Reflect.apply(getter, doc, []) : doc.body;
-};
-
-export const domDocumentElement = (doc: Document): Element | null => {
-  const getter = getDomIntrinsics(doc).documentElement;
-  return getter ? Reflect.apply(getter, doc, []) : doc.documentElement;
-};
-
-export const domImportNode = (doc: Document, node: Node): Node => {
-  const method = getDomIntrinsics(doc).importNode;
-  return method
-    ? Reflect.apply(method, doc, [node, true])
-    : doc.importNode(node, true);
-};
-
-const getOwnDocumentFactory = <T>(
-  doc: Document,
-  key: 'createElement' | 'createTextNode'
-): T | undefined => {
-  const descriptor = Object.getOwnPropertyDescriptor(doc, key);
-
-  return typeof descriptor?.value === 'function'
-    ? (descriptor.value as T)
-    : undefined;
-};
-
-export const domCreateElement = (doc: Document, tagName: string): Element => {
-  const ownCreateElement = getOwnDocumentFactory<(tagName: string) => Element>(
-    doc,
-    'createElement'
-  );
-
-  if (ownCreateElement) {
-    return Reflect.apply(ownCreateElement, doc, [tagName]);
-  }
-  const method = getDomIntrinsics(doc).createElement;
-
-  return method
-    ? Reflect.apply(method, doc, [tagName])
-    : doc.createElement(tagName);
-};
-
-export const domCreateTextNode = (doc: Document, data: string): Text => {
-  const ownCreateTextNode = getOwnDocumentFactory<(data: string) => Text>(
-    doc,
-    'createTextNode'
-  );
-
-  if (ownCreateTextNode) {
-    return Reflect.apply(ownCreateTextNode, doc, [data]);
-  }
-  const method = getDomIntrinsics(doc).createTextNode;
-
-  return method ? Reflect.apply(method, doc, [data]) : doc.createTextNode(data);
-};
-
 const APPLE_SPACE_HINT_RE = /apple|&#/i;
 
 export const restoreAppleConvertedSpaces = (
   root: Element,
   sourceHtml?: string
 ) => {
-  if (sourceHtml !== undefined && !APPLE_SPACE_HINT_RE.test(sourceHtml)) {
-    return;
-  }
+  if (sourceHtml !== undefined && !APPLE_SPACE_HINT_RE.test(sourceHtml)) return;
   const ownerDocument = domOwnerDocument(root);
-
   if (!ownerDocument) return;
   domQuerySelectorAll(root, 'span.Apple-converted-space').forEach((span) => {
-    if (domChildNodes(span).length !== 1 || domTextContent(span) !== '\u00A0') {
-      return;
+    if (domChildNodes(span).length === 1 && domTextContent(span) === '\u00A0') {
+      domReplaceWith(span, domCreateTextNode(ownerDocument, ' '));
     }
-
-    domReplaceWith(span, domCreateTextNode(ownerDocument, ' '));
   });
 };
 
@@ -711,26 +325,22 @@ export const withinDomParseLimits = (
   exceeded?: (name: 'maxNodes' | 'maxDepth', actual: number) => void
 ): boolean => {
   let nodes = 1;
-  const overLimit = (name: 'maxNodes' | 'maxDepth', actual: number) => {
+  const fail = (name: 'maxNodes' | 'maxDepth', actual: number) => {
     exceeded?.(name, actual);
     return false;
   };
-
-  if (nodes > maxNodes) return overLimit('maxNodes', nodes);
+  if (nodes > maxNodes) return fail('maxNodes', nodes);
   const walk = (parent: Node, depth: number): boolean => {
-    if (depth > maxDepth) return overLimit('maxDepth', depth);
-
+    if (depth > maxDepth) return fail('maxDepth', depth);
     for (
       let child = domFirstChild(parent);
       child;
       child = domNextSibling(child)
     ) {
       nodes += 1;
-      if (nodes > maxNodes) return overLimit('maxNodes', nodes);
+      if (nodes > maxNodes) return fail('maxNodes', nodes);
       const nextDepth = depth + 1;
-
-      if (nextDepth > maxDepth) return overLimit('maxDepth', nextDepth);
-
+      if (nextDepth > maxDepth) return fail('maxDepth', nextDepth);
       if (domNodeType(child) === 1) {
         if (!walk(child, nextDepth)) return false;
         if (
@@ -738,34 +348,25 @@ export const withinDomParseLimits = (
           'content' in child
         ) {
           nodes += 1;
-          if (nodes > maxNodes) return overLimit('maxNodes', nodes);
+          if (nodes > maxNodes) return fail('maxNodes', nodes);
           if (!walk((child as HTMLTemplateElement).content, nextDepth + 1)) {
             return false;
           }
         }
       }
     }
-
     return true;
   };
-
-  for (const root of roots) {
-    if (root && !walk(root, 0)) return false;
-  }
-
-  return true;
+  return roots.every((root) => !root || walk(root, 0));
 };
 
 export const getDomPlainText = (root: Element): string | null => {
   let text = '';
-
   for (let child = domFirstChild(root); child; child = domNextSibling(child)) {
     const type = domNodeType(child);
-
     if (type === 8) continue;
     if (type !== 3) return null;
     text += child.nodeValue ?? '';
   }
-
   return text;
 };

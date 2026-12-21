@@ -8,7 +8,7 @@ import {
   pathEquals,
   type Point,
 } from '../../core';
-import { getEditorViewAuthored } from '../../view/editor-view';
+import { getEditorViewAuthored } from '../../core/view-authored-state';
 import type { AuthoredApi } from '../contracts';
 import {
   isStruckNode,

@@ -7,10 +7,9 @@ import {
   HtmlCodecPort,
   isElementNode,
   isTextNode,
-  renderLeafToHtml,
-  renderNodeToHtml,
-  sanitizeHtmlFragment,
+  renderBasicNodeToHtml,
 } from '../core';
+import { sanitizeHtmlFragment } from '../html/static-html';
 import { toTrustedHtml } from './trusted-html';
 
 export { encodeEditorFragment } from '../core/transfer-formats';
@@ -45,12 +44,13 @@ export function renderClipboardElement(
   el: ElementNode,
   path: Path
 ): string {
-  return renderNodeToHtml(el, path, {
-    includeEditorAttrs: false,
-    kit: editor.kit,
-    sanitizeCustomHtml: sanitizeHtmlFragment,
-    schema: editor.kit.schema,
-  }).replaceAll('\uFEFF', '');
+  return renderBasicNodeToHtml(
+    el,
+    path,
+    false,
+    editor.kit,
+    sanitizeHtmlFragment
+  ).replaceAll('\uFEFF', '');
 }
 
 /**
@@ -69,10 +69,12 @@ export function serializeClipboardSliceHtml(
       .map((node, i) => {
         const path = [...parentPath, i];
         if (isTextNode(node)) {
-          return renderLeafToHtml(node, path, {
-            includeEditorAttrs: false,
-            kit: editor.kit,
-          }).replaceAll('\uFEFF', '');
+          return renderBasicNodeToHtml(
+            node,
+            path,
+            false,
+            editor.kit
+          ).replaceAll('\uFEFF', '');
         }
         return renderClipboardElement(editor, node, path);
       })
@@ -80,7 +82,7 @@ export function serializeClipboardSliceHtml(
   return renderList(nodes, basePath);
 }
 
-export const hasClipboardIndent = (node: Descendant) =>
+const hasClipboardIndent = (node: Descendant) =>
   isElementNode(node) &&
   (node.indent !== undefined ||
     node.indentStart !== undefined ||

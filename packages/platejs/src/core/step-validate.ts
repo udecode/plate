@@ -36,39 +36,28 @@ const isStr = (v: unknown): v is string => typeof v === 'string';
 const isNonEmptyStr = (v: unknown): v is string => isStr(v) && v.length > 0;
 
 /** Normalizes `'main'` to `undefined` so all main-root reads and writes share one canonical representation. */
-export function normalizeRoot(root?: string): string | undefined {
-  return root === undefined || root === 'main' ? undefined : root;
-}
+export const normalizeRoot = (root?: string): string | undefined =>
+  root === undefined || root === 'main' ? undefined : root;
 
 /** Returns true only for plain object literals or null-prototype records (rejects Date, Map, arrays, class instances). */
-export function isPlainRecord(
-  value: unknown
-): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value) as unknown;
+export const isPlainRecord = (v: unknown): v is Record<string, unknown> => {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v) as unknown;
   return proto === Object.prototype || proto === null;
-}
+};
 
-export function isNonNegativeSafeInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
+export const isNonNegativeSafeInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
-export function isSafeNonEmptyKey(value: unknown): value is string {
-  return isNonEmptyStr(value) && isSafeObjectKey(value);
-}
+export const isSafeNonEmptyKey = (v: unknown): v is string =>
+  isNonEmptyStr(v) && isSafeObjectKey(v);
 
-export function isDenseArrayOf(
+export const isDenseArrayOf = (
   arr: unknown,
   pred: (item: unknown) => boolean
-): arr is readonly unknown[] {
-  if (!Array.isArray(arr)) return false;
-  for (let i = 0; i < arr.length; i += 1) {
-    if (!Object.hasOwn(arr, i) || !pred(arr[i])) return false;
-  }
-  return true;
-}
+): arr is readonly unknown[] =>
+  Array.isArray(arr) &&
+  arr.every((item, i) => Object.hasOwn(arr, i) && pred(item));
 
 const hasOnlyKeys = (
   rec: Record<string, unknown>,
@@ -207,51 +196,36 @@ export function isValidSelectionValue(
   const { root } = value;
   if (!isValidSelectionRoot(root, kind === 'node')) return false;
 
-  switch (kind) {
-    case 'text': {
-      return isValidPointValue(value.anchor) && isValidPointValue(value.focus);
-    }
-    case 'multi-range': {
-      return isDenseArrayOf(
-        value.ranges,
-        (r) =>
-          isPlainRecord(r) &&
-          hasOnlyKeys(r, 'anchor focus') &&
-          isValidPointValue(r.anchor) &&
-          isValidPointValue(r.focus)
-      );
-    }
-    case 'grid': {
-      return (
-        isValidStepPath(value.tablePath) &&
-        isGridCell(value.anchorCell) &&
-        isGridCell(value.focusCell) &&
-        [
-          value.anchorCellPath,
-          value.anchorPath,
-          value.focusCellPath,
-          value.focusPath,
-        ].every(optionalPath) &&
-        (value.paths === undefined || validPaths(value.paths))
-      );
-    }
-    case 'node': {
-      return (
-        validPaths(value.paths) &&
-        optionalPath(value.anchorPath) &&
-        optionalPath(value.focusPath) &&
-        (value.mode === undefined || isStr(value.mode))
-      );
-    }
-    case 'record': {
-      return (
-        isSafeNonEmptyKey(value.collection) && isDenseArrayOf(value.ids, isStr)
-      );
-    }
-    default: {
-      return false;
-    }
-  }
+  return kind === 'text'
+    ? isValidPointValue(value.anchor) && isValidPointValue(value.focus)
+    : kind === 'multi-range'
+      ? isDenseArrayOf(
+          value.ranges,
+          (r) =>
+            isPlainRecord(r) &&
+            hasOnlyKeys(r, 'anchor focus') &&
+            isValidPointValue(r.anchor) &&
+            isValidPointValue(r.focus)
+        )
+      : kind === 'grid'
+        ? isValidStepPath(value.tablePath) &&
+          isGridCell(value.anchorCell) &&
+          isGridCell(value.focusCell) &&
+          [
+            value.anchorCellPath,
+            value.anchorPath,
+            value.focusCellPath,
+            value.focusPath,
+          ].every(optionalPath) &&
+          (value.paths === undefined || validPaths(value.paths))
+        : kind === 'node'
+          ? validPaths(value.paths) &&
+            optionalPath(value.anchorPath) &&
+            optionalPath(value.focusPath) &&
+            (value.mode === undefined || isStr(value.mode))
+          : kind === 'record' &&
+            isSafeNonEmptyKey(value.collection) &&
+            isDenseArrayOf(value.ids, isStr);
 }
 
 /** Validates an untrusted Step payload and returns an error reason or `null` when valid. */
@@ -346,93 +320,61 @@ export function validateStep(
       return true;
     });
 
-  const checkBody = (): boolean => {
-    switch (kind) {
-      case 'setSelection': {
-        return isValidSelectionValue(prev) && isValidSelectionValue(next);
-      }
-      case 'spliceText': {
-        return (
-          validPathRoot() &&
+  const ok =
+    kind === 'setSelection'
+      ? isValidSelectionValue(prev) && isValidSelectionValue(next)
+      : kind === 'spliceText'
+        ? validPathRoot() &&
           isNonNegativeSafeInt(raw.offset) &&
           isStr(raw.insert) &&
           isStr(raw.removed)
-        );
-      }
-      case 'setLeafMarks':
-      case 'setProps': {
-        const allowType = kind === 'setProps';
-        return (
-          validPathRoot() &&
-          validProps(prev, allowType) &&
-          validProps(next, allowType) &&
-          (!allowType ||
-            !Object.hasOwn(prev as Record<string, unknown>, 'type') ||
-            isNonEmptyStr((next as Record<string, unknown>).type))
-        );
-      }
-      case 'spliceChildren': {
-        return (
-          validPathRoot(true) &&
-          isNonNegativeSafeInt(raw.index) &&
-          validNodes(raw.insert) &&
-          validNodes(raw.removed)
-        );
-      }
-      case 'moveNode': {
-        return (
-          validPath(raw.from) &&
-          validPath(raw.to) &&
-          isValidOptionalStepRoot(raw.fromRoot) &&
-          isValidOptionalStepRoot(raw.toRoot)
-        );
-      }
-      case 'splitNode':
-      case 'joinNodes': {
-        const isJoin = kind === 'joinNodes';
-        return (
-          validPathRoot() &&
-          (!isJoin || ((path as readonly number[]).at(-1) ?? 0) > 0) &&
-          isNonNegativeSafeInt(raw.position) &&
-          validProps(isJoin ? raw.prevProps : raw.props)
-        );
-      }
-      case 'rootOp': {
-        const isCreate = raw.op === 'create';
-        const primary = isCreate ? next : prev;
-        const secondary = isCreate ? prev : next;
-        return (
-          isNonMainRoot(root) &&
-          (isCreate || raw.op === 'delete') &&
-          validNodes(primary) &&
-          (secondary === undefined || validNodes(secondary))
-        );
-      }
-      case 'recordOp': {
-        return (
-          isSafeNonEmptyKey(raw.collection) &&
-          isSafeNonEmptyKey(raw.id) &&
-          validVal(prev) &&
-          validVal(next)
-        );
-      }
-      case 'setMeta': {
-        return (
-          isPlainRecord(prev) &&
-          validVal(prev) &&
-          isPlainRecord(next) &&
-          validVal(next)
-        );
-      }
-      default: {
-        return false;
-      }
-    }
-  };
-  return checkBody() ? null : `invalid ${kind} step`;
+        : kind === 'setLeafMarks' || kind === 'setProps'
+          ? validPathRoot() &&
+            validProps(prev, kind === 'setProps') &&
+            validProps(next, kind === 'setProps') &&
+            (kind !== 'setProps' ||
+              !Object.hasOwn(prev as Record<string, unknown>, 'type') ||
+              isNonEmptyStr((next as Record<string, unknown>).type))
+          : kind === 'spliceChildren'
+            ? validPathRoot(true) &&
+              isNonNegativeSafeInt(raw.index) &&
+              validNodes(raw.insert) &&
+              validNodes(raw.removed)
+            : kind === 'moveNode'
+              ? validPath(raw.from) &&
+                validPath(raw.to) &&
+                isValidOptionalStepRoot(raw.fromRoot) &&
+                isValidOptionalStepRoot(raw.toRoot)
+              : kind === 'splitNode' || kind === 'joinNodes'
+                ? validPathRoot() &&
+                  (kind !== 'joinNodes' ||
+                    ((path as readonly number[]).at(-1) ?? 0) > 0) &&
+                  isNonNegativeSafeInt(raw.position) &&
+                  validProps(kind === 'joinNodes' ? raw.prevProps : raw.props)
+                : kind === 'rootOp'
+                  ? (() => {
+                      const isCreate = raw.op === 'create';
+                      const secondary = isCreate ? prev : next;
+                      return (
+                        isNonMainRoot(root) &&
+                        (isCreate || raw.op === 'delete') &&
+                        validNodes(isCreate ? next : prev) &&
+                        (secondary === undefined || validNodes(secondary))
+                      );
+                    })()
+                  : kind === 'recordOp'
+                    ? isSafeNonEmptyKey(raw.collection) &&
+                      isSafeNonEmptyKey(raw.id) &&
+                      validVal(prev) &&
+                      validVal(next)
+                    : kind === 'setMeta' &&
+                      isPlainRecord(prev) &&
+                      validVal(prev) &&
+                      isPlainRecord(next) &&
+                      validVal(next);
+  return ok ? null : `invalid ${kind} step`;
 }
 
 /** Validates an untrusted Step payload with bounded iterative structural & key safety checks. */
-export function isValidStep(raw: unknown): raw is Step {
-  return validateStep(raw) === null;
-}
+export const isValidStep = (raw: unknown): raw is Step =>
+  validateStep(raw) === null;

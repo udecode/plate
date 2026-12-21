@@ -16,6 +16,7 @@ import {
   type Transaction,
 } from '../../core';
 import { EDITOR_PRESENTATIONS } from '../../core/presentation-bindings';
+import { wrapProjectedTransaction } from '../../core/scope';
 import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import {
   buildFoldingRegions,
@@ -31,7 +32,6 @@ import {
   type HoistState,
   type OutlineBreadcrumb,
 } from '../../outline';
-import { wrapProjectedTransaction } from '../../view/editor-view';
 import { outlineOwners } from './outline-owners';
 
 type TocPageBlockLocation = Readonly<{

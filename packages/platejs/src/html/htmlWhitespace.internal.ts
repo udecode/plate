@@ -1,8 +1,8 @@
 import {
-  ElementApi,
-  TextApi,
   type Descendant,
+  ElementApi,
   sameValue as fastJsonEqual,
+  TextApi,
 } from '../core';
 import {
   domStyle,
@@ -13,256 +13,138 @@ import {
 
 export { fastJsonEqual };
 
-const LEADING_WHITE_SPACE_RE = /^\s+/;
-
-const TRAILING_NEWLINE_RE = /\n$/;
-
-type CollapseWhiteSpaceState = {
-  inlineFormattingContext: {
-    atStart: boolean;
-    lastHasTrailingWhiteSpace: boolean;
-  } | null;
-  whiteSpaceRule: 'normal' | 'pre' | 'pre-line';
+type WhiteSpaceRule = 'normal' | 'pre' | 'pre-line';
+type CollapseState = {
+  ifc: { atStart: boolean; trailingWs: boolean } | null;
+  rule: WhiteSpaceRule;
 };
 
 export const htmlTextNodeToString = (node: ChildNode) => {
   if (!isHtmlText(node)) return undefined;
-  if (node.parentElement?.dataset.editorPreventDeserialization) return '';
+  const p = node.parentElement;
   if (
-    node.textContent === '\uFEFF' &&
-    node.parentElement?.hasAttribute('data-editor-string')
+    p?.dataset.editorPreventDeserialization ||
+    (node.textContent === '\uFEFF' && p?.hasAttribute('data-editor-string'))
   ) {
     return '';
   }
-
   return node.textContent || '';
 };
 
 export const htmlBrToNewLine = (node: ChildNode) =>
   node.nodeName === 'BR' ? '\n' : undefined;
 
-const collapseString = (
-  text: string,
-  {
-    shouldCollapseWhiteSpace = true,
-    trimEnd = 'collapse',
-    trimStart = 'collapse',
-    whiteSpaceIncludesNewlines = true,
-  }: {
-    shouldCollapseWhiteSpace?: boolean;
-    trimEnd?: 'collapse' | 'single-newline';
-    trimStart?: 'all' | 'collapse';
-    whiteSpaceIncludesNewlines?: boolean;
-  } = {}
-) => {
-  let result = text;
-
-  if (trimStart === 'all') {
-    result = result.replace(LEADING_WHITE_SPACE_RE, '');
-  }
-  if (trimEnd === 'single-newline') {
-    result = result.replace(TRAILING_NEWLINE_RE, '');
-  }
-  if (shouldCollapseWhiteSpace) {
-    if (whiteSpaceIncludesNewlines) {
-      result = result.replaceAll(/\s+/g, ' ');
-    } else {
-      result = result
-        .replaceAll(/[^\S\n\r]+/g, ' ')
-        .replaceAll(/^[^\S\n\r]+/gm, '')
-        .replaceAll(/[^\S\n\r]+$/gm, '');
-    }
-  }
-
-  return result;
+export const inferWhiteSpaceRule = (el: Element): WhiteSpaceRule | null => {
+  const ws = domStyle(el)?.whiteSpace ?? '';
+  if (ws === 'pre' || ws === 'pre-wrap' || ws === 'break-spaces') return 'pre';
+  if (ws === 'normal' || ws === 'nowrap') return 'normal';
+  if (ws === 'pre-line') return 'pre-line';
+  return el.tagName === 'PRE' ? 'pre' : ws === 'initial' ? 'normal' : null;
 };
 
-export const inferWhiteSpaceRule = (
-  element: Element
-): CollapseWhiteSpaceState['whiteSpaceRule'] | null => {
-  const whiteSpace = domStyle(element)?.whiteSpace ?? '';
-
-  switch (whiteSpace) {
-    case 'break-spaces':
-    case 'pre':
-    case 'pre-wrap': {
-      return 'pre';
+const isLastNonEmptyText = (initial: Node): boolean => {
+  for (let cur: Node | null = initial; ;) {
+    if (cur.nextSibling) cur = cur.nextSibling;
+    else {
+      cur = cur.parentElement;
+      if (cur && isHtmlBlockElement(cur)) return true;
+      cur = cur?.nextSibling || null;
     }
-    case 'normal':
-    case 'nowrap': {
-      return 'normal';
-    }
-    case 'pre-line': {
-      return 'pre-line';
-    }
-  }
-
-  if (element.tagName === 'PRE') return 'pre';
-  if (whiteSpace === 'initial') return 'normal';
-
-  return null;
-};
-
-const isLastNonEmptyText = (initialText: Node): boolean => {
-  let currentNode: Node | null = initialText;
-
-  while (true) {
-    if (currentNode.nextSibling) {
-      currentNode = currentNode.nextSibling;
-    } else {
-      currentNode = currentNode.parentElement;
-
-      if (currentNode && isHtmlBlockElement(currentNode)) return true;
-
-      currentNode = currentNode?.nextSibling || null;
-    }
-
-    if (!currentNode || isHtmlBlockElement(currentNode)) return true;
-    if ((currentNode.textContent || '').length > 0) return false;
+    if (!cur || isHtmlBlockElement(cur)) return true;
+    if (cur.textContent) return false;
   }
 };
 
-const collapseWhiteSpaceNode = (node: Node, state: CollapseWhiteSpaceState) => {
-  const collapseChildren = (parent: Node) => {
-    for (let child = parent.firstChild; child; child = child.nextSibling) {
-      collapseWhiteSpaceNode(child, state);
+const collapseWhiteSpaceNode = (node: Node, state: CollapseState) => {
+  const walk = (parent: Node) => {
+    for (let c = parent.firstChild; c; c = c.nextSibling) {
+      collapseWhiteSpaceNode(c, state);
     }
   };
-
   if (isHtmlElement(node)) {
-    const element = node;
-
-    if (element.tagName.toLowerCase() === 'math') {
-      state.inlineFormattingContext =
-        element.getAttribute('display') === 'block'
+    if (node.tagName.toLowerCase() === 'math') {
+      state.ifc =
+        node.getAttribute('display') === 'block'
           ? null
-          : { atStart: false, lastHasTrailingWhiteSpace: false };
-
+          : { atStart: false, trailingWs: false };
       return;
     }
-    const isInlineElement = !isHtmlBlockElement(element);
-    const previousWhiteSpaceRule = state.whiteSpaceRule;
-    const inferredWhiteSpaceRule = inferWhiteSpaceRule(element);
-
-    if (inferredWhiteSpaceRule) {
-      state.whiteSpaceRule = inferredWhiteSpaceRule;
-    }
-    if (!isInlineElement) state.inlineFormattingContext = null;
-
-    collapseChildren(element);
-
-    if (!isInlineElement) state.inlineFormattingContext = null;
-
-    state.whiteSpaceRule = previousWhiteSpaceRule;
-
+    const isBlock = isHtmlBlockElement(node);
+    const prev = state.rule;
+    state.rule = inferWhiteSpaceRule(node) ?? prev;
+    if (isBlock) state.ifc = null;
+    walk(node);
+    if (isBlock) state.ifc = null;
+    state.rule = prev;
     return;
   }
-
-  if (isHtmlText(node)) {
-    if (
-      node.textContent === '\uFEFF' &&
-      node.parentElement?.hasAttribute('data-editor-string')
-    ) {
-      if (
-        node.parentElement.closest(
-          '[data-editor-void="true"][data-editor-inline="true"]'
-        )
-      ) {
-        state.inlineFormattingContext = {
-          atStart: false,
-          lastHasTrailingWhiteSpace: false,
-        };
-      }
-
-      return;
-    }
-    const textContent = node.textContent || '';
-    const isWhiteSpaceOnly = textContent.trim() === '';
-
-    if (state.inlineFormattingContext || !isWhiteSpaceOnly) {
-      if (state.inlineFormattingContext) {
-        state.inlineFormattingContext.atStart = false;
-      } else {
-        state.inlineFormattingContext = {
-          atStart: true,
-          lastHasTrailingWhiteSpace: false,
-        };
-      }
-    }
-
-    const { whiteSpaceRule } = state;
-    const trimStart =
-      whiteSpaceRule !== 'normal'
-        ? 'collapse'
-        : !state.inlineFormattingContext ||
-            state.inlineFormattingContext.atStart ||
-            state.inlineFormattingContext.lastHasTrailingWhiteSpace
-          ? 'all'
-          : 'collapse';
-    const trimEnd =
-      whiteSpaceRule === 'normal' ||
-      node.parentElement?.hasAttribute('data-editor-string')
-        ? 'collapse'
-        : isLastNonEmptyText(node)
-          ? 'single-newline'
-          : 'collapse';
-    const shouldCollapseWhiteSpace = whiteSpaceRule !== 'pre';
-    const collapsedTextContent = collapseString(textContent, {
-      shouldCollapseWhiteSpace,
-      trimEnd,
-      trimStart,
-      whiteSpaceIncludesNewlines: whiteSpaceRule !== 'pre-line',
-    });
-
-    if (state.inlineFormattingContext && shouldCollapseWhiteSpace) {
-      state.inlineFormattingContext.lastHasTrailingWhiteSpace =
-        collapsedTextContent.endsWith(' ');
-    }
-
-    if (collapsedTextContent !== textContent) {
-      node.nodeValue = collapsedTextContent;
-    }
-
+  if (!isHtmlText(node)) {
+    walk(node);
     return;
   }
+  const p = node.parentElement;
+  if (node.textContent === '\uFEFF' && p?.hasAttribute('data-editor-string')) {
+    if (p.closest('[data-editor-void="true"][data-editor-inline="true"]')) {
+      state.ifc = { atStart: false, trailingWs: false };
+    }
+    return;
+  }
+  const raw = node.textContent || '';
+  if (state.ifc) state.ifc.atStart = false;
+  else if (raw.trim()) state.ifc = { atStart: true, trailingWs: false };
 
-  collapseChildren(node);
+  const { rule } = state;
+  let out = raw;
+  if (
+    rule === 'normal' &&
+    (!state.ifc || state.ifc.atStart || state.ifc.trailingWs)
+  ) {
+    out = out.replace(/^\s+/, '');
+  }
+  if (
+    rule !== 'normal' &&
+    !p?.hasAttribute('data-editor-string') &&
+    isLastNonEmptyText(node)
+  ) {
+    out = out.replace(/\n$/, '');
+  }
+  if (rule !== 'pre') {
+    out =
+      rule !== 'pre-line'
+        ? out.replaceAll(/\s+/g, ' ')
+        : out
+            .replaceAll(/[^\S\n\r]+/g, ' ')
+            .replaceAll(/^[^\S\n\r]+/gm, '')
+            .replaceAll(/[^\S\n\r]+$/gm, '');
+    if (state.ifc) state.ifc.trailingWs = out.endsWith(' ');
+  }
+  if (out !== raw) node.nodeValue = out;
 };
 
 export const collapseWhiteSpace = (element: Element) => {
-  collapseWhiteSpaceNode(element, {
-    inlineFormattingContext: null,
-    whiteSpaceRule: 'normal',
-  });
-
+  collapseWhiteSpaceNode(element, { ifc: null, rule: 'normal' });
   return element;
 };
 
-const sameTextMarks = (
-  left: Record<string, unknown>,
-  right: Record<string, unknown>
+export const sameTextMarks = (
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
 ): boolean => {
-  let leftCount = 0;
-
-  for (const key in left) {
-    if (key === 'text' || !Object.hasOwn(left, key)) continue;
-    leftCount += 1;
-    if (!Object.hasOwn(right, key)) return false;
-    const lv = left[key];
-    const rv = right[key];
-
-    if (lv !== rv && !fastJsonEqual(lv, rv)) return false;
+  let count = 0;
+  for (const k in a) {
+    if (k === 'text' || !Object.hasOwn(a, k)) continue;
+    count += 1;
+    if (!Object.hasOwn(b, k) || (a[k] !== b[k] && !fastJsonEqual(a[k], b[k]))) {
+      return false;
+    }
   }
-
-  let rightCount = 0;
-
-  for (const key in right) {
-    if (key === 'text' || !Object.hasOwn(right, key)) continue;
-    rightCount += 1;
-    if (rightCount > leftCount) return false;
+  for (const k in b) {
+    if (k !== 'text' && Object.hasOwn(b, k)) {
+      count -= 1;
+      if (count < 0) return false;
+    }
   }
-
-  return leftCount === rightCount;
+  return count === 0;
 };
 
 /** Merge adjacent text leaves whose non-text properties are equal. @internal */
@@ -270,45 +152,32 @@ export const coalesceAdjacentText = <T extends Descendant>(
   descendants: readonly T[]
 ): readonly T[] => {
   let result: T[] | null = null;
-
-  for (let index = 0; index < descendants.length; index += 1) {
-    const node = descendants[index];
-    let normalized: T = node;
-
+  for (let i = 0; i < descendants.length; i += 1) {
+    const node = descendants[i];
+    let norm: T = node;
     if (ElementApi.isElement(node)) {
-      const nextChildren = coalesceAdjacentText(node.children);
-
-      if (nextChildren !== node.children) {
-        normalized = { ...node, children: nextChildren };
-      }
+      const kids = coalesceAdjacentText(node.children);
+      if (kids !== node.children) norm = { ...node, children: kids };
     }
-
-    const previous = result
+    const prev = result
       ? result.at(-1)
-      : index > 0
-        ? descendants[index - 1]
+      : i > 0
+        ? descendants[i - 1]
         : undefined;
-
     if (
-      TextApi.isText(previous) &&
-      TextApi.isText(normalized) &&
-      sameTextMarks(previous, normalized)
+      TextApi.isText(prev) &&
+      TextApi.isText(norm) &&
+      sameTextMarks(prev, norm)
     ) {
-      result ??= descendants.slice(0, index);
-      result[result.length - 1] = {
-        ...previous,
-        text: previous.text + normalized.text,
-      };
+      result ??= descendants.slice(0, i);
+      result[result.length - 1] = { ...prev, text: prev.text + norm.text };
       continue;
     }
-
-    if (result) {
-      result.push(normalized);
-    } else if (normalized !== node) {
-      result = descendants.slice(0, index);
-      result.push(normalized);
+    if (result) result.push(norm);
+    else if (norm !== node) {
+      result = descendants.slice(0, i);
+      result.push(norm);
     }
   }
-
   return result ?? descendants;
 };

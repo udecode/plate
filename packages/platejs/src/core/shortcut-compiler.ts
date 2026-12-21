@@ -1,4 +1,4 @@
-import { isFunction } from './plugin-utils';
+import { isFunction, isObj, isString } from './plugin-utils';
 import type {
   AnyPluginHandle,
   mergeShortcutsMaps,
@@ -18,11 +18,10 @@ export interface ShortcutCompiler {
   readonly visit: ShortcutVisitor;
 }
 
-export function compilerOf(handle: AnyPluginHandle) {
-  return (handle as { readonly [shortcutCompiler]?: ShortcutCompiler })[
+export const compilerOf = (handle: AnyPluginHandle) =>
+  (handle as { readonly [shortcutCompiler]?: ShortcutCompiler })[
     shortcutCompiler
   ];
-}
 
 export function pluginShortcutsFor(
   handle: AnyPluginHandle,
@@ -31,8 +30,7 @@ export function pluginShortcutsFor(
 ) {
   const compiler = compilerOf(handle);
   if (compiler) return compiler.merge(base, override, handle.key);
-  if (!base && !override) return undefined;
-  return { ...base, ...override };
+  return base || override ? { ...base, ...override } : undefined;
 }
 
 export function shortcutEntries<TOptions, TState extends object>(
@@ -71,10 +69,7 @@ export function shortcutEntries<TOptions, TState extends object>(
     entries.push({
       combo,
       handler,
-      priority:
-        typeof priority === 'number' && Number.isFinite(priority)
-          ? priority
-          : 0,
+      priority: Number.isFinite(priority) ? (priority as number) : 0,
       readOnly: readOnly === true,
     });
   };
@@ -83,11 +78,14 @@ export function shortcutEntries<TOptions, TState extends object>(
   } else if (shortcuts) {
     for (const [k, b] of Object.entries(shortcuts)) {
       if (isFunction(b)) push(k, { handler: b }, k);
-      else if (b && typeof b === 'object') {
-        const s = b as Record<string, unknown>;
-        for (const c of Array.isArray(s.keys) ? s.keys : [s.keys ?? k]) {
-          if (typeof c === 'string') push(k, s, c);
-        }
+      else if (isObj(b) && b.keys !== null) {
+        const ks =
+          b.keys === undefined
+            ? [k]
+            : Array.isArray(b.keys)
+              ? b.keys
+              : [b.keys];
+        for (const c of ks) if (isString(c)) push(k, b, c);
       }
     }
   }

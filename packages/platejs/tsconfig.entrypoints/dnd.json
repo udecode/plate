@@ -34,9 +34,6 @@
     },
     {
       "path": "./table.json"
-    },
-    {
-      "path": "./view.json"
     }
   ]
 }

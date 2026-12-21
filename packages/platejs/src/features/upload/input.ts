@@ -11,12 +11,13 @@ export function handleDroppedFilesUpload(
   },
   droppedFiles: FileList
 ): boolean {
-  const submitFn = ctx.getUploadSubmitFn();
+  const submitFn = ctx.getUploadSubmitFn?.(ctx.editor);
   if (!submitFn) return false;
   // native-override: editor upload plugin consumes dropped files instead of browser navigating to dropped file
   event.preventDefault();
-  const { findEnclosingBlockEl } = ctx;
-  const view = ctx.doc.defaultView;
+  const doc = ctx.editable.ownerDocument;
+  const view = doc.defaultView;
+  const hintIdx = ctx.getActiveSelection()?.focus.path[0];
   const targetNode =
     view && coords.target instanceof view.Node
       ? coords.target
@@ -24,24 +25,18 @@ export function handleDroppedFilesUpload(
         ? rawEvent.target
         : null;
   let blockEl = targetNode
-    ? findEnclosingBlockEl(ctx.editable, targetNode, ctx.getSelectionHintIdx())
+    ? (ctx.findEnclosingBlockEl?.(ctx.editable, targetNode, hintIdx) ?? null)
     : null;
   if (!blockEl) {
-    const fromPoint = ctx.doc.elementFromPoint?.(
-      coords.clientX,
-      coords.clientY
-    );
+    const fromPoint = doc.elementFromPoint?.(coords.clientX, coords.clientY);
     if (fromPoint && ctx.inEditable(fromPoint)) {
-      blockEl = findEnclosingBlockEl(
-        ctx.editable,
-        fromPoint,
-        ctx.getSelectionHintIdx()
-      );
+      blockEl =
+        ctx.findEnclosingBlockEl?.(ctx.editable, fromPoint, hintIdx) ?? null;
     }
   }
   let submitOpts: Record<string, unknown> = {};
   if (blockEl && typeof blockEl.__edBlockIdx === 'number') {
-    const targetBlock = ctx.getBlock(blockEl.__edBlockIdx);
+    const targetBlock = ctx.editor.read.blockAt(blockEl.__edBlockIdx, ctx.root);
     const blockKey = targetBlock
       ? ctx.editor.read.key(targetBlock, ctx.root)
       : null;

@@ -59,7 +59,7 @@ export const platejsEntrypointDag = {
     ai: headless(
       directory(
         'features/ai',
-        ['authored', 'core', 'ink', 'lens', 'markdown-core', 'view'],
+        ['authored', 'core', 'ink', 'lens', 'markdown-core'],
         []
       )
     ),
@@ -79,14 +79,9 @@ export const platejsEntrypointDag = {
     'ai/policy': headless(directory('ai/policy', [], [], { edgeSafe: true })),
     'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
     'ai/react': client(
-      directory(
-        'subpaths/ai/react',
-        ['ai', 'core', 'dom', 'react', 'view'],
-        [],
-        {
-          peerDependencies: ['react', 'react-dom'],
-        }
-      )
+      directory('subpaths/ai/react', ['ai', 'core', 'dom', 'react'], [], {
+        peerDependencies: ['react', 'react-dom'],
+      })
     ),
     'ai/research': headless(
       directory('ai/research', ['edge-crypto'], [], { edgeSafe: true })
@@ -96,7 +91,7 @@ export const platejsEntrypointDag = {
       directory('ai/workspace', ['edge-cron'], [], { edgeSafe: true })
     ),
     approvals: headless(directory('approvals', [], [], { edgeSafe: true })),
-    authored: headless(directory('authored', ['core', 'sync', 'view'], [])),
+    authored: headless(directory('authored', ['core', 'sync'], [])),
     'authored/react': client(
       directory('subpaths/authored/react', ['authored', 'core', 'react'], [], {
         peerDependencies: ['react'],
@@ -141,7 +136,7 @@ export const platejsEntrypointDag = {
     'code-block/codemirror': client(
       directory(
         'subpaths/code-block-codemirror/react',
-        ['dom', 'react-core'],
+        ['dom', 'external-text-host', 'react-core'],
         [],
         {
           peerDependencies: [
@@ -150,6 +145,14 @@ export const platejsEntrypointDag = {
             '@codemirror/view',
           ],
         }
+      )
+    ),
+    'external-text-host': client(
+      privateDirectory(
+        'subpaths/code-block-codemirror/react',
+        ['core', 'dom', 'react-core'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
       )
     ),
     column: headless(
@@ -220,14 +223,9 @@ export const platejsEntrypointDag = {
     diagnostics: headless(directory('diagnostics', ['core'], [])),
     diff: headless(directory('diff', ['core'], [])),
     dnd: headless(
-      directory(
-        'features/dnd',
-        ['core', 'dom', 'html', 'lock', 'table', 'view'],
-        [],
-        {
-          runtimeProof: 'plate-plugin',
-        }
-      )
+      directory('features/dnd', ['core', 'dom', 'html', 'lock', 'table'], [], {
+        runtimeProof: 'plate-plugin',
+      })
     ),
     'dnd/react': client(
       directory(
@@ -259,7 +257,6 @@ export const platejsEntrypointDag = {
           'page-chrome',
           'pagination-core',
           'table',
-          'view',
         ],
         []
       )
@@ -296,7 +293,7 @@ export const platejsEntrypointDag = {
       )
     ),
     'docx/paste': client(directory('docx/paste', ['core', 'docx-core'], [])),
-    dom: client(directory('dom', ['core', 'view'], [])),
+    dom: client(directory('dom', ['core'], [])),
     'e2ee-vault': headless(directory('e2ee-vault', [], [], { edgeSafe: true })),
     'edge-cron': headless(
       privateDirectory('internal/edge-cron', [], [], { edgeSafe: true })
@@ -315,7 +312,11 @@ export const platejsEntrypointDag = {
       directory('explainer', ['database/records'], [], { edgeSafe: true })
     ),
     'features-basic': headless(
-      privateDirectory('features/basic', ['core', 'dom'], [])
+      privateDirectory(
+        'features/basic',
+        ['authored', 'core', 'dom', 'interchange'],
+        []
+      )
     ),
     field: headless(
       directory('features/field', ['core', 'lock'], [], {
@@ -333,7 +334,7 @@ export const platejsEntrypointDag = {
       })
     ),
     footnote: headless(
-      directory('features/footnote', ['core', 'view'], [], {
+      directory('features/footnote', ['core'], [], {
         runtimeProof: 'plate-plugin',
       })
     ),
@@ -351,7 +352,7 @@ export const platejsEntrypointDag = {
     guardrails: headless(directory('guardrails', [], [], { edgeSafe: true })),
     history: headless(directory('history', ['core'], [])),
     html: client(
-      directory('html', ['authored', 'core', 'dom'], [], {
+      directory('html', ['authored', 'core', 'dom', 'interchange'], [], {
         runtimeProof: 'plate-plugin-client',
       })
     ),
@@ -362,7 +363,7 @@ export const platejsEntrypointDag = {
     ),
     hyperscript: headless(directory('subpaths/hyperscript', ['core'], [])),
     ink: headless(
-      directory('features/ink', ['core', 'timeline', 'view'], [], {
+      directory('features/ink', ['core', 'timeline'], [], {
         runtimeProof: 'plate-plugin',
       })
     ),
@@ -375,7 +376,7 @@ export const platejsEntrypointDag = {
     interchange: headless(
       privateDirectory('interchange', ['core', 'lens'], [])
     ),
-    lens: headless(privateDirectory('lens', ['core', 'view'], [])),
+    lens: headless(privateDirectory('lens', ['core'], [])),
     lint: headless(
       directory('features/lint', ['core'], [], { runtimeProof: 'plate-plugin' })
     ),
@@ -389,9 +390,14 @@ export const platejsEntrypointDag = {
     ),
     markdown: headless(directory('subpaths/markdown', ['markdown-core'], [])),
     'markdown-core': headless(
-      privateDirectory('markdown', ['authored', 'core', 'interchange'], [], {
-        peerDependencies: ['remark-parse', 'remark-stringify'],
-      })
+      privateDirectory(
+        'markdown',
+        ['authored', 'core', 'html', 'interchange'],
+        [],
+        {
+          peerDependencies: ['remark-parse', 'remark-stringify'],
+        }
+      )
     ),
     'markdown/react': client(
       directory(
@@ -404,7 +410,7 @@ export const platejsEntrypointDag = {
     math: headless(directory('features/math', ['core'], [])),
     'mcp-apps': headless(directory('mcp-apps', [], [], { edgeSafe: true })),
     media: headless(
-      directory('features/media', ['core', 'interchange', 'view'], [], {
+      directory('features/media', ['core', 'interchange'], [], {
         runtimeProof: 'plate-plugin',
       })
     ),
@@ -462,28 +468,28 @@ export const platejsEntrypointDag = {
         [
           'core',
           'dom',
+          'external-text-host',
           'react-core',
           'react/virtualized',
           'root',
           'static',
-          'view',
         ],
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
     ),
     'react-core': client(
-      privateDirectory('react', ['core', 'dom', 'view'], [], {
+      privateDirectory('react', ['core', 'dom'], [], {
         peerDependencies: ['react', 'react-dom'],
       })
     ),
     'react/virtualized': client(
-      privateDirectory('subpaths/react/virtualized', ['core', 'dom'], [], {
+      privateDirectory('subpaths/virtualized/react', ['core', 'dom'], [], {
         peerDependencies: ['react'],
       })
     ),
     reference: headless(
-      directory('features/reference', ['core'], [], {
+      directory('features/reference', ['core', 'interchange'], [], {
         runtimeProof: 'plate-plugin',
       })
     ),
@@ -500,7 +506,7 @@ export const platejsEntrypointDag = {
           'interchange',
           'lens',
           'non-printing',
-          'view',
+          'table',
         ],
         []
       )
@@ -568,14 +574,9 @@ export const platejsEntrypointDag = {
     'testing-browser': client(privateDirectory('testing', ['core', 'dom'], [])),
     timeline: headless(privateDirectory('timeline', ['core'], [])),
     toc: headless(
-      directory(
-        'features/toc',
-        ['core', 'outline', 'view', 'workspace/skeleton'],
-        [],
-        {
-          runtimeProof: 'plate-plugin',
-        }
-      )
+      directory('features/toc', ['core', 'outline', 'workspace/skeleton'], [], {
+        runtimeProof: 'plate-plugin',
+      })
     ),
     'toc/react': client(
       directory(
@@ -594,16 +595,10 @@ export const platejsEntrypointDag = {
       )
     ),
     upload: headless(
-      directory(
-        'features/upload',
-        ['core', 'dnd', 'dom', 'interchange', 'view'],
-        [],
-        {
-          runtimeProof: 'plate-plugin',
-        }
-      )
+      directory('features/upload', ['core', 'dnd', 'dom', 'interchange'], [], {
+        runtimeProof: 'plate-plugin',
+      })
     ),
-    view: headless(privateDirectory('view', ['core'], [], { edgeSafe: true })),
     workspace: headless(
       directory(
         'subpaths/workspace',
@@ -719,28 +714,36 @@ export const platejsEntrypointDag = {
   sourceMarker: '/packages/platejs/src/',
   // Keep the headless codecs in the same composite project as their core types.
   sourceOwners: {
-    'view-stages/cross-root-runtime': 'react-core',
-    'view-stages/registry-component': 'react-core',
-    'view-stages/registry-content': 'react-core',
-    'view-stages/registry-dom-spec': 'react-core',
-    'view-stages/registry-host': 'react-core',
-    'view-stages/registry-marks': 'react-core',
-    'view-stages/registry-renderers': 'react-core',
-    'view-stages/registry-widget-adapter': 'react-core',
-    'view-stages/registry-wrappers': 'react-core',
-    'view-stages/view-overlays': 'react-core',
-    'view-stages/managed-slot-host': 'react-core',
-    'view-stages/overlay-layer': 'react-core',
-    'view-stages/unmounted-boundary-runtime': 'react-core',
-    'view-stages/view-interactions': 'react-core',
-    'view-stages/index': 'react-core',
-
-    'framework/editor-api': 'core',
     'html/core-html': 'core',
     'html/html-dom.internal': 'core',
     'html/html-inline-style': 'core',
     'html/html-parse': 'core',
     'html/html-scan': 'core',
+    'html/static-html': 'core',
+    'subpaths/code-block-codemirror/react/external-text-host':
+      'external-text-host',
+    'subpaths/code-block-codemirror/react/external-text-stage': 'react',
+    'subpaths/combobox/react/index': 'react',
+    'subpaths/format-painter/react/index': 'react',
+    'subpaths/node-view/react/adapter': 'react',
+    'subpaths/node-view/react/component': 'react',
+    'subpaths/node-view/react/content-hole': 'react',
+    'subpaths/node-view/react/dom-spec': 'react',
+    'subpaths/node-view/react/host': 'react',
+    'subpaths/node-view/react/index': 'react',
+    'subpaths/node-view/react/marks': 'react',
+    'subpaths/node-view/react/renderers': 'react',
+    'subpaths/node-view/react/wrappers': 'react',
+    'subpaths/overlays/react/index': 'react',
+    'subpaths/overlays/react/managed-slot-host': 'react',
+    'subpaths/overlays/react/overlay-layer': 'react',
+    'subpaths/overlays/react/view-overlays': 'react',
+    'subpaths/pagination/react/unmounted-boundary-runtime': 'react',
+    'subpaths/preview/react/index': 'react',
+    'subpaths/resizable/react/index': 'react',
+    'subpaths/roots/react/coordinator': 'react',
+    'subpaths/roots/react/nested-roots': 'react',
+    'subpaths/roots/react/view-interactions': 'react',
     'subpaths/anchors/react/clip': 'react',
     'subpaths/anchors/react/geometry': 'react',
     'subpaths/anchors/react/hooks': 'react',
@@ -787,6 +790,7 @@ export const platejsEntrypointDag = {
     'callout',
     'citations',
     'code-block/codemirror',
+    'external-text-host',
     'column',
     'comments',
     'comments/react',
@@ -881,7 +885,6 @@ export const platejsEntrypointDag = {
     'toc',
     'toc/react',
     'upload',
-    'view',
     'workspace',
     'workspace-core',
     'workspace/blobs',

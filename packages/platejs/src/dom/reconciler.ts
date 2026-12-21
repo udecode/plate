@@ -75,27 +75,28 @@ import {
   type WidgetHoleTracker,
 } from './types';
 
-const KIT_INJECT_PATH_DEPENDENCE =
+const KIT_INJECT_PATH = 1;
+const KIT_INJECT_SIBLINGS = 2;
+const KIT_INJECT_FLAGS =
   /*#__PURE__*/
-  new WeakMap<CompiledKit, boolean>();
+  new WeakMap<CompiledKit, number>();
 
-function kitHasPathDependentInject(kit: CompiledKit | undefined): boolean {
-  if (!kit?.injects.length) return false;
-  let depends = KIT_INJECT_PATH_DEPENDENCE.get(kit);
-  if (depends === undefined) {
-    depends = kit.injects.some(({ inject }) => {
+function kitInjectFlags(kit: CompiledKit | undefined): number {
+  if (!kit?.injects.length) return 0;
+  let flags = KIT_INJECT_FLAGS.get(kit);
+  if (flags === undefined) {
+    flags = 0;
+    for (const { inject } of kit.injects) {
       const { dependsOnPath, nodeProps } = inject as {
         dependsOnPath?: boolean;
-        nodeProps?: { dependsOnPath?: boolean };
+        nodeProps?: { dependsOnPath?: boolean; dependsOnSiblings?: boolean };
       };
-      return (
-        dependsOnPath === true ||
-        (typeof nodeProps === 'object' && nodeProps?.dependsOnPath === true)
-      );
-    });
-    KIT_INJECT_PATH_DEPENDENCE.set(kit, depends);
+      if (dependsOnPath || nodeProps?.dependsOnPath) flags |= KIT_INJECT_PATH;
+      if (nodeProps?.dependsOnSiblings) flags |= KIT_INJECT_SIBLINGS;
+    }
+    KIT_INJECT_FLAGS.set(kit, flags);
   }
-  return depends;
+  return flags;
 }
 
 const TABLE_SECTIONS =
@@ -108,16 +109,17 @@ export { initEditorDomElementSlots } from './create-dom';
 export function safeRemoveNode(node: ChildNode | null | undefined): void {
   if (!node?.parentNode) return;
   const doc = node.ownerDocument;
-  const a = doc?.activeElement;
+  const active = doc?.activeElement;
   if (
-    a instanceof HTMLElement &&
-    a !== doc?.body &&
-    a !== doc?.documentElement &&
-    node.contains(a) &&
-    !a.closest('[data-editor-external-text]')
+    doc &&
+    active instanceof HTMLElement &&
+    active !== doc.body &&
+    active !== doc.documentElement &&
+    node.contains(active) &&
+    !active.closest('[data-editor-external-text]')
   ) {
     try {
-      a.blur();
+      active.blur();
     } catch {
       // ignore focus blur errors during detach
     }
@@ -126,9 +128,7 @@ export function safeRemoveNode(node: ChildNode | null | undefined): void {
   try {
     node.remove();
   } catch (error) {
-    if (
-      (error as { readonly name?: unknown } | null)?.name !== 'NotFoundError'
-    ) {
+    if ((error as { name?: unknown } | null)?.name !== 'NotFoundError') {
       throw error;
     }
   }
@@ -165,9 +165,6 @@ const getChildAt = (
   i: number
 ): Descendant | undefined => (chunks ? chunkedGet(chunks, i) : arr?.[i]);
 
-const pinBit = (reason: SlotPinReason): number =>
-  reason === 'composition' ? 1 : reason === 'selection' ? 2 : 4;
-
 /** Registry tracking block indices pinned from virtualization eviction by reason. */
 export interface SlotPinRegistry {
   readonly clearPins: (reason: SlotPinReason) => void;
@@ -180,28 +177,37 @@ export interface SlotPinRegistry {
 /** Creates a bitmask-backed registry for pinning mounted block slots. */
 export function createSlotPinRegistry(): SlotPinRegistry {
   const masks = new Map<number, number>();
+  const bit = (r: SlotPinReason) =>
+    r === 'composition' ? 1 : r === 'selection' ? 2 : 4;
   const set = (i: number, m: number) => {
     if (m) masks.set(i, m);
     else masks.delete(i);
   };
   return {
     clearPins: (r) => {
-      const keep = ~pinBit(r);
+      const keep = ~bit(r);
       for (const [i, m] of masks) set(i, m & keep);
     },
-    isPinned: (i, r) => ((masks.get(i) ?? 0) & pinBit(r)) !== 0,
+    isPinned: (i, r) => Boolean((masks.get(i) ?? 0) & bit(r)),
     masks,
-    pinBlock: (i, r) => {
-      masks.set(i, (masks.get(i) ?? 0) | pinBit(r));
-    },
-    unpinBlock: (i, r) => set(i, (masks.get(i) ?? 0) & ~pinBit(r)),
+    pinBlock: (i, r) => set(i, (masks.get(i) ?? 0) | bit(r)),
+    unpinBlock: (i, r) => set(i, (masks.get(i) ?? 0) & ~bit(r)),
   };
 }
 
-const sameBlockProps = (a: ElementNode, b: ElementNode): boolean =>
-  a.type === b.type &&
-  Object.keys(a).length === Object.keys(b).length &&
-  Object.keys(a).every((k) => k === 'children' || a[k] === b[k]);
+function sameBlockProps(a: ElementNode, b: ElementNode): boolean {
+  if (a.type !== b.type) return false;
+  let count = 0;
+  for (const k in a) {
+    if (k === 'children') continue;
+    count += 1;
+    if (!Object.hasOwn(b, k) || a[k] !== b[k]) return false;
+  }
+  for (const k in b) {
+    if (k !== 'children') count -= 1;
+  }
+  return count === 0;
+}
 
 /** Computes the minimal single-span prefix, removal, and insertion diff between two strings. */
 export function computeTextDiff(prev: string, next: string) {
@@ -304,14 +310,11 @@ export function getContentContainer(el: HTMLElement): HTMLElement {
       if (!isIgnoredWrapperSibling(c)) return c.tagName === 'TBODY' ? c : el;
     }
   }
-  if (
-    /^(?:TD|TH)$/i.test(el.tagName || getAttr(el, ATTR_TYPE) || '') &&
+  return /^(?:TD|TH)$/i.test(el.tagName || getAttr(el, ATTR_TYPE) || '') &&
     isElDom(el) &&
     !isReparentedCellContent(el)
-  ) {
-    return findContent(el, false) ?? el;
-  }
-  return el;
+    ? (findContent(el, false) ?? el)
+    : el;
 }
 
 const domKey = (el: Element) =>
@@ -346,7 +349,7 @@ function scanDirectChildren(
 ): HTMLElement | null {
   let seen = 0;
   const scan = (parent: HTMLElement): HTMLElement | null => {
-    for (const child of collectContentDOMChildren(parent)) {
+    for (const child of holeChildren(parent) as Iterable<HTMLElement>) {
       if (isOutsideContent(child)) continue;
       if (
         (!isWidgetHost(child) && isReparentedCellContent(child)) ||
@@ -389,10 +392,10 @@ export function createEmptyTextSpan(
   );
 }
 
-function isNonLeafChromeNode(
+const isNonLeafChromeNode = (
   node: Node,
   isFrameworkNode?: (node: Node) => boolean
-): boolean {
+): boolean => {
   if (node.nodeType !== 1) return false;
   const h = node as HTMLElement;
   return (
@@ -404,7 +407,7 @@ function isNonLeafChromeNode(
     isEditorChrome(h) ||
     Boolean(isFrameworkNode?.(h))
   );
-}
+};
 
 /** Ensures empty text siblings beside inline elements carry spacer nodes for caret placement. */
 export function ensureMixedEmptyTextSpacers(
@@ -483,21 +486,21 @@ export function descendDomPath(
   readonly dom: HTMLElement;
   readonly model: Descendant | undefined;
 } | null {
-  let curDom: HTMLElement = blockEl;
-  let curModel: Descendant | undefined = blockModel;
+  let curDom = blockEl;
+  let curModel = blockModel;
   for (let depth = 0; depth < relPath.length - 1; depth += 1) {
     const childIdx = relPath[depth];
     const parts = isWidgetHost(curDom) ? findWidgetParts(curDom) : null;
     const container = parts?.contentDOM ?? getContentContainer(curDom);
     let elemOrdinal = childIdx;
-    if (curModel && isElementNode(curModel)) {
+    if (isElementNode(curModel)) {
       elemOrdinal = 0;
       for (let i = 0; i < childIdx && i < curModel.children.length; i += 1) {
         if (isElementNode(curModel.children[i])) elemOrdinal += 1;
       }
       curModel = curModel.children[childIdx];
     }
-    const portalTarget =
+    const portal =
       parts &&
       parts.portalEl !== curDom &&
       parts.contentDOM &&
@@ -505,17 +508,13 @@ export function descendDomPath(
         parts.contentDOM.style.display === 'none')
         ? parts.portalEl
         : null;
-    const first = portalTarget ?? container;
-    const fallback = portalTarget ? container : parts?.portalEl;
-    let nextDom = scanDirectChildren(first, curDom, elemOrdinal);
-    if (
-      !nextDom &&
-      fallback &&
-      fallback !== first &&
-      (portalTarget || fallback !== curDom)
-    ) {
-      nextDom = scanDirectChildren(fallback, curDom, elemOrdinal);
-    }
+    const first = portal ?? container;
+    const fallback = portal ? container : parts?.portalEl;
+    const nextDom =
+      scanDirectChildren(first, curDom, elemOrdinal) ??
+      (fallback && fallback !== first && (portal || fallback !== curDom)
+        ? scanDirectChildren(fallback, curDom, elemOrdinal)
+        : null);
     if (!nextDom) {
       if (stopOnMissing) return null;
       break;
@@ -533,7 +532,7 @@ export function resolveLeafTextNode(
 ): globalThis.Text | null {
   if (
     leafPathInBlock.length === 1 &&
-    leafPathInBlock[0] === 0 &&
+    !leafPathInBlock[0] &&
     blockEl.childNodes.length === 1
   ) {
     if (blockEl.__edTextNode && blockEl.contains(blockEl.__edTextNode)) {
@@ -550,25 +549,25 @@ export function resolveLeafTextNode(
   }
   const descended = descendDomPath(blockEl, blockModel, leafPathInBlock, true);
   if (!descended) return null;
-  const { dom: curDom, model: curModel } = descended;
-  const ownTextNodes = collectOwnLeafTextNodes(getContentContainer(curDom));
+  const { dom, model } = descended;
+  const ownTextNodes = collectOwnLeafTextNodes(getContentContainer(dom));
   const leafIdx = leafPathInBlock.at(-1) ?? 0;
-  if (curModel && isElementNode(curModel)) {
-    const targetLeaf = curModel.children[leafIdx];
-    if (!targetLeaf || !isTextNode(targetLeaf) || !targetLeaf.text.length) {
-      return null;
-    }
-    const nonZw = ownTextNodes.filter(
-      (tn) => !tn.parentElement || !isZeroWidth(tn.parentElement)
-    );
-    let textOrdinal = 0;
-    for (let i = 0; i < leafIdx && i < curModel.children.length; i += 1) {
-      const sibling = curModel.children[i];
-      if (isTextNode(sibling) && sibling.text.length > 0) textOrdinal += 1;
-    }
-    return nonZw[textOrdinal] ?? null;
+  if (!isElementNode(model)) {
+    return ownTextNodes[leafIdx] ?? ownTextNodes[0] ?? null;
   }
-  return ownTextNodes[leafIdx] ?? ownTextNodes[0] ?? null;
+  const targetLeaf = model.children[leafIdx];
+  if (!isTextNode(targetLeaf) || !targetLeaf.text) return null;
+  let textOrdinal = 0;
+  for (let i = 0; i < leafIdx && i < model.children.length; i += 1) {
+    const sibling = model.children[i];
+    if (isTextNode(sibling) && sibling.text) textOrdinal += 1;
+  }
+  for (const tn of ownTextNodes) {
+    if (tn.parentElement && isZeroWidth(tn.parentElement)) continue;
+    if (!textOrdinal) return tn;
+    textOrdinal -= 1;
+  }
+  return null;
 }
 
 /** Converts a model document point into a browser DOM node and offset tuple. */
@@ -614,27 +613,26 @@ export function toDOMPoint(
 
 const PRESERVED_TEXT_HOST_ATTRS =
   /*#__PURE__*/
-  new Set(
-    'data-editor-dom-sync data-editor-leaf data-editor-length data-editor-string data-editor-text-flow data-editor-text-flow-host'.split(
+  new Set([
+    ATTR_NODE,
+    ATTR_NODE_KEY,
+    ...'data-editor-dom-sync data-editor-leaf data-editor-length data-editor-string data-editor-text-flow data-editor-text-flow-host'.split(
       ' '
-    )
-  );
+    ),
+  ]);
+
+const VIRTUAL_STYLE_PROPS =
+  /*#__PURE__*/
+  'left right position top transform inset-inline'.split(' ');
 
 function getWrappedPlainTextNode(host: HTMLElement): globalThis.Text | null {
   let el = host;
   if (el.tagName !== 'SPAN' || el.childNodes.length !== 1) return null;
   if (isTextHost(el)) {
     for (const { name } of el.attributes) {
-      if (
-        name !== ATTR_NODE &&
-        name !== ATTR_NODE_KEY &&
-        !PRESERVED_TEXT_HOST_ATTRS.has(name)
-      ) {
-        return null;
-      }
+      if (!PRESERVED_TEXT_HOST_ATTRS.has(name)) return null;
     }
-    const child = el.firstChild;
-    if (child?.nodeType === 3) return child as globalThis.Text;
+    if (el.firstChild?.nodeType === 3) return el.firstChild as globalThis.Text;
     if (el.firstElementChild?.tagName !== 'SPAN') return null;
     el = el.firstElementChild as HTMLElement;
   }
@@ -662,22 +660,28 @@ function patchWrappedText(host: HTMLElement, next: Text, track?: DOMSyncTrack) {
 function patchAttrs(el: HTMLElement, next: HTMLElement) {
   const virtual = hasAttr(el, 'data-virtual-slot');
   if (virtual) {
-    for (const name of 'left right position top transform inset-inline'.split(
-      ' '
-    )) {
-      const value = el.style.getPropertyValue(name);
-      if (value) next.style.setProperty(name, value);
+    for (const p of VIRTUAL_STYLE_PROPS) {
+      const v = el.style.getPropertyValue(p);
+      if (v) next.style.setProperty(p, v);
     }
   }
+  const elHost = isEditorElementHost(el);
+  const elExtra = elHost ? extraAttrs.get(el) : undefined;
+  const nextText = isTextHost(next);
+  const keepCompactTextHost = isTextHost(el) && !next.attributes.length;
   for (const name of el.getAttributeNames()) {
     if (
       !next.hasAttribute(name) &&
       !(virtual && (name === 'data-index' || name === 'data-virtual-slot')) &&
-      !(name.startsWith('data-editor-text-flow') && isTextHost(next)) &&
+      !(nextText && name.startsWith('data-editor-text-flow')) &&
       !(
+        keepCompactTextHost &&
+        (name === ATTR_NODE || name === ATTR_NODE_KEY)
+      ) &&
+      !(
+        elHost &&
         isProtectedEditorAttr(name) &&
-        isEditorElementHost(el) &&
-        !extraAttrs.get(el)?.has(name) &&
+        !elExtra?.has(name) &&
         !name.startsWith('data-editor-authored-')
       )
     ) {
@@ -699,6 +703,96 @@ function patchAttrs(el: HTMLElement, next: HTMLElement) {
     if (innerOwner && (name === ATTR_NODE_KEY || name === ATTR_NODE)) continue;
     syncAttr(el, name, value);
   }
+}
+
+const markTrack = (track: DOMSyncTrack | undefined, node?: Node) => {
+  if (!track) return;
+  track.structural = true;
+  if (node && track.node && node.contains(track.node)) track.written = true;
+};
+
+function createChildPatcher(
+  parent: HTMLElement,
+  track?: DOMSyncTrack,
+  first: ChildNode | null = parent.firstChild,
+  end: ChildNode | null = null,
+  skip?: (node: ChildNode) => boolean,
+  onDetach?: (child: ChildNode) => void
+): ChildPatch {
+  let child = first;
+  let keyed: Map<NodeKey, EditorDomElement> | undefined;
+  const advance = () => {
+    if (!skip) return;
+    while (child && child !== end && skip(child)) child = child.nextSibling;
+  };
+  return {
+    finish() {
+      advance();
+      while (child && child !== end) {
+        const next = child.nextSibling;
+        onDetach?.(child);
+        markTrack(track, child);
+        safeRemoveNode(child);
+        child = next;
+        advance();
+      }
+    },
+    place(part) {
+      advance();
+      if (
+        child === part ||
+        (child && child.parentNode !== parent && part.parentNode === parent)
+      ) {
+        child = part.nextSibling;
+        return;
+      }
+      if (
+        child &&
+        child !== end &&
+        child.nodeType === 1 &&
+        isTextDOM(part) &&
+        patchWrappedText(child as HTMLElement, part, track)
+      ) {
+        child = child.nextSibling;
+        return;
+      }
+      if (
+        child &&
+        child !== end &&
+        child.nodeName === part.nodeName &&
+        (child.nodeType === 3 ||
+          (!isEditorElementHost(child as Element) &&
+            !isEditorElementHost(part as Element)))
+      ) {
+        const sibling = child.nextSibling;
+        patchLeaf(child, part, track);
+        child = sibling;
+        return;
+      }
+      markTrack(track, part);
+      if (part.parentNode === parent && parent.moveBefore) {
+        parent.moveBefore(part, child);
+      } else if (child) child.before(part);
+      else parent.append(part);
+    },
+    take(key) {
+      advance();
+      if (
+        child !== end &&
+        (child as EditorDomElement | null)?.__edKey === key
+      ) {
+        return child as EditorDomElement;
+      }
+      if (!keyed) {
+        keyed = new Map();
+        for (let n = child; n && n !== end; n = n.nextSibling) {
+          const el = n as EditorDomElement;
+          if (el.__edKey !== undefined) keyed.set(el.__edKey, el);
+        }
+      }
+      return keyed.get(key);
+    },
+  };
 }
 
 function patchLeaf(current: ChildNode, next: Node, track?: DOMSyncTrack): void {
@@ -738,24 +832,9 @@ function patchLeaf(current: ChildNode, next: Node, track?: DOMSyncTrack): void {
     }
   }
   patchAttrs(host, fresh);
-  let child = current.firstChild;
-  for (const part of Array.from(next.childNodes)) {
-    if (child && child.nodeName === part.nodeName) {
-      const sibling = child.nextSibling;
-      patchLeaf(child, part, track);
-      child = sibling;
-    } else {
-      if (child) child.before(part);
-      else current.appendChild(part);
-      if (track) track.structural = true;
-    }
-  }
-  while (child) {
-    const sibling = child.nextSibling;
-    if (track) track.structural = true;
-    safeRemoveNode(child);
-    child = sibling;
-  }
+  const children = createChildPatcher(host, track);
+  for (const part of [...next.childNodes]) children.place(part);
+  children.finish();
 }
 
 function subtreeContainsAnyType(
@@ -854,105 +933,33 @@ export function createDomReconcilerCore(
   const hasActiveWidgets = () =>
     Boolean(widgetHooks) && widgetHooks?.widgetTypes?.()?.size !== 0;
 
-  const markTrack = (track: DOMSyncTrack | undefined, node?: Node) => {
-    if (!track) return;
-    track.structural = true;
-    if (node && track.node && node.contains(track.node)) track.written = true;
-  };
-
-  const detach = (child: ChildNode, track?: DOMSyncTrack) => {
+  const removeHoles = (child: ChildNode) => {
     if (child.nodeType === 1) {
       tracker.removeHolesInSubtree(child as HTMLElement, true);
     }
+  };
+  const detach = (child: ChildNode, track?: DOMSyncTrack) => {
+    removeHoles(child);
     markTrack(track, child);
     safeRemoveNode(child);
   };
-
-  function cursor(
-    parent: HTMLElement,
-    track?: DOMSyncTrack,
+  const isSkippableChrome = (child: ChildNode) =>
+    !(child as EditorDomElement).__edNode &&
+    isNonLeafChromeNode(child, widgetHooks?.isFrameworkNode);
+  const cursor: DomReconcilerCore['cursor'] = (
+    parent,
+    track,
     first = parent.firstChild,
-    end: ChildNode | null = null
-  ): ChildPatch {
-    let child = first;
-    let keyed: Map<NodeKey, EditorDomElement> | undefined;
-    const skipChrome = () => {
-      while (
-        child &&
-        child !== end &&
-        !(child as EditorDomElement).__edNode &&
-        isNonLeafChromeNode(child, widgetHooks?.isFrameworkNode)
-      ) {
-        child = child.nextSibling;
-      }
-    };
-    return {
-      finish() {
-        skipChrome();
-        while (child && child !== end) {
-          const next = child.nextSibling;
-          detach(child, track);
-          child = next;
-          skipChrome();
-        }
-      },
-      place(part) {
-        skipChrome();
-        if (
-          child === part ||
-          (child && child.parentNode !== parent && part.parentNode === parent)
-        ) {
-          child = part.nextSibling;
-          return;
-        }
-        if (
-          child &&
-          child !== end &&
-          child.nodeType === 1 &&
-          isTextDOM(part) &&
-          patchWrappedText(child as HTMLElement, part, track)
-        ) {
-          child = child.nextSibling;
-          return;
-        }
-        if (
-          child &&
-          child !== end &&
-          child.nodeName === part.nodeName &&
-          (child.nodeType === 3 ||
-            (!isEditorElementHost(child as Element) &&
-              !isEditorElementHost(part as Element)))
-        ) {
-          const sibling = child.nextSibling;
-          patchLeaf(child, part, track);
-          child = sibling;
-          return;
-        }
-        markTrack(track, part);
-        if (part.parentNode === parent && parent.moveBefore) {
-          parent.moveBefore(part, child);
-        } else if (child) child.before(part);
-        else parent.append(part);
-      },
-      take(key) {
-        skipChrome();
-        if (
-          child !== end &&
-          (child as EditorDomElement | null)?.__edKey === key
-        ) {
-          return child as EditorDomElement;
-        }
-        if (!keyed) {
-          keyed = new Map();
-          for (let n = child; n && n !== end; n = n.nextSibling) {
-            const el = n as EditorDomElement;
-            if (el.__edKey !== undefined) keyed.set(el.__edKey, el);
-          }
-        }
-        return keyed.get(key);
-      },
-    };
-  }
+    end = null
+  ) =>
+    createChildPatcher(
+      parent,
+      track,
+      first,
+      end,
+      isSkippableChrome,
+      removeHoles
+    );
 
   const buildBlock: DomReconcilerCore['buildBlock'] = (
     node,
@@ -990,19 +997,19 @@ export function createDomReconcilerCore(
     insideInline
   ) => {
     const kit = getKit();
-    const refresh = Boolean(force || kitHasPathDependentInject(kit));
+    const refresh = Boolean(force || kitInjectFlags(kit) & KIT_INJECT_PATH);
     if (top) domEl.__edBlockIdx = path[0];
     if (node === oldNode && !refresh) return domEl;
+    const first = isElementNode(node) ? node.children[0] : null;
     if (
       !refresh &&
       domEl.__edTextNode &&
       isElementNode(node) &&
-      oldNode &&
       isElementNode(oldNode) &&
       node.children.length === 1 &&
-      isTextNode(node.children[0]) &&
-      node.children[0].text &&
-      isPlainTextLeaf(node.children[0]) &&
+      isTextNode(first) &&
+      first.text &&
+      isPlainTextLeaf(first) &&
       domEl.childNodes.length === 1 &&
       domEl.firstChild === domEl.__edTextNode &&
       canRenderPlainText(domSpec, kit) &&
@@ -1010,7 +1017,7 @@ export function createDomReconcilerCore(
       domEl.__edKey === resolveKey(node)
     ) {
       const tn = domEl.__edTextNode;
-      const raw = node.children[0].text;
+      const raw = first.text;
       const extra = raw.endsWith('\n');
       patchTextNodeMinimal(tn, extra ? `${raw}\n` : raw, track);
       if (extra) wrapTrailingSoftBreak(tn, raw);
@@ -1021,11 +1028,11 @@ export function createDomReconcilerCore(
       current: domEl,
       open(el, shell, content, model) {
         const target = getContentContainer(el);
+        const sole = model.children.length === 1 ? model.children[0] : null;
         if (
           refresh &&
-          model.children.length === 1 &&
-          isTextNode(model.children[0]) &&
-          !model.children[0].text &&
+          isTextNode(sole) &&
+          !sole.text &&
           (target.querySelector(':scope > br') ||
             (!target.isConnected &&
               el.querySelector('[data-editor-node="element"] > br')))
@@ -1033,6 +1040,8 @@ export function createDomReconcilerCore(
           if (!target.isConnected) tracker.removeHolesInSubtree(el);
           return undefined;
         }
+        const widget = hasAttr(el, ATTR_WIDGET_KEY);
+        const decorated = hasAttr(el, ATTR_DECORATED_BLOCK);
         if (
           el.nodeName !== shell.nodeName ||
           el.__edKey !== resolveKey(model) ||
@@ -1040,23 +1049,22 @@ export function createDomReconcilerCore(
           hasAttr(el, 'data-editor-void') !==
             hasAttr(shell, 'data-editor-void') ||
           hasAttr(el, ATTR_WRAPPERS) !== hasAttr(shell, ATTR_WRAPPERS) ||
-          hasAttr(el, ATTR_DECORATED_BLOCK) ||
-          el.tagName === 'FIGURE'
+          (decorated && (!widget || model !== oldNode)) ||
+          el.tagName === 'FIGURE' ||
+          (!decorated &&
+            widget &&
+            (el.firstElementChild?.hasAttribute('data-widget-static') ||
+              (target === el && content !== shell && shell.contains(content))))
         ) {
           return undefined;
         }
-        const widget = hasAttr(el, ATTR_WIDGET_KEY);
-        if (
-          widget &&
-          (el.firstElementChild?.hasAttribute('data-widget-static') ||
-            (target === el && content !== shell && shell.contains(content)))
-        ) {
-          return undefined;
+        if (decorated) {
+          return { finish: () => {}, place: () => {}, take: () => undefined };
         }
         if (hasAttr(shell, ATTR_WRAPPERS)) {
           let from: HTMLElement | null = content;
           let to: HTMLElement | null = target;
-          while (from && from !== shell && to && to !== el) {
+          for (; from && from !== shell && to && to !== el;) {
             if (from.tagName !== to.tagName) return undefined;
             patchAttrs(to, from);
             from = from.parentElement;
@@ -1242,13 +1250,11 @@ export function createLinearSlotView(
     chunks?: ChunkedList<Descendant> | null
   ) => {
     const widgets = hasActiveWidgets() && resolveKey;
-    const [curKit, curSchema, curRo] = [
-      getKit?.(),
-      getSchema?.(),
-      isReadOnly?.() ?? false,
-    ];
+    const curKit = getKit?.();
+    const curSchema = getSchema?.();
+    const curRo = isReadOnly?.() ?? false;
     const adopt = (
-      el: EditorDomElement,
+      el: EditorDomElement | undefined,
       node: Descendant,
       path: Path,
       insideInline = false
@@ -1281,19 +1287,19 @@ export function createLinearSlotView(
         resolveKey
       );
       if (el.__edKey != null) {
-        const key = String(el.__edKey);
-        if (widget) syncAttr(el, ATTR_WIDGET_KEY, key);
-        syncAttr(el, ATTR_NODE_KEY, key);
+        const k = String(el.__edKey);
+        if (widget) syncAttr(el, ATTR_WIDGET_KEY, k);
+        syncAttr(el, ATTR_NODE_KEY, k);
       }
       widgetHooks?.adoptElement?.({ el, node, path, resolveKey, widget });
-      const kids = node.children;
-      if (!kids.some(isElementNode)) return true;
+      if (!node.children.some(isElementNode)) return true;
       const elements = collectDirectChildElements(getContentContainer(el), el);
       let idx = 0;
       const inline = Boolean(
         tile && tile.flags & (TileFlag.Inline | TileFlag.Phrasing)
       );
-      for (const [i, k] of kids.entries()) {
+      for (let i = 0; i < node.children.length; i += 1) {
+        const k = node.children[i];
         if (isElementNode(k)) {
           const ok = adopt(elements[idx], k, [...path, i], inline);
           idx += 1;
@@ -1304,8 +1310,8 @@ export function createLinearSlotView(
     };
     if (
       editable.children.length !== children.length ||
-      !children.every((node, i) =>
-        adopt(editable.children[i] as EditorDomElement, node, [i])
+      !children.every((n, i) =>
+        adopt(editable.children[i] as EditorDomElement, n, [i])
       )
     ) {
       mountAll(children, resolveKey, chunks);
@@ -1315,8 +1321,8 @@ export function createLinearSlotView(
     lastResolveKey = resolveKey;
     setSnapshot(children, chunks);
     if (widgets) {
-      children.forEach((node, i) =>
-        syncHolesInSubtree(editable.children[i] as HTMLElement, node, widgets)
+      children.forEach((n, i) =>
+        syncHolesInSubtree(editable.children[i] as HTMLElement, n, widgets)
       );
     }
     emitHolesSynced(hadHoles || activeHoles.size > 0);
@@ -1381,22 +1387,20 @@ export function createLinearSlotView(
       lastResolveKey = resolveKey;
       const oldCount = mountedCount;
       setSnapshot(nodes, list);
-      let next = prevEnd;
-      let s = start;
-      let e = nextEnd;
-      if (spacer) {
-        s = 0;
-        next = 0;
-        e = 0;
-      } else if (editable.children.length !== oldCount) {
-        s = 0;
-        next = editable.children.length;
-        e = mountedCount;
-      } else if (nextEnd !== prevEnd && kitHasPathDependentInject(getKit?.())) {
-        next = oldCount;
-        e = mountedCount;
+      if (spacer) draw(0, 0, 0, track);
+      else if (editable.children.length !== oldCount) {
+        draw(0, editable.children.length, mountedCount, track);
+      } else {
+        const shift =
+          nextEnd !== prevEnd &&
+          Boolean(kitInjectFlags(getKit?.()) & KIT_INJECT_PATH);
+        draw(
+          start,
+          shift ? oldCount : prevEnd,
+          shift ? mountedCount : nextEnd,
+          track
+        );
       }
-      draw(s, next, e, track);
       return true;
     },
     scrollTo: spacer
@@ -1499,26 +1503,8 @@ export function reconcileCommitToDOM(
     deferComposingBlock?.(start);
     return false;
   }
-  const refreshNeighbors = () => {
-    if (
-      !editor.kit.injects.some(
-        ({ inject }) =>
-          (inject as { nodeProps?: { dependsOnSiblings?: boolean } }).nodeProps
-            ?.dependsOnSiblings
-      )
-    ) {
-      return;
-    }
-    for (const index of [start - 1, nextEnd]) {
-      const block =
-        index >= 0 && !slotView.isPinned?.(index, 'composition')
-          ? blockAt(index)
-          : undefined;
-      if (block) slotView.patchBlock(index, block, SLOT_DIRTY_ALL, resolveKey);
-    }
-  };
-  if (slotView.reconcileRange) {
-    const changed = slotView.reconcileRange(
+  const changed =
+    slotView.reconcileRange?.(
       start,
       prevEnd,
       nextEnd,
@@ -1526,22 +1512,15 @@ export function reconcileCommitToDOM(
       nextChunks,
       resolveKey,
       track
-    );
-    refreshNeighbors();
-    return changed;
-  }
-  const single = oldSpan === 1 && newSpan === 1 ? blockAt(start) : undefined;
-  if (single) slotView.patchBlock(start, single, 0, resolveKey);
-  else {
-    const inserted: Descendant[] = [];
-    for (let i = start; i < nextEnd; i++) {
-      const b = blockAt(i);
-      if (b) inserted.push(b);
+    ) ?? false;
+  if (kitInjectFlags(editor.kit) & KIT_INJECT_SIBLINGS) {
+    for (const index of [start - 1, nextEnd]) {
+      const block =
+        index >= 0 && !slotView.isPinned?.(index, 'composition')
+          ? blockAt(index)
+          : undefined;
+      if (block) slotView.patchBlock(index, block, SLOT_DIRTY_ALL, resolveKey);
     }
-    slotView.spliceBlocks?.(start, oldSpan, inserted, resolveKey);
-    if (track) track.structural = true;
   }
-  slotView.setPrevSnapshot?.(nextChildren, nextChunks);
-  refreshNeighbors();
-  return true;
+  return changed;
 }

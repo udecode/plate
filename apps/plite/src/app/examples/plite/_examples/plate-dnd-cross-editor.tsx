@@ -1,7 +1,7 @@
 'use client';
 
 import { NodeApi } from 'platejs';
-import { dragRuntime } from 'platejs/dom';
+import { dragRuntime } from 'platejs/dnd';
 import {
   definePlugin,
   EditorContent,

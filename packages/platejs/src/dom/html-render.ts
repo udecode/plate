@@ -10,7 +10,6 @@ import {
   type Path,
   renderLeafToHtml,
   renderNodeToHtml,
-  sanitizeHtmlFragment,
   sanitizeSrcset,
   sanitizeStyleString,
   sanitizeTag,
@@ -19,6 +18,7 @@ import {
   serializeStyle,
   type TextNode,
 } from '../core';
+import { sanitizeHtmlFragment } from '../html/static-html';
 import { toTrustedHtml } from './trusted-html';
 import type { DOMSpec, WidgetHoleHooks } from './types';
 

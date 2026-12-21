@@ -25,9 +25,6 @@
     },
     {
       "path": "./sync.json"
-    },
-    {
-      "path": "./view.json"
     }
   ]
 }

@@ -19,18 +19,25 @@ export {
   shouldHandleShortcut,
 } from './shortcuts';
 export { type AnyPlugin as PluginInput } from '../../core';
-export { EditorPreview, type EditorPreviewProps } from './editor-preview';
+export { EditorPreview, type EditorPreviewProps } from '../preview/react';
 export { schema, serializePlainText } from '../root';
 export {
   bindWidget,
+  defineNodeView,
   EditorInspectorContext,
+  EditorViewStages,
   type BoundWidgetConfig,
   ElementContext,
   type ElementContextValue,
   getBoundWidget,
+  type NodeViewSpec,
   Plate,
   type PlateProps,
+  PlateView,
+  PlateView as EditorView,
   type PlateViewProps,
+  type PlateViewStage,
+  type RegistryWidgetAdapterOptions,
   type WidgetComponentProps,
 } from '../../react';
 export {
@@ -43,24 +50,17 @@ export {
 } from '../root';
 export { getEditorRuntimeOwner, HistoryPlugin } from '../root/base';
 export { isComposingKeyEvent } from '../../dom';
-export { PlateView } from './plate-view';
-export { EditorViewStages } from './plate-view';
-export {
-  nestedRoots,
-  overlays,
-  externalText,
-  hiddenBoundaries,
-  registryWidgetAdapter,
-  type PlateViewStage,
-  type RegistryWidgetAdapterOptions,
-} from '../../react';
+export { externalText } from '../code-block-codemirror/react/external-text-stage';
+export { registryWidgetAdapter } from '../node-view/react';
+export { overlays } from '../overlays/react';
+export { hiddenBoundaries } from '../pagination/react/unmounted-boundary-runtime';
+export { nestedRoots } from '../roots/react/nested-roots';
 export {
   type EditorElementProps as RenderElementProps,
   type EditorElementProps as RenderUnknownElementProps,
 } from './elements';
 export { type ViewportRect } from '../../dom/geometry';
 export { projectViewportRectToContainer } from '../../dom/geometry';
-export { PlateView as EditorView } from './plate-view';
 export { type PlateViewProps as EditorViewProps } from '../../react';
 export * from './types';
 export {
@@ -71,7 +71,12 @@ export {
   useOptionalEditor,
 } from './controller';
 export * from './editor';
-export { useIsomorphicLayoutEffect, ReactUpdatePolicy } from './dom-state';
+export {
+  useEditorOverlay,
+  useEditorOverlayOpen,
+  useIsomorphicLayoutEffect,
+  ReactUpdatePolicy,
+} from './dom-state';
 export * from '../authored/react/view';
 export {
   definePlugin,
@@ -96,7 +101,6 @@ export {
   type EditorRootProps,
 } from './provider';
 export * from './content';
-export { useEditorOverlay, useEditorOverlayOpen } from './overlay';
 export * from './container';
 export * from '../code-block/react/external-text';
 export {
@@ -175,9 +179,8 @@ export {
 } from '../anchors/react/geometry';
 export * from '../anchors/react/hooks';
 export * from '../timeline/react/hooks';
-export * from './decorations';
 
-export * from './combobox';
-export * from './format-painter';
-export * from './resizable';
-export * from './virtualized';
+export * from '../combobox/react';
+export * from '../format-painter/react';
+export * from '../resizable/react';
+export * from '../virtualized/react';

@@ -3,13 +3,16 @@ import {
   getOwn,
   assertSafeObjectKey,
   cloneValue,
+  hasSameLeafMarks,
   isSafeObjectKey,
   sameValue,
 } from './clone';
 import { getDocRootNodes } from './commit-pipeline';
 import type { Editor } from './editor-types';
+import { findEdgeTextPointIn } from './node-query';
 import { getOrInit, isString, asObject } from './plugin-utils';
 import { countWork } from './ports';
+import { isInline } from './repair';
 import {
   applyTreePropertyDefaults,
   EditorSchemaValidationError,
@@ -17,7 +20,7 @@ import {
 import { explicitRootOf } from './selection-root';
 import { normalizeRoot } from './step-validate';
 import { applyStep, getNodeAtDoc, mapSelection } from './steps';
-import { findInListDir, INVALID_ROOT, isRangeLike } from './tx-delete';
+import { INVALID_ROOT, isRangeLike } from './tx-delete';
 import type { RecordCollectionRef, TxDraft } from './tx-types';
 import {
   EMPTY_META,
@@ -29,7 +32,6 @@ import {
   readRecordSafe,
   diffObjectPatch,
   buildSplitBlockProps,
-  optRoot,
   parentAndIndex,
   visitRootRefs,
   visitAllRootRefs,
@@ -45,7 +47,6 @@ import {
   isElementNode,
   isTextNode,
 } from './types';
-import { pruneRedundantEmptyLeaves } from './verbs/marks';
 import { recordViewPlacement } from './view-carets';
 
 const rootSlot = (
@@ -245,17 +246,13 @@ export const findEdgeTextPoint = (
   root?: string
 ): Point | null => {
   const normRoot = normalizeRoot(root);
-  const walkList = (list: readonly Descendant[], pre: Path): Point | null =>
-    findInListDir(list, isLast, (node, i) => walkNode(node, [...pre, i]));
-  const walkNode = (node: Descendant, path: Path): Point | null =>
-    isTextNode(node)
-      ? { offset: isLast ? node.text.length : 0, path, ...optRoot(normRoot) }
-      : walkList(node.children, path);
-  if (targetPath.length === 0) {
-    return walkList(getRootChildren(draft, normRoot), []);
-  }
-  const target = getNode(draft, targetPath, normRoot);
-  return target ? walkNode(target, targetPath) : null;
+  return findEdgeTextPointIn(
+    (p, r) => getNode(draft, p, r),
+    (r) => getRootChildren(draft, r),
+    targetPath,
+    isLast,
+    normRoot
+  );
 };
 
 export const cloneInsertedNodes = (
@@ -334,6 +331,19 @@ export const pushRootStep = (
     (normRoot !== undefined ? { ...step, root: normRoot } : step) as Step
   );
 };
+
+export const spliceText = (
+  draft: TxDraft,
+  path: Path,
+  offset: number,
+  insert: string,
+  root?: string
+) =>
+  pushRootStep(
+    draft,
+    { insert, kind: 'spliceText', offset, path, removed: '' },
+    root
+  );
 
 export const getRecordCollection = (
   draft: TxDraft,
@@ -707,5 +717,76 @@ export const splitNode = (
   if (!targetNode || targetNode.children.length > 2) {
     pruneRedundantEmptyLeaves(draft, targetPath, normRoot);
     pruneRedundantEmptyLeaves(draft, rightPath, normRoot);
+  }
+};
+
+export const mergeTextAt = (
+  draft: TxDraft,
+  parentPath: Path,
+  rightIdx: number,
+  root?: string,
+  removeEmptyRight = false,
+  raw = false
+): number | undefined => {
+  if (rightIdx <= 0) return undefined;
+  const normRoot = normalizeRoot(root);
+  const parent = getNode(draft, parentPath, normRoot);
+  if (!isElementNode(parent) || rightIdx >= parent.children.length) {
+    return undefined;
+  }
+  const left = parent.children[rightIdx - 1];
+  const right = parent.children[rightIdx];
+  if (!isTextNode(left) || !isTextNode(right)) return undefined;
+  if (!raw || !draft.txHandle.tags.has?.('defer-composition-merge')) {
+    const ops = raw ? draft.operations : draft.txHandle;
+    if (removeEmptyRight && !right.text.length) {
+      ops.removeNodes(parentPath, rightIdx, 1, normRoot);
+    } else if (hasSameLeafMarks(left, right)) {
+      ops.joinNodes([...parentPath, rightIdx], normRoot);
+    }
+  }
+  return left.text.length;
+};
+
+export const isRedundantEmptyLeaf = (
+  parent: ElementNode,
+  idx: number,
+  isInlineChild: (node: Descendant | undefined, index: number) => boolean
+): boolean => {
+  const child = parent.children[idx];
+  if (
+    !isTextNode(child) ||
+    child.text.length > 0 ||
+    parent.children.length <= 1
+  ) {
+    return false;
+  }
+  const prev = parent.children[idx - 1];
+  const next = parent.children[idx + 1];
+  return (
+    (!isInlineChild(prev, idx - 1) || isTextNode(next)) &&
+    (!isInlineChild(next, idx + 1) || isTextNode(prev))
+  );
+};
+
+const pruneRedundantEmptyLeaves = (
+  draft: TxDraft,
+  blockPath: Path,
+  root?: string
+): void => {
+  const normRoot = normalizeRoot(root);
+  const initial = getNode(draft, blockPath, normRoot);
+  if (!isElementNode(initial) || initial.children.length <= 1) return;
+  for (
+    let i = initial.children.length - 1, len = initial.children.length;
+    i >= 0 && len > 1;
+    i -= 1
+  ) {
+    const block = getNode(draft, blockPath, normRoot);
+    if (!isElementNode(block) || block.children.length <= 1) break;
+    if (isRedundantEmptyLeaf(block, i, (n) => isInline(draft, n))) {
+      removeNodes(draft, blockPath, i, 1, normRoot);
+      len -= 1;
+    }
   }
 };

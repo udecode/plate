@@ -7,28 +7,28 @@ import {
   type Point,
 } from '../../core';
 import {
-  childIndex,
-  clampOffset,
-  isTextHost,
-  isTextDOM,
-  isZeroWidth,
-  isWidgetHost,
+  ATTR_DECORATED_CONTENT,
+  ATTR_WIDGET_CONTENT,
   ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
-  ATTR_WIDGET_CONTENT,
-  ATTR_DECORATED_CONTENT,
+  childIndex,
+  clampOffset,
+  collectTextNodesInSubtree,
   getAttr,
   hasAttr,
-  isElDom,
   isDecorationChrome,
-  resolveTextHostPoint,
+  isElDom,
+  isTextDOM,
+  isTextHost,
+  isWidgetHost,
+  isZeroWidth,
   resolveContainerPoint,
-  collectTextNodesInSubtree,
+  resolveTextHostPoint,
 } from '../dom-tree';
 import {
+  findEnclosingBlockEl,
   findFirstLeafPath,
   findLastLeafPoint,
-  findEnclosingBlockEl,
 } from '../input-helpers';
 import {
   collectDirectChildElements,
@@ -57,22 +57,21 @@ export function findDecoratedContentContainer(
   parent: HTMLElement
 ): HTMLElement | null {
   if (getAttr(parent, ATTR_DECORATED_CONTENT) === 'true') return parent;
-  for (const child of parent.children) {
+  for (const child of parent.children as Iterable<HTMLElement>) {
     if (
       isWidgetHost(child) &&
       getAttr(child, ATTR_DECORATED_CONTENT) !== 'true'
     ) {
       continue;
     }
-    const found = findDecoratedContentContainer(child as HTMLElement);
+    const found = findDecoratedContentContainer(child);
     if (found) return found;
   }
   return null;
 }
 
 function elementIndex(children: readonly Descendant[], ordinal: number) {
-  let rem = ordinal;
-  for (let i = 0; i < children.length; i += 1) {
+  for (let i = 0, rem = ordinal; i < children.length; i += 1) {
     if (isElementNode(children[i])) {
       if (rem === 0) return i;
       rem -= 1;
@@ -81,10 +80,12 @@ function elementIndex(children: readonly Descendant[], ordinal: number) {
   return -1;
 }
 
+const COV_ATTR = 'data-editor-dom-coverage-boundary';
+const HIDDEN_SLOT_ATTR = 'data-editor-hidden-slot';
+
 export const isElOrWidgetDom = (el: Element): boolean =>
-  isElDom(el) ||
-  isWidgetHost(el) ||
-  getAttr(el, 'data-editor-hidden-slot') === 'true';
+  isElDom(el) || isWidgetHost(el) || getAttr(el, HIDDEN_SLOT_ATTR) === 'true';
+
 /** Converts a DOM node and offset inside an editable host to a model Point. */
 export function fromDOMPoint(
   editable: HTMLElement,
@@ -104,8 +105,11 @@ export function fromDOMPoint(
     }
     for (let i = Math.min(offset, kids.length) - 1; i >= 0; i -= 1) {
       if (kids[i].nodeType === 1) {
-        const el = findEnclosingBlockEl(editable, kids[i], hintIdx);
-        const idx = el?.__edBlockIdx;
+        const idx = findEnclosingBlockEl(
+          editable,
+          kids[i],
+          hintIdx
+        )?.__edBlockIdx;
         const b = typeof idx === 'number' ? getBlock(idx) : null;
         if (b && typeof idx === 'number') return findLastLeafPoint(b, [idx]);
       }
@@ -113,44 +117,45 @@ export function fromDOMPoint(
     return null;
   }
   const blockEl = findEnclosingBlockEl(editable, node, hintIdx);
-  if (!blockEl || typeof blockEl.__edBlockIdx !== 'number') return null;
+  const blockIdx = blockEl?.__edBlockIdx;
+  if (!blockEl || typeof blockIdx !== 'number') return null;
   const decorated = decoratedPoints
     .get(blockEl)
     ?.fromDOM(editable, node, offset);
   if (decorated) return decorated;
-  const blockIdx = blockEl.__edBlockIdx;
   const blockNode = getBlock(blockIdx);
   if (!blockNode) return null;
 
   if (node === blockEl.__edTextNode) {
-    const maxOff =
-      isElementNode(blockNode) && isTextNode(blockNode.children[0])
-        ? blockNode.children[0].text.length
-        : blockEl.__edTextNode.data.length;
+    const first = isElementNode(blockNode) ? blockNode.children[0] : null;
     return {
-      offset: clampOffset(offset, maxOff),
+      offset: clampOffset(
+        offset,
+        isTextNode(first) ? first.text.length : blockEl.__edTextNode.data.length
+      ),
       path: [blockIdx, 0],
     };
   }
 
-  const resolveElementChain = (
+  const resolveChain = (
     startEl: HTMLElement | null
-  ): { domEl: HTMLElement; model: Descendant; path: number[] } | null => {
+  ): { domEl: HTMLElement; model: ElementNode; path: number[] } | null => {
     if (!startEl || !isElementNode(blockNode)) return null;
     const chain: HTMLElement[] = [];
-    const blockContentContainer = getContentContainer(blockEl);
+    const blockContent = getContentContainer(blockEl);
     const stopEl =
-      blockContentContainer !== blockEl &&
-      !hasAttr(blockContentContainer, ATTR_WIDGET_CONTENT)
-        ? blockContentContainer
+      blockContent !== blockEl && !hasAttr(blockContent, ATTR_WIDGET_CONTENT)
+        ? blockContent
         : null;
-    let cur: HTMLElement | null = startEl;
-    while (cur && cur !== blockEl && cur !== stopEl) {
-      const logicalParent: HTMLElement | null | undefined = (
+    for (
+      let cur: HTMLElement | null = startEl;
+      cur && cur !== blockEl && cur !== stopEl;
+    ) {
+      const lp: HTMLElement | null | undefined = (
         cur as { readonly __edLogicalParent?: HTMLElement | null }
       ).__edLogicalParent;
-      if (logicalParent) {
-        cur = logicalParent.contains(cur) ? logicalParent : cur.parentElement;
+      if (lp) {
+        cur = lp.contains(cur) ? lp : cur.parentElement;
         continue;
       }
       if (
@@ -159,25 +164,29 @@ export function fromDOMPoint(
         getAttr(cur, ATTR_WIDGET_PORTAL) !== 'true' &&
         isElOrWidgetDom(cur)
       ) {
-        const enclosingWidget =
+        const enc: HTMLElement | null =
           cur.parentElement?.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`) ??
           null;
-        const isTransparentSelf =
-          isSelfHostWrapper(cur, blockEl) ||
-          (enclosingWidget !== null &&
-            enclosingWidget !== cur &&
-            blockEl.contains(enclosingWidget) &&
-            isSelfHostWrapper(cur, enclosingWidget));
-        if (!isTransparentSelf) chain.push(cur);
+        if (
+          !isSelfHostWrapper(cur, blockEl) &&
+          !(
+            enc &&
+            enc !== cur &&
+            blockEl.contains(enc) &&
+            isSelfHostWrapper(cur, enc)
+          )
+        ) {
+          chain.push(cur);
+        }
       }
       cur = cur.parentElement;
     }
-    chain.reverse();
     let curModel: Descendant = blockNode;
     let curDom: HTMLElement = blockEl;
-    const resolvedPath: number[] = [blockIdx];
-    for (const targetEl of chain) {
+    const path: number[] = [blockIdx];
+    for (let i = chain.length - 1; i >= 0; i -= 1) {
       if (!isElementNode(curModel)) return null;
+      const targetEl = chain[i];
       let ordinal = collectDirectChildElements(
         getContentContainer(curDom),
         curDom
@@ -194,30 +203,30 @@ export function fromDOMPoint(
       }
       const childIdx = elementIndex(curModel.children, ordinal);
       if (childIdx === -1) return null;
-      resolvedPath.push(childIdx);
+      path.push(childIdx);
       curModel = curModel.children[childIdx];
       curDom = targetEl;
     }
-    return { domEl: curDom, model: curModel, path: resolvedPath };
+    return isElementNode(curModel)
+      ? { domEl: curDom, model: curModel, path }
+      : null;
   };
 
   const trailingText = (
-    container: NonNullable<ReturnType<typeof resolveElementChain>>,
+    c: NonNullable<ReturnType<typeof resolveChain>>,
     count: number
   ): Point | null => {
-    if (!isElementNode(container.model) || !count) return null;
-    const { children } = container.model;
-    const index = elementIndex(children, count - 1) + 1;
-    return index && isTextNode(children[index])
-      ? { offset: 0, path: [...container.path, index] }
+    const index = count ? elementIndex(c.model.children, count - 1) + 1 : 0;
+    return index && isTextNode(c.model.children[index])
+      ? { offset: 0, path: [...c.path, index] }
       : null;
   };
 
   const inlineCount = (parent: Node, limit: number) => {
     let count = 0;
     for (let i = 0; i < limit; i++) {
-      const child = parent.childNodes[i];
-      if (child.nodeType === 1 && isElOrWidgetDom(child as Element)) count += 1;
+      const ch = parent.childNodes[i];
+      if (ch.nodeType === 1 && isElOrWidgetDom(ch as Element)) count += 1;
     }
     return count;
   };
@@ -226,41 +235,38 @@ export function fromDOMPoint(
     offset: 0,
     path: findFirstLeafPath(m.children, p),
   });
+
   const boundary = (
     node.nodeType === 1 ? (node as HTMLElement) : node.parentElement
-  )?.closest<HTMLElement>('[data-editor-dom-coverage-boundary]');
+  )?.closest<HTMLElement>(`[${COV_ATTR}]`);
   if (boundary && editable.contains(boundary)) {
     const edge = getAttr(boundary, 'data-editor-dom-coverage-edge');
-    const owner = resolveElementChain(
+    const owner = resolveChain(
       edge === 'owner'
         ? boundary
         : edge === 'anchor'
-          ? boundary.querySelector<HTMLElement>(
-              '[data-editor-hidden-slot="true"]'
-            )
+          ? boundary.querySelector<HTMLElement>(`[${HIDDEN_SLOT_ATTR}="true"]`)
           : null
     );
-    if (owner && isElementNode(owner.model)) {
-      return firstLeaf(owner.model, owner.path);
-    }
+    if (owner) return firstLeaf(owner.model, owner.path);
   }
   if (isTextDOM(node)) {
-    const owner = resolveElementChain(node.parentElement);
-    if (owner && isElementNode(owner.model)) {
-      for (const group of textGroups(owner.domEl, owner.model)) {
-        const index = group.nodes.indexOf(node);
-        if (index === -1) continue;
-        if (!group.indices.length) break;
+    const owner = resolveChain(node.parentElement);
+    if (owner) {
+      for (const g of textGroups(owner.domEl, owner.model)) {
+        const idx = g.nodes.indexOf(node);
+        if (idx === -1) continue;
+        if (!g.indices.length) break;
         const [i, local] = mapOffset(
-          group.nodes,
-          group.lengths,
-          index,
+          g.nodes,
+          g.lengths,
+          idx,
           offset,
-          offset > 0 || !index
+          offset > 0 || !idx
         );
         return {
-          offset: clampOffset(local, group.lengths[i]),
-          path: [...owner.path, group.indices[i]],
+          offset: clampOffset(local, g.lengths[i]),
+          path: [...owner.path, g.indices[i]],
         };
       }
     }
@@ -275,7 +281,7 @@ export function fromDOMPoint(
       return recurse(el.firstChild, offset > 0 ? el.firstChild.length : 0);
     }
     const afterInline = (limit: number) => {
-      const owner = resolveElementChain(el);
+      const owner = resolveChain(el);
       return owner && trailingText(owner, inlineCount(el, limit));
     };
     if (offset > 0 && kids.length > 0) {
@@ -290,15 +296,13 @@ export function fromDOMPoint(
           ) {
             return recurse(lastEl, lastEl.childNodes.length);
           }
-          if (hasAttr(lastEl, 'data-editor-dom-coverage-boundary')) {
-            return recurse(last, 0);
-          }
+          if (hasAttr(lastEl, COV_ATTR)) return recurse(last, 0);
           if (isElOrWidgetDom(lastEl)) {
             const point = afterInline(kids.length);
             if (point) return point;
           }
-          const resolvedLast = resolveElementChain(lastEl);
-          if (resolvedLast && isElementNode(resolvedLast.model)) {
+          const resolvedLast = resolveChain(lastEl);
+          if (resolvedLast) {
             return findLastLeafPoint(resolvedLast.model, resolvedLast.path);
           }
           if (isElementNode(blockNode)) {
@@ -316,8 +320,8 @@ export function fromDOMPoint(
           at.nodeType === 1 &&
           isElOrWidgetDom(at as Element)
         ) {
-          const betweenInlines = afterInline(offset);
-          if (betweenInlines) return betweenInlines;
+          const between = afterInline(offset);
+          if (between) return between;
         }
         if (
           at.nodeType === 1 &&
@@ -329,8 +333,8 @@ export function fromDOMPoint(
       }
     }
     if (el !== blockEl) {
-      const resolved = resolveElementChain(el);
-      if (resolved && isElementNode(resolved.model)) {
+      const resolved = resolveChain(el);
+      if (resolved) {
         const root = getContentContainer(resolved.domEl);
         let direct: Node | null = el;
         while (direct && direct.parentNode !== root) direct = direct.parentNode;
@@ -351,12 +355,12 @@ export function fromDOMPoint(
   };
 }
 
-function textLength(node: Text | number) {
-  if (typeof node === 'number') return node;
-  return node.parentElement && isZeroWidth(node.parentElement)
-    ? 0
-    : node.length;
-}
+const textLength = (n: Text | number) =>
+  typeof n === 'number'
+    ? n
+    : n.parentElement && isZeroWidth(n.parentElement)
+      ? 0
+      : n.length;
 
 function mapOffset(
   from: ReadonlyArray<Text | number>,
@@ -370,24 +374,21 @@ function mapOffset(
   for (let i = 0; i < index; i++) local += textLength(from[i]);
   let target = 0;
   while (target + 1 < to.length) {
-    const length = textLength(to[target]);
-    if (local < length || (local === length && preferLeft)) break;
-    local -= length;
+    const len = textLength(to[target]);
+    if (local < len || (local === len && preferLeft)) break;
+    local -= len;
     target += 1;
   }
   return [target, local];
 }
 
-// Inline elements separate text runs. Decorations can split one model leaf
-// across DOM nodes, and native editing can join adjacent text nodes.
 function textGroups(host: HTMLElement, model: ElementNode) {
-  const container = getContentContainer(host);
   const segments: globalThis.Text[][] = [[]];
-  collectTextNodesInSubtree(container, segments[0], segments);
+  collectTextNodesInSubtree(getContentContainer(host), segments[0], segments);
   const groups = segments.map((nodes) => ({
-    nodes,
     indices: [] as number[],
     lengths: [] as number[],
+    nodes,
   }));
   let group = 0;
   for (const [i, ch] of model.children.entries()) {
@@ -421,8 +422,9 @@ export function toDOMPointRich(
   const finalContainer = getContentContainer(descended?.dom ?? blockEl);
   const index = relPath.at(-1) ?? 0;
   if (descended && isElementNode(descended.model)) {
-    const groups = textGroups(descended.dom, descended.model);
-    const group = groups.find((g) => g.indices.includes(index));
+    const group = textGroups(descended.dom, descended.model).find((g) =>
+      g.indices.includes(index)
+    );
     if (group?.nodes.length) {
       const i = group.indices.indexOf(index);
       const [target, local] = mapOffset(
@@ -446,15 +448,15 @@ export function toDOMPointRich(
         Math.max(0, before - 1)
       ];
       if (ref?.parentNode) {
-        const point = resolveTextHostPoint(
-          before ? ref.nextSibling : ref.previousSibling,
-          offset
+        return (
+          resolveTextHostPoint(
+            before ? ref.nextSibling : ref.previousSibling,
+            offset
+          ) ?? [
+            ref.parentNode,
+            childIndex(ref.parentNode, ref) + (before ? 1 : 0),
+          ]
         );
-        if (point) return point;
-        return [
-          ref.parentNode,
-          childIndex(ref.parentNode, ref) + (before ? 1 : 0),
-        ];
       }
     }
   }

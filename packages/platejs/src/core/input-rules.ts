@@ -1,8 +1,9 @@
 import { pathCompare, sameValue } from './clone';
 import type { EditorSurfaceRuntime } from './commit-pipeline';
-import type { Editor } from './editor-types';
+import type { Editor, EditorRead } from './editor-types';
 import { isFunction, isObj, isString } from './plugin-utils';
 import type { PluginInputRule } from './plugins';
+import { inputSteps, registerInputRulesService } from './service-registry';
 import { getNodeAtDoc, invertStep } from './steps';
 import type { Range } from './tree-api';
 import { createTransactionHandle, type Transaction } from './tx';
@@ -44,7 +45,7 @@ export const hasInputRuleVeto = (
       })
     ));
 
-export function isVetoedInputAncestor(
+function isVetoedInputAncestor(
   editor: Editor,
   doc: ReturnType<Transaction['getValue']>,
   path: Path,
@@ -141,13 +142,72 @@ export function inputContext(
   };
 }
 
-export const inputSteps =
+const ACTIVE_INPUT_RULE_EDITORS =
   /*#__PURE__*/
-  new WeakMap<object, () => readonly Step[]>();
+  new WeakSet<object>();
 const pending =
   /*#__PURE__*/
   new WeakMap<Step, (commit: Commit) => void>();
-export function afterInputCommit(commit: Commit) {
+
+function runKitInputRules(
+  editor: Editor,
+  read: EditorRead,
+  trigger: 'insert' | 'paste',
+  point: Point,
+  root?: string,
+  overrideText?: string,
+  tx?: Transaction
+): boolean {
+  const rules = editor.kit.inputRules;
+  if (!rules.length || ACTIVE_INPUT_RULE_EDITORS.has(editor)) return false;
+  const doc = tx ? tx.getValue() : read.value();
+  if (isVetoedInputAncestor(editor, doc, point.path, root, true)) {
+    return false;
+  }
+  const isPaste = trigger === 'paste';
+  let textToMatch: string;
+  if (isPaste) {
+    if (!isString(overrideText) || !overrideText) return false;
+    textToMatch = overrideText;
+  } else {
+    const leaf = getNodeAtDoc(doc, point.path, root);
+    if (!leaf || !isTextNode(leaf) || hasInputRuleVeto(editor, leaf)) {
+      return false;
+    }
+    textToMatch = leaf.text.slice(0, point.offset);
+  }
+  ACTIVE_INPUT_RULE_EDITORS.add(editor);
+  try {
+    let inlineContext: ReturnType<typeof inputContext> | undefined;
+    for (const rule of rules) {
+      if (!rule || !(rule.match instanceof RegExp) || !isFunction(rule.run)) {
+        continue;
+      }
+      const on = (rule as { readonly on?: string }).on ?? 'insert';
+      if (isPaste ? on !== 'paste' : on !== 'insert' && on !== 'type') {
+        continue;
+      }
+      const ctx =
+        tx && rule.inline
+          ? (inlineContext ??= inputContext(editor, tx, ''))
+          : undefined;
+      const match = (ctx?.getBlockStartText() ?? textToMatch).match(rule.match);
+      if (match) {
+        const n = tx?.steps.length;
+        if (
+          rule.run(editor, match, root ? { ...point, root } : point, ctx) ||
+          (tx && tx.steps.length !== n)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  } finally {
+    ACTIVE_INPUT_RULE_EDITORS.delete(editor);
+  }
+}
+function afterInputCommit(commit: Commit) {
   if (!commit.tags.includes('paste')) return;
   for (const step of commit.steps) {
     const cb = pending.get(step);
@@ -171,7 +231,7 @@ function syncOnly(
   }
 }
 
-export function dispatchInput(
+function dispatchInput(
   rt: EditorSurfaceRuntime,
   tx: Transaction,
   target: InputTarget,
@@ -319,17 +379,13 @@ export function dispatchInput(
 const revert =
   /*#__PURE__*/
   new WeakMap<Editor, { steps: readonly Step[]; version: number }>();
-export function armRevert(
-  rt: EditorSurfaceRuntime,
-  tx: Transaction,
-  start: number
-) {
+function armRevert(rt: EditorSurfaceRuntime, tx: Transaction, start: number) {
   const steps = tx.steps.slice(start);
   if (steps.length) {
     revert.set(rt.getEditor(), { steps, version: rt.getSession().version + 1 });
   }
 }
-export function revertInput(rt: EditorSurfaceRuntime, tx: Transaction) {
+function revertInput(rt: EditorSurfaceRuntime, tx: Transaction) {
   const editor = rt.getEditor();
   const saved = revert.get(editor);
   if (!saved) return false;
@@ -348,4 +404,15 @@ export function revertInput(rt: EditorSurfaceRuntime, tx: Transaction) {
     tx.pushStep(invertStep(saved.steps[i]));
   }
   return true;
+}
+
+export function ensureInputRulesService(): void {
+  registerInputRulesService({
+    afterInputCommit,
+    armRevert,
+    dispatchInput,
+    isActive: (editor) => ACTIVE_INPUT_RULE_EDITORS.has(editor),
+    revertInput,
+    runKitInputRules,
+  });
 }

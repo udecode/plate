@@ -3,17 +3,21 @@ import { getHtmlDocument } from '#html-platform-source';
 
 import {
   ContentSlice,
-  type Editor,
-  type DocumentValue,
   type Descendant,
+  type DocumentValue,
+  type Editor,
   isElementNode,
 } from '../core';
-import { reportTransferError } from '../core/transfer-formats';
+import {
+  editorHtmlTransfers,
+  reportTransferError,
+} from '../core/transfer-formats';
 import { restoreAppleConvertedSpaces } from './html-dom.internal';
+import { words } from './html-scan';
 import { decodeCompiledHtml, prepareHtmlDocument } from './htmlDecode.internal';
 import {
-  fitsHtmlByteLimit,
   createBrowserHtmlDocument,
+  fitsHtmlByteLimit,
 } from './htmlLimits.internal';
 import {
   htmlMappingDiagnostics,
@@ -39,56 +43,58 @@ import type {
   HtmlWarningDiagnostic,
 } from './types';
 
-type DataTransferDiagnostic = {
-  impact: 'lossy' | 'lossless';
-  message: string;
-};
-type Snapshot = {
-  files?: unknown;
-  getData: (mime: string) => string;
-  types: readonly string[];
-};
 type Transfer = {
-  editor: Editor;
   data: string;
+  editor: Editor;
   mimeType: string;
-  report: (diagnostic: DataTransferDiagnostic) => void;
-  snapshot: Snapshot;
+  report: (diagnostic: {
+    impact: 'lossless' | 'lossy';
+    message: string;
+  }) => void;
+  snapshot: {
+    files?: unknown;
+    getData: (mime: string) => string;
+    types: readonly string[];
+  };
 };
+
 const compiled = new WeakMap<
   Editor,
   ReturnType<typeof compileMappings> & { kit: Editor['kit'] }
 >();
-function mappings(editor: Editor) {
+
+const mappings = (editor: Editor) => {
   const cached = compiled.get(editor);
   if (cached?.kit === editor.kit) return cached;
   const next = { ...compileMappings(editor), kit: editor.kit };
   compiled.set(editor, next);
   return next;
-}
+};
+
 export function checkPolicy(policy?: 'allow' | 'reject') {
   if (policy !== undefined && policy !== 'allow' && policy !== 'reject') {
     throw new TypeError('lossPolicy must be "allow" or "reject".');
   }
   return policy ?? 'reject';
 }
-function finish(diagnostics: HtmlDiagnostic[]) {
+
+const finish = (diagnostics: HtmlDiagnostic[]) => {
   const first = diagnostics.find(
     (item): item is HtmlErrorDiagnostic => item.severity === 'error'
   );
-  if (first) {
-    return {
-      ok: false,
-      diagnostics: [first, ...diagnostics.filter((d) => d !== first)],
-    } as const;
-  }
-  return {
-    ok: true,
-    diagnostics: diagnostics.filter(
-      (item): item is HtmlWarningDiagnostic => item.severity === 'warning'
-    ),
-  } as const;
-}
+  return first
+    ? ({
+        diagnostics: [first, ...diagnostics.filter((d) => d !== first)],
+        ok: false,
+      } as const)
+    : ({
+        diagnostics: diagnostics.filter(
+          (item): item is HtmlWarningDiagnostic => item.severity === 'warning'
+        ),
+        ok: true,
+      } as const);
+};
+
 export function parseMapped(
   editor: Editor,
   source: string,
@@ -108,8 +114,8 @@ export function parseMapped(
     fullDocument ? 'document' : kind,
     createBrowserHtmlDocument,
     {
-      limits: options?.limits,
       admitsMathml,
+      limits: options?.limits,
       skipMaxBytes:
         !!raw &&
         transfer?.mimeType === 'text/html' &&
@@ -127,10 +133,10 @@ export function parseMapped(
       'figure img[src],figure video[src],video source[src],:scope > img[src]'
     ) &&
     editor.kit.pluginsOrdered.some(
-      (entry) =>
-        entry.formatDeclaration?.html &&
-        typeof entry.formatDeclaration.html === 'object' &&
-        'serialize' in entry.formatDeclaration.html
+      (e) =>
+        e.formatDeclaration?.html &&
+        typeof e.formatDeclaration.html === 'object' &&
+        'serialize' in e.formatDeclaration.html
     )
   ) {
     return undefined;
@@ -182,19 +188,18 @@ export function parseMapped(
   if (!result.ok) return result;
   const validate = (nodes: readonly Descendant[]) => {
     for (const node of nodes) {
-      if (isElementNode(node)) {
-        for (const key of Object.keys(node)) {
-          const descriptor = state.property({
-            key,
-            type: node.type,
-            placement: 'element',
-          })?.value;
-          if (descriptor?.validate && !descriptor.validate(node[key])) {
-            throw new TypeError(`Invalid HTML property ${key}`);
-          }
+      if (!isElementNode(node)) continue;
+      for (const key of Object.keys(node)) {
+        const d = state.property({
+          key,
+          placement: 'element',
+          type: node.type,
+        })?.value;
+        if (d?.validate && !d.validate(node[key])) {
+          throw new TypeError(`Invalid HTML property ${key}`);
         }
-        validate(node.children);
       }
+      validate(node.children);
     }
   };
   validate(children);
@@ -208,7 +213,7 @@ export function parseMapped(
     let inline: Descendant[] = [];
     const flush = () => {
       if (inline.length) {
-        blocks.push({ type: 'paragraph', children: inline });
+        blocks.push({ children: inline, type: 'paragraph' });
         inline = [];
       }
     };
@@ -216,7 +221,9 @@ export function parseMapped(
       if (isElementNode(n) && !state.schema.isInline(n)) {
         flush();
         blocks.push(n);
-      } else inline.push(n);
+      } else {
+        inline.push(n);
+      }
     }
     flush();
     content = blocks;
@@ -229,6 +236,7 @@ export function parseMapped(
     ),
   };
 }
+
 export function decodeHtmlDataTransfer(transfer: Transfer) {
   const result = parseMapped(
     transfer.editor,
@@ -237,7 +245,6 @@ export function decodeHtmlDataTransfer(transfer: Transfer) {
     { lossPolicy: 'allow' },
     transfer
   );
-  // Undefined lets the media codec decode a figure. Null consumes a plain-text match or a refused transfer.
   if (result === undefined) return undefined;
   if (!result?.ok) return null;
   for (const d of result.diagnostics) {
@@ -248,17 +255,17 @@ export function decodeHtmlDataTransfer(transfer: Transfer) {
   }
   return result.slice;
 }
+
 export function serializeMapped(
   editor: Editor,
   document: DocumentValue,
   policy: 'allow' | 'reject',
   transfer = false
 ): HtmlSerializeResult | null {
-  const { artifact, getFormatContext, state, custom } = mappings(editor);
+  const { artifact, custom, getFormatContext, state } = mappings(editor);
   if (!custom) return null;
-  // A format factory can coexist with direct codecs that own nested roots.
   const direct = new Set<string>();
-  for (const { handle, elementType, key } of editor.kit.pluginsOrdered) {
+  for (const { elementType, handle, key } of editor.kit.pluginsOrdered) {
     const type = elementType ?? key;
     if (
       typeof handle.spec.formats === 'object' &&
@@ -290,50 +297,90 @@ export function serializeMapped(
     {
       document,
       getFormatContext,
-      operationKey: {},
-      reportMappingErrors: transfer,
       onLoss: (loss) => losses.push(loss),
       onUnsafe: (removal) =>
         diagnostics.push(
           unsafeContentDiagnostic(removal, { model: removal.model }, policy)
         ),
+      operationKey: {},
+      reportMappingErrors: transfer,
     }
   );
   diagnostics.push(...htmlMappingDiagnostics(losses, 'serialize', policy));
   const result = finish(diagnostics);
   return result.ok ? { ...result, data } : result;
 }
+
 export function writeMapped(editor: Editor, nodes: readonly Descendant[]) {
   try {
     const result = serializeMapped(editor, { children: nodes }, 'reject', true);
     if (!result) return undefined;
-    if (
-      !result.ok ||
+    return !result.ok ||
       result.diagnostics.some(
         (d) =>
           d.code === 'html-unsupported-content' ||
           d.code === 'html-unsafe-content'
       )
-    ) {
-      return null;
-    }
-    return result.data;
+      ? null
+      : result.data;
   } catch (error) {
     if (!(error instanceof ReportedHtmlEncodeError)) reportTransferError(error);
     return null;
   }
 }
+
+const adaptedTransfers = new WeakSet<object>();
+
+function adaptHtmlNodes(
+  editor: Editor,
+  nodes: readonly Descendant[]
+): readonly Descendant[] {
+  const s = editor.kit.schema.nodes;
+  const heading = s.has('heading') && !s.has('h1');
+  const tbl = s.has('table');
+  const rename: Record<string, string> = {};
+  if ((tbl || s.has('tableCell')) && !s.has('td')) {
+    rename.td = 'tableCell';
+    rename.th = 'tableCell';
+  }
+  if ((tbl || s.has('tableRow')) && !s.has('tr')) rename.tr = 'tableRow';
+  if (s.has('image') && !s.has('img')) rename.img = 'image';
+  if (!heading && !Object.keys(rename).length) return nodes;
+  const map = (node: Descendant): Descendant => {
+    if (!isElementNode(node)) return node;
+    const mapped = { ...node, children: node.children.map(map) };
+    if (heading && /^h[1-6]$/.test(node.type)) {
+      return { ...mapped, level: Number(node.type[1]), type: 'heading' };
+    }
+    const next = rename[node.type];
+    return next
+      ? {
+          ...mapped,
+          ...(node.type === 'th' ? { header: true } : {}),
+          type: next,
+        }
+      : mapped;
+  };
+  return nodes.map(map);
+}
+
+const COMPILER_OWNED_PLUGINS = words(
+  'bookmark paragraphBorder paragraphShading textAlign lineHeight script kbd'
+);
+
 export function canMap(editor: Editor, source: string) {
+  const entry = editorHtmlTransfers.get(editor);
+  if (entry && !adaptedTransfers.has(entry)) {
+    adaptedTransfers.add(entry);
+    const rawParse = entry.parse;
+    entry.parse = (html) => adaptHtmlNodes(editor, rawParse(html));
+  }
   if (!getHtmlDocument()) return false;
   const { pluginsByKey, pluginsOrdered } = editor.kit;
   if (
     pluginsByKey.has('columnGroup') ||
     pluginsByKey.has('details') ||
-    pluginsByKey.has('list')
-  ) {
-    return false;
-  }
-  if (
+    pluginsByKey.has('list') ||
     pluginsOrdered.some(
       ({ handle, key }) =>
         key !== 'html' &&
@@ -352,15 +399,7 @@ export function canMap(editor: Editor, source: string) {
   if (
     pluginsOrdered.some(
       ({ key, schemaDeclaration }) =>
-        [
-          'bookmark',
-          'paragraphBorder',
-          'paragraphShading',
-          'textAlign',
-          'lineHeight',
-          'script',
-          'kbd',
-        ].includes(key) ||
+        COMPILER_OWNED_PLUGINS.has(key) ||
         (!!schemaDeclaration && 'mark' in schemaDeclaration)
     ) &&
     !mappings(editor).custom
@@ -374,13 +413,13 @@ export function canMap(editor: Editor, source: string) {
   ) {
     return true;
   }
-  const { custom, artifact } = mappings(editor);
+  const { artifact, custom } = mappings(editor);
   if (custom) return true;
-  const mapped = new Set(artifact.rules.map((rule) => rule.owner));
+  const mapped = new Set(artifact.rules.map((r) => r.owner));
   return pluginsOrdered.every(
-    (entry) =>
-      mapped.has(entry.key) ||
-      (entry.key === 'mediaEmbed' && !/<(?:iframe|figure)\b/i.test(source)) ||
-      (!entry.elementType && !entry.schemaDeclaration)
+    (e) =>
+      mapped.has(e.key) ||
+      (e.key === 'mediaEmbed' && !/<(?:iframe|figure)\b/i.test(source)) ||
+      (!e.elementType && !e.schemaDeclaration)
   );
 }

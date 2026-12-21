@@ -5,6 +5,8 @@ import {
   isHotkey,
 } from '../../dom/hotkeys';
 
+export { isNativeTextControlTarget } from './dom-state';
+
 /** Minimal document interface used by keyboard shortcut guards. */
 export interface ShortcutDocumentLike {
   readonly activeElement?: unknown;
@@ -72,89 +74,26 @@ export interface ShortcutGuardOptions {
   readonly [key: string]: unknown;
 }
 
-const APPLE_SHORTCUT_GLYPHS: Readonly<Record<string, string>> = {
+const APPLE_GLYPHS: Readonly<Record<string, string>> = {
   Alt: '⌥',
   Control: '⌃',
   Enter: '↵',
   Meta: '⌘',
   Shift: '⇧',
 };
+const OPEN_OVERLAY_SEL =
+  '[role="dialog"][data-state="open"],[role="alertdialog"][data-state="open"],[data-slot="dialog-content"],[role="menu"][data-state="open"],[role="menu"][data-enter]';
+const OVERLAY_ANCESTOR_SEL =
+  '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
 
-const OPEN_OVERLAY_SELECTOR = [
-  '[role="dialog"][data-state="open"]',
-  '[role="alertdialog"][data-state="open"]',
-  '[data-slot="dialog-content"]',
-  '[role="menu"][data-state="open"]',
-  '[role="menu"][data-enter]',
-].join(', ');
-
-const OVERLAY_ANCESTOR_SELECTOR = [
-  '[role="dialog"]',
-  '[role="alertdialog"]',
-  '[role="menu"]',
-  '[role="listbox"]',
-  '[data-radix-popper-content-wrapper]',
-].join(', ');
-
-const EDITOR_ANCESTOR_SELECTOR = '[data-editor="true"], [data-editor-root]';
-const LINK_SELECTOR = 'a[href]';
-
-function asShortcutTarget(target: unknown): ShortcutTargetLike | null {
-  if (!target || typeof target !== 'object') return null;
-  return target;
-}
-
-function isInsideLinkNode(
-  node: ShortcutSelectionNodeLike | null | undefined
-): boolean {
-  return Boolean(
-    node?.closest?.(LINK_SELECTOR) ??
-    node?.parentElement?.closest?.(LINK_SELECTOR)
-  );
-}
-
-function resolveShortcutDocument(
-  target: unknown,
-  rootDocument?: ShortcutDocumentLike | null
-): ShortcutDocumentLike | null {
-  return (
-    rootDocument ??
-    asShortcutTarget(target)?.ownerDocument ??
-    (typeof document !== 'undefined' ? document : null)
-  );
-}
-
-const TEXT_INPUT_TYPES = new Set([
-  'email',
-  'number',
-  'password',
-  'search',
-  'tel',
-  'text',
-  'url',
-]);
-
-export function isNativeTextControlTarget(target: unknown): boolean {
-  const el = asShortcutTarget(target);
-  if (!el) return false;
-  const check = (node: ShortcutTargetLike | null | undefined): boolean => {
-    if (!node) return false;
-    const tag = node.tagName?.toUpperCase();
-    if (tag === 'TEXTAREA') return true;
-    if (tag === 'INPUT') {
-      const rawType = (node as { readonly type?: unknown }).type;
-      const type =
-        typeof rawType === 'string' && rawType.length > 0
-          ? rawType.toLowerCase()
-          : 'text';
-      return TEXT_INPUT_TYPES.has(type);
-    }
-    return false;
-  };
-  if (check(el)) return true;
-  const closestControl = el.closest?.('input, textarea');
-  return check(closestControl as ShortcutTargetLike | null | undefined);
-}
+const asTarget = (t: unknown): ShortcutTargetLike | null =>
+  t && typeof t === 'object' ? t : null;
+const inLink = (n: ShortcutSelectionNodeLike | null | undefined) =>
+  Boolean(n?.closest?.('a[href]') ?? n?.parentElement?.closest?.('a[href]'));
+const resolveDoc = (t: unknown, doc?: ShortcutDocumentLike | null) =>
+  doc ??
+  asTarget(t)?.ownerDocument ??
+  (typeof document !== 'undefined' ? document : null);
 
 /** Formats one or more hotkey strings into a human-readable shortcut label. */
 export function formatShortcutLabel(
@@ -165,57 +104,44 @@ export function formatShortcutLabel(
   }
 ): string {
   const platform: HotkeyPlatform = options?.platform ?? 'other';
-  const shortcuts = ariaKeyShortcuts(keys, { platform });
-  if (!shortcuts) return '';
-  const [combo] = shortcuts.split(' ');
+  const combo = (ariaKeyShortcuts(keys, { platform }) ?? '').split(' ')[0];
   if (!combo) return '';
   return platform === 'apple'
     ? combo
         .split('+')
-        .map((key) => APPLE_SHORTCUT_GLYPHS[key] ?? key)
+        .map((k) => APPLE_GLYPHS[k] ?? k)
         .join('')
     : combo.replace('Control', 'Ctrl');
 }
 
 /** Returns whether a DOM node or event target resides inside a Plate editor. */
 export function isInsideEditor(node: unknown): boolean {
-  if (!node || typeof node !== 'object') return false;
-  const target = node as ShortcutTargetLike & ShortcutSelectionNodeLike;
-  if (typeof target.closest === 'function') {
-    return Boolean(
-      target.closest('[data-editor="true"]') ||
-      target.closest(EDITOR_ANCESTOR_SELECTOR)
-    );
-  }
-  const parent = target.parentElement;
-  if (parent && typeof parent.closest === 'function') {
-    return Boolean(
-      parent.closest('[data-editor="true"]') ||
-      parent.closest(EDITOR_ANCESTOR_SELECTOR)
-    );
-  }
-  return false;
+  const t =
+    node && typeof node === 'object'
+      ? (node as ShortcutSelectionNodeLike & ShortcutTargetLike)
+      : null;
+  const host = typeof t?.closest === 'function' ? t : t?.parentElement;
+  return Boolean(host?.closest?.('[data-editor="true"],[data-editor-root]'));
 }
 
 /** Returns whether an event target is an input, textarea, select, or contenteditable element. */
 export function isTypingTarget(target: unknown): boolean {
-  const element = asShortcutTarget(target);
-  if (!element) return false;
-  const tag = element.tagName?.toUpperCase();
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (element.isContentEditable === true) return true;
-  if (typeof element.closest === 'function') {
-    if (element.closest('input, textarea, select')) return true;
-    const editable = element.closest('[contenteditable]');
-    if (editable?.getAttribute?.('contenteditable') === 'true') return true;
-  }
-  return false;
+  const el = asTarget(target);
+  return Boolean(
+    el &&
+    (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName?.toUpperCase() ?? '') ||
+      el.isContentEditable === true ||
+      el.closest?.('input, textarea, select') ||
+      el.closest?.('[contenteditable]')?.getAttribute?.('contenteditable') ===
+        'true')
+  );
 }
 
 /** Returns whether an event target accepts typed text input. */
-export function isEditableTarget(target: unknown, _options?: unknown): boolean {
-  return isTypingTarget(target);
-}
+export const isEditableTarget = (
+  target: unknown,
+  _options?: unknown
+): boolean => isTypingTarget(target);
 
 /** Returns whether the active DOM selection lies inside a Plate editor. */
 export function hasActiveEditorSelection(
@@ -223,92 +149,68 @@ export function hasActiveEditorSelection(
   rootDocument?: ShortcutDocumentLike | null
 ): boolean {
   if (target === undefined) {
-    if (typeof document === 'undefined') return false;
-    const sel = document.getSelection?.();
-    return Boolean(sel && sel.rangeCount > 0 && isInsideEditor(sel.anchorNode));
+    const sel =
+      typeof document !== 'undefined' ? document.getSelection?.() : null;
+    return Boolean(sel?.rangeCount && isInsideEditor(sel.anchorNode));
   }
   if (!isInsideEditor(target)) return false;
-  const sel = resolveShortcutDocument(target, rootDocument)?.getSelection?.();
-  if (
-    sel &&
-    !sel.isCollapsed &&
-    (typeof sel.toString !== 'function' || sel.toString().length > 0)
-  ) {
-    return true;
-  }
+  const sel = resolveDoc(target, rootDocument)?.getSelection?.();
   return (
-    isInsideLinkNode(asShortcutTarget(target)) ||
-    isInsideLinkNode(sel?.anchorNode) ||
-    isInsideLinkNode(sel?.focusNode)
+    Boolean(
+      sel &&
+      !sel.isCollapsed &&
+      (typeof sel.toString !== 'function' || sel.toString().length > 0)
+    ) ||
+    inLink(asTarget(target)) ||
+    inLink(sel?.anchorNode) ||
+    inLink(sel?.focusNode)
   );
 }
 
 /** Returns whether an open modal, dialog, or menu overlay blocks global shortcuts. */
-export function hasOpenBlockingOverlay(
+export const hasOpenBlockingOverlay = (
   target?: unknown,
   rootDocument?: Document | ShadowRoot | ShortcutDocumentLike | null
-): boolean {
-  const element = asShortcutTarget(target);
-  if (element?.closest?.(OVERLAY_ANCESTOR_SELECTOR)) {
-    return true;
-  }
-  const queryRoot = rootDocument ?? resolveShortcutDocument(target, undefined);
-  return Boolean(queryRoot?.querySelector?.(OPEN_OVERLAY_SELECTOR));
-}
+): boolean =>
+  Boolean(
+    asTarget(target)?.closest?.(OVERLAY_ANCESTOR_SEL) ||
+    (rootDocument ?? resolveDoc(target))?.querySelector?.(OPEN_OVERLAY_SEL)
+  );
 
 /** Evaluates composition, scope, overlay, and selector guards for a shortcut event. */
 export function shouldHandleShortcut(
   event: ShortcutEventLike,
   options: ShortcutGuardOptions = {}
 ): boolean {
-  if (event.defaultPrevented || isComposingKeyEvent(event)) {
-    return false;
-  }
   if (
-    options.blockedSelector &&
-    asShortcutTarget(event.target)?.closest?.(options.blockedSelector)
+    event.defaultPrevented ||
+    isComposingKeyEvent(event) ||
+    (options.blockedSelector &&
+      asTarget(event.target)?.closest?.(options.blockedSelector)) ||
+    (!options.allowInDialog &&
+      hasOpenBlockingOverlay(event.target, options.document))
   ) {
     return false;
   }
-  if (
-    !options.allowInDialog &&
-    hasOpenBlockingOverlay(event.target, options.document)
-  ) {
-    return false;
+  const s = options.scope ?? 'anywhere';
+  if (s === 'outside-editor') return !isInsideEditor(event.target);
+  if (s === 'outside-editor-selection') {
+    return !hasActiveEditorSelection(event.target, options.document);
   }
-  const scope = options.scope ?? 'anywhere';
-  if (scope === 'outside-editor' && isInsideEditor(event.target)) {
-    return false;
+  if (s === 'non-typing') {
+    return !isTypingTarget(event.target) && !isInsideEditor(event.target);
   }
-  if (
-    scope === 'outside-editor-selection' &&
-    hasActiveEditorSelection(event.target, options.document)
-  ) {
-    return false;
-  }
-  if (
-    scope === 'non-typing' &&
-    (isTypingTarget(event.target) || isInsideEditor(event.target))
-  ) {
-    return false;
-  }
-  if (scope === 'editor' && !isInsideEditor(event.target)) {
-    return false;
-  }
-  return true;
+  return s === 'editor' ? isInsideEditor(event.target) : true;
 }
 
 /** Checks whether a keyboard event matches a hotkey string and passes shortcut guards. */
-export function matchShortcut(
+export const matchShortcut = (
   keys: string | readonly string[],
   event: ShortcutEventLike,
   options: ShortcutGuardOptions = {}
-): boolean {
-  const matched = options.platform
+): boolean =>
+  (options.platform
     ? isHotkey(keys, { platform: options.platform }, event)
-    : isHotkey(keys, event);
-  if (!matched) return false;
-  return shouldHandleShortcut(event, options);
-}
+    : isHotkey(keys, event)) && shouldHandleShortcut(event, options);
 
 export { matchShortcut as matchesShortcut };

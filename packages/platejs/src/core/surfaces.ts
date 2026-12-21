@@ -1,30 +1,35 @@
+import type { ProjectedTxWrapper } from './commit-pipeline';
 import type {
   createEditorApi,
   createEditorUpdate,
   createRootScope,
-} from '../framework/editor-api';
-import type { ProjectedTxWrapper } from './commit-pipeline';
+} from './editor-api';
 import type { createEditorRead } from './editor-read';
 import type { CompiledPluginEntry } from './plugins';
 import type { Transaction } from './tx-types';
 import type { insertText } from './verbs/text';
 
 export interface EditorSurface {
-  readonly addNodeCommands: typeof import('./verbs/plugins').addNodeCommands;
-  readonly canCommand: typeof import('./verbs/plugins').canCommand;
-  readonly compileTransferFormats: typeof import('./transfer-formats').compileTransferFormats;
+  readonly buildCommitSummary?: typeof import('./editor-update').buildCommitSummary;
+  readonly canCommand: typeof import('./editor-plugins').canCommand;
+  readonly collectDirtyStateKeys?: typeof import('./editor-update').collectDirtyStateKeys;
+  readonly compileTransferFormats?: typeof import('./transfer-formats').compileTransferFormats;
   readonly createCompartment: (
     key: string,
     input: ReadonlyArray<import('./plugins').AnyPlugin>
   ) => import('./plugins').AnyPlugin;
-  readonly createDefaultNodeUpdates: typeof import('./verbs/plugins').createDefaultNodeUpdates;
+  readonly createDefaultNodeUpdates?: typeof import('./editor-plugins').createDefaultNodeUpdates;
   readonly createEditorApi: typeof createEditorApi;
   readonly createEditorRead: typeof createEditorRead;
   readonly createEditorUpdate: typeof createEditorUpdate;
+  readonly createPluginRuntime?: typeof import('./editor-plugins').createPluginRuntime;
   readonly createRootScope: typeof createRootScope;
   readonly insertText: typeof insertText;
-  readonly reconfigurePlugins: typeof import('./verbs/plugins').reconfigurePlugins;
+  readonly normalizeInitialRecords?: typeof import('./editor-update').normalizeInitialRecords;
+  readonly reconfigurePlugins: typeof import('./editor-plugins').reconfigurePlugins;
+  readonly resolveCommitTags?: typeof import('./editor-update').resolveCommitTags;
   readonly settleSetRootSelection?: typeof import('./verbs/selection').settleSetRootSelection;
+  readonly validateCommitSchemaSteps?: typeof import('./editor-update').validateCommitSchemaSteps;
 }
 
 export interface TxExtension {

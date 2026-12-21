@@ -18,6 +18,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'edge-crypto',
       'edge-csv',
       'edge-zip',
+      'external-text-host',
       'history',
       'hyperscript',
       'interchange',
@@ -32,7 +33,6 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'testing',
       'testing-browser',
       'timeline',
-      'view',
     ],
   }),
   Object.freeze({

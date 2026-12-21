@@ -202,7 +202,8 @@ export function isOwnedBlockVoidContentNode(
 ): boolean {
   const el = editable.contains(node) ? elementOf(node) : null;
   const content = el?.closest<HTMLElement>('[data-widget-content="true"]');
-  if (!content || !editable.contains(content)) return false;
+  const voidHost = content?.closest<HTMLElement>('[data-editor-void="true"]');
+  if (!content || !voidHost || !editable.contains(voidHost)) return false;
 
   for (
     let cur = el as HTMLElement | null, reached = false;
@@ -219,15 +220,12 @@ export function isOwnedBlockVoidContentNode(
     }
     if (cur === content) reached = true;
   }
-  const voidHost = content.closest<HTMLElement>('[data-editor-void="true"]');
-  if (!voidHost || !editable.contains(voidHost)) return false;
-
   const entry = foreignSurfaces?.contains(node);
-  return !(
-    entry &&
-    (entry.kind !== 'foreign-widget' ||
-      !entry.element.contains(content) ||
-      entry.element === content)
+  return (
+    !entry ||
+    (entry.kind === 'foreign-widget' &&
+      entry.element !== content &&
+      entry.element.contains(content))
   );
 }
 
@@ -243,16 +241,16 @@ function canWriteSelection(
   resetRanges?: boolean
 ): boolean {
   const same = aNode === fNode;
-  if (!editable.contains(aNode) || (!same && !editable.contains(fNode))) {
-    return false;
-  }
   const blocked = (n: Node) =>
     Boolean(
       foreignSurfaces?.contains(n) &&
       !isOwnedBlockVoidContentNode(editable, n, foreignSurfaces)
     );
   if (
-    (foreignSurfaces && (blocked(aNode) || (!same && blocked(fNode)))) ||
+    !editable.contains(aNode) ||
+    (!same && !editable.contains(fNode)) ||
+    blocked(aNode) ||
+    (!same && blocked(fNode)) ||
     !isValidOffset(aNode, aOff) ||
     (!(same && aOff === fOff) && !isValidOffset(fNode, fOff))
   ) {
@@ -296,15 +294,9 @@ function canWriteSelection(
       if (hr.nodeType !== 11) {
         return doc.activeElement === host || idleOrRo(doc.activeElement);
       }
-      const ps = hr as ShadowRoot;
-      if (
-        ps.activeElement &&
-        ps.activeElement !== host &&
-        !allowsRo(ps.activeElement)
-      ) {
-        return false;
-      }
-      ({ host } = ps);
+      const { activeElement: pa, host: nextHost } = hr as ShadowRoot;
+      if (pa && pa !== host && !allowsRo(pa)) return false;
+      host = nextHost;
     }
   }
   return true;
@@ -445,10 +437,11 @@ export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
     if (pts && inEd(pts.focus[0])) range = collapseAt(...pts.focus);
   }
   if (!range || !inEd(range.startContainer)) return null;
-  const r = range.getClientRects?.()[0] ?? range.getBoundingClientRect?.();
-  if (r && (r.height > 0 || r.width > 0)) return r;
-  const b = range.getBoundingClientRect?.();
-  if (b && (b.height > 0 || b.width > 0)) return b;
+  const ok = (r: DOMRect | undefined) =>
+    r && (r.height > 0 || r.width > 0) ? r : null;
+  const hit =
+    ok(range.getClientRects?.()[0]) ?? ok(range.getBoundingClientRect?.());
+  if (hit) return hit;
   const target = elementOf(range.startContainer);
   return target && target !== editable
     ? (target.getBoundingClientRect?.() ?? null)

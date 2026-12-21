@@ -1,9 +1,14 @@
-import { pathCompare } from '../clone';
+import { stepTextPoint } from '../node-query';
 import { isString } from '../plugin-utils';
 import { explicitRootOf, resolveSelectionRoot } from '../selection-root';
+import { getSetRootSelection } from '../service-registry';
 import { normalizeRoot } from '../step-validate';
 import { getTxDraft } from '../tx';
-import { isRangeExpanded, orderRangePoints } from '../tx-delete';
+import {
+  findAdjacentTextLeaf,
+  isRangeExpanded,
+  orderRangePoints,
+} from '../tx-delete';
 import {
   assertOpen,
   findEdgeTextPoint,
@@ -13,15 +18,9 @@ import {
 } from '../tx-operations';
 import type { Transaction, TxDraft } from '../tx-types';
 import { normalizeSelectionInput, optRoot } from '../tx-utils';
-import {
-  type ElementNode,
-  isTextNode,
-  type Path,
-  type Point,
-  type Selection,
-} from '../types';
-import { adjacentVoidBlock, deletion } from './delete';
+import type { ElementNode, Path, Point, Selection } from '../types';
 import { enclosingBlock, resolveLocationPath } from './nodes';
+import { adjacentVoidBlock } from './text';
 
 export function isNonEditableElement(draft: TxDraft, type: string) {
   const { pluginsOrdered, schema } = draft.params.kit;
@@ -160,12 +159,10 @@ export const setSelection = (draft: TxDraft, selection: Selection | null) => {
     input = anchor && focus ? { anchor, focus, kind: 'text' } : null;
   }
   const normalized = normalizeSelectionInput(input);
-  const next =
-    draft.params.kit.surfaces.editor?.settleSetRootSelection?.(
-      draft,
-      normalized,
-      prev
-    ) ?? normalized;
+  const settle =
+    draft.params.kit.surfaces.editor?.settleSetRootSelection ??
+    getSetRootSelection();
+  const next = settle ? settle(draft, normalized, prev) : normalized;
   draft.curStoredMarks = null;
   pushStep(draft, { kind: 'setSelection', next, prev });
 };
@@ -254,39 +251,19 @@ export const selectionMove = (
           b.readOnly ||
           b.void;
   };
-  const movePt = (pt: Point): Point => {
-    let cur: Point = { offset: pt.offset, path: pt.path };
-    for (let s = 0; s < steps; s += 1) {
-      const leaf = getNode(draft, cur.path, selRoot);
-      if (!isTextNode(leaf)) break;
-      if (reverse ? cur.offset > 0 : cur.offset < leaf.text.length) {
-        cur = { offset: cur.offset + (reverse ? -1 : 1), path: cur.path };
-        continue;
-      }
-      crossedInlineAtom = false;
-      const adj = deletion(draft).findAdjacentTextLeaf(
-        cur.path,
-        reverse,
-        selRoot,
-        isSkipped
-      );
-      if (!adj) break;
-      const [nextLeaf, path] = adj;
-      const { length } = nextLeaf.text;
-      const advance =
-        unit !== 'offset' &&
-        !crossedInlineAtom &&
-        length > 0 &&
-        pathCompare(
-          enclosingBlock(draft, cur.path, selRoot),
-          enclosingBlock(draft, path, selRoot)
-        ) === 0
-          ? 1
-          : 0;
-      cur = { offset: reverse ? length - advance : advance, path };
-    }
-    return cur;
-  };
+  const movePt = (pt: Point): Point =>
+    stepTextPoint(pt, steps, reverse, {
+      advanceAcrossLeaves: unit !== 'offset',
+      clampAtBoundary: true,
+      enclosingBlock: (p) => enclosingBlock(draft, p, selRoot),
+      findNextLeaf: (p) => {
+        crossedInlineAtom = false;
+        const adj = findAdjacentTextLeaf(draft, p, reverse, selRoot, isSkipped);
+        return adj ? [adj[0], adj[1], crossedInlineAtom] : null;
+      },
+      getNode: (p) => getNode(draft, p, selRoot),
+      stepOffset: (_text, off) => off + (reverse ? -1 : 1),
+    }) ?? pt;
   setSelection(draft, {
     anchor: opts?.edge === 'focus' ? sel.anchor : movePt(sel.anchor),
     focus: opts?.edge === 'anchor' ? sel.focus : movePt(sel.focus),

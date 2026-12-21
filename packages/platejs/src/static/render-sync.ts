@@ -2,12 +2,12 @@ import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
 import { type AnyPlugin, getPluginExtendFns } from '../core/plugins';
 import { EditorSchemaValidationError } from '../core/schema';
-import { sanitizeHtmlFragment } from '../core/static-html';
 import {
   type Descendant,
   type DocumentValue,
   isElementNode,
 } from '../core/types';
+import { sanitizeHtmlFragment } from '../html/static-html';
 import {
   applyRecordSuggestionsToDoc,
   collectStaticPendingMedia,

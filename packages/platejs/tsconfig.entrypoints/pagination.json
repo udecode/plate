@@ -14,6 +14,7 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/pagination.tsbuildinfo"
   },
   "exclude": [
+    "../src/subpaths/pagination/react/unmounted-boundary-runtime.*",
     "../src/subpaths/pagination/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",

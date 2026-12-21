@@ -1,0 +1,167 @@
+import type {
+  CompiledKit,
+  DOMLeafSpecHint,
+  Editor,
+  ElementNode,
+  Path,
+} from '../../../core';
+import { editOnly } from '../../../core/edit-only';
+import { VOID_TAGS } from '../../../core/render-spec';
+import type { DOMSpec } from '../../../dom';
+import {
+  componentDomSpec,
+  isInjectEntryDisabledInReadOnly,
+  isValidReactComponent,
+  matchesInjectTargetPlugin,
+} from '../../../react/plate-view-shared';
+import { readMarkProps } from './marks';
+
+const SKIP_LEAF_ATTRS =
+  /*#__PURE__*/
+  new Set([
+    'children',
+    'dangerouslySetInnerHTML',
+    'data-editor-dom-sync',
+    'data-editor-dom-sync-reason',
+    'data-editor-leaf',
+    'data-editor-node',
+    'data-editor-node-key',
+    'key',
+    'ref',
+    'suppressContentEditableWarning',
+  ]);
+
+function markAttributes(props: Record<string, unknown>): DOMLeafSpecHint {
+  const attrs: Record<string, string> = {};
+  for (const [name, value] of Object.entries(props)) {
+    if (
+      name === 'className' ||
+      SKIP_LEAF_ATTRS.has(name) ||
+      /^on[A-Z]/.test(name)
+    ) {
+      continue;
+    }
+    if (
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      value === true
+    ) {
+      attrs[name] = String(value);
+    }
+  }
+  return {
+    attrs,
+    className:
+      typeof props.className === 'string' ? props.className.trim() : undefined,
+    style: props.style as DOMLeafSpecHint['style'],
+  };
+}
+
+export function buildElementSpecFn(
+  editor: Editor
+): NonNullable<DOMSpec['element']> {
+  return (elNode, path) => {
+    const spec = editor.kit.domElementSpecs.get(elNode.type)?.(
+      elNode,
+      path
+    ) ?? {
+      tag: editor.kit.schema.isInline(elNode.type) ? 'span' : 'div',
+    };
+    const cls = `editor-${elNode.type.replaceAll('_', '-')}`;
+    return {
+      ...spec,
+      attrs: spec.attrs,
+      className: spec.className?.split(' ').includes(cls)
+        ? spec.className
+        : [cls, spec.className].filter(Boolean).join(' '),
+      style: editor.kit.schema.isInline(elNode.type)
+        ? spec.style
+        : { position: 'relative', ...spec.style },
+    };
+  };
+}
+
+export function buildLeafSpecFn(
+  editor: Editor,
+  getBaseLeaf: () => DOMSpec['leaf'] | undefined
+): NonNullable<DOMSpec['leaf']> {
+  return (marks, text, path) => {
+    const base = getBaseLeaf()?.(marks, text, path);
+    const props = readMarkProps(
+      editor,
+      text,
+      path,
+      editor.read.view.isReadOnly()
+    );
+    const mark = markAttributes(props.attrs);
+    return {
+      ...base,
+      attrs: { ...base?.attrs, ...mark.attrs },
+      style: { ...base?.style, ...mark.style },
+      className:
+        [base?.className, mark.className].filter(Boolean).join(' ') ||
+        undefined,
+      textHost: markAttributes(props.text),
+      placement: props.placement,
+      textKey: editor.read.key(text),
+    };
+  };
+}
+
+export function isRegistryWidgetElement(
+  editor: Editor,
+  nodeEl: ElementNode,
+  resolvedPath: Path
+): boolean {
+  const regComp = editor.kit.components?.get(nodeEl.type);
+  const domSpec = componentDomSpec(regComp);
+  if (domSpec) {
+    try {
+      if (domSpec({ editor, element: nodeEl, path: resolvedPath }) === null) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  const entry = editor.kit.pluginsByKey.get(nodeEl.type);
+  const own = entry?.handle.spec;
+  if (
+    nodeEl.childRoots ||
+    nodeEl.contentRoots ||
+    editOnly(entry, 'render') ||
+    own?.render?.attributes ||
+    (own?.rules && 'selection' in own.rules) ||
+    editor.kit.injects.some(
+      ({ pluginKey, inject, targetPlugins }) =>
+        inject.isElement === true &&
+        matchesInjectTargetPlugin(targetPlugins, nodeEl.type) &&
+        isInjectEntryDisabledInReadOnly(editor, pluginKey)
+    )
+  ) {
+    return true;
+  }
+  if (isValidReactComponent(regComp) && !domSpec) {
+    return true;
+  }
+  const hint = editor.kit.domElementSpecs.get(nodeEl.type)?.(
+    nodeEl,
+    resolvedPath
+  );
+  if (
+    hint &&
+    VOID_TAGS.has(hint.tag) &&
+    !editor.kit.schema.isVoid(nodeEl.type)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function hasDynamicDomSpecRegistryComponent(kit: CompiledKit): boolean {
+  if (!kit.components?.size) return false;
+  for (const rawComp of kit.components.values()) {
+    if (componentDomSpec(rawComp)) return true;
+  }
+  return false;
+}

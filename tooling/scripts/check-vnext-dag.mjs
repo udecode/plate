@@ -37,25 +37,17 @@ import ratchet from './vnext-ratchet.json' with { type: 'json' };
 const LAYER_0 = new Set(['core', 'internal']);
 // Only these relocated modules retain their original headless layer rules.
 const CORE_LEAVES = new Set([
-  'framework/editor-api',
   'html/html-inline-style',
   'html/html-scan',
   'html/html-dom.internal',
   'html/core-html',
   'html/html-parse',
-  'view/editor-view',
-  'view/authored-state',
+  'html/static-html',
 ]);
 // Keep moved headless modules separate in the cycle graph. Only the adapters
 // and re-exports below may point back out of core.
 const CORE_ADAPTER_IMPORTS = new Map([
-  ['core/index.ts', ['html/core-html', 'html/html-parse']],
-  ['core/input-surfaces.ts', ['framework/editor-api']],
-  ['core/paragraph-style.ts', ['html/core-html']],
-  ['core/standard-surfaces.ts', ['framework/editor-api']],
-  ['core/static-html.ts', ['html/core-html', 'html/html-scan']],
-  ['core/surfaces.ts', ['framework/editor-api']],
-  ['core/url-policy.ts', ['html/html-scan']],
+  ['core/index.ts', ['html/core-html', 'html/html-parse', 'html/static-html']],
 ]);
 const LAYER_1 = new Set(['dom']);
 const LAYER_2_REACT = new Set(['react']);
@@ -82,6 +74,7 @@ const BROWSER_CLIENT_DOMAINS = [
   'doc-share',
   'docx/html',
   'docx/paste',
+  'features/dnd/browser',
   'subpaths/testing/index.ts',
   'subpaths/workspace',
   'testing/browser-handle.ts',
@@ -245,8 +238,6 @@ export async function runVnextDagCheck({
   const getDomain = (absFile) => {
     const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
     if (rel.startsWith('..')) return null;
-    // Providers share the host's layer and its zero-import() budget.
-    if (rel.startsWith('view-stages/')) return 'react';
     if (CORE_LEAVES.has(rel.replace(/\.[jt]s$/, ''))) return 'core';
     return rel.split('/')[0];
   };

@@ -1,4 +1,4 @@
-import React, { useRef, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import {
   type Commit,
@@ -7,8 +7,8 @@ import {
   type NodeKey,
   type Path,
   pathEquals,
-  subscribeEditorViewState,
   type Selection,
+  subscribeEditorViewState,
 } from '../core';
 import { subscribeReactCommits } from './context';
 import {
@@ -20,11 +20,20 @@ import {
 } from './plate-view-shared';
 
 const DEFAULT_NODE_PATH: Path = [0];
+const NON_STRUCTURAL_STEPS =
+  /*#__PURE__*/
+  new Set([
+    'spliceText',
+    'setLeafMarks',
+    'setSelection',
+    'setMeta',
+    'recordOp',
+  ]);
 
-export function getPluginInstance(editor: Editor, key: string): unknown {
+export const getPluginInstance = (editor: Editor, key: string): unknown => {
   const entry = editor.kit.pluginsByKey.get(key);
   return entry ? editor.plugin(entry.handle) : undefined;
-}
+};
 
 export function useLiveNodePath(
   editor: Editor,
@@ -39,11 +48,9 @@ export function useLiveNodePath(
 
   // React compares snapshots by identity. Keep the path stable across unrelated edits.
   const lastPath = useRef(fallbackPath);
-  const subscribe = React.useCallback(
+  const subscribe = useCallback(
     (onChange: () => void) => {
-      const notify = () => {
-        if (!isPathObserved || isPathObserved()) onChange();
-      };
+      const notify = () => (!isPathObserved || isPathObserved()) && onChange();
       return dispatcher
         ? dispatcher.subscribePath(notify)
         : editor.subscribe(notify);
@@ -57,39 +64,23 @@ export function useLiveNodePath(
       const known = lastPath.current;
       if (known && editor.read.key(known, root) === nodeKey) return known;
       const path = resolveNodePath(editor, node, nodeKey, root) ?? fallback;
-      if (known && pathEquals(known, path)) return known;
-      const snapshot = path.slice();
-      lastPath.current = snapshot;
-      return snapshot;
+      return known && pathEquals(known, path)
+        ? known
+        : (lastPath.current = path.slice());
     },
     () => fallback
   );
 }
 
-export function isSelectionInTargetRoot(
+export const isSelectionInTargetRoot = (
   sel: Selection | null,
   root: string | undefined
-): sel is Exclude<Selection, { readonly kind: 'record' }> {
-  return Boolean(
+): sel is Exclude<Selection, { readonly kind: 'record' }> =>
+  Boolean(
     sel &&
     sel.kind !== 'record' &&
     normalizeRoot(sel.root ?? undefined) === normalizeRoot(root)
   );
-}
-
-const NON_STRUCTURAL_STEPS =
-  /*#__PURE__*/
-  new Set([
-    'spliceText',
-    'setLeafMarks',
-    'setSelection',
-    'setMeta',
-    'recordOp',
-  ]);
-
-function isStructuralCommitStep(step: Commit['steps'][number]): boolean {
-  return !NON_STRUCTURAL_STEPS.has(step.kind ?? '');
-}
 
 function collectSelectionAncestryKeys(
   editor: Editor,
@@ -98,33 +89,31 @@ function collectSelectionAncestryKeys(
 ): Set<NodeKey> {
   const out = new Set<NodeKey>();
   if (!isSelectionInTargetRoot(sel, root)) return out;
-  const addAncestry = (p: Path) => {
-    for (let len = 1; len <= p.length; len += 1) {
-      const k = editor.read.key(p.slice(0, len), root);
-      if (k !== null) out.add(k);
-    }
+  const addKey = (p: Path) => {
+    const k = editor.read.key(p, root);
+    if (k !== null) out.add(k);
+  };
+  const addAnc = (p: Path) => {
+    for (let len = 1; len <= p.length; len += 1) addKey(p.slice(0, len));
   };
   if (sel.kind === 'node') {
-    for (const p of sel.paths) addAncestry(p);
+    for (const p of sel.paths) addAnc(p);
   } else if (sel.kind === 'text') {
-    addAncestry(sel.anchor.path);
+    addAnc(sel.anchor.path);
     if (!pathEquals(sel.anchor.path, sel.focus.path)) {
-      addAncestry(sel.focus.path);
-      const aTop = sel.anchor.path[0] ?? 0;
-      const fTop = sel.focus.path[0] ?? 0;
-      const lo = Math.min(aTop, fTop);
-      const hi = Math.max(aTop, fTop);
-      if (hi - lo <= 64) {
-        for (let bi = lo; bi <= hi; bi += 1) {
-          const k = editor.read.key([bi], root);
-          if (k !== null) out.add(k);
+      addAnc(sel.focus.path);
+      const a0 = sel.anchor.path[0] ?? 0;
+      const f0 = sel.focus.path[0] ?? 0;
+      if (Math.abs(f0 - a0) <= 64) {
+        for (let bi = Math.min(a0, f0); bi <= Math.max(a0, f0); bi += 1) {
+          addKey([bi]);
         }
       }
     }
   } else if (sel.kind === 'multi-range') {
     for (const r of sel.ranges) {
-      addAncestry(r.anchor.path);
-      addAncestry(r.focus.path);
+      addAnc(r.anchor.path);
+      addAnc(r.focus.path);
     }
   }
   return out;
@@ -134,28 +123,26 @@ export function createPortalViewDispatcher(
   editor: Editor,
   root: string | undefined
 ): PortalViewDispatcher {
-  const pathListeners = new Set<() => void>();
-  const focusListeners = new Set<() => void>();
-  const selKeyListeners = new Map<NodeKey, Set<() => void>>();
-  const keyListeners = new Map<NodeKey, Set<() => void>>();
-  let unsubEditor: (() => void) | null = null;
-  let unsubFocusView: (() => void) | null = null;
-  let unsubFocusRoot: (() => void) | null = null;
+  const pathLs = new Set<() => void>();
+  const focusLs = new Set<() => void>();
+  const selKeyLs = new Map<NodeKey, Set<() => void>>();
+  const keyLs = new Map<NodeKey, Set<() => void>>();
+  let unsubEd: (() => void) | null = null;
+  let unsubFv: (() => void) | null = null;
+  let unsubFr: (() => void) | null = null;
   let lastFocused = false;
-  let prevSelKeys = new Set<NodeKey>();
-  let prevSelectionWasWideRange = false;
+  let prevSel = new Set<NodeKey>();
+  let prevWide = false;
 
-  const isWideRange = (sel: Selection | null): boolean =>
+  const isWide = (sel: Selection | null) =>
     Boolean(
       sel?.kind === 'text' &&
       Math.abs((sel.focus.path[0] ?? 0) - (sel.anchor.path[0] ?? 0)) > 64
     );
-
-  const fireSet = (set: ReadonlySet<() => void> | undefined) => {
-    if (set) for (const l of [...set]) l();
+  const fire = (set: ReadonlySet<() => void> | undefined) => {
+    if (set) for (const fn of [...set]) fn();
   };
-
-  const forEachDiffKey = (
+  const diffKeys = (
     a: ReadonlySet<NodeKey>,
     b: ReadonlySet<NodeKey>,
     cb: (k: NodeKey) => void
@@ -163,145 +150,130 @@ export function createPortalViewDispatcher(
     for (const k of a) if (!b.has(k)) cb(k);
     for (const k of b) if (!a.has(k)) cb(k);
   };
-
-  const notifyFocusIfChanged = () => {
-    const nextFocused = Boolean(editor.api?.dom?.isFocused?.());
-    if (nextFocused !== lastFocused) {
-      lastFocused = nextFocused;
-      fireSet(focusListeners);
+  const checkFocus = () => {
+    const next = Boolean(editor.api?.dom?.isFocused?.());
+    if (next !== lastFocused) {
+      lastFocused = next;
+      fire(focusLs);
     }
   };
 
-  const syncSubscriptions = () => {
-    const needsEditor =
-      pathListeners.size > 0 ||
-      focusListeners.size > 0 ||
-      selKeyListeners.size > 0 ||
-      keyListeners.size > 0;
-    if (needsEditor && !unsubEditor) {
+  const sync = () => {
+    const needEd = Boolean(
+      pathLs.size || focusLs.size || selKeyLs.size || keyLs.size
+    );
+    if (needEd && !unsubEd) {
       lastFocused = Boolean(editor.api?.dom?.isFocused?.());
       const curSel = editor.read.selection();
-      prevSelKeys = collectSelectionAncestryKeys(editor, root, curSel);
-      prevSelectionWasWideRange = isWideRange(curSel);
-      unsubEditor = subscribeReactCommits(
+      prevSel = collectSelectionAncestryKeys(editor, root, curSel);
+      prevWide = isWide(curSel);
+      unsubEd = subscribeReactCommits(
         editor,
         'portals',
         () => true,
-        (commit) => {
+        (commit: Commit) => {
           const structural =
             commit.sessionSwapped ||
             (commit.docChanged &&
-              (commit.steps.length === 0 ||
-                commit.steps.some(isStructuralCommitStep)));
-          if (structural) fireSet(pathListeners);
-          if (focusListeners.size > 0) notifyFocusIfChanged();
+              (!commit.steps.length ||
+                commit.steps.some(
+                  (s) => !NON_STRUCTURAL_STEPS.has(s.kind ?? '')
+                )));
+          if (structural) fire(pathLs);
+          if (focusLs.size) checkFocus();
           if (
-            (selKeyListeners.size > 0 || keyListeners.size > 0) &&
-            (commit.selectionChanged ||
+            !(selKeyLs.size || keyLs.size) ||
+            !(
+              commit.selectionChanged ||
               commit.docChanged ||
-              commit.sessionSwapped)
+              commit.sessionSwapped
+            )
           ) {
-            const cur = editor.read.selection();
-            const nextWide = isWideRange(cur);
-            const nextSelKeys = collectSelectionAncestryKeys(editor, root, cur);
-            if (
-              commit.sessionSwapped ||
-              nextWide ||
-              prevSelectionWasWideRange
-            ) {
-              prevSelKeys = nextSelKeys;
-              prevSelectionWasWideRange = nextWide;
-              for (const map of [selKeyListeners, keyListeners]) {
-                for (const set of [...map.values()]) fireSet(set);
-              }
-              return;
-            }
-            if (selKeyListeners.size > 0) {
-              if (
-                commit.selectionBefore?.kind !== commit.selectionAfter?.kind
-              ) {
-                for (const k of new Set([...prevSelKeys, ...nextSelKeys])) {
-                  fireSet(selKeyListeners.get(k));
-                }
-              } else {
-                forEachDiffKey(prevSelKeys, nextSelKeys, (k) =>
-                  fireSet(selKeyListeners.get(k))
-                );
-              }
-            }
-            if (keyListeners.size > 0) {
-              const notified = new Set<NodeKey>();
-              const fireKey = (k: NodeKey) => {
-                if (!notified.has(k) && keyListeners.has(k)) {
-                  notified.add(k);
-                  fireSet(keyListeners.get(k));
-                }
-              };
-              forEachDiffKey(prevSelKeys, nextSelKeys, fireKey);
-              if (commit.docChanged && commit.changed?.nodeKeys) {
-                for (const k of commit.changed.nodeKeys()) fireKey(k);
-              }
-              if (structural) {
-                for (const k of keyListeners.keys()) fireKey(k);
-              }
-            }
-            prevSelKeys = nextSelKeys;
-            prevSelectionWasWideRange = false;
+            return;
           }
+          const cur = editor.read.selection();
+          const nextWide = isWide(cur);
+          const nextSel = collectSelectionAncestryKeys(editor, root, cur);
+          if (commit.sessionSwapped || nextWide || prevWide) {
+            prevSel = nextSel;
+            prevWide = nextWide;
+            for (const map of [selKeyLs, keyLs]) {
+              for (const set of [...map.values()]) fire(set);
+            }
+            return;
+          }
+          if (selKeyLs.size) {
+            if (commit.selectionBefore?.kind !== commit.selectionAfter?.kind) {
+              for (const k of new Set([...prevSel, ...nextSel])) {
+                fire(selKeyLs.get(k));
+              }
+            } else {
+              diffKeys(prevSel, nextSel, (k) => fire(selKeyLs.get(k)));
+            }
+          }
+          if (keyLs.size) {
+            const seen = new Set<NodeKey>();
+            const fireKey = (k: NodeKey) => {
+              if (!seen.has(k) && keyLs.has(k)) {
+                seen.add(k);
+                fire(keyLs.get(k));
+              }
+            };
+            diffKeys(prevSel, nextSel, fireKey);
+            if (commit.docChanged && commit.changed?.nodeKeys) {
+              for (const k of commit.changed.nodeKeys()) fireKey(k);
+            }
+            if (structural) for (const k of keyLs.keys()) fireKey(k);
+          }
+          prevSel = nextSel;
+          prevWide = false;
         }
       );
-    } else if (!needsEditor && unsubEditor) {
-      unsubEditor();
-      unsubEditor = null;
-      prevSelKeys.clear();
+    } else if (!needEd && unsubEd) {
+      unsubEd();
+      unsubEd = null;
+      prevSel.clear();
     }
 
-    const needsFocus = focusListeners.size > 0;
-    if (needsFocus && !unsubFocusView) {
+    if (focusLs.size && !unsubFv) {
       lastFocused = Boolean(editor.api?.dom?.isFocused?.());
-      unsubFocusView = subscribeEditorViewState(editor, notifyFocusIfChanged);
-      unsubFocusRoot = subscribeRootFocus(editor, notifyFocusIfChanged);
-    } else if (!needsFocus && unsubFocusView) {
-      unsubFocusView();
-      unsubFocusRoot?.();
-      unsubFocusView = null;
-      unsubFocusRoot = null;
+      unsubFv = subscribeEditorViewState(editor, checkFocus);
+      unsubFr = subscribeRootFocus(editor, checkFocus);
+    } else if (!focusLs.size && unsubFv) {
+      unsubFv();
+      unsubFr?.();
+      unsubFv = null;
+      unsubFr = null;
     }
   };
 
-  const subscribeSimple = (
+  const subSet = (
     set: Set<() => void>,
-    listener: () => void,
+    fn: () => void,
     onEmpty?: () => void
   ) => {
-    const unsub = subscribeSet(set, listener);
-    syncSubscriptions();
+    const u = subscribeSet(set, fn);
+    sync();
     return () => {
-      unsub();
-      if (set.size === 0) onEmpty?.();
-      syncSubscriptions();
+      u();
+      if (!set.size) onEmpty?.();
+      sync();
     };
   };
-
-  const subscribeMapKey = (
+  const subKey = (
     map: Map<NodeKey, Set<() => void>>,
-    key: NodeKey,
-    listener: () => void
+    k: NodeKey,
+    fn: () => void
   ) => {
-    let set = map.get(key);
-    if (!set) {
-      set = new Set();
-      map.set(key, set);
-    }
-    return subscribeSimple(set, listener, () => map.delete(key));
+    let set = map.get(k);
+    if (!set) map.set(k, (set = new Set()));
+    return subSet(set, fn, () => map.delete(k));
   };
 
   return {
-    subscribeFocus: (listener) => subscribeSimple(focusListeners, listener),
-    subscribeKey: (key, listener) =>
-      subscribeMapKey(keyListeners, key, listener),
-    subscribePath: (listener) => subscribeSimple(pathListeners, listener),
-    subscribeSelectionForKey: (key, listener) =>
-      subscribeMapKey(selKeyListeners, key, listener),
+    subscribeFocus: (fn) => subSet(focusLs, fn),
+    subscribeKey: (k, fn) => subKey(keyLs, k, fn),
+    subscribePath: (fn) => subSet(pathLs, fn),
+    subscribeSelectionForKey: (k, fn) => subKey(selKeyLs, k, fn),
   };
 }

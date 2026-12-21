@@ -111,7 +111,9 @@ const isReactPlugin = (node) => {
     call = call.callee.object;
   }
   return (
-    call?.type === 'CallExpression' && call.callee.name === 'toReactPlugin'
+    call?.type === 'CallExpression' &&
+    (call.callee.name === 'toReactPlugin' ||
+      call.callee.name === 'wrapReactHandle')
   );
 };
 

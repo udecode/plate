@@ -397,6 +397,30 @@ export const InkPlugin = definePlugin<
     } as unknown as BaseInkCommands;
   },
   ...inkTransfer,
+  contributions: [
+    Object.freeze({
+      point: Object.freeze({ id: 'slice.transform' }),
+      value: Object.freeze({
+        afterDuplicate: ({
+          cloned,
+          editor,
+          nodes,
+          root,
+          tx,
+        }: {
+          readonly cloned: readonly Descendant[];
+          readonly editor: Editor;
+          readonly nodes: readonly Descendant[];
+          readonly root: string | undefined;
+          readonly tx: Transaction;
+        }) => {
+          if (root) return;
+          const ink = editor.kit.pluginsByKey.get('ink');
+          if (ink) tx.plugin(ink.handle).duplicateBlocks?.(nodes, cloned);
+        },
+      }),
+    }),
+  ],
   dom: {
     element: () => ({
       foreignSurface: 'foreign-widget',

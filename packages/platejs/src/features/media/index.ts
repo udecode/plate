@@ -23,6 +23,7 @@ import {
   type Transaction,
 } from '../../core';
 import { SelectionApi } from '../../core/tree-api';
+import { getEditorViewAuthored } from '../../core/view-authored-state';
 import {
   decideInterchangeUrl,
   type InterchangeUrlRole,
@@ -35,7 +36,6 @@ import {
   isWellFormedBlobUrl,
   parseInterchangeSrcset,
 } from '../../interchange/url-policy';
-import { getEditorViewAuthored } from '../../view/editor-view';
 import { mediaFormats, mediaNode } from './mediaHtml.internal';
 import {
   extractMediaEmbedInput,

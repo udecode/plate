@@ -5,7 +5,7 @@ import {
   type Selection,
   type Transaction,
 } from '../core';
-import { getEditorViewAuthored } from '../view/editor-view';
+import { getEditorViewAuthored } from '../core/view-authored-state';
 import type { AuthoredApi } from './contracts';
 
 function inputMode(editor: Editor) {

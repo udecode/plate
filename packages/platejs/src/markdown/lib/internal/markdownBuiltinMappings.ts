@@ -1,15 +1,15 @@
 import { getEditorPluginRuntime } from '../../../core/editor-plugins';
+import { isUnsafeStyleAttr } from '../../../html/core-html';
 import {
   encodeParagraphStyle,
   decodeParagraphStyle,
   parseInlineStyleDecls,
-} from '../../../core/paragraph-style';
+} from '../../../html/paragraph-style';
+import { decideInterchangeUrl, isScriptUrl } from '../../../interchange';
 import {
   encodeReferenceComponent,
   decodeReferenceComponent,
-} from '../../../core/reference-uri';
-import { isUnsafeStyleAttr } from '../../../html/core-html';
-import { decideInterchangeUrl, isScriptUrl } from '../../../interchange';
+} from '../../../interchange/reference-uri';
 import type {
   Blockquote,
   Paragraph,

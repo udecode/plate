@@ -7,6 +7,13 @@ import type {
   TextSelection,
   Transaction,
 } from '../../core';
+import type {
+  findEnclosingBlockEl,
+  isInsideNestedEditorRoot,
+} from '../input-helpers';
+import type { readDOMSelectionRange } from '../selection-writes';
+import type { MountOptions } from '../types';
+import type { fromDOMPoint } from './points';
 import type { TransferMount } from './transfer';
 
 export interface ClipboardSlice {
@@ -19,6 +26,19 @@ export interface ClipboardSlice {
 
 export interface InputClipboardContext extends TransferMount {
   readonly ORIGIN_PASTE: string;
+  readonly blockPath: (path: Path) => Path;
+  readonly doc: Document;
+  readonly findEnclosingBlockEl: typeof findEnclosingBlockEl;
+  readonly fromDOMPoint: typeof fromDOMPoint;
+  readonly getBlock: (index: number) => Descendant | null;
+  readonly getDomSel: () => globalThis.Selection | null;
+  readonly getNodeSelectionFocus: () => unknown;
+  readonly getOnPasteResult: () => MountOptions['onPasteResult'];
+  readonly getSelectionHintIdx: () => number | undefined;
+  readonly isInsideNestedEditorRoot: typeof isInsideNestedEditorRoot;
+  readonly isSetRoot: () => boolean;
+  readonly readDOMSelectionRange: typeof readDOMSelectionRange;
+  readonly withRoot: (pt: Point) => Point;
   readonly commitInsertText: (
     text: string,
     origin: string,

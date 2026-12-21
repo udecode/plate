@@ -1,77 +1,64 @@
 import {
-  type Editor as CoreEditor,
   AuthoredPolicyPort,
+  type Editor as CoreEditor,
   isElementNode,
   isTextNode,
 } from '../../core';
-import { getEditorViewAuthored } from '../../view/authored-state';
-
-const TRAILING_CLICK_DRAG_DISTANCE = 4;
+import { getEditorViewAuthored } from '../../core/view-authored-state';
 
 export type TrailingBlockPointerDown =
   | Readonly<{ eligible: true; x: number; y: number }>
   | Readonly<{ eligible: false }>;
 
-export const isTrailingBlockPointDrag = (
-  start: Readonly<{ x: number; y: number }> | null,
-  end: Readonly<{ x: number; y: number }>
-): boolean =>
-  start !== null &&
-  Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y)) >=
-    TRAILING_CLICK_DRAG_DISTANCE;
-
 export const captureTrailingBlockPointerDown = (
-  event: Readonly<{
-    button: number;
-    clientX: number;
-    clientY: number;
-    defaultPrevented: boolean;
-    target: EventTarget | null;
-  }>,
+  ev: Pick<
+    PointerEvent,
+    'button' | 'clientX' | 'clientY' | 'defaultPrevented' | 'target'
+  >,
   surface: EventTarget
 ): TrailingBlockPointerDown =>
-  !event.defaultPrevented && event.button === 0 && event.target === surface
-    ? { eligible: true, x: event.clientX, y: event.clientY }
+  !ev.defaultPrevented && ev.button === 0 && ev.target === surface
+    ? { eligible: true, x: ev.clientX, y: ev.clientY }
     : { eligible: false };
 
 export const isEligibleTrailingBlockClick = (
-  pointerDown: TrailingBlockPointerDown | null,
-  event: Readonly<{
-    altKey: boolean;
-    button: number;
-    clientX: number;
-    clientY: number;
-    ctrlKey: boolean;
-    defaultPrevented: boolean;
-    metaKey: boolean;
-    shiftKey: boolean;
-    target: EventTarget | null;
-  }>,
+  down: TrailingBlockPointerDown | null,
+  ev: Pick<
+    MouseEvent,
+    | 'altKey'
+    | 'button'
+    | 'clientX'
+    | 'clientY'
+    | 'ctrlKey'
+    | 'defaultPrevented'
+    | 'metaKey'
+    | 'shiftKey'
+    | 'target'
+  >,
   surface: HTMLElement
 ): boolean => {
   if (
-    event.defaultPrevented ||
-    event.button !== 0 ||
-    event.shiftKey ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.altKey ||
-    event.target !== surface ||
-    pointerDown?.eligible === false ||
-    isTrailingBlockPointDrag(pointerDown?.eligible ? pointerDown : null, {
-      x: event.clientX,
-      y: event.clientY,
-    })
+    ev.defaultPrevented ||
+    ev.button !== 0 ||
+    ev.shiftKey ||
+    ev.metaKey ||
+    ev.ctrlKey ||
+    ev.altKey ||
+    ev.target !== surface ||
+    down?.eligible === false ||
+    (down?.eligible &&
+      Math.max(Math.abs(ev.clientX - down.x), Math.abs(ev.clientY - down.y)) >=
+        4)
   ) {
     return false;
   }
-  if (pointerDown === null) {
-    const domSelection = surface.ownerDocument.defaultView?.getSelection();
+  if (down === null) {
+    const sel = surface.ownerDocument.defaultView?.getSelection();
     if (
-      domSelection &&
-      !domSelection.isCollapsed &&
-      domSelection.anchorNode &&
-      surface.contains(domSelection.anchorNode)
+      sel &&
+      !sel.isCollapsed &&
+      sel.anchorNode &&
+      surface.contains(sel.anchorNode)
     ) {
       return false;
     }
@@ -80,25 +67,20 @@ export const isEligibleTrailingBlockClick = (
 };
 
 export const isTrailingBlockScrollbarClick = (
-  element: HTMLElement,
+  el: HTMLElement,
   clientX: number,
   clientY: number
 ): boolean => {
-  const box = element.getBoundingClientRect();
-  const scaleX =
-    element.offsetWidth && Math.abs(box.width - element.offsetWidth) >= 1
-      ? box.width / element.offsetWidth
-      : 1;
-  const scaleY =
-    element.offsetHeight && Math.abs(box.height - element.offsetHeight) >= 1
-      ? box.height / element.offsetHeight
-      : 1;
-  const x = (clientX - box.left) / scaleX - element.clientLeft;
-  const y = (clientY - box.top) / scaleY - element.clientTop;
+  const box = el.getBoundingClientRect();
+  const scale = (rect: number, off: number) =>
+    off && Math.abs(rect - off) >= 1 ? rect / off : 1;
+  const x =
+    (clientX - box.left) / scale(box.width, el.offsetWidth) - el.clientLeft;
+  const y =
+    (clientY - box.top) / scale(box.height, el.offsetHeight) - el.clientTop;
   return (
-    (element.scrollHeight > element.clientHeight &&
-      (x < 0 || x >= element.clientWidth)) ||
-    (element.scrollWidth > element.clientWidth && y >= element.clientHeight)
+    (el.scrollHeight > el.clientHeight && (x < 0 || x >= el.clientWidth)) ||
+    (el.scrollWidth > el.clientWidth && y >= el.clientHeight)
   );
 };
 
@@ -106,90 +88,77 @@ export const tryFocusOrAppendTrailingBlockBelow = (
   editor: CoreEditor,
   clientY: number
 ): boolean => {
-  const trailingEntry = editor.kit.pluginsByKey.get('trailingBlock');
-  if (!trailingEntry || editor.kit.pluginsByKey.has('singleBlock')) {
+  const entry = editor.kit.pluginsByKey.get('trailingBlock');
+  if (
+    !entry ||
+    editor.kit.pluginsByKey.has('singleBlock') ||
+    editor.read.view.isReadOnly() ||
+    editor.read.view.isViewing()
+  ) {
     return false;
   }
-  if (editor.read.view.isReadOnly() || editor.read.view.isViewing()) {
-    return false;
-  }
-  const authoredView = getEditorViewAuthored(editor);
-  const authoredPort = authoredView
+  const av = getEditorViewAuthored(editor);
+  const ap = av
     ? undefined
     : (editor.getPort(AuthoredPolicyPort) as
-        | {
-            readonly getMode?: () => 'editing' | 'suggesting';
-            readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
-          }
+        | { getMode?: () => string; getViewMode?: () => string }
         | undefined);
-  const authoredViewMode = authoredPort?.getViewMode?.();
-  const isAuthoredPreview = authoredView
-    ? 'preview' in authoredView && authoredView.preview !== undefined
-    : authoredViewMode === 'accepted' || authoredViewMode === 'proposed';
-  if (isAuthoredPreview) return false;
-
-  const viewRoot = editor.read.view.root();
-  const normRoot = viewRoot === 'main' ? undefined : viewRoot;
-  const totalBlocks = editor.read.blockCount(normRoot);
-  const lastIdx = totalBlocks - 1;
-  const lastBlock =
-    totalBlocks > 0 ? editor.read.blockAt(lastIdx, normRoot) : null;
-  if (totalBlocks > 0) {
-    const lastDom = lastBlock && editor.api?.dom?.resolveDOMNode?.(lastBlock);
-    if (!lastDom) return false;
-    const lastRect = lastDom.getBoundingClientRect();
-    if (lastRect.width === 0 && lastRect.height === 0) return false;
-    if (clientY <= lastRect.bottom) return false;
+  const vm = ap?.getViewMode?.();
+  if (av ? av.preview !== undefined : vm === 'accepted' || vm === 'proposed') {
+    return false;
   }
 
-  const rawType = trailingEntry.options.type;
-  const trailingType =
-    typeof rawType === 'string' && rawType.length > 0 ? rawType : 'paragraph';
+  const vr = editor.read.view.root();
+  const root = vr === 'main' ? undefined : vr;
+  const total = editor.read.blockCount(root);
+  const lastIdx = total - 1;
+  const last = total > 0 ? editor.read.blockAt(lastIdx, root) : null;
+  if (total > 0) {
+    const dom = last && editor.api?.dom?.resolveDOMNode?.(last);
+    if (!dom) return false;
+    const rect = dom.getBoundingClientRect();
+    if ((!rect.width && !rect.height) || clientY <= rect.bottom) return false;
+  }
 
-  const isTrailingEmptyPlainPara = Boolean(
-    lastBlock &&
-    isElementNode(lastBlock) &&
-    lastBlock.type === trailingType &&
-    !lastBlock.listType &&
-    !lastBlock.listStyleType &&
-    !lastBlock.indent &&
-    !lastBlock.align &&
-    !lastBlock.textAlign &&
-    !lastBlock.locked &&
-    lastBlock.children.length === 1 &&
-    isTextNode(lastBlock.children[0]) &&
-    lastBlock.children[0].text.length === 0
+  const rawType = entry.options.type;
+  const type = typeof rawType === 'string' && rawType ? rawType : 'paragraph';
+  const emptyPlain = Boolean(
+    last &&
+    isElementNode(last) &&
+    last.type === type &&
+    !last.listType &&
+    !last.listStyleType &&
+    !last.indent &&
+    !last.align &&
+    !last.textAlign &&
+    !last.locked &&
+    last.children.length === 1 &&
+    isTextNode(last.children[0]) &&
+    !last.children[0].text.length
   );
 
-  if (
-    authoredView?.intent === 'propose' ||
-    authoredPort?.getMode?.() === 'suggesting'
-  ) {
-    const end = editor.read.points.end([], normRoot);
+  if (av?.intent === 'propose' || ap?.getMode?.() === 'suggesting') {
+    const end = editor.read.points.end([], root);
     if (!end) return false;
     editor.update.selection.set(end);
     editor.api.dom.focus({ preventScroll: true });
     return true;
   }
-  const index = isTrailingEmptyPlainPara ? lastIdx : totalBlocks;
+  const index = emptyPlain ? lastIdx : total;
   editor.tx(
     (tx) => {
-      if (!isTrailingEmptyPlainPara) {
-        tx.insertNodes(
-          [],
-          index,
-          [{ children: [{ text: '' }], type: trailingType }],
-          normRoot
-        );
+      if (!emptyPlain) {
+        tx.insertNodes([], index, [{ children: [{ text: '' }], type }], root);
       }
+      const pt = { offset: 0, path: [index, 0] };
       tx.setSelection({
-        anchor: { offset: 0, path: [index, 0] },
-        focus: { offset: 0, path: [index, 0] },
+        anchor: pt,
+        focus: pt,
         kind: 'text',
-        ...(normRoot !== undefined ? { root: normRoot } : {}),
+        ...(root !== undefined && { root }),
       });
     },
-    isTrailingEmptyPlainPara
+    emptyPlain
       ? { origin: 'dom:selection', save: false }
       : { merge: false, origin: 'dom:padding-click' }
   );

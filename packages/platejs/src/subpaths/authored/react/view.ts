@@ -7,12 +7,13 @@ import {
   type Selection,
   type Point,
 } from '../../../core';
-import { withViewCaretActor, aliasViewCaret } from '../../../core/view-carets';
 import {
   createCoreEditorView,
   getEditorViewAuthored,
   aliasEditorViewAuthored,
-} from '../../../view/editor-view';
+} from '../../../core/scope';
+import { registerViewFactory } from '../../../core/service-registry';
+import { withViewCaretActor, aliasViewCaret } from '../../../core/view-carets';
 import { installAnchorCommitTracking } from '../../anchors/react/tracking';
 import type { Editor, EditorViewOptions } from '../../react/types';
 
@@ -76,6 +77,7 @@ export function createEditorView(
   readonly editor: Editor;
   readonly options: EditorViewOptions;
 } {
+  registerViewFactory(createEditorView as any, 3);
   const opts: EditorViewOptions = options ?? {};
   const authoredOpts = opts.authored as
     | {

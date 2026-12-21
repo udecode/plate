@@ -197,15 +197,17 @@ export function createDOMObserver(): DOMObserver {
       }
     },
     isSpuriousFocusReset: (next) =>
-      !!host &&
-      !!next &&
-      !!sel.anchorNode &&
-      Date.now() - focusMarkedAt <= 200 &&
-      next.anchor[0] === next.focus[0] &&
-      !next.anchor[1] &&
-      !next.focus[1] &&
-      (next.anchor[0] === host || next.anchor[0] === host.firstChild) &&
-      !same(next),
+      Boolean(
+        host &&
+        next &&
+        sel.anchorNode &&
+        Date.now() - focusMarkedAt <= 200 &&
+        next.anchor[0] === next.focus[0] &&
+        !next.anchor[1] &&
+        !next.focus[1] &&
+        (next.anchor[0] === host || next.anchor[0] === host.firstChild) &&
+        !same(next)
+      ),
     noteFocus() {
       focusMarkedAt = Date.now();
     },
@@ -217,8 +219,8 @@ export function createDOMObserver(): DOMObserver {
     },
     sample,
     writeSelection(aN, aO, fN, fO, options) {
+      if (!host) return false;
       const target = host;
-      if (!target) return false;
       const win = target.ownerDocument.defaultView;
       const prevTop = target.scrollTop;
       const prevY = win?.scrollY;

@@ -16,12 +16,14 @@ import {
   type TextNode,
 } from '../core';
 import { recordProjectedNodeOrigin } from '../core/clone';
-import { StandardSurfacesPlugin } from '../core/standard-surfaces';
-import { isTrustedRemoteActive } from '../core/trusted-remote';
 import {
+  createCoreViewFromOptions,
   wrapProjectedTransaction,
   projectSelectionForLens,
-} from '../view/editor-view';
+} from '../core/scope';
+import { registerViewFactory } from '../core/service-registry';
+import { StandardSurfacesPlugin } from '../core/standard-surfaces';
+import { isTrustedRemoteActive } from '../core/trusted-remote';
 import {
   createRegexMaskFn,
   maskInlineLeavesInNodes,
@@ -644,6 +646,31 @@ function projectMetaWithDef(
   return cur;
 }
 
+function createLensCoreView(
+  editor: any,
+  options: Record<string, unknown> = {}
+) {
+  const rawLens = options.lens;
+  if (
+    rawLens &&
+    rawLens !== 'allow-all' &&
+    typeof rawLens === 'object' &&
+    typeof (rawLens as { readonly projectValue?: unknown }).projectValue !==
+      'function'
+  ) {
+    const built = defineLens(rawLens as LensDefinition<any>);
+    return createCoreViewFromOptions(editor, {
+      ...options,
+      lens: {
+        ...built,
+        createLensError: (msg: string, code?: string) =>
+          new EditorLensError(msg, code),
+      },
+    });
+  }
+  return createCoreViewFromOptions(editor, options);
+}
+
 /**
  * Defines a read-projection and write-confinement lens for @plate-business
  * redaction, sensitivity labels, and multi-tab policy enforcement.
@@ -651,6 +678,7 @@ function projectMetaWithDef(
 export function defineLens<TPrepared = undefined>(
   definition: LensDefinition<TPrepared>
 ): EditorLens {
+  registerViewFactory(createLensCoreView, 1);
   return createLens(definition);
 }
 

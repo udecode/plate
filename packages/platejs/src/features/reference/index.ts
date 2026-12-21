@@ -13,7 +13,7 @@ import {
 import {
   encodeReferenceComponent,
   decodeReferenceComponent,
-} from '../../core/reference-uri';
+} from '../../interchange/reference-uri';
 
 const MAIN_ROOT_KEY = 'main';
 const REFERENCE_URL_PREFIX = 'ref:';

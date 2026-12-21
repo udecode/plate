@@ -24,6 +24,10 @@ import {
   runWithInternalReadOnlyBypass,
 } from '../../core/commit-pipeline';
 import { inputStages } from '../../core/input-stages';
+import {
+  getEditorViewAuthored,
+  type ViewAuthoredState,
+} from '../../core/scope';
 import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import type { FeatureStage } from '../../dom/input/features';
 import {
@@ -32,10 +36,6 @@ import {
   hasDangerousUrlScheme,
   isWellFormedBlobUrl,
 } from '../../interchange/url-policy';
-import {
-  getEditorViewAuthored,
-  type ViewAuthoredState,
-} from '../../view/editor-view';
 import { handleDroppedFilesUpload } from './input';
 import { validateUploadFiles } from './uploadAdmission.internal';
 import {

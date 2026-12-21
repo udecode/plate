@@ -15,7 +15,7 @@ import {
 import { ATTR_NODE, ATTR_NODE_KEY } from './dom-tree';
 import type { DOMSpec } from './types';
 
-export const nativeMarks = [
+export const nativeMarks: ReadonlyArray<[string, string]> = [
   ['code', 'code'],
   ['bold', 'strong'],
   ['italic', 'em'],
@@ -24,7 +24,7 @@ export const nativeMarks = [
   ['superscript', 'sup'],
   ['subscript', 'sub'],
   ['highlight', 'mark'],
-] as const;
+];
 
 export const canRenderPlainText = (spec?: DOMSpec, kit?: CompiledKit) =>
   !spec?.leaf &&
@@ -190,19 +190,19 @@ export function createLeafDomNode(
           authored[key] = v;
           return true;
         }
-        if (/^data-(comment|authored|suggestion)(-|$)/i.test(key)) {
-          if (ids.size && /^data-comment(-|$)/i.test(key)) {
-            if (!/^data-comment-ids?$/i.test(key)) return true;
-            v = v
-              .split(/\s+/)
-              .filter((id) => id && !ids.has(id))
-              .join(' ');
-            if (!v) return true;
-          }
-          semantic[key] = v;
-          return true;
+        if (!/^data-(comment|authored|suggestion)(-|$)/i.test(key)) {
+          return false;
         }
-        return false;
+        if (ids.size && /^data-comment(-|$)/i.test(key)) {
+          if (!/^data-comment-ids?$/i.test(key)) return true;
+          v = v
+            .split(/\s+/)
+            .filter((id) => id && !ids.has(id))
+            .join(' ');
+          if (!v) return true;
+        }
+        semantic[key] = v;
+        return true;
       }
     );
     Object.assign(attrs, injected.attrs);
@@ -227,7 +227,7 @@ export function createLeafDomNode(
   if (!hostAuthored) Object.assign(semantic, authored);
   applyAttrs(host, textHost ?? {}, hostAuthored ? authored : undefined);
   const hasProps =
-    mergedClass.length > 0 ||
+    Boolean(mergedClass) ||
     [attrs, style, semantic, authored].some((o) =>
       Object.values(o).some((v) => v !== undefined)
     );
@@ -236,9 +236,7 @@ export function createLeafDomNode(
     !placement &&
     !hasProps &&
     !tags.length &&
-    !textHost?.attrs &&
-    !textHost?.className &&
-    !textHost?.style
+    !(textHost?.attrs || textHost?.className || textHost?.style)
   ) {
     if (isString) setString(host);
     if (custom) host.setAttribute('data-editor-leaf', 'true');

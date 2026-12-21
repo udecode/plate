@@ -8,7 +8,7 @@ import {
   SelectionApi,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { getEditorViewAuthored } from '../../view/editor-view';
+import { getEditorViewAuthored } from '../../core/view-authored-state';
 import type { AuthoredApi } from '../contracts';
 import {
   readPreAuthoredView,

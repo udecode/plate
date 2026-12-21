@@ -8,8 +8,8 @@ import {
   TextApi,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { createCoreEditorView } from '../../core/scope';
 import { type EditorLens, EditorLensError } from '../../lens';
-import { createCoreEditorView } from '../../view/editor-view';
 
 const AI_PLUGINS = Object.freeze({
   audio: 'audio',

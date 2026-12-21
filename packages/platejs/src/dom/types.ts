@@ -271,6 +271,15 @@ export interface MountedBlockSlotView {
     scrollTop: number;
     viewportHeight: number;
   };
+  readonly navigateVertical?: (
+    editor: Editor,
+    el: HTMLElement,
+    p: Point,
+    forward: boolean,
+    root: string | undefined,
+    hitPoint: (x: number, y: number) => Point | null
+  ) => Point | null;
+  readonly revealBlock?: (index: number) => boolean;
   readonly scrollTo?: (scrollTop: number) => void;
   readonly setBlockAccess?: (
     getBlock: (index: number) => Descendant | null,
@@ -311,14 +320,52 @@ export interface MountInspection {
 
 /** Configuration options for mounting an editor instance into a DOM container. */
 export interface MountOptions {
-  readonly nestedRoots?: typeof import('./roots/coordinator').attachCrossRootController;
+  readonly nestedRoots?: (opts: {
+    readonly editor: Editor;
+    readonly hadOwnFocus?: () => boolean;
+    readonly handle: MountedEditorHandle;
+    readonly isReadOnly: () => boolean;
+    readonly isTargetWithinThisEditable: (t: EventTarget | null) => boolean;
+    readonly nested?: boolean;
+    readonly pointerDownInEditableRef?: { current: boolean };
+    readonly port: import('../core').DOMHostPortApi;
+    readonly root?: string;
+    readonly setSuppressProjectedSelChange?: (next: boolean) => void;
+  }) => () => void;
   readonly stages?: ReadonlyArray<import('./stages').InputStage>;
-  readonly toroidal?: typeof import('./toroidal').createToroidalSlotView;
+  readonly toroidal?: (
+    editable: HTMLElement,
+    domSpec?: DOMSpec,
+    widgetHooks?: WidgetHoleHooks,
+    options?: {
+      readonly editor?: Editor;
+      readonly estimatedBlockSize?: number;
+      readonly isReadOnly?: () => boolean;
+      readonly kit?: () => import('../core').CompiledKit;
+      readonly overscan?: number;
+      readonly schema?: import('../core').CompiledSchema;
+      readonly viewportHeightPx?: number;
+    }
+  ) => MountedBlockSlotView;
   readonly highlights?: typeof import('./highlights').createHighlightDecorationDriver;
   readonly peerViews?: ReturnType<
     typeof import('./options').peerViews
   >['peerViews'];
-  readonly dragRuntime?: typeof import('./drag-runtime').attachDragRuntime;
+  readonly dragRuntime?: (
+    editable: HTMLElement,
+    editor: Editor,
+    options: {
+      readonly getBlockElement?: (index: number) => HTMLElement | null;
+      readonly isReadOnly: () => boolean;
+      readonly root?: string;
+      readonly scrollContainer?: HTMLElement | null;
+      readonly syncSelectionToDOM: (
+        track?: DOMSyncTrack,
+        forceResetRanges?: boolean
+      ) => void;
+      readonly view?: import('./drag-registry').MountedViewEntry;
+    }
+  ) => import('./drag-registry').DragRuntimeHandle;
   readonly adopt?: boolean;
   readonly runtimeDecoratorOps?: {
     readonly createNodeSync: typeof import('./mount-decorators').createRuntimeNodeDecoratorSync;

@@ -33,44 +33,58 @@ export type CodeLineContext = {
 export type CodePointerContext = Pick<
   InputPointerDragContext,
   | 'commitCollapsedSelection'
-  | 'doc'
   | 'editable'
   | 'editor'
-  | 'findEnclosingBlockEl'
   | 'foreignSurfaces'
-  | 'getBlock'
-  | 'getDomSel'
-  | 'getSelectionHintIdx'
+  | 'getActiveSelection'
   | 'inEditable'
-  | 'isInsideNestedEditorRoot'
-  | 'readDOMSelectionRange'
+  | 'root'
   | 'slotView'
   | 'syncSelectionToDOM'
 > & {
+  readonly findEnclosingBlockEl?: (
+    editable: HTMLElement,
+    node: Node,
+    hintIdx?: number
+  ) => (HTMLElement & { __edBlockIdx?: number }) | null;
+  readonly getSelectionForEditable?: (
+    editable: HTMLElement
+  ) => globalThis.Selection | null;
   readonly isCodeBlockType?: InputPointerDragContext['isCodeBlockType'];
+  readonly isInsideNestedEditorRoot?: (
+    editable: HTMLElement,
+    target: EventTarget | null
+  ) => unknown;
   readonly ps?: InputPointerDragContext['ps'];
-  readonly toDOMPoint: typeof toDOMPoint;
+  readonly readDOMSelectionRange?: (
+    domSel: globalThis.Selection
+  ) => globalThis.Range | null;
+  readonly toDOMPoint?: typeof toDOMPoint;
 };
 
 export type FileDropContext = Pick<
   RichDragDropCtx,
-  | 'doc'
-  | 'editable'
-  | 'editor'
-  | 'getBlock'
-  | 'getSelectionHintIdx'
-  | 'getUploadSubmitFn'
-  | 'inEditable'
-  | 'root'
-  | 'findEnclosingBlockEl'
->;
+  'editable' | 'editor' | 'getActiveSelection' | 'inEditable' | 'root'
+> & {
+  readonly findEnclosingBlockEl?: (
+    editable: HTMLElement,
+    node: Node,
+    hintIdx?: number
+  ) => (HTMLElement & { __edBlockIdx?: number }) | null;
+  readonly getUploadSubmitFn?: (
+    editor: Editor
+  ) =>
+    | ((
+        files: FileList | readonly File[],
+        opts?: Record<string, unknown>
+      ) => unknown)
+    | null
+    | undefined;
+};
 
 export interface ObjectArrowContext {
-  readonly doc: Document;
   readonly editable: HTMLElement;
   readonly editor: Editor;
-  readonly getBlock: (index: number) => Descendant | null;
-  readonly isSetRoot: () => boolean;
   readonly readNode: (path: Path) => Descendant | null | undefined;
   readonly root?: string;
   readonly slotView: MountedBlockSlotView;

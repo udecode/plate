@@ -31,18 +31,34 @@ import type {
   TextNode,
 } from './types';
 
+export type { Editor } from './editor';
 export type { Transaction } from './tx';
 export { type Transaction as EditorCanTransaction } from './tx';
 
+type Rec = Record<string, unknown>;
+type ExtraRec = { readonly [key: string]: unknown };
+type AnyFn = (...args: any[]) => any;
+type NodeListLike<T> = Iterable<T> & {
+  readonly length: number;
+  readonly [index: number]: T;
+};
+type RangePair = { readonly anchor: Point; readonly focus: Point };
+type NodeMode = 'all' | 'highest' | 'lowest';
+type BaseNodeQuery<TNode = any> = ExtraRec & {
+  readonly at?: any;
+  readonly match?: (node: TNode, path: Path) => boolean;
+  readonly mode?: NodeMode;
+  readonly root?: string;
+};
+
 /** Traversal options for querying nodes through the editor read helper. */
-export interface ReadNodesOptions {
+export interface ReadNodesOptions extends ExtraRec {
   readonly at?: Path | Selection | null;
   readonly match?: (node: Descendant, path: Path) => boolean;
-  readonly mode?: 'all' | 'highest' | 'lowest';
+  readonly mode?: NodeMode;
   readonly reverse?: boolean;
   readonly root?: string;
   readonly voids?: boolean;
-  readonly [key: string]: unknown;
 }
 
 type ResolveHandle<T> = T extends { readonly handle: infer H }
@@ -55,44 +71,26 @@ type ExtractPluginNode<T> =
   ResolveHandle<T> extends { readonly __nodeType?: infer N }
     ? N extends Descendant
       ? N
-      : Descendant & Record<string, unknown>
-    : Descendant & Record<string, unknown>;
+      : Descendant & Rec
+    : Descendant & Rec;
+
+type GetAtArg = Path | Selection | NodeKey | Descendant | string | undefined;
 
 /** Read-only node traversal and ancestor lookup helpers on an editor. */
 export interface ReadNodesHelper {
   (options?: ReadNodesOptions): IterableIterator<readonly [Descendant, Path]>;
   readonly above: {
-    <P extends { readonly key: string }>(options: {
-      readonly at?: any;
-      readonly match?: (node: any, path: Path) => boolean;
-      readonly mode?: 'all' | 'highest' | 'lowest';
-      readonly root?: string;
-      readonly type: P;
-      readonly [key: string]: unknown;
-    }):
-      | readonly [ExtractPluginNode<P> & Record<string, unknown>, Path]
-      | undefined;
-    (options?: {
-      readonly at?: any;
-      readonly match?: (node: any, path: Path) => boolean;
-      readonly mode?: 'all' | 'highest' | 'lowest';
-      readonly root?: string;
-      readonly [key: string]: unknown;
-    }): readonly [ElementNode & Record<string, unknown>, Path] | undefined;
+    <P extends { readonly key: string }>(
+      options: BaseNodeQuery & { readonly type: P }
+    ): readonly [ExtractPluginNode<P> & Rec, Path] | undefined;
+    (options?: BaseNodeQuery): readonly [ElementNode & Rec, Path] | undefined;
   };
-  readonly block: (options?: {
-    readonly at?: any;
-    readonly match?: (node: ElementNode, path: Path) => boolean;
-    readonly mode?: 'all' | 'highest' | 'lowest';
-    readonly root?: string;
-  }) => readonly [ElementNode, Path] | undefined;
-  readonly blocks: (options?: {
-    readonly at?: any;
-    readonly match?: (node: ElementNode, path: Path) => boolean;
-    readonly mode?: 'all' | 'highest' | 'lowest';
-    readonly root?: string;
-    readonly [key: string]: unknown;
-  }) => Array<readonly [ElementNode, Path]>;
+  readonly block: (
+    options?: Omit<BaseNodeQuery<ElementNode>, never>
+  ) => readonly [ElementNode, Path] | undefined;
+  readonly blocks: (
+    options?: BaseNodeQuery<ElementNode>
+  ) => Array<readonly [ElementNode, Path]>;
   readonly byId: (
     id: string | undefined,
     root?: string
@@ -114,57 +112,48 @@ export interface ReadNodesHelper {
     root?: string
   ) => readonly Descendant[];
   readonly elementReadOnly: (at?: any) => boolean;
+  readonly entries: {
+    <T extends Descendant>(
+      options: BaseNodeQuery<Descendant> & {
+        readonly match: (node: Descendant, path: Path) => node is T;
+        readonly reverse?: boolean;
+      }
+    ): IterableIterator<readonly [T, Path]>;
+    <P extends { readonly key: string }>(
+      options: BaseNodeQuery<Descendant> & {
+        readonly reverse?: boolean;
+        readonly type: P;
+      }
+    ): IterableIterator<readonly [ExtractPluginNode<P> & Rec, Path]>;
+    (options?: ReadNodesOptions): IterableIterator<readonly [any, Path]>;
+  };
   readonly find: (
     options?: ReadNodesOptions
   ) => readonly [Descendant, Path] | undefined;
-  readonly entries: {
-    <T extends Descendant>(options: {
-      readonly at?: any;
-      readonly match: (node: Descendant, path: Path) => node is T;
-      readonly mode?: 'all' | 'highest' | 'lowest';
-      readonly reverse?: boolean;
-      readonly root?: string;
-      readonly [key: string]: unknown;
-    }): IterableIterator<readonly [T, Path]>;
-    <P extends { readonly key: string }>(options: {
-      readonly at?: any;
-      readonly match?: (node: Descendant, path: Path) => boolean;
-      readonly mode?: 'all' | 'highest' | 'lowest';
-      readonly reverse?: boolean;
-      readonly root?: string;
-      readonly type: P;
-      readonly [key: string]: unknown;
-    }): IterableIterator<
-      readonly [ExtractPluginNode<P> & Record<string, unknown>, Path]
-    >;
-    (options?: ReadNodesOptions): IterableIterator<readonly [any, Path]>;
-  };
   readonly first: (
     at?: Path | Selection
   ) => readonly [Descendant, Path] | undefined;
   readonly fragment: (at?: Path | Selection) => readonly Descendant[];
   readonly get: {
     <T extends Descendant>(
-      at: Path | Point | Selection | NodeKey | Descendant | string | undefined,
+      at: GetAtArg | Point,
       opts: {
         readonly match: (node: Descendant, path: Path) => node is T;
         readonly root?: string;
       }
     ): readonly [T, Path] | undefined;
     <P extends { readonly key: string }>(
-      at: Path | Selection | NodeKey | Descendant | string | undefined,
-      opts: { readonly type: P; readonly [key: string]: unknown }
-    ):
-      | readonly [ExtractPluginNode<P> & Record<string, unknown>, Path]
-      | undefined;
+      at: GetAtArg,
+      opts: ExtraRec & { readonly type: P }
+    ): readonly [ExtractPluginNode<P> & Rec, Path] | undefined;
     <T extends ElementNode>(
       at: T,
-      opts?: string | Record<string, unknown>
-    ): readonly [T & Record<string, unknown>, Path] | undefined;
+      opts?: string | Rec
+    ): readonly [T & Rec, Path] | undefined;
     (
-      at?: Path | Point | Selection | NodeKey | Descendant | string,
-      opts?: string | Record<string, unknown>
-    ): readonly [Descendant & Record<string, unknown>, Path] | undefined;
+      at?: GetAtArg | Point,
+      opts?: string | Rec
+    ): readonly [Descendant & Rec, Path] | undefined;
   };
   readonly isContent: (node: Descendant) => boolean;
   readonly isEmpty: (at?: Descendant | Path | Selection) => boolean;
@@ -175,11 +164,9 @@ export interface ReadNodesHelper {
   ) => readonly [Descendant, Path] | undefined;
   readonly leaf: (at?: Path | Selection) => TextNode | null;
   readonly levels: (
-    options?: Record<string, unknown>
+    opts?: Rec
   ) => IterableIterator<readonly [Descendant, Path]>;
-  readonly next: (
-    options?: Record<string, unknown>
-  ) => readonly [Descendant, Path] | undefined;
+  readonly next: (opts?: Rec) => readonly [Descendant, Path] | undefined;
   readonly parent: (
     at: Path | Descendant | NodeKey,
     root?: string
@@ -188,16 +175,8 @@ export interface ReadNodesHelper {
     at: Path | Descendant | NodeKey | string,
     root?: string
   ) => Path | null;
-  readonly previous: (
-    options?: Record<string, unknown>
-  ) => readonly [Descendant, Path] | undefined;
-  readonly some: (options?: {
-    readonly at?: any;
-    readonly match?: (node: Descendant, path: Path) => boolean;
-    readonly mode?: 'all' | 'highest' | 'lowest';
-    readonly root?: string;
-    readonly [key: string]: unknown;
-  }) => boolean;
+  readonly previous: (opts?: Rec) => readonly [Descendant, Path] | undefined;
+  readonly some: (options?: BaseNodeQuery<Descendant>) => boolean;
   readonly string: (at?: Path | Selection, root?: string) => string;
   readonly toArray: (
     options?: ReadNodesOptions
@@ -217,24 +196,16 @@ export interface ReadSelectionHelper {
   readonly focus?: Point;
   readonly contains: (...args: any[]) => boolean;
   readonly grid: (...args: any[]) => any;
+  readonly intersects: (...args: any[]) => boolean;
   readonly isAcrossBlocks: () => boolean;
   readonly isAtBlockEnd: () => boolean;
   readonly isCollapsed: () => boolean;
   readonly isExpanded: () => boolean;
   readonly isValid: (selection?: any) => boolean;
-  readonly intersects: (...args: any[]) => boolean;
   readonly nodeMode: () => string | boolean | null;
-  readonly nodes: (
-    opts?: Record<string, unknown>
-  ) => Array<readonly [Descendant, Path]>;
-  readonly range: () => {
-    readonly anchor: Point;
-    readonly focus: Point;
-  } | null;
-  readonly ranges: () => ReadonlyArray<{
-    readonly anchor: Point;
-    readonly focus: Point;
-  }>;
+  readonly nodes: (opts?: Rec) => Array<readonly [Descendant, Path]>;
+  readonly range: () => RangePair | null;
+  readonly ranges: () => readonly RangePair[];
   readonly value: () => Selection | null;
 }
 
@@ -252,11 +223,7 @@ export type EditorUpdateResult<T> =
       readonly status: 'refused';
       readonly value?: T;
     }
-  | {
-      readonly commit?: null;
-      readonly status: 'unchanged';
-      readonly value: T;
-    };
+  | { readonly commit?: null; readonly status: 'unchanged'; readonly value: T };
 
 type SyncUpdateNamespace = ((...args: any[]) => Commit | boolean | null) &
   Readonly<Record<string, (...args: any[]) => Commit | boolean | null>>;
@@ -289,10 +256,9 @@ export interface EditorUpdateHelper {
   readonly history: any;
   readonly marks: SyncUpdateNamespace;
   readonly nodes: SyncUpdateNamespace;
-  readonly plugins: {
+  readonly plugins: ExtraRec & {
     readonly install: (...plugins: any[]) => any;
     readonly reconfigure: (slotOrPlugin: any, next?: any) => any;
-    readonly [key: string]: unknown;
   };
   readonly result: {
     <T>(fn: (tx: Transaction) => T): EditorUpdateResult<T>;
@@ -323,13 +289,16 @@ export interface EditorRead {
   <T>(fn: (state: EditorRead) => T): T;
   /** Run a synchronous draft against this view and discard all of its writes. */
   readonly transaction: <T>(fn: (tx: Transaction) => T) => T;
+  readonly authored?: any;
   readonly blockAt: (index: number, root?: string) => Descendant | null;
   readonly blockCount: (root?: string) => number;
+  readonly board?: any;
   readonly children: (
     root?: string
   ) => ReadonlyArray<ElementNode & { readonly children: readonly any[] }>;
   readonly chunks: (root?: string) => ChunkedList<Descendant> | null;
   readonly docVersion: () => number;
+  readonly footnote?: any;
   readonly fragment: (options?: any) => readonly Descendant[];
   readonly getField: <T = any>(field: { readonly initial: () => T }) => T;
   readonly history: (() => HistoryReadSnapshot) & {
@@ -339,9 +308,6 @@ export interface EditorRead {
     readonly hasUndo: () => boolean;
     readonly pending: () => 'redo' | 'undo' | null;
   };
-  readonly authored?: any;
-  readonly board?: any;
-  readonly footnote?: any;
   readonly index: <T>(
     index: { readonly compute?: (ctx: any, arg?: any) => T },
     arg?: any
@@ -351,8 +317,8 @@ export interface EditorRead {
     root?: string
   ) => NodeKey | null;
   readonly lastCommit: () => Commit | null;
-  readonly marks: () => Readonly<Record<string, unknown>> | null;
-  readonly meta: () => Readonly<Record<string, unknown>>;
+  readonly marks: () => Readonly<Rec> | null;
+  readonly meta: () => Readonly<Rec>;
   readonly node: (at: Path, root?: string) => Descendant | null;
   readonly nodes: ReadNodesHelper;
   readonly persisted: (options?: { readonly selection?: boolean }) => {
@@ -369,7 +335,7 @@ export interface EditorRead {
   readonly readOnly: () => boolean;
   readonly record: (collection: string, id: string) => unknown;
   readonly records: (() => Readonly<
-    Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
+    Record<string, Readonly<Record<string, Readonly<Rec>>>>
   >) & {
     readonly entries: (
       collection: any
@@ -379,11 +345,9 @@ export interface EditorRead {
   };
   readonly revision: () => number;
   readonly root: (name: string) => readonly Descendant[];
-  readonly roots: () => ReadonlyArray<{
-    readonly owners: readonly any[];
-    readonly root: string;
-    readonly [key: string]: unknown;
-  }>;
+  readonly roots: () => ReadonlyArray<
+    ExtraRec & { readonly owners: readonly any[]; readonly root: string }
+  >;
   readonly schema: CompiledSchema;
   readonly selection: ReadSelectionHelper;
   readonly selectionVersion: () => number;
@@ -400,31 +364,24 @@ export interface EditorRead {
     ) => readonly Descendant[];
   };
   readonly text: any;
-  readonly transfer: {
-    readonly check: (...args: any[]) => {
-      readonly admitted: boolean;
-      readonly [key: string]: unknown;
-    };
-    readonly nodes: (options?: Record<string, unknown>) => readonly NodeKey[];
-    readonly [key: string]: unknown;
+  readonly transfer: ExtraRec & {
+    readonly check: (
+      ...args: any[]
+    ) => ExtraRec & { readonly admitted: boolean };
+    readonly nodes: (options?: Rec) => readonly NodeKey[];
   };
   readonly unique: {
     readonly holder: (
       property: string,
       value: unknown,
       opts?: { readonly root?: string }
-    ) => Readonly<{
-      key: NodeKey;
-      path: Path;
-      root: string;
-    }> | null;
+    ) => Readonly<{ key: NodeKey; path: Path; root: string }> | null;
   };
-  readonly value: () => {
+  readonly value: () => ExtraRec & {
     readonly children: readonly ElementNode[];
     readonly meta?: DocumentValue['meta'];
     readonly records?: DocumentValue['records'];
     readonly roots?: DocumentValue['roots'];
-    readonly [key: string]: unknown;
   };
   readonly version: () => number;
   readonly view: EditorReadView;
@@ -444,7 +401,7 @@ export interface DOMRectLike {
 }
 
 /** Minimal structural representation of a browser `Range`. */
-export interface DOMRangeLike {
+export interface DOMRangeLike extends ExtraRec {
   readonly END_TO_END: number;
   readonly END_TO_START: number;
   readonly START_TO_END: number;
@@ -478,16 +435,12 @@ export interface DOMRangeLike {
   readonly startContainer: any;
   readonly startOffset: number;
   readonly surroundContents: (newParent: any) => void;
-  readonly [key: string]: unknown;
 }
 
 /** Minimal structural representation of a browser `Element`. */
-export interface DOMElementLike {
-  readonly before: (...args: any[]) => void;
-  readonly children: Iterable<DOMElementLike> & {
-    readonly length: number;
-    readonly [index: number]: DOMElementLike;
-  };
+export interface DOMElementLike extends ExtraRec {
+  readonly before: AnyFn;
+  readonly children: NodeListLike<DOMElementLike>;
   readonly closest: <T = DOMElementLike>(selector: string) => T | null;
   readonly dataset?: Record<string, string | undefined>;
   readonly elements?: Iterable<any>;
@@ -500,10 +453,9 @@ export interface DOMElementLike {
   readonly querySelector: <T = DOMElementLike>(selector: string) => T | null;
   readonly querySelectorAll: <T = DOMElementLike>(
     selector: string
-  ) => Iterable<T> & { readonly length: number; readonly [index: number]: T };
+  ) => NodeListLike<T>;
   readonly remove: () => void;
   readonly scrollIntoView?: (arg?: any) => void;
-  readonly [key: string]: unknown;
 }
 
 /** Host DOM type registry augmented by browser/React entrypoints (DOM-free in core). */
@@ -519,53 +471,54 @@ export type ResolvedDOMElement = EditorDomTypeRegistry extends {
   : DOMElementLike;
 
 /** Resolved DOM range type from the ambient editor DOM type registry. */
-export type ResolvedDOMRange = EditorDomTypeRegistry extends {
-  range: infer R;
-}
+export type ResolvedDOMRange = EditorDomTypeRegistry extends { range: infer R }
   ? R
   : DOMRangeLike;
 
-/** Extracts the typed API surface exposed by a plugin handle. */
-export type ExtractPluginApi<THandle> =
+type PluginAccessOf<THandle> =
   ResolveHandle<THandle> extends {
-    readonly of: (editor: any) => PluginHandleAccess<any, any, infer TApi, any>;
+    readonly of: (
+      editor: any
+    ) => infer A extends PluginHandleAccess<any, any, any, any>;
   }
-    ? [TApi[keyof TApi]] extends [never]
+    ? A
+    : never;
+
+type ExtractMember<
+  THandle,
+  K extends keyof PluginHandleAccess<any, any, any, any>,
+  TFallback = Rec,
+> = [PluginAccessOf<THandle>] extends [never]
+  ? any
+  : PluginAccessOf<THandle>[K] extends infer V
+    ? [V[keyof V]] extends [never]
       ? any
-      : TApi & { readonly [method: string]: (...args: any[]) => any }
+      : V & TFallback
     : any;
+
+/** Extracts the typed API surface exposed by a plugin handle. */
+export type ExtractPluginApi<THandle> = ExtractMember<
+  THandle,
+  'api',
+  Readonly<Record<string, AnyFn>>
+>;
 
 /** Extracts the typed commands map exposed by a plugin handle. */
-export type ExtractPluginCommands<THandle> =
-  ResolveHandle<THandle> extends {
-    readonly of: (
-      editor: any
-    ) => PluginHandleAccess<any, infer TCommands, any, any>;
-  }
-    ? [TCommands[keyof TCommands]] extends [never]
-      ? any
-      : TCommands & { readonly [command: string]: (...args: any[]) => any }
-    : any;
+export type ExtractPluginCommands<THandle> = ExtractMember<
+  THandle,
+  'do',
+  Readonly<Record<string, AnyFn>>
+>;
 
 /** Extracts the typed options record declared by a plugin handle. */
-export type ExtractPluginOptions<THandle> =
-  ResolveHandle<THandle> extends {
-    readonly of: (
-      editor: any
-    ) => PluginHandleAccess<infer TOptions, any, any, any>;
-  }
-    ? [TOptions[keyof TOptions]] extends [never]
-      ? any
-      : TOptions & Record<string, unknown>
-    : any;
+export type ExtractPluginOptions<THandle> = ExtractMember<THandle, 'options'>;
 
 /** Extracts the typed state record declared by a plugin handle. */
-export type ExtractPluginState<THandle> =
-  ResolveHandle<THandle> extends {
-    readonly of: (
-      editor: any
-    ) => PluginHandleAccess<any, any, any, infer TState>;
-  }
+export type ExtractPluginState<THandle> = [PluginAccessOf<THandle>] extends [
+  never,
+]
+  ? any
+  : PluginAccessOf<THandle>['state'] extends StateStore<infer TState>
     ? [TState[keyof TState]] extends [never]
       ? any
       : string extends keyof TState
@@ -573,22 +526,21 @@ export type ExtractPluginState<THandle> =
         : TState
     : any;
 
-interface PluginStoreView<TState> {
+interface PluginStoreView<TState> extends ExtraRec {
   readonly get: {
     (): TState;
     <K extends keyof TState & string>(key: K): TState[K];
     (key: string, ...args: any[]): any;
   };
   readonly set: {
-    (updater: (current: TState & Record<string, unknown>) => any): void;
+    (updater: (current: TState & Rec) => any): void;
     (key: string, value: any): void;
-    (patch: Partial<TState> | Record<string, unknown>): void;
+    (patch: Partial<TState> | Rec): void;
   };
   readonly snapshot: () => TState;
   readonly subscribe: (
     listener: (state: TState, previous: TState) => void
   ) => () => void;
-  readonly [key: string]: unknown;
 }
 
 /** Runtime accessor for a plugin's options, state, commands, and API on an editor. */
@@ -599,35 +551,31 @@ export interface PluginInstanceAccess<
   } = { readonly key: string },
 > {
   readonly api: ExtractPluginApi<THandle>;
-  readonly name: string;
-  readonly component?: unknown;
-  readonly initialState: ExtractPluginState<THandle>;
-  readonly contributions: readonly unknown[];
   readonly commands: ExtractPluginCommands<THandle>;
+  readonly component?: unknown;
+  readonly contributions: readonly unknown[];
   readonly dataTransferFormats: readonly PluginDataTransferFormatDeclaration[];
   readonly do: ExtractPluginCommands<THandle>;
-  readonly installed: boolean;
+  readonly initialState: ExtractPluginState<THandle>;
   readonly inject: Readonly<{
     isBlock?: boolean;
     isElement?: boolean;
     isLeaf?: boolean;
     nodeProps?: unknown;
   }>;
-  readonly targetPlugins: ReadonlyArray<{ readonly name: string }>;
+  readonly installed: boolean;
   readonly key: string;
-  readonly on: Readonly<Record<string, unknown>>;
+  readonly name: string;
+  readonly on: Readonly<Rec>;
   readonly options: ExtractPluginOptions<THandle>;
   readonly read: ExtractPluginApi<THandle> &
     Omit<
       {
         readonly list: (...args: any[]) => readonly any[];
-        readonly reviewOf: (node: any) => {
-          readonly marks: ReadonlyArray<{
-            readonly author: string;
-            readonly kind: string;
-            readonly [key: string]: unknown;
-          }>;
-          readonly [key: string]: unknown;
+        readonly reviewOf: (node: any) => ExtraRec & {
+          readonly marks: ReadonlyArray<
+            ExtraRec & { readonly author: string; readonly kind: string }
+          >;
         };
       },
       keyof ExtractPluginApi<THandle>
@@ -644,9 +592,8 @@ export interface PluginInstanceAccess<
   readonly slots: any;
   readonly state: StateStore<ExtractPluginState<THandle>>;
   readonly store: PluginStoreView<ExtractPluginState<THandle>>;
-  readonly update: ((
-    options?: Record<string, unknown>
-  ) => ExtractPluginCommands<THandle>) &
+  readonly targetPlugins: ReadonlyArray<{ readonly name: string }>;
+  readonly update: ((options?: Rec) => ExtractPluginCommands<THandle>) &
     ExtractPluginCommands<THandle>;
   readonly viewStore: PluginStoreView<ExtractPluginState<THandle>>;
 }
@@ -656,16 +603,12 @@ interface EditorHtmlDiagnosticBase {
   readonly impact?: string;
   readonly kind?: string;
   readonly message: string;
-  readonly model?: {
-    readonly property?: string;
-    readonly [key: string]: unknown;
-  };
+  readonly model?: ExtraRec & { readonly property?: string };
   readonly severity: 'error' | 'info' | 'warning';
-  readonly source?: {
+  readonly source?: ExtraRec & {
     readonly attribute?: string;
     readonly kind?: string;
     readonly tag?: string;
-    readonly [key: string]: unknown;
   };
 }
 
@@ -707,7 +650,6 @@ export interface EditorDomApi {
     <T = ResolvedDOMElement>(node: unknown): T | null;
     (node: unknown): ResolvedDOMElement | null;
   };
-  readonly visibleRect: (element: ResolvedDOMElement) => DOMRectLike | null;
   readonly resolveDOMPoint: (...args: any[]) => any;
   readonly resolveDOMRange: (range: any) => ResolvedDOMRange | null;
   readonly resolveEventRange: (...args: any[]) => any;
@@ -726,57 +668,53 @@ export interface EditorDomApi {
   readonly toEditorRange: (...args: any[]) => any;
   readonly toNode: (...args: any[]) => Descendant | null;
   readonly toPath: (...args: any[]) => Path | null;
+  readonly visibleRect: (element: ResolvedDOMElement) => DOMRectLike | null;
 }
 
-type EditorHtmlParseResult<TExtra extends Record<string, unknown>> =
-  | ({
+type EditorHtmlParseResult<TExtra extends Rec> =
+  | (ExtraRec & {
       readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
       readonly ok: true;
-      readonly [key: string]: unknown;
     } & TExtra)
-  | {
+  | (ExtraRec & {
       readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
       readonly ok: false;
-      readonly [key: string]: unknown;
-    };
+    });
 
 /** Top-level built-in API namespaces attached to an editor instance. */
-export interface EditorApi {
+export interface EditorApi extends ExtraRec {
   readonly dom: EditorDomApi;
   readonly history: EditorHistoryApi;
-  readonly html: {
+  readonly html: ExtraRec & {
     readonly parse: (html: string, options?: any) => any;
     readonly parseDocument: (
       html: string,
-      options?: Record<string, unknown>
+      options?: Rec
     ) => EditorHtmlParseResult<{
       readonly data: DocumentValue;
       readonly document: DocumentValue;
     }>;
     readonly parseSlice: (
       html: string,
-      options?: Record<string, unknown>
+      options?: Rec
     ) => EditorHtmlParseResult<{ readonly data: any; readonly slice: any }>;
-    readonly serialize: (options?: Record<string, unknown>) => {
+    readonly serialize: (options?: Rec) => ExtraRec & {
       readonly data: string;
       readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
       readonly ok: boolean;
-      readonly [key: string]: unknown;
     };
-    readonly [key: string]: unknown;
   };
   readonly localSync: any;
   readonly markdown: any;
   readonly react: any;
   readonly sync: any;
   readonly transfer: any;
-  readonly [key: string]: unknown;
 }
 
 /** Runtime plugin metadata slots shared by Editor and RootScope. */
 export interface EditorRuntimeMeta {
   readonly _runtimeContentAttributes?: ReadonlyArray<{
-    readonly attributes: Readonly<Record<string, unknown>>;
+    readonly attributes: Readonly<Rec>;
     readonly pluginKey: string;
   }>;
   readonly _runtimeDecorators?: ReadonlyArray<{
@@ -787,7 +725,7 @@ export interface EditorRuntimeMeta {
 }
 
 /** Scoped reader and transaction builder bound to a named document root. */
-export interface RootScope extends EditorRuntimeMeta {
+export interface RootScope extends EditorRuntimeMeta, ExtraRec {
   readonly api: EditorApi;
   readonly children: () => readonly Descendant[];
   readonly name: string;
@@ -797,7 +735,6 @@ export interface RootScope extends EditorRuntimeMeta {
     fn: (tx: RootTransaction) => void,
     meta?: CommitMeta
   ) => Commit | null;
-  readonly [key: string]: unknown;
 }
 
 /** Transaction methods scoped to a single named document root. */
@@ -812,31 +749,23 @@ export interface RootTransaction {
   readonly joinNodes: (path: Path) => void;
   readonly moveNode: (from: Path, to: Path) => void;
   readonly removeNodes: (path: Path, index: number, count: number) => void;
-  readonly setLeafMarks: (
-    path: Path,
-    marks: Readonly<Record<string, unknown>>
-  ) => void;
-  readonly setNodeProps: (
-    path: Path,
-    props: Readonly<Record<string, unknown>>
-  ) => void;
+  readonly setLeafMarks: (path: Path, marks: Readonly<Rec>) => void;
+  readonly setNodeProps: (path: Path, props: Readonly<Rec>) => void;
   readonly splitNode: (
     path: Path,
     position: number,
-    props?: Readonly<Record<string, unknown>>
+    props?: Readonly<Rec>
   ) => void;
 }
 
-export type { Editor } from './editor';
-
 /** Optional editor creation settings including id, userId, and plugin overrides. */
 export interface CreateEditorOptions {
-  readonly projectTransaction?: import('./commit-pipeline').ProjectedTxWrapper;
   readonly clonePluginOptions?: boolean;
   readonly id?: string;
   readonly lifecycleErrorSink?: (error: unknown) => void;
   readonly maxLength?: number;
   readonly overrides?: ReadonlyArray<ConfiguredPlugin<any>>;
+  readonly projectTransaction?: import('./commit-pipeline').ProjectedTxWrapper;
   readonly schema?: SchemaIdentityConfig;
   readonly skipPluginActivation?: boolean;
   readonly unknownRecords?: 'omit' | 'reject';
@@ -859,7 +788,7 @@ export interface CoreEditorViewScope {
     mode: 'accepted' | 'proposed'
   ) => DocumentValue;
   readonly projectionMode?: 'accepted' | 'proposed';
-  readonly rawOptions?: Record<string, unknown>;
+  readonly rawOptions?: Rec;
   readonly readOnly?: boolean;
   readonly root?: string;
   readonly userId?: string;

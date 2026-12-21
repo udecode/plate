@@ -16,9 +16,9 @@ import {
   domDocumentBody,
 } from './html-dom.internal';
 import {
-  resolveTextParseLimits,
   getHtmlByteLength,
   MATHML_FIRST_CHILD_DRAWN,
+  resolveTextParseLimits,
 } from './htmlLimits.internal';
 import {
   decideHtmlAttribute,
@@ -44,7 +44,6 @@ class HtmlParseLimitExceededError extends Error {
   readonly actual: number;
   readonly limit: 'maxDepth' | 'maxNodes';
   readonly maximum: number;
-
   constructor(limit: 'maxDepth' | 'maxNodes', maximum: number, actual: number) {
     super(`HTML ${limit} limit ${maximum} was exceeded by ${actual}.`);
     this.name = 'HtmlParseLimitExceededError';
@@ -65,97 +64,70 @@ export type HtmlAstParseResult =
       diagnostics: readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];
       ok: false;
     }>
-  | Readonly<{
-      ast: ParsedHtmlAst;
-      ok: true;
-    }>;
+  | Readonly<{ ast: ParsedHtmlAst; ok: true }>;
 
 export const getHtmlAstPlainText = (ast: ParsedHtmlAst): string | null => {
   let text = '';
-
   for (const node of ast.nodes) {
     if (!defaultTreeAdapter.isTextNode(node)) return null;
     text += node.value;
   }
-
   return text;
 };
+
+const sliceLoc = (
+  source: string,
+  start: number,
+  end: number,
+  tag?: string
+) => ({
+  endCodeUnit: end,
+  excerpt: source.slice(start, Math.min(end, start + 160)),
+  kind: 'source' as const,
+  startCodeUnit: start,
+  ...(tag ? { tag } : {}),
+});
 
 const sourceLocation = (
   source: string,
   node: HtmlAstNode
 ): HtmlSourceLocation => {
-  const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
+  const loc = defaultTreeAdapter.getNodeSourceCodeLocation(node);
   const tag = defaultTreeAdapter.isElementNode(node)
     ? node.tagName.toLowerCase()
     : undefined;
-
-  if (
-    location &&
-    typeof location.startOffset === 'number' &&
-    typeof location.endOffset === 'number'
-  ) {
-    return Object.freeze({
-      endCodeUnit: location.endOffset,
-      excerpt: source.slice(
-        location.startOffset,
-        Math.min(location.endOffset, location.startOffset + 160)
-      ),
-      kind: 'source' as const,
-      startCodeUnit: location.startOffset,
-      ...(tag ? { tag } : {}),
-    });
-  }
-
-  return Object.freeze({
-    kind: 'tree' as const,
-    path: Object.freeze([]),
-    ...(tag ? { tag } : {}),
-  });
+  return loc &&
+    typeof loc.startOffset === 'number' &&
+    typeof loc.endOffset === 'number'
+    ? sliceLoc(source, loc.startOffset, loc.endOffset, tag)
+    : { kind: 'tree', path: [], ...(tag ? { tag } : {}) };
 };
 
 const parserLocation = (
   source: string,
   error: ParserError
-): HtmlSourceLocation | undefined => {
-  if (
-    typeof error.startOffset !== 'number' ||
-    typeof error.endOffset !== 'number'
-  ) {
-    return undefined;
-  }
-
-  return Object.freeze({
-    endCodeUnit: error.endOffset,
-    excerpt: source.slice(
-      error.startOffset,
-      Math.min(error.endOffset, error.startOffset + 160)
-    ),
-    kind: 'source' as const,
-    startCodeUnit: error.startOffset,
-  });
-};
+): HtmlSourceLocation | undefined =>
+  typeof error.startOffset === 'number' && typeof error.endOffset === 'number'
+    ? sliceLoc(source, error.startOffset, error.endOffset)
+    : undefined;
 
 const limitError = (
   limit: keyof HtmlParseLimits,
   maximum: number,
   actual: number
-): HtmlAstParseResult =>
-  Object.freeze({
-    diagnostics: Object.freeze<
-      readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]]
-    >([
-      Object.freeze({
-        actual,
-        code: 'html-limit-exceeded' as const,
-        limit,
-        maximum,
-        message: `HTML ${limit} limit ${maximum} was exceeded by ${actual}.`,
-        severity: 'error' as const,
-      }),
-    ]),
-    ok: false as const,
-  });
+): HtmlAstParseResult => ({
+  diagnostics: [
+    {
+      actual,
+      code: 'html-limit-exceeded',
+      limit,
+      maximum,
+      message: `HTML ${limit} limit ${maximum} was exceeded by ${actual}.`,
+      severity: 'error',
+    },
+  ],
+  ok: false,
+});
 
 const getChildNodes = (node: HtmlAstParentNode) =>
   defaultTreeAdapter.getChildNodes(node);
@@ -166,12 +138,10 @@ const createCountingTreeAdapter = (
   const depths = new WeakMap<object, number>();
   const nodes = new WeakSet<object>();
   let nodeCount = 0;
-
   const register = <T extends HtmlAstNode>(node: T): T => {
     if (nodes.has(node)) return node;
     nodes.add(node);
     nodeCount += 1;
-
     if (nodeCount > limits.maxNodes) {
       throw new HtmlParseLimitExceededError(
         'maxNodes',
@@ -179,21 +149,16 @@ const createCountingTreeAdapter = (
         nodeCount
       );
     }
-
     return node;
   };
   const attach = (node: HtmlAstNode, depth: number): void => {
     register(node);
-
     if (depth > limits.maxDepth) {
       throw new HtmlParseLimitExceededError('maxDepth', limits.maxDepth, depth);
     }
     depths.set(node, depth);
-
     if ('childNodes' in node) {
-      getChildNodes(node).forEach((child) => {
-        attach(child, depth + 1);
-      });
+      for (const c of getChildNodes(node)) attach(c, depth + 1);
     }
     if (
       defaultTreeAdapter.isElementNode(node) &&
@@ -205,7 +170,6 @@ const createCountingTreeAdapter = (
   };
   const childDepth = (parent: HtmlAstParentNode) =>
     (depths.get(parent) ?? 0) + 1;
-
   return {
     ...defaultTreeAdapter,
     appendChild: (parent, node) => {
@@ -215,81 +179,64 @@ const createCountingTreeAdapter = (
     createCommentNode: (data) =>
       register(defaultTreeAdapter.createCommentNode(data)),
     createDocument: () => {
-      const document = register(defaultTreeAdapter.createDocument());
-
-      depths.set(document, 0);
-
-      return document;
+      const doc = register(defaultTreeAdapter.createDocument());
+      depths.set(doc, 0);
+      return doc;
     },
     createDocumentFragment: () => {
-      const fragment = register(defaultTreeAdapter.createDocumentFragment());
-
-      depths.set(fragment, 0);
-
-      return fragment;
+      const frag = register(defaultTreeAdapter.createDocumentFragment());
+      depths.set(frag, 0);
+      return frag;
     },
-    createElement: (tagName, namespaceURI, attributes) =>
-      register(
-        defaultTreeAdapter.createElement(tagName, namespaceURI, attributes)
-      ),
-    createTextNode: (value) =>
-      register(defaultTreeAdapter.createTextNode(value)),
+    createElement: (tag, ns, attrs) =>
+      register(defaultTreeAdapter.createElement(tag, ns, attrs)),
+    createTextNode: (v) => register(defaultTreeAdapter.createTextNode(v)),
     detachNode: (node) => {
       defaultTreeAdapter.detachNode(node);
       depths.delete(node);
     },
-    insertBefore: (parent, node, referenceNode) => {
-      defaultTreeAdapter.insertBefore(parent, node, referenceNode);
+    insertBefore: (parent, node, ref) => {
+      defaultTreeAdapter.insertBefore(parent, node, ref);
       attach(node, childDepth(parent));
     },
     insertText: (parent, value) => {
-      const previousLength = getChildNodes(parent).length;
-
+      const prev = getChildNodes(parent).length;
       defaultTreeAdapter.insertText(parent, value);
-
-      if (getChildNodes(parent).length > previousLength) {
-        attach(
-          getChildNodes(parent)[getChildNodes(parent).length - 1],
-          childDepth(parent)
-        );
+      const kids = getChildNodes(parent);
+      if (kids.length > prev) {
+        attach(kids.at(-1) as HtmlAstNode, childDepth(parent));
       }
     },
-    insertTextBefore: (parent, value, referenceNode) => {
-      const previousLength = getChildNodes(parent).length;
-
-      defaultTreeAdapter.insertTextBefore(parent, value, referenceNode);
-
-      if (getChildNodes(parent).length > previousLength) {
-        const referenceIndex = getChildNodes(parent).indexOf(referenceNode);
-
-        attach(getChildNodes(parent)[referenceIndex - 1], childDepth(parent));
+    insertTextBefore: (parent, value, ref) => {
+      const prev = getChildNodes(parent).length;
+      defaultTreeAdapter.insertTextBefore(parent, value, ref);
+      const kids = getChildNodes(parent);
+      if (kids.length > prev) {
+        attach(kids[kids.indexOf(ref) - 1], childDepth(parent));
       }
     },
-    setDocumentType: (document, name, publicId, systemId) => {
-      defaultTreeAdapter.setDocumentType(document, name, publicId, systemId);
-      const documentType = getChildNodes(document).find((node) =>
-        defaultTreeAdapter.isDocumentTypeNode(node)
+    setDocumentType: (doc, name, pub, sys) => {
+      defaultTreeAdapter.setDocumentType(doc, name, pub, sys);
+      const dt = getChildNodes(doc).find((n) =>
+        defaultTreeAdapter.isDocumentTypeNode(n)
       );
-
-      if (documentType) attach(documentType, childDepth(document));
+      if (dt) attach(dt, childDepth(doc));
     },
-    setTemplateContent: (template, content) => {
-      defaultTreeAdapter.setTemplateContent(template, content);
-      attach(content, childDepth(template));
+    setTemplateContent: (tpl, content) => {
+      defaultTreeAdapter.setTemplateContent(tpl, content);
+      attach(content, childDepth(tpl));
     },
   };
 };
 
-// An author who hides a subtree from assistive technology declares it
-// decorative, as icon sets do for inline SVG.
 const isAriaHidden = (node: HtmlAstElement) => {
   for (
-    let current: HtmlAstNode | null = node;
-    current && defaultTreeAdapter.isElementNode(current);
-    current = current.parentNode
+    let cur: HtmlAstNode | null = node;
+    cur && defaultTreeAdapter.isElementNode(cur);
+    cur = cur.parentNode
   ) {
     if (
-      current.attrs.some(
+      cur.attrs.some(
         ({ name, value }) =>
           name === 'aria-hidden' && value.trim().toLowerCase() === 'true'
       )
@@ -297,7 +244,6 @@ const isAriaHidden = (node: HtmlAstElement) => {
       return true;
     }
   }
-
   return false;
 };
 
@@ -305,24 +251,22 @@ const unsafeDiagnostic = (
   source: string,
   node: HtmlAstNode,
   { action, impact, kind, message }: HtmlUnsafeRemoval
-): HtmlWarningDiagnostic =>
-  Object.freeze({
-    action,
-    code: 'html-unsafe-content' as const,
-    impact,
-    kind,
-    message,
-    severity: 'warning' as const,
-    source: sourceLocation(source, node),
-  });
+): HtmlWarningDiagnostic => ({
+  action,
+  code: 'html-unsafe-content',
+  impact,
+  kind,
+  message,
+  severity: 'warning',
+  source: sourceLocation(source, node),
+});
 
 const XML_NAME_START =
   ':A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD';
-const XML_NAME_CHAR = `${XML_NAME_START}\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
-const VALID_DOM_NAME = new RegExp(`^[${XML_NAME_START}][${XML_NAME_CHAR}]*$`);
+const VALID_DOM_NAME = new RegExp(
+  `^[${XML_NAME_START}][${XML_NAME_START}\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040]*$`
+);
 
-// Rebuilds each child list once, so hostile input with many removals stays
-// linear.
 const applySafetyPolicy = (
   source: string,
   parent: HtmlAstParentNode,
@@ -331,13 +275,13 @@ const applySafetyPolicy = (
 ) => {
   const children = getChildNodes(parent);
   const kept: HtmlAstChildNode[] = [];
-  const hidesLaterChildren =
+  const hidesLater =
     mathml !== undefined &&
     mathml !== 'outside' &&
     defaultTreeAdapter.isElementNode(parent) &&
     parent.namespaceURI === html.NS.MATHML &&
     MATHML_FIRST_CHILD_DRAWN.has(parent.tagName);
-  let isFirstElement = true;
+  let firstEl = true;
 
   for (const node of children) {
     if (defaultTreeAdapter.isCommentNode(node)) continue;
@@ -346,35 +290,31 @@ const applySafetyPolicy = (
       continue;
     }
     const tag = node.tagName.toLowerCase();
-    const place = hidesLaterChildren && !isFirstElement ? 'hidden' : mathml;
-
-    isFirstElement = false;
+    const place = hidesLater && !firstEl ? 'hidden' : mathml;
+    firstEl = false;
     const removal = decideHtmlElement(
       node.namespaceURI,
       tag,
       () => isAriaHidden(node),
       place
     );
-
     if (removal) {
       removals.push(unsafeDiagnostic(source, node, removal));
       continue;
     }
     if (!VALID_DOM_NAME.test(node.tagName)) {
       applySafetyPolicy(source, node, removals, place);
-      removals.push(
-        Object.freeze({
-          action: 'unwrapped' as const,
-          code: 'html-unsupported-content' as const,
-          impact: 'lossy' as const,
-          kind: 'element' as const,
-          message: `HTML element <${tag}> is not supported by the installed plugins.`,
-          owner: 'core:html',
-          phase: 'parse' as const,
-          severity: 'warning' as const,
-          source: sourceLocation(source, node),
-        })
-      );
+      removals.push({
+        action: 'unwrapped',
+        code: 'html-unsupported-content',
+        impact: 'lossy',
+        kind: 'element',
+        message: `HTML element <${tag}> is not supported by the installed plugins.`,
+        owner: 'core:html',
+        phase: 'parse',
+        severity: 'warning',
+        source: sourceLocation(source, node),
+      });
       for (const child of getChildNodes(node)) {
         child.parentNode = parent;
         kept.push(child);
@@ -387,7 +327,6 @@ const applySafetyPolicy = (
       place === 'inside' ||
       place === 'hidden';
     let removedSource = false;
-
     node.attrs = [];
     for (const attribute of attributes) {
       const decision = decideHtmlAttribute(
@@ -396,38 +335,32 @@ const applySafetyPolicy = (
         attribute.value,
         readAsMathml
       );
-
       if (decision && 'removal' in decision) {
         removals.push(unsafeDiagnostic(source, node, decision.removal));
         removedSource ||= attribute.name.toLowerCase() === 'src';
         continue;
       }
       if (!VALID_DOM_NAME.test(attribute.name)) {
-        removals.push(
-          Object.freeze({
-            action: 'dropped' as const,
-            code: 'html-unsupported-content' as const,
-            impact: 'lossy' as const,
-            kind: 'attribute' as const,
-            message: `HTML attribute "${attribute.name}" on <${tag}> is not a valid DOM attribute name and was dropped.`,
-            owner: 'core:html',
-            phase: 'parse' as const,
-            severity: 'warning' as const,
-            source: sourceLocation(source, node),
-          })
-        );
+        removals.push({
+          action: 'dropped',
+          code: 'html-unsupported-content',
+          impact: 'lossy',
+          kind: 'attribute',
+          message: `HTML attribute "${attribute.name}" on <${tag}> is not a valid DOM attribute name and was dropped.`,
+          owner: 'core:html',
+          phase: 'parse',
+          severity: 'warning',
+          source: sourceLocation(source, node),
+        });
         continue;
       }
       if (decision) attribute.value = decision.value;
       node.attrs.push(attribute);
     }
-    // An image that cannot load shows its alt text instead.
     if (removedSource && tag === 'img') {
       const alt = node.attrs.find(({ name }) => name === 'alt')?.value;
-
       if (alt) {
         const text = defaultTreeAdapter.createTextNode(alt);
-
         text.parentNode = parent;
         kept.push(text);
       }
@@ -456,20 +389,17 @@ const applySafetyPolicy = (
 
 const findBody = (node: HtmlAstParentNode): HtmlAstElement | undefined => {
   for (const child of getChildNodes(node)) {
-    if (defaultTreeAdapter.isElementNode(child)) {
-      if (child.tagName === 'body') return child;
-      const nested = findBody(child);
-
-      if (nested) return nested;
-    }
+    if (!defaultTreeAdapter.isElementNode(child)) continue;
+    if (child.tagName === 'body') return child;
+    const nested = findBody(child);
+    if (nested) return nested;
   }
-
   return undefined;
 };
 
 const findEditorRoots = (node: HtmlAstParentNode, roots: HtmlAstElement[]) => {
-  getChildNodes(node).forEach((child) => {
-    if (!defaultTreeAdapter.isElementNode(child)) return;
+  for (const child of getChildNodes(node)) {
+    if (!defaultTreeAdapter.isElementNode(child)) continue;
     if (
       child.attrs.some(
         ({ name, value }) => name === 'data-editor' && value === 'true'
@@ -478,7 +408,7 @@ const findEditorRoots = (node: HtmlAstParentNode, roots: HtmlAstElement[]) => {
       roots.push(child);
     }
     findEditorRoots(child, roots);
-  });
+  }
 };
 
 export const parseHtmlAst = (
@@ -495,10 +425,8 @@ export const parseHtmlAst = (
   }> = {}
 ): HtmlAstParseResult => {
   const limits = resolveTextParseLimits('HTML', limitOverrides);
-
   if (!skipMaxBytes) {
     const bytes = getHtmlByteLength(source);
-
     if (bytes > limits.maxBytes) {
       return limitError('maxBytes', limits.maxBytes, bytes);
     }
@@ -506,41 +434,25 @@ export const parseHtmlAst = (
   const diagnostics: HtmlWarningDiagnostic[] = [];
   const onParseError = (error: ParserError) => {
     if (error.code === ErrorCodes.missingDoctype) return;
-
-    diagnostics.push(
-      Object.freeze({
-        code: 'html-parser-recovery' as const,
-        impact: 'lossless' as const,
-        message: `The HTML parser recovered from ${error.code}.`,
-        parserCode: error.code,
-        severity: 'warning' as const,
-        ...(parserLocation(source, error)
-          ? { source: parserLocation(source, error) }
-          : {}),
-      })
-    );
+    const loc = parserLocation(source, error);
+    diagnostics.push({
+      code: 'html-parser-recovery',
+      impact: 'lossless',
+      message: `The HTML parser recovered from ${error.code}.`,
+      parserCode: error.code,
+      severity: 'warning',
+      ...(loc ? { source: loc } : {}),
+    });
   };
-
   try {
-    const treeAdapter = createCountingTreeAdapter(limits);
+    const opts = {
+      onParseError,
+      sourceCodeLocationInfo: true,
+      treeAdapter: createCountingTreeAdapter(limits),
+    };
     const tree =
-      kind === 'document'
-        ? parse(source, {
-            onParseError,
-            sourceCodeLocationInfo: true,
-            treeAdapter,
-          })
-        : parseFragment(source, {
-            onParseError,
-            sourceCodeLocationInfo: true,
-            treeAdapter,
-          });
-    const roots: HtmlAstElement[] = [];
-    let nodes: readonly HtmlAstChildNode[];
-    let rootStyle: string | undefined;
-
+      kind === 'document' ? parse(source, opts) : parseFragment(source, opts);
     const removals: HtmlWarningDiagnostic[] = [];
-
     inlineHtmlAstStyleSheets(tree, limits);
     applySafetyPolicy(
       source,
@@ -549,61 +461,56 @@ export const parseHtmlAst = (
       admitsMathml ? 'outside' : undefined
     );
     const sourceDiagnostics = [...removals, ...diagnostics];
+    let nodes: readonly HtmlAstChildNode[];
+    let rootStyle: string | undefined;
 
     if (kind === 'document') {
+      const roots: HtmlAstElement[] = [];
       findEditorRoots(tree, roots);
-
       if (roots.length > 1) {
-        return Object.freeze({
-          diagnostics: Object.freeze<
-            readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]]
-          >([
-            Object.freeze({
-              code: 'html-multiple-editor-roots' as const,
+        return {
+          diagnostics: [
+            {
+              code: 'html-multiple-editor-roots',
               count: roots.length,
               message: `HTML contains ${roots.length} elements marked data-editor="true".`,
-              severity: 'error' as const,
-            }),
+              severity: 'error',
+            },
             ...sourceDiagnostics,
-          ]),
-          ok: false as const,
-        });
+          ],
+          ok: false,
+        };
       }
       const root = roots[0] ?? findBody(tree);
-
       rootStyle = root?.attrs.find(({ name }) => name === 'style')?.value;
       nodes = root ? getChildNodes(root) : getChildNodes(tree);
-    } else nodes = getChildNodes(tree);
-
-    const container = { childNodes: [...nodes] } as HtmlAstParentNode;
-
-    return Object.freeze({
-      ast: Object.freeze({
-        diagnostics: Object.freeze(sourceDiagnostics),
-        nodes: Object.freeze(getChildNodes(container)),
+    } else {
+      nodes = getChildNodes(tree);
+    }
+    return {
+      ast: {
+        diagnostics: sourceDiagnostics,
+        nodes: [...nodes],
         ...(rootStyle ? { rootStyle } : {}),
-      }),
-      ok: true as const,
-    });
+      },
+      ok: true,
+    };
   } catch (error) {
     if (error instanceof HtmlParseLimitExceededError) {
       return limitError(error.limit, error.maximum, error.actual);
     }
-
-    return Object.freeze({
-      diagnostics: Object.freeze<
-        readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]]
-      >([
-        Object.freeze({
-          code: 'html-invalid-source' as const,
+    return {
+      diagnostics: [
+        {
+          code: 'html-invalid-source',
           message:
             error instanceof Error ? error.message : 'HTML parsing failed.',
-          reason: 'parser-failure' as const,
-          severity: 'error' as const,
-        }),
-      ]),
-      ok: false as const,
-    });
+          reason: 'parser-failure',
+          severity: 'error',
+        },
+      ],
+      ok: false,
+    };
   }
 };
 
@@ -614,10 +521,13 @@ const materializeNode = (
   if (defaultTreeAdapter.isTextNode(node)) {
     return domCreateTextNode(ownerDocument, node.value);
   }
-  if (!defaultTreeAdapter.isElementNode(node)) return null;
-  if (!VALID_DOM_NAME.test(node.tagName)) return null;
+  if (
+    !defaultTreeAdapter.isElementNode(node) ||
+    !VALID_DOM_NAME.test(node.tagName)
+  ) {
+    return null;
+  }
   let element: Element;
-
   try {
     element = domCreateElement(
       ownerDocument,
@@ -626,21 +536,20 @@ const materializeNode = (
   } catch {
     return null;
   }
-
-  node.attrs.forEach(({ name, value }) => {
-    if (!VALID_DOM_NAME.test(name)) return;
+  for (const { name, value } of node.attrs) {
     if (
-      (node.tagName === 'img' || node.tagName === 'iframe') &&
-      name.toLowerCase() === 'name'
+      !VALID_DOM_NAME.test(name) ||
+      ((node.tagName === 'img' || node.tagName === 'iframe') &&
+        name.toLowerCase() === 'name')
     ) {
-      return;
+      continue;
     }
     try {
       element.setAttribute(name, value);
     } catch {
       // Skip attribute names rejected by the host DOM engine.
     }
-  });
+  }
   const target =
     node.tagName === 'template' && 'content' in element
       ? (element as HTMLTemplateElement).content
@@ -653,13 +562,10 @@ const materializeNode = (
           )
         )
       : getChildNodes(node);
-
-  children.forEach((child) => {
-    const materialized = materializeNode(child, ownerDocument);
-
-    if (materialized) target.append(materialized);
-  });
-
+  for (const child of children) {
+    const m = materializeNode(child, ownerDocument);
+    if (m) target.append(m);
+  }
   return element;
 };
 
@@ -668,19 +574,13 @@ export const materializeHtmlAst = (
   ownerDocument: Document
 ): Element => {
   const root = domDocumentBody(ownerDocument);
-
-  if (!root) {
-    throw new Error('HTML DOM adapter must provide a document body.');
-  }
+  if (!root) throw new Error('HTML DOM adapter must provide a document body.');
   root.replaceChildren();
   if (ast.rootStyle) root.setAttribute('style', ast.rootStyle);
   else root.removeAttribute('style');
-
-  ast.nodes.forEach((node) => {
-    const materialized = materializeNode(node, ownerDocument);
-
-    if (materialized) root.append(materialized);
-  });
-
+  for (const node of ast.nodes) {
+    const m = materializeNode(node, ownerDocument);
+    if (m) root.append(m);
+  }
   return root;
 };

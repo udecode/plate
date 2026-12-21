@@ -34,9 +34,6 @@
     },
     {
       "path": "./markdown-core.json"
-    },
-    {
-      "path": "./view.json"
     }
   ]
 }

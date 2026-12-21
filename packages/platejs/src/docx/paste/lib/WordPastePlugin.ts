@@ -14,11 +14,11 @@ import {
 } from '../../../html/html-dom.internal';
 import {
   cleanWordHtmlDocument,
+  inlineHtmlDocumentStyleRules,
   isWordHtml,
   normalizeWordClipboardHtml,
 } from '../../html/cleanWordHtml.internal';
 import { fitsHtmlByteLimit } from '../../html/htmlLimits.internal';
-import { inlineHtmlDocumentStyleRules } from '../../html/htmlStyleInlineCore.internal';
 import { MARKER_END, MARKER_START } from '../../internal/markerCharacters';
 import {
   type EquationMarkers,

@@ -5,8 +5,8 @@ import {
   HOOK_ON_COMMIT,
   HOOK_PROJECT_READ,
 } from '../../core';
+import { wrapProjectedTransaction } from '../../core/scope';
 import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
-import { wrapProjectedTransaction } from '../../view/editor-view';
 import {
   AUTHORED_CAPABILITY_ID,
   type AuthoredApi,

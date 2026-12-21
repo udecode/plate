@@ -40,7 +40,13 @@ import {
   useIsomorphicLayoutEffect,
 } from '../../react/dom-state';
 import { NOOP_ELEMENT_SUBSCRIBE } from '../../react/elements';
-import { isTrailingBlockPointDrag } from '../../react/trailing-block';
+
+const isTrailingBlockPointDrag = (
+  start: Readonly<{ x: number; y: number }> | null,
+  end: Readonly<{ x: number; y: number }>
+): boolean =>
+  start !== null &&
+  Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y)) >= 4;
 
 const NS_EDITOR_ELEMENT_SELECTOR = '[data-editor-node="element"]';
 

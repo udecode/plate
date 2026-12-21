@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/external-text-host",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/external-text-host.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/subpaths/code-block-codemirror/react/external-text-stage.*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": [
+    "../src/subpaths/code-block-codemirror/react/**/*",
+    "../src/subpaths/code-block-codemirror/react/external-text-host.*"
+  ],
+  "references": [
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./dom.json"
+    },
+    {
+      "path": "./react-core.json"
+    }
+  ]
+}

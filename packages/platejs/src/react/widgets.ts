@@ -1,21 +1,38 @@
-import type { ComponentType } from 'react';
+import type { ComponentType, RefCallback } from 'react';
 
-import {
-  type AnyPluginHandle,
-  type CompiledKit,
-  type Editor,
-  type ElementNode,
-  getPluginParent,
-  type NodeKey,
+import type {
+  AnyPluginHandle,
+  CompiledKit,
+  DOMElementSpecHint,
+  Editor,
+  ElementNode,
+  NodeKey,
+  Path,
 } from '../core';
+import { getPluginParent } from '../core/plugins';
 
 /** Props passed to a React widget component rendered inside an editor portal hole. */
 export interface WidgetComponentProps<TNode extends ElementNode = ElementNode> {
   readonly contentDOM: HTMLElement | null;
+  readonly contentRef?: RefCallback<HTMLElement>;
   readonly editor: Editor;
   readonly node: TNode;
   readonly nodeKey: NodeKey;
 }
+
+/** Declarative native rendering contract for an editor element: pure-DOM `spec` plus optional keyed `chrome` portal. */
+export interface NodeViewSpec<TNode extends ElementNode = ElementNode> {
+  readonly chrome?: ComponentType<WidgetComponentProps<TNode>>;
+  readonly eager?: boolean;
+  readonly node: string | { readonly key: string };
+  readonly renderStatic?: (node: TNode, childrenHtml: string) => string;
+  readonly spec: (node: TNode, path: Path) => DOMElementSpecHint;
+}
+
+/** Defines a frozen declarative NodeViewSpec for native PlateView rendering. */
+export const defineNodeView = <TNode extends ElementNode = ElementNode>(
+  view: NodeViewSpec<TNode>
+): NodeViewSpec<TNode> => Object.freeze(view);
 
 /** Configuration binding a React widget component and optional static renderer to a node type. */
 export interface BoundWidgetConfig<TNode extends ElementNode = ElementNode> {
@@ -31,10 +48,7 @@ const KIT_WIDGET_MAP_CACHE =
   /*#__PURE__*/
   new WeakMap<CompiledKit, ReadonlyMap<string, BoundWidgetConfig<any>>>();
 
-/**
- * Binds a React.memo widget component onto a fresh derived PluginHandle (Layer 4 `/react`).
- * Requires `renderStatic` unless `eager: true` so offscreen widgets paint static HTML without portals.
- */
+/** Binds a React widget component onto a fresh derived PluginHandle (Layer 4 `/react`). */
 export function bindWidget<THandle extends AnyPluginHandle>(
   handle: THandle,
   component: ComponentType<WidgetComponentProps<any>>,
@@ -43,28 +57,26 @@ export function bindWidget<THandle extends AnyPluginHandle>(
     readonly renderStatic?: (node: ElementNode, childrenHtml: string) => string;
   }
 ): THandle {
-  if (!options?.renderStatic && options?.eager !== true) {
+  const renderStatic = options?.renderStatic;
+  if (!renderStatic && options?.eager !== true) {
     throw new Error(
       `bindWidget("${handle.key}") requires renderStatic unless eager: true is set`
     );
   }
-  const cfg: BoundWidgetConfig<any> = {
-    component,
-    eager: options?.eager === true,
-    renderStatic: options?.renderStatic,
-  };
-  const staticRenderer = options?.renderStatic;
   // Always derive a fresh handle so the shared base handle is never polluted across kits.
-  const boundHandle = handle.extend(
-    staticRenderer
+  const bound = handle.extend(
+    renderStatic
       ? {
-          renderStatic: (node, childrenHtml) =>
-            staticRenderer(node as ElementNode, childrenHtml),
+          renderStatic: (node, html) => renderStatic(node as ElementNode, html),
         }
       : {}
   ) as THandle;
-  WIDGET_REGISTRY.set(boundHandle, cfg);
-  return boundHandle;
+  WIDGET_REGISTRY.set(bound, {
+    component,
+    eager: options?.eager === true,
+    renderStatic,
+  });
+  return bound;
 }
 
 /** Returns the bound React widget configuration for a plugin handle, walking its inheritance chain. */
@@ -76,14 +88,13 @@ export function getBoundWidget(
   while (cur) {
     const cfg = WIDGET_REGISTRY.get(cur);
     if (cfg) {
-      const specRenderStatic = handle.spec.renderStatic;
-      if (specRenderStatic && (cur !== handle || resolvedOptions)) {
+      const specRender = handle.spec.renderStatic;
+      if (specRender && (cur !== handle || resolvedOptions)) {
         const opts =
           resolvedOptions ?? (handle.defaultOptions as Record<string, unknown>);
         return {
           ...cfg,
-          renderStatic: (node, childrenHtml) =>
-            specRenderStatic(node, childrenHtml, opts),
+          renderStatic: (node, html) => specRender(node, html, opts),
         };
       }
       return cfg;
@@ -103,12 +114,10 @@ export function getBoundWidgetMap(
     for (const entry of kit.pluginsOrdered) {
       const bound = getBoundWidget(entry.handle, entry.options);
       if (bound) {
-        const type = entry.handle.spec.node?.type ?? entry.handle.key;
-        map.set(type, bound);
+        map.set(entry.handle.spec.node?.type ?? entry.handle.key, bound);
       }
     }
-    compiled = map;
-    KIT_WIDGET_MAP_CACHE.set(kit, compiled);
+    KIT_WIDGET_MAP_CACHE.set(kit, (compiled = map));
   }
   return compiled;
 }

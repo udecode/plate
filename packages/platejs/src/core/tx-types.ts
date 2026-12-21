@@ -1,7 +1,8 @@
 import type { ElementIdDraft } from './element-ids';
-import type { PluginHandleAccess } from './plugins';
-import type { CompiledSchema } from './schema';
+import type { CompiledKit, PluginHandleAccess } from './plugins';
+import type { CompiledSchema, SchemaIdentity } from './schema';
 import type { StepNodeObserver } from './steps';
+import type { ContentSlice } from './tree-api';
 import type {
   Descendant,
   DocumentValue,
@@ -12,6 +13,11 @@ import type {
   Selection,
   Step,
 } from './types';
+
+type Rec = Record<string, unknown>;
+type ReadonlyRec = Readonly<Rec>;
+type ExtraRec = { readonly [key: string]: unknown };
+type BlockTarget = Path | Point | Selection | NodeKey | string;
 
 type ResolveTxHandle<T> = T extends { readonly handle: infer H }
   ? ResolveTxHandle<H>
@@ -46,7 +52,7 @@ export type RecordCollectionRef =
 
 export type NodeLocation =
   | Descendant
-  | import('./types').NodeKey
+  | NodeKey
   | Path
   | Point
   | Selection
@@ -56,13 +62,14 @@ export type NodeLocation =
 
 export type TxPathOpts = { readonly at?: Path; readonly root?: string };
 
-export interface TxNodeQueryOptions<TNode extends Descendant = Descendant> {
+export interface TxNodeQueryOptions<
+  TNode extends Descendant = Descendant,
+> extends ExtraRec {
   readonly at?: NodeLocation;
   readonly match?: (node: TNode, path: Path) => boolean;
   readonly mode?: 'all' | 'highest' | 'lowest';
   readonly reverse?: boolean;
   readonly root?: string;
-  readonly [key: string]: unknown;
 }
 
 export interface TxNodesHelper {
@@ -83,7 +90,7 @@ export interface TxNodesHelper {
     root?: string
   ) =>
     | {
-        readonly key: import('./types').NodeKey;
+        readonly key: NodeKey;
         readonly node: ElementNode;
         readonly path: Path;
         readonly root?: string;
@@ -100,30 +107,21 @@ export interface TxNodesHelper {
     ): IterableIterator<readonly [ExtractTxPluginNode<P>, Path]>;
     (options?: TxNodeQueryOptions): IterableIterator<readonly [any, Path]>;
   };
-  readonly find: (options?: {
-    readonly at?: NodeLocation;
-    readonly match?: (node: Descendant, path: Path) => boolean;
-    readonly mode?: 'all' | 'highest' | 'lowest';
-    readonly reverse?: boolean;
-    readonly root?: string;
-    readonly [key: string]: unknown;
-  }) => readonly [Descendant, Path] | undefined;
+  readonly find: (
+    options?: TxNodeQueryOptions
+  ) => readonly [Descendant, Path] | undefined;
   readonly get: {
     <P extends { readonly key: string }>(
       at: NodeLocation,
-      opts: { readonly type: P; readonly [key: string]: unknown }
+      opts: ExtraRec & { readonly type: P }
     ): readonly [ExtractTxPluginNode<P>, Path] | undefined;
     (
       at?: NodeLocation,
-      opts?: string | Record<string, unknown>
+      opts?: string | Rec
     ): readonly [Descendant, Path] | undefined;
   };
   readonly insert: (...args: any[]) => any;
-  readonly merge: (options?: {
-    readonly at?: Path;
-    readonly root?: string;
-    readonly [key: string]: unknown;
-  }) => void;
+  readonly merge: (options?: TxPathOpts & ExtraRec) => void;
   readonly move: (...args: any[]) => any;
   readonly remove: (...args: any[]) => any;
   readonly replace: (...args: any[]) => any;
@@ -140,31 +138,29 @@ export interface TxNodesHelper {
   readonly set: (...args: any[]) => any;
   readonly some: (options?: TxNodeQueryOptions) => boolean;
   readonly split: (...args: any[]) => any;
-  readonly toArray: (
-    options?: Record<string, unknown>
-  ) => Array<readonly [Descendant, Path]>;
+  readonly toArray: (options?: Rec) => Array<readonly [Descendant, Path]>;
   readonly unset: (...args: any[]) => any;
   readonly unwrap: (...args: any[]) => any;
   readonly wrap: (...args: any[]) => any;
 }
 
-interface TxBlocksHelper {
-  readonly duplicate: (opts?: {
-    readonly at?: Path | Point | Selection | NodeKey | string;
-    readonly root?: string;
-    readonly select?: boolean;
-    readonly [key: string]: unknown;
-  }) => Path | false;
+interface TxBlocksHelper extends ExtraRec {
+  readonly duplicate: (
+    opts?: ExtraRec & {
+      readonly at?: BlockTarget;
+      readonly root?: string;
+      readonly select?: boolean;
+    }
+  ) => Path | false;
   readonly insert: (
     nodes: Descendant | readonly Descendant[],
-    opts?: {
+    opts?: ExtraRec & {
       readonly after?: Path | NodeKey | string;
-      readonly at?: Path | Point | Selection | NodeKey | string;
+      readonly at?: BlockTarget;
       readonly before?: Path | NodeKey | string;
       readonly replaceEmpty?: boolean;
       readonly root?: string;
       readonly select?: boolean;
-      readonly [key: string]: unknown;
     }
   ) => Path | false;
   readonly reset: (opts?: {
@@ -173,17 +169,16 @@ interface TxBlocksHelper {
     readonly unset?: string | readonly string[];
   }) => boolean;
   readonly set: (
-    props: Readonly<Record<string, unknown>>,
+    props: ReadonlyRec,
     opts?: {
-      readonly at?: Path | Point | Selection | NodeKey | string;
+      readonly at?: BlockTarget;
       readonly match?: (node: Descendant, path: Path) => boolean;
       readonly root?: string;
     }
   ) => boolean;
-  readonly [key: string]: unknown;
 }
 
-interface TxHistoryHelper {
+interface TxHistoryHelper extends ExtraRec {
   readonly isolate: () => void;
   readonly merge: () => void;
   readonly newBatch: () => void;
@@ -191,7 +186,6 @@ interface TxHistoryHelper {
   readonly skip: () => void;
   readonly withoutMerging: (fn: () => void) => void;
   readonly withoutSaving: (fn: () => void) => void;
-  readonly [key: string]: unknown;
 }
 
 /** A writable draft with step operations and the command domains installed by its kit. */
@@ -212,9 +206,7 @@ export interface Transaction {
     root?: string
   ) => void;
   readonly dom: any;
-  readonly effects: {
-    readonly emit: (type: unknown, value: unknown) => void;
-  };
+  readonly effects: { readonly emit: (type: unknown, value: unknown) => void };
   readonly getField: <T>(field: { readonly initial: () => T }) => T;
   readonly getValue: () => DocumentValue;
   readonly history: TxHistoryHelper;
@@ -264,7 +256,7 @@ export interface Transaction {
     readonly patch: (
       collection: RecordCollectionRef,
       id: string,
-      patch?: Record<string, unknown>
+      patch?: Rec
     ) => void;
     readonly put: (
       collection: RecordCollectionRef,
@@ -289,14 +281,14 @@ export interface Transaction {
     readonly fork: (
       root: string,
       options: Readonly<{
-        readonly at: Path | Descendant | import('./types').NodeKey | string;
+        readonly at: Path | Descendant | NodeKey | string;
         readonly root?: string;
         readonly slot: string;
       }>
     ) => any;
     readonly replace: (root: string, value: any) => any;
   };
-  readonly schema: import('./schema').CompiledSchema;
+  readonly schema: CompiledSchema;
   readonly selection: (() =>
     | (Selection & {
         readonly anchor: Point;
@@ -309,10 +301,7 @@ export interface Transaction {
     readonly nodeMode?: () => string | null;
     readonly select: (...args: any[]) => any;
     readonly set: (...args: any[]) => any;
-    readonly setNodes: (
-      targets: readonly any[],
-      options?: Readonly<Record<string, unknown>>
-    ) => void;
+    readonly setNodes: (targets: readonly any[], options?: ReadonlyRec) => void;
   };
   readonly setField: <T>(
     field: { readonly initial: () => T },
@@ -320,30 +309,28 @@ export interface Transaction {
   ) => void;
   readonly setLeafMarks: (
     path: Path,
-    marks: Readonly<Record<string, unknown>>,
+    marks: ReadonlyRec,
     root?: string
   ) => void;
-  readonly setMeta: (patch: Readonly<Record<string, unknown>>) => void;
+  readonly setMeta: (patch: ReadonlyRec) => void;
   readonly setNodeProps: (
     path: Path,
-    props: Readonly<Record<string, unknown>>,
+    props: ReadonlyRec,
     root?: string
   ) => void;
   readonly setRecord: (collection: string, id: string, value: unknown) => void;
   readonly setSelection: (selection: Selection | null) => void;
-  readonly setStoredMarks: (
-    marks: Readonly<Record<string, unknown>> | null
-  ) => void;
+  readonly setStoredMarks: (marks: ReadonlyRec | null) => void;
   readonly slice: {
-    readonly delete: (options?: Record<string, unknown>) => any;
-    readonly get: () => import('./tree-api').ContentSlice;
-    readonly replace: (slice: any, options?: Record<string, unknown>) => any;
+    readonly delete: (options?: Rec) => any;
+    readonly get: () => ContentSlice;
+    readonly replace: (slice: any, options?: Rec) => any;
   };
   readonly splitLeaf: (path: Path, position: number, root?: string) => void;
   readonly splitNode: (
     path: Path,
     position: number,
-    props?: Readonly<Record<string, unknown>>,
+    props?: ReadonlyRec,
     root?: string
   ) => void;
   readonly steps: readonly Step[];
@@ -358,11 +345,7 @@ export interface Transaction {
       property: string,
       value: unknown,
       opts?: { readonly root?: string }
-    ) => Readonly<{
-      key: import('./types').NodeKey;
-      path: Path;
-      root: string;
-    }> | null;
+    ) => Readonly<{ key: NodeKey; path: Path; root: string }> | null;
   };
   readonly value: (() => DocumentValue) & {
     readonly get: () => DocumentValue;
@@ -373,7 +356,7 @@ export interface Transaction {
         | readonly Descendant[]
         | {
             readonly document: DocumentValue;
-            readonly schema: import('./schema').SchemaIdentity;
+            readonly schema: SchemaIdentity;
             readonly selection?: Selection | null;
           },
       options?: { readonly records: 'replace' }
@@ -392,13 +375,13 @@ export type RootVisitor = (
 
 export type TxOptions = {
   readonly beforeSel: Selection | null;
-  readonly ids?: ElementIdDraft;
-  readonly beforeStoredMarks: Readonly<Record<string, unknown>> | null;
+  readonly beforeStoredMarks: ReadonlyRec | null;
   readonly beforeValue: DocumentValue;
   readonly editor?: unknown;
-  readonly getNodeKey?: (node: object) => import('./types').NodeKey;
-  readonly kit: import('./plugins').CompiledKit;
+  readonly getNodeKey?: (node: object) => NodeKey;
+  readonly ids?: ElementIdDraft;
   readonly isSuggesting?: () => boolean;
+  readonly kit: CompiledKit;
   readonly maxLength?: number;
   readonly onReplaceNode: StepNodeObserver;
   readonly projectForRead?: (value: DocumentValue) => DocumentValue;
@@ -410,45 +393,42 @@ export type TxOptions = {
 };
 
 export interface TxDraft {
+  activeSchema: CompiledSchema;
+  curSel: Selection | null;
+  curStoredMarks: TxOptions['beforeStoredMarks'];
+  curValue: DocumentValue;
+  emittedEffects?: Array<{ readonly type: unknown; readonly value: unknown }>;
+  mergeFlag?: boolean;
   readonly operations: Pick<
     Transaction,
     'deleteText' | 'insertNodes' | 'joinNodes' | 'removeNodes' | 'schema'
   >;
   readonly params: TxOptions;
-  readonly txHandle: Transaction;
-  curValue: DocumentValue;
-  curSel: Selection | null;
-  curStoredMarks: TxOptions['beforeStoredMarks'];
-  recordedSteps: Step[];
-  stagedFields?: Map<object, unknown>;
-  reconfiguration?: readonly [unknown, unknown];
-  emittedEffects?: Array<{
-    readonly type: unknown;
-    readonly value: unknown;
-  }>;
-  txTags?: Set<string>;
-  removedChildRootCandidates?: Set<string>;
-  saveFlag?: boolean;
-  mergeFlag?: boolean;
-  replacing?: boolean;
-  valueReplaced?: boolean;
-  replacementEnd?: number;
-  repairRequested?: boolean;
-  sealed: boolean;
-  activeSchema: CompiledSchema;
   pendingEmptyRepairForceSel?: Set<string>;
+  reconfiguration?: readonly [unknown, unknown];
+  recordedSteps: Step[];
+  removedChildRootCandidates?: Set<string>;
+  repairRequested?: boolean;
+  replacementEnd?: number;
+  replacing?: boolean;
+  saveFlag?: boolean;
+  sealed: boolean;
+  stagedFields?: Map<object, unknown>;
+  readonly txHandle: Transaction;
+  txTags?: Set<string>;
+  valueReplaced?: boolean;
 }
 
 /** The ten operations shared by bare and extended transactions. */
 export type TxCore = Pick<
   Transaction,
-  | 'pushStep'
-  | 'getValue'
-  | 'getField'
-  | 'setField'
-  | 'steps'
   | 'effects'
-  | 'tags'
-  | 'setStoredMarks'
+  | 'getField'
+  | 'getValue'
+  | 'pushStep'
+  | 'setField'
   | 'setSelection'
+  | 'setStoredMarks'
+  | 'steps'
+  | 'tags'
 > & { readonly selection: () => Selection | null };

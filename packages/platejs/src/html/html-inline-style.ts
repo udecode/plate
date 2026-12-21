@@ -1,11 +1,9 @@
+const norm = (v: string) => v.toLowerCase().replaceAll(/\s/g, '');
 export const canvasWhite = (value: string) =>
-  ['rgb(255,255,255)', '#ffffff', '#fff', 'white'].includes(
-    value.toLowerCase().replaceAll(/\s/g, '')
-  );
-function canvasNeutral(color: string) {
-  const rgb = color.slice(4, -1).split(',').map(Number);
-  return Math.max(...rgb) - Math.min(...rgb) < 16;
-}
+  ['rgb(255,255,255)', '#ffffff', '#fff', 'white'].includes(norm(value));
+
+const HEADING_PT = ['11pt', '20pt', '16pt', '14pt', '12pt', '11pt', '11pt'];
+
 export function htmlInlineMarks(
   base: Readonly<Record<string, unknown>>,
   tag: string,
@@ -13,23 +11,22 @@ export function htmlInlineMarks(
   css: Readonly<Record<string, string>>,
   keys: ReadonlySet<string>,
   {
-    inherited = 400,
-    heading = 0,
-    docs = false,
     clipboard = false,
+    docs = false,
+    heading = 0,
+    inherited = 400,
     shaded = false,
     tab = false,
   }: {
-    inherited?: number;
-    heading?: number;
-    docs?: boolean;
     clipboard?: boolean;
+    docs?: boolean;
+    heading?: number;
+    inherited?: number;
     shaded?: boolean;
     tab?: boolean;
   }
 ) {
   const marks = { ...base };
-
   if (semantic && semantic !== 'bold') marks[semantic] = true;
   const weight = css['font-weight'];
   let computed = semantic === 'bold' ? 700 : inherited;
@@ -49,14 +46,13 @@ export function htmlInlineMarks(
   }
   if (css['font-style'] === 'italic') marks.italic = true;
   if (css['font-style'] === 'normal') delete marks.italic;
-  const decoration =
-    css['text-decoration-line'] ?? css['text-decoration'] ?? '';
-  if (decoration === 'none') {
+  const dec = css['text-decoration-line'] ?? css['text-decoration'] ?? '';
+  if (dec === 'none') {
     delete marks.underline;
     delete marks.strikethrough;
   }
-  if (decoration.includes('underline')) marks.underline = true;
-  if (decoration.includes('line-through')) marks.strikethrough = true;
+  if (dec.includes('underline')) marks.underline = true;
+  if (dec.includes('line-through')) marks.strikethrough = true;
   if (keys.has('script')) {
     if (css['vertical-align'] === 'sub' || tag === 'sub') marks.script = 'sub';
     if (css['vertical-align'] === 'super' || tag === 'sup') {
@@ -66,7 +62,7 @@ export function htmlInlineMarks(
     delete marks.superscript;
   }
   const background = keys.has('backgroundColor') && css['background-color'];
-  const hasBackground = background && background !== 'transparent';
+  const hasBg = background && background !== 'transparent';
   const computedStyle =
     css['-webkit-text-stroke-width'] || css['font-variant-ligatures'];
   for (const [key, name] of [
@@ -79,35 +75,28 @@ export function htmlInlineMarks(
     if (docs && !tab) delete marks[key];
     const value = css[name];
     if (!value || value === 'transparent') continue;
-    const canonical = value.toLowerCase().replaceAll(/\s/g, '');
+    const c = norm(value);
     if (docs) {
-      if (
-        key === 'fontFamily' &&
-        ['arial', 'arial,sans-serif'].includes(canonical)
-      ) {
+      if (key === 'fontFamily' && (c === 'arial' || c === 'arial,sans-serif')) {
         continue;
       }
       if (
         key === 'fontSize' &&
         ((heading === -1 &&
-          canonical === '11pt' &&
+          c === '11pt' &&
           ['#666666', 'rgb(102,102,102)'].includes(
             css.color?.replaceAll(/\s/g, '')
           )) ||
-          canonical ===
-            ['11pt', '20pt', '16pt', '14pt', '12pt', '11pt', '11pt'][heading])
+          c === HEADING_PT[heading])
       ) {
         continue;
       }
-      if (key === 'color' && !shaded && !hasBackground) {
-        if (['#000000', 'rgb(0,0,0)'].includes(canonical)) continue;
-        if (heading === 3 && ['#434343', 'rgb(67,67,67)'].includes(canonical)) {
+      if (key === 'color' && !shaded && !hasBg) {
+        if (c === '#000000' || c === 'rgb(0,0,0)') continue;
+        if (heading === 3 && (c === '#434343' || c === 'rgb(67,67,67)')) {
           continue;
         }
-        if (
-          heading >= 4 &&
-          ['#666666', 'rgb(102,102,102)'].includes(canonical)
-        ) {
+        if (heading >= 4 && (c === '#666666' || c === 'rgb(102,102,102)')) {
           continue;
         }
       }
@@ -115,22 +104,24 @@ export function htmlInlineMarks(
     if (clipboard) {
       if (
         computedStyle &&
-        ((key === 'fontFamily' &&
-          ['times', '"timesnewroman"'].includes(canonical)) ||
-          (key === 'fontSize' && canonical === 'medium'))
+        ((key === 'fontFamily' && (c === 'times' || c === '"timesnewroman"')) ||
+          (key === 'fontSize' && c === 'medium'))
       ) {
         continue;
       }
-      if (key === 'backgroundColor' && canvasWhite(canonical)) continue;
+      if (key === 'backgroundColor' && canvasWhite(c)) continue;
       if (
         key === 'color' &&
         !shaded &&
         !marks.backgroundColor &&
-        (!hasBackground || canvasWhite(background)) &&
-        (canonical === 'rgb(0,0,0)' ||
+        (!hasBg || canvasWhite(background)) &&
+        (c === 'rgb(0,0,0)' ||
           (computedStyle &&
-            /^rgb\(\d+,\d+,\d+\)$/.test(canonical) &&
-            canvasNeutral(canonical)))
+            /^rgb\(\d+,\d+,\d+\)$/.test(c) &&
+            (() => {
+              const rgb = c.slice(4, -1).split(',').map(Number);
+              return Math.max(...rgb) - Math.min(...rgb) < 16;
+            })()))
       ) {
         continue;
       }
@@ -140,5 +131,5 @@ export function htmlInlineMarks(
         ? value.replace(/^([\w-]+(?: [\w-]+)+)(?=,|$)/, '"$1"')
         : value;
   }
-  return { marks, computed };
+  return { computed, marks };
 }

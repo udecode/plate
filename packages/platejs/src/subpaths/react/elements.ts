@@ -1,34 +1,37 @@
 import React, {
+  type ComponentType,
+  createElement,
+  type CSSProperties,
+  Fragment,
+  type ReactElement,
   type ReactNode,
   type Ref,
-  type CSSProperties,
-  type ReactElement,
-  useContext,
-  useCallback,
-  useSyncExternalStore,
-  createElement,
-  type ComponentType,
   type RefObject,
+  useCallback,
+  useContext,
+  useSyncExternalStore,
 } from 'react';
 
 import {
-  type TextNode,
-  type Path,
-  type ElementNode,
   type Descendant,
+  type ElementNode,
   type NodeKey,
-  pathEquals,
+  type Path,
   pathCompare,
+  pathEquals,
+  type TextNode,
 } from '../../core';
 import { ElementContext } from '../../react';
 import {
-  PortalViewDispatcherContext,
   ElementProvider,
+  PortalViewDispatcherContext,
 } from '../../react/plate-view-shared';
 import type { ExternalTextOptions } from '../code-block/react/external-text';
 import { DEFAULT_ELEMENT_PATH } from '../nodes/react/hooks';
 import { useComposedRef } from './refs';
 import type { Editor } from './types';
+
+type TagName = keyof React.JSX.IntrinsicElements | (string & {});
 
 /** Props passed to custom leaf renderers for styled text runs. */
 export type RenderLeafProps = {
@@ -40,12 +43,7 @@ export type RenderLeafProps = {
   };
   children: ReactNode;
   leaf: Omit<TextNode, 'text'>;
-  leafPosition?: {
-    end: number;
-    isFirst?: true;
-    isLast?: true;
-    start: number;
-  };
+  leafPosition?: { end: number; isFirst?: true; isLast?: true; start: number };
   path?: Path;
   text: Omit<TextNode, 'text'>;
 };
@@ -85,9 +83,7 @@ export type RenderVoidProps<TElement extends ElementNode = ElementNode> = {
   focused?: boolean;
   path?: Path;
   selected?: boolean;
-  slots: {
-    contentRoot: any;
-  };
+  slots: { contentRoot: any };
 };
 
 export type UnwrapReactElementType<T> = T extends {
@@ -118,7 +114,7 @@ type UnwrapReactTextType<T> = T extends { readonly __nodeType?: infer N }
 
 /** Props accepted by EditorElement and custom element node components. */
 export interface EditorElementProps<TElement = ElementNode, TPlugin = unknown> {
-  readonly as?: keyof React.JSX.IntrinsicElements | (string & {});
+  readonly as?: TagName;
   readonly attributes: any;
   readonly children?: ReactNode;
   readonly className?: string;
@@ -140,6 +136,10 @@ export interface EditorElementProps<TElement = ElementNode, TPlugin = unknown> {
 }
 
 export const NOOP_ELEMENT_SUBSCRIBE = () => () => {};
+const RET_UNDEF = () => undefined;
+
+const isPrefixOf = (prefix: Path, target: Path) =>
+  prefix.length <= target.length && prefix.every((v, i) => target[i] === v);
 
 function isPathSelectedInEditor(
   editor: Editor | undefined,
@@ -148,28 +148,28 @@ function isPathSelectedInEditor(
   fallbackPath: Path,
   root: string | undefined
 ): 'node' | 'text' | undefined {
-  if (!editor || !element) return undefined;
-  const sel = editor.read?.selection?.();
+  const sel = editor && element ? editor.read?.selection?.() : null;
   if (!sel) return undefined;
   const normRoot = root === 'main' ? undefined : root;
   const rawSelRoot = (sel as { readonly root?: string }).root;
-  const normSelRoot = rawSelRoot === 'main' ? undefined : rawSelRoot;
-  if (normSelRoot !== normRoot) return undefined;
+  if ((rawSelRoot === 'main' ? undefined : rawSelRoot) !== normRoot) {
+    return undefined;
+  }
   const livePath =
-    nodeKey != null && editor.read.key(fallbackPath, normRoot) !== nodeKey
+    nodeKey != null &&
+    editor &&
+    editor.read.key(fallbackPath, normRoot) !== nodeKey
       ? editor.read.nodes.path(nodeKey, normRoot)
       : fallbackPath;
-  if (!livePath || livePath.length === 0) return undefined;
+  if (!livePath?.length) return undefined;
   if (sel.kind === 'node') {
     return sel.paths.some((p) => pathEquals(p, livePath)) ? 'node' : undefined;
   }
   if (sel.kind === 'text') {
-    const cmp = pathCompare(sel.anchor.path, sel.focus.path);
-    const start = cmp <= 0 ? sel.anchor.path : sel.focus.path;
-    const end = cmp <= 0 ? sel.focus.path : sel.anchor.path;
-    const isPrefixOf = (prefix: Path, target: Path) =>
-      prefix.length <= target.length &&
-      prefix.every((v, idx) => target[idx] === v);
+    const [start, end] =
+      pathCompare(sel.anchor.path, sel.focus.path) <= 0
+        ? [sel.anchor.path, sel.focus.path]
+        : [sel.focus.path, sel.anchor.path];
     if (
       isPrefixOf(livePath, start) ||
       isPrefixOf(livePath, end) ||
@@ -201,29 +201,29 @@ export function EditorElement<_TElement = ElementNode, TPlugin = unknown>({
   ...rest
 }: Partial<EditorElementProps<_TElement, TPlugin>> &
   Omit<React.HTMLAttributes<HTMLElement>, 'children' | 'style'> & {
-    readonly as?: keyof React.JSX.IntrinsicElements | (string & {});
+    readonly as?: TagName;
     readonly node?: any;
     readonly nodeKey?: any;
     readonly nodeProps?: any;
     readonly ref?: Ref<any>;
   }): ReactElement {
-  const parentElementCtx = useContext(ElementContext);
-  const resolvedPath = path ?? parentElementCtx?.path ?? DEFAULT_ELEMENT_PATH;
+  const parentCtx = useContext(ElementContext);
+  const resolvedPath = path ?? parentCtx?.path ?? DEFAULT_ELEMENT_PATH;
   const nodeKey =
-    element && editor && typeof editor.read?.key === 'function'
-      ? editor.read.key(element, parentElementCtx?.root)
+    element && editor?.read?.key
+      ? editor.read.key(element, parentCtx?.root)
       : (_nodeKey ?? null);
   const dispatcher = useContext(PortalViewDispatcherContext);
   const subscribeSel = useCallback(
-    (onChange: () => void) =>
+    (fn: () => void) =>
       dispatcher && nodeKey != null
-        ? dispatcher.subscribeSelectionForKey(nodeKey, onChange)
+        ? dispatcher.subscribeSelectionForKey(nodeKey, fn)
         : editor && element
-          ? editor.subscribe(onChange)
+          ? editor.subscribe(fn)
           : NOOP_ELEMENT_SUBSCRIBE(),
     [dispatcher, editor, element, nodeKey]
   );
-  const selectionMode = useSyncExternalStore(
+  const selMode = useSyncExternalStore(
     subscribeSel,
     () =>
       isPathSelectedInEditor(
@@ -231,50 +231,37 @@ export function EditorElement<_TElement = ElementNode, TPlugin = unknown>({
         element,
         nodeKey,
         resolvedPath,
-        parentElementCtx?.root
+        parentCtx?.root
       ),
-    () => undefined
+    RET_UNDEF
   );
-  const isVoidElement = Boolean(
-    editor &&
-    element &&
-    typeof (element as { readonly type?: unknown }).type === 'string' &&
-    editor.kit?.schema?.isVoid?.((element as { readonly type: string }).type)
-  );
-  const typeClass =
-    element && typeof (element as { readonly type?: unknown }).type === 'string'
-      ? `editor-${(element as { readonly type: string }).type.replace(/_/g, '-')}`
+  const elType =
+    typeof (element as { type?: unknown } | undefined)?.type === 'string'
+      ? (element as { type: string }).type
       : undefined;
-  const attrClassName =
-    typeof attributes?.className === 'string'
-      ? attributes.className
-      : undefined;
-  const mergedClassName = [typeClass, attrClassName, className]
-    .filter((c): c is string => typeof c === 'string' && c.length > 0)
+  const isVoid = Boolean(elType && editor?.kit?.schema?.isVoid?.(elType));
+  const mergedClassName = [
+    elType && `editor-${elType.replace(/_/g, '-')}`,
+    typeof attributes?.className === 'string' && attributes.className,
+    className,
+  ]
+    .filter(Boolean)
     .join(' ');
   const attrStyle =
     attributes?.style && typeof attributes.style === 'object'
       ? (attributes.style as CSSProperties)
       : undefined;
   const mergedRef = useComposedRef(ref, attributes?.ref);
-  const isInlineElement =
+  const isInline =
     inline ??
     Boolean(
       attributes?.['data-editor-inline'] ||
-      (editor &&
-        element &&
-        typeof (element as { readonly type?: unknown }).type === 'string' &&
-        editor.kit?.schema?.isInline?.(
-          (element as { readonly type: string }).type
-        ))
+      (elType && editor?.kit?.schema?.isInline?.(elType))
     );
-  const resolvedAs = as ?? (isInlineElement ? 'span' : 'div');
-  const rules = (
-    plugin as { rules?: { selection?: { affinity?: string } } } | undefined
-  )?.rules;
   // Noneditable spaces give the browser a caret boundary on each side.
   const inset =
-    rules?.selection?.affinity === 'directional'
+    (plugin as { rules?: { selection?: { affinity?: string } } } | undefined)
+      ?.rules?.selection?.affinity === 'directional'
       ? createElement(
           'span',
           { contentEditable: false, style: { fontSize: 0, lineHeight: 0 } },
@@ -282,66 +269,60 @@ export function EditorElement<_TElement = ElementNode, TPlugin = unknown>({
         )
       : null;
   const rendered = React.createElement(
-    resolvedAs,
+    as ?? (isInline ? 'span' : 'div'),
     {
       ...attributes,
-      ...(selectionMode !== undefined
-        ? {
-            'data-editor-selected': 'true',
-            'data-editor-selection-mode': selectionMode,
-          }
-        : {}),
-      ...(isVoidElement && selectionMode === 'text'
-        ? { 'data-selected': 'true' }
-        : {}),
+      ...(selMode !== undefined && {
+        'data-editor-selected': 'true',
+        'data-editor-selection-mode': selMode,
+      }),
+      ...(isVoid && selMode === 'text' && { 'data-selected': 'true' }),
       ...rest,
       'data-editor-node': 'element',
       'data-node-type': attributes?.['data-node-type'] ?? element?.type,
-      ...(nodeKey !== null &&
-      nodeKey !== undefined &&
-      attributes?.['data-editor-node-key'] === undefined
-        ? { 'data-editor-node-key': String(nodeKey) }
-        : {}),
-      ...(mergedClassName ? { className: mergedClassName } : {}),
-      ...(ref || attributes?.ref ? { ref: mergedRef } : {}),
+      ...(nodeKey != null &&
+        attributes?.['data-editor-node-key'] === undefined && {
+          'data-editor-node-key': String(nodeKey),
+        }),
+      ...(mergedClassName && { className: mergedClassName }),
+      ...((ref || attributes?.ref) && { ref: mergedRef }),
       style: {
-        ...(!isInlineElement && { position: 'relative' }),
+        ...(!isInline && { position: 'relative' }),
         ...attrStyle,
         ...style,
       },
     },
     inset && children != null
-      ? createElement(React.Fragment, null, children, inset)
+      ? createElement(Fragment, null, children, inset)
       : children
   );
-  if (!element) return rendered;
-  return createElement(
-    ElementProvider,
-    {
-      value: {
-        element,
-        nodeKey,
-        path: resolvedPath,
-        ...(parentElementCtx?.root !== undefined
-          ? { root: parentElementCtx.root }
-          : {}),
-      },
-    },
-    inset
-      ? createElement(
-          React.Fragment,
-          null,
-          inset,
-          rendered,
-          children == null ? inset : null
-        )
-      : rendered
-  );
+  return element
+    ? createElement(
+        ElementProvider,
+        {
+          value: {
+            element,
+            nodeKey,
+            path: resolvedPath,
+            ...(parentCtx?.root !== undefined && { root: parentCtx.root }),
+          },
+        },
+        inset
+          ? createElement(
+              Fragment,
+              null,
+              inset,
+              rendered,
+              children == null ? inset : null
+            )
+          : rendered
+      )
+    : rendered;
 }
 
 /** Props accepted by EditorLeaf and custom mark leaf components. */
 export interface EditorLeafProps<TText = TextNode, TPlugin = unknown> {
-  readonly as?: keyof React.JSX.IntrinsicElements | (string & {});
+  readonly as?: TagName;
   readonly attributes: Readonly<Record<string, unknown>>;
   readonly children?: ReactNode;
   readonly className?: string;
@@ -354,15 +335,14 @@ export interface EditorLeafProps<TText = TextNode, TPlugin = unknown> {
 }
 
 /** Base wrapper component rendering a styled text leaf span with editor attributes. */
-export function EditorLeaf<TText = TextNode, TPlugin = unknown>({
+export const EditorLeaf = <TText = TextNode, TPlugin = unknown>({
   as = 'span',
   attributes,
   children,
   className,
   style,
-}: EditorLeafProps<TText, TPlugin>): ReactElement {
-  return createElement(as, { ...attributes, className, style }, children);
-}
+}: EditorLeafProps<TText, TPlugin>): ReactElement =>
+  createElement(as, { ...attributes, className, style }, children);
 
 /** Props accepted by EditorText node components. */
 export interface EditorTextProps<TText = TextNode> {
@@ -374,13 +354,12 @@ export interface EditorTextProps<TText = TextNode> {
 }
 
 /** Base wrapper component rendering a text node span with editor attributes. */
-export function EditorText({
+export const EditorText = ({
   attributes,
   children,
   className,
-}: EditorTextProps): ReactElement {
-  return createElement('span', { ...attributes, className }, children);
-}
+}: EditorTextProps): ReactElement =>
+  createElement('span', { ...attributes, className }, children);
 
 /** Fallback renderer called when an element type has no registered component. */
 export type RenderUnknownElementRenderer = (props: any) => ReactNode;

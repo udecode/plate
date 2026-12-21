@@ -9,18 +9,16 @@ import {
 } from './clone';
 import { isObj, isNumber, isString } from './plugin-utils';
 import { countWork } from './ports';
-import type { CompiledSchema } from './schema';
-import { findElement } from './schema-content';
+import { type CompiledSchema, findElement } from './schema';
 import { normalizeMappedRoot as normalizeSelectionRoot } from './step-mapping';
 import type { RecordCollectionRef } from './tx-types';
-import {
-  type Descendant,
-  type DocumentValue,
-  type ElementNode,
-  type Path,
-  type Point,
-  type Selection,
-  isElementNode,
+import type {
+  Descendant,
+  DocumentValue,
+  ElementNode,
+  Path,
+  Point,
+  Selection,
 } from './types';
 
 export const EMPTY_META: Readonly<Record<string, unknown>> =
@@ -238,38 +236,6 @@ export function reserveRootKey(
   }
   used.add(key);
   return key;
-}
-
-export function remapShapeIdsInRoot(items: Descendant[]): Descendant[] {
-  const shapeIdMap = new Map<string, string>();
-  let seq = 0;
-  for (const item of items) {
-    if (!isElementNode(item)) continue;
-    const rawSid = (item as Readonly<Record<string, unknown>>).shapeId;
-    if (isString(rawSid) && rawSid.length > 0) {
-      seq += 1;
-      const fresh = `${rawSid}_${Date.now().toString(36)}_${seq}_${Math.random().toString(36).slice(2, 6)}`;
-      shapeIdMap.set(rawSid, fresh);
-    }
-  }
-  if (shapeIdMap.size === 0) return items;
-  return items.map((item) => {
-    if (!isElementNode(item)) return item;
-    let next: ElementNode = item;
-    const id = isString(item.shapeId) && shapeIdMap.get(item.shapeId);
-    if (id) next = { ...item, shapeId: id };
-    for (const key of ['place', 'start', 'end'] as const) {
-      const target = item[key];
-      if (!isObj(target) || Array.isArray(target)) {
-        continue;
-      }
-      const field = key === 'place' ? 'frame' : 'shape';
-      const ref = (target as Readonly<Record<string, unknown>>)[field];
-      const mapped = isString(ref) && shapeIdMap.get(ref);
-      if (mapped) next = { ...next, [key]: { ...target, [field]: mapped } };
-    }
-    return next;
-  });
 }
 
 export function isUnknownPreserveSchema(schema: CompiledSchema): boolean {

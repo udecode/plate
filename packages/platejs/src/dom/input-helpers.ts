@@ -139,16 +139,13 @@ export function findEnclosingBlockEl(
   }
   if (!directChild) return null;
   const kids = editable.children;
-  const len = kids.length;
   const hit = (idx: number) => {
     directChild.__edBlockIdx = idx;
     return directChild;
   };
-  if (typeof hintIdx === 'number' && hintIdx >= 0 && hintIdx < len) {
-    for (const cand of [hintIdx, hintIdx - 1, hintIdx + 1]) {
-      if (cand >= 0 && cand < len && kids[cand] === directChild) {
-        return hit(cand);
-      }
+  if (typeof hintIdx === 'number') {
+    for (const c of [hintIdx, hintIdx - 1, hintIdx + 1]) {
+      if (kids[c] === directChild) return hit(c);
     }
   }
   for (const dir of [1, -1] as const) {
@@ -158,15 +155,13 @@ export function findEnclosingBlockEl(
         : directChild.nextElementSibling;
     for (let step = 1; step <= 8 && sib; step += 1) {
       const idx: number | undefined = (sib as EditorDomElement).__edBlockIdx;
-      const targetIdx: number = typeof idx === 'number' ? idx + dir * step : -1;
-      if (targetIdx >= 0 && kids[targetIdx] === directChild) {
-        return hit(targetIdx);
-      }
+      const t: number = typeof idx === 'number' ? idx + dir * step : -1;
+      if (kids[t] === directChild) return hit(t);
       sib = dir === 1 ? sib.previousElementSibling : sib.nextElementSibling;
     }
   }
   // Bidirectional scan from both ends so end-of-10k-block lookups hit in O(1)
-  for (let lo = 0, hi = len - 1; lo <= hi; lo += 1, hi -= 1) {
+  for (let lo = 0, hi = kids.length - 1; lo <= hi; lo += 1, hi -= 1) {
     if (kids[lo] === directChild) return hit(lo);
     if (kids[hi] === directChild) return hit(hi);
   }

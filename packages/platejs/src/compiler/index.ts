@@ -17,6 +17,7 @@ import { assertAuthoringKit } from '../core/authoring-kit';
 import { parseContentExpression } from '../core/content-expression';
 import {
   computeSchemaPropertyId,
+  type EditorSchemaContractIdentity,
   type SchemaPropertyKey,
   type SchemaTarget,
 } from '../core/schema-targets';
@@ -24,6 +25,7 @@ import { StandardSurfacesPlugin } from '../core/standard-surfaces';
 
 export {
   computeSchemaPropertyId,
+  type EditorSchemaContractIdentity,
   type SchemaPropertyKey,
   type SchemaTarget,
 } from '../core/schema-targets';
@@ -483,22 +485,6 @@ export type EditorSchemaContractProperty = Readonly<{
   target: SchemaTarget | null;
   [key: string]: unknown;
 }>;
-
-/** Identity metadata distinguishing anonymous, derived, and named schema contracts. */
-export type EditorSchemaContractIdentity =
-  | Readonly<{
-      elements?: readonly string[];
-      fingerprint?: string;
-      id?: string;
-      kind: 'anonymous' | 'derived';
-      version?: number;
-    }>
-  | Readonly<{
-      fingerprint?: string;
-      id: string;
-      kind: 'named';
-      version: number;
-    }>;
 
 /** Canonical serialized contract describing an editor's elements, roots, and properties. */
 export type EditorSchemaContract = Readonly<{

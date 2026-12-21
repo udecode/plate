@@ -52,7 +52,7 @@ export {
   type CodeHighlightLowlight,
   type CodeHighlightPluginState,
   BaseCodeHighlightPlugin,
-} from '../../framework/code-highlight';
+} from '../../features/basic';
 export {
   BaseFontBackgroundColorPlugin,
   BaseFontColorPlugin,

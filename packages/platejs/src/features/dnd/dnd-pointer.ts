@@ -14,14 +14,6 @@ import {
   getAttr,
   hasAttr,
 } from '../../dom/dom-tree';
-import { attachDragRuntime } from '../../dom/drag-runtime';
-import {
-  beginDragSession,
-  endActiveDragSession,
-  isCopyModifierActive,
-  readActiveDragSession,
-} from '../../dom/drag-session';
-import { markDragging } from '../../dom/drag-session-runtime';
 import { isClipboardNode } from '../../dom/html-clipboard';
 import {
   selectionRoot,
@@ -48,10 +40,17 @@ import type {
 } from '../../dom/input/pointer-types';
 import type { PointerMount, Transfer } from '../../dom/input/transfer';
 import { rangeForClick } from '../../dom/pointer';
-import { toDOMPoint } from '../../dom/reconciler';
 import { FORM_CONTROL_TAGS } from '../../dom/selection-writes';
 import type { EditorDomElement } from '../../dom/types';
 import { mountClipboard } from '../../html/browser-platform';
+import { attachDragRuntime } from './browser/drag-runtime';
+import {
+  beginDragSession,
+  endActiveDragSession,
+  isCopyModifierActive,
+  readActiveDragSession,
+} from './browser/drag-session';
+import { markDragging } from './browser/drag-session-runtime';
 import {
   handleObjectBlockPointerDown,
   handleTrailingInlinePointerDown,
@@ -80,6 +79,11 @@ export const dndInputSlots = {
   ...pointerInputSlots,
   dragRuntime: attachDragRuntime,
 };
+
+/** Attach the block and file drag controller before the first pointer event. */
+export function dragRuntime() {
+  return { dragRuntime: attachDragRuntime };
+}
 
 function mountPointer(m: PointerMount): Transfer {
   const { editor, editable, doc } = m;
@@ -814,11 +818,7 @@ function createInputPointerDragController(
     }
     if (
       mouseEv.button === 2 &&
-      inputFeatures(editor).handleCodeBlockPointerDown?.(
-        { ...ctx, toDOMPoint },
-        event,
-        mouseEv
-      )
+      inputFeatures(editor).handleCodeBlockPointerDown?.(ctx, event, mouseEv)
     ) {
       return;
     }
@@ -849,11 +849,7 @@ function createInputPointerDragController(
         return;
       }
       if (
-        inputFeatures(editor).handleCodeBlockPointerDown?.(
-          { ...ctx, toDOMPoint },
-          event,
-          mouseEv
-        )
+        inputFeatures(editor).handleCodeBlockPointerDown?.(ctx, event, mouseEv)
       ) {
         return;
       }

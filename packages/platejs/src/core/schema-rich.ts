@@ -1,0 +1,796 @@
+import { cloneValue, getOwn } from './clone';
+import {
+  extractExcludedContentTypes,
+  parseContentExpression,
+  type ParsedContentRule,
+} from './content-expression';
+import {
+  asArr,
+  asObject,
+  asString,
+  getOrInit,
+  isFunction,
+  isObj,
+  isString,
+  nonEmptyString,
+} from './plugin-utils';
+import {
+  assertValidRootKey,
+  type BaseSchemaContext,
+  buildSchemaIdentity,
+  buildVocabulary,
+  type CompiledRootConstraint,
+  type CompiledSchema,
+  contentExpression,
+  contentLimit,
+  contentPrefix,
+  findElement,
+  makeCanWrap,
+  parseValidationDoc,
+  resolveTypeName,
+  schemaError,
+  validateRecordSets,
+} from './schema';
+import { registerRichSchemaCompiler } from './service-registry';
+import type { Descendant, DocumentValue, ElementNode } from './types';
+import { isElementNode, isTextNode } from './types';
+
+const propDesc = (raw: Record<string, unknown>) =>
+  raw.placement === 'element' || raw.placement === 'text'
+    ? (asObject(raw.value) ?? raw)
+    : raw;
+
+function validatePropertyValue(descriptor: unknown, value: unknown): boolean {
+  if (!isObj(descriptor)) return true;
+  const desc = propDesc(descriptor);
+  const opts = asObject(desc.opts) ?? desc;
+  if (value === undefined) {
+    return !(opts.required === true || desc.required === true);
+  }
+  const { kind } = desc;
+  if (
+    (kind === 'string' && !isString(value)) ||
+    (kind === 'number' && !Number.isFinite(value)) ||
+    (kind === 'boolean' && typeof value !== 'boolean') ||
+    (kind === 'array' && !Array.isArray(value)) ||
+    (kind === 'object' && (!isObj(value) || Array.isArray(value))) ||
+    (kind === 'enum' &&
+      Array.isArray(desc.values) &&
+      !desc.values.includes(value))
+  ) {
+    return false;
+  }
+  const fn = [desc.opts, opts.validate, desc.validate].find(isFunction) as
+    | ((v: unknown) => unknown)
+    | undefined;
+  return !fn || Boolean(fn(value));
+}
+
+function extractPropertyDefault(raw: unknown) {
+  if (!isObj(raw)) return undefined;
+  const desc = propDesc(raw);
+  for (const src of [desc, asObject(desc.opts), raw]) {
+    const v = getOwn(src, 'default');
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
+
+function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
+  const { freeze } = Object;
+  const {
+    addGroup,
+    baseSchema,
+    buildStorageContract,
+    defs,
+    getElementBehavior,
+    getElementContentRoots,
+    groupMembers,
+    groupsByType,
+    isInline,
+    isVoid,
+    map,
+    resolveElementLookupKey,
+    schemaConfig,
+    structuralTypes,
+    typeOf,
+  } = ctx;
+
+  const contentRules = new Map<string, ParsedContentRule>();
+  const propertyMaps = new Map<string, Readonly<Record<string, unknown>>>();
+  const textPropsByKey = new Map<string, Array<Record<string, unknown>>>();
+  const elPropsByKey = new Map<string, Array<Record<string, unknown>>>();
+  let groupChanged = false;
+
+  for (const def of map.values()) {
+    const parsedRule = isString(def.content)
+      ? parseContentExpression(def.content)
+      : undefined;
+    if (
+      parsedRule ||
+      def.contentMin !== undefined ||
+      def.contentMax !== undefined
+    ) {
+      const rule = parsedRule ?? parseContentExpression('block inline');
+      contentRules.set(def.type, {
+        ...rule,
+        max: def.contentMax ?? rule.max,
+        min: def.contentMin ?? rule.min,
+      });
+    }
+    if (def.properties && Object.keys(def.properties).length) {
+      propertyMaps.set(def.type, def.properties);
+    }
+    if (
+      !def.inline &&
+      !def.void &&
+      parsedRule &&
+      (parsedRule.allowText || parsedRule.allowInline) &&
+      !parsedRule.allowBlocks &&
+      !parsedRule.explicitTokens.size
+    ) {
+      addGroup('textBlock', def.type);
+      groupChanged = true;
+    }
+  }
+  const vocabulary = groupChanged
+    ? buildVocabulary(map, groupMembers)
+    : baseSchema.getVocabulary();
+
+  const rawRoot = asObject(schemaConfig?.root);
+  const extractRuleExpr = (raw: unknown): ParsedContentRule | null => {
+    if (isString(raw)) return parseContentExpression(raw);
+    if (!isObj(raw) || asArr(raw.prefix).length) return null;
+    const expr = contentExpression(asObject(raw.allowed) ?? raw);
+    return expr === undefined ? null : parseContentExpression(expr);
+  };
+  const rootContentRule = extractRuleExpr(rawRoot);
+  const namedRootContentRules = new Map<string, ParsedContentRule>();
+  for (const [key, spec] of Object.entries(
+    asObject(schemaConfig?.roots) ?? {}
+  )) {
+    const content = asObject(spec)?.content;
+    const rule = extractRuleExpr(content === undefined ? spec : content);
+    if (rule) namedRootContentRules.set(key, rule);
+  }
+
+  const matchesContentRule = (
+    rule: ParsedContentRule,
+    childType: string
+  ): boolean => {
+    if (childType === 'text') return rule.allowText;
+    const childDef = map.get(childType);
+    const childInline = childDef?.inline === true;
+    return (
+      rule.explicitTokens.has(childType) ||
+      (rule.allowBlocks && !childInline && !structuralTypes.has(childType)) ||
+      (rule.allowInline && childInline) ||
+      Boolean(
+        childDef?.group?.split(/\s+/).some((g) => rule.explicitTokens.has(g))
+      )
+    );
+  };
+
+  const allowsElementType = (
+    parentType: string,
+    childType: string
+  ): boolean => {
+    if (parentType === 'root') {
+      return rootContentRule
+        ? matchesContentRule(rootContentRule, childType)
+        : !structuralTypes.has(childType);
+    }
+    const def = map.get(parentType);
+    if (!def) return true;
+    if (def.void === true || def.excludedChildren?.includes(childType)) {
+      return false;
+    }
+    if (def.contentPrefix?.some((slot) => slot.type === childType)) return true;
+    const rule = contentRules.get(parentType);
+    return !rule || matchesContentRule(rule, childType);
+  };
+
+  const matchesTargetExpr = (
+    t: unknown,
+    elType: string,
+    parentType?: string
+  ): boolean => {
+    if (!isObj(t)) return true;
+    const inner = () => t.inner ?? t.target ?? t.rule;
+    switch (t.kind) {
+      case 'type': {
+        return t.type === elType;
+      }
+      case 'types':
+      case 'elements': {
+        return Array.isArray(t.types) && t.types.includes(elType);
+      }
+      case 'group': {
+        return (
+          isString(t.group) && Boolean(groupMembers.get(t.group)?.has(elType))
+        );
+      }
+      case 'not': {
+        return !matchesTargetExpr(inner(), elType, parentType);
+      }
+      case 'and':
+      case 'or':
+      case 'any': {
+        const list = Array.isArray(t.targets) ? t.targets : asArr(t.rules);
+        return list[t.kind === 'and' ? 'every' : 'some']((sub) =>
+          matchesTargetExpr(sub, elType, parentType)
+        );
+      }
+      case 'parent': {
+        const sub = inner();
+        return parentType !== undefined
+          ? parentType !== 'root' && matchesTargetExpr(sub, parentType)
+          : [...map.keys()].some(
+              (p) => allowsElementType(p, elType) && matchesTargetExpr(sub, p)
+            );
+      }
+      default: {
+        return true;
+      }
+    }
+  };
+
+  const schemaLevelProps = asArr(schemaConfig?.properties);
+  if (schemaLevelProps.length) {
+    for (const prop of schemaLevelProps) {
+      if (!isObj(prop) || !isString(prop.key)) continue;
+      const { key, placement, target } = prop;
+      if (placement === 'text') {
+        getOrInit(textPropsByKey, key, () => []).push(prop);
+      }
+      if (placement !== 'element') continue;
+      getOrInit(elPropsByKey, key, () => []).push(prop);
+      for (const [type, def] of map) {
+        if (!matchesTargetExpr(target, type)) continue;
+        const properties = { ...propertyMaps.get(type), [key]: prop };
+        propertyMaps.set(type, properties);
+        map.set(type, { ...def, properties });
+      }
+    }
+    for (const { properties, type } of defs) {
+      if (!properties) continue;
+      for (const [key, desc] of Object.entries(properties)) {
+        elPropsByKey
+          .get(key)
+          ?.push({ ...asObject(desc), target: { kind: 'type', type } });
+      }
+    }
+  }
+
+  const canInsert = (parentType: string, childType: string, root?: string) => {
+    const rule =
+      parentType === 'root' && root
+        ? namedRootContentRules.get(root)
+        : undefined;
+    return rule
+      ? matchesContentRule(rule, childType)
+      : allowsElementType(parentType, childType);
+  };
+
+  const canPlace = (
+    nodes: unknown,
+    options?: Record<string, unknown>
+  ): boolean => {
+    const parentType = resolveTypeName(options?.parentType ?? options?.parent);
+    if (!parentType) return true;
+    const items = asArr(nodes);
+    const rule = contentRules.get(parentType);
+    const parent = isElementNode(options?.parent) ? options.parent : null;
+    if (rule && parent) {
+      const len = parent.children.length;
+      const next = len - (options?.replace ? 1 : 0) + items.length;
+      if (
+        (rule.max !== undefined && next > rule.max) ||
+        (rule.min !== undefined && next < len && next < rule.min)
+      ) {
+        return false;
+      }
+    }
+    return items.every((item) => {
+      if (isTextNode(item)) return !rule || rule.allowText || rule.allowInline;
+      const type = resolveTypeName(item);
+      return (
+        !(type || isString(item)) || allowsElementType(parentType, type ?? '')
+      );
+    });
+  };
+
+  const canWrap = makeCanWrap(allowsElementType, isVoid, isInline);
+
+  const isBlockContent = (input?: ElementNode | string): boolean => {
+    if (input === undefined) return true;
+    const t = typeOf(input);
+    const def = map.get(t);
+    if (!def) return true;
+    if (def.blockContent === false || def.void === true) return false;
+    const rule = contentRules.get(t);
+    return !rule
+      ? !isInline(t)
+      : rule.allowBlocks ||
+          [...rule.explicitTokens].some((tok) => {
+            const entry = map.get(tok);
+            return entry ? entry.inline !== true : tok !== 'inline';
+          });
+  };
+
+  const createDefaultChild = (parentType?: string | ElementNode) => {
+    const parent = resolveTypeName(parentType);
+    let type = parent && map.get(parent)?.defaultChild;
+    if (!type && parent) {
+      const rule = contentRules.get(parent);
+      if (rule?.allowText && !rule.allowBlocks && !rule.explicitTokens.size) {
+        return { text: '' };
+      }
+      const token = rule?.firstConcreteToken;
+      if (token) type = groupMembers.get(token)?.values().next().value ?? token;
+    }
+    return { children: [{ text: '' }], type: type || 'paragraph' };
+  };
+
+  const property = (
+    nodeTypeOrName:
+      | string
+      | Readonly<{
+          readonly key?: string;
+          readonly placement?: string;
+          readonly type?: string;
+        }>,
+    propName?: string
+  ): unknown => {
+    if (isString(nodeTypeOrName) && propName !== undefined) {
+      return getOwn(propertyMaps.get(nodeTypeOrName), propName);
+    }
+    const query = isString(nodeTypeOrName) ? undefined : nodeTypeOrName;
+    const key = isString(nodeTypeOrName)
+      ? nodeTypeOrName
+      : nonEmptyString(query?.key);
+    if (key === undefined) return undefined;
+    if (query?.placement !== 'element') {
+      if (query?.placement === 'text' || textPropsByKey.has(key)) {
+        return textPropsByKey.get(key)?.at(-1);
+      }
+    } else if (isString(query.type)) {
+      const targetType = query.type;
+      return (
+        getOwn(propertyMaps.get(targetType), key) ??
+        elPropsByKey
+          .get(key)
+          ?.find((prop) => matchesTargetExpr(prop.target, targetType)) ??
+        null
+      );
+    }
+    for (const props of propertyMaps.values()) {
+      const v = getOwn(props, key);
+      if (v !== undefined) return v;
+    }
+    return undefined;
+  };
+
+  const propertyDefaults = new Map<
+    string,
+    ReadonlyArray<readonly [string, unknown]>
+  >();
+  for (const [elType, props] of propertyMaps) {
+    const entries = Object.entries(props).flatMap(([k, desc]) => {
+      const v =
+        k === 'type' || k === 'children'
+          ? undefined
+          : extractPropertyDefault(desc);
+      return v !== undefined ? ([[k, v]] as const) : [];
+    });
+    if (entries.length) propertyDefaults.set(elType, entries);
+  }
+  const hasPropertyDefaults = propertyDefaults.size > 0;
+  const applyNodePropertyDefaults = <T extends Descendant>(node: T): T => {
+    if (!hasPropertyDefaults || !isElementNode(node)) return node;
+    const defaults = propertyDefaults.get(node.type);
+    if (!defaults) return node;
+    let patch: Record<string, unknown> | null = null;
+    for (const [k, rawDefault] of defaults) {
+      if (getOwn(node, k) === undefined) {
+        patch ??= { ...node };
+        patch[k] = cloneValue(
+          isFunction(rawDefault) ? rawDefault() : rawDefault
+        );
+      }
+    }
+    return (patch ?? node) as T;
+  };
+
+  const hasPropertyValidators = propertyMaps.size > 0 || elPropsByKey.size > 0;
+  const matchesTargetedDecls = (
+    decls: ReadonlyArray<Record<string, unknown>>,
+    val: unknown,
+    elType: string,
+    parentType?: string
+  ): Record<string, unknown> | null => {
+    const matches = decls.filter((p) =>
+      matchesTargetExpr(p.target, elType, parentType)
+    );
+    return matches.length && !matches.some((p) => validatePropertyValue(p, val))
+      ? matches[0]
+      : null;
+  };
+  const findInvalidNodeProperty = (
+    node: ElementNode,
+    parentType?: string,
+    checkTargets = false
+  ): {
+    readonly kind?: string;
+    readonly prop: string;
+    readonly target?: boolean;
+  } | null => {
+    if (checkTargets) {
+      for (const [k, decls] of elPropsByKey) {
+        if (
+          getOwn(node, k) !== undefined &&
+          !decls.some((p) => matchesTargetExpr(p.target, node.type, parentType))
+        ) {
+          return { prop: k, target: true };
+        }
+      }
+    }
+    const props = hasPropertyValidators
+      ? propertyMaps.get(node.type)
+      : undefined;
+    if (!props) return null;
+    for (const [k, desc] of Object.entries(props)) {
+      const val = getOwn(node, k);
+      const decls = elPropsByKey.get(k);
+      if (
+        decls
+          ? matchesTargetedDecls(decls, val, node.type, parentType) !== null
+          : !validatePropertyValue(desc, val)
+      ) {
+        return {
+          kind: (desc as { value?: { kind?: string } } | undefined)?.value
+            ?.kind,
+          prop: k,
+        };
+      }
+    }
+    return null;
+  };
+  const validateNodeProps = (
+    node: ElementNode,
+    report?: (property: string) => void
+  ): boolean => {
+    const bad = findInvalidNodeProperty(node);
+    if (bad) report?.(bad.prop);
+    return !bad;
+  };
+
+  const validateRecord = (collection: string, value: unknown) => {
+    const sets = schemaConfig?.records;
+    if (
+      !isObj(sets) ||
+      !Object.hasOwn(sets, collection) ||
+      value === undefined
+    ) {
+      return;
+    }
+    const set = (
+      sets as Record<
+        string,
+        { spec?: { fields?: Record<string, unknown>; unknownFields?: string } }
+      >
+    )[collection]?.spec;
+    const fields = set?.fields;
+    if (!fields) return;
+    if (!isObj(value) || Array.isArray(value)) {
+      schemaError('Expected record object.');
+    }
+    for (const [key, field] of Object.entries(fields)) {
+      if (!validatePropertyValue(field, value[key])) {
+        schemaError(`Invalid record field "${collection}.${key}".`);
+      }
+    }
+    if (
+      set.unknownFields === 'reject' &&
+      Object.keys(value).some((key) => !Object.hasOwn(fields, key))
+    ) {
+      schemaError('Unknown record field.');
+    }
+  };
+
+  const validate = (
+    doc: unknown,
+    options?: Readonly<Record<string, unknown>>,
+    fragment = false
+  ): DocumentValue => {
+    const [allowUnknown, validDoc] = parseValidationDoc(
+      doc,
+      options,
+      schemaConfig,
+      map.size
+    );
+    const ownedRootRules = new Map<string, ParsedContentRule>();
+    const checkNodes = (
+      nodes: readonly Descendant[],
+      parentType: string,
+      rootRule?: ParsedContentRule
+    ): void => {
+      for (const n of nodes) {
+        if (!isElementNode(n)) {
+          for (const [key, decls] of textPropsByKey) {
+            if (!Object.hasOwn(n, key)) continue;
+            const bad = matchesTargetedDecls(decls, n[key], parentType);
+            if (bad) {
+              schemaError(
+                `Invalid text property "${key}". Expected ${(bad.value as { kind?: string })?.kind ?? 'a valid value'}.`
+              );
+            }
+          }
+          continue;
+        }
+        const { type, children } = n;
+        const def = map.get(type);
+        if (n.childRoots) {
+          const rootsSpec = getElementContentRoots(type);
+          for (const [slot, root] of Object.entries(n.childRoots)) {
+            const c = root
+              ? extractRuleExpr(asObject(getOwn(rootsSpec, slot))?.content)
+              : null;
+            if (root && c) ownedRootRules.set(root, c);
+          }
+        }
+        if (!allowUnknown && type !== 'paragraph' && !def) {
+          schemaError(`Unknown element type "${type}"`);
+        }
+        if (
+          parentType === 'root' &&
+          def &&
+          (rootRule
+            ? !matchesContentRule(rootRule, type)
+            : !allowsElementType('root', type))
+        ) {
+          schemaError(`Root cannot contain "${type}".`);
+        }
+        const badProp = findInvalidNodeProperty(n, parentType, true);
+        if (badProp) {
+          schemaError(
+            badProp.target
+              ? `Element property "${badProp.prop}" cannot target element "${type}".`
+              : `Editor element property "${badProp.prop}" fails custom property validation.${badProp.kind ? ` Expected ${badProp.kind}.` : ''}`
+          );
+        }
+        const prefix = def?.contentPrefix ?? [];
+        const rule = contentRules.get(type);
+        const min = prefix.length + (rule?.min ?? 0);
+        if (children.length < min) {
+          schemaError(`"${type}" requires at least ${min} children.`);
+        }
+        if (
+          rule?.max !== undefined &&
+          children.length > prefix.length + rule.max
+        ) {
+          schemaError(
+            `"${type}" allows at most ${prefix.length + rule.max} children.`
+          );
+        }
+        if (
+          fragment ||
+          def?.slice?.plainText ||
+          prefix.length ||
+          def?.excludedChildren ||
+          def?.contentMin !== undefined
+        ) {
+          for (const [i, child] of children.entries()) {
+            const childType = isElementNode(child) ? child.type : 'text';
+            if (
+              allowUnknown &&
+              (def?.contentMin === undefined || rule?.allowInline) &&
+              i >= prefix.length &&
+              !def?.excludedChildren?.includes(childType) &&
+              isElementNode(child) &&
+              !map.has(childType)
+            ) {
+              continue;
+            }
+            const slot = prefix[i];
+            if (
+              slot
+                ? slot.type !== childType
+                : def?.excludedChildren?.includes(childType) ||
+                  (rule && !matchesContentRule(rule, childType))
+            ) {
+              schemaError(`"${type}" cannot contain "${childType}" at ${i}.`);
+            }
+          }
+        }
+        if (children.length) checkNodes(children, type);
+      }
+    };
+    checkNodes(validDoc.children, fragment ? 'fragment' : 'root');
+    if (isObj(validDoc.roots)) {
+      for (const [rKey, rNodes] of Object.entries(validDoc.roots)) {
+        assertValidRootKey(rKey);
+        if (Array.isArray(rNodes)) {
+          checkNodes(
+            rNodes,
+            'root',
+            ownedRootRules.get(rKey) ?? namedRootContentRules.get(rKey)
+          );
+        }
+      }
+    }
+    validateRecordSets(validDoc.records, validateRecord);
+    return validDoc;
+  };
+
+  const findForbiddenContentRootType = (
+    ownerType: string,
+    slot: string,
+    nodes: readonly Descendant[],
+    parentDepth = 0
+  ): string | null => {
+    const slotSpec = asObject(getOwn(getElementContentRoots(ownerType), slot));
+    if (!slotSpec) return null;
+    const { content } = slotSpec;
+    const constraint = parentDepth === 0 ? extractRuleExpr(content) : null;
+    if (constraint) {
+      for (const node of nodes) {
+        if (isElementNode(node) && !matchesContentRule(constraint, node.type)) {
+          return node.type;
+        }
+      }
+    }
+    const excluded = extractExcludedContentTypes(content);
+    return excluded.size
+      ? findElement(nodes, (node) =>
+          excluded.has(node.type) ? node.type : null
+        )
+      : null;
+  };
+
+  const rawPrefix = asArr(rawRoot?.prefix);
+  const prefixSlots = rawPrefix.length ? contentPrefix(rawPrefix, true) : [];
+  const rem =
+    prefixSlots.length && !Array.isArray(rawRoot?.remainder)
+      ? asObject(rawRoot?.remainder)
+      : undefined;
+  const rawDef = rem?.default;
+  const allowed = asObject(rem?.allowed);
+  const defObj =
+    isObj(rawDef) && !Array.isArray(rawDef) && isString(rawDef.type)
+      ? (rawDef as Record<string, unknown> & { readonly type: string })
+      : null;
+  const defType =
+    defObj?.type ??
+    nonEmptyString(rawDef) ??
+    (allowed?.kind === 'type'
+      ? asString(allowed.type)
+      : allowed?.kind === 'types' || allowed?.kind === 'elements'
+        ? asString(asArr(allowed.types)[0])
+        : undefined);
+  const { type: _t, ...defProps } = defObj ?? {};
+  const remainderDefault: CompiledRootConstraint['remainderDefault'] =
+    defType === undefined
+      ? undefined
+      : freeze(
+          Object.keys(defProps).length
+            ? { properties: freeze(defProps), type: defType }
+            : { type: defType }
+        );
+  const rootConstraint: CompiledRootConstraint | undefined = prefixSlots.length
+    ? freeze({
+        prefix: freeze(prefixSlots),
+        ...(remainderDefault && { remainderDefault }),
+        remainderMin: contentLimit(rem?.min) || 0,
+      })
+    : undefined;
+
+  const rootMax = contentLimit(rawRoot?.max);
+  const explicitMin = contentLimit(rawRoot?.min) ?? 0;
+  const rootMin = rootConstraint
+    ? Math.max(
+        explicitMin,
+        rootConstraint.prefix.length + rootConstraint.remainderMin
+      )
+    : rawRoot
+      ? explicitMin
+      : undefined;
+
+  const elementInfoCache = new Map<string, Record<string, unknown>>();
+  const getElementInfo = (typeOrPlugin: unknown) => {
+    const type = resolveElementLookupKey(typeOrPlugin);
+    const def = type ? map.get(type) : undefined;
+    if (!type || !def) return undefined;
+    return getOrInit(elementInfoCache, type, () =>
+      freeze({
+        ...def,
+        behavior: getElementBehavior(type),
+        content: freeze({
+          allowedElementTypes: freeze([
+            ...(def.defaultChild === 'paragraph' && !map.has('paragraph')
+              ? ['paragraph']
+              : []),
+            ...[...map.keys()].filter((t) => allowsElementType(type, t)),
+          ]),
+          allowsText:
+            contentRules.get(type)?.allowText ?? !isBlockContent(type),
+          ...(def.defaultChild && { default: { type: def.defaultChild } }),
+          ...(def.content !== undefined && { expression: def.content }),
+          ...(def.contentMax !== undefined && { max: def.contentMax }),
+          ...(def.contentMin !== undefined && { min: def.contentMin }),
+        }),
+        groups: freeze(groupsByType.get(type) ?? []),
+      })
+    );
+  };
+
+  const createElement = (
+    type: string,
+    props: Readonly<Record<string, unknown>>,
+    ancestors: readonly string[]
+  ): ElementNode => {
+    if (ancestors.includes(type)) {
+      schemaError(`Recursive default child "${type}".`);
+    }
+    const def = map.get(type);
+    const rule = contentRules.get(type);
+    const next = [...ancestors, type];
+    const children: Descendant[] = (def?.contentPrefix ?? []).map((slot) =>
+      createElement(slot.type, slot.properties, next)
+    );
+    for (let i = 0; i < (rule?.min ?? (children.length ? 0 : 1)); i++) {
+      const child =
+        rule || def?.defaultChild ? createDefaultChild(type) : { text: '' };
+      children.push(
+        isElementNode(child) ? createElement(child.type, {}, next) : child
+      );
+    }
+    return applyNodePropertyDefaults({ ...props, children, type });
+  };
+
+  const identity = buildSchemaIdentity(
+    defs,
+    map,
+    vocabulary,
+    schemaConfig,
+    buildStorageContract
+  );
+
+  return {
+    ...baseSchema,
+    allowsElementType,
+    applyNodePropertyDefaults,
+    assertDocument: validate,
+    assertFragment: (nodes) => {
+      validate(nodes, undefined, true);
+    },
+    canInsert,
+    canPlace,
+    canWrap,
+    create: (input, props = {}) => {
+      const type = resolveElementLookupKey(input);
+      if (!type || (!map.has(type) && type !== 'paragraph')) {
+        schemaError('Unknown element type');
+      }
+      return createElement(type, props, []);
+    },
+    createDefaultChild,
+    element: getElementInfo,
+    findForbiddenContentRootType,
+    getVocabulary: () => vocabulary,
+    hasPropertyDefaults,
+    hasPropertyValidators,
+    identity,
+    isBlockContent,
+    property,
+    ...(rootConstraint ? { rootConstraint } : {}),
+    ...(rootMax !== undefined ? { rootMax } : {}),
+    ...(rootMin !== undefined ? { rootMin } : {}),
+    validateNodeProps,
+    validateRecord,
+  };
+}
+
+export const ensureRichSchemaCompiler = (): void => {
+  registerRichSchemaCompiler(compileRichSchema);
+};

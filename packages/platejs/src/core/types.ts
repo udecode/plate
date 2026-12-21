@@ -1,4 +1,8 @@
-// Branded process-monotonic integer live identity vs persisted string NodeId.
+type ReadonlyRec = Readonly<Record<string, unknown>>;
+type RecordsMap = Readonly<
+  Record<string, Readonly<Record<string, ReadonlyRec>>>
+>;
+
 /** Branded process-monotonic integer identity preserved across node edits. */
 export type NodeKey = string & { readonly __nodeKey?: unique symbol };
 
@@ -32,18 +36,14 @@ export interface ElementNode {
 /** Union of ElementNode and TextNode representing any document tree node. */
 export type Descendant = ElementNode | TextNode;
 
-// Persisted document value (immutable data).
 /** Immutable persisted document snapshot with children, named roots, records, and meta. */
 export interface DocumentValue {
   readonly children: readonly Descendant[];
-  readonly meta?: Readonly<Record<string, unknown>>;
-  readonly records?: Readonly<
-    Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
-  >;
+  readonly meta?: ReadonlyRec;
+  readonly records?: RecordsMap;
   readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
 }
 
-// Structured selections preserved across core, DOM, React, history, and sync.
 /** Structured anchor/focus text selection optionally scoped to a named root. */
 export interface TextSelection {
   readonly anchor: Point;
@@ -103,7 +103,6 @@ export type Selection =
   | RecordSelection
   | TextSelection;
 
-// Canonical invertible, multi-root, structural-intent + record Step union.
 /** Target placement for v4 sync wire node steps. */
 export type WirePlaceV4 =
   | Readonly<{ readonly index: number; readonly root: string }>
@@ -114,172 +113,139 @@ export type WirePlaceV4 =
 export type WirePropDeltaV4 = Readonly<{
   readonly add?: Readonly<Record<string, readonly unknown[]>>;
   readonly remove?: Readonly<Record<string, readonly unknown[]>>;
-  readonly set?: Readonly<Record<string, unknown>>;
+  readonly set?: ReadonlyRec;
   readonly unset?: readonly string[];
 }>;
 
+type WireOp<TOp extends string, TFields = object> = Readonly<
+  { readonly kind?: undefined; readonly op: TOp } & TFields
+>;
+
 /** V4 sync wire step variants emitted on SyncSettledEvent changes. */
 export type WireStepV4 =
-  | Readonly<{
-      readonly kind?: undefined;
-      readonly marks?: Readonly<Record<string, unknown>>;
-      readonly offset: number;
-      readonly op: 'insert_text';
-      readonly target: string;
-      readonly text: string;
-    }>
-  | Readonly<{
-      readonly kind?: undefined;
-      readonly length: number;
-      readonly offset: number;
-      readonly op: 'delete_text';
-      readonly target: string;
-    }>
-  | (WirePropDeltaV4 &
-      Readonly<{
-        readonly kind?: undefined;
+  | WireOp<
+      'insert_text',
+      {
+        readonly marks?: ReadonlyRec;
+        readonly offset: number;
+        readonly target: string;
+        readonly text: string;
+      }
+    >
+  | WireOp<
+      'delete_text',
+      {
         readonly length: number;
         readonly offset: number;
-        readonly op: 'format_text';
         readonly target: string;
-      }>)
-  | Readonly<{
-      readonly kind?: undefined;
-      readonly node: ElementNode;
-      readonly op: 'insert_node';
-      readonly to: WirePlaceV4;
-    }>
-  | Readonly<{
-      readonly id: string;
-      readonly kind?: undefined;
-      readonly op: 'remove_node';
-    }>
-  | Readonly<{
-      readonly id: string;
-      readonly kind?: undefined;
-      readonly op: 'move_node';
-      readonly to: WirePlaceV4;
-    }>
-  | Readonly<{
-      readonly at: number;
-      readonly id: string;
-      readonly kind?: undefined;
-      readonly newId: string;
-      readonly op: 'split_node';
-      readonly props?: Readonly<Record<string, unknown>>;
-    }>
-  | Readonly<{
-      readonly kind?: undefined;
-      readonly op: 'join_nodes';
-      readonly source: string;
-      readonly target: string;
-    }>
+      }
+    >
   | (WirePropDeltaV4 &
-      Readonly<{
+      WireOp<
+        'format_text',
+        {
+          readonly length: number;
+          readonly offset: number;
+          readonly target: string;
+        }
+      >)
+  | WireOp<
+      'insert_node',
+      { readonly node: ElementNode; readonly to: WirePlaceV4 }
+    >
+  | WireOp<'remove_node', { readonly id: string }>
+  | WireOp<'move_node', { readonly id: string; readonly to: WirePlaceV4 }>
+  | WireOp<
+      'split_node',
+      {
+        readonly at: number;
         readonly id: string;
-        readonly kind?: undefined;
-        readonly op: 'set_props';
-      }>)
-  | Readonly<{
-      readonly kind?: undefined;
-      readonly length: number;
-      readonly node: ElementNode;
-      readonly offset: number;
-      readonly op: 'wrap_inline';
-      readonly target: string;
-    }>
-  | Readonly<{
-      readonly id: string;
-      readonly kind?: undefined;
-      readonly op: 'unwrap_inline';
-      readonly parent: string;
-    }>
-  | Readonly<{
-      readonly kind?: undefined;
-      readonly op: 'create_root';
-      readonly root: string;
-    }>
-  | Readonly<{
-      readonly kind?: undefined;
-      readonly op: 'delete_root';
-      readonly root: string;
-    }>
-  | Readonly<{
-      readonly action: 'drop' | 'patch' | 'put';
-      readonly delta?: WirePropDeltaV4 & {
-        readonly increment?: Readonly<Record<string, number>>;
-      };
-      readonly expectedWriteId?: string | null;
-      readonly expectedWriteIds?: Readonly<Record<string, string | null>>;
-      readonly fieldWriteIds?: Readonly<Record<string, string>>;
-      readonly id: string;
-      readonly kind?: undefined;
-      readonly op: 'patch_record';
-      readonly record?: Readonly<Record<string, unknown>>;
-      readonly recordSet: string;
-      readonly writeId: string;
-    }>;
+        readonly newId: string;
+        readonly props?: ReadonlyRec;
+      }
+    >
+  | WireOp<'join_nodes', { readonly source: string; readonly target: string }>
+  | (WirePropDeltaV4 & WireOp<'set_props', { readonly id: string }>)
+  | WireOp<
+      'wrap_inline',
+      {
+        readonly length: number;
+        readonly node: ElementNode;
+        readonly offset: number;
+        readonly target: string;
+      }
+    >
+  | WireOp<'unwrap_inline', { readonly id: string; readonly parent: string }>
+  | WireOp<'create_root' | 'delete_root', { readonly root: string }>
+  | WireOp<
+      'patch_record',
+      {
+        readonly action: 'drop' | 'patch' | 'put';
+        readonly delta?: WirePropDeltaV4 & {
+          readonly increment?: Readonly<Record<string, number>>;
+        };
+        readonly expectedWriteId?: string | null;
+        readonly expectedWriteIds?: Readonly<Record<string, string | null>>;
+        readonly fieldWriteIds?: Readonly<Record<string, string>>;
+        readonly id: string;
+        readonly record?: ReadonlyRec;
+        readonly recordSet: string;
+        readonly writeId: string;
+      }
+    >;
+
+type CanonicalStep<TKind extends string, TFields> = {
+  readonly kind: TKind;
+  readonly op?: undefined;
+} & TFields;
+type RootedPath = { readonly path: Path; readonly root?: string };
 
 /** Canonical invertible edit step covering text, marks, structure, roots, and records. */
 export type Step =
-  | {
-      readonly insert: string;
-      readonly kind: 'spliceText';
-      readonly offset: number;
-      readonly op?: undefined;
-      readonly path: Path;
-      readonly removed: string;
-      readonly root?: string;
-    }
-  | {
-      readonly kind: 'setLeafMarks';
-      readonly next: Readonly<Record<string, unknown>>;
-      readonly op?: undefined;
-      readonly path: Path;
-      readonly prev: Readonly<Record<string, unknown>>;
-      readonly root?: string;
-    }
-  | {
-      readonly index: number;
-      readonly insert: readonly Descendant[];
-      readonly kind: 'spliceChildren';
-      readonly op?: undefined;
-      readonly path: Path;
-      readonly removed: readonly Descendant[];
-      readonly root?: string;
-    }
-  | {
-      readonly from: Path;
-      readonly fromRoot?: string;
-      readonly kind: 'moveNode';
-      readonly op?: undefined;
-      readonly to: Path;
-      readonly toRoot?: string;
-    }
-  | {
-      readonly kind: 'splitNode';
-      readonly op?: undefined;
-      readonly path: Path;
-      readonly position: number;
-      readonly props: Readonly<Record<string, unknown>>;
-      readonly root?: string;
-    }
-  | {
-      readonly kind: 'joinNodes';
-      readonly op?: undefined;
-      readonly path: Path;
-      readonly position: number;
-      readonly prevProps: Readonly<Record<string, unknown>>;
-      readonly root?: string;
-    }
-  | {
-      readonly kind: 'setProps';
-      readonly next: Readonly<Record<string, unknown>>;
-      readonly op?: undefined;
-      readonly path: Path;
-      readonly prev: Readonly<Record<string, unknown>>;
-      readonly root?: string;
-    }
+  | CanonicalStep<
+      'spliceText',
+      RootedPath & {
+        readonly insert: string;
+        readonly offset: number;
+        readonly removed: string;
+      }
+    >
+  | CanonicalStep<
+      'setLeafMarks',
+      RootedPath & { readonly next: ReadonlyRec; readonly prev: ReadonlyRec }
+    >
+  | CanonicalStep<
+      'setProps',
+      RootedPath & { readonly next: ReadonlyRec; readonly prev: ReadonlyRec }
+    >
+  | CanonicalStep<
+      'spliceChildren',
+      RootedPath & {
+        readonly index: number;
+        readonly insert: readonly Descendant[];
+        readonly removed: readonly Descendant[];
+      }
+    >
+  | CanonicalStep<
+      'moveNode',
+      {
+        readonly from: Path;
+        readonly fromRoot?: string;
+        readonly to: Path;
+        readonly toRoot?: string;
+      }
+    >
+  | CanonicalStep<
+      'splitNode',
+      RootedPath & { readonly position: number; readonly props: ReadonlyRec }
+    >
+  | CanonicalStep<
+      'joinNodes',
+      RootedPath & {
+        readonly position: number;
+        readonly prevProps: ReadonlyRec;
+      }
+    >
   | {
       readonly kind: 'rootOp';
       readonly next?: readonly Descendant[];
@@ -287,26 +253,23 @@ export type Step =
       readonly prev?: readonly Descendant[];
       readonly root: string;
     }
-  | {
-      readonly collection: string;
-      readonly id: string;
-      readonly kind: 'recordOp';
-      readonly next: unknown;
-      readonly op?: undefined;
-      readonly prev: unknown;
-    }
-  | {
-      readonly kind: 'setMeta';
-      readonly next: Readonly<Record<string, unknown>>;
-      readonly op?: undefined;
-      readonly prev: Readonly<Record<string, unknown>>;
-    }
-  | {
-      readonly kind: 'setSelection';
-      readonly next: Selection | null;
-      readonly op?: undefined;
-      readonly prev: Selection | null;
-    }
+  | CanonicalStep<
+      'recordOp',
+      {
+        readonly collection: string;
+        readonly id: string;
+        readonly next: unknown;
+        readonly prev: unknown;
+      }
+    >
+  | CanonicalStep<
+      'setMeta',
+      { readonly next: ReadonlyRec; readonly prev: ReadonlyRec }
+    >
+  | CanonicalStep<
+      'setSelection',
+      { readonly next: Selection | null; readonly prev: Selection | null }
+    >
   | WireStepV4;
 
 /** Metadata tags, origin, history save/merge flags, and author info for a commit. */
@@ -360,16 +323,16 @@ export interface Commit {
   readonly dirtyStateKeys: readonly string[];
   readonly docChanged: boolean;
   readonly effects: readonly CommitEffect[];
+  readonly id?: string;
   readonly kitChanged?: {
     readonly affectedNodeTypes: readonly string[];
     readonly hasNewLeafSpecs?: boolean;
   };
-  readonly id?: string;
   readonly meta: CommitMeta;
+  readonly replaced?: boolean;
   readonly selectionAfter: Selection | null;
   readonly selectionBefore: Selection | null;
   readonly selectionChanged: boolean;
-  readonly replaced?: boolean;
   readonly sessionSwapped?: boolean;
   readonly steps: readonly Step[];
   readonly tags: readonly string[];
@@ -385,8 +348,7 @@ export type HistorySettlement =
       readonly reason: string;
       readonly status: 'blocked';
     }>
-  | Readonly<{ readonly status: 'empty' }>
-  | Readonly<{ readonly status: 'failed' }>
+  | Readonly<{ readonly status: 'empty' | 'failed' }>
   | Readonly<{ readonly reason?: string; readonly status: 'skipped' }>;
 
 /** Outcome of an undo, redo, or revert that completed synchronously. */
@@ -444,39 +406,29 @@ export type HistoryRecordResult =
       readonly settled?: Promise<any>;
       readonly status: 'recorded' | 'skipped';
     }>
-  | Readonly<{
-      readonly reason: string;
-      readonly status: 'blocked';
-    }>;
+  | Readonly<{ readonly reason: string; readonly status: 'blocked' }>;
 
 /** Extended runtime methods exposed by the history port for effect replay and stack inspection. */
 export interface HistoryReplayExtensions {
   readonly allowsReplay?: (
     editor: import('./editor').Editor,
     direction: 'undo' | 'redo',
-    options?: Readonly<Record<string, unknown>>
+    options?: ReadonlyRec
   ) => boolean | 'unavailable';
   readonly getSnapshot?: () => HistoryReadSnapshot;
   readonly pending?: () => 'redo' | 'undo' | null;
   readonly record?: (
     effect: unknown,
     value: unknown,
-    options?: Readonly<Record<string, unknown>>
+    options?: ReadonlyRec
   ) => HistoryRecordResult;
-  readonly redoResult?: (
-    options?: Readonly<Record<string, unknown>>
-  ) => HistoryResult;
+  readonly redoResult?: (options?: ReadonlyRec) => HistoryResult;
   readonly register?: <T = any>(
     effect: unknown,
     options: HistoryEffectRegistration<T>
   ) => () => void;
-  readonly revert?: (
-    target: unknown,
-    options?: Readonly<Record<string, unknown>>
-  ) => HistoryResult;
-  readonly undoResult?: (
-    options?: Readonly<Record<string, unknown>>
-  ) => HistoryResult;
+  readonly revert?: (target: unknown, options?: ReadonlyRec) => HistoryResult;
+  readonly undoResult?: (options?: ReadonlyRec) => HistoryResult;
 }
 
 /** Typed `editor.api.history` facade surface. */
@@ -490,34 +442,29 @@ export interface EditorHistoryApi {
   readonly record: (
     effect: unknown,
     value: unknown,
-    options?: Readonly<Record<string, unknown>>
+    options?: ReadonlyRec
   ) => HistoryRecordResult;
-  readonly redo: (options?: Readonly<Record<string, unknown>>) => HistoryResult;
+  readonly redo: (options?: ReadonlyRec) => HistoryResult;
   readonly register: <T = any>(
     effect: unknown,
     options: HistoryEffectRegistration<T>
   ) => () => void;
-  readonly revert?: (
-    target: unknown,
-    options?: Readonly<Record<string, unknown>>
-  ) => HistoryResult;
-  readonly undo: (options?: Readonly<Record<string, unknown>>) => HistoryResult;
+  readonly revert?: (target: unknown, options?: ReadonlyRec) => HistoryResult;
+  readonly undo: (options?: ReadonlyRec) => HistoryResult;
 }
 
 /** Projected immutable snapshot returned by read pipelines. */
 export interface ReadView {
   readonly children: readonly Descendant[];
-  readonly dom?: Readonly<Record<string, unknown>>;
+  readonly dom?: ReadonlyRec;
   readonly isFocused?: () => boolean;
   readonly isReadOnly?: () => boolean;
-  readonly meta: Readonly<Record<string, unknown>>;
-  readonly records: Readonly<
-    Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
-  >;
+  readonly meta: ReadonlyRec;
+  readonly records: RecordsMap;
   readonly root?: () => string | null;
   readonly roots: Readonly<Record<string, readonly Descendant[]>>;
   readonly selection: Selection | null;
-  readonly storedMarks: Readonly<Record<string, unknown>> | null;
+  readonly storedMarks: ReadonlyRec | null;
   readonly [key: string]: unknown;
 }
 
@@ -532,11 +479,11 @@ export type CommitAdmission =
 
 /** Pending transaction payload inspected by beforeCommit and prepareCommit hooks. */
 export interface CommitDraft {
-  readonly replaced?: boolean;
   readonly after: DocumentValue;
   readonly before: DocumentValue;
   readonly id?: string;
   readonly meta: CommitMeta;
+  readonly replaced?: boolean;
   readonly selectionAfter: Selection | null;
   readonly selectionBefore: Selection | null;
   readonly steps: readonly Step[];

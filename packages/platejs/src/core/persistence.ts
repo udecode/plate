@@ -69,25 +69,17 @@ export function validateSharedStateRecords(records: unknown): void {
       if (!isPlainRecord(entry)) {
         throw new Error(`Invalid records["${name}"]["${key}"] entry.`);
       }
-      if (name === 'shared-state') {
-        if (
-          'encoded' in entry ||
-          !Object.hasOwn(entry, 'value') ||
-          ('writeId' in entry && !isWriteId(entry.writeId))
-        ) {
-          throw new Error(
-            `Malformed register in records["shared-state"]["${key}"]: expected value and valid writeId.`
-          );
-        }
-      } else if (
-        !isWriteId(entry.baseWriteId) ||
-        ('fields' in entry &&
-          (!isPlainRecord(entry.fields) ||
-            !Object.values(entry.fields).every(isWriteId)))
+      if (
+        name === 'shared-state'
+          ? 'encoded' in entry ||
+            !Object.hasOwn(entry, 'value') ||
+            ('writeId' in entry && !isWriteId(entry.writeId))
+          : !isWriteId(entry.baseWriteId) ||
+            ('fields' in entry &&
+              (!isPlainRecord(entry.fields) ||
+                !Object.values(entry.fields).every(isWriteId)))
       ) {
-        throw new Error(
-          `Malformed write metadata in records["record-meta"]["${key}"].`
-        );
+        throw new Error(`Malformed records["${name}"]["${key}"].`);
       }
     }
   }
@@ -96,20 +88,17 @@ export function validateSharedStateRecords(records: unknown): void {
 export function isStoredSchemaIdentity(
   value: unknown
 ): value is SchemaIdentity {
-  if (
-    !isPlainRecord(value) ||
-    !isString(value.fingerprint) ||
-    !value.fingerprint
-  ) {
-    return false;
-  }
-  if (value.kind === 'derived' || value.kind === 'anonymous') return true;
   return (
-    value.kind === 'named' &&
-    isString(value.id) &&
-    value.id.length > 0 &&
-    Number.isSafeInteger(value.version) &&
-    (value.version as number) >= 1
+    isPlainRecord(value) &&
+    isString(value.fingerprint) &&
+    value.fingerprint.length > 0 &&
+    (value.kind === 'derived' ||
+      value.kind === 'anonymous' ||
+      (value.kind === 'named' &&
+        isString(value.id) &&
+        value.id.length > 0 &&
+        Number.isSafeInteger(value.version) &&
+        (value.version as number) >= 1))
   );
 }
 

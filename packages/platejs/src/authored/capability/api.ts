@@ -1,5 +1,5 @@
 import { AuthoredPolicyPort, type DocumentValue, type Step } from '../../core';
-import type { ViewAuthoredState } from '../../view/editor-view';
+import type { ViewAuthoredState } from '../../core/view-authored-state';
 import {
   type AuthoredApi,
   type AuthoredProposeOptions,

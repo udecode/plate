@@ -31,7 +31,7 @@ import {
   type TextNode,
 } from '../../core';
 import { getPluginExtendFns } from '../../core/plugins';
-import { createCoreEditorView } from '../../view/editor-view';
+import { createCoreEditorView } from '../../core/scope';
 import type {
   PluginFormatContext,
   PluginFormatModelView,

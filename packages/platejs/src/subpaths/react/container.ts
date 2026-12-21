@@ -1,34 +1,34 @@
 import React, {
-  type HTMLAttributes,
-  type Ref,
-  type ReactElement,
-  useContext,
-  useState,
-  useRef,
-  useCallback,
-  useEffect,
   createElement,
   Fragment,
+  type HTMLAttributes,
+  type ReactElement,
+  type Ref,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
 } from 'react';
 
 import {
-  useOptionalEditor as useCoreOptionalEditor,
-  useEditorKit,
   collectPluginSlotComponents,
+  useEditorKit,
+  useOptionalEditor as useCoreOptionalEditor,
 } from '../../react';
 import { FollowCaretContext } from '../../react/context';
 import { EditorProviderContext } from './controller';
 import {
-  useLatestRef,
+  assignRef,
   getOrCreateDomRuntime,
   unwrapModelEditor,
-  assignRef,
+  useLatestRef,
 } from './dom-state';
 import {
-  type TrailingBlockPointerDown,
   captureTrailingBlockPointerDown,
   isEligibleTrailingBlockClick,
   isTrailingBlockScrollbarClick,
+  type TrailingBlockPointerDown,
   tryFocusOrAppendTrailingBlockBelow,
 } from './trailing-block';
 
@@ -46,92 +46,81 @@ export function EditorContainer({
   const editor = providerCtx ? providerCtx.editor : rootEditor;
   useEditorKit(editor);
   const editorRef = useLatestRef(editor);
-  const [containerNode, setContainerNode] = useState<HTMLDivElement | null>(
-    null
-  );
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const handleContainerRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      containerRef.current = node;
-      setContainerNode(node);
+  const handleRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      containerRef.current = el;
+      setNode(el);
       if (editor) {
-        getOrCreateDomRuntime(editor).containerRef.current = node;
+        getOrCreateDomRuntime(editor).containerRef.current = el;
         const model = unwrapModelEditor(editor);
         if (model !== editor) {
-          getOrCreateDomRuntime(model).containerRef.current = node;
+          getOrCreateDomRuntime(model).containerRef.current = el;
         }
       }
-      assignRef(ref, node);
+      assignRef(ref, el);
     },
     [editor, ref]
   );
+
   useEffect(() => {
-    if (!containerNode || !editor?.kit.pluginsByKey.has('trailingBlock')) {
+    if (!node || !editor?.kit.pluginsByKey.has('trailingBlock')) {
       return undefined;
     }
-    let pointerDown: TrailingBlockPointerDown | null = null;
-    const onPointerDownCapture = (event: PointerEvent) => {
-      pointerDown = captureTrailingBlockPointerDown(event, containerNode);
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.defaultPrevented) {
-        pointerDown = { eligible: false };
-      }
-    };
-    const onClick = (event: MouseEvent) => {
-      const down = pointerDown;
-      pointerDown = null;
-      const curEditor = editorRef.current;
-      if (
-        !curEditor ||
-        !isEligibleTrailingBlockClick(down, event, containerNode) ||
-        isTrailingBlockScrollbarClick(
-          containerNode,
-          event.clientX,
-          event.clientY
-        )
-      ) {
-        return;
-      }
-      tryFocusOrAppendTrailingBlockBelow(curEditor, event.clientY);
-    };
-    containerNode.addEventListener('pointerdown', onPointerDownCapture, true);
-    containerNode.addEventListener('pointerdown', onPointerDown);
-    containerNode.addEventListener('click', onClick);
-    return () => {
-      containerNode.removeEventListener(
-        'pointerdown',
-        onPointerDownCapture,
-        true
-      );
-      containerNode.removeEventListener('pointerdown', onPointerDown);
-      containerNode.removeEventListener('click', onClick);
-    };
-  }, [containerNode, editor, editorRef]);
-  const beforeSlots = collectPluginSlotComponents(editor, 'beforeContainer');
-  const afterSlots = collectPluginSlotComponents(editor, 'afterContainer');
-  const containerEl = React.createElement(
+    let down: TrailingBlockPointerDown | null = null;
+    const ac = new AbortController();
+    node.addEventListener(
+      'pointerdown',
+      (ev) => {
+        down = captureTrailingBlockPointerDown(ev, node);
+      },
+      { capture: true, signal: ac.signal }
+    );
+    node.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (ev.defaultPrevented) down = { eligible: false };
+      },
+      { signal: ac.signal }
+    );
+    node.addEventListener(
+      'click',
+      (ev) => {
+        const prev = down;
+        down = null;
+        const ed = editorRef.current;
+        if (
+          ed &&
+          isEligibleTrailingBlockClick(prev, ev, node) &&
+          !isTrailingBlockScrollbarClick(node, ev.clientX, ev.clientY)
+        ) {
+          tryFocusOrAppendTrailingBlockBelow(ed, ev.clientY);
+        }
+      },
+      { signal: ac.signal }
+    );
+    return () => ac.abort();
+  }, [node, editor, editorRef]);
+
+  const before = collectPluginSlotComponents(editor, 'beforeContainer');
+  const after = collectPluginSlotComponents(editor, 'afterContainer');
+  const el = React.createElement(
     'div',
-    {
-      ...props,
-      className,
-      'data-editor-container': 'true',
-      ref: handleContainerRef,
-    },
+    { ...props, className, 'data-editor-container': 'true', ref: handleRef },
     createElement(FollowCaretContext.Provider, { value: 'root' }, children)
   );
-  if (beforeSlots.length === 0 && afterSlots.length === 0) {
-    return containerEl;
-  }
-  return createElement(
-    Fragment,
-    null,
-    ...beforeSlots.map(({ component: Comp, key }) =>
-      React.createElement(Comp, { containerRef, key })
-    ),
-    containerEl,
-    ...afterSlots.map(({ component: Comp, key }) =>
-      React.createElement(Comp, { containerRef, key })
-    )
-  );
+  return !before.length && !after.length
+    ? el
+    : createElement(
+        Fragment,
+        null,
+        ...before.map(({ component: Comp, key }) =>
+          React.createElement(Comp, { containerRef, key })
+        ),
+        el,
+        ...after.map(({ component: Comp, key }) =>
+          React.createElement(Comp, { containerRef, key })
+        )
+      );
 }

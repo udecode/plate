@@ -5,21 +5,26 @@ import {
   pathIsAncestor,
   pathStartsWith,
 } from '../clone';
+import type { Editor } from '../editor-types';
 import {
   collectBlocks,
+  enclosingBlockPath,
   extractFilterNodeTypes,
   findAncestor,
-  intersectsRange,
   queryBounds,
+  walkNodeEntries,
+  withTextSelectionAt,
 } from '../node-query';
-import { isNumber, isObj, isString } from '../plugin-utils';
+import { isFunction, isNumber, isObj, isString } from '../plugin-utils';
 import { isInline } from '../repair';
 import { selectedCells } from '../selected-cells';
-import { explicitRootOf } from '../selection-root';
+import { explicitRootOf, trySelectionRoot } from '../selection-root';
 import { normalizeRoot } from '../step-validate';
 import { getTxDraft } from '../tx';
 import {
+  clampLeafOffset,
   commonPathLength,
+  deleteExpandedTextRange,
   INVALID_ROOT,
   isPointLike,
   isRangeExpanded,
@@ -32,17 +37,20 @@ import {
   cloneInsertedNodes,
   collectExclusiveChildRoots,
   findEdgeTextPoint,
+  getDefaultBlockType,
   getNode,
   getRootChildren,
   insertNodes,
   matchingTextSelection,
   moveNode,
   pushRootStep,
+  readPointRoot,
   removeNodes,
   resolveTxTarget,
   splitLeaf,
 } from '../tx-operations';
 import type {
+  NodeLocation,
   Transaction,
   TxDraft,
   TxNodeQueryOptions,
@@ -61,25 +69,29 @@ import {
   type ElementNode,
   isElementNode,
   isTextNode,
+  type NodeKey,
   type Path,
   type Point,
   type Selection,
 } from '../types';
-import { beginSuggestion, deletion, insertInlineAtPoint } from './delete';
-import {
-  applyRangeMarkPatch,
-  mergeAdjacentEqualMarkLeaves,
-  mergeTouchedLeafParents,
-  trackLeafParent,
-} from './marks';
-import { pointsStart } from './points';
 import {
   getSelectionRoot,
   selectEdge,
   setCollapsedSelection,
   setSelection,
 } from './selection';
-import { nodesEqual } from './value';
+import {
+  applyRangeMarkPatch,
+  beginSuggestion,
+  copyWithRoots,
+  deletion,
+  insertInlineAtPoint,
+  mergeAdjacentEqualMarkLeaves,
+  mergeTouchedLeafParents,
+  nodesEqual,
+  sliceTransformHooks,
+  trackLeafParent,
+} from './text';
 
 export const findNodeAcrossRoots = (
   draft: TxDraft,
@@ -161,7 +173,7 @@ export const resolveLocationPath = (
       : null;
 };
 
-export const selectBlockStart = (draft: TxDraft, path: Path, root?: string) =>
+const selectBlockStart = (draft: TxDraft, path: Path, root?: string) =>
   setCollapsedSelection(
     draft,
     pointsStart(draft.txHandle, path, root) ?? {
@@ -234,15 +246,14 @@ export const enclosingBlock = (
   path: Path,
   root?: string
 ): Path =>
-  matchingAncestor(
-    draft,
+  enclosingBlockPath(
+    (p, r) => getNode(draft, p, r),
+    draft.activeSchema,
     path,
-    root,
-    (n) => isElementNode(n) && !draft.activeSchema.isInline(n.type),
-    2
-  )?.[0] ?? path.slice(0, 1);
+    root
+  );
 
-export const nodeSelectionAt = (draft: TxDraft, at: unknown) =>
+const nodeSelectionAt = (draft: TxDraft, at: unknown) =>
   at === undefined && draft.curSel?.kind === 'node'
     ? draft.curSel
     : isObj(at) &&
@@ -334,6 +345,31 @@ const spliceAndRemapSelection = (
   }
 };
 
+const checkWrapReplacement = (
+  draft: TxDraft,
+  at: Path,
+  replacement: readonly Descendant[] | null,
+  targetRoot?: string
+) => {
+  const slot =
+    at.length === 1 && (!targetRoot || targetRoot === 'main')
+      ? draft.activeSchema.rootConstraint?.prefix[at[0]]
+      : undefined;
+  if (
+    replacement === null ||
+    (slot &&
+      (replacement.length !== 1 ||
+        !isElementNode(replacement[0]) ||
+        replacement[0].type !== slot.type))
+  ) {
+    return false;
+  }
+  return (
+    !replacement.length ||
+    canInsertNodesAt(draft, at.slice(0, -1), replacement, targetRoot)
+  );
+};
+
 const replaceWrapNode = (
   draft: TxDraft,
   opts:
@@ -351,26 +387,13 @@ const replaceWrapNode = (
   if (!hit) return false;
   const [at, target, targetRoot] = hit;
   const replacement = buildNext(target, at);
-  const slot =
-    at.length === 1 && (!targetRoot || targetRoot === 'main')
-      ? draft.activeSchema.rootConstraint?.prefix[at[0]]
-      : undefined;
   if (
-    replacement === null ||
-    (slot &&
-      (replacement.length !== 1 ||
-        !isElementNode(replacement[0]) ||
-        replacement[0].type !== slot.type))
+    !replacement ||
+    !checkWrapReplacement(draft, at, replacement, targetRoot)
   ) {
     return false;
   }
   const [parentPath, idx] = parentAndIndex(at);
-  if (
-    replacement.length > 0 &&
-    !canInsertNodesAt(draft, parentPath, replacement, targetRoot)
-  ) {
-    return false;
-  }
   spliceAndRemapSelection(
     draft,
     parentPath,
@@ -446,6 +469,7 @@ export const nodesBlocks = (tx: Transaction, opts?: NodesBlockOpts) => {
         getSelectionRoot(draft, draft.curSel)
     ),
     schema: draft.activeSchema,
+    types: extractFilterNodeTypes(opts?.type),
   });
 };
 
@@ -467,74 +491,6 @@ export const nodesById = (tx: Transaction, id: string, root?: string) => {
       }
     : undefined;
 };
-
-export function* walkNodeEntries(
-  getNodeAtPath: (path: Path) => Descendant | null,
-  blockCount: number,
-  getBlockAt: (index: number) => Descendant | undefined,
-  opts?: {
-    readonly bounds?: readonly [Path, Path] | null;
-    readonly match?: (node: Descendant, path: Path) => boolean;
-    readonly onVisit?: (checkRange: boolean) => void;
-    readonly scopePath?: Path | null;
-    readonly types?: ReadonlySet<string> | null;
-  }
-): IterableIterator<readonly [Descendant, Path]> {
-  const {
-    bounds = null,
-    match,
-    onVisit,
-    scopePath = null,
-    types = null,
-  } = opts ?? {};
-  function* visit(
-    item: Descendant,
-    p: Path,
-    checkRange: boolean
-  ): IterableIterator<readonly [Descendant, Path]> {
-    onVisit?.(checkRange);
-    if (
-      checkRange &&
-      bounds &&
-      !intersectsRange(p, bounds) &&
-      !pathStartsWith(p, bounds[1])
-    ) {
-      return;
-    }
-    if (
-      (!types || (isElementNode(item) && types.has(item.type))) &&
-      (!match || match(item, p))
-    ) {
-      yield [item, p] as const;
-    }
-    if (
-      isElementNode(item) &&
-      !(
-        checkRange &&
-        bounds &&
-        p.length >= bounds[1].length &&
-        pathCompare(p, bounds[1]) >= 0
-      )
-    ) {
-      for (let i = 0; i < item.children.length; i += 1) {
-        yield* visit(item.children[i], [...p, i], checkRange);
-      }
-    }
-  }
-  if (scopePath?.length) {
-    const target = getNodeAtPath(scopePath);
-    if (target) yield* visit(target, [...scopePath], false);
-    return;
-  }
-  const from = bounds?.[0].length ? Math.max(0, bounds[0][0]) : 0;
-  const to = bounds?.[1].length
-    ? Math.min(blockCount - 1, bounds[1][0])
-    : blockCount - 1;
-  for (let i = from; i <= to; i += 1) {
-    const blk = getBlockAt(i);
-    if (blk) yield* visit(blk, [i], Boolean(bounds));
-  }
-}
 
 export const nodesEntries = function* nodesEntries(
   tx: Transaction,
@@ -570,18 +526,11 @@ export const nodesEntries = function* nodesEntries(
   );
 };
 
-export const nodesFind = (tx: Transaction, opts?: NodesMatchOpts) => {
-  const draft = getTxDraft(tx);
-  const effectiveOpts =
-    opts?.at === undefined &&
-    draft.curSel?.kind === 'text' &&
-    (opts?.root === undefined ||
-      normalizeRoot(opts.root) === normalizeRoot(draft.curSel.root))
-      ? { ...opts, at: draft.curSel }
-      : opts;
-  const first = nodesEntries(tx, effectiveOpts).next();
-  return first.done ? undefined : first.value;
-};
+export const nodesFind = (tx: Transaction, opts?: NodesMatchOpts) =>
+  nodesEntries(
+    tx,
+    withTextSelectionAt(opts, getTxDraft(tx).curSel, normalizeRoot as any, true)
+  ).next().value;
 
 export const nodesGet = (
   tx: Transaction,
@@ -614,7 +563,7 @@ export const collapseExpandedRange = (
     const collapsed = tx.selection();
     return collapsed?.kind === 'text' ? collapsed.anchor : null;
   }
-  return deletion(draft).deleteExpandedTextRange(sel.anchor, sel.focus, root);
+  return deleteExpandedTextRange(draft, sel.anchor, sel.focus, root);
 };
 
 export const nodesInsert = (
@@ -799,43 +748,41 @@ export const nodesRemove = (
   opts?: { readonly at?: any; readonly root?: string }
 ) => {
   const draft = getTxDraft(tx);
-  const removeSingle = (path: Path, targetRoot?: string) => {
-    if (!path.length || !getNode(draft, path, targetRoot)) return;
-    const [parentPath, idx] = parentAndIndex(path);
-    const prevSel = draft.curSel;
+  const removeMany = (paths: readonly Path[], targetRoot?: string) => {
     const normTarget = normalizeRoot(targetRoot);
-    const hadSel =
-      parentPath.length > 0 &&
-      prevSel?.kind === 'text' &&
-      normalizeRoot(prevSel.root) === normTarget &&
-      (pathIsAncestor(parentPath, prevSel.anchor.path) ||
-        pathIsAncestor(parentPath, prevSel.focus.path));
-    tx.removeNodes(parentPath, idx, 1, targetRoot);
-    if (parentPath.length) {
-      mergeAdjacentEqualMarkLeaves(draft, parentPath, targetRoot);
-    } else if (!getRootChildren(draft, targetRoot).length) {
-      const fallback = draft.activeSchema.createDefaultChild('root');
-      if (isElementNode(fallback)) {
-        tx.insertNodes([], 0, [fallback], targetRoot);
-        setCollapsedSelection(
-          draft,
-          findEdgeTextPoint(draft, [0], false, targetRoot) ?? {
-            offset: 0,
-            path: [0, 0],
-          },
-          targetRoot
+    for (let i = paths.length - 1; i >= 0; i -= 1) {
+      const path = paths[i];
+      if (!path.length || !getNode(draft, path, targetRoot)) continue;
+      const [parentPath, idx] = parentAndIndex(path);
+      const prevSel = draft.curSel;
+      const hadSel =
+        parentPath.length > 0 &&
+        prevSel?.kind === 'text' &&
+        normalizeRoot(prevSel.root) === normTarget &&
+        (pathIsAncestor(parentPath, prevSel.anchor.path) ||
+          pathIsAncestor(parentPath, prevSel.focus.path));
+      tx.removeNodes(parentPath, idx, 1, targetRoot);
+      if (parentPath.length) {
+        mergeAdjacentEqualMarkLeaves(draft, parentPath, targetRoot);
+      } else if (!getRootChildren(draft, targetRoot).length) {
+        const fallback = draft.activeSchema.createDefaultChild('root');
+        if (isElementNode(fallback)) {
+          tx.insertNodes([], 0, [fallback], targetRoot);
+          setCollapsedSelection(
+            draft,
+            findEdgeTextPoint(draft, [0], false, targetRoot) ?? {
+              offset: 0,
+              path: [0, 0],
+            },
+            targetRoot
+          );
+        }
+      }
+      if (hadSel) {
+        (draft.pendingEmptyRepairForceSel ??= new Set()).add(
+          `${normTarget ?? ''}:${parentPath.join(',')}`
         );
       }
-    }
-    if (hadSel) {
-      (draft.pendingEmptyRepairForceSel ??= new Set()).add(
-        `${normTarget ?? ''}:${parentPath.join(',')}`
-      );
-    }
-  };
-  const removeMany = (paths: readonly Path[], targetRoot?: string) => {
-    for (let i = paths.length - 1; i >= 0; i -= 1) {
-      removeSingle(paths[i], targetRoot);
     }
   };
   const rawAt = opts?.at;
@@ -863,7 +810,7 @@ export const nodesRemove = (
     }
   }
   const loc = resolveNodeTarget(draft, rawAt, normalizeRoot(opts?.root));
-  if (loc?.path.length) removeSingle(loc.path, loc.root);
+  if (loc?.path.length) removeMany([loc.path], loc.root);
 };
 
 export const nodesReplace = (
@@ -1032,20 +979,19 @@ export const nodesSet = (
     return;
   }
   if (opts?.match && opts?.at !== undefined) {
-    let resolvedAt = opts.at;
     let matchedRoot = normalizeRoot(
       opts.root ??
         (Array.isArray(opts.at) ? undefined : explicitRootOf(opts.at))
     );
-    if (isString(opts.at) || isNumber(opts.at)) {
-      const loc = resolveLocationPath(draft, opts.at, matchedRoot);
-      if (!loc) return;
-      resolvedAt = loc.path;
-      matchedRoot = loc.root;
-    }
+    const loc =
+      isString(opts.at) || isNumber(opts.at)
+        ? resolveLocationPath(draft, opts.at, matchedRoot)
+        : null;
+    if ((isString(opts.at) || isNumber(opts.at)) && !loc) return;
+    if (loc) matchedRoot = loc.root;
     const entries = [
       ...nodesEntries(tx, {
-        at: resolvedAt,
+        at: loc ? loc.path : opts.at,
         match: opts.match,
         root: matchedRoot,
       }),
@@ -1061,24 +1007,22 @@ export const nodesSet = (
     mergeTouchedLeafParents(draft, touched, matchedRoot);
     return;
   }
-  if (opts?.match) {
-    const hit = resolveWrapTarget(draft, { match: opts.match, root: normRoot });
-    if (hit) setPropsAndMerge(tx, draft, hit[0], props, hit[2]);
-    return;
-  }
-  const loc = resolveNodeTarget(draft, opts?.at, normRoot);
+  const hit = opts?.match
+    ? resolveWrapTarget(draft, { match: opts.match, root: normRoot })
+    : null;
+  const loc = opts?.match
+    ? hit && { path: hit[0], root: hit[2] }
+    : resolveNodeTarget(draft, opts?.at, normRoot);
   if (loc) setPropsAndMerge(tx, draft, loc.path, props, loc.root);
 };
 
-export const nodesSome = (tx: Transaction, opts?: TxNodeQueryOptions) => {
-  const draft = getTxDraft(tx);
-  return !nodesEntries(
+export const nodesSome = (tx: Transaction, opts?: TxNodeQueryOptions) =>
+  !nodesEntries(
     tx,
-    opts && opts.at === undefined && draft.curSel?.kind === 'text'
-      ? { ...opts, at: draft.curSel }
+    opts
+      ? withTextSelectionAt(opts, getTxDraft(tx).curSel, normalizeRoot as any)
       : opts
   ).next().done;
-};
 
 export const nodesSplit = (
   tx: Transaction,
@@ -1104,37 +1048,36 @@ export const nodesSplit = (
     const leaf = getNode(draft, pt.path, splitRoot);
     if (isTextNode(leaf)) {
       if (pt.offset > 0 && pt.offset < leaf.text.length) {
-        tx.splitLeaf(pt.path, pt.offset, splitRoot);
-        tx.splitNode(blockPath, leafIdx + 1, undefined, splitRoot);
-      } else {
-        const blockNode = getNode(draft, blockPath, splitRoot);
-        const childCount = isElementNode(blockNode)
-          ? blockNode.children.length
-          : 1;
-        const trailingEmptyAfterEl =
-          pt.offset === 0 &&
-          !leaf.text.length &&
-          leafIdx > 0 &&
-          leafIdx === childCount - 1 &&
-          isElementNode(blockNode) &&
-          isElementNode(blockNode.children[leafIdx - 1]);
-        const splitPos =
-          pt.offset === 0 && !trailingEmptyAfterEl ? leafIdx : leafIdx + 1;
-        if (splitPos >= childCount || splitPos <= 0) {
-          const [parentPath, blockIdx] = parentAndIndex(blockPath);
-          tx.insertNodes(
-            parentPath,
-            blockIdx + (splitPos >= childCount ? 1 : 0),
-            [
-              {
-                children: [{ text: '' }],
-                type: isElementNode(blockNode) ? blockNode.type : 'paragraph',
-              },
-            ],
-            splitRoot
-          );
-        } else tx.splitNode(blockPath, splitPos, undefined, splitRoot);
+        tx.splitNode(pt.path, pt.offset, undefined, splitRoot);
+        return;
       }
+      const blockNode = getNode(draft, blockPath, splitRoot);
+      const childCount = isElementNode(blockNode)
+        ? blockNode.children.length
+        : 1;
+      const trailingEmptyAfterEl =
+        pt.offset === 0 &&
+        !leaf.text.length &&
+        leafIdx > 0 &&
+        leafIdx === childCount - 1 &&
+        isElementNode(blockNode) &&
+        isElementNode(blockNode.children[leafIdx - 1]);
+      const splitPos =
+        pt.offset === 0 && !trailingEmptyAfterEl ? leafIdx : leafIdx + 1;
+      if (splitPos >= childCount || splitPos <= 0) {
+        const [parentPath, blockIdx] = parentAndIndex(blockPath);
+        tx.insertNodes(
+          parentPath,
+          blockIdx + (splitPos >= childCount ? 1 : 0),
+          [
+            {
+              children: [{ text: '' }],
+              type: isElementNode(blockNode) ? blockNode.type : 'paragraph',
+            },
+          ],
+          splitRoot
+        );
+      } else tx.splitNode(blockPath, splitPos, undefined, splitRoot);
       return;
     }
   }
@@ -1153,21 +1096,20 @@ export const nodesUnset = (
   opts?: NodesSetOpts
 ) => {
   const draft = getTxDraft(tx);
-  const patch = Object.fromEntries(
-    (Array.isArray(keys) ? keys : [keys]).map((k) => [k, undefined])
-  );
   if (
-    opts?.split === true ||
+    opts?.at !== undefined ||
     opts?.match !== undefined ||
-    (opts?.type &&
-      opts.at === undefined &&
-      selectedCells(draft.curSel, getNode.bind(null, draft)))
+    opts?.split === true ||
+    (opts?.type && selectedCells(draft.curSel, getNode.bind(null, draft)))
   ) {
-    nodesSet(tx, patch, opts);
-    return;
+    nodesSet(
+      tx,
+      Object.fromEntries(
+        (Array.isArray(keys) ? keys : [keys]).map((k) => [k, undefined])
+      ),
+      opts
+    );
   }
-  const loc = resolveLocationPath(draft, opts?.at, normalizeRoot(opts?.root));
-  if (loc) setPropsAndMerge(tx, draft, loc.path, patch, loc.root);
 };
 
 export const nodesUnwrap = (
@@ -1261,174 +1203,164 @@ export const nodesWrap = (
   }
 ) => {
   const draft = getTxDraft(tx);
-  if (!opts?.at) {
-    const targetRoot = resolveTxTarget(draft, opts?.root, undefined);
-    const getSel = () =>
-      targetRoot === INVALID_ROOT
-        ? null
-        : matchingTextSelection(draft, opts?.root, targetRoot);
-    if (opts?.split && draft.activeSchema.isInline(wrapper.type)) {
-      if (targetRoot === INVALID_ROOT) return false;
-      const selectedRange = () => {
-        const sel = getSel();
-        if (!sel || !isRangeExpanded(sel.anchor, sel.focus)) return null;
-        const [startPt, endPt] = orderRangePoints(sel.anchor, sel.focus);
-        const blockPath = enclosingBlock(draft, startPt.path, targetRoot);
-        return pathCompare(
-          blockPath,
-          enclosingBlock(draft, endPt.path, targetRoot)
-        ) === 0
-          ? { blockPath, endPt, sel, startPt }
-          : null;
-      };
-      let range = selectedRange();
-      if (!range) return false;
-      if (opts.replace) {
-        for (const p of [
-          ...nodesEntries(tx, { at: range.sel, root: targetRoot }),
-        ]
-          .filter(([n]) => isElementNode(n) && n.type === wrapper.type)
-          .map(([, entryPath]) => entryPath)
-          .sort((a, b) => pathCompare(b, a))) {
-          nodesUnwrap(tx, { at: p, root: targetRoot });
-        }
-        range = selectedRange();
-        if (!range) return false;
-      }
-      const { blockPath, endPt, startPt } = range;
-      const sameLeaf = pathEquals(startPt.path, endPt.path);
-      const [parentPath, initFirst] = parentAndIndex(startPt.path);
-      if (
-        !sameLeaf &&
-        (startPt.path.length !== blockPath.length + 1 ||
-          endPt.path.length !== blockPath.length + 1)
-      ) {
-        return false;
-      }
-      const startLeaf = getNode(draft, startPt.path, targetRoot);
-      const endLeaf = sameLeaf
-        ? startLeaf
-        : getNode(draft, endPt.path, targetRoot);
-      if (!isTextNode(startLeaf) || !isTextNode(endLeaf)) return false;
-      let firstIdx = initFirst;
-      let lastIdx = endPt.path.at(-1) ?? 0;
-      const endSplit = endPt.offset > 0 && endPt.offset < endLeaf.text.length;
-      if (endSplit) splitLeaf(draft, endPt.path, endPt.offset, targetRoot);
-      else if (endPt.offset === 0) lastIdx -= 1;
-      const startLen =
-        sameLeaf && endSplit ? endPt.offset : startLeaf.text.length;
-      if (startPt.offset > 0 && startPt.offset < startLen) {
-        splitLeaf(draft, startPt.path, startPt.offset, targetRoot);
-        firstIdx += 1;
-        lastIdx += 1;
-      } else if (!sameLeaf && startPt.offset >= startLen && startLen > 0) {
-        firstIdx += 1;
-      }
-      if (firstIdx > lastIdx) return false;
-      const parentNode = getNode(draft, parentPath, targetRoot);
-      if (!isElementNode(parentNode)) return false;
-      const sliceChildren = parentNode.children.slice(firstIdx, lastIdx + 1);
-      if (!sliceChildren.every(isTextNode)) return false;
-      const replacement: Descendant[] = [];
-      if (!firstIdx || !isTextNode(parentNode.children[firstIdx - 1])) {
-        replacement.push({ text: '' });
-      }
-      const wrappedPath = [...parentPath, firstIdx + replacement.length];
-      replacement.push({
-        ...cloneValue(wrapper),
-        children: cloneValue(sliceChildren),
-      });
-      if (!isTextNode(parentNode.children[lastIdx + 1])) {
-        replacement.push({ text: '' });
-      }
-      removeNodes(
-        draft,
-        parentPath,
-        firstIdx,
-        lastIdx - firstIdx + 1,
-        targetRoot
-      );
-      insertNodes(draft, parentPath, firstIdx, replacement, targetRoot);
-      const wrapStart = findEdgeTextPoint(
-        draft,
-        wrappedPath,
-        false,
-        targetRoot
-      );
-      const wrapEnd = findEdgeTextPoint(draft, wrappedPath, true, targetRoot);
-      if (wrapStart && wrapEnd) {
-        setSelection(draft, {
-          anchor: wrapStart,
-          focus: wrapEnd,
-          kind: 'text',
-          ...optRoot(targetRoot),
-        });
-      }
-      return true;
-    }
+  const targetRoot = !opts?.at
+    ? resolveTxTarget(draft, opts?.root, undefined)
+    : INVALID_ROOT;
+  const getSel = () =>
+    targetRoot === INVALID_ROOT
+      ? null
+      : matchingTextSelection(draft, opts?.root, targetRoot);
 
-    const sel = getSel();
-    if (sel?.anchor.path.length && sel.focus.path.length) {
+  if (!opts?.at && opts?.split && draft.activeSchema.isInline(wrapper.type)) {
+    const selectedRange = () => {
+      const sel = getSel();
+      if (!sel || !isRangeExpanded(sel.anchor, sel.focus)) return null;
       const [startPt, endPt] = orderRangePoints(sel.anchor, sel.focus);
-      const match = opts?.match;
-      const root = targetRoot as string | undefined;
-      const first = match
-        ? matchingAncestor(draft, startPt.path, root, match)?.[0]
-        : startPt.path;
-      const last = match
-        ? matchingAncestor(draft, endPt.path, root, match)?.[0]
-        : endPt.path;
-      if (first && last) {
-        const depth = commonPathLength(first, last);
-        const startIdx = first[depth];
-        const endIdx = last[depth];
+      const blockPath = enclosingBlock(
+        draft,
+        startPt.path,
+        targetRoot as string | undefined
+      );
+      return pathCompare(
+        blockPath,
+        enclosingBlock(draft, endPt.path, targetRoot as string | undefined)
+      ) === 0
+        ? { blockPath, endPt, sel, startPt }
+        : null;
+    };
+    let range = selectedRange();
+    if (!range) return false;
+    const root = targetRoot as string | undefined;
+    if (opts.replace) {
+      for (const p of [...nodesEntries(tx, { at: range.sel, root })]
+        .filter(([n]) => isElementNode(n) && n.type === wrapper.type)
+        .map(([, entryPath]) => entryPath)
+        .sort((a, b) => pathCompare(b, a))) {
+        nodesUnwrap(tx, { at: p, root });
+      }
+      range = selectedRange();
+      if (!range) return false;
+    }
+    const { blockPath, endPt, startPt } = range;
+    const sameLeaf = pathEquals(startPt.path, endPt.path);
+    const [parentPath, initFirst] = parentAndIndex(startPt.path);
+    if (
+      !sameLeaf &&
+      (startPt.path.length !== blockPath.length + 1 ||
+        endPt.path.length !== blockPath.length + 1)
+    ) {
+      return false;
+    }
+    const startLeaf = getNode(draft, startPt.path, root);
+    const endLeaf = sameLeaf ? startLeaf : getNode(draft, endPt.path, root);
+    if (!isTextNode(startLeaf) || !isTextNode(endLeaf)) return false;
+    let firstIdx = initFirst;
+    let lastIdx = endPt.path.at(-1) ?? 0;
+    const endSplit = endPt.offset > 0 && endPt.offset < endLeaf.text.length;
+    if (endSplit) splitLeaf(draft, endPt.path, endPt.offset, root);
+    else if (endPt.offset === 0) lastIdx -= 1;
+    const startLen =
+      sameLeaf && endSplit ? endPt.offset : startLeaf.text.length;
+    if (startPt.offset > 0 && startPt.offset < startLen) {
+      splitLeaf(draft, startPt.path, startPt.offset, root);
+      firstIdx += 1;
+      lastIdx += 1;
+    } else if (!sameLeaf && startPt.offset >= startLen && startLen > 0) {
+      firstIdx += 1;
+    }
+    const parentNode =
+      firstIdx <= lastIdx ? getNode(draft, parentPath, root) : null;
+    if (!isElementNode(parentNode)) return false;
+    const sliceChildren = parentNode.children.slice(firstIdx, lastIdx + 1);
+    if (!sliceChildren.every(isTextNode)) return false;
+    const replacement: Descendant[] = [];
+    if (!firstIdx || !isTextNode(parentNode.children[firstIdx - 1])) {
+      replacement.push({ text: '' });
+    }
+    const wrappedPath = [...parentPath, firstIdx + replacement.length];
+    replacement.push({
+      ...cloneValue(wrapper),
+      children: cloneValue(sliceChildren),
+    });
+    if (!isTextNode(parentNode.children[lastIdx + 1])) {
+      replacement.push({ text: '' });
+    }
+    removeNodes(draft, parentPath, firstIdx, lastIdx - firstIdx + 1, root);
+    insertNodes(draft, parentPath, firstIdx, replacement, root);
+    const wrapStart = findEdgeTextPoint(draft, wrappedPath, false, root);
+    const wrapEnd =
+      wrapStart && findEdgeTextPoint(draft, wrappedPath, true, root);
+    if (wrapStart && wrapEnd) {
+      setSelection(draft, {
+        anchor: wrapStart,
+        focus: wrapEnd,
+        kind: 'text',
+        ...optRoot(root),
+      });
+    }
+    return true;
+  }
+
+  const sel = getSel();
+  if (sel?.anchor.path.length && sel.focus.path.length) {
+    const [startPt, endPt] = orderRangePoints(sel.anchor, sel.focus);
+    const match = opts?.match;
+    const root = targetRoot as string | undefined;
+    const first = match
+      ? matchingAncestor(draft, startPt.path, root, match)?.[0]
+      : startPt.path;
+    const last = match
+      ? matchingAncestor(draft, endPt.path, root, match)?.[0]
+      : endPt.path;
+    if (first && last) {
+      const depth = commonPathLength(first, last);
+      const startIdx = first[depth];
+      const endIdx = last[depth];
+      if (
+        startIdx >= 0 &&
+        startIdx < endIdx &&
+        (!match || (depth === first.length - 1 && depth === last.length - 1))
+      ) {
+        const parentPath = first.slice(0, depth);
+        const span = childrenAt(draft, parentPath, root).slice(
+          startIdx,
+          endIdx + 1
+        );
         if (
-          startIdx >= 0 &&
-          startIdx < endIdx &&
-          (!match || (depth === first.length - 1 && depth === last.length - 1))
+          match ||
+          (span.length > 1 &&
+            (!depth ||
+              span.every(
+                (n) => isElementNode(n) && !draft.activeSchema.isInline(n.type)
+              )))
         ) {
-          const parentPath = first.slice(0, depth);
-          const span = childrenAt(draft, parentPath, root).slice(
-            startIdx,
-            endIdx + 1
-          );
-          if (
-            match ||
-            (span.length > 1 &&
-              (!depth ||
-                span.every(
-                  (n) =>
-                    isElementNode(n) && !draft.activeSchema.isInline(n.type)
-                )))
-          ) {
-            const wrappedNode = {
-              ...cloneValue(wrapper),
-              children: cloneValue(span),
-            };
-            if (!canInsertNodesAt(draft, parentPath, [wrappedNode], root)) {
-              return false;
-            }
-            spliceAndRemapSelection(
-              draft,
-              parentPath,
-              startIdx,
-              endIdx - startIdx + 1,
-              [wrappedNode],
-              root,
-              (p) =>
-                pathStartsWith(p, parentPath) &&
-                p.length > parentPath.length &&
-                p[parentPath.length] >= startIdx &&
-                p[parentPath.length] <= endIdx,
-              (p) => [
-                ...parentPath,
-                startIdx,
-                p[parentPath.length] - startIdx,
-                ...p.slice(parentPath.length + 1),
-              ]
-            );
-            return true;
+          const wrappedNode = {
+            ...cloneValue(wrapper),
+            children: cloneValue(span),
+          };
+          if (!canInsertNodesAt(draft, parentPath, [wrappedNode], root)) {
+            return false;
           }
+          spliceAndRemapSelection(
+            draft,
+            parentPath,
+            startIdx,
+            endIdx - startIdx + 1,
+            [wrappedNode],
+            root,
+            (p) =>
+              pathStartsWith(p, parentPath) &&
+              p.length > parentPath.length &&
+              p[parentPath.length] >= startIdx &&
+              p[parentPath.length] <= endIdx,
+            (p) => [
+              ...parentPath,
+              startIdx,
+              p[parentPath.length] - startIdx,
+              ...p.slice(parentPath.length + 1),
+            ]
+          );
+          return true;
         }
       }
     }
@@ -1441,3 +1373,667 @@ export const nodesWrap = (
     (at, _parentPath, _idx, p) => [...at, 0, ...p.slice(at.length)]
   );
 };
+
+export const blocksDuplicate = (
+  tx: Transaction,
+  opts?: {
+    readonly at?: Path | Point | Selection | NodeKey | string;
+    readonly root?: string;
+    readonly select?: boolean;
+    readonly to?: Path;
+    readonly [key: string]: unknown;
+  }
+) => {
+  const draft = getTxDraft(tx);
+  const src = opts?.at ?? draft.curSel;
+  let root = normalizeRoot(opts?.root ?? explicitRootOf(src));
+  const nodeSel = nodeSelectionAt(draft, src);
+  let targetPaths: readonly Path[] = [];
+  if (nodeSel?.paths.length) targetPaths = nodeSel.paths;
+  else if (Array.isArray(src)) {
+    if (src.length) targetPaths = [src];
+  } else if (isString(src)) {
+    const found = resolveLocationPath(draft, src, opts?.root);
+    if (found?.path.length) {
+      targetPaths = [found.path];
+      ({ root } = found);
+    }
+  } else if (isObj(src)) {
+    const r = src as { anchor?: { path?: Path }; path?: Path };
+    if (r.path?.length) targetPaths = [r.path.slice()];
+    else if (r.anchor?.path?.length) targetPaths = [[r.anchor.path[0]]];
+  }
+  const deduped = dedupeNodeSelectionPaths(targetPaths);
+  const nodesToDup = deduped.flatMap((p) => {
+    const n = getNode(draft, p, root);
+    return n ? [n] : [];
+  });
+  const lastPath = deduped.at(-1);
+  if (!nodesToDup.length || !lastPath) return false;
+  const parentPath = (opts?.to ?? lastPath).slice(0, -1);
+  const index = opts?.to?.at(-1) ?? (lastPath.at(-1) ?? 0) + 1;
+  const editor = draft.params.editor as Editor | undefined;
+  const hooks = editor ? sliceTransformHooks(draft) : [];
+  if (editor) {
+    for (const h of hooks) {
+      const res = h.beforeDuplicate?.({
+        editor,
+        nodes: nodesToDup,
+        parentPath,
+        root,
+        tx,
+      });
+      if (res !== undefined) return res;
+    }
+  }
+  const cloned = copyWithRoots(draft, nodesToDup);
+  tx.insertNodes(parentPath, index, cloned, root);
+  if (editor) {
+    const insertedNodes = cloned.map(
+      (_, i) => getNode(draft, [...parentPath, index + i], root) ?? cloned[i]
+    );
+    for (const h of hooks) {
+      h.afterDuplicate?.({
+        cloned: insertedNodes,
+        editor,
+        index,
+        nodes: nodesToDup,
+        parentPath,
+        root,
+        tx,
+      });
+    }
+  }
+  const insertedPath: Path = [...parentPath, index];
+  if (opts?.select) selectEdge(draft, insertedPath, root, false);
+  return insertedPath;
+};
+
+export const blocksInsert = (
+  tx: Transaction,
+  nodes: Descendant | readonly Descendant[],
+  opts?: {
+    readonly after?: Path | NodeKey | string;
+    readonly at?: Path | Point | Selection | NodeKey | string;
+    readonly before?: Path | NodeKey | string;
+    readonly replaceEmpty?: boolean;
+    readonly root?: string;
+    readonly select?: boolean;
+    readonly [key: string]: unknown;
+  }
+) => {
+  const draft = getTxDraft(tx);
+  const list = Array.isArray(nodes) ? nodes : [nodes];
+  if (!list.length) return false;
+  const ref = opts?.after ?? opts?.before ?? opts?.at;
+  const resolvedRoot = resolveTxTarget(
+    draft,
+    opts?.root ??
+      (Array.isArray(ref) &&
+      draft.curSel?.kind === 'text' &&
+      opts?.at === undefined
+        ? draft.curSel.root
+        : undefined),
+    ref
+  );
+  if (resolvedRoot === INVALID_ROOT) return false;
+  const loc =
+    ref === undefined
+      ? undefined
+      : resolveLocationPath(draft, ref, resolvedRoot);
+  if (ref !== undefined && !loc) return false;
+  const root = loc?.root ?? resolvedRoot;
+  if (isRangeLike(ref) && !getNode(draft, ref.focus.path, root)) return false;
+  const implicit =
+    ref === undefined && matchingTextSelection(draft, opts?.root, root);
+  let path = loc?.path ?? (implicit ? implicit.anchor.path : undefined);
+  if (path && opts?.at === undefined) {
+    const node = getNode(draft, path, root);
+    if (!node) return false;
+    if (isTextNode(node)) path = path.slice(0, -1);
+  }
+  const parentPath = path?.slice(0, -1) ?? [];
+  const current = path ? getNode(draft, path, root) : null;
+  const candidate = list[0];
+  const empty =
+    isElementNode(current) &&
+    current.children.every((c) => isTextNode(c) && !c.text);
+  const after = opts?.before === undefined && opts?.at === undefined;
+  const replace = after && (opts?.replaceEmpty ?? Boolean(implicit));
+  if (
+    path &&
+    empty &&
+    list.length === 1 &&
+    isElementNode(candidate) &&
+    current.type === candidate.type &&
+    current.listType === candidate.listType &&
+    replace &&
+    opts?.reuse !== false &&
+    opts?.replaceEmpty === true &&
+    !draft.activeSchema.isVoid(current)
+  ) {
+    const { children: _c, type: _t, ...props } = candidate;
+    if (Object.keys(props).length) tx.setNodeProps(path, props, root);
+    if (opts.select) selectEdge(draft, path, root, false);
+    return path;
+  }
+  const replacedEmpty = Boolean(
+    replace &&
+    empty &&
+    current.type === 'paragraph' &&
+    (!current.listType || opts?.reuse !== false)
+  );
+  const index = path
+    ? (path.at(-1) ?? 0) + (after && !replacedEmpty ? 1 : 0)
+    : getRootChildren(draft, root).length;
+  if (parentPath.length) {
+    const parent = getNode(draft, parentPath, root);
+    if (
+      !isElementNode(parent) ||
+      !draft.activeSchema.canPlace(list, { parent, replace: replacedEmpty })
+    ) {
+      return false;
+    }
+  }
+  const hadSelInReplaced = Boolean(
+    replacedEmpty &&
+    draft.curSel?.kind === 'text' &&
+    draft.curSel.anchor.path.length > 0 &&
+    pathCompare(draft.curSel.anchor.path.slice(0, parentPath.length + 1), [
+      ...parentPath,
+      index,
+    ]) === 0
+  );
+  if (replacedEmpty) tx.removeNodes(parentPath, index, 1, root);
+  tx.insertNodes(parentPath, index, list, root);
+  const insertedPath: Path = [...parentPath, index];
+  if (opts?.select || hadSelInReplaced) {
+    selectEdge(draft, insertedPath, root, false);
+  }
+  return insertedPath;
+};
+
+export const blocksReset = (
+  tx: Transaction,
+  opts?: {
+    readonly at?: unknown;
+    readonly root?: string;
+    readonly unset?: string | readonly string[];
+  }
+) => {
+  const draft = getTxDraft(tx);
+  let root = normalizeRoot(
+    opts?.root ?? explicitRootOf(opts?.at) ?? explicitRootOf(draft.curSel)
+  );
+  let at = opts?.at;
+  const selection = nodeSelectionAt(draft, at);
+  let matched: Array<readonly [ElementNode, Path]>;
+  if (selection && (at !== undefined || selection.paths.length)) {
+    const seen = new Set<string>();
+    matched = [];
+    for (const path of selection.paths) {
+      for (const entry of nodesBlocks(tx, { at: path, mode: 'lowest', root })) {
+        const key = entry[1].join(',');
+        if (!seen.has(key)) {
+          seen.add(key);
+          matched.push(entry);
+        }
+      }
+    }
+  } else {
+    if (isString(at) || isNumber(at)) {
+      const loc = resolveLocationPath(draft, at, root);
+      if (!loc) return false;
+      ({ path: at, root } = loc);
+    }
+    matched = nodesBlocks(tx, { at: at as NodeLocation, mode: 'lowest', root });
+  }
+  if (!matched.length) return false;
+  const defaultType = getDefaultBlockType(draft);
+  const unsetKeys =
+    opts?.unset === undefined
+      ? []
+      : (Array.isArray(opts.unset) ? opts.unset : [opts.unset]).filter(
+          isString
+        );
+  const prefixSlot = (path: Path) => {
+    const idx = path.at(-1);
+    if (idx === undefined) return undefined;
+    if (path.length === 1) {
+      return draft.activeSchema.rootConstraint?.prefix[idx];
+    }
+    const parent = getNode(draft, path.slice(0, -1), root);
+    return isElementNode(parent)
+      ? draft.activeSchema.nodes.get(parent.type)?.contentPrefix?.[idx]
+      : undefined;
+  };
+  for (const [, path] of matched) {
+    if (prefixSlot(path) || path.length <= 1) continue;
+    const parent = getNode(draft, path.slice(0, -1), root);
+    if (
+      isElementNode(parent) &&
+      !draft.activeSchema.allowsElementType(parent.type, defaultType)
+    ) {
+      return false;
+    }
+  }
+  for (const [node, path] of matched) {
+    const slot = prefixSlot(path);
+    const targetType = slot ? slot.type : defaultType;
+    const patch: Record<string, unknown> = {};
+    if (node.type !== targetType) patch.type = targetType;
+    if (slot) {
+      for (const [pk, pv] of Object.entries(slot.properties)) {
+        if ((node as Record<string, unknown>)[pk] !== pv) patch[pk] = pv;
+      }
+    }
+    for (const k of unsetKeys) {
+      if (
+        k !== 'type' &&
+        k !== 'children' &&
+        !(slot && Object.hasOwn(slot.properties, k)) &&
+        Object.hasOwn(node, k)
+      ) {
+        patch[k] = undefined;
+      }
+    }
+    if (Object.keys(patch).length) tx.setNodeProps(path, patch, root);
+  }
+  return true;
+};
+
+export const blocksSet = (
+  tx: Transaction,
+  props: Readonly<Record<string, unknown>>,
+  opts?: {
+    readonly at?: Path | Point | Selection | NodeKey | string;
+    readonly match?: (node: Descendant, path: Path) => boolean;
+    readonly root?: string;
+  }
+) => {
+  const draft = getTxDraft(tx);
+  const root = normalizeRoot(opts?.root ?? explicitRootOf(draft.curSel));
+  const at = opts?.at;
+  const direct = Array.isArray(at)
+    ? at
+    : isString(at)
+      ? nodesGet(tx, at, { root })?.[1]
+      : undefined;
+  if (direct) {
+    tx.setNodeProps(direct, props, root);
+    return true;
+  }
+  const sel = isRangeLike(at) ? (at as Selection) : draft.curSel;
+  const targets =
+    sel?.kind === 'node'
+      ? sel.paths
+      : sel?.kind === 'text'
+        ? nodesBlocks(tx, {
+            at: sel,
+            match: opts?.match as any,
+            mode: 'lowest',
+            root,
+          }).map(([, p]) => p)
+        : [];
+  if (!targets.length) return false;
+  for (const p of targets) tx.setNodeProps(p, props, root);
+  return true;
+};
+
+export const breakExit = (
+  tx: Transaction,
+  opts?: {
+    readonly at?: Path | Point | Selection | null;
+    readonly before?: boolean;
+    readonly defaultType?: string;
+    readonly match?: (node: ElementNode, path: Path) => boolean;
+    readonly root?: string;
+  }
+): boolean => {
+  const draft = getTxDraft(tx);
+  const at = opts?.at;
+  const nodeSel = nodeSelectionAt(draft, at);
+  let startPath: Path | null = null;
+  let selRoot = normalizeRoot(opts?.root);
+  if (Array.isArray(at)) {
+    startPath = at;
+    selRoot ??= getSelectionRoot(draft, draft.curSel);
+  } else if (nodeSel?.paths.length) {
+    startPath = nodeSel.paths[0];
+    selRoot ??= getSelectionRoot(draft, nodeSel as Selection);
+  } else {
+    const pt = resolveActiveTextPoint(draft, at, opts?.root);
+    if (pt) ({ path: startPath, root: selRoot } = pt);
+  }
+  if (!startPath?.length) return false;
+
+  const defaultType = opts?.defaultType ?? getDefaultBlockType(draft);
+  const direct = getNode(draft, startPath, selRoot);
+  const leafBlockPath =
+    isElementNode(direct) && !draft.activeSchema.isInline(direct.type)
+      ? startPath
+      : enclosingBlock(draft, startPath, selRoot);
+  const parentBlockStatus = (path: Path): 'allowed' | 'disallowed' | 'full' => {
+    const schema = draft.activeSchema;
+    if (path.length <= 1) {
+      if (selRoot && selRoot !== 'main') return 'allowed';
+      if (!schema.allowsElementType('root', defaultType)) return 'disallowed';
+      return isNumber(schema.rootMax) &&
+        getRootChildren(draft, selRoot).length >= schema.rootMax
+        ? 'full'
+        : 'allowed';
+    }
+    const parent = getNode(draft, path.slice(0, -1), selRoot);
+    if (
+      !isElementNode(parent) ||
+      !schema.allowsElementType(parent.type, defaultType)
+    ) {
+      return 'disallowed';
+    }
+    const max = (
+      schema.element(parent.type) as { contentMax?: number } | undefined
+    )?.contentMax;
+    return isNumber(max) && parent.children.length >= max ? 'full' : 'allowed';
+  };
+  const match = isFunction(opts?.match);
+  let exitedPath: Path | null = null;
+  const depth = leafBlockPath.length;
+  for (let i = match || depth <= 1 ? depth : depth - 1; i >= 1; i -= 1) {
+    const cand = leafBlockPath.slice(0, i);
+    if (match) {
+      const node = getNode(draft, cand, selRoot);
+      if (!isElementNode(node) || !opts.match(node, cand)) continue;
+    }
+    const status = parentBlockStatus(cand);
+    if (status === 'allowed') {
+      exitedPath = cand;
+      break;
+    }
+    if (!match && status === 'full') return false;
+  }
+  if (!exitedPath || !getNode(draft, exitedPath, selRoot)) return false;
+  const [parentPath, idx] = parentAndIndex(exitedPath);
+  const insertIdx = opts?.before ? idx : idx + 1;
+  tx.insertNodes(
+    parentPath,
+    insertIdx,
+    [{ children: [{ text: '' }], type: defaultType }],
+    selRoot
+  );
+  selectBlockStart(draft, [...parentPath, insertIdx], selRoot);
+  return true;
+};
+
+export const breakInsert = (
+  tx: Transaction,
+  opts?: {
+    readonly at?: Path | Point | Selection | null;
+    readonly root?: string;
+    readonly splitReset?: { readonly unset?: readonly string[] };
+  }
+) => {
+  const draft = getTxDraft(tx);
+  const pt = resolveActiveTextPoint(draft, opts?.at, opts?.root);
+  if (!pt) return;
+  const selRoot = pt.root;
+  const crossesBlocks =
+    !opts?.at &&
+    draft.curSel?.kind === 'text' &&
+    pathCompare(
+      draft.curSel.anchor.path.slice(0, -1),
+      draft.curSel.focus.path.slice(0, -1)
+    ) !== 0;
+  let splitPt: Point = { offset: pt.offset, path: pt.path };
+  if (
+    !opts?.at &&
+    draft.curSel?.kind === 'text' &&
+    isRangeExpanded(draft.curSel.anchor, draft.curSel.focus)
+  ) {
+    const collapsed = deletion(draft).deleteExpandedTextRange(
+      draft.curSel.anchor,
+      draft.curSel.focus,
+      draft.curSel.root
+    );
+    if (!collapsed) return;
+    splitPt = collapsed;
+  }
+  const blockPath = splitPt.path.length
+    ? enclosingBlock(draft, splitPt.path, selRoot)
+    : [0];
+  const nextBlockPath: Path = [
+    ...blockPath.slice(0, -1),
+    (blockPath.at(-1) ?? 0) + 1,
+  ];
+  const owner = getNode(draft, blockPath, selRoot);
+  if (isElementNode(owner) && draft.activeSchema.isVoid(owner.type)) {
+    breakExit(tx, { at: blockPath, root: selRoot });
+    return;
+  }
+  const exit =
+    isElementNode(owner) && draft.activeSchema.nodes.get(owner.type)?.isolating;
+  if (splitPt.path.length > blockPath.length + 1) {
+    const inlineIdx = splitPt.path[blockPath.length] ?? 0;
+    const leaf = getNode(draft, splitPt.path, selRoot);
+    const blockChildCount = isElementNode(owner) ? owner.children.length : 0;
+    if (
+      isTextNode(leaf) &&
+      splitPt.offset > 0 &&
+      splitPt.offset < leaf.text.length
+    ) {
+      tx.splitLeaf(splitPt.path, splitPt.offset, selRoot);
+      for (let curPath = splitPt.path; curPath.length > blockPath.length;) {
+        const [parentPath, idx] = parentAndIndex(curPath);
+        tx.splitNode(parentPath, idx + 1, undefined, selRoot);
+        curPath = parentPath;
+      }
+    } else {
+      const before = isTextNode(leaf) && splitPt.offset === 0;
+      const index = before ? inlineIdx : inlineIdx + 1;
+      if (before ? index === 0 : index >= blockChildCount) {
+        const [parent, blockIndex] = parentAndIndex(blockPath);
+        tx.insertNodes(
+          parent,
+          blockIndex + (before ? 0 : 1),
+          [
+            {
+              children: [{ text: '' }],
+              type: isElementNode(owner) ? owner.type : 'paragraph',
+            },
+          ],
+          selRoot
+        );
+      } else tx.splitNode(blockPath, index, undefined, selRoot);
+    }
+  } else tx.splitNode(splitPt.path, splitPt.offset, undefined, selRoot);
+  const task = getNode(draft, blockPath, selRoot);
+  const resetTask =
+    isElementNode(task) && task.listType === 'task' && task.checked === true;
+  if (resetTask || opts?.splitReset) {
+    const tail = getNode(draft, nextBlockPath, selRoot);
+    const atStart =
+      !crossesBlocks &&
+      splitPt.offset === 0 &&
+      isElementNode(tail) &&
+      tail.children.some((c) => isElementNode(c) || c.text.length > 0) &&
+      splitPt.path.slice(blockPath.length).every((index) => index === 0);
+    const at = atStart ? blockPath : nextBlockPath;
+    if (resetTask) tx.setNodeProps(at, { checked: false }, selRoot);
+    if (opts?.splitReset) {
+      blocksReset(tx, { at, root: selRoot, unset: opts.splitReset.unset });
+    }
+  }
+  if (exit) {
+    const next = getNode(draft, nextBlockPath, selRoot);
+    const parent =
+      blockPath.length > 1
+        ? getNode(draft, blockPath.slice(0, -1), selRoot)
+        : null;
+    const type = isElementNode(parent)
+      ? draft.activeSchema.nodes.get(parent.type)?.defaultChild
+      : draft.activeSchema.rootConstraint?.remainderDefault?.type;
+    if (isElementNode(next)) {
+      nodesReplace(
+        tx,
+        { type: type ?? 'paragraph', children: next.children },
+        { at: nextBlockPath, root: selRoot }
+      );
+    }
+  }
+  selectBlockStart(draft, nextBlockPath, selRoot);
+};
+
+export interface RangeResolverContext {
+  readonly getEdge: (
+    target: unknown,
+    isEnd: boolean,
+    root?: string
+  ) => Point | null;
+  readonly getNode: (path: Path, root?: string) => Descendant | null;
+  readonly hasRoot: (name: string) => boolean;
+  readonly isRootName?: (name: string) => boolean;
+  readonly fallbackRoot?: (pt: Point) => string | undefined;
+}
+
+export function resolveRangeShared(
+  at: unknown,
+  toOrRoot: unknown,
+  rootArg: string | undefined,
+  ctx: RangeResolverContext
+) {
+  let toLoc: unknown;
+  let explicitRoot = rootArg;
+  if (isString(toOrRoot)) {
+    const isRoot =
+      rootArg === undefined &&
+      (toOrRoot === 'main' ||
+        ctx.hasRoot(toOrRoot) ||
+        Boolean(ctx.isRootName?.(toOrRoot)));
+    if (isRoot) explicitRoot = toOrRoot;
+    else toLoc = toOrRoot;
+  } else if (toOrRoot != null) toLoc = toOrRoot;
+
+  const resolveEndpoint = (
+    target: unknown,
+    isEnd: boolean,
+    r?: string
+  ): Point | null => {
+    if (isPointLike(target)) {
+      const ptRoot = normalizeRoot(
+        r ?? (target as { readonly root?: string }).root
+      );
+      const leaf = ctx.getNode(target.path, ptRoot);
+      return isTextNode(leaf)
+        ? {
+            offset: clampLeafOffset(target.offset, leaf),
+            path: target.path,
+            ...optRoot(ptRoot),
+          }
+        : null;
+    }
+    if (isRangeLike(target)) {
+      const rRoot = normalizeRoot(
+        r ??
+          target.root ??
+          ctx.fallbackRoot?.(target.anchor) ??
+          trySelectionRoot(target)
+      );
+      const [s, e] = orderRangePoints(target.anchor, target.focus);
+      return resolveEndpoint(isEnd ? e : s, isEnd, rRoot);
+    }
+    return ctx.getEdge(target, isEnd, r);
+  };
+
+  const epRoot = (v: unknown) =>
+    isPointLike(v)
+      ? v.root
+      : isRangeLike(v)
+        ? (v.root ?? ctx.fallbackRoot?.(v.anchor) ?? trySelectionRoot(v))
+        : undefined;
+
+  const single = toLoc === undefined && isRangeLike(at) ? at : undefined;
+  const resolvedRoot = normalizeRoot(
+    explicitRoot ?? (single ? epRoot(single) : (epRoot(at) ?? epRoot(toLoc)))
+  );
+  const anchor = resolveEndpoint(
+    single ? single.anchor : at,
+    false,
+    resolvedRoot
+  );
+  const focus = resolveEndpoint(
+    single ? single.focus : (toLoc ?? at),
+    true,
+    resolvedRoot
+  );
+  return anchor && focus ? { anchor, focus, ...optRoot(resolvedRoot) } : null;
+}
+
+export const rangesGet = (
+  tx: Transaction,
+  at?: Path | Point | Selection | Descendant | NodeKey | string,
+  toOrRoot?: Path | Point | Selection | Descendant | NodeKey | string | null,
+  rootArg?: string
+) => {
+  const draft = getTxDraft(tx);
+  return resolveRangeShared(at, toOrRoot, rootArg, {
+    fallbackRoot: (pt) => readPointRoot(draft, pt),
+    getEdge: (target, isEnd, r) => {
+      const normR = normalizeRoot(r);
+      const loc =
+        target === undefined
+          ? { path: [] as Path, root: normR }
+          : resolveLocationPath(draft, target, normR);
+      return loc ? findEdgeTextPoint(draft, loc.path, isEnd, loc.root) : null;
+    },
+    getNode: getNode.bind(null, draft),
+    hasRoot: (name) =>
+      Boolean(
+        draft.curValue.roots && Object.hasOwn(draft.curValue.roots, name)
+      ),
+  });
+};
+
+type PointTarget = Path | Descendant | NodeKey | string;
+
+const siblingPoint = (
+  draft: TxDraft,
+  before: boolean,
+  target: PointTarget,
+  root?: string
+): Point | null => {
+  const loc = resolveLocationPath(draft, target, root);
+  if (!loc?.path.length) return null;
+  const normRoot = normalizeRoot(loc.root ?? root);
+  const [parent, index] = parentAndIndex(loc.path);
+  if (before && !index) return null;
+  const path = [...parent, index + (before ? -1 : 1)];
+  const node = getNode(draft, path, normRoot);
+  return isTextNode(node)
+    ? { offset: before ? node.text.length : 0, path, ...optRoot(normRoot) }
+    : before
+      ? findEdgeTextPoint(draft, path, true, normRoot)
+      : null;
+};
+
+const edgePoint = (
+  draft: TxDraft,
+  isLast: boolean,
+  target?: PointTarget,
+  root?: string
+): Point | null => {
+  const loc =
+    target === undefined
+      ? { path: [] as Path, root }
+      : resolveLocationPath(draft, target, root);
+  return loc
+    ? findEdgeTextPoint(draft, loc.path, isLast, loc.root ?? root)
+    : null;
+};
+
+export const pointsAfter = (tx: Transaction, t: PointTarget, r?: string) =>
+  siblingPoint(getTxDraft(tx), false, t, r);
+export const pointsBefore = (tx: Transaction, t: PointTarget, r?: string) =>
+  siblingPoint(getTxDraft(tx), true, t, r);
+export const pointsEnd = (tx: Transaction, t?: PointTarget, r?: string) =>
+  edgePoint(getTxDraft(tx), true, t, r);
+export const pointsStart = (tx: Transaction, t?: PointTarget, r?: string) =>
+  edgePoint(getTxDraft(tx), false, t, r);

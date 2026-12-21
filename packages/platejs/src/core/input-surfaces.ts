@@ -1,35 +1,34 @@
+import { sameValue } from './clone';
+import { definePlugin } from './define-plugin';
 import {
   createEditorUpdate,
   createMountedApi,
   createRootScope,
-} from '../framework/editor-api';
-import { definePlugin } from './define-plugin';
-import { createMountedRead } from './editor-read';
-import { defineSurface, defineTxExtension } from './surfaces';
-import { compileTransferFormats } from './transfer-formats';
-import { getTxDraft } from './tx';
-import type { Transaction } from './tx-types';
-import type { Point, Selection } from './types';
-import * as blocks from './verbs/blocks';
-import * as brk from './verbs/break';
-import * as marks from './verbs/marks';
-import * as nodes from './verbs/nodes';
+} from './editor-api';
 import {
-  addNodeCommands,
   canCommand,
-  createDefaultNodeUpdates,
   pluginsSurface,
   reconfigurePlugins,
-} from './verbs/plugins';
-import * as points from './verbs/points';
-import { rangesGet } from './verbs/ranges';
-import * as records from './verbs/records';
+} from './editor-plugins';
+import { createMountedRead } from './editor-read';
+import { isObj, isString } from './plugin-utils';
+import { normalizeRoot } from './step-validate';
+import { defineSurface, defineTxExtension } from './surfaces';
+import { getTxDraft } from './tx';
+import { deleteRecord, getRecordCollection, setRecord } from './tx-operations';
+import type { RecordCollectionRef, Transaction } from './tx-types';
+import { resolveCollectionKey } from './tx-utils';
+import {
+  type Descendant,
+  isElementNode,
+  type NodeKey,
+  type Point,
+  type Selection,
+} from './types';
+import * as nodes from './verbs/nodes';
 import * as roots from './verbs/roots';
 import * as sel from './verbs/selection';
-import * as slice from './verbs/slice';
 import * as text from './verbs/text';
-import { uniqueSurface } from './verbs/unique';
-import * as value from './verbs/value';
 
 type TxFn = (tx: Transaction, ...args: any[]) => any;
 type BoundFns<T extends Record<string, TxFn>> = {
@@ -50,18 +49,18 @@ const ext = <K extends keyof Transaction>(name: K, fns: Record<string, TxFn>) =>
 
 const makeCommands = () => [
   ext('blocks', {
-    duplicate: blocks.blocksDuplicate,
-    insert: blocks.blocksInsert,
-    reset: blocks.blocksReset,
-    set: blocks.blocksSet,
+    duplicate: nodes.blocksDuplicate,
+    insert: nodes.blocksInsert,
+    reset: nodes.blocksReset,
+    set: nodes.blocksSet,
   }),
-  ext('break', { exit: brk.breakExit, insert: brk.breakInsert }),
+  ext('break', { exit: nodes.breakExit, insert: nodes.breakInsert }),
   ext('marks', {
-    add: marks.marksAdd,
-    remove: marks.marksRemove,
-    set: marks.marksSet,
-    setStored: marks.marksSetStored,
-    toggle: marks.marksToggle,
+    add: text.marksAdd,
+    remove: text.marksRemove,
+    set: text.marksSet,
+    setStored: text.marksSetStored,
+    toggle: text.marksToggle,
   }),
   ext('nodes', {
     above: nodes.nodesAbove,
@@ -87,21 +86,71 @@ const makeCommands = () => [
   }),
   defineTxExtension('plugins', pluginsSurface),
   ext('points', {
-    after: points.pointsAfter,
-    before: points.pointsBefore,
-    end: points.pointsEnd,
-    start: points.pointsStart,
+    after: nodes.pointsAfter,
+    before: nodes.pointsBefore,
+    end: nodes.pointsEnd,
+    start: nodes.pointsStart,
   }),
-  ext('ranges', { get: rangesGet }),
-  ext('records', {
-    delete: records.recordsDelete,
-    drop: records.recordsDelete,
-    entries: records.recordsEntries,
-    get: records.recordsGet,
-    has: records.recordsHas,
-    patch: records.recordsPatch,
-    put: records.recordsSet,
-    set: records.recordsSet,
+  ext('ranges', { get: nodes.rangesGet }),
+  defineTxExtension('records', (tx) => {
+    const draft = getTxDraft(tx);
+    const del = (col: RecordCollectionRef, id: string) =>
+      deleteRecord(draft, resolveCollectionKey(col), id);
+    const get = (col: RecordCollectionRef, id?: string) => {
+      const c = getRecordCollection(draft, col);
+      return id === undefined
+        ? c
+        : c && Object.hasOwn(c, id)
+          ? c[id]
+          : undefined;
+    };
+    const set = (col: RecordCollectionRef, id: string, val?: unknown) =>
+      setRecord(draft, resolveCollectionKey(col), id, val);
+    return {
+      delete: del,
+      drop: del,
+      entries: (col: RecordCollectionRef) => {
+        const c = getRecordCollection(draft, col);
+        return c ? Object.entries(c) : [];
+      },
+      get,
+      has: (col: RecordCollectionRef, id: string) => get(col, id) !== undefined,
+      patch: (
+        col: RecordCollectionRef,
+        id: string,
+        patch?: Record<string, unknown>
+      ) => {
+        if (!isObj(patch)) return;
+        const key = resolveCollectionKey(col);
+        const existing = get(key, id);
+        const base =
+          isObj(existing) && !Array.isArray(existing) ? { ...existing } : {};
+        const keys = Object.keys(patch);
+        const isSetObj = isObj(patch.set) && !Array.isArray(patch.set);
+        if (
+          keys.length > 0 &&
+          keys.every((k) => k === 'set' || k === 'unset') &&
+          (isSetObj || Array.isArray(patch.unset))
+        ) {
+          if (isSetObj) {
+            for (const [k, v] of Object.entries(
+              patch.set as Record<string, unknown>
+            )) {
+              if (v === undefined) delete base[k];
+              else base[k] = v;
+            }
+          }
+          if (Array.isArray(patch.unset)) {
+            for (const k of patch.unset) if (isString(k)) delete base[k];
+          }
+          tx.setRecord(key, id, base);
+          return;
+        }
+        tx.setRecord(key, id, { ...base, ...patch });
+      },
+      put: set,
+      set,
+    };
   }),
   ext('roots', {
     create: roots.rootsCreate,
@@ -130,9 +179,9 @@ const makeCommands = () => [
     )
   ),
   ext('slice', {
-    delete: slice.sliceDelete,
-    get: slice.sliceGet,
-    replace: slice.sliceReplace,
+    delete: text.sliceDelete,
+    get: text.sliceGet,
+    replace: text.sliceReplace,
   }),
   ext('text', {
     delete: text.textDelete,
@@ -141,14 +190,45 @@ const makeCommands = () => [
     insert: text.textInsert,
     string: text.textString,
   }),
-  defineTxExtension('unique', uniqueSurface),
+  defineTxExtension('unique', (tx) => ({
+    holder: (
+      property: string,
+      val: unknown,
+      opts?: { readonly root?: string }
+    ) => {
+      const draft = getTxDraft(tx);
+      if (val === undefined) return null;
+      const found = nodes.findNodeAcrossRoots(
+        draft,
+        (n: Descendant) =>
+          isElementNode(n) &&
+          Object.hasOwn(n, property) &&
+          sameValue((n as Readonly<Record<string, unknown>>)[property], val),
+        normalizeRoot(opts?.root),
+        opts?.root === 'main'
+      );
+      if (!found) return null;
+      const key = (
+        draft.params.getNodeKey
+          ? draft.params.getNodeKey(found.node)
+          : isElementNode(found.node) && isString(found.node.id)
+            ? found.node.id
+            : ''
+      ) as NodeKey;
+      return Object.freeze({
+        key,
+        path: found.path,
+        root: found.root ?? 'main',
+      });
+    },
+  })),
   defineTxExtension('value', (tx) => {
-    const get = value.valueGet.bind(null, tx);
+    const get = text.valueGet.bind(null, tx);
     return Object.assign(
       get,
       bindAll(tx, {
-        repair: value.valueRepair,
-        replace: value.valueReplace,
+        repair: text.valueRepair,
+        replace: text.valueReplace,
       }),
       { get }
     );
@@ -162,19 +242,15 @@ export function inputSurfaces(
 ) {
   return [
     defineSurface({
-      addNodeCommands,
       canCommand,
-      compileTransferFormats,
       createCompartment: (key, input) =>
         definePlugin({ key, options: { input } }),
-      createDefaultNodeUpdates,
       createEditorApi,
       createEditorRead,
       createEditorUpdate,
       createRootScope,
       insertText: text.insertText,
       reconfigurePlugins,
-      settleSetRootSelection: sel.settleSetRootSelection,
       ...extra,
     }),
     ...makeCommands(),

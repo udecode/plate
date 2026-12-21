@@ -31,9 +31,6 @@
     },
     {
       "path": "./react.json"
-    },
-    {
-      "path": "./view.json"
     }
   ]
 }

@@ -1,5 +1,4 @@
 import { isSafeObjectKey } from '../core/clone';
-import { sanitizeHtmlFragment } from '../core/static-html';
 import {
   escapeHtmlAttr,
   isUnsafeCssValue,
@@ -10,6 +9,7 @@ import {
   URL_ATTRS,
 } from '../html/core-html';
 import { RAW_SKIP_HTML_TAGS, VOID_HTML_TAGS } from '../html/html-scan';
+import { sanitizeHtmlFragment } from '../html/static-html';
 import {
   coerceStaticString,
   escapeHtmlText,

@@ -14,7 +14,7 @@ import {
   type Transaction,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
-import type { ViewAuthoredState } from '../../view/editor-view';
+import type { ViewAuthoredState } from '../../core/view-authored-state';
 import {
   AUTHORED_CAPABILITY_ID,
   type AuthoredApi,

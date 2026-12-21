@@ -19,6 +19,7 @@ import {
   subscribeEditorViewState,
 } from '../../../core';
 import { ContentSlice } from '../../../core/tree-api';
+import { isEditorViewComposing } from '../../../core/view-composition';
 import { hasNonWritableAt } from '../../../features/ai/aiDraftRuntime.internal';
 import {
   type AIVisibilityLens,
@@ -29,7 +30,6 @@ import {
   MarkdownPlugin,
   type MarkdownStream,
 } from '../../../features/ai/copilotRuntime.internal';
-import { isEditorViewComposing } from '../../../view/editor-view';
 import {
   definePlugin,
   type Editor,

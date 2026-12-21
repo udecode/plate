@@ -1,3 +1,4 @@
+import { isSafeObjectKey } from '../core/clone';
 import { isObj, isString } from '../core/plugin-utils';
 import type { CompiledSchema } from '../core/schema';
 import {
@@ -9,17 +10,18 @@ import {
 } from '../core/types';
 import {
   decodeHtmlEntities,
-  sanitizeUrl,
   isUnsafeStyleAttr,
+  sanitizeUrl,
 } from './core-html';
-import { htmlInlineMarks, canvasWhite } from './html-inline-style';
+import { canvasWhite, htmlInlineMarks } from './html-inline-style';
 import {
-  tagMap,
   LEAF_MARK_TAGS,
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
+  tagMap,
   VOID_HTML_TAGS,
+  words,
 } from './html-scan';
 
 const MARK_TAGS: Record<string, string> = { b: 'bold', i: 'italic' };
@@ -37,21 +39,15 @@ const BLOCK_TAG_TO_TYPE = tagMap(
   }
 );
 
-const STRUCTURAL_CONTAINER_TAGS = new Set([
-  'ol',
-  'table',
-  'tbody',
-  'tfoot',
-  'thead',
-  'tr',
-  'ul',
-]);
-
+const STRUCTURAL_CONTAINER_TAGS = words('ol table tbody tfoot thead tr ul');
+const SAFE_LINK_TARGETS = words('_blank _parent _self _top');
+const PARSE_SKIP_RAW_TAGS: ReadonlySet<string> = new Set(
+  [...RAW_SKIP_HTML_TAGS].filter((t) => t !== 'iframe')
+);
 const MAX_NESTING_DEPTH = 256;
 const MAX_TABLE_SPAN = 1000;
-const SAFE_LINK_TARGETS = new Set(['_blank', '_parent', '_self', '_top']);
 
-/** Descriptor defining HTML matching, decoding, and encoding hooks for a node or mark. */
+/** Descriptor for matching and decoding/encoding an HTML element or mark codec. */
 export interface HtmlCodecDescriptor {
   readonly __isMark?: boolean;
   readonly __key?: string;
@@ -65,7 +61,7 @@ export interface HtmlCodecDescriptor {
   readonly tag?: string;
 }
 
-/** Options providing HTML codecs and known mark keys when compiling HTML parsers. */
+/** Options controlling HTML-to-editor-node compilation. */
 export interface CompileHtmlOptions {
   readonly allowImages?: boolean;
   readonly htmlCodecs?: ReadonlyMap<string, unknown>;
@@ -75,14 +71,18 @@ export interface CompileHtmlOptions {
   readonly voidElementTypes?: ReadonlySet<string>;
 }
 
-function parseStyleDeclarations(style: string): Record<string, string> {
+/** Parses a sanitized CSS inline style attribute into a lowercase property map. */
+export function parseStyleDeclarations(
+  style: string | undefined
+): Record<string, string> {
   const map: Record<string, string> = {};
+  if (!style) return map;
   for (const decl of style.split(';')) {
     const colon = decl.indexOf(':');
     if (colon <= 0) continue;
     const prop = decl.slice(0, colon).trim().toLowerCase();
     const val = decl.slice(colon + 1).trim();
-    if (prop && val && !isUnsafeStyleAttr(decl)) {
+    if (prop && val && isSafeObjectKey(prop) && !isUnsafeStyleAttr(decl)) {
       map[prop] = val.replace(/\s*!important$/i, '');
     }
   }
@@ -94,105 +94,79 @@ function createSyntheticElement(
   attrs: Readonly<Record<string, string>>,
   styleMap: Readonly<Record<string, string>>
 ): Record<string, unknown> {
-  const styleProxy: Record<string, unknown> = {
+  const style: Record<string, unknown> = {
     getPropertyValue: (prop: string) => styleMap[prop.toLowerCase()] ?? '',
   };
   for (const [k, v] of Object.entries(styleMap)) {
-    styleProxy[k] = v;
-    const camel = k.replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
-    styleProxy[camel] = v;
+    style[k] = v;
+    style[k.replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase())] = v;
   }
+  const upper = tag.toUpperCase();
   return {
     attributes: attrs,
     getAttribute: (name: string) => {
-      const lower = name.toLowerCase();
-      return Object.hasOwn(attrs, lower) ? attrs[lower] : null;
+      const k = name.toLowerCase();
+      return Object.hasOwn(attrs, k) ? attrs[k] : null;
     },
     hasAttribute: (name: string) => Object.hasOwn(attrs, name.toLowerCase()),
-    nodeName: tag.toUpperCase(),
-    style: styleProxy,
-    tagName: tag.toUpperCase(),
+    nodeName: upper,
+    style,
+    tagName: upper,
   };
 }
 
-function matchesSingleHtmlRule(
+/** Returns whether an HTML element matches a single codec rule's tags, classes, attributes, and styles. */
+export function matchesSingleHtmlRule(
   rule: Record<string, unknown>,
   tag: string,
   attrs: Readonly<Record<string, string>>,
   styleMap: Readonly<Record<string, string>>
 ): boolean {
-  if (isString(rule.tag) && rule.tag.toLowerCase() !== tag) {
-    return false;
-  }
-  for (const names of [rule.tags, rule.nodeNames]) {
+  if (isString(rule.tag) && rule.tag.toLowerCase() !== tag) return false;
+  for (const names of [rule.tag, rule.tags, rule.nodeNames]) {
     if (
       Array.isArray(names) &&
-      !names.some((name) => isString(name) && name.toLowerCase() === tag)
+      !names.some((n) => isString(n) && n.toLowerCase() === tag)
     ) {
       return false;
     }
   }
-  for (const style of [false, true]) {
-    const properties = style ? (rule.styles ?? rule.style) : rule.attributes;
-    if (!isObj(properties) || Array.isArray(properties)) {
-      continue;
-    }
-    for (const [key, expected] of Object.entries(properties)) {
+  for (const isStyle of [false, true]) {
+    const props = isStyle ? (rule.styles ?? rule.style) : rule.attributes;
+    if (!isObj(props) || Array.isArray(props)) continue;
+    for (const [key, expected] of Object.entries(props)) {
       const prop = (
-        style ? key.replace(/[A-Z]/g, (c) => `-${c}`) : key
+        isStyle ? key.replace(/[A-Z]/g, (c) => `-${c}`) : key
       ).toLowerCase();
-      const value = style ? styleMap[prop] : attrs[prop];
-      const has = style ? !!value : Object.hasOwn(attrs, prop);
-      if (typeof expected === 'boolean' && expected !== has) return false;
-      if (isString(expected) && ((!style && !has) || value !== expected)) {
-        return false;
-      }
-      if (expected instanceof RegExp && (!has || !expected.test(value))) {
-        return false;
-      }
+      const val = isStyle ? styleMap[prop] : attrs[prop];
+      const has = Object.hasOwn(isStyle ? styleMap : attrs, prop);
       if (
-        !style &&
-        Array.isArray(expected) &&
-        (!has || !expected.includes(value))
+        (typeof expected === 'boolean' && expected !== has) ||
+        (isString(expected) &&
+          (isStyle && expected === '*'
+            ? !has
+            : (!isStyle && !has) || val !== expected)) ||
+        (expected instanceof RegExp && (!has || !expected.test(val))) ||
+        (!isStyle &&
+          Array.isArray(expected) &&
+          (!has || !expected.includes(val)))
       ) {
         return false;
       }
     }
   }
-  if (Array.isArray(rule.classes) && rule.classes.length > 0) {
+  if (Array.isArray(rule.classes) && rule.classes.length) {
     const classSet = new Set((attrs.class ?? '').split(/\s+/).filter(Boolean));
-    for (const cls of rule.classes) {
-      if (isString(cls) && !classSet.has(cls)) return false;
-    }
+    if (rule.classes.some((c) => isString(c) && !classSet.has(c))) return false;
   }
   return true;
 }
 
-function matchesHtmlCodec(
-  codec: HtmlCodecDescriptor,
-  tag: string,
-  attrs: Readonly<Record<string, string>>,
-  styleMap: Readonly<Record<string, string>>
-): boolean {
-  const { match } = codec;
-  if (!isObj(match)) {
-    return isString(codec.tag) && codec.tag.toLowerCase() === tag;
-  }
-  return (Array.isArray(match) ? match : [match]).some(
-    (rule) => isObj(rule) && matchesSingleHtmlRule(rule, tag, attrs, styleMap)
-  );
-}
-
 type InlineCheck = (node: Descendant) => boolean;
 
-function isWhitespaceOnlyText(node: Descendant): boolean {
-  return isTextNode(node) && /^\s+$/.test(node.text);
-}
+const isWhitespaceOnlyText = (node: Descendant) =>
+  isTextNode(node) && /^\s+$/.test(node.text);
 
-/**
- * Unwraps `paragraph` wrappers created from `<div>` when they contain block children,
- * so `<div><p>A</p><p>B</p></div>` produces sibling paragraphs instead of nested `<p>`.
- */
 function flattenWrapperParagraphs(
   nodes: Descendant[],
   isInlineContentNode: InlineCheck
@@ -203,52 +177,37 @@ function flattenWrapperParagraphs(
       out.push(node);
       continue;
     }
-    const normalizedChildren = flattenWrapperParagraphs(
+    const kids = flattenWrapperParagraphs(
       node.children as Descendant[],
       isInlineContentNode
     );
-    if (
-      node.type === 'callout' &&
-      normalizedChildren.length &&
-      isTextNode(normalizedChildren[0])
-    ) {
-      const first = normalizedChildren[0];
+    if (node.type === 'callout' && kids.length && isTextNode(kids[0])) {
+      const first = kids[0];
       const icon = first.text.match(/^(\p{Extended_Pictographic}\uFE0F?)\s+/u);
-      if (icon) {
-        normalizedChildren[0] = {
-          ...first,
-          text: first.text.slice(icon[0].length),
-        };
-      }
+      if (icon) kids[0] = { ...first, text: first.text.slice(icon[0].length) };
       out.push({
         ...node,
         ...(icon ? { icon: icon[1] } : {}),
-        children: [{ type: 'paragraph', children: normalizedChildren }],
+        children: [{ children: kids, type: 'paragraph' }],
       });
       continue;
     }
-    const hasBlockChild = normalizedChildren.some(
-      (c) => !isInlineContentNode(c)
-    );
     if (
       (node.type === 'paragraph' || node.type === '__div__') &&
-      hasBlockChild
+      kids.some((c) => !isInlineContentNode(c))
     ) {
-      groupBlocks(normalizedChildren, out, isInlineContentNode, false);
-    } else if (node.type === '__div__') {
-      out.push({ ...node, children: normalizedChildren, type: 'paragraph' });
+      groupBlocks(kids, out, isInlineContentNode, false);
     } else {
-      out.push({ ...node, children: normalizedChildren });
+      out.push({
+        ...node,
+        children: kids,
+        ...(node.type === '__div__' ? { type: 'paragraph' } : {}),
+      });
     }
   }
   return out;
 }
 
-/**
- * Guarantees valid top-level block elements: wraps orphan `td`/`th` in `tr`,
- * orphan `tr` in `table`, orphan `li` in `bulleted-list`, and inline/text runs
- * in `paragraph` so DOM insertion into `<div contenteditable>` never drops tags.
- */
 function groupBlocks(
   nodes: Descendant[],
   out: Descendant[],
@@ -297,184 +256,68 @@ function groupBlocks(
   flush();
 }
 
-const PARSE_SKIP_RAW_TAGS: ReadonlySet<string> = new Set(
-  [...RAW_SKIP_HTML_TAGS].filter((t) => t !== 'iframe')
-);
-
-/** Parses an arbitrary HTML string into sanitized vNext document nodes in linear O(n) time without DOM. */
+/** Compiles an HTML string into normalized editor descendant nodes. */
 export function compileHtmlToNodes(
   html: string,
   options?: CompileHtmlOptions
 ): Descendant[] {
   const root: ElementNode = { children: [], type: '__root__' };
   const stack: Array<{
-    readonly node: ElementNode;
-    readonly tag: string;
-    readonly shade?: string;
     readonly figure?: {
       provider?: string;
       sourceUrl?: string;
       width?: number | string;
     };
     readonly marks?: Record<string, unknown>;
+    readonly node: ElementNode;
+    readonly shade?: string;
+    readonly tag: string;
   }> = [{ node: root, tag: '__root__' }];
 
   const markCodecs: Array<readonly [string, HtmlCodecDescriptor]> = [];
   const elementCodecs: Array<readonly [string, HtmlCodecDescriptor]> = [];
-  if (options?.htmlCodecs) {
-    for (const [key, raw] of options.htmlCodecs) {
-      if (!isObj(raw)) continue;
-      const desc = raw as HtmlCodecDescriptor;
-      if (
-        typeof desc.decode !== 'function' &&
-        typeof desc.deserialize !== 'function'
-      ) {
-        continue;
-      }
+  for (const [key, raw] of options?.htmlCodecs ?? []) {
+    if (!isObj(raw)) continue;
+    const desc = raw as HtmlCodecDescriptor;
+    if (
+      typeof desc.decode === 'function' ||
+      typeof desc.deserialize === 'function'
+    ) {
       (desc.__isMark ? markCodecs : elementCodecs).push([
         desc.__key ?? key,
         desc,
       ]);
     }
   }
-  const knownMarkKeys = options?.knownMarkKeys;
-  const schema = options?.schema;
-  const inlineElementTypes = options?.inlineElementTypes;
-  const voidElementTypes = options?.voidElementTypes;
+  const { inlineElementTypes, knownMarkKeys, schema, voidElementTypes } =
+    options ?? {};
   const allowImages = options?.allowImages !== false;
-  const isInlineType = (type: string): boolean =>
-    Boolean(inlineElementTypes?.has(type)) || schema?.isInline(type) === true;
-  const isInlineContentNode: InlineCheck = (node) =>
-    isTextNode(node) || node.type === 'link' || isInlineType(node.type);
-  const isVoidType = (type: string): boolean =>
-    Boolean(voidElementTypes?.has(type)) || schema?.isVoid(type) === true;
-  const isVoidCodecTarget = (
-    resolvedType: string,
-    decodedRec: Record<string, unknown>
-  ): boolean => {
-    if (isVoidType(resolvedType)) return true;
-    return (
-      Array.isArray(decodedRec.children) &&
-      decodedRec.children.length > 0 &&
-      decodedRec.children.every(
-        (c) => isTextNode(c as Descendant) && (c as TextNode).text === ''
-      )
-    );
-  };
+  const isInlineType = (t: string) =>
+    Boolean(inlineElementTypes?.has(t)) || schema?.isInline(t) === true;
+  const isInlineContentNode: InlineCheck = (n) =>
+    isTextNode(n) || n.type === 'link' || isInlineType(n.type);
+  const isVoidType = (t: string) =>
+    Boolean(voidElementTypes?.has(t)) || schema?.isVoid(t) === true;
+  const isVoidCodecTarget = (t: string, rec: Record<string, unknown>) =>
+    isVoidType(t) ||
+    (Array.isArray(rec.children) &&
+      rec.children.length > 0 &&
+      rec.children.every(
+        (c) => isTextNode(c as Descendant) && !(c as TextNode).text
+      ));
 
   let activeMarks: Record<string, unknown> = {};
   const docs = /id=["']docs-internal-guid/i.test(html);
   const inlineStack: Array<{
-    marks: Record<string, unknown>;
     computed: number;
+    marks: Record<string, unknown>;
   }> = [];
-  const applyInlineStyle = (
-    tag: string,
-    attrs: Readonly<Record<string, string>>,
-    semantic?: string
-  ) => {
-    const top = current();
-    const heading = /^h[1-6]$/.test(top.tag)
-      ? knownMarkKeys?.has('heading')
-        ? Number(top.tag.slice(1))
-        : -1
-      : 0;
-    const inherited = inlineStack.at(-1)?.computed ?? (heading ? 700 : 400);
-    const css = parseStyleDeclarations(attrs.style ?? '');
-    const { marks, computed } = htmlInlineMarks(
-      activeMarks,
-      tag,
-      semantic,
-      css,
-      knownMarkKeys ?? new Set(),
-      {
-        docs,
-        heading,
-        inherited,
-        clipboard: true,
-        tab: attrs.class === 'Apple-tab-span',
-        shaded: !!top?.shade,
-      }
-    );
-    inlineStack.push({ marks: activeMarks, computed });
-    activeMarks = marks;
-  };
-  const popInlineStyle = () => {
-    activeMarks = inlineStack.pop()?.marks ?? activeMarks;
-  };
-  const spans: Array<
-    | 'element'
-    | {
-        parent: ElementNode;
-        index: number;
-        leaf?: TextNode;
-      }
-    | null
-  > = [];
-  const codecMarkFrameStack: Array<{
-    tag: string;
-    previous: Map<string, unknown>;
-  }> = [];
-  let iframeDepth = 0;
-  let mediaDepth = 0;
-  let voidCodecDepth = 0;
-  let voidCodecTag: string | null = null;
-  let collapseNextLeadingSpace = false;
-  let activeMediaTag: 'audio' | 'video' | null = null;
-  const appendMedia = (type: string, rawAttrs: string) => {
-    const { src } = parseHtmlAttrs(rawAttrs);
-    const url = src && sanitizeUrl(src);
-    if (url) append({ children: [{ text: '' }], type, url });
-    return url;
-  };
-  const pushText = (raw: string) => {
-    if (iframeDepth > 0 || mediaDepth > 0 || voidCodecDepth > 0) return;
-    let text = decodeHtmlEntities(raw);
-    if (text.length === 0) return;
-    const top = current();
-    if (collapseNextLeadingSpace) {
-      collapseNextLeadingSpace = false;
-      const prev = top.node.children.at(-1);
-      if (prev && isTextNode(prev) && /[ \t]$/.test(prev.text)) {
-        text = text.replace(/^[ \t]+/, '');
-        if (text.length === 0) return;
-      }
-    }
-    if (/^\s+$/.test(text)) {
-      if (STRUCTURAL_CONTAINER_TAGS.has(top.tag)) return;
-      if (top.tag === '__root__') {
-        const prev = top.node.children.at(-1);
-        if (!prev || !isInlineContentNode(prev)) {
-          return;
-        }
-      }
-    }
-    if (top.node.type === '__skip__') return;
-    const leaf: TextNode = { ...top.marks, ...activeMarks, text };
-    const children = top.node.children as Descendant[];
-    const parentChildIndex = children.length;
-    children.push(leaf);
-    const activeSpan = spans.at(-1);
-    if (
-      activeSpan &&
-      activeSpan !== 'element' &&
-      activeSpan.parent === top.node
-    ) {
-      if (activeSpan.leaf) {
-        spans[spans.length - 1] = null;
-      } else {
-        activeSpan.leaf = leaf;
-        activeSpan.index = parentChildIndex;
-      }
-    }
-  };
-
   const current = () => stack.at(-1) ?? stack[0];
   const append = (node: Descendant) => {
     (current().node.children as Descendant[]).push(node);
   };
   const closeFrame = (tag: string) => {
-    for (let i = stack.length - 1; i > 0; i--) {
+    for (let i = stack.length - 1; i > 0; i -= 1) {
       if (stack[i].tag === tag) {
         const frame = stack[i];
         stack.length = i;
@@ -483,23 +326,122 @@ export function compileHtmlToNodes(
     }
     return undefined;
   };
+  const applyInlineStyle = (
+    tag: string,
+    attrs: Readonly<Record<string, string>>,
+    semantic?: string
+  ) => {
+    const top = current();
+    const heading = /^h[1-6]$/.test(top.tag)
+      ? knownMarkKeys?.has('heading')
+        ? Number(top.tag[1])
+        : -1
+      : 0;
+    const inherited = inlineStack.at(-1)?.computed ?? (heading ? 700 : 400);
+    const { computed, marks } = htmlInlineMarks(
+      activeMarks,
+      tag,
+      semantic,
+      parseStyleDeclarations(attrs.style),
+      knownMarkKeys ?? new Set(),
+      {
+        clipboard: true,
+        docs,
+        heading,
+        inherited,
+        shaded: !!top.shade,
+        tab: attrs.class === 'Apple-tab-span',
+      }
+    );
+    inlineStack.push({ computed, marks: activeMarks });
+    activeMarks = marks;
+  };
+  const popInlineStyle = () => {
+    activeMarks = inlineStack.pop()?.marks ?? activeMarks;
+  };
+
+  const spans: Array<
+    'element' | { index: number; leaf?: TextNode; parent: ElementNode } | null
+  > = [];
+  const codecMarkFrameStack: Array<{
+    previous: Map<string, unknown>;
+    tag: string;
+  }> = [];
+  let iframeDepth = 0;
+  let mediaDepth = 0;
+  let voidCodecDepth = 0;
+  let voidCodecTag: string | null = null;
+  let collapseNextLeadingSpace = false;
+  let activeMediaTag: 'audio' | 'video' | null = null;
+
+  const appendMedia = (type: string, rawAttrs: string) => {
+    const { src } = parseHtmlAttrs(rawAttrs);
+    const url = src && sanitizeUrl(src);
+    if (url) append({ children: [{ text: '' }], type, url });
+    return url;
+  };
+  const pushText = (raw: string) => {
+    if (iframeDepth || mediaDepth || voidCodecDepth) return;
+    let text = decodeHtmlEntities(raw);
+    if (!text) return;
+    const top = current();
+    if (collapseNextLeadingSpace) {
+      collapseNextLeadingSpace = false;
+      const prev = top.node.children.at(-1);
+      if (prev && isTextNode(prev) && /[ \t]$/.test(prev.text)) {
+        text = text.replace(/^[ \t]+/, '');
+        if (!text) return;
+      }
+    }
+    if (/^\s+$/.test(text)) {
+      if (STRUCTURAL_CONTAINER_TAGS.has(top.tag)) return;
+      if (top.tag === '__root__') {
+        const prev = top.node.children.at(-1);
+        if (!prev || !isInlineContentNode(prev)) return;
+      }
+    }
+    if (top.node.type === '__skip__') return;
+    const leaf: TextNode = { ...top.marks, ...activeMarks, text };
+    const children = top.node.children as Descendant[];
+    const idx = children.length;
+    children.push(leaf);
+    const activeSpan = spans.at(-1);
+    if (
+      activeSpan &&
+      activeSpan !== 'element' &&
+      activeSpan.parent === top.node
+    ) {
+      if (activeSpan.leaf) spans[spans.length - 1] = null;
+      else {
+        activeSpan.leaf = leaf;
+        activeSpan.index = idx;
+      }
+    }
+  };
+
   const decodeCodecs = (
     codecs: typeof markCodecs,
     tag: string,
     attrs: Record<string, string>,
     accept: (key: string, decoded: unknown) => boolean | void
   ) => {
-    const styleMap = attrs.style ? parseStyleDeclarations(attrs.style) : {};
+    const styleMap = parseStyleDeclarations(attrs.style);
     let synthEl: Record<string, unknown> | null = null;
     for (const [key, codec] of codecs) {
-      if (!matchesHtmlCodec(codec, tag, attrs, styleMap)) continue;
+      const { match } = codec;
+      const matched = isObj(match)
+        ? (Array.isArray(match) ? match : [match]).some(
+            (r) => isObj(r) && matchesSingleHtmlRule(r, tag, attrs, styleMap)
+          )
+        : isString(codec.tag) && codec.tag.toLowerCase() === tag;
+      if (!matched) continue;
       synthEl ??= createSyntheticElement(tag, attrs, styleMap);
       let decoded: unknown;
       try {
         decoded = codec.decode
           ? codec.decode({
-              attrs,
               attributes: attrs,
+              attrs,
               element: synthEl,
               html,
               preserve: () => {},
@@ -516,14 +458,12 @@ export function compileHtmlToNodes(
 
   scanHtmlTokens(html, {
     onTag: (tag, rawAttrs, isClose, isSelfClose, hasTrailingSlash) => {
-      if (voidCodecDepth > 0) {
+      if (voidCodecDepth) {
         if (tag === voidCodecTag) {
           if (isClose) {
             voidCodecDepth -= 1;
-            if (voidCodecDepth === 0) {
-              if (tag === 'span') {
-                spans.pop();
-              }
+            if (!voidCodecDepth) {
+              if (tag === 'span') spans.pop();
               voidCodecTag = null;
             }
           } else if (!isSelfClose) {
@@ -569,55 +509,50 @@ export function compileHtmlToNodes(
         }
         return;
       }
-
       if (isClose && codecMarkFrameStack.at(-1)?.tag === tag) {
         const frame = codecMarkFrameStack.pop();
-        if (frame) {
-          for (const [key, value] of frame.previous) {
-            if (value === undefined) delete activeMarks[key];
-            else activeMarks[key] = value;
-          }
+        for (const [k, v] of frame?.previous ?? []) {
+          if (v === undefined) delete activeMarks[k];
+          else activeMarks[k] = v;
         }
         return;
       }
-
       if (!isClose && markCodecs.length) {
         const previous = new Map<string, unknown>();
         decodeCodecs(
           markCodecs,
           tag,
           parseHtmlAttrs(rawAttrs),
-          (key, decoded) => {
+          (k, decoded) => {
             if (decoded == null || decoded === false) return;
-            if (!previous.has(key)) {
+            if (!previous.has(k)) {
               previous.set(
-                key,
-                Object.hasOwn(activeMarks, key) ? activeMarks[key] : undefined
+                k,
+                Object.hasOwn(activeMarks, k) ? activeMarks[k] : undefined
               );
             }
-            if (!isSelfClose) activeMarks[key] = decoded;
+            if (!isSelfClose) activeMarks[k] = decoded;
           }
         );
         if (previous.size) {
-          if (!isSelfClose) codecMarkFrameStack.push({ tag, previous });
+          if (!isSelfClose) codecMarkFrameStack.push({ previous, tag });
           return;
         }
       }
-
       if (Object.hasOwn(MARK_TAGS, tag)) {
         if (isSelfClose) return;
         if (isClose) popInlineStyle();
         else {
-          const attrs = rawAttrs ? parseHtmlAttrs(rawAttrs) : {};
-          const semantic =
+          applyInlineStyle(
+            tag,
+            rawAttrs ? parseHtmlAttrs(rawAttrs) : {},
             tag === 'code' && stack.some((f) => f.tag === 'pre')
               ? undefined
-              : MARK_TAGS[tag];
-          applyInlineStyle(tag, attrs, semantic);
+              : MARK_TAGS[tag]
+          );
         }
         return;
       }
-
       if (isClose && tag !== 'span' && tag !== 'figure') {
         closeFrame(tag);
         return;
@@ -634,26 +569,21 @@ export function compileHtmlToNodes(
         tag !== 'figure' &&
         tag !== 'figcaption' &&
         decodeCodecs(elementCodecs, tag, attrs, (elType, decoded) => {
-          if (!isObj(decoded) || Array.isArray(decoded)) {
-            return false;
-          }
+          if (!isObj(decoded) || Array.isArray(decoded)) return false;
           collapseNextLeadingSpace = false;
-          const decodedRec = decoded;
           const resolvedType =
-            isString(decodedRec.type) && decodedRec.type.length > 0
-              ? decodedRec.type
-              : elType;
+            isString(decoded.type) && decoded.type ? decoded.type : elType;
           const el: ElementNode = {
-            ...decodedRec,
-            children: Array.isArray(decodedRec.children)
-              ? (decodedRec.children as Descendant[])
+            ...decoded,
+            children: Array.isArray(decoded.children)
+              ? (decoded.children as Descendant[])
               : [],
             type: resolvedType,
           };
           append(el);
           if (!isSelfClose) {
             if (tag === 'span') spans.push('element');
-            if (isVoidCodecTarget(resolvedType, decodedRec)) {
+            if (isVoidCodecTarget(resolvedType, decoded)) {
               voidCodecDepth = 1;
               voidCodecTag = tag;
             } else if (canNest) {
@@ -665,7 +595,6 @@ export function compileHtmlToNodes(
       ) {
         return;
       }
-
       if (tag === 'span') {
         if (isClose) {
           const space = spans.pop();
@@ -681,94 +610,89 @@ export function compileHtmlToNodes(
           }
           if (space !== undefined) popInlineStyle();
         } else if (!isSelfClose) {
-          const spanAttrs = elementCodecs.length
-            ? parseHtmlAttrs(rawAttrs)
-            : attrs;
-          const isAppleSpace = Boolean(
-            Object.keys(spanAttrs).length === 0 ||
-            (spanAttrs.class &&
-              spanAttrs.class.split(/\s+/).includes('Apple-converted-space'))
-          );
-          applyInlineStyle(tag, spanAttrs);
+          const isAppleSpace =
+            !Object.keys(attrs).length ||
+            Boolean(
+              attrs.class?.split(/\s+/).includes('Apple-converted-space')
+            );
+          applyInlineStyle(tag, attrs);
           spans.push(
-            isAppleSpace ? { parent: current().node, index: -1 } : null
+            isAppleSpace ? { index: -1, parent: current().node } : null
           );
         }
         return;
       }
-
       if (tag === 'figure') {
         if (isClose) {
           const figFrame = closeFrame(tag);
-          if (figFrame) {
-            const figMeta = figFrame.figure;
-            let image: ElementNode | undefined;
-            let embed: ElementNode | undefined;
-            let caption: readonly Descendant[] = [];
-            const others: Descendant[] = [];
-            for (const child of figFrame.node.children) {
-              if (isElementNode(child)) {
-                if (
-                  !image &&
-                  (child.type === 'img' || child.type === 'image')
-                ) {
-                  image = child;
-                  continue;
-                }
-                if (!embed && child.type === 'mediaEmbed') {
-                  embed = child;
-                  continue;
-                }
-                if (child.type === '__figcaption__') {
-                  caption = child.children;
-                  continue;
-                }
+          if (!figFrame) return;
+          const figMeta = figFrame.figure;
+          let image: ElementNode | undefined;
+          let embed: ElementNode | undefined;
+          let caption: readonly Descendant[] = [];
+          const others: Descendant[] = [];
+          for (const child of figFrame.node.children) {
+            if (isElementNode(child)) {
+              if (!image && (child.type === 'img' || child.type === 'image')) {
+                image = child;
+                continue;
               }
-              others.push(child);
+              if (!embed && child.type === 'mediaEmbed') {
+                embed = child;
+                continue;
+              }
+              if (child.type === '__figcaption__') {
+                caption = child.children;
+                continue;
+              }
             }
-            const media = image ?? embed;
-            if (media) {
-              const updated: ElementNode & Record<string, unknown> = {
-                ...media,
-                children: caption.length ? caption : [{ text: '' }],
-              };
-              if (figMeta?.width !== undefined && updated.width === undefined) {
-                updated.width = figMeta.width;
-              }
-              if (!image && figMeta) {
-                for (const key of ['provider', 'sourceUrl'] as const) {
-                  if (figMeta[key] && updated[key] === undefined) {
-                    updated[key] = figMeta[key];
-                  }
+            others.push(child);
+          }
+          const media = image ?? embed;
+          if (media) {
+            const updated: ElementNode & Record<string, unknown> = {
+              ...media,
+              children: caption.length ? caption : [{ text: '' }],
+            };
+            if (figMeta?.width !== undefined && updated.width === undefined) {
+              updated.width = figMeta.width;
+            }
+            if (!image && figMeta) {
+              for (const k of ['provider', 'sourceUrl'] as const) {
+                if (figMeta[k] && updated[k] === undefined) {
+                  updated[k] = figMeta[k];
                 }
               }
-              append(updated);
-            } else {
-              for (const child of others) append(child);
-              if (caption.length) {
-                append({ children: caption, type: 'paragraph' });
-              }
+            }
+            append(updated);
+          } else {
+            for (const c of others) append(c);
+            if (caption.length) {
+              append({ children: caption, type: 'paragraph' });
             }
           }
           return;
         }
-        const width = parseStyleDeclarations(attrs.style ?? '').width?.trim();
+        const width = parseStyleDeclarations(attrs.style).width?.trim();
         const source = attrs['data-editor-html-media-source-url'];
-        const figNode: ElementNode = { children: [], type: '__figure__' };
-        const figure = {
-          provider: attrs['data-editor-html-media-provider'],
-          sourceUrl: (source && sanitizeUrl(source)) || undefined,
-          width:
-            width && /^\d+(?:\.\d+)?px$/i.test(width)
-              ? Number(width.slice(0, -2))
-              : width && /^\d+(?:\.\d+)?%$/.test(width)
-                ? width
-                : undefined,
-        };
-        if (canNest) stack.push({ node: figNode, tag, figure });
+        if (canNest) {
+          stack.push({
+            figure: {
+              provider: attrs['data-editor-html-media-provider'],
+              sourceUrl: (source && sanitizeUrl(source)) || undefined,
+              width:
+                width && /^\d+(?:\.\d+)?px$/i.test(width)
+                  ? Number(width.slice(0, -2))
+                  : width && /^\d+(?:\.\d+)?%$/.test(width)
+                    ? width
+                    : undefined,
+            },
+            node: { children: [], type: '__figure__' },
+            tag,
+          });
+        }
         return;
       }
-
       if (tag === 'img') {
         if (!allowImages) {
           const prev = current().node.children.at(-1);
@@ -788,26 +712,19 @@ export function compileHtmlToNodes(
               : null))
           : null;
         if (safeSrc) {
-          const widthNum = Number(attrs.width);
-          const heightNum = Number(attrs.height);
+          const w = Number(attrs.width);
+          const h = Number(attrs.height);
           append({
-            ...(isString(attrs.alt) && attrs.alt.length > 0
-              ? { alt: attrs.alt }
-              : {}),
+            ...(isString(attrs.alt) && attrs.alt ? { alt: attrs.alt } : {}),
             children: [{ text: '' }],
-            ...(Number.isFinite(heightNum) && heightNum > 0
-              ? { height: heightNum }
-              : {}),
+            ...(Number.isFinite(h) && h > 0 ? { height: h } : {}),
             type: 'img',
             url: safeSrc,
-            ...(Number.isFinite(widthNum) && widthNum > 0
-              ? { width: widthNum }
-              : {}),
+            ...(Number.isFinite(w) && w > 0 ? { width: w } : {}),
           });
         }
         return;
       }
-
       if (tag === 'a' || tag === 'figcaption') {
         const url = tag === 'a' && sanitizeUrl(attrs.href);
         const el: ElementNode =
@@ -825,33 +742,21 @@ export function compileHtmlToNodes(
         if (canNest) stack.push({ node: el, tag });
         return;
       }
-
       if (tag === 'hr') {
-        append({
-          children: [{ text: '' }],
-          type: 'horizontalRule',
-        });
+        append({ children: [{ text: '' }], type: 'horizontalRule' });
         return;
       }
-
       if (Object.hasOwn(BLOCK_TAG_TO_TYPE, tag)) {
-        if (tag === 'p' && stack.at(-1)?.tag === 'p') {
-          stack.pop();
-        }
+        if (tag === 'p' && stack.at(-1)?.tag === 'p') stack.pop();
         const parentFrame = current();
-        const unsupportedList =
+        const unsupported =
           docs &&
-          !knownMarkKeys?.has('list') &&
-          ['li', 'ol', 'ul'].includes(tag);
-        const unsupportedTable =
-          docs &&
-          !knownMarkKeys?.has('table') &&
-          ['table', 'tr', 'td', 'th'].includes(tag);
+          ((!knownMarkKeys?.has('list') && /^(?:li|ol|ul)$/.test(tag)) ||
+            (!knownMarkKeys?.has('table') && /^(?:table|tr|td|th)$/.test(tag)));
         const type =
           (tag === 'aside' && !knownMarkKeys?.has('callout')) ||
           tag === 'div' ||
-          unsupportedList ||
-          unsupportedTable
+          unsupported
             ? '__div__'
             : BLOCK_TAG_TO_TYPE[tag];
         const extra: Record<string, unknown> = {};
@@ -861,13 +766,13 @@ export function compileHtmlToNodes(
         const cell = tag === 'td' || tag === 'th';
         if (cell) {
           for (const key of ['colSpan', 'rowSpan']) {
-            const value = Number(attrs[key.toLowerCase()]);
-            if (Number.isInteger(value) && value > 1) {
-              extra[key] = Math.min(MAX_TABLE_SPAN, value);
+            const v = Number(attrs[key.toLowerCase()]);
+            if (Number.isInteger(v) && v > 1) {
+              extra[key] = Math.min(MAX_TABLE_SPAN, v);
             }
           }
         }
-        const css = attrs.style ? parseStyleDeclarations(attrs.style) : {};
+        const css = parseStyleDeclarations(attrs.style);
         const bg = css['background-color'];
         const shade =
           bg && !canvasWhite(bg) && bg !== 'transparent'
@@ -889,11 +794,11 @@ export function compileHtmlToNodes(
         if (extra.paragraphShading) delete marks.backgroundColor;
         const el: ElementNode = { children: [], type, ...extra };
         append(el);
-        if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
+        if (canNest) {
           stack.push({
+            marks,
             node: el,
             tag,
-            marks,
             ...(shade && (tag === 'p' || knownMarkKeys?.has('table'))
               ? { shade }
               : {}),
@@ -906,13 +811,15 @@ export function compileHtmlToNodes(
     voidTags: VOID_HTML_TAGS,
   });
 
-  const flattened = flattenWrapperParagraphs(
-    root.children as Descendant[],
+  const normalized: Descendant[] = [];
+  groupBlocks(
+    flattenWrapperParagraphs(
+      root.children as Descendant[],
+      isInlineContentNode
+    ),
+    normalized,
     isInlineContentNode
   );
-  const normalized: Descendant[] = [];
-  groupBlocks(flattened, normalized, isInlineContentNode);
-
   const finish = (node: Descendant, boundaries: boolean): void => {
     if (!isElementNode(node)) return;
     const children = node.children as Descendant[];
@@ -923,14 +830,16 @@ export function compileHtmlToNodes(
     if (!children.length) children.push({ text: '' });
     else if (check) {
       let rebuilt: Descendant[] | undefined;
-      for (let i = 0; i < children.length; i++) {
+      for (let i = 0; i < children.length; i += 1) {
         const child = children[i];
         if (isElementNode(child) && isInlineType(child.type)) {
           rebuilt ??= children.slice(0, i);
           if (!isTextNode(rebuilt.at(-1))) rebuilt.push({ text: '' });
           rebuilt.push(child);
           if (!isTextNode(children[i + 1])) rebuilt.push({ text: '' });
-        } else rebuilt?.push(child);
+        } else {
+          rebuilt?.push(child);
+        }
       }
       if (rebuilt) children.splice(0, children.length, ...rebuilt);
     }
@@ -938,9 +847,7 @@ export function compileHtmlToNodes(
   for (const node of normalized) {
     finish(node, !!(schema || inlineElementTypes?.size));
   }
-
-  if (normalized.length === 0) {
-    return [{ children: [{ text: '' }], type: 'paragraph' }];
-  }
-  return normalized;
+  return normalized.length
+    ? normalized
+    : [{ children: [{ text: '' }], type: 'paragraph' }];
 }

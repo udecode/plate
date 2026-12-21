@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/react/virtualized/**/*"],
+  "include": ["../src/subpaths/virtualized/react/**/*"],
   "references": [
     {
       "path": "./core.json"

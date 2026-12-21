@@ -7,6 +7,7 @@ import {
 } from 'react';
 
 import type { NodeKey, Path, Range } from '../../core';
+import { editOnly as isEditOnly } from '../../core/edit-only';
 import { ViewAttributesContext } from '../../react/plate-view-shared';
 import { isObj, UNITLESS_CSS, useIsomorphicLayoutEffect } from './dom-state';
 import type { Editor } from './types';
@@ -86,18 +87,17 @@ export function applyViewAttributes(
       }
     } else if (k === 'style' && isObj(raw) && !Array.isArray(raw)) {
       for (const [sk, sv] of Object.entries(raw)) {
-        if (sv != null) {
-          setS(
-            sk,
-            typeof sv === 'number' && !UNITLESS_CSS.has(sk)
-              ? `${sv}px`
-              : typeof sv === 'string'
-                ? sv
-                : typeof sv === 'number' || typeof sv === 'boolean'
-                  ? String(sv)
-                  : ''
-          );
-        }
+        if (sv == null) continue;
+        setS(
+          sk,
+          typeof sv === 'number' && !UNITLESS_CSS.has(sk)
+            ? `${sv}px`
+            : typeof sv === 'string' ||
+                typeof sv === 'number' ||
+                typeof sv === 'boolean'
+              ? String(sv)
+              : ''
+        );
       }
     } else if (
       /^(aria|data)-/.test(k) &&
@@ -116,11 +116,10 @@ export function applyViewAttributes(
     if (kind === 'range') setA('data-nav-target-kind', 'range');
     setS('--editor-nav-feedback-duration', `${duration}ms`);
   }
-
   return { addedClasses, el, prevAttrs, prevStyles };
 }
 
-export type ViewAttributeHook = (ctx: {
+type ViewAttributeHook = (ctx: {
   view: Editor;
 }) => ReadonlyArray<{ attributes: Record<string, unknown>; key: NodeKey }>;
 
@@ -148,7 +147,7 @@ function ViewAttributeSource({
   return null;
 }
 
-export function ViewAttributeLayer({
+function ViewAttributeLayer({
   children,
   disabled,
   editor,
@@ -195,4 +194,29 @@ export function ViewAttributeLayer({
     children,
     source
   );
+}
+
+export function wrapViewAttributes(
+  editor: Editor,
+  readOnly: boolean,
+  node: ReactNode
+): ReactNode {
+  let out = node;
+  for (const entry of editor.kit.pluginsOrdered) {
+    const render: { useViewElementAttributes?: ViewAttributeHook } | undefined =
+      entry.options.render ?? entry.handle.spec.render;
+    if (render?.useViewElementAttributes) {
+      out = createElement(
+        ViewAttributeLayer,
+        {
+          disabled: readOnly && isEditOnly(entry, 'render'),
+          editor,
+          hook: render.useViewElementAttributes,
+          key: entry.key,
+        },
+        out
+      );
+    }
+  }
+  return out;
 }

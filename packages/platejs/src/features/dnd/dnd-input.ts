@@ -10,14 +10,6 @@ import {
   type Transaction,
 } from '../../core';
 import { getRawSession } from '../../core/commit-pipeline';
-import {
-  type ActiveDragSession,
-  endActiveDragSession,
-  isCopyModifierActive,
-  readMatchingDragSession,
-  recordDragOverCoordinates,
-  resolveDropCoordinates,
-} from '../../dom/drag-session';
 import { isClipboardNode } from '../../dom/html-clipboard';
 import {
   stripReviewMarks,
@@ -32,6 +24,14 @@ import type {
   RichDragDropCtx,
 } from '../../dom/input/handler-types';
 import { applyRichHtmlPasteInPlace } from '../../html/html-insert';
+import {
+  type ActiveDragSession,
+  endActiveDragSession,
+  isCopyModifierActive,
+  readMatchingDragSession,
+  recordDragOverCoordinates,
+  resolveDropCoordinates,
+} from './browser/drag-session';
 import { clearBlockSelectionCaret } from './dnd-gestures';
 
 function normalizeInlineBlockChildren(

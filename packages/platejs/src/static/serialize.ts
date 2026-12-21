@@ -1,7 +1,6 @@
 import { isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
 import type { CompiledKit } from '../core/plugins';
-import { sanitizeHtmlFragment } from '../core/static-html';
 import {
   type Descendant,
   type DocumentValue,
@@ -21,6 +20,7 @@ import {
   serializeAttrs,
   VOID_TAGS,
 } from '../html/core-html';
+import { sanitizeHtmlFragment } from '../html/static-html';
 import { createStaticDecorateTextLeaf } from './decorate';
 import { renderStaticReactNodeToHtml } from './html-nodes';
 import {

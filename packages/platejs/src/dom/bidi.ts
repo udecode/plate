@@ -10,27 +10,26 @@ const T_ET = 64;
 const T_CS = 128;
 const T_NI = 256;
 const T_NSM = 512;
-const T_STRONG = T_L | T_R | T_AL;
-const T_NUM = T_EN | T_AN;
 
-const dec = (str: string): readonly number[] =>
-  Array.from(str, (ch) => 1 << +ch);
+const dec = (s: string): number[] => {
+  const o: number[] = [];
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c > 57) {
+      const v = o.at(-1) ?? 0;
+      for (let n = c - 57; n > 0; n -= 1) o.push(v);
+    } else o.push(1 << (c - 48));
+  }
+  return o;
+};
 
-const LOW_TYPES_STR =
-  '88888888888888888888888888888888888666888888787833333333337888888000000000000000000000000008888880000000000000000000000000088888888888888888888888888888888888887866668888088888663380888308888800000000000000000000000800000000000000000000000000000008';
+const LOW_RLE = '8Z:6;8>78783B78>0R8>0R8Z<786<8<08=6:3:808;308=0O80W8';
+const ARABIC_RLE = '4>8:26:2728:9C2ZG9M4B64:2;82ZZZ:9?49?2:9:89<2:3B';
 
-const ARABIC_TYPES_STR =
-  '4444448826627288999999999992222222222222222222222222222222222222222222222229999999999999999999994444444444644222822222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222999999949999999229989999223333333333';
+let lowTypes: number[] | undefined;
+let arabicTypes: number[] | undefined;
 
-let lowTypesCache: readonly number[] | undefined;
-let arabicTypesCache: readonly number[] | undefined;
-
-const getLowTypes = (): readonly number[] =>
-  (lowTypesCache ??= dec(LOW_TYPES_STR));
-const getArabicTypes = (): readonly number[] =>
-  (arabicTypesCache ??= dec(ARABIC_TYPES_STR));
-
-const Brackets: Record<number, number> = {
+const BRACKETS: Record<number, number> = {
   40: 41,
   41: -40,
   91: 93,
@@ -38,21 +37,16 @@ const Brackets: Record<number, number> = {
   123: 125,
   125: -123,
 };
-
-const BracketStack: number[] = [];
-
-const BR_OPP_BEFORE = 1;
-const BR_EMBED_IN = 2;
-const BR_OPP_IN = 4;
-const BR_MAX_DEPTH = 3 * 63;
+const bracketStack: number[] = [];
+const types: number[] = [];
 
 function charType(ch: number): number {
   return ch <= 0xf7
-    ? getLowTypes()[ch]
+    ? (lowTypes ??= dec(LOW_RLE))[ch]
     : ch >= 0x5_90 && ch <= 0x5_f4
       ? T_R
       : ch >= 0x6_00 && ch <= 0x6_f9
-        ? getArabicTypes()[ch - 0x6_00]
+        ? (arabicTypes ??= dec(ARABIC_RLE))[ch - 0x6_00]
         : (ch >= 0x6_ee && ch <= 0x8_ac) || (ch >= 0xfb_50 && ch <= 0xfd_ff)
           ? T_AL
           : (ch >= 0x20_00 && ch <= 0x20_0c) || ch === 0xff_fc
@@ -60,7 +54,7 @@ function charType(ch: number): number {
             : T_L;
 }
 
-const BidiRE = /[\u0590-\u05F4\u0600-\u06FF\u0700-\u08AC\uFB50-\uFDFF]/;
+const BIDI_RE = /[\u0590-\u05F4\u0600-\u06FF\u0700-\u08AC\uFB50-\uFDFF]/;
 
 type BidiSpan = readonly [from: number, to: number, level: number];
 
@@ -71,8 +65,6 @@ export type Isolate = {
   readonly inner: readonly Isolate[];
 };
 
-const types: number[] = [];
-
 function computeSectionOrder(
   line: string,
   level: number,
@@ -82,131 +74,124 @@ function computeSectionOrder(
   rTo: number,
   order: BidiSpan[]
 ): void {
-  const outerType = level % 2 ? T_R : T_L;
-  const oppositeType = outerType === T_L ? T_R : T_L;
-  const segStart = (iI: number) => (iI ? isolates[iI - 1].to : rFrom);
-  const segEnd = (iI: number) =>
-    iI < isolates.length ? isolates[iI].from : rTo;
+  const outer = level % 2 ? T_R : T_L;
+  const opp = outer === T_L ? T_R : T_L;
+  const isoLen = isolates.length;
+  const segStart = (k: number) => (k ? isolates[k - 1].to : rFrom);
+  const segEnd = (k: number) => (k < isoLen ? isolates[k].from : rTo);
 
-  for (let iI = 0; iI <= isolates.length; iI += 1) {
-    const from = segStart(iI);
-    const to = segEnd(iI);
-    const prevType = iI ? T_NI : outerType;
-
-    for (let i = from, prev = prevType, prevStrong = prevType; i < to; i += 1) {
-      let type = charType(line.charCodeAt(i));
-      if (type === T_NSM) type = prev;
-      else if (type === T_EN && prevStrong === T_AL) type = T_AN;
-      types[i] = type === T_AL ? T_R : type;
-      if (type & T_STRONG) prevStrong = type;
-      prev = type;
+  for (let k = 0; k <= isoLen; k += 1) {
+    const from = segStart(k);
+    const to = segEnd(k);
+    const init = k ? T_NI : outer;
+    for (let i = from, prev = init, strong = init; i < to; i += 1) {
+      let t = charType(line.charCodeAt(i));
+      if (t === T_NSM) t = prev;
+      else if (t === T_EN && strong === T_AL) t = T_AN;
+      types[i] = t === T_AL ? T_R : t;
+      if (t & 7) strong = t;
+      prev = t;
     }
-
-    for (let i = from, prev = prevType, prevStrong = prevType; i < to; i += 1) {
-      let type = types[i];
-      if (type === T_CS) {
-        type =
-          i < to - 1 && prev === types[i + 1] && prev & T_NUM ? prev : T_NI;
-        types[i] = type;
-      } else if (type === T_ET) {
+    for (let i = from, prev = init, strong = init; i < to; i += 1) {
+      let t = types[i];
+      if (t === T_CS) {
+        t = i < to - 1 && prev === types[i + 1] && prev & 24 ? prev : T_NI;
+        types[i] = t;
+      } else if (t === T_ET) {
         let end = i + 1;
         while (end < to && types[end] === T_ET) end += 1;
-        const replace =
+        const rep =
           (i && prev === T_EN) || (end < to && types[end] === T_EN)
-            ? prevStrong === T_L
+            ? strong === T_L
               ? T_L
               : T_EN
             : T_NI;
-        for (let j = i; j < end; j += 1) types[j] = replace;
+        types.fill(rep, i, end);
         i = end - 1;
-      } else if (type === T_EN && prevStrong === T_L) {
+      } else if (t === T_EN && strong === T_L) {
         types[i] = T_L;
       }
-      prev = type;
-      if (type & T_STRONG) prevStrong = type;
+      prev = t;
+      if (t & 7) strong = t;
     }
   }
 
-  for (let iI = 0, sI = 0, context = 0; iI <= isolates.length; iI += 1) {
-    for (let i = segStart(iI), to = segEnd(iI); i < to; i += 1) {
+  for (let k = 0, sI = 0, ctx = 0; k <= isoLen; k += 1) {
+    for (let i = segStart(k), to = segEnd(k); i < to; i += 1) {
       const ch = line.charCodeAt(i);
-      const br = Brackets[ch];
+      const br = BRACKETS[ch];
       if (br) {
         if (br < 0) {
-          for (let sJ = sI - 3; sJ >= 0; sJ -= 3) {
-            if (BracketStack[sJ + 1] === -br) {
-              const flags = BracketStack[sJ + 2];
-              const resolved =
-                flags & BR_EMBED_IN
-                  ? outerType
-                  : flags & BR_OPP_IN
-                    ? flags & BR_OPP_BEFORE
-                      ? oppositeType
-                      : outerType
-                    : 0;
-              if (resolved) {
-                types[i] = resolved;
-                types[BracketStack[sJ]] = resolved;
+          for (let j = sI - 3; j >= 0; j -= 3) {
+            if (bracketStack[j + 1] === -br) {
+              const f = bracketStack[j + 2];
+              const res = f & 2 ? outer : f & 4 ? (f & 1 ? opp : outer) : 0;
+              if (res) {
+                types[i] = res;
+                types[bracketStack[j]] = res;
               }
-              sI = sJ;
+              sI = j;
               break;
             }
           }
-        } else if (sI === BR_MAX_DEPTH) {
-          break;
-        } else {
-          BracketStack[sI] = i;
-          BracketStack[sI + 1] = ch;
-          BracketStack[sI + 2] = context;
+        } else if (sI === 189) break;
+        else {
+          bracketStack[sI] = i;
+          bracketStack[sI + 1] = ch;
+          bracketStack[sI + 2] = ctx;
           sI += 3;
         }
       } else {
-        const type = types[i];
-        if (type === T_R || type === T_L) {
-          const flag = type === outerType ? BR_EMBED_IN : BR_OPP_IN;
-          context = flag === BR_EMBED_IN ? 0 : BR_OPP_BEFORE;
-          for (let sJ = sI - 3; sJ >= 0; sJ -= 3) {
-            if (BracketStack[sJ + 2] & (BR_EMBED_IN | flag)) break;
-            BracketStack[sJ + 2] |= flag;
+        const t = types[i];
+        if (t === T_R || t === T_L) {
+          const flag = t === outer ? 2 : 4;
+          ctx = flag === 2 ? 0 : 1;
+          for (
+            let j = sI - 3;
+            j >= 0 && !(bracketStack[j + 2] & (2 | flag));
+            j -= 3
+          ) {
+            bracketStack[j + 2] |= flag;
           }
         }
       }
     }
   }
 
-  for (let iI = 0, prev = outerType; iI <= isolates.length; iI += 1) {
-    let to = segEnd(iI);
-    for (let i = segStart(iI); i < to;) {
-      const type = types[i];
-      if (type === T_NI) {
+  for (let k = 0, prev = outer; k <= isoLen; k += 1) {
+    let to = segEnd(k);
+    for (let i = segStart(k); i < to;) {
+      const t = types[i];
+      if (t === T_NI) {
         let end = i + 1;
         for (;;) {
           if (end === to) {
-            if (iI === isolates.length) break;
-            end = isolates[iI].to;
-            iI += 1;
-            to = segEnd(iI);
-          } else if (types[end] === T_NI) {
-            end += 1;
-          } else {
-            break;
-          }
+            if (k === isoLen) break;
+            end = isolates[k].to;
+            k += 1;
+            to = segEnd(k);
+          } else if (types[end] === T_NI) end += 1;
+          else break;
         }
         const beforeL = prev === T_L;
-        const afterL = (end < rTo ? types[end] : outerType) === T_L;
-        const replace = beforeL === afterL ? (beforeL ? T_L : T_R) : outerType;
-        for (let j = end, jI = iI, fromJ = segStart(jI); j > i;) {
+        const rep =
+          beforeL === ((end < rTo ? types[end] : outer) === T_L)
+            ? beforeL
+              ? T_L
+              : T_R
+            : outer;
+        for (let j = end, jI = k, fromJ = segStart(jI); j > i;) {
           if (j === fromJ) {
             jI -= 1;
             j = isolates[jI].from;
             fromJ = segStart(jI);
           }
           j -= 1;
-          types[j] = replace;
+          types[j] = rep;
         }
         i = end;
       } else {
-        prev = type;
+        prev = t;
         i += 1;
       }
     }
@@ -224,32 +209,30 @@ function emitSpans(
   isolates: readonly Isolate[],
   order: BidiSpan[]
 ): void {
-  const ourType = level % 2 ? T_R : T_L;
+  const our = level % 2 ? T_R : T_L;
   const fwd = level % 2 === baseLevel % 2;
   const dir = fwd ? 1 : -1;
   const off = fwd ? 0 : -1;
   const end = fwd ? to : from;
-  const isoEdge = (iso: Isolate, enter: boolean) =>
+  const edge = (iso: Isolate, enter: boolean) =>
     fwd === enter ? iso.from : iso.to;
   const nextIso = (idx: number) =>
-    fwd
-      ? idx < isolates.length
-        ? isolates[idx]
-        : null
-      : idx > 0
-        ? isolates[idx - 1]
-        : null;
-  const hasOppositeAfter = (iso: Isolate, startIdx: number) => {
-    for (let upto = isoEdge(iso, false), jI = startIdx; ;) {
+    fwd ? isolates[idx] : idx > 0 ? isolates[idx - 1] : undefined;
+  const oppAfter = (iso: Isolate, idx: number) => {
+    for (let upto = edge(iso, false), j = idx; ;) {
       if (upto === end) return false;
-      const ahead = nextIso(jI);
-      if (ahead && isoEdge(ahead, true) === upto) {
-        upto = isoEdge(ahead, false);
-        jI += dir;
-      } else {
-        return types[upto + off] !== ourType;
-      }
+      const ahead = nextIso(j);
+      if (ahead && edge(ahead, true) === upto) {
+        upto = edge(ahead, false);
+        j += dir;
+      } else return types[upto + off] !== our;
     }
+  };
+
+  const pushSpan = (a: number, b: number, lvl: number) => {
+    const lo = fwd ? a : b;
+    const hi = fwd ? b : a;
+    if (lo < hi) order.push([lo, hi, lvl]);
   };
 
   for (
@@ -257,25 +240,21 @@ function emitSpans(
     iCh !== end;
   ) {
     const curIso = nextIso(iI);
-    const next =
-      !curIso || iCh !== isoEdge(curIso, true) ? types[iCh + off] : ourType;
-    const sameDir = next === ourType;
+    const next = !curIso || iCh !== edge(curIso, true) ? types[iCh + off] : our;
+    const sameDir = next === our;
     const isNum = !sameDir && next === T_AN;
-    const recurse: Isolate[] | null = !sameDir && ourType === T_L ? [] : null;
+    const recurse = !sameDir && our === T_L ? ([] as Isolate[]) : null;
     const localLevel = sameDir ? level : level + 1;
     let iScan = iCh;
     for (;;) {
       const iso = nextIso(iI);
-      if (iso && iScan === isoEdge(iso, true)) {
-        if (isNum || (!sameDir && !hasOppositeAfter(iso, iI + dir))) break;
+      if (iso && iScan === edge(iso, true)) {
+        if (isNum || (!sameDir && !oppAfter(iso, iI + dir))) break;
         iI += dir;
-        const exit = isoEdge(iso, false);
-        if (recurse) {
-          recurse.push(iso);
-        } else {
-          const sLo = fwd ? iCh : iso.to;
-          const sHi = fwd ? iso.from : iCh;
-          if (sLo < sHi) order.push([sLo, sHi, localLevel]);
+        const exit = edge(iso, false);
+        if (recurse) recurse.push(iso);
+        else {
+          pushSpan(iCh, fwd ? iso.from : iso.to, localLevel);
           computeSectionOrder(
             line,
             iso.ltr !== !(localLevel % 2) ? level + 1 : level,
@@ -288,43 +267,24 @@ function emitSpans(
           iCh = exit;
         }
         iScan = exit;
-      } else if (
-        iScan === end ||
-        (types[iScan + off] === ourType) !== sameDir
-      ) {
+      } else if (iScan === end || (types[iScan + off] === our) !== sameDir) {
         break;
-      } else {
-        iScan += dir;
-      }
+      } else iScan += dir;
     }
-    const lo = fwd ? iCh : iScan;
-    const hi = fwd ? iScan : iCh;
     if (recurse) {
       if (!fwd) recurse.reverse();
-      emitSpans(line, lo, hi, level + 1, baseLevel, recurse, order);
-    } else if (lo < hi) {
-      order.push([lo, hi, localLevel]);
-    }
+      emitSpans(
+        line,
+        fwd ? iCh : iScan,
+        fwd ? iScan : iCh,
+        level + 1,
+        baseLevel,
+        recurse,
+        order
+      );
+    } else pushSpan(iCh, iScan, localLevel);
     iCh = iScan;
   }
-}
-
-function computeOrder(
-  line: string,
-  ltr: boolean,
-  isolates: readonly Isolate[] = []
-): BidiSpan[] {
-  if (!line) return [[0, 0, ltr ? 0 : 1]];
-  if (ltr && !isolates.length && !BidiRE.test(line)) {
-    return [[0, line.length, 0]];
-  }
-  if (isolates.length) {
-    while (line.length > types.length) types.push(T_NI);
-  }
-  const order: BidiSpan[] = [];
-  const level = ltr ? 0 : 1;
-  computeSectionOrder(line, level, level, isolates, 0, line.length, order);
-  return order;
 }
 
 /** Resolves visual line-boundary offset using UAX #9 BiDi span ordering. */
@@ -334,14 +294,20 @@ export function bidiLineBoundaryOffset(
   forward: boolean,
   isolates: readonly Isolate[] = []
 ): { readonly assoc: -1 | 1; readonly offset: number } {
-  const order = computeOrder(line, ltr, isolates);
+  if (!line || (ltr && !isolates.length && !BIDI_RE.test(line))) {
+    return { assoc: forward ? -1 : 1, offset: forward ? line.length : 0 };
+  }
+  if (isolates.length && line.length > types.length) {
+    types.length = line.length;
+    types.fill(T_NI);
+  }
+  const order: BidiSpan[] = [];
+  const level = ltr ? 0 : 1;
+  computeSectionOrder(line, level, level, isolates, 0, line.length, order);
   const span = forward ? order.at(-1) : order[0];
   if (!span) {
     return { assoc: forward ? -1 : 1, offset: forward ? line.length : 0 };
   }
   const atSpanEnd = ((span[2] % 2 === 0) === ltr) === forward;
-  return {
-    assoc: atSpanEnd ? -1 : 1,
-    offset: atSpanEnd ? span[1] : span[0],
-  };
+  return { assoc: atSpanEnd ? -1 : 1, offset: atSpanEnd ? span[1] : span[0] };
 }

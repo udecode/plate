@@ -33,6 +33,9 @@
       "path": "./edge-zip.json"
     },
     {
+      "path": "./html.json"
+    },
+    {
       "path": "./interchange.json"
     },
     {
@@ -40,9 +43,6 @@
     },
     {
       "path": "./pagination-core.json"
-    },
-    {
-      "path": "./view.json"
     }
   ]
 }

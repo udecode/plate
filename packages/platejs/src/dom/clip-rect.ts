@@ -222,7 +222,7 @@ const sharedResizePools =
   /*#__PURE__*/
   new WeakMap<typeof ResizeObserver, SharedResizePool>();
 
-export function observeElementResize(
+function observeElementResize(
   element: Element,
   listener: () => void
 ): () => void {

@@ -12,13 +12,14 @@ import type {
   EditorAdmissionCheck,
 } from './editor-types';
 import { getOrInit, isObj, nonEmptyString } from './plugin-utils';
+import type { CompiledKit } from './plugins';
 import {
   type CapabilitySlot,
   type HistoryReplayPortApi,
   HOOK_PROJECT_READ,
 } from './ports';
 import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
-import { findElement } from './schema-content';
+import { getRichRuntimeHelpers } from './service-registry';
 import { type InternalSession, isDocumentSession } from './session';
 import { advanceTarget } from './step-mapping';
 import { getNodeAtDoc } from './steps';
@@ -344,7 +345,7 @@ export function mapInitialTrees(
       };
 }
 
-export { findElement } from './schema-content';
+export { findElement } from './schema';
 
 export function visitRootRefs(
   nodes: readonly Descendant[],
@@ -412,7 +413,6 @@ export function findRootOwner(
   return found;
 }
 
-type ScopedPath = [path: Path, root: string | undefined];
 type DirtyTarget = [path: Path, root: string | undefined, subtree: boolean];
 
 export function mapDirtyTargetsAcrossStep(
@@ -457,82 +457,6 @@ export function mapDirtyTargetsAcrossStep(
   return moved;
 }
 
-function collectDirtyTargetsFromSteps(
-  steps: readonly Step[],
-  startIndex: number,
-  endIndex: number,
-  forCorrections: boolean
-): DirtyTarget[] {
-  const dirty: DirtyTarget[] = [];
-  const add = (path: Path, root: string | undefined, subtree = false) =>
-    dirty.push([path, root, subtree]);
-  const addNeighbors = (
-    idx: number,
-    right: number,
-    root: string | undefined
-  ) => {
-    if (idx > 0) add([idx - 1], root);
-    add([right], root);
-  };
-  for (let i = startIndex; i < endIndex; i++) {
-    const s = steps[i];
-    if (forCorrections && !isMeaningfulDocStep(s)) continue;
-    if (forCorrections && s.kind === 'moveNode') {
-      if (s.from.length > 1) add(s.from.slice(0, -1), s.fromRoot);
-      else if (s.from.length === 1) {
-        addNeighbors(s.from[0], s.from[0] + 1, s.fromRoot);
-      }
-    }
-    const movedSub = mapDirtyTargetsAcrossStep(dirty, s);
-    if (s.kind === 'spliceText' || s.kind === 'setLeafMarks') {
-      if (forCorrections) add(s.path, s.root);
-    } else if (s.kind === 'setProps') {
-      add(
-        s.path,
-        s.root,
-        forCorrections && !sameValue(s.prev.type, s.next.type)
-      );
-    } else if (s.kind === 'spliceChildren') {
-      if (forCorrections) {
-        if (s.path.length) add(s.path, s.root);
-        else if (s.removed.length || s.insert.length) {
-          addNeighbors(s.index, s.index + s.insert.length, s.root);
-        }
-      }
-      for (let j = 0; j < s.insert.length; j++) {
-        add([...s.path, s.index + j], s.root, true);
-      }
-    } else if (s.kind === 'splitNode') {
-      if (forCorrections) add(s.path, s.root);
-      add(
-        nextSiblingPath(s.path),
-        s.root,
-        forCorrections && Boolean(s.props && 'type' in s.props)
-      );
-    } else if (s.kind === 'joinNodes' && forCorrections) {
-      add(
-        [...s.path.slice(0, -1), Math.max(0, (s.path.at(-1) ?? 1) - 1)],
-        s.root,
-        true
-      );
-    } else if (s.kind === 'moveNode') {
-      const movedParent =
-        forCorrections &&
-        (s.fromRoot !== s.toRoot ||
-          !pathEquals(s.from.slice(0, -1), s.to.slice(0, -1)));
-      if (forCorrections || s.fromRoot !== s.toRoot || movedSub) {
-        add(s.to, s.toRoot, forCorrections ? movedSub || movedParent : true);
-        if (forCorrections && s.to.length === 1) {
-          addNeighbors(s.to[0], s.to[0] + 1, s.toRoot);
-        }
-      }
-    } else if (s.kind === 'rootOp' && s.op === 'create') {
-      add([], s.root, true);
-    }
-  }
-  return dirty;
-}
-
 export function validateStepsSchemaProps(
   steps: readonly Step[],
   afterValue: DocumentValue,
@@ -540,31 +464,14 @@ export function validateStepsSchemaProps(
   report?: (property: string) => void
 ): boolean {
   if (!schema.hasPropertyValidators || !schema.validateNodeProps) return true;
-  const validator = schema.validateNodeProps;
-  const seen = new Set<ElementNode>();
-  const invalid = (node: ElementNode) =>
-    seen.has(node)
-      ? null
-      : (seen.add(node), validator(node, report) ? null : node);
-  for (const [path, root, subtree] of collectDirtyTargetsFromSteps(
-    steps,
-    0,
-    steps.length,
-    false
-  )) {
-    if (!path.length) {
-      if (findElement(getDocRootNodes(afterValue, root), invalid)) return false;
-    } else {
-      const node = getNodeAtDoc(afterValue, path, root);
-      if (
-        isElementNode(node) &&
-        (invalid(node) || (subtree && findElement(node.children, invalid)))
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
+  return (
+    getRichRuntimeHelpers()?.validateStepsSchemaProps(
+      steps,
+      afterValue,
+      schema,
+      report
+    ) ?? true
+  );
 }
 
 export function isMeaningfulDocStep(step: Step): boolean {
@@ -602,7 +509,7 @@ function preserveProjectedNodeKeys(
   const rawById = new Map<string, Descendant>();
   for (const r of rawList) {
     const rid = getNodeId(r);
-    if (rid !== null && !rawById.has(rid)) rawById.set(rid, r);
+    if (rid && !rawById.has(rid)) rawById.set(rid, r);
   }
   const claimed = new Set<object>();
   const sameLen = rawList.length === projList.length;
@@ -618,21 +525,20 @@ function preserveProjectedNodeKeys(
       continue;
     }
     const origin = getProjectedNodeOrigin(p);
+    const pid = getNodeId(p);
     let matched: Descendant | undefined =
       origin && rawSet.has(origin) && !claimed.has(origin)
         ? (origin as Descendant)
-        : undefined;
-    const pid = matched ? null : getNodeId(p);
-    if (!matched && pid !== null) {
-      const byId = rawById.get(pid);
-      if (byId && compat(byId, p)) matched = byId;
+        : pid
+          ? rawById.get(pid)
+          : undefined;
+    if (matched && !compat(matched, p) && matched !== origin) {
+      matched = undefined;
     }
     if (!matched && sameLen) {
       const r = rawList[i];
       const rid = getNodeId(r);
-      if ((rid === null || pid === null || rid === pid) && compat(r, p)) {
-        matched = r;
-      }
+      if ((!rid || !pid || rid === pid) && compat(r, p)) matched = r;
     }
     if (!matched) continue;
     claimed.add(matched);
@@ -788,164 +694,19 @@ export interface PluginCorrectionEntry {
   readonly pluginKey: string;
 }
 
-const dirtyPathKey = (root: string | undefined, path: Path) =>
-  `${root ?? ''}:${path.join(',')}`;
-
-function buildCorrectionQueue(
-  docValue: DocumentValue,
-  targets: readonly DirtyTarget[],
-  limit: number
-): Array<ScopedPath | null> {
-  const queue: Array<ScopedPath | null> = [];
-  const queued = new Set<string>();
-  const enqueue = (path: Path, root: string | undefined) => {
-    if (queue.length >= limit || !path.length) return;
-    const key = dirtyPathKey(root, path);
-    if (!queued.has(key)) {
-      queued.add(key);
-      queue.push([path, root]);
-    }
-  };
-  const walk = (node: Descendant, path: Path, root: string | undefined) => {
-    if (queue.length >= limit) return;
-    enqueue(path, root);
-    if (isElementNode(node)) {
-      for (let i = 0; i < node.children.length && queue.length < limit; i++) {
-        walk(node.children[i], [...path, i], root);
-      }
-    }
-  };
-  for (const [path, root, subtree] of targets) {
-    if (queue.length >= limit) break;
-    if (!path.length) {
-      if (subtree) {
-        const list = getDocRootNodes(docValue, root);
-        for (let i = 0; i < list.length && queue.length < limit; i++) {
-          walk(list[i], [i], root);
-        }
-      }
-      continue;
-    }
-    for (let len = 1; len < path.length; len++) {
-      enqueue(path.slice(0, len), root);
-    }
-    const node = getNodeAtDoc(docValue, path, root);
-    if (node) {
-      if (subtree) walk(node, path, root);
-      else enqueue(path, root);
-    }
-  }
-  return queue;
-}
-
 export function runPluginCorrections(
   runner: TxDraft,
   editor: Editor,
   corrections: readonly PluginCorrectionEntry[],
   forceFullRepair = false
 ): void {
-  const allSteps = runner.recordedSteps;
-  const hasMeaningful = (from: number) => {
-    for (let i = from; i < allSteps.length; i++) {
-      if (isMeaningfulDocStep(allSteps[i])) return true;
-    }
-    return false;
-  };
-  if (!corrections.length || (!forceFullRepair && !hasMeaningful(0))) return;
-  const MAX_VISITS = 4096;
-  let dirtyStepStart = 0;
-  for (let pass = 0; pass < 32; pass++) {
-    const stepsBeforePass = allSteps.length;
-    const dirtyTargets: DirtyTarget[] =
-      pass === 0 && forceFullRepair
-        ? [
-            [[], undefined, true],
-            ...Object.keys(runner.curValue.roots ?? {}).map(
-              (r): DirtyTarget => [[], r, true]
-            ),
-          ]
-        : collectDirtyTargetsFromSteps(
-            allSteps,
-            dirtyStepStart,
-            stepsBeforePass,
-            true
-          );
-    dirtyStepStart = stepsBeforePass;
-    for (const entry of corrections) {
-      const stepsBeforeEntry = allSteps.length;
-      if (entry.correct && dirtyTargets.length) {
-        const queue = buildCorrectionQueue(
-          runner.curValue,
-          dirtyTargets,
-          MAX_VISITS
-        );
-        const visited: ScopedPath[] = [];
-        const visitedKeys = new Set<string>();
-        let stepCursor = allSteps.length;
-        for (
-          let qIdx = 0, visits = 0;
-          qIdx < queue.length && visits < MAX_VISITS;
-          qIdx++
-        ) {
-          if (allSteps.length > stepCursor) {
-            for (let sIdx = stepCursor; sIdx < allSteps.length; sIdx++) {
-              const st = allSteps[sIdx];
-              for (let v = visited.length - 1; v >= 0; v--) {
-                if (!advanceTarget(visited[v], st)) visited.splice(v, 1);
-              }
-              for (let r = qIdx; r < queue.length; r++) {
-                const item = queue[r];
-                if (item && !advanceTarget(item, st)) queue[r] = null;
-              }
-              if (st.kind === 'splitNode') {
-                queue.push([nextSiblingPath(st.path), st.root]);
-              } else if (st.kind === 'spliceChildren') {
-                for (let j = 0; j < st.insert.length; j++) {
-                  queue.push([[...st.path, st.index + j], st.root]);
-                }
-              }
-            }
-            visitedKeys.clear();
-            for (const [vp, vr] of visited) {
-              visitedKeys.add(dirtyPathKey(vr, vp));
-            }
-            stepCursor = allSteps.length;
-          }
-          const curItem = queue[qIdx];
-          if (!curItem) continue;
-          const [curPath, curRoot] = curItem;
-          const curKey = dirtyPathKey(curRoot, curPath);
-          if (visitedKeys.has(curKey)) continue;
-          const liveNode = getNodeAtDoc(runner.curValue, curPath, curRoot);
-          if (!liveNode) continue;
-          visitedKeys.add(curKey);
-          visited.push(curItem);
-          visits += 1;
-          entry.correct({
-            editor,
-            entry: [liveNode, curPath],
-            node: liveNode,
-            path: curPath,
-            ...(curRoot !== undefined ? { root: curRoot } : {}),
-            tx: runner.txHandle,
-          });
-        }
-      }
-      entry.normalize?.({ editor, tx: runner.txHandle });
-      if (allSteps.length > stepsBeforeEntry && dirtyTargets.length) {
-        for (let sIdx = stepsBeforeEntry; sIdx < allSteps.length; sIdx++) {
-          const st = allSteps[sIdx];
-          if (
-            isMeaningfulDocStep(st) &&
-            mapDirtyTargetsAcrossStep(dirtyTargets, st) &&
-            st.kind === 'moveNode'
-          ) {
-            dirtyTargets.push([st.to, st.toRoot, true]);
-          }
-        }
-      }
-    }
-    if (!hasMeaningful(stepsBeforePass)) break;
+  if (corrections.length) {
+    getRichRuntimeHelpers()?.runPluginCorrections(
+      runner,
+      editor,
+      corrections,
+      forceFullRepair
+    );
   }
 }
 
@@ -987,4 +748,47 @@ export function getBranchSourceMeta(
 
 export function clearBranchSourceMeta(branch: Editor): void {
   BRANCH_SOURCE_META.delete(branch);
+}
+
+const resolveProperty =
+  /*#__PURE__*/
+  Symbol('resolvePluginProperty');
+const pluginPrototypes =
+  /*#__PURE__*/
+  new WeakMap<CompiledKit, Map<object, object>>();
+
+export const withPluginProperties = <T extends object>(
+  surface: T,
+  resolve: (key: string) => unknown
+): T => Object.defineProperty(surface, resolveProperty, { get: () => resolve });
+
+/** Rebinding the prototype also drops getters for plugins removed from a kit. */
+export function refreshPluginProperties<T extends object | null | undefined>(
+  surface: T,
+  kit: CompiledKit
+): T {
+  if (!surface || !Object.hasOwn(surface, resolveProperty)) return surface;
+  const base =
+    typeof surface === 'function'
+      ? Object.getPrototypeOf(withPluginProperties)
+      : Object.prototype;
+  const prototypes = getOrInit(
+    pluginPrototypes,
+    kit,
+    () => new Map<object, object>()
+  );
+  const prototype = getOrInit(prototypes, base, () => {
+    const next = Object.create(base) as object;
+    for (const key of kit.pluginsByKey.keys()) {
+      if (key in base || key === 'then' || key === 'toJSON') continue;
+      Object.defineProperty(next, key, {
+        get(this: { [resolveProperty]: (name: string) => unknown }) {
+          return this[resolveProperty](key);
+        },
+      });
+    }
+    return next;
+  });
+  Object.setPrototypeOf(surface, prototype);
+  return surface;
 }

@@ -1,6 +1,5 @@
-import { createEditorApi } from '../framework/editor-api';
 import { definePlugin } from './define-plugin';
-import { createPluginRuntime } from './editor-plugins';
+import { createEditorApi } from './editor-api';
 import { createEditorRead } from './editor-read';
 import {
   buildCommitSummary,
@@ -20,7 +19,6 @@ export const StandardSurfacesPlugin =
       surfaces: inputSurfaces(createEditorRead, createEditorApi, {
         buildCommitSummary,
         collectDirtyStateKeys,
-        createPluginRuntime,
         normalizeInitialRecords,
         resolveCommitTags,
         validateCommitSchemaSteps,

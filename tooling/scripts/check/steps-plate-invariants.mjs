@@ -117,7 +117,7 @@ export const steps = [
       'packages/platejs/src/dom/geometry.ts',
       'packages/platejs/src/react/plate-view-overlay-primitives.tsx',
       'packages/platejs/src/react/plate-view-shared.ts',
-      'packages/platejs/src/view-stages/view-overlays.tsx',
+      'packages/platejs/src/subpaths/overlays/react/view-overlays.tsx',
       'packages/platejs/src/subpaths/react/',
       'packages/platejs/src/subpaths/anchors/react/',
       'packages/platejs/src/subpaths/dnd/react/',

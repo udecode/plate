@@ -1,1 +1,1 @@
-export { isResourceBearingCss, isSafeStyleValue } from '../../interchange';
+export { isSafeStyleValue } from '../../interchange';

@@ -18,33 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": [
-    "../src/react/**/*",
-    "../src/view-stages/cross-root-runtime.*",
-    "../src/view-stages/registry-component.*",
-    "../src/view-stages/registry-content.*",
-    "../src/view-stages/registry-dom-spec.*",
-    "../src/view-stages/registry-host.*",
-    "../src/view-stages/registry-marks.*",
-    "../src/view-stages/registry-renderers.*",
-    "../src/view-stages/registry-widget-adapter.*",
-    "../src/view-stages/registry-wrappers.*",
-    "../src/view-stages/view-overlays.*",
-    "../src/view-stages/managed-slot-host.*",
-    "../src/view-stages/overlay-layer.*",
-    "../src/view-stages/unmounted-boundary-runtime.*",
-    "../src/view-stages/view-interactions.*",
-    "../src/view-stages/index.*"
-  ],
+  "include": ["../src/react/**/*"],
   "references": [
     {
       "path": "./core.json"
     },
     {
       "path": "./dom.json"
-    },
-    {
-      "path": "./view.json"
     }
   ]
 }

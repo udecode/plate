@@ -18,7 +18,7 @@ function listPrefixRule(
   listType: 'bulleted' | 'numbered' | 'task',
   pattern: RegExp,
   options?: Record<string, unknown>
-): import('../../framework/editor-types').BaseInputRule {
+): import('../../core/public-types').BaseInputRule {
   return {
     ...options,
     target: 'insertText',

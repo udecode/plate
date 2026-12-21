@@ -1,4 +1,4 @@
-import { parseHtmlToRoot } from '#html-backend-source';
+import { parseHtmlToRoot, prepareCodecHtmlAst } from '#html-backend-source';
 import { getHtmlDocument, htmlInputSlots } from '#html-platform-source';
 
 import { projectAuthoredDocument } from '../authored/projection';
@@ -10,50 +10,69 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
-  type ElementNode,
-  isElementNode,
-  isTextNode,
+  escapeHtmlAttr,
   HtmlCodecPort,
+  isElementNode,
   isSafeObjectKey,
-  isUnsafeStyleAttr,
+  isTextNode,
   isUnsafeCssValue,
-  renderNodeToHtml,
-  SAFE_HTML_TAGS,
+  isUnsafeStyleAttr,
+  renderBasicNodeToHtml,
   sanitizeSrcset,
   sanitizeUrl,
-  serializeAttrs,
+  type TextNode,
   URL_ATTRS,
 } from '../core';
 import { withParsedIds } from '../core/element-ids';
 import { flattenNestedGroups } from '../core/flatten-nested-groups';
-import {
-  encodeParagraphStyle,
-  decodeParagraphStyle,
-  parseInlineStyleDecls,
-} from '../core/paragraph-style';
 import { formatSchema } from '../core/schema-targets';
 import { editorHtmlTransfers } from '../core/transfer-formats';
-import { clipboardCodec } from './clipboard-codec';
+import {
+  clipboardCodec,
+  formatCodecAttrs,
+  hasIndentProp,
+  HTML_CONTENT_SENTINEL,
+  HtmlRootContent,
+  renderEncodedDescriptor,
+  STYLE_MARK_CSS,
+} from './clipboard-codec';
 import { sanitizeStyleString } from './core-html';
 import { htmlInlineMarks } from './html-inline-style';
 import {
+  matchesSingleHtmlRule,
+  parseStyleDeclarations as parseInlineStyleDecls,
+} from './html-parse';
+import {
   decodeHtmlEntities,
   forEachHtmlAttr,
+  LEAF_MARK_TAGS,
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
   VOID_HTML_TAGS,
+  words,
 } from './html-scan';
-import { createBrowserHtmlDocument } from './htmlLimits.internal';
+import {
+  createBrowserHtmlDocument,
+  getHtmlByteLength,
+} from './htmlLimits.internal';
+import { isRecord } from './htmlMatcher.internal';
+import type {
+  CodecHtmlAstElement as HtmlAstElement,
+  CodecHtmlAstNode as HtmlAstNode,
+  HtmlPrepareDocumentLike,
+} from './htmlParserBackend.types.internal';
+import { sameTextMarks } from './htmlWhitespace.internal';
 import { prepareNotionClipboardHtml } from './notionClipboard.internal';
+import { decodeParagraphStyle, encodeParagraphStyle } from './paragraph-style';
 import { decodeHtmlTable, encodeHtmlTableNode } from './table.internal';
 import {
+  canMap,
+  checkPolicy,
+  decodeHtmlDataTransfer,
   parseMapped,
   serializeMapped,
-  checkPolicy,
   writeMapped,
-  decodeHtmlDataTransfer,
-  canMap,
 } from './transfer';
 import type {
   HtmlApi,
@@ -74,63 +93,56 @@ export { compileHtmlToNodes };
 
 const UNSAFE_HTML_TAGS: ReadonlySet<string> = new Set([
   ...RAW_SKIP_HTML_TAGS,
-  'applet',
-  'base',
-  'embed',
-  'form',
-  'frame',
-  'frameset',
-  'link',
-  'meta',
-  'param',
+  ...words('applet base embed form frame frameset link meta param'),
 ]);
+const UNSAFE_EXACT_ATTRS = words(
+  'background dynsrc formaction lowsrc ping srcdoc xlink:href xml:base'
+);
+const KNOWN_BUILTIN_KEYS = words(
+  'details table columnGroup lineHeight textAlign fontSize fontFamily backgroundColor color bold italic underline strikethrough script kbd code heading pageFlow codeBlock bookmark paragraphBorder paragraphShading'
+);
+const P_AUTO_CLOSE_TAGS = words(
+  'address article aside blockquote details div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre section table ul'
+);
+const CONTAINER_TAGS = words('div section article body html');
 
-const UNSAFE_EXACT_ATTRS: ReadonlySet<string> = new Set([
-  'background',
-  'dynsrc',
-  'formaction',
-  'lowsrc',
-  'ping',
-  'srcdoc',
-  'xlink:href',
-  'xml:base',
-]);
+const STRIPPED_NODE_PROP_RE = /^(?:comment|suggestion|authored)(?:_|$)/;
+const STRIPPED_HTML_ATTR_RE =
+  /^(?:data-(?:authored|comment|suggestion|editor|slate|widget)(?:-|$)|data-node-(?:key|type)$)/;
+const OPEN_TAG_RE = /<([a-z][^>\s/]*(?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+const ATTR_TOKEN_RE = /\s+([^\s=/>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s/>]+))?/g;
+const ALIGN_VALID_RE = /^(?:left|right|center|justify|start|end)$/;
+const ALIGN_INHERIT_RE = /^(?:initial|inherit|unset|revert(?:-layer)?)$/;
 
-function utf8ByteLengthBounded(source: string, limit: number): number {
-  if (source.length > limit) return source.length;
-  let bytes = 0;
-  for (let i = 0; i < source.length; i += 1) {
-    const code = source.charCodeAt(i);
-    if (code <= 0x7f) {
-      bytes += 1;
-    } else if (code <= 0x7_ff) {
-      bytes += 2;
-    } else if (code >= 0xd8_00 && code <= 0xdb_ff && i + 1 < source.length) {
-      const next = source.charCodeAt(i + 1);
-      if (next >= 0xdc_00 && next <= 0xdf_ff) {
-        bytes += 4;
-        i += 1;
-      } else {
-        bytes += 3;
-      }
-    } else {
-      bytes += 3;
-    }
-    if (bytes > limit) return bytes;
-  }
-  return bytes;
-}
+const LIST_AWARE_HTML_KEY = Symbol.for('platejs.vnext.listAwareHtml');
+const HTML_SLOT_MARKER = '__EDITOR_HTML_SLOT__';
+const NOOP_PRESERVE = (..._keys: string[]): void => {};
 
-function isEditorMetadataNodeProp(key: string): boolean {
-  return (
-    key === 'comment' ||
-    key.startsWith('comment_') ||
-    key === 'suggestion' ||
-    key.startsWith('suggestion_') ||
-    key === 'authored' ||
-    key.startsWith('authored_')
+const HTML_MARK_TAG_MAP: Record<string, string> = {
+  b: 'bold',
+  del: 'strikethrough',
+  i: 'italic',
+  kbd: 'kbd',
+  strike: 'strikethrough',
+};
+for (const [key, tag] of LEAF_MARK_TAGS) HTML_MARK_TAG_MAP[tag] = key;
+
+const leaf = (text = ''): TextNode => ({ text });
+const nonEmpty = (c: Descendant[]): Descendant[] => (c.length ? c : [leaf()]);
+const asRec = (v: unknown): Record<string, unknown> | null =>
+  isRecord(v) ? v : null;
+const asFn = <T>(v: unknown): T | undefined =>
+  typeof v === 'function' ? (v as T) : undefined;
+const nonEmptyStr = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.length > 0 ? v : undefined;
+const sortCodecs = <
+  T extends { readonly order: number; readonly priority: number },
+>(
+  map: ReadonlyMap<string, T>
+): T[] =>
+  [...map.values()].sort(
+    (a, b) => b.priority - a.priority || a.order - b.order
   );
-}
 
 function stripEditorMetadataFromNodes(
   nodes: readonly Descendant[]
@@ -138,8 +150,13 @@ function stripEditorMetadataFromNodes(
   return nodes.map((node) => {
     const cleaned: Record<string, unknown> = {};
     for (const key of Object.keys(node)) {
-      if (!isSafeObjectKey(key) || isEditorMetadataNodeProp(key)) continue;
-      if (key === 'children') continue;
+      if (
+        !isSafeObjectKey(key) ||
+        key === 'children' ||
+        STRIPPED_NODE_PROP_RE.test(key)
+      ) {
+        continue;
+      }
       cleaned[key] = cloneValue((node as Record<string, unknown>)[key]);
     }
     if (isElementNode(node)) {
@@ -149,230 +166,47 @@ function stripEditorMetadataFromNodes(
   });
 }
 
-function isStrippedHtmlAttrName(lowerName: string): boolean {
-  if (
-    lowerName.startsWith('data-editor-html-') ||
-    lowerName === 'data-editor-keep-with-next'
-  ) {
-    return false;
-  }
-  return (
-    lowerName === 'data-authored' ||
-    lowerName.startsWith('data-authored-') ||
-    lowerName === 'data-comment' ||
-    lowerName.startsWith('data-comment-') ||
-    lowerName === 'data-suggestion' ||
-    lowerName.startsWith('data-suggestion-') ||
-    lowerName === 'data-node-key' ||
-    lowerName === 'data-node-type' ||
-    lowerName === 'data-editor' ||
-    lowerName.startsWith('data-editor-') ||
-    lowerName.startsWith('data-slate-') ||
-    lowerName.startsWith('data-widget-')
-  );
-}
-
-function stripEditorAttrsFromTag(tagBody: string): string {
-  const n = tagBody.length;
-  let i = 0;
-  while (i < n && tagBody.charCodeAt(i) > 32 && tagBody[i] !== '/') i += 1;
-  let out = tagBody.slice(0, i);
-
-  while (i < n) {
-    const wsStart = i;
-    while (i < n && tagBody.charCodeAt(i) <= 32) i += 1;
-    if (i >= n) break;
-    if (tagBody[i] === '/') {
-      out += tagBody.slice(wsStart);
-      break;
-    }
-    const nameStart = i;
-    while (
-      i < n &&
-      tagBody.charCodeAt(i) > 32 &&
-      tagBody[i] !== '=' &&
-      tagBody[i] !== '/'
-    ) {
-      i += 1;
-    }
-    const attrName = tagBody.slice(nameStart, i);
-    while (i < n && tagBody.charCodeAt(i) <= 32) i += 1;
-    if (i < n && tagBody[i] === '=') {
-      i += 1;
-      while (i < n && tagBody.charCodeAt(i) <= 32) i += 1;
-      if (i < n && (tagBody[i] === '"' || tagBody[i] === "'")) {
-        const quote = tagBody[i];
-        i += 1;
-        const closeQuote = tagBody.indexOf(quote, i);
-        i = closeQuote === -1 ? n : closeQuote + 1;
-      } else {
-        while (i < n && tagBody.charCodeAt(i) > 32) {
-          i += 1;
-        }
-      }
-    }
-    if (!isStrippedHtmlAttrName(attrName.toLowerCase())) {
-      out += tagBody.slice(wsStart, i);
-    }
-  }
-  return out;
-}
-
-function findOpeningTagEnd(html: string, start: number): number {
-  for (let i = start; i < html.length; i += 1) {
-    const ch = html[i];
-    if (ch === '>') return i;
-    if (ch === '"' || ch === "'") {
-      i = html.indexOf(ch, i + 1);
-      if (i === -1) return -1;
-    }
-  }
-  return -1;
-}
-
 function stripEditorAttrsFromHtml(html: string): string {
   if (!/data-/i.test(html) && !html.includes('class="editor-')) return html;
-  const n = html.length;
-  let out = '';
-  let i = 0;
-  while (i < n) {
-    const lt = html.indexOf('<', i);
-    if (lt === -1) {
-      out += html.slice(i);
-      break;
+  return html.replace(OPEN_TAG_RE, (full, body: string) => {
+    let inner = body;
+    if (/data-/i.test(inner)) {
+      inner = inner.replace(
+        /^([^\s/]+)([\s\S]*)$/,
+        (_, tag: string, rest: string) =>
+          tag +
+          rest.replace(ATTR_TOKEN_RE, (attr, name: string) => {
+            const lower = name.toLowerCase();
+            return !lower.startsWith('data-editor-html-') &&
+              lower !== 'data-editor-keep-with-next' &&
+              STRIPPED_HTML_ATTR_RE.test(lower)
+              ? ''
+              : attr;
+          })
+      );
     }
-    if (lt > i) out += html.slice(i, lt);
-    const gt = findOpeningTagEnd(html, lt + 1);
-    if (gt === -1) {
-      out += html.slice(lt);
-      break;
+    if (inner.includes('class="editor-')) {
+      inner = inner.replace(
+        /\s+class="(?:editor-heading|editor-paragraph)"/g,
+        ''
+      );
     }
-    const nextChar = html[lt + 1];
-    if (nextChar === '/' || nextChar === '!' || nextChar === '?') {
-      out += html.slice(lt, gt + 1);
-    } else {
-      let inner = html.slice(lt + 1, gt);
-      if (/data-/i.test(inner)) {
-        inner = stripEditorAttrsFromTag(inner);
-      }
-      if (inner.includes('class="editor-')) {
-        inner = inner.replace(
-          /\s+class="(?:editor-heading|editor-paragraph)"/g,
-          ''
-        );
-      }
-      out += `<${inner}>`;
-    }
-    i = gt + 1;
-  }
-  return out;
-}
-
-const SAFE_RASTER_DATA_IMAGE_RE =
-  /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z\d+/]*={0,2}$/iu;
-
-function escapeHtmlAttrValue(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-}
-
-function getSafeRasterDataImageUrl(node: Descendant): string | null {
-  if (!isElementNode(node)) return null;
-  if (node.type !== 'img' && node.type !== 'image') return null;
-  const raw =
-    typeof node.url === 'string'
-      ? node.url.trim()
-      : typeof node.src === 'string'
-        ? node.src.trim()
-        : '';
-  return SAFE_RASTER_DATA_IMAGE_RE.test(raw) ? raw : null;
-}
-
-function renderHtmlNodeWithDataImages(
-  node: Descendant,
-  path: readonly number[],
-  includeEditorAttrs: boolean
-): string {
-  const dataImageUrl = getSafeRasterDataImageUrl(node);
-  if (dataImageUrl && isElementNode(node)) {
-    const alt = typeof node.alt === 'string' ? node.alt : undefined;
-    const altAttr =
-      alt !== undefined ? ` alt="${escapeHtmlAttrValue(alt)}"` : '';
-    const editorAttrs = includeEditorAttrs
-      ? ` data-editor-node="element" data-node-type="${escapeHtmlAttrValue(node.type)}"`
-      : '';
-    return `<img src="${escapeHtmlAttrValue(dataImageUrl)}"${altAttr}${editorAttrs}>`;
-  }
-  if (isElementNode(node) && hasRasterDataImage(node.children)) {
-    const markerMap = new Map<string, string>();
-    const substitute = (desc: Descendant): Descendant => {
-      const dataUrl = getSafeRasterDataImageUrl(desc);
-      if (dataUrl && isElementNode(desc)) {
-        const token = `https://editor-data-image.invalid/${markerMap.size}`;
-        markerMap.set(token, dataUrl);
-        return {
-          ...desc,
-          ...(typeof desc.url === 'string' ? { url: token } : { src: token }),
-        };
-      }
-      if (isElementNode(desc)) {
-        return {
-          ...desc,
-          children: desc.children.map(substitute),
-        };
-      }
-      return desc;
-    };
-    let rendered = renderNodeToHtml(substitute(node), path, {
-      includeEditorAttrs,
-    });
-    for (const [token, dataUrl] of markerMap) {
-      rendered = rendered.replaceAll(token, escapeHtmlAttrValue(dataUrl));
-    }
-    return rendered;
-  }
-  return renderNodeToHtml(node, path, { includeEditorAttrs });
-}
-
-function hasRasterDataImage(nodes: readonly Descendant[]): boolean {
-  for (const node of nodes) {
-    if (getSafeRasterDataImageUrl(node)) return true;
-    if (isElementNode(node) && hasRasterDataImage(node.children)) return true;
-  }
-  return false;
-}
-
-function readDocumentRootChildren(
-  doc: DocumentValue,
-  root: string | undefined
-): readonly Descendant[] {
-  if (
-    root &&
-    root !== 'main' &&
-    doc.roots &&
-    Object.hasOwn(doc.roots, root) &&
-    doc.roots[root]
-  ) {
-    return doc.roots[root];
-  }
-  return doc.children;
+    return inner === body ? full : `<${inner}>`;
+  });
 }
 
 interface HtmlMatchRule {
-  readonly style?: Readonly<Record<string, string>>;
   readonly attributes?: Readonly<Record<string, boolean | string>>;
+  readonly style?: Readonly<Record<string, string>>;
   readonly tag?: string | readonly string[];
 }
 
 interface HtmlElementLike {
-  readonly children: readonly HtmlElementLike[];
-  readonly style: Readonly<Record<string, string>>;
   readonly attributes: Readonly<Record<string, string>>;
+  readonly children: readonly HtmlElementLike[];
   readonly getAttribute: (name: string) => string | null;
   readonly hasAttribute: (name: string) => boolean;
+  readonly style: Readonly<Record<string, string>>;
   readonly tagName: string;
   readonly textContent: string;
 }
@@ -384,54 +218,18 @@ interface HtmlEncodedDescriptor {
   readonly tag?: string;
 }
 
-interface HtmlPrepareNodeLike {
-  readonly nodeType: 1 | 3;
-  readonly previousSibling: HtmlPrepareNodeLike | null;
-  readonly nextSibling: HtmlPrepareNodeLike | null;
-  textContent: string;
-  readonly remove: () => void;
-}
-
-interface HtmlPrepareElementLike extends HtmlPrepareNodeLike {
-  readonly nodeType: 1;
-  readonly tagName: string;
-  id: string;
-  readonly before: (...nodes: Array<HtmlAstNode | HtmlPrepareNodeLike>) => void;
-  readonly append: (...nodes: Array<HtmlAstNode | HtmlPrepareNodeLike>) => void;
-  readonly replaceWith: (
-    ...nodes: Array<HtmlAstNode | HtmlPrepareNodeLike>
-  ) => void;
-  readonly children: readonly HtmlPrepareElementLike[];
-  readonly childNodes: readonly HtmlPrepareNodeLike[];
-  readonly firstChild: HtmlPrepareNodeLike | null;
-  readonly getAttribute: (name: string) => string | null;
-  readonly setAttribute: (name: string, value: string) => void;
-  readonly removeAttribute: (name: string) => void;
-  readonly hasAttribute: (name: string) => boolean;
-  readonly matches: (selector: string) => boolean;
-  readonly querySelector: (selector: string) => HtmlPrepareElementLike | null;
-  readonly querySelectorAll: (selector: string) => HtmlPrepareElementLike[];
-}
-
-interface HtmlPrepareDocumentLike {
-  readonly createElement: (tag: string) => HtmlPrepareElementLike;
-  readonly getElementById: (id: string) => HtmlPrepareElementLike | null;
-  readonly querySelector: (selector: string) => HtmlPrepareElementLike | null;
-  readonly querySelectorAll: (selector: string) => HtmlPrepareElementLike[];
-}
-
 interface ResolvedHtmlElementCodec {
   readonly createsElement?: boolean;
   readonly decode?: (ctx: {
     readonly decodeInline?: (child: HtmlElementLike) => Descendant[];
     readonly element: HtmlElementLike;
+    readonly pluginState?: unknown;
+    readonly preserve: (...keys: string[]) => void;
     readonly report?: (diagnostic: {
       action: 'dropped' | 'replaced' | 'unwrapped';
       kind: 'attribute' | 'element' | 'style';
       message: string;
     }) => void;
-    readonly pluginState?: unknown;
-    readonly preserve: (...keys: string[]) => void;
   }) => unknown;
   readonly encode?: (ctx: {
     readonly content: unknown;
@@ -485,28 +283,11 @@ interface ResolvedHtmlCodecs {
   readonly useTableSchema: boolean;
 }
 
-const LIST_AWARE_HTML_KEY = Symbol.for('platejs.vnext.listAwareHtml');
-
-const HTML_CONTENT_SENTINEL = Symbol('editor.html.content');
-const HTML_SLOT_MARKER = '__EDITOR_HTML_SLOT__';
-const NOOP_PRESERVE = (..._keys: string[]): void => {};
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function escapeHtmlText(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-}
-
 function resolvePluginHtmlCodecs(
   options: Pick<HtmlParseOptions, 'plugins' | 'schema'> | undefined
 ): ResolvedHtmlCodecs | null {
   const plugins = options?.plugins;
-  if (!Array.isArray(plugins) || plugins.length === 0) return null;
+  if (!Array.isArray(plugins) || !plugins.length) return null;
 
   const elementByType = new Map<string, ResolvedHtmlElementCodec>();
   const markByKey = new Map<string, ResolvedHtmlPropertyCodec>();
@@ -515,106 +296,69 @@ function resolvePluginHtmlCodecs(
   const seenKeys = new Set<string>();
   let order = 0;
 
-  const tryEvalSchema = (
-    rawSchema: unknown
-  ): Record<string, unknown> | null => {
-    if (isRecord(rawSchema)) return rawSchema;
-    if (typeof rawSchema !== 'function') return null;
+  const evalSafe = (raw: unknown, arg: Record<string, unknown>): unknown => {
+    if (typeof raw !== 'function') return raw;
     try {
-      const evaluated = (
-        rawSchema as (ctx: Record<string, unknown>) => unknown
-      )({
-        plugins: {
-          blockContent: () => ({}),
-          inlineContent: () => ({}),
-        },
-        targetElementTypes: [],
-      });
-      return isRecord(evaluated) ? evaluated : null;
+      return (raw as (ctx: Record<string, unknown>) => unknown)(arg);
     } catch {
-      return null;
+      return undefined;
     }
   };
 
   const visit = (item: unknown): void => {
     if (!item) return;
     if (Array.isArray(item)) {
-      for (const child of item) visit(child);
+      item.forEach(visit);
       return;
     }
     if (!isRecord(item) || seen.has(item)) return;
     seen.add(item);
 
-    const handle = isRecord(item.handle) ? item.handle : item;
-    const spec = isRecord(handle.spec) ? handle.spec : handle;
-    const opts = isRecord(item.options) ? item.options : {};
-    const deps = spec.dependencies;
-    if (Array.isArray(deps)) {
-      for (const dep of deps) visit(dep);
-    }
-    const subPlugins = spec.plugins;
-    if (Array.isArray(subPlugins)) {
-      for (const child of subPlugins) visit(child);
+    const handle = asRec(item.handle) ?? item;
+    const spec = asRec(handle.spec) ?? handle;
+    const opts = asRec(item.options) ?? {};
+    for (const list of [spec.dependencies, spec.plugins]) {
+      if (Array.isArray(list)) list.forEach(visit);
     }
 
     const pluginKey =
-      typeof spec.key === 'string' && spec.key.length > 0
-        ? spec.key
-        : typeof handle.key === 'string' && handle.key.length > 0
-          ? handle.key
-          : typeof spec.name === 'string' && spec.name.length > 0
-            ? spec.name
-            : '';
+      nonEmptyStr(spec.key) ??
+      nonEmptyStr(handle.key) ??
+      nonEmptyStr(spec.name);
     if (!pluginKey) return;
     seenKeys.add(pluginKey);
 
-    const schemaObj = tryEvalSchema(opts.schema ?? spec.schema);
-    const schemaElement =
-      schemaObj && isRecord(schemaObj.element) ? schemaObj.element : null;
-    const schemaMark =
-      schemaObj && isRecord(schemaObj.mark) ? schemaObj.mark : null;
-    const schemaProps =
-      schemaObj && isRecord(schemaObj.properties) ? schemaObj.properties : null;
-
-    const nodeSpec = isRecord(spec.node) ? spec.node : null;
+    const schemaObj = asRec(
+      evalSafe(opts.schema ?? spec.schema, {
+        plugins: { blockContent: () => ({}), inlineContent: () => ({}) },
+        targetElementTypes: [],
+      })
+    );
+    const schemaElement = asRec(schemaObj?.element);
+    const schemaMark = asRec(schemaObj?.mark);
+    const schemaProps = asRec(schemaObj?.properties);
+    const nodeSpec = asRec(spec.node);
     const nodeType =
-      typeof nodeSpec?.type === 'string' && nodeSpec.type.length > 0
-        ? nodeSpec.type
-        : typeof schemaElement?.type === 'string' &&
-            schemaElement.type.length > 0
-          ? schemaElement.type
-          : pluginKey;
+      nonEmptyStr(nodeSpec?.type) ??
+      nonEmptyStr(schemaElement?.type) ??
+      pluginKey;
     seenKeys.add(nodeType);
 
-    const resolveStateValue = (raw: unknown): unknown => {
-      if (typeof raw === 'function') {
-        try {
-          return (raw as (ctx: Record<string, unknown>) => unknown)({
-            options: opts,
-          });
-        } catch {
-          return undefined;
-        }
-      }
-      return raw;
-    };
-    const baseState = resolveStateValue(spec.initialState ?? spec.state);
-    const optState = resolveStateValue(opts.initialState ?? opts.state);
+    const baseState = evalSafe(spec.initialState ?? spec.state, {
+      options: opts,
+    });
+    const optState = evalSafe(opts.initialState ?? opts.state, {
+      options: opts,
+    });
     const pluginState =
-      item.pluginState !== undefined
-        ? item.pluginState
-        : isRecord(baseState) && isRecord(optState)
-          ? { ...baseState, ...optState }
-          : (optState ?? baseState);
+      item.pluginState ??
+      (isRecord(baseState) && isRecord(optState)
+        ? { ...baseState, ...optState }
+        : (optState ?? baseState));
 
-    const rawFormats =
-      opts.formats ?? spec.formats ?? opts.codecs ?? spec.codecs;
-    let resolvedFormats: Record<string, unknown> | null = null;
-    if (typeof rawFormats === 'function') {
-      try {
-        const evaluated = (
-          rawFormats as (ctx: Record<string, unknown>) => unknown
-        )({
+    const htmlCodec = asRec(
+      asRec(
+        evalSafe(opts.formats ?? spec.formats ?? opts.codecs ?? spec.codecs, {
           defineFormats: (f: unknown) => f,
           options: opts,
           schema: formatSchema(
@@ -622,22 +366,12 @@ function resolvePluginHtmlCodecs(
             schemaProps ?? schemaElement?.properties,
             Boolean(schemaElement)
           ),
-        });
-        if (isRecord(evaluated)) resolvedFormats = evaluated;
-      } catch {
-        resolvedFormats = null;
-      }
-    } else if (isRecord(rawFormats)) {
-      resolvedFormats = rawFormats;
-    }
-
-    const htmlCodec =
-      resolvedFormats && isRecord(resolvedFormats.html)
-        ? resolvedFormats.html
-        : null;
+        })
+      )?.html
+    );
     if (!htmlCodec || pluginKey === 'html' || nodeType === 'html') return;
 
-    const rawMatch = Array.isArray(htmlCodec.match)
+    const match = Array.isArray(htmlCodec.match)
       ? (htmlCodec.match.filter(isRecord) as HtmlMatchRule[])
       : [];
     const priority =
@@ -645,249 +379,93 @@ function resolvePluginHtmlCodecs(
       Number.isFinite(htmlCodec.priority)
         ? htmlCodec.priority
         : 0;
-    const decodeFn =
-      typeof htmlCodec.decode === 'function'
-        ? (htmlCodec.decode as ResolvedHtmlElementCodec['decode'])
-        : undefined;
-    const encodeFn =
-      typeof htmlCodec.encode === 'function'
-        ? (htmlCodec.encode as ResolvedHtmlElementCodec['encode'])
-        : undefined;
-    const prepareDocumentFn =
-      typeof htmlCodec.prepareDocument === 'function'
-        ? (htmlCodec.prepareDocument as ResolvedHtmlElementCodec['prepareDocument'])
-        : undefined;
-    const serializeFn =
-      typeof htmlCodec.serialize === 'function'
-        ? (htmlCodec.serialize as ResolvedHtmlElementCodec['serialize'])
-        : undefined;
+    const decode = asFn<ResolvedHtmlElementCodec['decode']>(htmlCodec.decode);
+    const encode = asFn<ResolvedHtmlElementCodec['encode']>(htmlCodec.encode);
+    order += 1;
 
-    if (schemaMark && !schemaElement && !nodeSpec?.type) {
-      const markKey =
-        typeof schemaMark.key === 'string' && schemaMark.key.length > 0
-          ? schemaMark.key
-          : pluginKey;
-      order += 1;
-      markByKey.set(markKey, {
-        ...(decodeFn ? { decode: decodeFn } : {}),
-        ...(encodeFn
-          ? {
-              encode:
-                encodeFn as unknown as ResolvedHtmlPropertyCodec['encode'],
-            }
-          : {}),
-        match: rawMatch,
-        order,
-        ...(pluginState !== undefined ? { pluginState } : {}),
-        priority,
-        propKey: markKey,
-      });
-      return;
-    }
-
-    const isPropertyOnly =
-      Boolean(schemaProps) &&
-      !schemaElement &&
-      !nodeSpec?.type &&
-      htmlCodec.createsElement !== true;
-
-    if (isPropertyOnly && schemaProps) {
-      const propKeys = Object.keys(schemaProps);
-      const propKey = propKeys.length === 1 ? propKeys[0] : pluginKey;
-      order += 1;
-      propertyByKey.set(propKey, {
-        ...(decodeFn ? { decode: decodeFn } : {}),
-        ...(encodeFn
-          ? {
-              encode:
-                encodeFn as unknown as ResolvedHtmlPropertyCodec['encode'],
-            }
-          : {}),
-        match: rawMatch,
-        order,
-        ...(pluginState !== undefined ? { pluginState } : {}),
-        priority,
-        propKey,
-      });
-      return;
+    if (!schemaElement && !nodeSpec?.type) {
+      if (schemaMark) {
+        const propKey = nonEmptyStr(schemaMark.key) ?? pluginKey;
+        markByKey.set(propKey, {
+          decode,
+          encode: encode as unknown as ResolvedHtmlPropertyCodec['encode'],
+          match,
+          order,
+          pluginState,
+          priority,
+          propKey,
+        });
+        return;
+      }
+      if (schemaProps && htmlCodec.createsElement !== true) {
+        const propKeys = Object.keys(schemaProps);
+        const propKey = propKeys.length === 1 ? propKeys[0] : pluginKey;
+        propertyByKey.set(propKey, {
+          decode,
+          encode: encode as unknown as ResolvedHtmlPropertyCodec['encode'],
+          match,
+          order,
+          pluginState,
+          priority,
+          propKey,
+        });
+        return;
+      }
     }
 
     const voidKind = schemaElement?.void;
-    const isVoid =
-      Boolean(nodeSpec?.void) ||
-      voidKind === true ||
-      voidKind === 'block' ||
-      voidKind === 'inline' ||
-      voidKind === 'markable-inline';
-    const isInline =
-      Boolean(nodeSpec?.inline) ||
-      voidKind === 'inline' ||
-      voidKind === 'markable-inline';
-
-    order += 1;
+    const isInlineVoid =
+      voidKind === 'inline' || voidKind === 'markable-inline';
     elementByType.set(nodeType, {
-      ...(decodeFn ? { decode: decodeFn } : {}),
-      ...(encodeFn ? { encode: encodeFn } : {}),
       createsElement:
         htmlCodec.createsElement === true &&
         Boolean(schemaProps) &&
         !schemaElement,
+      decode,
+      encode,
       hasContentRoots: Boolean(
         nodeSpec?.contentRoots || schemaElement?.contentRoots
       ),
-      isInline,
-      isVoid,
-      match: rawMatch,
+      isInline: Boolean(nodeSpec?.inline) || isInlineVoid,
+      isVoid:
+        Boolean(nodeSpec?.void) ||
+        voidKind === true ||
+        voidKind === 'block' ||
+        isInlineVoid,
+      match,
       order,
-      ...(pluginState !== undefined ? { pluginState } : {}),
-      ...(prepareDocumentFn ? { prepareDocument: prepareDocumentFn } : {}),
+      pluginState,
+      prepareDocument: asFn<ResolvedHtmlElementCodec['prepareDocument']>(
+        htmlCodec.prepareDocument
+      ),
       priority,
-      ...(serializeFn ? { serialize: serializeFn } : {}),
+      serialize: asFn<ResolvedHtmlElementCodec['serialize']>(
+        htmlCodec.serialize
+      ),
       type: nodeType,
     });
   };
 
-  for (const plugin of plugins) visit(plugin);
-
-  if (seenKeys.has('equation') && !elementByType.has('equation')) {
-    order += 1;
-    elementByType.set('equation', {
-      decode: ({ element, preserve }) => {
-        preserve(
-          'data-editor-html-equation',
-          'data-editor-html-equation-latex'
-        );
-        const latex =
-          element.getAttribute('data-editor-html-equation-latex') ??
-          element.getAttribute('data-tex') ??
-          '';
-        return {
-          children: [{ text: '' }],
-          latex,
-          type: 'equation',
-        };
-      },
-      encode: ({ node, preserve }) => {
-        preserve('latex');
-        const latex =
-          typeof node.latex === 'string'
-            ? node.latex
-            : typeof node.tex === 'string'
-              ? node.tex
-              : '';
-        return {
-          attributes: {
-            'data-editor-html-equation': 'block',
-            'data-editor-html-equation-latex': latex,
-          },
-          tag: 'div',
-        };
-      },
-      isInline: false,
-      isVoid: true,
-      match: [{ attributes: { 'data-editor-html-equation': 'block' } }],
-      order,
-      priority: 12,
-      type: 'equation',
-    });
-  }
-
-  if (seenKeys.has('inlineEquation') && !elementByType.has('inlineEquation')) {
-    order += 1;
-    elementByType.set('inlineEquation', {
-      decode: ({ element, preserve }) => {
-        preserve(
-          'data-editor-html-equation',
-          'data-editor-html-equation-latex'
-        );
-        const latex =
-          element.getAttribute('data-editor-html-equation-latex') ??
-          element.getAttribute('data-tex') ??
-          '';
-        return {
-          children: [{ text: '' }],
-          latex,
-          type: 'inlineEquation',
-        };
-      },
-      encode: ({ node, preserve }) => {
-        preserve('latex');
-        const latex =
-          typeof node.latex === 'string'
-            ? node.latex
-            : typeof node.tex === 'string'
-              ? node.tex
-              : '';
-        return {
-          attributes: {
-            'data-editor-html-equation': '',
-            'data-editor-html-equation-latex': latex,
-          },
-          tag: 'span',
-        };
-      },
-      isInline: true,
-      isVoid: true,
-      match: [{ attributes: { 'data-editor-html-equation': '' } }],
-      order,
-      priority: 11,
-      type: 'inlineEquation',
-    });
-  }
+  plugins.forEach(visit);
 
   if (
-    elementByType.size === 0 &&
-    markByKey.size === 0 &&
-    propertyByKey.size === 0 &&
-    ![
-      'details',
-      'table',
-      'columnGroup',
-      'lineHeight',
-      'textAlign',
-      'fontSize',
-      'fontFamily',
-      'backgroundColor',
-      'color',
-      'bold',
-      'italic',
-      'underline',
-      'strikethrough',
-      'script',
-      'kbd',
-      'code',
-      'heading',
-      'pageFlow',
-      'codeBlock',
-      'bookmark',
-      'paragraphBorder',
-      'paragraphShading',
-    ].some((key) => seenKeys.has(key))
+    !elementByType.size &&
+    !markByKey.size &&
+    !propertyByKey.size &&
+    ![...seenKeys].some((key) => KNOWN_BUILTIN_KEYS.has(key))
   ) {
     return null;
   }
 
-  const elementList = [...elementByType.values()].sort(
-    (a, b) => b.priority - a.priority || a.order - b.order
-  );
-  const markList = [...markByKey.values()].sort(
-    (a, b) => b.priority - a.priority || a.order - b.order
-  );
-  const propertyList = [...propertyByKey.values()].sort(
-    (a, b) => b.priority - a.priority || a.order - b.order
-  );
-  const useHeadingLevel = seenKeys.has('heading') && !seenKeys.has('h1');
-
   return {
     elementByType,
-    elementList,
+    elementList: sortCodecs(elementByType),
     knownKeys: seenKeys,
     markByKey,
-    markList,
+    markList: sortCodecs(markByKey),
     propertyByKey,
-    propertyList,
-    useHeadingLevel,
-    // Schema-free HTML keeps the built-in tr/td/th structure.
+    propertyList: sortCodecs(propertyByKey),
+    useHeadingLevel: seenKeys.has('heading') && !seenKeys.has('h1'),
     useTableSchema: options?.schema != null && seenKeys.has('tableCell'),
   };
 }
@@ -897,74 +475,22 @@ function matchesHtmlRules(
   tag: string,
   attrs: Readonly<Record<string, string>>
 ): boolean {
-  if (rules.length === 0) return false;
+  if (!rules.length) return false;
   const lowerTag = tag.toLowerCase();
-  for (const rule of rules) {
-    if (rule.tag !== undefined) {
-      if (Array.isArray(rule.tag)) {
-        if (!rule.tag.some((t) => t.toLowerCase() === lowerTag)) continue;
-      } else if (
-        typeof rule.tag === 'string' &&
-        rule.tag.toLowerCase() !== lowerTag
-      ) {
-        continue;
-      }
-    }
-    let attrsMatch = true;
-    if (rule.attributes) {
-      for (const [k, expected] of Object.entries(rule.attributes)) {
-        const lowerKey = k.toLowerCase();
-        const has = Object.hasOwn(attrs, lowerKey);
-        if (expected === true) {
-          if (!has) {
-            attrsMatch = false;
-            break;
-          }
-        } else if (expected === false) {
-          if (has) {
-            attrsMatch = false;
-            break;
-          }
-        } else if (!has || attrs[lowerKey] !== expected) {
-          attrsMatch = false;
-          break;
-        }
-      }
-    }
-    if (!attrsMatch) continue;
-    if (rule.style) {
-      const style = htmlStyleProperties(attrs.style);
-      if (
-        !Object.entries(rule.style).every(
-          ([key, value]) =>
-            Object.hasOwn(style, key) && (value === '*' || style[key] === value)
-        )
-      ) {
-        continue;
-      }
-    }
-    return true;
-  }
-  return false;
+  let styleMap: Readonly<Record<string, string>> | undefined;
+  return rules.some((rule) =>
+    matchesSingleHtmlRule(
+      rule as unknown as Record<string, unknown>,
+      lowerTag,
+      attrs,
+      rule.style ? (styleMap ??= parseInlineStyleDecls(attrs.style)) : {}
+    )
+  );
 }
 
-function formatEncodedAttrs(
-  attrs: Readonly<Record<string, boolean | string | undefined>>,
-  style?: Readonly<Record<string, string | number | undefined>>
-): string {
-  const ordinary: Record<string, string> = {};
-  const codecFields: Record<string, string> = {};
-  for (const [key, value] of Object.entries(attrs)) {
-    if (value == null || value === false || !isSafeObjectKey(key)) continue;
-    const target =
-      key.toLowerCase().startsWith('data-editor-html-') ||
-      key === 'data-editor-keep-with-next'
-        ? codecFields
-        : ordinary;
-    target[key] = value === true ? '' : String(value);
-  }
-  return serializeAttrs(ordinary, undefined, style, codecFields);
-}
+const formatEncodedAttrs = (
+  attrs: Readonly<Record<string, boolean | string | undefined>>
+): string => formatCodecAttrs(attrs, { keepCodecAttrs: true });
 
 function collectReferencedHeadingFragments(
   nodes: readonly Descendant[]
@@ -988,24 +514,11 @@ function collectReferencedHeadingFragments(
           // Keep raw fragment when percent-encoding is malformed.
         }
       }
-      if (desc.children.length > 0) walk(desc.children);
+      if (desc.children.length) walk(desc.children);
     }
   };
   walk(nodes);
   return fragments;
-}
-
-function getHeadingTagName(node: ElementNode): string | null {
-  if (/^h[1-6]$/.test(node.type)) return node.type;
-  if (node.type === 'heading') {
-    const rawLevel = (node as Readonly<Record<string, unknown>>).level;
-    const lvl =
-      typeof rawLevel === 'number' && rawLevel >= 1 && rawLevel <= 6
-        ? Math.floor(rawLevel)
-        : 1;
-    return `h${lvl}`;
-  }
-  return null;
 }
 
 function applyHeadingAnchorAttrs(
@@ -1014,85 +527,32 @@ function applyHeadingAnchorAttrs(
   referencedFragments: ReadonlySet<string>
 ): string {
   if (!isElementNode(node)) return rendered;
-  const headingTag = getHeadingTagName(node);
+  const headingTag = /^h[1-6]$/.test(node.type)
+    ? node.type
+    : node.type === 'heading'
+      ? `h${typeof node.level === 'number' && node.level >= 1 && node.level <= 6 ? Math.floor(node.level) : 1}`
+      : null;
   if (!headingTag) return rendered;
   const rec = node as Readonly<Record<string, unknown>>;
-  const bookmark =
-    typeof rec.bookmark === 'string' && rec.bookmark.trim().length > 0
-      ? rec.bookmark.trim()
-      : null;
+  const bookmark = nonEmptyStr(
+    typeof rec.bookmark === 'string' ? rec.bookmark.trim() : ''
+  );
   const nodeId =
-    typeof rec.id === 'string' &&
-    rec.id.trim().length > 0 &&
-    !rec.id.startsWith('fill.')
+    typeof rec.id === 'string' && rec.id.trim() && !rec.id.startsWith('fill.')
       ? rec.id
       : null;
-  let extraAttrs = '';
-  if (bookmark) {
-    extraAttrs = ` id="${escapeHtmlAttrValue(bookmark)}" data-bookmark="${escapeHtmlAttrValue(bookmark)}"`;
-  } else if (nodeId && referencedFragments.has(`heading-${nodeId}`)) {
-    extraAttrs = ` id="${escapeHtmlAttrValue(`heading-${nodeId}`)}"`;
-  }
-  if (!extraAttrs) return rendered;
-  const openPrefix = `<${headingTag}`;
-  if (rendered.startsWith(openPrefix)) {
-    const gt = rendered.indexOf('>', openPrefix.length);
-    const openTag = gt !== -1 ? rendered.slice(0, gt) : rendered;
-    if (openTag.includes(' id=')) return rendered;
-    return `${openPrefix}${extraAttrs}${rendered.slice(openPrefix.length)}`;
-  }
-  return rendered;
-}
-
-class HtmlRootContent {
-  readonly html: string;
-
-  constructor(html: string) {
-    this.html = html;
-  }
-}
-
-function renderEncodedDescriptor(
-  desc: unknown,
-  childrenHtml: string,
-  extraAttrs?: Readonly<Record<string, boolean | string | undefined>>
-): string {
-  if (desc === null || desc === undefined || desc === false) return '';
-  if (desc === HTML_CONTENT_SENTINEL) return childrenHtml;
-  if (desc instanceof HtmlRootContent) return desc.html;
-  if (typeof desc === 'string') return escapeHtmlText(desc);
-  if (Array.isArray(desc)) {
-    return desc
-      .map((item) => renderEncodedDescriptor(item, childrenHtml))
-      .join('');
-  }
-  if (!isRecord(desc)) return '';
-  if (typeof desc.text === 'string' && typeof desc.tag !== 'string') {
-    return escapeHtmlText(desc.text);
-  }
-  if (typeof desc.tag !== 'string' || desc.tag.length === 0) return '';
-  const tag = desc.tag.toLowerCase();
-  if (!SAFE_HTML_TAGS.has(tag)) {
-    return desc.children === HTML_CONTENT_SENTINEL ? childrenHtml : '';
-  }
-  const mergedAttrs: Record<string, boolean | string | undefined> = {
-    ...extraAttrs,
-    ...(isRecord(desc.attributes)
-      ? (desc.attributes as Record<string, boolean | string | undefined>)
-      : {}),
-  };
-  const styleObj = isRecord(desc.style)
-    ? (desc.style as Record<string, string | number | undefined>)
-    : undefined;
-  const attrsStr = formatEncodedAttrs(mergedAttrs, styleObj);
-  if (VOID_HTML_TAGS.has(tag)) {
-    return `<${tag}${attrsStr}>`;
-  }
-  const inner =
-    desc.children !== undefined
-      ? renderEncodedDescriptor(desc.children, childrenHtml)
+  const extraAttrs = bookmark
+    ? ` id="${escapeHtmlAttr(bookmark)}" data-bookmark="${escapeHtmlAttr(bookmark)}"`
+    : nodeId && referencedFragments.has(`heading-${nodeId}`)
+      ? ` id="${escapeHtmlAttr(`heading-${nodeId}`)}"`
       : '';
-  return `<${tag}${attrsStr}>${inner}</${tag}>`;
+  const openPrefix = `<${headingTag}`;
+  if (!extraAttrs || !rendered.startsWith(openPrefix)) return rendered;
+  const gt = rendered.indexOf('>', openPrefix.length);
+  const openTag = gt !== -1 ? rendered.slice(0, gt) : rendered;
+  return openTag.includes(' id=')
+    ? rendered
+    : `${openPrefix}${extraAttrs}${rendered.slice(openPrefix.length)}`;
 }
 
 function injectAttrsIntoOpeningTag(
@@ -1102,314 +562,15 @@ function injectAttrsIntoOpeningTag(
   const { style, ...attrs } = extraAttrs;
   const formatted =
     formatEncodedAttrs(attrs) +
-    (typeof style === 'string'
-      ? ' style="' + escapeHtmlAttrValue(style) + '"'
-      : '');
+    (typeof style === 'string' ? ` style="${escapeHtmlAttr(style)}"` : '');
   if (!formatted) return html;
-  const lt = html.indexOf('<');
-  if (lt === -1) return html;
-  const gt = findOpeningTagEnd(html, lt + 1);
-  if (gt === -1) return html;
-  const isSelfClose = html[gt - 1] === '/';
-  const insertAt = isSelfClose ? gt - 1 : gt;
-  return `${html.slice(0, insertAt)}${formatted}${html.slice(insertAt)}`;
-}
-
-function serializeNodeWithCodecs(
-  node: Descendant,
-  path: readonly number[],
-  includeEditorAttrs: boolean,
-  codecs: ResolvedHtmlCodecs | null,
-  referencedFragments: ReadonlySet<string>,
-  warnings: HtmlWarningDiagnostic[],
-  renderRoot: (root: string) => string,
-  preformatted = false,
-  listPosition = 1
-): string {
-  if (!isElementNode(node)) {
-    const html = renderHtmlNodeWithDataImages(node, path, includeEditorAttrs);
-    let leafHtml = preformatted ? html : html.replaceAll(/\r\n?|\n/g, '<br>');
-    if (codecs && codecs.markList.length > 0) {
-      const leafRec = node as Record<string, unknown>;
-      for (const markCodec of codecs.markList) {
-        const val = leafRec[markCodec.propKey];
-        if (val === undefined || val === false || !markCodec.encode) continue;
-        try {
-          const encoded = markCodec.encode({
-            node: leafRec,
-            pluginState: markCodec.pluginState,
-            preserve: NOOP_PRESERVE,
-            value: val,
-          });
-          if (encoded) {
-            leafHtml = renderEncodedDescriptor(encoded, leafHtml);
-          }
-        } catch {
-          // Ignore failing mark encoder
-        }
-      }
-    }
-    const styles: string[] = [];
-    for (const [key, css] of [
-      ['fontSize', 'font-size'],
-      ['fontFamily', 'font-family'],
-      ['color', 'color'],
-      ['backgroundColor', 'background-color'],
-    ]) {
-      const value = node[key];
-      if (
-        !leafHtml.includes(`${css}:`) &&
-        codecs?.knownKeys.has(key) &&
-        typeof value === 'string' &&
-        !isUnsafeCssValue(value)
-      ) {
-        styles.push(`${css}: ${value}`);
-      }
-    }
-    if (styles.length) {
-      const open = `<span style="${escapeHtmlAttrValue(styles.join('; '))}">`;
-      leafHtml =
-        leafHtml.startsWith('<code>') && leafHtml.endsWith('</code>')
-          ? `<code>${open}${leafHtml.slice(6, -7)}</span></code>`
-          : `${open + leafHtml}</span>`;
-    }
-    return leafHtml;
-  }
-  const nodeRec = node as Record<string, unknown>;
-  const extraAttrs: Record<string, boolean | string | undefined> = {};
-  const blockStyle: string[] = [];
-  if (codecs?.knownKeys.has('lineHeight')) {
-    if (typeof node.lineHeight === 'number') {
-      blockStyle.push(`line-height: ${node.lineHeight}`);
-    }
-    for (const [key, side, suffix] of [
-      ['spaceBefore', 'top', 'before'],
-      ['spaceAfter', 'bottom', 'after'],
-    ]) {
-      if (typeof node[key] !== 'number') continue;
-      blockStyle.push(`margin-${side}: ${node[key]}px`);
-      extraAttrs[`data-editor-html-space-${suffix}`] = String(node[key]);
-    }
-  }
-  if (
-    codecs?.knownKeys.has('textAlign') &&
-    typeof node.textAlign === 'string' &&
-    !isUnsafeCssValue(node.textAlign)
-  ) {
-    blockStyle.push(`text-align: ${node.textAlign}`);
-  }
-  if (
-    codecs?.knownKeys.has('pageFlow') &&
-    typeof node.keepWithNext === 'boolean'
-  ) {
-    extraAttrs['data-editor-keep-with-next'] = String(node.keepWithNext);
-    if (node.keepWithNext) blockStyle.push('break-after: avoid');
-  }
-  if (codecs?.knownKeys.has('bookmark') && typeof node.bookmark === 'string') {
-    extraAttrs['data-bookmark'] = node.bookmark;
-  }
-  if (codecs) {
-    const { declarations, between, stroke } = encodeParagraphStyle(
-      node,
-      codecs.knownKeys
-    );
-    blockStyle.push(...declarations);
-    if (between) {
-      extraAttrs['data-editor-html-paragraph-border-between'] = 'true';
-      extraAttrs['data-editor-html-paragraph-border-stroke'] = stroke;
-    }
-  }
-  if (blockStyle.length) extraAttrs.style = blockStyle.join('; ');
-  for (const propCodec of codecs?.propertyList ?? []) {
-    const val = nodeRec[propCodec.propKey];
-    if (val === undefined || !propCodec.encode) continue;
-    try {
-      const encoded = propCodec.encode({
-        node: nodeRec,
-        pluginState: propCodec.pluginState,
-        preserve: NOOP_PRESERVE,
-        value: val,
-      });
-      if (encoded?.attributes) {
-        for (const [k, v] of Object.entries(encoded.attributes)) {
-          if (k.toLowerCase() === 'style') {
-            const safe = typeof v === 'string' && sanitizeStyleString(v);
-            if (safe) {
-              extraAttrs.style = extraAttrs.style
-                ? `${extraAttrs.style}; ${safe}`
-                : safe;
-            }
-          } else if (v !== undefined) extraAttrs[k] = v;
-        }
-      }
-    } catch {
-      // Ignore failing property encoder
-    }
-  }
-
-  const { tag } = defaultElementSpec(node);
-  let listIndex = 0;
-  let previousList: unknown;
-  const childrenHtml = node.children
-    .map((child, idx) => {
-      const currentList = isElementNode(child) ? child.listId : undefined;
-      listIndex =
-        currentList && currentList === previousList ? listIndex + 1 : 1;
-      previousList = currentList;
-      const display =
-        node.type === 'reference'
-          ? (node.alias ?? node.label ?? node.ref)
-          : undefined;
-      return serializeNodeWithCodecs(
-        typeof display === 'string' && isTextNode(child)
-          ? { ...child, text: display }
-          : child,
-        [...path, idx],
-        includeEditorAttrs,
-        codecs,
-        referencedFragments,
-        warnings,
-        renderRoot,
-        preformatted || tag === 'pre',
-        listIndex
-      );
-    })
-    .join('');
-
-  if (
-    codecs?.knownKeys.has('list') &&
-    node.type === 'paragraph' &&
-    (node.listType === 'bulleted' || node.listType === 'numbered') &&
-    typeof node.listId === 'string'
-  ) {
-    const indent =
-      typeof node.indent === 'number' && Number.isFinite(node.indent)
-        ? node.indent
-        : 1;
-    const attrs = formatEncodedAttrs({
-      'data-editor-html-indent': String(indent),
-      'data-editor-html-list-id': node.listId,
-      'data-editor-html-list-type': node.listType,
-    });
-    const li = `<li${attrs} style="margin-left: ${indent * 24}px">${childrenHtml}</li>`;
-    return node.listType === 'numbered'
-      ? `<ol start="${listPosition}">${li}</ol>`
-      : `<ul>${li}</ul>`;
-  }
-  if (
-    codecs?.knownKeys.has('tableCell') &&
-    !includeEditorAttrs &&
-    (codecs.useTableSchema ||
-      node.type !== 'table' ||
-      Object.keys(node).some((key) => key !== 'type' && key !== 'children'))
-  ) {
-    const tableHtml = encodeHtmlTableNode(node, childrenHtml);
-    if (tableHtml !== undefined) return tableHtml;
-  }
-  if (codecs?.knownKeys.has('details')) {
-    if (node.type === 'details') return `<details>${childrenHtml}</details>`;
-    if (node.type === 'summary') {
-      const { level } = node;
-      return typeof level === 'number' &&
-        Number.isInteger(level) &&
-        level >= 1 &&
-        level <= 6
-        ? `<summary><h${level}>${childrenHtml}</h${level}></summary>`
-        : `<summary>${childrenHtml}</summary>`;
-    }
-  }
-  if (codecs?.knownKeys.has('columnGroup')) {
-    if (node.type === 'columnGroup') {
-      return `<div data-editor-html-column-group=""${formatEncodedAttrs(extraAttrs)}>${childrenHtml}</div>`;
-    }
-    if (node.type === 'column') {
-      const { width } = node;
-      const attr =
-        typeof width === 'number' &&
-        Number.isFinite(width) &&
-        width > 0 &&
-        width !== 1
-          ? ` data-editor-html-column-width="${width}"`
-          : '';
-      return `<div data-editor-html-column=""${attr}${formatEncodedAttrs(extraAttrs)}>${childrenHtml}</div>`;
-    }
-  }
-  const elCodec = codecs?.elementByType.get(node.type);
-  if (elCodec?.encode) {
-    const encoded = elCodec.encode({
-      content: HTML_CONTENT_SENTINEL,
-      contentRoot: (slot) => {
-        const slots = nodeRec.childRoots;
-        const root =
-          isRecord(slots) && Object.hasOwn(slots, slot)
-            ? slots[slot]
-            : undefined;
-        return typeof root === 'string'
-          ? new HtmlRootContent(renderRoot(root))
-          : null;
-      },
-      node: nodeRec,
-      pluginState: elCodec.pluginState,
-      preserve: NOOP_PRESERVE,
-    });
-    if (encoded) {
-      return applyHeadingAnchorAttrs(
-        node,
-        renderEncodedDescriptor(encoded, childrenHtml, extraAttrs),
-        referencedFragments
-      );
-    }
-  }
-  if (elCodec?.serialize) {
-    const serialized = elCodec.serialize(node);
-    if (typeof serialized === 'string') {
-      const withExtra =
-        Object.keys(extraAttrs).length > 0
-          ? injectAttrsIntoOpeningTag(serialized, extraAttrs)
-          : serialized;
-      return applyHeadingAnchorAttrs(node, withExtra, referencedFragments);
-    }
-  }
-
-  if (tag === 'div') {
-    warnings.push({
-      action: 'replaced',
-      code: 'html-unsupported-content',
-      impact: 'lossy',
-      kind: 'element',
-      message: `No HTML encoder for "${node.type}". Exported its children in a div.`,
-      model: { path },
-      owner: node.type,
-      phase: 'serialize',
-      severity: 'warning',
-    });
-  }
-  const fallback =
-    node.type === 'tableCell' && node.header === true
-      ? { ...node, type: 'tableHeader' }
-      : node;
-  const shell = renderHtmlNodeWithDataImages(
-    { ...fallback, children: [{ text: HTML_SLOT_MARKER }] },
-    path,
-    includeEditorAttrs
+  return html.replace(
+    /<([a-z][^>\s/]*(?:[^>"']|"[^"]*"|'[^']*')*)>/i,
+    (_, body: string) =>
+      body.endsWith('/')
+        ? `<${body.slice(0, -1)}${formatted}/>`
+        : `<${body}${formatted}>`
   );
-  const slotIdx = shell.indexOf(HTML_SLOT_MARKER);
-  const combined =
-    slotIdx !== -1
-      ? `${shell.slice(0, slotIdx)}${childrenHtml}${shell.slice(slotIdx + HTML_SLOT_MARKER.length)}`
-      : renderHtmlNodeWithDataImages(node, path, includeEditorAttrs);
-  const withExtra =
-    Object.keys(extraAttrs).length > 0
-      ? injectAttrsIntoOpeningTag(combined, extraAttrs)
-      : combined;
-  if (
-    node.type === 'image' &&
-    codecs?.knownKeys.has('image') &&
-    withExtra.startsWith('<img ')
-  ) {
-    return `<figure class="editor-image">${withExtra}<figcaption></figcaption></figure>`;
-  }
-  return applyHeadingAnchorAttrs(node, withExtra, referencedFragments);
 }
 
 type SerializeNodesOptions = Pick<
@@ -1435,6 +596,7 @@ function serializeHtmlContent(
 ): string {
   const includeEditorAttrs = options?.includeEditorAttrs === true;
   const codecs = resolvePluginHtmlCodecs(options);
+  const known = codecs?.knownKeys;
   const doc = Array.isArray(source)
     ? { children: source as readonly Descendant[] }
     : (source as DocumentValue);
@@ -1444,6 +606,7 @@ function serializeHtmlContent(
   const { roots } = projected;
   const active = new Set<string>();
   const visited = new Set<string>();
+
   const renderRoot = (root: string): string => {
     if (
       active.has(root) ||
@@ -1453,27 +616,301 @@ function serializeHtmlContent(
     }
     active.add(root);
     visited.add(root);
-    const children = readDocumentRootChildren(projected, root);
+    const rawChildren =
+      root !== 'main' && roots && Object.hasOwn(roots, root) && roots[root]
+        ? roots[root]
+        : projected.children;
     const nodes = includeEditorAttrs
-      ? children
-      : stripEditorMetadataFromNodes(children);
+      ? rawChildren
+      : stripEditorMetadataFromNodes(rawChildren);
     const referencedFragments = collectReferencedHeadingFragments(nodes);
-    const html = nodes
-      .map((node, i) =>
-        serializeNodeWithCodecs(
+
+    const serializeNode = (
+      node: Descendant,
+      path: readonly number[],
+      preformatted = false,
+      listPosition = 1
+    ): string => {
+      if (!isElementNode(node)) {
+        const html = renderBasicNodeToHtml(node, path, includeEditorAttrs);
+        let leafHtml = preformatted
+          ? html
+          : html.replaceAll(/\r\n?|\n/g, '<br>');
+        const leafRec = node as Record<string, unknown>;
+        for (const mc of codecs?.markList ?? []) {
+          const value = leafRec[mc.propKey];
+          if (value === undefined || value === false || !mc.encode) continue;
+          try {
+            const encoded = mc.encode({
+              node: leafRec,
+              pluginState: mc.pluginState,
+              preserve: NOOP_PRESERVE,
+              value,
+            });
+            if (encoded) {
+              leafHtml =
+                renderEncodedDescriptor(encoded, leafHtml, {
+                  keepCodecAttrs: true,
+                }) ?? '';
+            }
+          } catch {
+            // Ignore failing mark encoder
+          }
+        }
+        const styles: string[] = [];
+        for (const [key, css] of STYLE_MARK_CSS) {
+          const value = node[key];
+          if (
+            !leafHtml.includes(`${css}:`) &&
+            known?.has(key) &&
+            typeof value === 'string' &&
+            !isUnsafeCssValue(value)
+          ) {
+            styles.push(`${css}: ${value}`);
+          }
+        }
+        if (styles.length) {
+          const open = `<span style="${escapeHtmlAttr(styles.join('; '))}">`;
+          leafHtml =
+            leafHtml.startsWith('<code>') && leafHtml.endsWith('</code>')
+              ? `<code>${open}${leafHtml.slice(6, -7)}</span></code>`
+              : `${open}${leafHtml}</span>`;
+        }
+        return leafHtml;
+      }
+
+      const nodeRec = node as Record<string, unknown>;
+      const extraAttrs: Record<string, boolean | string | undefined> = {};
+      const blockStyle: string[] = [];
+
+      if (known?.has('lineHeight')) {
+        if (typeof node.lineHeight === 'number') {
+          blockStyle.push(`line-height: ${node.lineHeight}`);
+        }
+        for (const [key, side, suffix] of [
+          ['spaceBefore', 'top', 'before'],
+          ['spaceAfter', 'bottom', 'after'],
+        ] as const) {
+          if (typeof node[key] !== 'number') continue;
+          blockStyle.push(`margin-${side}: ${node[key]}px`);
+          extraAttrs[`data-editor-html-space-${suffix}`] = String(node[key]);
+        }
+      }
+      if (
+        known?.has('textAlign') &&
+        typeof node.textAlign === 'string' &&
+        !isUnsafeCssValue(node.textAlign)
+      ) {
+        blockStyle.push(`text-align: ${node.textAlign}`);
+      }
+      if (known?.has('pageFlow') && typeof node.keepWithNext === 'boolean') {
+        extraAttrs['data-editor-keep-with-next'] = String(node.keepWithNext);
+        if (node.keepWithNext) blockStyle.push('break-after: avoid');
+      }
+      if (known?.has('bookmark') && typeof node.bookmark === 'string') {
+        extraAttrs['data-bookmark'] = node.bookmark;
+      }
+      if (known) {
+        const { between, declarations, stroke } = encodeParagraphStyle(
           node,
-          [i],
-          includeEditorAttrs,
-          codecs,
-          referencedFragments,
-          warnings,
-          renderRoot
-        )
-      )
-      .join('');
+          known
+        );
+        blockStyle.push(...declarations);
+        if (between) {
+          extraAttrs['data-editor-html-paragraph-border-between'] = 'true';
+          extraAttrs['data-editor-html-paragraph-border-stroke'] = stroke;
+        }
+      }
+      if (blockStyle.length) extraAttrs.style = blockStyle.join('; ');
+
+      for (const pc of codecs?.propertyList ?? []) {
+        const value = nodeRec[pc.propKey];
+        if (value === undefined || !pc.encode) continue;
+        try {
+          const encoded = pc.encode({
+            node: nodeRec,
+            pluginState: pc.pluginState,
+            preserve: NOOP_PRESERVE,
+            value,
+          });
+          for (const [k, v] of Object.entries(encoded?.attributes ?? {})) {
+            if (k.toLowerCase() === 'style') {
+              const safe = typeof v === 'string' && sanitizeStyleString(v);
+              if (safe) {
+                extraAttrs.style = extraAttrs.style
+                  ? `${extraAttrs.style}; ${safe}`
+                  : safe;
+              }
+            } else if (v !== undefined) {
+              extraAttrs[k] = v;
+            }
+          }
+        } catch {
+          // Ignore failing property encoder
+        }
+      }
+
+      const { tag } = defaultElementSpec(node);
+      let listIndex = 0;
+      let previousList: unknown;
+      const childrenHtml = node.children
+        .map((child, idx) => {
+          const currentList = isElementNode(child) ? child.listId : undefined;
+          listIndex =
+            currentList && currentList === previousList ? listIndex + 1 : 1;
+          previousList = currentList;
+          const display =
+            node.type === 'reference'
+              ? (node.alias ?? node.label ?? node.ref)
+              : undefined;
+          return serializeNode(
+            typeof display === 'string' && isTextNode(child)
+              ? { ...child, text: display }
+              : child,
+            [...path, idx],
+            preformatted || tag === 'pre',
+            listIndex
+          );
+        })
+        .join('');
+
+      if (
+        known?.has('list') &&
+        node.type === 'paragraph' &&
+        (node.listType === 'bulleted' || node.listType === 'numbered') &&
+        typeof node.listId === 'string'
+      ) {
+        const indent =
+          typeof node.indent === 'number' && Number.isFinite(node.indent)
+            ? node.indent
+            : 1;
+        const attrs = formatEncodedAttrs({
+          'data-editor-html-indent': String(indent),
+          'data-editor-html-list-id': node.listId,
+          'data-editor-html-list-type': node.listType,
+        });
+        const li = `<li${attrs} style="margin-left: ${indent * 24}px">${childrenHtml}</li>`;
+        return node.listType === 'numbered'
+          ? `<ol start="${listPosition}">${li}</ol>`
+          : `<ul>${li}</ul>`;
+      }
+      if (
+        known?.has('tableCell') &&
+        !includeEditorAttrs &&
+        (codecs?.useTableSchema ||
+          node.type !== 'table' ||
+          Object.keys(node).some((key) => key !== 'type' && key !== 'children'))
+      ) {
+        const tableHtml = encodeHtmlTableNode(node, childrenHtml);
+        if (tableHtml !== undefined) return tableHtml;
+      }
+      if (known?.has('details')) {
+        if (node.type === 'details') {
+          return `<details>${childrenHtml}</details>`;
+        }
+        if (node.type === 'summary') {
+          const { level } = node;
+          return typeof level === 'number' &&
+            Number.isInteger(level) &&
+            level >= 1 &&
+            level <= 6
+            ? `<summary><h${level}>${childrenHtml}</h${level}></summary>`
+            : `<summary>${childrenHtml}</summary>`;
+        }
+      }
+      if (
+        known?.has('columnGroup') &&
+        (node.type === 'columnGroup' || node.type === 'column')
+      ) {
+        const { width } = node;
+        const colAttr =
+          node.type === 'columnGroup'
+            ? ' data-editor-html-column-group=""'
+            : ` data-editor-html-column=""${typeof width === 'number' && Number.isFinite(width) && width > 0 && width !== 1 ? ` data-editor-html-column-width="${width}"` : ''}`;
+        return `<div${colAttr}${formatEncodedAttrs(extraAttrs)}>${childrenHtml}</div>`;
+      }
+
+      const finish = (html: string) =>
+        applyHeadingAnchorAttrs(node, html, referencedFragments);
+      const withExtra = (html: string) =>
+        Object.keys(extraAttrs).length
+          ? injectAttrsIntoOpeningTag(html, extraAttrs)
+          : html;
+      const elCodec = codecs?.elementByType.get(node.type);
+      if (elCodec?.encode) {
+        const encoded = elCodec.encode({
+          content: HTML_CONTENT_SENTINEL,
+          contentRoot: (slot) => {
+            const slots = asRec(nodeRec.childRoots);
+            const target =
+              slots && Object.hasOwn(slots, slot) ? slots[slot] : undefined;
+            return typeof target === 'string'
+              ? new HtmlRootContent(renderRoot(target))
+              : null;
+          },
+          node: nodeRec,
+          pluginState: elCodec.pluginState,
+          preserve: NOOP_PRESERVE,
+        });
+        if (encoded) {
+          return finish(
+            renderEncodedDescriptor(encoded, childrenHtml, {
+              extraAttrs,
+              keepCodecAttrs: true,
+            }) ?? ''
+          );
+        }
+      }
+      if (elCodec?.serialize) {
+        const serialized = elCodec.serialize(node);
+        if (typeof serialized === 'string') {
+          return finish(withExtra(serialized));
+        }
+      }
+
+      if (tag === 'div') {
+        warnings.push({
+          action: 'replaced',
+          code: 'html-unsupported-content',
+          impact: 'lossy',
+          kind: 'element',
+          message: `No HTML encoder for "${node.type}". Exported its children in a div.`,
+          model: { path },
+          owner: node.type,
+          phase: 'serialize',
+          severity: 'warning',
+        });
+      }
+      const fallback =
+        node.type === 'tableCell' && node.header === true
+          ? { ...node, type: 'tableHeader' }
+          : node;
+      const shell = renderBasicNodeToHtml(
+        { ...fallback, children: [leaf(HTML_SLOT_MARKER)] },
+        path,
+        includeEditorAttrs
+      );
+      const slotIdx = shell.indexOf(HTML_SLOT_MARKER);
+      const combined = withExtra(
+        slotIdx !== -1
+          ? `${shell.slice(0, slotIdx)}${childrenHtml}${shell.slice(slotIdx + HTML_SLOT_MARKER.length)}`
+          : renderBasicNodeToHtml(node, path, includeEditorAttrs)
+      );
+      if (
+        node.type === 'image' &&
+        known?.has('image') &&
+        combined.startsWith('<img ')
+      ) {
+        return `<figure class="editor-image">${combined}<figcaption></figcaption></figure>`;
+      }
+      return finish(combined);
+    };
+
+    const html = nodes.map((node, i) => serializeNode(node, [i])).join('');
     active.delete(root);
     return html;
   };
+
   const out = renderRoot(options?.root ?? 'main');
   if (roots && !options?.root) {
     for (const root of Object.keys(roots)) {
@@ -1491,22 +928,6 @@ function serializeHtmlContent(
   return includeEditorAttrs ? out : stripEditorAttrsFromHtml(out);
 }
 
-function resolveHtmlLimit(
-  options: HtmlParseOptions | undefined,
-  key: keyof HtmlParseLimits
-):
-  | { readonly invalid: true }
-  | { readonly invalid: false; readonly value?: number } {
-  const nested = options?.limits?.[key];
-  const direct = (options as Partial<HtmlParseLimits> | undefined)?.[key];
-  const raw = nested !== undefined ? nested : direct;
-  if (raw === undefined) return { invalid: false, value: undefined };
-  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
-    return { invalid: true };
-  }
-  return { invalid: false, value: Math.floor(raw) };
-}
-
 function measureHtmlTreeStats(
   nodes: readonly Descendant[],
   depth = 1
@@ -1516,7 +937,7 @@ function measureHtmlTreeStats(
   for (const node of nodes) {
     nodeCount += 1;
     if (depth > maxDepth) maxDepth = depth;
-    if (isElementNode(node) && node.children.length > 0) {
+    if (isElementNode(node) && node.children.length) {
       const { maxDepth: childDepth, nodeCount: childCount } =
         measureHtmlTreeStats(node.children, depth + 1);
       nodeCount += childCount;
@@ -1526,128 +947,54 @@ function measureHtmlTreeStats(
   return { maxDepth, nodeCount };
 }
 
-const P_AUTO_CLOSE_TAGS: ReadonlySet<string> = new Set([
-  'address',
-  'article',
-  'aside',
-  'blockquote',
-  'details',
-  'div',
-  'dl',
-  'fieldset',
-  'figcaption',
-  'figure',
-  'footer',
-  'form',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'header',
-  'hgroup',
-  'hr',
-  'main',
-  'menu',
-  'nav',
-  'ol',
-  'p',
-  'pre',
-  'section',
-  'table',
-  'ul',
-]);
+const AUTO_CLOSE_RULES: Readonly<
+  Record<string, readonly [readonly string[], readonly string[]]>
+> = {
+  li: [['li'], ['ul', 'ol', 'menu']],
+  td: [
+    ['td', 'th'],
+    ['tr', 'table'],
+  ],
+  th: [
+    ['td', 'th'],
+    ['tr', 'table'],
+  ],
+  tr: [['tr'], ['table', 'tbody', 'thead', 'tfoot']],
+};
 
-function popOpenTag(openStack: string[], tagCounts: Map<string, number>): void {
-  const popped = openStack.pop();
-  if (popped === undefined) return;
-  const next = (tagCounts.get(popped) ?? 1) - 1;
-  if (next <= 0) tagCounts.delete(popped);
-  else tagCounts.set(popped, next);
-}
-
-function popImpliedOpenTag(
-  openStack: string[],
-  tagCounts: Map<string, number>,
-  match: (t: string) => boolean,
-  stop: (t: string) => boolean
-): void {
+function autoCloseImpliedTag(openStack: string[], tag: string): void {
+  const rule = P_AUTO_CLOSE_TAGS.has(tag)
+    ? ([['p'], ['table', 'td', 'th', 'caption']] as const)
+    : AUTO_CLOSE_RULES[tag];
+  if (!rule) return;
   for (let k = openStack.length - 1; k >= 0; k -= 1) {
     const cur = openStack[k];
-    if (match(cur)) {
-      while (openStack.length > k) popOpenTag(openStack, tagCounts);
+    if (rule[0].includes(cur)) {
+      openStack.length = k;
       return;
     }
-    if (stop(cur)) return;
-  }
-}
-
-function autoCloseImpliedTag(
-  openStack: string[],
-  tagCounts: Map<string, number>,
-  tag: string
-): void {
-  if (P_AUTO_CLOSE_TAGS.has(tag)) {
-    if ((tagCounts.get('p') ?? 0) === 0) return;
-    popImpliedOpenTag(
-      openStack,
-      tagCounts,
-      (t) => t === 'p',
-      (t) => t === 'table' || t === 'td' || t === 'th' || t === 'caption'
-    );
-  } else if (tag === 'li') {
-    if ((tagCounts.get('li') ?? 0) === 0) return;
-    popImpliedOpenTag(
-      openStack,
-      tagCounts,
-      (t) => t === 'li',
-      (t) => t === 'ul' || t === 'ol' || t === 'menu'
-    );
-  } else if (tag === 'td' || tag === 'th') {
-    if ((tagCounts.get('td') ?? 0) === 0 && (tagCounts.get('th') ?? 0) === 0) {
-      return;
-    }
-    popImpliedOpenTag(
-      openStack,
-      tagCounts,
-      (t) => t === 'td' || t === 'th',
-      (t) => t === 'tr' || t === 'table'
-    );
-  } else if (tag === 'tr') {
-    if ((tagCounts.get('tr') ?? 0) === 0) return;
-    popImpliedOpenTag(
-      openStack,
-      tagCounts,
-      (t) => t === 'tr',
-      (t) => t === 'table' || t === 'tbody' || t === 'thead' || t === 'tfoot'
-    );
+    if (rule[1].includes(cur)) return;
   }
 }
 
 type HtmlImportIssue = {
+  kind: 'attribute' | 'element' | 'style' | 'unsupported' | 'url';
   tag: string;
-  kind: 'attribute' | 'style' | 'url' | 'element' | 'unsupported';
 };
 
 function inspectHtmlSecurityAndDepth(
   source: string,
   codecs: ResolvedHtmlCodecs | null = null
-): {
-  readonly useBuiltinStructure: boolean;
-  readonly issues: ReadonlyMap<string, HtmlImportIssue>;
-  readonly maxTagDepth: number;
-} {
+) {
   let hasStructure = false;
   let needsCodec =
     codecs?.elementList.some((codec) => codec.prepareDocument) ?? false;
   const issues = new Map<string, HtmlImportIssue>();
   const report = (tag: string, kind: HtmlImportIssue['kind']) => {
-    issues.set(`${tag}:${kind}`, { tag, kind });
+    issues.set(`${tag}:${kind}`, { kind, tag });
   };
   let maxTagDepth = 0;
   const openStack: string[] = [];
-  const tagCounts = new Map<string, number>();
   const voidCodecs =
     codecs?.elementList.filter((c) => c.isVoid && !c.hasContentRoots) ?? [];
   let skipVoidTag: string | null = null;
@@ -1655,10 +1002,7 @@ function inspectHtmlSecurityAndDepth(
 
   scanHtmlTokens(source, {
     onSkipRawTag: (tag, _rawAttrs, isClose) => {
-      if (skipVoidDepth > 0) return;
-      if (!isClose) {
-        report(tag, 'element');
-      }
+      if (skipVoidDepth === 0 && !isClose) report(tag, 'element');
     },
     onTag: (tag, rawAttrs, isClose) => {
       if (skipVoidDepth > 0) {
@@ -1673,77 +1017,64 @@ function inspectHtmlSecurityAndDepth(
         return;
       }
       if (isClose) {
-        if ((tagCounts.get(tag) ?? 0) === 0) return;
         const idx = openStack.lastIndexOf(tag);
-        if (idx !== -1) {
-          while (openStack.length > idx) popOpenTag(openStack, tagCounts);
-        }
+        if (idx !== -1) openStack.length = idx;
         return;
       }
 
       let parsedAttrs: Readonly<Record<string, string>> | undefined;
+      const getAttrs = () =>
+        (parsedAttrs ??= rawAttrs.length ? parseHtmlAttrs(rawAttrs) : {});
+
       if (codecs && !needsCodec) {
-        if (tag === 'details' && codecs.knownKeys.has('details')) {
-          needsCodec = true;
-        }
         if (/^(?:ol|ul|li|table|thead|tbody|tfoot|tr|th|td|pre)$/.test(tag)) {
           hasStructure = true;
         }
-        const attrs = rawAttrs.length ? parseHtmlAttrs(rawAttrs) : {};
-        parsedAttrs = attrs;
-        needsCodec ||=
+        const attrs = getAttrs();
+        needsCodec =
+          (tag === 'details' && codecs.knownKeys.has('details')) ||
           (tag === 'table' && codecs.useTableSchema) ||
           (tag === 'pre' && codecs.knownKeys.has('codeBlock')) ||
-          codecs.elementList.some((codec) =>
-            matchesHtmlRules(codec.match, tag, attrs)
+          codecs.elementList.some((c) =>
+            matchesHtmlRules(c.match, tag, attrs)
           ) ||
-          codecs.propertyList.some((codec) =>
-            matchesHtmlRules(codec.match, tag, attrs)
+          codecs.propertyList.some((c) =>
+            matchesHtmlRules(c.match, tag, attrs)
           );
       }
-      if (voidCodecs.length > 0 && rawAttrs.length > 0) {
-        const attrs = parsedAttrs ?? parseHtmlAttrs(rawAttrs);
-        if (voidCodecs.some((c) => matchesHtmlRules(c.match, tag, attrs))) {
-          if (!VOID_HTML_TAGS.has(tag)) {
-            skipVoidTag = tag;
-            skipVoidDepth = 1;
-          }
-          const leafDepth = openStack.length + 1;
-          if (leafDepth > maxTagDepth) maxTagDepth = leafDepth;
-          return;
+      if (
+        voidCodecs.length &&
+        rawAttrs.length &&
+        voidCodecs.some((c) => matchesHtmlRules(c.match, tag, getAttrs()))
+      ) {
+        if (!VOID_HTML_TAGS.has(tag)) {
+          skipVoidTag = tag;
+          skipVoidDepth = 1;
         }
+        maxTagDepth = Math.max(maxTagDepth, openStack.length + 1);
+        return;
       }
 
-      if (UNSAFE_HTML_TAGS.has(tag)) {
-        report(tag, 'element');
-      }
-
+      if (UNSAFE_HTML_TAGS.has(tag)) report(tag, 'element');
       if (
         tag === 'canvas' &&
-        !codecs?.elementList.some((codec) =>
-          matchesHtmlRules(
-            codec.match,
-            tag,
-            parsedAttrs ?? parseHtmlAttrs(rawAttrs)
-          )
+        !codecs?.elementList.some((c) =>
+          matchesHtmlRules(c.match, tag, getAttrs())
         )
       ) {
         report(tag, 'unsupported');
       }
-      if (rawAttrs.length > 0 && !UNSAFE_HTML_TAGS.has(tag)) {
+      if (rawAttrs.length && !UNSAFE_HTML_TAGS.has(tag)) {
         forEachHtmlAttr(rawAttrs, (attrName, attrVal) => {
           if (attrName.startsWith('on') || UNSAFE_EXACT_ATTRS.has(attrName)) {
             report(tag, 'attribute');
           } else if (
-            attrName === 'srcset' &&
-            attrVal.trim() &&
-            sanitizeSrcset(attrVal) === null
-          ) {
-            report(tag, 'url');
-          } else if (
-            URL_ATTRS.has(attrName) &&
-            attrVal.trim() &&
-            sanitizeUrl(attrVal) === null
+            (attrName === 'srcset' &&
+              attrVal.trim() &&
+              sanitizeSrcset(attrVal) === null) ||
+            (URL_ATTRS.has(attrName) &&
+              attrVal.trim() &&
+              sanitizeUrl(attrVal) === null)
           ) {
             report(tag, 'url');
           } else if (attrName === 'style' && isUnsafeStyleAttr(attrVal)) {
@@ -1753,14 +1084,12 @@ function inspectHtmlSecurityAndDepth(
         });
       }
 
-      autoCloseImpliedTag(openStack, tagCounts, tag);
+      autoCloseImpliedTag(openStack, tag);
       if (!VOID_HTML_TAGS.has(tag)) {
         openStack.push(tag);
-        tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
-        if (openStack.length > maxTagDepth) maxTagDepth = openStack.length;
+        maxTagDepth = Math.max(maxTagDepth, openStack.length);
       } else {
-        const leafDepth = openStack.length + 1;
-        if (leafDepth > maxTagDepth) maxTagDepth = leafDepth;
+        maxTagDepth = Math.max(maxTagDepth, openStack.length + 1);
       }
     },
     onText: () => {},
@@ -1769,36 +1098,14 @@ function inspectHtmlSecurityAndDepth(
   });
 
   return {
-    useBuiltinStructure: hasStructure && !needsCodec,
     issues,
     maxTagDepth,
+    useBuiltinStructure: hasStructure && !needsCodec,
   };
 }
 
-type HtmlAstNode =
-  | {
-      readonly attrs: Record<string, string>;
-      readonly children: HtmlAstNode[];
-      readonly kind: 'element';
-      readonly tag: string;
-    }
-  | { readonly kind: 'text'; readonly text: string };
-
-const HTML_MARK_TAG_MAP: Readonly<Record<string, string>> = {
-  b: 'bold',
-  code: 'code',
-  del: 'strikethrough',
-  em: 'italic',
-  i: 'italic',
-  kbd: 'kbd',
-  mark: 'highlight',
-  s: 'strikethrough',
-  strike: 'strikethrough',
-  strong: 'bold',
-  sub: 'subscript',
-  sup: 'superscript',
-  u: 'underline',
-};
+const isAstEl = (node: HtmlAstNode | undefined): node is HtmlAstElement =>
+  node?.kind === 'element';
 
 function parseHtmlToAstWithCodecs(
   source: string,
@@ -1812,7 +1119,6 @@ function parseHtmlToAstWithCodecs(
 
   scanHtmlTokens(source, {
     onSkipRawTag: (tag, rawAttrs, isClose) => {
-      // Only expose the source to the embed codec. The scanner discards all raw contents.
       if (!allowEmbed || tag !== 'iframe' || isClose) return;
       const raw = parseHtmlAttrs(rawAttrs).src;
       const src = raw && sanitizeUrl(raw);
@@ -1833,27 +1139,20 @@ function parseHtmlToAstWithCodecs(
         }
         return;
       }
-      const attrs = rawAttrs.length > 0 ? parseHtmlAttrs(rawAttrs) : {};
-      const elNode: HtmlAstNode & { kind: 'element' } = {
-        attrs,
+      const elNode: HtmlAstElement = {
+        attrs: rawAttrs.length ? parseHtmlAttrs(rawAttrs) : {},
         children: [],
         kind: 'element',
         tag,
       };
-      const top = stack.at(-1);
-      if (top) {
-        top.children.push(elNode);
-      }
+      stack.at(-1)?.children.push(elNode);
       if (!VOID_HTML_TAGS.has(tag)) {
         stack.push({ children: elNode.children, tag });
       }
     },
     onText: (rawText) => {
-      const decoded = decodeHtmlEntities(rawText);
-      const top = stack.at(-1);
-      if (decoded.length > 0 && top) {
-        top.children.push({ kind: 'text', text: decoded });
-      }
+      const text = decodeHtmlEntities(rawText);
+      if (text) stack.at(-1)?.children.push({ kind: 'text', text });
     },
     skipRawTags: RAW_SKIP_HTML_TAGS,
     voidTags: VOID_HTML_TAGS,
@@ -1862,304 +1161,10 @@ function parseHtmlToAstWithCodecs(
   return rootChildren;
 }
 
-function matchesSimpleAttrSelector(
-  el: HtmlAstNode & { kind: 'element' },
-  part: string
-): boolean {
-  const trimmed = part.trim();
-  if (trimmed.startsWith('#')) {
-    return el.attrs.id === trimmed.slice(1);
-  }
-  const match = /^([a-z0-9_-]*)?\[([^=\]]+)(?:=["']?([^"'\]]*)["']?)?\]$/i.exec(
-    trimmed
-  );
-  if (!match) return el.tag.toLowerCase() === trimmed.toLowerCase();
-  const [, tagPart, attrName, attrVal] = match;
-  if (tagPart && el.tag.toLowerCase() !== tagPart.toLowerCase()) return false;
-  const lowerAttr = attrName.toLowerCase();
-  if (!Object.hasOwn(el.attrs, lowerAttr)) return false;
-  return attrVal === undefined || el.attrs[lowerAttr] === attrVal;
-}
-
-function runAstPrepareDocument(
-  rootChildren: HtmlAstNode[],
-  prepareFns: ReadonlyArray<
-    (ctx: { readonly document: HtmlPrepareDocumentLike }) => void
-  >
-): void {
-  if (prepareFns.length === 0) return;
-
-  const astByWrapper = new WeakMap<object, HtmlAstNode>();
-  const wrapperByAst = new WeakMap<HtmlAstNode, HtmlPrepareNodeLike>();
-
-  const unwrapAstNode = (
-    input: HtmlAstNode | HtmlPrepareNodeLike
-  ): HtmlAstNode | null => {
-    if (!input || typeof input !== 'object') return null;
-    const mapped = astByWrapper.get(input);
-    if (mapped) return mapped;
-    if (
-      'kind' in input &&
-      (input.kind === 'element' || input.kind === 'text')
-    ) {
-      return input;
-    }
-    return null;
-  };
-
-  const findParentList = (
-    target: HtmlAstNode,
-    list: HtmlAstNode[]
-  ): HtmlAstNode[] | null => {
-    if (list.includes(target)) return list;
-    for (const item of list) {
-      if (item.kind === 'element') {
-        const found = findParentList(target, item.children);
-        if (found) return found;
-      }
-    }
-    return null;
-  };
-
-  const detachFromTree = (node: HtmlAstNode): void => {
-    const prevList = findParentList(node, rootChildren);
-    if (!prevList) return;
-    const prevIdx = prevList.indexOf(node);
-    if (prevIdx !== -1) prevList.splice(prevIdx, 1);
-  };
-
-  const matchesSelectorChain = (
-    el: HtmlAstNode & { kind: 'element' },
-    ancestors: ReadonlyArray<HtmlAstNode & { kind: 'element' }>,
-    selector: string
-  ): boolean => {
-    for (const rawBranch of selector.split(',')) {
-      const parts = rawBranch.trim().split(/\s+/).filter(Boolean);
-      if (parts.length === 0) continue;
-      const lastPart = parts.at(-1);
-      if (!lastPart || !matchesSimpleAttrSelector(el, lastPart)) continue;
-      let partIdx = parts.length - 2;
-      for (
-        let ancIdx = ancestors.length - 1;
-        ancIdx >= 0 && partIdx >= 0;
-        ancIdx -= 1
-      ) {
-        if (matchesSimpleAttrSelector(ancestors[ancIdx], parts[partIdx])) {
-          partIdx -= 1;
-        }
-      }
-      if (partIdx < 0) return true;
-    }
-    return false;
-  };
-
-  const queryNodes = (
-    scope: readonly HtmlAstNode[],
-    selector: string,
-    firstOnly: boolean
-  ): HtmlPrepareElementLike[] => {
-    const matches: HtmlPrepareElementLike[] = [];
-    const visit = (
-      nodes: readonly HtmlAstNode[],
-      ancestors: ReadonlyArray<HtmlAstNode & { kind: 'element' }>
-    ): void => {
-      for (const node of nodes) {
-        if (firstOnly && matches.length > 0) return;
-        if (node.kind !== 'element') continue;
-        if (matchesSelectorChain(node, ancestors, selector)) {
-          matches.push(wrapElement(node));
-          if (firstOnly) return;
-        }
-        visit(node.children, [...ancestors, node]);
-      }
-    };
-    visit(scope, []);
-    return matches;
-  };
-
-  const wrapNode = (node: HtmlAstNode): HtmlPrepareNodeLike => {
-    if (node.kind === 'element') return wrapElement(node);
-    const existing = wrapperByAst.get(node);
-    if (existing) return existing;
-    const textWrapper: HtmlPrepareNodeLike = {
-      get nextSibling() {
-        const parentList = findParentList(node, rootChildren);
-        if (!parentList) return null;
-        const idx = parentList.indexOf(node);
-        return idx !== -1 && idx + 1 < parentList.length
-          ? wrapNode(parentList[idx + 1])
-          : null;
-      },
-      nodeType: 3,
-      get previousSibling() {
-        const parentList = findParentList(node, rootChildren);
-        if (!parentList) return null;
-        const idx = parentList.indexOf(node);
-        return idx > 0 ? wrapNode(parentList[idx - 1]) : null;
-      },
-      remove: () => detachFromTree(node),
-      get textContent() {
-        return node.text;
-      },
-      set textContent(val: string) {
-        (node as { text: string }).text = String(val);
-      },
-    };
-    astByWrapper.set(textWrapper, node);
-    wrapperByAst.set(node, textWrapper);
-    return textWrapper;
-  };
-
-  const wrapElement = (
-    el: HtmlAstNode & { kind: 'element' }
-  ): HtmlPrepareElementLike => {
-    const existing = wrapperByAst.get(el);
-    if (existing) return existing as HtmlPrepareElementLike;
-    const mutableAttrs = el.attrs;
-    const elWrapper: HtmlPrepareElementLike = {
-      append: (...nodes) => {
-        for (const raw of nodes) {
-          const inserted = unwrapAstNode(raw);
-          if (!inserted) continue;
-          detachFromTree(inserted);
-          el.children.push(inserted);
-        }
-      },
-      before: (...nodes) => {
-        const parentList = findParentList(el, rootChildren);
-        if (!parentList) return;
-        for (const raw of nodes) {
-          const inserted = unwrapAstNode(raw);
-          if (!inserted) continue;
-          detachFromTree(inserted);
-          const idx = parentList.indexOf(el);
-          if (idx !== -1) parentList.splice(idx, 0, inserted);
-        }
-      },
-      get childNodes() {
-        return el.children.map(wrapNode);
-      },
-      get children() {
-        return el.children
-          .filter(
-            (c): c is HtmlAstNode & { kind: 'element' } => c.kind === 'element'
-          )
-          .map(wrapElement);
-      },
-      get firstChild() {
-        return el.children[0] ? wrapNode(el.children[0]) : null;
-      },
-      getAttribute: (name: string) => {
-        const lower = name.toLowerCase();
-        return Object.hasOwn(mutableAttrs, lower) ? mutableAttrs[lower] : null;
-      },
-      hasAttribute: (name: string) =>
-        Object.hasOwn(mutableAttrs, name.toLowerCase()),
-      get id() {
-        return mutableAttrs.id ?? '';
-      },
-      set id(val: string) {
-        mutableAttrs.id = String(val);
-      },
-      matches: (selector: string) => matchesSelectorChain(el, [], selector),
-      get nextSibling() {
-        const parentList = findParentList(el, rootChildren);
-        if (!parentList) return null;
-        const idx = parentList.indexOf(el);
-        return idx !== -1 && idx + 1 < parentList.length
-          ? wrapNode(parentList[idx + 1])
-          : null;
-      },
-      nodeType: 1,
-      get previousSibling() {
-        const parentList = findParentList(el, rootChildren);
-        if (!parentList) return null;
-        const idx = parentList.indexOf(el);
-        return idx > 0 ? wrapNode(parentList[idx - 1]) : null;
-      },
-      querySelector: (selector: string) =>
-        queryNodes(el.children, selector, true)[0] ?? null,
-      querySelectorAll: (selector: string) =>
-        queryNodes(el.children, selector, false),
-      remove: () => detachFromTree(el),
-      removeAttribute: (name: string) => {
-        delete mutableAttrs[name.toLowerCase()];
-      },
-      replaceWith: (...nodes) => {
-        const parentList = findParentList(el, rootChildren);
-        if (!parentList) return;
-        const unwrapped: HtmlAstNode[] = [];
-        for (const raw of nodes) {
-          const inserted = unwrapAstNode(raw);
-          if (inserted && inserted !== el) {
-            detachFromTree(inserted);
-            unwrapped.push(inserted);
-          }
-        }
-        const idx = parentList.indexOf(el);
-        if (idx !== -1) parentList.splice(idx, 1, ...unwrapped);
-      },
-      setAttribute: (name: string, value: string) => {
-        mutableAttrs[name.toLowerCase()] = String(value);
-      },
-      get tagName() {
-        return el.tag.toUpperCase();
-      },
-      get textContent() {
-        return astTextContent(el.children);
-      },
-      set textContent(val: string) {
-        el.children.length = 0;
-        if (val.length > 0) {
-          el.children.push({ kind: 'text', text: String(val) });
-        }
-      },
-    };
-    astByWrapper.set(elWrapper, el);
-    wrapperByAst.set(el, elWrapper);
-    return elWrapper;
-  };
-
-  const documentLike: HtmlPrepareDocumentLike = {
-    createElement: (tag: string) =>
-      wrapElement({
-        attrs: {},
-        children: [],
-        kind: 'element',
-        tag: tag.toLowerCase(),
-      }),
-    getElementById: (id: string) =>
-      queryNodes(rootChildren, `#${id}`, true)[0] ?? null,
-    querySelector: (selector: string) =>
-      queryNodes(rootChildren, selector, true)[0] ?? null,
-    querySelectorAll: (selector: string) =>
-      queryNodes(rootChildren, selector, false),
-  };
-
-  const seenPrepareSources = new Set<string>();
-  const seenPrepareFns = new Set<unknown>();
-  for (const fn of prepareFns) {
-    if (seenPrepareFns.has(fn)) continue;
-    seenPrepareFns.add(fn);
-    const sourceKey = String(fn);
-    if (seenPrepareSources.has(sourceKey)) continue;
-    seenPrepareSources.add(sourceKey);
-    try {
-      fn({ document: documentLike });
-    } catch {
-      // Ignore prepareDocument errors on unsupported DOM methods
-    }
-  }
-}
-
-function astTextContent(nodes: readonly HtmlAstNode[]): string {
-  let out = '';
-  for (const n of nodes) {
-    if (n.kind === 'text') out += n.text;
-    else out += astTextContent(n.children);
-  }
-  return out;
-}
+const astTextContent = (nodes: readonly HtmlAstNode[]): string =>
+  nodes
+    .map((n) => (n.kind === 'text' ? n.text : astTextContent(n.children)))
+    .join('');
 
 function htmlStyleProperties(raw?: string): Record<string, string> {
   const style: Record<string, string> = Object.create(null);
@@ -2173,57 +1178,38 @@ function htmlStyleProperties(raw?: string): Record<string, string> {
   return style;
 }
 
-function makeHtmlElementLike(
-  el: HtmlAstNode & { kind: 'element' }
-): HtmlElementLike {
+function makeHtmlElementLike(el: HtmlAstElement): HtmlElementLike {
   return {
-    get children() {
-      return el.children.flatMap((child) =>
-        child.kind === 'element' ? [makeHtmlElementLike(child)] : []
-      );
-    },
     attributes: el.attrs,
-    style: htmlStyleProperties(el.attrs.style),
-    getAttribute: (name: string) => {
-      const key = name.toLowerCase();
-      return Object.hasOwn(el.attrs, key) ? el.attrs[key] : null;
+    get children() {
+      return el.children.filter(isAstEl).map(makeHtmlElementLike);
     },
-    hasAttribute: (name: string) => Object.hasOwn(el.attrs, name.toLowerCase()),
+    getAttribute: (name) => {
+      const k = name.toLowerCase();
+      return Object.hasOwn(el.attrs, k) ? el.attrs[k] : null;
+    },
+    hasAttribute: (name) => Object.hasOwn(el.attrs, name.toLowerCase()),
+    style: htmlStyleProperties(el.attrs.style),
     tagName: el.tag.toUpperCase(),
     textContent: astTextContent(el.children),
   };
 }
 
 function normalizeInlineVoidSpacers(children: Descendant[]): Descendant[] {
-  if (children.length === 0) return [{ text: '' }];
+  if (!children.length) return [leaf()];
   const out: Descendant[] = [];
   for (const child of children) {
     const prev = out.at(-1);
     if (isElementNode(child)) {
-      if (!prev || isElementNode(prev)) {
-        out.push({ text: '' });
-      }
+      if (!prev || isElementNode(prev)) out.push(leaf());
       out.push(child);
-    } else if (
-      prev &&
-      !isElementNode(prev) &&
-      Object.keys(prev).length === Object.keys(child).length &&
-      Object.keys(prev).every(
-        (k) =>
-          k === 'text' ||
-          (prev as Record<string, unknown>)[k] ===
-            (child as Record<string, unknown>)[k]
-      )
-    ) {
+    } else if (prev && !isElementNode(prev) && sameTextMarks(prev, child)) {
       out[out.length - 1] = { ...prev, text: prev.text + child.text };
     } else {
       out.push(child);
     }
   }
-  const last = out.at(-1);
-  if (last && isElementNode(last)) {
-    out.push({ text: '' });
-  }
+  if (isElementNode(out.at(-1))) out.push(leaf());
   return out;
 }
 
@@ -2233,41 +1219,71 @@ function decodeHtmlWithCodecs(
   roots: Record<string, readonly Descendant[]>,
   warnings: HtmlWarningDiagnostic[]
 ): Descendant[] {
-  const ast = parseHtmlToAstWithCodecs(
+  const { knownKeys } = codecs;
+  const ast = prepareCodecHtmlAst(
     source,
-    codecs.knownKeys.has('mediaEmbed')
+    knownKeys.has('mediaEmbed'),
+    codecs.elementList.flatMap((c) =>
+      c.prepareDocument ? [c.prepareDocument] : []
+    ),
+    parseHtmlToAstWithCodecs
   );
   let droppedElement = false;
   const docs = /id=["']docs-internal-guid/i.test(source);
-  const prepareFns = codecs.elementList
-    .map((c) => c.prepareDocument)
-    .filter(
-      (
-        fn
-      ): fn is (ctx: { readonly document: HtmlPrepareDocumentLike }) => void =>
-        typeof fn === 'function'
-    );
-  runAstPrepareDocument(ast, prepareFns);
 
-  const decodeMatchedProps = (
-    el: HtmlAstNode & { kind: 'element' }
-  ): Record<string, unknown> => {
+  const pushUnsupported = (
+    owner: string,
+    kind: 'attribute' | 'element' | 'style',
+    message: string,
+    extra?: {
+      action?: 'dropped' | 'replaced' | 'unwrapped';
+      attribute?: string;
+      tag?: string;
+    }
+  ) => {
+    warnings.push({
+      action: extra?.action ?? 'dropped',
+      code: 'html-unsupported-content',
+      impact: 'lossy',
+      kind,
+      message,
+      owner,
+      phase: 'parse',
+      severity: 'warning',
+      ...(extra?.tag !== undefined
+        ? {
+            source: {
+              kind: 'tree',
+              path: [],
+              tag: extra.tag,
+              ...(extra.attribute ? { attribute: extra.attribute } : {}),
+            },
+          }
+        : {}),
+    });
+  };
+
+  const matchElementCodec = (el: HtmlAstElement) =>
+    codecs.elementList.find((c) =>
+      matchesHtmlRules(c.match, el.tag, el.attrs)
+    ) ?? null;
+
+  const isInlineNode = (n: HtmlAstNode): boolean => {
+    if (!isAstEl(n)) return true;
+    const codec = matchElementCodec(n);
+    return codec
+      ? codec.isInline
+      : n.tag === 'span' ||
+          n.tag === 'a' ||
+          n.tag === 'br' ||
+          Object.hasOwn(HTML_MARK_TAG_MAP, n.tag);
+  };
+
+  const decodeMatchedProps = (el: HtmlAstElement): Record<string, unknown> => {
     const props: Record<string, unknown> = {};
     let elemLike: HtmlElementLike | null = null;
-    const warnStyle = (owner: string, message?: string) =>
-      warnings.push({
-        code: 'html-unsupported-content',
-        kind: 'style',
-        owner,
-        phase: 'parse',
-        severity: 'warning',
-        impact: 'lossy',
-        action: 'dropped',
-        source: { kind: 'tree', path: [], tag: el.tag },
-        message: message ?? `Dropped unsupported ${owner} style.`,
-      });
     const css = parseInlineStyleDecls(el.attrs.style);
-    if (codecs.knownKeys.has('bookmark') && el.attrs['data-bookmark']) {
+    if (knownKeys.has('bookmark') && el.attrs['data-bookmark']) {
       props.bookmark = el.attrs['data-bookmark'];
     }
     if (el.tag === 'p') {
@@ -2275,89 +1291,87 @@ function decodeHtmlWithCodecs(
         props,
         decodeParagraphStyle(
           css,
-          codecs.knownKeys,
+          knownKeys,
           el.attrs['data-editor-html-paragraph-border-between'] === 'true',
           el.attrs['data-editor-html-paragraph-border-stroke']
         )
       );
     }
-    if (codecs.knownKeys.has('lineHeight')) {
+    if (knownKeys.has('lineHeight')) {
       const lh = css['line-height'];
       if (lh) {
-        const match = /^([+]?(?:\d*\.\d+|\d+))(?:e([+-]?\d+))?(%|em)?$/i.exec(
-          lh
-        );
-        const value = match
-          ? Number(
-              `${match[1]}e${
-                Number(match[2] ?? 0) - (match[3] === '%' ? 2 : 0)
-              }`
-            )
+        const m = /^([+]?(?:\d*\.\d+|\d+))(?:e([+-]?\d+))?(%|em)?$/i.exec(lh);
+        const v = m
+          ? Number(`${m[1]}e${Number(m[2] ?? 0) - (m[3] === '%' ? 2 : 0)}`)
           : 0;
-        if (Number.isFinite(value) && value > 0) props.lineHeight = value;
+        if (Number.isFinite(v) && v > 0) props.lineHeight = v;
         else {
-          warnStyle(
+          pushUnsupported(
             'lineHeight',
-            `HTML line height "${lh}" is not a positive number, percent or em value; it was omitted.`
+            'style',
+            `HTML line height "${lh}" is not a positive number, percent or em value; it was omitted.`,
+            { tag: el.tag }
           );
         }
       }
       if (!docs) {
-        for (const [key, side] of [
+        for (const [k, side] of [
           ['spaceBefore', 'top'],
           ['spaceAfter', 'bottom'],
         ] as const) {
-          const value = css[`margin-${side}`]?.match(
-            /^(\d+(?:\.\d+)?)(px|pt)$/i
-          );
-          if (value) {
-            props[key] = Math.min(
+          const m = css[`margin-${side}`]?.match(/^(\d+(?:\.\d+)?)(px|pt)$/i);
+          if (m) {
+            props[k] = Math.min(
               1000,
-              Number(value[1]) * (value[2] === 'pt' ? 4 / 3 : 1)
+              Number(m[1]) * (m[2] === 'pt' ? 4 / 3 : 1)
             );
           }
         }
       }
     }
-    if (codecs.knownKeys.has('textAlign') && css['text-align']) {
+    if (knownKeys.has('textAlign') && css['text-align']) {
       const align = css['text-align']
         .toLowerCase()
         .replace(/^-(webkit|moz)-/, '');
-      if (
-        ['left', 'right', 'center', 'justify', 'start', 'end'].includes(align)
-      ) {
-        props.textAlign = align;
-      } else if (
-        !['initial', 'inherit', 'unset', 'revert', 'revert-layer'].includes(
-          align
-        )
-      ) {
-        warnStyle('textAlign', `HTML text alignment "${align}" was omitted.`);
+      if (ALIGN_VALID_RE.test(align)) props.textAlign = align;
+      else if (!ALIGN_INHERIT_RE.test(align)) {
+        pushUnsupported(
+          'textAlign',
+          'style',
+          `HTML text alignment "${align}" was omitted.`,
+          { tag: el.tag }
+        );
       }
     }
-    if (codecs.knownKeys.has('pageFlow')) {
+    if (knownKeys.has('pageFlow')) {
       const keep = el.attrs['data-editor-keep-with-next'];
       if (keep === 'true' || keep === 'false') {
         props.keepWithNext = keep === 'true';
-      } else if (css['break-after'] === 'avoid') props.keepWithNext = true;
+      } else if (css['break-after'] === 'avoid') {
+        props.keepWithNext = true;
+      }
     }
-    for (const propCodec of codecs.propertyList) {
-      if (!propCodec.decode) continue;
-      if (!matchesHtmlRules(propCodec.match, el.tag, el.attrs)) continue;
-      elemLike ??= makeHtmlElementLike(el);
+    for (const pc of codecs.propertyList) {
+      if (!pc.decode || !matchesHtmlRules(pc.match, el.tag, el.attrs)) continue;
       try {
-        const val = propCodec.decode({
-          element: elemLike,
-          pluginState: propCodec.pluginState,
+        const val = pc.decode({
+          element: (elemLike ??= makeHtmlElementLike(el)),
+          pluginState: pc.pluginState,
           preserve: NOOP_PRESERVE,
         });
-        if (val !== undefined) {
-          if (
-            propCodec.match.some((rule) => rule.style) &&
-            el.children.some((c) => c.kind === 'element' && !isInlineNode(c))
-          ) {
-            warnStyle(propCodec.propKey);
-          } else props[propCodec.propKey] = val;
+        if (val === undefined) continue;
+        if (
+          pc.match.some((rule) => rule.style) &&
+          el.children.some((c) => isAstEl(c) && !isInlineNode(c))
+        ) {
+          pushUnsupported(
+            pc.propKey,
+            'style',
+            `Dropped unsupported ${pc.propKey} style.`,
+            { tag: el.tag }
+          );
+        } else {
+          props[pc.propKey] = val;
         }
       } catch {
         // Ignore failing property decoder
@@ -2366,17 +1380,8 @@ function decodeHtmlWithCodecs(
     return props;
   };
 
-  const matchElementCodec = (
-    el: HtmlAstNode & { kind: 'element' }
-  ): ResolvedHtmlElementCodec | null => {
-    for (const codec of codecs.elementList) {
-      if (matchesHtmlRules(codec.match, el.tag, el.attrs)) return codec;
-    }
-    return null;
-  };
-
   const decodeElement = (
-    node: HtmlAstNode & { kind: 'element' },
+    node: HtmlAstElement,
     codec: ResolvedHtmlElementCodec
   ) => {
     const element = makeHtmlElementLike(node);
@@ -2384,47 +1389,32 @@ function decodeHtmlWithCodecs(
     const decoded = codec.decode?.({
       decodeInline: (child) => {
         const childNode = node.children.find(
-          (n) => n.kind === 'element' && n.attrs === child.attributes
+          (n) => isAstEl(n) && n.attrs === child.attributes
         );
-        return childNode?.kind === 'element'
-          ? decodeInline(childNode.children, {})
-          : [];
+        return isAstEl(childNode) ? decodeInline(childNode.children, {}) : [];
       },
       element,
       pluginState: codec.pluginState,
       preserve: (...keys) => {
         for (const key of keys) claimed.add(key);
       },
-      report: (diagnostic) =>
-        warnings.push({
-          ...diagnostic,
-          code: 'html-unsupported-content',
-          impact: 'lossy',
-          phase: 'parse',
-          owner: codec.type,
-          severity: 'warning',
-        }),
+      report: (d) =>
+        pushUnsupported(codec.type, d.kind, d.message, { action: d.action }),
     });
     if (decoded === null) droppedElement = true;
     if (!isRecord(decoded)) return decoded === null ? null : undefined;
     for (const attribute of Object.keys(node.attrs)) {
       if (
-        !attribute.startsWith('data-editor-html-') ||
-        claimed.has(attribute)
+        attribute.startsWith('data-editor-html-') &&
+        !claimed.has(attribute)
       ) {
-        continue;
+        pushUnsupported(
+          codec.type,
+          'attribute',
+          `HTML dropped unsupported attribute "${attribute}" on "${codec.type}".`,
+          { attribute, tag: node.tag }
+        );
       }
-      warnings.push({
-        code: 'html-unsupported-content',
-        kind: 'attribute',
-        impact: 'lossy',
-        action: 'dropped',
-        owner: codec.type,
-        phase: 'parse',
-        severity: 'warning',
-        source: { kind: 'tree', path: [], tag: node.tag, attribute },
-        message: `HTML dropped unsupported attribute "${attribute}" on "${codec.type}".`,
-      });
     }
     const { contentRoots, ...props } = decoded;
     if (!isRecord(contentRoots)) return props;
@@ -2440,21 +1430,20 @@ function decodeHtmlWithCodecs(
 
   const inlineStyle = (
     base: Readonly<Record<string, unknown>>,
-    node: Extract<HtmlAstNode, { kind: 'element' }>,
+    node: HtmlAstElement,
     inherited: number,
     heading: number,
     semantic = true
   ) => {
-    const css = parseInlineStyleDecls(node.attrs.style);
     const result = htmlInlineMarks(
       base,
       node.tag,
       semantic ? HTML_MARK_TAG_MAP[node.tag] : undefined,
-      css,
-      codecs.knownKeys,
-      { docs, inherited, heading }
+      parseInlineStyleDecls(node.attrs.style),
+      knownKeys,
+      { docs, heading, inherited }
     );
-    if (node.tag === 'p' && codecs.knownKeys.has('paragraphShading')) {
+    if (node.tag === 'p' && knownKeys.has('paragraphShading')) {
       delete result.marks.backgroundColor;
     }
     return result;
@@ -2468,35 +1457,30 @@ function decodeHtmlWithCodecs(
   ): Descendant[] => {
     const out: Descendant[] = [];
     for (const node of nodes) {
-      if (node.kind === 'text') {
-        if (node.text.length > 0) {
-          out.push({ ...marks, text: node.text });
-        }
+      if (!isAstEl(node)) {
+        if (node.text) out.push({ ...marks, text: node.text });
         continue;
       }
-      const matchedCodec = matchElementCodec(node);
-      if (matchedCodec && matchedCodec.decode) {
-        const decoded = decodeElement(node, matchedCodec);
+      const matched = matchElementCodec(node);
+      if (matched?.decode) {
+        const decoded = decodeElement(node, matched);
         if (decoded === null) continue;
         if (isRecord(decoded)) {
           const label =
-            matchedCodec.type === 'reference'
+            matched.type === 'reference'
               ? decodeInline(node.children, marks)[0]
               : undefined;
           const children = isTextNode(label)
             ? [{ ...label, text: '' }]
             : Array.isArray(decoded.children)
               ? (decoded.children as Descendant[])
-              : matchedCodec.isVoid
-                ? [{ text: '' }]
+              : matched.isVoid
+                ? [leaf()]
                 : normalizeInlineVoidSpacers(decodeInline(node.children, {}));
           out.push({
             ...decoded,
-            children: children.length > 0 ? children : [{ text: '' }],
-            type:
-              typeof decoded.type === 'string' && decoded.type.length > 0
-                ? decoded.type
-                : matchedCodec.type,
+            children: nonEmpty(children),
+            type: nonEmptyStr(decoded.type) ?? matched.type,
           });
           continue;
         }
@@ -2505,38 +1489,31 @@ function decodeHtmlWithCodecs(
         out.push({ ...marks, text: '\n' });
         continue;
       }
-      const codec = codecs.markList.find(
-        (mc) =>
-          mc.match.length > 0 &&
-          matchesHtmlRules(mc.match, node.tag, node.attrs)
+      const mc = codecs.markList.find(
+        (m) => m.match.length && matchesHtmlRules(m.match, node.tag, node.attrs)
       );
       let decodedMark: unknown;
-      if (codec?.decode) {
+      if (mc?.decode) {
         try {
-          decodedMark = codec.decode({
+          decodedMark = mc.decode({
             element: makeHtmlElementLike(node),
-            pluginState: codec.pluginState,
+            pluginState: mc.pluginState,
             preserve: NOOP_PRESERVE,
           });
         } catch {
           decodedMark = undefined;
         }
       }
-      const { marks: styledMarks, computed } = inlineStyle(
+      const { computed, marks: styledMarks } = inlineStyle(
         marks,
         node,
         weight,
         heading,
         decodedMark === undefined
       );
-      if (codec && decodedMark !== undefined) {
-        styledMarks[codec.propKey] = decodedMark;
-        out.push(
-          ...decodeInline(node.children, styledMarks, computed, heading)
-        );
-        continue;
-      }
-      if (node.tag === 'a') {
+      if (mc && decodedMark !== undefined) {
+        styledMarks[mc.propKey] = decodedMark;
+      } else if (node.tag === 'a') {
         const href = node.attrs.href ? sanitizeUrl(node.attrs.href) : null;
         const inner = decodeInline(
           node.children,
@@ -2546,7 +1523,7 @@ function decodeHtmlWithCodecs(
         );
         if (href) {
           out.push({
-            children: inner.length > 0 ? inner : [{ text: '' }],
+            children: nonEmpty(inner),
             ...(node.attrs.target ? { target: node.attrs.target } : {}),
             type: 'link',
             url: href,
@@ -2561,48 +1538,29 @@ function decodeHtmlWithCodecs(
     return out;
   };
 
-  const isInlineNode = (n: HtmlAstNode): boolean => {
-    if (n.kind === 'text') return true;
-    const codec = matchElementCodec(n);
-    if (codec) return codec.isInline;
-    return (
-      n.tag === 'span' ||
-      n.tag === 'a' ||
-      n.tag === 'br' ||
-      Object.hasOwn(HTML_MARK_TAG_MAP, n.tag)
-    );
-  };
-
   const decodeBlocks = (
     nodes: readonly HtmlAstNode[],
     listDepth = 1,
     parentListId?: string
   ): Descendant[] => {
     const out: Descendant[] = [];
-    let pendingInline: HtmlAstNode[] = [];
-
+    let pending: HtmlAstNode[] = [];
     const flushInline = () => {
-      if (pendingInline.length === 0) return;
-      const hasNonWs = pendingInline.some(
-        (n) => n.kind !== 'text' || n.text.trim().length > 0
-      );
-      if (hasNonWs) {
+      if (!pending.length) return;
+      if (pending.some((n) => isAstEl(n) || n.text.trim())) {
         out.push({
-          children: normalizeInlineVoidSpacers(decodeInline(pendingInline, {})),
+          children: normalizeInlineVoidSpacers(decodeInline(pending, {})),
           type: 'paragraph',
         });
       }
-      pendingInline = [];
+      pending = [];
     };
 
     for (const node of nodes) {
-      if (node.kind === 'text') {
-        if (node.text.trim().length > 0 || pendingInline.length > 0) {
-          pendingInline.push(node);
-        }
+      if (!isAstEl(node)) {
+        if (node.text.trim() || pending.length) pending.push(node);
         continue;
       }
-
       if (
         docs &&
         node.tag === 'b' &&
@@ -2612,27 +1570,25 @@ function decodeHtmlWithCodecs(
         out.push(...decodeBlocks(node.children));
         continue;
       }
-      const matchedCodec = matchElementCodec(node);
-      if (matchedCodec && matchedCodec.isInline) {
-        pendingInline.push(node);
+      const matched = matchElementCodec(node);
+      if (matched?.isInline) {
+        pending.push(node);
         continue;
       }
-      if (matchedCodec && matchedCodec.decode) {
+      if (matched?.decode) {
         flushInline();
         const extraProps = decodeMatchedProps(node);
-        const decoded = decodeElement(node, matchedCodec);
+        const decoded = decodeElement(node, matched);
         if (decoded === null) continue;
         if (isRecord(decoded)) {
-          if (matchedCodec.createsElement) {
+          if (matched.createsElement) {
             const blocks = decodeBlocks(node.children);
-            if (blocks.length === 0) {
-              blocks.push({ children: [{ text: '' }], type: 'paragraph' });
+            if (!blocks.length) {
+              blocks.push({ children: [leaf()], type: 'paragraph' });
             }
-            for (const [index, block] of blocks.entries()) {
+            for (const [i, block] of blocks.entries()) {
               out.push(
-                index === 0 &&
-                  isElementNode(block) &&
-                  block.type === 'paragraph'
+                i === 0 && isElementNode(block) && block.type === 'paragraph'
                   ? { ...extraProps, ...decoded, ...block }
                   : block
               );
@@ -2641,24 +1597,20 @@ function decodeHtmlWithCodecs(
           }
           const children = Array.isArray(decoded.children)
             ? (decoded.children as Descendant[])
-            : matchedCodec.isVoid
-              ? [{ text: '' }]
+            : matched.isVoid
+              ? [leaf()]
               : decodeBlocks(node.children);
           out.push({
             ...extraProps,
             ...decoded,
-            children: children.length > 0 ? children : [{ text: '' }],
-            type:
-              typeof decoded.type === 'string' && decoded.type.length > 0
-                ? decoded.type
-                : matchedCodec.type,
+            children: nonEmpty(children),
+            type: nonEmptyStr(decoded.type) ?? matched.type,
           });
           continue;
         }
       }
-
       if (isInlineNode(node)) {
-        pendingInline.push(node);
+        pending.push(node);
         continue;
       }
 
@@ -2666,60 +1618,61 @@ function decodeHtmlWithCodecs(
       const extraProps = decodeMatchedProps(node);
       const { tag } = node;
 
-      if (tag === 'details' && codecs.knownKeys.has('details')) {
+      const pushBlock = (
+        type: string,
+        children: Descendant[],
+        more?: Record<string, unknown>
+      ) => {
+        out.push({ ...extraProps, ...more, children, type });
+      };
+
+      if (tag === 'details' && knownKeys.has('details')) {
         const title = node.children.find(
-          (c) => c.kind === 'element' && c.tag === 'summary'
+          (c) => isAstEl(c) && c.tag === 'summary'
         );
-        const parts =
-          title?.kind === 'element'
-            ? title.children.filter((c) => c.kind !== 'text' || c.text.trim())
-            : [];
+        const parts = isAstEl(title)
+          ? title.children.filter((c) => isAstEl(c) || c.text.trim())
+          : [];
         const heading =
           parts.length === 1 &&
-          parts[0].kind === 'element' &&
+          isAstEl(parts[0]) &&
           /^h[1-6]$/.test(parts[0].tag) &&
-          codecs.knownKeys.has('heading')
+          knownKeys.has('heading')
             ? parts[0]
             : null;
-        const text = decodeInline(heading?.children ?? parts, {});
-        const body = decodeBlocks(node.children.filter((c) => c !== title));
         out.push({
-          type: 'details',
           children: [
             {
-              type: 'summary',
               ...(heading ? { level: Number(heading.tag[1]) } : {}),
-              children: text.length ? text : [{ text: '' }],
+              children: nonEmpty(decodeInline(heading?.children ?? parts, {})),
+              type: 'summary',
             },
-            ...body,
+            ...decodeBlocks(node.children.filter((c) => c !== title)),
           ],
+          type: 'details',
         });
         continue;
       }
-      if (tag === 'summary' && codecs.knownKeys.has('details')) {
+      if (tag === 'summary' && knownKeys.has('details')) {
         if (node.children.some((c) => !isInlineNode(c))) {
           out.push(...decodeBlocks(node.children));
         } else {
           out.push({
-            type: 'paragraph',
             children: decodeInline(
               node.children,
-              codecs.knownKeys.has('code') &&
+              knownKeys.has('code') &&
                 /consolas|monospace/i.test(node.attrs.style ?? '')
                 ? { code: true }
                 : {}
             ),
+            type: 'paragraph',
           });
         }
         continue;
       }
-      if (tag === 'div' && codecs.knownKeys.has('columnGroup')) {
+      if (tag === 'div' && knownKeys.has('columnGroup')) {
         if (Object.hasOwn(node.attrs, 'data-editor-html-column-group')) {
-          out.push({
-            ...extraProps,
-            type: 'columnGroup',
-            children: decodeBlocks(node.children),
-          });
+          pushBlock('columnGroup', decodeBlocks(node.children));
           continue;
         }
         if (Object.hasOwn(node.attrs, 'data-editor-html-column')) {
@@ -2727,49 +1680,39 @@ function decodeHtmlWithCodecs(
           const width = Number(raw);
           const valid = Number.isFinite(width) && width > 0;
           if (raw !== undefined && !valid) {
-            warnings.push({
-              action: 'dropped',
-              code: 'html-unsupported-content',
-              impact: 'lossy',
-              kind: 'attribute',
-              message: 'Column width is not a positive finite number.',
-              owner: 'column',
-              phase: 'parse',
-              severity: 'warning',
-            });
+            pushUnsupported(
+              'column',
+              'attribute',
+              'Column width is not a positive finite number.'
+            );
           }
-          const children = flattenNestedGroups(
-            decodeBlocks(node.children),
-            'columnGroup',
+          pushBlock(
             'column',
-            true
+            flattenNestedGroups(
+              decodeBlocks(node.children),
+              'columnGroup',
+              'column',
+              true
+            ),
+            valid && width !== 1 ? { width } : undefined
           );
-          out.push({
-            ...extraProps,
-            type: 'column',
-            ...(valid && width !== 1 ? { width } : {}),
-            children,
-          });
           continue;
         }
       }
-      if (tag === 'img' && codecs.knownKeys.has('image')) {
+      if (tag === 'img' && knownKeys.has('image')) {
         const url = node.attrs.src ? sanitizeUrl(node.attrs.src) : null;
         if (url) {
-          out.push({
-            ...extraProps,
-            children: [{ text: '' }],
-            type: 'image',
-            url,
+          pushBlock('image', [leaf()], {
             ...(node.attrs.alt ? { alt: node.attrs.alt } : {}),
+            url,
           });
         }
         continue;
       }
-      if ((tag === 'ul' || tag === 'ol') && codecs.knownKeys.has('list')) {
+      if ((tag === 'ul' || tag === 'ol') && knownKeys.has('list')) {
         const listId = parentListId ?? crypto.randomUUID();
         for (const child of node.children) {
-          if (child.kind !== 'element' || child.tag !== 'li') continue;
+          if (!isAstEl(child) || child.tag !== 'li') continue;
           const indent = Number(child.attrs['data-editor-html-indent']);
           const depth =
             Number.isSafeInteger(indent) && indent > 0 ? indent : listDepth;
@@ -2804,11 +1747,11 @@ function decodeHtmlWithCodecs(
             {
               ...head,
               ...decodeMatchedProps(child),
-              children,
               ...(task ? { checked: task[1] !== ' ' } : {}),
-              listType: task ? 'task' : tag === 'ol' ? 'numbered' : 'bulleted',
-              listId,
+              children,
               indent: depth,
+              listId,
+              listType: task ? 'task' : tag === 'ol' ? 'numbered' : 'bulleted',
             },
             ...rest
           );
@@ -2820,47 +1763,41 @@ function decodeHtmlWithCodecs(
         continue;
       }
       if (tag === 'table' || tag === 'tr' || tag === 'ul' || tag === 'ol') {
-        const type =
+        pushBlock(
           tag === 'ul'
             ? 'bulleted-list'
             : tag === 'ol'
               ? 'numbered-list'
               : tag === 'tr' && codecs.useTableSchema
                 ? 'tableRow'
-                : tag;
-        const children = decodeBlocks(node.children);
-        out.push({
-          ...extraProps,
-          children: children.length ? children : [{ text: '' }],
-          type,
-        });
+                : tag,
+          nonEmpty(decodeBlocks(node.children))
+        );
         continue;
       }
-      if (tag === 'pre' && codecs.knownKeys.has('codeBlock')) {
-        const code = node.children.find(
-          (child): child is Extract<HtmlAstNode, { kind: 'element' }> =>
-            child.kind === 'element' && child.tag === 'code'
-        );
-        const languageOf = (attrs: Readonly<Record<string, string>>) =>
-          attrs['data-editor-html-language'] ||
-          attrs['data-lang'] ||
-          attrs.class?.match(/(?:^|\s)language-([^\s]+)/)?.[1];
+      if (tag === 'pre' && knownKeys.has('codeBlock')) {
+        const code = node.children.find((c) => isAstEl(c) && c.tag === 'code');
+        const langOf = (a: Readonly<Record<string, string>>) =>
+          a['data-editor-html-language'] ||
+          a['data-lang'] ||
+          a.class?.match(/(?:^|\s)language-([^\s]+)/)?.[1];
         const language =
-          languageOf(node.attrs) || (code && languageOf(code.attrs));
+          langOf(node.attrs) ||
+          (isAstEl(code) ? langOf(code.attrs) : undefined);
         const meta = node.attrs['data-editor-html-code-meta'];
-        const collect = (child: HtmlAstNode): string =>
-          child.kind === 'text'
-            ? child.text
-            : child.tag === 'select'
+        const collect = (c: HtmlAstNode): string =>
+          !isAstEl(c)
+            ? c.text
+            : c.tag === 'select'
               ? ''
-              : child.tag === 'br'
+              : c.tag === 'br'
                 ? '\n'
-                : child.children.map(collect).join('');
+                : c.children.map(collect).join('');
         out.push({
-          type: 'codeBlock',
-          children: [{ text: node.children.map(collect).join('') }],
           ...(language ? { language } : {}),
           ...(meta ? { meta } : {}),
+          children: [leaf(node.children.map(collect).join(''))],
+          type: 'codeBlock',
         });
         continue;
       }
@@ -2879,132 +1816,103 @@ function decodeHtmlWithCodecs(
             }
           }
         }
-        out.push({
-          ...extraProps,
-          children: children.length ? children : [{ text: '' }],
-          type: useTableCell ? 'tableCell' : tag,
-          ...(useTableCell && tag === 'th' ? { header: true } : {}),
-        });
+        pushBlock(
+          useTableCell ? 'tableCell' : tag,
+          nonEmpty(children),
+          useTableCell && tag === 'th' ? { header: true } : undefined
+        );
         continue;
       }
       if (tag === 'hr') {
-        const hrType =
-          codecs.knownKeys.has('horizontalRule') && !codecs.knownKeys.has('hr')
+        pushBlock(
+          knownKeys.has('horizontalRule') && !knownKeys.has('hr')
             ? 'horizontalRule'
-            : 'hr';
-        out.push({ ...extraProps, children: [{ text: '' }], type: hrType });
+            : 'hr',
+          [leaf()]
+        );
         continue;
       }
       if (tag === 'video' || tag === 'audio') {
         const rawSrc =
           node.attrs.src ??
           node.children.find(
-            (
-              child
-            ): child is Extract<HtmlAstNode, { readonly kind: 'element' }> =>
-              child.kind === 'element' &&
-              child.tag === 'source' &&
-              typeof child.attrs.src === 'string'
+            (c): c is HtmlAstElement =>
+              isAstEl(c) &&
+              c.tag === 'source' &&
+              typeof c.attrs.src === 'string'
           )?.attrs.src;
-        const safeSrc = rawSrc ? sanitizeUrl(rawSrc) : null;
-        if (safeSrc) {
-          out.push({
-            ...extraProps,
-            children: [{ text: '' }],
-            type: tag,
-            url: safeSrc,
-          });
-        }
+        const url = rawSrc ? sanitizeUrl(rawSrc) : null;
+        if (url) pushBlock(tag, [leaf()], { url });
         continue;
       }
       if (/^h[1-6]$/.test(tag)) {
-        const level = Number(tag.slice(1));
-        out.push({
-          ...extraProps,
-          children: normalizeInlineVoidSpacers(
+        const level = Number(tag[1]);
+        pushBlock(
+          codecs.useHeadingLevel ? 'heading' : tag,
+          normalizeInlineVoidSpacers(
             decodeInline(node.children, {}, 700, level)
           ),
-          ...(codecs.useHeadingLevel
-            ? { level, type: 'heading' }
-            : { type: tag }),
-        });
+          codecs.useHeadingLevel ? { level } : undefined
+        );
         continue;
       }
       if (tag === 'blockquote') {
         const inner = decodeBlocks(node.children);
-        out.push({
-          ...extraProps,
-          children:
-            inner.length > 0
-              ? inner
-              : [{ children: [{ text: '' }], type: 'paragraph' }],
-          type: 'blockquote',
-        });
+        pushBlock(
+          'blockquote',
+          inner.length ? inner : [{ children: [leaf()], type: 'paragraph' }]
+        );
         continue;
       }
       if (tag === 'p') {
         for (const attribute of Object.keys(node.attrs)) {
           if (
             !attribute.startsWith('data-editor-html-') ||
-            (codecs.knownKeys.has('paragraphBorder') &&
+            (knownKeys.has('paragraphBorder') &&
               /^data-editor-html-paragraph-border-(between|stroke)$/.test(
                 attribute
               )) ||
-            (codecs.knownKeys.has('lineHeight') &&
+            (knownKeys.has('lineHeight') &&
               /^data-editor-html-space-(before|after)$/.test(attribute))
           ) {
             continue;
           }
-          warnings.push({
-            code: 'html-unsupported-content',
-            kind: 'attribute',
-            impact: 'lossy',
-            action: 'dropped',
-            owner: 'core:html',
-            phase: 'parse',
-            severity: 'warning',
-            source: { kind: 'tree', path: [], tag, attribute },
-            message: `Dropped unsupported HTML attribute "${attribute}".`,
-          });
+          pushUnsupported(
+            'core:html',
+            'attribute',
+            `Dropped unsupported HTML attribute "${attribute}".`,
+            { attribute, tag }
+          );
         }
-        out.push({
-          ...extraProps,
-          children: normalizeInlineVoidSpacers(
+        const stripMonoCode = /consolas|monospace/i.test(
+          node.attrs.style ?? ''
+        );
+        pushBlock(
+          'paragraph',
+          normalizeInlineVoidSpacers(
             decodeInline(
               node.children,
               inlineStyle({}, node, 400, 0).marks
-            ).map((leaf) => {
-              if (
-                !isElementNode(leaf) &&
-                leaf.code &&
-                /consolas|monospace/i.test(node.attrs.style ?? '')
-              ) {
-                const { code, ...rest } = leaf;
+            ).map((n) => {
+              if (!isElementNode(n) && n.code && stripMonoCode) {
+                const { code: _code, ...rest } = n;
                 return rest;
               }
-              return leaf;
+              return n;
             })
-          ),
-          type: 'paragraph',
-        });
+          )
+        );
         continue;
       }
-      if (
-        tag === 'div' ||
-        tag === 'section' ||
-        tag === 'article' ||
-        tag === 'body' ||
-        tag === 'html'
-      ) {
-        const isEditorRootWrapper =
-          node.attrs['data-editor'] === 'true' ||
-          node.attrs['data-editor-node'] === 'value';
+      if (CONTAINER_TAGS.has(tag)) {
         const hasBlockChild =
-          isEditorRootWrapper || node.children.some((c) => !isInlineNode(c));
+          node.attrs['data-editor'] === 'true' ||
+          node.attrs['data-editor-node'] === 'value' ||
+          node.children.some((c) => !isInlineNode(c));
         if (hasBlockChild) {
           const inner = decodeBlocks(node.children);
           if (
-            Object.keys(extraProps).length > 0 &&
+            Object.keys(extraProps).length &&
             inner.length === 1 &&
             isElementNode(inner[0])
           ) {
@@ -3013,18 +1921,14 @@ function decodeHtmlWithCodecs(
             out.push(...inner);
           }
         } else {
-          out.push({
-            ...extraProps,
-            children: normalizeInlineVoidSpacers(
-              decodeInline(node.children, {})
-            ),
-            type: 'paragraph',
-          });
+          pushBlock(
+            'paragraph',
+            normalizeInlineVoidSpacers(decodeInline(node.children, {}))
+          );
         }
         continue;
       }
-      const fallback = decodeBlocks(node.children);
-      out.push(...fallback);
+      out.push(...decodeBlocks(node.children));
     }
 
     flushInline();
@@ -3032,19 +1936,19 @@ function decodeHtmlWithCodecs(
   };
 
   const decoded = decodeBlocks(ast);
-  return decoded.length > 0 || droppedElement
+  return decoded.length || droppedElement
     ? decoded
-    : [{ children: [{ text: '' }], type: 'paragraph' }];
+    : [{ children: [leaf()], type: 'paragraph' }];
 }
 
 const failLimit = (
   limit: keyof HtmlParseLimits,
   actual: number,
   maximum: number,
-  message: string,
-  warnings: readonly HtmlWarningDiagnostic[] = []
+  warnings: readonly HtmlWarningDiagnostic[] = [],
+  message = `HTML ${limit} (${actual}) exceeds ${maximum}.`
 ) => ({
-  diagnostics: Object.freeze([
+  diagnostics: [
     {
       actual,
       code: 'html-limit-exceeded',
@@ -3054,23 +1958,18 @@ const failLimit = (
       severity: 'error',
     } as const,
     ...warnings,
-  ] as const),
+  ] as const,
   ok: false as const,
 });
 
-function hasLoneSurrogate(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code >= 0xd8_00 && code <= 0xdb_ff) {
-      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
-      if (next < 0xdc_00 || next > 0xdf_ff) return true;
-      i += 1;
-    } else if (code >= 0xdc_00 && code <= 0xdf_ff) {
-      return true;
-    }
+const hasLoneSurrogate = (value: string): boolean => {
+  try {
+    encodeURIComponent(value);
+    return false;
+  } catch {
+    return true;
   }
-  return false;
-}
+};
 
 function unwrapInvalidLinks(nodes: readonly Descendant[]): Descendant[] {
   const out: Descendant[] = [];
@@ -3092,11 +1991,7 @@ function unwrapInvalidLinks(nodes: readonly Descendant[]): Descendant[] {
         continue;
       }
       if (safe !== node.url || nextChildren !== node.children) {
-        out.push({
-          ...node,
-          children: nextChildren,
-          url: safe,
-        });
+        out.push({ ...node, children: nextChildren, url: safe });
         continue;
       }
     }
@@ -3116,47 +2011,61 @@ function parseHtmlNodesBounded(
   | {
       readonly diagnostics: readonly HtmlWarningDiagnostic[];
       readonly nodes: Descendant[];
-      readonly roots?: DocumentValue['roots'];
       readonly ok: true;
+      readonly roots?: DocumentValue['roots'];
     }
   | {
       readonly diagnostics: readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];
       readonly ok: false;
     } {
-  const maxBytesLim = resolveHtmlLimit(options, 'maxBytes');
-  if (maxBytesLim.invalid) {
-    return failLimit('maxBytes', source.length, 0, 'Invalid maxBytes limit.');
-  }
-  const maxDepthLim = resolveHtmlLimit(options, 'maxDepth');
-  if (maxDepthLim.invalid) {
-    return failLimit('maxDepth', 0, 0, 'Invalid maxDepth limit.');
-  }
-  const maxNodesLim = resolveHtmlLimit(options, 'maxNodes');
-  if (maxNodesLim.invalid) {
-    return failLimit('maxNodes', 0, 0, 'Invalid maxNodes limit.');
+  const limits: { maxBytes?: number; maxDepth?: number; maxNodes?: number } =
+    {};
+  for (const key of ['maxBytes', 'maxDepth', 'maxNodes'] as const) {
+    const raw =
+      options?.limits?.[key] ??
+      (options as Partial<HtmlParseLimits> | undefined)?.[key];
+    if (raw === undefined) continue;
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+      return failLimit(
+        key,
+        key === 'maxBytes' ? source.length : 0,
+        0,
+        [],
+        `Invalid ${key} limit.`
+      );
+    }
+    limits[key] = Math.floor(raw);
   }
 
-  const maxBytes = maxBytesLim.value;
+  const { maxBytes, maxDepth, maxNodes } = limits;
   if (maxBytes !== undefined) {
-    const actualBytes = utf8ByteLengthBounded(source, maxBytes);
+    const actualBytes = getHtmlByteLength(source);
     if (actualBytes > maxBytes) {
-      return failLimit(
-        'maxBytes',
-        actualBytes,
-        maxBytes,
-        `HTML input size (${actualBytes} bytes) exceeds maxBytes (${maxBytes}).`
-      );
+      return failLimit('maxBytes', actualBytes, maxBytes);
     }
   }
 
   const lossPolicy = options?.lossPolicy ?? 'allow';
   const warnings: HtmlWarningDiagnostic[] = [];
   const errors: HtmlErrorDiagnostic[] = [];
-  const pushUnsafe = (
-    kind: 'attribute' | 'element' | 'style' | 'url',
-    message: string,
-    tag?: string
-  ) => {
+  const codecs = resolvePluginHtmlCodecs(options);
+  const scan = inspectHtmlSecurityAndDepth(source, codecs);
+
+  for (const { kind, tag } of scan.issues.values()) {
+    if (kind === 'unsupported') {
+      warnings.push({
+        action: 'unwrapped',
+        code: 'html-unsupported-content',
+        impact: 'lossy',
+        kind: 'element',
+        message: `Unwrapped unsupported HTML element <${tag}>.`,
+        owner: 'core:html',
+        phase: 'parse',
+        severity: 'warning',
+        source: { kind: 'tree', path: [], tag },
+      });
+      continue;
+    }
     const base = {
       action:
         kind === 'url' && tag === 'a'
@@ -3165,64 +2074,20 @@ function parseHtmlNodesBounded(
       code: 'html-unsafe-content' as const,
       impact: 'lossy' as const,
       kind,
-      message,
-      ...(tag !== undefined
-        ? {
-            source: {
-              kind: 'tree' as const,
-              path: [] as readonly number[],
-              tag,
-            },
-          }
-        : {}),
+      message: `Removed unsafe HTML ${kind} on <${tag}>.`,
+      source: { kind: 'tree' as const, path: [] as readonly number[], tag },
     };
     if (lossPolicy === 'reject') errors.push({ ...base, severity: 'error' });
     else warnings.push({ ...base, severity: 'warning' });
-  };
-
-  const codecs = resolvePluginHtmlCodecs(options);
-  const scan = inspectHtmlSecurityAndDepth(source, codecs);
-  for (const { tag, kind } of scan.issues.values()) {
-    if (kind !== 'unsupported') {
-      pushUnsafe(
-        kind,
-        `Removed unsafe HTML ${kind} on <${tag}> during parsing.`,
-        tag
-      );
-      continue;
-    }
-    warnings.push({
-      action: 'unwrapped',
-      code: 'html-unsupported-content',
-      kind: 'element',
-      severity: 'warning',
-      owner: 'core:html',
-      phase: 'parse',
-      impact: 'lossy',
-      source: { kind: 'tree', path: [], tag },
-      message: `Unwrapped unsupported HTML element <${tag}>.`,
-    });
   }
-  if (errors.length > 0) {
+  if (errors.length) {
     return {
-      diagnostics: Object.freeze([
-        errors[0],
-        ...errors.slice(1),
-        ...warnings,
-      ] as const),
+      diagnostics: [errors[0], ...errors.slice(1), ...warnings] as const,
       ok: false,
     };
   }
-
-  const maxDepth = maxDepthLim.value;
   if (maxDepth !== undefined && scan.maxTagDepth > maxDepth) {
-    return failLimit(
-      'maxDepth',
-      scan.maxTagDepth,
-      maxDepth,
-      `HTML nesting depth (${scan.maxTagDepth}) exceeds maxDepth (${maxDepth}).`,
-      warnings
-    );
+    return failLimit('maxDepth', scan.maxTagDepth, maxDepth, warnings);
   }
 
   const roots: Record<string, readonly Descendant[]> = {};
@@ -3231,48 +2096,35 @@ function parseHtmlNodesBounded(
       ? decodeHtmlWithCodecs(source, codecs, roots, warnings)
       : compileHtmlToNodes(source);
   if (lossPolicy === 'reject') {
-    for (const warning of warnings) {
-      if (warning.code === 'html-unsupported-content') {
-        errors.push({ ...warning, severity: 'error' });
+    for (const w of warnings) {
+      if (w.code === 'html-unsupported-content') {
+        errors.push({ ...w, severity: 'error' });
       }
     }
     const [first, ...rest] = errors;
-    if (first) return { ok: false, diagnostics: [first, ...rest] };
+    if (first) return { diagnostics: [first, ...rest], ok: false };
   }
   const nodes = unwrapInvalidLinks(rawNodes);
-  const maxNodes = maxNodesLim.value;
   if (maxDepth !== undefined || maxNodes !== undefined) {
     const stats = measureHtmlTreeStats(nodes);
     for (const children of Object.values(roots)) {
-      const rootStats = measureHtmlTreeStats(children);
-      stats.nodeCount += rootStats.nodeCount;
-      stats.maxDepth = Math.max(rootStats.maxDepth, stats.maxDepth);
+      const r = measureHtmlTreeStats(children);
+      stats.nodeCount += r.nodeCount;
+      stats.maxDepth = Math.max(r.maxDepth, stats.maxDepth);
     }
     if (maxDepth !== undefined && stats.maxDepth > maxDepth) {
-      return failLimit(
-        'maxDepth',
-        stats.maxDepth,
-        maxDepth,
-        `HTML tree depth (${stats.maxDepth}) exceeds maxDepth (${maxDepth}).`,
-        warnings
-      );
+      return failLimit('maxDepth', stats.maxDepth, maxDepth, warnings);
     }
     if (maxNodes !== undefined && stats.nodeCount > maxNodes) {
-      return failLimit(
-        'maxNodes',
-        stats.nodeCount,
-        maxNodes,
-        `HTML node count (${stats.nodeCount}) exceeds maxNodes (${maxNodes}).`,
-        warnings
-      );
+      return failLimit('maxNodes', stats.nodeCount, maxNodes, warnings);
     }
   }
 
   return {
-    diagnostics: Object.freeze(warnings),
+    diagnostics: warnings,
     nodes,
-    ...(Object.keys(roots).length ? { roots } : {}),
     ok: true,
+    ...(Object.keys(roots).length ? { roots } : {}),
   };
 }
 
@@ -3282,20 +2134,16 @@ export function parseHtml(
   options?: HtmlParseOptions
 ): HtmlDocumentParseResult {
   const parsed = parseHtmlNodesBounded(source, options);
-  if (!parsed.ok) {
-    return Object.freeze({
-      diagnostics: parsed.diagnostics,
-      ok: false as const,
-    });
-  }
-  return Object.freeze({
-    diagnostics: parsed.diagnostics,
-    document: {
-      children: parsed.nodes,
-      ...(parsed.roots ? { roots: parsed.roots } : {}),
-    },
-    ok: true as const,
-  });
+  return parsed.ok
+    ? {
+        diagnostics: parsed.diagnostics,
+        document: {
+          children: parsed.nodes,
+          ...(parsed.roots ? { roots: parsed.roots } : {}),
+        },
+        ok: true as const,
+      }
+    : { diagnostics: parsed.diagnostics, ok: false as const };
 }
 
 /** Serialize a Plate document or node list into semantic HTML. */
@@ -3306,20 +2154,13 @@ export function serializeHtml(
   const warnings: HtmlWarningDiagnostic[] = [];
   const data = serializeHtmlContent(source, options, warnings);
   if (options?.lossPolicy === 'reject') {
-    const errors: HtmlErrorDiagnostic[] = [];
-    for (const warning of warnings) {
-      if (warning.code === 'html-unsupported-content') {
-        errors.push({ ...warning, severity: 'error' });
-      }
-    }
+    const errors: HtmlErrorDiagnostic[] = warnings
+      .filter((w) => w.code === 'html-unsupported-content')
+      .map((w) => ({ ...w, severity: 'error' }));
     const [first, ...rest] = errors;
     if (first) return { diagnostics: [first, ...rest], ok: false };
   }
-  return Object.freeze({
-    data,
-    diagnostics: Object.freeze(warnings),
-    ok: true,
-  });
+  return { data, diagnostics: warnings, ok: true };
 }
 
 /** Editor plugin providing HTML parsing, deserialization, and serialization APIs. */
@@ -3334,75 +2175,74 @@ export const HtmlPlugin = definePlugin({
         };
       }
     ).plugin?.(HtmlPlugin)?.api;
-    if (pluginApi) {
-      if (typeof onCleanup === 'function') {
-        onCleanup(() => editorHtmlTransfers.delete(editor));
-      }
-      editorHtmlTransfers.set(editor, {
-        ...clipboardCodec(editor),
-        decode: (data, snapshot) => {
-          if (
-            getHtmlDocument() &&
-            snapshot.getData('text/_notion-blocks-v3-production')
-          ) {
-            const parsed = parseHtmlToRoot(
+    if (!pluginApi) return;
+    if (typeof onCleanup === 'function') {
+      onCleanup(() => editorHtmlTransfers.delete(editor));
+    }
+    editorHtmlTransfers.set(editor, {
+      ...clipboardCodec(editor),
+      decode: (data, snapshot) => {
+        if (
+          getHtmlDocument() &&
+          snapshot.getData('text/_notion-blocks-v3-production')
+        ) {
+          const parsed = parseHtmlToRoot(
+            data,
+            'slice',
+            createBrowserHtmlDocument
+          );
+          if (!parsed.ok || parsed.skippedPlainTextMatch) return null;
+          prepareNotionClipboardHtml(parsed.root, snapshot);
+          const result = parseHtml(parsed.root.innerHTML, {
+            lossPolicy: 'allow',
+            plugins: editor.kit.pluginsOrdered,
+            schema: editor.kit.schema,
+          });
+          return result.ok
+            ? {
+                content: result.document.children,
+                openEnd: 0,
+                openStart: 0,
+                roots: result.document.roots,
+              }
+            : null;
+        }
+        return canMap(editor, data)
+          ? decodeHtmlDataTransfer({
               data,
-              'slice',
-              createBrowserHtmlDocument
-            );
-            if (!parsed.ok || parsed.skippedPlainTextMatch) return null;
-            prepareNotionClipboardHtml(parsed.root, snapshot);
-            const result = parseHtml(parsed.root.innerHTML, {
+              editor,
+              mimeType: 'text/html',
+              report: () => {},
+              snapshot,
+            })
+          : undefined;
+      },
+      encode: (nodes) =>
+        nodes.some(
+          (n) =>
+            isElementNode(n) &&
+            (n.type === 'details' ||
+              n.type === 'columnGroup' ||
+              n.type === 'table' ||
+              n.textAlign !== undefined ||
+              n.lineHeight !== undefined ||
+              editor.read.schema.getElementSlicePolicy?.(n.type)?.endMatter)
+        )
+          ? serializeNodesToHtml(nodes, {
               plugins: editor.kit.pluginsOrdered,
               schema: editor.kit.schema,
-              lossPolicy: 'allow',
-            });
-            return result.ok
-              ? {
-                  content: result.document.children,
-                  openStart: 0,
-                  openEnd: 0,
-                  roots: result.document.roots,
-                }
-              : null;
-          }
-          return canMap(editor, data)
-            ? decodeHtmlDataTransfer({
-                data,
-                editor,
-                mimeType: 'text/html',
-                report: () => {},
-                snapshot,
-              })
-            : undefined;
-        },
-        encode: (nodes) =>
-          nodes.some(
-            (n) =>
-              isElementNode(n) &&
-              (n.type === 'details' ||
-                n.type === 'columnGroup' ||
-                n.type === 'table' ||
-                n.textAlign !== undefined ||
-                n.lineHeight !== undefined ||
-                editor.read.schema.getElementSlicePolicy?.(n.type)?.endMatter)
-          )
-            ? serializeNodesToHtml(nodes, {
-                plugins: editor.kit.pluginsOrdered,
-                schema: editor.kit.schema,
-              })
-            : writeMapped(editor, nodes),
+            })
+          : writeMapped(editor, nodes),
+    });
+    if (!htmlApi?.[LIST_AWARE_HTML_KEY]) {
+      Object.defineProperty(editor.api, 'html', {
+        configurable: true,
+        enumerable: true,
+        value: Object.freeze(pluginApi),
+        writable: true,
       });
-      if (!htmlApi?.[LIST_AWARE_HTML_KEY]) {
-        Object.defineProperty(editor.api, 'html', {
-          configurable: true,
-          enumerable: true,
-          writable: true,
-          value: Object.freeze(pluginApi),
-        });
-      } else if (typeof pluginApi.serialize === 'function') {
-        htmlApi.serialize = pluginApi.serialize;
-      }
+    } else if (typeof pluginApi.serialize === 'function') {
+      htmlApi.serialize = pluginApi.serialize;
     }
   },
   api: ({ editor }): HtmlApi => {
@@ -3411,15 +2251,14 @@ export const HtmlPlugin = definePlugin({
         let pluginState: unknown;
         let { options } = entry;
         try {
-          const pluginLookup = (
+          const portal = (
             editor as {
               readonly plugin?: (handle: unknown) => {
                 readonly options?: Record<string, unknown>;
                 readonly store?: { readonly get?: () => unknown };
               };
             }
-          ).plugin;
-          const portal = pluginLookup?.(entry.handle);
+          ).plugin?.(entry.handle);
           pluginState = portal?.store?.get?.();
           options = portal?.options ?? entry.options;
         } catch {
@@ -3433,34 +2272,38 @@ export const HtmlPlugin = definePlugin({
       }),
       schema: editor.kit.schema,
     });
+    const rawParseSlice = (
+      source: string,
+      kind: 'document' | 'slice',
+      options?: HtmlEditorParseOptions
+    ) => {
+      checkPolicy(options?.lossPolicy);
+      return canMap(editor, source)
+        ? parseMapped(editor, source, kind, options)
+        : null;
+    };
     const parse = (
       source: string,
       options?: HtmlEditorParseOptions
     ): HtmlDocumentParseResult => {
-      checkPolicy(options?.lossPolicy);
-      const mapped = canMap(editor, source)
-        ? parseMapped(editor, source, 'document', options)
-        : null;
+      const mapped = rawParseSlice(source, 'document', options);
       if (mapped) {
         return mapped.ok
           ? {
-              ok: true,
               diagnostics: mapped.diagnostics,
               document: {
                 children: mapped.slice.content,
                 ...(mapped.slice.roots ? { roots: mapped.slice.roots } : {}),
               },
+              ok: true,
             }
           : mapped;
       }
-      const parsed = parseHtml(source, {
-        ...options,
-        ...getEditorFormats(),
-      });
+      const parsed = parseHtml(source, { ...options, ...getEditorFormats() });
       return parsed.ok ? withParsedIds(editor, parsed) : parsed;
     };
     return {
-      deserialize: (html: string) => {
+      deserialize: (html) => {
         const parsed = parseHtml(html, getEditorFormats());
         return parsed.ok
           ? [...parsed.document.children]
@@ -3468,88 +2311,64 @@ export const HtmlPlugin = definePlugin({
       },
       parse,
       parseDocument: parse,
-      parseSlice: (
-        source: string,
-        options?: HtmlEditorParseOptions
-      ): HtmlSliceParseResult => {
-        checkPolicy(options?.lossPolicy);
-        const mapped = canMap(editor, source)
-          ? parseMapped(editor, source, 'slice', options)
-          : null;
+      parseSlice: (source, options): HtmlSliceParseResult => {
+        const mapped = rawParseSlice(source, 'slice', options);
         if (mapped) return mapped;
         const parsed = parseHtmlNodesBounded(source, {
           ...options,
           ...getEditorFormats(),
         });
-        if (!parsed.ok) {
-          return Object.freeze({
-            diagnostics: parsed.diagnostics,
-            ok: false as const,
-          });
-        }
-        return Object.freeze({
+        if (!parsed.ok) return { diagnostics: parsed.diagnostics, ok: false };
+        let inlineOnly = true;
+        scanHtmlTokens(source, {
+          onSkipRawTag: () => {
+            inlineOnly = false;
+          },
+          onTag: (t) => {
+            if (t !== 'span' && !Object.hasOwn(HTML_MARK_TAG_MAP, t)) {
+              inlineOnly = false;
+            }
+          },
+          onText: () => {},
+        });
+        return {
           diagnostics: parsed.diagnostics,
-          ok: true as const,
+          ok: true,
           slice: {
             content:
+              inlineOnly &&
               parsed.nodes.length === 1 &&
               isElementNode(parsed.nodes[0]) &&
-              parsed.nodes[0].type === 'paragraph' &&
-              parseHtmlToAstWithCodecs(
-                source,
-                editor.kit.pluginsByKey.has('mediaEmbed')
-              ).every(
-                (n) =>
-                  n.kind === 'text' ||
-                  n.tag === 'span' ||
-                  Object.hasOwn(HTML_MARK_TAG_MAP, n.tag)
-              )
+              parsed.nodes[0].type === 'paragraph'
                 ? parsed.nodes[0].children
                 : parsed.nodes,
-            ...(parsed.roots ? { roots: parsed.roots } : {}),
             openEnd: 0,
             openStart: 0,
+            ...(parsed.roots ? { roots: parsed.roots } : {}),
           },
-        });
+        };
       },
-      serialize: (
-        sourceOrOptions?:
-          | DocumentValue
-          | (HtmlEditorSerializeOptions & {
-              readonly includeEditorAttrs?: boolean;
-            })
-          | readonly Descendant[]
-      ): HtmlSerializeResult => {
-        const isDirectSource =
+      serialize: (sourceOrOptions): HtmlSerializeResult => {
+        const isDirect =
           sourceOrOptions !== undefined &&
           (Array.isArray(sourceOrOptions) ||
             (typeof sourceOrOptions === 'object' &&
               'children' in sourceOrOptions));
-        const opts = isDirectSource
+        const opts = isDirect
           ? undefined
           : (sourceOrOptions as
               | (HtmlEditorSerializeOptions & {
                   readonly includeEditorAttrs?: boolean;
                 })
               | undefined);
-        const target = isDirectSource
+        const target = isDirect
           ? (sourceOrOptions as DocumentValue | readonly Descendant[])
           : (opts?.document ?? editor.read.value());
         const nodes = 'children' in target ? target.children : target;
-        if (
-          nodes.some(
-            (node) =>
-              isElementNode(node) &&
-              (node.indent !== undefined ||
-                node.indentStart !== undefined ||
-                node.indentEnd !== undefined ||
-                node.firstLineIndent !== undefined ||
-                node.listType !== undefined)
-          )
-        ) {
+        if (nodes.some(hasIndentProp)) {
           const codec = editor.getPort(HtmlCodecPort);
           if (codec) {
-            return { ok: true, data: codec.serialize(nodes), diagnostics: [] };
+            return { data: codec.serialize(nodes), diagnostics: [], ok: true };
           }
         }
         const policy = checkPolicy(opts?.lossPolicy);
@@ -3567,10 +2386,10 @@ export const HtmlPlugin = definePlugin({
             ...result.diagnostics,
             ...Object.keys(document.meta).map((key) => ({
               code: 'html-unsupported-metadata' as const,
-              key,
               impact: 'lossy' as const,
-              severity: 'warning' as const,
+              key,
               message: 'HTML omits document metadata.',
+              severity: 'warning' as const,
             })),
           ],
         };

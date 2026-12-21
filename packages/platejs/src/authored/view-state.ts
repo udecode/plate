@@ -1,6 +1,6 @@
 import { AuthoredPolicyPort, type Editor } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
-import { setEditorViewAuthored } from '../view/editor-view';
+import { setEditorViewAuthored } from '../core/view-authored-state';
 import type { AuthoredApi } from './contracts';
 import type { AuthoredOutcome, AuthoredView } from './types';
 

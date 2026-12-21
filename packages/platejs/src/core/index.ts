@@ -2,7 +2,6 @@ export type {
   PluginFormatRegistry,
   PluginDataTransferFormatDeclaration,
 } from './transfer-formats';
-export * from './anchors';
 export * from './chunk-list';
 export {
   UNSAFE_OBJECT_KEYS,
@@ -28,6 +27,7 @@ export {
 export * from './editor';
 export * from '../html/core-html';
 export * from '../html/html-parse';
+export { sanitizeHtmlFragment } from '../html/static-html';
 export * from './plugins';
 export { defineSurface, defineTxExtension } from './surfaces';
 export type { TxCore } from './tx';
@@ -51,14 +51,16 @@ export {
 } from './schema';
 export {
   allocateElementId,
+  type AnchorHandle,
+  AnchorRegistry,
   createDocumentSession,
   type DocumentSession,
   type InternalSession,
   isDocumentSession,
   normalizeInitialValue,
+  type RangeAnchorHandle,
   type StagedNodeTracker,
 } from './session';
-export * from './static-html';
 export * from './steps';
 export * from './tree-api';
 export * from './types';

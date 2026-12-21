@@ -5,7 +5,7 @@ import {
   pathEquals,
   isTextNode,
 } from '../../../core';
-import { getEditorViewAuthored } from '../../../view/editor-view';
+import { getEditorViewAuthored } from '../../../core/view-authored-state';
 import { EDITOR_DOM_RUNTIME } from '../../react/dom-state';
 import { toReactPlugin } from '../../react/plugin';
 import type { Editor } from '../../react/types';

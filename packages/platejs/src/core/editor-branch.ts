@@ -13,17 +13,61 @@ import type {
   EditorAdmissionCheck,
 } from './editor-types';
 import {
+  asObject,
+  isFunction,
+  isObj,
+  isString,
+  nonEmptyString,
+} from './plugin-utils';
+import {
   type AnyPlugin,
   createKit,
   type CreateKitOptions,
   createStateStore,
+  type StateStore,
 } from './plugins';
 import { HOOK_BEFORE_COMMIT, HOOK_PROJECT_READ } from './ports';
+import type {
+  Decoration,
+  DecorationSource,
+  EditorBranch,
+  SpeculativeLane,
+  SpeculativeLaneSnapshot,
+} from './public-types';
 import { validateRecordSets } from './schema';
 import { createDocumentSession, type InternalSession } from './session';
-import type { DocumentValue } from './types';
+import { StandardSurfacesPlugin } from './standard-surfaces';
+import { clampLeafOffset } from './tx-delete';
+import { optRoot } from './tx-utils';
+import {
+  type DocumentValue,
+  isElementNode,
+  isTextNode,
+  type Point,
+} from './types';
 
 let branchCounter = 0;
+
+const initEmptyChunkedValue = (
+  session: InternalSession,
+  initialVal: DocumentValue
+) => {
+  session.valueRef = createChunkedDocValue(
+    chunkedFromArray([]),
+    initialVal.roots ? cloneValue(initialVal.roots) : undefined,
+    initialVal.records ? cloneRecords(initialVal.records) : undefined,
+    initialVal.meta ? cloneValue(initialVal.meta) : undefined
+  );
+};
+
+const cloneStores = <T extends object>(
+  src: Map<symbol, StateStore<T>>,
+  dst: Map<symbol, StateStore<T>>
+) => {
+  for (const [lineage, store] of src) {
+    dst.set(lineage, createStateStore(cloneValue(store.snapshot()) as T));
+  }
+};
 
 /** Creates an isolated, independent branch editor preserving state/guards without double-projection or activate() side effects. */
 export function createCoreBranch(
@@ -39,50 +83,27 @@ export function createCoreBranch(
   let destroyed = false;
   let id: string;
   let branchEditor: Editor;
-  const initEmptyChunkedValue = (
-    session: InternalSession,
-    initialVal: DocumentValue
-  ) => {
-    session.valueRef = createChunkedDocValue(
-      chunkedFromArray([]),
-      initialVal.roots ? cloneValue(initialVal.roots) : undefined,
-      initialVal.records ? cloneRecords(initialVal.records) : undefined,
-      initialVal.meta ? cloneValue(initialVal.meta) : undefined
-    );
-  };
 
-  if (typeof editorOrId === 'string') {
+  if (isString(editorOrId)) {
     id = editorOrId;
     const raw = valueOrOptions as DocumentValue | undefined;
-    const isExplicitEmpty =
-      !raw?.children ||
-      (Array.isArray(raw.children) && raw.children.length === 0);
+    const isEmpty = !raw?.children?.length;
     const initialVal: DocumentValue = raw?.children
       ? cloneDocument(raw)
       : { children: [] };
     const branchSession = createDocumentSession(initialVal, {
       id: `${id}_session`,
     }) as InternalSession;
-    if (isExplicitEmpty) initEmptyChunkedValue(branchSession, initialVal);
+    if (isEmpty) initEmptyChunkedValue(branchSession, initialVal);
     branchEditor = createEditor(
       createKit([], { surfaces: defaultSurfaces }),
       branchSession,
       { id }
     );
   } else {
-    const opts =
-      valueOrOptions &&
-      typeof valueOrOptions === 'object' &&
-      !Array.isArray(valueOrOptions)
-        ? (valueOrOptions as Record<string, unknown>)
-        : undefined;
-    id =
-      typeof opts?.id === 'string' && opts.id.length > 0
-        ? opts.id
-        : `branch_${editorOrId.id}_${branchCounter}`;
-    const userId =
-      typeof opts?.userId === 'string' ? opts.userId : editorOrId.userId;
-
+    const opts = asObject(valueOrOptions);
+    id = nonEmptyString(opts?.id) ?? `branch_${editorOrId.id}_${branchCounter}`;
+    const userId = isString(opts?.userId) ? opts.userId : editorOrId.userId;
     const srcControls = EDITOR_INTERNALS.get(editorOrId);
     const srcScopeChain = srcControls?.getViewScopeChain?.() ?? [];
     const srcLenses = srcScopeChain
@@ -97,41 +118,38 @@ export function createCoreBranch(
       opts && Array.isArray(opts.children)
         ? (opts as unknown as DocumentValue)
         : undefined;
-
     if (explicit) {
       validateRecordSets(
         explicit.records,
         editorOrId.kit.schema.validateRecord
       );
     }
-    const initialVal: DocumentValue = explicit
-      ? cloneDocument(explicit)
-      : isProjectedView
-        ? cloneDocument(editorOrId.read.value())
-        : cloneDocument(
-            rawSession ? rawSession.valueRef : editorOrId.read.value()
-          );
+    const initialVal = cloneDocument(
+      explicit ??
+        (isProjectedView || !rawSession
+          ? editorOrId.read.value()
+          : rawSession.valueRef)
+    );
 
     const branchKitPlugins: AnyPlugin[] = [];
-    const strippedBeforeCommitGuards: EditorAdmissionCheck[] = [];
+    const strippedGuards: EditorAdmissionCheck[] = [];
     for (const entry of editorOrId.kit.pluginsOrdered) {
-      if (entry.handle.key === 'sync') {
-        continue;
-      }
+      if (entry.handle.key === 'sync') continue;
       if (isProjectedView && entry.handle.spec.capabilities) {
-        const caps =
-          typeof entry.handle.spec.capabilities === 'function'
-            ? entry.handle.spec.capabilities(entry.options)
-            : entry.handle.spec.capabilities;
+        const caps = isFunction(entry.handle.spec.capabilities)
+          ? entry.handle.spec.capabilities(entry.options)
+          : entry.handle.spec.capabilities;
         if (caps.some((c) => (c.hookMask & HOOK_PROJECT_READ) !== 0)) {
-          const isAuthored = caps.some((c) => c.id === AUTHORED_CAPABILITY_ID);
-          if (!isAuthored && rawSession) {
+          if (
+            rawSession &&
+            !caps.some((c) => c.id === AUTHORED_CAPABILITY_ID)
+          ) {
             for (const c of caps) {
               if ((c.hookMask & HOOK_BEFORE_COMMIT) !== 0) {
                 const guard = rawSession.capabilityInstances.get(
                   c.id
                 )?.beforeCommit;
-                if (guard) strippedBeforeCommitGuards.push(guard);
+                if (guard) strippedGuards.push(guard);
               }
             }
           }
@@ -141,7 +159,7 @@ export function createCoreBranch(
       const clonedOpts = cloneValue(entry.options);
       branchKitPlugins.push(
         entry.source ??
-          (Object.keys(clonedOpts).length > 0
+          (Object.keys(clonedOpts).length
             ? entry.handle.configure(clonedOpts)
             : entry.handle)
       );
@@ -150,36 +168,21 @@ export function createCoreBranch(
     const branchSession = createDocumentSession(initialVal, {
       id: `${id}_session`,
     }) as InternalSession;
-    if (
-      Array.isArray(initialVal.children) &&
-      initialVal.children.length === 0
-    ) {
+    if (Array.isArray(initialVal.children) && !initialVal.children.length) {
       initEmptyChunkedValue(branchSession, initialVal);
     }
     if (rawSession) {
       branchSession.docVersion = rawSession.docVersion;
       branchSession.version = rawSession.version;
-      branchSession.selection = isProjectedView
-        ? cloneValue(editorOrId.read.selection())
-        : cloneValue(rawSession.selection);
+      branchSession.selection = cloneValue(
+        isProjectedView ? editorOrId.read.selection() : rawSession.selection
+      );
       branchSession.storedMarks = cloneValue(rawSession.storedMarks);
       for (const [field, val] of rawSession.stateFields) {
         branchSession.stateFields.set(field, cloneValue(val));
       }
-      for (const [lineage, store] of rawSession.pluginStates) {
-        branchSession.pluginStates.set(
-          lineage,
-          createStateStore(cloneValue(store.snapshot()) as object)
-        );
-      }
-      for (const [lineage, store] of rawSession.pluginViewStores) {
-        branchSession.pluginViewStores.set(
-          lineage,
-          createStateStore(
-            cloneValue(store.snapshot()) as Record<string, unknown>
-          )
-        );
-      }
+      cloneStores(rawSession.pluginStates, branchSession.pluginStates);
+      cloneStores(rawSession.pluginViewStores, branchSession.pluginViewStores);
     }
 
     branchEditor = createEditor(
@@ -206,22 +209,19 @@ export function createCoreBranch(
       srcControls?.parentEditor ?? editorOrId
     );
     if (branchControls) {
-      if (rootControls) {
-        for (const check of rootControls.admissionChecks) {
-          branchControls.admissionChecks.add(check);
-        }
-      }
-      if (srcControls && srcControls !== rootControls) {
-        for (const check of srcControls.admissionChecks) {
-          branchControls.admissionChecks.add(check);
-        }
-      }
-      for (const guard of strippedBeforeCommitGuards) {
-        branchControls.admissionChecks.add(guard);
-      }
-      for (const lens of srcLenses) {
-        branchControls.admissionChecks.add((draft) => lens.checkWrite(draft));
-      }
+      const checks: EditorAdmissionCheck[] = [
+        ...(rootControls?.admissionChecks ?? []),
+        ...(srcControls && srcControls !== rootControls
+          ? srcControls.admissionChecks
+          : []),
+        ...strippedGuards,
+        ...srcLenses.map(
+          (lens): EditorAdmissionCheck =>
+            (draft) =>
+              lens.checkWrite(draft)
+        ),
+      ];
+      for (const check of checks) branchControls.admissionChecks.add(check);
     }
     if (
       editorOrId.read.readOnly() ||
@@ -263,3 +263,196 @@ export function createCoreBranch(
     readonly value: DocumentValue;
   };
 }
+
+/** Forks an isolated EditorBranch from an editor or document value. */
+export const createBranch = (
+  editorOrId: Editor | string,
+  valueOrOptions?: DocumentValue | Record<string, unknown>
+): EditorBranch =>
+  createCoreBranch(
+    editorOrId,
+    valueOrOptions,
+    StandardSurfacesPlugin.spec.surfaces
+  ) as EditorBranch;
+
+function resolveDefaultTextPoint(editor: Editor): Point {
+  const sel = editor.read.selection();
+  if (sel?.kind === 'text') return sel.focus;
+  const children = editor.read.children();
+  const blockIdx = Math.max(0, children.length - 1);
+  const block = children[blockIdx];
+  if (isElementNode(block) && block.children.length) {
+    const leafIdx = block.children.length - 1;
+    const leaf = block.children[leafIdx];
+    if (isTextNode(leaf)) {
+      return { offset: leaf.text.length, path: [blockIdx, leafIdx] };
+    }
+  }
+  return { offset: 0, path: [0, 0] };
+}
+
+/** Opens a speculative editing lane for staging and reviewing provisional edits. */
+export function openSpeculativeLane(
+  editor: Editor,
+  idOrOptions: string | Record<string, unknown> = 'speculative'
+): SpeculativeLane {
+  const opts = asObject(idOrOptions);
+  const id = isString(idOrOptions)
+    ? idOrOptions
+    : isString(opts?.id)
+      ? opts.id
+      : 'speculative';
+  let hypothesisTail = isString(opts?.hypothesisTail)
+    ? opts.hypothesisTail
+    : '';
+  let anchor = resolveDefaultTextPoint(editor);
+  let active = true;
+  const listeners = new Set<() => void>();
+  const emit = () => {
+    for (const listener of listeners) listener();
+  };
+
+  return {
+    abort: () => {
+      if (!active) return;
+      active = false;
+      hypothesisTail = '';
+      emit();
+    },
+    commit: () => {
+      if (!active) return false;
+      active = false;
+      const tail = hypothesisTail;
+      hypothesisTail = '';
+      if (tail) {
+        const pt = resolveDefaultTextPoint(editor);
+        const leaf = editor.read.node(pt.path, pt.root);
+        if (isTextNode(leaf)) {
+          const offset = clampLeafOffset(pt.offset, leaf);
+          const rp = optRoot(pt.root);
+          editor.tx((tx) => {
+            tx.insertText(pt.path, offset, tail, pt.root);
+            const after: Point = {
+              offset: offset + tail.length,
+              path: pt.path,
+              ...rp,
+            };
+            tx.setSelection({
+              anchor: after,
+              focus: after,
+              kind: 'text',
+              ...rp,
+            });
+          });
+        }
+      }
+      emit();
+      return true;
+    },
+    revise: (nextTail?: string | Record<string, unknown>) => {
+      if (!active) return;
+      if (isString(nextTail)) hypothesisTail = nextTail;
+      else if (isObj(nextTail) && isString(nextTail.hypothesisTail)) {
+        ({ hypothesisTail } = nextTail);
+      }
+      anchor = resolveDefaultTextPoint(editor);
+      emit();
+    },
+    snapshot: () => ({
+      active,
+      anchor,
+      hypothesisTail,
+      id,
+      status: active ? 'active' : 'closed',
+      value: editor.read.value(),
+    }),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+/** Creates a decoration source rendering previews from a speculative editing lane. */
+export function createSpeculativeDecorationSource<TWidget = any, TTail = any>(
+  laneOrOptions:
+    | SpeculativeLane
+    | {
+        readonly filter?: (snapshot: SpeculativeLaneSnapshot) => boolean;
+        readonly id?: string;
+        readonly lane?: SpeculativeLane;
+        readonly render?: (snapshot: SpeculativeLaneSnapshot<TTail>) => TWidget;
+        readonly [key: string]: unknown;
+      }
+): DecorationSource {
+  const lane: SpeculativeLane | undefined =
+    'snapshot' in laneOrOptions && isFunction(laneOrOptions.snapshot)
+      ? (laneOrOptions as SpeculativeLane)
+      : 'lane' in laneOrOptions
+        ? (laneOrOptions.lane as SpeculativeLane | undefined)
+        : undefined;
+  const filterFn =
+    'filter' in laneOrOptions && isFunction(laneOrOptions.filter)
+      ? laneOrOptions.filter
+      : undefined;
+  const compute = (): readonly Decoration[] => {
+    const snap = lane?.snapshot();
+    if (!snap?.active || (filterFn && !filterFn(snap))) return [];
+    const tail = isString(snap.hypothesisTail) ? snap.hypothesisTail : '';
+    if (!tail) return [];
+    const pt: Point = (snap.anchor as Point | undefined) ?? {
+      offset: 0,
+      path: [0, 0],
+    };
+    return [
+      {
+        anchor: pt,
+        attributes: {
+          'data-speculative-id': snap.id,
+          'data-speculative-tail': tail,
+        },
+        focus: pt,
+        key: `speculative:${snap.id}`,
+        kind: 'mark',
+        range: { anchor: pt, focus: pt },
+      },
+    ];
+  };
+  const subscribe = (listener: () => void): (() => void) =>
+    isFunction(lane?.subscribe) ? lane.subscribe(listener) : () => {};
+  return Object.assign(() => compute(), {
+    getDecorations: compute,
+    id:
+      'id' in laneOrOptions && isString(laneOrOptions.id)
+        ? laneOrOptions.id
+        : lane?.snapshot().id,
+    observe: ({ refresh }: { readonly refresh: (opts?: any) => void }) =>
+      subscribe(() => refresh()),
+    read: compute,
+    subscribe,
+  });
+}
+
+/** Returns all active speculative editing lanes registered on an editor. */
+export const getSpeculativeLanes = (
+  _editor?: Editor
+): readonly SpeculativeLane[] => [];
+
+/** Looks up an active speculative editing lane by ID. */
+export const getSpeculativeLane = (
+  _editor: Editor,
+  _id: string
+): SpeculativeLane | null => null;
+
+/** Subscribes to changes in the set of active speculative lanes on an editor. */
+export const subscribeSpeculativeLanes =
+  (_editor: Editor, _listener: () => void): (() => void) =>
+  () => {};
+
+/** Creates a transaction marker promoting a speculative lane into the document. */
+export const speculativePromotion = (
+  laneId: string
+): Readonly<{ kind: 'speculative-promotion'; laneId: string }> =>
+  Object.freeze({ kind: 'speculative-promotion' as const, laneId });

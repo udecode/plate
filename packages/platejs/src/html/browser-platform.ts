@@ -1,51 +1,64 @@
 import {
   type Descendant,
+  isElementNode,
+  isTextNode,
   type Path,
   type Transaction,
-  isTextNode,
-  isElementNode,
 } from '../core';
 import { getEditorPluginRuntime } from '../core/editor-plugins';
 import { inputStages } from '../core/input-stages';
 import { TABLE_CELL_TYPES, TABLE_ROW_TYPES } from '../core/selected-cells';
 import {
+  findEnclosingBlockEl,
   findFirstLeafPath,
-  nodeFocusTarget,
   findLastLeafPoint,
+  isInsideNestedEditorRoot,
+  nodeFocusTarget,
   stripReviewMarks,
 } from '../dom/input-helpers';
 import type { InputClipboardContext } from '../dom/input/clipboard-types';
 import { type FeatureStage, inputFeatures } from '../dom/input/features';
 import { insertMarkedText } from '../dom/input/marks';
+import { fromDOMPoint } from '../dom/input/points';
 import type { MountTransfer, PointerMount } from '../dom/input/transfer';
+import { textBlockPath } from '../dom/motion';
 import { getActiveElement } from '../dom/platform';
+import {
+  getSelectionForEditable,
+  readDOMSelectionRange,
+} from '../dom/selection-writes';
 import type { Listener } from '../dom/stages';
 import { createInputClipboardController } from './html-clipboard';
 
 export { getHtmlDocument } from '../dom/html-platform';
 
 let last: PointerMount['editable'] | null = null;
+
 export const mountClipboard: MountTransfer = (m) => {
-  const { editor, root, editable, doc, readNode, range, getActiveSelection } =
-    m;
+  const { editor, root, editable, readNode, range, getActiveSelection } = m;
+  const doc = editable.ownerDocument;
   const { schema } = editor.kit;
+  const blockPath = (p: Path) => textBlockPath(p, readNode, schema.isInline);
   const runtime = getEditorPluginRuntime(editor);
-  const handledClipboardEvents = new WeakSet<Event>();
   const role =
     (expected: 'cell' | 'grid' | 'row') => (n: Descendant | null) => {
       if (!isElementNode(n)) return false;
-      const structure = schema.element(n.type)?.structure as
-        | { role?: string }
-        | undefined;
-      if (structure?.role === expected) return true;
-      if (expected === 'cell') return TABLE_CELL_TYPES.has(n.type);
-      if (expected === 'row') return TABLE_ROW_TYPES.has(n.type);
-      return n.type === 'table';
+      const r = (
+        schema.element(n.type)?.structure as { role?: string } | undefined
+      )?.role;
+      return (
+        r === expected ||
+        (expected === 'cell'
+          ? TABLE_CELL_TYPES.has(n.type)
+          : expected === 'row'
+            ? TABLE_ROW_TYPES.has(n.type)
+            : n.type === 'table')
+      );
     };
   const isTableCellNode = role('cell');
   const isTableGridNode = role('grid');
   const ancestor = (p: Path, pred: (n: Descendant | null) => boolean) => {
-    for (let i = p.length - 1; i > 0; i--) {
+    for (let i = p.length - 1; i > 0; i -= 1) {
       const path = p.slice(0, i);
       if (pred(readNode(path))) return path;
     }
@@ -55,45 +68,51 @@ export const mountClipboard: MountTransfer = (m) => {
     fn: (tx: Transaction) => void,
     origin: string,
     merge = false
-  ) => editor.tx(fn, { origin, merge, tags: ['semantic-command'] });
+  ) => editor.tx(fn, { merge, origin, tags: ['semantic-command'] });
+
   const ctx: InputClipboardContext = {
     ...m,
     ORIGIN_PASTE: 'clipboard:paste',
-    pluginRuntime: runtime,
-    handledClipboardEvents,
-    stripReviewMarks,
-    findFirstLeafPath,
-    findLastLeafPoint,
-    getActiveTextPoint: () => getActiveSelection()?.focus ?? null,
-    getEditableActiveElement: () => getActiveElement(doc),
-    getLastInteractedEditable: () => last,
-    hasCmdMw: (name) => runtime?.hasCommandMiddleware(name) ?? false,
-    runCmdMw: (name, input, next) =>
-      runtime
-        ? runtime.runWithCommandMiddleware(name, input, next, editor)
-        : next(input),
-    isSessionBound: (session, epoch) =>
-      session === editor.getSession() && editor.getSession().epoch === epoch,
-    isTableCellNode,
-    isTableGridNode,
-    isTableRowNode: role('row'),
-    isTextOnlyCellNode: (n) =>
-      isTableCellNode(n) &&
-      n.children.every((c) => isTextNode(c) || schema.isInline(c)),
+    blockPath,
+    commitInsertText(text, origin, _merge, sel, point) {
+      const active = sel ?? (point && range(point));
+      return active && m.edit(active, text, origin)
+        ? (getActiveSelection()?.focus ?? null)
+        : null;
+    },
+    doc,
+    findEnclosingBlockEl,
     findEnclosingTableCellPath: (p) => ancestor(p, isTableCellNode),
     findEnclosingTablePath: (p) => ancestor(p, isTableGridNode),
     findEnclosingVoidPath: (p) =>
       ancestor(p, (n) => isElementNode(n) && schema.isVoid(n)),
-    isVoidBlock: schema.isVoid,
-    isVoidType: schema.isVoid,
+    findFirstLeafPath,
+    findLastLeafPoint,
+    fromDOMPoint,
+    getActiveTextPoint: () => getActiveSelection()?.focus ?? null,
+    getBlock: (i) => editor.read.blockAt(i, root),
+    getDefaultParagraphType: () =>
+      schema.element('p') && !schema.element('paragraph') ? 'p' : 'paragraph',
+    getDomSel: () => getSelectionForEditable(editable),
+    getEditableActiveElement: () => getActiveElement(doc),
+    getLastInteractedEditable: () => last,
+    getNodeSelectionFocus: () => m.options.nodeSelectionFocus,
+    getOnPasteResult: () => m.options.onPasteResult,
+    getSelectionHintIdx: () => getActiveSelection()?.focus.path[0],
+    handledClipboardEvents: new WeakSet<Event>(),
+    hasCmdMw: (name) => runtime?.hasCommandMiddleware(name) ?? false,
+    insertTextWithStoredMarks(tx, pt, text, marks) {
+      const next = insertMarkedText(tx, pt, text, marks, root);
+      m.commitCollapsedSelection(tx, next);
+      return next;
+    },
+    isInsideNestedEditorRoot,
     isInsidePlainTextBlock: (p) =>
       !!ancestor(
         p,
         (n) =>
           isElementNode(n) &&
-          (n.type === 'codeBlock' ||
-            n.type === 'code_block' ||
-            n.type === 'code-block' ||
+          (/^code(?:Block|_block|-block)$/.test(n.type) ||
             !!schema.getElementSlicePolicy?.(n).plainText)
       ),
     isPointOrSelectionReadOnly: (sel, pt) =>
@@ -106,35 +125,46 @@ export const mountClipboard: MountTransfer = (m) => {
             (n) => isElementNode(n) && !!schema.getElementBehavior(n).readOnly
           )
       ),
-    resolveBlockPathForPoint: (p) => m.blockPath(p.path),
-    resolveNodeSelectionFocusTarget: (target) =>
-      nodeFocusTarget(editable, target),
-    getDefaultParagraphType: () =>
-      schema.element('p') && !schema.element('paragraph') ? 'p' : 'paragraph',
+    isSessionBound: (session, epoch) =>
+      session === editor.getSession() && editor.getSession().epoch === epoch,
+    isSetRoot: () =>
+      editable.getAttribute('data-editor-root-structure') === 'set',
+    isTableCellNode,
+    isTableGridNode,
+    isTableRowNode: role('row'),
+    isTextOnlyCellNode: (n) =>
+      isTableCellNode(n) &&
+      n.children.every((c) => isTextNode(c) || schema.isInline(c)),
+    isVoidBlock: schema.isVoid,
+    isVoidType: schema.isVoid,
     maybeScrollForSoftKeyboard: () =>
       m.slotView
         .getBlockElement(getActiveSelection()?.focus.path[0] ?? 0)
         ?.scrollIntoView?.({ block: 'nearest' }),
+    pluginRuntime: runtime,
+    readDOMSelectionRange,
+    resolveBlockPathForPoint: (p) => blockPath(p.path),
+    resolveNodeSelectionFocusTarget: (target) =>
+      nodeFocusTarget(editable, target),
+    runCmdMw: (name, input, next) =>
+      runtime
+        ? runtime.runWithCommandMiddleware(name, input, next, editor)
+        : next(input),
     runTx,
-    commitInsertText(text, origin, _merge, sel, point) {
-      const active = sel ?? (point && range(point));
-      return active && m.edit(active, text, origin)
-        ? (getActiveSelection()?.focus ?? null)
-        : null;
-    },
-    insertTextWithStoredMarks(tx, pt, text, marks) {
-      const next = insertMarkedText(tx, pt, text, marks, root);
-      m.commitCollapsedSelection(tx, next);
-      return next;
-    },
+    stripReviewMarks,
+    withRoot: (pt) => (root ? { ...pt, root } : pt),
   };
+
   const clipboard = createInputClipboardController(ctx);
   const unregister = clipboard.registerDomClipboardViews();
-  const focus = () => {
-    last = editable;
-  };
   const listeners: Listener[] = [
-    [editable, 'focusin', focus],
+    [
+      editable,
+      'focusin',
+      () => {
+        last = editable;
+      },
+    ],
     [editable, 'copy', clipboard.onCopy],
     [editable, 'cut', clipboard.onCut],
     [editable, 'paste', clipboard.onPaste],
@@ -152,17 +182,18 @@ export const mountClipboard: MountTransfer = (m) => {
     },
   });
   return {
-    listeners: [...listeners, ...(pointer?.listeners ?? [])],
-    onBeforePaste: clipboard.onBeforePaste,
-    isPointerPressed: () => pointer?.isPointerPressed() ?? false,
-    onSessionSwapped: () => pointer?.onSessionSwapped(),
     destroy() {
       if (last === editable) last = null;
       unregister?.();
       pointer?.destroy();
     },
+    isPointerPressed: () => pointer?.isPointerPressed() ?? false,
+    listeners: [...listeners, ...(pointer?.listeners ?? [])],
+    onBeforePaste: clipboard.onBeforePaste,
+    onSessionSwapped: () => pointer?.onSessionSwapped(),
   };
 };
+
 export const htmlInputSlots = inputStages<FeatureStage>({
   feature: 'mountClipboard',
   intent: mountClipboard,

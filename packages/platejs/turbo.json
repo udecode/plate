@@ -210,11 +210,7 @@
     },
     "source-hash:partition:authored": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:sync",
-        "source-hash:partition:view",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:sync", "source-hash:tsconfig"],
       "inputs": [
         "src/authored/**",
         "!src/**/*.spec.*",
@@ -315,9 +311,14 @@
     },
     "source-hash:partition:code-block-codemirror": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:react-core", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:external-text-host",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/subpaths/code-block-codemirror/react/**",
+        "!src/subpaths/code-block-codemirror/react/external-text-host.*",
+        "!src/subpaths/code-block-codemirror/react/external-text-stage.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -408,12 +409,12 @@
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/core/**",
-        "src/framework/editor-api.*",
         "src/html/core-html.*",
         "src/html/html-dom.internal.*",
         "src/html/html-inline-style.*",
         "src/html/html-parse.*",
         "src/html/html-scan.*",
+        "src/html/static-html.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -638,9 +639,8 @@
     "source-hash:partition:docx-core": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
         "source-hash:partition:edge-zip",
-        "source-hash:partition:interchange",
+        "source-hash:partition:html",
         "source-hash:partition:page-chrome",
         "source-hash:tsconfig"
       ],
@@ -811,9 +811,29 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:external-text-host": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:react-core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/subpaths/code-block-codemirror/react/**",
+        "src/subpaths/code-block-codemirror/react/external-text-host.*",
+        "!src/subpaths/code-block-codemirror/react/external-text-stage.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:features-basic": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:dom",
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/features/basic/**",
         "!src/**/*.spec.*",
@@ -869,7 +889,7 @@
     },
     "source-hash:partition:footnote": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:view", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/features/footnote/**",
         "!src/**/*.spec.*",
@@ -942,6 +962,7 @@
       "dependsOn": [
         "source-hash:partition:authored",
         "source-hash:partition:dom",
+        "source-hash:partition:interchange",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -951,6 +972,7 @@
         "!src/html/html-inline-style.*",
         "!src/html/html-parse.*",
         "!src/html/html-scan.*",
+        "!src/html/static-html.*",
         "!src/html/server/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
@@ -990,11 +1012,7 @@
     },
     "source-hash:partition:ink": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:timeline",
-        "source-hash:partition:view",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:timeline", "source-hash:tsconfig"],
       "inputs": [
         "src/features/ink/**",
         "!src/**/*.spec.*",
@@ -1037,7 +1055,7 @@
     },
     "source-hash:partition:lens": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:view", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/lens/**",
         "!src/**/*.spec.*",
@@ -1110,11 +1128,7 @@
     },
     "source-hash:partition:markdown-core": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:authored",
-        "source-hash:partition:interchange",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:html", "source-hash:tsconfig"],
       "inputs": [
         "src/markdown/**",
         "!src/**/*.spec.*",
@@ -1172,7 +1186,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:interchange",
-        "source-hash:partition:view",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1291,6 +1304,7 @@
       ],
       "inputs": [
         "src/subpaths/pagination/**",
+        "!src/subpaths/pagination/react/unmounted-boundary-runtime.*",
         "!src/subpaths/pagination/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
@@ -1323,6 +1337,7 @@
       ],
       "inputs": [
         "src/subpaths/pagination/react/**",
+        "!src/subpaths/pagination/react/unmounted-boundary-runtime.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1360,7 +1375,7 @@
     "source-hash:partition:react": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:react-core",
+        "source-hash:partition:external-text-host",
         "source-hash:partition:react-virtualized",
         "source-hash:partition:root",
         "source-hash:partition:static",
@@ -1368,6 +1383,28 @@
       ],
       "inputs": [
         "src/subpaths/react/**",
+        "src/subpaths/code-block-codemirror/react/external-text-stage.*",
+        "src/subpaths/combobox/react/index.*",
+        "src/subpaths/format-painter/react/index.*",
+        "src/subpaths/node-view/react/adapter.*",
+        "src/subpaths/node-view/react/component.*",
+        "src/subpaths/node-view/react/content-hole.*",
+        "src/subpaths/node-view/react/dom-spec.*",
+        "src/subpaths/node-view/react/host.*",
+        "src/subpaths/node-view/react/index.*",
+        "src/subpaths/node-view/react/marks.*",
+        "src/subpaths/node-view/react/renderers.*",
+        "src/subpaths/node-view/react/wrappers.*",
+        "src/subpaths/overlays/react/index.*",
+        "src/subpaths/overlays/react/managed-slot-host.*",
+        "src/subpaths/overlays/react/overlay-layer.*",
+        "src/subpaths/overlays/react/view-overlays.*",
+        "src/subpaths/pagination/react/unmounted-boundary-runtime.*",
+        "src/subpaths/preview/react/index.*",
+        "src/subpaths/resizable/react/index.*",
+        "src/subpaths/roots/react/coordinator.*",
+        "src/subpaths/roots/react/nested-roots.*",
+        "src/subpaths/roots/react/view-interactions.*",
         "src/subpaths/anchors/react/clip.*",
         "src/subpaths/anchors/react/geometry.*",
         "src/subpaths/anchors/react/hooks.*",
@@ -1391,7 +1428,6 @@
         "src/subpaths/stats/react/hooks.*",
         "src/subpaths/store/react/hooks.*",
         "src/subpaths/timeline/react/hooks.*",
-        "!src/subpaths/react/virtualized/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1402,28 +1438,9 @@
     },
     "source-hash:partition:react-core": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:dom",
-        "source-hash:partition:view",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
       "inputs": [
         "src/react/**",
-        "src/view-stages/cross-root-runtime.*",
-        "src/view-stages/registry-component.*",
-        "src/view-stages/registry-content.*",
-        "src/view-stages/registry-dom-spec.*",
-        "src/view-stages/registry-host.*",
-        "src/view-stages/registry-marks.*",
-        "src/view-stages/registry-renderers.*",
-        "src/view-stages/registry-widget-adapter.*",
-        "src/view-stages/registry-wrappers.*",
-        "src/view-stages/view-overlays.*",
-        "src/view-stages/managed-slot-host.*",
-        "src/view-stages/overlay-layer.*",
-        "src/view-stages/unmounted-boundary-runtime.*",
-        "src/view-stages/view-interactions.*",
-        "src/view-stages/index.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1436,7 +1453,7 @@
       "cache": true,
       "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
       "inputs": [
-        "src/subpaths/react/virtualized/**",
+        "src/subpaths/virtualized/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1447,7 +1464,10 @@
     },
     "source-hash:partition:reference": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/features/reference/**",
         "!src/**/*.spec.*",
@@ -1465,34 +1485,41 @@
         "source-hash:partition:context",
         "source-hash:partition:features-basic",
         "source-hash:partition:html",
-        "source-hash:partition:interchange",
         "source-hash:partition:lens",
         "source-hash:partition:non-printing",
         "source-hash:tsconfig"
       ],
       "inputs": [
         "src/**",
-        "!src/view-stages/cross-root-runtime.*",
-        "!src/view-stages/registry-component.*",
-        "!src/view-stages/registry-content.*",
-        "!src/view-stages/registry-dom-spec.*",
-        "!src/view-stages/registry-host.*",
-        "!src/view-stages/registry-marks.*",
-        "!src/view-stages/registry-renderers.*",
-        "!src/view-stages/registry-widget-adapter.*",
-        "!src/view-stages/registry-wrappers.*",
-        "!src/view-stages/view-overlays.*",
-        "!src/view-stages/managed-slot-host.*",
-        "!src/view-stages/overlay-layer.*",
-        "!src/view-stages/unmounted-boundary-runtime.*",
-        "!src/view-stages/view-interactions.*",
-        "!src/view-stages/index.*",
-        "!src/framework/editor-api.*",
         "!src/html/core-html.*",
         "!src/html/html-dom.internal.*",
         "!src/html/html-inline-style.*",
         "!src/html/html-parse.*",
         "!src/html/html-scan.*",
+        "!src/html/static-html.*",
+        "!src/subpaths/code-block-codemirror/react/external-text-host.*",
+        "!src/subpaths/code-block-codemirror/react/external-text-stage.*",
+        "!src/subpaths/combobox/react/index.*",
+        "!src/subpaths/format-painter/react/index.*",
+        "!src/subpaths/node-view/react/adapter.*",
+        "!src/subpaths/node-view/react/component.*",
+        "!src/subpaths/node-view/react/content-hole.*",
+        "!src/subpaths/node-view/react/dom-spec.*",
+        "!src/subpaths/node-view/react/host.*",
+        "!src/subpaths/node-view/react/index.*",
+        "!src/subpaths/node-view/react/marks.*",
+        "!src/subpaths/node-view/react/renderers.*",
+        "!src/subpaths/node-view/react/wrappers.*",
+        "!src/subpaths/overlays/react/index.*",
+        "!src/subpaths/overlays/react/managed-slot-host.*",
+        "!src/subpaths/overlays/react/overlay-layer.*",
+        "!src/subpaths/overlays/react/view-overlays.*",
+        "!src/subpaths/pagination/react/unmounted-boundary-runtime.*",
+        "!src/subpaths/preview/react/index.*",
+        "!src/subpaths/resizable/react/index.*",
+        "!src/subpaths/roots/react/coordinator.*",
+        "!src/subpaths/roots/react/nested-roots.*",
+        "!src/subpaths/roots/react/view-interactions.*",
         "!src/subpaths/anchors/react/clip.*",
         "!src/subpaths/anchors/react/geometry.*",
         "!src/subpaths/anchors/react/hooks.*",
@@ -1608,7 +1635,7 @@
         "!src/features/prompt-editor/**",
         "!src/subpaths/react/**",
         "!src/react/**",
-        "!src/subpaths/react/virtualized/**",
+        "!src/subpaths/virtualized/react/**",
         "!src/features/reference/**",
         "!src/search/**",
         "!src/smart-chip/**",
@@ -1630,7 +1657,6 @@
         "!src/features/toc/**",
         "!src/subpaths/toc/react/**",
         "!src/features/upload/**",
-        "!src/view/**",
         "!src/subpaths/workspace/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
@@ -1906,7 +1932,6 @@
     "source-hash:partition:toc": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:view",
         "source-hash:partition:workspace-skeleton",
         "source-hash:tsconfig"
       ],
@@ -1940,26 +1965,9 @@
     },
     "source-hash:partition:upload": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:dnd",
-        "source-hash:partition:interchange",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:dnd", "source-hash:tsconfig"],
       "inputs": [
         "src/features/upload/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:view": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
-      "inputs": [
-        "src/view/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -3176,12 +3184,12 @@
       ],
       "inputs": [
         "src/core/**",
-        "src/framework/editor-api.*",
         "src/html/core-html.*",
         "src/html/html-dom.internal.*",
         "src/html/html-inline-style.*",
         "src/html/html-parse.*",
         "src/html/html-scan.*",
+        "src/html/static-html.*",
         "test/core/**",
         "test/core.*",
         "test/core-*",
@@ -4509,21 +4517,6 @@
       ],
       "inputs": [
         "src/react/**",
-        "src/view-stages/cross-root-runtime.*",
-        "src/view-stages/registry-component.*",
-        "src/view-stages/registry-content.*",
-        "src/view-stages/registry-dom-spec.*",
-        "src/view-stages/registry-host.*",
-        "src/view-stages/registry-marks.*",
-        "src/view-stages/registry-renderers.*",
-        "src/view-stages/registry-widget-adapter.*",
-        "src/view-stages/registry-wrappers.*",
-        "src/view-stages/view-overlays.*",
-        "src/view-stages/managed-slot-host.*",
-        "src/view-stages/overlay-layer.*",
-        "src/view-stages/unmounted-boundary-runtime.*",
-        "src/view-stages/view-interactions.*",
-        "src/view-stages/index.*",
         "test/react/**",
         "test/react.*",
         "test/react-*",
@@ -4655,27 +4648,35 @@
       ],
       "inputs": [
         "src/**",
-        "!src/view-stages/cross-root-runtime.*",
-        "!src/view-stages/registry-component.*",
-        "!src/view-stages/registry-content.*",
-        "!src/view-stages/registry-dom-spec.*",
-        "!src/view-stages/registry-host.*",
-        "!src/view-stages/registry-marks.*",
-        "!src/view-stages/registry-renderers.*",
-        "!src/view-stages/registry-widget-adapter.*",
-        "!src/view-stages/registry-wrappers.*",
-        "!src/view-stages/view-overlays.*",
-        "!src/view-stages/managed-slot-host.*",
-        "!src/view-stages/overlay-layer.*",
-        "!src/view-stages/unmounted-boundary-runtime.*",
-        "!src/view-stages/view-interactions.*",
-        "!src/view-stages/index.*",
-        "!src/framework/editor-api.*",
         "!src/html/core-html.*",
         "!src/html/html-dom.internal.*",
         "!src/html/html-inline-style.*",
         "!src/html/html-parse.*",
         "!src/html/html-scan.*",
+        "!src/html/static-html.*",
+        "!src/subpaths/code-block-codemirror/react/external-text-host.*",
+        "!src/subpaths/code-block-codemirror/react/external-text-stage.*",
+        "!src/subpaths/combobox/react/index.*",
+        "!src/subpaths/format-painter/react/index.*",
+        "!src/subpaths/node-view/react/adapter.*",
+        "!src/subpaths/node-view/react/component.*",
+        "!src/subpaths/node-view/react/content-hole.*",
+        "!src/subpaths/node-view/react/dom-spec.*",
+        "!src/subpaths/node-view/react/host.*",
+        "!src/subpaths/node-view/react/index.*",
+        "!src/subpaths/node-view/react/marks.*",
+        "!src/subpaths/node-view/react/renderers.*",
+        "!src/subpaths/node-view/react/wrappers.*",
+        "!src/subpaths/overlays/react/index.*",
+        "!src/subpaths/overlays/react/managed-slot-host.*",
+        "!src/subpaths/overlays/react/overlay-layer.*",
+        "!src/subpaths/overlays/react/view-overlays.*",
+        "!src/subpaths/pagination/react/unmounted-boundary-runtime.*",
+        "!src/subpaths/preview/react/index.*",
+        "!src/subpaths/resizable/react/index.*",
+        "!src/subpaths/roots/react/coordinator.*",
+        "!src/subpaths/roots/react/nested-roots.*",
+        "!src/subpaths/roots/react/view-interactions.*",
         "!src/subpaths/anchors/react/clip.*",
         "!src/subpaths/anchors/react/geometry.*",
         "!src/subpaths/anchors/react/hooks.*",
@@ -4791,7 +4792,7 @@
         "!src/features/prompt-editor/**",
         "!src/subpaths/react/**",
         "!src/react/**",
-        "!src/subpaths/react/virtualized/**",
+        "!src/subpaths/virtualized/react/**",
         "!src/features/reference/**",
         "!src/search/**",
         "!src/smart-chip/**",
@@ -4813,7 +4814,6 @@
         "!src/features/toc/**",
         "!src/subpaths/toc/react/**",
         "!src/features/upload/**",
-        "!src/view/**",
         "!src/subpaths/workspace/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
@@ -5110,9 +5110,9 @@
         "!test/react/**",
         "!test/react.*",
         "!test/react-*",
-        "!test/subpaths/react/virtualized/**",
-        "!test/subpaths/react/virtualized.*",
-        "!test/subpaths/react/virtualized-*",
+        "!test/subpaths/virtualized/react/**",
+        "!test/subpaths/virtualized/react.*",
+        "!test/subpaths/virtualized/react-*",
         "!test/features/reference/**",
         "!test/features/reference.*",
         "!test/features/reference-*",
@@ -5176,9 +5176,6 @@
         "!test/features/upload/**",
         "!test/features/upload.*",
         "!test/features/upload-*",
-        "!test/view/**",
-        "!test/view.*",
-        "!test/view-*",
         "!test/subpaths/workspace/**",
         "!test/subpaths/workspace.*",
         "!test/subpaths/workspace-*",

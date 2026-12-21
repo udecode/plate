@@ -1,7 +1,7 @@
 import {
   hasDocumentEnvelope,
   isPersistedDocument,
-} from '../../framework/document-envelope.internal';
+} from '../../core/document-envelope.internal';
 import type { PersistedDocument, Value } from '../root';
 import {
   deriveDocumentValue,

@@ -259,33 +259,37 @@ export function handleCodeBlockPointerDown(
     editable,
     editor,
     findEnclosingBlockEl,
-    isInsideNestedEditorRoot,
     foreignSurfaces,
-    getBlock,
-    getDomSel,
-    getSelectionHintIdx,
+    getActiveSelection,
+    getSelectionForEditable,
     inEditable,
     isCodeBlockType = (type: string) =>
       type === 'codeBlock' || type === 'code-block' || type === 'code_block',
+    isInsideNestedEditorRoot,
     ps,
+    readDOMSelectionRange,
+    root,
     syncSelectionToDOM,
+    toDOMPoint: resolveDOMPoint,
   } = ctx;
+  const doc = editable.ownerDocument;
+  const getBlock = (i: number) => editor.read.blockAt(i, root);
   if (
     mouseEv.detail !== 1 ||
     mouseEv.shiftKey ||
     mouseEv.ctrlKey ||
     mouseEv.metaKey ||
     mouseEv.altKey ||
-    !ctx.doc.defaultView ||
-    !(event.target instanceof ctx.doc.defaultView.Node) ||
+    !doc.defaultView ||
+    !(event.target instanceof doc.defaultView.Node) ||
     !inEditable(event.target) ||
     foreignSurfaces.contains(event.target) ||
-    isInsideNestedEditorRoot(editable, event.target)
+    isInsideNestedEditorRoot?.(editable, event.target)
   ) {
     return false;
   }
   if (mouseEv.button === 2) {
-    const domSelNow = getDomSel();
+    const domSelNow = getSelectionForEditable?.(editable) ?? null;
     if (
       !domSelNow ||
       domSelNow.rangeCount === 0 ||
@@ -296,7 +300,7 @@ export function handleCodeBlockPointerDown(
       return false;
     }
     const rangeRects = Array.from(
-      ctx.readDOMSelectionRange(domSelNow)?.getClientRects() ?? []
+      readDOMSelectionRange?.(domSelNow)?.getClientRects() ?? []
     );
     const insideExpanded = rangeRects.some(
       (r) =>
@@ -309,12 +313,16 @@ export function handleCodeBlockPointerDown(
   } else if (mouseEv.button !== 0) {
     return false;
   }
-  const codeBlockEl = findEnclosingBlockEl(
+  const codeBlockEl = findEnclosingBlockEl?.(
     editable,
     event.target,
-    getSelectionHintIdx()
+    getActiveSelection()?.focus.path[0]
   );
-  if (!codeBlockEl || typeof codeBlockEl.__edBlockIdx !== 'number') {
+  if (
+    !codeBlockEl ||
+    typeof codeBlockEl.__edBlockIdx !== 'number' ||
+    !resolveDOMPoint
+  ) {
     return false;
   }
   const codeBlockIdx = codeBlockEl.__edBlockIdx;
@@ -327,10 +335,10 @@ export function handleCodeBlockPointerDown(
     return false;
   }
   const snappedCodePt = resolveCodeBlockLineClickPoint({
-    toDOMPoint: ctx.toDOMPoint,
+    toDOMPoint: resolveDOMPoint,
     blockIdx: codeBlockIdx,
     blockNode: codeBlockNode,
-    doc: ctx.doc,
+    doc,
     getBlock,
     isCodeBlockType,
     slotView: ctx.slotView,

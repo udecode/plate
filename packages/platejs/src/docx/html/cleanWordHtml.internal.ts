@@ -8,11 +8,18 @@ import {
   traverseHtmlElements,
   traverseHtmlNode,
 } from '../../html/html-dom.internal';
+import { inlineHtmlDocumentStyleRules as inlineHtmlDocumentStyleRulesImpl } from '../../html/htmlStyleInlineCore.internal';
 import { decideUrl } from '../internal/listAndTableHelpers.internal';
 import {
   parseCssDeclarationPriority,
   splitCssDeclarations,
 } from './cssLexer.internal';
+
+export const inlineHtmlDocumentStyleRules = (
+  target: Document | Element
+): void => {
+  inlineHtmlDocumentStyleRulesImpl(target);
+};
 
 type RtfImage = {
   hex: string;

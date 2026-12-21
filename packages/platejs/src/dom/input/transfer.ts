@@ -7,13 +7,8 @@ import type {
   TextSelection,
   Transaction,
 } from '../../core';
-import type {
-  findEnclosingBlockEl,
-  isInsideNestedEditorRoot,
-  isCollapsedSelection,
-} from '../input-helpers';
+import type { isCollapsedSelection } from '../input-helpers';
 import type { ViewSelectionClaims } from '../roots/peers';
-import type { readDOMSelectionRange } from '../selection-writes';
 import type { Listener } from '../stages';
 import type {
   DOMSyncTrack,
@@ -25,20 +20,16 @@ import type {
   InputClipboardContext,
   InputClipboardController,
 } from './clipboard-types';
-import type { fromDOMPoint } from './controller';
 
 /** The editor owns the selection and transaction even when a plugin owns the transfer. */
 export interface TransferMount {
   readonly editable: HTMLElement;
   readonly editor: Editor;
-  readonly doc: Document;
   readonly slotView: MountedBlockSlotView;
   readonly foreignSurfaces: ForeignSurfaceRegistry;
   readonly root: string | undefined;
   readonly inEditable: (node: Node) => boolean;
   readonly getActiveSelection: () => TextSelection | null;
-  readonly getOnPasteResult: () => MountOptions['onPasteResult'];
-  readonly getNodeSelectionFocus: () => unknown;
   readonly isDestroyed: () => boolean;
   readonly isReadOnly: () => boolean;
   readonly runInputRules: (
@@ -56,27 +47,17 @@ export interface TransferMount {
     forceResetRanges?: boolean,
     overrideSel?: TextSelection | null
   ) => void;
-  readonly isSetRoot: () => boolean;
-  readonly withRoot: (pt: Point) => Point;
   readonly readNode: (path: Path) => Descendant | null;
   readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
   readonly isSchemaInline: (type: string) => boolean;
   readonly isForeign: (target: EventTarget | null) => boolean;
-  readonly findEnclosingBlockEl: typeof findEnclosingBlockEl;
-  readonly fromDOMPoint: typeof fromDOMPoint;
-  readonly getDomSel: () => globalThis.Selection | null;
-  readonly readDOMSelectionRange: typeof readDOMSelectionRange;
-  readonly getSelectionHintIdx: () => number | undefined;
-  readonly isInsideNestedEditorRoot: typeof isInsideNestedEditorRoot;
   readonly isCollapsedSelection: typeof isCollapsedSelection;
-  readonly options: {
+  readonly options: MountOptions & {
     readonly dragSession?: {
       readonly handleDragStart: (event: DragEvent) => void;
       readonly resetDrag: () => void;
     };
-    readonly scrollContainer?: HTMLElement | null;
   };
-  readonly getBlock: (index: number) => Descendant | null;
   readonly compLease: { readonly active: boolean };
   readonly getSelectionClaims: () => ViewSelectionClaims | null;
   readonly onSelectionChange: (rawEvent?: Event) => void;
@@ -86,7 +67,6 @@ export interface TransferMount {
     fNode: Node | null,
     fOff: number
   ) => void;
-  blockPath: (path: Path) => Path;
   edit: (sel: TextSelection, text: string, origin: string) => boolean;
   range: (a: Point, b?: Point) => TextSelection;
 }

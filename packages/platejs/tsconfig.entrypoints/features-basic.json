@@ -21,10 +21,16 @@
   "include": ["../src/features/basic/**/*"],
   "references": [
     {
+      "path": "./authored.json"
+    },
+    {
       "path": "./core.json"
     },
     {
       "path": "./dom.json"
+    },
+    {
+      "path": "./interchange.json"
     }
   ]
 }

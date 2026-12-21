@@ -21,6 +21,7 @@ import {
   setLeafMarks,
   setRecord,
   setStoredMarks,
+  spliceText,
   splitLeaf,
   moveNode,
   splitNode,
@@ -35,7 +36,6 @@ import type {
 import { copyOwnSafeProps, parentAndIndex } from './tx-utils';
 import { type Descendant, type Path, isElementNode, isTextNode } from './types';
 import { setSelection } from './verbs/selection';
-import { spliceText } from './verbs/text';
 
 export type { Transaction, TxCore } from './tx-types';
 export { dedupeNodeSelectionPaths } from './tx-utils';

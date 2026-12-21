@@ -5,6 +5,8 @@ import {
   ElementProvider,
   PortalContainerContext,
   resolveNodePath,
+  syncAttr,
+  syncAttrs,
 } from './plate-view-shared';
 import type { WidgetComponentProps } from './widgets';
 
@@ -26,33 +28,35 @@ export function adaptUnknownWidget(
         (contentDOM?.closest?.('[data-widget-key]') as HTMLElement | null) ??
         null;
       const prevContent = contentDOM?.style.display;
-      const prevContentCe = contentDOM?.getAttribute('contenteditable');
+      const prevContentCe = contentDOM?.getAttribute('contenteditable') ?? null;
       const prevHost = host?.style.display;
       const prevPortal = portal?.style.display;
       if (contentDOM) {
         contentDOM.style.display = 'none';
-        contentDOM.setAttribute('contenteditable', 'false');
-        contentDOM.setAttribute('aria-hidden', 'true');
+        syncAttrs(contentDOM, [
+          ['contenteditable', 'false'],
+          ['aria-hidden', 'true'],
+        ]);
       }
       if (host) {
-        host.setAttribute('contenteditable', 'false');
-        host.setAttribute('data-editor-void', 'true');
+        syncAttrs(host, [
+          ['contenteditable', 'false'],
+          ['data-editor-void', 'true'],
+        ]);
         if (inline) host.style.display = 'inline';
       }
       if (inline && portal) portal.style.display = 'inline';
       return () => {
         if (contentDOM) {
-          contentDOM.removeAttribute('aria-hidden');
-          if (prevContentCe === null || prevContentCe === undefined) {
-            contentDOM.removeAttribute('contenteditable');
-          } else {
-            contentDOM.setAttribute('contenteditable', prevContentCe);
-          }
+          syncAttrs(contentDOM, [
+            ['aria-hidden', null],
+            ['contenteditable', prevContentCe],
+          ]);
           contentDOM.style.display = prevContent ?? '';
         }
         if (host) {
-          host.removeAttribute('contenteditable');
-          host.removeAttribute('data-editor-void');
+          syncAttr(host, 'contenteditable', null);
+          syncAttr(host, 'data-editor-void', null);
           if (inline) host.style.display = prevHost ?? '';
         }
         if (inline && portal) portal.style.display = prevPortal ?? '';

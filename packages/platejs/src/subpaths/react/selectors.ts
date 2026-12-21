@@ -1,45 +1,46 @@
 import {
-  useRef,
-  useCallback,
-  useMemo,
   type RefObject,
+  useCallback,
   useContext,
+  useMemo,
+  useRef,
 } from 'react';
 
 import {
-  sameValue,
+  type Commit,
   type Editor as CoreEditor,
-  type NodeKey,
   HistoryReplayPort,
+  type NodeKey,
+  sameValue,
 } from '../../core';
 import { countWork } from '../../core/ports';
+import { getEditorViewAuthored } from '../../core/view-authored-state';
 import { EditorReadOnlyContext } from '../../react';
 import {
-  subscribeReactCommits,
   FollowCaretContext,
+  subscribeReactCommits,
   useEditorPresentation,
 } from '../../react/context';
-import { getEditorViewAuthored } from '../../view/authored-state';
 import { getEditorHistoryPort } from '../history/react/port';
 import {
-  subscribeEditorViewState,
   getEditorReadOnlyState,
   getEditorViewingState,
+  subscribeEditorViewState,
 } from '../root/base';
 import {
-  useContextOrControllerEditor,
   EditorProviderContext,
   useCaretView,
+  useContextOrControllerEditor,
 } from './controller';
 import {
-  useStore,
-  useIsomorphicLayoutEffect,
-  subscribeOptionalEditor,
-  isObj,
-  subscribeDomRuntime,
-  useLatestRef,
   EDITOR_DOM_RUNTIME,
+  isObj,
   NOOP,
+  subscribeDomRuntime,
+  subscribeOptionalEditor,
+  useIsomorphicLayoutEffect,
+  useLatestRef,
+  useStore,
 } from './dom-state';
 import type { Editor } from './types';
 
@@ -48,33 +49,6 @@ export interface UseEditorSelectorOptions<T = any> {
   readonly dependsOn?: string | readonly unknown[] | object;
   readonly equalityFn?: (a: T, b: T) => boolean;
   readonly [key: string]: unknown;
-}
-
-// Each selector gets its own cache so a suspended render cannot publish its result.
-function createSelectionCache<T>(
-  eq: (a: T, b: T) => boolean,
-  scopeKey: unknown
-) {
-  let cached: { version: number; stamp: unknown; value: T } | undefined;
-  return (
-    version: number,
-    stamp: unknown,
-    read: () => T,
-    committed: { scopeKey: unknown; value: T } | null
-  ) => {
-    if (cached?.version === version && Object.is(cached.stamp, stamp)) {
-      return cached.value;
-    }
-    const prev =
-      cached ?? (committed?.scopeKey === scopeKey ? committed : null);
-    const next = read();
-    const value =
-      prev && (Object.is(prev.value, next) || eq(prev.value, next))
-        ? prev.value
-        : next;
-    cached = { version, stamp, value };
-    return value;
-  };
 }
 
 export function useCachedExternalStore<T>(
@@ -88,65 +62,80 @@ export function useCachedExternalStore<T>(
 ): T {
   'use no memo';
 
-  const storeVersionRef = useRef(0);
+  const verRef = useRef(0);
   const notifyRef = useRef<(() => void) | null>(null);
-  const hasSeenInitialSnapshot = useRef(false);
-  const committed = useRef<{
-    scopeKey: unknown;
-    value: T;
-    stamp: unknown;
-    getStamp?: () => unknown;
-  } | null>(null);
-  const wrappedSubscribe = useCallback(
+  const seenInitRef = useRef(false);
+  const committed = useRef<
+    readonly [(() => unknown) | undefined, unknown, unknown, T] | null
+  >(null);
+
+  const wrappedSub = useCallback(
     (notify: () => void) => {
       notifyRef.current = notify;
-      const unsubscribe = subscribe(() => {
+      const bump = () => {
+        verRef.current += 1;
+        notify();
+      };
+      const unsub = subscribe(() => {
         const last = committed.current;
-        // Only a synchronous snapshot on first attachment can repeat the initial read.
         if (
-          !hasSeenInitialSnapshot.current &&
-          last?.getStamp &&
-          Object.is(last.stamp, last.getStamp())
+          !seenInitRef.current &&
+          last?.[0] &&
+          Object.is(last[2], last[0]())
         ) {
-          hasSeenInitialSnapshot.current = true;
+          seenInitRef.current = true;
           return;
         }
-        hasSeenInitialSnapshot.current = true;
-        storeVersionRef.current += 1;
-        notify();
+        seenInitRef.current = true;
+        bump();
       });
-      hasSeenInitialSnapshot.current = true;
+      seenInitRef.current = true;
       const last = committed.current;
-      if (last?.getStamp && !Object.is(last.stamp, last.getStamp())) {
-        storeVersionRef.current += 1;
-        notify();
-      }
+      if (last?.[0] && !Object.is(last[2], last[0]())) bump();
       return () => {
         notifyRef.current = null;
-        unsubscribe();
+        unsub();
       };
     },
     [subscribe]
   );
-  const snapshot = useMemo(
-    () => createSelectionCache(eq, scopeKey),
+
+  // Each selector gets its own cache so a suspended render cannot publish its result.
+  const snapshot = useMemo(() => {
+    let cached: readonly [unknown, T, number] | undefined;
+    return (
+      version: number,
+      stamp: unknown,
+      prevCommit: typeof committed.current
+    ) => {
+      if (cached && cached[2] === version && Object.is(cached[0], stamp)) {
+        return cached[1];
+      }
+      const hasPrev = Boolean(cached || prevCommit?.[1] === scopeKey);
+      const prevVal = cached ? cached[1] : prevCommit?.[3];
+      const next = read();
+      const value =
+        hasPrev && (Object.is(prevVal, next) || eq(prevVal as T, next))
+          ? (prevVal as T)
+          : next;
+      cached = [stamp, value, version];
+      return value;
+    };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- A new selector or subscription invalidates the snapshot.
-    [eq, scopeKey, selectorKey, subscribe]
-  );
+  }, [eq, scopeKey, selectorKey, subscribe]);
+
   const stamp = getStoreStamp?.();
-  // React rechecks this snapshot on subscription, including writes during layout.
-  const value = useStore(wrappedSubscribe, () =>
+  const value = useStore(wrappedSub, () =>
     snapshot(
-      storeVersionRef.current,
+      verRef.current,
       filtered ? undefined : getStoreStamp?.(),
-      read,
       committed.current
     )
   );
   useIsomorphicLayoutEffect(() => {
-    committed.current = { scopeKey, value, stamp, getStamp: getStoreStamp };
+    committed.current = [getStoreStamp, scopeKey, stamp, value];
     if (getStoreStamp && !Object.is(stamp, getStoreStamp())) {
-      storeVersionRef.current += 1;
+      verRef.current += 1;
       notifyRef.current?.();
     }
   });
@@ -155,202 +144,157 @@ export function useCachedExternalStore<T>(
 
 export const useEditorSub = (editor: CoreEditor | null) =>
   useCallback(
-    (onStoreChange: () => void) =>
-      subscribeOptionalEditor(editor, onStoreChange),
+    (fn: () => void) => subscribeOptionalEditor(editor, fn),
     [editor]
   );
 
-interface ParsedSelectorDependsOn {
-  readonly commitKinds: readonly string[];
-  readonly matchAllCommits: boolean;
-  readonly nodeKeys: readonly unknown[];
-  readonly subAuthoredCommits: boolean;
-  readonly subDom: boolean;
-  readonly subView: boolean;
-  readonly wantsCommits: boolean;
-}
+type ParsedDeps = readonly [
+  kinds: readonly string[],
+  all: boolean,
+  keys: readonly unknown[],
+  authored: boolean,
+  dom: boolean,
+  view: boolean,
+  commits: boolean,
+];
+const DEFAULT_DEPS: ParsedDeps = [[], true, [], false, true, true, true];
 
-function parseSelectorDependsOn(dependsOn: unknown): ParsedSelectorDependsOn {
-  if (dependsOn === undefined) {
-    return {
-      commitKinds: [],
-      matchAllCommits: true,
-      nodeKeys: [],
-      subAuthoredCommits: false,
-      subDom: true,
-      subView: true,
-      wantsCommits: true,
-    };
-  }
+function parseDependsOn(dependsOn: unknown): ParsedDeps {
+  if (dependsOn === undefined) return DEFAULT_DEPS;
   const items = Array.isArray(dependsOn) ? dependsOn : [dependsOn];
-  if (items.length === 0) {
+  if (!items.length) {
     throw new TypeError('Expected at least one selector dependency.');
   }
-  const commitKinds: string[] = [];
-  const nodeKeys: unknown[] = [];
-  let matchAllCommits = false;
-  let subAuthoredCommits = false;
-  let subDom = false;
-  let subView = false;
-  let wantsCommits = false;
-
+  const kinds: string[] = [];
+  const keys: unknown[] = [];
+  let all = false;
+  let authored = false;
+  let dom = false;
+  let view = false;
+  let commits = false;
   for (const item of items) {
     if (typeof item === 'string') {
       if (item === 'authored') {
-        subView = true;
-        subAuthoredCommits = true;
-        wantsCommits = true;
-      } else if (item === 'readOnly' || item === 'view') {
-        subView = true;
-      } else if (item === 'focused' || item === 'composing') {
-        subDom = true;
-      } else {
-        commitKinds.push(item);
-        wantsCommits = true;
+        view = true;
+        authored = true;
+        commits = true;
+      } else if (item === 'readOnly' || item === 'view') view = true;
+      else if (item === 'focused' || item === 'composing') dom = true;
+      else {
+        kinds.push(item);
+        commits = true;
       }
-      continue;
-    }
-    if (isObj(item)) {
+    } else if (isObj(item)) {
       if ('nodeKey' in item) {
-        if (item.nodeKey !== undefined && item.nodeKey !== null) {
-          nodeKeys.push(item.nodeKey);
-        } else throw new TypeError('Expected a node key.');
-      } else if ('recordSet' in item) {
-        commitKinds.push('records');
-      } else if ('index' in item) {
-        matchAllCommits = true;
-      } else if ('key' in item && typeof item.key === 'string') {
-        commitKinds.push('state', 'records');
-      } else {
-        matchAllCommits = true;
-      }
-      wantsCommits = true;
+        if (item.nodeKey == null) throw new TypeError('Expected a node key.');
+        keys.push(item.nodeKey);
+      } else if ('recordSet' in item) kinds.push('records');
+      else if (!('index' in item) && typeof item.key === 'string') {
+        kinds.push('state', 'records');
+      } else all = true;
+      commits = true;
     }
   }
-
-  return {
-    commitKinds,
-    matchAllCommits,
-    nodeKeys,
-    subAuthoredCommits,
-    subDom,
-    subView,
-    wantsCommits,
-  };
+  return [kinds, all, keys, authored, dom, view, commits];
 }
 
-function commitMatchesDependsOn(
-  commit: import('../../core').Commit,
-  parsed: ParsedSelectorDependsOn
+function commitMatches(
+  c: Commit,
+  [kinds, all, keys, authored, , view]: ParsedDeps
 ): boolean {
-  if (parsed.matchAllCommits || commit.sessionSwapped) return true;
-  const isReadInvalidate = commit.meta?.origin === 'read:invalidate';
-  if (parsed.commitKinds.includes('document') && commit.docChanged) return true;
+  if (all || c.sessionSwapped) return true;
+  const inv = c.meta?.origin === 'read:invalidate';
   if (
-    parsed.subAuthoredCommits &&
-    (isReadInvalidate ||
-      commit.docChanged ||
-      commit.changed?.hasAny?.('records', 'state', 'configuration', 'replace'))
+    (kinds.includes('document') && c.docChanged) ||
+    (authored &&
+      (inv ||
+        c.docChanged ||
+        c.changed?.hasAny?.('records', 'state', 'configuration', 'replace'))) ||
+    (view &&
+      (inv || c.changed?.hasAny?.('state', 'configuration', 'replace'))) ||
+    (kinds.length && c.changed?.hasAny?.(...kinds))
   ) {
     return true;
   }
-  if (
-    parsed.subView &&
-    (isReadInvalidate ||
-      commit.changed?.hasAny?.('state', 'configuration', 'replace'))
-  ) {
-    return true;
-  }
-  if (
-    parsed.commitKinds.length > 0 &&
-    commit.changed?.hasAny?.(...parsed.commitKinds)
-  ) {
-    return true;
-  }
-  if (parsed.nodeKeys.length > 0) {
-    if (commit.changed?.hasAny?.('replace', 'structure')) return true;
-    const changedKeys = commit.changed?.nodeKeys?.() ?? [];
-    if (changedKeys.length === 0 && commit.docChanged) return true;
-    for (const nk of parsed.nodeKeys) {
-      if (changedKeys.includes(nk as NodeKey)) return true;
-    }
-  }
-  return false;
+  if (!keys.length) return false;
+  if (c.changed?.hasAny?.('replace', 'structure')) return true;
+  const changedKeys = c.changed?.nodeKeys?.() ?? [];
+  return (
+    (!changedKeys.length && c.docChanged) ||
+    keys.some((nk) => changedKeys.includes(nk as NodeKey))
+  );
 }
 
-function subscribeEditorSelectorChannels(
-  targetEditor: CoreEditor,
-  parsedDepsRef: RefObject<ParsedSelectorDependsOn>,
+function subscribeChannels(
+  editor: CoreEditor,
+  depsRef: RefObject<ParsedDeps>,
   onStoreChange: () => void
 ): () => void {
   const unsubs: Array<() => void> = [];
-  const cur = parsedDepsRef.current;
-  let preview = getEditorViewAuthored(targetEditor)?.preview;
+  const cur = depsRef.current;
+  const [, all, keys, , dom, view, commits] = cur;
+  let preview = getEditorViewAuthored(editor)?.preview;
   const fixed =
-    'options' in targetEditor &&
-    isObj(targetEditor.options) &&
-    !!targetEditor.options.document;
-  if (cur.wantsCommits || cur.subView) {
-    const subscribe =
-      cur.matchAllCommits || cur.nodeKeys.length
-        ? targetEditor.subscribe
+    'options' in editor &&
+    isObj(editor.options) &&
+    Boolean(editor.options.document);
+  if (commits || view) {
+    const sub =
+      all || keys.length
+        ? editor.subscribe
         : (notify: Parameters<CoreEditor['subscribe']>[0]) =>
             subscribeReactCommits(
-              targetEditor,
+              editor,
               JSON.stringify(cur),
-              (commit) =>
-                commit.meta?.origin === 'read:invalidate' ||
-                commitMatchesDependsOn(commit, cur),
+              (c) =>
+                c.meta?.origin === 'read:invalidate' || commitMatches(c, cur),
               notify
             );
     unsubs.push(
-      subscribe((commit) => {
-        const latest = parsedDepsRef.current;
-        if (commit.meta?.origin === 'read:invalidate') {
+      sub((c) => {
+        const latest = depsRef.current;
+        if (c.meta?.origin === 'read:invalidate') {
           if (fixed) return;
-          const next = getEditorViewAuthored(targetEditor)?.preview;
+          const next = getEditorViewAuthored(editor)?.preview;
           const changed = preview !== next;
           preview = next;
-          if (latest.commitKinds.includes('document') && changed) {
+          if (latest[0].includes('document') && changed) {
             onStoreChange();
             return;
           }
         }
         if (
-          (latest.wantsCommits && commitMatchesDependsOn(commit, latest)) ||
-          (latest.subView &&
-            (commit.sessionSwapped ||
-              commit.meta?.origin === 'read:invalidate' ||
-              commit.changed?.hasAny?.('state', 'configuration', 'replace')))
+          (latest[6] && commitMatches(c, latest)) ||
+          (latest[5] &&
+            (c.sessionSwapped ||
+              c.meta?.origin === 'read:invalidate' ||
+              c.changed?.hasAny?.('state', 'configuration', 'replace')))
         ) {
           onStoreChange();
         }
       })
     );
   }
-  if (cur.subView && !fixed) {
-    unsubs.push(subscribeEditorViewState(targetEditor, onStoreChange));
+  if (view && !fixed) {
+    unsubs.push(subscribeEditorViewState(editor, onStoreChange));
   }
-  if (cur.subDom) {
-    unsubs.push(subscribeDomRuntime(targetEditor, onStoreChange));
-  }
-  if (cur.matchAllCommits) {
-    const rawHistoryPort = targetEditor.getPort(HistoryReplayPort) as
-      | { readonly subscribe?: (listener: () => void) => () => void }
-      | undefined;
-    const apiHistoryPort = getEditorHistoryPort(targetEditor) as {
-      readonly subscribe?: (listener: () => void) => () => void;
-    } | null;
-    const unsubHistory =
-      typeof rawHistoryPort?.subscribe === 'function'
-        ? rawHistoryPort.subscribe(onStoreChange)
-        : typeof apiHistoryPort?.subscribe === 'function'
-          ? apiHistoryPort.subscribe(onStoreChange)
-          : undefined;
-    if (unsubHistory) unsubs.push(unsubHistory);
+  if (dom) unsubs.push(subscribeDomRuntime(editor, onStoreChange));
+  if (all) {
+    const stop =
+      (
+        editor.getPort(HistoryReplayPort) as
+          | { subscribe?: (fn: () => void) => () => void }
+          | undefined
+      )?.subscribe?.(onStoreChange) ??
+      (
+        getEditorHistoryPort(editor) as {
+          subscribe?: (fn: () => void) => () => void;
+        } | null
+      )?.subscribe?.(onStoreChange);
+    if (stop) unsubs.push(stop);
   }
   return () => {
-    for (const unsub of unsubs) unsub();
+    for (const fn of unsubs) fn();
   };
 }
 
@@ -363,13 +307,11 @@ export function useEditorSelector<T>(
     | UseEditorSelectorOptions<T>,
   maybeOptions?: ((a: T, b: T) => boolean) | UseEditorSelectorOptions<T>
 ): T;
-
 export function useEditorSelector<T>(
   editor: Editor,
   selector: (editor: Editor) => T,
   maybeOptions?: ((a: T, b: T) => boolean) | UseEditorSelectorOptions<T>
 ): T;
-
 export function useEditorSelector<T>(
   selectorOrEditor: ((editor: Editor) => T) | Editor,
   depsOrOptionsOrSelector?:
@@ -379,98 +321,75 @@ export function useEditorSelector<T>(
     | UseEditorSelectorOptions<T>,
   maybeOptions?: ((a: T, b: T) => boolean) | UseEditorSelectorOptions<T>
 ): T {
-  const isFnFirst = typeof selectorOrEditor === 'function';
+  const isFn = typeof selectorOrEditor === 'function';
   const ctxEditor = useContextOrControllerEditor(
-    isFnFirst ? undefined : selectorOrEditor
+    isFn ? undefined : selectorOrEditor
   ) as Editor | null;
-  const targetEditor = isFnFirst ? ctxEditor : selectorOrEditor;
-  if (!targetEditor) {
-    throw new Error('useEditor() requires an active Plate editor.');
-  }
-  const selector = isFnFirst
+  const target = isFn ? ctxEditor : selectorOrEditor;
+  if (!target) throw new Error('useEditor() requires an active Plate editor.');
+  const selector = isFn
     ? selectorOrEditor
     : (depsOrOptionsOrSelector as (editor: Editor) => T);
-  const opts = isFnFirst
-    ? (maybeOptions ?? depsOrOptionsOrSelector)
-    : maybeOptions;
-  const rawDependsOn =
-    !Array.isArray(opts) && isObj(opts) && 'dependsOn' in opts
-      ? opts.dependsOn
-      : undefined;
+  const opts = isFn ? (maybeOptions ?? depsOrOptionsOrSelector) : maybeOptions;
   const follow = useContext(FollowCaretContext);
   const provider = useContext(EditorProviderContext);
   const presentation = useEditorPresentation();
-  const caretStore = isFnFirst && follow && !provider ? presentation : null;
-  const parsedDeps = parseSelectorDependsOn(rawDependsOn);
-  const parsedDepsRef = useLatestRef(parsedDeps);
-  const subKey = JSON.stringify([
-    parsedDeps.commitKinds,
-    parsedDeps.matchAllCommits,
-    parsedDeps.nodeKeys.length > 0,
-    parsedDeps.subAuthoredCommits,
-    parsedDeps.subView,
-    parsedDeps.subDom,
-  ]);
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      subscribeEditorSelectorChannels(
-        targetEditor,
-        parsedDepsRef,
-        onStoreChange
-      ),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- subKey tracks active subscription channels and parsedDepsRef carries latest commit filters
-    [parsedDepsRef, subKey, targetEditor]
+  const caretStore = isFn && follow && !provider ? presentation : null;
+  const parsed = parseDependsOn(
+    !Array.isArray(opts) && isObj(opts) ? opts.dependsOn : undefined
   );
-
+  const depsRef = useLatestRef(parsed);
+  const subKey = JSON.stringify([
+    parsed[0],
+    parsed[1],
+    parsed[2].length > 0,
+    parsed[3],
+    parsed[5],
+    parsed[4],
+  ]);
+  const subscribe = useCallback(
+    (fn: () => void) => subscribeChannels(target, depsRef, fn),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- subKey tracks active channels and depsRef carries latest filters
+    [depsRef, subKey, target]
+  );
   const getStoreStamp = () => {
-    const ver = targetEditor.read.version?.() ?? 0;
-    const cur = parsedDeps;
-    if (!cur.subView && !cur.subDom) return ver;
-    const ro = cur.subView ? (getEditorReadOnlyState(targetEditor) ? 1 : 0) : 0;
-    const vw = cur.subView ? (getEditorViewingState(targetEditor) ? 1 : 0) : 0;
-    const dom = cur.subDom ? EDITOR_DOM_RUNTIME.get(targetEditor) : undefined;
-    const foc = dom?.focused ? 1 : 0;
-    const cmp = dom?.composing ? 1 : 0;
-    return `${ver}:${ro}:${vw}:${foc}:${cmp}`;
+    const ver = target.read.version?.() ?? 0;
+    if (!parsed[5] && !parsed[4]) return ver;
+    const dom = parsed[4] ? EDITOR_DOM_RUNTIME.get(target) : undefined;
+    return `${ver}:${Number(parsed[5] && getEditorReadOnlyState(target))}:${Number(parsed[5] && getEditorViewingState(target))}:${Number(Boolean(dom?.focused))}:${Number(Boolean(dom?.composing))}`;
   };
-
-  const equal = resolveStoreEquality<T>(Array.isArray(opts) ? undefined : opts);
   const select = useCallback(() => {
     countWork('selector.visit');
     return selector(
       caretStore?.resolveView(
-        targetEditor,
-        follow === 'root'
-          ? (targetEditor.read.view.root() ?? 'main')
-          : undefined
-      ) ?? targetEditor
+        target,
+        follow === 'root' ? (target.read.view.root() ?? 'main') : undefined
+      ) ?? target
     );
-  }, [caretStore, follow, selector, targetEditor]);
+  }, [caretStore, follow, selector, target]);
 
   return useCachedExternalStore(
     subscribe,
     select,
-    equal,
-    targetEditor,
+    resolveStoreEquality<T>(Array.isArray(opts) ? undefined : opts),
+    target,
     select,
     getStoreStamp,
-    !parsedDeps.matchAllCommits
+    !parsed[1]
   );
 }
 
 /** Subscribes to whether the current editor view is read-only. */
 export function useEditorReadOnly(): boolean {
-  const ctxReadOnly = useContext(EditorReadOnlyContext);
+  const ctxRo = useContext(EditorReadOnlyContext);
   const editor = useCaretView();
   const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      editor ? subscribeEditorViewState(editor, onStoreChange) : NOOP,
+    (fn: () => void) => (editor ? subscribeEditorViewState(editor, fn) : NOOP),
     [editor]
   );
   return useStore(subscribe, () =>
     Boolean(
-      ctxReadOnly ||
+      ctxRo ||
       (editor &&
         (getEditorReadOnlyState(editor) ||
           getEditorViewingState(editor) ||
@@ -480,12 +399,11 @@ export function useEditorReadOnly(): boolean {
   );
 }
 
-export function resolveStoreEquality<T>(
+export const resolveStoreEquality = <T>(
   maybeEq: unknown
-): (a: T, b: T) => boolean {
-  if (typeof maybeEq === 'function') return maybeEq as (a: T, b: T) => boolean;
-  if (isObj(maybeEq) && typeof maybeEq.equalityFn === 'function') {
-    return maybeEq.equalityFn as (a: T, b: T) => boolean;
-  }
-  return sameValue;
-}
+): ((a: T, b: T) => boolean) =>
+  typeof maybeEq === 'function'
+    ? (maybeEq as (a: T, b: T) => boolean)
+    : isObj(maybeEq) && typeof maybeEq.equalityFn === 'function'
+      ? (maybeEq.equalityFn as (a: T, b: T) => boolean)
+      : sameValue;

@@ -5,10 +5,10 @@ import {
   EDITOR_INTERNALS,
   type EditorSurfaceRuntime,
   getDocRootNodes,
+  withPluginProperties,
 } from './commit-pipeline';
 import type { EditorRead, EditorReadView } from './editor-types';
 import { persistedFieldKey, readPersistedStateField } from './persistence';
-import { withPluginProperties } from './plugin-properties';
 import { isString } from './plugin-utils';
 import { resolveSelectionRoot } from './selection-root';
 import { getNodeAtDoc } from './steps';
@@ -23,6 +23,7 @@ import type {
   ElementNode,
   Path,
   ReadView,
+  TextSelection,
 } from './types';
 import { isTextNode } from './types';
 
@@ -45,6 +46,25 @@ export function selectionInScope(selectionRoot?: string) {
   return ({ selection }: ReadView) =>
     selectionRoot === undefined ||
     (resolveSelectionRoot(selection) ?? 'main') === selectionRoot;
+}
+
+export function readTextMarks(
+  rt: EditorSurfaceRuntime,
+  read: Pick<EditorRead, 'node'>,
+  isSelectionInScope: (view: ReadView) => boolean,
+  resolveCrossLeaf?: (sel: TextSelection) => Descendant | null
+): Record<string, unknown> | null {
+  const view = rt.getProjectedRead();
+  if (!isSelectionInScope(view)) return null;
+  if (view.storedMarks !== null) return view.storedMarks;
+  const sel = view.selection;
+  if (sel?.kind !== 'text') return null;
+  const cmp = pathCompare(sel.anchor.path, sel.focus.path);
+  if (cmp !== 0 && resolveCrossLeaf) {
+    return extractLeafMarks(resolveCrossLeaf(sel));
+  }
+  const start = cmp <= 0 ? sel.anchor : sel.focus;
+  return extractLeafMarks(read.node(start.path, sel.root));
 }
 
 export function createKernelRead(
@@ -151,18 +171,7 @@ export function createKernelRead(
       },
       lastCommit: rt.getLastCommit,
 
-      marks: () => {
-        const view = rt.getProjectedRead();
-        if (!isSelectionInScope(view)) return null;
-        if (view.storedMarks !== null) return view.storedMarks;
-        const sel = view.selection;
-        if (sel?.kind !== 'text') return null;
-        const start =
-          pathCompare(sel.anchor.path, sel.focus.path) <= 0
-            ? sel.anchor
-            : sel.focus;
-        return extractLeafMarks(read.node(start.path, sel.root));
-      },
+      marks: () => readTextMarks(rt, read, isSelectionInScope),
       meta: () => rt.getProjectedRead().meta,
       node: (at: Path, root?: string) =>
         rt.isDestroyed()

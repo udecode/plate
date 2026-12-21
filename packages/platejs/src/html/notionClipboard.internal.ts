@@ -13,289 +13,186 @@ import {
   domTextContent,
   isHtmlElement,
 } from './html-dom.internal';
+import { isRecord } from './htmlMatcher.internal';
 
 const NOTION_BLOCKS_MIME = 'text/_notion-blocks-v3-production';
 const MAX_NOTION_BLOCKS = 10_000;
 const BLOCK_TAG_RE =
   /^(UL|OL|P|DIV|BLOCKQUOTE|PRE|TABLE|DETAILS|ASIDE|HR|H[1-6])$/u;
 
-type NotionUlItemKind = 'bulleted_list' | 'to_do' | 'toggle';
-
 type NotionUlDescriptor = Readonly<{
-  kind: NotionUlItemKind;
+  kind: 'bulleted_list' | 'to_do' | 'toggle';
   title: string;
 }>;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
+const isWsText = (n: globalThis.Node) =>
+  domNodeType(n) === 3 && !(domTextContent(n) ?? '').trim();
+const normText = (v: string) => v.replace(/\s+/g, ' ').trim();
 
-const isWhitespaceTextNode = (node: globalThis.Node) =>
-  domNodeType(node) === 3 && !(domTextContent(node) ?? '').trim();
-
-const normalizeText = (value: string) => value.replace(/\s+/g, ' ').trim();
-
-const unwrapNotionRecord = (entry: unknown): Record<string, unknown> | null => {
-  if (!isRecord(entry)) return null;
-  let current: unknown = entry;
-
-  for (let depth = 0; depth < 3; depth += 1) {
-    if (isRecord(current) && typeof current.type === 'string') {
-      return current;
-    }
-    if (isRecord(current) && isRecord(current.value)) {
-      current = current.value;
-    } else {
-      break;
-    }
+const unwrapRec = (entry: unknown): Record<string, unknown> | null => {
+  let cur: unknown = entry;
+  for (let d = 0; d < 3 && isRecord(cur); d += 1) {
+    if (typeof cur.type === 'string') return cur;
+    cur = cur.value;
   }
-
   return null;
-};
-
-const extractNotionTitleText = (block: Record<string, unknown>) => {
-  const properties = isRecord(block.properties) ? block.properties : null;
-  const title =
-    properties && Array.isArray(properties.title) ? properties.title : null;
-
-  if (!title) return '';
-  let out = '';
-
-  for (const segment of title) {
-    if (Array.isArray(segment) && typeof segment[0] === 'string') {
-      out += segment[0];
-    }
-  }
-
-  return out;
 };
 
 const collectNotionUlDescriptors = (rawJson: string): NotionUlDescriptor[] => {
   let parsed: unknown;
-
   try {
     parsed = JSON.parse(rawJson);
   } catch {
     return [];
   }
-
   if (!isRecord(parsed) || !Array.isArray(parsed.blocks)) return [];
-
-  const descriptors: NotionUlDescriptor[] = [];
-  let visitedCount = 0;
-
-  const walkBlock = (
-    blockMap: Record<string, unknown>,
+  const out: NotionUlDescriptor[] = [];
+  let visited = 0;
+  const walk = (
+    map: Record<string, unknown>,
     id: string,
     seen: Set<string>
   ) => {
-    if (seen.has(id) || visitedCount >= MAX_NOTION_BLOCKS) return;
+    if (seen.has(id) || visited >= MAX_NOTION_BLOCKS) return;
     seen.add(id);
-    visitedCount += 1;
-
-    const record = unwrapNotionRecord(blockMap[id]);
-
-    if (!record) return;
-
-    const { type } = record;
-
-    if (type === 'toggle' || type === 'to_do' || type === 'bulleted_list') {
-      descriptors.push({
-        kind: type,
-        title: normalizeText(extractNotionTitleText(record)),
-      });
+    visited += 1;
+    const rec = unwrapRec(map[id]);
+    if (!rec) return;
+    if (
+      rec.type === 'toggle' ||
+      rec.type === 'to_do' ||
+      rec.type === 'bulleted_list'
+    ) {
+      const tp = isRecord(rec.properties) ? rec.properties.title : null;
+      const title = Array.isArray(tp)
+        ? tp
+            .map((s) =>
+              Array.isArray(s) && typeof s[0] === 'string' ? s[0] : ''
+            )
+            .join('')
+        : '';
+      out.push({ kind: rec.type, title: normText(title) });
     }
-
-    if (Array.isArray(record.content)) {
-      for (const childId of record.content) {
-        if (typeof childId === 'string') {
-          walkBlock(blockMap, childId, seen);
-        }
+    if (Array.isArray(rec.content)) {
+      for (const cid of rec.content) {
+        if (typeof cid === 'string') walk(map, cid, seen);
       }
     }
   };
-
-  for (const entry of parsed.blocks) {
-    if (!isRecord(entry) || typeof entry.blockId !== 'string') continue;
-    const subtree = isRecord(entry.blockSubtree) ? entry.blockSubtree : null;
-    const blockMap = subtree && isRecord(subtree.block) ? subtree.block : null;
-
-    if (!blockMap) continue;
-    walkBlock(blockMap, entry.blockId, new Set());
+  for (const e of parsed.blocks) {
+    if (!isRecord(e) || typeof e.blockId !== 'string') continue;
+    const map =
+      isRecord(e.blockSubtree) && isRecord(e.blockSubtree.block)
+        ? e.blockSubtree.block
+        : null;
+    if (map) walk(map, e.blockId, new Set());
   }
-
-  return descriptors;
+  return out;
 };
 
-const extractListItemTitle = (item: Element) => {
-  const children = Array.from(domChildNodes(item));
-  const first = children.find((child) => !isWhitespaceTextNode(child));
-
+const itemTitle = (item: Element) => {
+  const kids = Array.from(domChildNodes(item));
+  const first = kids.find((c) => !isWsText(c));
   if (!first) return '';
   if (isHtmlElement(first) && domTagName(first) === 'P') {
-    return normalizeText(domTextContent(first) ?? '');
+    return normText(domTextContent(first) ?? '');
   }
-
   let out = '';
-
-  for (const child of children) {
-    if (isHtmlElement(child) && BLOCK_TAG_RE.test(domTagName(child))) {
-      break;
-    }
-    out += domTextContent(child) ?? '';
+  for (const c of kids) {
+    if (isHtmlElement(c) && BLOCK_TAG_RE.test(domTagName(c))) break;
+    out += domTextContent(c) ?? '';
   }
-
-  return normalizeText(out);
+  return normText(out);
 };
 
-const matchesDescriptor = (
-  descriptor: NotionUlDescriptor,
-  itemTitle: string
-) => {
-  const candidate =
-    descriptor.kind === 'to_do'
-      ? itemTitle.replace(/^\[[ xX]\]\s*/, '')
-      : itemTitle;
+const matchesDesc = (d: NotionUlDescriptor, title: string) =>
+  (d.kind === 'to_do' ? title.replace(/^\[[ xX]\]\s*/, '') : title) ===
+    d.title || /[‣⁍]/u.test(d.title);
 
-  if (candidate === descriptor.title) return true;
-  // Notion inline mentions/equations serialize as placeholder glyphs in raw JSON titles.
-  return /[‣⁍]/u.test(descriptor.title);
-};
-
-const convertListItemToDetails = (document: Document, item: Element) => {
+const convertLiToDetails = (doc: Document, item: Element) => {
   const ul = domParentElement(item);
-
   if (!ul || domTagName(ul) !== 'UL') return;
-
-  const details = domCreateElement(document, 'details');
-  const summary = domCreateElement(document, 'summary');
-  const itemChildren = Array.from(domChildNodes(item));
-  const first = itemChildren.find((child) => !isWhitespaceTextNode(child));
+  const details = domCreateElement(doc, 'details');
+  const summary = domCreateElement(doc, 'summary');
+  const kids = Array.from(domChildNodes(item));
+  const first = kids.find((c) => !isWsText(c));
 
   if (first && isHtmlElement(first) && domTagName(first) === 'P') {
-    while (true) {
-      const leading = domFirstChild(item);
-
-      if (!leading || leading === first) break;
-      domRemove(leading);
+    for (
+      let l = domFirstChild(item);
+      l && l !== first;
+      l = domFirstChild(item)
+    ) {
+      domRemove(l);
     }
     summary.append(...Array.from(domChildNodes(first)));
     domRemove(first);
     details.append(summary, ...Array.from(domChildNodes(item)));
   } else {
     let seenBlock = false;
-
-    for (const child of itemChildren) {
-      if (
-        !seenBlock &&
-        isHtmlElement(child) &&
-        BLOCK_TAG_RE.test(domTagName(child))
-      ) {
+    for (const c of kids) {
+      if (!seenBlock && isHtmlElement(c) && BLOCK_TAG_RE.test(domTagName(c))) {
         seenBlock = true;
       }
-      if (seenBlock) {
-        details.append(child);
-      } else {
-        summary.append(child);
-      }
+      (seenBlock ? details : summary).append(c);
     }
-    const lastSummaryNode = summary.lastChild;
-
-    if (lastSummaryNode && domNodeType(lastSummaryNode) === 3) {
-      lastSummaryNode.textContent = (
-        domTextContent(lastSummaryNode) ?? ''
-      ).replace(/[\r\n]+$/, '');
+    const last = summary.lastChild;
+    if (last && domNodeType(last) === 3) {
+      last.textContent = (domTextContent(last) ?? '').replace(/[\r\n]+$/, '');
     }
     details.prepend(summary);
   }
 
-  const children = Array.from(domChildNodes(ul)).filter(
-    (child): child is Element =>
-      isHtmlElement(child) && domTagName(child) === 'LI'
+  const lis = Array.from(domChildNodes(ul)).filter(
+    (c): c is Element => isHtmlElement(c) && domTagName(c) === 'LI'
   );
-  const index = children.indexOf(item);
-  const before = children.slice(0, index);
-  const after = children.slice(index + 1);
-
-  if (before.length === 0 && after.length === 0) {
+  const idx = lis.indexOf(item);
+  const after = lis.slice(idx + 1);
+  if (idx === 0 && !after.length) {
     domReplaceWith(ul, details);
-  } else if (before.length > 0 && after.length > 0) {
-    const afterUl = ul.cloneNode(false) as Element;
-
-    domRemoveAttribute(afterUl, 'id');
-    domRemove(item);
-    afterUl.append(...after);
-    ul.after(details, afterUl);
-  } else if (before.length > 0) {
-    domRemove(item);
-    ul.after(details);
   } else {
     domRemove(item);
-    ul.before(details);
+    if (idx > 0 && after.length) {
+      const afterUl = ul.cloneNode(false) as Element;
+      domRemoveAttribute(afterUl, 'id');
+      afterUl.append(...after);
+      ul.after(details, afterUl);
+    } else if (idx > 0) ul.after(details);
+    else ul.before(details);
   }
 };
 
-// Notion's clipboard text/html flattens toggles into ordinary `<ul><li>` items,
-// while `text/_notion-blocks-v3-production` preserves the exact block types.
 export const prepareNotionClipboardHtml = (
   root: Element,
   snapshot: Pick<DataTransfer, 'getData' | 'types'> & { files?: unknown }
 ) => {
-  const rawNotion = snapshot.getData(NOTION_BLOCKS_MIME);
+  const raw = snapshot.getData(NOTION_BLOCKS_MIME);
+  if (!raw) return;
+  const descs = collectNotionUlDescriptors(raw);
+  if (!descs.some((d) => d.kind === 'toggle')) return;
+  const items = Array.from(domQuerySelectorAll(root, 'ul > li'));
+  const doc = items.length ? domOwnerDocument(root) : null;
+  if (!doc) return;
 
-  if (!rawNotion) return;
-
-  const descriptors = collectNotionUlDescriptors(rawNotion);
-
-  if (!descriptors.some((descriptor) => descriptor.kind === 'toggle')) return;
-
-  const listItems = Array.from(domQuerySelectorAll(root, 'ul > li'));
-
-  if (listItems.length === 0) return;
-
-  const togglesToConvert: Element[] = [];
-
-  if (descriptors.length === listItems.length) {
-    for (let i = 0; i < descriptors.length; i += 1) {
-      if (
-        descriptors[i].kind === 'toggle' &&
-        matchesDescriptor(descriptors[i], extractListItemTitle(listItems[i]))
-      ) {
-        togglesToConvert.push(listItems[i]);
+  const toggles: Element[] = [];
+  let liIdx = 0;
+  for (let i = 0; i < descs.length && liIdx < items.length; i += 1) {
+    const d = descs[i];
+    const end =
+      descs.length === items.length ? i + 1 : Math.min(items.length, liIdx + 4);
+    const start = descs.length === items.length ? i : liIdx;
+    let hit = -1;
+    for (let c = start; c < end; c += 1) {
+      if (matchesDesc(d, itemTitle(items[c]))) {
+        hit = c;
+        break;
       }
     }
-  } else {
-    let liIndex = 0;
-
-    for (const descriptor of descriptors) {
-      if (liIndex >= listItems.length) break;
-      const windowEnd = Math.min(listItems.length, liIndex + 4);
-      let matched = -1;
-
-      for (let candidate = liIndex; candidate < windowEnd; candidate += 1) {
-        if (
-          matchesDescriptor(
-            descriptor,
-            extractListItemTitle(listItems[candidate])
-          )
-        ) {
-          matched = candidate;
-          break;
-        }
-      }
-      if (matched === -1) continue;
-      if (descriptor.kind === 'toggle') {
-        togglesToConvert.push(listItems[matched]);
-      }
-      liIndex = matched + 1;
-    }
+    if (hit === -1) continue;
+    if (d.kind === 'toggle') toggles.push(items[hit]);
+    liIdx = hit + 1;
   }
-
-  const ownerDocument = domOwnerDocument(root);
-
-  if (!ownerDocument) return;
-
-  // Convert bottom-up so nested toggles transform before their enclosing `<li>`.
-  for (let i = togglesToConvert.length - 1; i >= 0; i -= 1) {
-    convertListItemToDetails(ownerDocument, togglesToConvert[i]);
+  for (let i = toggles.length - 1; i >= 0; i -= 1) {
+    convertLiToDetails(doc, toggles[i]);
   }
 };

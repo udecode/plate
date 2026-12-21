@@ -1,22 +1,22 @@
 import {
   type Ref,
-  useRef,
-  useCallback,
   type RefObject,
+  useCallback,
   useContext,
   useMemo,
+  useRef,
 } from 'react';
 
 import type { Editor as CoreEditor } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import {
-  usePlateEditableRef,
   useOptionalEditor as useCoreOptionalEditor,
+  usePlateEditableRef,
 } from '../../react';
 import {
   type EditorPresentationAreasSnapshot,
-  type useEditorPresentation,
   getEditorPresentation,
+  type useEditorPresentation,
 } from '../../react/context';
 import {
   EditorProviderContext,
@@ -24,11 +24,11 @@ import {
   useContextOrControllerEditor,
 } from './controller';
 import {
-  useIsomorphicLayoutEffect,
   getOrCreateDomRuntime,
   isObj,
-  useDomRuntimeValue,
   notifyDomRuntime,
+  useDomRuntimeValue,
+  useIsomorphicLayoutEffect,
 } from './dom-state';
 import type { Editor } from './types';
 
@@ -37,80 +37,60 @@ export function useComposedRef<T>(
   ...refs: Array<Ref<T> | undefined>
 ): (node: T | null) => (() => void) | void {
   const refsRef = useRef(refs);
-  const prevRefsRef = useRef<Array<Ref<T> | undefined>>(refs);
+  const prevRef = useRef(refs);
   const nodeRef = useRef<T | null>(null);
-  const cleanupsRef = useRef<Map<Ref<T>, () => void>>(new Map());
+  const cleanups = useRef(new Map<Ref<T>, () => void>());
 
-  const attachRef = (ref: Ref<T> | undefined, node: T): void => {
+  const attach = (ref: Ref<T> | undefined, node: T) => {
     if (!ref) return;
     if (typeof ref === 'function') {
-      const cleanup = ref(node);
-      if (typeof cleanup === 'function') {
-        cleanupsRef.current.set(ref, cleanup);
-      } else {
-        cleanupsRef.current.delete(ref);
-      }
-    } else {
-      (ref as { current: T | null }).current = node;
-    }
+      const fn = ref(node);
+      if (typeof fn === 'function') cleanups.current.set(ref, fn);
+      else cleanups.current.delete(ref);
+    } else (ref as { current: T | null }).current = node;
   };
-
-  const detachRef = (ref: Ref<T> | undefined): void => {
+  const detach = (ref: Ref<T> | undefined) => {
     if (!ref) return;
-    const cleanup = cleanupsRef.current.get(ref);
-    if (cleanup) {
-      cleanupsRef.current.delete(ref);
-      cleanup();
-      return;
-    }
-    if (typeof ref === 'function') {
-      ref(null);
-    } else {
-      (ref as { current: T | null }).current = null;
-    }
+    const fn = cleanups.current.get(ref);
+    if (fn) {
+      cleanups.current.delete(ref);
+      fn();
+    } else if (typeof ref === 'function') ref(null);
+    else (ref as { current: T | null }).current = null;
   };
 
   useIsomorphicLayoutEffect(() => {
     refsRef.current = refs;
-    const prev = prevRefsRef.current;
-    prevRefsRef.current = refs;
+    const prev = prevRef.current;
+    prevRef.current = refs;
     const node = nodeRef.current;
     if (node === null) return;
-    for (const oldRef of prev) {
-      if (oldRef && !refs.includes(oldRef)) {
-        detachRef(oldRef);
-      }
-    }
-    for (const newRef of refs) {
-      if (newRef && !prev.includes(newRef)) {
-        attachRef(newRef, node);
-      }
-    }
+    for (const r of prev) if (r && !refs.includes(r)) detach(r);
+    for (const r of refs) if (r && !prev.includes(r)) attach(r, node);
   });
 
   return useCallback((node: T | null) => {
     const detachAll = () => {
-      for (const ref of [...prevRefsRef.current]) detachRef(ref);
-      for (const cleanup of [...cleanupsRef.current.values()]) cleanup();
-      cleanupsRef.current.clear();
+      for (const r of [...prevRef.current]) detach(r);
+      for (const fn of [...cleanups.current.values()]) fn();
+      cleanups.current.clear();
     };
     if (node === null) {
-      if (nodeRef.current === null && cleanupsRef.current.size === 0) {
-        return undefined;
+      if (nodeRef.current !== null || cleanups.current.size) {
+        nodeRef.current = null;
+        detachAll();
       }
-      nodeRef.current = null;
-      detachAll();
       return undefined;
     }
     if (nodeRef.current !== null) detachAll();
     nodeRef.current = node;
-    const currentRefs = [...refsRef.current];
-    prevRefsRef.current = currentRefs;
-    for (const ref of currentRefs) attachRef(ref, node);
+    prevRef.current = [...refsRef.current];
+    for (const r of prevRef.current) attach(r, node);
     return () => {
-      if (nodeRef.current !== node && cleanupsRef.current.size === 0) return;
-      nodeRef.current = null;
-      detachAll();
+      if (nodeRef.current === node || cleanups.current.size) {
+        nodeRef.current = null;
+        detachAll();
+      }
     };
   }, []);
 }
@@ -118,53 +98,53 @@ export function useComposedRef<T>(
 /** Returns the React ref pointing to the active editor's contenteditable DOM element. */
 export function useEditableRef(): RefObject<HTMLDivElement | null> {
   const providerCtx = useContext(EditorProviderContext);
-  const plateEditableRef = usePlateEditableRef();
+  const plateRef = usePlateEditableRef();
   const base = useCoreOptionalEditor();
   const editor = useCaretView();
+  const isNested = Boolean(editor && editor !== base && base && !providerCtx);
   const nestedRef = useMemo(
     () => ({
       current:
-        editor && editor !== base && base && !providerCtx
+        isNested && editor
           ? (editor.api.dom.editable() as HTMLDivElement | null)
           : null,
     }),
-    [editor, base, providerCtx]
+    [editor, isNested]
   );
-  if (editor && editor !== base && !providerCtx && base) return nestedRef;
-  if (providerCtx !== null) {
-    return providerCtx.editableRef ?? nestedRef;
-  }
-  if (plateEditableRef) return plateEditableRef;
-  return editor ? getOrCreateDomRuntime(editor).editableRef : nestedRef;
+  if (isNested) return nestedRef;
+  if (providerCtx !== null) return providerCtx.editableRef ?? nestedRef;
+  return (
+    plateRef ?? (editor ? getOrCreateDomRuntime(editor).editableRef : nestedRef)
+  );
 }
 
 /** Returns the React ref pointing to the active editor's container DOM element. */
 export function useEditorContainerRef(): RefObject<HTMLDivElement | null> {
   const providerCtx = useContext(EditorProviderContext);
   const editor = useContextOrControllerEditor();
-  const fallbackRef = useRef<HTMLDivElement | null>(null);
-  if (providerCtx !== null) {
-    return providerCtx.containerRef ?? fallbackRef;
-  }
-  return editor ? getOrCreateDomRuntime(editor).containerRef : fallbackRef;
+  const fallback = useRef<HTMLDivElement | null>(null);
+  return providerCtx !== null
+    ? (providerCtx.containerRef ?? fallback)
+    : editor
+      ? getOrCreateDomRuntime(editor).containerRef
+      : fallback;
 }
 
-export function resolveOptionalTargetEditor(
+export const resolveOptionalTargetEditor = (
   explicit: unknown,
   ctxEditor: CoreEditor | null
-): CoreEditor | null {
-  return isObj(explicit) && 'read' in explicit && 'subscribe' in explicit
+): CoreEditor | null =>
+  isObj(explicit) && 'read' in explicit && 'subscribe' in explicit
     ? (explicit as unknown as CoreEditor)
     : ctxEditor;
-}
 
 const useDomElement = (
-  explicitEditor: unknown,
+  explicit: unknown,
   prop: 'editableElement' | 'rootElement' | 'scrollElement',
   apiMethod?: 'editable' | 'root'
 ): HTMLElement | null =>
   useDomRuntimeValue(
-    resolveOptionalTargetEditor(explicitEditor, useContextOrControllerEditor()),
+    resolveOptionalTargetEditor(explicit, useContextOrControllerEditor()),
     (ed, rt) =>
       ed
         ? (rt?.[prop] ??
@@ -174,120 +154,86 @@ const useDomElement = (
   );
 
 /** Subscribes to the mounted contenteditable HTMLElement for an editor. */
-export function useEditorEditableElement(
-  explicitEditor?: unknown
-): HTMLElement | null {
-  return useDomElement(explicitEditor, 'editableElement', 'editable');
-}
+export const useEditorEditableElement = (explicitEditor?: unknown) =>
+  useDomElement(explicitEditor, 'editableElement', 'editable');
 
 /** Subscribes to the mounted root wrapper HTMLElement for an editor. */
-export function useEditorRootElement(
-  explicitEditor?: unknown
-): HTMLElement | null {
-  return useDomElement(explicitEditor, 'rootElement', 'root');
-}
+export const useEditorRootElement = (explicitEditor?: unknown) =>
+  useDomElement(explicitEditor, 'rootElement', 'root');
 
 /** Subscribes to the scroll container HTMLElement associated with an editor. */
-export function useEditorScrollElement(
-  explicitEditor?: unknown
-): HTMLElement | null {
-  return useDomElement(explicitEditor, 'scrollElement');
-}
+export const useEditorScrollElement = (explicitEditor?: unknown) =>
+  useDomElement(explicitEditor, 'scrollElement');
 
 /** Combined callback ref and RefObject registering an editor's scroll container. */
 export type EditorScrollElementRef = ((element: HTMLElement | null) => void) &
   RefObject<any>;
-
-function createEditorScrollElementRef(
-  target: CoreEditor | null,
-  fallback: boolean
-): EditorScrollElementRef {
-  let currentElement: HTMLElement | null = null;
-  const callback = ((element: HTMLElement | null) => {
-    const prev = currentElement;
-    currentElement = element;
-    (callback as { current: HTMLElement | null }).current = element;
-    if (!target) return;
-    const runtime = getOrCreateDomRuntime(target);
-    if (element) {
-      let changed = false;
-      if (
-        (!fallback || !runtime.scrollElement) &&
-        runtime.scrollElement !== element
-      ) {
-        runtime.scrollElement = element;
-        changed = true;
-      }
-      if (
-        (!fallback || !runtime.explicitScrollElement) &&
-        runtime.explicitScrollElement !== element
-      ) {
-        runtime.explicitScrollElement = element;
-        changed = true;
-      }
-      if (changed) notifyDomRuntime(target);
-    } else if (prev) {
-      let changed = false;
-      if (runtime.scrollElement === prev) {
-        runtime.scrollElement = null;
-        changed = true;
-      }
-      if (runtime.explicitScrollElement === prev) {
-        runtime.explicitScrollElement = null;
-        changed = true;
-      }
-      if (changed) notifyDomRuntime(target);
-    }
-  }) as EditorScrollElementRef;
-  (callback as { current: HTMLElement | null }).current = null;
-  return callback;
-}
 
 /** Creates a ref registering a DOM element as the active editor's scroll container. */
 export function useEditorScrollElementRef(
   explicitEditor?: Editor | null,
   options?: { readonly fallback?: boolean }
 ): EditorScrollElementRef {
-  const ctxEditor = useContextOrControllerEditor();
-  const target = resolveOptionalTargetEditor(explicitEditor, ctxEditor);
-  const fallback = options?.fallback === true;
-
-  return useMemo(
-    () => createEditorScrollElementRef(target, fallback),
-    [fallback, target]
+  const target = resolveOptionalTargetEditor(
+    explicitEditor,
+    useContextOrControllerEditor()
   );
+  const fallback = options?.fallback === true;
+  return useMemo(() => {
+    const state = { cur: null as HTMLElement | null };
+    const cb = ((el: HTMLElement | null) => {
+      const prev = state.cur;
+      state.cur = el;
+      (cb as { current: HTMLElement | null }).current = el;
+      if (!target) return;
+      const rt = getOrCreateDomRuntime(target);
+      let changed = false;
+      for (const k of ['scrollElement', 'explicitScrollElement'] as const) {
+        if (el) {
+          if ((!fallback || !rt[k]) && rt[k] !== el) {
+            rt[k] = el;
+            changed = true;
+          }
+        } else if (prev && rt[k] === prev) {
+          rt[k] = null;
+          changed = true;
+        }
+      }
+      if (changed) notifyDomRuntime(target);
+    }) as EditorScrollElementRef;
+    (cb as { current: HTMLElement | null }).current = null;
+    return cb;
+  }, [fallback, target]);
 }
 
 export const EMPTY_ROOT_AREAS_SNAPSHOT: EditorPresentationAreasSnapshot =
+  /*#__PURE__*/
   Object.freeze({
     isPrimaryForRoot: true,
     standaloneRoots: Object.freeze([]),
   });
 
-export function sameRootAreasSnapshot(
-  left: EditorPresentationAreasSnapshot,
-  right: EditorPresentationAreasSnapshot
-): boolean {
-  return (
-    left.isPrimaryForRoot === right.isPrimaryForRoot &&
-    left.standaloneRoots.length === right.standaloneRoots.length &&
-    left.standaloneRoots.every(
-      (root, idx) => root === right.standaloneRoots[idx]
-    )
-  );
-}
+export const sameRootAreasSnapshot = (
+  a: EditorPresentationAreasSnapshot,
+  b: EditorPresentationAreasSnapshot
+): boolean =>
+  a.isPrimaryForRoot === b.isPrimaryForRoot &&
+  a.standaloneRoots.length === b.standaloneRoots.length &&
+  a.standaloneRoots.every((r, i) => r === b.standaloneRoots[i]);
 
 export function resolvePresentationForEditor(
   editor: CoreEditor | null | undefined,
   fallbackStore: ReturnType<typeof useEditorPresentation>
 ) {
-  let cursor: CoreEditor | null | undefined = editor;
-  const visited = new Set<CoreEditor>();
-  while (cursor && !visited.has(cursor)) {
-    visited.add(cursor);
-    const store = getEditorPresentation(cursor);
+  const seen = new Set<CoreEditor>();
+  for (
+    let cur = editor;
+    cur && !seen.has(cur);
+    cur = EDITOR_INTERNALS.get(cur)?.parentEditor ?? null
+  ) {
+    seen.add(cur);
+    const store = getEditorPresentation(cur);
     if (store) return store;
-    cursor = EDITOR_INTERNALS.get(cursor)?.parentEditor ?? null;
   }
   return fallbackStore;
 }

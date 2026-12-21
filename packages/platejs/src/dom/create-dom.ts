@@ -42,13 +42,13 @@ import {
 } from './dom-tree';
 import type { DOMSpec, EditorDomElement, WidgetHoleHooks } from './types';
 
-export enum TileFlag {
-  Inline = 1,
-  Phrasing = 2,
-  Widget = 4,
-  Component = 8,
-  Void = 16,
-}
+export const TileFlag = {
+  Component: 8,
+  Inline: 1,
+  Phrasing: 2,
+  Void: 16,
+  Widget: 4,
+} as const;
 
 export function resolveTile(
   node: ElementNode,
@@ -110,23 +110,26 @@ export const extraAttrs =
 
 function syncExtraEditorSpecAttrs(el: HTMLElement, spec: DOMElementSpecHint) {
   const prev = extraAttrs.get(el);
-  if (!spec.attrs && !prev) return;
+  const { attrs } = spec;
+  if (!attrs && !prev) return;
   let next: Set<string> | undefined;
-  const set = (key: string, value: string) => {
-    syncAttr(el, key, value);
-    (next ??= new Set()).add(key);
+  const set = (k: string, v: string) => {
+    syncAttr(el, k, v);
+    (next ??= new Set()).add(k);
   };
-  const anchor = spec.attrs && injectedAnchors.get(spec.attrs);
+  const anchor = attrs && injectedAnchors.get(attrs);
   if (anchor) set('id', anchor);
-  for (const [key, value] of Object.entries(spec.attrs ?? {})) {
-    const name = key.toLowerCase();
-    if (
-      value !== undefined &&
-      /^data-editor-[a-z0-9_:-]+$/.test(name) &&
-      name !== 'data-editor-value' &&
-      !CORE_INTERNAL_EDITOR_ATTRS.has(name)
-    ) {
-      set(name, value);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      const name = k.toLowerCase();
+      if (
+        v !== undefined &&
+        /^data-editor-[a-z0-9_:-]+$/.test(name) &&
+        name !== 'data-editor-value' &&
+        !CORE_INTERNAL_EDITOR_ATTRS.has(name)
+      ) {
+        set(name, v);
+      }
     }
   }
   if (prev) for (const k of prev) if (!next?.has(k)) el.removeAttribute(k);

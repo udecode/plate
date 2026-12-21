@@ -11,30 +11,11 @@ import {
 } from '../core';
 import type { DOMSpec, WidgetHoleInfo } from '../dom';
 import {
-  isSingleEmptyDefaultBlock,
   isUnknownPreservedElement,
   type PlateViewProps,
+  type ResolvedViewProps,
 } from './plate-view-shared';
-import type { ResolvedViewProps } from './view-stages';
 import { type BoundWidgetConfig, getBoundWidgetMap } from './widgets';
-
-export const isLazyWidget = (
-  cfg: BoundWidgetConfig<any> | undefined
-): cfg is BoundWidgetConfig<any> & {
-  readonly renderStatic: NonNullable<BoundWidgetConfig<any>['renderStatic']>;
-} => Boolean(cfg && !cfg.eager && cfg.renderStatic);
-
-export const renderStaticWidget = (
-  map: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  el: ElementNode,
-  childrenHtml: string,
-  includeEager = false
-): string | undefined => {
-  const cfg = map.get(el.type);
-  return cfg?.renderStatic && (includeEager || !cfg.eager)
-    ? cfg.renderStatic(el, childrenHtml)
-    : undefined;
-};
 
 export function shallowEqualObj(
   a: Readonly<Record<string, unknown>> | undefined,
@@ -52,49 +33,6 @@ export function shallowEqualObj(
   );
 }
 
-export function isCleanContentWidgetStable(
-  prev: WidgetHoleInfo | undefined,
-  next: WidgetHoleInfo,
-  liveWidgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  hasCustomRendering: boolean
-): boolean {
-  if (
-    !prev ||
-    hasCustomRendering ||
-    prev.container !== next.container ||
-    !prev.contentDOM ||
-    prev.contentDOM !== next.contentDOM
-  ) {
-    return false;
-  }
-  const cfg = liveWidgetMap.get(next.node.type);
-  return Boolean(
-    cfg &&
-    !isLazyWidget(cfg) &&
-    prev.node.type === next.node.type &&
-    prev.node.children.length === next.node.children.length &&
-    shallowEqualObj(
-      prev.node as Record<string, unknown>,
-      next.node as Record<string, unknown>,
-      'children'
-    )
-  );
-}
-
-export function composePlateDomSpec(
-  editor: Editor,
-  hasCustomLeaf: boolean,
-  getProps: () => ResolvedViewProps
-): DOMSpec {
-  const { domSpec, registry } = getProps();
-  return registry && hasCustomLeaf
-    ? {
-        ...domSpec,
-        leaf: registry.buildLeafSpecFn(editor, () => getProps().domSpec?.leaf),
-      }
-    : { ...domSpec };
-}
-
 export function compileWidgetMap(
   kit: CompiledKit,
   registry: ResolvedViewProps['registry'],
@@ -106,7 +44,7 @@ export function compileWidgetMap(
   if (!entries.length && !(registry && (kit.components?.size || components))) {
     return kitMap;
   }
-  const merged = new Map<string, BoundWidgetConfig<any>>(kitMap);
+  const merged = new Map(kitMap);
   registry?.mergeComponentsIntoWidgetMap(kit, merged, components);
   for (const [type, component] of entries) {
     const prev = merged.get(type);
@@ -119,56 +57,62 @@ export function compileWidgetMap(
   return merged;
 }
 
-export const shallowEqualWidgets = shallowEqualObj as (
-  a: PlateViewProps['widgets'] | ResolvedViewProps['components'],
-  b: PlateViewProps['widgets'] | ResolvedViewProps['components']
-) => boolean;
-
-export function widgetOptions(
+export const widgetOptions = (
   props: ResolvedViewProps,
   decoratedBlockIndices: ReadonlySet<number> | undefined,
   hasRenderPlaceholder: boolean,
   hasWrapNode: boolean
-) {
-  return [
-    props.domSpec?.element,
-    decoratedBlockIndices,
-    hasRenderPlaceholder,
-    Boolean(props.unknownWidget),
-    hasWrapNode,
-    props.registry,
-    Boolean(props.components?.['*']),
-  ] as const;
-}
+): readonly [
+  NonNullable<ResolvedViewProps['domSpec']>['element'] | undefined,
+  ReadonlySet<number> | undefined,
+  boolean,
+  boolean,
+  boolean,
+  ResolvedViewProps['registry'],
+  boolean,
+  NonNullable<ResolvedViewProps['editableChrome']>[4] | undefined,
+] => [
+  props.domSpec?.element,
+  decoratedBlockIndices,
+  hasRenderPlaceholder,
+  Boolean(props.unknownWidget),
+  hasWrapNode,
+  props.registry,
+  Boolean(props.components?.['*']),
+  props.editableChrome?.[4],
+];
 
 type WidgetOptions = ReturnType<typeof widgetOptions>;
 
 // Decoration-only portals leave the editable children in their DOM host.
 export const NativeBlockContent = () => null;
 
-export function buildSharedWidgetHookPreds(
+export const buildSharedWidgetHookPreds = (
   editor: Editor,
   root: string | undefined,
   getMap: () => ReadonlyMap<string, BoundWidgetConfig<any>>,
   getOpts: () => WidgetOptions,
   isFast?: () => boolean
-) {
+) => {
+  const isUnk = (el: ElementNode, hasUnk: boolean) =>
+    hasUnk && isUnknownPreservedElement(editor, el);
   return {
     hasWidgetComponent: (el: ElementNode) => {
-      const m = getMap();
-      if (isFast?.()) return m.has(el.type);
-      const opts = getOpts();
-      return (
-        opts[6] ||
-        opts[2] ||
-        m.has(el.type) ||
-        (opts[3] && isUnknownPreservedElement(editor, el)) ||
-        Boolean(opts[5]?.hasRegistryComponent(editor, el, opts[3]))
+      const has = getMap().has(el.type);
+      if (isFast?.()) return has;
+      const o = getOpts();
+      return Boolean(
+        o[6] ||
+        o[2] ||
+        has ||
+        isUnk(el, o[3]) ||
+        o[5]?.hasRegistryComponent(editor, el, o[3])
       );
     },
     isWidgetElement: (el: ElementNode, path: Path = [0]) => {
       const m = getMap();
-      const [baseEl, decos, hasPh, hasUnk, hasWrap, reg, wild] = getOpts();
+      const [baseEl, decos, hasPh, hasUnk, hasWrap, reg, wild, isEmpty] =
+        getOpts();
       if (isFast?.()) {
         if (!m.has(el.type)) return false;
         if (!reg) return true;
@@ -186,44 +130,44 @@ export function buildSharedWidgetHookPreds(
       return Boolean(
         regRes ||
         m.has(el.type) ||
-        (hasUnk && isUnknownPreservedElement(editor, el)) ||
+        isUnk(el, hasUnk) ||
         (wild && baseEl?.(el, path) == null) ||
         (path.length === 1 && decos?.has(path[0])) ||
         (hasPh &&
           path.length === 1 &&
-          path[0] === 0 &&
+          !path[0] &&
           !baseEl &&
-          isSingleEmptyDefaultBlock(editor, root) &&
+          isEmpty?.(editor, root) &&
           !el.children.some(isElementNode))
       );
     },
   };
-}
+};
 
 export function renderInitialEditableHtml(
   editor: Editor,
   root: string | undefined,
-  virtualize: boolean,
   domSpec: DOMSpec | undefined,
   widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  hydrationKeys: Map<string, NodeKey> | undefined,
+  hydrationKeys: Map<string, NodeKey>,
   props: ResolvedViewProps,
   readOnly: boolean,
   decoratedBlockIndices: ReadonlySet<number> | undefined,
   hasRenderPlaceholder: boolean
 ): { readonly __html: string } {
-  if (virtualize || !hydrationKeys) return { __html: '' };
   const predOpts = widgetOptions(
     props,
     decoratedBlockIndices,
     hasRenderPlaceholder,
     props.registry?.hasAnyNodeWrappers(editor) ?? false
   );
-  const runtimeDeco = domSpec?.decorateTextLeaf
+  const rtDeco = domSpec?.decorateTextLeaf
     ? undefined
     : props.overlayHost?.createPlateRuntimeDecorateTextLeaf(editor, root);
-  const dynamic = hasDynamicWidgetPreds(editor, predOpts);
-  const widgetTypes =
+  const dynamic =
+    hasDynamicWidgetPreds(editor, predOpts) ||
+    Boolean(props.registry && widgetMap.has('table'));
+  const types =
     !dynamic && widgetMap.size ? new Set(widgetMap.keys()) : undefined;
   const preds = buildSharedWidgetHookPreds(
     editor,
@@ -234,18 +178,18 @@ export function renderInitialEditableHtml(
   const children = editor.read.children(root);
   // The HTML and DOM backends can omit different compact leaves.
   const tokens = new Map<Descendant, string>();
-  const visit = (node: Descendant) => {
-    const token = `ssr-${tokens.size}`;
-    tokens.set(node, token);
-    hydrationKeys.set(token, editor.read.key(node, root) ?? '0');
-    if (isElementNode(node)) node.children.forEach(visit);
+  const visit = (n: Descendant) => {
+    const t = `ssr-${tokens.size}`;
+    tokens.set(n, t);
+    hydrationKeys.set(t, editor.read.key(n, root) ?? '0');
+    if (isElementNode(n)) n.children.forEach(visit);
   };
   children.forEach(visit);
   return {
     __html: renderViewMarkup(
       children,
       0,
-      runtimeDeco ? { ...domSpec, decorateTextLeaf: runtimeDeco } : domSpec,
+      rtDeco ? { ...domSpec, decorateTextLeaf: rtDeco } : domSpec,
       widgetMap.size || dynamic
         ? {
             externalTextLabels: props.externalTextLabels,
@@ -253,8 +197,8 @@ export function renderInitialEditableHtml(
             hasWidgets: () => true,
             isWidgetElement: dynamic ? preds.isWidgetElement : undefined,
             renderWidgetStatic: (el, html) =>
-              renderStaticWidget(widgetMap, el, html, true),
-            widgetTypes: () => widgetTypes,
+              widgetMap.get(el.type)?.renderStatic?.(el, html),
+            widgetTypes: () => types,
           }
         : undefined,
       (n) => tokens.get(n) ?? editor.read.key(n, root) ?? '0',
@@ -270,8 +214,7 @@ export function classifyHoleWidget(
   editor: Editor,
   hole: WidgetHoleInfo,
   widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  hasUnknownWidget: boolean,
-  _registry?: ResolvedViewProps['registry']
+  hasUnknownWidget: boolean
 ) {
   const isUnknown = Boolean(
     hasUnknownWidget && isUnknownPreservedElement(editor, hole.node)
@@ -284,11 +227,11 @@ export function classifyHoleWidget(
   ] as const;
 }
 
-export function hasDynamicWidgetPreds(
+export const hasDynamicWidgetPreds = (
   editor: Editor,
   [, decos, hasPh, hasUnk, hasWrap, reg, wild]: WidgetOptions
-): boolean {
-  return Boolean(
+): boolean =>
+  Boolean(
     wild ||
     reg?.hasDynamicDomSpecRegistryComponent(editor.kit) ||
     hasPh ||
@@ -296,4 +239,3 @@ export function hasDynamicWidgetPreds(
     decos?.size ||
     hasWrap
   );
-}

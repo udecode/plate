@@ -13,6 +13,27 @@ const MOUNTED_VIEWS_SYMBOL =
 const DROP_INDICATOR_BUS_SYMBOL =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.dropIndicatorBus');
+const DRAG_SESSION_SYMBOL =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.dragSessionState');
+
+/** Returns whether an active, non-cancelled internal drag session exists for `doc`. */
+export function hasActiveDragSession(doc: Document): boolean {
+  const store = (
+    globalThis as {
+      [DRAG_SESSION_SYMBOL]?: {
+        readonly activeGlobal?: { readonly cancelled?: boolean } | null;
+        readonly byDoc?: WeakMap<
+          Document,
+          { readonly active?: { readonly cancelled?: boolean } | null }
+        >;
+      };
+    }
+  )[DRAG_SESSION_SYMBOL];
+  if (!store) return false;
+  const session = store.byDoc?.get(doc)?.active ?? store.activeGlobal;
+  return Boolean(session && !session.cancelled);
+}
 
 /** Registry entry describing a mounted editor view and its DOM helpers. */
 export interface MountedViewEntry {
@@ -24,7 +45,7 @@ export interface MountedViewEntry {
   readonly resolveDOMPoint?: (
     point: unknown,
     preferAfterBoundary?: boolean
-  ) => { readonly node: Node; readonly offset: number } | null;
+  ) => readonly [Node, number] | null;
   readonly resolveDOMRange?: (range: unknown) => Range | null;
   readonly reveal?: (target?: unknown, scrollOpts?: unknown) => boolean;
   readonly root: string | undefined;

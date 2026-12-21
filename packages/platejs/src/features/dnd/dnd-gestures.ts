@@ -10,6 +10,7 @@ import {
   type Selection,
   type TextSelection,
 } from '../../core';
+import { getEditorViewAuthored } from '../../core/view-authored-state';
 import {
   ATTR_NODE,
   ATTR_WIDGET_KEY,
@@ -45,7 +46,6 @@ import {
   getCaretViewportRect,
 } from '../../dom/selection-writes';
 import type { EditorDomElement } from '../../dom/types';
-import { getEditorViewAuthored } from '../../view/editor-view';
 
 function isCaptionElementVisible(
   doc: Document,
@@ -92,7 +92,10 @@ export function objectArrow(
   sel: TextSelection | null,
   blockPath: (path: Path) => Path
 ): boolean {
-  if (ctx.isSetRoot()) return false;
+  const { editable, editor, readNode, root, slotView } = ctx;
+  if (editable.getAttribute('data-editor-root-structure') === 'set') {
+    return false;
+  }
   const { key } = event;
   if (
     event.metaKey ||
@@ -104,7 +107,8 @@ export function objectArrow(
     return false;
   }
 
-  const { doc, editable, editor, getBlock, readNode, root, slotView } = ctx;
+  const doc = editable.ownerDocument;
+  const getBlock = (i: number) => editor.read.blockAt(i, root);
   const rootOpt = root ? { root } : {};
   const toText = (point: Point): TextSelection => ({
     anchor: point,
