@@ -9,6 +9,7 @@ import {
   type Path,
   AuthoredPolicyPort,
 } from '../core';
+import { hasInputRuleVeto } from '../core/input-rules';
 import type {
   BaseInputRule,
   InsertDataInputRuleReadContext,
@@ -356,13 +357,31 @@ export function matchDelimitedInline(
     return null;
   }
   const path = isCtx ? textOrContext.point.path : [0, 0];
+  const anchor = isCtx
+    ? textOrContext.pointAt(startIdx)
+    : { offset: startIdx, path };
+  const focus = isCtx ? textOrContext.point : { offset: endOffset, path };
+  if (isCtx) {
+    const block = textOrContext.getBlockEntry?.()?.[0];
+    if (block) {
+      const first = anchor.path.at(-1) ?? 0;
+      const last = focus.path.at(-1) ?? 0;
+      for (let i = first; i <= last; i += 1) {
+        const leaf = block.children[i];
+        if (!leaf || !isTextNode(leaf)) return null;
+        const from = i === first ? anchor.offset : 0;
+        const to = i === last ? focus.offset : leaf.text.length;
+        if (to > from && hasInputRuleVeto(textOrContext.editor, leaf)) {
+          return null;
+        }
+      }
+    }
+  }
   return {
     content,
     deleteRange: {
-      anchor: isCtx
-        ? textOrContext.pointAt(startIdx)
-        : { offset: startIdx, path },
-      focus: isCtx ? textOrContext.point : { offset: endOffset, path },
+      anchor,
+      focus,
     },
     end: endOffset,
     start: startIdx,

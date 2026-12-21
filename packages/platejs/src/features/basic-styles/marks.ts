@@ -78,6 +78,12 @@ export const BaseKbdPlugin =
     commands: ({ editor }) => ({
       toggle: () => toggleMarkOnSelection(editor, 'kbd'),
     }),
+    contributions: [
+      {
+        point: { id: 'input-rules.veto' },
+        value: { mark: 'kbd' },
+      },
+    ],
     dom: { leaf: (marks) => (marks.kbd ? { tags: ['kbd'] } : {}) },
     key: 'kbd',
     read: ({ editor }) => ({

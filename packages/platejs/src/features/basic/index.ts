@@ -1820,7 +1820,13 @@ function codeTarget(editor: Editor, at?: Point) {
 /** Headless plugin providing code blocks with language metadata and codecs. */
 export const CodeBlockPlugin =
   /*#__PURE__*/
-  BaseCodeBlockPlugin.extend(() => ({
+  BaseCodeBlockPlugin.extend((context) => ({
+    contributions: [
+      {
+        point: { id: 'input-rules.veto' },
+        value: { element: context.schema.type },
+      },
+    ],
     commands: ({ around }) => [
       around('insertData', ({ editor, input, next }) => {
         const target = codeTarget(editor);
@@ -2692,10 +2698,20 @@ export const UnderlinePlugin =
 export const StrikethroughPlugin =
   /*#__PURE__*/
   defineMarkPlugin('strikethrough');
+const BaseCodeMarkPlugin =
+  /*#__PURE__*/
+  defineMarkPlugin('code', 'Mod+e');
 /** Headless mark plugin toggling inline code formatting. */
 export const CodePlugin =
   /*#__PURE__*/
-  defineMarkPlugin('code', 'Mod+e');
+  BaseCodeMarkPlugin.extend((context) => ({
+    contributions: [
+      {
+        point: { id: 'input-rules.veto' },
+        value: { mark: context.schema.key },
+      },
+    ],
+  }));
 /** Headless mark plugin toggling inline text highlight formatting. */
 export const HighlightPlugin =
   /*#__PURE__*/

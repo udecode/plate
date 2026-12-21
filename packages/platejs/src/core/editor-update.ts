@@ -16,6 +16,8 @@ import type {
 import {
   armRevert,
   dispatchInput,
+  hasInputRuleVeto,
+  isVetoedInputAncestor,
   revertInput,
   inputContext,
 } from './input-rules';
@@ -37,7 +39,7 @@ import type {
   Point,
   Selection,
 } from './types';
-import { isElementNode, isTextNode } from './types';
+import { isTextNode } from './types';
 
 const toMetaTags = (tags?: string | readonly string[]): readonly string[] =>
   tags === undefined ? [] : isString(tags) ? [tags] : tags;
@@ -88,29 +90,6 @@ function resolveAtOpts(
 
 const ACTIVE_INPUT_RULE_EDITORS = new WeakSet<object>();
 
-function isPointInsidePlainTextBlock(
-  editor: Editor,
-  read: EditorRead,
-  point: Point,
-  root?: string
-): boolean {
-  const { schema } = editor.kit;
-  for (let depth = point.path.length - 1; depth >= 1; depth -= 1) {
-    const anc = read.node(point.path.slice(0, depth), root);
-    if (!anc || !isElementNode(anc)) continue;
-    if (
-      anc.type === 'codeBlock' ||
-      anc.type === 'code_block' ||
-      anc.type === 'codeLine' ||
-      anc.type === 'code_line' ||
-      schema.getElementSlicePolicy?.(anc.type)?.plainText === true
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function runKitInputRules(
   editor: Editor,
   read: EditorRead,
@@ -122,18 +101,20 @@ export function runKitInputRules(
 ): boolean {
   const rules = editor.kit.inputRules;
   if (rules.length === 0 || ACTIVE_INPUT_RULE_EDITORS.has(editor)) return false;
-  if (isPointInsidePlainTextBlock(editor, read, point, root)) return false;
+  const doc = tx ? tx.getValue() : read.value();
+  if (isVetoedInputAncestor(editor, doc, point.path, root, true)) {
+    return false;
+  }
+  const isPaste = trigger === 'paste';
   let textToMatch: string;
-  if (trigger === 'paste') {
-    if (!isString(overrideText) || overrideText.length === 0) {
-      return false;
-    }
+  if (isPaste) {
+    if (!isString(overrideText) || !overrideText) return false;
     textToMatch = overrideText;
   } else {
-    const leaf = tx
-      ? getNodeAtDoc(tx.getValue(), point.path, root)
-      : read.node(point.path, root);
-    if (!leaf || !isTextNode(leaf) || leaf.code || leaf.kbd) return false;
+    const leaf = getNodeAtDoc(doc, point.path, root);
+    if (!leaf || !isTextNode(leaf) || hasInputRuleVeto(editor, leaf)) {
+      return false;
+    }
     textToMatch = leaf.text.slice(0, point.offset);
   }
   ACTIVE_INPUT_RULE_EDITORS.add(editor);
@@ -144,11 +125,13 @@ export function runKitInputRules(
         continue;
       }
       const ruleTrigger = (rule as { readonly on?: string }).on ?? 'insert';
-      const matchesTrigger =
-        trigger === 'paste'
-          ? ruleTrigger === 'paste'
-          : ruleTrigger === 'insert' || ruleTrigger === 'type';
-      if (!matchesTrigger) continue;
+      if (
+        isPaste
+          ? ruleTrigger !== 'paste'
+          : ruleTrigger !== 'insert' && ruleTrigger !== 'type'
+      ) {
+        continue;
+      }
       const ctx =
         tx && rule.inline
           ? (inlineContext ??= inputContext(editor, tx, ''))

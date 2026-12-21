@@ -26,6 +26,7 @@ import {
   type TextNode,
   type Transaction,
 } from '../../core';
+import { hasInputRuleVeto } from '../../core/input-rules';
 import { useEditor } from './controller';
 
 /** The open query an autocomplete popup offers options for. */
@@ -194,7 +195,6 @@ const DEFAULT_VETO_ELEMENT_TYPES = new Set([
   'code_block',
   'code_line',
 ]);
-const DEFAULT_VETO_MARKS = new Set(['code']);
 const REFUSED = new Error('combobox completion refused');
 const SUBSCRIBE_NONE = () => () => {};
 const useIsomorphicLayoutEffect =
@@ -542,42 +542,6 @@ function readComboboxQuery(
   return isComboboxQuery(run.query, policy) ? run.query : null;
 }
 
-const vetoElements = new WeakMap<Editor['kit'], Set<string>>();
-
-function getVetoElements(editor: Editor) {
-  const cached = vetoElements.get(editor.kit);
-  if (cached) return cached;
-
-  const types = new Set(DEFAULT_VETO_ELEMENT_TYPES);
-  for (const { handle } of editor.kit.pluginsOrdered) {
-    for (const item of editor.plugin(handle).contributions) {
-      if (
-        !item ||
-        typeof item !== 'object' ||
-        !('point' in item) ||
-        !('value' in item)
-      ) {
-        continue;
-      }
-      const { point, value } = item;
-      if (
-        point &&
-        (typeof point === 'function' || typeof point === 'object') &&
-        'id' in point &&
-        point.id === 'input-rules.veto' &&
-        value &&
-        typeof value === 'object' &&
-        'element' in value &&
-        typeof value.element === 'string'
-      ) {
-        types.add(value.element);
-      }
-    }
-  }
-  vetoElements.set(editor.kit, types);
-  return types;
-}
-
 function hasComboboxVetoAt(
   editor: Editor,
   start: Point,
@@ -588,19 +552,22 @@ function hasComboboxVetoAt(
   for (let depth = 1; depth <= parentPath.length; depth += 1) {
     const anc = editor.read.node(parentPath.slice(0, depth), root);
     if (!anc || !isElementNode(anc)) continue;
-    if (getVetoElements(editor).has(anc.type)) return true;
+    if (
+      DEFAULT_VETO_ELEMENT_TYPES.has(anc.type) ||
+      hasInputRuleVeto(editor, anc.type)
+    ) {
+      return true;
+    }
     const behavior = editor.read.schema.getElementBehavior(anc);
     if (behavior.readOnly) return true;
     if ((anc as Record<string, unknown>).locked === true) return true;
   }
 
-  if (editor.read.selection.isCollapsed()) {
-    const activeMarks = editor.read.marks();
-    if (activeMarks) {
-      for (const mark of DEFAULT_VETO_MARKS) {
-        if (activeMarks[mark]) return true;
-      }
-    }
+  if (
+    editor.read.selection.isCollapsed() &&
+    hasInputRuleVeto(editor, editor.read.marks())
+  ) {
+    return true;
   }
 
   if (comparePoints(start, end) < 0) {
@@ -611,9 +578,8 @@ function hasComboboxVetoAt(
       if (!leaf || !isTextNode(leaf)) continue;
       const sliceStart = index === first ? start.offset : 0;
       const sliceEnd = index === last ? end.offset : leaf.text.length;
-      if (sliceEnd <= sliceStart) continue;
-      for (const mark of DEFAULT_VETO_MARKS) {
-        if ((leaf as Record<string, unknown>)[mark]) return true;
+      if (sliceEnd > sliceStart && hasInputRuleVeto(editor, leaf)) {
+        return true;
       }
     }
   }

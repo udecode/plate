@@ -1,7 +1,7 @@
 import { pathCompare, sameValue } from './clone';
 import type { EditorSurfaceRuntime } from './commit-pipeline';
 import type { Editor } from './editor-types';
-import { isObj } from './plugin-utils';
+import { isFunction, isObj, isString } from './plugin-utils';
 import type { PluginInputRule } from './plugins';
 import { getNodeAtDoc, invertStep } from './steps';
 import type { Range } from './tree-api';
@@ -21,6 +21,55 @@ type Clipboard = {
   readonly getData?: (type: string) => string;
 };
 type InputTarget = 'insertText' | 'insertData' | 'insertBreak';
+
+export const hasInputRuleVeto = (
+  editor: Editor,
+  target: string | Readonly<Record<string, unknown>> | null | undefined
+): boolean =>
+  !!target &&
+  ((!isString(target) && Boolean(target.code || target.kbd)) ||
+    editor.kit.pluginsOrdered.some(({ handle }) =>
+      editor.plugin(handle).contributions?.some((item: unknown) => {
+        const e = item as {
+          point?: { id?: unknown };
+          value?: { element?: string; mark?: string };
+        };
+        return !!(
+          e?.point?.id === 'input-rules.veto' &&
+          e.value &&
+          (isString(target)
+            ? e.value.element === target
+            : e.value.mark && target[e.value.mark])
+        );
+      })
+    ));
+
+export function isVetoedInputAncestor(
+  editor: Editor,
+  doc: ReturnType<Transaction['getValue']>,
+  path: Path,
+  root?: string,
+  legacyCode = false
+): boolean {
+  const { schema } = editor.kit;
+  for (let i = path.length - 1; i > 0; i--) {
+    const anc = getNodeAtDoc(doc, path.slice(0, i), root);
+    if (!anc || !isElementNode(anc)) continue;
+    const t = anc.type;
+    if (
+      schema.getElementSlicePolicy?.(t)?.plainText ||
+      (legacyCode &&
+        (t === 'codeBlock' ||
+          t === 'code_block' ||
+          t === 'codeLine' ||
+          t === 'code_line')) ||
+      hasInputRuleVeto(editor, t)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function inputContext(
   editor: Editor,
@@ -53,22 +102,21 @@ export function inputContext(
       before = prev.text + before;
       first -= 1;
     }
-    cached = {
+    return (cached = {
       text: before,
       range: { anchor: { path: [...path, first], offset: 0 }, focus: point },
-    };
-    return cached;
+    });
   };
+  const isCollapsed =
+    !selection ||
+    (selection.kind === 'text' && sameValue(selection.anchor, selection.focus));
   return {
     data,
     editor,
     point,
     selection,
     text,
-    isCollapsed:
-      !selection ||
-      (selection.kind === 'text' &&
-        sameValue(selection.anchor, selection.focus)),
+    isCollapsed,
     getBlockEntry: (): readonly [ElementNode, Path] | undefined =>
       block ? [block, path] : undefined,
     getBlockStartRange: () => start().range,
@@ -86,26 +134,14 @@ export function inputContext(
       }
       return { ...point, path: [...path, i], offset: pos };
     },
-    vetoed: () => {
-      if (node?.code || node?.kbd) return true;
-      for (let i = path.length; i > 0; i--) {
-        const ancestor = getNodeAtDoc(doc, path.slice(0, i), root);
-        if (!ancestor || !isElementNode(ancestor)) continue;
-        const vetoes = editor.kit.pluginsOrdered.some(({ handle }) => {
-          const { contributions } = editor.plugin(handle);
-          return (
-            Array.isArray(contributions) &&
-            contributions.some(
-              (item) =>
-                item?.point?.id === 'input-rules.veto' &&
-                item.value?.element === ancestor.type
-            )
-          );
-        });
-        if (vetoes) return true;
-      }
-      return false;
-    },
+    vetoed: (
+      target?: InputTarget,
+      marks?: Readonly<Record<string, unknown>> | null
+    ) =>
+      isVetoedInputAncestor(editor, doc, point.path, root) ||
+      (target !== 'insertData' &&
+        isCollapsed &&
+        hasInputRuleVeto(editor, marks ?? node)),
   };
 }
 
@@ -127,19 +163,10 @@ function syncOnly(
   message: string,
   report: (error: unknown) => void
 ) {
-  if (
-    value &&
-    typeof value === 'object' &&
-    'then' in value &&
-    typeof value.then === 'function'
-  ) {
-    void (async () => {
-      try {
-        await (value as PromiseLike<unknown>);
-      } catch (error) {
-        report(error);
-      }
-    })();
+  if (isObj(value) && isFunction(value.then)) {
+    void Promise.resolve()
+      .then(() => value)
+      .catch(report);
     throw new Error(message);
   }
 }
@@ -160,15 +187,14 @@ export function dispatchInput(
     return;
   }
   const context = inputContext(editor, tx, text, data);
+  const marks = editor.read.marks();
   if (
     (at !== undefined &&
       (!isObj(at) ||
-        !('path' in at) ||
         !Array.isArray(at.path) ||
         pathCompare(at.path, context.point.path) !== 0 ||
-        !('offset' in at) ||
         at.offset !== context.point.offset)) ||
-    context.vetoed()
+    context.vetoed(target, marks)
   ) {
     proceed();
     return;
@@ -184,7 +210,7 @@ export function dispatchInput(
       trigger &&
       !(trigger instanceof RegExp
         ? trigger.test(text)
-        : typeof trigger === 'string'
+        : isString(trigger)
           ? trigger === text
           : trigger.includes(text))
     ) {
@@ -214,11 +240,10 @@ export function dispatchInput(
   const start = steps().length;
   if (taking) {
     const { rule, match } = taking;
-    const marks = editor.read.marks();
     const draft = createTransactionHandle({
       kit: editor.kit,
       beforeValue: tx.getValue(),
-      beforeSel: tx.selection(),
+      beforeSel: context.selection,
       beforeStoredMarks: marks,
       editor,
       onReplaceNode: () => {},
