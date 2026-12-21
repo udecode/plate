@@ -50,8 +50,6 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     files: [
       'previews/cursor-chat/cursor-chat-demo.tsx',
       'previews/cursor-chat/cursor-chat.tsx',
-      'previews/cursor-chat/cursor-chat-effects.tsx',
-      'previews/cursor-chat/board-cursor-chat.tsx',
       'previews/cursor-chat/cursor-chat-engine.ts',
     ],
     name: 'cursor-chat-demo',

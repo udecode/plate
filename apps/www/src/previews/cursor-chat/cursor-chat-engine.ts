@@ -3,47 +3,13 @@ import {
   type SyncPresenceMeta,
 } from 'platejs/sync';
 
-/** Lifecycle state of a peer's ephemeral cursor chat bubble. */
 export type CursorChatPhase = 'sent' | 'typing';
-
-/** Ephemeral cursor chat and emote burst payload carried over sync presence. */
 export type CursorChatPresence = Readonly<{
-  /** Emote glyph triggered by the most recent burst, if any. */
   burstEmoji: string | null;
-  /** Monotonic sequence counter so remote peers fire each burst exactly once. */
   burstSeq: number;
-  /** Composing (`typing`) or submitted (`sent`) bubble state. */
   phase: CursorChatPhase;
-  /** Speech bubble text (UTF-8 bounded to fit inside 256-byte presence meta). */
   text: string;
 }>;
-
-/** Keyword or literal emoji rule that fires a themed emoji particle burst. */
-export type EmoteBurstRule = Readonly<{
-  /** Primary display emoji for the trigger. */
-  emoji: string;
-  /** Stable identifier for the rule. */
-  id: string;
-  /** Lowercase ASCII keywords matched on word boundaries. */
-  keywords: readonly string[];
-  /** Human-readable badge label shown inside the bubble. */
-  label: string;
-  /** Literal emoji characters that trigger this rule immediately on input. */
-  literals: readonly string[];
-  /** Palette of emojis emitted during the particle fountain. */
-  particles: readonly string[];
-}>;
-
-/** Resolved emote burst trigger matched from a cursor chat message. */
-export type EmoteBurstMatch = Readonly<{
-  emoji: string;
-  key: string;
-  label: string;
-  particles: readonly string[];
-  ruleId: string;
-}>;
-
-/** One simulated emoji particle in viewport coordinates. */
 export type EmoteParticle = Readonly<{
   ageMs: number;
   baseScale: number;
@@ -60,351 +26,153 @@ export type EmoteParticle = Readonly<{
   y: number;
 }>;
 
-/** Time (ms) a submitted speech bubble stays visible before fading away. */
 export const CURSOR_CHAT_SENT_TTL_MS = 4800;
-
-/** Maximum character hint for the local cursor chat input before byte clamping. */
 export const CURSOR_CHAT_MAX_CHARS = 88;
 
-/** Curated emote rules that fire particle fountains on keywords or literal emoji. */
-export const EMOTE_BURST_RULES: readonly EmoteBurstRule[] = [
-  {
-    emoji: '🚀',
-    id: 'ship',
-    keywords: ['ship', 'shipit', 'launch', 'deploy', 'rocket', 'live'],
-    label: 'Ship it',
-    literals: ['🚀', '🛸'],
-    particles: ['🚀', '✨', '🚀', '💨', '⭐'],
-  },
-  {
-    emoji: '🔥',
-    id: 'fire',
-    keywords: ['fire', 'lit', 'cooking', 'cook', 'hot', 'flame'],
-    label: 'Fire',
-    literals: ['🔥'],
-    particles: ['🔥', '✨', '🔥', '💥', '⚡'],
-  },
-  {
-    emoji: '🎉',
-    id: 'party',
-    keywords: ['party', 'yay', 'woohoo', 'confetti', 'celebrate', 'tada'],
-    label: 'Party',
-    literals: ['🎉', '🥳', '🎊'],
-    particles: ['🎉', '🥳', '✨', '🎊', '🎈'],
-  },
-  {
-    emoji: '👏',
-    id: 'lgtm',
-    keywords: ['lgtm', 'nice', 'clap', 'bravo', 'approved', 'gg'],
-    label: 'LGTM',
-    literals: ['👏', '🙌', '👍'],
-    particles: ['👏', '🙌', '✨', '👍', '💚'],
-  },
-  {
-    emoji: '❤️',
-    id: 'love',
-    keywords: ['love', 'heart', 'awesome', 'amazing', 'perf'],
-    label: 'Love',
-    literals: ['❤️', '💖', '😍', '💜'],
-    particles: ['❤️', '💖', '✨', '💜', '💫'],
-  },
-  {
-    emoji: '✨',
-    id: 'sparkles',
-    keywords: ['magic', 'sparkle', 'sparkles', 'clean', 'crisp'],
-    label: 'Clean',
-    literals: ['✨', '🪄', '⭐'],
-    particles: ['✨', '⭐', '💫', '🪄'],
-  },
-  {
-    emoji: '⚡',
-    id: 'fast',
-    keywords: ['fast', 'instant', 'speed', 'zap', 'bolt', 'snappy'],
-    label: 'Fast',
-    literals: ['⚡'],
-    particles: ['⚡', '✨', '💨', '⚡'],
-  },
-  {
-    emoji: '💯',
-    id: 'hundred',
-    keywords: ['100', 'facts', 'real', 'perfect', 'nail', 'nailed'],
-    label: '100',
-    literals: ['💯'],
-    particles: ['💯', '🔥', '✨', '💯'],
-  },
-  {
-    emoji: '👀',
-    id: 'eyes',
-    keywords: ['eyes', 'look', 'check', 'watch', 'peek'],
-    label: 'Eyes',
-    literals: ['👀'],
-    particles: ['👀', '✨', '👀', '🔍'],
-  },
-  {
-    emoji: '😂',
-    id: 'laugh',
-    keywords: ['lol', 'lmao', 'haha', 'hehe'],
-    label: 'Laugh',
-    literals: ['😂', '🤣'],
-    particles: ['😂', '🤣', '✨', '😂'],
-  },
-] as const;
+export const EMOTE_BURST_RULES = [
+  'ship|🚀|Ship it|ship shipit launch deploy rocket live|🚀 🛸|🚀 ✨ 🚀 💨 ⭐',
+  'fire|🔥|Fire|fire lit cooking cook hot flame|🔥|🔥 ✨ 🔥 💥 ⚡',
+  'party|🎉|Party|party yay woohoo confetti celebrate tada|🎉 🥳 🎊|🎉 🥳 ✨ 🎊 🎈',
+  'lgtm|👏|LGTM|lgtm nice clap bravo approved gg|👏 🙌 👍|👏 🙌 ✨ 👍 💚',
+  'love|❤️|Love|love heart awesome amazing perf|❤️ 💖 😍 💜|❤️ 💖 ✨ 💜 💫',
+  'sparkles|✨|Clean|magic sparkle sparkles clean crisp|✨ 🪄 ⭐|✨ ⭐ 💫 🪄',
+  'fast|⚡|Fast|fast instant speed zap bolt snappy|⚡|⚡ ✨ 💨 ⚡',
+  'hundred|💯|100|100 facts real perfect nail nailed|💯|💯 🔥 ✨ 💯',
+  'eyes|👀|Eyes|eyes look check watch peek|👀|👀 ✨ 👀 🔍',
+  'laugh|😂|Laugh|lol lmao haha hehe|😂 🤣|😂 🤣 ✨ 😂',
+].map((spec) => {
+  const [id, emoji, label, kw, lit, p] = spec.split('|');
+  return {
+    emoji,
+    id,
+    keywords: kw.split(' '),
+    label,
+    literals: lit.split(' '),
+    particles: p.split(' '),
+  };
+});
 
-/** One-tap quick emotes rendered inside the cursor chat composer. */
-export const QUICK_EMOTES: ReadonlyArray<
-  Readonly<{
-    emoji: string;
-    label: string;
-    ruleId: string;
-  }>
-> = [
-  { emoji: '🚀', label: 'Ship it', ruleId: 'ship' },
-  { emoji: '🔥', label: 'Fire', ruleId: 'fire' },
-  { emoji: '🎉', label: 'Party', ruleId: 'party' },
-  { emoji: '👏', label: 'LGTM', ruleId: 'lgtm' },
-] as const;
+type EmoteRule = (typeof EMOTE_BURST_RULES)[number];
+const KW_MAP = new Map<string, EmoteRule>();
+const LIT_MAP = new Map<string, EmoteRule>();
+for (const rule of EMOTE_BURST_RULES) {
+  for (const k of rule.keywords) KW_MAP.set(k, rule);
+  for (const l of [...rule.literals, rule.emoji]) LIT_MAP.set(l, rule);
+}
 
-const utf8Encoder = new TextEncoder();
+const enc = new TextEncoder();
+export const utf8ByteLength = (v: string) => enc.encode(v).byteLength;
 
-/** Returns the UTF-8 byte length of `value`. */
-export const utf8ByteLength = (value: string): number =>
-  utf8Encoder.encode(value).byteLength;
-
-/**
- * Clamps `text` on Unicode code-point boundaries so its JSON-encoded UTF-8
- * byte length never exceeds `maxBytes`.
- */
-export const clampTextToUtf8Bytes = (
-  text: string,
-  maxBytes: number
-): string => {
-  if (maxBytes <= 0 || text.length === 0) return '';
+export const clampTextToUtf8Bytes = (text: string, maxBytes: number) => {
+  if (maxBytes <= 0 || !text) return '';
   if (utf8ByteLength(JSON.stringify(text)) <= maxBytes) return text;
-
-  let result = '';
-
+  let out = '';
   for (const ch of text) {
-    const candidate = result + ch;
-
-    if (utf8ByteLength(JSON.stringify(candidate)) > maxBytes) {
-      break;
-    }
-    result = candidate;
+    if (utf8ByteLength(JSON.stringify(out + ch)) > maxBytes) break;
+    out += ch;
   }
-
-  return result;
+  return out;
 };
 
-/** Looks up the emote particle palette for a primary burst emoji. */
-export const resolveEmoteParticles = (emoji: string): readonly string[] => {
-  for (const rule of EMOTE_BURST_RULES) {
-    if (rule.emoji === emoji || rule.literals.includes(emoji)) {
-      return rule.particles;
-    }
-  }
+export const resolveEmoteParticles = (emoji: string): readonly string[] =>
+  LIT_MAP.get(emoji)?.particles ?? [emoji, '✨', emoji];
 
-  return [emoji, '✨', emoji];
-};
+type EmoteMatch = Readonly<{
+  emoji: string;
+  key: string;
+  particles: readonly string[];
+  ruleId: string;
+}>;
 
-/** Finds the latest emote rule matched anywhere in `text` (for live badge preview). */
-export const findPreviewEmote = (text: string): EmoteBurstRule | null => {
-  if (!text) return null;
-
-  let bestIndex = -1;
-  let bestRule: EmoteBurstRule | null = null;
-  const lower = text.toLowerCase();
-
-  for (const rule of EMOTE_BURST_RULES) {
-    for (const literal of rule.literals) {
-      const idx = text.lastIndexOf(literal);
-
-      if (idx > bestIndex) {
-        bestIndex = idx;
-        bestRule = rule;
-      }
-    }
-    for (const keyword of rule.keywords) {
-      const regex = new RegExp(`\\b${keyword}\\b`, 'g');
-      let match = regex.exec(lower);
-
-      while (match !== null) {
-        if (match.index >= bestIndex) {
-          bestIndex = match.index;
-          bestRule = rule;
-        }
-        match = regex.exec(lower);
-      }
-    }
-  }
-
-  return bestRule;
-};
-
-/**
- * Detects the newest unconsumed emote trigger in `text`.
- *
- * Literal emoji trigger immediately on input. ASCII keywords trigger once the
- * word is terminated by whitespace/punctuation, or immediately when `isFinal`
- * is `true` (e.g. pressing Enter).
- */
 export const detectEmoteTrigger = (
   text: string,
-  consumedKeys: ReadonlySet<string>,
+  consumed?: ReadonlySet<string>,
   isFinal = false
-): EmoteBurstMatch | null => {
+): EmoteMatch | null => {
   if (!text) return null;
-
-  const candidates: Array<{ index: number; match: EmoteBurstMatch }> = [];
-
-  for (const rule of EMOTE_BURST_RULES) {
-    for (const literal of rule.literals) {
-      let fromIndex = 0;
-
-      while (fromIndex < text.length) {
-        const index = text.indexOf(literal, fromIndex);
-
-        if (index === -1) break;
-        const key = `lit:${rule.id}:${index}`;
-
-        if (!consumedKeys.has(key)) {
-          candidates.push({
-            index,
-            match: {
-              emoji: rule.emoji,
-              key,
-              label: rule.label,
-              particles: rule.particles,
-              ruleId: rule.id,
-            },
-          });
-        }
-        fromIndex = index + literal.length;
-      }
+  let bestIdx = -1;
+  let best: EmoteMatch | null = null;
+  const pick = (idx: number, key: string, r: EmoteRule) => {
+    if (!consumed?.has(key) && idx >= bestIdx) {
+      bestIdx = idx;
+      best = { emoji: r.emoji, key, particles: r.particles, ruleId: r.id };
+    }
+  };
+  for (const [lit, r] of LIT_MAP) {
+    for (
+      let i = text.indexOf(lit);
+      i >= 0;
+      i = text.indexOf(lit, i + lit.length)
+    ) {
+      pick(i, `lit:${r.id}:${i}`, r);
     }
   }
-
   const lower = text.toLowerCase();
-  const wordRegex = /[a-z0-9]+/g;
-  let wordMatch = wordRegex.exec(lower);
-
-  while (wordMatch !== null) {
-    const word = wordMatch[0];
-    const start = wordMatch.index;
-    const end = start + word.length;
-    const terminated = isFinal || end < lower.length;
-
-    if (terminated) {
-      for (const rule of EMOTE_BURST_RULES) {
-        if (!rule.keywords.includes(word)) continue;
-        const key = `kw:${rule.id}:${start}`;
-
-        if (!consumedKeys.has(key)) {
-          candidates.push({
-            index: start,
-            match: {
-              emoji: rule.emoji,
-              key,
-              label: rule.label,
-              particles: rule.particles,
-              ruleId: rule.id,
-            },
-          });
-        }
-      }
+  for (const m of lower.matchAll(/[a-z0-9]+/g)) {
+    const r = KW_MAP.get(m[0]);
+    if (r && (isFinal || m.index + m[0].length < lower.length)) {
+      pick(m.index, `kw:${r.id}:${m.index}`, r);
     }
-    wordMatch = wordRegex.exec(lower);
   }
-
-  if (candidates.length === 0) return null;
-
-  candidates.sort((left, right) => right.index - left.index);
-
-  return candidates[0]?.match ?? null;
+  return best;
 };
 
-/**
- * Serializes cursor chat state into compact `SyncPresenceMeta` guaranteed to
- * stay within `SYNC_MAX_PRESENCE_META_BYTES` (256 UTF-8 bytes).
- */
+export const findPreviewEmote = (text: string) => {
+  const id = detectEmoteTrigger(text, undefined, true)?.ruleId;
+  return id ? (EMOTE_BURST_RULES.find((r) => r.id === id) ?? null) : null;
+};
+
 export const encodeCursorChatMeta = (
-  state: CursorChatPresence
+  s: CursorChatPresence
 ): SyncPresenceMeta => {
   const base: Record<string, unknown> = {
-    cp: state.phase === 'sent' ? 's' : 't',
+    cp: s.phase === 'sent' ? 's' : 't',
+    ...(s.burstSeq > 0 && s.burstEmoji
+      ? { be: s.burstEmoji, bs: Math.max(0, Math.floor(s.burstSeq)) }
+      : {}),
   };
-
-  if (state.burstSeq > 0 && state.burstEmoji) {
-    base.be = state.burstEmoji;
-    base.bs = Math.max(0, Math.floor(state.burstSeq));
+  const cc = s.text.replace(/\s+/g, ' ');
+  const full = { ...base, cc };
+  if (utf8ByteLength(JSON.stringify(full)) <= SYNC_MAX_PRESENCE_META_BYTES) {
+    return full;
   }
-
-  const normalizedText = state.text.replace(/\s+/g, ' ');
-  const fullCandidate: Record<string, unknown> = {
-    ...base,
-    cc: normalizedText,
-  };
-
-  if (
-    utf8ByteLength(JSON.stringify(fullCandidate)) <=
-    SYNC_MAX_PRESENCE_META_BYTES
-  ) {
-    return fullCandidate;
-  }
-
-  const overhead = utf8ByteLength(JSON.stringify({ ...base, cc: '' }));
-  // `clampTextToUtf8Bytes` includes the surrounding JSON quotes (+2 bytes).
-  const textBudget = Math.max(2, SYNC_MAX_PRESENCE_META_BYTES - overhead + 2);
-  const clamped = clampTextToUtf8Bytes(normalizedText, textBudget);
-
-  return {
-    ...base,
-    cc: clamped,
-  };
+  const budget = Math.max(
+    2,
+    SYNC_MAX_PRESENCE_META_BYTES -
+      utf8ByteLength(JSON.stringify({ ...base, cc: '' })) +
+      2
+  );
+  return { ...base, cc: clampTextToUtf8Bytes(cc, budget) };
 };
 
-/** Parses ephemeral cursor chat fields from a remote peer's `SyncPresenceMeta`. */
 export const parseCursorChatMeta = (
   meta: SyncPresenceMeta | undefined
 ): CursorChatPresence | null => {
   if (!meta) return null;
-
-  const hasText = typeof meta.cc === 'string';
-  const hasPhase = meta.cp === 't' || meta.cp === 's';
-  const hasBurst =
+  const text = typeof meta.cc === 'string' ? meta.cc : null;
+  const burst =
     typeof meta.bs === 'number' &&
     Number.isSafeInteger(meta.bs) &&
     meta.bs > 0 &&
     typeof meta.be === 'string' &&
     meta.be.length > 0;
-
-  if (!hasText && !hasPhase && !hasBurst) {
-    return null;
-  }
-
-  return {
-    burstEmoji: hasBurst ? (meta.be as string) : null,
-    burstSeq: hasBurst ? (meta.bs as number) : 0,
-    phase: meta.cp === 's' ? 'sent' : 'typing',
-    text: hasText ? (meta.cc as string) : '',
-  };
+  return text !== null || meta.cp === 't' || meta.cp === 's' || burst
+    ? {
+        burstEmoji: burst ? (meta.be as string) : null,
+        burstSeq: burst ? (meta.bs as number) : 0,
+        phase: meta.cp === 's' ? 'sent' : 'typing',
+        text: text ?? '',
+      }
+    : null;
 };
 
-const hashSeed = (seed: number): number => {
-  let state = (seed | 0) + 0x6d_2b_79_f5;
-
-  state = Math.imul(state ^ (state >>> 15), state | 1);
-  state ^= state + Math.imul(state ^ (state >>> 7), state | 61);
-
-  return ((state ^ (state >>> 14)) >>> 0) / 4_294_967_296;
+const hashSeed = (seed: number) => {
+  let s = (seed | 0) + 0x6d_2b_79_f5;
+  s = Math.imul(s ^ (s >>> 15), s | 1);
+  s ^= s + Math.imul(s ^ (s >>> 7), s | 61);
+  return ((s ^ (s >>> 14)) >>> 0) / 4_294_967_296;
 };
 
-// Fountain aimed up-right (-45deg) with a gentle arc so emojis fan cleanly past the trailing edge.
-const FOUNTAIN_ANGLE = -Math.PI * 0.26;
-
-/**
- * Generates a deterministic fountain of emoji particles from `(x, y)`, fanned
- * up-right with clean spacing so individual emojis stay legible.
- */
 export const createEmoteParticles = ({
   count = 6,
   emoji,
@@ -420,90 +188,61 @@ export const createEmoteParticles = ({
   particles?: readonly string[];
   seed: number;
 }>): readonly EmoteParticle[] => {
-  const palette =
-    particles && particles.length > 0
-      ? particles
-      : resolveEmoteParticles(emoji);
-  const items: EmoteParticle[] = [];
-
-  for (let i = 0; i < count; i += 1) {
-    const r1 = hashSeed(seed * 97 + i * 13 + 1);
-    const r2 = hashSeed(seed * 97 + i * 13 + 2);
-    const r3 = hashSeed(seed * 97 + i * 13 + 3);
-    const r4 = hashSeed(seed * 97 + i * 13 + 4);
-
-    const spread =
-      (i / Math.max(1, count - 1) - 0.5) * 0.95 + (r1 - 0.5) * 0.08;
-    const angle = FOUNTAIN_ANGLE + spread;
-    const speed = 82 + (i % 2) * 38 + r2 * 28;
-    const lifetimeMs = 600 + Math.round(r3 * 160);
-    const radial = 6 + (i % 2) * 10;
-
+  const pal = particles?.length ? particles : resolveEmoteParticles(emoji);
+  return Array.from({ length: count }, (_, i) => {
+    const r = (k: number) => hashSeed(seed * 97 + i * 13 + k);
+    const [r1, r2, r3, r4] = [r(1), r(2), r(3), r(4)];
+    const a =
+      -Math.PI * 0.26 +
+      (i / Math.max(1, count - 1) - 0.5) * 0.95 +
+      (r1 - 0.5) * 0.08;
+    const spd = 82 + (i % 2) * 38 + r2 * 28;
+    const rad = 6 + (i % 2) * 10;
     const baseScale = 0.78 + r2 * 0.22;
-
-    items.push({
+    return {
       ageMs: 0,
       baseScale,
-      emoji: palette[i % palette.length] ?? emoji,
+      emoji: pal[i % pal.length] ?? emoji,
       id: `p-${seed}-${i}`,
-      lifetimeMs,
+      lifetimeMs: 600 + Math.round(r3 * 160),
       opacity: 1,
       rotation: (r4 - 0.5) * 20,
       rotationSpeed: (r1 - 0.5) * 140,
       scale: baseScale * 0.45,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 10,
-      x: originX + Math.cos(angle) * radial,
-      y: originY + Math.sin(angle) * radial,
-    });
-  }
-
-  return items;
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd - 10,
+      x: originX + Math.cos(a) * rad,
+      y: originY + Math.sin(a) * rad,
+    };
+  });
 };
 
-const PARTICLE_GRAVITY = 490;
-const PARTICLE_DRAG = 0.985;
-
-/** Advances all active emoji particles by `dtMs` and drops expired particles. */
 export const stepEmoteParticles = (
   particles: readonly EmoteParticle[],
   dtMs: number
 ): readonly EmoteParticle[] => {
-  if (particles.length === 0 || dtMs <= 0) return particles;
-
-  const dtSec = Math.min(dtMs, 50) / 1000;
-  const next: EmoteParticle[] = [];
-
-  for (const particle of particles) {
-    const ageMs = particle.ageMs + dtMs;
-
-    if (ageMs >= particle.lifetimeMs) continue;
-
-    const progress = ageMs / particle.lifetimeMs;
-    const vx = particle.vx * PARTICLE_DRAG;
-    const vy = particle.vy + PARTICLE_GRAVITY * dtSec;
-    const x = particle.x + vx * dtSec;
-    const y = particle.y + vy * dtSec;
-    const rotation = particle.rotation + particle.rotationSpeed * dtSec;
-    const popScale =
-      progress < 0.16
-        ? 0.45 + (progress / 0.16) * 0.7
-        : 1.15 - ((progress - 0.16) / 0.84) * 0.35;
-    const opacity =
-      progress < 0.62 ? 1 : Math.max(0, 1 - (progress - 0.62) / 0.38);
-
-    next.push({
-      ...particle,
-      ageMs,
-      opacity,
-      rotation,
-      scale: particle.baseScale * popScale,
-      vx,
-      vy,
-      x,
-      y,
-    });
-  }
-
-  return next;
+  if (!particles.length || dtMs <= 0) return particles;
+  const dt = Math.min(dtMs, 50) / 1000;
+  return particles.flatMap((p) => {
+    const ageMs = p.ageMs + dtMs;
+    if (ageMs >= p.lifetimeMs) return [];
+    const t = ageMs / p.lifetimeMs;
+    const vx = p.vx * 0.985;
+    const vy = p.vy + 490 * dt;
+    const pop =
+      t < 0.16 ? 0.45 + (t / 0.16) * 0.7 : 1.15 - ((t - 0.16) / 0.84) * 0.35;
+    return [
+      {
+        ...p,
+        ageMs,
+        opacity: t < 0.62 ? 1 : Math.max(0, 1 - (t - 0.62) / 0.38),
+        rotation: p.rotation + p.rotationSpeed * dt,
+        scale: p.baseScale * pop,
+        vx,
+        vy,
+        x: p.x + vx * dt,
+        y: p.y + vy * dt,
+      },
+    ];
+  });
 };
