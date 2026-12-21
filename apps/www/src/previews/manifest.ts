@@ -153,13 +153,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     files: [
       'previews/writing-replay/writing-replay-demo.tsx',
       'previews/writing-replay/writing-replay.tsx',
-      'previews/writing-replay/writing-replay-plugin.ts',
-      'previews/writing-replay/writing-replay-panels.tsx',
-      'previews/writing-replay/writing-replay-timeline.tsx',
       'previews/writing-replay/writing-replay-engine.ts',
-      'previews/writing-replay/writing-replay-crypto.ts',
-      'previews/writing-replay/writing-replay-provenance.ts',
-      'previews/writing-replay/writing-replay-seeded.ts',
     ],
     name: 'writing-replay-demo',
     title: 'Writing replay',
