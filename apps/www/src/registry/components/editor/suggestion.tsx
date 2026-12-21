@@ -8,7 +8,12 @@ import {
   shift,
   useFloating,
 } from '@floating-ui/react';
-import { CheckIcon, MessageSquareTextIcon, XIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  MessageSquareTextIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
 import { RangeApi } from 'platejs';
 import {
   AUTHORED_COLOR_COUNT,
@@ -30,19 +35,49 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
+import {
+  isAIAuthorId,
+  useUser,
+  useUserDirectory,
+} from '@/registry/components/editor/user-directory';
 import {
   areRelatedSuggestionsOwnedByEditor,
   buildActiveSuggestionCss,
   canRewindSuggestionDecision,
   decideSuggestionGroup,
   escapeSuggestionCssString,
+  formatConflictAuthorsLabel,
   formatSuggestionAppliedMessage,
   formatSuggestionOutcomeMessage,
+  readGroupConflictAuthors,
   rewindSuggestionDecision,
+  sameStringArray,
   snapshotConflictAuthorById,
   type SuggestionDecisionAction,
 } from '@/registry/lib/suggestion-review';
+
+const HOVER_REASON_LIMIT = 16;
+
+const readHoverReason = (
+  editor: ReturnType<typeof useEditor>,
+  groupId: string
+): string | null => {
+  const changes = editor
+    .plugin(AuthoredPlugin)
+    .read.changes({ group: groupId, limit: HOVER_REASON_LIMIT }).items;
+
+  for (const { data } of changes) {
+    if (typeof data?.reason === 'string') {
+      const trimmed = data.reason.trim();
+
+      if (trimmed) return trimmed;
+    }
+  }
+
+  return null;
+};
 
 const slotColor = (slot: number) => `var(--editor-suggestion-${slot + 1})`;
 
@@ -876,6 +911,33 @@ function SuggestionHoverPill({
     { dependsOn: ['document', 'authored'] }
   );
   const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
+  const userDirectory = useUserDirectory();
+  const resolveAuthorName = (id: string) => userDirectory.getUser(id)?.name;
+  const authorProfile = useUser(group.authorId);
+  const isAI = isAIAuthorId(group.authorId);
+  const authorName =
+    authorProfile?.name ?? (group.authorId !== 'local' ? group.authorId : null);
+  const authorColor = slotColor(
+    suggestionColorOf(group.authorId, { userId: editor.userId })
+  );
+  const conflictAuthors = useEditorSelector(
+    (current) => readGroupConflictAuthors(current, group.id),
+    {
+      dependsOn: ['document', 'authored'],
+      equalityFn: sameStringArray,
+    }
+  );
+  const conflictLabel = formatConflictAuthorsLabel(
+    conflictAuthors,
+    resolveAuthorName
+  );
+  const reason = useEditorSelector(
+    (current) => readHoverReason(current, group.id),
+    { dependsOn: ['document', 'authored'] }
+  );
+  const authorTooltip = [authorName, conflictLabel, reason]
+    .filter(Boolean)
+    .join(' · ');
 
   const [floating, setFloating] = React.useState<HTMLElement | null>(null);
   const { floatingStyles, isPositioned, placement, refs } = useFloating({
@@ -934,6 +996,7 @@ function SuggestionHoverPill({
             action,
             conflictAuthorById,
             dropped: result.dropped,
+            resolveAuthorName,
           }),
           {
             id: 'suggestion-decision',
@@ -1033,6 +1096,43 @@ function SuggestionHoverPill({
         </>
       ) : (
         <>
+          {(authorName || conflictLabel) && (
+            <>
+              <span
+                className="inline-flex max-w-32 items-center gap-1.5 ps-1.5 pe-1 text-[11px] leading-none text-muted-foreground select-none"
+                data-slot="suggestion-hover-author"
+                title={authorTooltip || undefined}
+              >
+                {isAI ? (
+                  <PlateAiIcon className="size-3 shrink-0 text-muted-foreground" />
+                ) : (
+                  authorName && (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: authorColor }}
+                    />
+                  )
+                )}
+                {authorName && (
+                  <span className="truncate font-medium text-foreground/90">
+                    {authorName}
+                  </span>
+                )}
+                {conflictLabel && (
+                  <TriangleAlertIcon
+                    aria-label={conflictLabel}
+                    className="size-3 shrink-0 text-amber-600 dark:text-amber-400"
+                    data-slot="suggestion-hover-conflict"
+                  />
+                )}
+              </span>
+              <span
+                aria-hidden="true"
+                className="mx-0.5 h-3.5 w-px bg-border"
+              />
+            </>
+          )}
           <Button
             aria-label="Accept suggestion"
             className="size-6 p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-400"

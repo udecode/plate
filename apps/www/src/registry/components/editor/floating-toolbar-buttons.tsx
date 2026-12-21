@@ -829,7 +829,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
               <PencilLineIcon />
               {authoredState?.proposing
                 ? 'Turn off suggesting'
-                : 'Suggestion edits'}
+                : 'Suggest edits'}
               {authoredState?.proposing && <CheckIcon className="ms-auto" />}
             </DropdownMenuItem>
           )}

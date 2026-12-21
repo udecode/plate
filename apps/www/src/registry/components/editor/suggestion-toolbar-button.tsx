@@ -55,7 +55,7 @@ function SuggestionToolbarButtonContent({ className }: { className?: string }) {
         if (lockedSuggesting || (guard && !guard('suggestion'))) return;
         authored.api.setView({ intent: isSuggesting ? 'edit' : 'propose' });
       }}
-      tooltip={isSuggesting ? 'Turn off suggesting' : 'Suggestion edits'}
+      tooltip={isSuggesting ? 'Turn off suggesting' : 'Suggest edits'}
     >
       <PencilLineIcon />
     </ToolbarButton>
