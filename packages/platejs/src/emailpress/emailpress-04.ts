@@ -141,8 +141,9 @@ function renderEmailBlocks(
           ? `text-align:${node.align};`
           : '';
       const inner = renderInlineHtml(children, { ...ctx, mode: 'email' });
+      const headingMargin = headingLevel === 2 ? '36px 0 8px 0' : '0 0 12px 0';
       parts.push(
-        `<h${headingLevel} class="ep-heading" style="margin:0 0 12px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:${fontSize}px;font-weight:700;line-height:1.3;color:${ctx.textColor};${align}">${inner}</h${headingLevel}>`
+        `<h${headingLevel} class="ep-heading" style="margin:${headingMargin};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:${fontSize}px;font-weight:700;line-height:1.3;color:${ctx.textColor};${align}">${inner}</h${headingLevel}>`
       );
       continue;
     }
@@ -194,8 +195,12 @@ function renderEmailBlocks(
       const bg = customBg ?? surface.bg;
       const pad = getBentoPaddingPx(bento?.padding);
       const radius = getBentoRadiusPx(bento?.radius);
+      const badgeClass =
+        bento?.surface === 'accent' || bento?.surface === 'dark'
+          ? ''
+          : ' class="ep-badge-neutral"';
       const badgeHtml = bento?.badge
-        ? `<div style="margin:0 0 8px 0;"><span style="display:inline-block;background-color:${surface.badgeBg};color:${surface.badgeColor};font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;">${escapeHtml(bento.badge)}</span></div>`
+        ? `<div style="margin:0 0 8px 0;"><span${badgeClass} style="display:inline-block;background-color:${surface.badgeBg};color:${surface.badgeColor};font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;">${escapeHtml(bento.badge)}</span></div>`
         : '';
       const inner = renderEmailBlocks(children, {
         ...ctx,
@@ -268,7 +273,7 @@ function renderEmailBlocks(
         .join('');
 
       parts.push(
-        `<div style="margin:14px 0;font-size:0;text-align:left;">` +
+        `<div class="ep-bento-row" style="margin:14px 0;font-size:0;text-align:left;">` +
           `<!--[if mso | IE]><table role="presentation" border="0" cellpadding="0" cellspacing="0" width="${ctx.availableWidthPx}" style="width:${ctx.availableWidthPx}px;border-collapse:collapse;"><tr><![endif]-->${
             colBlocks
           }<!--[if mso | IE]></tr></table><![endif]--></div>`
@@ -518,13 +523,17 @@ function renderEmailColumnCard(
     );
   }
 
+  const badgeClass =
+    bento.surface === 'accent' || bento.surface === 'dark'
+      ? ''
+      : ' class="ep-badge-neutral"';
   const badgeHtml = bento.badge
-    ? `<div style="margin:0 0 8px 0;"><span style="display:inline-block;background-color:${surface.badgeBg};color:${surface.badgeColor};font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;">${escapeHtml(bento.badge)}</span></div>`
+    ? `<div style="margin:0 0 8px 0;"><span${badgeClass} style="display:inline-block;background-color:${surface.badgeBg};color:${surface.badgeColor};font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;">${escapeHtml(bento.badge)}</span></div>`
     : '';
 
   return (
-    `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="${surface.className}" bgcolor="${surface.bg}" style="background-color:${surface.bg};border:1px solid ${surface.border};border-radius:${radius}px;border-collapse:separate;">` +
-    `<tr><td style="padding:${pad}px;color:${surface.textColor};">${badgeHtml}${innerHtml}</td></tr></table>`
+    `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="${surface.className}" bgcolor="${surface.bg}" style="height:100%;background-color:${surface.bg};border:1px solid ${surface.border};border-radius:${radius}px;border-collapse:separate;">` +
+    `<tr><td style="padding:${pad}px;color:${surface.textColor};vertical-align:top;">${badgeHtml}${innerHtml}</td></tr></table>`
   );
 }
 
@@ -686,9 +695,9 @@ export function renderStaticEmailHtml(
 
   const topBarHtml =
     publicationName || safeViewInBrowserUrl
-      ? `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 18px 0;border-bottom:1px solid #e5e7eb;padding-bottom:12px;"><tr>` +
-        `<td align="left" style="font-size:13px;font-weight:700;color:#374151;" class="ep-muted">${publicationName ? escapeHtml(publicationName) : ''}</td>` +
-        `<td align="right" style="font-size:12px;color:#6b7280;">${safeViewInBrowserUrl ? `<a href="${escapeHtml(safeViewInBrowserUrl)}" target="_blank" rel="noopener noreferrer" style="color:#6b7280;text-decoration:underline;">View in browser</a>` : ''}</td>` +
+      ? `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 20px 0;"><tr>` +
+        `<td align="left" style="padding:0 0 12px 0;border-bottom:1px solid #e5e7eb;font-size:13px;font-weight:700;color:#374151;" class="ep-muted ep-masthead-cell">${publicationName ? escapeHtml(publicationName) : ''}</td>` +
+        `<td align="right" style="padding:0 0 12px 0;border-bottom:1px solid #e5e7eb;font-size:12px;color:#6b7280;" class="ep-muted ep-masthead-cell">${safeViewInBrowserUrl ? `<a href="${escapeHtml(safeViewInBrowserUrl)}" target="_blank" rel="noopener noreferrer" style="color:#6b7280;text-decoration:underline;">View in browser</a>` : ''}</td>` +
         `</tr></table>`
       : '';
 
@@ -714,25 +723,38 @@ export function renderStaticEmailHtml(
     `body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}` +
     `table,td{border-collapse:collapse;mso-table-lspace:0pt;mso-table-rspace:0pt;}` +
     `img{border:0;height:auto;line-height:100%;outline:none;text-decoration:none;}` +
+    `.ep-bento-row{display:flex;align-items:stretch;}` +
+    `.ep-col{display:flex;}` +
+    `.ep-col>table{height:100%;}` +
+    `.ep-card h1,.ep-card h2,.ep-card h3{margin-top:0 !important;margin-bottom:8px !important;}` +
+    `.ep-card td>:last-child{margin-bottom:0 !important;}` +
     `@media only screen and (max-width:600px){` +
     `.ep-container{width:100% !important;max-width:100% !important;}` +
+    `.ep-bento-row{display:block !important;}` +
     `.ep-col{display:block !important;width:100% !important;max-width:100% !important;margin-right:0 !important;}` +
+    `.ep-col>table{height:auto !important;}` +
     `}` +
     `@media (prefers-color-scheme:dark){` +
     `body,.ep-outer{background-color:#0b1120 !important;color:#f1f5f9 !important;}` +
-    `.ep-sheet{background-color:#111827 !important;border-color:#1f2937 !important;}` +
+    `.ep-sheet{background-color:#111827 !important;border-color:#334155 !important;}` +
+    `.ep-masthead-cell{border-bottom-color:#334155 !important;}` +
     `.ep-heading,.ep-text{color:#f8fafc !important;}` +
-    `.ep-muted{color:#94a3b8 !important;}` +
+    `.ep-muted,.ep-muted a{color:#94a3b8 !important;}` +
+    `sup a{color:#60a5fa !important;}` +
+    `.ep-badge-neutral{background-color:#334155 !important;color:#e2e8f0 !important;}` +
     `.ep-card-default,.ep-card-subtle,.ep-card-outline{background-color:#1e293b !important;border-color:#334155 !important;color:#f8fafc !important;}` +
     `.ep-card-accent{background-color:#172554 !important;border-color:#3b82f6 !important;color:#f8fafc !important;}` +
     `li::marker{color:#94a3b8 !important;}` +
     `}` +
     `[data-ogsc] .ep-heading,[data-ogsc] .ep-text{color:#f8fafc !important;}` +
-    `[data-ogsc] .ep-muted{color:#94a3b8 !important;}` +
+    `[data-ogsc] .ep-muted,[data-ogsc] .ep-muted a{color:#94a3b8 !important;}` +
+    `[data-ogsc] sup a{color:#60a5fa !important;}` +
+    `[data-ogsc] .ep-badge-neutral{background-color:#334155 !important;color:#e2e8f0 !important;}` +
     `[data-ogsb].ep-outer,[data-ogsb] .ep-outer{background-color:#0b1120 !important;}` +
-    `[data-ogsb] .ep-sheet{background-color:#111827 !important;}` +
-    `[data-ogsb] .ep-card-default,[data-ogsb] .ep-card-subtle,[data-ogsb] .ep-card-outline{background-color:#1e293b !important;}` +
-    `[data-ogsb] .ep-card-accent{background-color:#172554 !important;border-color:#3b82f6 !important;}` +
+    `[data-ogsb] .ep-sheet{background-color:#111827 !important;border-color:#334155 !important;}` +
+    `[data-ogsb] .ep-masthead-cell{border-bottom-color:#334155 !important;}` +
+    `[data-ogsb] .ep-card-default,[data-ogsb] .ep-card-subtle,[data-ogsb] .ep-card-outline{background-color:#1e293b !important;border-color:#334155 !important;color:#f8fafc !important;}` +
+    `[data-ogsb] .ep-card-accent{background-color:#172554 !important;border-color:#3b82f6 !important;color:#f8fafc !important;}` +
     `</style>`;
 
   const html =
@@ -750,7 +772,7 @@ export function renderStaticEmailHtml(
     `<body class="ep-outer" bgcolor="#f1f5f9" style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;">${renderRspamdSafePreheaderHtml(
       preheader
     )}<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="ep-outer" bgcolor="#f1f5f9" style="background-color:#f1f5f9;">` +
-    `<tr><td align="center" style="padding:24px 12px;">` +
+    `<tr><td align="center" style="padding:16px 12px;">` +
     `<!--[if mso | IE]><table role="presentation" align="center" border="0" cellpadding="0" cellspacing="0" width="${containerWidthPx}" style="width:${containerWidthPx}px;"><tr><td><![endif]-->` +
     `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="ep-container ep-sheet" bgcolor="#ffffff" style="width:100%;max-width:${containerWidthPx}px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;border-collapse:separate;">` +
     `<tr><td style="padding:24px;">${topBarHtml}${bodyHtml}${footerHtml}</td></tr></table>` +

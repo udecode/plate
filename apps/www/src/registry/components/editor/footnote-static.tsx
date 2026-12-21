@@ -22,7 +22,7 @@ export function FootnoteReferenceElementStatic(
     <EditorElement
       {...props}
       as="sup"
-      className="px-px align-super text-xs font-medium text-foreground underline decoration-foreground/40 underline-offset-2"
+      className="relative -top-1 px-px align-baseline text-[11px] leading-none font-medium text-foreground/80 no-underline hover:text-foreground hover:underline hover:decoration-foreground/60 hover:underline-offset-2"
     >
       {props.children}
       <a

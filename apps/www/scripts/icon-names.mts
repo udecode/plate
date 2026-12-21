@@ -836,6 +836,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiLockUnlockLine',
     tabler: 'IconLockOpen',
   },
+  Mail: {
+    hugeicons: 'Mail01Icon',
+    lucide: 'MailIcon',
+    phosphor: 'EnvelopeSimpleIcon',
+    remixicon: 'RiMailLine',
+    tabler: 'IconMail',
+  },
   MapPin: {
     hugeicons: 'Location01Icon',
     lucide: 'MapPinIcon',
@@ -891,6 +898,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'MinusIcon',
     remixicon: 'RiSubtractLine',
     tabler: 'IconMinus',
+  },
+  Moon: {
+    hugeicons: 'Moon02Icon',
+    lucide: 'MoonIcon',
+    phosphor: 'MoonIcon',
+    remixicon: 'RiMoonLine',
+    tabler: 'IconMoon',
   },
   MoreHorizontal: {
     hugeicons: 'MoreHorizontalCircle01Icon',
@@ -1206,6 +1220,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'SlidersHorizontalIcon',
     remixicon: 'RiEqualizerLine',
     tabler: 'IconAdjustmentsHorizontal',
+  },
+  Smartphone: {
+    hugeicons: 'SmartPhone01Icon',
+    lucide: 'SmartphoneIcon',
+    phosphor: 'DeviceMobileIcon',
+    remixicon: 'RiSmartphoneLine',
+    tabler: 'IconDeviceMobile',
   },
   Smile: {
     hugeicons: 'SmileIcon',

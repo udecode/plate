@@ -186,7 +186,7 @@ function IssuePreview({ subject }: Readonly<{ subject: string }>) {
   return (
     <EmailPressPreviewPanel
       {...ISSUE_LINKS}
-      className="rounded-none border-0 bg-transparent"
+      className="flex-1 rounded-none border-0 bg-transparent"
       document={doc}
       subject={subject}
     />
@@ -214,19 +214,19 @@ export default function EmailPressDemo() {
 
   return (
     <EditorRoot editor={editor}>
-      <div className="mx-auto w-full max-w-5xl p-4">
-        <div className="flex min-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-background">
-          <div className="flex h-11 items-center justify-between gap-2 border-b border-border px-2">
+      <div className="mx-auto w-full max-w-5xl p-2 sm:p-4">
+        <div className="flex min-h-[calc(100dvh-5.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-background sm:min-h-[calc(100dvh-6rem)]">
+          <div className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2 sm:gap-2">
             {view === 'compose' ? (
-              <Toolbar className="border-none bg-transparent p-0">
+              <Toolbar className="min-w-0 flex-1 border-none bg-transparent p-0">
                 <EmailPressToolbar />
               </Toolbar>
             ) : (
-              <span className="min-w-0 truncate px-2 text-sm text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate px-1.5 text-sm text-muted-foreground sm:px-2">
                 {subject}
               </span>
             )}
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               {view === 'compose' ? <GmailSizePill subject={subject} /> : null}
               <div className="inline-flex rounded-lg bg-muted p-0.5">
                 {(
@@ -238,7 +238,7 @@ export default function EmailPressDemo() {
                   <Button
                     aria-pressed={view === value}
                     className={cn(
-                      'h-7',
+                      'h-7 gap-1 px-2 text-xs sm:gap-1.5 sm:px-2.5 sm:text-sm',
                       view === value
                         ? 'bg-background shadow-xs hover:bg-background dark:bg-input/50 dark:hover:bg-input/50'
                         : 'text-muted-foreground'
@@ -259,20 +259,20 @@ export default function EmailPressDemo() {
 
           {view === 'compose' ? (
             <EditorFrame>
-              <div className="mx-auto flex w-full max-w-[748px] flex-wrap items-center gap-x-3 gap-y-1 px-6 pt-5">
-                <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+              <div className="mx-auto flex w-full max-w-[748px] flex-col gap-0.5 px-3 pt-3 sm:flex-row sm:items-center sm:gap-3 sm:px-6 sm:pt-4">
+                <span className="shrink-0 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                   {PUBLICATION} · Issue #42
                 </span>
                 <input
                   aria-label="Email subject"
-                  className="min-w-48 flex-1 rounded-md bg-transparent px-1 py-0.5 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 dark:bg-transparent"
+                  className="min-w-0 flex-1 truncate rounded-md bg-transparent px-0 py-0.5 text-base text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 sm:px-1 sm:text-sm dark:bg-transparent"
                   onChange={(e) => setSubject(e.target.value)}
                   value={subject}
                 />
               </div>
               <EditorContainer>
                 <Editor
-                  className="pt-2 pb-16"
+                  className="pt-1 pb-12 sm:pt-2 [&>[data-editor-widget]:first-child_h1]:mt-2!"
                   placeholder="Write this week's issue…"
                   variant="default"
                 />

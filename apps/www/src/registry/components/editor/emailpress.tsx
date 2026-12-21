@@ -7,7 +7,11 @@ import {
   ExternalLinkIcon,
   EyeIcon,
   FileTextIcon,
+  GlobeIcon,
   LockIcon,
+  MailIcon,
+  MoonIcon,
+  SmartphoneIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue, NodeTarget } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
@@ -43,7 +47,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 import {
@@ -59,7 +62,7 @@ import {
 
 const SURFACE_EDITOR_CLASSES: Record<BentoCardSurface, string> = {
   accent:
-    'rounded-xl border border-blue-500/40 bg-blue-50/70 p-3 dark:border-blue-400/40 dark:bg-blue-950/35',
+    'rounded-xl border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-950/40',
   dark: 'rounded-xl border border-slate-800 bg-slate-900 p-3 text-slate-50',
   default: 'rounded-xl border border-border bg-background p-3',
   outline: 'rounded-xl border border-dashed border-border p-3',
@@ -107,11 +110,14 @@ export const EmailPressAudiencePlugin = toReactPlugin(
 
         return {
           'aria-label': `Audience: ${label}`,
-          className: isPaid
-            ? 'border-l-2 border-amber-500/70 bg-amber-500/5 pl-2.5'
-            : nodeValue.channels === 'email'
-              ? 'border-l-2 border-blue-500/70 bg-blue-500/5 pl-2.5'
-              : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 pl-2.5',
+          className: cn(
+            'my-3 rounded-r-md py-1.5 pr-2.5 pl-2.5 before:mb-0.5 before:block before:text-[10px] before:font-semibold before:tracking-wider before:uppercase before:select-none before:content-[attr(data-audience-label)]',
+            isPaid
+              ? 'border-l-2 border-amber-500/70 bg-amber-500/5 before:text-amber-700 dark:before:text-amber-300'
+              : nodeValue.channels === 'email'
+                ? 'border-l-2 border-blue-500/70 bg-blue-500/5 before:text-blue-700 dark:before:text-blue-300'
+                : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 before:text-emerald-700 dark:before:text-emerald-300'
+          ),
           'data-audience-label': label,
         };
       },
@@ -123,10 +129,12 @@ function BentoCardBadge({
   accent,
   badge,
   element,
+  surface,
 }: {
   accent: string | null;
   badge: string;
   element: NodeTarget;
+  surface: BentoCardSurface;
 }) {
   const { attach, surfaceProps } = useForeignSurface({
     at: element,
@@ -136,7 +144,10 @@ function BentoCardBadge({
   return (
     <div {...surfaceProps} ref={attach} className="mb-1.5">
       <span
-        className="inline-block rounded-full bg-foreground/10 px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase"
+        className={cn(
+          'inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase',
+          surface === 'accent' ? 'bg-blue-600 text-white' : 'bg-foreground/10'
+        )}
         style={
           accent ? { backgroundColor: accent, color: '#ffffff' } : undefined
         }
@@ -157,7 +168,10 @@ export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin).extend({
       return function BentoCardChildren({ children }) {
         return (
           <div
-            className={cn('h-full', SURFACE_EDITOR_CLASSES[surface])}
+            className={cn(
+              'h-full [&_h1]:mt-2! [&_h2]:mt-2! [&_h3]:mt-2! [&_h4]:mt-2!',
+              SURFACE_EDITOR_CLASSES[surface]
+            )}
             data-slot="bento-card"
             style={accent ? { borderColor: accent } : undefined}
           >
@@ -166,6 +180,7 @@ export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin).extend({
                 accent={accent}
                 badge={raw.badge}
                 element={element}
+                surface={surface}
               />
             ) : null}
             {children}
@@ -209,7 +224,9 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
     });
   };
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleInputKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>
+  ) => {
     if (isComposingKeyEvent(e)) return;
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -218,6 +235,9 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
       exitSurface('block');
     }
   };
+
+  const activeTier = minTier || 'paid';
+  const fieldId = React.useId();
 
   return (
     <EditorElement {...props} className="group/selected my-5">
@@ -255,43 +275,103 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
         </div>
 
         {editing && !readOnly ? (
-          <div className="mt-3 grid gap-2 border-t border-border/60 pt-3 sm:grid-cols-2">
-            <Input
-              aria-label="Paywall heading"
-              onChange={(e) => updateField({ heading: e.target.value })}
-              onKeyDown={handleInputKeyDown}
-              placeholder="Paywall heading"
-              value={heading ?? ''}
-            />
-            <Input
-              aria-label="Required tier"
-              onChange={(e) => updateField({ minTier: e.target.value })}
-              onKeyDown={handleInputKeyDown}
-              placeholder="paid"
-              value={minTier ?? 'paid'}
-            />
-            <Input
-              aria-label="Paywall body"
-              className="sm:col-span-2"
-              onChange={(e) => updateField({ body: e.target.value })}
-              onKeyDown={handleInputKeyDown}
-              placeholder="Upgrade prompt copy"
-              value={body ?? ''}
-            />
-            <Input
-              aria-label="CTA button label"
-              onChange={(e) => updateField({ ctaLabel: e.target.value })}
-              onKeyDown={handleInputKeyDown}
-              placeholder="Upgrade to Paid"
-              value={ctaLabel ?? ''}
-            />
-            <Input
-              aria-label="CTA button URL"
-              onChange={(e) => updateField({ ctaUrl: e.target.value })}
-              onKeyDown={handleInputKeyDown}
-              placeholder="https://..."
-              value={ctaUrl ?? ''}
-            />
+          <div className="mt-3 grid gap-3 border-t border-border/60 pt-3 sm:grid-cols-2">
+            <div className="grid gap-1">
+              <label
+                className="text-xs font-medium text-muted-foreground"
+                htmlFor={`${fieldId}-heading`}
+              >
+                Headline
+              </label>
+              <Input
+                aria-label="Paywall heading"
+                className="bg-background"
+                id={`${fieldId}-heading`}
+                onChange={(e) => updateField({ heading: e.target.value })}
+                onKeyDown={handleInputKeyDown}
+                placeholder="Paywall heading"
+                value={heading ?? ''}
+              />
+            </div>
+            <div className="grid gap-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                Required tier
+              </span>
+              <div
+                aria-label="Required tier"
+                className="inline-flex h-9 w-full items-center rounded-md bg-muted p-0.5"
+                role="group"
+              >
+                {(['public', 'free', 'paid'] as const).map((t) => (
+                  <Button
+                    aria-pressed={activeTier === t}
+                    className={cn(
+                      'h-8 flex-1 text-xs capitalize',
+                      activeTier === t ? SEGMENT_ACTIVE : SEGMENT_IDLE
+                    )}
+                    key={t}
+                    onClick={() => updateField({ minTier: t })}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {t}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div className="grid gap-1 sm:col-span-2">
+              <label
+                className="text-xs font-medium text-muted-foreground"
+                htmlFor={`${fieldId}-body`}
+              >
+                Description
+              </label>
+              <textarea
+                aria-label="Paywall body"
+                className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm leading-snug text-foreground shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                id={`${fieldId}-body`}
+                onChange={(e) => updateField({ body: e.target.value })}
+                onKeyDown={handleInputKeyDown}
+                placeholder="Upgrade prompt copy"
+                rows={2}
+                value={body ?? ''}
+              />
+            </div>
+            <div className="grid gap-1">
+              <label
+                className="text-xs font-medium text-muted-foreground"
+                htmlFor={`${fieldId}-cta-label`}
+              >
+                Button label
+              </label>
+              <Input
+                aria-label="CTA button label"
+                className="bg-background"
+                id={`${fieldId}-cta-label`}
+                onChange={(e) => updateField({ ctaLabel: e.target.value })}
+                onKeyDown={handleInputKeyDown}
+                placeholder="Upgrade to Paid"
+                value={ctaLabel ?? ''}
+              />
+            </div>
+            <div className="grid gap-1">
+              <label
+                className="text-xs font-medium text-muted-foreground"
+                htmlFor={`${fieldId}-cta-url`}
+              >
+                Button URL
+              </label>
+              <Input
+                aria-label="CTA button URL"
+                className="bg-background"
+                id={`${fieldId}-cta-url`}
+                onChange={(e) => updateField({ ctaUrl: e.target.value })}
+                onKeyDown={handleInputKeyDown}
+                placeholder="https://..."
+                value={ctaUrl ?? ''}
+              />
+            </div>
           </div>
         ) : null}
       </div>
@@ -370,7 +450,7 @@ function CtaButtonElement(
               'inline-flex items-center gap-2 rounded-lg px-5 py-2.5 font-semibold text-sm transition-opacity hover:opacity-90',
               variant === 'secondary' || variant === 'outline'
                 ? 'border border-border bg-muted text-foreground'
-                : 'bg-primary text-primary-foreground'
+                : 'bg-blue-600 text-white'
             )}
             onClick={() => {
               if (!readOnly) setEditing((v) => !v);
@@ -548,10 +628,10 @@ export function EmailPressToolbar() {
   };
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
       <DropdownMenu>
         <DropdownMenuTrigger>
-          <ToolbarButton tooltip="Insert Bento Row">
+          <ToolbarButton className="px-1.5 sm:px-2" tooltip="Insert Bento Row">
             <Columns2Icon className="size-4" />
             <span className="ml-1 hidden text-xs sm:inline">Bento</span>
           </ToolbarButton>
@@ -570,19 +650,30 @@ export function EmailPressToolbar() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ToolbarButton onClick={insertCta} tooltip="Insert CTA Button">
+      <ToolbarButton
+        className="px-1.5 sm:px-2"
+        onClick={insertCta}
+        tooltip="Insert CTA Button"
+      >
         <ExternalLinkIcon className="size-4" />
         <span className="ml-1 hidden text-xs sm:inline">CTA</span>
       </ToolbarButton>
 
-      <ToolbarButton onClick={insertPaywall} tooltip="Insert Paywall Break">
+      <ToolbarButton
+        className="px-1.5 sm:px-2"
+        onClick={insertPaywall}
+        tooltip="Insert Paywall Break"
+      >
         <LockIcon className="size-4" />
         <span className="ml-1 hidden text-xs sm:inline">Paywall</span>
       </ToolbarButton>
 
       <DropdownMenu>
         <DropdownMenuTrigger>
-          <ToolbarButton tooltip="Block Audience Visibility">
+          <ToolbarButton
+            className="px-1.5 sm:px-2"
+            tooltip="Block Audience Visibility"
+          >
             <EyeIcon className="size-4" />
             <span className="ml-1 hidden text-xs sm:inline">Audience</span>
           </ToolbarButton>
@@ -621,7 +712,7 @@ export function EmailPressToolbar() {
 }
 
 const PREVIEW_MODES: ReadonlyArray<{
-  icon?: React.ReactNode;
+  icon: React.ReactNode;
   label: string;
   mode:
     | 'email-dark'
@@ -632,18 +723,22 @@ const PREVIEW_MODES: ReadonlyArray<{
     | 'web';
 }> = [
   {
-    icon: <EyeIcon className="size-3.5" />,
+    icon: <MailIcon className="size-3.5" />,
     label: 'Email',
     mode: 'email-desktop',
   },
-  { label: 'Mobile', mode: 'email-mobile' },
   {
-    icon: <PlateAiIcon className="size-3.5" />,
+    icon: <SmartphoneIcon className="size-3.5" />,
+    label: 'Mobile',
+    mode: 'email-mobile',
+  },
+  {
+    icon: <MoonIcon className="size-3.5" />,
     label: 'Dark',
     mode: 'email-dark',
   },
   {
-    icon: <ExternalLinkIcon className="size-3.5" />,
+    icon: <GlobeIcon className="size-3.5" />,
     label: 'Web Page',
     mode: 'web',
   },
@@ -743,22 +838,22 @@ export function EmailPressPreviewPanel({
   return (
     <div
       className={cn(
-        'flex flex-col overflow-hidden rounded-xl border border-border bg-card',
+        'flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card',
         className
       )}
       data-slot="emailpress-preview"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-2.5 py-2 sm:px-3">
         <div
           aria-label="Preview format"
-          className="inline-flex flex-wrap rounded-lg bg-muted p-0.5"
+          className="inline-flex max-w-full flex-nowrap overflow-x-auto rounded-lg bg-muted p-0.5"
           role="group"
         >
           {PREVIEW_MODES.map(({ icon, label, mode: value }) => (
             <Button
               aria-pressed={mode === value}
               className={cn(
-                'h-7 text-xs',
+                'h-7 shrink-0 px-2 text-xs',
                 mode === value ? SEGMENT_ACTIVE : SEGMENT_IDLE
               )}
               key={value}
@@ -773,17 +868,47 @@ export function EmailPressPreviewPanel({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full items-center justify-between gap-1.5 sm:w-auto sm:justify-end sm:gap-2">
+          <div
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-muted/60 px-2 py-1 text-xs sm:px-2.5"
+            title="Gmail clips emails above 100 KB"
+          >
+            <div className="hidden h-1.5 w-10 overflow-hidden rounded-full bg-muted sm:block">
+              <div
+                className={cn(
+                  'h-full rounded-full transition-[width]',
+                  compiled.email.clippedByGmail
+                    ? 'bg-destructive'
+                    : 'bg-emerald-500'
+                )}
+                style={{ width: `${clipPct}%` }}
+              />
+            </div>
+            <span className="font-medium text-foreground tabular-nums">
+              {emailKb} KB
+            </span>
+            <span
+              className={cn(
+                'font-semibold',
+                compiled.email.clippedByGmail
+                  ? 'text-destructive'
+                  : 'text-emerald-700 dark:text-emerald-300'
+              )}
+            >
+              {compiled.email.clippedByGmail ? 'Clipped' : 'Safe'}
+            </span>
+          </div>
+
           <div
             aria-label="Subscriber tier preview"
-            className="inline-flex rounded-lg bg-muted p-0.5"
+            className="inline-flex shrink-0 rounded-lg bg-muted p-0.5"
             role="group"
           >
             {(['public', 'free', 'paid'] as const).map((t) => (
               <Button
                 aria-pressed={tier === t}
                 className={cn(
-                  'h-7 text-xs capitalize',
+                  'h-7 px-2 text-xs capitalize',
                   tier === t ? SEGMENT_ACTIVE : SEGMENT_IDLE
                 )}
                 key={t}
@@ -798,60 +923,38 @@ export function EmailPressPreviewPanel({
           </div>
 
           <Button
-            className="h-7 text-xs"
+            className="h-7 shrink-0 px-2 text-xs sm:px-2.5"
             onClick={handleCopyHtml}
             size="sm"
             type="button"
             variant="outline"
           >
             <CopyIcon />
-            {copied ? 'Copied' : 'Copy HTML'}
+            {copied ? (
+              'Copied'
+            ) : (
+              <>
+                Copy<span className="hidden sm:inline"> HTML</span>
+              </>
+            )}
           </Button>
         </div>
       </div>
 
-      <div className="flex items-center gap-3 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
-        <span className="shrink-0">Gmail clip meter</span>
-        <div className="h-1 max-w-48 flex-1 overflow-hidden rounded-full bg-muted">
-          <div
-            className={cn(
-              'h-full rounded-full transition-all',
-              compiled.email.clippedByGmail
-                ? 'bg-destructive'
-                : 'bg-emerald-500'
-            )}
-            style={{ width: `${clipPct}%` }}
-          />
-        </div>
-        <span className="font-medium text-foreground tabular-nums">
-          {emailKb} KB / 100 KB
-        </span>
-        <span
-          className={cn(
-            'rounded-full px-2 py-0.5 font-semibold text-[11px]',
-            compiled.email.clippedByGmail
-              ? 'bg-destructive/15 text-destructive'
-              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-          )}
-        >
-          {compiled.email.clippedByGmail ? 'Clipped' : 'Safe'}
-        </span>
-      </div>
-
-      <div className="bg-muted/40 p-3 dark:bg-muted/20">
+      <div className="flex min-h-0 flex-1 flex-col bg-muted/40 p-2.5 sm:p-3 dark:bg-muted/20">
         {mode === 'text' ? (
-          <pre className="h-[560px] overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+          <pre className="min-h-[600px] flex-1 overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
             {compiled.email.text}
           </pre>
         ) : mode === 'html' ? (
-          <pre className="h-[560px] overflow-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-100 ring-1 ring-border">
+          <pre className="min-h-[600px] flex-1 overflow-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-100 ring-1 ring-border">
             {compiled.email.html}
           </pre>
         ) : (
-          <div className="flex justify-center">
+          <div className="flex min-h-0 flex-1 flex-col items-center">
             <iframe
               className={cn(
-                'h-[560px] rounded-lg bg-white shadow-sm ring-1 ring-border transition-all',
+                'min-h-[600px] flex-1 rounded-lg bg-white shadow-sm ring-1 ring-border transition-[width]',
                 mode === 'email-mobile' ? 'w-[375px] max-w-full' : 'w-full'
               )}
               sandbox=""
