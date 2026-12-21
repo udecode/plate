@@ -255,13 +255,15 @@ export const steps = [
     cores: 6,
     holds: ['packages/platejs/dist'],
     private: true,
-    run: 'pnpm --filter platejs build && pnpm --dir plate-verify typecheck && pnpm --dir plate-verify build && pnpm --dir plate-verify test',
+    run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(pnpm --dir plate-verify typecheck) & p1=$!; (pnpm --dir plate-verify build && pnpm --dir plate-verify test) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`,
     fix: 'Fix plate-verify/ typecheck, bundle build, or must-fail canary failures and rerun pnpm check private-plate-verify',
     invariant:
       'plate-verify typechecks, builds dist/plate-verify.mjs, and passes all must-fail mutation-canary and integration tests against built plitejs and platejs dist.',
     affected: (files) =>
       files.some(
         (file) =>
+          file === 'tooling/scripts/ensure-platejs-dist.mjs' ||
+          file === 'tooling/config/bun-test-shard-preload.mjs' ||
           file.startsWith('plate-verify/') ||
           file.startsWith('business/src/registry/') ||
           file.startsWith('business/test/') ||
