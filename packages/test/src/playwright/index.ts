@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 
-import { getExampleRoute, prepareExampleRoute } from './example-route';
+import { getExampleRoute } from './example-route';
 import { createEditorHarness } from './harness';
 import { resolveSurface, type SurfaceTarget } from './surface';
 import type {
@@ -220,8 +220,6 @@ export const openExample = async (
   name: string,
   { query, ready, surface }: OpenExampleOptions = {}
 ) => {
-  await prepareExampleRoute(page);
-
   const { path: examplePath, url: exampleUrl } = getExampleRoute(name, query);
   const currentUrl = page.url();
   const currentPath =

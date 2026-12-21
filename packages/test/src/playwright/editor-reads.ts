@@ -95,16 +95,44 @@ export const createEditorGet = (
     }, selector),
 });
 
-export const snapshotEditor = async (get: BrowserEditorHarness['get']) => ({
-  text: await get.text(),
-  blockTexts: await get.blockTexts(),
-  renderedBlocks: await get.renderedDOMShape(),
-  selectedText: await get.selectedText(),
-  selection: await get.selection(),
-  domSelection: await get.domSelection(),
-  focusOwner: await get.focusOwner(),
-  kernelTrace: await get.kernelTrace(),
-  history: await get.history(),
-  lastCommit: await get.lastCommit(),
-  placeholderShape: await get.placeholderShape(),
-});
+export const snapshotEditor = async (get: BrowserEditorHarness['get']) => {
+  const [
+    text,
+    blockTexts,
+    renderedBlocks,
+    selectedText,
+    selection,
+    domSelection,
+    focusOwner,
+    kernelTrace,
+    history,
+    lastCommit,
+    placeholderShape,
+  ] = await Promise.all([
+    get.text(),
+    get.blockTexts(),
+    get.renderedDOMShape(),
+    get.selectedText(),
+    get.selection(),
+    get.domSelection(),
+    get.focusOwner(),
+    get.kernelTrace(),
+    get.history(),
+    get.lastCommit(),
+    get.placeholderShape(),
+  ]);
+
+  return {
+    blockTexts,
+    domSelection,
+    focusOwner,
+    history,
+    kernelTrace,
+    lastCommit,
+    placeholderShape,
+    renderedBlocks,
+    selectedText,
+    selection,
+    text,
+  };
+};

@@ -300,9 +300,16 @@ export type BrowserEditorHarness = {
      * `pasteEventPayload`. Clears the kernel trace first, so the trace
      * afterwards holds only this paste.
      */
-    pasteText: (text: string) => Promise<void>;
+    pasteText: (
+      text: string,
+      options?: { timeoutMs?: number }
+    ) => Promise<void>;
     /** Paste HTML like `pasteText`, with `plainText` as the text flavor. */
-    pasteHtml: (html: string, plainText?: string) => Promise<void>;
+    pasteHtml: (
+      html: string,
+      plainText?: string,
+      options?: { timeoutMs?: number }
+    ) => Promise<void>;
     assert: {
       textContains: (expected: string) => Promise<void>;
       htmlContains: (expected: string) => Promise<void>;

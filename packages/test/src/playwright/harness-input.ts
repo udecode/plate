@@ -88,6 +88,7 @@ const pasteThroughTransport = async ({
   payload,
   root,
   surface,
+  timeoutMs = 2000,
   transport,
 }: {
   getHarness: () => BrowserEditorHarness;
@@ -95,6 +96,7 @@ const pasteThroughTransport = async ({
   payload: { html?: string; text: string };
   root: Locator;
   surface: SurfaceTarget;
+  timeoutMs?: number;
   transport: BrowserClipboardTransport | undefined;
 }) => {
   if (!transport) {
@@ -146,26 +148,40 @@ const pasteThroughTransport = async ({
           {
             intervals: FAST_POLL_INTERVALS,
             message: `The ${transport} paste did not apply`,
-            timeout: 2000,
+            timeout: timeoutMs,
           }
         )
         .toBe(true);
 
     if (transport === 'handle') {
       await insertDataThroughHandle(root, payload);
-      await waitForApplied();
     } else if (transport === 'event') {
       await pastePayloadThroughEvent(root, payload);
-      await waitForApplied();
     } else {
       await withExclusiveClipboardAccess(async () => {
         await (payload.html
           ? writeClipboardHtml(surface, payload.html, payload.text)
           : writeClipboardText(surface, payload.text));
         await page.keyboard.press('ControlOrMeta+V');
-        await waitForApplied();
+        // Keep the OS clipboard locked only until Chromium delivers the paste
+        // event (or a short handoff cap for prevented pastes), so failing
+        // negative paste proofs never stall sibling workers for the full
+        // waitForApplied timeout.
+        await expect
+          .poll(
+            async () =>
+              (pasteReachedRoot !== null && (await pasteReachedRoot())) ||
+              (await harness.get.lastPasteVersion()) !== before,
+            {
+              intervals: FAST_POLL_INTERVALS,
+              timeout: Math.min(timeoutMs, 150),
+            }
+          )
+          .toBe(true)
+          .catch(() => {});
       });
     }
+    await waitForApplied();
   } finally {
     page.off('pageerror', onPageError);
   }
@@ -261,17 +277,22 @@ export const createEditorHarnessClipboard = ({
       await page.waitForTimeout(50);
     });
   },
-  pasteText: async (text: string) => {
+  pasteText: async (text: string, options?: { timeoutMs?: number }) => {
     await pasteThroughTransport({
       getHarness,
       page,
       payload: { text },
       root,
       surface,
+      timeoutMs: options?.timeoutMs,
       transport: clipboardTransport,
     });
   },
-  pasteHtml: async (html: string, plainText?: string) => {
+  pasteHtml: async (
+    html: string,
+    plainText?: string,
+    options?: { timeoutMs?: number }
+  ) => {
     const text = plainText ?? (await toPlainText(surface, html));
 
     await pasteThroughTransport({
@@ -283,6 +304,7 @@ export const createEditorHarnessClipboard = ({
       },
       root,
       surface,
+      timeoutMs: options?.timeoutMs,
       transport: clipboardTransport,
     });
   },

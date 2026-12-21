@@ -17,7 +17,6 @@ import {
   type TestType,
 } from '@playwright/test';
 
-import { clearExampleRouteCache } from './example-route';
 import { type FrameRead, readFrame, readOptions } from './read-frame';
 
 const READ_DEADLINE_MS = 4000;
@@ -425,6 +424,7 @@ const restoreListeners = (
 type WarmPageEntry = {
   context: BrowserContext;
   contextListeners: Map<string | symbol, Set<ListenerCallback>>;
+  hasPageRoutes: boolean;
   heldKeys: number;
   heldMouseButtons: number;
   key: string;
@@ -493,6 +493,9 @@ const instrumentWarmEntry = (entry: WarmPageEntry) => {
     taint
   );
   markOnCall(entry.page.clock, ['install'], taint);
+  markOnCall(entry.page, ['route'], () => {
+    entry.hasPageRoutes = true;
+  });
 
   const origKeyDown = entry.page.keyboard.down.bind(entry.page.keyboard);
   const origKeyUp = entry.page.keyboard.up.bind(entry.page.keyboard);
@@ -745,6 +748,7 @@ export const test: TestType<
       const entry: WarmPageEntry = {
         context,
         contextListeners: snapshotListeners(context),
+        hasPageRoutes: false,
         heldKeys: 0,
         heldMouseButtons: 0,
         key,
@@ -757,6 +761,7 @@ export const test: TestType<
     }
 
     const { entry } = _warmPagePool;
+    entry.hasPageRoutes = false;
     entry.heldKeys = 0;
     entry.heldMouseButtons = 0;
     entry.tainted = false;
@@ -796,24 +801,31 @@ export const test: TestType<
         try {
           restoreListeners(entry.page, entry.pageListeners);
           restoreListeners(entry.context, entry.contextListeners);
-          await entry.page.unrouteAll({ behavior: 'ignoreErrors' });
-          clearExampleRouteCache(entry.page);
-          await entry.page
-            .evaluate(() => {
-              try {
-                window.localStorage.clear();
-              } catch {
-                // Opaque origins disallow storage access.
-              }
-              try {
-                window.sessionStorage.clear();
-              } catch {
-                // Opaque origins disallow storage access.
-              }
-            })
-            .catch(() => {});
-          await entry.context.clearCookies();
-          await entry.page.mouse.move(0, 0);
+          await Promise.all([
+            entry.hasPageRoutes
+              ? entry.page.unrouteAll({ behavior: 'ignoreErrors' })
+              : Promise.resolve(),
+            entry.page
+              .evaluate(() => {
+                try {
+                  if (window.localStorage.length > 0) {
+                    window.localStorage.clear();
+                  }
+                } catch {
+                  // Opaque origins disallow storage access.
+                }
+                try {
+                  if (window.sessionStorage.length > 0) {
+                    window.sessionStorage.clear();
+                  }
+                } catch {
+                  // Opaque origins disallow storage access.
+                }
+              })
+              .catch(() => {}),
+            entry.context.clearCookies(),
+            entry.page.mouse.move(0, 0),
+          ]);
           await entry.page.goto('about:blank', { waitUntil: 'commit' });
         } catch {
           await _warmPagePool.discard();
