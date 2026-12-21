@@ -1,5 +1,5 @@
 ---
-'@platejs/math': minor
+"@platejs/math": minor
 ---
 
 - Update `katex` from `0.16.22` to `0.18.4` to fix GHSA-238p-pmpm-9mq7 while preserving Node 18/20 compatibility (`commander@^8.3.0`) and existing `KatexOptions` types.
