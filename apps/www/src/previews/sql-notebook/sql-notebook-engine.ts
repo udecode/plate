@@ -1,4 +1,10 @@
+import { type ElementNode, NodeApi } from 'platejs';
 import { type CalcCustomRef, createCalcGraph } from 'platejs/calc';
+import {
+  type ChartProjection,
+  decimal,
+  projectChartView,
+} from 'platejs/database/records';
 
 export type PresetDatasetId = 'saas-revenue' | 'usage-billing';
 export type NotebookFilters = typeof DEFAULT_NOTEBOOK_FILTERS;
@@ -17,23 +23,24 @@ export type SqlQueryResult = {
   rows: ReadonlyArray<Record<string, number | string>>;
   scannedRows: number;
 };
+type QRes = {
+  schema: {
+    fields: ReadonlyArray<{ name: string; type?: { scale?: number } }>;
+  };
+  toArray: () => ReadonlyArray<Record<string, unknown>>;
+};
+type DuckConn = {
+  close: () => Promise<void>;
+  query: (s: string) => Promise<QRes>;
+};
 export type DuckDbInstance = {
-  connect: () => Promise<{
-    close: () => Promise<void>;
-    query: (sql: string) => Promise<{
-      schema: {
-        fields: ReadonlyArray<{ name: string; type?: { scale?: number } }>;
-      };
-      toArray: () => ReadonlyArray<Record<string, unknown>>;
-    }>;
-  }>;
+  connect: () => Promise<DuckConn>;
   dropFile?: (name: string) => Promise<void>;
   instantiate: (mainModule: string, pthreadWorker?: string) => Promise<void>;
   registerFileBuffer: (name: string, buffer: Uint8Array) => Promise<void>;
   registerFileText: (name: string, text: string) => Promise<void>;
   terminate: () => Promise<void>;
 };
-type Conn = Awaited<ReturnType<DuckDbInstance['connect']>>;
 export type DuckDbWasmClient = ReturnType<typeof createDuckDbClient>;
 
 export const DEFAULT_NOTEBOOK_FILTERS = {
@@ -52,7 +59,8 @@ export const EMPTY_SUMMARY = {
 export const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(
   ' '
 );
-const SALES_COLS: ReadonlyArray<{ kind: 'number' | 'string'; name: string }> =
+type Col = { kind: 'number' | 'string'; name: string };
+const SALES_COLS: readonly Col[] =
   'month quarter region plan segment account mrr expansion_mrr seats'
     .split(' ')
     .map((name, i) => ({ kind: i < 6 ? 'string' : 'number', name }));
@@ -69,60 +77,57 @@ export const DEFAULT_SQL_CELLS: readonly NotebookCellSpec[] = [
   },
 ];
 
-export function createPresetTableMeta(presetId: PresetDatasetId) {
-  const u = presetId === 'usage-billing';
-  const distinctFilters: Record<string, readonly string[]> = {
+export const createPresetTableMeta = (id: PresetDatasetId) => ({
+  columns: SALES_COLS,
+  distinctFilters: {
     plan: ['Starter', 'Pro', 'Enterprise'],
     quarter: ['Q3', 'Q4'],
     region: ['NA', 'EMEA', 'APAC'],
-  };
-  return {
-    columns: SALES_COLS,
-    distinctFilters,
-    fileName: u ? 'eu_usage_50k.csv' : 'saas_revenue_50k.parquet',
-    fileSizeBytes: u ? 3_124_800 : 1_482_400,
-    rowCount: 50_000,
-  };
-}
+  } as Record<string, readonly string[]>,
+  fileName:
+    id === 'usage-billing' ? 'eu_usage_50k.csv' : 'saas_revenue_50k.parquet',
+  fileSizeBytes: id === 'usage-billing' ? 3_124_800 : 1_482_400,
+  rowCount: 50_000,
+});
 
-export function buildPresetSql(presetId: PresetDatasetId): string {
-  const [s, mPow, mult, r1, r2, p1, p2] =
-    presetId === 'usage-billing'
+export function buildPresetSql(id: PresetDatasetId): string {
+  const [s, mp, mu, r1, r2, p1, p2] =
+    id === 'usage-billing'
       ? [91_407, 0.72, 1.18, 0.36, 0.76, 0.4, 0.75]
       : [42_026, 0.85, 1, 0.48, 0.81, 0.52, 0.84];
   const h = (k: number) => `((hash(i * ${k} + ${s}) % 1000000) / 1000000.0)`;
-  return `CREATE OR REPLACE TABLE sales AS WITH raw AS (SELECT i, least(6, 1 + floor(pow(${h(7)}, ${mPow}) * 6)::INTEGER) AS m, CASE WHEN ${h(13)} < ${r1} THEN 1 WHEN ${h(13)} < ${r2} THEN 2 ELSE 3 END AS r, CASE WHEN ${h(17)} < ${p1} THEN 1 WHEN ${h(17)} < ${p2} THEN 2 ELSE 3 END AS p, CASE WHEN ${h(23)} < 0.32 THEN 4 WHEN ${h(23)} < 0.58 THEN 2 WHEN ${h(23)} < 0.78 THEN 3 WHEN ${h(23)} < 0.91 THEN 1 ELSE 5 END AS sg, 0.58 + ${h(29)} * 1.15 AS sp, ${h(31)} AS re, ${h(37)} AS rs FROM range(50000) AS t(i)), priced AS (SELECT (['Jul','Aug','Sep','Oct','Nov','Dec'])[m] AS month, CASE WHEN m <= 3 THEN 'Q3' ELSE 'Q4' END AS quarter, (['NA','EMEA','APAC'])[r] AS region, (['Starter','Pro','Enterprise'])[p] AS plan, (['SaaS','Fintech','DevTools','AI Labs','Health'])[sg] AS segment, (['Northstar','Vanguard','Meridian','Helios','Kestrel','Cobalt','Redwood','Lattice'])[1 + (i % 8)] || ' ' || (['Cloud','Labs','Systems','AI','Data','Pay','Ops','Grid'])[1 + ((i // 8) % 8)] AS account, p, re, rs, round(([420, 2150, 8600])[p] * ${mult} * ([1.24, 0.94, 0.78])[r] * ([0.84, 0.91, 0.98, 1.06, 1.15, 1.28])[m] * sp)::INTEGER AS mrr FROM raw) SELECT month, quarter, region, plan, segment, account, mrr, round(mrr * CASE WHEN p = 3 THEN 0.08 + re * 0.24 WHEN p = 2 THEN 0.03 + re * 0.14 ELSE -0.02 + re * 0.08 END)::INTEGER AS expansion_mrr, CASE WHEN p = 3 THEN 40 + floor(rs * 210)::INTEGER WHEN p = 2 THEN 10 + floor(rs * 38)::INTEGER ELSE 2 + floor(rs * 10)::INTEGER END AS seats FROM priced`;
+  return `CREATE OR REPLACE TABLE sales AS WITH raw AS (SELECT i, least(6, 1 + floor(pow(${h(7)}, ${mp}) * 6)::INTEGER) AS m, CASE WHEN ${h(13)} < ${r1} THEN 1 WHEN ${h(13)} < ${r2} THEN 2 ELSE 3 END AS r, CASE WHEN ${h(17)} < ${p1} THEN 1 WHEN ${h(17)} < ${p2} THEN 2 ELSE 3 END AS p, CASE WHEN ${h(23)} < 0.32 THEN 4 WHEN ${h(23)} < 0.58 THEN 2 WHEN ${h(23)} < 0.78 THEN 3 WHEN ${h(23)} < 0.91 THEN 1 ELSE 5 END AS sg, 0.58 + ${h(29)} * 1.15 AS sp, ${h(31)} AS re, ${h(37)} AS rs FROM range(50000) AS t(i)), priced AS (SELECT (['Jul','Aug','Sep','Oct','Nov','Dec'])[m] AS month, CASE WHEN m <= 3 THEN 'Q3' ELSE 'Q4' END AS quarter, (['NA','EMEA','APAC'])[r] AS region, (['Starter','Pro','Enterprise'])[p] AS plan, (['SaaS','Fintech','DevTools','AI Labs','Health'])[sg] AS segment, (['Northstar','Vanguard','Meridian','Helios','Kestrel','Cobalt','Redwood','Lattice'])[1 + (i % 8)] || ' ' || (['Cloud','Labs','Systems','AI','Data','Pay','Ops','Grid'])[1 + ((i // 8) % 8)] AS account, p, re, rs, round(([420, 2150, 8600])[p] * ${mu} * ([1.24, 0.94, 0.78])[r] * ([0.84, 0.91, 0.98, 1.06, 1.15, 1.28])[m] * sp)::INTEGER AS mrr FROM raw) SELECT month, quarter, region, plan, segment, account, mrr, round(mrr * CASE WHEN p = 3 THEN 0.08 + re * 0.24 WHEN p = 2 THEN 0.03 + re * 0.14 ELSE -0.02 + re * 0.08 END)::INTEGER AS expansion_mrr, CASE WHEN p = 3 THEN 40 + floor(rs * 210)::INTEGER WHEN p = 2 THEN 10 + floor(rs * 38)::INTEGER ELSE 2 + floor(rs * 10)::INTEGER END AS seats FROM priced`;
 }
 
 export function buildCellsForSchema(
-  cols: NotebookTableMeta['columns']
+  cols: readonly Col[]
 ): readonly NotebookCellSpec[] {
   const names = new Set(cols.map((c) => c.name));
   if (
-    'month mrr expansion_mrr region plan quarter segment'
-      .split(' ')
-      .every((c) => names.has(c))
+    [
+      'month',
+      'mrr',
+      'expansion_mrr',
+      'region',
+      'plan',
+      'quarter',
+      'segment',
+    ].every((c) => names.has(c))
   ) {
     return DEFAULT_SQL_CELLS;
   }
   const q = (n: string) =>
-    /^[a-zA-Z_]\w*$/.test(n) ? n : `"${n.replace(/"/g, '""')}"`;
+    /^\w+$/.test(n) ? n : `"${n.replaceAll('"', '""')}"`;
   const [d0, d1] = cols.filter((c) => c.kind === 'string');
   const m = cols.find((c) => c.kind === 'number');
-  const sel = (d: typeof m, ex: string, n: number) =>
+  const sel = (d: Col | undefined, ex: string, n: number) =>
     d && m
       ? `SELECT ${q(d.name)}, SUM(${q(m.name)}) AS revenue${ex}, COUNT(*) AS accounts\nFROM sales\nGROUP BY ${q(d.name)}\nORDER BY revenue DESC\nLIMIT ${n}`
       : `SELECT * FROM sales LIMIT ${n}`;
+  const avg = m ? `, AVG(${q(m.name)}) AS avg_value` : '';
   return [
     { id: 'revenue_by_month', sql: sel(d0 ?? cols[0], '', 12) },
-    {
-      id: 'segment_breakdown',
-      sql: sel(
-        d1 ?? d0 ?? cols[0],
-        m ? `, AVG(${q(m.name)}) AS avg_value` : '',
-        5
-      ),
-    },
+    { id: 'segment_breakdown', sql: sel(d1 ?? d0 ?? cols[0], avg, 5) },
   ];
 }
 
@@ -137,25 +142,30 @@ const IO_FN_RE =
   /^(?:read_|write_|parquet_|csv_scan|json_scan|ndjson_|glob$|sniff_csv$|duckdb_|pragma_|http_|httpfs|s3_|gcs_|azure_|iceberg_|delta_|sqlite_|postgres_|mysql_|getenv$|current_setting$|which_secret$|query$|query_table$|load_aws_credentials$|st_read)/i;
 const TOK_RE =
   /\s+|--[^\n]*|\/\*|[eE]'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|\$(?:[a-zA-Z_]\w*)?\$|\$[a-zA-Z_]\w*|[a-zA-Z_][\w$]*|['"]|./y;
+const NUM_RE =
+  /^(?:TINYINT|SMALLINT|INTEGER|INT|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|UHUGEINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i;
 const str = (v: unknown, fb = '') => (typeof v === 'string' ? v : fb);
-const no = (code: NonNullable<SqlQueryResult['policyCode']>, msg: string) => ({
+const no = (code: NonNullable<SqlQueryResult['policyCode']>, m: string) => ({
   code,
-  message: code === 'syntax' ? msg : `Read-only SQL policy blocked ${msg}`,
+  message: code === 'syntax' ? m : `Read-only SQL policy blocked ${m}`,
   ok: false as const,
 });
-const syn = (m: string) => no('syntax', m);
-const bindVal = (p: string, read: (k: keyof NotebookFilters) => unknown) =>
+const bindVal = (p: string, rd: (k: keyof NotebookFilters) => unknown) =>
   p === 'min_mrr'
-    ? String(Math.max(0, Math.round(Number(read('minMrr') ?? 0) || 0)))
+    ? String(Math.max(0, Math.round(Number(rd('minMrr') ?? 0) || 0)))
     : p === 'region' || p === 'plan' || p === 'quarter'
-      ? `'${str(read(p), 'All').replace(/'/g, "''")}'`
+      ? `'${str(rd(p), 'All').replaceAll("'", "''")}'`
       : undefined;
 
 /** Single-pass SQL tokenizer fence blocking writes, chaining, SSRF/file I/O, and replacement scans. */
 function scanSql(sql: string, getParam?: (name: string) => string | undefined) {
   let [out, cur, fm, d, sawSemi] = ['', 0, 0, 0, false];
-  let first: [string, string] | null = null;
-  let prev: [string, string] | null = null;
+  let [first, prev] = [
+    null as [string, string] | null,
+    null as [string, string] | null,
+  ];
+  const syn = (m: string) => no('syntax', m);
+  const wb = (m: string) => no('write-blocked', m);
   TOK_RE.lastIndex = 0;
   while (TOK_RE.lastIndex < sql.length) {
     const s = TOK_RE.lastIndex;
@@ -164,56 +174,58 @@ function scanSql(sql: string, getParam?: (name: string) => string | undefined) {
     let e = TOK_RE.lastIndex;
     if (raw === '/*' || raw.startsWith('--')) {
       if (raw === '/*') {
-        let depth = 1;
-        while (e < sql.length && depth > 0) {
+        for (let n = 1; e < sql.length && n > 0;) {
           const p = sql.slice(e, e + 2);
-          depth += p === '/*' ? 1 : p === '*/' ? -1 : 0;
+          n += p === '/*' ? 1 : p === '*/' ? -1 : 0;
           e += p === '/*' || p === '*/' ? 2 : 1;
+          if (e >= sql.length && n > 0) {
+            return syn('Unterminated block comment.');
+          }
         }
-        if (depth > 0) return syn('Unterminated block comment.');
         TOK_RE.lastIndex = e;
       }
-      out += `${sql.slice(cur, s)} `;
-      cur = e;
+      [out, cur] = [`${out}${sql.slice(cur, s)} `, e];
       continue;
     }
     if (raw === "'" || raw === '"') return syn('Unterminated SQL literal.');
-    let [k, v] = ['o', raw];
-    if (raw.length >= 2 && raw.startsWith('$') && raw.endsWith('$')) {
+    const dollar = raw.length >= 2 && raw.startsWith('$') && raw.endsWith('$');
+    if (dollar) {
       const close = sql.indexOf(raw, e);
       if (close === -1) return syn('Unterminated dollar-quoted string.');
       TOK_RE.lastIndex = close + raw.length;
-      [k, v] = ['s', ''];
-    } else if (raw.startsWith("'") || /^[eE]'/.test(raw)) [k, v] = ['s', ''];
-    else if (raw.startsWith('"')) {
-      [k, v] = ['q', raw.slice(1, -1).replace(/""/g, '"').toLowerCase()];
-    } else if (raw.startsWith('$') && raw.length > 1) {
-      [k, v] = ['p', raw.slice(1).toLowerCase()];
-    } else if (/^[a-zA-Z_]/.test(raw)) [k, v] = ['i', raw.toLowerCase()];
-    const isRep = prev?.[0] === 'i' && prev[1] === 'replace';
-    if (isRep && v !== '(') return no('write-blocked', 'REPLACE statement.');
+    }
+    const [k, v]: [string, string] =
+      dollar || raw.startsWith("'") || /^[eE]'/.test(raw)
+        ? ['s', '']
+        : raw.startsWith('"')
+          ? ['q', raw.slice(1, -1).replaceAll('""', '"').toLowerCase()]
+          : raw.startsWith('$') && raw.length > 1
+            ? ['p', raw.slice(1).toLowerCase()]
+            : /^[a-zA-Z_]/.test(raw)
+              ? ['i', raw.toLowerCase()]
+              : ['o', raw];
+    if (prev?.[0] === 'i' && prev[1] === 'replace' && v !== '(') {
+      return wb('REPLACE statement.');
+    }
     if (k === 'o' && v === ';') {
-      sawSemi = true;
-      prev = [k, v];
+      [sawSemi, prev] = [true, [k, v]];
       continue;
     }
     if (sawSemi) return no('multi-statement', 'chained statements.');
-    const pk = prev?.[0];
     if (
       prev &&
-      (pk === 'i' || pk === 'q') &&
+      (prev[0] === 'i' || prev[0] === 'q') &&
       v === '(' &&
       IO_FN_RE.test(prev[1])
     ) {
       return no('ssrf-blocked', `${prev[1]}().`);
     }
     if (k === 'i' && WRITES_RE.test(v)) {
-      return no('write-blocked', `${v.toUpperCase()} statement.`);
+      return wb(`${v.toUpperCase()} statement.`);
     }
     if (k === 'o' && v === '(') d += 1;
     else if (k === 'o' && v === ')') {
-      fm &= ~(1 << d);
-      d = Math.max(0, d - 1);
+      [fm, d] = [fm & ~(1 << d), Math.max(0, d - 1)];
     } else if (k === 'i' && (v === 'from' || v === 'join')) fm |= 1 << d;
     else if (k === 'i' && FROM_END_RE.test(v)) fm &= ~(1 << d);
     else if (
@@ -225,14 +237,11 @@ function scanSql(sql: string, getParam?: (name: string) => string | undefined) {
     first ??= [k, v];
     prev = [k, v];
     const rep = getParam && k === 'p' ? getParam(v) : undefined;
-    if (rep !== undefined) {
-      out += sql.slice(cur, s) + rep;
-      cur = e;
-    }
+    if (rep !== undefined) [out, cur] = [out + sql.slice(cur, s) + rep, e];
   }
   if (!first) return syn('Write a SELECT query to run.');
   if (prev?.[0] === 'i' && prev[1] === 'replace') {
-    return no('write-blocked', 'REPLACE statement.');
+    return wb('REPLACE statement.');
   }
   if (first[0] !== 'i' || (first[1] !== 'select' && first[1] !== 'with')) {
     return syn('Only SELECT queries are permitted.');
@@ -262,22 +271,21 @@ export function createNotebookCalcDag(
     (g.get(ref('kpi:summary')) as NotebookSummaryMetrics) ?? EMPTY_SUMMARY;
   g.setFormula(ref('kpi:summary'), {
     compute: (ctx): NotebookSummaryMetrics => {
-      const res = ctx.read(
-        ref(`c:res:${str(ctx.read(ref('c:primary')), 'revenue_by_month')}`)
-      ) as SqlQueryResult | undefined;
+      const pId = str(ctx.read(ref('c:primary')), 'revenue_by_month');
+      const res = ctx.read(ref(`c:res:${pId}`)) as SqlQueryResult | undefined;
       if (!res || res.error || !res.rows.length) return EMPTY_SUMMARY;
-      let [mrr, exp, acc] = [0, 0, 0];
+      let [totalMrr, expansionMrr, accounts] = [0, 0, 0];
       for (const r of res.rows) {
-        mrr += Number(r.revenue ?? r.mrr ?? r.sum_mrr ?? 0) || 0;
-        exp += Number(r.expansion ?? r.expansion_mrr ?? 0) || 0;
-        acc += Number(r.accounts ?? r.count_rows ?? 0) || 0;
+        totalMrr += Number(r.revenue ?? r.mrr ?? r.sum_mrr ?? 0) || 0;
+        expansionMrr += Number(r.expansion ?? r.expansion_mrr ?? 0) || 0;
+        accounts += Number(r.accounts ?? r.count_rows ?? 0) || 0;
       }
       return {
-        accounts: acc,
-        avgMrr: acc > 0 ? Math.round(mrr / acc) : 0,
-        expansionMrr: exp,
-        totalArr: mrr * 12,
-        totalMrr: mrr,
+        accounts,
+        avgMrr: accounts > 0 ? Math.round(totalMrr / accounts) : 0,
+        expansionMrr,
+        totalArr: totalMrr * 12,
+        totalMrr,
       };
     },
   });
@@ -288,16 +296,14 @@ export function createNotebookCalcDag(
   ) => {
     const next = new Set(cells.map((c) => c.id));
     const flush = g.batch(() => {
-      for (const [k, v] of Object.entries(filters)) {
-        g.setInput(ref(`f:${k}`), v);
-      }
+      Object.entries(filters).forEach(([k, v]) => g.setInput(ref(`f:${k}`), v));
       g.setInput(ref('ds:v'), dv);
       g.setInput(ref('c:primary'), cells[0]?.id ?? 'revenue_by_month');
       for (const id of [...ids]) {
         if (next.has(id)) continue;
-        for (const p of ['c:plan:', 'c:sql:', 'c:res:']) {
-          g.removeNode(ref(p + id));
-        }
+        ['c:plan:', 'c:sql:', 'c:res:'].forEach((p) =>
+          g.removeNode(ref(p + id))
+        );
         ids.delete(id);
       }
       for (const c of cells) {
@@ -309,8 +315,8 @@ export function createNotebookCalcDag(
         g.setFormula(ref(`c:plan:${c.id}`), {
           compute: (ctx): string => {
             const ver = Number(ctx.read(ref('ds:v')) ?? 0);
-            const r = (k: keyof NotebookFilters) => ctx.read(ref(`f:${k}`));
-            const v = scanSql(str(ctx.read(sn)), (p) => bindVal(p, r));
+            const rd = (k: keyof NotebookFilters) => ctx.read(ref(`f:${k}`));
+            const v = scanSql(str(ctx.read(sn)), (p) => bindVal(p, rd));
             return v.ok
               ? `=${ver}:${v.normalizedSql}`
               : `!${ver}:${v.code}:${v.message}`;
@@ -343,8 +349,6 @@ export function createNotebookCalcDag(
   };
 }
 
-const NUM_RE =
-  /^(?:TINYINT|SMALLINT|INTEGER|INT|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|UHUGEINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i;
 export const createSqlError = (
   error: string,
   policyCode?: SqlQueryResult['policyCode']
@@ -356,6 +360,7 @@ export const createSqlError = (
   rows: [],
   scannedRows: 0,
 });
+
 function normVal(v: unknown, scale?: number): number | string {
   const sc = (n: number) => (scale && scale > 0 ? n / 10 ** scale : n);
   if (typeof v === 'bigint') return sc(Number(v));
@@ -373,7 +378,7 @@ function normVal(v: unknown, scale?: number): number | string {
 /** Serialized single-connection DuckDB client with guaranteed VFS `dropFile` cleanup. */
 export function createDuckDbClient(
   db: DuckDbInstance,
-  conn: Conn,
+  conn: DuckConn,
   worker?: Pick<Worker, 'terminate'>
 ) {
   let [activeRows, disposed] = [0, false];
@@ -384,8 +389,8 @@ export function createDuckDbClient(
     return run;
   };
   const rowsOf = async (sql: string) => {
-    const r = await conn.query(sql);
-    return r.toArray();
+    const res = await conn.query(sql);
+    return res.toArray();
   };
   return {
     dispose: () =>
@@ -403,38 +408,41 @@ export function createDuckDbClient(
           activeRows = meta.rowCount;
           return meta;
         }
-        const isCsv = src.kind === 'csv';
         const vpath = `upload_${src.version}.${src.kind}`;
-        await (isCsv
+        await (src.kind === 'csv'
           ? db.registerFileText(vpath, src.text)
           : db.registerFileBuffer(vpath, src.bytes));
         try {
+          const fn =
+            src.kind === 'csv'
+              ? `read_csv_auto('${vpath}', header=true)`
+              : `read_parquet('${vpath}')`;
           await conn.query(
-            `CREATE OR REPLACE TABLE sales AS SELECT * FROM ${isCsv ? `read_csv_auto('${vpath}', header=true)` : `read_parquet('${vpath}')`}`
+            `CREATE OR REPLACE TABLE sales AS SELECT * FROM ${fn}`
           );
           const desc = await rowsOf('DESCRIBE sales');
-          const columns: Array<{ kind: 'number' | 'string'; name: string }> =
-            desc
-              .filter((r) => str(r.column_name))
-              .map((r) => ({
-                kind: NUM_RE.test(str(r.column_type)) ? 'number' : 'string',
-                name: str(r.column_name),
-              }));
+          const columns: Col[] = desc
+            .filter((r) => str(r.column_name))
+            .map((r) => ({
+              kind: NUM_RE.test(str(r.column_type)) ? 'number' : 'string',
+              name: str(r.column_name),
+            }));
           const cnt = await rowsOf('SELECT COUNT(*) AS n FROM sales');
           activeRows = Number(normVal(cnt[0]?.n ?? 0));
           const distinctFilters: Record<string, string[]> = {};
           for (const col of ['region', 'plan', 'quarter']) {
             if (!columns.some((c) => c.name === col)) continue;
-            const fr = await rowsOf(
+            const vs = await rowsOf(
               `SELECT DISTINCT ${col} AS v FROM sales WHERE ${col} IS NOT NULL ORDER BY 1 LIMIT 6`
             );
-            distinctFilters[col] = fr
+            distinctFilters[col] = vs
               .map((r) => String(normVal(r.v)))
               .filter(Boolean);
           }
-          const fileSizeBytes = isCsv
-            ? new TextEncoder().encode(src.text).byteLength
-            : src.bytes.byteLength;
+          const fileSizeBytes =
+            src.kind === 'csv'
+              ? new TextEncoder().encode(src.text).byteLength
+              : src.bytes.byteLength;
           return {
             columns,
             distinctFilters,
@@ -457,13 +465,13 @@ export function createDuckDbClient(
         try {
           const res = await conn.query(v.normalizedSql);
           const { fields } = res.schema;
-          const rows = res.toArray().map((rec) => {
-            const o: Record<string, number | string> = {};
-            for (const f of fields) {
-              o[f.name] = normVal(rec[f.name], f.type?.scale);
-            }
-            return o;
-          });
+          const rows = res
+            .toArray()
+            .map((rec) =>
+              Object.fromEntries(
+                fields.map((f) => [f.name, normVal(rec[f.name], f.type?.scale)])
+              )
+            );
           const elapsedMs = Math.max(
             0.2,
             Number((performance.now() - t0).toFixed(1))
@@ -488,11 +496,10 @@ export async function bootDuckDbWasmClient(): Promise<DuckDbWasmClient> {
   if (typeof window === 'undefined' || typeof Worker === 'undefined') {
     throw new Error('Web Workers unavailable');
   }
-  const urlStr: string =
-    'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0/+esm';
-  const r: {
+  const cdn = 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0/+esm';
+  const st: {
     aborted?: boolean;
-    conn?: Conn;
+    conn?: DuckConn;
     db?: DuckDbInstance;
     timer?: ReturnType<typeof setTimeout>;
     url?: string;
@@ -501,7 +508,7 @@ export async function bootDuckDbWasmClient(): Promise<DuckDbWasmClient> {
   const boot = async () => {
     const mod = (await import(
       /* webpackIgnore: true */
-      urlStr
+      cdn
     )) as {
       AsyncDuckDB: new (l: unknown, w: Worker) => DuckDbInstance;
       getJsDelivrBundles: () => unknown;
@@ -511,34 +518,32 @@ export async function bootDuckDbWasmClient(): Promise<DuckDbWasmClient> {
     if (!b.mainModule || !b.mainWorker) {
       throw new Error('DuckDB-WASM worker bundle unavailable');
     }
-    const code = `importScripts(${JSON.stringify(b.mainWorker)});`;
-    r.url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-    r.worker = new Worker(r.url);
-    r.db = new mod.AsyncDuckDB({ log: () => undefined }, r.worker);
-    await r.db.instantiate(b.mainModule, b.pthreadWorker ?? undefined);
-    r.conn = await r.db.connect();
-    if (r.aborted) throw new Error('DuckDB-WASM boot aborted');
-    return createDuckDbClient(r.db, r.conn, r.worker);
+    const js = `importScripts(${JSON.stringify(b.mainWorker)});`;
+    st.url = URL.createObjectURL(new Blob([js], { type: 'text/javascript' }));
+    st.worker = new Worker(st.url);
+    st.db = new mod.AsyncDuckDB({ log: () => undefined }, st.worker);
+    await st.db.instantiate(b.mainModule, b.pthreadWorker ?? undefined);
+    st.conn = await st.db.connect();
+    if (st.aborted) throw new Error('DuckDB-WASM boot aborted');
+    return createDuckDbClient(st.db, st.conn, st.worker);
   };
   try {
-    return await Promise.race([
-      boot(),
-      new Promise<never>((_resolve, reject) => {
-        r.timer = setTimeout(
-          () => reject(new Error('DuckDB-WASM boot timed out')),
-          15_000
-        );
-      }),
-    ]);
+    const timeout = new Promise<never>((_resolve, reject) => {
+      st.timer = setTimeout(
+        () => reject(new Error('DuckDB-WASM boot timed out')),
+        15_000
+      );
+    });
+    return await Promise.race([boot(), timeout]);
   } catch (error) {
-    r.aborted = true;
-    await r.conn?.close().catch(() => undefined);
-    await r.db?.terminate().catch(() => r.worker?.terminate());
-    if (!r.db) r.worker?.terminate();
+    st.aborted = true;
+    await st.conn?.close().catch(() => undefined);
+    await st.db?.terminate().catch(() => st.worker?.terminate());
+    if (!st.db) st.worker?.terminate();
     throw error;
   } finally {
-    clearTimeout(r.timer);
-    if (r.url) URL.revokeObjectURL(r.url);
+    clearTimeout(st.timer);
+    if (st.url) URL.revokeObjectURL(st.url);
   }
 }
 
@@ -556,46 +561,82 @@ export const formatBytes = (b: number) =>
       ? `${Math.round(b / 1000)} KB`
       : `${b} B`;
 
-type DocNode = Record<string, unknown> & {
-  children?: readonly DocNode[];
-  text?: string;
-  type?: string;
-};
-const inline = (ns?: readonly DocNode[]): string =>
-  (ns ?? [])
-    .map((n) => (typeof n.text === 'string' ? n.text : inline(n.children)))
-    .join('');
+/** Projects SQL rows onto native `platejs/database/records` `ChartProjection`. */
+export function toChartData(
+  res: SqlQueryResult | undefined,
+  chartType: 'bar' | 'line',
+  horizontal = false
+) {
+  const xField = res?.columns[0] ?? 'month';
+  const yField =
+    res?.columns.find((c) => /^(?:revenue|mrr|sum_mrr|total)$/.test(c)) ??
+    res?.columns[1] ??
+    xField;
+  const rows = !res || res.error ? [] : [...res.rows];
+  const mi = (r: Record<string, number | string>) =>
+    MONTHS.indexOf(String(r[xField]));
+  if (xField === 'month' && rows.length > 1 && rows.every((r) => mi(r) >= 0)) {
+    rows.sort((a, b) => mi(a) - mi(b));
+  }
+  const evaluated = rows.map((r, i) => ({
+    file: { folder: '', name: `${i}`, path: `${i}` },
+    formulas: {},
+    id: `${i}`,
+    values: {
+      x: `${String(i).padStart(4, '0')}:${r[xField] ?? ''}`,
+      y: decimal((Number(r[yField]) || 0).toFixed(4)),
+    },
+  }));
+  const base = projectChartView(evaluated, {
+    agg: 'sum',
+    chartType,
+    horizontal,
+    xField: 'x',
+    yField: 'y',
+  });
+  const projection: ChartProjection = {
+    ...base,
+    buckets: base.buckets.map((b, i) => ({
+      ...b,
+      count: Number(rows[i]?.accounts ?? rows[i]?.count_rows ?? 1) || 1,
+      display: formatCurrencyCompact(Number(rows[i]?.[yField] ?? 0)),
+      label: String(rows[i]?.[xField] ?? ''),
+    })),
+    xField,
+    yField,
+  };
+  return { projection, rows, xField, yField };
+}
 
 export function serializeNotebookMarkdown(
-  children: readonly DocNode[],
+  children: readonly ElementNode[],
   table: NotebookTableMeta,
   filters: NotebookFilters,
   summary: NotebookSummaryMetrics
 ): string {
   let title = 'Q4 SaaS Revenue Notebook';
-  const blocks: string[] = [];
-  for (const n of children) {
-    const [type, text] = [n.type ?? '', inline(n.children).trim()];
-    const m = /^h([1-6])$/.exec(type);
-    const h =
-      type === 'heading'
-        ? Math.min(6, Math.max(1, Number(n.level) || 1))
-        : m
-          ? Number(m[1])
-          : 0;
-    if (h && text) {
-      if (h === 1) title = text;
-      blocks.push(`${'#'.repeat(h)} ${text}`);
-    } else if ((type === 'paragraph' || type === 'p') && text) {
-      blocks.push(text);
-    } else if (type === 'blockquote' && text) blocks.push(`> ${text}`);
-    else if (type === 'sqlQueryCell' && typeof n.cellId === 'string') {
-      blocks.push(`\`\`\`sql name=${n.cellId}\n${str(n.sql).trim()}\n\`\`\``);
-    } else if (type === 'sqlChart') {
-      blocks.push(
-        `<!-- Live ARR: ${formatCurrencyCompact(summary.totalArr)} · ${summary.accounts.toLocaleString('en-US')} rows -->\n<Chart query="revenue_by_month" x="month" y="revenue" type="bar" />`
-      );
+  const blocks = children.flatMap((n) => {
+    const [t, text] = [str(n.type), NodeApi.string(n).trim()];
+    if (t === 'sqlQueryCell' && typeof n.cellId === 'string') {
+      return [`\`\`\`sql name=${n.cellId}\n${str(n.sql).trim()}\n\`\`\``];
     }
-  }
+    if (t === 'sqlChart') {
+      const arr = formatCurrencyCompact(summary.totalArr);
+      return [
+        `<!-- Live ARR: ${arr} · ${summary.accounts.toLocaleString('en-US')} rows -->\n<Chart query="revenue_by_month" x="month" y="revenue" type="bar" />`,
+      ];
+    }
+    if (!text) return [];
+    const h =
+      t === 'heading'
+        ? Math.min(6, Math.max(1, Number(n.level) || 1))
+        : Number(/^h([1-6])$/.exec(t)?.[1] ?? 0);
+    if (h) {
+      if (h === 1) title = text;
+      return [`${'#'.repeat(h)} ${text}`];
+    }
+    if (t === 'blockquote') return [`> ${text}`];
+    return t === 'paragraph' || t === 'p' ? [text] : [];
+  });
   return `---\ntitle: ${title}\ndataset: ${table.fileName}\nrows: ${table.rowCount}\nengine: duckdb-wasm\nfilters:\n  region: ${filters.region}\n  plan: ${filters.plan}\n  quarter: ${filters.quarter}\n  min_mrr: ${filters.minMrr}\n---\n\n${blocks.join('\n\n')}\n`;
 }

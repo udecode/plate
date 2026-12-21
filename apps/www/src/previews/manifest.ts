@@ -121,6 +121,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     files: [
       'previews/sql-notebook/sql-notebook-demo.tsx',
       'previews/sql-notebook/sql-notebook.tsx',
+      'previews/sql-notebook/sql-notebook-blocks.tsx',
       'previews/sql-notebook/sql-notebook-engine.ts',
     ],
     name: 'sql-notebook-demo',
