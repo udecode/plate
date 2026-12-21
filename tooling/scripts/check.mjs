@@ -12,6 +12,7 @@ import { constants as osConstants, cpus, loadavg, tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { startSharedWwwBrowserServer } from '../../apps/www/scripts/www-browser-server.mjs';
 import { freshRun, openCache } from './check-cache.mjs';
 import {
   ensureStandaloneLockfiles,
@@ -808,6 +809,28 @@ const main = async () => {
   const sharedBrowserPool = needsSharedBrowser
     ? await ensureSharedPlaywrightBrowserPool()
     : null;
+  const isWwwBrowserStep = (step) =>
+    step.optIn === '--browser' &&
+    step.name.startsWith('www-') &&
+    step.name.endsWith('-browser');
+  const needsSharedWwwServer =
+    !writing &&
+    !process.env.PLAYWRIGHT_BASE_URL &&
+    selected.filter(({ step }) => isWwwBrowserStep(step)).length >= 2;
+  let sharedWwwServer = null;
+  let sharedWwwServerPromise = null;
+  const ensureSharedWwwServer = () => {
+    if (!needsSharedWwwServer) return Promise.resolve(null);
+    if (sharedWwwServer) return Promise.resolve(sharedWwwServer);
+    sharedWwwServerPromise ??= startSharedWwwBrowserServer({
+      appRoot: join(root, 'apps/www'),
+      env: process.env,
+    }).then((server) => {
+      sharedWwwServer = server;
+      return server;
+    });
+    return sharedWwwServerPromise;
+  };
   let firstFailure = null;
   let forcedPliteBuild = false;
   const legacyHeavy =
@@ -816,15 +839,25 @@ const main = async () => {
   const start = async ({ command, scope, shadow, step }) => {
     console.info(`[check] ${step.name} started`);
     const log = join(logs, `${step.name}.log`);
+    const wwwServer = isWwwBrowserStep(step)
+      ? await ensureSharedWwwServer()
+      : null;
     cache.begin(step.name);
     const usesPliteBuild = step.holds?.includes('apps/plite/out');
     const forceBuild = fresh && (!usesPliteBuild || !forcedPliteBuild);
     if (usesPliteBuild && forceBuild) forcedPliteBuild = true;
+    const stepExtraEnv =
+      step.optIn === '--browser'
+        ? {
+            ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
+            ...(wwwServer ? wwwServer.env : {}),
+          }
+        : undefined;
     const result = await runStep(step, command, {
       cores: Math.min(step.cores ?? 1, budget),
       extraEnv:
-        step.optIn === '--browser' && sharedBrowserPool
-          ? sharedBrowserPool.env
+        stepExtraEnv && Object.keys(stepExtraEnv).length > 0
+          ? stepExtraEnv
           : undefined,
       forceBuild,
       fresh,
@@ -940,6 +973,10 @@ const main = async () => {
     }
   } finally {
     for (const signal of signals) process.removeListener(signal, stop);
+    if (sharedWwwServerPromise) {
+      await sharedWwwServerPromise.catch(() => {});
+    }
+    await sharedWwwServer?.close();
     await sharedBrowserPool?.close();
     rmSync(logs, { force: true, recursive: true });
   }

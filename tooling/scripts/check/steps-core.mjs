@@ -27,6 +27,7 @@ const WWW_BROWSER_INFRA_FILES = [
   'apps/www/playwright.config.ts',
   'apps/www/scripts/run-www-browser.mjs',
   'apps/www/scripts/www-browser-prewarm.mjs',
+  'apps/www/scripts/www-browser-server.mjs',
   'apps/www/tests/browser/global-setup.ts',
   'tooling/scripts/shared-playwright-browser.mjs',
   'packages/test/src/playwright/',
@@ -368,8 +369,8 @@ export const steps = [
   ...[
     {
       name: 'www-tokens-browser',
-      cores: 2,
-      run: 'pnpm --filter www test:www-browser:chromium tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
+      cores: 4,
+      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
       files: [
         'apps/www/src/app/globals.css',
         'apps/www/src/registry/registry-styles.ts',
@@ -381,9 +382,9 @@ export const steps = [
     },
     {
       name: 'www-focus-browser',
-      cores: 2,
+      cores: 4,
       private: true,
-      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=2 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
+      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=4 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
       fix: 'Fix editor/composer/slot/tabbable focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
       invariant:
         'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel) and TabbableKit list/void Tab traversal preserves live focus across Chromium and Firefox without dropping to document.body.',
@@ -403,9 +404,9 @@ export const steps = [
     },
     {
       name: 'www-mobile-browser',
-      cores: 2,
+      cores: 4,
       private: true,
-      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=2 tests/browser/regressions/mobile-viewport-overflow-invariants.spec.ts tests/browser/regressions/mobile-keyboard-toolbar-invariants.spec.ts',
+      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 tests/browser/regressions/mobile-viewport-overflow-invariants.spec.ts tests/browser/regressions/mobile-keyboard-toolbar-invariants.spec.ts',
       fix: 'Fix horizontal overflow, control clipping, or mobile keyboard toolbar menu/gesture regressions at 390px/411px and rerun pnpm check www-mobile-browser',
       invariant:
         'Guarded mobile surfaces (/docs/ink, /blocks/ink-demo, /docs/examples/html-export, /docs/installation, /docs/markdown, /docs/pagination, /blocks/pagination-demo, /blocks/playground) keep zero horizontal page overflow, unclipped controls, readable previews, >= 24px export margins, upward visualViewport-safe keyboard menus, single-line Turn into items, and vertically isolated toolbar touch swipes at 390px/411px.',
@@ -433,9 +434,9 @@ export const steps = [
     },
     {
       name: 'www-list-browser',
-      cores: 2,
+      cores: 4,
       private: true,
-      run: 'pnpm --filter www test:www-browser:chromium tests/browser/list-keys.spec.ts',
+      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 tests/browser/list-keys.spec.ts',
       fix: 'Fix list UI, task checkbox alignment, or list keyboard/preset behavior and rerun pnpm check www-list-browser',
       invariant:
         'List keyboard, drag/drop, preset toolbar, and task checkbox vertical alignment across paragraph, heading, blockquote, code block, and deck hosts hold in real Chromium.',
@@ -507,6 +508,7 @@ export const steps = [
         'apps/www/playwright.config.ts',
         'apps/www/scripts/run-www-browser.mjs',
         'apps/www/scripts/www-browser-prewarm.mjs',
+        'apps/www/scripts/www-browser-server.mjs',
         'apps/www/tests/browser/global-setup.ts',
         'tooling/scripts/shared-playwright-browser.mjs',
         ...files
