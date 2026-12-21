@@ -46,12 +46,11 @@ export const buildActiveSuggestionCss = ({
   const scope = `[${scopeAttr}="${escapeSuggestionCssString(scopeId)}"]`;
   const escaped = escapeSuggestionCssString(groupId);
   const color = `var(--editor-suggestion-${colorSlot + 1})`;
-  const activeBg = `color-mix(in oklab, ${color} 24%, var(--background))`;
+  const activeBg = `color-mix(in oklab, ${color} 22%, var(--background))`;
   const activeFg = `color-mix(in oklab, ${color} 72%, var(--foreground))`;
   const delBg =
-    'color-mix(in oklab, var(--editor-delete, var(--destructive)) 14%, var(--background))';
-  const delRing =
-    'color-mix(in oklab, var(--editor-delete, var(--destructive)) 75%, transparent)';
+    'color-mix(in oklab, var(--destructive) 14%, var(--background))';
+  const delRing = 'color-mix(in oklab, var(--destructive) 75%, transparent)';
   const groupSel = `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
   const textSel = `${scope} [data-editor-node=text][data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
   const rowSel = `${scope} tr[data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
