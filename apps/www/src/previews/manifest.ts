@@ -109,7 +109,6 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     files: [
       'previews/spaceink/spaceink-demo.tsx',
       'previews/spaceink/spaceink-workbench.tsx',
-      'previews/spaceink/spaceink-annotations.tsx',
       'previews/spaceink/spaceink-model.ts',
     ],
     name: 'spaceink-demo',

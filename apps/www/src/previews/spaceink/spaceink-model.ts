@@ -1,172 +1,185 @@
 import {
   definePlugin,
+  type DocumentValue,
   type Editor,
   ElementApi,
   type ElementNode,
-  type Path,
+  NodeApi,
   type Value,
 } from 'platejs';
+import type { InkBrush, InkCopy, InkMark, InkStroke } from 'platejs/ink';
+import { InkPlugin } from 'platejs/ink/react';
 
 export type PocketLayout = 'between-lines' | 'between-words' | 'wrapped';
 export type MarginStage = 'allocated-row' | 'bare-margin' | 'crossing-pill';
-export type TypographyPreset = 'compact' | 'editorial' | 'reader';
-export type PocketPoint = readonly [x: number, y: number];
-export type PocketStroke = Readonly<{
-  color: string;
-  id: string;
-  points: readonly PocketPoint[];
-  width: number;
-}>;
+export type TypographyPreset = keyof typeof TYPOGRAPHY_PRESETS;
+export type MarginNote = (typeof INITIAL_MARGIN_NOTES)[number];
+
 export interface SpaceInkPocketElementNode extends ElementNode {
   height: number;
+  id: string;
   label: string;
   layout: PocketLayout;
   pocketId: string;
-  strokes: readonly PocketStroke[];
+  strokes: readonly InkStroke[];
   type: 'spaceinkPocket';
   width: number;
 }
-export type MarginNote = Readonly<{
-  anchorBlockId: string;
-  color: string;
-  id: string;
-  minMarginWidth: number;
-  naturalWidth: number;
-  shortLabel: boolean;
-  text: string;
-}>;
 
-export const HANDWRITING_FONT =
-  "'Caveat', 'Bradley Hand', 'Segoe Print', cursive";
-export const CAVEAT_HREF =
-  'https://fonts.googleapis.com/css2?family=Caveat:wght@500;600&display=swap';
+export type SpaceInkProgramCard = Readonly<
+  { blockId: string; id: string; markIds: readonly string[] } & (
+    | { authors: string; kind: 'citation'; summary: string; title: string }
+    | {
+        holdsUp: string;
+        kind: 'claim';
+        qualify: string;
+        sourceId: string;
+        sourceLabel: string;
+        verdict: string;
+      }
+  )
+>;
+
+export const HANDWRITING_FONT = "'Bradley Hand', 'Caveat', cursive";
 export const SPACEINK_POCKET_TYPE = 'spaceinkPocket' as const;
+export const PEN_COLOR = '#c2410c';
 
-export const TYPOGRAPHY_PRESETS = {
-  compact: {
-    col: 450,
-    font: "'Inter', system-ui, sans-serif",
-    label: 'Compact',
-    lh: 1.68,
-    px: 15,
-  },
-  editorial: {
-    col: 520,
-    font: "'Iowan Old Style', Georgia, serif",
-    label: 'Editorial',
-    lh: 1.82,
-    px: 17.5,
-  },
-  reader: {
-    col: 700,
-    font: "'Iowan Old Style', Georgia, serif",
-    label: 'Reader',
-    lh: 1.9,
-    px: 21,
-  },
+export const PROGRAM_HIGHLIGHTERS = {
+  citation: { color: '#16a34a', label: 'Cite', opacity: 0.3, size: 16 },
+  claim: { color: '#ea580c', label: 'Verify', opacity: 0.32, size: 16 },
 } as const;
 
-export const SPACEINK_SWATCHES = [
-  ['#c2410c', 'Terracotta'],
-  ['#1d4ed8', 'Cobalt'],
-  ['#047857', 'Pine'],
-  ['#7c3aed', 'Plum'],
-] as const;
+export const TYPOGRAPHY_PRESETS = {
+  compact: [450, "'Inter',sans-serif", 'Compact', 1.68, 15],
+  editorial: [520, "'Iowan Old Style',Georgia,serif", 'Editorial', 1.82, 17.5],
+  reader: [700, "'Iowan Old Style',Georgia,serif", 'Reader', 1.9, 21],
+} as const;
 
-export const POCKET_BOUNDS: Record<
-  PocketLayout,
-  readonly [number, number, number, number]
-> = {
-  'between-lines': [460, 74, 680, 220],
-  'between-words': [112, 36, 240, 96],
-  wrapped: [174, 108, 276, 240],
-};
+const BOUNDS = {
+  'between-lines': [460, 74, 680, 220, 'Between lines'],
+  'between-words': [112, 36, 240, 96, 'Between words'],
+  wrapped: [174, 108, 276, 240, 'Wrapped note'],
+} as const;
+
+const CITES = {
+  'jackson-2001': [
+    'spaceink-p1',
+    '(Jackson, 2001)',
+    'Marginalia: Readers Writing in Books',
+    'H. J. Jackson · Yale Univ. Press, 2001',
+    'Readers treated margins as a live workspace for indexing and debating claims.',
+  ],
+  'romat-2019': [
+    'spaceink-p2',
+    '(Romat et al., UIST 2019)',
+    'SpaceInk: Making Space for In-Context Annotations',
+    'H. Romat, N. Henry Riche, K. Hinckley et al. · UIST 2019',
+    'Inline whitespace pockets let readers sketch in context while prose stays editable.',
+  ],
+} as const;
+
+const CLAIMS = {
+  p1: [
+    'claim-margins',
+    'SUPPORTED · HIGH',
+    'Books (1500-1850) reserved 35-45% margin area for glosses.',
+    'Digital tools like Hypothes.is anchor notes inside detached sidebars.',
+    'jackson-2001',
+    'Jackson (2001)',
+  ],
+  p2: [
+    'claim-pockets',
+    'SUPPORTED · HIGH',
+    'UIST 2019 studies found inline pockets cut gaze-switching vs sidebars.',
+    'Narrow columns and phones still need inline rows or a margin rail.',
+    'romat-2019',
+    'Romat et al. (2019)',
+  ],
+} as const;
+
+const note = (
+  id: string,
+  anchorBlockId: string,
+  color: string,
+  minMarginWidth: number,
+  shortLabel: boolean,
+  text: string
+) => ({ anchorBlockId, color, id, minMarginWidth, shortLabel, text });
+
+export const INITIAL_MARGIN_NOTES = [
+  note('note-short-nb', 'spaceink-p1', '#c2410c', 56, true, 'Key'),
+  note(
+    'note-gloss',
+    'spaceink-p2',
+    '#1d4ed8',
+    172,
+    false,
+    'Medieval glosses wrapped the main text on all four sides.'
+  ),
+  note('note-short-q', 'spaceink-p3', '#7c3aed', 56, true, '?'),
+  note(
+    'note-adapt',
+    'spaceink-p4',
+    '#047857',
+    176,
+    false,
+    'Longer notes step inline as margins narrow while short cues stay marginal.'
+  ),
+] as const;
 
 export const BaseSpaceInkPocketPlugin = definePlugin(SPACEINK_POCKET_TYPE, {
   schema: { element: { void: 'inline' } },
 });
 
-export function computeMarginStage(
-  note: Pick<MarginNote, 'minMarginWidth' | 'shortLabel'>,
-  availableMarginPx: number
-): MarginStage {
-  if (note.shortLabel) {
-    return availableMarginPx >= 56 ? 'bare-margin' : 'crossing-pill';
-  }
-  if (availableMarginPx >= note.minMarginWidth) return 'bare-margin';
-  return availableMarginPx >= 104 ? 'crossing-pill' : 'allocated-row';
-}
+export const isSpaceInkPocket = (
+  node: unknown
+): node is SpaceInkPocketElementNode =>
+  ElementApi.isElement(node) && node.type === SPACEINK_POCKET_TYPE;
+
+export const computeMarginStage = (
+  n: Pick<MarginNote, 'minMarginWidth' | 'shortLabel'>,
+  px: number
+): MarginStage =>
+  n.shortLabel
+    ? px >= 56
+      ? 'bare-margin'
+      : 'crossing-pill'
+    : px >= n.minMarginWidth
+      ? 'bare-margin'
+      : px >= 104
+        ? 'crossing-pill'
+        : 'allocated-row';
 
 export function computePocketAutoGrow(
   pocket: Pick<SpaceInkPocketElementNode, 'height' | 'layout' | 'width'>,
-  strokes: readonly PocketStroke[]
+  strokes: readonly InkStroke[]
 ) {
-  const bounds = POCKET_BOUNDS[pocket.layout];
+  const b = BOUNDS[pocket.layout];
   let maxX = 0;
   let maxY = 0;
   for (const s of strokes) {
-    for (const [x, y] of s.points) {
+    for (const { x, y } of s.points) {
       if (x > maxX) maxX = x;
       if (y > maxY) maxY = y;
     }
   }
   return {
-    height: Math.min(bounds[3], Math.max(pocket.height, Math.ceil(maxY + 26))),
+    height: Math.min(b[3], Math.max(pocket.height, Math.ceil(maxY + 26))),
     width:
       pocket.layout === 'between-lines'
         ? pocket.width
-        : Math.min(bounds[2], Math.max(pocket.width, Math.ceil(maxX + 30))),
+        : Math.min(b[2], Math.max(pocket.width, Math.ceil(maxX + 30))),
   };
 }
 
-export function strokePointsToPath(points: readonly PocketPoint[]): string {
-  const first = points[0];
-  if (!first) return '';
-  if (points.length === 1) {
-    const [x, y] = first;
-    return `M ${x.toFixed(1)} ${y.toFixed(1)} L ${(x + 0.6).toFixed(1)} ${(y + 0.6).toFixed(1)}`;
-  }
-  let d = `M ${first[0].toFixed(1)} ${first[1].toFixed(1)}`;
-  for (let i = 1; i < points.length; i += 1) {
-    const [px, py] = points[i - 1];
-    const [cx, cy] = points[i];
-    d += ` Q ${px.toFixed(1)} ${py.toFixed(1)} ${((px + cx) / 2).toFixed(1)} ${((py + cy) / 2).toFixed(1)}`;
-  }
-  const [lx, ly] = points.at(-1) ?? first;
-  return `${d} L ${lx.toFixed(1)} ${ly.toFixed(1)}`;
-}
+const wave = (len: number, y: number, amp: number, p: number) =>
+  Array.from({ length: len }, (_, i) => {
+    const t = i / (len - 1);
+    return [0.01 + t * 0.98, y + Math.sin(t * 5) * amp, p] as const;
+  });
 
-export function startHorizontalDrag(
-  e: React.PointerEvent<HTMLElement>,
-  startVal: number,
-  min: number,
-  max: number,
-  onChange: (next: number) => void,
-  onActive: (active: boolean) => void
-) {
-  e.preventDefault();
-  e.stopPropagation();
-  const target = e.currentTarget;
-  target.setPointerCapture(e.pointerId);
-  const startX = e.clientX;
-  onActive(true);
-  const onMove = (ev: PointerEvent) =>
-    onChange(
-      Math.round(Math.min(max, Math.max(min, startVal + ev.clientX - startX)))
-    );
-  const onEnd = () => {
-    onActive(false);
-    target.removeEventListener('pointermove', onMove);
-    target.removeEventListener('pointerup', onEnd);
-    target.removeEventListener('pointercancel', onEnd);
-  };
-  target.addEventListener('pointermove', onMove);
-  target.addEventListener('pointerup', onEnd);
-  target.addEventListener('pointercancel', onEnd);
-}
-
-const pocketNode = (
-  pocketId: string,
+const pk = (
+  id: string,
   layout: PocketLayout,
   label: string,
   width: number,
@@ -175,232 +188,270 @@ const pocketNode = (
 ): SpaceInkPocketElementNode => ({
   children: [{ text: '' }],
   height,
+  id,
   label,
   layout,
-  pocketId,
+  pocketId: id,
   strokes: spec
-    ? spec.split(';').map((item, idx) => {
-        const [color, raw] = item.split(':');
-        return {
-          color,
-          id: `seed-${idx}`,
-          points: raw.split(' ').map((p) => {
-            const [x, y] = p.split(',').map(Number);
-            return [x, y] as const;
-          }),
-          width: 2.3,
-        };
+    ? spec.split(';').map((s, i) => {
+        const [color, raw] = s.split(':');
+        const points = raw.split(' ').map((q) => {
+          const [x, y] = q.split(',');
+          return { x: Number(x), y: Number(y) };
+        });
+        return { color, id: `s-${i}`, points, width: 2.3 };
       })
     : [],
   type: SPACEINK_POCKET_TYPE,
   width,
 });
 
-export function createInitialSpaceInkValue(): Value {
-  const p = (id: string, children: ElementNode['children']): ElementNode => ({
-    children,
-    id,
-    type: 'paragraph',
-  });
-  return [
-    {
-      children: [{ text: 'On Tools That Make Room for Thought' }],
-      id: 'spaceink-title',
-      level: 2,
-      type: 'heading',
-    },
-    p('spaceink-meta', [
-      { text: 'Field essay · Reader margins & fluid inline notes · Draft 2' },
-    ]),
-    p('spaceink-p1', [
-      {
-        text: 'For five centuries, book margins were never empty space. Renaissance scholars treated the white border around a printed page as a live second voice: a place to question claims, sketch diagrams, and thread arguments across chapters. ',
-      },
-      pocketNode(
-        'pocket-wrapped',
-        'wrapped',
-        'Wrapped sketch',
-        176,
-        112,
-        '#1d4ed8:18,28 62,26 64,58 17,60 18,28;#c2410c:70,42 104,42 96,35 104,42 96,49;#1d4ed8:112,26 152,26 112,42 148,42 112,58 154,58;#047857:24,82 56,76 94,86 140,78'
-      ),
-      {
-        text: 'Digital text broke that bargain. Whenever you try to write beside a sentence on screen, the paragraph stays rigid and forces your thought into a cramped sidebar or a modal box detached from the prose.',
-      },
-    ]),
-    p('spaceink-p2', [
-      {
-        text: 'When a page can open soft pockets directly between lines, the reading surface begins to behave like living paper.',
-      },
-      pocketNode(
-        'pocket-lines',
-        'between-lines',
-        'Between lines',
-        460,
-        76,
-        '#c2410c:22,42 42,24 62,40 84,24 104,40 126,26 146,38;#c2410c:164,34 214,34 206,27 214,34 206,41;#047857:232,26 264,24 294,34 266,46 232,40 232,26'
-      ),
-      {
-        text: ' Type anywhere in this paragraph and watch both the pocket and surrounding lines reflow without losing your place. Draw near the right or bottom edge of any pocket and the whitespace expands to meet your pen.',
-      },
-    ]),
-    p('spaceink-p3', [
-      {
-        text: 'Even a quick word-level interruption can sit right between words',
-      },
-      pocketNode(
-        'pocket-words',
-        'between-words',
-        'Between words',
-        112,
-        36,
-        '#7c3aed:14,20 28,12 42,22 58,13 74,21 92,16'
-      ),
-      {
-        text: 'without breaking the sentence apart. A page that refuses to move turns annotation into filing; a page that parts cleanly turns reading into dialogue.',
-      },
-    ]),
-    p('spaceink-p4', [
-      {
-        text: 'And when you are ready to read straight through, one tap slides every inline pocket out into the margin rail, restoring calm breathing room until you call them back.',
-      },
-    ]),
-  ];
-}
+const para = (
+  id: string,
+  ...parts: ReadonlyArray<SpaceInkPocketElementNode | string>
+): ElementNode => ({
+  children: parts.map((c) => (typeof c === 'string' ? { text: c } : c)),
+  id,
+  type: 'paragraph',
+});
 
-export const INITIAL_MARGIN_NOTES: readonly MarginNote[] = (
-  [
-    ['note-short-nb', 'spaceink-p1', '#c2410c', 56, 54, true, 'Key'],
-    [
-      'note-gloss',
-      'spaceink-p2',
-      '#1d4ed8',
-      172,
-      168,
-      false,
-      'Medieval glosses wrapped the main text on all four sides.',
-    ],
-    ['note-short-q', 'spaceink-p3', '#7c3aed', 56, 32, true, '?'],
-    [
-      'note-adapt',
-      'spaceink-p4',
-      '#047857',
+export const createInitialSpaceInkValue = (): Value => [
+  {
+    children: [{ text: 'On Tools That Make Room for Thought' }],
+    id: 'spaceink-title',
+    level: 2,
+    type: 'heading',
+  },
+  para(
+    'spaceink-meta',
+    'Field essay · Reader margins & fluid inline notes · Draft 2'
+  ),
+  para(
+    'spaceink-p1',
+    'For five centuries, book margins were never empty space (Jackson, 2001). Renaissance scholars treated the white border as a live second voice: questioning claims and sketching diagrams beside prose. ',
+    pk(
+      'pocket-wrapped',
+      'wrapped',
+      'Wrapped sketch',
       176,
-      174,
-      false,
-      'Longer notes step inline as margins narrow while short cues stay marginal.',
-    ],
-  ] as const
-).map(
-  ([
-    id,
-    anchorBlockId,
-    color,
-    minMarginWidth,
-    naturalWidth,
-    shortLabel,
-    text,
-  ]) => ({
-    anchorBlockId,
-    color,
-    id,
-    minMarginWidth,
-    naturalWidth,
-    shortLabel,
-    text,
-  })
-);
+      112,
+      '#1d4ed8:18,28 62,26 64,58 17,60 18,28;#c2410c:70,42 104,42 96,35 104,42 96,49;#047857:24,82 76,76 140,80'
+    ),
+    'Digital text broke that bargain. Whenever you write beside a sentence on screen, the paragraph stays rigid and forces thought into a detached sidebar.'
+  ),
+  para(
+    'spaceink-p2',
+    'When a page opens soft pockets directly between lines (Romat et al., UIST 2019), the reading surface behaves like living paper.',
+    pk(
+      'pocket-lines',
+      'between-lines',
+      'Between lines',
+      460,
+      76,
+      '#c2410c:22,42 52,24 84,40 124,26 156,38;#047857:210,26 264,24 294,38 232,44 210,26'
+    ),
+    ' Type anywhere here and watch the pocket and lines reflow together. Draw near any pocket edge and whitespace expands to meet your pen.'
+  ),
+  para(
+    'spaceink-p3',
+    'Even a quick word-level interruption sits right between words',
+    pk(
+      'pocket-words',
+      'between-words',
+      'Between words',
+      112,
+      36,
+      '#7c3aed:14,20 34,12 58,22 92,16'
+    ),
+    'without breaking the sentence. A page that refuses to move turns annotation into filing; one that parts cleanly turns reading into dialogue.'
+  ),
+  para(
+    'spaceink-p4',
+    'Ready to read straight through? One tap slides every inline pocket into the margin rail until you call them back.'
+  ),
+];
 
-const rootChildren = (
-  value: Value | Readonly<{ children: readonly unknown[] }>
-): readonly unknown[] =>
-  Array.isArray(value) ? value : 'children' in value ? value.children : [];
-
-const walkPockets = (
-  nodes: readonly unknown[],
-  prefix: Path,
-  visit: (node: SpaceInkPocketElementNode, path: Path) => boolean | void
-): boolean => {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (!ElementApi.isElement(node)) continue;
-    const path = [...prefix, i];
-    if (node.type === SPACEINK_POCKET_TYPE) {
-      if (visit(node as unknown as SpaceInkPocketElementNode, path) === true) {
-        return true;
-      }
-    } else if (walkPockets(node.children, path, visit)) return true;
-  }
-  return false;
+export const classifyProgramHighlight = (
+  brush: Pick<InkBrush, 'color' | 'opacity'>
+): 'citation' | 'claim' | null => {
+  if (brush.opacity >= 1) return null;
+  const c = brush.color.toLowerCase();
+  if (c === PROGRAM_HIGHLIGHTERS.citation.color) return 'citation';
+  return c === PROGRAM_HIGHLIGHTERS.claim.color ? 'claim' : null;
 };
 
-export function collectSpaceInkPockets(
-  value: Value | Readonly<{ children: readonly unknown[] }>
-) {
-  const pockets: SpaceInkPocketElementNode[] = [];
-  walkPockets(rootChildren(value), [], (n) => {
-    pockets.push(n);
-  });
-  return pockets;
+const RE_P1 =
+  /jackson|marginalia|five centuries|renaissance|margins were never|broke that bargain|sidebar/i;
+const RE_P2 = /romat|uist|spaceink|pocket|living paper|reflow|whitespace/i;
+
+export function resolveSpaceInkProgramCards(
+  marks: readonly InkMark[],
+  readCopy: (id: string) => InkCopy | undefined
+): SpaceInkProgramCard[] {
+  const map = new Map<string, SpaceInkProgramCard>();
+  for (const mark of marks) {
+    const kind = classifyProgramHighlight(mark.brush);
+    const block = mark.blocks[0];
+    const copy = block ? readCopy(block.copy) : undefined;
+    if (!kind || !block || !copy) continue;
+    const text =
+      block.runs
+        .map((r) => copy.text.slice(r.start, r.end))
+        .join(' ')
+        .trim() || copy.text;
+    const slot =
+      RE_P1.test(text) || copy.block === 'spaceink-p1'
+        ? 'p1'
+        : RE_P2.test(text) || copy.block === 'spaceink-p2'
+          ? 'p2'
+          : null;
+    let card: SpaceInkProgramCard;
+    if (kind === 'citation') {
+      const id =
+        slot === 'p1'
+          ? 'jackson-2001'
+          : slot === 'p2'
+            ? 'romat-2019'
+            : `ref-${copy.block}`;
+      const c = slot ? CITES[id as keyof typeof CITES] : null;
+      card = {
+        authors: c?.[3] ?? 'Inline reference · InkPlugin',
+        blockId: copy.block,
+        id,
+        kind,
+        markIds: [mark.id],
+        summary: c?.[4] ?? 'Anchored to this live Plate block across reflow.',
+        title: c?.[2] ?? (text.slice(0, 68) || 'Highlighted passage'),
+      };
+    } else {
+      const k = slot ? CLAIMS[slot] : null;
+      card = {
+        blockId: copy.block,
+        holdsUp:
+          k?.[2] ?? 'Anchoring marks keeps reading and critique aligned.',
+        id: k?.[0] ?? `claim-${copy.block}`,
+        kind,
+        markIds: [mark.id],
+        qualify: k?.[3] ?? 'Freehand marks benefit from a rail when skimming.',
+        sourceId: k?.[4] ?? 'romat-2019',
+        sourceLabel: k?.[5] ?? 'Romat et al. (2019)',
+        verdict: k?.[1] ?? 'NUANCED · MEDIUM',
+      };
+    }
+    const key = `${copy.block}:${kind}:${card.id}`;
+    const prev = map.get(key);
+    map.set(
+      key,
+      prev ? { ...prev, markIds: [...prev.markIds, mark.id] } : card
+    );
+  }
+  return [...map.values()];
 }
 
-const findPocketPath = (editor: Editor, pocketId: string): Path | null => {
-  let match: Path | null = null;
-  walkPockets(rootChildren(editor.read.value()), [], (node, path) => {
-    if (node.pocketId === pocketId) match = path;
-    return match !== null;
+const addMark = (
+  ed: Editor,
+  blockId: string,
+  text: string,
+  brush: InkBrush,
+  samples: ReturnType<typeof wave>,
+  history?: 'skip'
+) =>
+  ed.plugin(InkPlugin).api.addAnchoredMark({
+    brush,
+    history,
+    samples,
+    target: { blockId, kind: 'text', text },
   });
-  return match;
-};
 
-export const updateSpaceInkPocket = (
-  editor: Editor,
-  pocketId: string,
-  patch: Partial<
-    Pick<
-      SpaceInkPocketElementNode,
-      'height' | 'label' | 'layout' | 'strokes' | 'width'
-    >
-  >
-) => {
-  const path = findPocketPath(editor, pocketId);
-  if (!path) return false;
-  editor.update((tx) => tx.nodes.set(patch, { at: path }));
+const SEED_MARKS = [
+  [
+    'spaceink-p1',
+    'margins were never empty space',
+    { color: PEN_COLOR, opacity: 1, size: 2 },
+    [24, 0.94, 0.04, 0.58],
+  ],
+  [
+    'spaceink-p3',
+    'a page that refuses to move',
+    { color: '#f59e0b', opacity: 0.32, size: 14 },
+    [18, 0.52, 0.02, 0.5],
+  ],
+] as const;
+
+export const seedSpaceInkMarks = (ed: Editor): boolean => {
+  const ink = ed.plugin(InkPlugin);
+  if (ink.read.marks().length > 0) return true;
+  const [b0, t0] = SEED_MARKS[0];
+  if (
+    !ink.api.measureAnchor({ blockId: b0, kind: 'text', text: t0 })
+      ?.segmentBoxes.length
+  ) {
+    return false;
+  }
+  for (const [blockId, text, brush, [len, y, amp, p]] of SEED_MARKS) {
+    addMark(ed, blockId, text, brush, wave(len, y, amp, p), 'skip');
+  }
   return true;
 };
 
-export const removeSpaceInkPocket = (editor: Editor, pocketId: string) => {
-  const path = findPocketPath(editor, pocketId);
-  if (!path) return false;
-  editor.update((tx) => tx.nodes.remove({ at: path }));
+export const highlightCitationSource = (ed: Editor, sourceId: string) => {
+  if (!(sourceId in CITES)) return;
+  const [blockId, text] = CITES[sourceId as keyof typeof CITES];
+  const { color, opacity, size } = PROGRAM_HIGHLIGHTERS.citation;
+  addMark(
+    ed,
+    blockId,
+    text,
+    { color, opacity, size },
+    wave(18, 0.52, 0.02, 0.5)
+  );
+};
+
+export const collectSpaceInkPockets = (value: Value | DocumentValue) => {
+  const out: SpaceInkPocketElementNode[] = [];
+  for (const [el] of NodeApi.nodes(value)) {
+    if (isSpaceInkPocket(el)) out.push(el);
+  }
+  return out;
+};
+
+export const updateSpaceInkPocket = (
+  ed: Editor,
+  pocketId: string,
+  patch: Partial<SpaceInkPocketElementNode>
+) => {
+  const at = ed.read.nodes.byId(pocketId)?.path;
+  if (!at) return false;
+  ed.update((tx) => tx.nodes.set(patch, { at }));
+  return true;
+};
+
+export const removeSpaceInkPocket = (ed: Editor, pocketId: string) => {
+  const at = ed.read.nodes.byId(pocketId)?.path;
+  if (!at) return false;
+  ed.update((tx) => tx.nodes.remove({ at }));
   return true;
 };
 
 let nextPocketSeq = 1;
 
-export function insertSpaceInkPocket(editor: Editor, layout: PocketLayout) {
-  const [defaultW, defaultH] = POCKET_BOUNDS[layout];
-  const pocketId = `pocket-user-${nextPocketSeq}`;
+export function insertSpaceInkPocket(ed: Editor, layout: PocketLayout) {
+  const b = BOUNDS[layout];
+  const id = `pocket-user-${nextPocketSeq}`;
   nextPocketSeq += 1;
-  const label =
-    layout === 'wrapped'
-      ? 'Wrapped note'
-      : layout === 'between-lines'
-        ? 'Between lines'
-        : 'Between words';
-  const node = pocketNode(pocketId, layout, label, defaultW, defaultH);
-  const selection = editor.read.selection();
-  const blocks = rootChildren(editor.read.value());
-  editor.update((tx) => {
-    if (selection) {
+  const node = pk(id, layout, b[4], b[0], b[1]);
+  const sel = ed.read.selection();
+  const blocks = ed.read.children();
+  ed.update((tx) => {
+    if (sel) {
       tx.nodes.insert(node);
-      return;
+    } else {
+      const idx = Math.max(0, blocks.length - 1);
+      const blk = blocks[idx];
+      tx.nodes.insert(node, {
+        at: [idx, ElementApi.isElement(blk) ? blk.children.length : 0],
+      });
     }
-    const idx = Math.max(0, blocks.length - 1);
-    const blk = blocks[idx];
-    tx.nodes.insert(node, {
-      at: [idx, ElementApi.isElement(blk) ? blk.children.length : 0],
-    });
   });
-  return pocketId;
+  return id;
 }
