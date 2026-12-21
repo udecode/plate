@@ -76,7 +76,13 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
-import { useOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
+import {
+  softKeyboardUp,
+  useCoarsePointer,
+  useOverlayPortalContainer,
+  useYieldFloatingToolbar,
+  watchViewport,
+} from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
 const DISCUSSION_MARGIN_STYLE = buildDiscussionMarginStyle(
@@ -202,6 +208,82 @@ const useNarrowViewport = (view: Window | null) => {
 
 const CHILD_LAYER_SELECTOR =
   '[role="menu"], [role="listbox"], [role="alertdialog"]';
+const SHEET_TOP_GAP_PX = 16;
+const SHEET_MIN_HEIGHT_PX = 160;
+const KEYBOARD_BOTTOM_INSET_PX = 120;
+const COMMENT_TAP_MAX_MOVE_PX = 10;
+const COMMENT_TAP_MAX_DURATION_MS = 350;
+
+const sameViewportStyle = (
+  left: React.CSSProperties | undefined,
+  right: React.CSSProperties | undefined
+) =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.bottom === right.bottom &&
+    left.left === right.left &&
+    left.maxHeight === right.maxHeight &&
+    left.maxWidth === right.maxWidth &&
+    left.paddingBottom === right.paddingBottom &&
+    left.right === right.right &&
+    left.width === right.width);
+
+const isInsideNestedCommentBoundary = (
+  el: Element,
+  editable: HTMLElement
+): boolean => {
+  let cur: Element | null = el;
+
+  while (cur && cur !== editable) {
+    if (
+      cur.hasAttribute('data-editor-content-root-key') ||
+      cur.hasAttribute('data-editor-root') ||
+      cur.getAttribute('data-editor') === 'true' ||
+      cur.matches('button, input, textarea, select')
+    ) {
+      return true;
+    }
+
+    cur = cur.parentElement;
+  }
+
+  return false;
+};
+
+const collectCommentIds = (
+  commentEl: Element,
+  editable: HTMLElement
+): string[] => {
+  const ids: string[] = [];
+  let cur: Element | null = commentEl;
+
+  while (cur && editable.contains(cur)) {
+    const id = cur.getAttribute('data-comment-id');
+
+    if (id && !ids.includes(id)) ids.push(id);
+    cur = cur.parentElement?.closest('[data-comment-id]') ?? null;
+  }
+
+  return ids;
+};
+
+const hasExpandedDomSelection = (editable: HTMLElement): boolean => {
+  const root = editable.getRootNode() as Document | ShadowRoot;
+  const selection =
+    'getSelection' in root
+      ? root.getSelection()
+      : editable.ownerDocument.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+
+  return Boolean(
+    range &&
+    !range.collapsed &&
+    selection?.toString() &&
+    editable.contains(range.startContainer) &&
+    editable.contains(range.endContainer)
+  );
+};
 
 /**
  * A modal bottom sheet for phone-width windows. The native dialog traps focus,
@@ -226,6 +308,7 @@ function DiscussionSheet({
 }) {
   const titleId = React.useId();
   const dialogRef = React.useRef<HTMLDialogElement>(null);
+  const scrollBodyRef = React.useRef<HTMLDivElement>(null);
   const dismissRef = React.useRef(onDismiss);
   const openRef = React.useRef(onOpen);
   const [viewportStyle, setViewportStyle] = React.useState<
@@ -237,10 +320,9 @@ function DiscussionSheet({
     openRef.current = onOpen;
   });
 
-  // On mobile viewports with horizontal page overflow or visual-viewport pan,
-  // a top-layer fixed dialog stretches to the expanded layout viewport or stays
-  // anchored at left=0 while visualViewport.offsetLeft > 0; pin the sheet to
-  // the visual viewport so trailing action buttons stay inside its hit-box.
+  // Pin the top-layer dialog to the visual viewport both horizontally (against
+  // page overflow/pan) and vertically (above mobile soft keyboards, where iOS
+  // leaves fixed bottom:0 and dvh behind the keyboard).
   useIsomorphicLayoutEffect(() => {
     const dialog = dialogRef.current;
     const doc = dialog?.ownerDocument;
@@ -249,31 +331,99 @@ function DiscussionSheet({
 
     if (!doc || !view || !vv) return undefined;
 
+    const unwatchViewport = watchViewport(doc);
+    let revealFrame = 0;
+
+    const revealFocusedControl = () => {
+      const body = scrollBodyRef.current;
+      const active = doc.activeElement;
+      const ElementCtor = view.HTMLElement ?? HTMLElement;
+
+      if (!body || !(active instanceof ElementCtor) || !body.contains(active)) {
+        return;
+      }
+
+      const target =
+        active.closest<HTMLElement>('[data-slot="comment-composer"]') ?? active;
+      const bodyRect = body.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+
+      if (targetRect.bottom > bodyRect.bottom) {
+        body.scrollTop += Math.ceil(targetRect.bottom - bodyRect.bottom);
+      } else if (targetRect.top < bodyRect.top) {
+        body.scrollTop -= Math.ceil(bodyRect.top - targetRect.top);
+      }
+    };
+
+    const scheduleReveal = () => {
+      view.cancelAnimationFrame(revealFrame);
+      revealFrame = view.requestAnimationFrame(() => {
+        revealFrame = 0;
+        revealFocusedControl();
+      });
+    };
+
     const syncViewport = () => {
-      const layoutWidth = doc.documentElement.clientWidth;
+      const layoutWidth = doc.documentElement.clientWidth || view.innerWidth;
       const visualWidth = Math.floor(vv.width);
       const left = Math.max(0, Math.round(vv.offsetLeft));
-
-      if (
+      const needsHorizontalPin =
         visualWidth > 0 &&
         (left > 0 ||
           Math.max(layoutWidth, doc.documentElement.scrollWidth) - visualWidth >
             1 ||
-          vv.scale < 1)
-      ) {
-        setViewportStyle((current) =>
-          current?.left === left && current?.width === visualWidth
-            ? current
-            : {
-                left,
-                maxWidth: visualWidth,
-                right: 'auto',
-                width: visualWidth,
-              }
-        );
-      } else {
-        setViewportStyle((current) => (current ? undefined : current));
-      }
+          vv.scale < 1);
+
+      const layoutHeight = doc.documentElement.clientHeight || view.innerHeight;
+      const visualHeight = Math.floor(vv.height);
+      const offsetTop = Math.max(0, Math.round(vv.offsetTop));
+      const bottomInset = Math.max(
+        0,
+        Math.round(layoutHeight - (offsetTop + visualHeight))
+      );
+      const keyboardOpen =
+        (vv.scale || 1) <= 1.05 &&
+        (softKeyboardUp(doc) || bottomInset > KEYBOARD_BOTTOM_INSET_PX);
+      const needsVerticalPin =
+        visualHeight > 0 && (keyboardOpen || bottomInset > 1 || offsetTop > 1);
+
+      const nextStyle: React.CSSProperties | undefined =
+        needsHorizontalPin || needsVerticalPin
+          ? {
+              ...(needsHorizontalPin
+                ? {
+                    left,
+                    maxWidth: visualWidth,
+                    right: 'auto',
+                    width: visualWidth,
+                  }
+                : undefined),
+              ...(needsVerticalPin
+                ? {
+                    bottom: bottomInset,
+                    maxHeight: keyboardOpen
+                      ? Math.max(
+                          SHEET_MIN_HEIGHT_PX,
+                          visualHeight - SHEET_TOP_GAP_PX
+                        )
+                      : Math.max(
+                          SHEET_MIN_HEIGHT_PX,
+                          Math.min(
+                            Math.floor(visualHeight * 0.72),
+                            visualHeight - SHEET_TOP_GAP_PX
+                          )
+                        ),
+                    ...(keyboardOpen ? { paddingBottom: 0 } : undefined),
+                  }
+                : undefined),
+            }
+          : undefined;
+
+      setViewportStyle((current) =>
+        sameViewportStyle(current, nextStyle) ? current : nextStyle
+      );
+
+      if (keyboardOpen) scheduleReveal();
     };
 
     syncViewport();
@@ -281,12 +431,16 @@ function DiscussionSheet({
     vv.addEventListener('scroll', syncViewport);
     view.addEventListener('resize', syncViewport);
     view.addEventListener('scroll', syncViewport);
+    dialog.addEventListener('focusin', scheduleReveal);
 
     return () => {
+      view.cancelAnimationFrame(revealFrame);
+      unwatchViewport?.();
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
       view.removeEventListener('resize', syncViewport);
       view.removeEventListener('scroll', syncViewport);
+      dialog.removeEventListener('focusin', scheduleReveal);
     };
   }, []);
 
@@ -361,7 +515,10 @@ function DiscussionSheet({
             <XIcon />
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          ref={scrollBodyRef}
+        >
           {children}
         </div>
       </div>
@@ -1295,7 +1452,218 @@ function DiscussionPopover({
   const narrow = useNarrowViewport(
     editableElement?.ownerDocument.defaultView ?? null
   );
+  const coarsePointer = useCoarsePointer(editableElement?.ownerDocument);
   const sheetContainer = useOverlayPortalContainer(editableElement);
+
+  useYieldFloatingToolbar(open && (narrow || Boolean(effectivePending)), {
+    mode: 'all',
+  });
+
+  // On narrow touch viewports, tapping a commented or suggested span inside
+  // contentEditable would focus the editor and pop up KeyboardToolbar (and the
+  // soft keyboard) before click opens DiscussionSheet. Intercept clean taps on
+  // live annotations so the sheet opens directly without focusing the editor.
+  React.useEffect(() => {
+    if (
+      !isPrimaryForRoot ||
+      !narrow ||
+      !coarsePointer ||
+      commentsPanel.open ||
+      !editableElement
+    ) {
+      return undefined;
+    }
+
+    const doc = editableElement.ownerDocument;
+    const ownerWindow = doc.defaultView;
+    const ElementCtor = ownerWindow?.Element ?? Element;
+    const NodeCtor = ownerWindow?.Node ?? Node;
+
+    const resolveAnnotation = (
+      eventTarget: EventTarget | null
+    ):
+      | { ids: string[]; kind: 'comment' }
+      | { groupId: string; kind: 'suggestion' }
+      | null => {
+      if (
+        !(eventTarget instanceof NodeCtor) ||
+        !editableElement.contains(eventTarget)
+      ) {
+        return null;
+      }
+
+      const el =
+        eventTarget instanceof ElementCtor
+          ? eventTarget
+          : eventTarget.parentElement;
+
+      if (!el || isInsideNestedCommentBoundary(el, editableElement)) {
+        return null;
+      }
+
+      const commentEl =
+        el.closest('[data-comment-id]') ??
+        (el.tagName === 'A' ? el.querySelector('[data-comment-id]') : null);
+
+      if (commentEl && editableElement.contains(commentEl)) {
+        const ids = collectCommentIds(commentEl, editableElement).filter((id) =>
+          Boolean(comments.getThread(id))
+        );
+
+        if (ids.length > 0) {
+          return { ids, kind: 'comment' };
+        }
+      }
+
+      if (suggestions && !suppressSuggestions) {
+        const suggestionEl = el.closest('[data-editor-authored-groups]');
+
+        if (suggestionEl && editableElement.contains(suggestionEl)) {
+          const groupId = suggestionEl
+            .getAttribute('data-editor-authored-groups')
+            ?.split(' ')[0];
+
+          if (groupId && editor.plugin(AuthoredPlugin).read.groupOf(groupId)) {
+            return { groupId, kind: 'suggestion' };
+          }
+        }
+      }
+
+      return null;
+    };
+
+    let pendingTap: {
+      annotation: NonNullable<ReturnType<typeof resolveAnnotation>>;
+      cancelled: boolean;
+      startTime: number;
+      startX: number;
+      startY: number;
+      touchId: number;
+    } | null = null;
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (
+        event.touches.length !== 1 ||
+        hasExpandedDomSelection(editableElement)
+      ) {
+        pendingTap = null;
+
+        return;
+      }
+
+      const touch = event.touches[0];
+      const annotation = touch ? resolveAnnotation(event.target) : null;
+
+      if (!touch || !annotation) {
+        pendingTap = null;
+
+        return;
+      }
+
+      pendingTap = {
+        annotation,
+        cancelled: false,
+        startTime: Date.now(),
+        startX: touch.clientX,
+        startY: touch.clientY,
+        touchId: touch.identifier,
+      };
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (!pendingTap || pendingTap.cancelled) return;
+
+      for (const touch of event.changedTouches) {
+        if (touch.identifier !== pendingTap.touchId) continue;
+
+        if (
+          Math.hypot(
+            touch.clientX - pendingTap.startX,
+            touch.clientY - pendingTap.startY
+          ) > COMMENT_TAP_MAX_MOVE_PX
+        ) {
+          pendingTap.cancelled = true;
+        }
+        break;
+      }
+    };
+
+    const onTouchCancel = () => {
+      pendingTap = null;
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      const tap = pendingTap;
+
+      pendingTap = null;
+      if (
+        !tap ||
+        tap.cancelled ||
+        event.defaultPrevented ||
+        Date.now() - tap.startTime > COMMENT_TAP_MAX_DURATION_MS ||
+        hasExpandedDomSelection(editableElement)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      if (doc.activeElement === editableElement) {
+        editableElement.blur();
+      }
+      if (tap.annotation.kind === 'comment') {
+        comments.setActive(tap.annotation.ids);
+        setActiveSuggestionId?.(null);
+      } else {
+        if (comments.activeIds().length > 0) comments.setActive([]);
+        setActiveSuggestionId?.(tap.annotation.groupId);
+      }
+    };
+
+    const onMouseDown = (event: MouseEvent) => {
+      if (
+        event.button !== 0 ||
+        hasExpandedDomSelection(editableElement) ||
+        !resolveAnnotation(event.target)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+    };
+
+    editableElement.addEventListener('touchstart', onTouchStart, {
+      passive: true,
+    });
+    editableElement.addEventListener('touchmove', onTouchMove, {
+      passive: true,
+    });
+    editableElement.addEventListener('touchcancel', onTouchCancel, {
+      passive: true,
+    });
+    editableElement.addEventListener('touchend', onTouchEnd, {
+      passive: false,
+    });
+    editableElement.addEventListener('mousedown', onMouseDown);
+
+    return () => {
+      editableElement.removeEventListener('touchstart', onTouchStart);
+      editableElement.removeEventListener('touchmove', onTouchMove);
+      editableElement.removeEventListener('touchcancel', onTouchCancel);
+      editableElement.removeEventListener('touchend', onTouchEnd);
+      editableElement.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [
+    coarsePointer,
+    comments,
+    commentsPanel.open,
+    editableElement,
+    editor,
+    isPrimaryForRoot,
+    narrow,
+    setActiveSuggestionId,
+    suggestions,
+    suppressSuggestions,
+  ]);
   const dismiss = () => {
     if (blockedInteractionsRef.current.size > 0) return;
 
