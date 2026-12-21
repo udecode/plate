@@ -72,10 +72,7 @@ import {
   ToolbarButton,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
-import {
-  useKeyboardToolbarController,
-  useToolbarOverlayHold,
-} from '@/registry/components/editor/toolbar-overlay';
+import { useToolbarOverlayHold } from '@/registry/components/editor/toolbar-overlay';
 import { getConfiguredHeadingLevels } from '@/registry/lib/turn-into-block';
 
 import { linkPlugin } from './link';
@@ -487,7 +484,6 @@ export function MobileBottomSheet({
   onOpenChange: (open: boolean) => void;
 }) {
   const editor = useEditor();
-  const keyboardToolbar = useKeyboardToolbarController();
   const pendingFocusRef = React.useRef(false);
   useToolbarOverlayHold(open);
 
@@ -495,26 +491,20 @@ export function MobileBottomSheet({
     if (open || !pendingFocusRef.current) return;
 
     pendingFocusRef.current = false;
-    if (
-      !editor.read.view.isReadOnly() &&
-      keyboardToolbar?.mode !== 'block-preview'
-    ) {
+    if (!editor.read.view.isReadOnly()) {
       editor.api.dom.focus();
     }
-  }, [editor, keyboardToolbar?.mode, open]);
+  }, [editor, open]);
 
   const close: MobileBottomSheetClose = React.useCallback(
     ({ focusEditor = false } = {}) => {
-      const shouldFocus =
-        focusEditor && keyboardToolbar?.mode !== 'block-preview';
-
-      if (shouldFocus) pendingFocusRef.current = true;
+      if (focusEditor) pendingFocusRef.current = true;
       onOpenChange(false);
-      if (shouldFocus && !editor.read.view.isReadOnly()) {
+      if (focusEditor && !editor.read.view.isReadOnly()) {
         editor.api.dom.focus();
       }
     },
-    [editor, keyboardToolbar?.mode, onOpenChange]
+    [editor, onOpenChange]
   );
 
   return (
@@ -566,7 +556,6 @@ function InsertBlockSheetBody({
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const keyboardToolbar = useKeyboardToolbarController();
   const close = useMobileBottomSheetClose();
   const groups = getGroups(editor, onOpenMediaUrl);
   const refused = useEditorSelector(getRefusedItems);
@@ -600,15 +589,11 @@ function InsertBlockSheetBody({
                       if (editor.read.view.isReadOnly()) return;
 
                       if (insert) {
-                        const shouldFocus =
-                          focusEditor &&
-                          keyboardToolbar?.mode !== 'block-preview';
-
-                        close({ focusEditor: shouldFocus });
+                        close({ focusEditor });
                         editor.update((tx) => {
                           insert(tx);
                         });
-                        if (shouldFocus) {
+                        if (focusEditor) {
                           editor.api.dom.focus();
                         }
                       } else {

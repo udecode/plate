@@ -2,7 +2,6 @@
 
 import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
 import { cn } from 'cn';
-import { ElementApi, type NodeKey, type Path, PathApi } from 'platejs';
 import { BaseDndPlugin } from 'platejs/dnd';
 import {
   type Editor,
@@ -24,9 +23,7 @@ import { createPortal } from 'react-dom';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
   KeyboardToolbarContext,
-  KeyboardToolbarControllerContext,
   KeyboardToolbarMenuSideContext,
-  type KeyboardToolbarMode,
   resolveOverlayPortalContainer,
   softKeyboardUp,
   useCoarsePointer,
@@ -182,24 +179,11 @@ const KEYBOARD_TOOLBAR_MIN_BOUND_WIDTH = 200;
 const KEYBOARD_TOOLBAR_SHORT_VIEWPORT_HEIGHT = 320;
 const KEYBOARD_TOOLBAR_MIN_DOWNWARD_MENU_SPACE = 180;
 const KEYBOARD_TOOLBAR_MIN_UPWARD_MENU_SPACE = 120;
-const TOUCH_TAP_MAX_MOVE_PX = 10;
-const TOUCH_TAP_MAX_DURATION_MS = 350;
-const INTERACTIVE_EDITABLE_SELECTOR =
-  'button, input, textarea, select, label, summary, [role="button"], [role="checkbox"], [role="menuitem"], [role="option"], [role="switch"], [contenteditable="false"]';
-const TOOLBAR_OVERLAY_SELECTOR =
-  '.ignore-click-outside\\/toolbar, [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [role="menu"], [role="dialog"]';
 
 type KeyboardToolbarAnchor = {
   bottom: number;
   expanded: boolean;
   top: number;
-};
-
-type PreviewHighlightRect = {
-  height: number;
-  left: number;
-  top: number;
-  width: number;
 };
 
 type KeyboardToolbarBounds = {
@@ -211,7 +195,6 @@ type KeyboardToolbarBounds = {
   maxWidth: number;
   menuMaxHeight: number;
   menuSide: 'bottom' | 'top';
-  previewHighlight: PreviewHighlightRect | null;
   shortViewport: boolean;
   top: number;
 };
@@ -258,123 +241,11 @@ function isNonZeroRect(rect: DOMRect | undefined | null): rect is DOMRect {
   );
 }
 
-function isInteractiveEditableTarget(
-  target: Element,
-  editable: HTMLElement
-): boolean {
-  const interactive = target.closest(INTERACTIVE_EDITABLE_SELECTOR);
-
-  return Boolean(
-    interactive && interactive !== editable && editable.contains(interactive)
-  );
-}
-
-function resolveTappedEditableBlock(
-  editor: Editor,
-  editable: HTMLElement,
-  target: Node
-): { key: NodeKey; path: Path } | null {
-  let cursor: Element | null =
-    target.nodeType === 1 ? (target as Element) : target.parentElement;
-
-  while (cursor && cursor !== editable) {
-    const path = editor.api.dom.toPath(cursor);
-
-    if (path && path.length > 0) {
-      const entry = editor.read.nodes.block({ at: path, mode: 'lowest' });
-
-      if (
-        entry &&
-        ElementApi.isElement(entry[0]) &&
-        !editor.read.schema.isVoid(entry[0]) &&
-        editor.read.points.end(entry[1])
-      ) {
-        return { key: editor.key(entry[0]), path: entry[1] };
-      }
-    }
-
-    cursor = cursor.parentElement;
-  }
-
-  return null;
-}
-
-function readRangeRect(range: Range | null): DOMRect | null {
-  if (!range) return null;
-
-  const clientRects = [...range.getClientRects()].filter(isNonZeroRect);
-
-  if (clientRects.length > 0) {
-    return range.collapsed
-      ? clientRects[0]
-      : (clientRects.at(-1) ?? clientRects[0]);
-  }
-
-  const bounding = range.getBoundingClientRect();
-
-  return isNonZeroRect(bounding) ? bounding : null;
-}
-
-function resolveTappedBlockPoint(
-  editor: Editor,
-  blockPath: Path,
-  touch: Touch | undefined,
-  target: EventTarget | null
-) {
-  if (touch) {
-    const resolved = editor.api.dom.resolveEventRange({
-      clientX: touch.clientX,
-      clientY: touch.clientY,
-      target,
-    });
-    const focus = resolved?.focus;
-
-    if (
-      focus &&
-      Array.isArray(focus.path) &&
-      typeof focus.offset === 'number' &&
-      PathApi.isCommon(blockPath, focus.path)
-    ) {
-      return focus;
-    }
-  }
-
-  return editor.read.points.end(blockPath);
-}
-
-function readPreviewSelectionRect(
-  editor: Editor,
-  previewBlockKey: NodeKey | null
-): DOMRect | null {
-  if (!previewBlockKey) return null;
-
-  const modelSelection = editor.read.selection();
-
-  if (modelSelection?.focus) {
-    const domRange = editor.api.dom.toDOMRange(modelSelection);
-    const rangeRect =
-      domRange instanceof Range ? readRangeRect(domRange) : null;
-
-    if (rangeRect) return rangeRect;
-  }
-
-  const domNode = editor.api.dom.resolveDOMNode(previewBlockKey);
-
-  if (domNode instanceof Element) {
-    const rect = domNode.getBoundingClientRect();
-
-    if (isNonZeroRect(rect)) return rect;
-  }
-
-  return null;
-}
-
 function readKeyboardToolbarAnchor(
   doc: Document | null,
   editable: HTMLElement | null,
   editor: Editor,
-  hasNodeSelection: boolean,
-  previewBlockKey: NodeKey | null
+  hasNodeSelection: boolean
 ): KeyboardToolbarAnchor | null {
   if (!doc || !editable) return null;
 
@@ -452,18 +323,6 @@ function readKeyboardToolbarAnchor(
     }
   }
 
-  if (previewBlockKey) {
-    const previewRect = readPreviewSelectionRect(editor, previewBlockKey);
-
-    if (previewRect) {
-      return {
-        bottom: previewRect.bottom,
-        expanded: false,
-        top: previewRect.top,
-      };
-    }
-  }
-
   return null;
 }
 
@@ -479,8 +338,7 @@ function readKeyboardToolbarBounds(
   view: Window | null,
   canvas: HTMLElement | null,
   bar: HTMLElement | null,
-  anchor: KeyboardToolbarAnchor | null,
-  previewBlockEl?: Element | null
+  anchor: KeyboardToolbarAnchor | null
 ): KeyboardToolbarBounds {
   if (!view) {
     return {
@@ -492,7 +350,6 @@ function readKeyboardToolbarBounds(
       maxWidth: 0,
       menuMaxHeight: 240,
       menuSide: 'top',
-      previewHighlight: null,
       shortViewport: false,
       top: 0,
     };
@@ -638,33 +495,6 @@ function readKeyboardToolbarBounds(
       : 'top';
   const availableMenuSpace = menuSide === 'bottom' ? spaceBelow : spaceAbove;
   const menuMaxHeight = Math.max(120, Math.floor(availableMenuSpace - 16));
-  let previewHighlight: PreviewHighlightRect | null = null;
-
-  if (previewBlockEl) {
-    const blockRect = previewBlockEl.getBoundingClientRect();
-
-    if (isNonZeroRect(blockRect)) {
-      const left = Math.max(boundLeft + 2, Math.round(blockRect.left - 4));
-      const right = Math.min(boundRight - 2, Math.round(blockRect.right + 4));
-      const highlightTop = Math.max(
-        Math.max(viewportTop, canvasTop),
-        Math.round(blockRect.top + clientToFixedOffset - 2)
-      );
-      const highlightBottom = Math.min(
-        viewportBottom,
-        Math.round(blockRect.bottom + clientToFixedOffset + 2)
-      );
-
-      if (right > left && highlightBottom > highlightTop) {
-        previewHighlight = {
-          height: highlightBottom - highlightTop,
-          left,
-          top: highlightTop,
-          width: right - left,
-        };
-      }
-    }
-  }
 
   return {
     dockedBottom,
@@ -678,25 +508,9 @@ function readKeyboardToolbarBounds(
     ),
     menuMaxHeight,
     menuSide,
-    previewHighlight,
     shortViewport,
     top,
   };
-}
-
-function samePreviewHighlight(
-  a: PreviewHighlightRect | null,
-  b: PreviewHighlightRect | null
-) {
-  if (a === b) return true;
-  if (!a || !b) return false;
-
-  return (
-    a.height === b.height &&
-    a.left === b.left &&
-    a.top === b.top &&
-    a.width === b.width
-  );
 }
 
 function sameKeyboardToolbarBounds(
@@ -712,7 +526,6 @@ function sameKeyboardToolbarBounds(
     a.maxWidth === b.maxWidth &&
     a.menuMaxHeight === b.menuMaxHeight &&
     a.menuSide === b.menuSide &&
-    samePreviewHighlight(a.previewHighlight, b.previewHighlight) &&
     a.shortViewport === b.shortViewport &&
     a.top === b.top
   );
@@ -737,37 +550,7 @@ function KeyboardToolbar({
   const { yielded } = useFloatingToolbarYielded('keyboard');
   const { yielded: caretOverlayOpen } = useFloatingToolbarYielded('desktop');
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
-  const [blockPreviewOpen, setBlockPreviewOpen] = React.useState(false);
   const barRef = React.useRef<HTMLDivElement>(null);
-  const previewBlockState = useEditorSelector(
-    (current) => {
-      const selection = current.read.selection();
-
-      if (!selection?.focus) {
-        return { key: null as NodeKey | null, layoutKey: '' };
-      }
-
-      const entry = current.read.nodes.block({
-        at: selection.focus.path,
-        mode: 'lowest',
-      });
-
-      if (!entry) {
-        return { key: null as NodeKey | null, layoutKey: '' };
-      }
-
-      const key = current.key(entry[0]);
-
-      return {
-        key,
-        layoutKey: `${key}:${entry[1].join(',')}:${entry[0].type}`,
-      };
-    },
-    {
-      dependsOn: ['selection', 'structure', 'properties'],
-      equalityFn: (a, b) => a.key === b.key && a.layoutKey === b.layoutKey,
-    }
-  );
   const ownerDoc =
     editableElement?.ownerDocument ??
     (typeof document === 'undefined' ? null : document);
@@ -808,43 +591,15 @@ function KeyboardToolbar({
     () => false
   );
 
-  const blockPreviewBlocked =
-    editorFocused ||
-    readOnly ||
-    yielded ||
-    hasNodeSelection ||
-    hasDomSelection ||
-    previewBlockState.key === null;
-  const [wasBlockPreviewBlocked, setWasBlockPreviewBlocked] =
-    React.useState(blockPreviewBlocked);
-
-  if (blockPreviewBlocked !== wasBlockPreviewBlocked) {
-    setWasBlockPreviewBlocked(blockPreviewBlocked);
-    if (blockPreviewBlocked && blockPreviewOpen) {
-      setBlockPreviewOpen(false);
-    }
-  }
-
-  const blockPreviewActive = blockPreviewOpen && !blockPreviewBlocked;
-  const toolbarMode: KeyboardToolbarMode = blockPreviewActive
-    ? 'block-preview'
-    : 'keyboard';
-  const activePreviewKey = blockPreviewActive ? previewBlockState.key : null;
-
   const open =
     !yielded &&
     (!readOnly || showInReadOnly) &&
     (editorFocused ||
-      blockPreviewActive ||
       barFocused ||
       ownedOverlayOpen ||
       (!readOnly && hasNodeSelection) ||
       hasDomSelection);
   const canvas = findKeyboardToolbarCanvas(editableElement);
-  const blockPreviewActiveRef = React.useRef(blockPreviewActive);
-  const previewBlockKeyRef = React.useRef<NodeKey | null>(
-    previewBlockState.key
-  );
   const barPressingRef = React.useRef(false);
   const barPressReleaseTimerRef = React.useRef<
     ReturnType<typeof globalThis.setTimeout> | undefined
@@ -860,214 +615,6 @@ function KeyboardToolbar({
     ),
     () => softKeyboardUp(ownerDoc ?? undefined),
     () => false
-  );
-
-  useIsomorphicLayoutEffect(() => {
-    blockPreviewActiveRef.current = blockPreviewActive;
-    previewBlockKeyRef.current = previewBlockState.key;
-  }, [blockPreviewActive, previewBlockState.key]);
-
-  // Stage 2 -> Stage 3 touch flow: first tap on an unfocused block opens the
-  // toolbar without raising the soft keyboard; tapping the same active block
-  // again lets native touch focus place the caret and open the keyboard.
-  React.useEffect(() => {
-    const editable = editableElement ?? editableRef.current;
-
-    if (!editable || !ownerDoc || readOnly) return undefined;
-
-    const ElementCtor = ownerView?.Element ?? Element;
-    let pending: {
-      cancelled: boolean;
-      key: NodeKey;
-      path: Path;
-      startTime: number;
-      startX: number;
-      startY: number;
-      touchId: number;
-    } | null = null;
-
-    const hasExpandedSelectionInEditable = () => {
-      const root = editable.getRootNode() as Document | ShadowRoot;
-      const selection =
-        'getSelection' in root ? root.getSelection() : ownerDoc.getSelection();
-      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-
-      return Boolean(
-        range &&
-        !range.collapsed &&
-        selection?.toString() &&
-        editable.contains(range.startContainer) &&
-        editable.contains(range.endContainer)
-      );
-    };
-
-    const onTouchStart = (event: TouchEvent) => {
-      if (
-        editor.api.dom.isFocused() ||
-        event.touches.length !== 1 ||
-        hasExpandedSelectionInEditable()
-      ) {
-        pending = null;
-
-        return;
-      }
-
-      const touch = event.touches[0];
-      const { target } = event;
-
-      if (!touch || !(target instanceof Node) || !editable.contains(target)) {
-        pending = null;
-
-        return;
-      }
-
-      const targetEl =
-        target instanceof ElementCtor ? target : target.parentElement;
-
-      if (!targetEl || isInteractiveEditableTarget(targetEl, editable)) {
-        pending = null;
-
-        return;
-      }
-
-      const block = resolveTappedEditableBlock(editor, editable, target);
-
-      if (!block) {
-        pending = null;
-
-        return;
-      }
-
-      pending = {
-        cancelled: false,
-        key: block.key,
-        path: block.path,
-        startTime: Date.now(),
-        startX: touch.clientX,
-        startY: touch.clientY,
-        touchId: touch.identifier,
-      };
-    };
-
-    const onTouchMove = (event: TouchEvent) => {
-      if (!pending || pending.cancelled) return;
-
-      for (const touch of event.changedTouches) {
-        if (touch.identifier !== pending.touchId) continue;
-
-        if (
-          Math.hypot(
-            touch.clientX - pending.startX,
-            touch.clientY - pending.startY
-          ) > TOUCH_TAP_MAX_MOVE_PX
-        ) {
-          pending.cancelled = true;
-        }
-        break;
-      }
-    };
-
-    const onTouchCancel = () => {
-      pending = null;
-    };
-
-    const onTouchEnd = (event: TouchEvent) => {
-      const tap = pending;
-
-      pending = null;
-      if (
-        !tap ||
-        tap.cancelled ||
-        event.defaultPrevented ||
-        Date.now() - tap.startTime > TOUCH_TAP_MAX_DURATION_MS ||
-        editor.api.dom.isFocused() ||
-        hasExpandedSelectionInEditable()
-      ) {
-        return;
-      }
-
-      if (
-        blockPreviewActiveRef.current &&
-        previewBlockKeyRef.current === tap.key
-      ) {
-        return;
-      }
-
-      const tappedPoint = resolveTappedBlockPoint(
-        editor,
-        tap.path,
-        event.changedTouches[0],
-        event.target
-      );
-
-      if (!tappedPoint) return;
-
-      event.preventDefault();
-      editor.update({ history: 'skip' }).selection.set(tappedPoint);
-      previewBlockKeyRef.current = tap.key;
-      blockPreviewActiveRef.current = true;
-      setBlockPreviewOpen(true);
-    };
-
-    editable.addEventListener('touchstart', onTouchStart, { passive: true });
-    editable.addEventListener('touchmove', onTouchMove, { passive: true });
-    editable.addEventListener('touchcancel', onTouchCancel, { passive: true });
-    editable.addEventListener('touchend', onTouchEnd, { passive: false });
-
-    return () => {
-      editable.removeEventListener('touchstart', onTouchStart);
-      editable.removeEventListener('touchmove', onTouchMove);
-      editable.removeEventListener('touchcancel', onTouchCancel);
-      editable.removeEventListener('touchend', onTouchEnd);
-    };
-  }, [editableElement, editableRef, editor, ownerDoc, ownerView, readOnly]);
-
-  React.useEffect(() => {
-    if (!blockPreviewActive || !ownerDoc) return undefined;
-
-    const editable = editableElement ?? editableRef.current;
-    const ElementCtor = ownerView?.Element ?? Element;
-    const NodeCtor = ownerView?.Node ?? Node;
-
-    const onOutsidePointerDown = (event: PointerEvent) => {
-      const { target } = event;
-
-      if (!(target instanceof NodeCtor)) return;
-      if (editable?.contains(target) || barRef.current?.contains(target)) {
-        return;
-      }
-
-      const targetEl =
-        target instanceof ElementCtor ? target : target.parentElement;
-
-      if (targetEl?.closest(TOOLBAR_OVERLAY_SELECTOR)) return;
-
-      blockPreviewActiveRef.current = false;
-      setBlockPreviewOpen(false);
-    };
-
-    ownerDoc.addEventListener('pointerdown', onOutsidePointerDown, true);
-
-    return () => {
-      ownerDoc.removeEventListener('pointerdown', onOutsidePointerDown, true);
-    };
-  }, [blockPreviewActive, editableElement, editableRef, ownerDoc, ownerView]);
-
-  const controller = React.useMemo(
-    () => ({
-      dismiss: () => {
-        blockPreviewActiveRef.current = false;
-        setBlockPreviewOpen(false);
-        editor.api.dom.blur();
-      },
-      mode: toolbarMode,
-      openKeyboard: () => {
-        blockPreviewActiveRef.current = false;
-        setBlockPreviewOpen(false);
-        editor.api.dom.focus();
-      },
-    }),
-    [editor, toolbarMode]
   );
 
   useIsomorphicLayoutEffect(() => {
@@ -1122,19 +669,14 @@ function KeyboardToolbar({
             ownerDoc,
             targetEditable,
             editor,
-            hasNodeSelection,
-            activePreviewKey
+            hasNodeSelection
           );
-      const previewBlockEl = activePreviewKey
-        ? editor.api.dom.resolveDOMNode(activePreviewKey)
-        : null;
 
       const next = readKeyboardToolbarBounds(
         ownerView,
         canvas,
         barRef.current,
-        anchor,
-        previewBlockEl instanceof Element ? previewBlockEl : null
+        anchor
       );
 
       setBounds((prev) =>
@@ -1181,7 +723,6 @@ function KeyboardToolbar({
       observer?.disconnect();
     };
   }, [
-    activePreviewKey,
     barFocused,
     canvas,
     caretOverlayOpen,
@@ -1193,7 +734,6 @@ function KeyboardToolbar({
     ownedOverlayOpen,
     ownerDoc,
     ownerView,
-    previewBlockState.layoutKey,
   ]);
 
   React.useEffect(() => {
@@ -1315,7 +855,7 @@ function KeyboardToolbar({
 
       const readSelectionEndRect = () => {
         if (!range || !targetEditable?.contains(range.endContainer)) {
-          return readPreviewSelectionRect(editor, activePreviewKey);
+          return null;
         }
 
         const rects = [...range.getClientRects()].filter(isNonZeroRect);
@@ -1472,14 +1012,7 @@ function KeyboardToolbar({
       viewport.removeEventListener('scroll', onViewportScroll);
       viewport.removeEventListener('resize', onResize);
     };
-  }, [
-    activePreviewKey,
-    editableElement,
-    editableRef,
-    editor,
-    open,
-    previewBlockState.layoutKey,
-  ]);
+  }, [editableElement, editableRef, editor, open]);
 
   const portalRoot =
     resolveOverlayPortalContainer(editableElement) ?? ownerDoc?.body ?? null;
@@ -1496,51 +1029,33 @@ function KeyboardToolbar({
 
   return createPortal(
     <KeyboardToolbarContext.Provider value>
-      <KeyboardToolbarControllerContext.Provider value={controller}>
-        <KeyboardToolbarMenuSideContext.Provider value={bounds.menuSide}>
-          {toolbarMode === 'block-preview' &&
-            !bounds.hidden &&
-            bounds.previewHighlight && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none fixed z-30 rounded-md bg-foreground/[0.045] ring-1 ring-foreground/[0.09] transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none print:hidden"
-                data-slot="mobile-block-preview-highlight"
-                style={{
-                  height: bounds.previewHighlight.height,
-                  left: bounds.previewHighlight.left,
-                  top: bounds.previewHighlight.top,
-                  width: bounds.previewHighlight.width,
-                }}
-              />
-            )}
-          <Toolbar
-            ref={barRef}
-            aria-hidden={bounds.hidden || undefined}
-            aria-label="Formatting toolbar"
-            data-editor-keep-selection-visible=""
-            data-hidden={bounds.hidden ? 'true' : undefined}
-            data-keyboard-toolbar-mode={toolbarMode}
-            data-slot="keyboard-toolbar"
-            inert={bounds.hidden || undefined}
-            onOverlayOpenChange={setOwnedOverlayOpen}
-            onPointerDownCapture={handleBarPressStart}
-            onTouchStartCapture={handleBarPressStart}
-            style={toolbarStyle}
-            className={cn(
-              'fixed right-[max(var(--keyboard-toolbar-right,0.5rem),env(safe-area-inset-right))] left-[max(var(--keyboard-toolbar-left,0.5rem),env(safe-area-inset-left))] z-50 mx-auto no-scrollbar w-fit touch-pan-x overflow-x-auto overscroll-none rounded-xl border border-border bg-popover px-1.5 whitespace-nowrap shadow-md [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden',
-              bounds.dockedTop
-                ? 'top-[max(var(--keyboard-toolbar-top,0px),env(safe-area-inset-top))]'
-                : keyboardOpen || !bounds.dockedBottom
-                  ? '-translate-y-full'
-                  : '-translate-y-[calc(100%+env(safe-area-inset-bottom))]',
-              bounds.shortViewport ? 'min-h-10 py-0.5' : 'min-h-11 py-1',
-              bounds.hidden && 'pointer-events-none invisible'
-            )}
-          >
-            {children}
-          </Toolbar>
-        </KeyboardToolbarMenuSideContext.Provider>
-      </KeyboardToolbarControllerContext.Provider>
+      <KeyboardToolbarMenuSideContext.Provider value={bounds.menuSide}>
+        <Toolbar
+          ref={barRef}
+          aria-hidden={bounds.hidden || undefined}
+          aria-label="Formatting toolbar"
+          data-editor-keep-selection-visible=""
+          data-hidden={bounds.hidden ? 'true' : undefined}
+          data-slot="keyboard-toolbar"
+          inert={bounds.hidden || undefined}
+          onOverlayOpenChange={setOwnedOverlayOpen}
+          onPointerDownCapture={handleBarPressStart}
+          onTouchStartCapture={handleBarPressStart}
+          style={toolbarStyle}
+          className={cn(
+            'fixed right-[max(var(--keyboard-toolbar-right,0.5rem),env(safe-area-inset-right))] left-[max(var(--keyboard-toolbar-left,0.5rem),env(safe-area-inset-left))] z-50 mx-auto no-scrollbar w-fit touch-pan-x overflow-x-auto overscroll-none rounded-xl border border-border bg-popover px-1.5 whitespace-nowrap shadow-md [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden',
+            bounds.dockedTop
+              ? 'top-[max(var(--keyboard-toolbar-top,0px),env(safe-area-inset-top))]'
+              : keyboardOpen || !bounds.dockedBottom
+                ? '-translate-y-full'
+                : '-translate-y-[calc(100%+env(safe-area-inset-bottom))]',
+            bounds.shortViewport ? 'min-h-10 py-0.5' : 'min-h-11 py-1',
+            bounds.hidden && 'pointer-events-none invisible'
+          )}
+        >
+          {children}
+        </Toolbar>
+      </KeyboardToolbarMenuSideContext.Provider>
     </KeyboardToolbarContext.Provider>,
     portalRoot
   );

@@ -57,7 +57,6 @@ import {
 } from '@/registry/components/editor/toolbar';
 import {
   useIsKeyboardToolbar,
-  useKeyboardToolbarController,
   useKeyboardToolbarMenuSide,
 } from '@/registry/components/editor/toolbar-overlay';
 import {
@@ -456,7 +455,6 @@ export function TurnIntoToolbarButton({
 }) {
   const editor = useEditor();
   const isKeyboardToolbar = useIsKeyboardToolbar();
-  const keyboardToolbar = useKeyboardToolbarController();
   const keyboardMenuSide = useKeyboardToolbarMenuSide();
   const showShortcuts = !isKeyboardToolbar;
   const readOnly = useEditorReadOnly();
@@ -686,9 +684,7 @@ export function TurnIntoToolbarButton({
             editor.update({ history: 'skip' }).selection.set(start);
           }
 
-          if (keyboardToolbar?.mode !== 'block-preview') {
-            editor.api.dom.focus({ preventScroll: true });
-          }
+          editor.api.dom.focus({ preventScroll: true });
         }
         setOpen(next);
       }}
@@ -743,9 +739,7 @@ export function TurnIntoToolbarButton({
         data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
-          if (keyboardToolbar?.mode !== 'block-preview') {
-            editor.api.dom.focus();
-          }
+          editor.api.dom.focus();
         }}
         align="start"
       >
