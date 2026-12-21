@@ -296,6 +296,7 @@
     "platejs-board-shape-wrapper",
     "platejs-board-stroke-path",
     "platejs-board-window-router",
+    "platejs-browser-handle-preserve-length",
     "platejs-browser-html-parser",
     "platejs-caret-slot",
     "platejs-chunked-sync",
