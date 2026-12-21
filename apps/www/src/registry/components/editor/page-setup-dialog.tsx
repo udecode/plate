@@ -436,7 +436,10 @@ export function PageSetupDialogContent({
               }
             }}
           >
-            <SelectTrigger aria-label="Watermark layout" className="w-full">
+            <SelectTrigger
+              aria-label="Watermark layout"
+              className="w-full data-[size=default]:h-8"
+            >
               <SelectValue>
                 {WATERMARK_LAYOUT_LABELS[form.watermark.layout]}
               </SelectValue>
@@ -480,7 +483,10 @@ export function PageSetupDialogContent({
               }
             }}
           >
-            <SelectTrigger aria-label="Line number restart" className="w-full">
+            <SelectTrigger
+              aria-label="Line number restart"
+              className="w-full data-[size=default]:h-8"
+            >
               <SelectValue>
                 {LINE_NUMBER_RESTART_LABELS[form.lineNumbers.restart]}
               </SelectValue>
@@ -501,7 +507,10 @@ export function PageSetupDialogContent({
               if (step) setLineNumbers({ step });
             }}
           >
-            <SelectTrigger aria-label="Line number interval" className="w-full">
+            <SelectTrigger
+              aria-label="Line number interval"
+              className="w-full data-[size=default]:h-8"
+            >
               <SelectValue>{lineStepLabel(form.lineNumbers.step)}</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -594,7 +603,10 @@ export function PageSetupDialogContent({
                     }
                   }}
                 >
-                  <SelectTrigger className="w-full" id="page-setup-paper-size">
+                  <SelectTrigger
+                    className="w-full data-[size=default]:h-8"
+                    id="page-setup-paper-size"
+                  >
                     <SelectValue>{PAPER_SIZE_LABELS[form.preset]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -775,7 +787,7 @@ export function PageSetupDialogContent({
                 }}
               >
                 <SelectTrigger
-                  className="w-full"
+                  className="w-full data-[size=default]:h-8"
                   id="page-setup-pageless-width"
                 >
                   <SelectValue>

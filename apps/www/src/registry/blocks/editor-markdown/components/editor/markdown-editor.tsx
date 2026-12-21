@@ -498,17 +498,12 @@ export function MarkdownEditor({
         )}
         data-slot="markdown-editor"
       >
-        <EditorRoot editor={editor} readOnly={readOnly}>
+        <EditorRoot editor={editor} readOnly={readOnly || isSource}>
           <div
             className="flex shrink-0 items-center justify-between gap-2 border-b bg-transparent px-2 py-1.5 print:hidden"
             data-editor-keep-selection-visible=""
           >
-            <FixedToolbar
-              className={cn(
-                'w-auto min-w-0 flex-1 shrink justify-start gap-0.5 rounded-none border-b-0 bg-transparent p-0 [&_[data-slot=fixed-toolbar-overflow]]:ms-0',
-                isSource && 'pointer-events-none opacity-40'
-              )}
-            >
+            <FixedToolbar className="w-auto min-w-0 flex-1 shrink justify-start gap-0.5 rounded-none border-b-0 bg-transparent p-0 [&_[data-slot=fixed-toolbar-overflow]]:ms-0">
               <ToolbarGroup>
                 <UndoToolbarButton />
                 <RedoToolbarButton />
@@ -524,9 +519,9 @@ export function MarkdownEditor({
               </ToolbarGroup>
               <ToolbarGroup>
                 <LinkToolbarButton />
-                <MarkdownTableToolbarButton disabled={isSource} />
-                <MarkdownImageToolbarButton disabled={isSource} />
-                <MarkdownHorizontalRuleButton disabled={isSource} />
+                <MarkdownTableToolbarButton />
+                <MarkdownImageToolbarButton />
+                <MarkdownHorizontalRuleButton />
               </ToolbarGroup>
             </FixedToolbar>
             <div className="flex shrink-0 items-center gap-1">

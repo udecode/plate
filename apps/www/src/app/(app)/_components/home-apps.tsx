@@ -427,7 +427,7 @@ export function HomeDocsPresenceStack({ label }: { label: string }) {
       className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
       data-slot="home-presence-stack"
     >
-      <span className="flex -space-x-1">
+      <span className="flex -space-x-0.5">
         <span
           className="flex size-5 items-center justify-center rounded-full text-xs font-semibold text-white ring-2 ring-card"
           style={{ backgroundColor: HOME_MAYA_COLOR }}

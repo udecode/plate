@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-starter-toolbar-and-page-setup-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-starter-toolbar-and-page-setup-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Align PageSetupDialog select heights and dim Markdown Source toolbar uniformly",
+  "targets": [
+    {
+      "name": "editor-markdown",
+      "files": [
+        "apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx",
+        "apps/www/src/registry/blocks/editor-markdown/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "history-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/history-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-setup-dialog",
+      "files": [
+        "apps/www/src/registry/components/editor/page-setup-dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-editor-markdown-align-pagesetupdialog-select-heights-842f6771",
+      "kind": "fix",
+      "summary": "Align PageSetupDialog select heights and dim Markdown Source toolbar uniformly",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "editor-markdown",
+        "history-toolbar-button",
+        "page-setup-dialog"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-starter-toolbar-and-page-setup-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
