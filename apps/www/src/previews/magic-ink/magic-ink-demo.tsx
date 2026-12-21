@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import {
   BoldIcon,
+  CheckIcon,
   EraserIcon,
   HeartIcon,
   ItalicIcon,
@@ -98,6 +99,7 @@ const toneVar = (c: string) => ({ '--tone': c }) as React.CSSProperties;
 
 function AudioRow(p: {
   dense?: boolean;
+  idleProgress?: number;
   name?: string;
   slot: string;
   suffix?: string;
@@ -105,8 +107,9 @@ function AudioRow(p: {
   track: M.AudioTrackSpec;
 }) {
   const { activeId, progress, toggleAudio } = React.useContext(StudioCtx);
-  const { dense, slot, suffix = '', track } = p;
+  const { dense, idleProgress = 0, slot, suffix = '', track } = p;
   const playing = activeId === track.id;
+  const shownProgress = playing ? progress : idleProgress;
   const Icon = playing ? PauseIcon : PlayIcon;
   return (
     <div
@@ -116,12 +119,12 @@ function AudioRow(p: {
       <button
         aria-label={`${playing ? 'Pause' : 'Play'} ${p.name ?? track.title}`}
         className={cn(
-          'relative z-10 grid shrink-0 place-items-center rounded-full text-white shadow-2xs transition-colors',
+          'relative z-[55] grid shrink-0 cursor-pointer place-items-center rounded-full text-white shadow-2xs transition-[color,background-color,transform] duration-150 active:scale-[0.97]',
           dense
-            ? 'size-7 bg-[var(--tone)] hover:brightness-95'
+            ? 'extend-touch-target size-7 bg-[var(--tone)] hover:brightness-95'
             : `size-8 ${DARK_PILL} hover:bg-zinc-800`
         )}
-        data-ink-ui=""
+        data-ink-passthrough=""
         data-slot={slot}
         type="button"
         onClick={() => toggleAudio(track.id, track.durationSec, track.freqHz)}
@@ -150,20 +153,22 @@ function AudioRow(p: {
         <div
           aria-hidden="true"
           className={cn(
-            'flex items-end',
-            dense ? 'mt-1 h-3.5 gap-[2px]' : 'mt-1.5 h-5 gap-[3px]'
+            'flex items-center justify-between',
+            dense ? 'mt-1 h-4 gap-[2px]' : 'mt-1.5 h-6 gap-[2px]'
           )}
         >
           {track.bars.map((h, i) => (
             <span
               className={cn(
-                'flex-1 rounded-full transition-colors',
-                playing && i / track.bars.length <= progress
+                'shrink-0 rounded-full transition-colors',
+                dense ? 'w-[2px]' : 'w-[2.5px] sm:w-[3px]',
+                !dense && i % 2 === 1 && 'hidden sm:block',
+                shownProgress > 0 && i / track.bars.length <= shownProgress
                   ? 'bg-[var(--tone)]'
-                  : 'bg-stone-300/90 dark:bg-zinc-700'
+                  : 'bg-stone-400/70 dark:bg-zinc-600'
               )}
               key={i}
-              style={{ height: `${Math.max(22, h)}%` }}
+              style={{ height: `${Math.max(18, h)}%` }}
             />
           ))}
         </div>
@@ -194,13 +199,17 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
       {...props}
       attributes={{ ...props.attributes, contentEditable: false }}
       className={
-        kind === 'story-slot' ? 'my-3' : kind === 'audio-rack' ? 'mt-4' : 'mb-3'
+        kind === 'story-slot'
+          ? 'mt-4 mb-3 sm:mt-5 sm:mb-4'
+          : kind === 'audio-rack'
+            ? 'mt-3 sm:mt-4'
+            : 'mb-2.5 sm:mb-3.5'
       }
     >
       {kind === 'pet' && (
         <div
           className={cn(
-            'flex items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--tone)_45%,var(--border))] bg-[color-mix(in_oklab,var(--tone)_14%,var(--background))] px-3.5 py-2.5 shadow-xs transition-colors duration-300 select-none',
+            'flex items-center justify-between gap-2.5 rounded-2xl border border-[color-mix(in_oklab,var(--tone)_45%,var(--border))] bg-[color-mix(in_oklab,var(--tone)_14%,var(--background))] px-3 py-2.5 shadow-xs transition-colors duration-300 select-none sm:gap-3 sm:px-4 sm:py-3',
             hi && 'ring-2 ring-violet-500/60 ring-offset-2'
           )}
           data-ink-box=""
@@ -208,11 +217,11 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
           data-slot="magic-pet-card"
           style={toneVar(shellHex)}
         >
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="grid size-11 shrink-0 place-items-center rounded-xl border border-white/15 bg-[color-mix(in_oklab,var(--tone)_25%,#09090b)] text-[color-mix(in_oklab,var(--tone)_55%,white)] shadow-inner">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/15 bg-[color-mix(in_oklab,var(--tone)_25%,#09090b)] text-[color-mix(in_oklab,var(--tone)_55%,white)] shadow-inner sm:size-11">
               <svg
                 aria-hidden="true"
-                className="size-7"
+                className="size-6 sm:size-7"
                 fill="currentColor"
                 viewBox="0 0 24 24"
               >
@@ -229,74 +238,93 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
                   Pocket Pet
                 </span>
                 <span
-                  className="inline-flex h-5 items-center rounded-full border border-[color-mix(in_oklab,var(--tone)_45%,var(--border))] bg-[color-mix(in_oklab,var(--tone)_20%,var(--background))] px-2 text-xs font-medium text-[color-mix(in_oklab,var(--tone)_75%,var(--foreground))]"
+                  className="inline-flex h-5 items-center rounded-full border border-[color-mix(in_oklab,var(--tone)_45%,var(--border))] bg-[color-mix(in_oklab,var(--tone)_20%,var(--background))] px-1.5 text-xs font-medium text-[color-mix(in_oklab,var(--tone)_75%,var(--foreground))] sm:px-2"
                   data-slot="magic-pet-shell-badge"
                 >
                   {shellName} shell
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                Draw violet Magic ink over this shell to recolor it
-              </p>
+              <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex shrink-0 items-center gap-1"
+                >
+                  {SWATCHES.map((c) => (
+                    <span
+                      className={cn(
+                        'size-2 rounded-full',
+                        shellColor === c
+                          ? 'ring-1 ring-zinc-900/70 ring-offset-1 dark:ring-white/80'
+                          : 'opacity-65'
+                      )}
+                      key={c}
+                      style={{ backgroundColor: SHELL_META[c][1] }}
+                    />
+                  ))}
+                </span>
+                <span className="truncate">Draw Magic ink to recolor</span>
+              </div>
             </div>
           </div>
           <button
-            className="relative z-10 inline-flex h-7 shrink-0 items-center gap-1 rounded-full border bg-background/85 px-2.5 text-xs font-medium text-[color-mix(in_oklab,var(--tone)_75%,var(--foreground))] shadow-2xs transition-colors hover:bg-background"
-            data-ink-ui=""
+            aria-label={`Feed Pocket Pet (${fedCount})`}
+            className="relative z-[55] inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-background/90 px-2.5 text-xs font-medium text-[color-mix(in_oklab,var(--tone)_75%,var(--foreground))] shadow-2xs transition-[background-color,transform] duration-150 hover:bg-background active:scale-[0.97] sm:px-3"
+            data-ink-passthrough=""
+            data-pet-mood={mood}
             data-slot="magic-pet-feed"
             type="button"
             onClick={() => M.feedMagicPet(editor)}
           >
-            <HeartIcon className="size-3 fill-current" />
+            <HeartIcon className="size-3.5 fill-current" />
             <span className="tabular-nums">{fedCount}</span>
           </button>
         </div>
       )}
       {kind === 'voice' && (
         <div
-          className="flex flex-col gap-2 rounded-2xl border border-stone-200/90 bg-white/90 px-3.5 py-2.5 shadow-xs select-none dark:border-zinc-800 dark:bg-zinc-900/90"
+          className="flex flex-col gap-2 rounded-2xl border border-stone-200/90 bg-white/92 px-3.5 py-2.5 shadow-xs select-none sm:gap-2.5 sm:px-4 sm:py-3 dark:border-zinc-800 dark:bg-zinc-900/90"
           data-ink-box=""
           data-slot="magic-voice-card"
         >
           <AudioRow
+            idleProgress={0.28}
             name="voice memo"
             slot="magic-voice-play"
-            suffix=".21"
             title={
               <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
-                <MicIcon className="size-3 shrink-0 text-violet-600 dark:text-violet-400" />
+                <MicIcon className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
                 <span className="truncate">{M.VOICE_MEMO.title}</span>
               </span>
             }
             track={M.VOICE_MEMO}
           />
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="line-clamp-2 text-xs leading-relaxed text-pretty text-muted-foreground">
             {M.VOICE_MEMO.transcript}
           </p>
         </div>
       )}
       {kind === 'story-slot' && (
         <div
-          className="flex min-h-[126px] flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-violet-300/80 bg-violet-50/35 px-4 py-6 text-center select-none dark:border-violet-700/60 dark:bg-violet-950/15"
+          className="relative flex min-h-[128px] flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-violet-300/80 bg-violet-50/35 px-4 pt-8 pb-5 text-center select-none sm:min-h-[164px] sm:gap-2 sm:px-5 sm:pt-10 sm:pb-6 dark:border-violet-700/60 dark:bg-violet-950/15"
           data-ink-box=""
           data-slot="magic-story-slot"
         >
           <span
-            className="text-2xl font-medium text-violet-700 dark:text-violet-300"
+            className="text-2xl leading-tight font-medium text-violet-700 dark:text-violet-300"
             style={{ fontFamily: M.HANDWRITING_FONT }}
           >
             {label}
           </span>
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <PlateAiIcon className="size-3.5 text-violet-600 dark:text-violet-400" />
+          <p className="max-w-[30ch] text-xs leading-relaxed text-balance text-muted-foreground sm:max-w-none">
+            <PlateAiIcon className="me-1.5 inline-block size-3.5 -translate-y-px align-middle text-violet-600 dark:text-violet-400" />
             Press Play to turn the voice memo into an editable Plate story
-          </span>
+          </p>
         </div>
       )}
       {kind === 'audio-rack' && (
         <div
           className={cn(
-            'rounded-2xl border px-3.5 py-3 transition-colors duration-300 select-none',
+            'rounded-2xl border px-3.5 py-3 transition-colors duration-300 select-none sm:px-4 sm:py-3.5',
             state === 'sketched'
               ? 'border-dashed border-stone-300/90 bg-stone-50/70 dark:border-zinc-700 dark:bg-zinc-900/40'
               : 'border-stone-200/90 bg-white/85 shadow-xs dark:border-zinc-800 dark:bg-zinc-900/80',
@@ -306,12 +334,12 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
           data-ink-box=""
           data-slot="magic-audio-rack"
         >
-          <div className="mb-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <div className="mb-2 flex flex-col gap-0.5 text-xs text-muted-foreground sm:mb-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-2">
             <span
               className={cn(
-                'inline-flex items-center gap-1.5 font-medium',
+                'inline-flex items-center gap-1.5 font-medium whitespace-nowrap',
                 state === 'sketched' &&
-                  'text-base text-stone-700 dark:text-zinc-300'
+                  'text-base leading-snug text-stone-700 dark:text-zinc-300'
               )}
               style={
                 state === 'sketched'
@@ -326,20 +354,46 @@ function MagicBlockElement(props: EditorElementProps<typeof MagicBlockPlugin>) {
             </span>
             <span>
               {state === 'sketched'
-                ? 'Draw Magic ink across pills & press Play'
+                ? 'Ink across pills, then Play'
                 : '3 playable tracks'}
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-2.5">
             {M.AUDIO_TRACKS.map((t) =>
               state === 'sketched' ? (
                 <div
-                  className="flex h-11 items-center justify-center rounded-full border-2 border-dashed border-stone-400/75 bg-white/55 px-3 text-base text-stone-600 dark:border-zinc-600 dark:bg-zinc-800/35 dark:text-zinc-300"
+                  className="flex h-10 items-center justify-between gap-1.5 rounded-full border-2 border-dashed border-stone-400/70 bg-white/65 px-2.5 text-stone-600 sm:h-12 dark:border-zinc-600 dark:bg-zinc-800/35 dark:text-zinc-300"
                   data-slot="magic-audio-sketch-pill"
                   key={t.id}
-                  style={{ fontFamily: M.HANDWRITING_FONT }}
                 >
-                  <span className="truncate">{t.title}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="grid size-5 shrink-0 place-items-center rounded-full border border-dashed border-stone-400/80 text-stone-400 dark:border-zinc-500 dark:text-zinc-500"
+                    >
+                      <PlayIcon className="ms-0.5 size-2 fill-current" />
+                    </span>
+                    <span
+                      className="truncate py-0.5 text-[15px] leading-snug"
+                      style={{ fontFamily: M.HANDWRITING_FONT }}
+                    >
+                      {t.title}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="flex shrink-0 items-end gap-[2px] opacity-55"
+                  >
+                    {t.bars.slice(0, 4).map((h, i) => (
+                      <span
+                        className="w-[2px] rounded-full bg-stone-400 dark:bg-zinc-500"
+                        key={i}
+                        style={{
+                          height: `${Math.max(4, Math.round(h * 0.15))}px`,
+                        }}
+                      />
+                    ))}
+                  </span>
                 </div>
               ) : (
                 <div
@@ -427,12 +481,13 @@ function useAmbientAudio() {
 
 function ActionChip(p: {
   action: M.MagicAction;
+  bare?: boolean;
   onClear: () => void;
   onReplace: (key: string, val: string) => void;
   onRun: () => void;
   onShell: (c: M.PetShellColor) => void;
 }) {
-  const { action } = p;
+  const { action, bare } = p;
   const isRw = action.kind === 'rewrite-word';
   const isShell = action.kind === 'recolor-shell';
   const slot = isRw
@@ -447,7 +502,12 @@ function ActionChip(p: {
       : `Clear ${action.label}`;
   return (
     <div
-      className="inline-flex items-center gap-1.5 rounded-full border border-violet-300/80 bg-violet-50/90 py-0.5 ps-2.5 pe-1 text-xs font-medium text-violet-900 dark:border-violet-700/70 dark:bg-violet-950/60 dark:text-violet-200"
+      className={cn(
+        'inline-flex items-center gap-1.5 text-xs font-medium',
+        bare
+          ? 'text-foreground'
+          : 'rounded-full border border-input bg-muted/45 py-0.5 ps-2.5 pe-1 text-foreground'
+      )}
       data-magic-kind={!isRw && !isShell ? action.kind : undefined}
       data-rewrite-word={isRw ? action.key : undefined}
       data-slot={slot}
@@ -505,7 +565,7 @@ function ActionChip(p: {
       )}
       <button
         aria-label={clearLabel}
-        className="extend-touch-target grid size-5 place-items-center rounded-full text-violet-700 hover:bg-violet-200/70 dark:text-violet-300"
+        className="extend-touch-target grid size-5 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         type="button"
         onClick={p.onClear}
       >
@@ -525,7 +585,9 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
   >({});
   const [shellChoice, setShellChoice] = React.useState<M.PetShellColor>();
   const [statusPill, setStatusPill] = React.useState<string | null>(null);
+  const [hintDismissed, setHintDismissed] = React.useState(false);
   const [running, setRunning] = React.useState(false);
+  const [hasRun, setHasRun] = React.useState(false);
   const [highlighted, setHighlighted] = React.useState<ReadonlySet<string>>(
     new Set()
   );
@@ -557,18 +619,20 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
     };
   }, [editor]);
 
-  const { actions, normalActive, storyLive } = useEditorSelector(
+  const { actions, audioSketched, normalActive, storyLive } = useEditorSelector(
     editor,
     (ed) => ({
       actions: M.classifyMagicMarks(ed, {
         replacements,
         shellColor: shellChoice,
       }),
+      audioSketched: M.readAudioRackState(ed) === 'sketched',
       normalActive: !ed.read.marks()?.bold && !ed.read.marks()?.italic,
       storyLive: !M.hasStorySlot(ed),
     }),
     {
       equalityFn: (a, b) =>
+        a.audioSketched === b.audioSketched &&
         a.normalActive === b.normalActive &&
         a.storyLive === b.storyLive &&
         a.actions.map((x) => x.label + x.markIds.join(',')).join('|') ===
@@ -603,6 +667,7 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
         const out = M.executeMagicActions(editor, snap);
         setStatusPill(out.summary);
         setRunning(false);
+        setHasRun(true);
         setReplacements({});
         setShellChoice(undefined);
         setHighlighted(new Set(out.highlightedBlockIds));
@@ -708,7 +773,7 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
             <EditorContainer className="bg-transparent">
               <Editor
                 aria-label="Scribble Studio document"
-                className="mx-auto max-w-2xl px-4 pt-5 pb-36 text-[16px] leading-[1.75] outline-none sm:px-8 [&_.editor-paragraph]:mb-3 [&_h3]:mt-2 [&_h3]:mb-2 [&_h3]:text-xl [&_h3]:font-semibold [&_h3]:tracking-tight"
+                className="mx-auto max-w-2xl px-4 pt-3.5 pb-36 text-[16px] leading-[1.75] outline-none sm:px-8 sm:pt-6 sm:pb-40 [&_.editor-paragraph]:mb-3 [&_h3]:mt-2 [&_h3]:mb-2 [&_h3]:text-xl [&_h3]:font-semibold [&_h3]:tracking-tight"
                 variant="none"
               />
             </EditorContainer>
@@ -721,27 +786,41 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
             {statusPill && (
               <div
                 aria-live="polite"
-                className="pointer-events-none flex max-w-full items-center gap-2 rounded-full border border-violet-400/35 bg-zinc-950/92 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md"
+                className="pointer-events-auto flex h-8 max-w-[min(348px,calc(100vw-24px))] items-center gap-1.5 rounded-full border border-input bg-background/95 ps-3 pe-1.5 text-xs font-medium text-foreground shadow-xs backdrop-blur-md"
                 data-slot="magic-status-pill"
               >
-                <span
+                <PlateAiIcon
                   className={cn(
-                    'size-2 shrink-0 rounded-full bg-violet-400',
-                    running && 'animate-ping'
+                    'size-3 shrink-0 text-violet-600 dark:text-violet-400',
+                    running && 'animate-pulse'
                   )}
                 />
                 <span className="truncate">{statusPill}</span>
+                <button
+                  aria-label="Dismiss status"
+                  className="extend-touch-target grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  type="button"
+                  onClick={() => setStatusPill(null)}
+                >
+                  <XIcon className="size-3" />
+                </button>
               </div>
             )}
 
             {actions.length > 0 && (
               <div
-                className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-violet-300/80 bg-white/95 px-2.5 py-1.5 shadow-md backdrop-blur-md dark:border-violet-700/70 dark:bg-zinc-900/95"
+                className={cn(
+                  'pointer-events-auto flex max-w-[min(348px,calc(100vw-24px))] flex-wrap items-center justify-center gap-1.5 border border-input bg-background/95 shadow-xs backdrop-blur-md',
+                  actions.length === 1
+                    ? 'h-8 rounded-full ps-3 pe-1.5'
+                    : 'rounded-2xl px-2.5 py-1.5'
+                )}
                 data-slot="magic-pending-bar"
               >
                 {actions.map((action) => (
                   <ActionChip
                     action={action}
+                    bare={actions.length === 1}
                     key={
                       action.kind === 'rewrite-word'
                         ? `rw:${action.key}`
@@ -761,6 +840,31 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
                 ))}
               </div>
             )}
+
+            {actions.length === 0 &&
+              storyLive &&
+              !statusPill &&
+              !hintDismissed && (
+                <div
+                  className="pointer-events-auto flex h-8 max-w-[min(348px,calc(100vw-24px))] items-center gap-1.5 rounded-full border border-input bg-background/95 ps-3 pe-1.5 text-xs font-medium text-muted-foreground shadow-xs backdrop-blur-md"
+                  data-slot="magic-next-hint"
+                >
+                  <PlateAiIcon className="size-3 shrink-0 text-violet-600 dark:text-violet-400" />
+                  <span className="truncate">
+                    {audioSketched
+                      ? 'Try: cross out a word, or ink the pills'
+                      : 'Try: ink Pocket Pet, or cross out a word'}
+                  </span>
+                  <button
+                    aria-label="Dismiss tip"
+                    className="extend-touch-target grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    type="button"
+                    onClick={() => setHintDismissed(true)}
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </div>
+              )}
 
             <div
               aria-label="Magic Ink tools"
@@ -807,23 +911,37 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
               <button
                 aria-label="Run Magic Ink"
                 className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold disabled:opacity-40',
+                  'inline-flex h-8 min-w-[82px] items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors',
                   runnableCount > 0
-                    ? 'bg-violet-600 text-white shadow-sm hover:bg-violet-700'
-                    : 'bg-muted text-muted-foreground'
+                    ? 'cursor-pointer bg-violet-600 text-white shadow-sm hover:bg-violet-700'
+                    : 'cursor-default bg-muted text-muted-foreground',
+                  running && 'opacity-65'
                 )}
                 data-slot="magic-play-button"
                 disabled={running || runnableCount === 0}
                 type="button"
                 onClick={runMagic}
               >
-                <PlayIcon className="size-3 fill-current" />
+                <PlayIcon className="size-3 shrink-0 fill-current" />
                 <span>Play</span>
-                {runnableCount > 0 && (
-                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white/25 px-1 text-xs tabular-nums">
-                    {runnableCount}
-                  </span>
-                )}
+                <span
+                  className={cn(
+                    'inline-flex size-4 shrink-0 items-center justify-center rounded-full text-xs tabular-nums',
+                    runnableCount > 0
+                      ? 'bg-white/25 text-white'
+                      : hasRun
+                        ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-foreground/10 text-muted-foreground'
+                  )}
+                >
+                  {runnableCount > 0 ? (
+                    runnableCount
+                  ) : hasRun ? (
+                    <CheckIcon className="size-2.5 stroke-[2.5]" />
+                  ) : (
+                    0
+                  )}
+                </span>
               </button>
             </div>
           </div>

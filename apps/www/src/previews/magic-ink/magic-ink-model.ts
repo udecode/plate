@@ -35,21 +35,23 @@ export const MAGIC_INK_BRUSH: InkBrush = {
   size: 3.2,
 };
 
-const wave = (seed: number, len: number) =>
-  Array.from(
-    { length: len },
-    (_, i) => 28 + Math.round(54 * Math.abs(Math.sin(seed + i * 1.15)))
-  );
+const voiceWave = (seed: number, len: number) =>
+  Array.from({ length: len }, (_, i) => {
+    const t = i / Math.max(1, len - 1);
+    const phrase = 0.45 + 0.55 * Math.abs(Math.sin(t * Math.PI * 3.2 + seed));
+    const detail = 0.3 + 0.7 * Math.abs(Math.sin(seed * 2.1 + i * 1.73));
+    return Math.round(16 + 84 * phrase * detail);
+  });
 
 export const VOICE_MEMO = {
-  bars: wave(0.6, 24),
+  bars: voiceWave(0.6, 54),
   color: '#7c3aed',
-  durationSec: 21.21,
+  durationSec: 21,
   freqHz: 246.94,
   id: 'voice-memo',
-  title: 'Voice memo · 0:21',
+  title: 'Voice memo',
   transcript:
-    'Short story draft: Marcus finds a silver compass in the rain at the harbor lighthouse…',
+    'Short story draft: Marcus finds a silver compass in the rain at the harbor lighthouse.',
 };
 
 export const AUDIO_TRACKS = (
@@ -59,7 +61,7 @@ export const AUDIO_TRACKS = (
     ['track-piano', 'Soft piano', 31, 329.63, '#e11d48', 3.6],
   ] as const
 ).map(([id, title, durationSec, freqHz, color, seed]) => ({
-  bars: wave(seed, 16),
+  bars: voiceWave(seed, 24),
   color,
   durationSec,
   freqHz,
@@ -430,15 +432,15 @@ export const feedMagicPet = (editor: Editor) => {
 
 const ARROW_STROKES = [
   [
-    [0.18, -0.14, 0.58],
-    [0.205, 0.02, 0.65],
-    [0.223, 0.21, 0.67],
-    [0.23, 0.42, 0.58],
+    [0.33, -0.04, 0.58],
+    [0.345, 0.06, 0.65],
+    [0.358, 0.16, 0.67],
+    [0.365, 0.25, 0.58],
   ],
   [
-    [0.195, 0.34, 0.52],
-    [0.232, 0.43, 0.65],
-    [0.268, 0.33, 0.5],
+    [0.33, 0.18, 0.52],
+    [0.365, 0.26, 0.65],
+    [0.4, 0.18, 0.5],
   ],
 ] as const;
 
