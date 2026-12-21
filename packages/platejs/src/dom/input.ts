@@ -386,9 +386,9 @@ export function attachInputController(
         sync(undefined, true)
       )
     : null;
-  let pointerFocus = false;
+  let pointerFocus: 'none' | 'ready' | 'touch-down' = 'none';
   const isPressed = () =>
-    pointerFocus ||
+    pointerFocus === 'ready' ||
     !!(claims?.isPointerPressed() || transfer?.isPointerPressed());
   const importSelection = () => {
     if (writingSelection) return;
@@ -1237,7 +1237,7 @@ export function attachInputController(
     nativeInsert = null;
     nativeDelete = undefined;
     dragSource = undefined;
-    pointerFocus = false;
+    pointerFocus = 'none';
   };
   let pendingComposition: TextSelection | null = null;
   let terminalText: string | null = null;
@@ -2077,7 +2077,7 @@ export function attachInputController(
       }
     },
     click: (ev) => {
-      pointerFocus = false;
+      pointerFocus = 'none';
       if (isForeign(ev.target)) return;
       // Model-driven edits can arrive before selectionchange publishes this click.
       if (
@@ -2148,9 +2148,12 @@ export function attachInputController(
         pendingDelete();
       }
     },
+    blur: () => {
+      pointerFocus = 'none';
+    },
     focus: () => {
       const pressed = isPressed();
-      pointerFocus = false;
+      pointerFocus = 'none';
       if (pressed) return;
       const shown = readSelection();
       if (shown && !isCollapsedSelection(shown)) importSelection();
@@ -2240,11 +2243,17 @@ export function attachInputController(
       const win = doc.defaultView ?? doc;
       const onWinPointer = (ev: Event) => {
         const hit = ev.target instanceof Node && inEditable(ev.target);
+        const touch = (ev as PointerEvent).pointerType === 'touch';
         if (ev.type === 'pointerdown') {
-          pointerFocus = hit;
+          pointerFocus = hit ? (touch ? 'touch-down' : 'ready') : 'none';
           return;
         }
-        pointerFocus &&= (ev as PointerEvent).pointerType === 'touch';
+        if (ev.type === 'pointercancel') {
+          pointerFocus = 'none';
+          return;
+        }
+        pointerFocus =
+          touch && hit && pointerFocus === 'touch-down' ? 'ready' : 'none';
         if (
           hit &&
           ev.isTrusted &&
@@ -2260,13 +2269,14 @@ export function attachInputController(
         ),
         [win, 'pointerdown', onWinPointer, true],
         [win, 'pointerup', onWinPointer, true],
+        [win, 'pointercancel', onWinPointer, true],
         [doc, 'selectionchange', importSelection],
         [
           doc,
           'keydown',
 
           (ev) => {
-            pointerFocus = false;
+            pointerFocus = 'none';
             if (
               readOnly &&
               (ev.target === doc || isDocRoot(ev.target)) &&
