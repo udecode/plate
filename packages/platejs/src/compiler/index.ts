@@ -1187,12 +1187,27 @@ function buildContractFromPlugins(
     };
     const store = extendFns.length ? createStateStore(mergedState) : undefined;
     for (const fn of extendFns) {
+      const nodeType = entry.elementType ?? entry.key;
+      const rawMarkKey = isRecord(mergedSchema.mark)
+        ? mergedSchema.mark.key
+        : undefined;
+      const schemaKey =
+        typeof rawMarkKey === 'string' && rawMarkKey.length > 0
+          ? rawMarkKey
+          : entry.key;
       const extResult = fn({
         editor: compilerEditorStub,
-        state: store,
-        store,
         options: entry.options,
         plugin: entry.handle,
+        schema: {
+          element: kit.schema.element(nodeType) ?? {},
+          key: schemaKey,
+          mark: {},
+          property: {},
+          type: nodeType,
+        },
+        state: store,
+        store,
       });
       if (isRecord(extResult) && isRecord(extResult.schema)) {
         Object.assign(mergedSchema, extResult.schema);
