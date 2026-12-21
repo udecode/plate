@@ -128,9 +128,26 @@ function ensureChunkTables(
   storage.sql.exec(
     `CREATE TABLE IF NOT EXISTS "${tableName}" (storage_key TEXT PRIMARY KEY COLLATE BINARY, data BLOB NOT NULL, is_chunked INTEGER NOT NULL DEFAULT 0)`
   );
+  const cols = storage.sql.exec(`PRAGMA table_info("${tableName}")`).toArray();
+  if (!cols.some((col) => col.name === 'is_chunked')) {
+    storage.sql.exec(
+      `ALTER TABLE "${tableName}" ADD COLUMN is_chunked INTEGER NOT NULL DEFAULT 0`
+    );
+  }
   storage.sql.exec(
     `CREATE TABLE IF NOT EXISTS "${partsTableName}" (storage_key TEXT NOT NULL COLLATE BINARY, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (storage_key, part))`
   );
+  const partCols = storage.sql
+    .exec(`PRAGMA table_info("${partsTableName}")`)
+    .toArray();
+  if (
+    !partCols.some((col) => col.name === 'part') &&
+    partCols.some((col) => col.name === 'part_idx')
+  ) {
+    storage.sql.exec(
+      `ALTER TABLE "${partsTableName}" RENAME COLUMN part_idx TO part`
+    );
+  }
 }
 
 function readChunkedBlobSync(
