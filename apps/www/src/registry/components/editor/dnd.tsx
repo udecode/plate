@@ -1447,7 +1447,6 @@ const resolveChildDraggableAtPoint = (
 
   if (
     hasDraggableBlockChildren(editor, element) &&
-    !isBlockDraggable(editor, element, path) &&
     clientX >= hit.rect.left &&
     clientX <= hit.rect.right
   ) {
@@ -1546,8 +1545,7 @@ const resolveDraggableAtPoint = (
         if (
           nearestEntry &&
           ElementApi.isElement(nearestEntry[0]) &&
-          hasDraggableBlockChildren(editor, nearestEntry[0]) &&
-          !isBlockDraggable(editor, nearestEntry[0], nearestEntry[1])
+          hasDraggableBlockChildren(editor, nearestEntry[0])
         ) {
           const childMatch = resolveChildDraggableAtPoint(
             editor,

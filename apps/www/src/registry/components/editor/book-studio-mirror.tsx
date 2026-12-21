@@ -621,7 +621,92 @@ export type RenderFace = (
   interactive?: boolean
 ) => React.ReactNode;
 
-export function MirrorSelectionHighlight({
+export type MirrorSelectionRect = {
+  height: number;
+  left: number;
+  top: number;
+  width: number;
+};
+
+const mergeSelectionRects = (
+  rects: readonly MirrorSelectionRect[]
+): MirrorSelectionRect[] => {
+  if (rects.length <= 1) return [...rects];
+
+  const sorted = [...rects].toSorted(
+    (a, b) => a.top - b.top || a.left - b.left || b.width - a.width
+  );
+  const lines: MirrorSelectionRect[][] = [];
+
+  for (const rect of sorted) {
+    const rectBottom = rect.top + rect.height;
+    let placed = false;
+
+    for (const line of lines) {
+      const sample = line[0];
+      const sampleBottom = sample.top + sample.height;
+      const overlapY =
+        Math.min(rectBottom, sampleBottom) - Math.max(rect.top, sample.top);
+
+      if (overlapY > Math.min(rect.height, sample.height) * 0.5) {
+        line.push(rect);
+        placed = true;
+        break;
+      }
+    }
+
+    if (!placed) {
+      lines.push([rect]);
+    }
+  }
+
+  const merged: MirrorSelectionRect[] = [];
+
+  for (const line of lines) {
+    line.sort((a, b) => a.left - b.left || b.width - a.width);
+
+    for (const rect of line) {
+      const prev = merged.at(-1);
+      const prevOnSameLine =
+        prev !== undefined &&
+        Math.min(prev.top + prev.height, rect.top + rect.height) -
+          Math.max(prev.top, rect.top) >
+          Math.min(prev.height, rect.height) * 0.5;
+
+      if (prev && prevOnSameLine) {
+        const prevRight = prev.left + prev.width;
+        const rectRight = rect.left + rect.width;
+        const overlapsX = rect.left < prevRight - 0.5;
+        const touchesSameBand =
+          rect.left <= prevRight + 1 &&
+          Math.abs(rect.top - prev.top) <= 2 &&
+          Math.abs(rect.top + rect.height - (prev.top + prev.height)) <= 2;
+
+        if (overlapsX || touchesSameBand) {
+          const top = Math.min(prev.top, rect.top);
+          const bottom = Math.max(
+            prev.top + prev.height,
+            rect.top + rect.height
+          );
+          const left = Math.min(prev.left, rect.left);
+          const right = Math.max(prevRight, rectRight);
+
+          prev.left = left;
+          prev.top = top;
+          prev.width = right - left;
+          prev.height = bottom - top;
+          continue;
+        }
+      }
+
+      merged.push({ ...rect });
+    }
+  }
+
+  return merged;
+};
+
+function MirrorSelectionHighlight({
   editorFocused,
   hostRef,
   measureRef,
@@ -710,7 +795,7 @@ export function MirrorSelectionHighlight({
       }
     }
 
-    setRects(next);
+    setRects(mergeSelectionRects(next));
   });
 
   React.useLayoutEffect(() => {

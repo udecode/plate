@@ -391,6 +391,7 @@ function PendingQuestionnaireForm({
         </span>
         {isLast ? (
           <Button
+            key="submit"
             className="ms-auto sm:ms-0"
             disabled={disabled}
             size="sm"
@@ -400,6 +401,7 @@ function PendingQuestionnaireForm({
           </Button>
         ) : (
           <Button
+            key="next"
             className="ms-auto sm:ms-0"
             disabled={disabled}
             size="sm"

@@ -626,6 +626,8 @@ export function InlineEquationElement(
               'relative after:-top-0.5 after:-start-1 after:absolute after:inset-0 after:z-1 after:h-[calc(100%+4px)] after:w-[calc(100%+8px)] after:rounded-sm after:content-[""]',
               'h-6 group-data-[editor-selection-mode~=text]/selected:after:bg-editor-primary/15',
               inlineSuggestionVariants({ on: 'parent' }),
+              latex.length > 0 &&
+                '[[data-editor-authored-kind~=delete]>&]:before:pointer-events-none [[data-editor-authored-kind~=delete]>&]:before:absolute [[data-editor-authored-kind~=delete]>&]:before:inset-x-0 [[data-editor-authored-kind~=delete]>&]:before:top-1/2 [[data-editor-authored-kind~=delete]>&]:before:z-2 [[data-editor-authored-kind~=delete]>&]:before:h-px [[data-editor-authored-kind~=delete]>&]:before:-translate-y-1/2 [[data-editor-authored-kind~=delete]>&]:before:bg-current [[data-editor-authored-kind~=delete]>&]:before:content-[""]',
               latex.length > 0 && open && 'after:bg-editor-primary/15',
               latex.length === 0 &&
                 'text-muted-foreground after:bg-muted-foreground/10'

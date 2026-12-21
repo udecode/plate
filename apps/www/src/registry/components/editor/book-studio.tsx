@@ -2056,6 +2056,7 @@ function BookReader({
                 size="icon"
                 variant="ghost"
                 onClick={() => {
+                  blurEditorIfFocused();
                   dispatchStage({ type: 'reset' });
                   setPreferredMode(id);
                 }}
@@ -2130,6 +2131,7 @@ function BookReader({
                       key={id}
                       type="button"
                       onClick={() => {
+                        blurEditorIfFocused();
                         dispatchStage({ type: 'reset' });
                         setPreferredMode(id);
                       }}

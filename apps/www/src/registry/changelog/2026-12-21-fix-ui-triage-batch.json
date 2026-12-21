@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-fix-ui-triage-batch",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-fix-ui-triage-batch.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix questionnaire step submit, book scroll focus and mirror overlap, nested drag handles, and inline equation strikethrough",
+  "targets": [
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "book-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/book-studio-mirror.tsx",
+        "apps/www/src/registry/components/editor/book-studio-model.ts",
+        "apps/www/src/registry/components/editor/book-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "math",
+      "files": ["apps/www/src/registry/components/editor/math.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-agent-starter-fix-questionnaire-step-submit-0983912e",
+      "kind": "fix",
+      "summary": "Fix clicking Next on multi-step questionnaires prematurely submitting the final step.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-starter"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-fix-ui-triage-batch",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-21-fix-ui-triage-batch-2",
+      "kind": "behavior",
+      "summary": "Blur editor focus when switching view modes so keyboard scrolling works immediately, and merge overlapping mirror selection highlight rects on inline-formatted words.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-fix-ui-triage-batch",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-21-fix-ui-triage-batch-3",
+      "kind": "behavior",
+      "summary": "Keep nested child block drag handles active while moving the pointer across Blockquote and Details left padding.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-fix-ui-triage-batch",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-21-fix-ui-triage-batch-4",
+      "kind": "behavior",
+      "summary": "Paint a visible strikethrough line across deleted inline KaTeX equations in Suggesting mode.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["math"],
+      "source": {
+        "line": 17,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-fix-ui-triage-batch",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

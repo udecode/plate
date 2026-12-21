@@ -1,0 +1,17 @@
+---
+id: 2026-12-21-fix-ui-triage-batch
+date: 2026-12-21
+status: draft
+kind: fix
+summary: 'Fix questionnaire step submit, book scroll focus and mirror overlap, nested drag handles, and inline equation strikethrough'
+change: { 'type': 'source', 'date': '2026-12-21', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-21-agent-starter-fix-questionnaire-step-submit-0983912e","kind":"fix","migrationNotes":[]} -->
+
+- **`agent-starter`**: Fix clicking Next on multi-step questionnaires prematurely submitting the final step.
+- **`book-studio`**: Blur editor focus when switching view modes so keyboard scrolling works immediately, and merge overlapping mirror selection highlight rects on inline-formatted words.
+- **`dnd`**: Keep nested child block drag handles active while moving the pointer across Blockquote and Details left padding.
+- **`math`**: Paint a visible strikethrough line across deleted inline KaTeX equations in Suggesting mode.
