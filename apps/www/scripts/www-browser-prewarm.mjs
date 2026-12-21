@@ -5,7 +5,39 @@ import path from 'node:path';
 export const DEFAULT_PREWARM_ROUTE = '/blocks/editor-basic';
 
 const SPEC_ROUTE_PATTERN =
-  /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|view(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#])/gu;
+  /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|(?:view|dev)(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#])/gu;
+
+const DEDICATED_BLOCK_ROUTES = new Set([
+  '/blocks/playground',
+  '/blocks/discussion-proof',
+  '/blocks/document-migration',
+  '/blocks/live-block-static',
+]);
+
+const STATIC_PARAMS_FAMILIES = new Set([
+  '/blocks',
+  '/docs',
+  '/cn/docs',
+  '/view',
+  '/docs/releases',
+]);
+
+const WAVE_DISABLE_FLAGS = new Set([
+  '-g',
+  '--grep',
+  '--grep-invert',
+  '--list',
+  '--shard',
+  '--reporter',
+  '--max-failures',
+  '--output',
+  '--last-failed',
+  '--repeat-each',
+  '--ui',
+  '--debug',
+  '--headed',
+  '--update-snapshots',
+]);
 
 const WARMUP_FAMILIES = [
   {
@@ -99,7 +131,35 @@ export const routeFamily = (route) => {
   if (route.startsWith('/blocks')) return '/blocks';
   if (route.startsWith('/view')) return '/view';
   if (route.startsWith('/create')) return '/create';
+  if (route.startsWith('/dev/')) return route;
   return route;
+};
+
+export const staticParamsFamily = (route) => {
+  if (DEDICATED_BLOCK_ROUTES.has(route)) return null;
+  const family = routeFamily(route);
+  return STATIC_PARAMS_FAMILIES.has(family) ? family : null;
+};
+
+export const pruneRedundantPrewarmRoutes = (routes) => {
+  const ordered = orderPrewarmRoutes(routes);
+
+  // Prefer the lightweight /docs index page as the /docs family leader so the
+  // sequential static-params pass finishes sooner and MDX pages compile in parallel.
+  const docsIndex = ordered.indexOf('/docs');
+  if (docsIndex > 0) {
+    const firstDocsIndex = ordered.findIndex(
+      (route) => staticParamsFamily(route) === '/docs'
+    );
+    if (firstDocsIndex !== -1 && firstDocsIndex < docsIndex) {
+      [ordered[firstDocsIndex], ordered[docsIndex]] = [
+        ordered[docsIndex],
+        ordered[firstDocsIndex],
+      ];
+    }
+  }
+
+  return ordered;
 };
 
 export const orderPrewarmRoutes = (routes) => {
@@ -985,4 +1045,174 @@ export const resolvePrewarmRoutes = (
   }
 
   return orderPrewarmRoutes([...routes]);
+};
+
+const LOCAL_IMPORT_PATTERN =
+  /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/gu;
+
+const resolveLocalImportFile = (fromFile, specifier) => {
+  const base = path.resolve(path.dirname(fromFile), specifier);
+  const candidates = [
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.mts`,
+    `${base}.js`,
+    `${base}.mjs`,
+    path.join(base, 'index.ts'),
+    path.join(base, 'index.tsx'),
+  ];
+  return candidates.find(
+    (candidate) => existsSync(candidate) && statSync(candidate).isFile()
+  );
+};
+
+const collectSpecWithLocalHelperSources = (entryFile) => {
+  const visited = new Set();
+  const sources = [];
+  const queue = [entryFile];
+
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (visited.has(file)) continue;
+    visited.add(file);
+    const source = readFileSync(file, 'utf-8');
+    sources.push(source);
+    for (const match of source.matchAll(LOCAL_IMPORT_PATTERN)) {
+      const resolved = resolveLocalImportFile(file, match[1]);
+      if (resolved) queue.push(realpathSync(resolved));
+    }
+  }
+
+  return sources;
+};
+
+const pickStageLeader = (family, routes) => {
+  if (family === '/docs' && routes.includes('/docs')) return '/docs';
+  if (family === '/cn/docs' && routes.includes('/cn/docs')) return '/cn/docs';
+  return routes[0];
+};
+
+export const resolveWavePlan = (appRoot, args) => {
+  const sharedArgs = [];
+  const specEntries = [];
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (typeof arg !== 'string') continue;
+
+    if (!afterDoubleDash && arg === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+
+    if (!afterDoubleDash && arg.startsWith('-')) {
+      const flagName = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;
+      if (WAVE_DISABLE_FLAGS.has(flagName)) return null;
+      sharedArgs.push(arg);
+      if (!arg.includes('=') && VALUE_FLAGS.has(arg) && i + 1 < args.length) {
+        sharedArgs.push(args[i + 1]);
+        i += 1;
+      }
+      continue;
+    }
+
+    if (/:\d+(?::\d+)?$/u.test(arg)) return null;
+    if (!/\.(?:spec|test)\.[cm]?[jt]sx?$/u.test(arg)) return null;
+
+    const resolvedFile = [
+      path.resolve(appRoot, arg),
+      path.resolve(appRoot, 'tests/browser', arg),
+      path.resolve(process.cwd(), arg),
+    ].find((resolved) => existsSync(resolved) && statSync(resolved).isFile());
+    if (!resolvedFile) return null;
+
+    const filePath = realpathSync(resolvedFile);
+    const routes = new Set();
+    const families = new Set();
+    extractRoutesFromSlices(
+      collectSpecWithLocalHelperSources(filePath),
+      routes,
+      families
+    );
+
+    const staticFamilies = new Set();
+    for (const route of routes) {
+      const spFamily = staticParamsFamily(route);
+      if (spFamily) staticFamilies.add(spFamily);
+    }
+
+    specEntries.push({
+      arg,
+      routes: [...routes],
+      staticFamilies,
+    });
+  }
+
+  if (specEntries.length < 2) return null;
+
+  const stageFamilies = [];
+  for (const entry of specEntries) {
+    for (const route of entry.routes) {
+      const family = staticParamsFamily(route);
+      if (family && !stageFamilies.includes(family)) {
+        stageFamilies.push(family);
+      }
+    }
+  }
+  if (stageFamilies.length === 0) return null;
+
+  // Partition specs into waves by the highest prewarm stage index they depend on.
+  // Stage 0 warms the shared module graph and all Wave 0 routes first so no
+  // Playwright worker hits a cold Turbopack compile; Wave 1+ routes warm in
+  // background while Wave 0 runs.
+  const waveBuckets = new Map();
+  const routesByWave = new Map();
+  for (const entry of specEntries) {
+    let requiredStage = 0;
+    for (const family of entry.staticFamilies) {
+      const idx = stageFamilies.indexOf(family);
+      if (idx > requiredStage) requiredStage = idx;
+    }
+    const list = waveBuckets.get(requiredStage) ?? [];
+    list.push(entry.arg);
+    waveBuckets.set(requiredStage, list);
+
+    const waveRoutes = routesByWave.get(requiredStage) ?? [];
+    for (const route of entry.routes) {
+      if (!waveRoutes.includes(route)) {
+        waveRoutes.push(route);
+      }
+    }
+    routesByWave.set(requiredStage, waveRoutes);
+  }
+
+  const stages = stageFamilies.map((family, index) => {
+    const waveRoutes = routesByWave.get(index) ?? [];
+    const familyRoutes = waveRoutes.filter(
+      (route) => staticParamsFamily(route) === family
+    );
+    const fallbackRoutes =
+      familyRoutes.length > 0
+        ? familyRoutes
+        : specEntries.flatMap((entry) =>
+            entry.routes.filter((route) => staticParamsFamily(route) === family)
+          );
+    const leader = pickStageLeader(family, fallbackRoutes);
+    const followups = waveRoutes.filter((route) => route !== leader);
+    return { family, followups, leader };
+  });
+  if (stages.some((stage) => !stage.leader)) return null;
+
+  const waves = [...waveBuckets.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([requiredStage, specs]) => ({
+      requiredStage,
+      specs,
+    }));
+
+  if (waves.length < 2) return null;
+
+  return { sharedArgs, stages, waves };
 };

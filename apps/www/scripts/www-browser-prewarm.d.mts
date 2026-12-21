@@ -2,6 +2,12 @@ export declare const DEFAULT_PREWARM_ROUTE: string;
 
 export declare function routeFamily(route: string): string;
 
+export declare function staticParamsFamily(route: string): string | null;
+
+export declare function pruneRedundantPrewarmRoutes(
+  routes: readonly string[]
+): string[];
+
 export declare function orderPrewarmRoutes(routes: readonly string[]): string[];
 
 export declare function resolvePrewarmRoutes(
@@ -9,3 +15,12 @@ export declare function resolvePrewarmRoutes(
   args: readonly string[],
   options?: { fallbackWhenEmpty?: boolean }
 ): string[];
+
+export declare function resolveWavePlan(
+  appRoot: string,
+  args: readonly string[]
+): {
+  sharedArgs: string[];
+  stages: Array<{ family: string; followups: string[]; leader: string }>;
+  waves: Array<{ requiredStage: number; specs: string[] }>;
+} | null;
