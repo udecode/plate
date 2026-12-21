@@ -134,6 +134,11 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'apps/plite/src/app/examples/plite/_examples/unknown-preserve',
       ...PLATE_SHARED_RUNTIME_PREFIXES,
     ],
+    projectSpecs: Object.freeze({
+      'mobile-webkit': Object.freeze([
+        'tests/plite-browser/donor/examples/mobile-input-proxy.test.ts',
+      ]),
+    }),
     specs: [
       'tests/plite-browser/android-bold-undo-autocorrect.spec.ts',
       'tests/plite-browser/android-ime-cross-block-scroll.spec.ts',
@@ -329,6 +334,48 @@ const shardsByName = new Map(
 );
 
 export const getPliteBrowserShard = (name) => shardsByName.get(name) ?? null;
+
+export const getPliteBrowserShardRuns = (
+  shard,
+  { extraSelectors = [], platform = process.platform } = {}
+) => {
+  const projectBySpec = new Map();
+  for (const [project, specs] of Object.entries(shard.projectSpecs ?? {})) {
+    for (const spec of specs) {
+      projectBySpec.set(spec, project);
+    }
+  }
+
+  const normalizeSelectorSpec = (selector) =>
+    selector
+      .replace(/^\.\//u, '')
+      .replace(/^apps\/plite\//u, '')
+      .split(':')[0];
+
+  const grouped = new Map();
+  const add = (project, selector) => {
+    if (project === 'mobile-webkit' && platform !== 'darwin') return;
+    if (!grouped.has(project)) grouped.set(project, []);
+    grouped.get(project).push(selector);
+  };
+
+  if (extraSelectors.length > 0) {
+    for (const selector of extraSelectors) {
+      const matchedProject =
+        projectBySpec.get(normalizeSelectorSpec(selector)) ?? 'chromium';
+      add(matchedProject, selector);
+    }
+  } else {
+    for (const spec of shard.specs) {
+      add(projectBySpec.get(spec) ?? 'chromium', spec);
+    }
+  }
+
+  return [...grouped.entries()].map(([project, specs]) => ({
+    project,
+    specs,
+  }));
+};
 
 export const isPliteBrowserStep = (name) =>
   name === 'plite-browser' || shardsByName.has(name);

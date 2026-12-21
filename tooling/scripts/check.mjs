@@ -805,6 +805,14 @@ const main = async () => {
   for (const signal of signals) process.on(signal, stop);
   const recordsPasses = selected.some(({ scope }) => scope.key);
   if (recordsPasses) cache.watch();
+  const enforceCleanTree =
+    !writing &&
+    Boolean(
+      process.env.CI ||
+      process.env.PLATE_CHECK_RUN ||
+      process.env.PLATE_CHECK_DIRTY_GATE === '1'
+    );
+  const initialUntracked = enforceCleanTree ? cache.untrackedFiles() : null;
   const needsSharedBrowser =
     !writing && selected.some(({ step }) => step.optIn === '--browser');
   const sharedBrowserPool = needsSharedBrowser
@@ -985,8 +993,17 @@ const main = async () => {
   const { dropped } = cache.flush();
   if (dropped) console.info(`[check] ${dropped}.`);
 
+  const leakedUntracked = initialUntracked
+    ? cache.leakedUntrackedFiles(initialUntracked)
+    : [];
+  if (leakedUntracked.length > 0) {
+    console.error(
+      `[check] non-writing check run left ${leakedUntracked.length} untracked file(s) in checkout: ${leakedUntracked.join(', ')}`
+    );
+  }
+
   console.info('\n[check] summary');
-  let failed = 0;
+  let failed = leakedUntracked.length > 0 ? 1 : 0;
   for (const { step } of selected) {
     if (!results.has(step.name)) {
       console.info(

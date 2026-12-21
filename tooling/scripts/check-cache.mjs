@@ -167,7 +167,11 @@ const statusOf = (git, untracked) => {
   return { clean: fields.length === 0, index: index.sort(byCodeUnit) };
 };
 
-const snapshot = (root) => {
+const SNAPSHOT_RETRIES = 4;
+const TRANSIENT_SNAPSHOT_ERR_RE =
+  /did not match any files|unable to stat|No such file or directory/u;
+
+const snapshotOnce = (root, listPrivateFiles = newPrivateFiles) => {
   const pub = gitIn(root, 'public');
   const publicHalf = headOf(pub);
   const publicStatus = statusOf(pub, 'all');
@@ -182,7 +186,12 @@ const snapshot = (root) => {
   if (!isSplit(root)) return { head, index, work };
   const side = gitIn(root, 'private');
   const privateHalf = headOf(side);
-  const added = newPrivateFiles(root);
+  // Filter transient files that vanished between listing and staging so a
+  // concurrent test probe never aborts the snapshot.
+  const added = listPrivateFiles(root).filter(
+    (file) =>
+      lstatSync(path.join(root, file), { throwIfNoEntry: false }) !== undefined
+  );
   const privateStatus = statusOf(side, 'no');
   work.private =
     added.length === 0 && privateStatus.clean
@@ -210,6 +219,38 @@ const snapshot = (root) => {
     ...added.map((file) => `?${file}`),
   ].sort(byCodeUnit);
   return { head, index, work };
+};
+
+const snapshot = (root, listPrivateFiles = newPrivateFiles) => {
+  for (let attempt = 1; attempt <= SNAPSHOT_RETRIES; attempt += 1) {
+    try {
+      return snapshotOnce(root, listPrivateFiles);
+    } catch (error) {
+      if (
+        attempt === SNAPSHOT_RETRIES ||
+        !TRANSIENT_SNAPSHOT_ERR_RE.test(error?.message ?? '')
+      ) {
+        throw error;
+      }
+    }
+  }
+  return snapshotOnce(root, listPrivateFiles);
+};
+
+const listUntrackedFiles = (root, listPrivateFiles = newPrivateFiles) => {
+  const files = new Set();
+  const pub = gitIn(root, 'public');
+  for (const entry of statusOf(pub, 'all').index) {
+    if (entry.startsWith('?')) files.add(entry.slice(1));
+  }
+  if (isSplit(root)) {
+    for (const file of listPrivateFiles(root)) {
+      if (lstatSync(path.join(root, file), { throwIfNoEntry: false })) {
+        files.add(file);
+      }
+    }
+  }
+  return files;
 };
 
 const statLine = (root, file) => {
@@ -453,7 +494,10 @@ const sweep = (store) => {
  * @param {string} root the checkout's top-level directory
  * @param {{ fresh?: boolean }} [options] fresh ignores every recorded pass and records none
  */
-export function openCache(root, { fresh = false } = {}) {
+export function openCache(
+  root,
+  { fresh = false, listPrivateFiles = newPrivateFiles } = {}
+) {
   let state;
   let marked;
   // Whether every file held the snapshot's bytes at the last mark.
@@ -471,11 +515,11 @@ export function openCache(root, { fresh = false } = {}) {
   const diffs = new Map();
 
   const current = () => {
-    state ??= snapshot(root);
+    state ??= snapshot(root, listPrivateFiles);
     return state;
   };
   const sameWork = () => {
-    const { work } = snapshot(root);
+    const { work } = snapshot(root, listPrivateFiles);
     return (
       work.public === current().work.public &&
       work.private === current().work.private
@@ -625,7 +669,7 @@ export function openCache(root, { fresh = false } = {}) {
     queue = [];
     queued = 0;
     const id = stateId(current());
-    if (stateId(snapshot(root)) !== id) {
+    if (stateId(snapshot(root, listPrivateFiles)) !== id) {
       dropped =
         'the checkout changed while the checks ran, so this run records no passes';
       return { dropped, written: 0 };
@@ -779,5 +823,23 @@ export function openCache(root, { fresh = false } = {}) {
      * @returns {{ written: number, dropped: string | null }} dropped says why passes went unrecorded
      */
     flush,
+    /**
+     * Lists current untracked non-ignored files across public and private
+     * halves without hashing working trees.
+     */
+    untrackedFiles() {
+      return listUntrackedFiles(root, listPrivateFiles);
+    },
+    /**
+     * Returns untracked non-ignored files present now that were absent from
+     * `baseline`, so non-writing CI runs fail loudly if a test leaks
+     * disposable files into the checkout.
+     */
+    leakedUntrackedFiles(
+      baseline = listUntrackedFiles(root, listPrivateFiles)
+    ) {
+      const after = listUntrackedFiles(root, listPrivateFiles);
+      return [...after].filter((file) => !baseline.has(file)).sort(byCodeUnit);
+    },
   };
 }
