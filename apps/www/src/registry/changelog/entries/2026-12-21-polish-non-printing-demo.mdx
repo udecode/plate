@@ -1,0 +1,15 @@
+---
+id: 2026-12-21-polish-non-printing-demo
+date: 2026-12-21
+status: draft
+kind: fix
+summary: 'Fix non-printing break label positioning and polish non-printing-demo'
+change: { 'type': 'source', 'date': '2026-12-21', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-21-non-printing-fix-break-label-positioning-dd65b874","kind":"fix","migrationNotes":[]} -->
+
+- **`non-printing`**: Center page and section break labels on their dashed rules with reserved screen clearance so marks never overlap adjacent text or shift layout on toggle.
+- **`non-printing-demo`**: Enable formatting marks by default on load and replace placeholder lines with a full-screen print-proofing leaflet showing spaces, non-breaking spaces, tabs, soft breaks, pilcrows, and page/section breaks.

@@ -1,7 +1,7 @@
 'use client';
 
 import { HistoryPlugin } from 'platejs';
-import { useNonPrinting } from 'platejs/non-printing/react';
+import { NonPrintingPlugin, useNonPrinting } from 'platejs/non-printing/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -22,20 +22,37 @@ import { Toolbar } from '@/registry/components/editor/toolbar';
 
 const initialValue = [
   {
-    children: [{ text: 'Print Proofing Notes' }],
+    children: [{ text: 'Saltmarsh Loop' }],
     level: 2,
     type: 'heading',
   },
   {
     children: [
       {
-        text: 'Keep 10\u00A0km together with a non-breaking space.\nSoft breaks stay inside one paragraph.',
+        text: 'A flat 10\u00A0km walk along the sea wall, out past the oyster beds and home through the village. Allow three hours and set off  at low water, because the causeway floods on every spring tide.',
       },
     ],
     type: 'paragraph',
   },
   {
-    children: [{ text: '\tTab-indented callout line with  double spaces.' }],
+    children: [
+      {
+        text: 'Start\tQuay Street car park, Harrow Quay\nTrain\tHourly from Easton, 12\u00A0min on foot\nFood\tThe Lugger, kitchen closes at 14:30',
+      },
+    ],
+    type: 'paragraph',
+  },
+  {
+    children: [{ text: 'Along the wall' }],
+    level: 3,
+    type: 'heading',
+  },
+  {
+    children: [
+      {
+        text: 'Leave the car park by the slipway and climb the steps beside the lifeboat station. The path follows the top of the wall for 4\u00A0km with open water on your left. Keep dogs on a lead from March to July, when redshank nest in the grass below.',
+      },
+    ],
     type: 'paragraph',
   },
   {
@@ -43,8 +60,17 @@ const initialValue = [
     type: 'paragraph',
   },
   {
-    children: [{ text: 'Section two starts on a fresh page.' }],
+    children: [{ text: 'Birds on the creek' }],
+    level: 3,
     pageBreakBefore: true,
+    type: 'heading',
+  },
+  {
+    children: [
+      {
+        text: 'Stop at the second sluice an hour after low water. Curlew and oystercatcher feed along the near bank, and brent geese arrive from October. The hide seats six and is never locked.',
+      },
+    ],
     type: 'paragraph',
   },
   {
@@ -53,7 +79,11 @@ const initialValue = [
     type: 'sectionBreak',
   },
   {
-    children: [{ text: 'Trailing copy after the continuous section break.' }],
+    children: [
+      {
+        text: 'Printed by Rowe & Daughters, Harrow Quay\nText 120\u00A0gsm uncoated, folded to 148\u00A0mm wide\nThird edition, 2,000 copies',
+      },
+    ],
     type: 'paragraph',
   },
 ];
@@ -64,8 +94,8 @@ function ProofingStatus() {
   return (
     <output className="block truncate text-xs text-muted-foreground">
       {enabled
-        ? 'Showing spaces, tabs, and breaks · Zero layout shift'
-        : 'Marks hidden · Click ¶ or press ⌘⇧P'}
+        ? 'Formatting marks visible · Zero layout shift'
+        : 'Formatting marks hidden · Click ¶ or press ⌘⇧P'}
     </output>
   );
 }
@@ -79,6 +109,7 @@ export default function NonPrintingDemo() {
       PageFlowPlugin,
       SectionBreakPlugin,
       ...NonPrintingKit,
+      NonPrintingPlugin.configure({ initialState: { defaultEnabled: true } }),
     ],
   });
 
@@ -100,7 +131,7 @@ export default function NonPrintingDemo() {
         </Toolbar>
         <EditorContainer>
           <Editor
-            aria-label="Print proofing notes"
+            aria-label="Trail leaflet proof"
             className="mx-auto max-w-3xl px-6 pt-8 pb-72 text-base sm:px-12"
             variant="none"
           />
