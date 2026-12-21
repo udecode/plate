@@ -164,6 +164,8 @@ export async function spawnEphemeralOpsWorker(
     activeThreads: providedThreads = null,
     callLocalMcp = callLocalT3McpTools,
     common = null,
+    currentPrivateTip = null,
+    currentTip = null,
     cwd = process.cwd(),
     env = process.env,
     events = null,
@@ -243,7 +245,10 @@ export async function spawnEphemeralOpsWorker(
     }
 
     if (plan.kind === 'red') {
-      const retry = evaluateRedWorkerRetryState(existingEvents, plan, now);
+      const retry = evaluateRedWorkerRetryState(existingEvents, plan, now, {
+        currentPrivateTip,
+        currentTip,
+      });
       if (!retry.allow) {
         return workerResult(plan, {
           action: 'skipped',
@@ -316,6 +321,9 @@ export async function spawnEphemeralOpsWorker(
         fingerprint: plan.fingerprint,
         kind: 'ephemeral-worker',
         ...(link ? { link } : {}),
+        ...(filled(spec?.privateTip)
+          ? { privateTip: spec.privateTip.trim() }
+          : {}),
         ...(filled(spec?.redSince) ? { redSince: spec.redSince.trim() } : {}),
         spawned: true,
         ...(plan.step ? { step: plan.step } : {}),
@@ -345,6 +353,8 @@ export async function spawnEphemeralOpsWorker(
 export async function dispatchCiRunEphemeralWorkers({
   callLocalMcp = callLocalT3McpTools,
   common = null,
+  currentPrivateTip = null,
+  currentTip = null,
   cwd = process.cwd(),
   emittedEvents = [],
   env = process.env,
@@ -480,6 +490,8 @@ export async function dispatchCiRunEphemeralWorkers({
           activeThreads: sharedThreads,
           callLocalMcp,
           common,
+          currentPrivateTip,
+          currentTip,
           cwd,
           env,
           events: common ? null : existingEvents,
@@ -539,6 +551,8 @@ export async function dispatchCiRunEphemeralWorkers({
 export async function reconcileStrandedRedWorkers({
   callLocalMcp = callLocalT3McpTools,
   common,
+  currentPrivateTip = null,
+  currentTip = null,
   cwd = process.cwd(),
   env = process.env,
   homeDir = homedir(),
@@ -583,6 +597,8 @@ export async function reconcileStrandedRedWorkers({
   return dispatchCiRunEphemeralWorkers({
     callLocalMcp,
     common,
+    currentPrivateTip,
+    currentTip,
     cwd,
     emittedEvents: stranded,
     env,

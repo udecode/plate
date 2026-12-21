@@ -7,6 +7,7 @@ import { filled } from './local-ci-settle-core.mjs';
 export const FLAKE_WORKER_COOLDOWN_MS = 6 * 3_600_000;
 export const FRICTION_WORKER_COOLDOWN_MS = 6 * 3_600_000;
 export const RED_WORKER_RETRY_COOLDOWN_MS = 15 * 60_000;
+export const RED_WORKER_AWAIT_RERUN_TIMEOUT_MS = 60 * 60_000;
 export const RED_WORKER_EXHAUSTED_COOLDOWN_MS = 6 * 3_600_000;
 export const PENDING_RED_GRACE_MS = 10 * 60_000;
 export const MAX_RED_WORKER_ATTEMPTS = 3;
@@ -76,6 +77,7 @@ export const buildEphemeralOpsWorkerPlan = (
     if (!step) throw new Error('red ephemeral worker requires step');
     const culprit = filled(spec?.culprit) ? spec.culprit.trim() : null;
     const tip = filled(spec?.tip) ? spec.tip.trim() : null;
+    const privateTip = filled(spec?.privateTip) ? spec.privateTip.trim() : null;
     const redSince = filled(spec?.redSince) ? spec.redSince.trim() : null;
     const attempt =
       Number.isInteger(spec?.attempt) && spec.attempt > 0 ? spec.attempt : 0;
@@ -127,9 +129,11 @@ export const buildEphemeralOpsWorkerPlan = (
       cooldownMs: 0,
       fingerprint,
       kind,
+      privateTip,
       prompt,
       redSince,
       step,
+      tip,
       title,
     };
   }
@@ -400,7 +404,12 @@ const isNonRoutineStep = (step) =>
     step.startsWith('sync-template-') ||
     step === 'cross-editor-perf-gate');
 
-export const evaluateRedWorkerRetryState = (events, plan, now = Date.now()) => {
+export const evaluateRedWorkerRetryState = (
+  events,
+  plan,
+  now = Date.now(),
+  { currentPrivateTip = null, currentTip = null } = {}
+) => {
   if (!plan || plan.kind !== 'red') {
     return { allow: true, attempt: 0, episodeAttempts: 0, reason: null };
   }
@@ -408,6 +417,8 @@ export const evaluateRedWorkerRetryState = (events, plan, now = Date.now()) => {
   let episodeAttempts = 0;
   let windowAttempts = 0;
   let lastSpawnMs = Number.NEGATIVE_INFINITY;
+  let latestRedTip = null;
+  let latestRedPrivateTip = null;
 
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const event = list[i];
@@ -417,6 +428,19 @@ export const evaluateRedWorkerRetryState = (events, plan, now = Date.now()) => {
     }
     if (event.kind === 'green' && !isNonRoutineStep(plan.step)) {
       break;
+    }
+    if (
+      event.kind === 'red' &&
+      plan.step &&
+      event.step === plan.step &&
+      latestRedTip === null &&
+      latestRedPrivateTip === null
+    ) {
+      latestRedTip = filled(event.tip) ? event.tip.trim() : null;
+      latestRedPrivateTip = filled(event.privateTip)
+        ? event.privateTip.trim()
+        : null;
+      continue;
     }
     if (
       event.kind !== 'ephemeral-worker' ||
@@ -461,6 +485,30 @@ export const evaluateRedWorkerRetryState = (events, plan, now = Date.now()) => {
       attempt: episodeAttempts,
       episodeAttempts,
       reason: 'retry-cap',
+    };
+  }
+  const checkedTip = filled(plan.tip) ? plan.tip.trim() : latestRedTip;
+  const checkedPrivateTip = filled(plan.privateTip)
+    ? plan.privateTip.trim()
+    : latestRedPrivateTip;
+  const tipAdvanced =
+    filled(currentTip) &&
+    filled(checkedTip) &&
+    currentTip.trim() !== checkedTip;
+  const privateTipAdvanced =
+    filled(currentPrivateTip) &&
+    filled(checkedPrivateTip) &&
+    currentPrivateTip.trim() !== checkedPrivateTip;
+  if (
+    (tipAdvanced || privateTipAdvanced) &&
+    Number.isFinite(lastSpawnMs) &&
+    now - lastSpawnMs < RED_WORKER_AWAIT_RERUN_TIMEOUT_MS
+  ) {
+    return {
+      allow: false,
+      attempt: episodeAttempts,
+      episodeAttempts,
+      reason: 'awaiting-rerun',
     };
   }
   return {
