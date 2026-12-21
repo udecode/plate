@@ -400,10 +400,14 @@ export function attachInputController(
     if (projected?.(getDomSel())) return;
     const next = readSelection();
     const prev = selection();
-    // Closing a toolbar can leave a caret in a split text node until focus returns.
+    // A toolbar edit can split the selected leaf before focus returns. A new
+    // pointer press owns the caret even if the document still has focus.
     if (
       !readOnly &&
       isDocRoot(active) &&
+      editor.lastCommit()?.docChanged &&
+      !claims?.isPointerPressed() &&
+      !transfer?.isPointerPressed() &&
       prev &&
       !isCollapsedSelection(prev) &&
       next &&
