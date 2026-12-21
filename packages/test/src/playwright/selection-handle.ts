@@ -79,7 +79,8 @@ export const waitForSelectionRange = async (root: Locator) => {
       { intervals: FAST_POLL_INTERVALS }
     )
     .toBe(true);
-  await root.evaluate(
+  // Sandboxed iframes without allow-scripts block rAF callbacks inside root.evaluate.
+  await root.page().evaluate(
     () =>
       new Promise<void>((resolve) => {
         requestAnimationFrame(() => resolve());
