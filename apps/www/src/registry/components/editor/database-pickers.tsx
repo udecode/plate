@@ -348,7 +348,7 @@ export function SelectCell({
         <button
           aria-label={`${property.name}, ${row.title || 'Untitled'}`}
           className={cn(
-            'flex min-h-12 w-full min-w-0 flex-wrap items-center gap-1 overflow-hidden py-1.5 text-left md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
+            'flex min-h-12 w-full min-w-0 flex-wrap content-center items-center gap-1 overflow-hidden py-1.5 text-left md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
             stretch && 'after:absolute after:inset-0'
           )}
           onClick={(event) => {
@@ -759,7 +759,7 @@ export function ListValueCell({
       {property.type === 'files' ? (
         <div
           className={cn(
-            'flex min-h-12 w-full min-w-0 flex-wrap items-center gap-1 py-1.5 md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
+            'flex min-h-12 w-full min-w-0 flex-wrap content-center items-center gap-1 py-1.5 md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
             !stretch && 'relative'
           )}
         >
@@ -781,7 +781,7 @@ export function ListValueCell({
           <button
             aria-label={`${property.name}, ${row.title || 'Untitled'}`}
             className={cn(
-              'flex min-h-12 w-full min-w-0 flex-wrap items-center gap-1 py-1.5 text-left md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
+              'flex min-h-12 w-full min-w-0 flex-wrap content-center items-center gap-1 py-1.5 text-left md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
               stretch && 'after:absolute after:inset-0'
             )}
             onClick={(event) => {

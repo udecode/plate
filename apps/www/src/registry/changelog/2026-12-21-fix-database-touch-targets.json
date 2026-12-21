@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "fix",
-  "summary": "Raise database touch targets to 48px and give every New button, toolbar icon, and column control a distinct accessible name",
+  "summary": "Raise database touch targets to 48px, widen and wrap mobile table titles, center select pills, and give controls distinct accessible names",
   "targets": [
     {
       "name": "database",
@@ -47,7 +47,7 @@
     {
       "id": "2026-12-21-database-raise-touch-targets-48px-f09136e0",
       "kind": "fix",
-      "summary": "Raise database touch targets to 48px and give every New button, toolbar icon, and column control a distinct accessible name",
+      "summary": "Raise database touch targets to 48px, widen and wrap mobile table titles, center select pills, and give every New button, toolbar icon, and column control a distinct accessible name",
       "details": [],
       "migrationNotes": [],
       "targets": ["database"],

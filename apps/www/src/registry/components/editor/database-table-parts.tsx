@@ -479,7 +479,7 @@ function TitleCell({
   const showOpen = Boolean(edit && row.canOpen && !editing);
 
   return (
-    <div className="group/title relative flex min-h-12 items-center gap-2 md:min-h-6 pointer-coarse:min-h-12">
+    <div className="group/title relative flex min-h-12 items-center gap-2 max-sm:gap-1.5 md:min-h-6 pointer-coarse:min-h-12">
       {row.icon && <span>{row.icon}</span>}
       {inlineEditing && edit && editing ? (
         <div className="min-w-0 flex-1">
@@ -494,7 +494,7 @@ function TitleCell({
       ) : (
         <span
           className={cn(
-            'min-w-0 flex-1 truncate font-medium',
+            'min-w-0 flex-1 truncate font-medium max-sm:my-1.5 max-sm:line-clamp-2 max-sm:leading-snug max-sm:whitespace-normal',
             showOpen &&
               'group-hover/title:pe-13 group-focus-within/title:pe-13 [@media(hover:none)]:pe-0',
             !row.title && 'text-muted-foreground'
