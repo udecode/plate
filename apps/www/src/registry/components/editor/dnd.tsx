@@ -1273,6 +1273,10 @@ const isPointInBlockGutterZone = (
   clientY: number,
   currentHoveredKey: NodeKey | null = null
 ): boolean => {
+  if (blockRect.width === 0 && blockRect.height === 0) {
+    return false;
+  }
+
   if (
     clientY < blockRect.top - GUTTER_VERTICAL_SLACK_PX ||
     clientY > blockRect.bottom + GUTTER_VERTICAL_SLACK_PX
