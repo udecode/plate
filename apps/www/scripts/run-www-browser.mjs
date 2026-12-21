@@ -44,6 +44,7 @@ if (projects.length === 0) {
 }
 
 const passthroughArgs = rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs;
+const playwrightArgs = passthroughArgs.filter((arg) => arg !== '--no-waves');
 const require = createRequire(import.meta.url);
 const playwrightPackagePath = require.resolve('@playwright/test/package.json');
 const playwrightCli = path.join(path.dirname(playwrightPackagePath), 'cli.js');
@@ -110,7 +111,7 @@ const defaultWorkerArgs =
     ? [`--workers=${projects.length}`]
     : [];
 
-const runPlaywright = (env, extraArgs = passthroughArgs) =>
+const runPlaywright = (env, extraArgs = playwrightArgs) =>
   runChild(
     process.execPath,
     [
@@ -201,6 +202,32 @@ const runWavePipeline = async ({
   };
 };
 
+const prewarmSharedBrowsers = (pool) => {
+  if (!pool?.prewarm || isListMode) return;
+  if (!projects.includes('chromium')) return;
+  if (
+    Number(process.env.TOUR_STUDIO_CDP_PORT ?? 0) > 0 ||
+    Number(process.env.TOUR_STUDIO_SLOW_MO ?? 0) > 0
+  ) {
+    return;
+  }
+  const chromiumExecutablePath =
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  const chromiumArgs =
+    process.platform === 'darwin' ? ['--disable-best-effort-tasks'] : [];
+  void pool.prewarm(
+    'chromium',
+    {
+      ...(chromiumExecutablePath
+        ? { executablePath: chromiumExecutablePath }
+        : {}),
+      ...(chromiumArgs.length > 0 ? { args: chromiumArgs } : {}),
+      ignoreDefaultArgs: ['--hide-scrollbars'],
+    },
+    { scope: 'www' }
+  );
+};
+
 if (!needsManagedServer) {
   let sharedBrowserPool = null;
   try {
@@ -224,6 +251,7 @@ if (!needsManagedServer) {
       sharedBrowserPool = await ensureSharedPlaywrightBrowserPool({
         argv: passthroughArgs,
       });
+      prewarmSharedBrowsers(sharedBrowserPool);
       const result = await runWavePipeline({
         baseEnv: {
           ...process.env,
@@ -252,6 +280,9 @@ if (!needsManagedServer) {
           : Promise.resolve([]),
         ensureSharedPlaywrightBrowserPool({
           argv: passthroughArgs,
+        }).then((pool) => {
+          prewarmSharedBrowsers(pool);
+          return pool;
         }),
       ]);
       sharedBrowserPool = poolResult;
@@ -325,6 +356,9 @@ try {
     }),
     ensureSharedPlaywrightBrowserPool({
       argv: passthroughArgs,
+    }).then((pool) => {
+      prewarmSharedBrowsers(pool);
+      return pool;
     }),
   ]);
   managedServer = serverResult;

@@ -192,6 +192,20 @@ const WWW_EDITOR_BROWSER_ENTRIES = [
     ],
     spec: 'tests/browser/regressions/shadow-dom-shortcuts.spec.ts',
   },
+  {
+    files: [
+      'apps/www/src/app/(app)/docs/',
+      'apps/www/src/components/component-preview.tsx',
+      'apps/www/src/registry/components/editor/ink.tsx',
+      'apps/www/src/registry/components/editor/ink-dock.tsx',
+      'apps/www/src/registry/components/editor/ink-switch-toolbar-button.tsx',
+      'apps/www/src/registry/examples/ink-demo.tsx',
+      'content/docs/(plugins)/(ai)/ink.mdx',
+      'packages/platejs/src/features/ink/',
+      'packages/platejs/src/subpaths/ink/react/',
+    ],
+    spec: 'tests/browser/regressions/ink-docs-regressions.spec.ts',
+  },
 ];
 
 const WWW_CLIPBOARD_BROWSER_ENTRIES = [
@@ -481,11 +495,11 @@ export const steps = [
     },
     {
       name: 'www-editor-browser',
-      cores: 6,
+      cores: 8,
       private: true,
-      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=6 ${WWW_EDITOR_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
+      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_EDITOR_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
       scopedRun:
-        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=6',
+        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8',
       fix: 'Fix the failing Plate UI assembly behavior (styles toolbar, clear formatting, editor padding, node selection marquee, table hover scroll, footnote click, Ink draw mode, MCP artifact sandbox, homepage IME, inline void drag, link insert exit, or comment focus retention) and rerun pnpm check www-editor-browser',
       invariant:
         'Core non-clipboard Plate UI assembly specs (styles toolbar, clear formatting, padding click, marquee selection, table hover overflow, footnote focus/caret, Ink draw mode, MCP sandbox iframe, homepage IME, inline void drag, link insert exit, and comment focus retention) stay green in real Chromium with per-domain scoped runs.',

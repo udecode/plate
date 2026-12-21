@@ -2,11 +2,11 @@ import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import * as React from 'react';
 
-import { getDemoHost } from '@/components/demo-hosts';
+import { BlockPreviewClient } from '@/components/block-preview-client';
+import { hasDemoHost } from '@/components/demo-hosts/names';
 import { SiteHeader } from '@/components/site-header';
 import { getAllBlocks } from '@/lib/blocks';
 import { createOgImageUrl } from '@/lib/og-signature';
-import { getRegistryComponent } from '@/lib/registry-component';
 import { getRegistryInstallCommand } from '@/lib/registry-install';
 import { getRegistryDefinition } from '@/lib/rehype-utils';
 import {
@@ -14,7 +14,23 @@ import {
   getRetiredDemoRedirectHref,
 } from '@/lib/retired-demo-aliases';
 import { cn } from '@/lib/utils';
-import { getAppPreview } from '@/previews';
+import { getAppPreviewMetadata } from '@/previews/manifest';
+
+const PREVIEW_TYPES = new Set(['registry:block', 'registry:example']);
+
+const HtmlExportPage = React.lazy(
+  () => import('@/registry/blocks/html-export/page')
+);
+
+export function hasRegistryPreviewComponent(
+  item: ReturnType<typeof getRegistryDefinition>
+): boolean {
+  if (!item) return false;
+  if (item.name === 'html-export') return true;
+  if (item.meta?.rsc || !PREVIEW_TYPES.has(item.type)) return false;
+
+  return Boolean(item.files?.[0]);
+}
 
 const BLOCK_TITLE_TOKENS: Record<string, string> = {
   ai: 'AI',
@@ -63,7 +79,7 @@ export async function generateBlockPreviewMetadata({
   const resolvedName = getRetiredDemoAlias(name)?.target ?? name;
 
   const item = getRegistryDefinition(resolvedName);
-  const preview = item ? undefined : getAppPreview(resolvedName);
+  const preview = item ? undefined : getAppPreviewMetadata(resolvedName);
 
   if (!item && !preview) {
     return {};
@@ -118,35 +134,56 @@ export function generateBlockPreviewStaticParams() {
   }));
 }
 
-function createBlockPreviewElement(
-  Component: React.ElementType,
-  id: string,
+function resolvePreviewOptions(
   resolved?: Record<string, string | string[] | undefined>
 ) {
   const rawTab = resolved?.tab;
   const rawMode = resolved?.mode;
-  const tab = Array.isArray(rawTab) ? rawTab[0] : rawTab;
-  const mode = Array.isArray(rawMode) ? rawMode[0] : rawMode;
-  const props: Record<string, unknown> = { id };
 
-  if (tab) props.defaultTab = tab;
-  if (mode) props.defaultMode = mode;
+  return {
+    defaultMode: Array.isArray(rawMode) ? rawMode[0] : rawMode,
+    defaultTab: Array.isArray(rawTab) ? rawTab[0] : rawTab,
+  };
+}
 
-  return React.createElement(Component, props);
+function renderBlockPreview({
+  defaultMode,
+  defaultTab,
+  id,
+  name,
+}: {
+  defaultMode?: string;
+  defaultTab?: string;
+  id: string;
+  name: string;
+}) {
+  if (name === 'html-export') {
+    return <HtmlExportPage />;
+  }
+
+  return (
+    <BlockPreviewClient
+      defaultMode={defaultMode}
+      defaultTab={defaultTab}
+      id={id}
+      name={name}
+    />
+  );
 }
 
 async function BlockPreviewRenderer({
-  Component,
   id,
+  name,
   searchParams,
 }: {
-  Component: React.ElementType;
   id: string;
+  name: string;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const resolved = searchParams ? await searchParams : undefined;
+  const { defaultMode, defaultTab } = resolvePreviewOptions(resolved);
 
-  return createBlockPreviewElement(Component, id, resolved);
+  return renderBlockPreview({ defaultMode, defaultTab, id, name });
 }
 
 export function isEmbeddedPreviewSearchParams(
@@ -163,17 +200,18 @@ export function isEmbeddedPreviewSearchParams(
 }
 
 async function StandaloneBlockPreviewContent({
-  Component,
   containerClassName,
   id,
+  name,
   searchParams,
 }: {
-  Component: React.ElementType;
   containerClassName: string;
   id: string;
+  name: string;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const resolved = searchParams ? await searchParams : undefined;
+  const { defaultMode, defaultTab } = resolvePreviewOptions(resolved);
 
   return (
     <>
@@ -192,7 +230,7 @@ async function StandaloneBlockPreviewContent({
           containerClassName
         )}
       >
-        {createBlockPreviewElement(Component, id, resolved)}
+        {renderBlockPreview({ defaultMode, defaultTab, id, name })}
       </div>
     </>
   );
@@ -217,12 +255,12 @@ export async function BlockPreviewPage({
   }
 
   const item = getRegistryDefinition(name);
-  const preview = item ? undefined : getAppPreview(name);
-  const Component =
-    getDemoHost(name) ??
-    (item ? getRegistryComponent(name) : preview?.component);
+  const preview = item ? undefined : getAppPreviewMetadata(name);
+  const hasComponent =
+    hasDemoHost(name) ||
+    (item ? hasRegistryPreviewComponent(item) : Boolean(preview));
 
-  if ((!item && !preview) || !Component) {
+  if ((!item && !preview) || !hasComponent) {
     notFound();
   }
 
@@ -240,8 +278,8 @@ export async function BlockPreviewPage({
       >
         <React.Suspense fallback={null}>
           <BlockPreviewRenderer
-            Component={Component}
             id={name.replace('-demo', '')}
+            name={name}
             searchParams={searchParams}
           />
         </React.Suspense>
@@ -257,9 +295,9 @@ export async function BlockPreviewPage({
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background [--block-preview-height:100dvh] has-[[data-slot=block-preview-header]]:[--block-preview-height:calc(100dvh_-_var(--header-height)_-_1px)]">
       <React.Suspense fallback={null}>
         <StandaloneBlockPreviewContent
-          Component={Component}
           containerClassName={standaloneContainerClassName}
           id={name.replace('-demo', '')}
+          name={name}
           searchParams={searchParams}
         />
       </React.Suspense>

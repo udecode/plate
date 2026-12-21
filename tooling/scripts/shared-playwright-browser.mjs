@@ -716,9 +716,27 @@ export const startSharedPlaywrightBrowserPool = async ({
     return closePromise;
   };
 
+  const prewarm = (browserName, rawLaunchOptions = {}, { scope } = {}) => {
+    if (closing || !SHARED_BROWSER_ENGINES.includes(browserName)) {
+      return Promise.resolve();
+    }
+    const { key, launchOptions } = normalizeSharedLaunchOptions(
+      browserName,
+      rawLaunchOptions,
+      baseEnv,
+      { scope }
+    );
+    const entry = acquireEntry(browserName, key, launchOptions);
+    return entry.ready.then(
+      () => {},
+      () => {}
+    );
+  };
+
   return {
     close,
     env: Object.freeze({ [SHARED_BROWSER_ENV_VAR]: wsEndpoint }),
+    prewarm,
     stats: () => ({
       activeServers: entries.size,
       connections,
@@ -747,6 +765,7 @@ export const ensureSharedPlaywrightBrowserPool = async ({
       close: async () => {},
       env: Object.freeze({ [SHARED_BROWSER_ENV_VAR]: existing }),
       owned: false,
+      prewarm: async () => {},
       wsEndpoint: existing,
     };
   }

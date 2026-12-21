@@ -28,6 +28,7 @@ const WAVE_DISABLE_FLAGS = new Set([
   '--grep',
   '--grep-invert',
   '--list',
+  '--no-waves',
   '--shard',
   '--reporter',
   '--max-failures',
@@ -145,10 +146,13 @@ export const staticParamsFamily = (route) => {
 export const pruneRedundantPrewarmRoutes = (routes) => {
   const ordered = orderPrewarmRoutes(routes);
 
-  // Prefer the lightweight /docs index page as the /docs family leader so the
-  // sequential static-params pass finishes sooner and MDX pages compile in parallel.
+  // Prefer the lightweight /docs index page as the /docs family leader only when
+  // 2+ non-index MDX pages follow it so those MDX pages can compile in parallel.
+  const docsRoutes = ordered.filter(
+    (route) => staticParamsFamily(route) === '/docs'
+  );
   const docsIndex = ordered.indexOf('/docs');
-  if (docsIndex > 0) {
+  if (docsRoutes.length >= 3 && docsIndex > 0) {
     const firstDocsIndex = ordered.findIndex(
       (route) => staticParamsFamily(route) === '/docs'
     );
@@ -1022,7 +1026,11 @@ export const resolvePrewarmRoutes = (
 
     if (!isFiltered) {
       matchedAnyTests = true;
-      extractRoutesFromSlices([source], routes, families);
+      extractRoutesFromSlices(
+        collectSpecWithLocalHelperSources(target.filePath),
+        routes,
+        families
+      );
       continue;
     }
 
@@ -1041,8 +1049,16 @@ export const resolvePrewarmRoutes = (
     if (matchedTests.length === 0) continue;
 
     matchedAnyTests = true;
+    const beforeCount = routes.size;
     const slices = collectReachableSlices(ts, sourceFile, source, matchedTests);
     extractRoutesFromSlices(slices, routes, families);
+    if (routes.size === beforeCount) {
+      extractRoutesFromSlices(
+        collectSpecWithLocalHelperSources(target.filePath),
+        routes,
+        families
+      );
+    }
   }
 
   if (routes.size === 0 && matchedAnyTests) {
@@ -1093,8 +1109,16 @@ const collectSpecWithLocalHelperSources = (entryFile) => {
 };
 
 const pickStageLeader = (family, routes) => {
-  if (family === '/docs' && routes.includes('/docs')) return '/docs';
-  if (family === '/cn/docs' && routes.includes('/cn/docs')) return '/cn/docs';
+  if (family === '/docs' && routes.length >= 3 && routes.includes('/docs')) {
+    return '/docs';
+  }
+  if (
+    family === '/cn/docs' &&
+    routes.length >= 3 &&
+    routes.includes('/cn/docs')
+  ) {
+    return '/cn/docs';
+  }
   return routes[0];
 };
 

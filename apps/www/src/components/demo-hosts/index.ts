@@ -1,8 +1,10 @@
 import * as React from 'react';
 
+import { type DemoHostName, hasDemoHost } from './names';
+
 type DemoHostComponent = React.LazyExoticComponent<React.ComponentType<any>>;
 
-const DEMO_HOSTS: Readonly<Record<string, DemoHostComponent>> = {
+const DEMO_HOSTS: Readonly<Record<DemoHostName, DemoHostComponent>> = {
   'agent-skills-tasks-demo': React.lazy(
     () => import('./agent-skills-tasks-host')
   ),
@@ -19,5 +21,5 @@ const DEMO_HOSTS: Readonly<Record<string, DemoHostComponent>> = {
 };
 
 export function getDemoHost(name: string): DemoHostComponent | undefined {
-  return Object.hasOwn(DEMO_HOSTS, name) ? DEMO_HOSTS[name] : undefined;
+  return hasDemoHost(name) ? DEMO_HOSTS[name] : undefined;
 }

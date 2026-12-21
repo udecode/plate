@@ -275,23 +275,27 @@ export const prewarmRoutes = async (
     [...alreadyWarmed].map((route) => staticParamsFamily(route)).filter(Boolean)
   );
   const sequentialStatic = [];
-  const parallelStatic = [];
+  const parallelStaticByFamily = new Map();
+  const readyParallelStatic = [];
   const parallelIndependent = [];
 
   // Next.js dev updates prerender-manifest.json with non-atomic readFile +
   // writeFile inside getStaticPaths. Warm one route per unwarmed
   // generateStaticParams family sequentially first, then warm sibling routes
-  // concurrently. Routes without generateStaticParams (such as /dev/* or
-  // dedicated /blocks/* routes) compile independently in parallel.
+  // concurrently once their family's leader finishes. Routes without
+  // generateStaticParams compile independently in parallel.
   for (const route of pending) {
     const spFamily = staticParamsFamily(route);
     if (!spFamily) {
       parallelIndependent.push(route);
     } else if (warmedStaticFamilies.has(spFamily)) {
-      parallelStatic.push(route);
+      const familyBucket = parallelStaticByFamily.get(spFamily);
+      if (familyBucket) familyBucket.push(route);
+      else readyParallelStatic.push(route);
     } else {
       warmedStaticFamilies.add(spFamily);
-      sequentialStatic.push(route);
+      sequentialStatic.push({ family: spFamily, route });
+      parallelStaticByFamily.set(spFamily, []);
     }
   }
 
@@ -326,23 +330,48 @@ export const prewarmRoutes = async (
     );
   };
 
-  const warmStaticFamilies = async () => {
-    for (const route of sequentialStatic) {
-      await warmOne(route);
+  // On a cold Next dev server with multiple independent route trees (e.g. /,
+  // /blocks/playground, /dev/*), warm the first static-params route alone so
+  // Turbopack builds the shared React/Plate/layout graph once without multi-way
+  // contention, then warm its siblings and remaining routes in parallel.
+  const coldBaseGraph =
+    alreadyWarmed.size === 0 &&
+    sequentialStatic.length > 0 &&
+    parallelIndependent.length >= 2;
+  const remainingSequential = coldBaseGraph
+    ? sequentialStatic.slice(1)
+    : sequentialStatic;
+  const unlockedStatic = [...readyParallelStatic];
+
+  if (coldBaseGraph) {
+    await warmOne(sequentialStatic[0].route);
+    unlockedStatic.push(
+      ...(parallelStaticByFamily.get(sequentialStatic[0].family) ?? [])
+    );
+  }
+
+  const siblingTasks = [];
+  const warmStaticLeaders = async () => {
+    for (const entry of remainingSequential) {
+      await warmOne(entry.route);
+      const siblings = parallelStaticByFamily.get(entry.family) ?? [];
+      if (siblings.length > 0) {
+        siblingTasks.push(warmPool(siblings, concurrency));
+      }
     }
-    await warmPool(parallelStatic, concurrency);
   };
 
-  const independentLimit = Math.max(
+  const concurrentBatch = [...parallelIndependent, ...unlockedStatic];
+  const concurrentLimit = Math.max(
     1,
-    concurrency -
-      (sequentialStatic.length > 0 || parallelStatic.length > 0 ? 1 : 0)
+    concurrency - (remainingSequential.length > 0 ? 1 : 0)
   );
 
   await Promise.all([
-    warmStaticFamilies(),
-    warmPool(parallelIndependent, independentLimit),
+    warmStaticLeaders(),
+    warmPool(concurrentBatch, concurrentLimit),
   ]);
+  await Promise.all(siblingTasks);
 
   return pending;
 };
