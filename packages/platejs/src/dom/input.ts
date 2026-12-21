@@ -244,11 +244,19 @@ export function attachInputController(
     focus,
     ...(root ? { root } : {}),
   });
+  const getDomSel = () => getSelectionForEditable(editable);
+  const isDocRoot = (el: EventTarget | null) =>
+    el === doc.body || el === doc.documentElement;
+  const setDomSelection = (next: Parameters<Transaction['setSelection']>[0]) =>
+    editor.tx((tx) => tx.setSelection(next), {
+      origin: 'dom:selection',
+      save: false,
+    });
   let visibleRange:
     | { model: TextSelection; node: Node; offset: number }
     | undefined;
   const readSelection = () => {
-    const sel = getSelectionForEditable(editable);
+    const sel = getDomSel();
     if (
       !sel?.anchorNode ||
       !sel.focusNode ||
@@ -304,11 +312,11 @@ export function attachInputController(
         focus?.isConnected &&
         focus !== active &&
         !transfer?.isPointerPressed() &&
-        (!active || active === doc.body || active === doc.documentElement)
+        (!active || isDocRoot(active))
       ) {
         focus.focus({ preventScroll: true });
       }
-      const dom = getSelectionForEditable(editable);
+      const dom = getDomSel();
       if (dom?.anchorNode && inEditable(dom.anchorNode)) clearDOMSelection(dom);
       return;
     }
@@ -374,10 +382,9 @@ export function attachInputController(
       isForeign(active) ||
       // The final expanded range can arrive after Tab, before paint collapses it.
       (active &&
-        active !== doc.body &&
-        active !== doc.documentElement &&
+        !isDocRoot(active) &&
         !editable.contains(active) &&
-        getSelectionForEditable(editable)?.isCollapsed) ||
+        getDomSel()?.isCollapsed) ||
       projectedSelection() ||
       (editable as HTMLElement & { __edVirtualHideSuppress?: boolean })
         .__edVirtualHideSuppress
@@ -390,21 +397,29 @@ export function attachInputController(
         __edShouldGuardProjectedSelection?: (sel: Selection | null) => boolean;
       }
     ).__edShouldGuardProjectedSelection;
-    if (projected?.(getSelectionForEditable(editable))) return;
+    if (projected?.(getDomSel())) return;
     const next = readSelection();
     const prev = selection();
+    // Closing a toolbar can leave a caret in a split text node until focus returns.
+    if (
+      !readOnly &&
+      isDocRoot(active) &&
+      prev &&
+      !isCollapsedSelection(prev) &&
+      next &&
+      isCollapsedSelection(next)
+    ) {
+      return;
+    }
     if (
       !next &&
       readOnly &&
       prev &&
       !isCollapsedSelection(prev) &&
-      !getSelectionForEditable(editable)?.rangeCount &&
+      !getDomSel()?.rangeCount &&
       !options.peerViews?.hasPeerViews(editor)
     ) {
-      editor.tx((tx) => tx.setSelection(null), {
-        origin: 'dom:selection',
-        save: false,
-      });
+      setDomSelection(null);
     }
     const kind = editor.read.selection()?.kind;
     // Arrow keyup can restore a native caret. Keep expanded clipboard ranges intact.
@@ -428,10 +443,7 @@ export function attachInputController(
       decision?.commit();
       return;
     }
-    editor.tx((tx) => tx.setSelection(next), {
-      origin: 'dom:selection',
-      save: false,
-    });
+    setDomSelection(next);
     decision?.commit();
   };
   const repair = (i: number) => {
@@ -1272,7 +1284,7 @@ export function attachInputController(
   const finish = (event: Event) => {
     if (!lease.active) {
       if (editor.read.selection()?.kind === 'node') {
-        const dom = getSelectionForEditable(editable);
+        const dom = getDomSel();
         const point = readSelection()?.anchor;
         if (point) repair(point.path[0]);
         if (dom?.anchorNode && inEditable(dom.anchorNode)) {
@@ -1344,7 +1356,7 @@ export function attachInputController(
       (anchorNode || getActiveElement(doc) === editable) &&
       current?.kind === 'text' &&
       !voidAt(current.focus) &&
-      !getSelectionForEditable(editable)?.rangeCount
+      !getDomSel()?.rangeCount
     ) {
       return;
     }
@@ -1537,7 +1549,7 @@ export function attachInputController(
     isInsideNestedEditorRoot,
     toDOMPoint,
     isCollapsedSelection,
-    getDomSel: () => getSelectionForEditable(editable),
+    getDomSel,
     readDOMSelectionRange,
     fromDOMPoint,
     isForeign,
@@ -1796,11 +1808,7 @@ export function attachInputController(
         ) {
           return;
         }
-        editor.tx(
-          (tx) =>
-            tx.setSelection(range(event.shiftKey ? sel.anchor : next, next)),
-          { origin: 'dom:selection', save: false }
-        );
+        setDomSelection(range(event.shiftKey ? sel.anchor : next, next));
         sync(undefined, true);
         return;
       }
@@ -1848,11 +1856,7 @@ export function attachInputController(
         importSelection();
         return;
       }
-      editor.tx(
-        (tx) =>
-          tx.setSelection(range(event.shiftKey ? sel.anchor : edge, edge)),
-        { origin: 'dom:selection', save: false }
-      );
+      setDomSelection(range(event.shiftKey ? sel.anchor : edge, edge));
       sync(undefined, true);
     } else if (
       !event.isTrusted &&
@@ -2005,26 +2009,19 @@ export function attachInputController(
           ev.preventDefault();
           editable.focus({ preventScroll: true });
         }
-        editor.tx(
-          (tx) =>
-            tx.setSelection(
-              range({ path: findFirstLeafPath(node.children, path), offset: 0 })
-            ),
-          { origin: 'dom:selection', save: false }
+        setDomSelection(
+          range({ path: findFirstLeafPath(node.children, path), offset: 0 })
         );
         if (!readOnly) sync(undefined, true);
         return;
       }
-      editor.tx((tx) => tx.setSelection(objectSelection(path)), {
-        origin: 'dom:selection',
-        save: false,
-      });
+      setDomSelection(objectSelection(path));
     },
     beforeinput: before,
     input: (ev) => {
       if (isForeign(ev.target)) return;
       if (lease.active) {
-        const dom = getSelectionForEditable(editable);
+        const dom = getDomSel();
         const tn = dom?.anchorNode;
         if (
           tn?.nodeType === 3 &&
@@ -2065,7 +2062,7 @@ export function attachInputController(
           input.inputType === 'insertText' &&
           input.data
         ) {
-          const dom = getSelectionForEditable(editable);
+          const dom = getDomSel();
           const leaf = editor.read.node(sel.focus.path, root);
           const value = dom?.focusNode?.nodeValue;
           const i = (dom?.focusOffset ?? 0) - input.data.length;
@@ -2121,10 +2118,7 @@ export function attachInputController(
       ) {
         const next = readSelection();
         if (next && !voidAt(next.focus)) {
-          editor.tx((tx) => tx.setSelection(next), {
-            origin: 'dom:selection',
-            save: false,
-          });
+          setDomSelection(next);
         }
       }
       if (!onSemanticClick) return;
@@ -2294,9 +2288,7 @@ export function attachInputController(
           (ev) => {
             if (
               readOnly &&
-              (ev.target === doc.body ||
-                ev.target === doc ||
-                ev.target === doc.documentElement) &&
+              (ev.target === doc || isDocRoot(ev.target)) &&
               readSelection()
             ) {
               keydown(ev);
