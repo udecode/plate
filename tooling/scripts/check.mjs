@@ -11,7 +11,10 @@ import { constants as osConstants, cpus, loadavg, tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { startSharedWwwBrowserServer } from '../../apps/www/scripts/www-browser-server.mjs';
+import {
+  prepareWwwBrowserPrereqs,
+  startSharedWwwBrowserServer,
+} from '../../apps/www/scripts/www-browser-server.mjs';
 import { freshRun, openCache } from './check-cache.mjs';
 import {
   ensureStandaloneLockfiles,
@@ -790,42 +793,69 @@ const main = async () => {
   let sharedBrowserPool = null;
   let sharedWwwServer = null;
   let sharedWwwServerPromise = null;
-  const ensureSharedWwwServer = () => {
-    if (!needsSharedWwwServer) return Promise.resolve(null);
-    if (sharedWwwServer) return Promise.resolve(sharedWwwServer);
-    sharedWwwServerPromise ??= startSharedWwwBrowserServer({
-      appRoot: join(root, 'apps/www'),
-      env: stepBaseEnv,
-    }).then((server) => {
-      sharedWwwServer = server;
-      return server;
-    });
-    return sharedWwwServerPromise;
-  };
+  let preparedWwwPrereqs = false;
+  let forcedWwwBrowserBuild = false;
   let firstFailure = null;
   let forcedPliteBuild = false;
   const prebuiltDist = new Set();
+  const prebuiltDistEnv = () =>
+    prebuiltDist.size > 0
+      ? {
+          PLATE_DIST_PREBUILT: [...prebuiltDist]
+            .sort((a, b) => a.localeCompare(b))
+            .join(','),
+        }
+      : {};
+  const ensureSharedWwwServer = () => {
+    if (!needsSharedWwwServer) return Promise.resolve(null);
+    if (sharedWwwServer) return Promise.resolve(sharedWwwServer);
+    if (!sharedWwwServerPromise) {
+      const forceWwwBuild = fresh && !forcedWwwBrowserBuild;
+      if (forceWwwBuild) forcedWwwBrowserBuild = true;
+      sharedWwwServerPromise = startSharedWwwBrowserServer({
+        appRoot: join(root, 'apps/www'),
+        env: {
+          ...stepBaseEnv,
+          ...prebuiltDistEnv(),
+          ...(preparedWwwPrereqs
+            ? {
+                PLATE_WWW_PREREQS_READY: '1',
+                PLATE_WWW_SKIP_REGISTRY_BUILD: '1',
+              }
+            : {}),
+          ...(forceWwwBuild ? { PLATE_WWW_BROWSER_FORCE_BUILD: '1' } : {}),
+        },
+      }).then((server) => {
+        sharedWwwServer = server;
+        return server;
+      });
+    }
+    return sharedWwwServerPromise;
+  };
   const legacyHeavy =
     affected && !light && !writing ? legacyHeavyLandSteps(root) : null;
   const enforceLandSpeed = legacyHeavy !== null;
   const start = async ({ command, scope, shadow, step }) => {
     console.info(`[check] ${step.name} started`);
     const log = join(logs, `${step.name}.log`);
-    const wwwServer = isWwwBrowserStep(step)
-      ? await ensureSharedWwwServer()
-      : null;
+    const isWwwStep = isWwwBrowserStep(step);
+    const wwwServer = isWwwStep ? await ensureSharedWwwServer() : null;
     cache.begin(step.name);
     const usesPliteBuild = step.holds?.includes('apps/plite/out');
     const forceBuild = fresh && (!usesPliteBuild || !forcedPliteBuild);
     if (usesPliteBuild && forceBuild) forcedPliteBuild = true;
+    const forceWwwBuild =
+      isWwwStep && !wwwServer && fresh && !forcedWwwBrowserBuild;
+    if (forceWwwBuild) forcedWwwBrowserBuild = true;
     const stepExtraEnv = {
-      ...(prebuiltDist.size > 0
+      ...prebuiltDistEnv(),
+      ...(isWwwStep && preparedWwwPrereqs
         ? {
-            PLATE_DIST_PREBUILT: [...prebuiltDist]
-              .sort((a, b) => a.localeCompare(b))
-              .join(','),
+            PLATE_WWW_PREREQS_READY: '1',
+            PLATE_WWW_SKIP_REGISTRY_BUILD: '1',
           }
         : {}),
+      ...(forceWwwBuild ? { PLATE_WWW_BROWSER_FORCE_BUILD: '1' } : {}),
       ...(step.optIn === '--browser'
         ? {
             ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
@@ -979,6 +1009,27 @@ const main = async () => {
               );
             }
             return interrupted || upfront.status || 1;
+          }
+          if (
+            !process.env.PLAYWRIGHT_BASE_URL &&
+            !preparedWwwPrereqs &&
+            tier.some(({ step }) => isWwwBrowserStep(step))
+          ) {
+            let activePrereqChild = null;
+            const prereqsOk = await prepareWwwBrowserPrereqs({
+              appRoot: join(root, 'apps/www'),
+              env: { ...stepBaseEnv, ...prebuiltDistEnv() },
+              onActiveChild: (child) => {
+                if (activePrereqChild) running.delete(activePrereqChild);
+                activePrereqChild = child;
+                if (child) running.add(child);
+              },
+            });
+            if (activePrereqChild) running.delete(activePrereqChild);
+            if (!prereqsOk || interrupted) {
+              return interrupted || 1;
+            }
+            preparedWwwPrereqs = true;
           }
           await schedule(tier, budget, start, stopped, typical);
         } finally {

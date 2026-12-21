@@ -207,6 +207,10 @@ const REGISTRY_SOURCE_INCLUDES = [
 
 const nextConfig = (_phase: string) => {
   const isDev = _phase === PHASE_DEVELOPMENT_SERVER;
+  const isLocalBrowserProd =
+    !process.env.VERCEL &&
+    !process.env.VERCEL_ENV &&
+    process.env.PLATE_WWW_BROWSER_PROD === '1';
   const baseDistDir = isPliteMode ? '.next-plite' : '.next';
   // next dev sets PORT before it loads this file, and Next lets only one
   // server hold a distDir, so each port gets its own folder.
@@ -243,6 +247,13 @@ const nextConfig = (_phase: string) => {
       ...(process.env.PLATE_WWW_WEBPACK
         ? {}
         : { turbopackRustReactCompiler: true }),
+      ...(!isDev && isLocalBrowserProd
+        ? {
+            turbopackFileSystemCacheForBuild: true,
+            turbopackMinify: false,
+            turbopackSourceMaps: false,
+          }
+        : {}),
       webpackBuildWorker: true,
       webpackMemoryOptimizations: basicBuild,
       optimizePackageImports: Object.values(PREVIEW_ICON_PACKAGES),
@@ -344,7 +355,16 @@ const nextConfig = (_phase: string) => {
         ? {
             resolveAlias: buildWorkspaceDevAliases(),
           }
-        : {}),
+        : isLocalBrowserProd
+          ? {
+              resolveAlias: {
+                ...buildWorkspaceAliases('dist'),
+                'collections/server': toAppImportPath(
+                  path.join(APP_ROOT, '.source-dev/dynamic.ts')
+                ),
+              },
+            }
+          : {}),
     },
 
     // The AI demo emulators read their fonts beside their own module as they

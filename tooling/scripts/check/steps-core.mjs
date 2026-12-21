@@ -27,11 +27,20 @@ const WWW_BROWSER_INFRA_FILES = [
   'apps/www/playwright.config.ts',
   'apps/www/scripts/run-www-browser.mjs',
   'apps/www/scripts/www-browser-prewarm.mjs',
+  'apps/www/scripts/www-browser-prod.mjs',
   'apps/www/scripts/www-browser-server.mjs',
   'apps/www/tests/browser/global-setup.ts',
   'tooling/scripts/shared-playwright-browser.mjs',
   'packages/test/src/playwright/',
 ];
+
+const WWW_BROWSER_DEV_MODE =
+  process.env.PLATE_WWW_BROWSER_SERVER_MODE === 'dev';
+
+const WWW_CLIPBOARD_HOLD_STEPS = new Set([
+  'www-clipboard-browser',
+  'www-list-browser',
+]);
 
 const wwwScopedAffected = (entries) => {
   const infra = touches(...WWW_BROWSER_INFRA_FILES);
@@ -496,25 +505,26 @@ export const steps = [
     },
   ].map(({ affected, files = [], ...step }) => ({
     ...step,
-    reads: ['packages/platejs/dist'],
-    holds: [
-      'apps/www/.registry-build',
-      'apps/www/.source-dev',
-      'apps/www/.next',
-      'apps/www/.next-plite-browser',
-    ],
+    reads: WWW_BROWSER_DEV_MODE
+      ? ['packages/platejs/dist']
+      : [
+          'packages/platejs/dist',
+          'apps/www/.registry-build',
+          'apps/www/.source-dev',
+          'apps/www/.next-plite-browser-prod',
+        ],
+    holds: WWW_BROWSER_DEV_MODE
+      ? [
+          'apps/www/.registry-build',
+          'apps/www/.source-dev',
+          'apps/www/.next',
+          'apps/www/.next-plite-browser',
+        ]
+      : WWW_CLIPBOARD_HOLD_STEPS.has(step.name)
+        ? ['os-clipboard']
+        : [],
     optIn: '--browser',
-    affected:
-      affected ??
-      touches(
-        'apps/www/playwright.config.ts',
-        'apps/www/scripts/run-www-browser.mjs',
-        'apps/www/scripts/www-browser-prewarm.mjs',
-        'apps/www/scripts/www-browser-server.mjs',
-        'apps/www/tests/browser/global-setup.ts',
-        'tooling/scripts/shared-playwright-browser.mjs',
-        ...files
-      ),
+    affected: affected ?? touches(...WWW_BROWSER_INFRA_FILES, ...files),
     key: [],
   })),
   ...PLATEJS_TEST_SHARDS.map((shard) => ({

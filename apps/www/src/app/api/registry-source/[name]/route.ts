@@ -21,6 +21,14 @@ const ParamsSchema = z.object({
 });
 
 export function generateStaticParams() {
+  if (
+    !process.env.VERCEL &&
+    !process.env.VERCEL_ENV &&
+    process.env.PLATE_WWW_BROWSER_PROD === '1'
+  ) {
+    return [{ name: 'editor-basic' }];
+  }
+
   return getAllRegistrySourceNames().map((name) => ({ name }));
 }
 

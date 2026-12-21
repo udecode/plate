@@ -123,8 +123,18 @@ export function proxy(request: NextRequest) {
     const isPublicBenchmark =
       requestPathname === '/dev/editor-perf' ||
       requestPathname.startsWith('/dev/editor-perf/');
+    const isLocalBrowserProdLoopback =
+      !process.env.VERCEL &&
+      !process.env.VERCEL_ENV &&
+      process.env.PLATE_WWW_BROWSER_PROD === '1' &&
+      (request.nextUrl.hostname === '127.0.0.1' ||
+        request.nextUrl.hostname === 'localhost');
 
-    if (process.env.NODE_ENV === 'production' && !isPublicBenchmark) {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !isPublicBenchmark &&
+      !isLocalBrowserProdLoopback
+    ) {
       return new NextResponse(null, {
         headers: {
           'Cache-Control': 'public, max-age=300, s-maxage=3600',

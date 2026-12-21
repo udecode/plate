@@ -24,6 +24,11 @@ import {
   orderPrewarmRoutes,
   staticParamsFamily,
 } from './www-browser-prewarm.mjs';
+import {
+  BROWSER_PROD_DIST_DIR,
+  buildWwwBrowserProdIfStale,
+  resolveBrowserServerMode,
+} from './www-browser-prod.mjs';
 
 export const SERVER_START_TIMEOUT_MS = 300_000;
 const READY_POLL_INTERVAL_MS = 50;
@@ -363,17 +368,14 @@ const runSetupChild = (appRoot, command, args, env, onActiveChild) =>
     });
   });
 
-export const startManagedWwwServer = async ({
+export const ensureWwwBrowserPrereqs = async ({
   appRoot,
-  distDirName = null,
   env = process.env,
   onActiveChild,
-  onServerChild,
-  prewarmTargetRoutes = [],
   signal,
-  quiet = false,
 }) => {
-  const expectedRoot = realpathSync(appRoot);
+  if (env.PLATE_WWW_PREREQS_READY === '1') return true;
+
   const skipRegistryBuild = env.PLATE_WWW_SKIP_REGISTRY_BUILD === '1';
 
   if (!skipRegistryBuild || !hasRegistryOutputs(appRoot)) {
@@ -388,7 +390,7 @@ export const startManagedWwwServer = async ({
       onActiveChild
     );
 
-    if (signal?.aborted) return null;
+    if (signal?.aborted) return false;
     if (registryResult.code !== 0) {
       throw new Error(
         `node ${registryArgs.join(' ')} failed with exit code ${registryResult.code ?? 1}`
@@ -409,7 +411,7 @@ export const startManagedWwwServer = async ({
       onActiveChild
     );
 
-    if (signal?.aborted) return null;
+    if (signal?.aborted) return false;
     if (manifestsResult.code !== 0) {
       throw new Error(
         `pnpm run build:manifests failed with exit code ${manifestsResult.code ?? 1}`
@@ -426,7 +428,7 @@ export const startManagedWwwServer = async ({
       onActiveChild
     );
 
-    if (signal?.aborted) return null;
+    if (signal?.aborted) return false;
     if (docsResult.code !== 0) {
       throw new Error(
         `pnpm run build:source:dev failed with exit code ${docsResult.code ?? 1}`
@@ -434,20 +436,76 @@ export const startManagedWwwServer = async ({
     }
   }
 
+  return true;
+};
+
+export const prepareWwwBrowserPrereqs = ensureWwwBrowserPrereqs;
+
+export const startManagedWwwServer = async ({
+  appRoot,
+  distDirName = null,
+  env = process.env,
+  mode = 'dev',
+  onActiveChild,
+  onServerChild,
+  prewarmTargetRoutes = [],
+  signal,
+  quiet = false,
+}) => {
+  const expectedRoot = realpathSync(appRoot);
+  const prereqsReady = await ensureWwwBrowserPrereqs({
+    appRoot,
+    env,
+    onActiveChild,
+    signal,
+  });
+
+  if (!prereqsReady) return null;
+
+  const isProdMode = mode === 'prod';
+  const resolvedDistDirName = isProdMode
+    ? (distDirName ?? BROWSER_PROD_DIST_DIR)
+    : distDirName;
+
+  if (isProdMode) {
+    const buildResult = await buildWwwBrowserProdIfStale({
+      appRoot,
+      distDirName: resolvedDistDirName,
+      env,
+      force: env.PLATE_WWW_BROWSER_FORCE_BUILD === '1',
+      onActiveChild,
+      signal,
+    });
+    if (!buildResult || signal?.aborted) return null;
+  }
+
   const requestedHost = env.PLAYWRIGHT_HOST ?? '127.0.0.1';
   const requestedPort = env.PLAYWRIGHT_PORT ?? '0';
-  const serverEnv = {
-    ...env,
-    PLATE_WWW_DEV_SOURCE: '1',
-    PLATE_WWW_DYNAMIC_DOCS: '1',
-    PLATE_WWW_PLITE: '1',
-    PLATE_WWW_SYNC_DEMO: '1',
-    // Keep Turbopack's dev FS cache off for automated browser servers unless
-    // explicitly opted in: reusing dev/cache/turbopack across checkout switches
-    // triggers Next.js 16.4.6 HMR hash mismatch reload loops.
-    PLATE_WWW_TURBOPACK_FS_CACHE: env.PLATE_WWW_TURBOPACK_FS_CACHE ?? '0',
-    ...(distDirName ? { PLATE_WWW_DIST_DIR: distDirName } : {}),
-  };
+  const serverEnv = isProdMode
+    ? {
+        ...env,
+        NODE_ENV: 'production',
+        PLATE_WWW_BROWSER_PROD: '1',
+        PLATE_WWW_DIST_DIR: resolvedDistDirName,
+        PLATE_WWW_DYNAMIC_DOCS: '1',
+        PLATE_WWW_PLITE: '1',
+        PLATE_WWW_SKIP_MDX_INIT: '1',
+        PLATE_WWW_SYNC_DEMO: '1',
+      }
+    : {
+        ...env,
+        PLATE_WWW_DEV_SOURCE: '1',
+        PLATE_WWW_DYNAMIC_DOCS: '1',
+        PLATE_WWW_PLITE: '1',
+        PLATE_WWW_SYNC_DEMO: '1',
+        // Keep Turbopack's dev FS cache off for automated browser servers unless
+        // explicitly opted in: reusing dev/cache/turbopack across checkout switches
+        // triggers Next.js 16.4.6 HMR hash mismatch reload loops.
+        PLATE_WWW_TURBOPACK_FS_CACHE: env.PLATE_WWW_TURBOPACK_FS_CACHE ?? '0',
+        ...(resolvedDistDirName
+          ? { PLATE_WWW_DIST_DIR: resolvedDistDirName }
+          : {}),
+      };
 
   if (!env.PLAYWRIGHT_PORT) {
     delete serverEnv.PORT;
@@ -457,9 +515,18 @@ export const startManagedWwwServer = async ({
   // atomically without macOS wildcard-`::` collisions against `127.0.0.1`
   // listeners (where Node/Chromium reach `::1` while Firefox hits `127.0.0.1`
   // and fails with NS_ERROR_NET_RESET).
+  const nextSubcommand = isProdMode ? 'start' : 'dev';
+  const serverLabel = isProdMode ? 'Next prod server' : 'Next dev server';
   const child = spawn(
     process.execPath,
-    [nextCli, 'dev', '--hostname', requestedHost, '--port', requestedPort],
+    [
+      nextCli,
+      nextSubcommand,
+      '--hostname',
+      requestedHost,
+      '--port',
+      requestedPort,
+    ],
     {
       cwd: appRoot,
       detached: process.platform !== 'win32',
@@ -532,15 +599,15 @@ export const startManagedWwwServer = async ({
   const serverExitPromise = new Promise((resolve) => {
     child.once('error', (error) => {
       serverExited = true;
-      serverExitReason = `Next dev server failed to spawn: ${error.message}`;
+      serverExitReason = `${serverLabel} failed to spawn: ${error.message}`;
       serverAbort.abort();
       resolve();
     });
     child.once('close', (code, exitSig) => {
       serverExited = true;
       serverExitReason = exitSig
-        ? `Next dev server exited on signal ${exitSig}`
-        : `Next dev server exited with code ${code ?? 1}`;
+        ? `${serverLabel} exited on signal ${exitSig}`
+        : `${serverLabel} exited with code ${code ?? 1}`;
       if (serverReady && !signal?.aborted && !stopping) {
         console.error(formatStartupError(serverExitReason).message);
       }
@@ -584,14 +651,14 @@ export const startManagedWwwServer = async ({
   }
   if (firstEvent.kind === 'exit') {
     throw formatStartupError(
-      serverExitReason ?? 'Next dev server exited before reporting a port'
+      serverExitReason ?? `${serverLabel} exited before reporting a port`
     );
   }
   if (firstEvent.kind === 'timeout') {
     stopping = true;
     await stopServer(child);
     throw formatStartupError(
-      `Timed out waiting ${SERVER_START_TIMEOUT_MS}ms for Next dev server URL`
+      `Timed out waiting ${SERVER_START_TIMEOUT_MS}ms for ${serverLabel} URL`
     );
   }
 
@@ -610,10 +677,13 @@ export const startManagedWwwServer = async ({
 
       if (response.statusCode === 200) {
         const payload = JSON.parse(response.body);
+        const validMode = isProdMode
+          ? payload.mode === 'prod' && payload.plite && payload.dynamicDocs
+          : payload.plite && payload.devSource && payload.dynamicDocs;
 
-        if (!payload.plite || !payload.devSource || !payload.dynamicDocs) {
+        if (!validMode) {
           throw new Error(
-            `Managed www server at ${baseURL} is not in Plite dev mode: ${JSON.stringify(payload)}`
+            `Managed www server at ${baseURL} is not in Plite ${mode} mode: ${JSON.stringify(payload)}`
           );
         }
 
@@ -642,20 +712,27 @@ export const startManagedWwwServer = async ({
   }
 
   if (serverReady) {
-    try {
-      await prewarmRoutes(baseURL, prewarmTargetRoutes, deadline, serverSignal);
-    } catch (error) {
-      stopping = true;
-      await stopServer(child);
-      if (signal?.aborted) return null;
-      if (serverExited) {
+    if (!isProdMode && prewarmTargetRoutes.length > 0) {
+      try {
+        await prewarmRoutes(
+          baseURL,
+          prewarmTargetRoutes,
+          deadline,
+          serverSignal
+        );
+      } catch (error) {
+        stopping = true;
+        await stopServer(child);
+        if (signal?.aborted) return null;
+        if (serverExited) {
+          throw formatStartupError(
+            serverExitReason ?? `${serverLabel} exited during route prewarm`
+          );
+        }
         throw formatStartupError(
-          serverExitReason ?? 'Next dev server exited during route prewarm'
+          error instanceof Error ? error.message : String(error)
         );
       }
-      throw formatStartupError(
-        error instanceof Error ? error.message : String(error)
-      );
     }
 
     if (signal?.aborted) {
@@ -665,7 +742,7 @@ export const startManagedWwwServer = async ({
     }
     if (serverExited) {
       throw formatStartupError(
-        serverExitReason ?? 'Next dev server exited during route prewarm'
+        serverExitReason ?? `${serverLabel} exited during route prewarm`
       );
     }
 
@@ -676,6 +753,7 @@ export const startManagedWwwServer = async ({
         stopping = true;
         await stopServer(child);
       },
+      mode,
     };
   }
 
@@ -685,7 +763,7 @@ export const startManagedWwwServer = async ({
   if (signal?.aborted) return null;
   if (serverExited) {
     throw formatStartupError(
-      serverExitReason ?? 'Next dev server exited before /api/plite/ready'
+      serverExitReason ?? `${serverLabel} exited before /api/plite/ready`
     );
   }
 
@@ -698,6 +776,34 @@ export const startSharedWwwBrowserServer = async ({
   appRoot,
   env = process.env,
 } = {}) => {
+  const mode = resolveBrowserServerMode({ env, routes: [], shared: true });
+
+  if (mode === 'prod') {
+    const server = await startManagedWwwServer({
+      appRoot,
+      distDirName: env.PLATE_WWW_DIST_DIR ?? BROWSER_PROD_DIST_DIR,
+      env,
+      mode: 'prod',
+      prewarmTargetRoutes: [],
+      quiet: true,
+    });
+    if (!server) return null;
+
+    return {
+      baseURL: server.baseURL,
+      close: async () => {
+        await server.close();
+      },
+      env: {
+        PLATE_WWW_PREWARMED: '1',
+        PLATE_WWW_SERVER_MODE: 'prod',
+        PLATE_WWW_SHARED_SERVER: '1',
+        PLAYWRIGHT_BASE_URL: server.baseURL,
+      },
+      mode: 'prod',
+    };
+  }
+
   const lockPath = sharedDistLockPath(appRoot);
   const holdsSharedDistLock =
     !env.PLATE_WWW_DIST_DIR && acquireSharedDistLock(lockPath);

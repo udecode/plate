@@ -13,6 +13,10 @@ import {
   shouldUseSharedServerWavePlan,
 } from './www-browser-prewarm.mjs';
 import {
+  BROWSER_PROD_DIST_DIR,
+  resolveBrowserServerMode,
+} from './www-browser-prod.mjs';
+import {
   acquireSharedDistLock,
   killProcessGroup,
   prewarmRoutes,
@@ -204,13 +208,17 @@ if (!needsManagedServer) {
       !isListMode &&
       Boolean(process.env.PLAYWRIGHT_BASE_URL) &&
       process.env.PLATE_WWW_SHARED_SERVER === '1';
+    const isSharedProdServer =
+      isSharedServer && process.env.PLATE_WWW_SERVER_MODE === 'prod';
     const warmStatePath = process.env.PLATE_WWW_SHARED_WARM_STATE;
-    const alreadyWarmed = isSharedServer
-      ? readWarmState(warmStatePath)
-      : new Set();
+    const alreadyWarmed =
+      isSharedServer && !isSharedProdServer
+        ? readWarmState(warmStatePath)
+        : new Set();
 
     if (
       isSharedServer &&
+      !isSharedProdServer &&
       shouldUseSharedServerWavePlan(wavePlan, alreadyWarmed)
     ) {
       sharedBrowserPool = await ensureSharedPlaywrightBrowserPool({
@@ -233,7 +241,7 @@ if (!needsManagedServer) {
 
     if (!isListMode) {
       const [warmed, poolResult] = await Promise.all([
-        isSharedServer && prewarmTargetRoutes.length > 0
+        isSharedServer && !isSharedProdServer && prewarmTargetRoutes.length > 0
           ? prewarmRoutes(
               process.env.PLAYWRIGHT_BASE_URL,
               prewarmTargetRoutes,
@@ -250,7 +258,7 @@ if (!needsManagedServer) {
       if (terminatingSignal) {
         exitForSignal(terminatingSignal);
       }
-      if (isSharedServer && warmed.length > 0) {
+      if (isSharedServer && !isSharedProdServer && warmed.length > 0) {
         recordWarmedRoutes(warmStatePath, warmed);
       }
     }
@@ -272,16 +280,24 @@ if (!needsManagedServer) {
   }
 }
 
+const serverMode = resolveBrowserServerMode({
+  env: process.env,
+  routes: prewarmTargetRoutes,
+});
+const isProdServerMode = serverMode === 'prod';
 const holdsSharedDistLock =
+  !isProdServerMode &&
   !process.env.PLATE_WWW_DIST_DIR &&
   acquireSharedDistLock(SHARED_DIST_LOCK_PATH);
-const managedDistDirName = process.env.PLATE_WWW_DIST_DIR
-  ? null
-  : holdsSharedDistLock
-    ? SHARED_DIST_DIR_NAME
-    : `.next-plite-${process.pid}-${Date.now()}`;
+const managedDistDirName = isProdServerMode
+  ? (process.env.PLATE_WWW_DIST_DIR ?? BROWSER_PROD_DIST_DIR)
+  : process.env.PLATE_WWW_DIST_DIR
+    ? null
+    : holdsSharedDistLock
+      ? SHARED_DIST_DIR_NAME
+      : `.next-plite-${process.pid}-${Date.now()}`;
 const ephemeralDistDir =
-  managedDistDirName && !holdsSharedDistLock
+  !isProdServerMode && managedDistDirName && !holdsSharedDistLock
     ? path.join(appRoot, managedDistDirName)
     : null;
 
@@ -296,13 +312,15 @@ try {
       appRoot,
       distDirName: managedDistDirName,
       env: process.env,
+      mode: serverMode,
       onActiveChild: (child) => {
         activeChild = child;
       },
       onServerChild: (child) => {
         serverChild = child;
       },
-      prewarmTargetRoutes: wavePlan ? [] : prewarmTargetRoutes,
+      prewarmTargetRoutes:
+        isProdServerMode || wavePlan ? [] : prewarmTargetRoutes,
       signal: abortController.signal,
     }),
     ensureSharedPlaywrightBrowserPool({
@@ -314,7 +332,7 @@ try {
 
   if (terminatingSignal || !managedServer) {
     exitSignal = terminatingSignal;
-  } else if (wavePlan) {
+  } else if (!isProdServerMode && wavePlan) {
     const result = await runWavePipeline({
       baseEnv: {
         ...process.env,

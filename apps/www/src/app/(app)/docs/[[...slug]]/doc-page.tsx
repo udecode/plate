@@ -195,6 +195,14 @@ export async function generateDocMetadata(
 }
 
 export function generateDocStaticParams(locale: DocsLocale) {
+  if (
+    !process.env.VERCEL &&
+    !process.env.VERCEL_ENV &&
+    process.env.PLATE_WWW_BROWSER_PROD === '1'
+  ) {
+    return [{ slug: [] }];
+  }
+
   const pages =
     locale === 'cn'
       ? [...source.getPages('cn'), ...source.getPages('en')]
