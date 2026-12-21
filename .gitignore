@@ -142,3 +142,6 @@ packages/plate/docs/
 # Local workflow evidence and durable decision records
 /docs/plans/artifacts/
 !docs/plans/*.decisions.tsv
+
+# Runtime npm auth file written by release automation
+.npmrc
