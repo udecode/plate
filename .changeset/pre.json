@@ -605,6 +605,7 @@
     "test-editor-arbitrary",
     "test-hard-cut-proof-browser-subpaths",
     "test-mount-inspector",
+    "test-playwright-harness-speed",
     "test-remove-editor-test-render-result-alias",
     "toc-content-headings",
     "toc-insert-caret-landing",

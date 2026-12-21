@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.110
+
+### Patch Changes
+
+- [`80b0230`](https://github.com/udecode/plate/commit/80b02301bb45cf785416f3f6cc07833615456e8a) by [@zbeyens](https://github.com/zbeyens) – Add optional `timeoutMs` to Playwright `clipboard.pasteText` and `clipboard.pasteHtml` and speed up warm-page teardown, scenario snapshots, and `openExample` navigation.
+
 ## 54.0.0-beta.109
 
 ## 54.0.0-beta.108
