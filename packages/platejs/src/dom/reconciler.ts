@@ -144,9 +144,11 @@ function isReactOwnedNode(node: Node): boolean {
   );
 }
 
+const isRootChrome = (el: Element) =>
+  getAttr(el, 'data-editor-root-chrome-ignore') === 'true';
+
 const isEditorChrome = (el: Element) =>
-  getAttr(el, 'data-editor-root-chrome-ignore') === 'true' ||
-  hasAttr(el, 'data-node-selection-highlight');
+  isRootChrome(el) || hasAttr(el, 'data-node-selection-highlight');
 
 function stripStrayWidgetPortalTextNodes(
   portalEl: HTMLElement,
@@ -489,7 +491,7 @@ function isIgnoredWrapperSibling(el: Element): boolean {
     hasAttr(el, 'data-table-overlay') ||
     hasAttr(el, 'data-table-floating-toolbar') ||
     hasAttr(el, 'data-editor-ignore') ||
-    getAttr(el, 'data-editor-root-chrome-ignore') === 'true'
+    isRootChrome(el)
   );
 }
 
@@ -1593,16 +1595,18 @@ export function createLinearSlotView(
     el.setAttribute('data-virtual-slot', 'true');
     mounted.set(index, el);
   };
-  const tracked = (el: Element | null) =>
-    el && getAttr(el, 'data-editor-root-chrome-ignore') !== 'true';
+  const tracked = (el: Element) =>
+    !isRootChrome(el) &&
+    ((el as EditorDomElement).__edKey != null || isEditorElementHost(el));
   const getBlockElement = (i: number): EditorDomElement | null => {
     if (spacer) return mounted.get(i) ?? null;
     if (i < 0 || i >= mountedCount) return null;
-    const el = (
-      editable.children.length === mountedCount
-        ? editable.children[i]
-        : Array.from(editable.children).filter(tracked)[i]
-    ) as EditorDomElement | undefined;
+    const kids = editable.children;
+    const list =
+      kids.length === mountedCount && tracked(kids[i])
+        ? kids
+        : Array.from(kids).filter(tracked);
+    const el = (list.length ? list : kids)[i] as EditorDomElement | undefined;
     if (!el) return null;
     el.__edBlockIdx = i;
     return el;
