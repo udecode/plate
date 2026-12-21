@@ -1578,7 +1578,7 @@ export function attachInputController(
     anchorPath: path,
     focusPath: path,
     paths: [path],
-    root,
+    ...(root ? { root } : {}),
   });
   const keydown = (raw: Event) => {
     const event = raw as KeyboardEvent;
@@ -1724,7 +1724,18 @@ export function attachInputController(
       sync();
       return;
     }
-    if (!sel) return;
+    const objArrow = () =>
+      inputFeatures(editor).objectArrow?.(
+        inputContext,
+        event,
+        current,
+        sel,
+        blockPath
+      );
+    if (!sel) {
+      objArrow();
+      return;
+    }
     if (
       !readOnly &&
       key === 'Enter' &&
@@ -1776,6 +1787,7 @@ export function attachInputController(
     if (inputFeatures(editor).table?.handleTableKeyDown(inputContext, event)) {
       return;
     }
+    if (objArrow()) return;
     if (
       /^(Arrow|Home|End)/.test(key) &&
       !isSetRoot() &&
@@ -2131,7 +2143,8 @@ export function attachInputController(
     keydown,
     keyup: (ev) => {
       const { key, shiftKey } = ev as KeyboardEvent;
-      if (editor.read.selection()?.kind === 'grid') sync();
+      const k = editor.read.selection()?.kind;
+      if (k === 'grid' || (k === 'node' && key.startsWith('Arrow'))) sync();
       else if (shiftKey && key.startsWith('Arrow')) {
         // Native range extension can finish before the next selectionchange.
         importSelection();

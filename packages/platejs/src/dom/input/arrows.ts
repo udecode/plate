@@ -1,10 +1,223 @@
-import { type Editor, type Point, isTextNode, isElementNode } from '../../core';
+import {
+  type Descendant,
+  type Editor,
+  type ElementNode,
+  type Path,
+  type Point,
+  type Selection,
+  type TextSelection,
+  isElementNode,
+  isTextNode,
+  pathCompare,
+} from '../../core';
 import {
   codePointStep,
+  comparePoints,
   findFirstLeafPath,
   findLastLeafPoint,
+  isCollapsedSelection,
 } from '../input-helpers';
+import { toDOMPoint } from '../reconciler';
+import { getCaretViewportRect } from '../selection-writes';
+import type { MountedBlockSlotView } from '../types';
 import { wordDeleteOffset } from './delete';
+import { isObjectBlock } from './object-selection';
+
+export interface ObjectArrowContext {
+  readonly doc: Document;
+  readonly editable: HTMLElement;
+  readonly editor: Editor;
+  readonly getBlock: (index: number) => Descendant | null;
+  readonly isSetRoot: () => boolean;
+  readonly readNode: (path: Path) => Descendant | null | undefined;
+  readonly root?: string;
+  readonly slotView: MountedBlockSlotView;
+  readonly syncSelectionToDOM: (
+    track?: undefined,
+    forceResetRanges?: boolean
+  ) => void;
+}
+
+const hasText = (node: Descendant): boolean =>
+  isTextNode(node) ? node.text.length > 0 : node.children.some(hasText);
+
+export function objectArrow(
+  ctx: ObjectArrowContext,
+  event: KeyboardEvent,
+  current: Selection | null,
+  sel: TextSelection | null,
+  blockPath: (path: Path) => Path
+): boolean {
+  if (ctx.isSetRoot()) return false;
+  const { key } = event;
+  if (
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey ||
+    !/^Arrow(Up|Down|Left|Right)$/.test(key)
+  ) {
+    return false;
+  }
+
+  const { doc, editable, editor, getBlock, readNode, root, slotView } = ctx;
+  const rootOpt = root ? { root } : {};
+  const toText = (point: Point): TextSelection => ({
+    anchor: point,
+    focus: point,
+    kind: 'text',
+    ...rootOpt,
+  });
+  const toObject = (path: Path): Selection => ({
+    anchorPath: path,
+    focusPath: path,
+    kind: 'node',
+    mode: 'object',
+    paths: [path],
+    ...rootOpt,
+  });
+  const horiz = key === 'ArrowLeft' || key === 'ArrowRight';
+  const styleOf = (el: HTMLElement | null) =>
+    el && doc.defaultView?.getComputedStyle?.(el);
+  const isBack = (el: HTMLElement | null) =>
+    horiz
+      ? (styleOf(el)?.direction === 'rtl') === (key === 'ArrowRight')
+      : key === 'ArrowUp';
+  const domFor = (path: Path) => {
+    const el = slotView.getBlockElement(path[0]);
+    if (!el || path.length === 1) return el;
+    const node = readNode(path);
+    const k = node && editor.read.key(node, root);
+    return k == null
+      ? el
+      : (el.querySelector<HTMLElement>(
+          `[data-widget-key="${k}"],[data-editor-node-key="${k}"]`
+        ) ?? el);
+  };
+  const hasCaption = (path: Path, node: ElementNode) => {
+    const el = domFor(path);
+    if (!el) return hasText(node);
+    const cap = el.querySelector<HTMLElement>(
+      'figcaption,[data-widget-content="true"]'
+    );
+    return !!cap && isCaptionElementVisible(doc, editable, cap, el);
+  };
+  const step = (
+    path: Path,
+    back: boolean,
+    caption: boolean
+  ): Selection | null => {
+    const i = (path.at(-1) ?? 0) + (back ? -1 : 1);
+    if (i < 0) return null;
+    const adjPath = [...path.slice(0, -1), i];
+    const adj = readNode(adjPath);
+    if (!adj) return null;
+    if (isElementNode(adj) && isObjectBlock(editor, adj)) {
+      return back && caption && hasCaption(adjPath, adj)
+        ? toText(findLastLeafPoint(adj, adjPath))
+        : toObject(adjPath);
+    }
+    return toText(
+      back
+        ? findLastLeafPoint(adj, adjPath)
+        : {
+            offset: 0,
+            path: isElementNode(adj)
+              ? findFirstLeafPath(adj.children, adjPath)
+              : adjPath,
+          }
+    );
+  };
+
+  const resolve = (): Selection | 'keep' | null => {
+    if (current?.kind === 'node' && current.paths.length) {
+      if ((current.root === 'main' ? undefined : current.root) !== root) {
+        return null;
+      }
+      if (current.mode === 'object') {
+        const p = current.paths[0];
+        const n = readNode(p);
+        if (!isElementNode(n) || !isObjectBlock(editor, n)) return null;
+        const back = isBack(domFor(p) ?? editable);
+        if (!back && hasCaption(p, n)) {
+          return toText({ offset: 0, path: findFirstLeafPath(n.children, p) });
+        }
+        return step(p, back, true) ?? 'keep';
+      }
+      if (!horiz) return null;
+      const back = isBack(editable);
+      const sorted = [...current.paths].sort(pathCompare);
+      const p = back ? sorted[0] : sorted.at(-1);
+      return p ? (step(p, back, false) ?? 'keep') : null;
+    }
+
+    if (!sel || !isCollapsedSelection(sel)) return null;
+    if (
+      !horiz &&
+      /^(vertical|sideways)-/.test(
+        styleOf(slotView.getBlockElement(sel.focus.path[0] ?? 0) ?? editable)
+          ?.writingMode ?? ''
+      )
+    ) {
+      return null;
+    }
+
+    const atEdge = (node: ElementNode, path: Path, back: boolean) => {
+      const edge: Point = back
+        ? { offset: 0, path: findFirstLeafPath(node.children, path) }
+        : findLastLeafPoint(node, path);
+      if (horiz || !comparePoints(sel.focus, edge)) {
+        return !comparePoints(sel.focus, edge);
+      }
+      const caret = getCaretViewportRect(editable);
+      const dom = toDOMPoint(slotView, edge, null, getBlock);
+      if (!caret || !dom) return true;
+      const r = doc.createRange();
+      r.setStart(...dom);
+      r.collapse(true);
+      const er = r.getClientRects()[0] ?? r.getBoundingClientRect();
+      return (
+        !er ||
+        (!er.height && !er.width) ||
+        Math.abs(back ? caret.top - er.top : caret.bottom - er.bottom) <=
+          Math.max(4, (caret.height || 16) * 0.6)
+      );
+    };
+
+    for (let len = 1; len <= sel.focus.path.length; len += 1) {
+      const p = sel.focus.path.slice(0, len);
+      const n = readNode(p);
+      if (!isElementNode(n) || !isObjectBlock(editor, n)) continue;
+      const back = isBack(domFor(p));
+      if (atEdge(n, p, back)) return back ? toObject(p) : step(p, false, true);
+      break;
+    }
+
+    const bp = blockPath(sel.focus.path);
+    const blk = readNode(bp);
+    const back = isBack(domFor(bp));
+    const i = (bp.at(-1) ?? 0) + (back ? -1 : 1);
+    return isElementNode(blk) &&
+      i >= 0 &&
+      isObjectBlock(editor, readNode([...bp.slice(0, -1), i])) &&
+      atEdge(blk, bp, back)
+      ? step(bp, back, true)
+      : null;
+  };
+
+  const next = resolve();
+  if (!next) return false;
+  // native-override: step into or out of object blocks and their captions in model selection.
+  event.preventDefault();
+  if (next !== 'keep') {
+    editor.tx((tx) => tx.setSelection(next), {
+      origin: 'dom:selection',
+      save: false,
+    });
+    ctx.syncSelectionToDOM(undefined, true);
+  }
+  return true;
+}
 
 export function navigationPoint(
   editor: Editor,
@@ -135,33 +348,30 @@ export function isCaptionElementVisible(
   captionEl: HTMLElement | null,
   stopAt: HTMLElement | null
 ): boolean {
-  if (!captionEl || !captionEl.isConnected) return false;
+  if (!captionEl?.isConnected) return false;
   const win = doc.defaultView;
-  let cur: HTMLElement | null = captionEl;
-  while (cur && cur !== stopAt && cur !== editable) {
+  const style = (el: Element) => win?.getComputedStyle?.(el);
+  for (
+    let cur: HTMLElement | null = captionEl;
+    cur && cur !== stopAt && cur !== editable;
+    cur = cur.parentElement
+  ) {
     if (cur.hidden || cur.hasAttribute('hidden')) return false;
-    if (typeof win?.getComputedStyle === 'function') {
-      const cs = win.getComputedStyle(cur);
-      if (
-        cs.display === 'none' ||
+    const cs = style(cur);
+    if (
+      cs &&
+      (cs.display === 'none' ||
         cs.visibility === 'hidden' ||
-        cs.contentVisibility === 'hidden'
-      ) {
-        return false;
-      }
+        cs.contentVisibility === 'hidden')
+    ) {
+      return false;
     }
-    cur = cur.parentElement;
   }
-  if (typeof win?.getComputedStyle === 'function') {
-    const cs = win.getComputedStyle(captionEl);
-    if (cs.position !== 'fixed') {
-      const rect = captionEl.getBoundingClientRect?.();
-      if (rect && rect.width === 0 && rect.height === 0) {
-        const hostRect = (stopAt ?? editable).getBoundingClientRect?.();
-        if (hostRect && (hostRect.width > 0 || hostRect.height > 0)) {
-          return false;
-        }
-      }
+  if (style(captionEl)?.position !== 'fixed') {
+    const r = captionEl.getBoundingClientRect?.();
+    const h = (stopAt ?? editable).getBoundingClientRect?.();
+    if (r && !r.width && !r.height && h && (h.width > 0 || h.height > 0)) {
+      return false;
     }
   }
   return true;

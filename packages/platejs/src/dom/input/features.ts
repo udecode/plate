@@ -11,6 +11,7 @@ import { compileIntents, type Binding } from '../intents';
 import type { toDOMPoint } from '../reconciler';
 import type { InputStage } from '../stages';
 import type { MountedBlockSlotView } from '../types';
+import type { objectArrow } from './arrows';
 import type { InputHandlers, RichDragDropCtx } from './handler-types';
 import type { InputPointerDragContext } from './pointer-types';
 import type { TableHandlers } from './table-types';
@@ -107,6 +108,7 @@ type Handlers = Pick<
     coords: { clientX: number; clientY: number; target?: EventTarget | null },
     files: FileList
   ) => boolean;
+  readonly objectArrow: typeof objectArrow;
 };
 
 type Registration<T, K extends string> = {

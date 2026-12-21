@@ -35,6 +35,7 @@ import {
   isInlineTypeName,
   isInsideNestedEditorRoot,
 } from '../../dom/input-helpers';
+import { objectArrow } from '../../dom/input/arrows';
 import { type FeatureStage, inputFeatures } from '../../dom/input/features';
 import type {
   PendingBottomPaddingClick,
@@ -70,7 +71,8 @@ import {
 
 export const pointerInputSlots = inputStages<FeatureStage>(
   { feature: 'mountClipboard', intent: mountClipboard },
-  { feature: 'mountPointer', intent: mountPointer }
+  { feature: 'mountPointer', intent: mountPointer },
+  { feature: 'objectArrow', intent: objectArrow }
 );
 
 export const dndInputSlots = {
