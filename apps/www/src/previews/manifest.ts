@@ -15,10 +15,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
       'Drag a black marker or run a 1-click PII and privileged-clause scan to review, accept, or dismiss proposed redactions as undoable transactions, then flip to the client view and export a verified zero-leak copy.',
     files: [
       'previews/blackout-redaction/blackout-redaction-demo.tsx',
-      'previews/blackout-redaction/blackout-redaction.tsx',
       'previews/blackout-redaction/blackout-redaction-engine.ts',
-      'previews/blackout-redaction/blackout-redaction-projection.ts',
-      'previews/blackout-redaction/blackout-redaction-scanner.ts',
     ],
     name: 'blackout-redaction-demo',
     title: 'Blackout marker redaction',

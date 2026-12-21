@@ -1,111 +1,467 @@
 import {
+  defineLens,
+  definePlugin,
   type Descendant,
   type Editor,
+  type EditorDocumentValue,
+  type EditorLens,
   type ElementNode,
   ElementApi,
   HistoryPlugin,
   NodeApi,
   type Path,
-  type Point,
+  property,
   TextApi,
 } from 'platejs';
+import { pointAtOffset } from 'platejs/ai/artifacts';
 import {
   BaseInkPlugin,
   type InkCopy,
   type InkLine,
   type InkMark,
 } from 'platejs/ink';
+import { scanMigrationDlpMatches } from 'platejs/workspace/migrator';
 
-import {
-  BaseRedactionPlugin,
-  type BlackoutSpan,
-  type BlackoutTarget,
-  type BlackoutWord,
-  type ClientProjection,
-  createRedactionVisibilityLens,
-  INTERNAL_NOTE,
-  isFullyRedactedBlock,
-  isRedacted,
-  LEADING_PUNCTUATION,
-  projectClientDocument,
-  REDACTION_MARK,
-  REDACTION_SENTINEL,
-  serializeClientPlainText,
-  trimToken,
-  verifyClientZeroLeak,
-} from './blackout-redaction-projection';
-import {
-  isValidIban,
-  isValidLuhn,
-  isValidSsn,
-  scanSensitiveSpans,
-  scanSensitiveSpansAsync,
-  type SensitiveAiProposal,
-  type SensitiveAiScanner,
-  type SensitiveKind,
-  type SensitiveSpan,
-  type SensitiveSpanSource,
-} from './blackout-redaction-scanner';
+export const REDACTION_MARK = 'redacted' as const;
+export const REDACTION_SENTINEL = 'REDACTED';
 
-export type {
-  BlackoutSpan,
-  BlackoutTarget,
-  BlackoutWord,
-  ClientProjection,
-  SensitiveAiProposal,
-  SensitiveAiScanner,
-  SensitiveKind,
-  SensitiveSpan,
-  SensitiveSpanSource,
-};
-export {
-  BaseRedactionPlugin,
-  createRedactionVisibilityLens,
-  isFullyRedactedBlock,
-  isValidIban,
-  isValidLuhn,
-  isValidSsn,
-  projectClientDocument,
-  REDACTION_MARK,
-  REDACTION_SENTINEL,
-  scanSensitiveSpans,
-  scanSensitiveSpansAsync,
-  serializeClientPlainText,
-  verifyClientZeroLeak,
-};
+export const BaseRedactionPlugin = definePlugin(REDACTION_MARK, {
+  schema: { mark: property.boolean({ default: false, omitDefault: true }) },
+  formats: ({ defineFormats }) =>
+    defineFormats({
+      docx: {
+        encode: ({ value }) =>
+          value ? { backgroundColor: '#111111', color: '#ffffff' } : null,
+      },
+      html: {
+        decode: () => true,
+        encode: ({ value }) =>
+          value
+            ? { attributes: { 'data-redacted': 'true' }, tag: 'span' }
+            : null,
+        match: [{ attributes: { 'data-redacted': 'true' }, tag: 'span' }],
+      },
+      markdown: { tag: 'redacted' },
+    }),
+});
 
+export type BlackoutSpan = Readonly<{
+  blockId: string;
+  end: number;
+  start: number;
+}>;
+export type BlackoutTarget = BlackoutSpan &
+  Readonly<{ text: string; whole: boolean }>;
+export type BlackoutWord = Readonly<{
+  end: number;
+  lineIndex: number;
+  start: number;
+  text: string;
+}>;
+export type ClientProjection = Readonly<{
+  document: EditorDocumentValue;
+  droppedBlockCount: number;
+  redactedSpanCount: number;
+}>;
+export type SensitiveKind =
+  | 'compensation'
+  | 'credit-card'
+  | 'email'
+  | 'equity'
+  | 'iban'
+  | 'note'
+  | 'phone'
+  | 'privilege'
+  | 'ssn';
+export type SensitiveSpan = BlackoutSpan &
+  Readonly<{
+    confidence: number;
+    id: string;
+    kind: SensitiveKind;
+    rationale: string;
+    text: string;
+    wholeBlock: boolean;
+  }>;
+
+const INTERNAL_NOTE = /^\s*Internal\b[^:]{0,40}\bNote:/u;
+const PRIVILEGE_HEADER =
+  /^\s*(?:attorney[\s-]client\s+(?:privileged?|communication)|privileged\s+(?:&|and)\s+confidential|attorney\s+work\s+product|work\s+product\s+doctrine|without\s+prejudice|counsel\s+eyes\s+only|litigation\s+hold|subject\s+to\s+(?:fre|rule)\s*408)/iu;
+const INLINE_PRIVILEGE =
+  /\b(?:attorney[\s-]client\s+(?:privileged?|communication)|privileged\s+(?:&|and)\s+confidential|attorney\s+work\s+product|work\s+product\s+doctrine|without\s+prejudice|counsel\s+eyes\s+only|litigation\s+hold|subject\s+to\s+legal\s+privilege|subject\s+to\s+(?:fre|rule)\s*408)\b/giu;
+const LEADING_PUNCTUATION = /^["'([{“‘]+/u;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}"'”’]+$/u;
 const WHOLE_BLOCK_RATIO = 0.65;
 
-/**
- * Split block text into word tokens. Leading `$`, digits, dashes, `%`, `@`, and
- * inner punctuation stay intact; only sentence punctuation at a word's edges is
- * trimmed, so `$285,000,` yields `$285,000`.
- */
+const DLP_DETECTORS = ['iban', 'credit-card', 'ssn', 'email'] as const;
+const DLP_META: Readonly<
+  Record<
+    (typeof DLP_DETECTORS)[number],
+    readonly [confidence: number, rationale: string]
+  >
+> = {
+  'credit-card': [0.96, 'Payment card verified by Luhn checksum.'],
+  email: [0.95, 'Direct personal email address.'],
+  iban: [0.98, 'Valid IBAN verified by MOD-97 checksum.'],
+  ssn: [0.97, 'US tax ID / SSN format verified.'],
+};
+
+const WHOLE_BLOCK_RULES: ReadonlyArray<
+  readonly [SensitiveKind, RegExp, number, string]
+> = [
+  [
+    'note',
+    INTERNAL_NOTE,
+    0.94,
+    'Internal note block — redacted completely from client copies.',
+  ],
+  [
+    'privilege',
+    PRIVILEGE_HEADER,
+    0.96,
+    'Privileged legal clause — whole block hidden from external disclosure.',
+  ],
+];
+
+const isPlausiblePhone = (candidate: string): boolean => {
+  const trimmed = candidate.trim();
+  if (/^\d{4}[-.]\d{2}[-.]\d{2}$/u.test(trimmed) || isValidSsn(trimmed)) {
+    return false;
+  }
+  const digits = trimmed.replace(/\D/gu, '');
+  return (
+    digits.length >= (trimmed.startsWith('+') ? 8 : 10) && digits.length <= 15
+  );
+};
+
+const PATTERN_RULES: ReadonlyArray<
+  readonly [SensitiveKind, RegExp, number, string, ((text: string) => boolean)?]
+> = [
+  [
+    'phone',
+    /(?<![\w-])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]\d{2,4}[\s.-]\d{3,4}(?:[\s.-]\d{2,4})?(?![\w-])/gu,
+    0.86,
+    'Direct telephone number.',
+    isPlausiblePhone,
+  ],
+  [
+    'equity',
+    /\b\d{1,3}(?:,\d{3})+ stock options\b/gu,
+    0.9,
+    'Equity grant share count.',
+  ],
+  ['equity', /\b\d+(?:\.\d+)?%/gu, 0.82, 'Ownership percentage.'],
+  [
+    'compensation',
+    /\$\d{1,3}(?:,\d{3})+(?:\.\d{2})?|\$\d+(?:\.\d{2})?/gu,
+    0.88,
+    'Compensation or monetary figure.',
+  ],
+];
+
+const isRedacted = (node: Descendant): boolean =>
+  TextApi.isText(node) && node[REDACTION_MARK] === true;
+
+const trimToken = (token: string): string =>
+  token.replace(LEADING_PUNCTUATION, '').replace(TRAILING_PUNCTUATION, '');
+
+export const isFullyRedactedBlock = (block: ElementNode): boolean => {
+  let redacted = 0;
+  let visible = 0;
+  for (const [leaf] of NodeApi.texts(block)) {
+    const count = leaf.text.replace(/\s/gu, '').length;
+    if (isRedacted(leaf)) redacted += count;
+    else visible += count;
+  }
+  return redacted > 0 && visible === 0;
+};
+
+const isInkMetaKey = (key: string): boolean => {
+  try {
+    const parsed: unknown = JSON.parse(key);
+    return (
+      Array.isArray(parsed) &&
+      typeof parsed[0] === 'string' &&
+      parsed[0].startsWith('ink')
+    );
+  } catch {
+    return false;
+  }
+};
+
+const collapseRedactedChildren = (
+  children: readonly Descendant[]
+): Descendant[] => {
+  const out: Descendant[] = [];
+  for (const child of children) {
+    if (ElementApi.isElement(child)) {
+      out.push({
+        ...child,
+        children: collapseRedactedChildren(child.children),
+      });
+    } else if (isRedacted(child)) {
+      const previous = out.at(-1);
+      if (!previous || !isRedacted(previous)) {
+        out.push({ [REDACTION_MARK]: true, text: REDACTION_SENTINEL });
+      }
+    } else {
+      out.push(child);
+    }
+  }
+  return out;
+};
+
+export const createRedactionVisibilityLens = (): EditorLens =>
+  defineLens({
+    blocks: {
+      where: (block) =>
+        !ElementApi.isElement(block) || !isFullyRedactedBlock(block),
+    },
+    name: 'blackout-client',
+    projectMeta: (meta) =>
+      Object.fromEntries(
+        Object.entries(meta).filter(([key]) => !key.startsWith('ink'))
+      ),
+    projectNodes: (nodes) =>
+      nodes.map((node) =>
+        ElementApi.isElement(node)
+          ? { ...node, children: collapseRedactedChildren(node.children) }
+          : node
+      ),
+    readOnly: true,
+    records: (collection, id) =>
+      !collection.startsWith('ink') &&
+      !(collection === 'record-meta' && isInkMetaKey(id)),
+  });
+
+const CLIENT_REDACTION_LENS = createRedactionVisibilityLens();
+
+export const projectClientDocument = (
+  document: EditorDocumentValue
+): ClientProjection => {
+  const projected = CLIENT_REDACTION_LENS.projectValue(document);
+  let redactedSpanCount = 0;
+  for (const block of projected.children) {
+    for (const [leaf] of NodeApi.texts(block)) {
+      if (isRedacted(leaf)) redactedSpanCount += 1;
+    }
+  }
+  const hasKeys = (obj: object | undefined) =>
+    Boolean(obj && Object.keys(obj).length > 0);
+
+  return {
+    document: {
+      children: projected.children,
+      ...(hasKeys(projected.meta) ? { meta: projected.meta } : {}),
+      ...(hasKeys(projected.records) ? { records: projected.records } : {}),
+    },
+    droppedBlockCount: document.children.length - projected.children.length,
+    redactedSpanCount,
+  };
+};
+
+export const verifyClientZeroLeak = (
+  sourceDocument: EditorDocumentValue,
+  clientDocument: EditorDocumentValue
+): Readonly<{ leakedTokens: readonly string[]; ok: boolean }> => {
+  const redactedRuns: string[] = [];
+  const visible: string[] = [];
+
+  for (const block of sourceDocument.children) {
+    let run = '';
+    for (const [leaf] of NodeApi.texts(block)) {
+      if (isRedacted(leaf)) {
+        run += leaf.text;
+      } else {
+        if (run) {
+          redactedRuns.push(run);
+          run = '';
+        }
+        visible.push(leaf.text);
+      }
+    }
+    if (run) redactedRuns.push(run);
+  }
+
+  const visibleText = visible.join('\n');
+  const clientText = clientDocument.children
+    .map((block) => NodeApi.string(block))
+    .join('\n');
+  const leakedTokens = [
+    ...new Set(
+      redactedRuns
+        .flatMap((run) => run.split(/\s+/u))
+        .map(trimToken)
+        .filter((token) => token.length >= 3)
+    ),
+  ].filter(
+    (token) => clientText.includes(token) && !visibleText.includes(token)
+  );
+
+  return { leakedTokens, ok: leakedTokens.length === 0 };
+};
+
+export const serializeClientPlainText = (
+  clientDocument: EditorDocumentValue
+): string =>
+  clientDocument.children
+    .map((block) =>
+      [...NodeApi.texts(block)]
+        .map(([leaf]) =>
+          isRedacted(leaf) ? `[${REDACTION_SENTINEL}]` : leaf.text
+        )
+        .join('')
+    )
+    .join('\n\n');
+
+const matchesWholeDlp = (
+  candidate: string,
+  detector: (typeof DLP_DETECTORS)[number]
+): boolean =>
+  scanMigrationDlpMatches(candidate, [detector]).some(
+    (match) => match.start === 0 && match.end === candidate.length
+  );
+
+export const isValidSsn = (candidate: string): boolean =>
+  matchesWholeDlp(candidate.trim(), 'ssn');
+
+export const isValidLuhn = (candidate: string): boolean =>
+  matchesWholeDlp(candidate.trim(), 'credit-card');
+
+export const isValidIban = (candidate: string): boolean =>
+  matchesWholeDlp(candidate.replace(/[\s-]+/gu, '').toUpperCase(), 'iban');
+
+const expandToSentence = (
+  text: string,
+  matchStart: number,
+  matchEnd: number
+): readonly [number, number] => {
+  const lead =
+    text.slice(0, matchStart).match(/(?:^|[.!?\n]\s*)([^.!?\n]*)$/u)?.[1] ?? '';
+  const tail = text.slice(matchEnd).match(/^[^.!?\n]*[.!?]?/u)?.[0] ?? '';
+  return [matchStart - lead.length, matchEnd + tail.length];
+};
+
+export const scanSensitiveSpans = (
+  document: EditorDocumentValue
+): readonly SensitiveSpan[] => {
+  const spans: SensitiveSpan[] = [];
+
+  for (const block of document.children) {
+    if (!ElementApi.isElement(block) || typeof block.id !== 'string') continue;
+
+    const blockId = block.id;
+    const text = NodeApi.string(block);
+    const covered: boolean[] = [];
+    for (const [leaf] of NodeApi.texts(block)) {
+      covered.push(...Array.from(leaf.text, () => isRedacted(leaf)));
+    }
+
+    const found: SensitiveSpan[] = [];
+    const addIfOpen = (
+      kind: SensitiveKind,
+      start: number,
+      end: number,
+      confidence: number,
+      rationale: string,
+      wholeBlock = false
+    ) => {
+      if (
+        start < 0 ||
+        end <= start ||
+        end > text.length ||
+        found.some((span) => span.start < end && span.end > start) ||
+        !covered
+          .slice(start, end)
+          .some((v, offset) => !v && /\S/u.test(text[start + offset] ?? ''))
+      ) {
+        return;
+      }
+      found.push({
+        blockId,
+        confidence,
+        end,
+        id: `${blockId}:${start}:${end}:${kind}`,
+        kind,
+        rationale,
+        start,
+        text: text.slice(start, end),
+        wholeBlock,
+      });
+    };
+
+    const wholeRule = WHOLE_BLOCK_RULES.find(([, re]) => re.test(text));
+    if (wholeRule) {
+      addIfOpen(wholeRule[0], 0, text.length, wholeRule[2], wholeRule[3], true);
+      spans.push(...found);
+      continue;
+    }
+
+    for (const match of text.matchAll(INLINE_PRIVILEGE)) {
+      const [sStart, sEnd] = expandToSentence(
+        text,
+        match.index,
+        match.index + match[0].length
+      );
+      addIfOpen(
+        'privilege',
+        sStart,
+        sEnd,
+        0.91,
+        `Legal privilege marker ("${match[0]}").`,
+        sStart === 0 && sEnd === text.length
+      );
+    }
+
+    for (const match of scanMigrationDlpMatches(text, DLP_DETECTORS)) {
+      const detector = match.detector as (typeof DLP_DETECTORS)[number];
+      const [confidence, rationale] = DLP_META[detector];
+      addIfOpen(detector, match.start, match.end, confidence, rationale);
+    }
+
+    for (const [
+      kind,
+      pattern,
+      confidence,
+      rationale,
+      validate,
+    ] of PATTERN_RULES) {
+      for (const match of text.matchAll(pattern)) {
+        if (!validate || validate(match[0])) {
+          addIfOpen(
+            kind,
+            match.index,
+            match.index + match[0].length,
+            confidence,
+            rationale
+          );
+        }
+      }
+    }
+
+    spans.push(...found.sort((a, b) => a.start - b.start));
+  }
+
+  return spans;
+};
+
 export const extractBlackoutWords = (
   text: string,
   lines: readonly InkLine[]
 ): readonly BlackoutWord[] => {
   const words: BlackoutWord[] = [];
-
   for (const match of text.matchAll(/\S+/gu)) {
-    const raw = match[0];
-    const lead = raw.match(LEADING_PUNCTUATION)?.[0].length ?? 0;
-    const trimmed = trimToken(raw);
-
+    const trimmed = trimToken(match[0]);
     if (!trimmed) continue;
-
-    const start = match.index + lead;
-    const end = start + trimmed.length;
+    const start =
+      match.index + (match[0].match(LEADING_PUNCTUATION)?.[0].length ?? 0);
     const line = lines.findIndex((candidate) => start < candidate.end);
-
     words.push({
-      end,
+      end: start + trimmed.length,
       lineIndex: line === -1 ? Math.max(0, lines.length - 1) : line,
       start,
       text: trimmed,
     });
   }
-
   return words;
 };
 
@@ -114,38 +470,37 @@ const resolveBlockTargets = (
   runs: InkMark['blocks'][number]['runs']
 ): BlackoutTarget[] => {
   const words = extractBlackoutWords(copy.text, copy.lines);
-  const wordOverlap = (word: BlackoutWord) =>
-    runs.reduce((max, run) => {
-      const overlap =
-        Math.min(run.end, word.end) - Math.max(run.start, word.start);
-
-      return Math.max(max, overlap);
-    }, 0);
-  const overlaps = words.map(wordOverlap);
-  // Require at least 2 overlapping chars (or the full word for 1-char words) so
-  // a thick marker's rounded tip grazing a neighboring word's edge never pulls
-  // that adjacent word into the redaction.
+  const overlaps = words.map((word) =>
+    runs.reduce(
+      (max, run) =>
+        Math.max(
+          max,
+          Math.min(run.end, word.end) - Math.max(run.start, word.start)
+        ),
+      0
+    )
+  );
+  // Require >=2 overlapping chars (or full 1-char word) so a marker tip grazing
+  // an adjacent word's edge never swallows that word into the redaction.
   const strictHit = words.map(
-    (word, index) => overlaps[index] >= Math.min(2, word.text.length)
+    (word, i) => overlaps[i] >= Math.min(2, word.text.length)
   );
   const hit = strictHit.some(Boolean)
     ? strictHit
     : overlaps.map((overlap) => overlap > 0);
-  const lineRanges = new Map<number, readonly [first: number, last: number]>();
 
-  for (const [index, word] of words.entries()) {
-    if (!hit[index]) continue;
-
+  const lineRanges = new Map<number, [number, number]>();
+  for (const [i, word] of words.entries()) {
+    if (!hit[i]) continue;
     const range = lineRanges.get(word.lineIndex);
-
-    lineRanges.set(word.lineIndex, [range?.[0] ?? index, index]);
+    if (range) range[1] = i;
+    else lineRanges.set(word.lineIndex, [i, i]);
   }
   for (const [first, last] of lineRanges.values()) {
     hit.fill(true, first, last + 1);
   }
 
   const hitCount = hit.filter(Boolean).length;
-
   if (hitCount === 0) return [];
   if (
     hitCount / words.length >= WHOLE_BLOCK_RATIO ||
@@ -163,17 +518,12 @@ const resolveBlockTargets = (
   }
 
   const targets: BlackoutTarget[] = [];
-
-  for (let index = 0; index < words.length; index += 1) {
-    if (!hit[index]) continue;
-
-    let last = index;
-
+  for (let i = 0; i < words.length; i += 1) {
+    if (!hit[i]) continue;
+    let last = i;
     while (hit[last + 1]) last += 1;
-
-    const { start } = words[index];
+    const { start } = words[i];
     const { end } = words[last];
-
     targets.push({
       blockId: copy.block,
       end,
@@ -181,129 +531,35 @@ const resolveBlockTargets = (
       text: copy.text.slice(start, end),
       whole: false,
     });
-    index = last;
+    i = last;
   }
-
   return targets;
 };
 
-/**
- * Resolve a committed marker stroke into redaction targets across every block
- * it touched. The stroke's stored word runs pick the hit words; gaps between
- * hits on one line are filled so a fast stroke never skips a short word, and a
- * stroke over most of a block (or any internal note) takes the whole block.
- */
 export const resolveBlackoutTargets = (
   mark: InkMark,
   readCopy: (copyId: string) => InkCopy | undefined
-): readonly BlackoutTarget[] => {
-  if (mark.margin !== undefined) return [];
+): readonly BlackoutTarget[] =>
+  mark.margin !== undefined
+    ? []
+    : mark.blocks.flatMap((block) => {
+        const copy = readCopy(block.copy);
+        return copy ? resolveBlockTargets(copy, block.runs) : [];
+      });
 
-  return mark.blocks.flatMap((block) => {
-    const copy = readCopy(block.copy);
-
-    return copy ? resolveBlockTargets(copy, block.runs) : [];
-  });
-};
-
-const isInsideVoidDescendant = (
+export const redactSensitiveSpans = (
   editor: Editor,
-  rootNode: ElementNode,
-  relativePath: Path
-): boolean => {
-  let current: ElementNode = rootNode;
-
-  for (let i = 0; i < relativePath.length - 1; i += 1) {
-    const child = current.children[relativePath[i]];
-
-    if (!child || !ElementApi.isElement(child)) break;
-    if (editor.read.schema.isVoid(child)) return true;
-
-    current = child;
-  }
-
-  return false;
-};
-
-const resolveInkOffsetToPoint = (
-  editor: Editor,
-  node: ElementNode,
-  blockPath: Path,
-  charOffset: number,
-  affinity: 'end' | 'start' = 'start'
-): Point | null => {
-  const texts = [...NodeApi.texts(node)].filter(
-    ([, relativePath]) => !isInsideVoidDescendant(editor, node, relativePath)
-  );
-  let remaining = charOffset;
-
-  for (let i = 0; i < texts.length; i += 1) {
-    const [textNode, relativePath] = texts[i];
-    const isLast = i === texts.length - 1;
-    const matches =
-      affinity === 'end'
-        ? remaining <= textNode.text.length
-        : remaining < textNode.text.length ||
-          (isLast && remaining <= textNode.text.length);
-
-    if (matches) {
-      return {
-        offset: Math.max(0, Math.min(remaining, textNode.text.length)),
-        path: [...blockPath, ...relativePath],
-      };
-    }
-
-    remaining -= textNode.text.length;
-  }
-
-  return null;
-};
-
-const consumeMarkerMark = (editor: Editor, markId: string): void => {
-  const ink = editor.plugin(BaseInkPlugin);
-
-  if (!ink.read.mark(markId)) return;
-
-  const history = editor.plugin(HistoryPlugin);
-
-  if (history.installed && editor.read.history().undos.length > 0) {
-    history.api.undo();
-  }
-
-  if (ink.read.mark(markId)) {
-    editor.update((tx) => {
-      tx.history.skip();
-      tx.plugin(BaseInkPlugin).remove([markId]);
-    });
-  }
-};
-
-const redactSpans = (editor: Editor, spans: readonly BlackoutSpan[]) => {
+  spans: readonly BlackoutSpan[]
+): number => {
   let applied = 0;
-
   if (spans.length === 0) return applied;
 
   editor.update((tx) => {
     for (const span of spans) {
       const entry = tx.nodes.byId(span.blockId);
-
       if (!entry || !ElementApi.isElement(entry.node)) continue;
-
-      const anchor = resolveInkOffsetToPoint(
-        editor,
-        entry.node,
-        entry.path,
-        span.start,
-        'start'
-      );
-      const focus = resolveInkOffsetToPoint(
-        editor,
-        entry.node,
-        entry.path,
-        span.end,
-        'end'
-      );
-
+      const anchor = pointAtOffset(entry.node, entry.path, span.start);
+      const focus = pointAtOffset(entry.node, entry.path, span.end);
       if (!anchor || !focus) continue;
 
       tx.nodes.set(
@@ -317,53 +573,45 @@ const redactSpans = (editor: Editor, spans: readonly BlackoutSpan[]) => {
   return applied;
 };
 
-/**
- * Turn a marker stroke into `redacted` marks: the transient ink mark leaves the
- * document and the undo stack first, so one undo restores the text without
- * reviving raw ink.
- */
 export const applyBlackoutTargets = (
   editor: Editor,
   markId: string,
   targets: readonly BlackoutTarget[]
 ): number => {
-  consumeMarkerMark(editor, markId);
-
-  return redactSpans(editor, targets);
+  const ink = editor.plugin(BaseInkPlugin);
+  if (ink.read.mark(markId)) {
+    const history = editor.plugin(HistoryPlugin);
+    if (history.installed && editor.read.history().undos.length > 0) {
+      history.api.undo();
+    }
+    if (ink.read.mark(markId)) {
+      editor.update((tx) => {
+        tx.history.skip();
+        tx.plugin(BaseInkPlugin).remove([markId]);
+      });
+    }
+  }
+  return redactSensitiveSpans(editor, targets);
 };
 
-/**
- * Remove the redaction from the whole contiguous redacted run that holds the
- * rendered text node `text` (matched by identity), a child of the element at
- * `parentPath`.
- */
 export const clearRedactionAt = (
   editor: Editor,
   parentPath: Path,
   text: object
 ): boolean => {
-  const [rootIndex = -1, ...rest] = parentPath;
-  let parent: Descendant | undefined = editor.read.value().children[rootIndex];
-
-  for (const index of rest) {
-    parent = ElementApi.isElement(parent) ? parent.children[index] : undefined;
-  }
-  if (!ElementApi.isElement(parent)) return false;
+  const parent = NodeApi.get(editor.read.value(), parentPath);
+  if (!parent || !ElementApi.isElement(parent)) return false;
 
   const siblings = parent.children;
-  const nodes: readonly object[] = siblings;
-  const index = nodes.indexOf(text);
-
+  const index = (siblings as readonly object[]).indexOf(text);
   if (index === -1 || !isRedacted(siblings[index])) return false;
 
   let first = index;
   let last = index;
-
   while (siblings[first - 1] && isRedacted(siblings[first - 1])) first -= 1;
   while (siblings[last + 1] && isRedacted(siblings[last + 1])) last += 1;
 
   const lastNode = siblings[last];
-
   editor.update((tx) => {
     tx.nodes.unset(REDACTION_MARK, {
       at: {
@@ -380,13 +628,3 @@ export const clearRedactionAt = (
 
   return true;
 };
-
-/** Redact one or more proposed blackout spans in a single undoable Plate transaction. */
-export const redactSensitiveSpans = (
-  editor: Editor,
-  spans: readonly BlackoutSpan[]
-): number => redactSpans(editor, spans);
-
-/** Redact every span `scanSensitiveSpans` finds in one undoable step. */
-export const redactAllSensitiveSpans = (editor: Editor): number =>
-  redactSpans(editor, scanSensitiveSpans(editor.read.value()));
