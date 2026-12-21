@@ -242,7 +242,7 @@ export const steps = [
   },
   {
     name: 'lint-type-aware',
-    cores: 4,
+    cores: 8,
     holds: [
       'packages/platejs/dist',
       'packages/cli/dist',

@@ -210,17 +210,34 @@ const runBunLint = (targets, { root, threads }) =>
     });
   });
 
+export const MAX_DEFAULT_LINT_THREADS = 12;
+export const FULL_BUDGET_CHECK_CORES = 8;
+
+export const resolveLintThreads = ({
+  checkCores = process.env.CHECK_CORES,
+  cliThreads = null,
+  cpuCount = availableParallelism(),
+} = {}) => {
+  if (cliThreads !== null && cliThreads !== undefined) {
+    return cliThreads;
+  }
+  const parsedCheckCores = Number(checkCores);
+  if (Number.isInteger(parsedCheckCores) && parsedCheckCores > 0) {
+    const target =
+      parsedCheckCores >= FULL_BUDGET_CHECK_CORES
+        ? Math.max(parsedCheckCores, MAX_DEFAULT_LINT_THREADS)
+        : parsedCheckCores;
+    return Math.min(target, cpuCount);
+  }
+  return Math.min(MAX_DEFAULT_LINT_THREADS, cpuCount);
+};
+
 export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
   const { targets, threads: cliThreads } = parseArgs(argv);
   const units = planLintUnits(targets, root);
   if (units.length === 0) return 0;
 
-  const parsedCheckCores = Number(process.env.CHECK_CORES);
-  const defaultThreads =
-    Number.isInteger(parsedCheckCores) && parsedCheckCores > 0
-      ? Math.min(parsedCheckCores, availableParallelism())
-      : Math.min(8, availableParallelism());
-  const threads = cliThreads ?? defaultThreads;
+  const threads = resolveLintThreads({ cliThreads });
 
   const flatTargets = units.flat();
   const exitCode = await runBunLint(flatTargets, { root, threads });
