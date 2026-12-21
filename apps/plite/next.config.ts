@@ -52,6 +52,7 @@ const nextConfig: NextConfig = {
     // Turbopack's dev disk cache pays back mostly when a server restarts on the
     // same folder, which happens in the main checkout. In a worktree it
     // rewrites gigabytes that a restart rarely reads back.
+    turbopackFileSystemCacheForBuild: true,
     turbopackFileSystemCacheForDev: isMainCheckout(REPO_ROOT),
     turbopackRustReactCompiler: true,
   },

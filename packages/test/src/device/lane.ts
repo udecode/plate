@@ -401,7 +401,7 @@ export const createDeviceLane = ({
       get,
       rectAt: (point) => readEditorPointRect(editorRoot, point),
       selection: { get: () => takeSelectionSnapshotForRoot(editorRoot) },
-      snapshot: () => snapshotEditor(get),
+      snapshot: () => snapshotEditor(editorRoot),
       touch: {
         doubleTap: (point) =>
           touchText(

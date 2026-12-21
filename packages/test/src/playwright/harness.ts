@@ -376,7 +376,7 @@ export const createEditorHarness = (
     ready: async (options: ReadyOptions) => {
       await waitForReady(harness, surface, options);
     },
-    snapshot: async () => snapshotEditor(get),
+    snapshot: async () => snapshotEditor(root),
     focus: async () => {
       const readHandleSelection = () =>
         root.evaluate(
