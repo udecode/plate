@@ -5,13 +5,7 @@ import {
   cloneValue,
   isSafeObjectKey,
   pathStartsWith,
-  sameValue,
 } from './clone';
-import {
-  commandBuilder,
-  commandCancelled,
-  runCommandBuild,
-} from './command-middleware';
 import {
   applyDocumentPropertyDefaults,
   attachMetadataAlias,
@@ -38,7 +32,6 @@ import {
 } from './commit-pipeline';
 import { decodePluginTransferFormats } from './editor-api';
 import {
-  BUILTIN_EDITOR_COMMANDS,
   createPluginRuntime,
   EDITOR_PLUGIN_RUNTIMES,
   resolveCommandName,
@@ -49,6 +42,7 @@ import type {
   EditorApi,
   EditorKeyHelper,
   EditorRead,
+  EditorRuntimeMeta,
   EditorUpdateHelper,
   PluginInstanceAccess,
   RootScope,
@@ -68,7 +62,6 @@ import {
   isString,
   isFunction,
   asObject,
-  asString,
   getOrInit,
   flattenPlugins,
   isObj,
@@ -78,7 +71,6 @@ import {
   type AnyPluginHandle,
   type CompiledKit,
   createKit,
-  getPluginExtendFns,
   getPluginLineage,
   isConfiguredPlugin,
   type PluginHandle,
@@ -104,7 +96,6 @@ import {
   type CompiledSchema,
   assertValidRootKey,
   EditorSchemaValidationError,
-  type NodeSchema,
   type SchemaIdentity,
 } from './schema';
 import { mapElements } from './schema-content';
@@ -163,15 +154,11 @@ const HISTORY_POLICY_TAGS: Readonly<Record<string, string>> = {
   'new-batch': 'history-push',
   skip: 'history-skip',
 };
-const BYPASS_INTERCEPT_ORIGINS = new Set([
-  'authored:remap',
-  'authored:accept',
-  'authored:reject',
-  'sync:remote',
-  'history:undo',
-  'history:redo',
-  'read:invalidate',
-]);
+const BYPASS_INTERCEPT_ORIGINS = new Set(
+  'authored:remap authored:accept authored:reject sync:remote history:undo history:redo read:invalidate'.split(
+    ' '
+  )
+);
 const HISTORY_POLICY_TAG_SET = new Set(Object.values(HISTORY_POLICY_TAGS));
 
 export { runNormalizedCommandMiddleware } from './command-middleware';
@@ -371,39 +358,14 @@ const runCollectingFirstError = <T>(
   if (hasError) throw firstError;
 };
 
-const NAMED_SCHEMA_ELEMENT_ALIASES: Readonly<
-  Record<string, readonly string[]>
-> = {
+const EXTRA_SCHEMA_ALIASES: Readonly<Record<string, readonly string[]>> = {
   a: ['link'],
-  boardArrow: ['board_arrow'],
-  boardFrame: ['board_frame'],
-  boardGeo: ['board_geo'],
-  boardImage: ['board_image'],
-  boardNote: ['board_note'],
-  boardStroke: ['board_stroke'],
-  boardText: ['board_text'],
-  code_block: ['codeBlock'],
-  code_line: ['codeLine', 'codeBlock'],
   codeLine: ['code_line', 'codeBlock'],
-  columnGroup: ['column_group'],
-  column_group: ['columnGroup'],
-  documentTab: ['document_tab'],
-  document_tab: ['documentTab'],
-  footnoteDefinition: ['footnote_definition'],
+  code_line: ['codeLine', 'codeBlock'],
   footnoteReference: ['footnote'],
-  h1: ['heading'],
-  h2: ['heading'],
-  h3: ['heading'],
-  h4: ['heading'],
-  h5: ['heading'],
-  h6: ['heading'],
   hr: ['horizontalRule'],
   image: ['img'],
   img: ['image'],
-  inlineEquation: ['inline_equation'],
-  inline_equation: ['inlineEquation'],
-  mediaEmbed: ['media_embed'],
-  media_embed: ['mediaEmbed'],
   p: ['paragraph'],
   tableCell: ['td', 'th'],
   tableHeaderCell: ['th', 'td'],
@@ -412,6 +374,16 @@ const NAMED_SCHEMA_ELEMENT_ALIASES: Readonly<
   th: ['tableHeaderCell', 'tableCell', 'td'],
   tr: ['tableRow'],
 };
+
+function hasNamedSchemaAlias(schema: CompiledSchema, type: string): boolean {
+  if (/^h[1-6]$/.test(type)) return Boolean(schema.element('heading'));
+  const explicit = EXTRA_SCHEMA_ALIASES[type];
+  if (explicit?.some((a) => schema.element(a))) return true;
+  const alt = type.includes('_')
+    ? type.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+    : type.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  return alt !== type && Boolean(schema.element(alt));
+}
 
 function persistedEnvelope(initial: unknown) {
   if (
@@ -1170,29 +1142,33 @@ export function createEditor(
     pendingDeliveries.push({ commit, skipCapabilities, targetSession });
     if (deliveringCommit) return;
     deliveringCommit = true;
+    let firstError: unknown;
+    let hasError = false;
     try {
-      runCollectingFirstError(
-        (function* drainDeliveries() {
-          while (pendingDeliveries.length > 0) {
-            if (destroyed) break;
-            const next = pendingDeliveries.shift();
-            if (next) yield next;
-          }
-        })(),
-        (d) => {
+      while (pendingDeliveries.length > 0) {
+        if (destroyed) break;
+        const d = pendingDeliveries.shift();
+        if (!d) break;
+        try {
           deliverOneCommit(d.targetSession, d.commit, d.skipCapabilities);
           if (!d.skipCapabilities && !destroyed) {
             runCollectingFirstError(
               pluginRuntime.getAfterPublishHandlers(),
-              (handler) => handler(d.commit)
+              (h) => h(d.commit)
             );
           }
+        } catch (error) {
+          if (!hasError) {
+            hasError = true;
+            firstError = error;
+          }
         }
-      );
+      }
     } finally {
       deliveringCommit = false;
       pendingDeliveries.length = 0;
     }
+    if (hasError) throw firstError;
   };
 
   const isSessionOwned = (target: InternalSession): boolean =>
@@ -1211,32 +1187,26 @@ export function createEditor(
     draft: CommitDraft
   ): boolean => {
     lastAdmissionRefusal = undefined;
+    const reject = (res: unknown) => {
+      lastAdmissionRefusal = res;
+      return false;
+    };
     for (const check of [...admissionChecks, ...scopedAdmissionChecks]) {
       const res = check(draft);
-      if (isRefusedResult(res)) {
-        lastAdmissionRefusal = res;
-        return false;
-      }
+      if (isRefusedResult(res)) return reject(res);
     }
     const invariants = pluginRuntime.getInvariants();
     if (invariants.length > 0) {
       const invCtx = { ...draft, document: draft.after, draft, editor };
       for (const inv of [...invariants]) {
         const res = inv.check(invCtx);
-        if (isRefusedResult(res)) {
-          lastAdmissionRefusal = res;
-          return false;
-        }
+        if (isRefusedResult(res)) return reject(res);
       }
     }
     return forEachCapHook(targetSession, activeKit.stages.admit, (inst) => {
       if (!inst.beforeCommit) return true;
       const res = inst.beforeCommit(draft);
-      if (!res.allow) {
-        lastAdmissionRefusal = res.refusal ?? res;
-        return false;
-      }
-      return true;
+      return res.allow ? true : reject(res.refusal ?? res);
     });
   };
 
@@ -1371,9 +1341,7 @@ export function createEditor(
         type === 'paragraph' ||
         type === 'p' ||
         activeKit.schema.element(type) ||
-        NAMED_SCHEMA_ELEMENT_ALIASES[type]?.some((alias) =>
-          activeKit.schema.element(alias)
-        )
+        hasNamedSchemaAlias(activeKit.schema, type)
           ? null
           : type;
       for (const step of frozenSteps) {
@@ -1508,11 +1476,13 @@ export function createEditor(
       : undefined;
     let finalTags: readonly string[];
     if (isHistoryReplay || historyPolicyTag || extraTags?.size) {
-      const tags = new Set(
-        isHistoryReplay ? ['semantic-command', 'history-skip', 'historic'] : []
-      );
-      for (const tag of baseTags) tags.add(tag);
-      if (extraTags) for (const tag of extraTags) tags.add(tag);
+      const tags = new Set([
+        ...(isHistoryReplay
+          ? ['semantic-command', 'history-skip', 'historic']
+          : []),
+        ...baseTags,
+        ...(extraTags ?? []),
+      ]);
       if (historyPolicyTag) {
         if (!isHistoryReplay) {
           for (const policy of HISTORY_POLICY_TAG_SET) tags.delete(policy);
@@ -1613,26 +1583,24 @@ export function createEditor(
         const beforeSel = targetSession.selection;
         let curValue = beforeValue;
         let curSel = beforeSel;
-        const relocateRemovedTextLeafPoint = (
+        const relocate = (
           pt: Point,
           step: Extract<Step, { readonly kind: 'spliceChildren' }>,
-          doc: DocumentValue,
           root?: string
         ): Point | null => {
           const mapped = mapPoint(pt, step, root);
-          if (mapped) return mapped;
           if (
+            mapped ||
             pt.path.length !== step.path.length + 1 ||
-            !pathStartsWith(pt.path, step.path)
+            !pathStartsWith(pt.path, step.path) ||
+            !isTextNode(step.removed[pt.path[step.path.length] - step.index])
           ) {
-            return null;
+            return mapped;
           }
-          const relIdx = pt.path[step.path.length] - step.index;
-          if (!isTextNode(step.removed[relIdx])) return null;
           for (const index of [step.index - 1, step.index]) {
             if (index < 0) continue;
             const path = [...step.path, index];
-            const node = getNodeAtDoc(doc, path, root);
+            const node = getNodeAtDoc(curValue, path, root);
             if (isTextNode(node)) {
               return {
                 offset: index === step.index ? 0 : node.text.length,
@@ -1654,28 +1622,17 @@ export function createEditor(
             curValue = applyStep(curValue, step, stagedTracker);
             let nextSel = mapSelection(prevSel, step, selAssoc);
             if (
-              nextSel === null &&
+              !nextSel &&
               prevSel?.kind === 'text' &&
               step.kind === 'spliceChildren' &&
-              step.removed.length > 0 &&
-              step.path.length > 0 &&
+              step.removed.length &&
+              step.path.length &&
               step.root === prevSel.root
             ) {
-              const anchor = relocateRemovedTextLeafPoint(
-                prevSel.anchor,
-                step,
-                curValue,
-                prevSel.root
-              );
-              const focus = relocateRemovedTextLeafPoint(
-                prevSel.focus,
-                step,
-                curValue,
-                prevSel.root
-              );
-              if (anchor && focus) {
-                nextSel = { ...prevSel, anchor, focus };
-              }
+              const anchor = relocate(prevSel.anchor, step, prevSel.root);
+              const focus =
+                anchor && relocate(prevSel.focus, step, prevSel.root);
+              if (anchor && focus) nextSel = { ...prevSel, anchor, focus };
             }
             curSel = nextSel;
           }
@@ -2202,24 +2159,38 @@ export function createEditor(
     refreshPluginProperties(cachedUpdate, activeKit);
     refreshPluginProperties(cachedApi, activeKit);
   };
+  const withDryRun = <T>(
+    runner: TxDraft,
+    userTx: Transaction,
+    fn: () => T
+  ): T => {
+    const prevRunner = activeDryRunner;
+    const prevTx = activeDryUserTx;
+    dryRunDepth += 1;
+    activeDryRunner = runner;
+    activeDryUserTx = userTx;
+    try {
+      return fn();
+    } finally {
+      runner.sealed = true;
+      activeDryRunner = prevRunner;
+      activeDryUserTx = prevTx;
+      dryRunDepth -= 1;
+    }
+  };
   let cachedCan: Editor['can'] | null = null;
   const getEditorCan = (): Editor['can'] =>
     (cachedCan ??= Object.assign(
       (fn: (tx: Transaction) => unknown) => {
         if (!isSessionOwned(session)) return false;
-        dryRunDepth += 1;
         let result: unknown;
-        const prevDryRunner = activeDryRunner;
-        const prevDryUserTx = activeDryUserTx;
         try {
           const { runner: dryRunner, userTx: dryUserTx } = createPreparedTx(
             session,
             noop,
             new Map(session.stateFields)
           );
-          activeDryRunner = dryRunner;
-          activeDryUserTx = dryUserTx;
-          try {
+          return withDryRun(dryRunner, dryUserTx, () => {
             runTransactionBody(
               session,
               dryRunner,
@@ -2230,37 +2201,35 @@ export function createEditor(
               false,
               true
             );
-          } finally {
-            activeDryRunner = null;
-            activeDryUserTx = null;
             dryRunner.sealed = true;
-          }
-          const steps = Object.freeze(dryRunner.recordedSteps.slice());
-          const dryMeta = buildEffectiveMeta(dryRunner, session, {
-            origin: 'dry-run',
-            save: false,
+            const steps = Object.freeze(dryRunner.recordedSteps.slice());
+            const dryMeta = buildEffectiveMeta(dryRunner, session, {
+              origin: 'dry-run',
+              save: false,
+            });
+            const hasFieldOrMarks = Boolean(
+              dryMeta.__hasFieldChanges || dryMeta.__hasStoredMarksChange
+            );
+            if (steps.length === 0 && !hasFieldOrMarks) return result === true;
+            const afterValue = dryRunner.curValue;
+            const docChanged =
+              steps.some(isMeaningfulDocStep) &&
+              afterValue !== session.valueRef;
+            return admitDraft(
+              session,
+              {
+                after: afterValue,
+                before: session.valueRef,
+                meta: dryMeta,
+                selectionAfter: dryRunner.curSel,
+                selectionBefore: session.selection,
+                steps,
+              },
+              docChanged,
+              docChanged || hasFieldOrMarks,
+              true
+            );
           });
-          const hasFieldOrMarks = Boolean(
-            dryMeta.__hasFieldChanges || dryMeta.__hasStoredMarksChange
-          );
-          if (steps.length === 0 && !hasFieldOrMarks) return result === true;
-          const afterValue = dryRunner.curValue;
-          const docChanged =
-            steps.some(isMeaningfulDocStep) && afterValue !== session.valueRef;
-          return admitDraft(
-            session,
-            {
-              after: afterValue,
-              before: session.valueRef,
-              meta: dryMeta,
-              selectionAfter: dryRunner.curSel,
-              selectionBefore: session.selection,
-              steps,
-            },
-            docChanged,
-            docChanged || hasFieldOrMarks,
-            true
-          );
         } catch (error) {
           if (
             error instanceof Error &&
@@ -2271,83 +2240,37 @@ export function createEditor(
           }
           return false;
         } finally {
-          if (!inCommitLock && dryRunDepth === 1) {
+          if (!inCommitLock && dryRunDepth === 0) {
             abortCapabilities(session);
           }
-          activeDryRunner = prevDryRunner;
-          activeDryUserTx = prevDryUserTx;
-          dryRunDepth -= 1;
         }
       },
       {
         command: (name: unknown, input?: unknown) => {
-          const build = commandBuilder(name);
-          if (build) {
-            if (isWriteBlocked()) return false;
-            let cancelled = false;
-            const admitted = editor.can((dryTx) => {
-              if (!runCommandBuild(build, editor, read, dryTx, input)) {
-                cancelled = true;
-                throw commandCancelled;
-              }
-            });
-            return !cancelled && admitted;
-          }
           const cmdName = resolveCommandName(name);
-          if (
-            !cmdName ||
-            (cmdName === 'select' ? isDestroyed() : isWriteBlocked())
-          ) {
+          const surfaceCan = activeKit.surfaces.editor?.canCommand;
+          if (cmdName === 'select' ? isDestroyed() : isWriteBlocked()) {
             return false;
           }
-          if (
-            cmdName === 'insertBreak' &&
-            pluginRuntime.hasCommandMiddleware(cmdName)
-          ) {
-            return editor.can((dryTx) =>
-              pluginRuntime.runWithCommandMiddleware(
-                cmdName,
-                input,
-                () => dryTx.break.insert(),
-                editor
+          if (cmdName === 'undo' || cmdName === 'redo') {
+            return (
+              (coordinator.binding ?? getHistoryPort())?.[
+                cmdName === 'undo' ? 'canUndo' : 'canRedo'
+              ]() ?? false
+            );
+          }
+          if (surfaceCan) {
+            return Boolean(
+              surfaceCan(
+                { activeKit, editor, pluginRuntime, read },
+                name,
+                input
               )
             );
           }
-          if (cmdName === 'undo' || cmdName === 'redo') {
-            const history = coordinator.binding ?? getHistoryPort();
-            return (
-              history?.[cmdName === 'undo' ? 'canUndo' : 'canRedo']() ?? false
-            );
-          }
-          if (
-            BUILTIN_EDITOR_COMMANDS.has(cmdName) ||
-            pluginRuntime.hasCommandMiddleware(cmdName)
-          ) {
-            return true;
-          }
-          for (const entry of activeKit.pluginsOrdered) {
-            const { spec } = entry.handle;
-            if (
-              !isFunction(spec.commands) &&
-              !isFunction(spec.update) &&
-              getPluginExtendFns(entry.handle).length === 0
-            ) {
-              continue;
-            }
-            const inst = pluginRuntime.getPluginInstance(entry.handle);
-            const sub = cmdName.startsWith(`${entry.key}.`)
-              ? cmdName.slice(entry.key.length + 1)
-              : cmdName;
-            for (const bag of [
-              inst.do as Record<string, unknown>,
-              inst.update as Record<string, unknown>,
-            ]) {
-              if (isFunction(bag[cmdName]) || isFunction(bag[sub])) {
-                return true;
-              }
-            }
-          }
-          return false;
+          return Boolean(
+            cmdName && pluginRuntime.hasCommandMiddleware(cmdName)
+          );
         },
       }
     ));
@@ -2602,13 +2525,8 @@ export function createEditor(
         undefined,
         source
       );
-      const previousRunner = activeDryRunner;
-      const previousTx = activeDryUserTx;
-      dryRunDepth += 1;
-      activeDryRunner = runner;
-      activeDryUserTx = userTx;
-      try {
-        return withActiveUpdateTx(userTx, () => {
+      return withDryRun(runner, userTx, () =>
+        withActiveUpdateTx(userTx, () => {
           const value = fn(userTx);
           if (
             value &&
@@ -2617,13 +2535,8 @@ export function createEditor(
             throw new TypeError('Transaction authors must be synchronous');
           }
           return value;
-        });
-      } finally {
-        runner.sealed = true;
-        activeDryRunner = previousRunner;
-        activeDryUserTx = previousTx;
-        dryRunDepth -= 1;
-      }
+        })
+      );
     },
     runReadOnlyGuarded: <T>(fn: () => T): T => {
       readOnlyGuardDepth += 1;
@@ -2676,7 +2589,8 @@ export function createEditor(
     return (
       nextKit: CompiledKit,
       plugins: readonly AnyPlugin[],
-      removedKeys?: ReadonlySet<string>
+      removedKeys?: ReadonlySet<string>,
+      extraAffected?: Iterable<string>
     ) => {
       const removedEntries = removedKeys
         ? prevKit.pluginsOrdered.filter((entry) => {
@@ -2753,27 +2667,22 @@ export function createEditor(
           try {
             session.mountCapabilities(restoreCaps, sessionHost, true);
           } catch {
-            // best-effort restore of previous capabilities
+            // best-effort rollback of previous capabilities
           }
         }
         if (removedKeys) {
           try {
             pluginRuntime.activateKitLifecyclePlugins(prevKit);
           } catch {
-            // best-effort restore of previous plugin lifecycles
+            // best-effort rollback of previous lifecycle plugins
           }
         }
         throw error;
       }
 
-      const affectedSet = new Set<string>();
+      const affectedSet = new Set<string>(extraAffected);
       for (const [type, fn] of activeKit.domElementSpecs) {
         if (prevKit.domElementSpecs.get(type) !== fn) affectedSet.add(type);
-      }
-      if (removedKeys) {
-        for (const [type] of prevKit.domElementSpecs) {
-          if (!activeKit.domElementSpecs.has(type)) affectedSet.add(type);
-        }
       }
       for (const [type, entry] of activeKit.renderStaticByType) {
         if (prevKit.renderStaticByType.get(type)?.render !== entry.render) {
@@ -2787,33 +2696,6 @@ export function createEditor(
       }
       for (const entry of removedEntries) {
         affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
-      }
-      if (removedKeys) {
-        const schemaNodeChanged = (
-          prevNode: NodeSchema | undefined,
-          nextNode: NodeSchema | undefined
-        ): boolean => {
-          if (!prevNode || !nextNode) return prevNode !== nextNode;
-          return (
-            (['void', 'inline', 'readOnly'] as const).some(
-              (key) => Boolean(prevNode[key]) !== Boolean(nextNode[key])
-            ) ||
-            (prevNode.selectable !== false) !==
-              (nextNode.selectable !== false) ||
-            !sameValue(prevNode.content, nextNode.content) ||
-            !sameValue(prevNode.contentRoots, nextNode.contentRoots)
-          );
-        };
-        for (const [type, nextNode] of activeKit.schema.nodes) {
-          if (schemaNodeChanged(prevKit.schema.nodes.get(type), nextNode)) {
-            affectedSet.add(type);
-          }
-        }
-        for (const [type] of prevKit.schema.nodes) {
-          if (!activeKit.schema.nodes.has(type)) {
-            affectedSet.add(type);
-          }
-        }
       }
       const hasGlobalSpecRefresh =
         arrChanged(activeKit.domLeafSpecs, prevKit.domLeafSpecs) ||
@@ -2846,70 +2728,20 @@ export function createEditor(
       return undefined;
     }
     admit?.();
-
-    const validNext = flattenPlugins(next);
-    const slot = asObject(slotOrPlugin);
-    const key = asString(slotOrPlugin) ?? asString(slot?.key);
-    if (!key) {
-      if (validNext.length > 0) editor.attach(validNext);
-      return undefined;
-    }
-    const named = `compartment:${key}`;
-    const prefixed = key.startsWith('compartment:');
-    const compartment =
-      prefixed ||
-      (slot
-        ? isFunction(slot.of) && !('spec' in slot)
-        : activeKit.pluginsByKey.has(named) ||
-          !activeKit.pluginsByKey.has(key));
-    const anchorKey = compartment && !prefixed ? named : key;
-
-    const applyKit = prepareKitChange();
-    const prevKit = activeKit;
-    const removedKeys = new Set([anchorKey]);
-    if (compartment) {
-      for (const ownedKey of prevKit.compartmentPlugins?.get(anchorKey) ?? []) {
-        removedKeys.add(ownedKey);
-      }
-    }
-
-    const replacementInputs: AnyPlugin[] = compartment
-      ? [requireSurfaces().createCompartment(anchorKey, validNext)]
-      : validNext;
-
-    const nextInputs = prevKit.pluginsOrdered.flatMap((entry) =>
-      entry.key === anchorKey
-        ? replacementInputs
-        : removedKeys.has(entry.key)
-          ? []
-          : [pluginInput(entry)]
+    const surfaces = requireSurfaces();
+    return surfaces.reconfigurePlugins(
+      {
+        activeKit,
+        createCompartment: surfaces.createCompartment,
+        editor,
+        explicitSchemaConfig,
+        pluginInput,
+        prepareKitChange,
+        session,
+      },
+      slotOrPlugin,
+      next
     );
-    if (!prevKit.pluginsByKey.has(anchorKey)) {
-      nextInputs.push(...replacementInputs);
-    }
-
-    const nextKit = createKit(nextInputs, {
-      schema: explicitSchemaConfig,
-      surfaces: activeKit.surfaces.defaults,
-    });
-
-    if (session.getPort(SyncPolicyPort)) {
-      const prevId = prevKit.schema.identity();
-      const nextId = nextKit.schema.identity();
-      if (
-        prevId.kind === 'named' &&
-        (nextId.kind !== 'named' ||
-          prevId.id !== nextId.id ||
-          prevId.version !== nextId.version ||
-          prevId.fingerprint !== nextId.fingerprint)
-      ) {
-        throw new Error(
-          `Cannot reconfigure synced schema "${prevId.id}@${prevId.version}" while sync is active.`
-        );
-      }
-    }
-
-    return applyKit(nextKit, validNext, removedKeys);
   };
 
   liveEditorRef = editor;
@@ -2969,14 +2801,6 @@ export function subscribeEditorViewState(
   return getInternals(editor)?.subscribeViewState(listener) ?? noop;
 }
 
-/** Subscribes to core reactive view flag changes (`focused`, `readOnly`, `viewing`, `root`). */
-export function subscribeEditorViewFlags(
-  editor: Editor,
-  listener: () => void
-): () => void {
-  return subscribeEditorViewState(editor, listener);
-}
-
 /** Returns the compiled schema for an editor's active kit. */
 export function getCompiledEditorSchema(
   editor: Editor
@@ -3015,20 +2839,15 @@ export function bindHistoryCoordinator(
 }
 
 /** Unified headless editor instance managing transactions, sessions, plugins, and reads. */
-export interface Editor<_T = any, _U = any, _V = any> {
+export interface Editor<
+  _T = any,
+  _U = any,
+  _V = any,
+> extends EditorRuntimeMeta {
   readonly _resolvePlugin: (
     key: string,
     handle: AnyPluginHandle
   ) => PluginHandleAccess<any, any, any, any>;
-  readonly _runtimeContentAttributes?: ReadonlyArray<{
-    readonly attributes: Readonly<Record<string, unknown>>;
-    readonly pluginKey: string;
-  }>;
-  readonly _runtimeDecorators?: ReadonlyArray<{
-    readonly decorate: unknown;
-    readonly pluginKey: string;
-  }>;
-  readonly _runtimeShortcuts?: CompiledKit['shortcuts'];
   readonly anchor: <T = any>(
     target: any,
     options?: Record<string, unknown>

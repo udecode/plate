@@ -48,6 +48,7 @@ import {
   DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH,
   isDiscussionMarginVariantEligible,
   resolveEnclosingBlockBounds,
+  syncDiscussionHostAttr,
 } from '@/registry/components/editor/discussion-shared';
 import {
   type CommentItem,
@@ -80,12 +81,12 @@ import { useOverlayPortalContainer } from '@/registry/components/editor/toolbar-
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
 const DISCUSSION_MARGIN_STYLE = buildDiscussionMarginStyle(
-  '[data-discussion-root][data-discussion-margin-reserve="true"]',
+  'data-discussion-margin-active',
   '[data-discussion-popover]'
 );
 
 const DISCUSSION_PENDING_STYLE = buildDiscussionPendingStyle(
-  '[data-discussion-root][data-discussion-pending="true"]',
+  'data-discussion-pending-active',
   '[data-discussion-popover]'
 );
 
@@ -1436,6 +1437,24 @@ function DiscussionPopover({
           )}
       </>
     );
+
+  useIsomorphicLayoutEffect(() => {
+    const cleanups = [
+      syncDiscussionHostAttr(
+        editableRef.current,
+        'data-discussion-margin-active',
+        !narrow && reserveMargin
+      ),
+      syncDiscussionHostAttr(
+        editableRef.current,
+        'data-discussion-pending-active',
+        !narrow && Boolean(effectivePending)
+      ),
+    ];
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [editableRef, effectivePending, narrow, reserveMargin]);
 
   if (narrow) {
     return (

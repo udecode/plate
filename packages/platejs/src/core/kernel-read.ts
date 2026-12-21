@@ -13,7 +13,10 @@ import { isString } from './plugin-utils';
 import { resolveSelectionRoot } from './selection-root';
 import { getNodeAtDoc } from './steps';
 import type { RecordCollectionRef } from './tx-types';
-import { resolveCollectionKey } from './tx-utils';
+import {
+  extractLeafMarks as extractMarksObj,
+  resolveCollectionKey,
+} from './tx-utils';
 import type {
   Descendant,
   DocumentValue,
@@ -27,15 +30,8 @@ export function extractLeafMarks(
   leaf: Descendant | null
 ): Record<string, unknown> | null {
   if (!leaf || !isTextNode(leaf)) return null;
-  let out: Record<string, unknown> | null = null;
-  for (const k in leaf) {
-    if (k === 'text' || !Object.hasOwn(leaf, k)) continue;
-    const v = (leaf as Readonly<Record<string, unknown>>)[k];
-    if (v !== undefined && v !== false) {
-      (out ??= {})[k] = v;
-    }
-  }
-  return out;
+  const out = extractMarksObj(leaf);
+  return Object.keys(out).length ? out : null;
 }
 
 export function readMiddleware(rt: EditorSurfaceRuntime) {

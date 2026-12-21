@@ -21,6 +21,7 @@ import {
   type EditorRootAreas,
   type WrapRootProps,
   definePlugin,
+  overlays,
   toReactPlugin,
   useEditor,
   useEditorReadOnly,
@@ -2116,6 +2117,12 @@ function FindRootContextProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+const findOverlayStage = overlays();
+const findRuntimeDecorators =
+  'view' in findOverlayStage
+    ? findOverlayStage.view.overlayHost?.runtimeDecoratorOps
+    : undefined;
+
 export const FindKit = [
   toReactPlugin(BaseFindPlugin).configure({
     editOnly: false,
@@ -2126,6 +2133,9 @@ export const FindKit = [
       },
     },
     slots: {
+      ...(findRuntimeDecorators
+        ? { runtimeDecorators: findRuntimeDecorators }
+        : {}),
       wrapContent: FindRoot,
       wrapRoot: FindRootContextProvider,
     },

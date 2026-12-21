@@ -49,6 +49,35 @@ export function renderLeafHtml(
   });
 }
 
+function makeHtmlRenderOpts(
+  domSpec?: DOMSpec,
+  widgetHooks?: WidgetHoleHooks,
+  resolveKey?: (node: Descendant) => NodeKey,
+  schema?: CompiledSchema,
+  kit?: CompiledKit,
+  readOnly?: boolean,
+  editor?: unknown
+) {
+  const widgetTypes = widgetHooks?.widgetTypes?.();
+  return {
+    domSpec,
+    editor,
+    externalTextLabels: widgetHooks?.externalTextLabels,
+    hasWidgetComponent: widgetHooks?.hasWidgetComponent,
+    includeEditorAttrs: true,
+    isWidgetElement:
+      widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+    kit,
+    readOnly,
+    renderWidgetStatic: widgetHooks?.renderWidgetStatic,
+    resolveKey,
+    sanitizeCustomHtml: sanitizeHtmlFragment,
+    schema: schema ?? kit?.schema,
+    widgetTypes,
+    wrapStringSpan: true,
+  };
+}
+
 /** Renders a single document node into editor DOM HTML markup. */
 export function renderNodeHtml(
   node: Descendant,
@@ -62,26 +91,18 @@ export function renderNodeHtml(
   insideInline = false,
   editor?: unknown
 ): string {
-  const widgetTypes = widgetHooks?.widgetTypes?.();
   return renderNodeToHtml(
     node,
     path,
-    {
+    makeHtmlRenderOpts(
       domSpec,
-      editor,
-      hasWidgetComponent: widgetHooks?.hasWidgetComponent,
-      includeEditorAttrs: true,
-      isWidgetElement:
-        widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+      widgetHooks,
+      resolveKey,
+      schema,
       kit,
       readOnly,
-      renderWidgetStatic: widgetHooks?.renderWidgetStatic,
-      resolveKey,
-      sanitizeCustomHtml: sanitizeHtmlFragment,
-      schema: schema ?? kit?.schema,
-      widgetTypes,
-      wrapStringSpan: true,
-    },
+      editor
+    ),
     insideInline,
     false
   );
@@ -99,23 +120,15 @@ export function renderNodesBatchHtml(
   readOnly?: boolean,
   editor?: unknown
 ): string {
-  const widgetTypes = widgetHooks?.widgetTypes?.();
-  const renderOpts = {
+  const renderOpts = makeHtmlRenderOpts(
     domSpec,
-    editor,
-    hasWidgetComponent: widgetHooks?.hasWidgetComponent,
-    includeEditorAttrs: true,
-    isWidgetElement:
-      widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+    widgetHooks,
+    resolveKey,
+    schema,
     kit,
     readOnly,
-    renderWidgetStatic: widgetHooks?.renderWidgetStatic,
-    resolveKey,
-    sanitizeCustomHtml: sanitizeHtmlFragment,
-    schema: schema ?? kit?.schema,
-    widgetTypes,
-    wrapStringSpan: true,
-  };
+    editor
+  );
   const sharedPath: number[] = [0];
   const hasCustom = Boolean(
     domSpec?.element ||

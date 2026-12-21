@@ -51,22 +51,20 @@ export interface UseEditorSelectorOptions<T = any> {
 }
 
 // Each selector gets its own cache so a suspended render cannot publish its result.
-function createSelectionCache<T>({
-  eq,
-  scopeKey,
-}: {
-  eq: (a: T, b: T) => boolean;
-  scopeKey: unknown;
-  selectorKey: unknown;
-  subscribe: unknown;
-}) {
-  let cached: { version: number; value: T } | undefined;
+function createSelectionCache<T>(
+  eq: (a: T, b: T) => boolean,
+  scopeKey: unknown
+) {
+  let cached: { version: number; stamp: unknown; value: T } | undefined;
   return (
     version: number,
+    stamp: unknown,
     read: () => T,
     committed: { scopeKey: unknown; value: T } | null
   ) => {
-    if (cached?.version === version) return cached.value;
+    if (cached?.version === version && Object.is(cached.stamp, stamp)) {
+      return cached.value;
+    }
     const prev =
       cached ?? (committed?.scopeKey === scopeKey ? committed : null);
     const next = read();
@@ -74,7 +72,7 @@ function createSelectionCache<T>({
       prev && (Object.is(prev.value, next) || eq(prev.value, next))
         ? prev.value
         : next;
-    cached = { version, value };
+    cached = { version, stamp, value };
     return value;
   };
 }
@@ -85,11 +83,13 @@ export function useCachedExternalStore<T>(
   eq: (a: T, b: T) => boolean = sameValue,
   scopeKey?: unknown,
   selectorKey: unknown = read,
-  getStoreStamp?: () => unknown
+  getStoreStamp?: () => unknown,
+  filtered = false
 ): T {
   'use no memo';
 
   const storeVersionRef = useRef(0);
+  const notifyRef = useRef<(() => void) | null>(null);
   const hasSeenInitialSnapshot = useRef(false);
   const committed = useRef<{
     scopeKey: unknown;
@@ -99,6 +99,7 @@ export function useCachedExternalStore<T>(
   } | null>(null);
   const wrappedSubscribe = useCallback(
     (notify: () => void) => {
+      notifyRef.current = notify;
       const unsubscribe = subscribe(() => {
         const last = committed.current;
         // Only a synchronous snapshot on first attachment can repeat the initial read.
@@ -115,22 +116,38 @@ export function useCachedExternalStore<T>(
         notify();
       });
       hasSeenInitialSnapshot.current = true;
-      return unsubscribe;
+      const last = committed.current;
+      if (last?.getStamp && !Object.is(last.stamp, last.getStamp())) {
+        storeVersionRef.current += 1;
+        notify();
+      }
+      return () => {
+        notifyRef.current = null;
+        unsubscribe();
+      };
     },
     [subscribe]
   );
   const snapshot = useMemo(
-    () => createSelectionCache({ eq, scopeKey, selectorKey, subscribe }),
+    () => createSelectionCache(eq, scopeKey),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- A new selector or subscription invalidates the snapshot.
     [eq, scopeKey, selectorKey, subscribe]
   );
-  const getSnapshot = () =>
-    snapshot(storeVersionRef.current, read, committed.current);
-  const value = useStore(wrappedSubscribe, getSnapshot);
   const stamp = getStoreStamp?.();
+  // React rechecks this snapshot on subscription, including writes during layout.
+  const value = useStore(wrappedSubscribe, () =>
+    snapshot(
+      storeVersionRef.current,
+      filtered ? undefined : getStoreStamp?.(),
+      read,
+      committed.current
+    )
+  );
   useIsomorphicLayoutEffect(() => {
     committed.current = { scopeKey, value, stamp, getStamp: getStoreStamp };
     if (getStoreStamp && !Object.is(stamp, getStoreStamp())) {
       storeVersionRef.current += 1;
+      notifyRef.current?.();
     }
   });
   return value;
@@ -408,7 +425,7 @@ export function useEditorSelector<T>(
 
   const getStoreStamp = () => {
     const ver = targetEditor.read.version?.() ?? 0;
-    const cur = parsedDepsRef.current;
+    const cur = parsedDeps;
     if (!cur.subView && !cur.subDom) return ver;
     const ro = cur.subView ? (getEditorReadOnlyState(targetEditor) ? 1 : 0) : 0;
     const vw = cur.subView ? (getEditorViewingState(targetEditor) ? 1 : 0) : 0;
@@ -437,7 +454,8 @@ export function useEditorSelector<T>(
     equal,
     targetEditor,
     select,
-    getStoreStamp
+    getStoreStamp,
+    !parsedDeps.matchAllCommits
   );
 }
 
@@ -451,14 +469,14 @@ export function useEditorReadOnly(): boolean {
     [editor]
   );
   return useStore(subscribe, () =>
-    editor
-      ? Boolean(
-          getEditorReadOnlyState(editor) ||
+    Boolean(
+      ctxReadOnly ||
+      (editor &&
+        (getEditorReadOnlyState(editor) ||
           getEditorViewingState(editor) ||
           editor.read.view.isReadOnly() ||
-          editor.read.view.isViewing()
-        )
-      : Boolean(ctxReadOnly)
+          editor.read.view.isViewing()))
+    )
   );
 }
 

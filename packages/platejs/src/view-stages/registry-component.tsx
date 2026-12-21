@@ -126,11 +126,9 @@ export function renderAdaptedWidgetBody(
       ? createElement(
           PlaceholderPortalWrapper,
           {
-            disableDefaultStyles: placeholderConfig.disableDefaultStyles,
-            placeholder: placeholderConfig.placeholder,
+            ...placeholderConfig,
             renderPlaceholder:
               placeholderConfig.renderPlaceholder ?? defaultRenderPlaceholder,
-            showPlaceholder: placeholderConfig.showPlaceholder,
           },
           rawContentSlot
         )

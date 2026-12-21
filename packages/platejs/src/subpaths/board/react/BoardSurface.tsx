@@ -162,6 +162,38 @@ export function BoardSurface({
   const effectiveHeight = resolvedHeight ?? style?.height;
   const fillsContainer =
     typeof effectiveHeight === 'string' && effectiveHeight.trim().endsWith('%');
+  const layerElRef = React.useRef<HTMLDivElement | null>(null);
+  const attachWithFill = React.useCallback(
+    (layer: HTMLDivElement | null) => {
+      layerElRef.current = layer;
+      return attach(layer);
+    },
+    [attach]
+  );
+
+  React.useLayoutEffect(() => {
+    const layer = layerElRef.current;
+    if (!layer) return undefined;
+    const host = layer.closest<HTMLElement>('[data-board]');
+    const portal = host?.parentElement?.matches('[data-widget-portal="true"]')
+      ? host.parentElement
+      : null;
+    const widget = portal?.parentElement?.matches(
+      '[data-editor-widget="element"]'
+    )
+      ? portal.parentElement
+      : null;
+    const targets = [portal, widget].filter(
+      (t): t is HTMLElement => t !== null
+    );
+    for (const t of targets) {
+      if (fillsContainer) t.setAttribute('data-board-fill-host', 'true');
+      else t.removeAttribute('data-board-fill-host');
+    }
+    return () => {
+      for (const t of targets) t.removeAttribute('data-board-fill-host');
+    };
+  }, [fillsContainer]);
 
   return (
     <BoardViewContext.Provider value={view}>
@@ -189,7 +221,7 @@ export function BoardSurface({
         {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Tab in a shape's text reaches this layer after the text's own keys; the keys belong to the shapes' text, which owns the role. */}
         <div
           data-board-layer=""
-          ref={attach}
+          ref={attachWithFill}
           onKeyDown={view.takeTextTab}
           style={{
             left: 0,

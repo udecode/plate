@@ -1,9 +1,10 @@
-import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
+import { observePrintMedia } from '../dom/observer';
 import {
-  observeElementResize,
-  PLACEHOLDER_STYLE,
+  PLACEHOLDER_BASE_ATTRS,
+  usePlaceholderMeasure,
 } from './plate-view-overlay-primitives';
 
 function createNativePlaceholderHostElement(
@@ -37,10 +38,7 @@ function attachNativePlaceholderHostToBlock(
   firstBlock.appendChild(host);
   return () => {
     host.remove();
-    if (changedPosition) {
-      if (prevPosition) firstBlock.style.position = prevPosition;
-      else firstBlock.style.removeProperty('position');
-    }
+    if (changedPosition) firstBlock.style.position = prevPosition;
   };
 }
 
@@ -60,50 +58,9 @@ export function NativeBlockPlaceholderPortal({
     [editable]
   );
   const blockElRef = useRef<HTMLElement | null>(null);
-  const unobserveRef = useRef<(() => void) | null>(null);
-  const prevMinHeightRef = useRef<string>('');
-
-  const detachObserver = useCallback(() => {
-    unobserveRef.current?.();
-    unobserveRef.current = null;
-    const blockEl = blockElRef.current;
-    if (blockEl) {
-      if (prevMinHeightRef.current) {
-        blockEl.style.minHeight = prevMinHeightRef.current;
-      } else {
-        blockEl.style.removeProperty('min-height');
-      }
-    }
-  }, []);
-
-  const attachMeasure = useCallback(
-    (placeholderEl: HTMLElement | null) => {
-      detachObserver();
-      if (!placeholderEl || disableDefaultStyles) return;
-      const blockEl = blockElRef.current;
-      if (!blockEl) return;
-      const win = blockEl.ownerDocument.defaultView;
-      const measure = () => {
-        const nextHeight = placeholderEl.getBoundingClientRect().height;
-        if (nextHeight > 0) {
-          const cs = win?.getComputedStyle?.(blockEl);
-          const padTop = cs ? Number.parseFloat(cs.paddingTop) || 0 : 0;
-          const padBottom = cs ? Number.parseFloat(cs.paddingBottom) || 0 : 0;
-          const borderBox = cs?.boxSizing === 'border-box';
-          const target = borderBox
-            ? nextHeight + padTop + padBottom
-            : nextHeight;
-          blockEl.style.minHeight = `${target}px`;
-        } else if (prevMinHeightRef.current) {
-          blockEl.style.minHeight = prevMinHeightRef.current;
-        } else {
-          blockEl.style.removeProperty('min-height');
-        }
-      };
-      measure();
-      unobserveRef.current = observeElementResize(placeholderEl, measure);
-    },
-    [detachObserver, disableDefaultStyles]
+  const { attachMeasure, detachObserver } = usePlaceholderMeasure(
+    blockElRef,
+    disableDefaultStyles
   );
 
   useLayoutEffect(() => {
@@ -120,7 +77,6 @@ export function NativeBlockPlaceholderPortal({
       return undefined;
     }
     blockElRef.current = firstBlock;
-    prevMinHeightRef.current = firstBlock.style.minHeight;
     const detachHost = attachNativePlaceholderHostToBlock(
       firstBlock,
       portalHost
@@ -142,15 +98,10 @@ export function NativeBlockPlaceholderPortal({
   }, [attachMeasure, detachObserver, editable, placeholder, portalHost]);
 
   return createPortal(
-    // oxlint-disable-next-line react/refs -- renderPlaceholder attaches the ref callback to its returned element and never invokes it during render
     renderPlaceholder({
       attributes: {
-        'aria-hidden': true as const,
-        contentEditable: false as const,
-        'data-editor-placeholder': true as const,
+        ...PLACEHOLDER_BASE_ATTRS,
         ref: attachMeasure,
-        style: PLACEHOLDER_STYLE,
-        suppressContentEditableWarning: true,
       },
       children: placeholder,
     }),
@@ -161,36 +112,5 @@ export function NativeBlockPlaceholderPortal({
 export function subscribePrintMedia(
   setIsPrinting: (next: boolean) => void
 ): () => void {
-  const mql =
-    typeof window.matchMedia === 'function' ? window.matchMedia('print') : null;
-  const syncPrint = () => setIsPrinting(Boolean(mql?.matches));
-  const onBeforePrint = () => setIsPrinting(true);
-  const onAfterPrint = () => setIsPrinting(false);
-  syncPrint();
-  if (mql) {
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', syncPrint);
-    } else {
-      const legacyAdd: unknown = Reflect.get(mql, 'addListener');
-      if (typeof legacyAdd === 'function') {
-        (legacyAdd as (cb: () => void) => void).call(mql, syncPrint);
-      }
-    }
-  }
-  window.addEventListener('beforeprint', onBeforePrint);
-  window.addEventListener('afterprint', onAfterPrint);
-  return () => {
-    if (mql) {
-      if (typeof mql.removeEventListener === 'function') {
-        mql.removeEventListener('change', syncPrint);
-      } else {
-        const legacyRemove: unknown = Reflect.get(mql, 'removeListener');
-        if (typeof legacyRemove === 'function') {
-          (legacyRemove as (cb: () => void) => void).call(mql, syncPrint);
-        }
-      }
-    }
-    window.removeEventListener('beforeprint', onBeforePrint);
-    window.removeEventListener('afterprint', onAfterPrint);
-  };
+  return observePrintMedia(window, setIsPrinting);
 }

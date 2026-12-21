@@ -728,6 +728,18 @@ export interface EditorDomApi {
   readonly toPath: (...args: any[]) => Path | null;
 }
 
+type EditorHtmlParseResult<TExtra extends Record<string, unknown>> =
+  | ({
+      readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
+      readonly ok: true;
+      readonly [key: string]: unknown;
+    } & TExtra)
+  | {
+      readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
+      readonly ok: false;
+      readonly [key: string]: unknown;
+    };
+
 /** Top-level built-in API namespaces attached to an editor instance. */
 export interface EditorApi {
   readonly dom: EditorDomApi;
@@ -737,35 +749,14 @@ export interface EditorApi {
     readonly parseDocument: (
       html: string,
       options?: Record<string, unknown>
-    ) =>
-      | {
-          readonly data: DocumentValue;
-          readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
-          readonly document: DocumentValue;
-          readonly ok: true;
-          readonly [key: string]: unknown;
-        }
-      | {
-          readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
-          readonly ok: false;
-          readonly [key: string]: unknown;
-        };
+    ) => EditorHtmlParseResult<{
+      readonly data: DocumentValue;
+      readonly document: DocumentValue;
+    }>;
     readonly parseSlice: (
       html: string,
       options?: Record<string, unknown>
-    ) =>
-      | {
-          readonly data: any;
-          readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
-          readonly ok: true;
-          readonly slice: any;
-          readonly [key: string]: unknown;
-        }
-      | {
-          readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
-          readonly ok: false;
-          readonly [key: string]: unknown;
-        };
+    ) => EditorHtmlParseResult<{ readonly data: any; readonly slice: any }>;
     readonly serialize: (options?: Record<string, unknown>) => {
       readonly data: string;
       readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
@@ -782,8 +773,8 @@ export interface EditorApi {
   readonly [key: string]: unknown;
 }
 
-/** Scoped reader and transaction builder bound to a named document root. */
-export interface RootScope {
+/** Runtime plugin metadata slots shared by Editor and RootScope. */
+export interface EditorRuntimeMeta {
   readonly _runtimeContentAttributes?: ReadonlyArray<{
     readonly attributes: Readonly<Record<string, unknown>>;
     readonly pluginKey: string;
@@ -793,6 +784,10 @@ export interface RootScope {
     readonly pluginKey: string;
   }>;
   readonly _runtimeShortcuts?: CompiledKit['shortcuts'];
+}
+
+/** Scoped reader and transaction builder bound to a named document root. */
+export interface RootScope extends EditorRuntimeMeta {
   readonly api: EditorApi;
   readonly children: () => readonly Descendant[];
   readonly name: string;

@@ -52,6 +52,7 @@ import {
   useEditorSelector,
   useOptionalEditor,
 } from '../../react';
+import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
 
 const NOOP_SUBSCRIBE = () => () => {};
 const GET_NULL = () => null;
@@ -276,6 +277,7 @@ const ReactTocBase = BaseTocPlugin.extend({
       headings: getHeadings,
     };
   },
+  slots: { runtimeDecorators: runtimeDecoratorOps },
   decorate: {
     observe: ({
       editor,

@@ -59,42 +59,33 @@ export function parseContentExpression(content: string): ParsedContentRule {
 
 export const extractExcludedContentTypes = (spec: unknown): Set<string> => {
   const excluded = new Set<string>();
-  const collectNegated = (rule: unknown): void => {
+  const walk = (rule: unknown, negated: boolean): void => {
     if (!rule || typeof rule !== 'object') return;
     const r = rule as Record<string, unknown>;
     if (r.allowed !== undefined) {
-      collectNegated(r.allowed);
+      walk(r.allowed, negated);
       return;
     }
-    if (r.kind === 'type' && typeof r.type === 'string') {
-      excluded.add(r.type);
-    } else if (
+    if (!negated) {
+      if (r.kind === 'not' && r.rule !== undefined) walk(r.rule, true);
+      else if (r.kind === 'all' && Array.isArray(r.rules)) {
+        for (const sub of r.rules) walk(sub, false);
+      }
+      return;
+    }
+    if (r.kind === 'type' && typeof r.type === 'string') excluded.add(r.type);
+    else if (
       (r.kind === 'types' || r.kind === 'elements') &&
       Array.isArray(r.types)
     ) {
-      for (const t of r.types) {
-        if (typeof t === 'string') excluded.add(t);
-      }
+      for (const t of r.types) if (typeof t === 'string') excluded.add(t);
     } else if (
       (r.kind === 'any' || r.kind === 'all') &&
       Array.isArray(r.rules)
     ) {
-      for (const sub of r.rules) collectNegated(sub);
+      for (const sub of r.rules) walk(sub, true);
     }
   };
-  const visit = (rule: unknown): void => {
-    if (!rule || typeof rule !== 'object') return;
-    const r = rule as Record<string, unknown>;
-    if (r.allowed !== undefined) {
-      visit(r.allowed);
-      return;
-    }
-    if (r.kind === 'not' && r.rule !== undefined) {
-      collectNegated(r.rule);
-    } else if (r.kind === 'all' && Array.isArray(r.rules)) {
-      for (const sub of r.rules) visit(sub);
-    }
-  };
-  visit(spec);
+  walk(spec, false);
   return excluded;
 };

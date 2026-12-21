@@ -13,7 +13,6 @@ import {
   type NodeKey,
   type Path,
   type TextNode,
-  SAFE_HTML_TAGS,
   sanitizeTag,
   VALID_ALIGNS,
   VOID_TAGS,
@@ -174,46 +173,6 @@ function slot(parent: HTMLElement, tag: string, attr?: string) {
   return el;
 }
 
-// The static widget hook returns markup. Only copy allowlisted elements and
-// sanitized attributes out of the inert template, never its original nodes.
-function appendStaticContent(source: Node, target: HTMLElement) {
-  for (const child of source.childNodes) {
-    if (child.nodeType === 3) target.append(child.textContent ?? '');
-    if (child.nodeType !== 1) continue;
-    const element = child as Element;
-    const tag = element.localName;
-    if (
-      /^(iframe|math|noembed|noframes|noscript|object|plaintext|script|style|svg|template|textarea|title|xmp)$/.test(
-        tag
-      )
-    ) {
-      continue;
-    }
-    let parent = target;
-    if (SAFE_HTML_TAGS.has(tag)) {
-      parent = target.ownerDocument.createElement(tag);
-      applyAttrs(parent, {
-        attrs: Object.fromEntries(
-          Array.from(element.attributes, (a) => [a.name, a.value])
-        ),
-      });
-      target.append(parent);
-    }
-    appendStaticContent(child, parent);
-  }
-}
-
-/** Restore a widget fallback using the same inert allowlist as the initial mount. */
-export function setStaticContent(portal: HTMLElement, html: string) {
-  const template = portal.ownerDocument.createElement('template');
-  template.innerHTML = html;
-  portal.replaceChildren();
-  appendStaticContent(template.content, portal);
-  if (portal.hasChildNodes()) {
-    portal.setAttribute('data-widget-static', 'true');
-  }
-}
-
 export interface ChildPatch {
   take: (key: NodeKey) => EditorDomElement | undefined;
   place: (child: Node) => void;
@@ -311,21 +270,22 @@ export function createBlockElement(
       kids.some((k) => !isTextNode(k) || k.text);
     const el = doc.createElement(figure ? 'figure' : hostTag);
     const key = resolveKey?.(node);
+    const set = (k: string, v: string) => el.setAttribute(k, v);
     if (!component && !figure) applyAttrs(el, spec);
     if (component && tablePart) el.style.display = 'contents';
-    el.setAttribute(component ? ATTR_WIDGET : ATTR_NODE, 'element');
-    el.setAttribute(ATTR_TYPE, node.type);
+    set(component ? ATTR_WIDGET : ATTR_NODE, 'element');
+    set(ATTR_TYPE, node.type);
     if (key != null) {
-      el.setAttribute(ATTR_NODE_KEY, String(key));
-      if (widget) el.setAttribute(ATTR_WIDGET_KEY, String(key));
+      set(ATTR_NODE_KEY, String(key));
+      if (widget) set(ATTR_WIDGET_KEY, String(key));
     }
-    if (spec.foreignSurface) el.setAttribute(ATTR_FOREIGN, spec.foreignSurface);
-    if (isVoid) el.setAttribute('data-editor-void', 'true');
+    if (spec.foreignSurface) set(ATTR_FOREIGN, spec.foreignSurface);
+    if (isVoid) set('data-editor-void', 'true');
     if (isVoid || spec.attrs?.contentEditable === 'false') {
-      el.setAttribute(ATTR_CE, 'false');
+      set(ATTR_CE, 'false');
     }
     if (typeof node.align === 'string' && VALID_ALIGNS.has(node.align)) {
-      el.setAttribute('data-align', node.align);
+      set('data-align', node.align);
     }
     syncExtraEditorSpecAttrs(el, spec, node);
 
@@ -445,9 +405,7 @@ export function createBlockElement(
       }
       if (!cursor && portal && widgetHooks?.renderWidgetStatic) {
         const html = widgetHooks.renderWidgetStatic(node, container.innerHTML);
-        if (html) {
-          setStaticContent(portal, html);
-        }
+        if (html) widgetHooks.applyStaticContent?.(portal, html);
       }
     }
     cursor?.finish();

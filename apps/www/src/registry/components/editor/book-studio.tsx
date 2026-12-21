@@ -126,7 +126,10 @@ import {
   toEditorValue,
   valueChildren,
 } from '@/registry/components/editor/book-studio-model';
-import { EditorContainer } from '@/registry/components/editor/editor';
+import {
+  EditorContainer,
+  editorViewStages,
+} from '@/registry/components/editor/editor';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { observeResize } from '@/registry/lib/resize-observer';
 
@@ -191,18 +194,18 @@ const BOOK_DIFF_CLASS = [
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-(--book-ins-bg)',
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-(--book-ins)',
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:shadow-[inset_0_-1.5px_0_var(--book-ins)]',
-  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=delete])]:first-letter:rounded-xs',
-  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=delete])]:first-letter:bg-(--book-del-bg)',
-  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=delete])]:first-letter:text-(--book-del)',
-  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=delete])]:first-letter:opacity-45',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:block',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:clear-both',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:h-1.5',
-  "[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:content-['']",
-  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=insert])]:first-letter:rounded-xs',
-  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=insert])]:first-letter:bg-(--book-ins-bg)',
-  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=insert])]:first-letter:text-(--book-ins)',
-  '[&_p:has([data-editor-authored-kind])]:pb-10',
+  '[&_h2+p[data-book-first-authored~=delete]]:first-letter:rounded-xs',
+  '[&_h2+p[data-book-first-authored~=delete]]:first-letter:bg-(--book-del-bg)',
+  '[&_h2+p[data-book-first-authored~=delete]]:first-letter:text-(--book-del)',
+  '[&_h2+p[data-book-first-authored~=delete]]:first-letter:opacity-45',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:block',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:clear-both',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:h-1.5',
+  "[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:content-['']",
+  '[&_h2+p[data-book-first-authored~=insert]]:first-letter:rounded-xs',
+  '[&_h2+p[data-book-first-authored~=insert]]:first-letter:bg-(--book-ins-bg)',
+  '[&_h2+p[data-book-first-authored~=insert]]:first-letter:text-(--book-ins)',
+  '[&_p[data-book-has-authored=true]]:pb-10',
 ].join(' ');
 
 function BookFolio({ pageIndex }: { pageIndex: number }) {
@@ -768,6 +771,29 @@ function BookReader({
   const rewritePageDelta = rewritePulse
     ? rewritePulse.to - rewritePulse.from
     : 0;
+
+  React.useLayoutEffect(() => {
+    const syncAuthoredParagraphAttrs = () => {
+      const editable = editor.api.dom.editable();
+      if (!editable) return;
+      for (const p of editable.querySelectorAll<HTMLElement>('p')) {
+        const hasAuthored =
+          p.querySelector('[data-editor-authored-kind]') !== null;
+        if (hasAuthored) p.setAttribute('data-book-has-authored', 'true');
+        else p.removeAttribute('data-book-has-authored');
+        const firstText = p.querySelector<HTMLElement>(
+          '[data-editor-node="text"]'
+        );
+        const firstKind = firstText?.getAttribute('data-editor-authored-kind');
+        if (firstKind) p.setAttribute('data-book-first-authored', firstKind);
+        else p.removeAttribute('data-book-first-authored');
+      }
+    };
+    syncAuthoredParagraphAttrs();
+    return editor.subscribe(() => {
+      syncAuthoredParagraphAttrs();
+    });
+  }, [editor]);
 
   React.useLayoutEffect(() => {
     const chip = inlineReviewRef.current;
@@ -2381,6 +2407,7 @@ function BookReader({
               }}
             >
               <EditorContent
+                stages={editorViewStages}
                 aria-label={`${asset.title} by ${asset.author}`}
                 className={cn(
                   'relative w-full cursor-text select-text overflow-x-hidden whitespace-pre-wrap break-words selection:bg-(--book-accent)/22 focus-visible:outline-none [print-color-adjust:exact]',

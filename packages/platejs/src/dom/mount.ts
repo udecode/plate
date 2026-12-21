@@ -13,37 +13,35 @@ import {
   type TextSelection,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { normalizeRoot } from '../core/step-validate';
 import { clearViewLocalPort, setViewLocalPort } from '../core/view-local-ports';
 import {
-  clearDropIndicators,
   type DOMDragPortApi,
   type DragRuntimeHandle,
-  type DropIndicator,
-  getAllMountedViews,
   getLastFocusedViewForEditor,
   getMountedViewsForEditor,
   type MountedViewEntry,
-  publishDropIndicator,
-  readDropIndicator,
   registerMountedView,
   setLastFocusedMountedView,
-  subscribeDropIndicator,
 } from './drag-registry';
-import { createForeignSurfaceRegistry } from './foreign-surface';
-import { attachInputController, fromDOMPoint } from './input';
-import { comparePoints } from './input-helpers';
-import { registerMountedRootEditable } from './input/root-state';
 import {
-  createRuntimeDecorateTextLeaf,
-  createRuntimeNodeDecoratorSync,
-  invalidateRuntimeItems,
-} from './mount-decorators';
+  collectShadowRoots,
+  createForeignSurfaceRegistry,
+} from './foreign-surface';
+import { comparePoints, findEnclosingBlockEl } from './input-helpers';
+import { attachInputController, fromDOMPoint } from './input/controller';
+import { forwardParentPort } from './input/parent-port';
+import {
+  registerMountedRootEditable,
+  unwrapModelEditorForRootFocus,
+} from './input/root-state';
 import {
   ensureSelectionVisible,
   type MountScrollIntoViewOptions,
   scrollTargetIntoView,
 } from './mount-scroll';
-import { registerClosedShadowRoot } from './platform';
+import { getActiveElement, registerClosedShadowRoot } from './platform';
+import { posAtCoords } from './pointer';
 import {
   createLinearSlotView,
   reconcileCommitToDOM,
@@ -51,44 +49,56 @@ import {
 } from './reconciler';
 import {
   type DecorationDriver,
-  type DOMSpec,
   type DOMSyncTrack,
   type MountedEditorHandle,
   type MountOptions,
   SLOT_DIRTY_ALL,
 } from './types';
 
-export {
-  clearDropIndicators,
-  type DOMDragPortApi,
-  type DropIndicator,
-  getAllMountedViews,
-  getLastFocusedViewForEditor,
-  getMountedViewsForEditor,
-  type MountedViewEntry,
-  publishDropIndicator,
-  readDropIndicator,
-  subscribeDropIndicator,
-};
-
 const ceAttr = (ro: boolean) => (ro ? 'false' : 'true');
-const isPoint = (value: unknown): value is Point =>
-  !!value &&
-  typeof value === 'object' &&
-  'path' in value &&
-  Array.isArray(value.path) &&
-  'offset' in value;
-
-const isRange = (value: unknown): value is TextSelection =>
-  !!value &&
-  typeof value === 'object' &&
-  'anchor' in value &&
-  'focus' in value &&
-  isPoint(value.anchor) &&
-  isPoint(value.focus);
-
+const isPoint = (v: unknown): v is Point =>
+  !!v &&
+  typeof v === 'object' &&
+  Array.isArray((v as Point).path) &&
+  'offset' in v;
+const isRange = (v: unknown): v is TextSelection =>
+  !!v &&
+  typeof v === 'object' &&
+  isPoint((v as TextSelection).anchor) &&
+  isPoint((v as TextSelection).focus);
 const rangeRoot = ({ root, anchor, focus }: TextSelection) =>
   root ?? anchor.root ?? focus.root;
+
+function findByKey(
+  scope: HTMLElement,
+  value: string | number
+): HTMLElement | null {
+  const key = String(value).replace(/["\\]/g, '\\$&');
+  return (
+    scope.querySelector<HTMLElement>(
+      `[data-editor-node-key="${key}"],[data-node-key="${key}"]`
+    ) ?? scope.querySelector<HTMLElement>(`[data-widget-key="${key}"]`)
+  );
+}
+
+const isElFocused = (el: HTMLElement): boolean => {
+  const active = getActiveElement(el.ownerDocument);
+  return active === el || Boolean(active && el.contains(active));
+};
+
+function isSameRootEditor(target: unknown, ed: Editor): boolean {
+  if (target === ed) return true;
+  const ti =
+    target && typeof target === 'object'
+      ? EDITOR_INTERNALS.get(target as Editor)
+      : undefined;
+  return (
+    !!ti &&
+    (ti.getRawSession() === EDITOR_INTERNALS.get(ed)?.getRawSession() ||
+      unwrapModelEditorForRootFocus(target as Editor) ===
+        unwrapModelEditorForRootFocus(ed))
+  );
+}
 
 /** Mounts a headless Plate editor instance into a DOM host element. */
 export function mountEditor(
@@ -96,93 +106,69 @@ export function mountEditor(
   editor: Editor,
   options: MountOptions = {}
 ): MountedEditorHandle {
-  // A projected view cannot attach plugins, but its transactions use the owner's kit.
   const parentEditor = EDITOR_INTERNALS.get(editor)?.parentEditor;
-  const { peerViews } = options;
+  const { peerViews, domSpec: baseDomSpec } = options;
   const adopt = options.adopt === true;
   const doc = host.ownerDocument;
   const editable = adopt ? host : doc.createElement('div');
-  const { domSpec: baseDomSpec } = options;
-  const rawRoot = options.root ?? editor.read.view?.root?.();
-  const root = rawRoot === 'main' ? undefined : rawRoot;
+  const root = normalizeRoot(options.root ?? editor.read.view?.root?.());
   let activeDecorations = options.decorations;
   let appliedAttrKeys: Set<string> | null = null;
 
-  const setOrRemoveAttr = (name: string, val: string | undefined) => {
+  const setAttr = (name: string, val: string | undefined) => {
     if (val) editable.setAttribute(name, val);
     else editable.removeAttribute(name);
   };
 
-  const applyEditableAttrs = (
-    attrs: Readonly<Record<string, string | undefined>> | undefined
-  ) => {
-    if (appliedAttrKeys?.size) {
-      for (const prevKey of appliedAttrKeys) {
-        if (attrs?.[prevKey] !== undefined) continue;
-        if (prevKey === 'role') {
-          editable.setAttribute('role', 'textbox');
-        } else if (
-          prevKey === 'aria-multiline' &&
-          (!attrs || !('aria-multiline' in attrs))
-        ) {
-          editable.setAttribute('aria-multiline', 'true');
-        } else {
-          editable.removeAttribute(prevKey);
-        }
-        appliedAttrKeys.delete(prevKey);
-      }
-    }
-    if (!attrs) return;
-    for (const [k, v] of Object.entries(attrs)) {
-      if (k.toLowerCase().startsWith('on')) continue;
-      if (v === undefined) {
-        editable.removeAttribute(k);
-        appliedAttrKeys?.delete(k);
-      } else {
-        editable.setAttribute(k, v);
-        (appliedAttrKeys ??= new Set<string>()).add(k);
-      }
-    }
-  };
-
-  const withEditorClass = (className: string | undefined): string =>
-    className
-      ? className.split(/\s+/).includes('editor-editor')
-        ? className
-        : `editor-editor ${className}`
-      : 'editor-editor';
-
   const applyVisualPatch = (
-    patch: Pick<
+    p: Pick<
       MountOptions,
       'attributes' | 'className' | 'placeholder' | 'spellCheck'
     >,
-    isInit: boolean
+    init: boolean
   ) => {
-    if (!adopt && (isInit || 'className' in patch)) {
-      editable.className = withEditorClass(patch.className);
-    } else if (
-      adopt &&
-      isInit &&
-      !editable.classList.contains('editor-editor')
-    ) {
-      editable.classList.add('editor-editor');
+    if (!adopt && (init || 'className' in p)) {
+      const c = p.className;
+      editable.className = c
+        ? c.split(/\s+/).includes('editor-editor')
+          ? c
+          : `editor-editor ${c}`
+        : 'editor-editor';
+    } else if (adopt && init) editable.classList.add('editor-editor');
+    if ('placeholder' in p && (!init || p.placeholder)) {
+      setAttr('data-placeholder', p.placeholder);
     }
-    if ('placeholder' in patch && (!isInit || patch.placeholder)) {
-      setOrRemoveAttr('data-placeholder', patch.placeholder);
-    }
-    if ('spellCheck' in patch && (!isInit || patch.spellCheck !== undefined)) {
-      const sc = patch.spellCheck;
+    const sc = p.spellCheck;
+    if ('spellCheck' in p && (!init || sc !== undefined)) {
       if (sc !== undefined) editable.spellcheck = sc;
-      setOrRemoveAttr('spellcheck', sc !== undefined ? String(sc) : undefined);
+      setAttr('spellcheck', sc !== undefined ? String(sc) : undefined);
     }
-    if (isInit || 'attributes' in patch) applyEditableAttrs(patch.attributes);
+    if (!init && !('attributes' in p)) return;
+    const attrs = p.attributes;
+    for (const k of appliedAttrKeys ?? []) {
+      if (attrs?.[k] !== undefined) continue;
+      setAttr(
+        k,
+        k === 'role'
+          ? 'textbox'
+          : k === 'aria-multiline' && !(attrs && k in attrs)
+            ? 'true'
+            : undefined
+      );
+      appliedAttrKeys?.delete(k);
+    }
+    for (const [k, v] of Object.entries(attrs ?? {})) {
+      if (k.toLowerCase().startsWith('on')) continue;
+      setAttr(k, v);
+      if (v === undefined) appliedAttrKeys?.delete(k);
+      else (appliedAttrKeys ??= new Set()).add(k);
+    }
   };
 
   let mountReadOnly: boolean | undefined =
     options.readOnly !== undefined ? Boolean(options.readOnly) : undefined;
   let domHostPort: DOMHostPortApi | undefined;
-  const computeReadOnly = (): boolean => {
+  const computeReadOnly = () => {
     if (mountReadOnly === true) return true;
     const controls = EDITOR_INTERNALS.get(editor);
     return controls?.isReadOnly
@@ -199,74 +185,36 @@ export function mountEditor(
   applyVisualPatch(options, true);
 
   const syncWidgetContentReadOnly = (ro: boolean, initialMount = false) => {
-    const activeHoles = slotView.getActiveHoles?.();
-    if (activeHoles) {
-      if (activeHoles.size === 0) return;
-      if (
-        initialMount &&
-        ![...activeHoles.values()].some((h) => h.contentDOM)
-      ) {
-        return;
-      }
-    }
-    for (const el of editable.querySelectorAll(
-      '[data-widget-content="true"]'
-    )) {
-      let cur = el.parentElement;
-      let nonEditableAnc: boolean | undefined;
-      while (cur && cur !== editable) {
-        if (
-          cur.hasAttribute('data-foreign-surface') ||
-          cur.hasAttribute('data-editor-root')
-        ) {
-          cur = null;
-          break;
-        }
-        if (nonEditableAnc === undefined) {
-          const ce = cur.getAttribute('contenteditable');
-          if (ce === 'false') nonEditableAnc = true;
-          else if (ce === 'true' || ce === '') nonEditableAnc = false;
-        }
-        cur = cur.parentElement;
-      }
-      if (cur !== editable) continue;
-      const p = el.parentElement;
-      const isInlineVoid = Boolean(
-        p?.getAttribute('data-editor-void') === 'true' &&
-        (p.hasAttribute('data-editor-inline') || el.tagName === 'SPAN')
-      );
-      const nextCe =
-        isInlineVoid || ro
-          ? 'false'
-          : el.getAttribute('data-editor-spacer') === 'true'
-            ? null
-            : nonEditableAnc
-              ? 'true'
-              : null;
-      if (nextCe === null) {
-        if (el.hasAttribute('contenteditable')) {
-          el.removeAttribute('contenteditable');
-        }
-      } else if (el.getAttribute('contenteditable') !== nextCe) {
-        el.setAttribute('contenteditable', nextCe);
-      }
-    }
+    options.widgetHooks?.syncContentReadOnly?.(
+      editable,
+      ro,
+      slotView.getActiveHoles?.(),
+      initialMount
+    );
   };
 
+  const slotComp = (k: string) => editor.kit.slots.get(k)?.[0]?.component;
   const runtimeDecorators = editor._runtimeDecorators ?? [];
-  const hasRuntimeDecorators = runtimeDecorators.length > 0;
-  const runtimeDecorateTextLeaf = hasRuntimeDecorators
-    ? createRuntimeDecorateTextLeaf(editor)
-    : undefined;
+  const decoOps = (options.runtimeDecoratorOps ??
+    slotComp('runtimeDecorators')) as MountOptions['runtimeDecoratorOps'];
+  const hasRuntimeDecorators = Boolean(decoOps && runtimeDecorators.length > 0);
+  const decorateTextLeaf =
+    hasRuntimeDecorators && decoOps
+      ? decoOps.createTextLeaf(editor)
+      : undefined;
   let runtimeNodeDecorators: {
     readonly clear: () => void;
     readonly sync: () => void;
   } | null = null;
-  const decorateTextLeaf: DOMSpec['decorateTextLeaf'] = runtimeDecorateTextLeaf;
   const domSpec =
-    baseDomSpec?.decorateTextLeaf || !decorateTextLeaf
+    (baseDomSpec && 'decorateTextLeaf' in baseDomSpec) || !decorateTextLeaf
       ? baseDomSpec
-      : { ...baseDomSpec, decorateTextLeaf };
+      : {
+          ...baseDomSpec,
+          decorateTextLeaf,
+          renderDecoratedLeaf:
+            baseDomSpec?.renderDecoratedLeaf ?? decoOps?.renderLeaf,
+        };
   const foreignSurfaces =
     options.foreignSurfaces ?? createForeignSurfaceRegistry();
   let decorationDriver: DecorationDriver | null = null;
@@ -307,8 +255,8 @@ export function mountEditor(
     slotView.setBlockAccess?.(blockAt, () => editor.read.blockCount(root));
   }
   slotView.setChildrenProvider?.(() => editor.read.children(root));
-  if (hasRuntimeDecorators) {
-    runtimeNodeDecorators = createRuntimeNodeDecoratorSync({
+  if (hasRuntimeDecorators && decoOps) {
+    runtimeNodeDecorators = decoOps.createNodeSync({
       editor,
       root,
       runtimeDecorators,
@@ -328,8 +276,11 @@ export function mountEditor(
       return;
     }
     decorationDriver ??= options.highlights?.() ?? null;
-    if (!decorationDriver) return;
-    decorationDriver.sync(editable, activeDecorations(editor), resolveDomPoint);
+    decorationDriver?.sync(
+      editable,
+      activeDecorations(editor),
+      resolveDomPoint
+    );
   };
 
   let autoForeignDisposers: Map<HTMLElement, () => void> | null = null;
@@ -343,7 +294,7 @@ export function mountEditor(
       }
     }
     if (
-      (!domSpec?.element && editor.kit.domElementSpecs.size === 0) ||
+      (!domSpec?.element && !editor.kit.domElementSpecs.size) ||
       (!initialMount &&
         !domSpec?.element &&
         !slotView.getActiveHoles?.().size &&
@@ -354,12 +305,10 @@ export function mountEditor(
     const found = editable.querySelectorAll<HTMLElement>(
       '[data-foreign-surface]'
     );
-    if (found.length === 0) return;
-    const existing = new Set(foreignSurfaces.entries().map((e) => e.element));
     for (const el of found) {
-      if (existing.has(el)) continue;
+      if (foreignSurfaces.contains(el)?.element === el) continue;
       const k = el.getAttribute('data-foreign-surface');
-      (autoForeignDisposers ??= new Map<HTMLElement, () => void>()).set(
+      (autoForeignDisposers ??= new Map()).set(
         el,
         foreignSurfaces.register({
           element: el,
@@ -387,14 +336,8 @@ export function mountEditor(
   const initialChildren =
     slotView.isVirtualized && initialChunks ? [] : editor.read.children(root);
   if (!adopt) host.appendChild(editable);
-  for (
-    let rn: Node = editable.getRootNode();
-    rn.nodeType === 11;
-    rn = (rn as ShadowRoot).host.getRootNode()
-  ) {
-    const sr = rn as ShadowRoot;
-    if (!sr.host) break;
-    registerClosedShadowRoot(sr.host, sr);
+  for (const sr of collectShadowRoots(editable)) {
+    if (sr.host) registerClosedShadowRoot(sr.host, sr);
   }
   const scrollTarget =
     options.scrollContainer ?? (adopt ? editable.parentElement : host);
@@ -410,17 +353,6 @@ export function mountEditor(
   syncAfterDom(isReadOnlyState || adopt, true, true);
 
   let dragRuntimeHandle: DragRuntimeHandle | null = null;
-  const dragRuntimeBridge = {
-    handleDragStart: (event: DragEvent) => {
-      if (dragRuntimeHandle) {
-        dragRuntimeHandle.handleDragStart(event);
-      }
-    },
-    resetDrag: () => {
-      dragRuntimeHandle?.resetDrag();
-    },
-  };
-
   const inputController = attachInputController(
     editable,
     editor,
@@ -428,79 +360,18 @@ export function mountEditor(
     foreignSurfaces,
     {
       ...options,
-      dragSession: dragRuntimeBridge,
+      dragSession: {
+        handleDragStart: (e: DragEvent) =>
+          dragRuntimeHandle?.handleDragStart(e),
+        resetDrag: () => dragRuntimeHandle?.resetDrag(),
+      },
       readOnly: isReadOnlyState,
       root,
     }
   );
-  const isElFocused = (el: HTMLElement): boolean => {
-    const rn = el.getRootNode();
-    const active =
-      rn.nodeType === 11
-        ? (rn as ShadowRoot).activeElement
-        : el.ownerDocument.activeElement;
-    return active === el || Boolean(active && el.contains(active));
-  };
-
   const { syncSelectionToDOM } = inputController;
-  const mountedViewEntry: MountedViewEntry = {
-    editable,
-    editor,
-    getBlockElement: slotView.getBlockElement,
-    host,
-    isReadOnly: () => isReadOnlyState,
-    resolveDOMPoint: (point, preferAfterBoundary) =>
-      resolvePointToDOM(point, preferAfterBoundary),
-    resolveDOMRange: (range) => resolveRangeToDOM(range),
-    reveal: (target, scrollOpts) =>
-      reveal(target, scrollOpts as MountScrollIntoViewOptions | undefined),
-    root,
-    scrollContainer: scrollTarget,
-    syncSelectionToDOM,
-  };
-  const unregisterMountedView = registerMountedView(mountedViewEntry);
-  const unregisterCoreMountedView = peerViews?.registerMountedView(
-    editor,
-    root
-  );
 
-  let dragDriver: unknown;
-  const syncDragRuntime = () => {
-    const attachDrag =
-      options.dragRuntime ??
-      editor.kit.slots.get('dragRuntime')?.[0]?.component;
-    if (dragDriver === attachDrag) return;
-    dragDriver = attachDrag;
-    dragRuntimeHandle?.destroy();
-    dragRuntimeHandle = null;
-    if (typeof attachDrag === 'function') {
-      dragRuntimeHandle = (
-        attachDrag as NonNullable<MountOptions['dragRuntime']>
-      )(editable, editor, {
-        isReadOnly: () => isReadOnlyState,
-        root,
-        scrollContainer: scrollTarget,
-        syncSelectionToDOM,
-        view: mountedViewEntry,
-      });
-    }
-  };
-  syncDragRuntime();
-
-  const isNested = ({ editable: inner }: MountedViewEntry): boolean => {
-    if (editable.contains(inner)) return true;
-    try {
-      return editable.contains(
-        inner.ownerDocument.defaultView?.frameElement ?? null
-      );
-    } catch {
-      return false;
-    }
-  };
-
-  const isViewFocused = (v: MountedViewEntry): boolean =>
-    isElFocused(v.editable);
-
+  const isViewFocused = (v: MountedViewEntry) => isElFocused(v.editable);
   const nodePath = (target: unknown, viewRoot?: string) =>
     Array.isArray(target)
       ? (target as Path)
@@ -513,54 +384,22 @@ export function mountEditor(
     view: MountedViewEntry,
     target: unknown
   ): HTMLElement | null => {
-    const findByKey = (scope: HTMLElement, value: string | number) => {
-      const key = String(value).replace(/["\\]/g, '\\$&');
-      return (
-        scope.querySelector<HTMLElement>(
-          `[data-editor-node-key="${key}"],[data-node-key="${key}"]`
-        ) ?? scope.querySelector<HTMLElement>(`[data-widget-key="${key}"]`)
-      );
-    };
     if (typeof target === 'string' || typeof target === 'number') {
       const el = findByKey(view.editable, target);
       if (el) return el;
     }
     const p = nodePath(target, view.root);
-    if (!p?.length) return null;
-    const blockEl = view.getBlockElement(p[0]);
-    if (!blockEl) return null;
+    const blockEl = p?.length ? view.getBlockElement(p[0]) : null;
+    if (!blockEl || !p) return null;
     if (p.length > 1) {
       const node = editor.read.node(p, view.root);
-      if (!node) return null;
-      const key = editor.read.key(node, view.root);
-      return (key != null && findByKey(blockEl, key)) || blockEl;
+      const key = node ? editor.read.key(node, view.root) : null;
+      return node ? (key != null && findByKey(blockEl, key)) || blockEl : null;
     }
     const wKey = blockEl.getAttribute('data-widget-key');
-    if (wKey && !blockEl.hasAttribute('data-editor-node-key')) {
-      return findByKey(blockEl, wKey) ?? blockEl;
-    }
-    return blockEl;
-  };
-
-  const isSameRootEditor = (target: unknown, ed: Editor): boolean => {
-    if (target === ed) return true;
-    if (!target || typeof target !== 'object') return false;
-    const ti = EDITOR_INTERNALS.get(target as Editor);
-    const ei = EDITOR_INTERNALS.get(ed);
-    if (!ti) return false;
-    if (ei && ti.getRawSession() === ei.getRawSession()) return true;
-    const rootOf = (start: Editor) => {
-      let c = start;
-      for (
-        let d = 0, p;
-        d < 16 && (p = EDITOR_INTERNALS.get(c)?.parentEditor) && p !== c;
-        d += 1
-      ) {
-        c = p;
-      }
-      return c;
-    };
-    return rootOf(target as Editor) === rootOf(ed);
+    return wKey && !blockEl.hasAttribute('data-editor-node-key')
+      ? (findByKey(blockEl, wKey) ?? blockEl)
+      : blockEl;
   };
 
   const findDOMNodeForTarget = (target: unknown): HTMLElement | null => {
@@ -571,12 +410,13 @@ export function mountEditor(
       getLastFocusedViewForEditor(editor) ??
       mountedViewEntry;
     if (isSameRootEditor(target, editor)) return active.editable;
-    for (const view of [active, ...views.filter((v) => v !== active)]) {
+    for (const view of [active, ...views]) {
       const node = findDOMNodeInView(view, target);
       if (node) return node;
     }
     return null;
   };
+
   const findPathForDOMNode = (domNode: unknown): Path | null => {
     if (!domNode || typeof domNode !== 'object') return null;
     const el =
@@ -584,33 +424,24 @@ export function mountEditor(
         ? domNode
         : (domNode as Node).parentElement;
     if (!el || !editable.contains(el)) return null;
-    const nearestEditable = el.closest('[data-editor="true"]');
-    if (nearestEditable && nearestEditable !== editable) return null;
-    const keyedEl = el.closest<HTMLElement>(
-      '[data-editor-node="element"][data-editor-node-key], [data-widget-key]'
+    const nearest = el.closest('[data-editor="true"]');
+    if (nearest && nearest !== editable) return null;
+    const keyed = el.closest<HTMLElement>(
+      '[data-editor-node="element"][data-editor-node-key],[data-widget-key]'
     );
-    if (keyedEl && editable.contains(keyedEl)) {
-      const rawKey =
-        keyedEl.getAttribute('data-editor-node-key') ??
-        keyedEl.getAttribute('data-widget-key');
-      if (rawKey) {
-        const resolvedPath = editor.read.nodes?.path(rawKey, root);
-        if (resolvedPath) return resolvedPath;
-      }
-    }
-    for (let i = 0, n = editor.read.blockCount(root); i < n; i += 1) {
-      const b = slotView.getBlockElement(i);
-      if (b && (b === el || b.contains(el))) return [i];
-    }
-    return null;
+    const rawKey =
+      keyed && editable.contains(keyed)
+        ? (keyed.getAttribute('data-editor-node-key') ??
+          keyed.getAttribute('data-widget-key'))
+        : null;
+    const resolved = rawKey ? editor.read.nodes?.path(rawKey, root) : null;
+    if (resolved) return resolved;
+    const blk = findEnclosingBlockEl(editable, el);
+    return typeof blk?.__edBlockIdx === 'number' ? [blk.__edBlockIdx] : null;
   };
-  const normalizeTargetRoot = (raw: unknown): string | undefined =>
-    typeof raw === 'string' && raw.length > 0 && raw !== 'main'
-      ? raw
-      : undefined;
 
   const findViewForRoot = (raw?: string) => {
-    const targetRoot = normalizeTargetRoot(raw);
+    const targetRoot = normalizeRoot(raw);
     if (targetRoot === root) return mountedViewEntry;
     const views = getMountedViewsForEditor(editor).filter(
       (v) => v.root === targetRoot
@@ -618,10 +449,7 @@ export function mountEditor(
     return views.find(isViewFocused) ?? views[0];
   };
 
-  const resolvePointToDOM = (
-    point: unknown,
-    preferAfterBoundary = false
-  ): { readonly node: Node; readonly offset: number } | null => {
+  const resolvePointToDOM = (point: unknown, preferAfterBoundary = false) => {
     if (!isPoint(point)) return null;
     const view = findViewForRoot(point.root ?? root);
     if (view !== mountedViewEntry) {
@@ -630,6 +458,7 @@ export function mountEditor(
     const domPt = resolveDomPoint(point, preferAfterBoundary);
     return domPt ? { node: domPt[0], offset: domPt[1] } : null;
   };
+
   const resolveRangeToDOM = (range: unknown): Range | null => {
     if (!isRange(range)) return null;
     const view = findViewForRoot(rangeRoot(range) ?? root);
@@ -650,14 +479,25 @@ export function mountEditor(
       return null;
     }
   };
+
+  const isNested = ({ editable: inner }: MountedViewEntry): boolean => {
+    if (editable.contains(inner)) return true;
+    try {
+      return editable.contains(
+        inner.ownerDocument.defaultView?.frameElement ?? null
+      );
+    } catch {
+      return false;
+    }
+  };
+
   const isFocused = () =>
-    isViewFocused(mountedViewEntry) ||
     getMountedViewsForEditor(editor).some(
       (v) =>
-        v !== mountedViewEntry &&
-        (!isSubView || isNested(v)) &&
+        (v === mountedViewEntry || !isSubView || isNested(v)) &&
         isViewFocused(v)
     );
+
   const resolveNode: DOMHostPortApi['resolveNode'] = (domNode) => {
     const p = findPathForDOMNode(domNode);
     return p ? editor.read.node(p, root) : null;
@@ -672,6 +512,7 @@ export function mountEditor(
     kind: 'text' as const,
     ...(root !== undefined ? { root } : {}),
   });
+
   const findEventRange: DOMHostPortApi['findEventRange'] = (event) => {
     const ev = event as {
       readonly clientX?: number;
@@ -686,57 +527,40 @@ export function mountEditor(
       Number.isFinite(cx) &&
       Number.isFinite(cy)
     ) {
-      const d = doc as Document & {
-        caretPositionFromPoint?: (
-          x: number,
-          y: number
-        ) => { readonly offset: number; readonly offsetNode: Node } | null;
-        caretRangeFromPoint?: (x: number, y: number) => Range | null;
-      };
-      const pos = d.caretPositionFromPoint?.(cx, cy);
-      // oxlint-disable-next-line typescript/no-deprecated -- Safari/older Chromium fallback when caretPositionFromPoint is unavailable
-      const r = pos ? null : d.caretRangeFromPoint?.(cx, cy);
-      const node = pos?.offsetNode ?? r?.startContainer ?? null;
-      if (node && editable.contains(node)) {
-        const resolved = fromDOMPoint(
-          editable,
-          blockAt,
-          node,
-          pos?.offset ?? r?.startOffset ?? 0
-        );
-        if (resolved) return makeTextRange(resolved);
-      }
+      const resolved = posAtCoords(editable, blockAt, cx, cy);
+      if (resolved) return makeTextRange(resolved);
     }
     const pt = resolvePoint(ev?.target, 0);
     return pt ? makeTextRange(pt) : null;
   };
+
   const resolveRange = (
     domRange: Range | globalThis.Selection | null,
     opts?: { readonly exactMatch?: boolean }
   ) => {
     if (!domRange || typeof domRange !== 'object') return null;
-    const endpoint = (node: Node | null, offset: number) =>
+    const ep = (node: Node | null, offset: number) =>
       fromDOMPoint(editable, blockAt, node, offset) ??
       (opts?.exactMatch ? null : resolvePoint(node, offset));
-    const selection = 'anchorNode' in domRange;
-    const a = selection
-      ? endpoint(domRange.anchorNode, domRange.anchorOffset)
-      : endpoint(domRange.startContainer, domRange.startOffset);
-    const f = selection
-      ? endpoint(domRange.focusNode, domRange.focusOffset)
-      : endpoint(domRange.endContainer, domRange.endOffset);
+    const sel = 'anchorNode' in domRange;
+    const a = sel
+      ? ep(domRange.anchorNode, domRange.anchorOffset)
+      : ep(domRange.startContainer, domRange.startOffset);
+    const f = sel
+      ? ep(domRange.focusNode, domRange.focusOffset)
+      : ep(domRange.endContainer, domRange.endOffset);
     return a && f ? makeTextRange(a, f) : null;
   };
-  let repairTextHosts: (() => void) | null = null;
 
+  let repairTextHosts: (() => void) | null = null;
   const revealVirtualBlockIfOffscreen = (index: number) => {
     if (index < 0 || index >= editor.read.blockCount(root)) return false;
-    const metrics = slotView.getBlockOffset?.(index);
+    const m = slotView.getBlockOffset?.(index);
     const vp = slotView.getViewportMetrics?.();
-    if (!metrics || !vp || !slotView.scrollTo) return false;
+    if (!m || !vp || !slotView.scrollTo) return false;
     if (
-      metrics.offset >= vp.scrollTop &&
-      metrics.offset + metrics.height <= vp.scrollTop + vp.viewportHeight &&
+      m.offset >= vp.scrollTop &&
+      m.offset + m.height <= vp.scrollTop + vp.viewportHeight &&
       slotView.getBlockElement(index)
     ) {
       return false;
@@ -744,9 +568,7 @@ export function mountEditor(
     slotView.scrollTo(
       Math.max(
         0,
-        Math.round(
-          metrics.offset - Math.max(0, (vp.viewportHeight - metrics.height) / 3)
-        )
+        Math.round(m.offset - Math.max(0, (vp.viewportHeight - m.height) / 3))
       )
     );
     repairTextHosts?.();
@@ -754,27 +576,29 @@ export function mountEditor(
   };
   const resolvePrimaryScrollContainer = () =>
     options.scrollContainer ?? scrollTarget ?? null;
+
   const reveal = (
     target?: unknown,
     scrollOpts?: MountScrollIntoViewOptions
   ): boolean => {
-    const range = isRange(target)
+    const r = isRange(target)
       ? target
       : isPoint(target)
         ? { anchor: target, focus: target }
         : null;
-    if (range) {
-      const view = findViewForRoot(rangeRoot(range) ?? root);
+    if (r) {
+      const view = findViewForRoot(rangeRoot(r) ?? root);
       if (view !== mountedViewEntry) {
         return view?.reveal?.(target, scrollOpts) ?? false;
       }
     }
-    const path = range?.anchor.path ?? nodePath(target, root);
-    if (!path && !range && target != null) {
+    const path = r?.anchor.path ?? nodePath(target, root);
+    if (!path && !r && target != null) {
       for (const view of getMountedViewsForEditor(editor)) {
-        if (view.root === root) continue;
-        const other = nodePath(target, view.root);
-        if (other) return view.reveal?.(other, scrollOpts) ?? false;
+        if (view.root !== root) {
+          const other = nodePath(target, view.root);
+          if (other) return view.reveal?.(other, scrollOpts) ?? false;
+        }
       }
     }
     let revealed = false;
@@ -787,15 +611,56 @@ export function mountEditor(
     if (!scrollOpts || (scrollOpts !== true && scrollOpts.scroll === false)) {
       return revealed;
     }
-    const location =
-      resolveRangeToDOM(range) ??
+    const loc =
+      resolveRangeToDOM(r) ??
       (path
         ? findDOMNodeInView(mountedViewEntry, path)
         : findDOMNodeForTarget(target));
-    if (!location) return revealed;
-    scrollTargetIntoView(location, resolvePrimaryScrollContainer(), scrollOpts);
+    if (!loc) return revealed;
+    scrollTargetIntoView(loc, resolvePrimaryScrollContainer(), scrollOpts);
     return true;
   };
+
+  const mountedViewEntry: MountedViewEntry = {
+    editable,
+    editor,
+    getBlockElement: slotView.getBlockElement,
+    host,
+    isReadOnly: () => isReadOnlyState,
+    resolveDOMPoint: resolvePointToDOM,
+    resolveDOMRange: resolveRangeToDOM,
+    reveal: (target, scrollOpts) =>
+      reveal(target, scrollOpts as MountScrollIntoViewOptions | undefined),
+    root,
+    scrollContainer: scrollTarget,
+    syncSelectionToDOM,
+  };
+  const unregisterMountedView = registerMountedView(mountedViewEntry);
+  const unregisterCoreMountedView = peerViews?.registerMountedView(
+    editor,
+    root
+  );
+
+  let dragDriver: unknown;
+  const syncDragRuntime = () => {
+    const attachDrag = options.dragRuntime ?? slotComp('dragRuntime');
+    if (dragDriver === attachDrag) return;
+    dragDriver = attachDrag;
+    dragRuntimeHandle?.destroy();
+    dragRuntimeHandle = null;
+    if (typeof attachDrag === 'function') {
+      dragRuntimeHandle = (
+        attachDrag as NonNullable<MountOptions['dragRuntime']>
+      )(editable, editor, {
+        isReadOnly: () => isReadOnlyState,
+        root,
+        scrollContainer: scrollTarget,
+        syncSelectionToDOM,
+        view: mountedViewEntry,
+      });
+    }
+  };
+  syncDragRuntime();
 
   const patchBlockAt = (
     i: number,
@@ -823,8 +688,13 @@ export function mountEditor(
     }
     for (const i of mounted ?? children.keys()) {
       const block = children[i];
-      if (!block || (keys && !keys.has(resolveKey(block)))) continue;
-      if (patchBlockAt(i, block)) patched = true;
+      if (
+        block &&
+        (!keys || keys.has(resolveKey(block))) &&
+        patchBlockAt(i, block)
+      ) {
+        patched = true;
+      }
     }
     return patched;
   };
@@ -835,6 +705,11 @@ export function mountEditor(
     else {
       patchMountedBlocks(editor.read.children(root), new Set(keys));
       syncAfterDom();
+    }
+  };
+  const refreshInjectedSpecs = () => {
+    if (!destroyed && editor.kit.injects.length) {
+      patchMountedBlocks(editor.read.children(root));
     }
   };
 
@@ -852,92 +727,79 @@ export function mountEditor(
       : reveal(target, scrollOpts);
   };
 
+  const visibleRect = (el: unknown) => {
+    const win = doc.defaultView;
+    if (!win || !(el instanceof win.Element)) return null;
+    const box = el.getBoundingClientRect();
+    let t = Math.max(0, box.top);
+    let l = Math.max(0, box.left);
+    let r = Math.min(win.innerWidth, box.right);
+    let b = Math.min(win.innerHeight, box.bottom);
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const s = win.getComputedStyle(p);
+      const pb = p.getBoundingClientRect();
+      if (s.overflowX && s.overflowX !== 'visible') {
+        l = Math.max(l, pb.left);
+        r = Math.min(r, pb.right);
+      }
+      if (s.overflowY && s.overflowY !== 'visible') {
+        t = Math.max(t, pb.top);
+        b = Math.min(b, pb.bottom);
+      }
+    }
+    return r > l && b > t ? new win.DOMRect(l, t, r - l, b - t) : null;
+  };
   domHostPort = {
-    blur: () => {
-      const targetView = isSubView
+    blur: () =>
+      (isSubView
         ? mountedViewEntry
-        : (getLastFocusedViewForEditor(editor) ?? mountedViewEntry);
-      targetView.editable.blur();
-    },
+        : (getLastFocusedViewForEditor(editor) ?? mountedViewEntry)
+      ).editable.blur(),
     get drag() {
       return dragRuntimeHandle?.dragApi;
     },
-    editable: (rootName?: string) => {
-      if (typeof rootName !== 'string' || !rootName) return editable;
-      return findViewForRoot(rootName)?.editable ?? null;
-    },
+    editable: (r?: string) =>
+      typeof r === 'string' && r
+        ? (findViewForRoot(r)?.editable ?? null)
+        : editable,
     findEventRange,
-    focus: (focusOpts) => {
-      const effectiveFocusOpts =
-        focusOpts === undefined &&
-        editable.getAttribute('data-editor-virtualized') === 'true'
-          ? { preventScroll: true }
-          : focusOpts;
-      editable.focus(effectiveFocusOpts);
-      const focused = isFocused();
-      if (focused) mountedViewEntry.syncSelectionToDOM(undefined, true);
-      return focused;
+    focus: (o) => {
+      editable.focus(
+        o === undefined && slotView.isVirtualized ? { preventScroll: true } : o
+      );
+      const f = isFocused();
+      if (f) syncSelectionToDOM(undefined, true);
+      return f;
     },
     isComposing: () => inputController.isComposing(),
     isFocused,
-    isReadOnly: () => mountReadOnly === true,
+    isReadOnly: () => !options.localReadOnly && mountReadOnly === true,
     redrawBlocks,
     resolveDOMNode: findDOMNodeForTarget,
-    resolveDOMPoint: (point: unknown, preferAfterBoundary?: boolean) => {
-      const resolved = resolvePointToDOM(point, preferAfterBoundary);
-      return resolved ? ([resolved.node, resolved.offset] as const) : null;
+    resolveDOMPoint: (p: unknown, a?: boolean) => {
+      const r = resolvePointToDOM(p, a);
+      return r ? ([r.node, r.offset] as const) : null;
     },
     resolveDOMRange: resolveRangeToDOM,
     resolveEventRange: findEventRange,
     resolveNode,
     resolvePoint,
     resolveRange,
-    resolveRangeRect: (range) => {
-      const rect = resolveRangeToDOM(range)?.getBoundingClientRect?.();
-      return rect && (rect.width > 0 || rect.height > 0) ? rect : null;
+    resolveRangeRect: (r) => {
+      const b = resolveRangeToDOM(r)?.getBoundingClientRect?.();
+      return b && (b.width > 0 || b.height > 0) ? b : null;
     },
     resolveWindow: () => doc.defaultView ?? null,
-    visibleRect: (element) => {
-      const win = doc.defaultView;
-      if (!win || !(element instanceof win.Element)) return null;
-      const rect = element.getBoundingClientRect();
-      let top = Math.max(0, rect.top);
-      let left = Math.max(0, rect.left);
-      let right = Math.min(win.innerWidth, rect.right);
-      let bottom = Math.min(win.innerHeight, rect.bottom);
-      for (
-        let parent = element.parentElement;
-        parent;
-        parent = parent.parentElement
-      ) {
-        const { overflowX, overflowY } = win.getComputedStyle(parent);
-        const box = parent.getBoundingClientRect();
-        if (overflowX && overflowX !== 'visible') {
-          left = Math.max(left, box.left);
-          right = Math.min(right, box.right);
-        }
-        if (overflowY && overflowY !== 'visible') {
-          top = Math.max(top, box.top);
-          bottom = Math.min(bottom, box.bottom);
-        }
-      }
-      return right > left && bottom > top
-        ? new win.DOMRect(left, top, right - left, bottom - top)
-        : null;
-    },
     reveal: revealActive,
     root: () => host,
     scroll: () => resolvePrimaryScrollContainer() ?? editable,
-    scrollIntoView: (
-      target?: unknown,
-      scrollOpts?: Record<string, unknown>
-    ) => {
-      revealActive(target, scrollOpts ?? {});
+    scrollIntoView: (t?: unknown, o?: Record<string, unknown>) => {
+      revealActive(t, o ?? {});
       return () => {};
     },
-    select: (target) => {
-      if (target === null || (typeof target === 'object' && 'kind' in target)) {
-        editor.tx((t) => t.setSelection(target as Selection | null));
+    select: (t) => {
+      if (t === null || (typeof t === 'object' && 'kind' in t)) {
+        editor.tx((tx) => tx.setSelection(t as Selection | null));
       }
     },
     toDOMNode: findDOMNodeForTarget,
@@ -945,17 +807,37 @@ export function mountEditor(
     toEditorRange: resolveRange,
     toNode: resolveNode,
     toPath: findPathForDOMNode,
+    visibleRect,
   } as DOMHostPortApi & {
     readonly drag: DOMDragPortApi;
     readonly redrawBlocks: (keys?: ReadonlyArray<string | number>) => void;
   };
 
   const isMainRoot = root === undefined;
+  let stopForwarding: (() => void) | undefined;
   const bindPort = (s: unknown, attach: boolean): boolean => {
     if (!domHostPort) return false;
     if (isSubView) {
-      if (attach) setViewLocalPort(editor, DOMHostPort, domHostPort);
-      else clearViewLocalPort(editor, DOMHostPort, domHostPort);
+      if (attach) {
+        setViewLocalPort(editor, DOMHostPort, domHostPort);
+        if (
+          parentEditor &&
+          isMainRoot &&
+          !(
+            typeof editor.read.view.isProjected === 'function' &&
+            editor.read.view.isProjected()
+          )
+        ) {
+          stopForwarding = forwardParentPort(
+            parentEditor,
+            domHostPort,
+            () => isReadOnlyState
+          );
+        }
+      } else {
+        stopForwarding?.();
+        clearViewLocalPort(editor, DOMHostPort, domHostPort);
+      }
       return attach;
     }
     if (!isDocumentSession(s)) return false;
@@ -978,49 +860,47 @@ export function mountEditor(
   let boundSession = editor.getSession();
   const portBoundOnInit = bindPort(boundSession, true);
 
-  const refreshInjectedSpecs = (keys?: ReadonlyArray<string | number>) => {
-    if (destroyed || editor.kit.injects.length === 0) return;
-    if (Array.isArray(keys) && keys.length > 0) {
-      redrawBlocks(keys);
-      return;
-    }
-    patchMountedBlocks(editor.read.children(root));
-  };
   const isEditableFocusTarget = (target: EventTarget | null): boolean => {
     if (target === editable) return true;
-    if (!(target instanceof Node) || !editable.contains(target)) return false;
-    let cur = target instanceof HTMLElement ? target : target.parentElement;
-    if (!cur) return false;
-    const nearest = cur.closest('[data-editor="true"]');
-    if (nearest && nearest !== editable) return false;
-    let sawInteractive = false;
-    while (cur && cur !== editable) {
+    let cur =
+      target instanceof HTMLElement
+        ? target
+        : target instanceof Node
+          ? target.parentElement
+          : null;
+    if (
+      !cur ||
+      !editable.contains(cur) ||
+      (cur.closest('[data-editor="true"]') ?? editable) !== editable
+    ) {
+      return false;
+    }
+    let interactive = false;
+    for (; cur && cur !== editable; cur = cur.parentElement) {
       if (cur.matches('button,input,textarea,select,[role="button"]')) {
-        sawInteractive = true;
+        interactive = true;
       }
       if (cur.hasAttribute('data-foreign-surface')) return false;
       const ce = cur.getAttribute('contenteditable');
       if (ce === 'false') return false;
-      if (ce === 'true' || ce === '') return !sawInteractive;
-      cur = cur.parentElement;
+      if (ce === 'true' || ce === '') return !interactive;
     }
-    return !sawInteractive;
+    return !interactive;
   };
+
   const onFocus = (ev: Event) => {
     if (!isEditableFocusTarget(ev.target)) return;
-    if (!isSubView) {
-      setLastFocusedMountedView(mountedViewEntry);
-    }
+    if (!isSubView) setLastFocusedMountedView(mountedViewEntry);
     setEditorViewState(editor, { focused: true });
     refreshInjectedSpecs();
     if (
       peerViews?.hasPeerViews(editor) &&
-      !peerViews?.holdsViewCaret(editor) &&
+      !peerViews.holdsViewCaret(editor) &&
       !inputController.isPointerPressed?.()
     ) {
-      const parked = peerViews?.resolveParkedViewCaret(editor);
+      const parked = peerViews.resolveParkedViewCaret(editor);
       if (parked) {
-        peerViews?.claimViewCaret(editor, parked, { origin: 'dom:selection' });
+        peerViews.claimViewCaret(editor, parked, { origin: 'dom:selection' });
         syncSelectionToDOM(undefined, true);
       }
     }
@@ -1047,15 +927,37 @@ export function mountEditor(
   const unsubViewState = subscribeEditorViewState(editor, () => {
     if (!destroyed) refreshReadOnly();
   });
-
   const unsubViewport = slotView.onViewportChange?.(() => syncAfterDom());
+
+  const syncLiveOrParkedSel = (
+    track?: DOMSyncTrack,
+    forceReset = false,
+    allowUnclaimed = false
+  ) => {
+    if (!peerViews?.hasPeerViews(editor) || peerViews.holdsViewCaret(editor)) {
+      syncSelectionToDOM(track, forceReset);
+      return true;
+    }
+    if (isViewFocused(mountedViewEntry)) {
+      const parked = peerViews.resolveParkedViewCaret(editor);
+      if (
+        parked?.kind === 'text' &&
+        (!inputController.isPointerPressed?.() ||
+          (allowUnclaimed &&
+            track?.written &&
+            !track.structural &&
+            inputController.captureUnclaimedPress?.() === true))
+      ) {
+        syncSelectionToDOM(track, false, parked);
+      }
+    }
+    return false;
+  };
 
   let revealFrame = 0;
   let heldViewCaret = peerViews?.holdsViewCaret(editor);
   const unsubCommit = editor.subscribe((commit) => {
-    if (commit.kitChanged) {
-      syncDragRuntime();
-    }
+    if (commit.kitChanged) syncDragRuntime();
     const wasViewCaretHolder = heldViewCaret;
     if (commit.sessionSwapped) {
       bindPort(boundSession, false);
@@ -1063,31 +965,54 @@ export function mountEditor(
       bindPort(boundSession, true);
       inputController.onSessionSwapped();
     }
-    inputController.invalidatePendingNativeInsert();
+    const leasedIdx = inputController.matchActiveLease?.(commit) ?? -1;
+    const leased = leasedIdx >= 0;
+    if (!leased) inputController.invalidatePendingNativeInsert();
     const isNativeInsert =
-      inputController.isCommittingNativeInsert() &&
-      !commit.sessionSwapped &&
-      !commit.kitChanged &&
-      commit.docChanged &&
-      commit.steps.length > 0 &&
-      commit.steps.every(
-        (step) => step.kind === 'spliceText' || step.kind === 'setSelection'
-      );
+      leased ||
+      (inputController.isCommittingNativeInsert() &&
+        !commit.sessionSwapped &&
+        !commit.kitChanged &&
+        commit.docChanged &&
+        commit.steps.length > 0 &&
+        commit.steps.every(
+          (s) => s.kind === 'spliceText' || s.kind === 'setSelection'
+        ));
     const track: DOMSyncTrack = {
       node: inputController.getCachedSelectionAnchor(),
       structural: false,
       written: false,
     };
     inputController.ensurePeerTracking?.();
-    const structureChanged = reconcileCommitToDOM(
-      slotView,
-      editor,
-      commit,
-      root,
-      resolveKey,
-      track,
-      (blockIdx) => inputController.markDeferredCompositionBlock(blockIdx)
-    );
+    let structureChanged = false;
+    if (leased) {
+      slotView.setPrevSnapshot?.(
+        editor.read.children(root),
+        editor.read.chunks(root)
+      );
+      const blkEl = slotView.getBlockElement(leasedIdx);
+      const nextBlock = blockAt(leasedIdx);
+      if (blkEl && nextBlock) {
+        (blkEl as { __edNode?: Descendant; __edKey?: NodeKey }).__edNode =
+          nextBlock;
+        (blkEl as { __edNode?: Descendant; __edKey?: NodeKey }).__edKey =
+          resolveKey(nextBlock);
+      }
+    } else {
+      const run = () =>
+        inputController.observer.ignore(() =>
+          reconcileCommitToDOM(
+            slotView,
+            editor,
+            commit,
+            root,
+            resolveKey,
+            track,
+            (i) => inputController.markDeferredCompositionBlock(i)
+          )
+        );
+      structureChanged = slotView.runUpdate ? slotView.runUpdate(run) : run();
+    }
     if (
       commit.sessionSwapped ||
       commit.kitChanged ||
@@ -1117,56 +1042,52 @@ export function mountEditor(
       (commit.docChanged || commit.selectionChanged)
     ) {
       const sel = editor.read.selection();
-      if (sel && sel.kind === 'text') {
-        const anchorIdx = sel.anchor.path[0] ?? 0;
-        const focusIdx = sel.focus.path[0] ?? 0;
-        const targetIdx = isHistoryReplay
-          ? Math.min(anchorIdx, focusIdx)
-          : focusIdx;
-        revealVirtualBlockIfOffscreen(targetIdx);
+      if (sel?.kind === 'text') {
+        const a = sel.anchor.path[0] ?? 0;
+        const f = sel.focus.path[0] ?? 0;
+        revealVirtualBlockIfOffscreen(isHistoryReplay ? Math.min(a, f) : f);
       }
     }
-    const hasExplicitSetSelection = commit.steps.some(
-      (step) => step.kind === 'setSelection'
-    );
+    const hasPeers = Boolean(peerViews?.hasPeerViews(editor));
     let preservedTransformedCaret = false;
     if (
-      peerViews?.hasPeerViews(editor) &&
+      hasPeers &&
       wasViewCaretHolder &&
       commit.docChanged &&
       commit.selectionChanged &&
-      !hasExplicitSetSelection &&
+      !commit.steps.some((s) => s.kind === 'setSelection') &&
       !peerViews?.holdsViewCaret(editor)
     ) {
       const liveSel = editor.read.selection();
       if (
-        liveSel &&
-        liveSel.kind === 'text' &&
-        normalizeTargetRoot('root' in liveSel ? liveSel.root : undefined) ===
-          root
+        liveSel?.kind === 'text' &&
+        normalizeRoot('root' in liveSel ? liveSel.root : undefined) === root
       ) {
         peerViews?.claimViewCaret(editor, liveSel, { origin: 'dom:selection' });
         inputController.onOwnCaretPreserved?.();
         preservedTransformedCaret = true;
       }
     }
-    const skipNativeSelectionSync =
+    const shouldSyncSel =
+      (commit.selectionChanged || structureChanged) &&
+      origin !== 'dom:selection' &&
+      origin !== 'footnote:focus-definition' &&
+      (isLocalUserCommit ||
+        !(editable as HTMLElement & { __edVirtualHideSuppress?: boolean })
+          .__edVirtualHideSuppress) &&
+      (!hasPeers ||
+        peerViews?.holdsViewCaret(editor) ||
+        track.written ||
+        structureChanged);
+    const nativeNoSync =
       isNativeInsert &&
       !track.written &&
       !track.structural &&
       !preservedTransformedCaret;
     if (
-      !skipNativeSelectionSync &&
-      (commit.selectionChanged || structureChanged) &&
-      commit.meta.origin !== 'dom:selection' &&
-      commit.meta.origin !== 'footnote:focus-definition' &&
-      !(editable as HTMLElement & { __edVirtualHideSuppress?: boolean })
-        .__edVirtualHideSuppress &&
-      (!peerViews?.hasPeerViews(editor) ||
-        peerViews?.holdsViewCaret(editor) ||
-        track.written ||
-        structureChanged) &&
-      syncLiveOrParkedSel(track, preservedTransformedCaret, true) &&
+      shouldSyncSel &&
+      (nativeNoSync ||
+        syncLiveOrParkedSel(track, preservedTransformedCaret, true)) &&
       isLocalUserCommit &&
       !revealFrame &&
       doc.defaultView &&
@@ -1186,32 +1107,8 @@ export function mountEditor(
     heldViewCaret = peerViews?.holdsViewCaret(editor);
   });
 
-  const syncLiveOrParkedSel = (
-    track?: DOMSyncTrack,
-    forceReset = false,
-    allowUnclaimed = false
-  ) => {
-    if (!peerViews?.hasPeerViews(editor) || peerViews?.holdsViewCaret(editor)) {
-      syncSelectionToDOM(track, forceReset);
-      return true;
-    }
-    if (isViewFocused(mountedViewEntry)) {
-      const parked = peerViews?.resolveParkedViewCaret(editor);
-      if (
-        parked?.kind === 'text' &&
-        (!inputController.isPointerPressed?.() ||
-          (allowUnclaimed &&
-            track?.written &&
-            !track.structural &&
-            inputController.captureUnclaimedPress?.() === true))
-      ) {
-        syncSelectionToDOM(track, false, parked);
-      }
-    }
-    return false;
-  };
   const detachInspector = options.inspect?.({
-    clearNonTextFocusGuard: () => inputController.clearNonTextFocusGuard?.(),
+    clearNonTextFocusGuard: () => {},
     domSpec,
     editable,
     editor,
@@ -1227,8 +1124,7 @@ export function mountEditor(
       syncLiveOrParkedSel();
     },
     foreignSurfaces,
-    hasPendingDOMSelectionImport: () =>
-      inputController.hasPendingDOMSelectionImport?.() === true,
+    hasPendingDOMSelectionImport: () => false,
     registerTextHostRepair: (fn) => {
       repairTextHosts = fn;
     },
@@ -1275,55 +1171,20 @@ export function mountEditor(
     }
   };
 
-  const decoratorCleanups: Array<() => void> = [];
-  if (hasRuntimeDecorators) {
-    if (adopt) {
-      refreshInPlace();
-    }
-    for (const entry of runtimeDecorators) {
-      const dec = entry.decorate as
-        | {
-            readonly observe?: (ctx: {
-              readonly editor: Editor;
-              readonly refresh: (opts?: unknown) => void;
-            }) => (() => void) | void;
-          }
-        | undefined;
-      if (dec && typeof dec.observe === 'function') {
-        try {
-          const unsub = dec.observe({
-            editor,
-            refresh: (opts?: unknown) => {
-              if (entry.decorate && typeof entry.decorate === 'object') {
-                invalidateRuntimeItems(editor, entry.decorate);
-              }
-              refreshInPlace(opts);
-            },
-          });
-          if (typeof unsub === 'function') decoratorCleanups.push(unsub);
-        } catch {
-          // isolate decorator observer setup errors
-        }
-      }
-    }
-  }
+  if (hasRuntimeDecorators && adopt) refreshInPlace();
+  const stopDecorators =
+    hasRuntimeDecorators && decoOps
+      ? decoOps.observe(editor, runtimeDecorators, refreshInPlace)
+      : undefined;
 
   const handle: MountedEditorHandle = {
-    syncSelectionToDOM: (track, force, sel) =>
-      syncSelectionToDOM(track, force, sel?.kind === 'text' ? sel : undefined),
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
       if (revealFrame) doc.defaultView?.cancelAnimationFrame(revealFrame);
       detachRoots?.();
       unregisterRoot();
-      for (const cleanup of decoratorCleanups.splice(0)) {
-        try {
-          cleanup();
-        } catch {
-          // Ignore decorator cleanup failures during unmount.
-        }
-      }
+      stopDecorators?.();
       editable.removeEventListener('focusin', onFocus);
       editable.removeEventListener('focusout', onFocusOut);
       bindPort(boundSession, false);
@@ -1368,6 +1229,8 @@ export function mountEditor(
         if (scroller) scroller.scrollTop = scrollTop;
       }
     },
+    syncSelectionToDOM: (track, force, sel) =>
+      syncSelectionToDOM(track, force, sel?.kind === 'text' ? sel : undefined),
     syncWidgets,
     unpinBlock: (index, reason) => slotView.unpinBlock?.(index, reason),
     updateOptions: (patch) => {
@@ -1386,9 +1249,7 @@ export function mountEditor(
         activeDecorations = patch.decorations;
         syncDecorations();
       }
-      if ('viewport' in patch) {
-        liveViewport = patch.viewport;
-      }
+      if ('viewport' in patch) liveViewport = patch.viewport;
     },
   };
 
@@ -1397,10 +1258,8 @@ export function mountEditor(
     root ?? 'main',
     handle
   );
-  const attachRoots =
-    options.nestedRoots ??
-    (editor.kit.slots.get('nestedRoots')?.[0]
-      ?.component as MountOptions['nestedRoots']);
+  const attachRoots = (options.nestedRoots ??
+    slotComp('nestedRoots')) as MountOptions['nestedRoots'];
   const detachRoots = attachRoots?.({
     editor,
     handle,

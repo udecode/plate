@@ -19,14 +19,13 @@ import {
   isTextNode,
   type NodeKey,
   type Path,
-  pathCompare,
   pathEquals,
   type Point,
-  type Selection,
   type Step,
   subscribeEditorViewState,
   type TextNode,
 } from '../core';
+import { isObj } from '../core/plugin-utils';
 import {
   type ForeignSurfaceRegistry,
   fromDOMPoint,
@@ -37,6 +36,14 @@ import {
   resolveLeafTextNode,
   writeDOMSelectionPoints,
 } from '../dom';
+import { comparePoints, orderedSelectionPoints } from '../dom/input-helpers';
+import {
+  findFirstLeafPath,
+  findLastLeafPoint,
+  getBlockFirstPoint,
+  getBlockLastPoint,
+} from '../dom/input/root-helpers';
+import { readCaretAt } from '../view-stages/view-interactions';
 
 export type ExternalTextChange = Readonly<{
   from: number;
@@ -151,7 +158,6 @@ type AuthoredPortExtended = {
 };
 
 type ExternalTextBinding = Readonly<{
-  element: ElementNode;
   path: Path;
   readOnly: boolean;
   text: TextNode;
@@ -159,9 +165,13 @@ type ExternalTextBinding = Readonly<{
   textPath: Path;
 }>;
 
+type ExternalTextRegistration<TConfig> = {
+  destroy: (expectFocusHandOff?: boolean) => void;
+  update: (nextConfig: TConfig, nextAriaLabel?: string) => void;
+};
+
 type Entry = {
   active: boolean;
-  adapter: ExternalTextAdapter<unknown>;
   ariaLabel: string | null;
   authoredSig: string;
   callbackFailureRevision: number;
@@ -262,15 +272,15 @@ const isApplePlatform = (): boolean => {
 const normalizeRoot = (root: string | null | undefined): string | undefined =>
   !root || root === 'main' ? undefined : root;
 
-const getSelectionRoot = (
-  sel: Selection | null | undefined
-): string | undefined =>
-  sel && 'root' in sel ? normalizeRoot(sel.root) : undefined;
+const isExternalTarget = (target: EventTarget | null) =>
+  target instanceof Element &&
+  Boolean(target.closest('[data-foreign-surface="external-text"]'));
 
-const comparePoints = (a: Point, b: Point): number => {
-  const c = pathCompare(a.path, b.path);
-  return c !== 0 ? c : a.offset - b.offset;
-};
+const atExportedCaret = (selection: Selection, held: HeldHiddenSelection) =>
+  selection.anchorNode === held.exportedDomNode &&
+  selection.anchorOffset === held.exportedDomOffset &&
+  selection.focusNode === held.exportedDomNode &&
+  selection.focusOffset === held.exportedDomOffset;
 
 const focusedElementOnPage = (node: Node | null): Element | null => {
   const doc =
@@ -283,23 +293,13 @@ const focusedElementOnPage = (node: Node | null): Element | null => {
   return active;
 };
 
-const containsShadowAware = (
-  container: Node | null | undefined,
-  target: Node | null | undefined
-): boolean => {
-  if (!container || !target) return false;
-  if (container === target) return true;
-  if (container.contains(target)) return true;
-  let cur: Node | null = target;
-  while (cur) {
-    if (cur === container) return true;
-    if (cur.parentNode) {
-      cur = cur.parentNode;
-    } else if (cur instanceof ShadowRoot) {
-      cur = cur.host;
-    } else {
-      break;
-    }
+const containsShadowAware = (container: Node, node: Node | null): boolean => {
+  let target = node;
+  while (target) {
+    if (container.contains(target)) return true;
+    const root = target.getRootNode();
+    if (!(root instanceof ShadowRoot)) break;
+    target = root.host;
   }
   return false;
 };
@@ -348,35 +348,23 @@ const sameDecorationAttributes = (
 ): boolean => {
   if (a === b) return true;
   if (!a || !b) return false;
-  const aKeys = Object.keys(a);
-  const bKeys = Object.keys(b);
-  if (aKeys.length !== bKeys.length) return false;
-  for (const key of aKeys) {
-    if (!Object.hasOwn(b, key)) return false;
-    const av = a[key];
-    const bv = b[key];
-    if (av === bv) continue;
-    if (
-      av &&
-      bv &&
-      typeof av === 'object' &&
-      typeof bv === 'object' &&
-      !Array.isArray(av) &&
-      !Array.isArray(bv)
-    ) {
-      if (
-        !sameDecorationAttributes(
-          av as Readonly<Record<string, unknown>>,
-          bv as Readonly<Record<string, unknown>>
-        )
-      ) {
-        return false;
-      }
-      continue;
-    }
-    return false;
-  }
-  return true;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => {
+      if (!Object.hasOwn(b, key)) return false;
+      const left = a[key];
+      const right = b[key];
+      return (
+        left === right ||
+        (isObj(left) &&
+          isObj(right) &&
+          !Array.isArray(left) &&
+          !Array.isArray(right) &&
+          sameDecorationAttributes(left, right))
+      );
+    })
+  );
 };
 
 const sameDecorations = (
@@ -514,48 +502,12 @@ const isAuthoredPreviewMode = (editor: Editor): boolean => {
 };
 
 const nodeHasAuthoredMarks = (node: Descendant): boolean => {
-  const rec = node as Record<string, unknown>;
-  if (Array.isArray(rec.authored) && rec.authored.length > 0) return true;
-  if (
-    rec.authored &&
-    typeof rec.authored === 'object' &&
-    !Array.isArray(rec.authored)
-  ) {
-    return true;
-  }
-  if (rec.suggestion === true) return true;
-  for (const k of Object.keys(rec)) {
-    if (k.startsWith('suggestion_') && rec[k]) return true;
-  }
-  return false;
-};
-
-const hasAuthoredChangesAtElement = (
-  editor: Editor,
-  element: ElementNode,
-  path: Path,
-  normRoot: string | undefined
-): boolean => {
-  if (nodeHasAuthoredMarks(element)) return true;
-  for (const child of element.children) {
-    if (nodeHasAuthoredMarks(child)) return true;
-  }
-  const port = getAuthoredPort(editor);
-  const suggestions = port?.getSuggestions?.();
-  if (Array.isArray(suggestions) && suggestions.length > 0) {
-    for (const s of suggestions) {
-      const suggestionPath = s?.path;
-      if (!suggestionPath) continue;
-      if (normalizeRoot(s.root) !== normRoot) continue;
-      if (
-        suggestionPath.length >= path.length &&
-        path.every((seg, idx) => suggestionPath[idx] === seg)
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
+  const { authored, suggestion } = node;
+  return (
+    (Array.isArray(authored) ? authored.length > 0 : isObj(authored)) ||
+    suggestion === true ||
+    Object.keys(node).some((key) => key.startsWith('suggestion_') && node[key])
+  );
 };
 
 const isElementEligibleForExternalText = (
@@ -564,20 +516,28 @@ const isElementEligibleForExternalText = (
   path: Path,
   normRoot: string | undefined
 ): boolean => {
-  if (element.children.length !== 1 || !isTextNode(element.children[0])) {
+  const [leaf] = element.children;
+  if (element.children.length !== 1 || !isTextNode(leaf)) return false;
+  const port = getAuthoredPort(editor);
+  if (!port || (port.getViewMode?.() ?? 'raw') !== 'raw') return true;
+  if (
+    port.getMode?.() === 'suggesting' ||
+    nodeHasAuthoredMarks(element) ||
+    nodeHasAuthoredMarks(leaf)
+  ) {
     return false;
   }
-  const port = getAuthoredPort(editor);
-  if (port) {
-    const viewMode = port.getViewMode?.() ?? 'raw';
-    if (viewMode === 'raw') {
-      if (port.getMode?.() === 'suggesting') return false;
-      if (hasAuthoredChangesAtElement(editor, element, path, normRoot)) {
-        return false;
-      }
-    }
-  }
-  return true;
+  const suggestions = port.getSuggestions?.();
+  return (
+    !Array.isArray(suggestions) ||
+    !suggestions.some(
+      (s) =>
+        s?.path &&
+        normalizeRoot(s.root) === normRoot &&
+        s.path.length >= path.length &&
+        path.every((seg, i) => s.path[i] === seg)
+    )
+  );
 };
 
 const assertExternalTextSchema = (
@@ -596,65 +556,8 @@ const findFirstLeafPoint = (
   nodes: readonly Descendant[],
   prefix: Path = []
 ): Point | null => {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const ch = nodes[i];
-    const p = [...prefix, i];
-    if (isTextNode(ch)) return { offset: 0, path: p };
-    if (isElementNode(ch)) {
-      const nested = findFirstLeafPoint(ch.children, p);
-      if (nested) return nested;
-    }
-  }
-  return null;
-};
-
-const findLastLeafPoint = (
-  nodes: readonly Descendant[],
-  prefix: Path = []
-): Point | null => {
-  for (let i = nodes.length - 1; i >= 0; i -= 1) {
-    const ch = nodes[i];
-    const p = [...prefix, i];
-    if (isTextNode(ch)) return { offset: ch.text.length, path: p };
-    if (isElementNode(ch)) {
-      const nested = findLastLeafPoint(ch.children, p);
-      if (nested) return nested;
-    }
-  }
-  return null;
-};
-
-const findAdjacentEdgePoint = (
-  editor: Editor,
-  elementPath: Path,
-  direction: 'backward' | 'forward',
-  normRoot: string | undefined
-): Point | null => {
-  const blockIdx = elementPath[0];
-  if (blockIdx === undefined) return null;
-  if (direction === 'backward') {
-    for (let idx = blockIdx - 1; idx >= 0; idx -= 1) {
-      const blk = editor.read.blockAt(idx, normRoot);
-      if (!blk) continue;
-      if (isTextNode(blk)) return { offset: blk.text.length, path: [idx] };
-      if (isElementNode(blk)) {
-        const pt = findLastLeafPoint(blk.children, [idx]);
-        if (pt) return pt;
-      }
-    }
-    return null;
-  }
-  const total = editor.read.blockCount(normRoot);
-  for (let idx = blockIdx + 1; idx < total; idx += 1) {
-    const blk = editor.read.blockAt(idx, normRoot);
-    if (!blk) continue;
-    if (isTextNode(blk)) return { offset: 0, path: [idx] };
-    if (isElementNode(blk)) {
-      const pt = findFirstLeafPoint(blk.children, [idx]);
-      if (pt) return pt;
-    }
-  }
-  return null;
+  const path = findFirstLeafPath(nodes, prefix);
+  return path ? { offset: 0, path } : null;
 };
 
 const moveLineOffsetInText = (
@@ -663,72 +566,55 @@ const moveLineOffsetInText = (
   direction: 'down' | 'up'
 ): number | null => {
   const clamped = Math.max(0, Math.min(text.length, offset));
+  const curLineStart = text.lastIndexOf('\n', clamped - 1) + 1;
+  const col = clamped - curLineStart;
   if (direction === 'up') {
-    const curLineStart = text.lastIndexOf('\n', clamped - 1) + 1;
     if (curLineStart === 0) return null;
     const prevLineEnd = curLineStart - 1;
     const prevLineStart = text.lastIndexOf('\n', prevLineEnd - 1) + 1;
-    const col = clamped - curLineStart;
     return Math.min(prevLineEnd, prevLineStart + col);
   }
-  const curLineStart = text.lastIndexOf('\n', clamped - 1) + 1;
   const curLineEnd = text.indexOf('\n', clamped);
   if (curLineEnd === -1) return null;
   const nextLineStart = curLineEnd + 1;
   const nextLineEndIdx = text.indexOf('\n', nextLineStart);
   const nextLineEnd = nextLineEndIdx === -1 ? text.length : nextLineEndIdx;
-  const col = clamped - curLineStart;
   return Math.min(nextLineEnd, nextLineStart + col);
 };
 
-const extractPatchesFromCommitSteps = (
+function patchesFromSteps(
   steps: readonly Step[],
-  prevText: string,
-  nextText: string,
-  elementPath: Path,
-  textPath: Path,
-  normRoot: string | undefined
-): readonly ExternalTextChange[] | null => {
-  if (prevText === nextText) return EMPTY_CHANGES;
-  const spliceSteps: Array<Extract<Step, { kind: 'spliceText' }>> = [];
-  let sawSingleTextReplace = false;
+  before: string,
+  after: string,
+  path: Path,
+  root?: string
+): readonly ExternalTextChange[] {
+  let patch: ExternalTextChange | undefined;
   for (const step of steps) {
-    if (step.kind === 'spliceText') {
-      if (
-        normalizeRoot(step.root) === normRoot &&
-        pathEquals(step.path, textPath)
-      ) {
-        spliceSteps.push(step);
-      }
-    } else if (
-      step.kind === 'spliceChildren' &&
-      normalizeRoot(step.root) === normRoot &&
-      pathEquals(step.path, elementPath) &&
-      step.index === 0 &&
-      step.insert.length === 1 &&
-      isTextNode(step.insert[0])
-    ) {
-      sawSingleTextReplace = true;
-    }
-  }
-  if (spliceSteps.length === 1) {
-    const s = spliceSteps[0];
-    const candidate: ExternalTextChange[] = [
-      { from: s.offset, insert: s.insert, to: s.offset + s.removed.length },
-    ];
     if (
-      s.offset >= 0 &&
-      s.offset + s.removed.length <= prevText.length &&
-      applyChangesToString(prevText, candidate) === nextText
+      step.kind !== 'spliceText' ||
+      normalizeRoot(step.root) !== root ||
+      !pathEquals(step.path, path)
     ) {
-      return candidate;
+      continue;
     }
+    if (patch) return computeMinimalPatch(before, after);
+    patch = {
+      from: step.offset,
+      insert: step.insert,
+      to: step.offset + step.removed.length,
+    };
   }
-  if (spliceSteps.length > 0 || sawSingleTextReplace) {
-    return computeMinimalPatch(prevText, nextText);
+  if (
+    patch &&
+    patch.from >= 0 &&
+    patch.to <= before.length &&
+    applyChangesToString(before, [patch]) === after
+  ) {
+    return [patch];
   }
-  return computeMinimalPatch(prevText, nextText);
-};
+  return computeMinimalPatch(before, after);
+}
 
 export class ExternalTextRuntime {
   private readonly editor: Editor;
@@ -760,11 +646,9 @@ export class ExternalTextRuntime {
   private rootFocusHold: Entry | null = null;
   private pendingTabEvent: KeyboardEvent | null = null;
   private tabFocusTimer: ReturnType<typeof setTimeout> | null = null;
-  private disposeTabListeners: (() => void) | null = null;
   private disposeRootListeners: (() => void) | null = null;
 
   private heldHiddenSelection: HeldHiddenSelection | null = null;
-  private pendingShiftExtend = false;
   private pendingShiftTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingImeHeldSelection:
     | HeldHiddenSelection['modelSelection']
@@ -798,80 +682,103 @@ export class ExternalTextRuntime {
     this.detachRootListeners();
     this.rootElement = el;
     this.foreignSurfaces = foreignSurfaces;
-    this.ensureTabListeners(el.ownerDocument);
+    const doc = el.ownerDocument;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const capture = { capture: true, signal };
+    const clearTab = () => this.clearTabPending();
+    doc.addEventListener(
+      'keydown',
+      (event) => {
+        if (
+          event.key !== 'Tab' ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey
+        ) {
+          return;
+        }
+        clearTab();
+        this.pendingTabEvent = event;
+        this.tabFocusTimer = setTimeout(clearTab, 0);
+      },
+      capture
+    );
+    doc.addEventListener('keyup', clearTab, capture);
+    doc.addEventListener('pointerdown', clearTab, capture);
 
     for (const entry of this.entries.values()) {
       this.syncEntryForeignSurface(entry);
     }
 
-    const onRootFocus = (ev: Event) => {
-      if (ev.target !== el) return;
-      this.updateTabFocusHold();
-    };
-    const onRootBlur = (ev: FocusEvent) => {
-      if (ev.target !== el) return;
-      this.rootFocusHold = null;
-    };
-    const onSelectionChange = (ev: Event) => {
-      this.handleDocumentSelectionChange(ev);
-    };
-    const onPointerDownCapture = (ev: Event) => {
-      const { target } = ev;
-      if (
-        target instanceof Element &&
-        target.closest('[data-foreign-surface="external-text"]')
-      ) {
-        this.pointerDownOutsideExternal = false;
-        return;
-      }
-      this.pointerDownOutsideExternal = true;
-      this.lastDetachedFocusedHost = null;
-      this.lastHandedOffFocusedHost = null;
-      if (!this.focused) return;
-      const active = focusedElementOnPage(el);
-      const isOtherForeign =
-        target instanceof Element &&
-        Boolean(target.closest('[data-foreign-surface]'));
-      if (
-        active instanceof HTMLElement &&
-        active !== el &&
-        containsShadowAware(this.focused.host, active)
-      ) {
-        active.blur();
-        if (!isOtherForeign) {
-          el.focus({ preventScroll: true });
+    el.addEventListener('focus', () => this.updateTabFocusHold(), { signal });
+    el.addEventListener(
+      'blur',
+      () => {
+        this.rootFocusHold = null;
+      },
+      { signal }
+    );
+    el.addEventListener(
+      'pointerdown',
+      ({ target }) => {
+        if (isExternalTarget(target)) {
+          this.pointerDownOutsideExternal = false;
+          return;
         }
-      }
-      this.focused = null;
-      this.rootFocusHold = null;
-    };
-    const onPointerEndOutside = () => {
+        this.pointerDownOutsideExternal = true;
+        this.lastDetachedFocusedHost = null;
+        this.lastHandedOffFocusedHost = null;
+        if (!this.focused) return;
+        const active = focusedElementOnPage(el);
+        const isOtherForeign =
+          target instanceof Element &&
+          Boolean(target.closest('[data-foreign-surface]'));
+        if (
+          active instanceof HTMLElement &&
+          active !== el &&
+          containsShadowAware(this.focused.host, active)
+        ) {
+          active.blur();
+          if (!isOtherForeign) {
+            el.focus({ preventScroll: true });
+          }
+        }
+        this.focused = null;
+        this.rootFocusHold = null;
+      },
+      capture
+    );
+    const onPointerEnd = () => {
       this.pointerDownOutsideExternal = false;
     };
-    const onKeyDown = (ev: Event) => {
-      this.handleEditableKeyDown(ev as KeyboardEvent);
-    };
-    const onBeforeInput = (ev: Event) => {
-      this.handleEditableBeforeInput(ev as InputEvent);
-    };
-    const onCompositionStart = (ev: Event) => {
-      this.handleEditableCompositionStart(ev as CompositionEvent);
-    };
-    const onCompositionEnd = (ev: Event) => {
-      this.handleEditableCompositionEnd(ev as CompositionEvent);
-    };
-
-    const doc = el.ownerDocument;
-    el.addEventListener('focus', onRootFocus);
-    el.addEventListener('blur', onRootBlur);
-    el.addEventListener('pointerdown', onPointerDownCapture, true);
-    el.addEventListener('keydown', onKeyDown, true);
-    el.addEventListener('beforeinput', onBeforeInput, true);
-    el.addEventListener('compositionstart', onCompositionStart, true);
-    el.addEventListener('compositionend', onCompositionEnd, true);
-    doc.addEventListener('selectionchange', onSelectionChange, true);
-    doc.addEventListener('pointerup', onPointerEndOutside, true);
-    doc.addEventListener('pointercancel', onPointerEndOutside, true);
+    el.addEventListener(
+      'keydown',
+      (ev) => this.handleEditableKeyDown(ev),
+      capture
+    );
+    el.addEventListener(
+      'beforeinput',
+      (ev) => this.handleEditableBeforeInput(ev),
+      capture
+    );
+    el.addEventListener(
+      'compositionstart',
+      (ev) => this.handleEditableCompositionStart(ev),
+      capture
+    );
+    el.addEventListener(
+      'compositionend',
+      (ev) => this.handleEditableCompositionEnd(ev),
+      capture
+    );
+    doc.addEventListener(
+      'selectionchange',
+      (ev) => this.handleDocumentSelectionChange(ev),
+      capture
+    );
+    doc.addEventListener('pointerup', onPointerEnd, capture);
+    doc.addEventListener('pointercancel', onPointerEnd, capture);
 
     const extMetricsSym = Symbol.for('platejs.vnext.getExternalTextMetrics');
     const elMetricsHost = el as unknown as Record<symbol, unknown>;
@@ -885,22 +792,10 @@ export class ExternalTextRuntime {
       }
 
       this.pointerDownOutsideExternal = false;
-      el.removeEventListener('focus', onRootFocus);
-      el.removeEventListener('blur', onRootBlur);
-      el.removeEventListener('pointerdown', onPointerDownCapture, true);
-      el.removeEventListener('keydown', onKeyDown, true);
-      el.removeEventListener('beforeinput', onBeforeInput, true);
-      el.removeEventListener('compositionstart', onCompositionStart, true);
-      el.removeEventListener('compositionend', onCompositionEnd, true);
-      doc.removeEventListener('selectionchange', onSelectionChange, true);
-      doc.removeEventListener('pointerup', onPointerEndOutside, true);
-      doc.removeEventListener('pointercancel', onPointerEndOutside, true);
+      controller.abort();
+      clearTab();
     };
-
-    return () => {
-      this.detachRootListeners();
-      this.destroy();
-    };
+    return () => this.destroy();
   }
 
   setHandle(handle: MountedEditorHandle | null): void {
@@ -980,21 +875,23 @@ export class ExternalTextRuntime {
     for (const entry of this.entries.values()) {
       const binding = this.readBinding(entry.elementKey);
       if (!binding) continue;
-      const nextDecos = this.readEntryDecorations(
+      const decorations = this.readEntryDecorations(
         binding.text,
         binding.textPath
       );
-      if (!sameDecorations(nextDecos, entry.state.decorations)) {
-        this.counters.decorationUpdates += 1;
-        this.refresh(entry, false, false);
-      }
+      if (sameDecorations(decorations, entry.state.decorations)) continue;
+      this.counters.decorationUpdates += 1;
+      const state = this.readState(entry, binding, decorations);
+      this.deliver(
+        entry,
+        state,
+        entry.invalid || state.text !== entry.state.text ? null : EMPTY_CHANGES
+      );
     }
   }
-
   setDecorations(
     nextMap: ReadonlyMap<string, readonly ExternalTextDecoration[]>
   ): void {
-    if (this.decorationsByLeafPath === nextMap) return;
     this.decorationsByLeafPath = nextMap;
     this.refreshDecorations();
   }
@@ -1015,7 +912,7 @@ export class ExternalTextRuntime {
 
   refreshAll(): void {
     for (const entry of [...this.entries.values()]) {
-      this.refresh(entry, false, false);
+      this.refresh(entry);
     }
   }
 
@@ -1031,10 +928,7 @@ export class ExternalTextRuntime {
     config: TConfig;
     elementKey: NodeKey;
     host: HTMLElement;
-  }): {
-    destroy: (expectFocusHandOff?: boolean) => void;
-    update: (nextConfig: TConfig, nextAriaLabel?: string) => void;
-  } {
+  }): ExternalTextRegistration<TConfig> {
     const binding = this.readBinding(elementKey);
     if (!binding) {
       throw new Error('externalText cannot mount a detached element.');
@@ -1047,7 +941,6 @@ export class ExternalTextRuntime {
 
     const entry: Entry = {
       active: true,
-      adapter: adapter as ExternalTextAdapter<unknown>,
       ariaLabel,
       authoredSig: getAuthoredViewSignature(this.editor),
       callbackFailureRevision: 0,
@@ -1081,7 +974,7 @@ export class ExternalTextRuntime {
     this.attachHostListeners(entry);
 
     this.call(entry, () => {
-      entry.view = entry.adapter.mount({
+      entry.view = (adapter as ExternalTextAdapter<unknown>).mount({
         actions: this.createActions(entry),
         host,
         state: entry.state,
@@ -1113,8 +1006,7 @@ export class ExternalTextRuntime {
     });
 
     return {
-      destroy: (expectFocusHandOff = false) =>
-        this.remove(entry, { expectFocusHandOff }),
+      destroy: () => this.remove(entry),
       update: (nextConfig: TConfig, nextAriaLabel?: string) => {
         const label = nextAriaLabel ?? host.getAttribute('aria-label');
         const labelChanged = label !== entry.ariaLabel;
@@ -1130,35 +1022,84 @@ export class ExternalTextRuntime {
     return this.focused?.host === host || this.lastDetachedFocusedHost === host;
   }
 
-  private syncCurrentSelectionToDOM(): void {
-    const root = this.rootElement;
-    if (!root?.isConnected) return;
+  private readSelection() {
     const sel = this.editor.read.selection();
-    if (
-      !sel ||
-      sel.kind !== 'text' ||
-      getSelectionRoot(sel) !== this.normRoot
-    ) {
-      return;
-    }
+    return sel?.kind === 'text' && normalizeRoot(sel.root) === this.normRoot
+      ? sel
+      : null;
+  }
+
+  private selectionAt(
+    anchor: Point,
+    focus = anchor
+  ): HeldHiddenSelection['modelSelection'] {
+    return {
+      anchor,
+      focus,
+      kind: 'text',
+      ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
+    };
+  }
+
+  private select(
+    anchor: Point,
+    focus: Point,
+    origin: string,
+    hiddenEnd?: HeldHiddenSelection['hiddenEnd']
+  ) {
+    const next = this.selectionAt(anchor, focus);
+    this.editor.tx((tx) => tx.setSelection(next), { origin, save: false });
+    if (hiddenEnd) this.setHeldHiddenSelection(next, hiddenEnd);
+  }
+
+  private writeDOMSelection(anchor: Point, focus = anchor) {
+    const root = this.rootElement;
+    if (!root) return null;
     const domSel = root.ownerDocument.getSelection();
-    if (!domSel) return;
-    const aDom = this.resolveNativeDOMPoint(sel.anchor);
-    const fDom =
-      comparePoints(sel.anchor, sel.focus) === 0
-        ? aDom
-        : this.resolveNativeDOMPoint(sel.focus);
-    if (!aDom || !fDom) return;
+    if (!domSel) return null;
+    const direction = comparePoints(anchor, focus);
+    const start = this.resolveNativeDOMPoint(anchor);
+    const end = direction === 0 ? start : this.resolveNativeDOMPoint(focus);
+    if (!start || !end) return null;
     this.suppressLocalSelectionChange = true;
     try {
-      writeDOMSelectionPoints(domSel, aDom[0], aDom[1], fDom[0], fDom[1], {
-        backward: comparePoints(sel.anchor, sel.focus) > 0,
+      writeDOMSelectionPoints(domSel, start[0], start[1], end[0], end[1], {
+        backward: direction > 0,
         collapseWhenEqual: true,
         doc: root.ownerDocument,
       });
     } finally {
       this.suppressLocalSelectionChange = false;
     }
+    return start;
+  }
+
+  private restoreFocus(
+    host: HTMLElement,
+    root: HTMLElement,
+    preserveTabHold = false
+  ) {
+    const settled = focusedElementOnPage(host.isConnected ? host : root);
+    if (
+      !isInactiveFocus(host.ownerDocument, settled) &&
+      settled !== root &&
+      !containsShadowAware(host, settled)
+    ) {
+      return;
+    }
+    const selected = this.selectedEntry();
+    if (selected) {
+      if (!preserveTabHold || selected !== this.rootFocusHold) {
+        this.focusEntry(selected);
+      }
+      return;
+    }
+    this.flush();
+    if (focusedElementOnPage(root) !== root) {
+      root.focus({ preventScroll: true });
+    }
+    const selection = root.isConnected && this.readSelection();
+    if (selection) this.writeDOMSelection(selection.anchor, selection.focus);
   }
 
   handOffFocusAfterUnmount(host: HTMLElement): void {
@@ -1170,24 +1111,7 @@ export class ExternalTextRuntime {
       const root = this.rootElement;
       if (!root?.isConnected) return;
       if (this.blurEpoch !== blurEpochAtHandoff) return;
-      const settled = focusedElementOnPage(root);
-      if (
-        !isInactiveFocus(doc, settled) &&
-        settled !== root &&
-        !containsShadowAware(host, settled)
-      ) {
-        return;
-      }
-      const selected = this.selectedEntry();
-      if (selected) {
-        this.focusEntry(selected);
-      } else {
-        this.mountedHandle?.flush?.();
-        if (focusedElementOnPage(root) !== root) {
-          root.focus({ preventScroll: true });
-        }
-        this.syncCurrentSelectionToDOM();
-      }
+      this.restoreFocus(host, root);
     };
     restore();
     queueMicrotask(() => {
@@ -1234,49 +1158,31 @@ export class ExternalTextRuntime {
 
       const prevText = entry.state.text;
       const nextState = this.readState(entry, binding);
-      let changes: readonly ExternalTextChange[] | null = EMPTY_CHANGES;
-      let reset = entry.invalid;
-
-      if (entry.origin) {
-        const expectedText = applyChangesToString(
-          prevText,
-          entry.origin.changes
-        );
-        const selMatches = Boolean(
-          nextState.selection &&
-          nextState.selection.anchor === entry.origin.selection.anchor &&
-          nextState.selection.focus === entry.origin.selection.focus
-        );
-        if (nextState.text !== expectedText || !selMatches) {
-          reset = true;
-        } else {
-          changes = EMPTY_CHANGES;
+      const { origin } = entry;
+      let changes: readonly ExternalTextChange[] | null = entry.invalid
+        ? null
+        : EMPTY_CHANGES;
+      if (origin) {
+        if (
+          nextState.text !== applyChangesToString(prevText, origin.changes) ||
+          nextState.selection?.anchor !== origin.selection.anchor ||
+          nextState.selection?.focus !== origin.selection.focus
+        ) {
+          changes = null;
         }
-      } else if (entry.composing && nextState.text !== prevText) {
-        this.endComposition(entry, false);
-        reset = true;
-      } else if (!reset && nextState.text !== prevText) {
-        const extracted = extractPatchesFromCommitSteps(
-          commit.steps,
-          prevText,
-          nextState.text,
-          binding.path,
-          binding.textPath,
-          this.normRoot
-        );
-        if (extracted === null) {
-          reset = true;
-        } else {
-          changes = extracted;
-        }
+      } else if (nextState.text !== prevText) {
+        changes =
+          entry.composing || entry.invalid
+            ? null
+            : patchesFromSteps(
+                commit.steps,
+                prevText,
+                nextState.text,
+                binding.textPath,
+                this.normRoot
+              );
       }
-
-      this.deliver(
-        entry,
-        nextState,
-        reset ? null : changes,
-        Boolean(entry.origin)
-      );
+      this.deliver(entry, nextState, changes, Boolean(origin));
     }
 
     // Reconcile focus & held hidden-end selection after commit
@@ -1295,9 +1201,9 @@ export class ExternalTextRuntime {
     this.assignHeldHiddenSelection(null);
     this.pendingImeHeldSelection = null;
     this.clearShiftExtendTimer();
-    this.releaseTabListeners();
+    this.detachRootListeners();
     for (const entry of [...this.entries.values()]) {
-      this.remove(entry, { expectFocusHandOff: false });
+      this.remove(entry);
     }
     this.mountedHandle = null;
     this.foreignSurfaces = null;
@@ -1329,37 +1235,7 @@ export class ExternalTextRuntime {
         : null;
   }
 
-  private ensureTabListeners(doc: Document): void {
-    this.releaseTabListeners();
-    const onKeyDown = (event: Event) => {
-      const ke = event as KeyboardEvent;
-      if (ke.key !== 'Tab' || ke.altKey || ke.ctrlKey || ke.metaKey) return;
-      this.clearTabPending();
-      this.pendingTabEvent = ke;
-      this.tabFocusTimer = setTimeout(() => {
-        this.pendingTabEvent = null;
-        this.tabFocusTimer = null;
-      }, 0);
-    };
-    const clear = () => this.clearTabPending();
-    doc.addEventListener('keydown', onKeyDown, true);
-    doc.addEventListener('keyup', clear, true);
-    doc.addEventListener('pointerdown', clear, true);
-    this.disposeTabListeners = () => {
-      doc.removeEventListener('keydown', onKeyDown, true);
-      doc.removeEventListener('keyup', clear, true);
-      doc.removeEventListener('pointerdown', clear, true);
-    };
-  }
-
-  private releaseTabListeners(): void {
-    this.clearTabPending();
-    this.disposeTabListeners?.();
-    this.disposeTabListeners = null;
-  }
-
   private clearShiftExtendTimer(): void {
-    this.pendingShiftExtend = false;
     if (this.pendingShiftTimer !== null) {
       clearTimeout(this.pendingShiftTimer);
       this.pendingShiftTimer = null;
@@ -1383,27 +1259,31 @@ export class ExternalTextRuntime {
   }
 
   private attachHostListeners(entry: Entry): void {
-    entry.disposeHostListeners?.();
     const { host } = entry;
-
-    const onFocusIn = () => {
-      this.focusChanged(entry, true, null);
-    };
-    const onFocusOut = (ev: FocusEvent) => {
-      this.focusChanged(entry, false, ev.relatedTarget);
-    };
-    const stopBubble = (ev: Event) => {
-      ev.stopPropagation();
-    };
-    const onKeyDownBubble = (ev: KeyboardEvent) => {
-      ev.stopPropagation();
-      if (YIELDED_KEYS.get(ev) !== entry) return;
-      YIELDED_KEYS.delete(ev);
-      if (!this.yieldable(entry, ev)) return;
-      this.deliverYieldedKey(entry, ev);
-    };
-
-    const bubbleEvents = [
+    const controller = new AbortController();
+    const { signal } = controller;
+    host.addEventListener(
+      'focusin',
+      () => this.focusChanged(entry, true, null),
+      { signal }
+    );
+    host.addEventListener(
+      'focusout',
+      (ev) => this.focusChanged(entry, false, ev.relatedTarget),
+      { signal }
+    );
+    host.addEventListener(
+      'keydown',
+      (ev) => {
+        ev.stopPropagation();
+        if (YIELDED_KEYS.get(ev) !== entry) return;
+        YIELDED_KEYS.delete(ev);
+        if (this.yieldable(entry, ev)) this.deliverYieldedKey(entry, ev);
+      },
+      { signal }
+    );
+    const stop = (ev: Event) => ev.stopPropagation();
+    for (const name of [
       'beforeinput',
       'input',
       'dragover',
@@ -1412,23 +1292,10 @@ export class ExternalTextRuntime {
       'compositionstart',
       'compositionupdate',
       'compositionend',
-    ] as const;
-
-    host.addEventListener('focusin', onFocusIn);
-    host.addEventListener('focusout', onFocusOut);
-    host.addEventListener('keydown', onKeyDownBubble);
-    for (const name of bubbleEvents) {
-      host.addEventListener(name, stopBubble);
+    ]) {
+      host.addEventListener(name, stop, { signal });
     }
-
-    entry.disposeHostListeners = () => {
-      host.removeEventListener('focusin', onFocusIn);
-      host.removeEventListener('focusout', onFocusOut);
-      host.removeEventListener('keydown', onKeyDownBubble);
-      for (const name of bubbleEvents) {
-        host.removeEventListener(name, stopBubble);
-      }
-    };
+    entry.disposeHostListeners = () => controller.abort();
   }
 
   private readBinding(elementKey: NodeKey): ExternalTextBinding | null {
@@ -1446,7 +1313,6 @@ export class ExternalTextRuntime {
     if (textKey === null) return null;
     const behavior = this.editor.kit.schema.getElementBehavior(node.type);
     return {
-      element: node,
       path,
       readOnly: Boolean(behavior.readOnly),
       text: child,
@@ -1466,12 +1332,13 @@ export class ExternalTextRuntime {
 
   private readState(
     entry: Entry,
-    binding: ExternalTextBinding
+    binding: ExternalTextBinding,
+    decorations = this.readEntryDecorations(binding.text, binding.textPath)
   ): ExternalTextState<unknown> {
     const { text, textPath } = binding;
     let selection: ExternalTextSelectionState | null = null;
-    const sel = this.editor.read.selection();
-    if (sel?.kind === 'text' && getSelectionRoot(sel) === this.normRoot) {
+    const sel = this.readSelection();
+    if (sel) {
       const len = text.text.length;
       const localStart: Point = { offset: 0, path: textPath };
       const localEnd: Point = { offset: len, path: textPath };
@@ -1497,11 +1364,9 @@ export class ExternalTextRuntime {
       }
     }
 
-    const rawDecos = this.readEntryDecorations(text, textPath);
-
     return Object.freeze({
       config: entry.config,
-      decorations: rawDecos,
+      decorations,
       readOnly: this.isReadOnly(binding),
       selection,
       text: text.text,
@@ -1616,18 +1481,13 @@ export class ExternalTextRuntime {
       entry.elementKey,
       (this.detachedVersions.get(entry.elementKey) ?? 0) + 1
     );
-    this.remove(entry, { expectFocusHandOff: hadFocus });
+    this.remove(entry);
     if (hadFocus) {
       this.handOffFocusAfterUnmount(host);
     }
   }
 
-  private remove(
-    entry: Entry,
-    {
-      expectFocusHandOff = false,
-    }: Readonly<{ expectFocusHandOff?: boolean }> = {}
-  ): void {
+  private remove(entry: Entry): void {
     if (!entry.active) return;
     const wasFocused = this.focused === entry;
     entry.active = false;
@@ -1653,9 +1513,6 @@ export class ExternalTextRuntime {
       this.call(entry, () => view.destroy());
     }
     entry.view = null;
-    if (wasFocused && !expectFocusHandOff) {
-      // Focus already left or element removed cleanly
-    }
   }
 
   private focusChanged(
@@ -1693,14 +1550,31 @@ export class ExternalTextRuntime {
       : this.focused === entry
         ? null
         : this.focused;
-    if (previous === this.focused) {
-      this.refresh(entry);
-      return;
-    }
     if (previous && previous !== this.focused) {
       this.refresh(previous);
     }
     this.refresh(entry);
+  }
+
+  private applyChanges(
+    path: Path,
+    changes: readonly ExternalTextChange[],
+    selection: ExternalTextSelection,
+    options: Parameters<Editor['tx']>[1]
+  ) {
+    return this.editor.tx((tx) => {
+      for (let i = changes.length - 1; i >= 0; i--) {
+        const { from, to, insert } = changes[i];
+        if (to > from) tx.deleteText(path, from, to - from, this.normRoot);
+        if (insert) tx.insertText(path, from, insert, this.normRoot);
+      }
+      tx.setSelection(
+        this.selectionAt(
+          { offset: selection.anchor, path },
+          { offset: selection.focus, path }
+        )
+      );
+    }, options);
   }
 
   private endComposition(entry: Entry, coalesceHistory: boolean): void {
@@ -1714,88 +1588,47 @@ export class ExternalTextRuntime {
     entry.compositionBaseSelection = null;
     entry.compositionDirty = false;
     entry.historyBoundary = true;
-
     if (
-      coalesceHistory &&
-      dirty &&
-      baseText !== null &&
-      entry.active &&
-      baseText !== entry.state.text
+      !coalesceHistory ||
+      !dirty ||
+      baseText === null ||
+      !entry.active ||
+      baseText === entry.state.text
     ) {
-      const binding = this.readBinding(entry.elementKey);
-      if (binding) {
-        const finalText = binding.text.text;
-        const finalSel = entry.state.selection ?? {
-          anchor: finalText.length,
-          focus: finalText.length,
-        };
-        const beforeSel = baseSel ?? { anchor: 0, focus: 0 };
-        entry.suppressCoalesce = true;
-        try {
-          // Step 1: restore baseText without saving to history so the recorded undo step captures baseText -> finalText in one entry
-          this.editor.tx(
-            (tx) => {
-              if (finalText.length > 0) {
-                tx.deleteText(
-                  binding.textPath,
-                  0,
-                  finalText.length,
-                  this.normRoot
-                );
-              }
-              if (baseText.length > 0) {
-                tx.insertText(binding.textPath, 0, baseText, this.normRoot);
-              }
-              tx.setSelection({
-                anchor: { offset: beforeSel.anchor, path: binding.textPath },
-                focus: { offset: beforeSel.focus, path: binding.textPath },
-                kind: 'text',
-                ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-              });
-            },
-            { origin: 'external-text:composition-coalesce', save: false }
-          );
-          // Step 2: apply baseText -> finalText as a single history entry
-          const diff = computeMinimalPatch(baseText, finalText);
-          this.editor.tx(
-            (tx) => {
-              for (let i = diff.length - 1; i >= 0; i -= 1) {
-                const p = diff[i];
-                if (p.to > p.from) {
-                  tx.deleteText(
-                    binding.textPath,
-                    p.from,
-                    p.to - p.from,
-                    this.normRoot
-                  );
-                }
-                if (p.insert.length > 0) {
-                  tx.insertText(
-                    binding.textPath,
-                    p.from,
-                    p.insert,
-                    this.normRoot
-                  );
-                }
-              }
-              tx.setSelection({
-                anchor: { offset: finalSel.anchor, path: binding.textPath },
-                focus: { offset: finalSel.focus, path: binding.textPath },
-                kind: 'text',
-                ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-              });
-            },
-            {
-              merge: false,
-              origin: 'external-text:composition',
-              save: true,
-              tags: ['composition'],
-            }
-          );
-        } finally {
-          entry.suppressCoalesce = false;
+      return;
+    }
+    const binding = this.readBinding(entry.elementKey);
+    if (!binding) return;
+    const {
+      textPath,
+      text: { text },
+    } = binding;
+    const finalSelection = entry.state.selection ?? {
+      anchor: text.length,
+      focus: text.length,
+    };
+    entry.suppressCoalesce = true;
+    try {
+      // Restore the composition base without recording it, so undo sees one edit.
+      this.applyChanges(
+        textPath,
+        [{ from: 0, to: text.length, insert: baseText }],
+        baseSel ?? { anchor: 0, focus: 0 },
+        { origin: 'external-text:composition-coalesce', save: false }
+      );
+      this.applyChanges(
+        textPath,
+        computeMinimalPatch(baseText, text),
+        finalSelection,
+        {
+          merge: false,
+          origin: 'external-text:composition',
+          save: true,
+          tags: ['composition'],
         }
-      }
+      );
+    } finally {
+      entry.suppressCoalesce = false;
     }
   }
 
@@ -1849,22 +1682,10 @@ export class ExternalTextRuntime {
   }
 
   private selectedEntry(): Entry | null {
-    const sel = this.editor.read.selection();
-    if (
-      !sel ||
-      sel.kind !== 'text' ||
-      getSelectionRoot(sel) !== this.normRoot
-    ) {
-      return null;
-    }
-    if (!pathEquals(sel.anchor.path, sel.focus.path)) return null;
-    const node = this.editor.read.node(sel.focus.path, this.normRoot);
-    if (!node) return null;
-    const key =
-      this.editor.read.key(node, this.normRoot) ??
-      this.editor.read.key(sel.focus.path, this.normRoot);
-    const entry = key !== null ? this.byText.get(key) : undefined;
-    return entry?.active && entry.view && !entry.invalid ? entry : null;
+    const sel = this.readSelection();
+    return sel && pathEquals(sel.anchor.path, sel.focus.path)
+      ? this.entryAtTextPath(sel.focus.path)
+      : null;
   }
 
   private entryAtTextPath(path: Path): Entry | null {
@@ -1909,10 +1730,9 @@ export class ExternalTextRuntime {
     ) {
       return false;
     }
-    const sel = this.editor.read.selection();
+    const sel = this.readSelection();
     return Boolean(
-      sel?.kind === 'text' &&
-      getSelectionRoot(sel) === this.normRoot &&
+      sel &&
       pathEquals(sel.anchor.path, binding.textPath) &&
       pathEquals(sel.focus.path, binding.textPath)
     );
@@ -1922,7 +1742,6 @@ export class ExternalTextRuntime {
     const root = this.rootElement;
     if (!root) return;
     const { host } = entry;
-    const doc = host.ownerDocument;
     const wasFocused = holdsFocusIn(host);
     const blurEpochBefore = this.blurEpoch;
 
@@ -1953,45 +1772,23 @@ export class ExternalTextRuntime {
       this.lastDetachedFocusedHost === host ||
       (this.lastHandedOffFocusedHost === host &&
         this.lastHandedOffBlurEpoch === this.blurEpoch);
-    if (
+    const lostFocus = () =>
       this.blurEpoch !== blurEpochBefore &&
       !holdsFocusIn(host) &&
-      !hostUnmountedOnYield()
+      !hostUnmountedOnYield();
+    if (
+      lostFocus() ||
+      (!holdsFocusIn(host) && entry.active && host.isConnected)
     ) {
       return;
     }
-    if (!holdsFocusIn(host) && entry.active && host.isConnected) return;
-
-    queueMicrotask(() => {
+    queueMicrotask(() =>
       queueMicrotask(() => {
-        if (
-          this.blurEpoch !== blurEpochBefore &&
-          !holdsFocusIn(host) &&
-          !hostUnmountedOnYield()
-        ) {
-          return;
+        if (!lostFocus() && root.isConnected) {
+          this.restoreFocus(host, root, true);
         }
-        if (!root.isConnected) return;
-        const settled = focusedElementOnPage(host.isConnected ? host : root);
-        if (
-          !isInactiveFocus(doc, settled) &&
-          settled !== root &&
-          !containsShadowAware(host, settled)
-        ) {
-          return;
-        }
-        const selected = this.selectedEntry();
-        if (selected && selected !== this.rootFocusHold) {
-          this.focusEntry(selected);
-        } else if (!selected) {
-          this.mountedHandle?.flush?.();
-          if (focusedElementOnPage(root) !== root) {
-            root.focus({ preventScroll: true });
-          }
-          this.syncCurrentSelectionToDOM();
-        }
-      });
-    });
+      })
+    );
   }
 
   private resolveNativeDOMPoint(pt: Point): readonly [Node, number] | null {
@@ -2012,29 +1809,6 @@ export class ExternalTextRuntime {
     return [container, 0];
   }
 
-  private writeCollapsedDOMPoint(pt: Point): readonly [Node, number] | null {
-    const root = this.rootElement;
-    if (!root) return null;
-    const resolved = this.resolveNativeDOMPoint(pt);
-    if (!resolved) return null;
-    const domSel = root.ownerDocument.getSelection();
-    if (!domSel) return null;
-    this.suppressLocalSelectionChange = true;
-    try {
-      writeDOMSelectionPoints(
-        domSel,
-        resolved[0],
-        resolved[1],
-        resolved[0],
-        resolved[1],
-        { collapseWhenEqual: true, doc: root.ownerDocument }
-      );
-    } finally {
-      this.suppressLocalSelectionChange = false;
-    }
-    return resolved;
-  }
-
   private assignHeldHiddenSelection(next: HeldHiddenSelection | null): void {
     this.heldHiddenSelection = next;
     (
@@ -2048,7 +1822,7 @@ export class ExternalTextRuntime {
   ): void {
     const shownPt =
       hiddenEnd === 'anchor' ? modelSelection.focus : modelSelection.anchor;
-    const exported = this.writeCollapsedDOMPoint(shownPt);
+    const exported = this.writeDOMSelection(shownPt);
     if (!exported) {
       this.assignHeldHiddenSelection(null);
       return;
@@ -2067,12 +1841,7 @@ export class ExternalTextRuntime {
     if (!held || !root) return false;
     const domSel = root.ownerDocument.getSelection();
     if (!domSel?.anchorNode || !domSel.focusNode) return false;
-    const sameAsExported =
-      domSel.anchorNode === held.exportedDomNode &&
-      domSel.anchorOffset === held.exportedDomOffset &&
-      domSel.focusNode === held.exportedDomNode &&
-      domSel.focusOffset === held.exportedDomOffset;
-    if (sameAsExported) return false;
+    if (atExportedCaret(domSel, held)) return false;
 
     this.assignHeldHiddenSelection(null);
     if (!root.contains(domSel.anchorNode) || !root.contains(domSel.focusNode)) {
@@ -2090,31 +1859,15 @@ export class ExternalTextRuntime {
       domSel.focusNode,
       domSel.focusOffset
     );
-    if (anchor && focus) {
-      this.editor.tx(
-        (tx) => {
-          tx.setSelection({
-            anchor,
-            focus,
-            kind: 'text',
-            ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-          });
-        },
-        { origin: 'dom:selection', save: false }
-      );
-    }
+    if (anchor && focus) this.select(anchor, focus, 'dom:selection');
     return true;
   }
 
   private reconcilePostCommitSelection(commit: Commit): void {
     const root = this.rootElement;
     if (!root) return;
-    const sel = this.editor.read.selection();
-    if (
-      !sel ||
-      sel.kind !== 'text' ||
-      getSelectionRoot(sel) !== this.normRoot
-    ) {
+    const sel = this.readSelection();
+    if (!sel) {
       this.assignHeldHiddenSelection(null);
       return;
     }
@@ -2141,43 +1894,14 @@ export class ExternalTextRuntime {
       return;
     }
 
-    if (anchorEntry && !focusEntry) {
-      const active = focusedElementOnPage(root);
-      if (active === root || containsShadowAware(root, active)) {
-        this.setHeldHiddenSelection(
-          {
-            anchor: sel.anchor,
-            focus: sel.focus,
-            kind: 'text',
-            ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-          },
-          'anchor'
-        );
-      } else {
-        this.assignHeldHiddenSelection(null);
-      }
-      return;
+    if (Boolean(anchorEntry) !== Boolean(focusEntry) && holdsFocusIn(root)) {
+      this.setHeldHiddenSelection(
+        this.selectionAt(sel.anchor, sel.focus),
+        anchorEntry ? 'anchor' : 'focus'
+      );
+    } else {
+      this.assignHeldHiddenSelection(null);
     }
-
-    if (!anchorEntry && focusEntry) {
-      const active = focusedElementOnPage(root);
-      if (active === root || containsShadowAware(root, active)) {
-        this.setHeldHiddenSelection(
-          {
-            anchor: sel.anchor,
-            focus: sel.focus,
-            kind: 'text',
-            ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-          },
-          'focus'
-        );
-      } else {
-        this.assignHeldHiddenSelection(null);
-      }
-      return;
-    }
-
-    this.assignHeldHiddenSelection(null);
   }
 
   private handleDocumentSelectionChange(ev: Event): void {
@@ -2194,7 +1918,7 @@ export class ExternalTextRuntime {
     const domSel = root.ownerDocument.getSelection();
     if (!domSel?.anchorNode || !domSel.focusNode) return;
 
-    if (this.pendingShiftExtend) {
+    if (this.pendingShiftTimer !== null) {
       this.clearShiftExtendTimer();
       if (root.contains(domSel.focusNode)) {
         const nextFocus = fromDOMPoint(
@@ -2205,31 +1929,18 @@ export class ExternalTextRuntime {
         );
         if (nextFocus) {
           ev.stopImmediatePropagation();
-          const nextSel = {
-            anchor: held.modelSelection.anchor,
-            focus: nextFocus,
-            kind: 'text' as const,
-            ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-          };
-          this.editor.tx(
-            (tx) => {
-              tx.setSelection(nextSel);
-            },
-            { origin: 'external-text:extend', save: false }
+          this.select(
+            held.modelSelection.anchor,
+            nextFocus,
+            'external-text:extend',
+            'anchor'
           );
-          this.setHeldHiddenSelection(nextSel, 'anchor');
           return;
         }
       }
     }
 
-    const sameAsExported =
-      domSel.anchorNode === held.exportedDomNode &&
-      domSel.anchorOffset === held.exportedDomOffset &&
-      domSel.focusNode === held.exportedDomNode &&
-      domSel.focusOffset === held.exportedDomOffset;
-
-    if (sameAsExported) {
+    if (atExportedCaret(domSel, held)) {
       // Keep the held hidden-end model selection intact against stray selectionchange events
       ev.stopImmediatePropagation();
       return;
@@ -2239,249 +1950,122 @@ export class ExternalTextRuntime {
     this.assignHeldHiddenSelection(null);
   }
 
-  private handleEditableKeyDown(ev: KeyboardEvent): void {
-    if (ev.defaultPrevented || this.entries.size === 0) return;
-    const root = this.rootElement;
-    if (!root) return;
-    const { target } = ev;
+  private adjacentEdge(path: Path, forward: boolean) {
+    const index = path[0];
+    if (index === undefined) return null;
+    const step = forward ? 1 : -1;
+    const edge = forward ? getBlockFirstPoint : getBlockLastPoint;
+    const limit = forward ? this.editor.read.blockCount(this.normRoot) : -1;
+    for (let i = index + step; forward ? i < limit : i >= 0; i += step) {
+      const point = edge(this.editor, i, this.normRoot);
+      if (point) return point;
+    }
+    return null;
+  }
+
+  private extendHeld(ev: KeyboardEvent, held: HeldHiddenSelection) {
+    const { anchor, focus } = held.modelSelection;
+    const { key } = ev;
+    const { editor, normRoot } = this;
+    let edge: Point | null = null;
+    if (key === 'PageUp' || key === 'PageDown') {
+      const children = editor.read.children(normRoot);
+      edge =
+        key === 'PageUp'
+          ? findFirstLeafPoint(children)
+          : findLastLeafPoint(children);
+    }
+    if (!edge && held.hiddenEnd === 'focus') {
+      const entry = this.entryAtTextPath(focus.path);
+      const binding = entry && this.readBinding(entry.elementKey);
+      if (!binding) return;
+      // native-override: the browser cannot move a focus inside the external host
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      const { text } = binding.text;
+      const { offset } = focus;
+      const up = key === 'ArrowUp';
+      const down = key === 'ArrowDown';
+      const forward = down || key === 'ArrowRight';
+      if (up || down) {
+        const moved = moveLineOffsetInText(text, offset, up ? 'up' : 'down');
+        if (moved !== null) edge = { offset: moved, path: binding.textPath };
+      } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        if (forward ? offset < text.length : offset > 0) {
+          edge = {
+            offset: offset + (forward ? 1 : -1),
+            path: binding.textPath,
+          };
+        }
+      } else return;
+      if (!edge) {
+        const previous = (binding.path[0] ?? 0) - 1;
+        edge = up
+          ? previous >= 0
+            ? getBlockFirstPoint(editor, previous, normRoot)
+            : null
+          : this.adjacentEdge(binding.path, forward);
+      }
+      if (edge) this.select(anchor, edge, 'external-text:extend');
+      return;
+    }
+    const block = focus.path[0] ?? -1;
+    const anchorBlock = anchor.path[0] ?? -1;
     if (
-      target instanceof Element &&
-      target.closest('[data-foreign-surface="external-text"]')
+      key === 'ArrowUp' &&
+      block === anchorBlock + 1 &&
+      focus.offset === 0 &&
+      anchorBlock > 0
+    ) {
+      edge = getBlockFirstPoint(editor, anchorBlock - 1, normRoot);
+    } else if (key === 'Home' || (ev.metaKey && key === 'ArrowLeft')) {
+      edge = getBlockFirstPoint(editor, block, normRoot);
+    } else if (key === 'End' || (ev.metaKey && key === 'ArrowRight')) {
+      edge = getBlockLastPoint(editor, block, normRoot);
+    }
+    if (edge) {
+      // native-override: preserve the hidden anchor when extending to a block or document edge
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      this.select(anchor, edge, 'external-text:extend', 'anchor');
+      return;
+    }
+    // Let the browser move the visible focus, then restore the anchor on selectionchange.
+    this.clearShiftExtendTimer();
+    this.pendingShiftTimer = setTimeout(() => {
+      this.pendingShiftTimer = null;
+    }, 100);
+  }
+
+  private handleEditableKeyDown(ev: KeyboardEvent): void {
+    const root = this.rootElement;
+    const { key } = ev;
+    if (
+      !root ||
+      ev.defaultPrevented ||
+      !this.entries.size ||
+      isExternalTarget(ev.target) ||
+      MODIFIER_KEYS.has(key)
     ) {
       return;
     }
-    if (MODIFIER_KEYS.has(ev.key)) return;
-
+    const backward = key === 'ArrowUp' || key === 'ArrowLeft';
+    const arrow = backward || key === 'ArrowDown' || key === 'ArrowRight';
+    const modified = ev.metaKey || ev.ctrlKey || ev.altKey;
     if (this.heldHiddenSelection) {
-      if (this.syncModelSelectionFromDOMIfDiverged()) {
-        return;
-      }
+      if (this.syncModelSelectionFromDOMIfDiverged()) return;
       const held = this.heldHiddenSelection;
-      const { key } = ev;
       const isNavKey =
-        key === 'ArrowLeft' ||
-        key === 'ArrowRight' ||
-        key === 'ArrowUp' ||
-        key === 'ArrowDown' ||
+        arrow ||
         key === 'Home' ||
         key === 'End' ||
         key === 'PageUp' ||
         key === 'PageDown';
-
-      if (isNavKey && ev.shiftKey) {
-        if (key === 'PageUp' || key === 'PageDown') {
-          const children = this.editor.read.children(this.normRoot);
-          const edge =
-            key === 'PageUp'
-              ? findFirstLeafPoint(children)
-              : findLastLeafPoint(children);
-          if (edge) {
-            // native-override: extend held cross-boundary selection to document edge in model
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            const nextSel = {
-              anchor: held.modelSelection.anchor,
-              focus: edge,
-              kind: 'text' as const,
-              ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-            };
-            this.editor.tx(
-              (tx) => {
-                tx.setSelection(nextSel);
-              },
-              { origin: 'external-text:extend', save: false }
-            );
-            this.setHeldHiddenSelection(nextSel, 'anchor');
-            return;
-          }
-        }
-
-        // Case: focus itself is currently hidden inside an external text entry (e.g. Shift+ArrowUp entering host)
-        if (held.hiddenEnd === 'focus') {
-          const focusEntry = this.entryAtTextPath(
-            held.modelSelection.focus.path
-          );
-          if (focusEntry) {
-            const binding = this.readBinding(focusEntry.elementKey);
-            if (binding) {
-              // native-override: move hidden selection focus inside external text entry via model
-              ev.preventDefault();
-              ev.stopImmediatePropagation();
-              const curOff = held.modelSelection.focus.offset;
-              const { text } = binding.text;
-              let nextFocus: Point | null = null;
-              if (key === 'ArrowUp') {
-                const moved = moveLineOffsetInText(text, curOff, 'up');
-                if (moved !== null) {
-                  nextFocus = { offset: moved, path: binding.textPath };
-                } else {
-                  const prevIdx = (binding.path[0] ?? 0) - 1;
-                  const prevBlock =
-                    prevIdx >= 0
-                      ? this.editor.read.blockAt(prevIdx, this.normRoot)
-                      : null;
-                  if (prevBlock && isElementNode(prevBlock)) {
-                    nextFocus = findFirstLeafPoint(prevBlock.children, [
-                      prevIdx,
-                    ]);
-                  } else if (prevBlock && isTextNode(prevBlock)) {
-                    nextFocus = { offset: 0, path: [prevIdx] };
-                  }
-                }
-              } else if (key === 'ArrowDown') {
-                const moved = moveLineOffsetInText(text, curOff, 'down');
-                if (moved !== null) {
-                  nextFocus = { offset: moved, path: binding.textPath };
-                } else {
-                  nextFocus = findAdjacentEdgePoint(
-                    this.editor,
-                    binding.path,
-                    'forward',
-                    this.normRoot
-                  );
-                }
-              } else if (key === 'ArrowLeft') {
-                nextFocus =
-                  curOff > 0
-                    ? { offset: curOff - 1, path: binding.textPath }
-                    : findAdjacentEdgePoint(
-                        this.editor,
-                        binding.path,
-                        'backward',
-                        this.normRoot
-                      );
-              } else if (key === 'ArrowRight') {
-                nextFocus =
-                  curOff < text.length
-                    ? { offset: curOff + 1, path: binding.textPath }
-                    : findAdjacentEdgePoint(
-                        this.editor,
-                        binding.path,
-                        'forward',
-                        this.normRoot
-                      );
-              }
-
-              if (nextFocus) {
-                const nextSel = {
-                  anchor: held.modelSelection.anchor,
-                  focus: nextFocus,
-                  kind: 'text' as const,
-                  ...(this.normRoot !== undefined
-                    ? { root: this.normRoot }
-                    : {}),
-                };
-                this.editor.tx(
-                  (tx) => {
-                    tx.setSelection(nextSel);
-                  },
-                  { origin: 'external-text:extend', save: false }
-                );
-              }
-              return;
-            }
-          }
-        }
-
-        // Case: anchor is hidden in external text entry, focus is in native DOM
-        if (held.hiddenEnd === 'anchor') {
-          const anchorBlockIdx = held.modelSelection.anchor.path[0] ?? -1;
-          const focusBlockIdx = held.modelSelection.focus.path[0] ?? -1;
-          if (
-            key === 'ArrowUp' &&
-            focusBlockIdx === anchorBlockIdx + 1 &&
-            held.modelSelection.focus.offset === 0
-          ) {
-            const aboveIdx = anchorBlockIdx - 1;
-            if (aboveIdx >= 0) {
-              const aboveBlock = this.editor.read.blockAt(
-                aboveIdx,
-                this.normRoot
-              );
-              const aboveTarget =
-                aboveBlock && isElementNode(aboveBlock)
-                  ? findFirstLeafPoint(aboveBlock.children, [aboveIdx])
-                  : aboveBlock && isTextNode(aboveBlock)
-                    ? { offset: 0, path: [aboveIdx] }
-                    : null;
-              if (aboveTarget) {
-                // native-override: extend selection above external text anchor without browser jumping across host
-                ev.preventDefault();
-                ev.stopImmediatePropagation();
-                const nextSel = {
-                  anchor: held.modelSelection.anchor,
-                  focus: aboveTarget,
-                  kind: 'text' as const,
-                  ...(this.normRoot !== undefined
-                    ? { root: this.normRoot }
-                    : {}),
-                };
-                this.editor.tx(
-                  (tx) => {
-                    tx.setSelection(nextSel);
-                  },
-                  { origin: 'external-text:extend', save: false }
-                );
-                this.setHeldHiddenSelection(nextSel, 'anchor');
-                return;
-              }
-            }
-          }
-
-          if (
-            key === 'Home' ||
-            key === 'End' ||
-            (ev.metaKey && (key === 'ArrowLeft' || key === 'ArrowRight'))
-          ) {
-            const focusBlock = this.editor.read.blockAt(
-              focusBlockIdx,
-              this.normRoot
-            );
-            const toStart = key === 'Home' || key === 'ArrowLeft';
-            const edge =
-              focusBlock && isElementNode(focusBlock)
-                ? toStart
-                  ? findFirstLeafPoint(focusBlock.children, [focusBlockIdx])
-                  : findLastLeafPoint(focusBlock.children, [focusBlockIdx])
-                : focusBlock && isTextNode(focusBlock)
-                  ? {
-                      offset: toStart ? 0 : focusBlock.text.length,
-                      path: [focusBlockIdx],
-                    }
-                  : null;
-            if (edge) {
-              // native-override: extend held selection to focus block boundary in model directly
-              ev.preventDefault();
-              ev.stopImmediatePropagation();
-              const nextSel = {
-                anchor: held.modelSelection.anchor,
-                focus: edge,
-                kind: 'text' as const,
-                ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-              };
-              this.editor.tx(
-                (tx) => {
-                  tx.setSelection(nextSel);
-                },
-                { origin: 'external-text:extend', save: false }
-              );
-              this.setHeldHiddenSelection(nextSel, 'anchor');
-              return;
-            }
-          }
-
-          // Let the browser extend natively from exportedDomPoint, then preserve hidden anchor on selectionchange
-          this.clearShiftExtendTimer();
-          this.pendingShiftExtend = true;
-          this.pendingShiftTimer = setTimeout(() => {
-            this.pendingShiftExtend = false;
-            this.pendingShiftTimer = null;
-          }, 100);
+      if (isNavKey) {
+        if (ev.shiftKey) {
+          this.extendHeld(ev, held);
           return;
         }
-      }
-
-      if (isNavKey && !ev.shiftKey) {
         // Drop the hidden anchor and let browser move caret natively from exportedDomPoint
         const shownPt =
           held.hiddenEnd === 'anchor'
@@ -2512,20 +2096,8 @@ export class ExternalTextRuntime {
             ev.stopImmediatePropagation();
             this.assignHeldHiddenSelection(null);
             this.clearShiftExtendTimer();
-            this.editor.tx(
-              (tx) => {
-                tx.setSelection({
-                  anchor: nextPt,
-                  focus: nextPt,
-                  kind: 'text',
-                  ...(this.normRoot !== undefined
-                    ? { root: this.normRoot }
-                    : {}),
-                });
-              },
-              { origin: 'external-text:word-move', save: false }
-            );
-            this.writeCollapsedDOMPoint(nextPt);
+            this.select(nextPt, nextPt, 'external-text:word-move');
+            this.writeDOMSelection(nextPt);
             return;
           }
         }
@@ -2547,367 +2119,169 @@ export class ExternalTextRuntime {
             );
             if (resolved) targetPt = resolved;
           }
-          const curSel = this.editor.read.selection();
+          const curSel = this.readSelection();
           if (
-            curSel?.kind === 'text' &&
-            getSelectionRoot(curSel) === this.normRoot &&
+            curSel &&
             (this.entryAtTextPath(curSel.anchor.path) ||
               this.entryAtTextPath(curSel.focus.path))
           ) {
-            this.editor.tx(
-              (tx) => {
-                tx.setSelection({
-                  anchor: targetPt,
-                  focus: targetPt,
-                  kind: 'text',
-                  ...(this.normRoot !== undefined
-                    ? { root: this.normRoot }
-                    : {}),
-                });
-              },
-              { origin: 'external-text:collapse-held', save: false }
-            );
+            this.select(targetPt, targetPt, 'external-text:collapse-held');
           }
         }, 0);
         return;
       }
 
       if (
-        key === 'Enter' &&
-        !ev.metaKey &&
-        !ev.ctrlKey &&
-        !ev.altKey &&
+        !modified &&
+        (key === 'Enter' || key === 'Backspace' || key === 'Delete') &&
         !this.readOnly &&
         !this.editor.read.readOnly()
       ) {
-        // native-override: replace held cross-boundary selection with line break through model transaction
+        // native-override: delete or split a held range through the model
         ev.preventDefault();
         ev.stopImmediatePropagation();
-        this.replaceHeldSelectionWithBreak(held.modelSelection);
-        return;
+        this.replaceHeldSelection(
+          held.modelSelection,
+          key === 'Enter' ? null : ''
+        );
       }
-
+      return;
+    }
+    if (modified || !arrow) return;
+    const sel = this.readSelection();
+    if (!sel) return;
+    const { focus } = sel;
+    const index = focus.path[0];
+    if (index === undefined || (backward && index === 0)) return;
+    const entry = this.findEntryAtBlockIndex(index + (backward ? -1 : 1));
+    if (!entry) return;
+    const block = this.editor.read.blockAt(index, this.normRoot);
+    if (!block || !isElementNode(block)) return;
+    const edge = backward
+      ? findFirstLeafPoint(block.children, [index])
+      : findLastLeafPoint(block.children, [index]);
+    if (!edge) return;
+    const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+    const caret = vertical ? this.getFocusCaretRect() : null;
+    if (comparePoints(focus, edge) !== 0) {
+      if (!vertical) return;
+      const rect = this.caretRect(this.resolveNativeDOMPoint(edge));
       if (
-        (key === 'Backspace' || key === 'Delete') &&
-        !ev.metaKey &&
-        !ev.ctrlKey &&
-        !ev.altKey &&
-        !this.readOnly &&
-        !this.editor.read.readOnly()
+        caret &&
+        rect &&
+        (caret.height > 0 || caret.width > 0) &&
+        (rect.height > 0 || rect.width > 0)
       ) {
-        // native-override: delete held cross-boundary selection across external text through model transaction
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        this.replaceHeldSelectionWithText(held.modelSelection, '');
-        return;
+        const onEdge = backward
+          ? Math.abs(caret.top - rect.top) <= 4 || caret.top <= rect.bottom
+          : Math.abs(rect.bottom - caret.bottom) <= 4 ||
+            caret.bottom >= rect.top;
+        if (!onEdge) return;
+      } else {
+        const leaf = this.editor.read.node(focus.path, this.normRoot);
+        if (!leaf || !isTextNode(leaf)) return;
+        const rest = backward
+          ? leaf.text.slice(0, focus.offset)
+          : leaf.text.slice(focus.offset);
+        if (rest.includes('\n')) return;
       }
-
-      return;
     }
-
-    // No held hidden selection: check entering an adjacent external text block via Arrow / Shift+Arrow
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-    if (
-      ev.key !== 'ArrowUp' &&
-      ev.key !== 'ArrowDown' &&
-      ev.key !== 'ArrowLeft' &&
-      ev.key !== 'ArrowRight'
-    ) {
-      return;
+    const binding = this.readBinding(entry.elementKey);
+    if (!binding) return;
+    // native-override: enter the adjacent host at the current visual column
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    let offset = backward ? binding.text.text.length : 0;
+    if (vertical && entry.view?.offsetAt) {
+      const x =
+        caret && Number.isFinite(caret.left)
+          ? caret.left
+          : this.getFocusCaretRect()?.left;
+      if (x != null && Number.isFinite(x)) {
+        offset =
+          this.queryOffsetAt(entry, backward ? 'end' : 'start', x) ?? offset;
+      }
     }
-
-    const sel = this.editor.read.selection();
-    if (
-      !sel ||
-      sel.kind !== 'text' ||
-      getSelectionRoot(sel) !== this.normRoot
-    ) {
-      return;
-    }
-    const focusIdx = sel.focus.path[0];
-    if (focusIdx === undefined) return;
-    const focusBlock = this.editor.read.blockAt(focusIdx, this.normRoot);
-    if (!focusBlock || !isElementNode(focusBlock)) return;
-    const firstPt = findFirstLeafPoint(focusBlock.children, [focusIdx]);
-    const lastPt = findLastLeafPoint(focusBlock.children, [focusIdx]);
-    const atBlockStart = Boolean(
-      firstPt &&
-      pathEquals(sel.focus.path, firstPt.path) &&
-      sel.focus.offset === 0
+    const point = { offset, path: binding.textPath };
+    this.select(
+      ev.shiftKey ? sel.anchor : point,
+      point,
+      'external-text:enter',
+      ev.shiftKey ? 'focus' : undefined
     );
-    const atBlockEnd = Boolean(
-      lastPt &&
-      pathEquals(sel.focus.path, lastPt.path) &&
-      sel.focus.offset === lastPt.offset
-    );
-    const focusRect =
-      ev.key === 'ArrowUp' || ev.key === 'ArrowDown'
-        ? this.getFocusCaretRect()
-        : null;
-    const onFirstLine =
-      atBlockStart ||
-      (ev.key === 'ArrowUp' &&
-        Boolean(
-          firstPt &&
-          (() => {
-            const firstRect = this.getDOMPointRect(firstPt);
-            if (
-              focusRect &&
-              firstRect &&
-              (focusRect.height > 0 || focusRect.width > 0) &&
-              (firstRect.height > 0 || firstRect.width > 0)
-            ) {
-              return (
-                Math.abs(focusRect.top - firstRect.top) <= 4 ||
-                focusRect.top <= firstRect.bottom
-              );
-            }
-            const leaf = this.editor.read.node(sel.focus.path, this.normRoot);
-            return (
-              leaf &&
-              isTextNode(leaf) &&
-              !leaf.text.slice(0, sel.focus.offset).includes('\n')
-            );
-          })()
-        ));
-    const onLastLine =
-      atBlockEnd ||
-      (ev.key === 'ArrowDown' &&
-        Boolean(
-          lastPt &&
-          (() => {
-            const lastRect = this.getDOMPointRect(lastPt);
-            if (
-              focusRect &&
-              lastRect &&
-              (focusRect.height > 0 || focusRect.width > 0) &&
-              (lastRect.height > 0 || lastRect.width > 0)
-            ) {
-              return (
-                Math.abs(lastRect.bottom - focusRect.bottom) <= 4 ||
-                focusRect.bottom >= lastRect.top
-              );
-            }
-            const leaf = this.editor.read.node(sel.focus.path, this.normRoot);
-            return (
-              leaf &&
-              isTextNode(leaf) &&
-              !leaf.text.slice(sel.focus.offset).includes('\n')
-            );
-          })()
-        ));
-
-    if (
-      ((ev.key === 'ArrowUp' && onFirstLine) ||
-        (ev.key === 'ArrowLeft' && atBlockStart)) &&
-      focusIdx > 0
-    ) {
-      const prevEntry = this.findEntryAtBlockIndex(focusIdx - 1);
-      if (prevEntry) {
-        const binding = this.readBinding(prevEntry.elementKey);
-        if (binding) {
-          // native-override: enter preceding external text block at matching caret column from native DOM
-          ev.preventDefault();
-          ev.stopImmediatePropagation();
-          let offset = binding.text.text.length;
-          if (ev.key === 'ArrowUp' && prevEntry.view?.offsetAt) {
-            const caretX =
-              focusRect && Number.isFinite(focusRect.left)
-                ? focusRect.left
-                : this.getCaretClientX();
-            if (caretX !== null) {
-              const queried = this.queryOffsetAt(prevEntry, 'end', caretX);
-              if (queried !== null) offset = queried;
-            }
-          }
-          const targetPt: Point = { offset, path: binding.textPath };
-          const nextSel = {
-            anchor: ev.shiftKey ? sel.anchor : targetPt,
-            focus: targetPt,
-            kind: 'text' as const,
-            ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-          };
-          this.editor.tx(
-            (tx) => {
-              tx.setSelection(nextSel);
-            },
-            { origin: 'external-text:enter', save: false }
-          );
-          if (!ev.shiftKey) {
-            this.focusEntry(prevEntry);
-          } else {
-            this.setHeldHiddenSelection(nextSel, 'focus');
-          }
-          return;
-        }
-      }
-    }
-
-    if (
-      (ev.key === 'ArrowDown' && onLastLine) ||
-      (ev.key === 'ArrowRight' && atBlockEnd)
-    ) {
-      const nextEntry = this.findEntryAtBlockIndex(focusIdx + 1);
-      if (nextEntry) {
-        const binding = this.readBinding(nextEntry.elementKey);
-        if (binding) {
-          // native-override: enter following external text block at matching caret column from native DOM
-          ev.preventDefault();
-          ev.stopImmediatePropagation();
-          let offset = 0;
-          if (ev.key === 'ArrowDown' && nextEntry.view?.offsetAt) {
-            const caretX =
-              focusRect && Number.isFinite(focusRect.left)
-                ? focusRect.left
-                : this.getCaretClientX();
-            if (caretX !== null) {
-              const queried = this.queryOffsetAt(nextEntry, 'start', caretX);
-              if (queried !== null) offset = queried;
-            }
-          }
-          const targetPt: Point = { offset, path: binding.textPath };
-          const nextSel = {
-            anchor: ev.shiftKey ? sel.anchor : targetPt,
-            focus: targetPt,
-            kind: 'text' as const,
-            ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-          };
-          this.editor.tx(
-            (tx) => {
-              tx.setSelection(nextSel);
-            },
-            { origin: 'external-text:enter', save: false }
-          );
-          if (!ev.shiftKey) {
-            this.focusEntry(nextEntry);
-          } else {
-            this.setHeldHiddenSelection(nextSel, 'focus');
-          }
-        }
-      }
-    }
+    if (!ev.shiftKey) this.focusEntry(entry);
   }
 
   private handleEditableBeforeInput(ev: InputEvent): void {
-    if (ev.defaultPrevented || this.entries.size === 0) return;
-    if (this.readOnly || this.editor.read.readOnly()) return;
-    const { target } = ev;
     if (
-      target instanceof Element &&
-      target.closest('[data-foreign-surface="external-text"]')
+      ev.defaultPrevented ||
+      !this.entries.size ||
+      this.readOnly ||
+      this.editor.read.readOnly() ||
+      isExternalTarget(ev.target)
     ) {
       return;
     }
-    if (!this.heldHiddenSelection) {
-      if (
-        ev.inputType === 'insertText' ||
-        ev.inputType === 'insertReplacementText'
-      ) {
-        const curSel = this.editor.read.selection();
-        if (
-          curSel?.kind === 'text' &&
-          getSelectionRoot(curSel) === this.normRoot
-        ) {
-          const [startPt, endPt] =
-            comparePoints(curSel.anchor, curSel.focus) <= 0
-              ? [curSel.anchor, curSel.focus]
-              : [curSel.focus, curSel.anchor];
-          const startBlock = startPt.path[0] ?? 0;
-          const endBlock = endPt.path[0] ?? 0;
-          if (
-            startBlock < endBlock &&
-            startPt.offset === 0 &&
-            endPt.offset === 0
-          ) {
-            let spansExternal = false;
-            for (let b = startBlock + 1; b < endBlock; b += 1) {
-              if (this.findEntryAtBlockIndex(b)) {
-                spansExternal = true;
-                break;
-              }
-            }
-            if (spansExternal) {
-              // native-override: replace selection spanning external text blocks with typed text in model
-              ev.preventDefault();
-              ev.stopImmediatePropagation();
-              const text = ev.data ?? '';
-              this.editor.tx(
-                (tx) => {
-                  const removeCount = endBlock - startBlock;
-                  if (removeCount > 0) {
-                    tx.removeNodes([], startBlock, removeCount, this.normRoot);
-                  }
-                  tx.insertNodes(
-                    [],
-                    startBlock,
-                    [{ children: [{ text }], type: 'paragraph' }],
-                    this.normRoot
-                  );
-                  const nextPt: Point = {
-                    offset: text.length,
-                    path: [startBlock, 0],
-                  };
-                  tx.setSelection({
-                    anchor: nextPt,
-                    focus: nextPt,
-                    kind: 'text',
-                    ...(this.normRoot !== undefined
-                      ? { root: this.normRoot }
-                      : {}),
-                  });
-                },
-                { origin: 'external-text:replace-spanning' }
-              );
-              return;
-            }
-          }
-        }
+    const { inputType } = ev;
+    const insert =
+      inputType === 'insertText' || inputType === 'insertReplacementText';
+    const held = this.heldHiddenSelection;
+    if (!held) {
+      if (!insert) return;
+      const sel = this.readSelection();
+      if (!sel) return;
+      const [start, end] = orderedSelectionPoints(sel);
+      if (start.offset !== 0 || end.offset !== 0) return;
+      const from = start.path[0] ?? 0;
+      const to = end.path[0] ?? 0;
+      for (let i = from + 1; i < to; i++) {
+        if (!this.findEntryAtBlockIndex(i)) continue;
+        // native-override: replace whole blocks including an external host
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        const text = ev.data ?? '';
+        this.editor.tx(
+          (tx) => {
+            tx.removeNodes([], from, to - from, this.normRoot);
+            tx.insertNodes(
+              [],
+              from,
+              [{ children: [{ text }], type: 'paragraph' }],
+              this.normRoot
+            );
+            tx.setSelection(
+              this.selectionAt({ offset: text.length, path: [from, 0] })
+            );
+          },
+          { origin: 'external-text:replace-spanning' }
+        );
+        return;
       }
       return;
     }
     if (this.syncModelSelectionFromDOMIfDiverged()) return;
-
-    const held = this.heldHiddenSelection;
+    const split =
+      inputType === 'insertParagraph' || inputType === 'insertLineBreak';
     if (
-      ev.inputType === 'insertText' ||
-      ev.inputType === 'insertReplacementText'
+      !insert &&
+      !split &&
+      inputType !== 'deleteContentBackward' &&
+      inputType !== 'deleteContentForward'
     ) {
-      // native-override: replace held cross-boundary selection with inserted text through model transaction
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      this.pendingImeHeldSelection = null;
-      this.replaceHeldSelectionWithText(held.modelSelection, ev.data ?? '');
       return;
     }
-    if (
-      ev.inputType === 'insertParagraph' ||
-      ev.inputType === 'insertLineBreak'
-    ) {
-      // native-override: replace held cross-boundary selection with paragraph break through model transaction
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      this.replaceHeldSelectionWithBreak(held.modelSelection);
-      return;
-    }
-    if (
-      ev.inputType === 'deleteContentBackward' ||
-      ev.inputType === 'deleteContentForward'
-    ) {
-      // native-override: delete held cross-boundary selection on beforeinput through model transaction
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      this.replaceHeldSelectionWithText(held.modelSelection, '');
-    }
+    // native-override: the exported DOM caret represents only one end of the range
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (insert) this.pendingImeHeldSelection = null;
+    this.replaceHeldSelection(
+      held.modelSelection,
+      split ? null : insert ? (ev.data ?? '') : ''
+    );
   }
 
   private handleEditableCompositionStart(ev: CompositionEvent): void {
-    const { target } = ev;
-    if (
-      target instanceof Element &&
-      target.closest('[data-foreign-surface="external-text"]')
-    ) {
-      return;
-    }
+    if (isExternalTarget(ev.target)) return;
     if (!this.heldHiddenSelection) return;
     if (this.syncModelSelectionFromDOMIfDiverged()) return;
     this.pendingImeHeldSelection = this.heldHiddenSelection.modelSelection;
@@ -2915,303 +2289,101 @@ export class ExternalTextRuntime {
   }
 
   private handleEditableCompositionEnd(ev: CompositionEvent): void {
-    const { target } = ev;
-    if (
-      target instanceof Element &&
-      target.closest('[data-foreign-surface="external-text"]')
-    ) {
-      return;
-    }
+    if (isExternalTarget(ev.target)) return;
     const pendingSel = this.pendingImeHeldSelection;
     this.pendingImeHeldSelection = null;
     if (!pendingSel) return;
     ev.stopImmediatePropagation();
     const text = ev.data ?? '';
-    this.replaceHeldSelectionWithText(pendingSel, text);
+    this.replaceHeldSelection(pendingSel, text);
     this.flush();
   }
 
-  private replaceHeldSelectionWithText(
+  private replaceHeldSelection(
     sel: HeldHiddenSelection['modelSelection'],
-    text: string
+    text: string | null
   ): void {
     this.assignHeldHiddenSelection(null);
-    const [startPt, endPt] =
-      comparePoints(sel.anchor, sel.focus) <= 0
-        ? [sel.anchor, sel.focus]
-        : [sel.focus, sel.anchor];
-    const startEntry = this.entryAtTextPath(startPt.path);
-    const endEntry = this.entryAtTextPath(endPt.path);
-    const startBlockIdx = startPt.path[0] ?? 0;
-    const endBlockIdx = endPt.path[0] ?? 0;
-
-    if (!startEntry && endEntry && startBlockIdx < endBlockIdx) {
-      const endBinding = this.readBinding(endEntry.elementKey);
-      const startLeaf = this.editor.read.node(startPt.path, this.normRoot);
-      if (endBinding && startLeaf && isTextNode(startLeaf)) {
-        const tail = endBinding.text.text.slice(endPt.offset);
-        const nlIdx = tail.indexOf('\n');
-        if (nlIdx !== -1) {
-          const joinChunk = tail.slice(0, nlIdx);
-          const deleteFromEndHost = endPt.offset + nlIdx + 1;
-          this.editor.tx(
-            (tx) => {
-              const startTailLen = startLeaf.text.length - startPt.offset;
-              if (startTailLen > 0) {
-                tx.deleteText(
-                  startPt.path,
-                  startPt.offset,
-                  startTailLen,
-                  this.normRoot
-                );
-              }
-              const insertPayload = text + joinChunk;
-              if (insertPayload.length > 0) {
-                tx.insertText(
-                  startPt.path,
-                  startPt.offset,
-                  insertPayload,
-                  this.normRoot
-                );
-              }
-              const midCount = endBlockIdx - startBlockIdx - 1;
-              if (midCount > 0) {
-                tx.removeNodes([], startBlockIdx + 1, midCount, this.normRoot);
-              }
-              const shiftedEndPath: Path = [
-                startBlockIdx + 1,
-                ...endBinding.textPath.slice(1),
-              ];
-              if (deleteFromEndHost > 0) {
-                tx.deleteText(
-                  shiftedEndPath,
-                  0,
-                  deleteFromEndHost,
-                  this.normRoot
-                );
-              }
-              const nextPt: Point = {
-                offset: startPt.offset + text.length,
-                path: startPt.path,
-              };
-              tx.setSelection({
-                anchor: nextPt,
-                focus: nextPt,
-                kind: 'text',
-                ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-              });
-            },
-            { origin: 'external-text:replace-held' }
-          );
-          return;
-        }
-      }
-    }
-
-    if (startEntry && !endEntry && startBlockIdx < endBlockIdx) {
-      const startBinding = this.readBinding(startEntry.elementKey);
-      const endLeaf = this.editor.read.node(endPt.path, this.normRoot);
-      if (startBinding && endLeaf && isTextNode(endLeaf)) {
-        const endTail = endLeaf.text.slice(endPt.offset);
-        const startRemoveLen = startBinding.text.text.length - startPt.offset;
-        this.editor.tx(
+    const [start, end] = orderedSelectionPoints(sel);
+    const { editor, normRoot: root } = this;
+    const origin =
+      text === null ? 'external-text:break-held' : 'external-text:replace-held';
+    const startEntry = this.entryAtTextPath(start.path);
+    const endEntry = this.entryAtTextPath(end.path);
+    const first = start.path[0] ?? 0;
+    const last = end.path[0] ?? 0;
+    if (first < last && Boolean(startEntry) !== Boolean(endEntry)) {
+      const from = startEntry
+        ? this.readBinding(startEntry.elementKey)?.text
+        : editor.read.node(start.path, root);
+      const to = endEntry
+        ? this.readBinding(endEntry.elementKey)?.text
+        : editor.read.node(end.path, root);
+      const tail = to && isTextNode(to) ? to.text.slice(end.offset) : null;
+      const newline = tail?.indexOf('\n') ?? -1;
+      // Joining into an external block consumes just its first line. Keep the remaining lines in the host.
+      if (
+        from &&
+        isTextNode(from) &&
+        (endEntry ? newline >= 0 : text === null || tail !== null)
+      ) {
+        editor.tx(
           (tx) => {
-            if (startRemoveLen > 0) {
-              tx.deleteText(
-                startBinding.textPath,
-                startPt.offset,
-                startRemoveLen,
-                this.normRoot
-              );
+            const remove = from.text.length - start.offset;
+            if (remove > 0) {
+              tx.deleteText(start.path, start.offset, remove, root);
             }
-            const combined = text + endTail;
-            if (combined.length > 0) {
-              tx.insertText(
-                startBinding.textPath,
-                startPt.offset,
-                combined,
-                this.normRoot
-              );
+            const suffix = endEntry ? tail?.slice(0, newline) : tail;
+            if (text !== null) {
+              const payload = text + (suffix ?? '');
+              if (payload) {
+                tx.insertText(start.path, start.offset, payload, root);
+              }
             }
-            tx.removeNodes(
-              [],
-              startBlockIdx + 1,
-              endBlockIdx - startBlockIdx,
-              this.normRoot
-            );
-            const nextPt: Point = {
-              offset: startPt.offset + text.length,
-              path: startBinding.textPath,
-            };
-            tx.setSelection({
-              anchor: nextPt,
-              focus: nextPt,
-              kind: 'text',
-              ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-            });
-          },
-          { origin: 'external-text:replace-held' }
-        );
-        return;
-      }
-    }
-
-    this.editor.tx(
-      (tx) => {
-        tx.text.delete({
-          at: { anchor: sel.anchor, focus: sel.focus },
-          root: this.normRoot,
-        });
-        const after = tx.selection();
-        const insertPt = after?.kind === 'text' ? after.anchor : startPt;
-        if (text.length > 0) {
-          tx.insertText(insertPt.path, insertPt.offset, text, this.normRoot);
-        }
-        const nextPt: Point = {
-          offset: insertPt.offset + text.length,
-          path: insertPt.path,
-        };
-        tx.setSelection({
-          anchor: nextPt,
-          focus: nextPt,
-          kind: 'text',
-          ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-        });
-      },
-      { origin: 'external-text:replace-held' }
-    );
-  }
-
-  private replaceHeldSelectionWithBreak(
-    sel: HeldHiddenSelection['modelSelection']
-  ): void {
-    this.assignHeldHiddenSelection(null);
-    const [startPt, endPt] =
-      comparePoints(sel.anchor, sel.focus) <= 0
-        ? [sel.anchor, sel.focus]
-        : [sel.focus, sel.anchor];
-    const startEntry = this.entryAtTextPath(startPt.path);
-    const endEntry = this.entryAtTextPath(endPt.path);
-    const startBlockIdx = startPt.path[0] ?? 0;
-    const endBlockIdx = endPt.path[0] ?? 0;
-
-    if (!startEntry && endEntry && startBlockIdx < endBlockIdx) {
-      const endBinding = this.readBinding(endEntry.elementKey);
-      const startLeaf = this.editor.read.node(startPt.path, this.normRoot);
-      if (endBinding && startLeaf && isTextNode(startLeaf)) {
-        const tail = endBinding.text.text.slice(endPt.offset);
-        const nlIdx = tail.indexOf('\n');
-        if (nlIdx !== -1) {
-          const joinChunk = tail.slice(0, nlIdx);
-          const deleteFromEndHost = endPt.offset + nlIdx + 1;
-          this.editor.tx(
-            (tx) => {
-              const startTailLen = startLeaf.text.length - startPt.offset;
-              if (startTailLen > 0) {
-                tx.deleteText(
-                  startPt.path,
-                  startPt.offset,
-                  startTailLen,
-                  this.normRoot
-                );
-              }
-              const midCount = endBlockIdx - startBlockIdx - 1;
-              if (midCount > 0) {
-                tx.removeNodes([], startBlockIdx + 1, midCount, this.normRoot);
-              }
-              const shiftedEndPath: Path = [
-                startBlockIdx + 1,
-                ...endBinding.textPath.slice(1),
-              ];
-              if (deleteFromEndHost > 0) {
-                tx.deleteText(
-                  shiftedEndPath,
-                  0,
-                  deleteFromEndHost,
-                  this.normRoot
-                );
-              }
+            const keepEnd = endEntry || text === null;
+            const count = last - first - (keepEnd ? 1 : 0);
+            if (count > 0) tx.removeNodes([], first + 1, count, root);
+            const shifted = [first + 1, ...end.path.slice(1)];
+            if (keepEnd) {
+              const prefix = end.offset + (endEntry ? newline + 1 : 0);
+              if (prefix > 0) tx.deleteText(shifted, 0, prefix, root);
+            }
+            if (text === null && endEntry) {
               tx.insertNodes(
                 [],
-                startBlockIdx + 1,
-                [{ children: [{ text: joinChunk }], type: 'paragraph' }],
-                this.normRoot
-              );
-              const nextPt: Point = {
-                offset: 0,
-                path: [startBlockIdx + 1, 0],
-              };
-              tx.setSelection({
-                anchor: nextPt,
-                focus: nextPt,
-                kind: 'text',
-                ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-              });
-            },
-            { origin: 'external-text:break-held' }
-          );
-          return;
-        }
-      }
-    }
-
-    if (startEntry && !endEntry && startBlockIdx < endBlockIdx) {
-      const startBinding = this.readBinding(startEntry.elementKey);
-      if (startBinding) {
-        const startRemoveLen = startBinding.text.text.length - startPt.offset;
-        this.editor.tx(
-          (tx) => {
-            if (startRemoveLen > 0) {
-              tx.deleteText(
-                startBinding.textPath,
-                startPt.offset,
-                startRemoveLen,
-                this.normRoot
+                first + 1,
+                [{ children: [{ text: suffix ?? '' }], type: 'paragraph' }],
+                root
               );
             }
-            const midCount = endBlockIdx - startBlockIdx - 1;
-            if (midCount > 0) {
-              tx.removeNodes([], startBlockIdx + 1, midCount, this.normRoot);
-            }
-            const nextEndPath: Path = [
-              startBlockIdx + 1,
-              ...endPt.path.slice(1),
-            ];
-            if (endPt.offset > 0) {
-              tx.deleteText(nextEndPath, 0, endPt.offset, this.normRoot);
-            }
-            const nextPt: Point = { offset: 0, path: nextEndPath };
-            tx.setSelection({
-              anchor: nextPt,
-              focus: nextPt,
-              kind: 'text',
-              ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-            });
+            const caret =
+              text === null
+                ? { offset: 0, path: endEntry ? [first + 1, 0] : shifted }
+                : { offset: start.offset + text.length, path: start.path };
+            tx.setSelection(this.selectionAt(caret));
           },
-          { origin: 'external-text:break-held' }
+          { origin }
         );
         return;
       }
     }
-
-    this.editor.tx(
+    editor.tx(
       (tx) => {
-        tx.text.delete({
-          at: { anchor: sel.anchor, focus: sel.focus },
-          root: this.normRoot,
-        });
+        tx.text.delete({ at: { anchor: sel.anchor, focus: sel.focus }, root });
         const after = tx.selection();
-        if (!after || after.kind !== 'text') {
-          tx.setSelection({
-            anchor: startPt,
-            focus: startPt,
-            kind: 'text',
-            ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-          });
+        if (text === null) {
+          if (after?.kind !== 'text') tx.setSelection(this.selectionAt(start));
+          tx.break.insert({ root });
+        } else {
+          const { path, offset } =
+            after?.kind === 'text' ? after.anchor : start;
+          if (text) tx.insertText(path, offset, text, root);
+          tx.setSelection(
+            this.selectionAt({ path, offset: offset + text.length })
+          );
         }
-        tx.break.insert({ root: this.normRoot });
       },
-      { origin: 'external-text:break-held' }
+      { origin }
     );
   }
 
@@ -3225,48 +2397,24 @@ export class ExternalTextRuntime {
     return entry?.active && entry.view && !entry.invalid ? entry : null;
   }
 
-  private getFocusCaretRect(): DOMRect | null {
-    const root = this.rootElement;
-    if (!root) return null;
-    const domSel = root.ownerDocument.getSelection();
-    if (!domSel || !domSel.focusNode) return null;
-    try {
-      const range = root.ownerDocument.createRange();
-      range.setStart(domSel.focusNode, domSel.focusOffset);
-      range.collapse(true);
-      const rects = range.getClientRects();
-      if (rects.length > 0 && (rects[0].height > 0 || rects[0].width > 0)) {
-        return rects[0];
-      }
-      const rect = range.getBoundingClientRect();
-      if (
-        rect.height > 0 ||
-        rect.width > 0 ||
-        rect.left !== 0 ||
-        rect.top !== 0
-      ) {
-        return rect;
-      }
-    } catch {
-      // fall through to getRangeAt(0)
-    }
-    const range = readDOMSelectionRange(domSel);
-    return range ? range.getBoundingClientRect() : null;
+  private getFocusCaretRect() {
+    const selection = this.rootElement?.ownerDocument.getSelection();
+    if (!selection?.focusNode) return null;
+    return (
+      this.caretRect([selection.focusNode, selection.focusOffset]) ??
+      readDOMSelectionRange(selection)?.getBoundingClientRect() ??
+      null
+    );
   }
 
-  private getDOMPointRect(pt: Point): DOMRect | null {
-    const root = this.rootElement;
-    if (!root) return null;
-    const resolved = this.resolveNativeDOMPoint(pt);
-    if (!resolved) return null;
+  private caretRect(point: readonly [Node, number] | null): DOMRect | null {
+    if (!point || !this.rootElement) return null;
     try {
-      const range = root.ownerDocument.createRange();
-      range.setStart(resolved[0], resolved[1]);
+      const range = this.rootElement.ownerDocument.createRange();
+      range.setStart(...point);
       range.collapse(true);
-      const rects = range.getClientRects();
-      if (rects.length > 0 && (rects[0].height > 0 || rects[0].width > 0)) {
-        return rects[0];
-      }
+      const first = range.getClientRects()[0];
+      if (first && (first.height > 0 || first.width > 0)) return first;
       const rect = range.getBoundingClientRect();
       if (
         rect.height > 0 ||
@@ -3277,14 +2425,9 @@ export class ExternalTextRuntime {
         return rect;
       }
     } catch {
-      // ignore invalid DOM range
+      return null;
     }
     return null;
-  }
-
-  private getCaretClientX(): number | null {
-    const rect = this.getFocusCaretRect();
-    return rect && Number.isFinite(rect.left) ? rect.left : null;
   }
 
   private queryOffsetAt(
@@ -3328,73 +2471,31 @@ export class ExternalTextRuntime {
     if (!root || !handle || targetBlockIdx === undefined) return edge;
     const blockEl = handle.getBlockElement(targetBlockIdx);
     if (!blockEl || !blockEl.isConnected) return edge;
-    const doc = root.ownerDocument as Document & {
-      caretPositionFromPoint?: (
-        cx: number,
-        cy: number
-      ) => { readonly offset: number; readonly offsetNode: Node } | null;
-      caretRangeFromPoint?: (cx: number, cy: number) => Range | null;
-    };
+    const doc = root.ownerDocument;
     const getBlock = (idx: number) =>
       this.editor.read.blockAt(idx, this.normRoot);
 
-    let lineTop: number | null = null;
-    let targetY: number | null = null;
-    const edgeDom = this.resolveNativeDOMPoint(edge);
-    if (edgeDom) {
-      try {
-        const edgeRange = doc.createRange();
-        edgeRange.setStart(edgeDom[0], edgeDom[1]);
-        edgeRange.collapse(true);
-        const r =
-          edgeRange.getClientRects()[0] ?? edgeRange.getBoundingClientRect();
-        if (r && (r.height > 0 || r.top !== 0 || r.left !== 0)) {
-          lineTop = r.top;
-          targetY = r.top + Math.max(r.height, 4) / 2;
-        }
-      } catch {
-        // fall through to block bounding box
-      }
-    }
-
+    const caret = this.caretRect(this.resolveNativeDOMPoint(edge));
     const blockRect = blockEl.getBoundingClientRect();
-    if (targetY === null && blockRect.height > 0) {
-      targetY =
-        direction === 'backward' ? blockRect.bottom - 4 : blockRect.top + 4;
-    }
-
+    const backward = direction === 'backward';
+    const targetY = caret
+      ? caret.top + Math.max(caret.height, 4) / 2
+      : backward
+        ? blockRect.bottom - 4
+        : blockRect.top + 4;
+    const modelPoint = (node: Node, offset: number) => {
+      const point = fromDOMPoint(root, getBlock, node, offset);
+      return point?.path[0] === targetBlockIdx ? point : null;
+    };
     let caretCandidate: Point | null = null;
-    if (targetY !== null && blockRect.width > 0) {
+    if ((caret || blockRect.height > 0) && blockRect.width > 0) {
       const clampedX = Math.max(
         blockRect.left + 1,
         Math.min(blockRect.right - 1, x)
       );
-      let domNode: Node | null = null;
-      let domOff = 0;
-      const caretRangeFromPointFn: unknown = Reflect.get(
-        doc,
-        'caretRangeFromPoint'
-      );
-      if (typeof caretRangeFromPointFn === 'function') {
-        const r = (
-          caretRangeFromPointFn as (x: number, y: number) => Range | null
-        ).call(doc, clampedX, targetY);
-        if (r) {
-          domNode = r.startContainer;
-          domOff = r.startOffset;
-        }
-      } else if (typeof doc.caretPositionFromPoint === 'function') {
-        const pos = doc.caretPositionFromPoint(clampedX, targetY);
-        if (pos) {
-          domNode = pos.offsetNode;
-          domOff = pos.offset;
-        }
-      }
-      if (domNode && blockEl.contains(domNode)) {
-        const pt = fromDOMPoint(root, getBlock, domNode, domOff);
-        if (pt && pt.path[0] === targetBlockIdx) {
-          caretCandidate = pt;
-        }
+      const hit = readCaretAt(doc, clampedX, targetY);
+      if (hit && blockEl.contains(hit.node)) {
+        caretCandidate = modelPoint(hit.node, hit.offset);
       }
     }
 
@@ -3404,7 +2505,7 @@ export class ExternalTextRuntime {
       const SHOW_TEXT = 4;
       const walker = doc.createTreeWalker(blockEl, SHOW_TEXT);
       const probe = doc.createRange();
-      let targetLineTop = lineTop;
+      let targetLineTop = caret?.top ?? null;
       const samples: Array<{
         readonly left: number;
         readonly node: Text;
@@ -3431,16 +2532,11 @@ export class ExternalTextRuntime {
               offset: off,
               top: rect.top,
             });
-            if (targetLineTop === null) {
-              targetLineTop = rect.top;
-            } else if (
-              direction === 'backward' &&
-              rect.top > targetLineTop + 2
-            ) {
-              targetLineTop = rect.top;
-            } else if (
-              direction === 'forward' &&
-              rect.top < targetLineTop - 2
+            if (
+              targetLineTop === null ||
+              (backward
+                ? rect.top > targetLineTop + 2
+                : rect.top < targetLineTop - 2)
             ) {
               targetLineTop = rect.top;
             }
@@ -3461,15 +2557,8 @@ export class ExternalTextRuntime {
           }
         }
         if (bestSample) {
-          const exactPt = fromDOMPoint(
-            root,
-            getBlock,
-            bestSample.node,
-            bestSample.offset
-          );
-          if (exactPt && exactPt.path[0] === targetBlockIdx) {
-            return exactPt;
-          }
+          const exact = modelPoint(bestSample.node, bestSample.offset);
+          if (exact) return exact;
         }
       }
     }
@@ -3490,12 +2579,10 @@ export class ExternalTextRuntime {
         if (!binding) return;
         entry.composing = true;
         entry.compositionBaseText = entry.state.text;
-        entry.compositionBaseSelection = entry.state.selection
-          ? {
-              anchor: entry.state.selection.anchor,
-              focus: entry.state.selection.focus,
-            }
-          : { anchor: 0, focus: 0 };
+        entry.compositionBaseSelection = entry.state.selection ?? {
+          anchor: 0,
+          focus: 0,
+        };
         entry.compositionDirty = false;
       },
 
@@ -3508,11 +2595,9 @@ export class ExternalTextRuntime {
         }
         const expectedOffset =
           direction === 'backward' ? 0 : binding.text.text.length;
-        const sel = this.editor.read.selection();
+        const sel = this.readSelection();
         if (
           !sel ||
-          sel.kind !== 'text' ||
-          getSelectionRoot(sel) !== this.normRoot ||
           !pathEquals(sel.anchor.path, sel.focus.path) ||
           sel.anchor.offset !== sel.focus.offset ||
           !pathEquals(sel.focus.path, binding.textPath) ||
@@ -3526,57 +2611,35 @@ export class ExternalTextRuntime {
         const hostBlockIdx = binding.path[0] ?? 0;
         const nlIdx =
           direction === 'backward' ? binding.text.text.indexOf('\n') : -1;
-        const prevBlock =
-          direction === 'backward' && hostBlockIdx > 0
-            ? this.editor.read.blockAt(hostBlockIdx - 1, this.normRoot)
+        const prevEnd =
+          nlIdx >= 0 && hostBlockIdx > 0
+            ? getBlockLastPoint(this.editor, hostBlockIdx - 1, this.normRoot)
             : null;
-        const prevEndPt =
-          prevBlock && isElementNode(prevBlock)
-            ? findLastLeafPoint(prevBlock.children, [hostBlockIdx - 1])
-            : prevBlock && isTextNode(prevBlock)
-              ? { offset: prevBlock.text.length, path: [hostBlockIdx - 1] }
-              : null;
-        const res =
-          direction === 'backward' && nlIdx >= 0 && prevEndPt
-            ? this.editor.tx(
-                (tx) => {
-                  const joinChunk = binding.text.text.slice(0, nlIdx);
-                  if (joinChunk.length > 0) {
-                    tx.insertText(
-                      prevEndPt.path,
-                      prevEndPt.offset,
-                      joinChunk,
-                      this.normRoot
-                    );
-                  }
-                  tx.deleteText(binding.textPath, 0, nlIdx + 1, this.normRoot);
-                  tx.setSelection({
-                    anchor: prevEndPt,
-                    focus: prevEndPt,
-                    kind: 'text',
-                    ...(this.normRoot !== undefined
-                      ? { root: this.normRoot }
-                      : {}),
-                  });
-                },
-                { merge: false, origin: 'external-text:deleteOut' }
-              )
-            : this.editor.tx(
-                (tx) => {
-                  if (direction === 'backward') {
-                    tx.text.deleteBackward({
-                      root: this.normRoot,
-                      unit: 'character',
-                    });
-                  } else {
-                    tx.text.deleteForward({
-                      root: this.normRoot,
-                      unit: 'character',
-                    });
-                  }
-                },
-                { merge: false, origin: 'external-text:deleteOut' }
-              );
+        const res = this.editor.tx(
+          (tx) => {
+            if (prevEnd) {
+              const line = binding.text.text.slice(0, nlIdx);
+              if (line) {
+                tx.insertText(
+                  prevEnd.path,
+                  prevEnd.offset,
+                  line,
+                  this.normRoot
+                );
+              }
+              tx.deleteText(binding.textPath, 0, nlIdx + 1, this.normRoot);
+              tx.setSelection(this.selectionAt(prevEnd));
+            } else if (direction === 'backward') {
+              tx.text.deleteBackward({
+                root: this.normRoot,
+                unit: 'character',
+              });
+            } else {
+              tx.text.deleteForward({ root: this.normRoot, unit: 'character' });
+            }
+          },
+          { merge: false, origin: 'external-text:deleteOut' }
+        );
         if (!res) {
           this.stale(entry);
           return;
@@ -3587,13 +2650,8 @@ export class ExternalTextRuntime {
             this.focusEntry(selected);
           } else if (this.rootElement) {
             this.rootElement.focus({ preventScroll: true });
-            const nextSel = this.editor.read.selection();
-            if (
-              nextSel?.kind === 'text' &&
-              getSelectionRoot(nextSel) === this.normRoot
-            ) {
-              this.writeCollapsedDOMPoint(nextSel.focus);
-            }
+            const nextSel = this.readSelection();
+            if (nextSel) this.writeDOMSelection(nextSel.focus);
           }
         }
       },
@@ -3633,40 +2691,10 @@ export class ExternalTextRuntime {
 
         let landed: Commit | boolean | null = null;
         try {
-          landed = this.editor.tx(
-            (tx) => {
-              for (let i = normalized.changes.length - 1; i >= 0; i -= 1) {
-                const patch = normalized.changes[i];
-                if (patch.to > patch.from) {
-                  tx.deleteText(
-                    binding.textPath,
-                    patch.from,
-                    patch.to - patch.from,
-                    this.normRoot
-                  );
-                }
-                if (patch.insert.length > 0) {
-                  tx.insertText(
-                    binding.textPath,
-                    patch.from,
-                    patch.insert,
-                    this.normRoot
-                  );
-                }
-              }
-              tx.setSelection({
-                anchor: {
-                  offset: input.selection.anchor,
-                  path: binding.textPath,
-                },
-                focus: {
-                  offset: input.selection.focus,
-                  path: binding.textPath,
-                },
-                kind: 'text',
-                ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-              });
-            },
+          landed = this.applyChanges(
+            binding.textPath,
+            normalized.changes,
+            input.selection,
             {
               merge: isolateHistory ? false : undefined,
               origin: `external-text:${input.intent}`,
@@ -3711,11 +2739,9 @@ export class ExternalTextRuntime {
           this.stale(entry);
           return;
         }
-        const rawEdge = findAdjacentEdgePoint(
-          this.editor,
+        const rawEdge = this.adjacentEdge(
           binding.path,
-          direction,
-          this.normRoot
+          direction === 'forward'
         );
         if (!rawEdge) return;
         const edge =
@@ -3723,19 +2749,7 @@ export class ExternalTextRuntime {
             ? this.resolveAdjacentPointAtX(rawEdge, direction, x)
             : rawEdge;
 
-        const prevSel = this.editor.read.selection();
-        const sameRootPrev =
-          prevSel?.kind === 'text' &&
-          getSelectionRoot(prevSel) === this.normRoot
-            ? prevSel
-            : null;
-        const anchorPt = extend && sameRootPrev ? sameRootPrev.anchor : edge;
-        const nextSel = {
-          anchor: anchorPt,
-          focus: edge,
-          kind: 'text' as const,
-          ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-        };
+        const anchor = (extend && this.readSelection()?.anchor) || edge;
 
         this.endComposition(entry, true);
         this.rootFocusHold = null;
@@ -3745,18 +2759,15 @@ export class ExternalTextRuntime {
           this.rootElement.focus({ preventScroll: true });
         }
 
-        this.editor.tx(
-          (tx) => {
-            tx.setSelection(nextSel);
-          },
-          { origin: 'external-text:navigateOut', save: false }
+        this.select(
+          anchor,
+          edge,
+          'external-text:navigateOut',
+          extend ? 'anchor' : undefined
         );
-
-        if (extend) {
-          this.setHeldHiddenSelection(nextSel, 'anchor');
-        } else {
+        if (!extend) {
           this.assignHeldHiddenSelection(null);
-          this.writeCollapsedDOMPoint(edge);
+          this.writeDOMSelection(edge);
         }
       },
 
@@ -3768,16 +2779,10 @@ export class ExternalTextRuntime {
           return;
         }
         this.assignHeldHiddenSelection(null);
-        this.editor.tx(
-          (tx) => {
-            tx.setSelection({
-              anchor: { offset: selection.anchor, path: binding.textPath },
-              focus: { offset: selection.focus, path: binding.textPath },
-              kind: 'text',
-              ...(this.normRoot !== undefined ? { root: this.normRoot } : {}),
-            });
-          },
-          { origin: 'external-text:select', save: false }
+        this.select(
+          { offset: selection.anchor, path: binding.textPath },
+          { offset: selection.focus, path: binding.textPath },
+          'external-text:select'
         );
       },
 
@@ -3817,57 +2822,45 @@ function EditableExternalTextHost<TConfig>({
   readonly adapter: ExternalTextAdapter<TConfig>;
   readonly ariaLabel: string;
   readonly config: TConfig;
-  readonly contentDOM: HTMLElement | null;
+  readonly contentDOM: HTMLElement;
   readonly elementKey: NodeKey;
   readonly elementPath: Path;
   readonly remountVersion: number;
   readonly runtime: ExternalTextRuntime;
 }): React.ReactElement {
   const hostRef = useRef<HTMLSpanElement | null>(null);
-  const registrationRef = useRef<{
-    destroy: (expectFocusHandOff?: boolean) => void;
-    update: (nextConfig: TConfig, nextAriaLabel?: string) => void;
-  } | null>(null);
+  const registrationRef = useRef<ExternalTextRegistration<TConfig> | null>(
+    null
+  );
   const latestPropsRef = useRef({ ariaLabel, config });
 
+  // Only the adapter may project this content while it owns the host.
   useLayoutEffect(() => {
-    latestPropsRef.current = { ariaLabel, config };
-  }, [ariaLabel, config]);
-
-  // Detach canonical contentDOM while the external host owns projection so there is zero duplicate canonical DOM
-  useLayoutEffect(() => {
-    if (!contentDOM) return undefined;
-    const prevParent = contentDOM.parentNode;
     const prevNextSibling = contentDOM.nextSibling;
     const restoreParent =
-      prevParent ??
+      contentDOM.parentNode ??
       (contentDOM as { readonly __edLogicalParent?: HTMLElement | null })
         .__edLogicalParent ??
       null;
     if (restoreParent instanceof HTMLElement) {
       linkExternalWidgetContentDOM(contentDOM, restoreParent);
     }
-    if (contentDOM.parentNode) {
-      contentDOM.remove();
-    }
+    contentDOM.remove();
     return () => {
-      if (
-        restoreParent &&
-        restoreParent.isConnected &&
-        !contentDOM.parentNode
-      ) {
-        if (
-          prevNextSibling?.parentNode === restoreParent &&
-          'before' in prevNextSibling
-        ) {
-          prevNextSibling.before(contentDOM);
-        } else {
-          restoreParent.appendChild(contentDOM);
-        }
-        runtime.flush();
+      if (!restoreParent?.isConnected || contentDOM.parentNode) return;
+      if (prevNextSibling?.parentNode === restoreParent) {
+        prevNextSibling.before(contentDOM);
+      } else {
+        restoreParent.append(contentDOM);
       }
+      runtime.flush();
     };
   }, [contentDOM, runtime]);
+
+  useLayoutEffect(() => {
+    latestPropsRef.current = { ariaLabel, config };
+    registrationRef.current?.update(config, ariaLabel);
+  }, [ariaLabel, config]);
 
   useLayoutEffect(() => {
     const hostEl = hostRef.current;
@@ -3876,27 +2869,18 @@ function EditableExternalTextHost<TConfig>({
     }
     const mounted = runtime.register({
       adapter,
-      ariaLabel: latestPropsRef.current.ariaLabel,
-      config: latestPropsRef.current.config,
+      ...latestPropsRef.current,
       elementKey,
       host: hostEl,
     });
     registrationRef.current = mounted;
     return () => {
       const hadFocus = holdsFocusIn(hostEl) || runtime.isFocusedHost(hostEl);
-      if (registrationRef.current === mounted) {
-        registrationRef.current = null;
-      }
-      mounted.destroy(hadFocus);
-      if (hadFocus) {
-        runtime.handOffFocusAfterUnmount(hostEl);
-      }
+      registrationRef.current = null;
+      mounted.destroy();
+      if (hadFocus) runtime.handOffFocusAfterUnmount(hostEl);
     };
   }, [adapter, elementKey, remountVersion, runtime]);
-
-  useLayoutEffect(() => {
-    registrationRef.current?.update(config, ariaLabel);
-  }, [ariaLabel, config]);
 
   return (
     <span
@@ -3946,7 +2930,7 @@ export function EditableExternalText<TConfig = undefined>({
   const runtime = useContext(ExternalTextRuntimeContext);
   const normRoot = normalizeRoot(root);
 
-  const [tick, bumpTick] = useState(0);
+  const [, bumpTick] = useState(0);
   useLayoutEffect(() => {
     const bump = () => bumpTick((t) => t + 1);
     const unsubCommit = editor.subscribeCommit((commit) => {
@@ -3966,14 +2950,11 @@ export function EditableExternalText<TConfig = undefined>({
   const liveNode = editor.read.node(livePath, normRoot);
   const liveElement = liveNode && isElementNode(liveNode) ? liveNode : element;
 
-  const eligible =
-    tick >= 0 &&
-    Boolean(
-      runtime &&
-      isElementEligibleForExternalText(editor, liveElement, livePath, normRoot)
-    );
-
-  if (eligible && runtime && contentDOM !== null) {
+  if (
+    runtime &&
+    contentDOM !== null &&
+    isElementEligibleForExternalText(editor, liveElement, livePath, normRoot)
+  ) {
     return createElement(EditableExternalTextHost<TConfig>, {
       adapter,
       ariaLabel,

@@ -12,7 +12,7 @@ import {
   NodeApi,
   type Value,
 } from 'platejs';
-import { isHotkey } from 'platejs/dom';
+import { type DOMSpec, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
   type PageLayoutSnapshot,
@@ -29,14 +29,12 @@ import {
   EditorContent,
   EditorRoot,
   type RenderElementProps,
-  type RenderLeafProps,
   useCreateEditor,
   useEditor,
   useEditorSelector,
   useSetStateField,
 } from 'platejs/react';
 import {
-  type CSSProperties,
   type KeyboardEvent,
   type RefObject,
   useCallback,
@@ -58,7 +56,6 @@ import { cn } from '@/utils/cn';
 import { BoundedNumberInput } from './bounded-number-input';
 import type {
   CustomElementType,
-  CustomText,
   CustomTextKey,
   ImageElement,
 } from './custom-types.d';
@@ -204,17 +201,19 @@ const isPaginationTextBlock = (
   NodeApi.isElement(node) &&
   isPaginationBlockFormat(node.type as CustomElementType);
 
-const getPaginationLeafStyle = (marks: Partial<CustomText>): CSSProperties => ({
-  backgroundColor: marks.code ? 'rgba(15, 23, 42, 0.08)' : undefined,
-  fontFamily: marks.code ? PAGE_CODE_FONT : undefined,
-  fontStyle: marks.italic ? 'italic' : undefined,
-  fontWeight: marks.bold ? 700 : undefined,
-  textDecorationLine: [
-    marks.underline ? 'underline' : null,
-    marks.strikethrough ? 'line-through' : null,
-  ]
-    .filter(Boolean)
-    .join(' '),
+const paginationLeaf: DOMSpec['leaf'] = (marks) => ({
+  style: {
+    backgroundColor: marks.code ? 'rgba(15, 23, 42, 0.08)' : undefined,
+    fontFamily: marks.code ? PAGE_CODE_FONT : undefined,
+    fontStyle: marks.italic ? 'italic' : undefined,
+    fontWeight: marks.bold ? 700 : undefined,
+    textDecoration: [
+      marks.underline ? 'underline' : null,
+      marks.strikethrough ? 'line-through' : null,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  },
 });
 
 const handlePaginationKeyDown = (
@@ -479,24 +478,14 @@ const createInitialValue = ({
   ).flat(),
 ];
 
-const isImageElement = (element: Descendant): element is ImageElement =>
-  NodeApi.isElement(element) &&
-  element.type === 'image' &&
-  typeof element.url === 'string';
-
 const PaginationTableRow = ({
   attributes,
   children,
   element,
-  outline,
   rowHeight,
 }: {
-  attributes: RenderElementProps['attributes'];
-  children: RenderElementProps['children'];
-  element: RenderElementProps['element'];
-  outline: string | undefined;
   rowHeight: number;
-}) => {
+} & RenderElementProps) => {
   const editor = useEditor();
   const path = editor.read((state) => state.nodes.path(element));
   const pageBreakHeight = useTableRowPageBreak(element);
@@ -522,7 +511,8 @@ const PaginationTableRow = ({
         data-editor-page-break-start={pageBreakHeight > 0 ? 'true' : undefined}
         data-pagination-row-index={path ? String(path.at(-1)) : undefined}
         data-testid="pagination-rich-table-row"
-        style={{ height: rowHeight, outline }}
+        className="editor-pagination-block"
+        style={{ height: rowHeight }}
       >
         {children}
       </tr>
@@ -530,25 +520,8 @@ const PaginationTableRow = ({
   );
 };
 
-const getPaginationElementDomSpec = (
-  element: Descendant,
-  debugFrames: boolean
-) => {
-  if (!NodeApi.isElement(element)) return null;
+const paginationElement: DOMSpec['element'] = (element) => {
   const elementType = element.type as CustomElementType;
-  if (
-    elementType === 'table' ||
-    elementType === 'table-row' ||
-    elementType === 'table-cell' ||
-    elementType === 'thematic-break' ||
-    elementType === 'block-quote' ||
-    isImageElement(element)
-  ) {
-    return null;
-  }
-  const outline = debugFrames
-    ? '1px dotted rgba(239, 68, 68, 0.55)'
-    : undefined;
   if (isPaginationBlockFormat(elementType)) {
     const textStyle = paginationTextBlockStyles[elementType];
 
@@ -558,219 +531,129 @@ const getPaginationElementDomSpec = (
         fontWeight: textStyle.fontWeight,
         lineHeight: `${textStyle.lineHeight}px`,
         margin: `0 0 ${textStyle.marginBottom}px`,
-        ...(outline ? { outline } : {}),
       },
+      className: 'editor-pagination-block',
       tag: paginationTextBlockTags[elementType],
     };
   }
   if (elementType === 'code-block') {
     return {
       attrs: { 'data-testid': 'pagination-rich-code-block' },
+      className: 'editor-pagination-block',
       style: {
         background: 'rgba(15, 23, 42, 0.04)',
         margin: '0 0 12px',
         padding: '8px 12px',
-        ...(outline ? { outline } : {}),
       },
       tag: 'div',
     };
   }
 
   return {
-    style: {
-      margin: '0 0 12px',
-      ...(outline ? { outline } : {}),
-    },
+    className: 'editor-pagination-block',
+    style: { margin: '0 0 12px' },
     tag: 'div',
   };
 };
 
-const createPaginationRenderElement = (
-  debugFrames: boolean,
+const createPaginationComponents = (
   mediaHeight: number,
   tableRowHeight: number
-) => {
-  const render = (props: RenderElementProps) => (
-    <PaginationElement
-      {...props}
-      debugFrames={debugFrames}
-      mediaHeight={mediaHeight}
-      tableRowHeight={tableRowHeight}
-    />
-  );
-  render.domSpec = ({ element }: { element: Descendant }) =>
-    getPaginationElementDomSpec(element, debugFrames);
-  return render;
-};
-
-const PaginationElement = ({
-  debugFrames,
-  mediaHeight,
-  tableRowHeight,
-  ...props
-}: RenderElementProps & {
-  debugFrames: boolean;
-  mediaHeight: number;
-  tableRowHeight: number;
-}) => {
-  const { attributes, children, element } = props;
-  const elementType = element.type as CustomElementType;
-  const outline = debugFrames
-    ? '1px dotted rgba(239, 68, 68, 0.55)'
-    : undefined;
-
-  if (elementType === 'table-row') {
-    return (
-      <PaginationTableRow
-        attributes={attributes}
-        element={element}
-        outline={outline}
-        rowHeight={tableRowHeight}
-      >
-        {children}
-      </PaginationTableRow>
-    );
-  }
-  if (elementType === 'table-cell') {
-    return (
-      <td
-        {...attributes}
-        data-testid="pagination-rich-table-cell"
-        style={{
-          border: '1px solid #cbd5e1',
-          fontSize: 13,
-          lineHeight: '18px',
-          padding: '5px 8px',
-          verticalAlign: 'middle',
-        }}
-      >
-        {children}
-      </td>
-    );
-  }
-  if (elementType === 'table') {
-    return (
-      <table
-        {...attributes}
-        data-testid="pagination-rich-table"
-        style={{
-          borderCollapse: 'collapse',
-          marginBottom: 16,
-          outline,
-          tableLayout: 'fixed',
-          width: '100%',
-        }}
-      >
-        <tbody>{children}</tbody>
-      </table>
-    );
-  }
-  if (isImageElement(element)) {
-    return (
-      <div
-        {...attributes}
-        data-testid="pagination-rich-image"
-        style={{
-          height: mediaHeight,
-          marginBottom: 16,
-          outline,
-          overflow: 'hidden',
-        }}
-      >
-        {/* oxlint-disable-next-line nextjs/no-img-element -- The document node owns exact pagination dimensions. */}
-        <img
-          alt=""
-          src={element.url}
-          style={{
-            display: 'block',
-            height: '100%',
-            objectFit: 'cover',
-            width: '100%',
-          }}
-        />
-        {children}
-      </div>
-    );
-  }
-  if (elementType === 'thematic-break') {
-    return (
-      <div
-        {...attributes}
-        data-testid="pagination-rich-thematic-break"
-        style={{ marginBottom: 16, outline }}
-      >
-        <hr
-          style={{
-            border: 0,
-            borderTop: '2px solid #cbd5e1',
-            margin: '11px 0 0',
-          }}
-        />
-        {children}
-      </div>
-    );
-  }
-  if (isPaginationBlockFormat(elementType)) {
-    const TextBlock = paginationTextBlockTags[elementType];
-    const textStyle = paginationTextBlockStyles[elementType];
-
-    return (
-      <TextBlock
-        {...attributes}
-        style={{
-          fontSize: textStyle.fontSize,
-          fontWeight: textStyle.fontWeight,
-          lineHeight: `${textStyle.lineHeight}px`,
-          margin: `0 0 ${textStyle.marginBottom}px`,
-          outline,
-        }}
-      >
-        {children}
-      </TextBlock>
-    );
-  }
-
-  return (
-    <div
+) => ({
+  'table-row': (props: RenderElementProps) => (
+    <PaginationTableRow {...props} rowHeight={tableRowHeight} />
+  ),
+  'table-cell': ({ attributes, children }: RenderElementProps) => (
+    <td
       {...attributes}
-      data-testid={
-        elementType === 'code-block' ? 'pagination-rich-code-block' : undefined
-      }
+      data-testid="pagination-rich-table-cell"
       style={{
-        background:
-          elementType === 'code-block'
-            ? 'rgba(15, 23, 42, 0.04)'
-            : elementType === 'block-quote'
-              ? 'rgba(37, 99, 235, 0.04)'
-              : undefined,
-        borderLeft:
-          elementType === 'block-quote'
-            ? '3px solid rgba(37, 99, 235, 0.35)'
-            : undefined,
-        margin: '0 0 12px',
-        outline,
-        padding: elementType === 'code-block' ? '8px 12px' : undefined,
-        paddingLeft: elementType === 'block-quote' ? 12 : undefined,
+        border: '1px solid #cbd5e1',
+        fontSize: 13,
+        lineHeight: '18px',
+        padding: '5px 8px',
+        verticalAlign: 'middle',
       }}
     >
-      {elementType === 'block-quote' ? (
-        <div style={{ position: 'relative' }}>{children}</div>
-      ) : (
-        children
-      )}
+      {children}
+    </td>
+  ),
+  table: ({ attributes, children }: RenderElementProps) => (
+    <table
+      {...attributes}
+      className="editor-pagination-block"
+      data-testid="pagination-rich-table"
+      style={{
+        borderCollapse: 'collapse',
+        marginBottom: 16,
+        tableLayout: 'fixed',
+        width: '100%',
+      }}
+    >
+      <tbody>{children}</tbody>
+    </table>
+  ),
+  image: ({
+    attributes,
+    children,
+    element,
+  }: RenderElementProps<ImageElement>) => (
+    <div
+      {...attributes}
+      className="editor-pagination-block"
+      data-testid="pagination-rich-image"
+      style={{
+        height: mediaHeight,
+        marginBottom: 16,
+        overflow: 'hidden',
+      }}
+    >
+      {/* oxlint-disable-next-line nextjs/no-img-element -- The document node owns exact pagination dimensions. */}
+      <img
+        alt=""
+        src={element.url}
+        style={{
+          display: 'block',
+          height: '100%',
+          objectFit: 'cover',
+          width: '100%',
+        }}
+      />
+      {children}
     </div>
-  );
-};
-
-const renderPaginationLeaf = ({
-  attributes,
-  children,
-  leaf,
-}: RenderLeafProps) => (
-  <span {...attributes} style={getPaginationLeafStyle(leaf)}>
-    {children}
-  </span>
-);
+  ),
+  'thematic-break': ({ attributes, children }: RenderElementProps) => (
+    <div
+      {...attributes}
+      className="editor-pagination-block"
+      data-testid="pagination-rich-thematic-break"
+      style={{ marginBottom: 16 }}
+    >
+      <hr
+        style={{
+          border: 0,
+          borderTop: '2px solid #cbd5e1',
+          margin: '11px 0 0',
+        }}
+      />
+      {children}
+    </div>
+  ),
+  'block-quote': ({ attributes, children }: RenderElementProps) => (
+    <div
+      {...attributes}
+      className="editor-pagination-block"
+      style={{
+        background: 'rgba(37, 99, 235, 0.04)',
+        borderLeft: '3px solid rgba(37, 99, 235, 0.35)',
+        margin: '0 0 12px',
+        paddingLeft: 12,
+      }}
+    >
+      <div style={{ position: 'relative' }}>{children}</div>
+    </div>
+  ),
+});
 
 type ElementSize = { height: number; width: number };
 
@@ -887,14 +770,10 @@ const PaginationSurfaceView = ({
     });
   }, [controls.stressPages, editor]);
 
-  const renderElement = useMemo(
+  const components = useMemo(
     () =>
-      createPaginationRenderElement(
-        controls.debugFrames,
-        controls.mediaHeight,
-        controls.tableRowHeight
-      ),
-    [controls.debugFrames, controls.mediaHeight, controls.tableRowHeight]
+      createPaginationComponents(controls.mediaHeight, controls.tableRowHeight),
+    [controls.mediaHeight, controls.tableRowHeight]
   );
 
   usePaginationLayoutProbe(layout);
@@ -990,15 +869,20 @@ const PaginationSurfaceView = ({
                 )}
               >
                 <EditorContent
-                  className="editor-pagination-editor"
+                  className={cn(
+                    'editor-pagination-editor',
+                    controls.debugFrames && 'editor-pagination-debug'
+                  )}
+                  domSpec={{
+                    element: (element, path) =>
+                      Object.hasOwn(components, element.type)
+                        ? null
+                        : paginationElement(element, path),
+                    leaf: paginationLeaf,
+                  }}
                   onKeyDown={onKeyDown}
                   ref={editableRef}
-                  stages={[
-                    registryWidgetAdapter({
-                      renderElement,
-                      renderLeaf: renderPaginationLeaf,
-                    }),
-                  ]}
+                  stages={[registryWidgetAdapter({ components })]}
                   spellCheck
                 />
               </PaginationSurface>

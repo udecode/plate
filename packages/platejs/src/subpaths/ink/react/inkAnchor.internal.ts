@@ -1,3 +1,6 @@
+import { DOMHostPort } from '../../../core';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import { VIEW_LOCAL_PORTS } from '../../../core/view-local-ports';
 import {
   BaseInkPlugin,
   type InkBox,
@@ -392,6 +395,14 @@ const measureInkAnchorInternal = (
   options?: InkAnchorMeasureOptions
 ): MeasuredInkAnchorInternal | null => {
   const host = resolveInkHost(editor);
+  // A retired scope can still see the model's DOM port from a sibling editor.
+  if (
+    !host.layer &&
+    EDITOR_INTERNALS.get(editor)?.parentEditor &&
+    !VIEW_LOCAL_PORTS.get(editor)?.has(DOMHostPort)
+  ) {
+    return null;
+  }
   const view = host.view ?? editor;
   const { schema } = view.read;
 

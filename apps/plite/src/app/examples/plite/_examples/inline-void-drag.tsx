@@ -12,11 +12,13 @@ import {
   registryWidgetAdapter,
   EditorContent,
   EditorRoot,
-  type RenderElementProps,
+  type RenderVoidProps,
   useCreateEditor,
   useEditorFocused,
   useElementSelected,
 } from 'platejs/react';
+
+import { paragraphDOM } from './rich-text-dom';
 
 const ChipSchema = defineEditorSchema('inlineVoidDragSchema', {
   elements: {
@@ -35,13 +37,11 @@ const ChipSchema = defineEditorSchema('inlineVoidDragSchema', {
   unknown: 'reject',
 });
 
-type ChipValueElement = SchemaElementFor<typeof ChipSchema>;
+type ChipElement = SchemaElementFor<typeof ChipSchema, 'chip'> & {
+  label: string;
+};
 
-const Chip = ({
-  attributes,
-  children,
-  element,
-}: RenderElementProps<Extract<ChipValueElement, { type: 'chip' }>>) => {
+const Chip = ({ attributes, element }: RenderVoidProps<ChipElement>) => {
   const focused = useEditorFocused();
   const selected = useElementSelected();
   const isSelected = selected && focused;
@@ -56,17 +56,9 @@ const Chip = ({
       draggable
     >
       {element.label}
-      {children}
     </span>
   );
 };
-
-const renderElement = (props: RenderElementProps<ChipValueElement>) =>
-  props.element.type === 'chip' ? (
-    <Chip {...props} element={props.element} />
-  ) : (
-    <p {...props.attributes}>{props.children}</p>
-  );
 
 const InlineVoidDragExample = () => {
   const editor = useCreateEditor({
@@ -92,7 +84,8 @@ const InlineVoidDragExample = () => {
       <EditorContent
         aria-label="Inline void drag editor"
         className="rounded border p-3 outline-none"
-        stages={[registryWidgetAdapter({ renderElement })]}
+        domSpec={paragraphDOM}
+        stages={[registryWidgetAdapter({ components: { chip: Chip } })]}
       />
     </EditorRoot>
   );

@@ -20,7 +20,6 @@ import {
   isInlineTypeName,
   moveCaret,
 } from '../../dom/input-helpers';
-import { isCaptionElementVisible } from '../../dom/input/arrows';
 import { inputFeatures } from '../../dom/input/features';
 import type {
   InputHandlers,
@@ -30,10 +29,46 @@ import type {
 import { isObjectBlock } from '../../dom/input/object-selection';
 import type { InputPointerDragContext } from '../../dom/input/pointer-types';
 import { isElOrWidgetDom } from '../../dom/input/points';
+import { caretPointFromCoords } from '../../dom/pointer';
 import { getContentContainer, toDOMPoint } from '../../dom/reconciler';
 import { clearDOMSelection } from '../../dom/selection-writes';
 import type { EditorDomElement } from '../../dom/types';
 import { getEditorViewAuthored } from '../../view/editor-view';
+
+function isCaptionElementVisible(
+  doc: Document,
+  editable: EditorDomElement,
+  captionEl: EditorDomElement | null,
+  stopAt: EditorDomElement | null
+): boolean {
+  if (!captionEl || !captionEl.isConnected) return false;
+  const win = doc.defaultView;
+  for (
+    let cur: EditorDomElement | null = captionEl;
+    cur && cur !== stopAt && cur !== editable;
+    cur = cur.parentElement
+  ) {
+    if (cur.hidden || cur.hasAttribute('hidden')) return false;
+    const cs = win?.getComputedStyle?.(cur);
+    if (
+      cs &&
+      (cs.display === 'none' ||
+        cs.visibility === 'hidden' ||
+        cs.contentVisibility === 'hidden')
+    ) {
+      return false;
+    }
+  }
+  const cs = win?.getComputedStyle?.(captionEl);
+  if (cs && cs.position !== 'fixed') {
+    const rect = captionEl.getBoundingClientRect?.();
+    if (rect && !rect.width && !rect.height) {
+      const hostRect = (stopAt ?? editable).getBoundingClientRect?.();
+      if (hostRect && (hostRect.width > 0 || hostRect.height > 0)) return false;
+    }
+  }
+  return true;
+}
 
 function findActiveDragScrollContainer(
   doc: Document,
@@ -712,13 +747,6 @@ export const resolveCaretPointFromCoordsRich: InputHandlers['resolveCaretPointFr
       root,
       slotView,
     } = ctx;
-    const docAny = doc as unknown as {
-      caretPositionFromPoint?: (
-        cx: number,
-        cy: number
-      ) => { readonly offset: number; readonly offsetNode: Node } | null;
-      caretRangeFromPoint?: (cx: number, cy: number) => Range | null;
-    };
     const blockCount = editor.read.blockCount(root);
     let blockAtYIdx = -1;
     let blockAtYEl: EditorDomElement | null = null;
@@ -774,21 +802,9 @@ export const resolveCaretPointFromCoordsRich: InputHandlers['resolveCaretPointFr
         }
       }
     }
-    let domNode: Node | null = null;
-    let domOff = 0;
-    if (typeof docAny.caretRangeFromPoint === 'function') {
-      const r = docAny.caretRangeFromPoint(x, y);
-      if (r) {
-        domNode = r.startContainer;
-        domOff = r.startOffset;
-      }
-    } else if (typeof docAny.caretPositionFromPoint === 'function') {
-      const p = docAny.caretPositionFromPoint(x, y);
-      if (p) {
-        domNode = p.offsetNode;
-        domOff = p.offset;
-      }
-    }
+    const hit = caretPointFromCoords(doc, x, y, editable);
+    const domNode = hit?.node ?? null;
+    const domOff = hit?.offset ?? 0;
     if (domNode && inEditable(domNode)) {
       const resolved = fromDOMPoint(
         editable,

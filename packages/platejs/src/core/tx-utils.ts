@@ -10,6 +10,7 @@ import {
 import { isObj, isNumber, isString } from './plugin-utils';
 import { countWork } from './ports';
 import type { CompiledSchema } from './schema';
+import { findElement } from './schema-content';
 import { normalizeMappedRoot as normalizeSelectionRoot } from './step-mapping';
 import type { RecordCollectionRef, RootVisitor } from './tx-types';
 import {
@@ -94,15 +95,14 @@ export function normalizeSelectionInput(
   ) {
     const normRoot = normalizeSelectionRoot(cloned.root);
     const rootProp = normRoot ? { root: normRoot } : {};
-    const anchorPt: Point = {
+    const anchor: Point = {
       offset: cloned.offset,
       path: cloned.path as Path,
       ...rootProp,
     };
-    const focusPt: Point = { ...anchorPt, path: anchorPt.path.slice() };
     return {
-      anchor: anchorPt,
-      focus: focusPt,
+      anchor,
+      focus: { ...anchor, path: anchor.path.slice() },
       kind: 'text',
       ...rootProp,
     };
@@ -117,16 +117,16 @@ export function normalizeSelectionInput(
     cloned.kind = 'text';
   }
   if (cloned.kind === 'text') {
-    const anchorRec = cloned.anchor as Record<string, unknown> | undefined;
-    const focusRec = cloned.focus as Record<string, unknown> | undefined;
+    const a = cloned.anchor as Record<string, unknown> | undefined;
+    const f = cloned.focus as Record<string, unknown> | undefined;
     const normRoot =
       normalizeSelectionRoot(cloned.root) ??
-      normalizeSelectionRoot(anchorRec?.root) ??
-      normalizeSelectionRoot(focusRec?.root);
-    for (const point of [cloned, anchorRec, focusRec]) {
-      if (!point) continue;
-      if (normRoot) point.root = normRoot;
-      else delete point.root;
+      normalizeSelectionRoot(a?.root) ??
+      normalizeSelectionRoot(f?.root);
+    for (const pt of [cloned, a, f]) {
+      if (!pt) continue;
+      if (normRoot) pt.root = normRoot;
+      else delete pt.root;
     }
   } else if (cloned.root === 'main' || cloned.root === '') {
     delete cloned.root;
@@ -326,28 +326,19 @@ export function isUnknownPreserveSchema(schema: CompiledSchema): boolean {
   );
 }
 
-export function findLockedUnknownChildRootNode(
+export const findLockedUnknownChildRootNode = (
   nodes: readonly Descendant[],
   schema: CompiledSchema
-): ElementNode | null {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    const cr = (node as { readonly childRoots?: unknown }).childRoots;
-    const hasChildRoots =
-      typeof cr === 'object' &&
-      cr !== null &&
+): ElementNode | null =>
+  findElement(nodes, (node) => {
+    const cr = node.childRoots;
+    return isObj(cr) &&
       !Array.isArray(cr) &&
-      Object.keys(cr).length > 0;
-    if (hasChildRoots && schema.element(node.type) === undefined) {
-      return node;
-    }
-    if (node.children.length > 0) {
-      const nested = findLockedUnknownChildRootNode(node.children, schema);
-      if (nested) return nested;
-    }
-  }
-  return null;
-}
+      Object.keys(cr).length &&
+      !schema.element(node.type)
+      ? node
+      : null;
+  });
 
 export function diffRecordMaps<V>(
   prev: Readonly<Record<string, V>> | undefined,

@@ -410,15 +410,30 @@ const replaceWrapNode = (
   return true;
 };
 
-export const nodesAbove = (
-  tx: Transaction,
-  opts?: {
-    readonly at?: any;
-    readonly match?: (node: Descendant, path: Path) => boolean;
-    readonly root?: string;
-    readonly type?: unknown;
-  }
-) => {
+type NodesMatchOpts = {
+  readonly at?: any;
+  readonly match?: (node: Descendant, path: Path) => boolean;
+  readonly root?: string;
+  readonly type?: unknown;
+};
+
+type NodesBlockOpts = {
+  readonly at?: any;
+  readonly match?: (node: ElementNode, path: Path) => boolean;
+  readonly type?: unknown;
+  readonly mode?: 'all' | 'highest' | 'lowest';
+  readonly root?: string;
+};
+
+type NodesSetOpts = {
+  readonly at?: any;
+  readonly match?: (node: Descendant, path: Path) => boolean;
+  readonly root?: string;
+  readonly split?: boolean;
+  readonly type?: string;
+};
+
+export const nodesAbove = (tx: Transaction, opts?: NodesMatchOpts) => {
   const draft = getTxDraft(tx);
   const match = opts?.match;
   const targetTypes = extractFilterNodeTypes(opts?.type);
@@ -444,27 +459,10 @@ export const nodesAbove = (
   );
 };
 
-export const nodesBlock = (
-  tx: Transaction,
-  opts?: {
-    readonly at?: any;
-    readonly match?: (node: ElementNode, path: Path) => boolean;
-    readonly type?: unknown;
-    readonly mode?: 'all' | 'highest' | 'lowest';
-    readonly root?: string;
-  }
-) => nodesBlocks(tx, { mode: opts?.mode ?? 'lowest', ...opts })[0];
+export const nodesBlock = (tx: Transaction, opts?: NodesBlockOpts) =>
+  nodesBlocks(tx, { mode: opts?.mode ?? 'lowest', ...opts })[0];
 
-export const nodesBlocks = (
-  tx: Transaction,
-  opts?: {
-    readonly at?: any;
-    readonly match?: (node: ElementNode, path: Path) => boolean;
-    readonly type?: unknown;
-    readonly mode?: 'all' | 'highest' | 'lowest';
-    readonly root?: string;
-  }
-) => {
+export const nodesBlocks = (tx: Transaction, opts?: NodesBlockOpts) => {
   const draft = getTxDraft(tx);
   return collectBlocks({
     at: opts?.at === undefined ? draft.curSel : opts.at,
@@ -499,12 +497,7 @@ export const nodesById = (tx: Transaction, id: string, root?: string) => {
 
 export const nodesEntries = function* nodesEntries(
   tx: Transaction,
-  opts?: {
-    readonly at?: any;
-    readonly match?: (node: Descendant, path: Path) => boolean;
-    readonly root?: string;
-    readonly type?: unknown;
-  }
+  opts?: NodesMatchOpts
 ) {
   const draft = getTxDraft(tx);
   const match = opts?.match;
@@ -954,13 +947,7 @@ export const nodesReplaceChildren = (
 export const nodesSet = (
   tx: Transaction,
   props: Readonly<Record<string, unknown>>,
-  opts?: {
-    readonly at?: any;
-    readonly match?: (node: Descendant, path: Path) => boolean;
-    readonly root?: string;
-    readonly split?: boolean;
-    readonly type?: string;
-  }
+  opts?: NodesSetOpts
 ) => {
   const draft = getTxDraft(tx);
   const normRoot = normalizeRoot(opts?.root);
@@ -1203,13 +1190,7 @@ export const nodesToArray = (tx: Transaction, opts?: TxNodeQueryOptions) =>
 export const nodesUnset = (
   tx: Transaction,
   keys: string | readonly string[],
-  opts?: {
-    readonly at?: any;
-    readonly match?: (node: Descendant, path: Path) => boolean;
-    readonly root?: string;
-    readonly split?: boolean;
-    readonly type?: string;
-  }
+  opts?: NodesSetOpts
 ) => {
   const draft = getTxDraft(tx);
   const patch: Record<string, unknown> = {};

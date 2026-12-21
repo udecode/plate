@@ -4,10 +4,16 @@ import {
   computeSchemaPropertyId,
 } from '../compiler';
 import {
+  compileSchema as _compileCoreSchema,
+  type CompiledSchema,
   definePlugin as _defineCorePlugin,
   type EditorJsonValue,
+  type NodeSchema,
+  type SchemaIdentityConfig,
 } from '../core';
+import { asObject, isObj } from '../core/plugin-utils';
 import { rememberTargets } from '../core/schema-targets';
+import { setRootStorageContract } from '../core/set-root-storage';
 import type {
   EditorSchemaHandle,
   PropertyJsonDescriptor,
@@ -15,13 +21,7 @@ import type {
 } from './editor-types';
 import { resolveTargetTypeName } from './plugin-points';
 
-/** Defines a named editor schema plugin from element and text property declarations. */
-export function defineEditorSchema<
-  const TDefinition extends Record<string, unknown> = Record<string, unknown>,
->(
-  name: string,
-  definition: TDefinition
-): EditorSchemaHandle<
+type DefinedSchema<TDefinition> = EditorSchemaHandle<
   TDefinition extends {
     readonly elements?: infer E extends Record<string, unknown>;
   }
@@ -32,25 +32,30 @@ export function defineEditorSchema<
   }
     ? P
     : Record<string, unknown>
-> {
-  const handle = _defineCorePlugin({
-    key: name,
-    schema: definition,
-  });
+>;
+
+/** Compiles node schema definitions with set-root storage contracts into a validated runtime schema. */
+export function compileSchema(
+  defs: readonly NodeSchema[],
+  schemaConfig?: SchemaIdentityConfig,
+  aliases?: ReadonlyMap<string, string>
+): CompiledSchema {
+  return _compileCoreSchema(
+    defs,
+    schemaConfig,
+    aliases,
+    setRootStorageContract
+  );
+}
+
+/** Defines a named editor schema plugin from element and text property declarations. */
+export function defineEditorSchema<
+  const TDefinition extends Record<string, unknown> = Record<string, unknown>,
+>(name: string, definition: TDefinition): DefinedSchema<TDefinition> {
+  const handle = _defineCorePlugin({ key: name, schema: definition });
   return Object.assign({}, handle, {
     schema: definition,
-  }) as unknown as EditorSchemaHandle<
-    TDefinition extends {
-      readonly elements?: infer E extends Record<string, unknown>;
-    }
-      ? E
-      : Record<string, unknown>,
-    TDefinition extends {
-      readonly textProperties?: infer P extends Record<string, unknown>;
-    }
-      ? P
-      : Record<string, unknown>
-  >;
+  }) as unknown as DefinedSchema<TDefinition>;
 }
 
 /** Validation, default, and generation options for a schema property field. */
@@ -83,28 +88,18 @@ const buildPropertyMeta = (
   };
 };
 
-function propertyJson<T>(opts: {
+type JsonOptions<T> = Omit<PropertyFieldOptions, 'default' | 'generate'> & {
   readonly default?: T;
   readonly generate?: () => T;
-  readonly omitDefault?: boolean;
-  readonly required?: boolean;
-  readonly validate: (value: unknown) => value is T;
-  readonly validationVersion?: number;
-  readonly [key: string]: unknown;
-}): PropertyJsonDescriptor<T>;
+};
+
+function propertyJson<T>(
+  opts: JsonOptions<T> & {
+    readonly validate: (value: unknown) => value is T;
+  }
+): PropertyJsonDescriptor<T>;
 function propertyJson<T = EditorJsonValue>(
-  opts?:
-    | {
-        readonly default?: T;
-        readonly generate?: () => T;
-        readonly omitDefault?: boolean;
-        readonly required?: boolean;
-        readonly validate?: (value: unknown) => boolean;
-        readonly validationVersion?: number;
-        readonly [key: string]: unknown;
-      }
-    | ((v: unknown) => v is T)
-    | ((v: unknown) => boolean)
+  opts?: JsonOptions<T> | ((v: unknown) => v is T) | ((v: unknown) => boolean)
 ): PropertyJsonDescriptor<T>;
 function propertyJson(opts?: any): PropertyJsonDescriptor<any> {
   return Object.freeze({
@@ -115,31 +110,30 @@ function propertyJson(opts?: any): PropertyJsonDescriptor<any> {
   });
 }
 
+type FieldOptions = PropertyFieldOptions | ((v: unknown) => boolean);
+
+function field<K extends string, T, O extends FieldOptions = FieldOptions>(
+  kind: K,
+  opts?: O
+) {
+  return Object.freeze({
+    ...buildPropertyMeta(opts),
+    __valueType: undefined as T,
+    kind,
+    opts,
+  });
+}
+
 /** Schema builder namespace for defining typed element and text properties. */
 export const property =
   /*#__PURE__*/
   Object.freeze({
-    array: <T = any>(opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
-      Object.freeze({
-        ...buildPropertyMeta(opts),
-        __valueType: undefined as unknown as readonly T[],
-        kind: 'array' as const,
-        opts,
-      }),
-    boolean: (opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
-      Object.freeze({
-        ...buildPropertyMeta(opts),
-        __valueType: undefined as unknown as boolean,
-        kind: 'boolean' as const,
-        opts,
-      }),
+    array: <T = any>(opts?: FieldOptions) =>
+      field<'array', readonly T[]>('array', opts),
+    boolean: (opts?: FieldOptions) =>
+      field<'boolean', boolean>('boolean', opts),
     counter: (opts?: PropertyFieldOptions) =>
-      Object.freeze({
-        ...buildPropertyMeta(opts),
-        __valueType: undefined as unknown as number,
-        kind: 'counter' as const,
-        opts,
-      }),
+      field<'counter', number, PropertyFieldOptions>('counter', opts),
     enum: <const TValues extends readonly string[]>(
       values: TValues,
       opts?: PropertyFieldOptions
@@ -151,51 +145,26 @@ export const property =
         values: Object.freeze([...values]) as unknown as TValues,
       }),
     json: propertyJson,
-    number: (opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
-      Object.freeze({
-        ...buildPropertyMeta(opts),
-        __valueType: undefined as unknown as number,
-        kind: 'number' as const,
-        opts,
-      }),
-    object: <T = Record<string, unknown>>(
-      opts?: PropertyFieldOptions | ((v: unknown) => boolean)
-    ) =>
-      Object.freeze({
-        ...buildPropertyMeta(opts),
-        __valueType: undefined as unknown as T,
-        kind: 'object' as const,
-        opts,
-      }),
+    number: (opts?: FieldOptions) => field<'number', number>('number', opts),
+    object: <T = Record<string, unknown>>(opts?: FieldOptions) =>
+      field<'object', T>('object', opts),
     set: <const TItem, TOptions = PropertyFieldOptions | undefined>(
       item: TItem,
       opts?: PropertyFieldOptions & TOptions
     ): PropertySetDescriptor<TItem, TOptions> =>
       Object.freeze({
         ...buildPropertyMeta(opts),
-        __valueType: undefined as unknown as ReadonlyArray<
-          TItem extends {
-            readonly __valueType?: infer V;
-          }
-            ? V
-            : TItem
-        >,
+        __valueType: undefined,
         item,
         kind: 'set' as const,
         opts,
       }) as PropertySetDescriptor<TItem, TOptions>,
-    string: (opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
-      Object.freeze({
-        ...buildPropertyMeta(opts),
-        __valueType: undefined as unknown as string,
-        kind: 'string' as const,
-        opts,
-      }),
+    string: (opts?: FieldOptions) => field<'string', string>('string', opts),
   });
 
 const unwrapContentRule = (input: unknown): unknown =>
   input && typeof input === 'object' && 'allowed' in input
-    ? (input as { readonly allowed: unknown }).allowed
+    ? input.allowed
     : input;
 
 const makeContentSpec = (
@@ -340,120 +309,41 @@ type SchemaPropertyAuthoringOptions<TTarget = any> = Readonly<{
   [key: string]: unknown;
 }>;
 
-function isPropertyKeyArg(value: unknown): value is SchemaPropertyKey {
-  return (
-    typeof value === 'string' ||
-    (typeof value === 'object' &&
-      value !== null &&
-      (value as { readonly kind?: unknown }).kind === 'prefix' &&
-      typeof (value as { readonly prefix?: unknown }).prefix === 'string')
-  );
-}
-
-function makeElementProperty<
-  const TDescriptor,
-  const TOptions extends SchemaPropertyAuthoringOptions = {},
->(
-  descriptor: TDescriptor,
-  options?: TOptions
-): Readonly<{
-  readonly placement: 'element';
-  readonly value: TDescriptor;
-}> &
-  TOptions;
-function makeElementProperty<
-  const TKey extends SchemaPropertyKey,
-  const TDescriptor,
-  const TOptions extends SchemaPropertyAuthoringOptions = {},
->(
-  key: TKey,
-  descriptor: TDescriptor,
-  options?: TOptions
-): Readonly<{
-  readonly key: TKey;
-  readonly placement: 'element';
-  readonly value: TDescriptor;
-}> &
-  TOptions;
-function makeElementProperty(
-  keyOrDescriptor: unknown,
-  descriptorOrOptions?: unknown,
-  maybeOptions?: unknown
-): Record<string, unknown> {
-  if (isPropertyKeyArg(keyOrDescriptor)) {
-    const opts =
-      maybeOptions && typeof maybeOptions === 'object'
-        ? (maybeOptions as Record<string, unknown>)
-        : {};
-    return Object.freeze({
-      ...opts,
-      key: keyOrDescriptor,
-      placement: 'element' as const,
-      value: descriptorOrOptions,
-    });
+function schemaProperty<P extends 'element' | 'text'>(placement: P) {
+  function build<const D, const O extends SchemaPropertyAuthoringOptions = {}>(
+    descriptor: D,
+    options?: O
+  ): Readonly<{ placement: P; value: D }> & O;
+  function build<
+    const K extends SchemaPropertyKey,
+    const D,
+    const O extends SchemaPropertyAuthoringOptions = {},
+  >(
+    key: K,
+    descriptor: D,
+    options?: O
+  ): Readonly<{ key: K; placement: P; value: D }> & O;
+  function build(
+    first: unknown,
+    second?: unknown,
+    options?: unknown
+  ): Record<string, unknown> {
+    if (
+      typeof first === 'string' ||
+      (isObj(first) &&
+        first.kind === 'prefix' &&
+        typeof first.prefix === 'string')
+    ) {
+      return Object.freeze({
+        ...asObject(options),
+        key: first,
+        placement,
+        value: second,
+      });
+    }
+    return Object.freeze({ ...asObject(second), placement, value: first });
   }
-  const opts =
-    descriptorOrOptions && typeof descriptorOrOptions === 'object'
-      ? (descriptorOrOptions as Record<string, unknown>)
-      : {};
-  return Object.freeze({
-    ...opts,
-    placement: 'element' as const,
-    value: keyOrDescriptor,
-  });
-}
-
-function makeTextProperty<
-  const TDescriptor,
-  const TOptions extends SchemaPropertyAuthoringOptions = {},
->(
-  descriptor: TDescriptor,
-  options?: TOptions
-): Readonly<{
-  readonly placement: 'text';
-  readonly value: TDescriptor;
-}> &
-  TOptions;
-function makeTextProperty<
-  const TKey extends SchemaPropertyKey,
-  const TDescriptor,
-  const TOptions extends SchemaPropertyAuthoringOptions = {},
->(
-  key: TKey,
-  descriptor: TDescriptor,
-  options?: TOptions
-): Readonly<{
-  readonly key: TKey;
-  readonly placement: 'text';
-  readonly value: TDescriptor;
-}> &
-  TOptions;
-function makeTextProperty(
-  keyOrDescriptor: unknown,
-  descriptorOrOptions?: unknown,
-  maybeOptions?: unknown
-): Record<string, unknown> {
-  if (isPropertyKeyArg(keyOrDescriptor)) {
-    const opts =
-      maybeOptions && typeof maybeOptions === 'object'
-        ? (maybeOptions as Record<string, unknown>)
-        : {};
-    return Object.freeze({
-      ...opts,
-      key: keyOrDescriptor,
-      placement: 'text' as const,
-      value: descriptorOrOptions,
-    });
-  }
-  const opts =
-    descriptorOrOptions && typeof descriptorOrOptions === 'object'
-      ? (descriptorOrOptions as Record<string, unknown>)
-      : {};
-  return Object.freeze({
-    ...opts,
-    placement: 'text' as const,
-    value: keyOrDescriptor,
-  });
+  return build;
 }
 
 function createSchemaNamespace() {
@@ -476,7 +366,7 @@ function createSchemaNamespace() {
       void: (opts?: Readonly<Record<string, unknown>>) =>
         Object.freeze({ ...opts, void: 'block' as const }),
     }),
-    elementProperty: makeElementProperty,
+    elementProperty: schemaProperty('element'),
     handle: Object.freeze({
       element: (input: any) =>
         Object.freeze({
@@ -546,7 +436,7 @@ function createSchemaNamespace() {
       exclusive: (id: string) =>
         Object.freeze({ id, kind: 'exclusive' as const }),
     }),
-    textProperty: makeTextProperty,
+    textProperty: schemaProperty('text'),
   });
 }
 

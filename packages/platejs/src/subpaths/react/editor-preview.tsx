@@ -224,8 +224,9 @@ export function EditorPreview<T = unknown>({
     if (!hostEl) return undefined;
     const onCopy = (rawEv: Event) => {
       const ev = rawEv as ClipboardEvent;
+      const { clipboardData } = ev;
       if (
-        !ev.clipboardData ||
+        !clipboardData ||
         (ev.target as Element | null)?.closest?.(
           'input, textarea, select, [contenteditable="true"]'
         )
@@ -279,6 +280,28 @@ export function EditorPreview<T = unknown>({
         }
       }
 
+      const writePreviewCopy = (
+        content: readonly Descendant[],
+        stripPlain: boolean
+      ) => {
+        const roots = collectPreviewChildRoots(content, doc);
+        const payload = roots ? { content, roots } : { content };
+        writeDataTransferFragment(ed, clipboardData, {
+          content,
+          toJSON: () => payload,
+        });
+        for (const mime of stripPlain
+          ? (['text/html', 'text/plain'] as const)
+          : (['text/html'] as const)) {
+          const val = clipboardData.getData(mime);
+          if (val.includes('\uFEFF')) {
+            clipboardData.setData(mime, val.replace(/\uFEFF/g, ''));
+          }
+        }
+        // native-override: write sanitized editor fragment without zero-width markers instead of raw preview DOM HTML
+        ev.preventDefault();
+      };
+
       if (directVoidEl) {
         const voidPath = parsePreviewPathAttr(
           directVoidEl.getAttribute('data-editor-path')
@@ -289,19 +312,7 @@ export function EditorPreview<T = unknown>({
           ? resolvePreviewNodeAtPath(doc, voidRoot, voidPath)
           : null;
         if (voidNode) {
-          const content = [voidNode];
-          const roots = collectPreviewChildRoots(content, doc);
-          const payload = roots ? { content, roots } : { content };
-          writeDataTransferFragment(ed, ev.clipboardData, {
-            content,
-            toJSON: () => payload,
-          });
-          const html = ev.clipboardData.getData('text/html');
-          if (html.includes('\uFEFF')) {
-            ev.clipboardData.setData('text/html', html.replace(/\uFEFF/g, ''));
-          }
-          // native-override: write structured editor fragment for copied void element instead of raw browser HTML
-          ev.preventDefault();
+          writePreviewCopy([voidNode], false);
           return;
         }
       }
@@ -373,22 +384,7 @@ export function EditorPreview<T = unknown>({
         endResolved.point
       );
       if (content.length === 0) return;
-      const roots = collectPreviewChildRoots(content, doc);
-      const payload = roots ? { content, roots } : { content };
-      writeDataTransferFragment(ed, ev.clipboardData, {
-        content,
-        toJSON: () => payload,
-      });
-      const html = ev.clipboardData.getData('text/html');
-      if (html.includes('\uFEFF')) {
-        ev.clipboardData.setData('text/html', html.replace(/\uFEFF/g, ''));
-      }
-      const plain = ev.clipboardData.getData('text/plain');
-      if (plain.includes('\uFEFF')) {
-        ev.clipboardData.setData('text/plain', plain.replace(/\uFEFF/g, ''));
-      }
-      // native-override: write sanitized editor fragment without zero-width markers instead of raw preview DOM HTML
-      ev.preventDefault();
+      writePreviewCopy(content, true);
     };
     hostEl.addEventListener('copy', onCopy);
     return () => {

@@ -99,7 +99,8 @@ export function createTxDeleteHelpers(
     path: Path,
     isLast: boolean,
     root?: string
-  ) => Point | null
+  ) => Point | null,
+  isDeferringCompositionMerge?: () => boolean
 ) {
   const activeSchema = tx.schema;
   const { deleteText, insertNodes, joinNodes, removeNodes } = tx;
@@ -296,6 +297,7 @@ export function createTxDeleteHelpers(
     const right = parent.children[rightIdx];
     if (!isTextNode(left) || !isTextNode(right)) return undefined;
     const offset = left.text.length;
+    if (isDeferringCompositionMerge?.()) return offset;
     if (removeEmptyRight && right.text.length === 0) {
       removeNodes(parentPath, rightIdx, 1, root);
     } else if (hasSameLeafMarks(left, right)) {

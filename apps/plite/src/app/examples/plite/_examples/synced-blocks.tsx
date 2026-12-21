@@ -4,7 +4,6 @@ import {
   registryWidgetAdapter,
   EditorContent,
   type RenderElementProps,
-  type RenderLeafProps,
   EditorRoot,
   useEditor,
   usePath,
@@ -15,12 +14,11 @@ import type { PointerEvent } from 'react';
 
 import { Button, Icon, Toolbar } from './components';
 import type {
-  CustomElement,
   CustomValue,
   ParagraphElement as ParagraphElementType,
   SyncedBlockElement,
 } from './custom-types.d';
-import { RichTextBlock } from './rich-text-dom';
+import { richTextBlock } from './rich-text-dom';
 
 let syncedBlockCopyId = 0;
 
@@ -91,7 +89,15 @@ const SyncedBlocksExample = () => {
       <EditorContent
         aria-label="Synced blocks editor"
         placeholder="Write around synced blocks..."
-        stages={[registryWidgetAdapter({ renderElement, renderLeaf })]}
+        domSpec={{
+          element: (element) =>
+            element.type === 'synced-block' ? null : richTextBlock(element),
+        }}
+        stages={[
+          registryWidgetAdapter({
+            components: { 'synced-block': SyncedBlock },
+          }),
+        ]}
       />
     </EditorRoot>
   );
@@ -128,35 +134,6 @@ const syncedBlocks = () =>
       ],
     },
   });
-
-const renderElement = (props: RenderElementProps<CustomElement>) =>
-  props.element.type === 'synced-block' ? (
-    <SyncedBlock {...(props as RenderElementProps<SyncedBlockElement>)} />
-  ) : (
-    <RichTextBlock {...props} />
-  );
-
-renderElement.domSpec = ({ element }: { element: CustomElement }) =>
-  element.type === 'synced-block' ? null : RichTextBlock.domSpec({ element });
-
-const renderLeaf = (props: RenderLeafProps) => <Leaf {...props} />;
-
-const Leaf = ({
-  attributes,
-  children: initialChildren,
-  leaf,
-}: RenderLeafProps) => {
-  let children = initialChildren;
-  if (leaf.bold) {
-    children = <strong>{children}</strong>;
-  }
-
-  if (leaf.code) {
-    children = <code>{children}</code>;
-  }
-
-  return <span {...attributes}>{children}</span>;
-};
 
 const SyncedBlock = ({
   attributes,

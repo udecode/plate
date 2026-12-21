@@ -519,18 +519,21 @@ export async function runVnextDagCheck({
   const inputDomScanCache = new Map();
   const dynamicImports = { core: 0, dom: 0, react: 0 };
   let substrateLoc = 0;
+  let fullSubstrateLoc = 0;
 
   for (const file of vnextFiles) {
     const domain = getDomain(file);
     const subDomain = getSubDomain(file, domain);
     if (!domain) continue;
     const content = readFileSync(file, 'utf-8');
-    if (
-      /^(?:core|dom|react|subpaths\/(?:root|react))\//.test(
-        relative(vnextRoot, file).replaceAll('\\', '/')
-      )
-    ) {
-      substrateLoc += content.split('\n').length;
+    const path = relative(vnextRoot, file).replaceAll('\\', '/');
+    const baseline = /^(?:core|dom|react|subpaths\/(?:root|react))\//.test(
+      path
+    );
+    if (baseline || /^(?:view-stages|framework)\//.test(path)) {
+      const lines = content.split('\n').length;
+      if (baseline) substrateLoc += lines;
+      fullSubstrateLoc += lines;
     }
     let ast = null;
     if (astParser) {
@@ -629,6 +632,17 @@ export async function runVnextDagCheck({
     log(`[vnext-dag] substrate LOC ${substrateLoc}/${ratchet.substrateLoc}`);
     if (!(substrateLoc <= ratchet.substrateLoc)) {
       fail(`[Substrate] ${substrateLoc} lines exceed ${ratchet.substrateLoc}`);
+    }
+    // Keep the original milestone and count every framework and view stage line
+    // in the second ceiling, so extracting a provider cannot buy more space.
+    const gap = Math.max(0, fullSubstrateLoc - ratchet.substrateLoc);
+    log(
+      `[vnext-dag] full substrate LOC ${fullSubstrateLoc}/${ratchet.fullSubstrateLoc}, ${gap} lines above the ${ratchet.substrateLoc} target`
+    );
+    if (!(fullSubstrateLoc <= ratchet.fullSubstrateLoc)) {
+      fail(
+        `[Full substrate] ${fullSubstrateLoc} lines exceed ${ratchet.fullSubstrateLoc}`
+      );
     }
   }
   for (const [domain, count] of Object.entries(dynamicImports)) {

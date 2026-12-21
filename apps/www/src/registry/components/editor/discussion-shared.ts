@@ -152,18 +152,45 @@ export const isDiscussionMarginVariantEligible = (
 ) => variant === undefined || variant === 'default' || variant === 'demo';
 
 /**
+ * Syncs an explicit host state attribute on the editable's parent container and
+ * nearest `[data-document-surface]` ancestor to avoid universal ancestor selectors.
+ */
+export const syncDiscussionHostAttr = (
+  editable: HTMLElement | null | undefined,
+  attrName: string,
+  active: boolean
+): (() => void) => {
+  if (!editable) return () => {};
+  const parent = editable.parentElement;
+  const surface = editable.closest<HTMLElement>('[data-document-surface]');
+  const targets =
+    surface && surface !== parent
+      ? [parent, surface].filter((t): t is HTMLElement => t !== null)
+      : parent
+        ? [parent]
+        : [];
+  for (const target of targets) {
+    if (active) target.setAttribute(attrName, 'true');
+    else target.removeAttribute(attrName);
+  }
+  return () => {
+    for (const target of targets) target.removeAttribute(attrName);
+  };
+};
+
+/**
  * Builds the pageless desktop margin-reservation stylesheet shared by
  * `DiscussionPopover` and `FloatingDiscussion`.
  */
 export const buildDiscussionMarginStyle = (
-  markerSelector: string,
+  hostAttr: string,
   excludeDescendantSelector: string
 ) => `
-[data-document-surface]:not([data-editor-paged]):has(${markerSelector}) > [data-node-selection-start],
-[data-document-surface]:not([data-editor-paged]):has(${markerSelector}) [data-document-column-align],
-*:has(> ${markerSelector}) [data-editor="true"][data-variant="default"]:not(${excludeDescendantSelector} *):not([data-editor-paged]):not([data-editor-paged] *),
-*:has(> ${markerSelector}) [data-editor="true"][data-variant="demo"]:not(${excludeDescendantSelector} *):not([data-editor-paged]):not([data-editor-paged] *),
-*:has(> ${markerSelector}) > [contenteditable="true"]${DISCUSSION_MARGIN_EXCLUDED_VARIANTS}:not([data-editor-paged]):not([data-editor-paged] *) {
+[data-document-surface]:not([data-editor-paged])[${hostAttr}="true"] > [data-node-selection-start],
+[data-document-surface]:not([data-editor-paged])[${hostAttr}="true"] [data-document-column-align],
+[${hostAttr}="true"] [data-editor="true"][data-variant="default"]:not(${excludeDescendantSelector} *):not([data-editor-paged]):not([data-editor-paged] *),
+[${hostAttr}="true"] [data-editor="true"][data-variant="demo"]:not(${excludeDescendantSelector} *):not([data-editor-paged]):not([data-editor-paged] *),
+[${hostAttr}="true"] > [contenteditable="true"]${DISCUSSION_MARGIN_EXCLUDED_VARIANTS}:not([data-editor-paged]):not([data-editor-paged] *) {
   padding-inline-start: max(64px, calc(100% - 700px - max(${DISCUSSION_MARGIN_RESERVE_MIN_PX}px, calc(50% - 350px)))) !important;
   padding-inline-end: max(${DISCUSSION_MARGIN_RESERVE_MIN_PX}px, calc(50% - 350px)) !important;
 }`;
@@ -173,10 +200,10 @@ export const buildDiscussionMarginStyle = (
  * `DiscussionPopover` and `FloatingDiscussion`.
  */
 export const buildDiscussionPendingStyle = (
-  markerSelector: string,
+  hostAttr: string,
   excludeDescendantSelector: string
 ) => `
-*:has(> ${markerSelector}) [data-editor="true"]:not([data-variant="comment"]):not(${excludeDescendantSelector} *) [data-editor-inactive-selection] {
+[${hostAttr}="true"] [data-editor="true"]:not([data-variant="comment"]):not(${excludeDescendantSelector} *) [data-editor-inactive-selection] {
   border-bottom: 2px solid color-mix(in oklab, var(--color-highlight) 85%, transparent);
   background-color: color-mix(in oklab, var(--color-highlight) 35%, transparent);
 }`;

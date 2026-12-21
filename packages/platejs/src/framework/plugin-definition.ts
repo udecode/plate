@@ -96,6 +96,34 @@ export interface RootPluginRuleEntry {
   readonly [key: string]: unknown;
 }
 
+type CommandContext = {
+  readonly editor: Editor;
+  readonly input: any;
+  readonly state: {
+    readonly key: Editor['read']['key'];
+    readonly nodes: import('../core').ReadNodesHelper;
+    readonly points: any;
+    readonly root: (name: string) => any;
+    readonly roots: () => ReadonlyArray<{
+      readonly owners: readonly any[];
+      readonly root: string;
+      readonly [key: string]: unknown;
+    }>;
+    readonly selection: any;
+    readonly text: any;
+    readonly transaction: ((
+      fn: (tx: import('../core').Transaction) => void
+    ) => any) & {
+      readonly extend: (
+        base: any,
+        fn: (tx: import('../core').Transaction) => void
+      ) => any;
+      readonly [key: string]: unknown;
+    };
+  };
+  readonly tx: import('../core').Transaction;
+};
+
 /** Core configuration fields shared by headless Plate plugin definitions. */
 export interface RootPluginSpecBase<
   TState extends object = Record<string, unknown>,
@@ -119,82 +147,24 @@ export interface RootPluginSpecBase<
     readonly api: any;
     readonly around: (
       cmd: any,
-      fn: (c: {
-        readonly editor: Editor;
-        readonly input: any;
-        readonly next: ((...args: any[]) => any) & {
-          readonly after: (...args: any[]) => any;
-          readonly [key: string]: unknown;
-        };
-        readonly state: {
-          readonly key: Editor['read']['key'];
-          readonly nodes: import('../core').ReadNodesHelper;
-          readonly points: any;
-          readonly root: (name: string) => any;
-          readonly roots: () => ReadonlyArray<{
-            readonly owners: readonly any[];
-            readonly root: string;
-            readonly [key: string]: unknown;
-          }>;
-          readonly selection: any;
-          readonly text: any;
-          readonly transaction: ((
-            fn: (tx: import('../core').Transaction) => void
-          ) => any) & {
-            readonly extend: (
-              base: any,
-              fn: (tx: import('../core').Transaction) => void
-            ) => any;
+      fn: (
+        c: CommandContext & {
+          readonly next: ((...args: any[]) => any) & {
+            readonly after: (...args: any[]) => any;
             readonly [key: string]: unknown;
           };
-        };
-        readonly tx: import('../core').Transaction;
-      }) => any
+        }
+      ) => any
     ) => any;
     readonly editor: Editor;
-    readonly handle: (
-      cmd: any,
-      fn: (c: {
-        readonly editor: Editor;
-        readonly input: any;
-        readonly state: {
-          readonly key: Editor['read']['key'];
-          readonly nodes: import('../core').ReadNodesHelper;
-          readonly points: any;
-          readonly root: (name: string) => any;
-          readonly roots: () => ReadonlyArray<{
-            readonly owners: readonly any[];
-            readonly root: string;
-            readonly [key: string]: unknown;
-          }>;
-          readonly selection: any;
-          readonly text: any;
-          readonly transaction: ((
-            fn: (tx: import('../core').Transaction) => void
-          ) => any) & {
-            readonly extend: (
-              base: any,
-              fn: (tx: import('../core').Transaction) => void
-            ) => any;
-            readonly [key: string]: unknown;
-          };
-        };
-        readonly tx: import('../core').Transaction;
-      }) => any
-    ) => any;
+    readonly handle: (cmd: any, fn: (c: CommandContext) => any) => any;
     readonly options: any;
     readonly plugin: any;
     readonly state: any;
     readonly store: import('../core').StateStore<TState>;
     readonly viewStore: any;
   }) => Record<string, unknown> | readonly any[];
-  readonly correct?: (ctx: {
-    readonly editor: Editor;
-    readonly entry: readonly [any, Path];
-    readonly node: any;
-    readonly path: Path;
-    readonly tx: import('../core').Transaction;
-  }) => void;
+  readonly correct?: RootPluginRuleEntry['correct'];
   readonly corrections?: readonly RootPluginRuleEntry[];
   readonly decode?: (ctx: any) => any;
   readonly decorate?:
@@ -317,13 +287,7 @@ export interface RootPluginSpecBase<
     readonly [key: string]: unknown;
   };
   readonly normalize?:
-    | ((ctx: {
-        readonly editor: Editor;
-        readonly entry: readonly [any, Path];
-        readonly node: any;
-        readonly path: Path;
-        readonly tx: import('../core').Transaction;
-      }) => void)
+    | RootPluginRuleEntry['correct']
     | readonly RootPluginRuleEntry[];
   readonly on?: {
     readonly commit?: (ctx: {
@@ -420,31 +384,19 @@ type InferSchemaElementNode<TSpec> = TSpec extends {
   ? ElementNode & { readonly [K in keyof P]: InferPropertyValue<P[K]> }
   : ElementNode;
 
-type InferRootInitialState<TSpec> = TSpec extends {
-  readonly initialState: () => infer S extends object;
+type InferState<TSpec, Key extends string> = TSpec extends {
+  readonly [K in Key]: () => infer S extends object;
 }
   ? S
-  : TSpec extends {
-        readonly initialState: infer S extends object;
-      }
+  : TSpec extends { readonly [K in Key]: infer S extends object }
     ? S
     : Record<never, never>;
 
-type InferRootViewState<TSpec> = TSpec extends {
-  readonly initialViewState: () => infer VS extends object;
-}
-  ? VS
-  : TSpec extends {
-        readonly initialViewState: infer VS extends object;
-      }
-    ? VS
-    : Record<never, never>;
-
-type InferRootSpecState<TSpec> = [
-  keyof (InferRootInitialState<TSpec> & InferRootViewState<TSpec>),
-] extends [never]
-  ? Record<string, unknown>
-  : InferRootInitialState<TSpec> & InferRootViewState<TSpec>;
+type InferRootSpecState<
+  TSpec,
+  State = InferState<TSpec, 'initialState'> &
+    InferState<TSpec, 'initialViewState'>,
+> = [keyof State] extends [never] ? Record<string, unknown> : State;
 
 type InferRootSpecApi<TSpec> = TSpec extends {
   readonly api: (...args: any[]) => infer A extends object;

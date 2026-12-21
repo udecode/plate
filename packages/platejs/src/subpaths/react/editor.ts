@@ -10,6 +10,8 @@ import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { installAnchorCommitTracking } from '../anchors/react/tracking';
 import { NavigationFeedbackPlugin } from '../navigation/react/feedback';
 import { createEditor as createRootEditor } from '../root/base';
+import { editorProviders } from './content-runtime';
+import { ScopedEditorRoot } from './provider';
 import type { Editor } from './types';
 
 /** Configuration options accepted by createEditor and useCreateEditor. */
@@ -135,6 +137,7 @@ export function createEditor(
     initialValue,
     opts
   ) as Editor;
+  editorProviders.set(ed, ScopedEditorRoot);
   return installAnchorCommitTracking(ed, ed);
 }
 

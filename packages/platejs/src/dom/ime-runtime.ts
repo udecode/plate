@@ -1,159 +1,146 @@
-import {
-  type Editor,
-  HistoryReplayPort,
-  isTextNode,
-  type Path,
-  pathEquals,
-  type Point,
-} from '../core';
+import type { Point } from '../core';
 import type { MountedBlockSlotView } from './types';
 
 export { isComposingKeyEvent } from './composing-key';
 
-/** Mutable state tracking an active IME composition lease on a block. */
+/** Tag forbidding adjacent text-leaf merges into/out of an actively composing node (GAP-02). */
+export const DEFER_COMPOSITION_MERGE_TAG = 'defer-composition-merge';
+
+/** Active IME composition lease state tracked across beforeinput and composition events. */
 export interface CompositionLeaseState {
   active: boolean;
   blockIndex: number;
   bufferedData: string;
+  committedData: string;
   deferredResync: boolean;
   epoch: number;
+  lastEndAt: number;
   startPoint: Point | null;
 }
 
-/** DOM and editor callbacks required by the IME composition runtime. */
 export interface ImeRuntimeContext {
-  readonly editable: HTMLElement;
-  readonly editor: Editor;
-  readonly fromDOMPoint: (node: Node, offset: number) => Point | null;
   readonly getActiveTextPoint: () => Point | null;
-  readonly resyncBlock: (blockIndex: number) => void;
-  readonly root?: string;
   readonly slotView: MountedBlockSlotView;
-  readonly syncSelectionToDOM: () => void;
 }
 
-/** CM6-style short-delay flush scheduler for iOS Safari composing deletes. */
-export function scheduleFlushSoon(fn: () => void, delayMs = 20): () => void {
-  const id = setTimeout(fn, delayMs);
-  return () => clearTimeout(id);
-}
+export const createCompositionLease = (): CompositionLeaseState => ({
+  active: false,
+  blockIndex: -1,
+  bufferedData: '',
+  committedData: '',
+  deferredResync: false,
+  epoch: 0,
+  lastEndAt: 0,
+  startPoint: null,
+});
 
-/** CM6-style RAF backoff for Android Gboard Enter/Backspace key handling. */
-export function delayAndroidKey(fn: () => void): () => void {
-  const raf = globalThis.requestAnimationFrame;
-  if (typeof raf === 'function') {
-    const id = raf(() => fn());
-    return () => globalThis.cancelAnimationFrame?.(id);
-  }
-  const id = setTimeout(fn, 16);
-  return () => clearTimeout(id);
-}
-
-/** Creates an inactive initial IME composition lease state object. */
-export function createCompositionLease(): CompositionLeaseState {
-  return {
-    active: false,
-    blockIndex: -1,
+export function beginComposition(
+  lease: CompositionLeaseState,
+  point: Point | null
+): void {
+  Object.assign(lease, {
+    active: true,
+    blockIndex: point?.path[0] ?? 0,
     bufferedData: '',
+    committedData: '',
     deferredResync: false,
-    epoch: 0,
-    startPoint: null,
-  };
+    epoch: lease.epoch + 1,
+    startPoint: point,
+  });
 }
 
-/** Handles Safari autocorrect (`insertReplacementText`), CJK/Android composition, and mobile undo/redo. */
+export function resetCompositionLease(
+  lease: CompositionLeaseState,
+  markEnd = false
+): void {
+  Object.assign(lease, {
+    active: false,
+    bufferedData: '',
+    committedData: '',
+    ...(markEnd ? { lastEndAt: Date.now() } : {}),
+    startPoint: null,
+  });
+}
+
+/** Dropped-`compositionend` watchdog (`PM#1625`). */
+export function clearStaleComposition(
+  event: Event,
+  lease: CompositionLeaseState,
+  onClear: (blockIndex: number) => void
+): boolean {
+  if (!lease.active) return false;
+  if (event.type === 'keydown') {
+    const ke = event as KeyboardEvent;
+    if (
+      ke.isComposing ||
+      // oxlint-disable-next-line typescript/no-deprecated -- keyCode 229 is the cross-browser IME sentinel.
+      ke.keyCode === 229 ||
+      ke.key === 'Process' ||
+      !ke.isTrusted
+    ) {
+      return false;
+    }
+  } else if (event.type === 'beforeinput') {
+    const ie = event as InputEvent;
+    if (
+      ie.isComposing ||
+      !ie.inputType ||
+      ie.inputType.includes('Composition')
+    ) {
+      return false;
+    }
+  }
+  const idx = lease.blockIndex;
+  resetCompositionLease(lease, true);
+  onClear(idx);
+  return true;
+}
+
+/** Safari 100ms post-composition Enter guard (`PM#1639`, `WG-03`). */
+export const isPostCompositionEnterGuard = (
+  e: KeyboardEvent,
+  lease: CompositionLeaseState,
+  isSafari: boolean
+): boolean =>
+  isSafari &&
+  e.key === 'Enter' &&
+  !e.shiftKey &&
+  !e.metaKey &&
+  !e.ctrlKey &&
+  !e.altKey &&
+  lease.lastEndAt > 0 &&
+  Date.now() - lease.lastEndAt < 100;
+
+/** Mobile autocapitalize `shiftKey` guard (`w3c/editing#542`). */
+export const isMobileAutocapitalizeShift = (
+  e: KeyboardEvent,
+  isMobile: boolean
+): boolean =>
+  isMobile &&
+  e.shiftKey &&
+  !e.metaKey &&
+  !e.ctrlKey &&
+  !e.altKey &&
+  e.key.length === 1;
+
+/** Handles CJK/Android composition `beforeinput` updates. */
 export function handleBeforeInputIme(
   event: InputEvent,
   lease: CompositionLeaseState,
   ctx: ImeRuntimeContext
 ): boolean {
   const { inputType } = event;
-
-  if (inputType === 'historyUndo' || inputType === 'historyRedo') {
-    // native-override: route mobile browser history beforeinput to document session undo/redo stack
-    event.preventDefault();
-    const history = ctx.editor.getPort(HistoryReplayPort);
-    if (history) {
-      if (inputType === 'historyUndo') history.undo();
-      else history.redo();
-      ctx.syncSelectionToDOM();
-    }
-    return true;
-  }
-
   if (
-    inputType === 'insertCompositionText' ||
-    inputType === 'deleteCompositionText'
+    inputType !== 'insertCompositionText' &&
+    inputType !== 'deleteCompositionText'
   ) {
-    if (!lease.active) {
-      lease.active = true;
-      lease.epoch += 1;
-      lease.startPoint = ctx.getActiveTextPoint();
-      lease.blockIndex = lease.startPoint?.path[0] ?? 0;
-      ctx.slotView.pinBlock?.(lease.blockIndex, 'composition');
-    }
-    lease.bufferedData =
-      inputType === 'deleteCompositionText' ? '' : (event.data ?? '');
-    return true;
+    return false;
   }
-
-  if (inputType === 'insertReplacementText') {
-    const replacement =
-      event.data ?? event.dataTransfer?.getData('text/plain') ?? '';
-    const targetRanges =
-      typeof event.getTargetRanges === 'function'
-        ? event.getTargetRanges()
-        : [];
-    let startPt: Point | null = null;
-    let endPt: Point | null = null;
-    if (targetRanges.length > 0) {
-      const tr = targetRanges[0];
-      startPt = ctx.fromDOMPoint(tr.startContainer, tr.startOffset);
-      endPt = ctx.fromDOMPoint(tr.endContainer, tr.endOffset);
-    }
-    if (!startPt || !endPt) {
-      const pt = ctx.getActiveTextPoint();
-      if (!pt) return false;
-      startPt = pt;
-      endPt = pt;
-    }
-    if (pathEquals(startPt.path, endPt.path)) {
-      // native-override: apply Safari autocorrect replacement through document transaction to preserve model parity
-      event.preventDefault();
-      const fromOff = Math.min(startPt.offset, endPt.offset);
-      const delLen = Math.max(0, Math.abs(endPt.offset - startPt.offset));
-      const leaf = ctx.editor.read.node(startPt.path, ctx.root);
-      if (!leaf || !isTextNode(leaf)) return true;
-      const clampedDel = Math.min(
-        delLen,
-        Math.max(0, leaf.text.length - fromOff)
-      );
-      const nextCaretOff = fromOff + replacement.length;
-      const targetPath: Path = startPt.path;
-      const committed = ctx.editor.tx(
-        (tx) => {
-          if (clampedDel > 0) {
-            tx.deleteText(targetPath, fromOff, clampedDel, ctx.root);
-          }
-          if (replacement.length > 0) {
-            tx.insertText(targetPath, fromOff, replacement, ctx.root);
-          }
-          tx.setSelection({
-            anchor: { offset: nextCaretOff, path: targetPath },
-            focus: { offset: nextCaretOff, path: targetPath },
-            kind: 'text',
-            ...(ctx.root !== undefined ? { root: ctx.root } : {}),
-          });
-        },
-        { merge: false, origin: 'dom:autocorrect' }
-      );
-      if (!committed) {
-        ctx.resyncBlock(targetPath[0] ?? 0);
-      }
-      ctx.syncSelectionToDOM();
-      return true;
-    }
+  if (!lease.active) {
+    beginComposition(lease, ctx.getActiveTextPoint());
+    ctx.slotView.pinBlock?.(lease.blockIndex, 'composition');
   }
-
-  return false;
+  lease.bufferedData =
+    inputType === 'deleteCompositionText' ? '' : (event.data ?? '');
+  return true;
 }

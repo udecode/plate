@@ -1,6 +1,6 @@
 import type { Editor, NodeKey, Path, Point, Selection } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { isObj } from '../../core/plugin-utils';
+import { getOrInit, isObj } from '../../core/plugin-utils';
 import { comparePoints } from '../input-helpers';
 import { clearDOMSelection } from '../selection-writes';
 import type { MountedEditorHandle } from '../types';
@@ -13,18 +13,11 @@ export interface ContentRootViewport {
   ) => boolean;
 }
 
-export function getOrInitWeak<K extends object, V>(
+export const getOrInitWeak = getOrInit as <K extends object, V>(
   map: WeakMap<K, V>,
   key: K,
   init: () => V
-): V {
-  let val = map.get(key);
-  if (!val) {
-    val = init();
-    map.set(key, val);
-  }
-  return val;
-}
+) => V;
 
 export function subscribeSet(
   set: Set<() => void>,
@@ -72,7 +65,9 @@ export function isInsideNonEditableDescendant(
 
 export { comparePoints };
 
-const VIEW_SELECTION_BUS_SYMBOL = Symbol.for('platejs.vnext.viewSelectionBus');
+const VIEW_SELECTION_BUS_SYMBOL =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.viewSelectionBus');
 
 export interface ProjectedViewSelectionOwner {
   readonly childRoot: string;
@@ -109,6 +104,20 @@ export function getViewSelectionBus(): WeakMap<Editor, ViewSelectionBusEntry> {
     g[VIEW_SELECTION_BUS_SYMBOL] = map;
   }
   return map;
+}
+
+export function hasProjectedViewSelection(editor: Editor): boolean {
+  const raw = getViewSelectionBus().get(
+    unwrapModelEditorForRootFocus(editor)
+  )?.value;
+  return Boolean(
+    raw &&
+    typeof raw === 'object' &&
+    'anchor' in raw &&
+    'focus' in raw &&
+    (raw as { anchor?: unknown }).anchor &&
+    (raw as { focus?: unknown }).focus
+  );
 }
 
 export function readProjectedViewSelection(
@@ -258,7 +267,9 @@ export const LAST_FOCUSED_ROOT_EDITABLE =
     Editor,
     { readonly editable: HTMLElement; readonly rootKey: string }
   >();
-const LAST_FOCUSED_MODEL_EDITOR = new WeakMap<Document, Editor>();
+const LAST_FOCUSED_MODEL_EDITOR =
+  /*#__PURE__*/
+  new WeakMap<Document, Editor>();
 const LAST_FOCUSED_MODEL_EDITOR_LISTENERS =
   /*#__PURE__*/
   new Set<() => void>();
@@ -362,11 +373,7 @@ export function registerMountedRootEditable(
   MOUNTED_HANDLE_BY_EDITABLE.set(el, handle);
   const model = unwrapModelEditorForRootFocus(editor);
   const map = getOrInitWeak(MOUNTED_ROOT_EDITABLES, model, () => new Map());
-  let set = map.get(rootKey);
-  if (!set) {
-    set = new Set();
-    map.set(rootKey, set);
-  }
+  const set = getOrInit(map, rootKey, () => new Set<HTMLElement>());
   set.add(el);
   const registeredViewOwners =
     editor !== model ? getEditorViewOwners(editor, model) : [];

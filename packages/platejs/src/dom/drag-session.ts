@@ -458,6 +458,9 @@ export function beginDragSession(
       }
       for (const el of markedDraggingElements) {
         el.removeAttribute(DRAGGING_ATTR);
+        el.closest<HTMLElement>('[data-editor="true"]')?.removeAttribute(
+          'data-editor-has-dragging'
+        );
       }
       params.textAnchor?.destroy();
       clearDropIndicators();

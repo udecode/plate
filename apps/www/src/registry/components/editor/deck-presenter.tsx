@@ -103,6 +103,7 @@ import {
   createDeckSlideLens,
   getDeckSlideKey,
 } from '@/registry/components/editor/deck-lenses';
+import { editorViewStages } from '@/registry/components/editor/editor';
 import {
   escapeHtml,
   printHtmlDocument,
@@ -1808,6 +1809,7 @@ export function DeckLiveSlide({
           suppressInstanceWarning
         >
           <EditorContent
+            stages={editorViewStages}
             aria-label={`Slide ${slideNumber}`}
             className={liveClassName}
             data-deck-live-frame={hasLiveBoardFrame ? 'true' : undefined}

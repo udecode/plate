@@ -12,13 +12,14 @@ import {
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { getMountedViewsForEditor } from '../drag-registry';
-import { fromDOMPoint } from '../input';
+import { caretPointFromCoords } from '../pointer';
 import { toDOMPoint } from '../reconciler';
 import {
   writeDOMSelectionPoints,
   writeEditableDOMSelection,
 } from '../selection-writes';
 import type { MountedBlockSlotView } from '../types';
+import { fromDOMPoint } from './controller';
 import {
   comparePoints,
   getDocumentSelection,
@@ -40,15 +41,6 @@ import {
   MOUNTED_ROOT_VIEWS,
   type ProjectedViewSelection,
 } from './root-state';
-
-export function readLegacyCaretRangeFromPoint(
-  doc: Document
-): ((x: number, y: number) => globalThis.Range | null) | null {
-  const fn: unknown = Reflect.get(doc, 'caretRangeFromPoint');
-  return typeof fn === 'function'
-    ? (fn as (x: number, y: number) => globalThis.Range | null)
-    : null;
-}
 
 export function compareProjectedEndpoints(
   a: ProjectedViewSelectionEndpoint,
@@ -416,7 +408,6 @@ export function resolveLineEdgePointInEditable(
   clientY: number
 ): Point | null {
   const normRoot = rootKey === 'main' ? undefined : rootKey;
-  const doc = editable.ownerDocument;
   type TextLineEntry = {
     readonly firstRect: DOMRect;
     readonly lastRect: DOMRect;
@@ -424,37 +415,13 @@ export function resolveLineEdgePointInEditable(
     readonly textNode: globalThis.Text;
   };
   const entries: TextLineEntry[] = [];
-  const walk = (node: Node) => {
-    if (node.nodeType === 3) {
-      const textNode = node as globalThis.Text;
-      if (textNode.data.length === 0) return;
-      const range = doc.createRange();
-      range.selectNodeContents(textNode);
-      const rects = Array.from(range.getClientRects()).filter(
-        (r) => r.height > 0 || r.width > 0
-      );
-      if (rects.length === 0) return;
-      const firstRect = rects[0];
-      const lastRect = rects.at(-1) ?? firstRect;
-      for (const rect of rects) {
-        entries.push({ firstRect, lastRect, rect, textNode });
-      }
-      return;
+  walkEditableTextRects(editable, true, (textNode, rects) => {
+    const firstRect = rects[0];
+    const lastRect = rects.at(-1) ?? firstRect;
+    for (const rect of rects) {
+      entries.push({ firstRect, lastRect, rect, textNode });
     }
-    if (node.nodeType === 1) {
-      const el = node as HTMLElement;
-      if (
-        el !== editable &&
-        (el.getAttribute('data-editor') === 'true' ||
-          el.hasAttribute('data-foreign-surface') ||
-          el.hasAttribute('data-editor-view-selection'))
-      ) {
-        return;
-      }
-      for (const ch of Array.from(el.childNodes)) walk(ch);
-    }
-  };
-  walk(editable);
+  });
 
   const targetEditor = resolveEditorForRoot(editor, normRoot);
   const getBlock = (idx: number) => targetEditor.read.blockAt(idx, normRoot);
@@ -494,6 +461,7 @@ export function resolveLineEdgePointInEditable(
     if (e.rect.right > rightmost.rect.right) rightmost = e;
   }
 
+  const doc = editable.ownerDocument;
   let domNode: Node | null = null;
   let domOffset = 0;
 
@@ -536,23 +504,10 @@ export function resolveLineEdgePointInEditable(
       }
     }
   } else {
-    const extDoc = doc as Document & {
-      caretPositionFromPoint?: (
-        x: number,
-        y: number
-      ) => { offset: number; offsetNode: Node } | null;
-    };
-    const pos = extDoc.caretPositionFromPoint?.(clientX, bestMidY) ?? null;
-    if (pos?.offsetNode && editable.contains(pos.offsetNode)) {
-      domNode = pos.offsetNode;
-      domOffset = pos.offset;
-    } else {
-      const caretRangeFromPointFn = readLegacyCaretRangeFromPoint(doc);
-      const r = caretRangeFromPointFn?.call(doc, clientX, bestMidY) ?? null;
-      if (r?.startContainer && editable.contains(r.startContainer)) {
-        domNode = r.startContainer;
-        domOffset = r.startOffset;
-      }
+    const hit = caretPointFromCoords(doc, clientX, bestMidY, editable);
+    if (hit && editable.contains(hit.node)) {
+      domNode = hit.node;
+      domOffset = hit.offset;
     }
   }
 
@@ -776,32 +731,13 @@ export const RESOLVE_EVENT_RANGE_BY_EDITABLE =
   /*#__PURE__*/
   new WeakMap<HTMLElement, (event: unknown) => unknown>();
 
-export function getMountedRootView(
-  editor: Editor | null | undefined,
-  rootKey: string
-): Editor | null {
-  if (!editor) return null;
-  let cur: Editor | undefined = editor;
-  for (let depth = 0; cur && depth < 16; depth += 1) {
-    const hit = MOUNTED_ROOT_VIEWS.get(cur)?.get(rootKey);
-    if (hit) return hit;
-    const parent: Editor | undefined =
-      (cur as { readonly editor?: Editor }).editor ??
-      EDITOR_INTERNALS.get(cur)?.parentEditor;
-    if (!parent || parent === cur) break;
-    cur = parent;
-  }
-  const model = unwrapModelEditorForRootFocus(editor);
-  return MOUNTED_ROOT_VIEWS.get(model)?.get(rootKey) ?? null;
-}
-
-export function getMountedRootViewport(
+function resolveInRootAncestors<T>(
   editor: Editor,
-  rootKey: string
-): ContentRootViewport | undefined {
+  lookup: (ed: Editor) => T | undefined
+): T | undefined {
   let cur: Editor | undefined = editor;
   for (let depth = 0; cur && depth < 16; depth += 1) {
-    const hit = MOUNTED_ROOT_VIEWPORTS.get(cur)?.get(rootKey)?.();
+    const hit = lookup(cur);
     if (hit !== undefined) return hit;
     const parent: Editor | undefined =
       (cur as { readonly editor?: Editor }).editor ??
@@ -809,8 +745,28 @@ export function getMountedRootViewport(
     if (!parent || parent === cur) break;
     cur = parent;
   }
-  const model = unwrapModelEditorForRootFocus(editor);
-  return MOUNTED_ROOT_VIEWPORTS.get(model)?.get(rootKey)?.();
+  return lookup(unwrapModelEditorForRootFocus(editor));
+}
+
+export function getMountedRootView(
+  editor: Editor | null | undefined,
+  rootKey: string
+): Editor | null {
+  if (!editor) return null;
+  return (
+    resolveInRootAncestors(editor, (ed) =>
+      MOUNTED_ROOT_VIEWS.get(ed)?.get(rootKey)
+    ) ?? null
+  );
+}
+
+export function getMountedRootViewport(
+  editor: Editor,
+  rootKey: string
+): ContentRootViewport | undefined {
+  return resolveInRootAncestors(editor, (ed) =>
+    MOUNTED_ROOT_VIEWPORTS.get(ed)?.get(rootKey)?.()
+  );
 }
 
 export function getModelOwnedSelectAllRoot(editor: Editor): string | null {
@@ -986,34 +942,45 @@ export function getBlockFirstPoint(
   return p ? { offset: 0, path: p } : null;
 }
 
-export function collectBlockTextClientRects(blockEl: HTMLElement): DOMRect[] {
-  const doc = blockEl.ownerDocument;
-  const rects: DOMRect[] = [];
+function walkEditableTextRects(
+  rootEl: HTMLElement,
+  skipViewSelection: boolean,
+  visit: (textNode: globalThis.Text, rects: readonly DOMRect[]) => void
+): void {
+  const doc = rootEl.ownerDocument;
   const walk = (node: Node) => {
     if (node.nodeType === 3) {
       const textNode = node as globalThis.Text;
-      if (textNode.data.length === 0) return;
+      if (!textNode.data.length) return;
       const range = doc.createRange();
       range.selectNodeContents(textNode);
-      for (const r of Array.from(range.getClientRects())) {
-        if (r.height > 0 || r.width > 0) rects.push(r);
-      }
+      const rects = Array.from(range.getClientRects()).filter(
+        (r) => r.height > 0 || r.width > 0
+      );
+      if (rects.length) visit(textNode, rects);
       return;
     }
     if (node.nodeType === 1) {
       const el = node as HTMLElement;
       if (
-        el.getAttribute('data-editor') === 'true' ||
-        el.hasAttribute('data-foreign-surface')
+        el !== rootEl &&
+        (el.getAttribute('data-editor') === 'true' ||
+          el.hasAttribute('data-foreign-surface') ||
+          (skipViewSelection && el.hasAttribute('data-editor-view-selection')))
       ) {
         return;
       }
-      for (let c = el.firstChild; c; c = c.nextSibling) {
-        walk(c);
-      }
+      for (let c = el.firstChild; c; c = c.nextSibling) walk(c);
     }
   };
-  walk(blockEl);
+  walk(rootEl);
+}
+
+export function collectBlockTextClientRects(blockEl: HTMLElement): DOMRect[] {
+  const rects: DOMRect[] = [];
+  walkEditableTextRects(blockEl, false, (_, nodeRects) => {
+    rects.push(...nodeRects);
+  });
   return rects;
 }
 

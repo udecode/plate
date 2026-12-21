@@ -8,7 +8,6 @@ import type {
   DOMLeafSpecHint,
 } from './plugins';
 import {
-  decodeHtmlEntities,
   decodeUrlEntities,
   urlHead,
   stripCssComments,
@@ -69,8 +68,6 @@ export const URL_ATTRS: ReadonlySet<string> =
     'action cite formaction href longdesc ping poster src srcdoc srcset usemap xlink:href xml:base'
   );
 
-const REMOTE_MEDIA_URL_RE = /^(?:https?:|\/\/|\\\\)/iu;
-
 const BLOCKED_UNTRUSTED_ATTRS = words(
   [
     'background contenteditable data data-authored data-dom-content data-dom-wrappers data-editor data-foreign-surface data-node-key data-node-type dynsrc id is lowsrc name slot srcdoc xml:base',
@@ -81,8 +78,6 @@ const BLOCKED_UNTRUSTED_ATTRS = words(
 const BLOCKED_EXTRA_ATTRS = words(
   'download formaction ping popover popovertarget popovertargetaction xlink:href'
 );
-
-export const INERT_ATTR_OPTS = { inertRemoteMedia: true } as const;
 
 const isReservedInternalAttr = (lower: string): boolean =>
   BLOCKED_UNTRUSTED_ATTRS.has(lower) ||
@@ -96,16 +91,6 @@ const isSafeRasterDataImageUrl = (raw: string): string | null => {
   const trimmed = raw.trim();
   if (!trimmed || !SAFE_RASTER_DATA_IMAGE_RE.test(trimmed)) return null;
   return trimmed;
-};
-
-const isRemoteMediaUrl = (raw: string): boolean => {
-  const trimmed = raw.trim();
-  return (
-    Boolean(trimmed) &&
-    (REMOTE_MEDIA_URL_RE.test(trimmed) ||
-      (trimmed.includes('&') &&
-        REMOTE_MEDIA_URL_RE.test(decodeHtmlEntities(trimmed).trim())))
-  );
 };
 
 const checkUrlTrimmed = (raw: string, rejectAmpHead = false): string | null => {
@@ -215,6 +200,11 @@ const isSafeCssProperty = (prop: string): boolean =>
   SAFE_CSS_PROPERTIES.has(prop) ||
   (prop.startsWith('--') && SAFE_CSS_CUSTOM_PROP_RE.test(prop));
 
+const pushCss = (prop: string, val: string): string =>
+  prop && val && isSafeCssProperty(prop) && !isUnsafeCssValue(val)
+    ? `${prop}:${val};`
+    : '';
+
 /** Parses and sanitizes a raw inline CSS style string against an allowlist. */
 export function sanitizeStyleString(raw: string): string {
   if (!isString(raw)) return '';
@@ -223,11 +213,10 @@ export function sanitizeStyleString(raw: string): string {
     const colon = decl.indexOf(':');
     if (colon === -1) continue;
     const rawProp = decl.slice(0, colon).trim();
-    const prop = rawProp.startsWith('--') ? rawProp : rawProp.toLowerCase();
-    const val = decl.slice(colon + 1).trim();
-    if (prop && val && isSafeCssProperty(prop) && !isUnsafeCssValue(val)) {
-      out += `${prop}:${val};`;
-    }
+    out += pushCss(
+      rawProp.startsWith('--') ? rawProp : rawProp.toLowerCase(),
+      decl.slice(colon + 1).trim()
+    );
   }
   return out;
 }
@@ -239,11 +228,11 @@ export function serializeStyle(
   if (!style) return '';
   let out = '';
   for (const [key, val] of Object.entries(style)) {
-    if (val === undefined || val === '') continue;
-    const prop = key.startsWith('--') ? key : toKebab(key).toLowerCase();
-    const strVal = String(val).trim();
-    if (isSafeCssProperty(prop) && !isUnsafeCssValue(strVal)) {
-      out += `${prop}:${strVal};`;
+    if (val !== undefined && val !== '') {
+      out += pushCss(
+        key.startsWith('--') ? key : toKebab(key).toLowerCase(),
+        String(val).trim()
+      );
     }
   }
   return out;
@@ -265,12 +254,15 @@ export function resolveSanitizedAttrs(
   className?: string,
   style?: Readonly<Record<string, string | number | undefined>>,
   protectedAttrs?: Readonly<Record<string, string | undefined>>,
-  options?: { readonly inertRemoteMedia?: boolean }
+  transformUrlAttr?: (
+    lower: string,
+    v: string,
+    setAttr: (name: string, value: string, key?: string) => void
+  ) => boolean
 ): ResolvedSanitizedAttrs {
   const emitted = new Map<string, { readonly name: string; value: string }>();
   let mergedClass = className ?? '';
   let mergedStyle = serializeStyle(style);
-  const inertRemoteMedia = options?.inertRemoteMedia === true;
 
   const setAttr = (name: string, value: string, key = name) =>
     emitted.set(key, { name, value });
@@ -298,32 +290,10 @@ export function resolveSanitizedAttrs(
       return;
     }
     if (isReservedInternalAttr(lower) || BLOCKED_EXTRA_ATTRS.has(lower)) return;
+    if (transformUrlAttr?.(lower, v, setAttr)) return;
     if (lower === 'srcset') {
-      if (inertRemoteMedia) {
-        if (hasAsciiControl(v)) return;
-        const safeParts: string[] = [];
-        const inertParts: string[] = [];
-        for (const { url, descriptor } of splitSrcsetCandidates(v)) {
-          const candidate = descriptor ? `${url} ${descriptor}` : url;
-          if (isRemoteMediaUrl(url)) inertParts.push(candidate);
-          else if (sanitizeUrl(url) !== null) safeParts.push(candidate);
-        }
-        if (safeParts.length > 0) setAttr('srcset', safeParts.join(', '));
-        if (inertParts.length > 0) {
-          setAttr('data-inert-srcset', inertParts.join(', '));
-        }
-      } else {
-        const safeSrcset = sanitizeSrcset(v);
-        if (safeSrcset !== null) setAttr(lower, safeSrcset);
-      }
-      return;
-    }
-    if (
-      inertRemoteMedia &&
-      (lower === 'src' || lower === 'poster') &&
-      isRemoteMediaUrl(v)
-    ) {
-      if (!hasAsciiControl(v)) setAttr(`data-inert-${lower}`, v.trim());
+      const safeSrcset = sanitizeSrcset(v);
+      if (safeSrcset !== null) setAttr(lower, safeSrcset);
     } else if (URL_ATTRS.has(lower)) {
       const safeUrl =
         sanitizeUrl(v) ??

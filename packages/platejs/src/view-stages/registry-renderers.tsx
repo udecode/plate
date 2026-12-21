@@ -137,8 +137,8 @@ function isPathCoveredBySelectionInRoot(
     : sel.kind === 'multi-range' && sel.ranges.some(covers);
 }
 
-function renderVoidWidgetBody(
-  renderVoid: (props: any) => React.ReactNode,
+function voidWidgetBody(
+  Component: React.ComponentType<any>,
   editor: Editor,
   node: ElementNode,
   nodeKey: NodeKey,
@@ -172,9 +172,8 @@ function renderVoidWidgetBody(
     'data-node-type': node.type,
     suppressContentEditableWarning: true,
   };
-  const rendered = renderVoid({
+  const rendered = createElement(Component, {
     attributes,
-    children: null,
     editor,
     element: node,
     focused,
@@ -191,32 +190,25 @@ function renderVoidWidgetBody(
       ),
     },
   });
-  if (rendered === null || rendered === undefined) return null;
-  const rp = React.isValidElement(rendered)
-    ? (rendered.props as Record<string, unknown> | null)
-    : null;
-  const hasVoidAttr = Boolean(
-    rp &&
-    (rp['data-editor-void'] === 'true' ||
-      rp['data-node-key'] === String(nodeKey))
-  );
-  return wrapElementContext(
-    node,
-    nodeKey,
-    path,
-    root,
-    hasVoidAttr
-      ? rendered
-      : createElement(inline ? 'span' : 'div', attributes, rendered)
-  );
+  return wrapElementContext(node, nodeKey, path, root, rendered);
 }
 
-export function adaptVoidComponent(
-  renderVoid: (props: any) => React.ReactNode,
-  root: string | undefined
-): React.ComponentType<WidgetComponentProps<any>> {
-  return ({ contentDOM, editor, node, nodeKey }) => {
+const voidWidgets = new WeakMap<
+  object,
+  React.ComponentType<WidgetComponentProps<any>>
+>();
+
+export function adaptVoidComponent(Component: React.ComponentType<any>) {
+  const cached = voidWidgets.get(Component);
+  if (cached) return cached;
+  const Widget: React.ComponentType<WidgetComponentProps<any>> = ({
+    contentDOM,
+    editor,
+    node,
+    nodeKey,
+  }) => {
     const inheritedRenderers = useContext(PlateViewRenderersContext);
+    const { root } = inheritedRenderers;
     const portalContainer = useContext(PortalContainerContext);
     const readOnly = useContext(PortalReadOnlyContext);
     const dispatcher = useContext(PortalViewDispatcherContext);
@@ -258,8 +250,8 @@ export function adaptVoidComponent(
       [contentDOM, inline, portalContainer, readOnly]
     );
 
-    return renderVoidWidgetBody(
-      renderVoid,
+    return voidWidgetBody(
+      Component,
       editor,
       node,
       nodeKey,
@@ -272,6 +264,8 @@ export function adaptVoidComponent(
       inheritedRenderers
     );
   };
+  voidWidgets.set(Component, Widget);
+  return Widget;
 }
 
 function getDirectTableDomChildren(parent: HTMLElement | null): HTMLElement[] {
@@ -624,15 +618,11 @@ export function renderTableRowsRange(
 ): React.ReactNode {
   if (!contentDOM) return null;
   const rowDoms = getDirectTableDomChildren(contentDOM);
-  const fallbackRenderElement = isValidReactComponent(
-    inheritedRenderers.renderElement
-  )
-    ? (inheritedRenderers.renderElement as React.ComponentType<any>)
-    : undefined;
+  const custom = inheritedRenderers.components;
   const defaultRowComp =
-    resolveTableComp(editor, 'tr') ?? fallbackRenderElement;
+    custom?.tr ?? resolveTableComp(editor, 'tr') ?? custom?.['*'];
   const defaultCellComp =
-    resolveTableComp(editor, 'td') ?? fallbackRenderElement;
+    custom?.td ?? resolveTableComp(editor, 'td') ?? custom?.['*'];
   const rowPlugin = getPluginInstance(editor, 'tr');
   const cellPlugin = getPluginInstance(editor, 'td');
   const rowsOut: React.ReactElement[] = [];
@@ -645,7 +635,10 @@ export function renderTableRowsRange(
     const rowKey = editor.read.key(rowNode) ?? (r as unknown as NodeKey);
     const rowContainer = getTableChildContainer(rowDoms[r] ?? null);
     const cellDoms = getDirectTableDomChildren(rowContainer);
-    const RowComp = resolveTableComp(editor, rowNode.type) ?? defaultRowComp;
+    const RowComp =
+      custom?.[rowNode.type] ??
+      resolveTableComp(editor, rowNode.type) ??
+      defaultRowComp;
     const cellsOut: React.ReactElement[] = [];
     for (let c = 0; c < rowNode.children.length; c += 1) {
       const cellNode = rowNode.children[c];
@@ -655,7 +648,9 @@ export function renderTableRowsRange(
       const cellDom = cellDoms[c] ?? null;
       const cellContent = getTableChildContainer(cellDom);
       const CellComp =
-        resolveTableComp(editor, cellNode.type) ?? defaultCellComp;
+        custom?.[cellNode.type] ??
+        resolveTableComp(editor, cellNode.type) ??
+        defaultCellComp;
       const cellHasBlockChildren =
         cellContent !== null &&
         cellNode.children.length > 0 &&
@@ -728,20 +723,22 @@ export function renderTableRowsRange(
 
 type ExternalTextHostModule = typeof import('../react/external-text-host');
 
+type ExternalTextBodyProps<TConfig> = {
+  readonly adapter: ExternalTextAdapter<TConfig>;
+  readonly ariaLabel: string;
+  readonly config: TConfig;
+  readonly contentDOM: HTMLElement | null;
+  readonly editor: Editor;
+  readonly element: ElementNode;
+  readonly elementKey: NodeKey;
+  readonly fallback?: (children: React.ReactNode) => React.ReactNode;
+  readonly path: Path;
+  readonly renderFallbackChildren: () => React.ReactNode;
+  readonly root: string | undefined;
+};
+
 function renderExternalTextBody<TConfig>(
-  props: {
-    readonly adapter: ExternalTextAdapter<TConfig>;
-    readonly ariaLabel: string;
-    readonly config: TConfig;
-    readonly contentDOM: HTMLElement | null;
-    readonly editor: Editor;
-    readonly element: ElementNode;
-    readonly elementKey: NodeKey;
-    readonly fallback?: (children: React.ReactNode) => React.ReactNode;
-    readonly path: Path;
-    readonly renderFallbackChildren: () => React.ReactNode;
-    readonly root: string | undefined;
-  },
+  props: ExternalTextBodyProps<TConfig>,
   mod: ExternalTextHostModule | null,
   bridge: import('../react/plate-view-shared').ExternalTextBridgeLike | null
 ): React.ReactNode {
@@ -763,19 +760,9 @@ function renderExternalTextBody<TConfig>(
     : node;
 }
 
-function RegistryExternalText<TConfig = undefined>(props: {
-  readonly adapter: ExternalTextAdapter<TConfig>;
-  readonly ariaLabel: string;
-  readonly config: TConfig;
-  readonly contentDOM: HTMLElement | null;
-  readonly editor: Editor;
-  readonly element: ElementNode;
-  readonly elementKey: NodeKey;
-  readonly fallback?: (children: React.ReactNode) => React.ReactNode;
-  readonly path: Path;
-  readonly renderFallbackChildren: () => React.ReactNode;
-  readonly root: string | undefined;
-}): React.ReactNode {
+function RegistryExternalText<TConfig = undefined>(
+  props: ExternalTextBodyProps<TConfig>
+): React.ReactNode {
   const bridge = useContext(LazyExternalTextBridgeContext);
   const mod = bridge?.host ?? null;
   return renderExternalTextBody(props, mod, bridge);

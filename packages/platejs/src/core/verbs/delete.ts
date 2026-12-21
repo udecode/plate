@@ -37,7 +37,7 @@ import {
   selectEdge,
 } from './selection';
 
-export const isTableElementType = (draft: TxDraft, type: string): boolean =>
+const isTableElementType = (draft: TxDraft, type: string): boolean =>
   type === 'table_grid' || TABLE_BOUNDARY_TYPES.has(type);
 
 export const coversWholeRoot = (
@@ -421,7 +421,8 @@ export function deletion(draft: TxDraft) {
       setCollapsedSelection.bind(null, draft),
       getNode.bind(null, draft),
       childrenAt.bind(null, draft),
-      findEdgeTextPoint.bind(null, draft)
+      findEdgeTextPoint.bind(null, draft),
+      () => Boolean(draft.txHandle.tags.has?.('defer-composition-merge'))
     );
     cache.set(draft, helpers);
   }

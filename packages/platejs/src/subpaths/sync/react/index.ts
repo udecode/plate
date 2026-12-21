@@ -42,6 +42,7 @@ import {
   viewportRectEqual,
   viewportRectListEqual,
 } from '../../../dom/geometry';
+import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import {
   SYNC_INTERNAL_PORT,
   type SyncApi,
@@ -2215,6 +2216,7 @@ function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
         renderMappedSlot(mappers, 'afterEditable', slotProps),
       beforeEditable: (slotProps: EditableSiblingProps) =>
         renderMappedSlot(mappers, 'beforeEditable', slotProps),
+      runtimeDecorators: runtimeDecoratorOps,
     },
   });
 

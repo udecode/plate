@@ -121,7 +121,6 @@ interface PortalSlotProps {
   readonly hole: WidgetHoleInfo;
   readonly holeStore: PortalHoleStore;
   readonly isRegistryWidget: boolean;
-  readonly isPreRendered?: boolean;
   readonly kit: CompiledKit;
   readonly mountedPortalContainers: WeakSet<HTMLElement>;
   readonly onPortalMountChange: (
@@ -159,7 +158,6 @@ function PortalSlotInner(props: PortalSlotProps) {
     hole: initialHole,
     holeStore,
     isRegistryWidget,
-    isPreRendered,
     mountedPortalContainers,
     onPortalMountChange,
     placeholderConfig,
@@ -216,20 +214,17 @@ function PortalSlotInner(props: PortalSlotProps) {
       ? createElement(
           PlaceholderPortalWrapper,
           {
-            disableDefaultStyles: placeholderConfig.disableDefaultStyles,
-            placeholder: placeholderConfig.placeholder,
+            ...placeholderConfig,
             renderPlaceholder:
               placeholderConfig.renderPlaceholder ?? defaultRenderPlaceholder,
-            showPlaceholder: placeholderConfig.showPlaceholder,
           },
           widgetContent
         )
       : widgetContent;
   if (
-    !isPreRendered &&
-    (isRegistryWidget ||
-      placeholderConfig !== undefined ||
-      isLazyReactComponent(WidgetComponent))
+    isRegistryWidget ||
+    placeholderConfig !== undefined ||
+    isLazyReactComponent(WidgetComponent)
   ) {
     slotNode = createElement(Suspense, { fallback: null }, slotNode);
   }
@@ -267,7 +262,6 @@ export const PortalSlot =
       prev.DecoratedBlockPortal === next.DecoratedBlockPortal &&
       prev.syncRegistry === next.syncRegistry &&
       prev.isRegistryWidget === next.isRegistryWidget &&
-      prev.isPreRendered === next.isPreRendered &&
       prev.kit === next.kit &&
       prev.mountedPortalContainers === next.mountedPortalContainers &&
       prev.onPortalMountChange === next.onPortalMountChange &&

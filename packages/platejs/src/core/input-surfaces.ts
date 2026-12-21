@@ -5,7 +5,9 @@ import {
 } from '../framework/editor-api';
 import { createMountedRead } from './editor-read';
 import { definePlugin } from './plugins';
+import { setRootStorageContract } from './set-root-storage';
 import { defineTxExtension, defineSurface } from './surfaces';
+import { compileTransferFormats } from './transfer-formats';
 import { getTxDraft } from './tx';
 import type { Transaction, TxNodesHelper } from './tx-types';
 import type { Selection, Point } from './types';
@@ -45,7 +47,13 @@ import {
   nodesUnwrap,
   nodesWrap,
 } from './verbs/nodes';
-import { pluginsSurface, addNodeCommands } from './verbs/plugins';
+import {
+  pluginsSurface,
+  addNodeCommands,
+  canCommand,
+  createDefaultNodeUpdates,
+  reconfigurePlugins,
+} from './verbs/plugins';
 import {
   pointsAfter,
   pointsBefore,
@@ -241,13 +249,18 @@ export function inputSurfaces(
   return [
     defineSurface({
       addNodeCommands,
+      canCommand,
+      compileTransferFormats,
       createCompartment: (key, input) =>
         definePlugin({ key, options: { input } }),
+      createDefaultNodeUpdates,
       createEditorRead,
       createEditorApi,
       createEditorUpdate,
       createRootScope,
       insertText,
+      reconfigurePlugins,
+      setRootStorageContract,
     }),
     ...commands,
   ];

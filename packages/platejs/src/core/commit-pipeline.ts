@@ -242,7 +242,7 @@ function defineMetadataProp(
 const hasKeys = (obj: object | undefined): boolean =>
   Boolean(obj && Object.keys(obj).length > 0);
 
-const nextSiblingPath = (path: Path): Path => [
+export const nextSiblingPath = (path: Path): Path => [
   ...path.slice(0, -1),
   (path.at(-1) ?? 0) + 1,
 ];
