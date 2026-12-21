@@ -40,6 +40,7 @@ const NON_GATING_STEPS = new Set([
   'test-slow-tooling-ops-ci',
   'triage',
   'verification-index',
+  'www-browser-fuzzer',
 ]);
 
 const PRO_STEPS = new Set([

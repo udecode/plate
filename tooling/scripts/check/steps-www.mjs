@@ -356,4 +356,28 @@ export const steps = [
       'Plate and Plite hold every deterministic browser work-count and zero-leak DOM budget in benchmarks/cross-editor/policy.json.',
     optIn: '--perf',
   },
+  {
+    name: 'www-browser-fuzzer',
+    cores: 2,
+    private: true,
+    run: 'node tooling/scripts/ceo/verify-fuzzer-recall.mjs --sweep --cases 1 --steps 6 --seed 1337',
+    fix: 'Fix the L1 browser-editor fuzzer finding on apps/www and rerun pnpm check www-browser-fuzzer',
+    invariant:
+      'Core apps/www editor surfaces pass the deterministic L1 browser-editor state-machine fuzzer with zero invariant violations.',
+    optIn: '--fuzz',
+    affected: (files) =>
+      touches(
+        'plate-verify/src/suites/browser-editor/',
+        'plate-verify/src/suites/browser-ime/surface.ts',
+        'tooling/scripts/ceo/verify-fuzzer-recall.mjs',
+        'tooling/scripts/ceo/verify-fuzzer-runner.ts'
+      )(files) ||
+      files.some(
+        (file) =>
+          !TEST.test(file) &&
+          (file.startsWith('packages/platejs/src/') ||
+            file.startsWith('apps/www/src/registry/components/editor/') ||
+            file.startsWith('apps/www/src/registry/bases/'))
+      ),
+  },
 ];

@@ -495,6 +495,7 @@ const main = async () => {
     '--build',
     '--compact',
     '--deep',
+    '--fuzz',
     '--light',
     '--list',
     '--perf',
