@@ -31,7 +31,7 @@ export const steps = [
     run: 'node tooling/scripts/verify-golden-behavioral.mjs && node tooling/scripts/verify-vnext-types.mjs',
     fix: 'Fix vNext golden behavioral parity, P0 regressions, or nominal PluginHandle TS7056/TS2589 type regressions and rerun node tooling/scripts/verify-golden-behavioral.mjs && node tooling/scripts/verify-vnext-types.mjs',
     invariant:
-      'platejs vNext passes deterministic golden behavioral parity (vnext vs legacy + P0 regressions) and 100/1000-plugin nominal declaration emit without TS7056/TS2589.',
+      'platejs passes deterministic golden behavioral and P0 regressions plus 100/1000-plugin nominal declaration emit without TS7056/TS2589.',
     affected: touches(
       'packages/platejs/src/',
       'packages/platejs/package.json',

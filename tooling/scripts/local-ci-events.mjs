@@ -66,7 +66,7 @@ export {
   asPlainObject,
   isGitAncestor,
   localCiFiles,
-  pushGreenRef,
+  pushGreenRefs,
   readJsonSafe,
   readLocalCiDeployState,
   readLocalCiEvents,

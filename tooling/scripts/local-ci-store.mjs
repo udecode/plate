@@ -117,12 +117,17 @@ export const pushGreenRefs = (
       timeout: timeoutMs,
     });
 
+  let lastError = '';
+  const recordError = (message) => {
+    if (!lastError && message) lastError = message;
+  };
+
   const lsRemote = runGit(['ls-remote', 'origin', ...uniqueRefs]);
   if (lsRemote.status !== 0) {
-    console.error(
-      `[local-ci] failed to read ${uniqueRefs.join(', ')}: ${formatGitError(lsRemote, timeoutMs)}`
-    );
-    return { failed: uniqueRefs, ok: false, pushed: [] };
+    const err = formatGitError(lsRemote, timeoutMs);
+    recordError(err);
+    console.error(`[local-ci] failed to read ${uniqueRefs.join(', ')}: ${err}`);
+    return { error: lastError, failed: uniqueRefs, ok: false, pushed: [] };
   }
 
   const refSet = new Set(uniqueRefs);
@@ -176,8 +181,10 @@ export const pushGreenRefs = (
       fetched.error?.code === 'ETIMEDOUT' ||
       missingRefs.length === 1
     ) {
+      const err = formatGitError(fetched, timeoutMs);
+      recordError(err);
       console.error(
-        `[local-ci] failed to fetch ${missingRefs.join(', ')}: ${formatGitError(fetched, timeoutMs)}`
+        `[local-ci] failed to fetch ${missingRefs.join(', ')}: ${err}`
       );
       for (const ref of missingRefs) failedSet.add(ref);
     } else {
@@ -188,9 +195,9 @@ export const pushGreenRefs = (
           const remote = remoteByRef.get(ref);
           if (remote) localCommitCache.delete(remote);
         } else {
-          console.error(
-            `[local-ci] failed to fetch ${ref}: ${formatGitError(single, timeoutMs)}`
-          );
+          const err = formatGitError(single, timeoutMs);
+          recordError(err);
+          console.error(`[local-ci] failed to fetch ${ref}: ${err}`);
           failedSet.add(ref);
           if (single.error?.code === 'ETIMEDOUT') {
             for (const rest of missingRefs.slice(i + 1)) failedSet.add(rest);
@@ -239,8 +246,10 @@ export const pushGreenRefs = (
       batchPush.error ||
       batchPush.signal
     ) {
+      const err = formatGitError(batchPush, timeoutMs);
+      recordError(err);
       console.error(
-        `[local-ci] failed to push ${toPush.map((item) => item.ref).join(', ')} (${tip.slice(0, 10)}): ${formatGitError(batchPush, timeoutMs)}`
+        `[local-ci] failed to push ${toPush.map((item) => item.ref).join(', ')} (${tip.slice(0, 10)}): ${err}`
       );
       for (const { ref } of toPush) failedSet.add(ref);
     } else {
@@ -258,8 +267,10 @@ export const pushGreenRefs = (
           ) {
             retryIndividually.push(item);
           } else {
+            const err = status.summary || formatGitError(batchPush, timeoutMs);
+            recordError(err);
             console.error(
-              `[local-ci] failed to push ${item.ref} (${tip.slice(0, 10)}): ${status.summary || formatGitError(batchPush, timeoutMs)}`
+              `[local-ci] failed to push ${item.ref} (${tip.slice(0, 10)}): ${err}`
             );
             failedSet.add(item.ref);
           }
@@ -268,8 +279,10 @@ export const pushGreenRefs = (
         }
       }
       if (unreported.length > 0) {
+        const err = formatGitError(batchPush, timeoutMs);
+        recordError(err);
         console.error(
-          `[local-ci] failed to push ${unreported.join(', ')} (${tip.slice(0, 10)}): ${formatGitError(batchPush, timeoutMs)}`
+          `[local-ci] failed to push ${unreported.join(', ')} (${tip.slice(0, 10)}): ${err}`
         );
         for (const ref of unreported) failedSet.add(ref);
       }
@@ -285,8 +298,10 @@ export const pushGreenRefs = (
         if (single.status === 0) {
           pushedSet.add(ref);
         } else {
+          const err = formatGitError(single, timeoutMs);
+          recordError(err);
           console.error(
-            `[local-ci] failed to push ${ref} (${tip.slice(0, 10)}): ${formatGitError(single, timeoutMs)}`
+            `[local-ci] failed to push ${ref} (${tip.slice(0, 10)}): ${err}`
           );
           failedSet.add(ref);
           if (single.error?.code === 'ETIMEDOUT') {
@@ -302,12 +317,12 @@ export const pushGreenRefs = (
 
   const pushed = uniqueRefs.filter((ref) => pushedSet.has(ref));
   const failed = uniqueRefs.filter((ref) => !pushedSet.has(ref));
-  return { failed, ok: failed.length === 0, pushed };
-};
-
-export const pushGreenRef = (root, ref, tip, options) => {
-  if (!root || !ref || !tip) return false;
-  return pushGreenRefs(root, [ref], tip, options).ok;
+  return {
+    ...(lastError ? { error: lastError } : {}),
+    failed,
+    ok: failed.length === 0,
+    pushed,
+  };
 };
 
 const DEPLOY_HISTORY_LIMIT = 80;

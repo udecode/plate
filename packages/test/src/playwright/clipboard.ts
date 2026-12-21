@@ -10,6 +10,9 @@ import type { SurfaceTarget } from './surface';
 import type { ClipboardPayloadSnapshot } from './types';
 
 const resolveClipboardLockPath = () => {
+  const override = process.env.PLATE_CLIPBOARD_LOCK_PATH?.trim();
+  if (override) return override;
+
   const uid = process.getuid?.();
   const suffix = uid === undefined ? '' : `-${uid}`;
   const dir = process.platform === 'win32' ? tmpdir() : '/tmp';
@@ -17,7 +20,6 @@ const resolveClipboardLockPath = () => {
   return join(dir, `editor-browser-clipboard${suffix}.lock`);
 };
 
-const CLIPBOARD_LOCK_PATH = resolveClipboardLockPath();
 const CLIPBOARD_LOCK_RETRY_MS = 2;
 const CLIPBOARD_LOCK_TIMEOUT_MS = 30_000;
 const clipboardLockContext = new AsyncLocalStorage<boolean>();
@@ -35,12 +37,13 @@ export const withExclusiveClipboardAccess = async <T>(
     return work();
   }
 
+  const lockPath = resolveClipboardLockPath();
   let acquired = false;
   const startedAt = Date.now();
 
   while (Date.now() - startedAt < CLIPBOARD_LOCK_TIMEOUT_MS) {
     try {
-      writeFileSync(CLIPBOARD_LOCK_PATH, String(process.pid), {
+      writeFileSync(lockPath, String(process.pid), {
         flag: 'wx',
       });
       acquired = true;
@@ -51,10 +54,10 @@ export const withExclusiveClipboardAccess = async <T>(
       }
 
       try {
-        const ageMs = Date.now() - statSync(CLIPBOARD_LOCK_PATH).mtimeMs;
+        const ageMs = Date.now() - statSync(lockPath).mtimeMs;
 
         if (ageMs > CLIPBOARD_LOCK_TIMEOUT_MS) {
-          unlinkSync(CLIPBOARD_LOCK_PATH);
+          unlinkSync(lockPath);
         }
       } catch (lockError) {
         if ((lockError as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -76,7 +79,7 @@ export const withExclusiveClipboardAccess = async <T>(
     return await clipboardLockContext.run(true, work);
   } finally {
     try {
-      unlinkSync(CLIPBOARD_LOCK_PATH);
+      unlinkSync(lockPath);
     } catch {
       // Ignore lock cleanup races on process shutdown.
     }
