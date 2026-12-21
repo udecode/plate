@@ -1,5 +1,26 @@
 # platejs
 
+## 54.0.0-beta.116
+
+### Patch Changes
+
+- [`3413012`](https://github.com/udecode/plate/commit/3413012f2fd4ab344ce30a51895e2814e1dbce44) by [@zbeyens](https://github.com/zbeyens) – Allow copying a block onto its own edge via `transfer.copy` and copy-modifier drag.
+
+- [`a1cb2ea`](https://github.com/udecode/plate/commit/a1cb2eace5167295df027c8c9d3b98d4cd71d835) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Cascade `scrollTargetIntoView` across outer scrollable ancestors and `window` instead of stopping at the nearest container
+  - Reject disallowed child schemas and `nodeWriteVeto`-protected blocks such as boards when wrapping in a blockquote
+
+- [`a0b207e`](https://github.com/udecode/plate/commit/a0b207e8ea08c6bbc60c854acdf635e7c0a866fa) by [@zbeyens](https://github.com/zbeyens) – Fix inline void insertion (`date`, `inlineEquation`, `field`, `footnote`) over cross-block selections and mid-leaf carets in editing and suggesting modes.
+
+- [`960e48d`](https://github.com/udecode/plate/commit/960e48d50054e3d68c6588577d0ad0d088f44b59) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Update `katex` optional peer dependency from `0.16.22` to `0.19.1` to fix GHSA-238p-pmpm-9mq7, and remove `@types/katex` now that KaTeX ships bundled types.
+
+- [`857b080`](https://github.com/udecode/plate/commit/857b080090e5c2adbcd5852f57be787c7abda4a4) by [@zbeyens](https://github.com/zbeyens) – Export DOM selection for logically read-only editors when focus rests on the document or a non-competing control such as a toolbar button.
+
+- [`d024bc3`](https://github.com/udecode/plate/commit/d024bc3036419b36cdd9b44b1d6e8e1de45d58f9) by [@zbeyens](https://github.com/zbeyens) – Add optional `traces` and `turn` metadata fields (`StarterChatTraceEntry`, `StarterChatTurnMeta`) to `StarterChatMessage` in `platejs/ai/starter` so chat threads can persist tool traces and artifact edit bindings across reloads.
+
 ## 54.0.0-beta.115
 
 ### Patch Changes
