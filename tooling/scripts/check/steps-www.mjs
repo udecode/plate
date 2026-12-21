@@ -5,7 +5,7 @@ export const steps = [
   {
     name: 'api-reference',
     cores: 2,
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
     run: 'pnpm --filter www api-reference:check',
     write: 'pnpm --filter www api-reference',
     invariant:
@@ -13,7 +13,8 @@ export const steps = [
     affected: (files) =>
       touches(
         'apps/www/api-reference-baseline.json',
-        'apps/www/scripts/build-api-reference.mts'
+        'apps/www/scripts/build-api-reference.mts',
+        'tooling/scripts/ensure-platejs-dist.mjs'
       )(files) ||
       files.some(
         (file) => file.startsWith('packages/platejs/src/') && !TEST.test(file)
@@ -228,8 +229,8 @@ export const steps = [
   {
     name: 'www-editor-schema',
     cores: 2,
-    holds: ['packages/platejs/dist', 'packages/cli/dist'],
-    run: 'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:check',
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
+    run: 'node tooling/scripts/ensure-platejs-dist.mjs --cli && pnpm --filter www editor:check',
     invariant:
       'www generated editor schema and TypeScript contract match EditorKit plugins.',
     affected: (files) =>
@@ -237,7 +238,10 @@ export const steps = [
         'apps/www/package.json',
         'apps/www/tsconfig.json',
         'packages/cli/',
-        'packages/platejs/package.json'
+        'packages/platejs/package.json',
+        'tooling/scripts/consumer-bundle-parsers.mjs',
+        'tooling/scripts/ensure-platejs-dist.mjs',
+        'tooling/scripts/template-layout.mjs'
       )(files) ||
       files.some(
         (file) =>
@@ -250,9 +254,9 @@ export const steps = [
             file.startsWith('apps/www/src/registry/lib/'))
       ),
     key: [],
-    ignoredReads: ['packages/cli/dist/'],
+    ignoredReads: ['packages/platejs/dist/', 'packages/cli/dist/'],
     write:
-      'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:generate',
+      'node tooling/scripts/ensure-platejs-dist.mjs --cli && pnpm --filter www editor:generate',
   },
   {
     name: 'www',
@@ -322,7 +326,7 @@ export const steps = [
       'apps/www/.source-async',
       'apps/www/.next',
     ],
-    after: ['www', 'public-types'],
+    after: ['www'],
     run: 'pnpm build:www:ci && pnpm --filter www check:page-load',
     fix: 'Fix www production build or page-load bundle leak and rerun pnpm check www-build',
     invariant:

@@ -34,6 +34,7 @@ import {
   saveRuntimeImports,
   toolingReach,
 } from './check/affected.mjs';
+import { ensureUpfrontDistBuilds, schedule } from './check/scheduler.mjs';
 import {
   computeTestShadowSelection as computeShadow,
   detectShadowMissedFailures,
@@ -60,6 +61,7 @@ export {
   formatShadowTelemetry,
   manualOnly,
   resolveShadowBase,
+  schedule,
   steps,
 };
 
@@ -403,55 +405,6 @@ const runStep = (
     });
     child.once('exit', (code) => finish(code ?? 1));
   });
-};
-
-// The longest steps start first, because a half-hour step that waits for
-// free cores behind short ones runs past Local CI's hour and reports nothing.
-const schedule = async (entries, budget, start, stopped, seconds) => {
-  const slots = ({ step }) => Math.min(step.cores ?? 1, budget);
-  const pending = entries
-    .filter(({ step }) => !step.alone)
-    .toSorted(
-      (a, b) =>
-        (seconds.get(b.step.name) ?? 0) - (seconds.get(a.step.name) ?? 0) ||
-        (b.step.cores ?? 1) - (a.step.cores ?? 1)
-    );
-  const unfinished = new Set(pending.map(({ step }) => step.name));
-  const held = new Set();
-  const active = new Set();
-  let free = budget;
-  const launch = () => {
-    for (const entry of [...pending]) {
-      const holds = entry.step.holds ?? [];
-      const after = entry.step.after ?? [];
-      if (
-        slots(entry) > free ||
-        holds.some((name) => held.has(name)) ||
-        after.some((name) => unfinished.has(name))
-      ) {
-        continue;
-      }
-      pending.splice(pending.indexOf(entry), 1);
-      free -= slots(entry);
-      for (const name of holds) held.add(name);
-      const run = start(entry).then(() => {
-        free += slots(entry);
-        for (const name of holds) held.delete(name);
-        unfinished.delete(entry.step.name);
-        active.delete(run);
-      });
-      active.add(run);
-    }
-  };
-  launch();
-  while (active.size > 0) {
-    await Promise.race(active);
-    if (!stopped()) launch();
-  }
-  for (const entry of entries.filter(({ step }) => step.alone)) {
-    if (stopped()) break;
-    await start(entry);
-  }
 };
 
 const main = async () => {
@@ -842,6 +795,7 @@ const main = async () => {
   };
   let firstFailure = null;
   let forcedPliteBuild = false;
+  const prebuiltDist = new Set();
   const legacyHeavy =
     affected && !light && !writing ? legacyHeavyLandSteps(root) : null;
   const enforceLandSpeed = legacyHeavy !== null;
@@ -855,19 +809,24 @@ const main = async () => {
     const usesPliteBuild = step.holds?.includes('apps/plite/out');
     const forceBuild = fresh && (!usesPliteBuild || !forcedPliteBuild);
     if (usesPliteBuild && forceBuild) forcedPliteBuild = true;
-    const stepExtraEnv =
-      step.optIn === '--browser'
+    const stepExtraEnv = {
+      ...(prebuiltDist.size > 0
+        ? {
+            PLATE_DIST_PREBUILT: [...prebuiltDist]
+              .sort((a, b) => a.localeCompare(b))
+              .join(','),
+          }
+        : {}),
+      ...(step.optIn === '--browser'
         ? {
             ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
             ...(wwwServer ? wwwServer.env : {}),
           }
-        : undefined;
+        : {}),
+    };
     const result = await runStep(step, command, {
       cores: Math.min(step.cores ?? 1, budget),
-      extraEnv:
-        stepExtraEnv && Object.keys(stepExtraEnv).length > 0
-          ? stepExtraEnv
-          : undefined,
+      extraEnv: Object.keys(stepExtraEnv).length > 0 ? stepExtraEnv : undefined,
       forceBuild,
       fresh,
       log,
@@ -974,6 +933,22 @@ const main = async () => {
         );
         const release = reserve(budget, 'pnpm check');
         try {
+          const upfront = await ensureUpfrontDistBuilds({
+            entries: tier,
+            env: process.env,
+            fresh,
+            prebuiltDist,
+            root,
+            running,
+          });
+          if (!upfront.ok) {
+            if (!interrupted) {
+              console.error(
+                `[check] upfront dist build failed (exit ${upfront.status}).`
+              );
+            }
+            return interrupted || upfront.status || 1;
+          }
           await schedule(tier, budget, start, stopped, typical);
         } finally {
           release();

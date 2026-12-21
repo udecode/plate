@@ -265,10 +265,14 @@ const main = async () => {
       existsSync(join(packageDirectory, 'dist/index.d.ts'))
     )
   ) {
-    execFileSync('pnpm', ['turbo', 'run', 'build', `--filter=${packageName}`], {
-      cwd: repoRoot,
-      stdio: 'inherit',
-    });
+    execFileSync(
+      process.execPath,
+      [join(repoRoot, 'tooling/scripts/ensure-platejs-dist.mjs')],
+      {
+        cwd: repoRoot,
+        stdio: 'inherit',
+      }
+    );
   }
 
   const tempRoot = mkdtempSync(join(tmpdir(), 'plate-api-reference-'));

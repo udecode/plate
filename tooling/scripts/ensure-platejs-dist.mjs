@@ -73,11 +73,22 @@ function newestPlatejsInputMs(root) {
   );
 }
 
+export function isDistPrebuilt(name, env = process.env) {
+  const raw = env?.PLATE_DIST_PREBUILT;
+  if (!raw) return false;
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .includes(name);
+}
+
 export function needsPlateDistBuild(
   root = REPO_ROOT,
   { env = process.env, force = false } = {}
 ) {
-  if (force || env.PLATE_FRESH === '1' || env.PLATE_FORCE_BUILD === '1') {
+  if (force) return true;
+  if (isDistPrebuilt('platejs', env)) return false;
+  if (env.PLATE_FRESH === '1' || env.PLATE_FORCE_BUILD === '1') {
     return true;
   }
   const missingEntry = Object.values(plateConsumerDistEntries(root)).some(
@@ -93,7 +104,9 @@ export function needsCliDistBuild(
   root = REPO_ROOT,
   { env = process.env, force = false } = {}
 ) {
-  if (force || env.PLATE_FRESH === '1' || env.PLATE_FORCE_BUILD === '1') {
+  if (force) return true;
+  if (isDistPrebuilt('cli', env)) return false;
+  if (env.PLATE_FRESH === '1' || env.PLATE_FORCE_BUILD === '1') {
     return true;
   }
   if (
@@ -113,23 +126,12 @@ export function needsReleasePackagesBuild(
   { env = process.env, force = false } = {}
 ) {
   if (needsPlateDistBuild(root, { env, force })) return true;
-  if (
-    isSimplePackageDistStale(root, 'packages/cli', [
-      'bin.js',
-      'evaluation-worker.js',
-    ])
-  ) {
-    return true;
-  }
+  if (needsCliDistBuild(root, { env, force })) return true;
   if (isSimplePackageDistStale(root, 'packages/test', ['index.js'])) {
     return true;
   }
-  const platejsInputMax = newestPlatejsInputMs(root);
-  for (const pkgDir of ['packages/cli', 'packages/test']) {
-    const distMin = walkMtimeBounds(join(root, pkgDir, 'dist')).minMs;
-    if (platejsInputMax > distMin) return true;
-  }
-  return false;
+  const distMin = walkMtimeBounds(join(root, 'packages/test/dist')).minMs;
+  return newestPlatejsInputMs(root) > distMin;
 }
 
 function runOrExit(command, args, cwd = REPO_ROOT) {
@@ -150,7 +152,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
   if (releasePackages) {
     if (needsReleasePackagesBuild(REPO_ROOT, { force })) {
-      runOrExit('pnpm', ['plite:packages:build']);
+      const buildPlate = needsPlateDistBuild(REPO_ROOT, { force });
+      const buildCli = needsCliDistBuild(REPO_ROOT, { force });
+      if (!buildPlate && !buildCli) {
+        runOrExit('pnpm', ['--filter', '@platejs/test', 'build']);
+      } else {
+        runOrExit('pnpm', ['plite:packages:build']);
+      }
     }
   } else if (cli) {
     const buildPlate = needsPlateDistBuild(REPO_ROOT, { force });

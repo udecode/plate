@@ -11,10 +11,10 @@ import {
   appInputStampPath,
   computeAppBuildInputHash,
   detectStaleDist,
-  plateConsumerDistEntries,
   readAppInputStamp,
   REPO_ROOT,
 } from './consumer-bundle-parsers.mjs';
+import { needsPlateDistBuild } from './ensure-platejs-dist.mjs';
 import { templateWebAbs, templateWebRel } from './template-layout.mjs';
 
 export { computeAppBuildInputHash };
@@ -113,31 +113,21 @@ export function selectAppsToBuild({
   });
 }
 
-function needsPlateBuild(root) {
-  return (
-    Object.values(plateConsumerDistEntries(root)).some(
-      (file) => Boolean(file) && !existsSync(file)
-    ) ||
-    detectStaleDist(root, { packagesOnly: true }).some(
-      (item) => item.artifact === 'packages/platejs/dist'
-    )
-  );
-}
-
 async function main() {
   const args = process.argv.slice(2);
+  const cliForce = args.includes('--force');
   const force =
-    args.includes('--force') ||
+    cliForce ||
     process.env.PLATE_FRESH === '1' ||
     process.env.PLATE_FORCE_BUILD === '1';
   const env = { ...process.env, CI: '1', LEFTHOOK: '0' };
 
-  if (force || needsPlateBuild(REPO_ROOT)) {
-    const pkgBuild = spawnSync(
-      'pnpm',
-      ['turbo', 'run', 'build', '--filter=platejs'],
-      { cwd: REPO_ROOT, env, stdio: 'inherit' }
-    );
+  if (needsPlateDistBuild(REPO_ROOT, { env, force: cliForce })) {
+    const pkgBuild = spawnSync('pnpm', ['--filter', 'platejs', 'build'], {
+      cwd: REPO_ROOT,
+      env,
+      stdio: 'inherit',
+    });
     if (pkgBuild.status !== 0) {
       process.exit(pkgBuild.status ?? 1);
     }

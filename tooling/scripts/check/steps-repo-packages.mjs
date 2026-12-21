@@ -56,7 +56,7 @@ export const steps = [
   {
     name: 'public-types',
     cores: 4,
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
     private: true,
     run: 'pnpm plite:public-types',
     fix: 'Fix public declaration leaks or TypeScript 5 consumer errors and rerun pnpm plite:public-types',
@@ -75,12 +75,8 @@ export const steps = [
   {
     name: 'cli-test',
     cores: 4,
-    holds: [
-      'packages/platejs/dist',
-      'packages/cli/dist',
-      'apps/www/.registry-build',
-    ],
-    after: ['public-types'],
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
+    holds: ['apps/www/.registry-build'],
     private: true,
     // The CLI tests pack @platejs/cli and compile/run editors against built platejs dist.
     run: `node tooling/scripts/run-cli-test.mjs --timeout=${TEST_TIMEOUT_MS}`,
@@ -93,6 +89,10 @@ export const steps = [
       'tooling/scripts/ensure-platejs-dist.mjs',
       'tooling/scripts/run-cli-test.mjs'
     ),
+    // CLI acceptance tests invoke ensure-registry.mjs, whose tracked inputs are owned by www-registry.
+    readsCoveredBy: ['www-registry'],
+    // Built dist outputs are rebuilt from tracked sources by ensure-platejs-dist.mjs / run-cli-test.mjs.
+    ignoredReads: ['packages/platejs/dist/', 'packages/cli/dist/'],
     key: [],
   },
   {

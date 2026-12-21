@@ -28,7 +28,8 @@ export const steps = [
   ...governanceSteps,
   {
     name: 'template-schema-compat',
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
+    holds: ['private-apps/space', 'private-apps/paper'],
     private: true,
     run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && (if [ -d apps/web ]; then cd apps/web; fi && bun test --conditions=production src/components/editor/document-migrations.test.ts) && cd ../paper && node tooling/sync-plate.mjs --local --no-build --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts"',
     fix: 'Bump SPACE_SCHEMA or PAPER_SCHEMA, add a migration step, refresh space.schema.json / paper.schema.json, and rerun pnpm check template-schema-compat',
@@ -41,13 +42,21 @@ export const steps = [
   {
     name: 'private-space',
     cores: 6,
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
+    holds: ['private-apps/space'],
     private: true,
     run: 'node private-apps/shared/template-sync/check-template.mjs space',
     fix: 'Fix private-apps/space type/test errors and rerun pnpm check private-space',
     invariant:
       'private-apps/space builds, typechecks, and passes tests against local Plate packages.',
     affected: templateOwnedAffected('space'),
+    readsCoveredBy: ['private-template-consumers'],
+    // sync-plate.mjs overlays built packages/platejs/dist and materialized copies; desktop tests build preload.cjs.
+    ignoredReads: [
+      'packages/platejs/dist/',
+      'private-apps/space/apps/desktop/dist/',
+      MATERIALIZED_PRIVATE_APP_RE,
+    ],
     key: [],
     filesOnly: true,
   },
@@ -75,8 +84,11 @@ export const steps = [
   {
     name: 'consumer-bundle-budget',
     cores: 4,
+    reads: ['packages/platejs/dist'],
     holds: [
-      'packages/platejs/dist',
+      'private-apps/space',
+      'private-apps/paper',
+      'private-apps/agent',
       'private-apps/space/dist',
       'private-apps/space/apps/web/dist',
       'private-apps/paper/dist',
@@ -90,6 +102,7 @@ export const steps = [
     affected: (files) =>
       files.some(
         (file) =>
+          file === 'tooling/scripts/ensure-platejs-dist.mjs' ||
           file === 'tooling/scripts/run-consumer-bundle-budget.mjs' ||
           file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
@@ -124,32 +137,40 @@ export const steps = [
   {
     name: 'private-paper',
     cores: 4,
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
+    holds: ['private-apps/paper'],
     private: true,
     run: 'node private-apps/shared/template-sync/check-template.mjs paper',
     fix: 'Fix private-apps/paper type/test errors and rerun pnpm check private-paper',
     invariant:
       'private-apps/paper builds, typechecks, and passes tests against local Plate packages.',
     affected: templateOwnedAffected('paper'),
+    readsCoveredBy: ['private-template-consumers'],
+    // sync-plate.mjs overlays built packages/platejs/dist and materialized copies from tracked sources.
+    ignoredReads: ['packages/platejs/dist/', MATERIALIZED_PRIVATE_APP_RE],
     key: [],
     filesOnly: true,
   },
   {
     name: 'private-agent',
     cores: 4,
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
+    holds: ['private-apps/agent'],
     private: true,
     run: 'node private-apps/shared/template-sync/check-template.mjs agent',
     fix: 'Fix private-apps/agent type/test errors and rerun pnpm check private-agent',
     invariant:
       'private-apps/agent builds, typechecks, and passes tests against local Plate packages.',
     affected: templateOwnedAffected('agent'),
+    readsCoveredBy: ['private-template-consumers'],
+    // sync-plate.mjs overlays built packages/platejs/dist and materialized copies from tracked sources.
+    ignoredReads: ['packages/platejs/dist/', MATERIALIZED_PRIVATE_APP_RE],
     key: [],
     filesOnly: true,
   },
   {
     name: 'private-pro-workbench',
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
     private: true,
     run: 'node tooling/scripts/ensure-platejs-dist.mjs && pnpm --dir private-apps/pro-workbench run check',
     fix: 'Fix private-apps/pro-workbench worker, SQLite/D1, Playwright E2E, or plate-verify errors and rerun pnpm check private-pro-workbench',
@@ -190,7 +211,8 @@ export const steps = [
   {
     name: 'private-template-consumers',
     cores: 2,
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
+    holds: ['private-apps/space', 'private-apps/paper', 'private-apps/agent'],
     private: true,
     run: 'node private-apps/shared/template-sync/check-consumers.mjs space paper agent',
     scopedRun: 'node private-apps/shared/template-sync/check-consumers.mjs',
@@ -239,9 +261,9 @@ export const steps = [
   {
     name: 'private-api',
     cores: 3,
-    holds: ['packages/platejs/dist', 'packages/cli/dist'],
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
     private: true,
-    run: `sh -c '(pnpm turbo run build --filter=platejs --filter=@platejs/cli) & p1=$!; (cd api && pnpm run check:pro-catalog && pnpm run check:business && if [ -x ../node_modules/.bin/tsc ]; then ../node_modules/.bin/tsc --noEmit; else pnpm typecheck; fi) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && cd api && pnpm test'`,
+    run: `sh -c '(node tooling/scripts/ensure-platejs-dist.mjs --cli) & p1=$!; (cd api && pnpm run check:pro-catalog && pnpm run check:business && if [ -x ../node_modules/.bin/tsc ]; then ../node_modules/.bin/tsc --noEmit; else pnpm typecheck; fi) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && cd api && pnpm test'`,
     fix: 'Fix api/ or business/ catalog, typecheck, or test failures and rerun pnpm check private-api',
     invariant:
       'api/ and business/ pass Pro catalog, business boundary, typecheck, and unit tests.',
@@ -265,7 +287,7 @@ export const steps = [
   {
     name: 'private-business-tests',
     cores: 3,
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
     private: true,
     run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(pnpm --dir business typecheck) & p1=$!; (pnpm --dir business run check:artifacts) & p2=$!; (pnpm --dir business test) & p3=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; wait "$p3"; s3=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && [ "$s3" -eq 0 ]'`,
     fix: 'Fix business/ typecheck, security tests, or artifacts and rerun pnpm check private-business-tests',
@@ -286,7 +308,7 @@ export const steps = [
   {
     name: 'private-plate-verify',
     cores: 6,
-    holds: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist'],
     private: true,
     run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(pnpm --dir plate-verify typecheck) & p1=$!; (pnpm --dir plate-verify build && pnpm --dir plate-verify test) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`,
     fix: 'Fix plate-verify/ typecheck, bundle build, or must-fail canary failures and rerun pnpm check private-plate-verify',
@@ -391,8 +413,7 @@ export const steps = [
   },
   {
     name: 'toolbar-variants',
-    holds: ['packages/platejs/dist', 'packages/cli/dist'],
-    after: ['public-types'],
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
     run: 'pnpm --filter www check:toolbar-variants',
     fix: 'Fix toolbar variant type/bundle errors in apps/www/src/registry/ and rerun pnpm --filter www check:toolbar-variants',
     invariant:

@@ -243,7 +243,7 @@ export const steps = [
   {
     name: 'lint-type-aware',
     cores: 8,
-    holds: [
+    reads: [
       'packages/platejs/dist',
       'packages/cli/dist',
       'packages/test/dist',
@@ -360,12 +360,8 @@ export const steps = [
     name: shard.name,
     cores: 8,
     // Rebuilding Plate declarations during a shard invalidates its source snapshot.
-    holds: [
-      'packages/platejs/dist',
-      'packages/test/dist',
-      'apps/plite/.next',
-      'apps/plite/out',
-    ],
+    reads: ['packages/platejs/dist'],
+    holds: ['packages/test/dist', 'apps/plite/.next', 'apps/plite/out'],
     private: true,
     run: `pnpm --filter plite test:plite-browser:shard ${shard.name}`,
     optIn: '--browser',
@@ -500,12 +496,12 @@ export const steps = [
     },
   ].map(({ affected, files = [], ...step }) => ({
     ...step,
+    reads: ['packages/platejs/dist'],
     holds: [
       'apps/www/.registry-build',
       'apps/www/.source-dev',
       'apps/www/.next',
       'apps/www/.next-plite-browser',
-      'packages/platejs/dist',
     ],
     optIn: '--browser',
     affected:

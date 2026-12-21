@@ -374,8 +374,10 @@ export const formatCompactFailureOutput = (
 
 // Steps run side by side within the worker share that land.mjs reserves for
 // its checks. `cores` is how many of those slots a step occupies, default 1,
-// passed to its command as CHECK_CORES. Two steps that name the
-// same folder in `holds` never overlap, because one of them writes it. An
+// passed to its command as CHECK_CORES. `holds` are exclusive write locks and
+// `reads` are shared read locks: multiple `reads` on the same folder overlap
+// concurrently, while a `holds` writer drains active readers (blocking trailing
+// readers via writeWaiting fairness) and excludes both readers and writers. An
 // `alone` step runs after every other step, one at a time, for the reason its
 // value gives. Under --affected, the `quick` steps run first and the rest
 // start only once every one of them passes, and no step starts after one

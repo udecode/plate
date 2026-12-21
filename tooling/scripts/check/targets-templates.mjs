@@ -7,6 +7,14 @@ import { MATERIALIZED_PRIVATE_APP_RE } from '../private-files.mjs';
 import { PROSE, root, TEST } from './affected.mjs';
 
 const PRIVATE_TEMPLATE_NAMES = ['space', 'paper', 'agent'];
+const ENSURE_DIST_SCRIPT_FILES = new Set([
+  'tooling/scripts/check-package-build-artifacts.mjs',
+  'tooling/scripts/check-package-declaration-brands.mjs',
+  'tooling/scripts/consumer-bundle-parsers.mjs',
+  'tooling/scripts/ensure-platejs-dist.mjs',
+  'tooling/scripts/plite-internal-symbols.mjs',
+  'tooling/scripts/template-layout.mjs',
+]);
 const BASE_CONSUMER_ENTRYPOINTS = new Set([
   'core',
   'dom',
@@ -253,6 +261,7 @@ export const templateSharedPathsFor = (name) => {
   const manifest = readPrivateTemplateManifest(name);
   return [
     'private-apps/shared/template-sync/',
+    ...(name === 'paper' ? ['private-apps/shared/ai-demo/'] : []),
     ...manifestExternalSyncPrefixes(manifest),
   ];
 };
@@ -263,8 +272,10 @@ export const templateOwnedAffected = (name) => (files) => {
     'plate-verify/',
     ...templateSharedPathsFor(name),
   ];
-  return files.some((file) =>
-    prefixes.some((prefix) => file.startsWith(prefix))
+  return files.some(
+    (file) =>
+      ENSURE_DIST_SCRIPT_FILES.has(file) ||
+      prefixes.some((prefix) => file.startsWith(prefix))
   );
 };
 
@@ -277,6 +288,7 @@ export const privateTemplateConsumersAffected = (files) => {
       continue;
     }
     if (
+      ENSURE_DIST_SCRIPT_FILES.has(file) ||
       file === 'private-apps/shared/template-sync/check-consumers.mjs' ||
       file === 'private-apps/shared/template-sync/manifests.mjs' ||
       file === 'packages/platejs/package.json'
