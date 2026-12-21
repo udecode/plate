@@ -634,6 +634,7 @@
     "test-hard-cut-proof-browser-subpaths",
     "test-is-hotkey-upgrade",
     "test-mount-inspector",
+    "test-playwright-fast-paths",
     "test-playwright-harness-speed",
     "test-remove-editor-test-render-result-alias",
     "toc-content-headings",
