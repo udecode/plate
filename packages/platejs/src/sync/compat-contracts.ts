@@ -709,6 +709,7 @@ export function webSocketTransport(
   let connectingInFlight = false;
   let welcomed = false;
   let awaitingCatchupBatch = false;
+  let awaitingInitialSnapshot = false;
   let lastKnownRevision: number | null = null;
   let activeToken: string | undefined;
   let welcomeActor: string | undefined;
@@ -844,6 +845,35 @@ export function webSocketTransport(
     }
   };
 
+  const isDelegatedActorMatch = (
+    list: readonly unknown[] | undefined,
+    actorId: string
+  ): boolean => {
+    if (!Array.isArray(list) || actorId.length === 0) return false;
+    for (const entry of list) {
+      if (typeof entry === 'string') {
+        if (entry === actorId) return true;
+        continue;
+      }
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as {
+        readonly actor?: unknown;
+        readonly actorId?: unknown;
+        readonly prefix?: unknown;
+      };
+      if (rec.actor === actorId || rec.actorId === actorId) return true;
+      if (
+        typeof rec.prefix === 'string' &&
+        rec.prefix.length >= 2 &&
+        actorId.startsWith(rec.prefix) &&
+        actorId.length > rec.prefix.length
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const sendEnvelopeOnSocket = (ws: WebSocketLike, item: QueuedFrame) => {
     const { env } = item;
     const localKey = `${env.actorId}:${env.clientSeq}`;
@@ -852,9 +882,12 @@ export function webSocketTransport(
       wireClientSeq = seqOffset + env.clientSeq;
       wireSeqByLocalKey.set(localKey, wireClientSeq);
     }
-    const hasDelegation = Boolean(welcomeDelegatedActors?.length);
+    const isDelegatedActor = isDelegatedActorMatch(
+      welcomeDelegatedActors,
+      env.actorId
+    );
     const wireActorId =
-      welcomeActor && !hasDelegation && welcomeActor !== env.actorId
+      welcomeActor && !isDelegatedActor && welcomeActor !== env.actorId
         ? welcomeActor
         : env.actorId;
     localEnvByWireKey.set(`${wireActorId}:${wireClientSeq}`, {
@@ -989,6 +1022,7 @@ export function webSocketTransport(
     socket = ws;
     welcomed = false;
     awaitingCatchupBatch = false;
+    awaitingInitialSnapshot = false;
 
     const sendHello = () => {
       try {
@@ -1011,6 +1045,7 @@ export function webSocketTransport(
       if (socket !== ws || manualClose) return;
       welcomed = true;
       awaitingCatchupBatch = false;
+      awaitingInitialSnapshot = false;
       setStatus({
         connection: 'connected',
         stalled: false,
@@ -1128,9 +1163,11 @@ export function webSocketTransport(
               ? msg.version
               : null;
         const hasCatchup = msg.hasCatchup === true;
+        const hasSnapshot = msg.hasSnapshot === true;
 
         if (
           !hasCatchup &&
+          !hasSnapshot &&
           welcomeRev !== null &&
           (lastKnownRevision === null || welcomeRev > lastKnownRevision)
         ) {
@@ -1148,6 +1185,9 @@ export function webSocketTransport(
 
         if (hasCatchup) {
           awaitingCatchupBatch = true;
+          setStatus(metaPatch);
+        } else if (hasSnapshot) {
+          awaitingInitialSnapshot = true;
           setStatus(metaPatch);
         } else {
           setStatus(metaPatch);
@@ -1240,7 +1280,12 @@ export function webSocketTransport(
           (lastKnownRevision === null || snapRev > lastKnownRevision)
         ) {
           lastKnownRevision = snapRev;
-          setStatus({ version: lastKnownRevision });
+          if (!awaitingInitialSnapshot && welcomed) {
+            setStatus({ version: lastKnownRevision });
+          }
+        }
+        if (awaitingInitialSnapshot || !welcomed) {
+          completeWelcome();
         }
         return;
       }

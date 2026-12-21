@@ -93,6 +93,7 @@ export type AgentWorkspaceTurn = Readonly<{
   artifactId: string;
   blockId: string;
   changeId: string;
+  changeIds?: readonly string[];
   /** Why a `failed` turn failed, as the turn handler reported it. */
   error?: string;
   status: ArtifactTurnStatus;

@@ -3391,8 +3391,16 @@ export function createSyncServer<TEditor = unknown>(
                       room: roomName,
                     })
                   : [];
+              const isEncryptedCatchup = missed.some(
+                (env) =>
+                  'ciphertext' in env || env.encryptedPayload !== undefined
+              );
+              const shouldSendSnapshot =
+                clientVersion === null && !isEncryptedCatchup;
               const hasCatchup =
-                missed.length > 0 && (missed[0].revision ?? 0) === sinceRev + 1;
+                !shouldSendSnapshot &&
+                missed.length > 0 &&
+                (missed[0].revision ?? 0) === sinceRev + 1;
               wrapped.send(
                 JSON.stringify({
                   ...(entry.grant?.access
@@ -3404,6 +3412,7 @@ export function createSyncServer<TEditor = unknown>(
                     : {}),
                   ...(entry.grant ? { grant: entry.grant } : {}),
                   ...(hasCatchup ? { hasCatchup: true } : {}),
+                  ...(shouldSendSnapshot ? { hasSnapshot: true } : {}),
                   epoch,
                   peer: peerId,
                   ...(isProjected ? { projected: true, projectionToken } : {}),

@@ -905,8 +905,15 @@ export class SyncRoomHost<
         serverRoom && currentRev > sinceRev
           ? serverRoom.getEnvelopesSince(sinceRev, callOpts)
           : [];
+      const isEncryptedCatchup = missed.some(
+        (env) => 'ciphertext' in env || env.encryptedPayload !== undefined
+      );
+      const shouldSendSnapshot =
+        clientVersion === null && snap !== null && !isEncryptedCatchup;
       const hasCatchup =
-        missed.length > 0 && (missed[0].revision ?? 0) === sinceRev + 1;
+        !shouldSendSnapshot &&
+        missed.length > 0 &&
+        (missed[0].revision ?? 0) === sinceRev + 1;
       const actor = auth.grant?.actor ?? auth.actorId;
       socket.send(
         JSON.stringify({
@@ -917,6 +924,7 @@ export class SyncRoomHost<
             : {}),
           ...(auth.grant ? { grant: auth.grant } : {}),
           ...(hasCatchup ? { hasCatchup: true } : {}),
+          ...(shouldSendSnapshot ? { hasSnapshot: true } : {}),
           peer: auth.peerId,
           revision: currentRev,
           room,
@@ -925,17 +933,7 @@ export class SyncRoomHost<
           version: currentRev,
         })
       );
-      if (hasCatchup) {
-        socket.send(
-          JSON.stringify({
-            envelopes: missed,
-            revision: currentRev,
-            room,
-            type: 'batch',
-            version: currentRev,
-          })
-        );
-      } else if (clientVersion === null && snap) {
+      if (shouldSendSnapshot) {
         socket.send(
           JSON.stringify({
             document: snap.value,
@@ -943,6 +941,16 @@ export class SyncRoomHost<
             room,
             schema: 'vnext',
             type: 'snapshot',
+            version: currentRev,
+          })
+        );
+      } else if (hasCatchup) {
+        socket.send(
+          JSON.stringify({
+            envelopes: missed,
+            revision: currentRev,
+            room,
+            type: 'batch',
             version: currentRev,
           })
         );
@@ -1047,7 +1055,20 @@ export class SyncRoomHost<
         timestamp: Date.now(),
         version: 4,
       };
-      const res = await this.server.admit(room, env, buildCallOpts());
+      let res: SyncAdmitResult;
+      try {
+        res = await this.server.admit(room, env, buildCallOpts());
+      } catch (error) {
+        const currentRev =
+          typeof this.server.getRoom === 'function'
+            ? this.server.getRoom(room).getRevision()
+            : 0;
+        res = {
+          accepted: false,
+          reason: error instanceof Error ? error.message : 'admit-failed',
+          revision: currentRev,
+        };
+      }
       if (!this.#closedSockets.has(socket)) {
         socket.send(
           JSON.stringify({
@@ -1096,11 +1117,24 @@ export class SyncRoomHost<
         return;
       }
 
-      const res = await this.server.admit(
-        room,
-        msg as unknown as WireEnvelopeV4,
-        buildCallOpts()
-      );
+      let res: SyncAdmitResult;
+      try {
+        res = await this.server.admit(
+          room,
+          msg as unknown as WireEnvelopeV4,
+          buildCallOpts()
+        );
+      } catch (error) {
+        const currentRev =
+          typeof this.server.getRoom === 'function'
+            ? this.server.getRoom(room).getRevision()
+            : 0;
+        res = {
+          accepted: false,
+          reason: error instanceof Error ? error.message : 'admit-failed',
+          revision: currentRev,
+        };
+      }
       if (!this.#closedSockets.has(socket)) {
         socket.send(JSON.stringify({ result: res, type: 'ack' }));
       }

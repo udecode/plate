@@ -647,6 +647,32 @@ export function useArtifactTurnController({
     const reason = truncateText(`Turn ${turnIndex}: ${cleanReason}`, 80);
     let fingerprint = canonicalizeWorkspaceJson(currentDoc);
     let editedDocument = false;
+    const preTurnChangeIds = new Set<string>();
+    const initialAuthored = liveEditor?.plugin(AuthoredPlugin);
+    if (initialAuthored?.installed) {
+      for (const item of initialAuthored.read.changes().items) {
+        preTurnChangeIds.add(item.id);
+      }
+    }
+    const serverRoomChangeIds: string[] = [];
+    const onRoomEditEvent = (event: Event) => {
+      const { detail } = event as CustomEvent<{
+        artifactId?: string;
+        changeId?: string;
+      }>;
+      if (
+        !detail?.changeId ||
+        (detail.artifactId && detail.artifactId !== artifact.id)
+      ) {
+        return;
+      }
+      if (!serverRoomChangeIds.includes(detail.changeId)) {
+        serverRoomChangeIds.push(detail.changeId);
+      }
+    };
+    if (!activeModality && typeof window !== 'undefined') {
+      window.addEventListener('artifact-room-edit', onRoomEditEvent);
+    }
 
     const apply = (
       spans: readonly WordDiffSpan[],
@@ -657,7 +683,6 @@ export function useArtifactTurnController({
       if (activeModality) return true;
       const hasChange = spans.some((span) => span.kind !== 'equal');
       if (!hasChange && !editedDocument) return true;
-      if (hasChange) editedDocument = true;
       const targetEditor = getOrCreateTargetEditor();
       if (
         canonicalizeWorkspaceJson(targetEditor.read.value()) !== fingerprint
@@ -665,13 +690,15 @@ export function useArtifactTurnController({
         stopTurn('edited');
         return false;
       }
-      writeProposal(targetEditor, {
+      const wrote = writeProposal(targetEditor, {
         agentId,
         blockId: target.id,
         changeId,
         reason,
         spans,
       });
+      if (!wrote) return true;
+      if (hasChange) editedDocument = true;
       const updated = targetEditor.read.value();
       fingerprint = canonicalizeWorkspaceJson(updated);
       if (detachedSlot.peek()) {
@@ -718,6 +745,9 @@ export function useArtifactTurnController({
         turn.reason = 'failed';
         failure = error instanceof Error && error.message ? error.message : '';
       }
+    }
+    if (!activeModality && typeof window !== 'undefined') {
+      window.removeEventListener('artifact-room-edit', onRoomEditEvent);
     }
 
     if (turnRef.current === turn) turnRef.current = null;
@@ -774,6 +804,68 @@ export function useArtifactTurnController({
       return;
     }
 
+    let activeChangeIds: readonly string[] = [changeId];
+    if (!editedDocument && !activeModality) {
+      const syncedEditor = getBoundActiveEditor();
+      const authored = syncedEditor?.plugin(AuthoredPlugin);
+      if (syncedEditor && authored?.installed) {
+        const readNewServerChangeIds = (): string[] => {
+          const { items } = authored.read.changes();
+          const present = items
+            .map((item) => item.id)
+            .filter((id) => !preTurnChangeIds.has(id));
+          if (serverRoomChangeIds.length === 0) return present;
+          const ordered = serverRoomChangeIds.filter((id) =>
+            Boolean(authored.read.change(id))
+          );
+          for (const id of present) {
+            if (!ordered.includes(id)) ordered.push(id);
+          }
+          return ordered;
+        };
+
+        let detected = readNewServerChangeIds();
+        if (
+          serverRoomChangeIds.length > 0 &&
+          !serverRoomChangeIds.every((id) => Boolean(authored.read.change(id)))
+        ) {
+          await new Promise<void>((resolve) => {
+            const deadline = setTimeout(() => {
+              unsub();
+              resolve();
+            }, 2000);
+            const unsub = syncedEditor.subscribe(() => {
+              if (
+                turn.controller.signal.aborted ||
+                serverRoomChangeIds.every((id) =>
+                  Boolean(authored.read.change(id))
+                )
+              ) {
+                clearTimeout(deadline);
+                unsub();
+                resolve();
+              }
+            });
+            if (
+              serverRoomChangeIds.every((id) =>
+                Boolean(authored.read.change(id))
+              )
+            ) {
+              clearTimeout(deadline);
+              unsub();
+              resolve();
+            }
+          });
+          detected = readNewServerChangeIds();
+        }
+
+        if (detected.length > 0) {
+          editedDocument = true;
+          activeChangeIds = detected;
+        }
+      }
+    }
+
     if (!editedDocument) {
       finalizeDetached();
       store.setMessages((list) =>
@@ -790,7 +882,7 @@ export function useArtifactTurnController({
     const targetEditor = getOrCreateTargetEditor();
     if (
       turnTier === 'auto' &&
-      !decideChange(targetEditor, changeId, 'accept')
+      !activeChangeIds.every((id) => decideChange(targetEditor, id, 'accept'))
     ) {
       status = 'review';
     }
@@ -798,7 +890,11 @@ export function useArtifactTurnController({
     finalizeDetached();
     store.patchTurn(
       messageId,
-      { status },
+      {
+        changeId: activeChangeIds[0] ?? changeId,
+        ...(activeChangeIds.length > 1 ? { changeIds: activeChangeIds } : {}),
+        status,
+      },
       reply || `Rewrote ${label} in ${artifact.title}.`
     );
     store.attachCheckpointToMessage(
@@ -827,7 +923,15 @@ export function useArtifactTurnController({
     ) {
       return;
     }
-    if (decideChange(editor, message.turn.changeId, action)) {
+    const ids =
+      message.turn.changeIds && message.turn.changeIds.length > 0
+        ? message.turn.changeIds
+        : [message.turn.changeId];
+    let decidedAny = false;
+    for (const id of ids) {
+      if (decideChange(editor, id, action)) decidedAny = true;
+    }
+    if (decidedAny) {
       const targetArtifact =
         derived.allDocArtifacts.find(
           (item) => item.id === message.turn?.artifactId

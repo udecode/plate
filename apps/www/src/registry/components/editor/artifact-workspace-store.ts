@@ -963,18 +963,27 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       ) {
         return item;
       }
-      const pending = authored.read.change(item.turn.changeId);
-      if (pending) {
+      const ids =
+        item.turn.changeIds && item.turn.changeIds.length > 0
+          ? item.turn.changeIds
+          : [item.turn.changeId];
+      const hasPending = ids.some((id) => Boolean(authored.read.change(id)));
+      if (hasPending) {
         seenPendingChanges.add(item.turn.changeId);
         return item;
       }
-      const outcome = authored.read.outcome(item.turn.changeId);
+      const outcomes = ids.map((id) => authored.read.outcome(id));
       let nextStatus: AgentWorkspaceTurn['status'] | null = null;
-      if (outcome === 'accepted') {
+      if (outcomes.every((outcome) => outcome === 'accepted')) {
         nextStatus = 'approved';
-      } else if (outcome === 'rejected') {
+      } else if (outcomes.every((outcome) => outcome === 'rejected')) {
         nextStatus = 'rejected';
-      } else if (seenPendingChanges.has(item.turn.changeId)) {
+      } else if (
+        outcomes.some(
+          (outcome) => outcome === 'accepted' || outcome === 'rejected'
+        ) ||
+        seenPendingChanges.has(item.turn.changeId)
+      ) {
         nextStatus = 'review';
       }
       if (!nextStatus) return item;
