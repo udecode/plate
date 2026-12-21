@@ -64,6 +64,7 @@ import {
   type LockPolicyPortApi,
   type PortToken,
 } from '../core/ports';
+import { EDITOR_PRESENTATIONS } from '../core/presentation-bindings';
 import type { DocumentSession, InternalSession } from '../core/session';
 import type { Range } from '../core/tree-api';
 import type { Transaction } from '../core/tx';
@@ -2191,10 +2192,21 @@ export function createCoreEditorView(
   let scopedRoot: string | undefined;
   let hasExplicitRoot = false;
   let explicitScopedUserId: string | undefined;
-  for (const s of scopeChain) {
+  let inheritedProposeOnlyRoot: string | undefined;
+  for (let i = 0; i < scopeChain.length; i += 1) {
+    const s = scopeChain[i];
+    const isLast = i === scopeChain.length - 1;
     if (typeof s.root === 'string' && s.root.length > 0) {
       hasExplicitRoot = true;
       scopedRoot = s.root === 'main' ? undefined : s.root;
+    } else if (isLast) {
+      // Omitting `root` targets the main page root unless confined by a
+      // propose-only ancestor scoped to a named root.
+      hasExplicitRoot = true;
+      scopedRoot = inheritedProposeOnlyRoot;
+    }
+    if (!isLast && parseInitialViewAuthored(s).proposeOnly && scopedRoot) {
+      inheritedProposeOnlyRoot = scopedRoot;
     }
     if (typeof s.userId === 'string' && s.userId.length > 0) {
       explicitScopedUserId = s.userId;
@@ -3239,6 +3251,13 @@ export function createCoreEditorView(
       };
       return wrapped as unknown as T;
     }
+    if (
+      token === (DOMHostPort as unknown as PortToken<T>) &&
+      scopedRoot === undefined &&
+      parentEditor.read.view.root() !== undefined
+    ) {
+      return rootEditor.getPort(token);
+    }
     const rawPort = parentEditor.getPort(token);
     if (!rawPort || typeof rawPort !== 'object') return rawPort;
     if (token === (AuthoredPolicyPort as unknown as PortToken<T>)) {
@@ -3875,6 +3894,15 @@ export function createCoreEditorView(
       notifyViewAuthoredChanged();
     },
   });
+
+  if (!rawStaticDocument) {
+    const parentPresentation =
+      EDITOR_PRESENTATIONS.get(parentEditor) ??
+      EDITOR_PRESENTATIONS.get(unwrappedParent);
+    if (parentPresentation) {
+      EDITOR_PRESENTATIONS.set(view, parentPresentation);
+    }
+  }
 
   return view;
 }

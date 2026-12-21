@@ -110,16 +110,17 @@ export function useRootEditor(
   const inside = useContext(ElementContext) !== null;
   const readOnly = options?.readOnly;
   const scopedEditor = useMemo(() => {
+    const targetRoot = !root || root === 'main' ? undefined : root;
     if (
       !inside &&
-      (!root || root === 'main' || editor.read.view.root() === root) &&
+      editor.read.view.root() === targetRoot &&
       readOnly === undefined
     ) {
       return editor;
     }
     return createEditorView(editor, {
       ...(readOnly !== undefined ? { readOnly } : {}),
-      ...(root && root !== 'main' ? { root } : {}),
+      ...(targetRoot !== undefined ? { root: targetRoot } : {}),
     });
   }, [editor, inside, readOnly, root]);
 

@@ -1374,11 +1374,14 @@ interface SessionCommentsState {
   readonly unresolved: WeakSet<CommentAnchor>;
   readonly localAnchors: Map<string, CommentAnchor>;
   readonly localThreads: Map<string, CommentThread>;
+  messageSeq: number;
+  mutationSeq: number;
   onCommit: ((commit: Commit) => void) | null;
   pendingComment: PendingComment | null;
   pendingActivation?: { id: string; activate: () => void };
   pendingAnchor?: CommentAnchor;
   pendingRangeState: Range | null;
+  pendingSeq: number;
   seeded: boolean;
   readonly snapshotListeners: Set<() => void>;
   readonly threadListeners: Set<(change: CommentChange) => void>;
@@ -1755,9 +1758,6 @@ export const CommentsPlugin = definePlugin({
       (ed as Editor & { options?: { document?: unknown } }).options?.document
     );
     const resolvedOptions = options ?? {};
-    let mutationSeq = 0;
-    let messageSeq = 0;
-    let pendingSeq = 0;
     const scope = EDITOR_INTERNALS.get(ed)?.getViewScopeChain?.();
     const hasLens = scope?.some((entry) => Boolean(entry.rawOptions?.lens));
     const visibleAnchor = (anchor: CommentAnchor | undefined) => {
@@ -1810,9 +1810,12 @@ export const CommentsPlugin = definePlugin({
           lastEncoded: new WeakMap(),
           unresolved: new WeakSet(),
           localThreads: new Map(),
+          messageSeq: 0,
+          mutationSeq: 0,
           onCommit: null,
           pendingComment: null,
           pendingRangeState: null,
+          pendingSeq: 0,
           seeded: false,
           snapshotListeners: new Set(),
           threadListeners: new Set(),
@@ -2164,7 +2167,10 @@ export const CommentsPlugin = definePlugin({
       }
     };
 
-    const mapLocalAnchorsForCommit = (commit: Commit): boolean => {
+    const mapLocalAnchorsForCommit = (
+      commit: Commit,
+      skipIds?: ReadonlyMap<string, CommentAnchor>
+    ): boolean => {
       const st = getSessionState();
       if (st.localAnchors.size === 0 || commit.steps.length === 0) return false;
 
@@ -2222,6 +2228,7 @@ export const CommentsPlugin = definePlugin({
         commit.tags.includes('collaboration-snapshot')
       ) {
         for (const [id, anchor] of st.localAnchors) {
+          if (skipIds?.has(id)) continue;
           const stream = storedStream(rootEd, anchor.root);
           const next =
             recoverCommentQuote(stream, anchor) ?? reanchorStoredAnchor(anchor);
@@ -2239,6 +2246,7 @@ export const CommentsPlugin = definePlugin({
         };
 
         for (const [id, anchor] of st.localAnchors) {
+          if (skipIds?.has(id)) continue;
           const root = toDocRoot(anchor.root);
           if (
             !commit.steps.some(
@@ -2631,6 +2639,7 @@ export const CommentsPlugin = definePlugin({
         touched.set(root, ids);
       }
       for (const [id, anchor] of st.localAnchors) {
+        if (skipIds?.has(id)) continue;
         const root = toDocRoot(anchor.root);
         const ids = touched.get(root);
         if (
@@ -2830,13 +2839,29 @@ export const CommentsPlugin = definePlugin({
           if (relIdx === -1) continue;
           const nextStart = diff.startOffset + relIdx;
           const nextEnd = nextStart + exact.length;
+          const currentRevision = commentRevision(rootEd);
           const landed = {
             ...anchor,
             end: { elementId: afterId, offset: nextEnd },
             start: { elementId: afterId, offset: nextStart },
-            revision: commentRevision(rootEd),
+            revision: currentRevision,
           };
-          st.localAnchors.set(id, reanchorStoredAnchor(landed, false));
+          const stream = storedStream(rootEd, anchor.root);
+          const resolved = resolveCommentAnchor(stream, landed, {
+            allowTier3: false,
+            currentRevision,
+            root: anchor.root,
+          });
+          const encoded = resolved
+            ? encodeCommentAnchorFromStream(stream, resolved.range, {
+                revision: currentRevision,
+                root: anchor.root,
+              })
+            : null;
+          st.localAnchors.set(
+            id,
+            encoded ?? reanchorStoredAnchor(landed, false)
+          );
           st.carriedCutThreadIds.delete(id);
           anyCarried = true;
           break;
@@ -2892,13 +2917,39 @@ export const CommentsPlugin = definePlugin({
       const origin = commit.meta.origin ?? '';
       if (origin.startsWith('comments:api:')) return;
 
+      const restoreHistoricAnchors = (
+        target: ReadonlyMap<string, CommentAnchor>
+      ) => {
+        const currentRevision = commentRevision(rootEd);
+        for (const [k, v] of target) {
+          if (!st.localAnchors.has(k)) continue;
+          if (!isAnchorCollapsed(v)) {
+            const stream = storedStream(rootEd, v.root);
+            const matched = resolveCommentAnchor(stream, v, {
+              allowTier3: false,
+              currentRevision: v.revision ?? currentRevision,
+              root: v.root,
+            });
+            if (matched?.tier === 1) {
+              st.unresolved.delete(v);
+              st.localAnchors.set(
+                k,
+                v.revision === currentRevision
+                  ? v
+                  : Object.freeze({ ...v, revision: currentRevision })
+              );
+              continue;
+            }
+          }
+          st.localAnchors.set(k, v);
+        }
+      };
+
       if (origin === 'history:undo') {
         const entry = st.anchorUndoStack.pop();
         if (entry) {
-          mapLocalAnchorsForCommit(commit);
-          for (const [k, v] of entry.before) {
-            if (st.localAnchors.has(k)) st.localAnchors.set(k, v);
-          }
+          mapLocalAnchorsForCommit(commit, entry.before);
+          restoreHistoricAnchors(entry.before);
           st.anchorRedoStack.push(entry);
           notifyAll({ commit });
           return;
@@ -2907,10 +2958,8 @@ export const CommentsPlugin = definePlugin({
       if (origin === 'history:redo') {
         const entry = st.anchorRedoStack.pop();
         if (entry) {
-          mapLocalAnchorsForCommit(commit);
-          for (const [k, v] of entry.after) {
-            if (st.localAnchors.has(k)) st.localAnchors.set(k, v);
-          }
+          mapLocalAnchorsForCommit(commit, entry.after);
+          restoreHistoricAnchors(entry.after);
           st.anchorUndoStack.push(entry);
           notifyAll({ commit });
           return;
@@ -3296,8 +3345,9 @@ export const CommentsPlugin = definePlugin({
           }
         }
       }
-      messageSeq = Math.max(messageSeq + 1, maxNum + 1);
-      return `${prefix}${messageSeq}`;
+      const st = getSessionState();
+      st.messageSeq = Math.max(st.messageSeq + 1, maxNum + 1);
+      return `${prefix}${st.messageSeq}`;
     };
 
     const runExternalDecision = async (
@@ -3521,8 +3571,9 @@ export const CommentsPlugin = definePlugin({
     ): CommentThread =>
       version !== undefined ? { ...thread, version } : thread;
     const nextMutationId = (): string => {
-      mutationSeq += 1;
-      return `cmut-${Date.now()}-${mutationSeq}`;
+      const st = getSessionState();
+      st.mutationSeq += 1;
+      return `cmut-${Date.now()}-${st.mutationSeq}`;
     };
 
     let registeredHistoryPort: HistoryPortWithEffects | null = null;
@@ -4095,11 +4146,11 @@ export const CommentsPlugin = definePlugin({
       if (input.signal?.aborted) return { status: 'aborted' };
       const startSession = getRawSession(rootEd);
       const sessionState = getSessionState();
-      mutationSeq += 1;
+      sessionState.mutationSeq += 1;
       const id =
         input.id ??
         submittedPendingId ??
-        `comment-${Date.now()}-${mutationSeq}`;
+        `comment-${Date.now()}-${sessionState.mutationSeq}`;
       if (!id || !isSafeObjectKey(id)) return inv('invalid-id');
       if (documentView) return inv('document-view');
       const originalAnchor = sessionState.localAnchors.get(id);
@@ -4842,8 +4893,12 @@ export const CommentsPlugin = definePlugin({
         }
         const anchor = encodeCommentAnchor(ed, range);
         if (!anchor) return false;
-        pendingSeq += 1;
         const st = getSessionState();
+        let pendingId = '';
+        do {
+          st.pendingSeq += 1;
+          pendingId = `pending-${st.pendingSeq}`;
+        } while (getStoredThread(pendingId));
         if (presentation.ids.length) {
           presentation.ids = [];
           notifyActive();
@@ -4853,7 +4908,7 @@ export const CommentsPlugin = definePlugin({
         st.pendingRangeState = { anchor: range.anchor, focus: range.focus };
         st.pendingComment = Object.freeze({
           excerpt: anchor.quote.exact.split('\n').filter(Boolean).join(' · '),
-          id: `pending-${pendingSeq}`,
+          id: pendingId,
         });
         notifyAll({ anchors: false, attachments: false, threads: false });
         return true;
