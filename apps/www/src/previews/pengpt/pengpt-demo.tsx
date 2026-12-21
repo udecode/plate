@@ -1,6 +1,12 @@
 'use client';
 
-import { PenLineIcon, RotateCcwIcon } from 'lucide-react';
+import {
+  PenToolIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  SignatureIcon,
+  SquareIcon,
+} from 'lucide-react';
 import type { Value } from 'platejs';
 import { BaseInkPlugin } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
@@ -23,12 +29,16 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import { DrawToolbarButton } from '@/registry/components/editor/draw-toolbar-button';
+import {
+  getInkBrushPrefs,
+  toolForInkKind,
+} from '@/registry/components/editor/draw-toolbar-button';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
 import { InkKit } from '@/registry/components/editor/ink';
 import { registerInkSendHandler } from '@/registry/components/editor/ink-dock';
 import { InkSwitchToolbarButton } from '@/registry/components/editor/ink-switch-toolbar-button';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   ToolbarButton,
   ToolbarGroup,
@@ -38,13 +48,56 @@ import * as pen from './pengpt-model';
 
 const SHEET_ID = 'pengpt-sheet';
 const SAMPLE = 'hello world';
+const OPENING_REPLY = 'Give it till the tide turns. This fog lifts by ten.';
+const BOAT_SKETCH: readonly pen.PenStroke[] = [
+  [
+    [14, 24],
+    [18, 30],
+    [24, 35],
+    [45, 36],
+    [65, 34],
+    [71, 29],
+    [75, 22],
+    [46, 25],
+    [14, 24],
+  ],
+  [
+    [29, 24],
+    [30, 15],
+    [38, 14],
+    [46, 14],
+    [48, 24],
+  ],
+  [
+    [54, 24],
+    [55, 6],
+    [65, 10],
+    [55, 14],
+  ],
+  [
+    [4, 41],
+    [15, 38],
+    [27, 42],
+    [41, 38],
+    [55, 42],
+    [69, 38],
+    [82, 41],
+  ],
+  [
+    [16, 48],
+    [28, 46],
+    [42, 49],
+    [56, 46],
+    [69, 48],
+  ],
+];
 const S = pen.PEN_SHEET;
-const SHEET_H = S.rule * S.lines + 20;
+const SHEET_H = S.rule * S.lines;
 const RULE_BG = `repeating-linear-gradient(to bottom, transparent 0px, transparent ${S.rule - 1}px, var(--pengpt-rule, rgba(148, 179, 214, 0.36)) ${S.rule - 1}px, var(--pengpt-rule, rgba(148, 179, 214, 0.36)) ${S.rule}px)`;
 const EDITOR_CLS =
-  'mx-auto max-w-2xl px-6 pt-12 pb-20 text-[17px] leading-[1.8] sm:px-12 [&_.editor-paragraph]:mb-3 [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:font-serif [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-5 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground';
+  'mx-auto max-w-2xl px-6 pt-6 pb-28 text-[17px] leading-[1.8] sm:px-12 sm:pt-10 [&_.editor-paragraph]:mb-3 [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:font-serif [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-4 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground';
 const PAD_CLS =
-  'relative grid h-20 cursor-crosshair touch-none place-items-center rounded-lg border border-stone-200/90 bg-[#fffdf8] font-serif text-2xl text-stone-300 italic select-none dark:border-stone-800 dark:bg-[#191815] dark:text-stone-700';
+  'relative grid h-24 cursor-crosshair touch-none place-items-center rounded-lg border border-stone-200/90 bg-[#fffdf8] font-serif text-2xl text-stone-300 italic select-none dark:border-stone-800 dark:bg-[#191815] dark:text-stone-700';
 
 const INITIAL_VALUE: Value = [
   {
@@ -54,7 +107,7 @@ const INITIAL_VALUE: Value = [
   },
   ...[
     'Field journal · Oct 14, 11:40 PM · Mara Lindqvist',
-    'The wind dropped around eleven. The lamp keeps turning for no one and the radio is all static, so tonight I am asking the page instead.',
+    'The wind dropped around eleven. The radio is all static, so tonight I asked the page if the fog will lift before the supply boat.',
   ].map((text) => ({ children: [{ text }], type: 'paragraph' as const })),
   { children: [{ text: '' }], id: SHEET_ID, type: 'penSheet' },
 ];
@@ -68,7 +121,7 @@ const replyFor = (q: string) =>
   /\b(fog|tide|boat|storm)/i.test(q)
     ? 'Give it till the tide turns. This fog lifts by ten.'
     : /\b(cook|potato|eat|soup)/i.test(q)
-      ? 'Roast them hard with salt. Save one for the soup.'
+      ? 'Roast the potatoes hard with salt. Save one for soup.'
       : 'Not strange at all. Missing it means it mattered.';
 
 /** Plate void block plugin representing a ruled notebook page for PenGPT ink. */
@@ -100,11 +153,10 @@ function PenSheetElement(props: EditorElementProps<typeof PenSheetPlugin>) {
         />
         {!hasInk && (
           <div
-            className="pointer-events-none absolute right-6 font-serif text-sm text-stone-400/80 italic dark:text-stone-500/80"
+            className="pointer-events-none absolute right-4 truncate font-serif text-sm text-stone-400/80 italic dark:text-stone-500/80"
             style={{ left: S.left, top: 20 }}
           >
-            Ask below or draw right here. Answers appear on these lines in your
-            hand…
+            Ask below or draw — answers appear here…
           </div>
         )}
       </div>
@@ -116,14 +168,25 @@ function PenSheetElement(props: EditorElementProps<typeof PenSheetPlugin>) {
 function PenGptWorkspace() {
   const editor = useEditor();
   const replaying = useViewStore(InkPlugin, (s) => s.replaying);
+  const drawActive = useViewStore(
+    InkPlugin,
+    (s) => !s.hidden && s.tool !== null
+  );
+  const dockActive = useViewStore(
+    InkPlugin,
+    (s) => !s.hidden && (s.tool !== null || s.picked.length > 0)
+  );
+  const hasInk = useEditorSelector(
+    (ed) => ed.plugin(BaseInkPlugin).read.shownMarks().length > 0
+  );
   const [engine, setEngine] = React.useState<pen.PenEngine | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [cloneOpen, setCloneOpen] = React.useState(false);
   const [cloned, setCloned] = React.useState<pen.PenStyleSample | null>(null);
   const [strokes, setStrokes] = React.useState<pen.PenStroke[]>([]);
-  const [prompt, setPrompt] = React.useState(
-    'Will the fog lift before the supply boat comes?'
-  );
+  const [prompt, setPrompt] = React.useState('Best way to cook potatoes?');
   const rt = React.useRef({
+    cleared: false,
     cursor: { line: 0, x: S.left },
     drawing: false,
     writeId: 0,
@@ -134,55 +197,95 @@ function PenGptWorkspace() {
     editor.plugin(InkPlugin).api.stopReplay();
     setBusy(false);
   }, [editor]);
-  React.useEffect(() => {
-    let alive = true;
-    pen
-      .loadPenEngine()
-      .then((eng) => alive && setEngine(eng))
-      .catch(() => {});
-    return () => {
-      alive = false;
-      stop();
-    };
-  }, [stop]);
+
   const writing = busy || replaying;
-  const write = async (text: string) => {
-    if (!engine || !text.trim()) return;
+  const write = async (
+    text: string,
+    opts?: {
+      animate?: boolean;
+      eng?: pen.PenEngine;
+      seed?: number;
+      sketch?: boolean;
+      skipHistory?: boolean;
+    }
+  ) => {
+    const activeEngine = opts?.eng ?? engine;
+    if (!activeEngine || !text.trim()) return;
     stop();
     const s = rt.current;
     s.writeId += 1;
     const myWrite = s.writeId;
+    const animate = opts?.animate ?? true;
     const ink = editor.plugin(InkPlugin).api;
     const hasMarks = editor.plugin(BaseInkPlugin).read.shownMarks().length > 0;
-    const nextL =
-      s.cursor.x > S.left ? (s.cursor.line + 1) % (S.lines - 1) : s.cursor.line;
-    s.cursor = { line: hasMarks ? nextL : 0, x: S.left };
-    const color = document.documentElement.classList.contains('dark')
-      ? '#a5b4fc'
-      : '#1e3a8a';
+    const nextL = s.cursor.x > S.left ? s.cursor.line + 2 : s.cursor.line + 1;
+    s.cursor = {
+      line: hasMarks && nextL < S.lines ? nextL : 0,
+      x: S.left,
+    };
+    const dark = document.documentElement.classList.contains('dark');
+    const color = dark ? '#a5b4fc' : '#1e3a8a';
     const brush = { color, opacity: 1, size: 2.3 };
     let started = false;
+    let sketchAdded = false;
     let strokeAt = Date.now();
-    setBusy(true);
+    if (animate) setBusy(true);
     try {
-      for await (const word of engine.writeWords(
+      for await (const word of activeEngine.writeWords(
         text.trim(),
         cloned,
-        Math.floor(Math.random() * 100_000)
+        opts?.seed ?? Math.floor(Math.random() * 100_000)
       )) {
         if (myWrite !== s.writeId) return;
-        const box = ink.measureAnchor({
+        let box = ink.measureAnchor({
           blockId: SHEET_ID,
           kind: 'block',
         })?.box;
+        if (!box) {
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => resolve());
+          });
+          if (myWrite !== s.writeId) return;
+          box = ink.measureAnchor({
+            blockId: SHEET_ID,
+            kind: 'block',
+          })?.box;
+        }
         if (!box) return;
+        if (opts?.sketch && !sketchAdded) {
+          sketchAdded = true;
+          const ox = Math.max(S.left + 8, box.width - 108);
+          const oy = box.height - 68;
+          const sketchBrush = {
+            color: dark ? '#d6d3d1' : '#292524',
+            opacity: 0.85,
+            size: 1.9,
+          };
+          for (const stroke of BOAT_SKETCH) {
+            ink.addAnchoredMark({
+              at: (strokeAt += 80),
+              brush: sketchBrush,
+              history: 'skip',
+              samples: pen.buildAnchoredInkSamples(
+                stroke.map(([x, y]): pen.PenPoint => [ox + x, oy + y]),
+                box.width,
+                box.height
+              ),
+              target: { blockId: SHEET_ID, kind: 'block' },
+            });
+          }
+        }
         const ids = pen
           .placePenWordOnSheet(word, s.cursor, box.width)
           .map((pts) => {
             const id = ink.addAnchoredMark({
               at: (strokeAt += 80),
               brush,
-              history: started ? 'merge' : undefined,
+              history: opts?.skipHistory
+                ? 'skip'
+                : started
+                  ? 'merge'
+                  : undefined,
               samples: pen.buildAnchoredInkSamples(pts, box.width, box.height),
               target: { blockId: SHEET_ID, kind: 'block' },
             });
@@ -190,16 +293,48 @@ function PenGptWorkspace() {
             return id;
           })
           .filter((id): id is string => Boolean(id));
-        if (ids.length) {
+        if (animate && ids.length) {
           requestAnimationFrame(
             () => myWrite === s.writeId && ink.replayMarks({ ids, speed: 1.6 })
           );
         }
       }
     } finally {
-      if (myWrite === s.writeId) setBusy(false);
+      if (animate && myWrite === s.writeId) setBusy(false);
     }
   };
+
+  const seedOpening = React.useEffectEvent((eng: pen.PenEngine) => {
+    if (
+      rt.current.cleared ||
+      editor.plugin(BaseInkPlugin).read.shownMarks().length > 0
+    ) {
+      return;
+    }
+    void write(OPENING_REPLY, {
+      animate: false,
+      eng,
+      seed: 42,
+      sketch: true,
+      skipHistory: true,
+    });
+  });
+
+  React.useEffect(() => {
+    let alive = true;
+    pen
+      .loadPenEngine()
+      .then((eng) => {
+        if (!alive) return;
+        setEngine(eng);
+        seedOpening(eng);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [stop]);
 
   const onInkSend = React.useEffectEvent(() => {
     void write('Saw your sketch. Leave it here and we can finish it at dawn.');
@@ -222,6 +357,7 @@ function PenGptWorkspace() {
   };
   const clearPage = () => {
     stop();
+    rt.current.cleared = true;
     rt.current.cursor = { line: 0, x: S.left };
     const ids = editor
       .plugin(BaseInkPlugin)
@@ -231,17 +367,63 @@ function PenGptWorkspace() {
     editor.plugin(InkPlugin).api.setPicked([]);
   };
 
+  const submitLabel = writing
+    ? 'Stop'
+    : cloned
+      ? 'Reply in my hand'
+      : 'Write back';
+  const mobileSubmitLabel = writing ? 'Stop' : cloned ? 'Reply' : 'Write';
+
   return (
     <>
       <FixedToolbar className="h-11 justify-between rounded-none border-b px-2 sm:px-3">
         <ToolbarGroup>
-          <DrawToolbarButton />
+          <ToolbarButton
+            aria-label="Draw"
+            className="gap-1.5 px-2.5 text-xs"
+            onClick={() => {
+              const ink = editor.plugin(InkPlugin).api;
+              if (drawActive) {
+                ink.setTool(null);
+                return;
+              }
+              const prefs = getInkBrushPrefs(editor);
+              if (editor.plugin(InkPlugin).viewStore.get('hidden')) {
+                ink.setHidden(false);
+              }
+              ink.setTool(toolForInkKind(prefs, prefs.lastKind));
+            }}
+            pressed={drawActive}
+            tooltip="Draw freehand on the page"
+          >
+            <PenToolIcon className="size-3.5" />
+            <span>Draw</span>
+          </ToolbarButton>
+          <ToolbarButton
+            aria-label={replaying ? 'Stop replay' : 'Replay ink'}
+            className="gap-1.5 px-2 text-xs"
+            disabled={!replaying && !hasInk}
+            onClick={() => {
+              const ink = editor.plugin(InkPlugin).api;
+              if (replaying) ink.stopReplay();
+              else ink.replayMarks();
+            }}
+            pressed={replaying}
+            tooltip={replaying ? 'Stop replay' : 'Replay handwriting'}
+          >
+            {replaying ? (
+              <SquareIcon className="size-3" />
+            ) : (
+              <PlayIcon className="size-3.5" />
+            )}
+            <span>{replaying ? 'Stop' : 'Replay'}</span>
+          </ToolbarButton>
           <InkSwitchToolbarButton />
           <ToolbarButton onClick={clearPage} tooltip="Clear the page">
             <RotateCcwIcon className="size-3.5" />
           </ToolbarButton>
         </ToolbarGroup>
-        <Popover>
+        <Popover onOpenChange={setCloneOpen} open={cloneOpen}>
           <PopoverTrigger asChild>
             <Button
               className="h-7 rounded-full px-3 text-xs"
@@ -249,13 +431,24 @@ function PenGptWorkspace() {
               disabled={!engine}
               variant={cloned ? 'secondary' : 'outline'}
             >
-              <PenLineIcon />
+              <SignatureIcon className="size-3.5" />
               {cloned ? 'Your hand' : 'Clone your hand'}
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 space-y-2.5 text-xs">
-            <div className="flex h-6 items-center justify-between text-muted-foreground">
-              Write &ldquo;{SAMPLE}&rdquo; below
+          <PopoverContent
+            align="end"
+            className="w-80 space-y-2.5 p-3.5 text-xs"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="font-medium text-foreground">
+                  Clone your handwriting
+                </div>
+                <p className="text-muted-foreground">
+                  Write &ldquo;{SAMPLE}&rdquo; below so answers reply in your
+                  hand.
+                </p>
+              </div>
               {strokes.length > 0 && (
                 <Button onClick={clearPad} size="xs" variant="ghost">
                   Clear
@@ -285,6 +478,10 @@ function PenGptWorkspace() {
               onPointerUp={finishPad}
               role="application"
             >
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-x-4 bottom-6 h-px bg-stone-200/80 dark:bg-stone-800"
+              />
               {strokes.length ? null : SAMPLE}
               <svg
                 aria-hidden
@@ -302,55 +499,82 @@ function PenGptWorkspace() {
                 ))}
               </svg>
             </div>
-            {cloned && (
-              <div
-                className="text-muted-foreground"
-                data-slot="pengpt-cloned-badge"
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="truncate text-muted-foreground"
+                data-slot={cloned ? 'pengpt-cloned-badge' : undefined}
               >
-                Cloned from &ldquo;{cloned.words.join(' ')}&rdquo;. Ready to
-                reply in your hand.
-              </div>
-            )}
+                {cloned
+                  ? `Cloned ${cloned.words.length} ${cloned.words.length === 1 ? 'word' : 'words'} · ready`
+                  : 'Draw with mouse, touch, or pen'}
+              </span>
+              <Button
+                disabled={!cloned}
+                onClick={() => setCloneOpen(false)}
+                size="xs"
+                variant={cloned ? 'default' : 'secondary'}
+              >
+                Use hand
+              </Button>
+            </div>
           </PopoverContent>
         </Popover>
       </FixedToolbar>
 
-      <EditorContainer className="min-h-0 flex-1 bg-background">
-        <Editor
-          aria-label="Field journal page"
-          className={EDITOR_CLS}
-          variant="none"
-        />
-      </EditorContainer>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <EditorContainer className="min-h-0 flex-1 bg-background">
+          <Editor
+            aria-label="Field journal page"
+            className={EDITOR_CLS}
+            variant="none"
+          />
+        </EditorContainer>
 
-      <form
-        className="mx-auto my-3 flex w-[calc(100%-2rem)] max-w-2xl shrink-0 items-center gap-1.5 rounded-full border bg-background/95 py-1.5 pr-1.5 pl-4 shadow-lg backdrop-blur-md"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (writing) stop();
-          else if (prompt.trim()) void write(replyFor(prompt));
-        }}
-      >
-        <input
-          aria-label="Ask the journal"
-          className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-          data-slot="pengpt-prompt-input"
-          disabled={!engine}
-          onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Ask the journal…"
-          value={prompt}
-        />
-        <Button
-          className="rounded-full"
-          data-slot={writing ? 'pengpt-stop-button' : 'pengpt-write-button'}
-          disabled={!engine || !(writing || prompt.trim())}
-          size="sm"
-          variant={writing ? 'outline' : 'default'}
-        >
-          <PenLineIcon className={writing ? 'animate-pulse' : undefined} />
-          {writing ? 'Stop' : cloned ? 'Reply in my hand' : 'Write back'}
-        </Button>
-      </form>
+        {!dockActive && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 flex justify-center bg-linear-to-t from-background from-65% via-background/90 to-transparent px-3 pt-6 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-4">
+            <form
+              className="pointer-events-auto flex h-11 w-full max-w-[642px] items-center gap-1.5 rounded-full border border-border/80 bg-background/95 pr-1.5 pl-4 shadow-md backdrop-blur-md"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const submitted = prompt.trim();
+                if (writing) stop();
+                else if (submitted) {
+                  setPrompt('');
+                  void write(replyFor(submitted));
+                }
+              }}
+            >
+              <input
+                aria-label="Ask the journal"
+                className="h-9 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:h-8 sm:text-sm"
+                data-slot="pengpt-prompt-input"
+                disabled={!engine}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="Ask another question…"
+                value={prompt}
+              />
+              <Button
+                aria-label={submitLabel}
+                className="h-8 shrink-0 gap-1.5 rounded-full px-3"
+                data-slot={
+                  writing ? 'pengpt-stop-button' : 'pengpt-write-button'
+                }
+                disabled={!engine || !(writing || prompt.trim())}
+                size="sm"
+                variant={writing ? 'outline' : 'default'}
+              >
+                {writing ? (
+                  <SquareIcon className="size-3 animate-pulse" />
+                ) : (
+                  <PlateAiIcon className="size-3.5" state="idle" />
+                )}
+                <span className="sm:hidden">{mobileSubmitLabel}</span>
+                <span className="hidden sm:inline">{submitLabel}</span>
+              </Button>
+            </form>
+          </div>
+        )}
+      </div>
     </>
   );
 }

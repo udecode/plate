@@ -27,7 +27,7 @@ export type PenStyleSample = {
 export type PenSheetCursor = { line: number; x: number };
 export type PenEngine = Awaited<ReturnType<typeof createPenEngine>>;
 
-export const PEN_SHEET = { left: 62, lines: 8, margin: 48, rule: 44 };
+export const PEN_SHEET = { left: 62, lines: 6, margin: 48, rule: 44 };
 const [EPS, DOWN, UP, MAX_TOKENS] = [1.1920929e-7, 8, 9, 105];
 const MATVEC_WASM =
   'AGFzbQEAAAABCgFgBn9/f39/fwADAgEABQMBAAEHEwIGbWVtb3J5AgAGbWF0dmVjAAAKoQIBngIDBH8DewF9IAVBeHEhCAJAA0AgBiAETw0B/QwAAAAAAAAAAAAAAAAAAAAAIQr9DAAAAAAAAAAAAAAAAAAAAAAhC0EAIQcCQANAIAcgCE8NASAAIAdq/QEDACEMIAIgB0ECdGohCSAKIAz9pwH9+gEgCf0ABAD95gH95AEhCiALIAz9qAH9+gEgCf0ABBD95gH95AEhCyAHQQhqIQcMAAsLIAogC/3kASEKIAr9HwAgCv0fAZIgCv0fAiAK/R8DkpIhDQJAA0AgByAFTw0BIA0gACAHaiwAALIgAiAHQQJ0aioCAJSSIQ0gB0EBaiEHDAALCyADIAZBAnRqIA0gASAGQQJ0aioCAJQ4AgAgACAFaiEAIAZBAWohBgwACwsL';
