@@ -95,6 +95,7 @@ export interface SyncAdmitCallOptions {
   readonly grant?: SyncGrant;
   readonly lens?: EditorLensPort | null;
   readonly now?: number;
+  readonly principal?: string;
   readonly room?: string;
   readonly source?: 'peer' | 'server';
 }

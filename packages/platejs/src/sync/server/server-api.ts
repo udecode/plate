@@ -2936,6 +2936,7 @@ export function createSyncServer<TEditor = unknown>(
                   actor: envelope.actorId,
                   decide: false,
                 },
+                principal: effectiveCallOpts.grant.actor,
               }
             : effectiveCallOpts;
 

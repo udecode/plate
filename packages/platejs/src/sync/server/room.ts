@@ -1183,7 +1183,7 @@ export class SyncServerRoom {
 
     const grant = options?.grant;
     const resolvedRoom = this.roomName ?? options?.room ?? grant?.room ?? '';
-    const principal = grant?.actor ?? envelope.actorId;
+    const principal = options?.principal ?? grant?.actor ?? envelope.actorId;
     const effectiveEpoch = options?.epoch ?? this.defaultEpoch;
     const effectiveSource = options?.source ?? 'peer';
     const effectiveGrant: SyncGrant = grant ?? {
