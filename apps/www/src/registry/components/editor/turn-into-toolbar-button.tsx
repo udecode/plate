@@ -56,6 +56,7 @@ import {
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
 import {
+  FixedToolbarOverflowContext,
   useIsKeyboardToolbar,
   useKeyboardToolbarMenuSide,
 } from '@/registry/components/editor/toolbar-overlay';
@@ -454,6 +455,7 @@ export function TurnIntoToolbarButton({
   variant?: 'card' | 'default';
 }) {
   const editor = useEditor();
+  const inFixedToolbar = Boolean(React.useContext(FixedToolbarOverflowContext));
   const isKeyboardToolbar = useIsKeyboardToolbar();
   const keyboardMenuSide = useKeyboardToolbarMenuSide();
   const showShortcuts = !isKeyboardToolbar;
@@ -715,13 +717,18 @@ export function TurnIntoToolbarButton({
         ) : (
           <ToolbarButton
             aria-label={`Turn into: ${triggerLabel}`}
-            className="w-auto min-w-0 gap-1 px-2 text-foreground [&_[data-icon]]:text-foreground/70"
+            className={cn(
+              'min-w-0 gap-1 px-2 text-foreground [&_[data-icon]]:text-foreground/70',
+              inFixedToolbar && !label
+                ? 'w-auto sm:w-28 [&>div]:min-w-0'
+                : 'w-auto'
+            )}
             disabled={readOnly}
             pressed={open}
             tooltip="Turn into"
             isDropdown
           >
-            {label ?? triggerLabel}
+            <span className="truncate">{label ?? triggerLabel}</span>
           </ToolbarButton>
         )}
       </DropdownMenuTrigger>

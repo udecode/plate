@@ -110,10 +110,26 @@ export function FixedToolbar({
     let currentKey = layoutKey(NO_OVERFLOW);
     let currentOverflowIds = new Set<string>();
 
+    const hasOpenOverlay = (id: string) => {
+      for (const element of toolbar.querySelectorAll<HTMLElement>(
+        '[data-fixed-toolbar-item]'
+      )) {
+        if (element.dataset.fixedToolbarItem !== id) continue;
+
+        return Boolean(
+          element.querySelector(
+            '[aria-expanded="true"], [data-popup-open], [data-open], [data-state="open"]'
+          )
+        );
+      }
+
+      return false;
+    };
+
     const apply = (next: OverflowLayout) => {
       if (overlayOpenRef.current) {
         for (const id of next.overflowItems.keys()) {
-          if (!currentOverflowIds.has(id)) return;
+          if (!currentOverflowIds.has(id) && hasOpenOverlay(id)) return;
         }
       }
 

@@ -94,6 +94,13 @@ function MountedMarkToolbarButton({
         if (editor.read.view.isReadOnly() || !editor.plugin(plugin).installed) {
           return;
         }
+        if (!editor.read.selection()) {
+          const start = editor.read.points.start([]);
+
+          if (start) {
+            editor.update({ history: 'skip' }).selection.set(start);
+          }
+        }
         if (value === undefined) {
           editor.plugin(plugin).update.toggle();
         } else {

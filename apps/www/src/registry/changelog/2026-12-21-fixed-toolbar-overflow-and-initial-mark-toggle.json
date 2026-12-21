@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-fixed-toolbar-overflow-and-initial-mark-toggle",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-fixed-toolbar-overflow-and-initial-mark-toggle.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep fixed toolbar overflow visible when menus open, stabilize Turn into width, and toggle marks before editor focus",
+  "targets": [
+    {
+      "name": "fixed-toolbar",
+      "files": ["apps/www/src/registry/components/editor/fixed-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "turn-into-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mark-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/mark-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-fixed-toolbar-keep-overflow-visible-when-8f652dee",
+      "kind": "fix",
+      "summary": "Keep fixed toolbar overflow visible when menus open, stabilize Turn into width, and toggle marks before editor focus",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "fixed-toolbar",
+        "turn-into-toolbar-button",
+        "mark-toolbar-button"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-fixed-toolbar-overflow-and-initial-mark-toggle",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
