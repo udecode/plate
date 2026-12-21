@@ -60,6 +60,7 @@ import {
 import { flushSync } from 'react-dom';
 
 import { cn } from '@/lib/utils';
+import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 import { canAutofill, useDatabaseAutofill } from './database-autofill';
@@ -222,6 +223,149 @@ const END_KEYS = {
   right: { key: 'Tab', shiftKey: false },
 };
 
+const MAX_ROW_DRAG_PREVIEW_HEIGHT = 96;
+
+function attachRowDragPreview(
+  event: DragEvent<HTMLButtonElement>,
+  tr: HTMLTableRowElement | null,
+  row: DatabaseRow,
+  scrollEl: HTMLDivElement | null
+) {
+  const { dataTransfer } = event;
+  const doc = event.currentTarget.ownerDocument;
+  const host = resolveOverlayPortalContainer(scrollEl ?? tr) ?? doc?.body;
+
+  if (!doc || !host || typeof dataTransfer?.setDragImage !== 'function') return;
+
+  const preview = doc.createElement('div');
+
+  preview.inert = true;
+  preview.setAttribute('aria-hidden', 'true');
+  preview.setAttribute('data-database-row-drag-preview', '');
+  preview.style.cssText =
+    'position:fixed;top:-10000px;left:-10000px;pointer-events:none;';
+
+  const cells = tr
+    ? [...tr.querySelectorAll<HTMLTableCellElement>('td[data-column]')]
+    : [];
+  const offsetX = 16;
+  let offsetY = 16;
+
+  if (cells.length > 0 && tr) {
+    const widths = cells.map((cell) => cell.getBoundingClientRect().width);
+    const totalWidth = widths.reduce((sum, width) => sum + width, 0);
+    const gutterWidth =
+      tr.firstElementChild && !tr.firstElementChild.hasAttribute('data-column')
+        ? tr.firstElementChild.getBoundingClientRect().width
+        : 0;
+    const viewportWidth =
+      scrollEl && scrollEl.clientWidth > 0
+        ? Math.max(200, scrollEl.clientWidth - gutterWidth)
+        : 0;
+    const previewWidth =
+      totalWidth > 0
+        ? viewportWidth > 0
+          ? Math.min(Math.ceil(totalWidth) + 2, viewportWidth)
+          : Math.ceil(totalWidth) + 2
+        : 0;
+
+    preview.className =
+      'overflow-hidden rounded-md border border-border bg-background text-sm text-foreground shadow-md';
+    preview.style.maxHeight = `${MAX_ROW_DRAG_PREVIEW_HEIGHT}px`;
+    if (previewWidth > 0) {
+      preview.style.width = `${previewWidth}px`;
+    }
+
+    const table = doc.createElement('table');
+    const tbody = doc.createElement('tbody');
+    const previewRow = doc.createElement('tr');
+
+    table.className = 'table-fixed border-separate border-spacing-0 text-sm';
+    if (totalWidth > 0) {
+      table.style.width = `${Math.ceil(totalWidth)}px`;
+    }
+
+    cells.forEach((cell, index) => {
+      const clone = cell.cloneNode(true) as HTMLTableCellElement;
+      const width = widths[index] ?? 0;
+
+      clone.className = cn(
+        cellClassName,
+        'border-b-0 bg-background',
+        index === cells.length - 1 && 'border-r-0'
+      );
+      clone.removeAttribute('aria-selected');
+      clone.removeAttribute('id');
+      clone.removeAttribute('tabindex');
+      clone.style.position = 'static';
+      clone.style.left = '';
+      clone.style.zIndex = '';
+      clone.style.boxShadow = 'none';
+      if (width > 0) {
+        clone.style.width = `${width}px`;
+        clone.style.minWidth = `${width}px`;
+        clone.style.maxWidth = `${width}px`;
+      }
+
+      for (const el of clone.querySelectorAll('[data-row-open]')) {
+        el.remove();
+      }
+      for (const el of clone.querySelectorAll('[id]')) {
+        el.removeAttribute('id');
+      }
+
+      previewRow.append(clone);
+    });
+
+    tbody.append(previewRow);
+    table.append(tbody);
+    preview.append(table);
+
+    const trRect = tr.getBoundingClientRect();
+    const rowHeight =
+      trRect.height > 0
+        ? Math.min(trRect.height, MAX_ROW_DRAG_PREVIEW_HEIGHT)
+        : DEFAULT_ROW_HEIGHT;
+
+    offsetY =
+      trRect.height > 0 && event.clientY > 0
+        ? Math.max(
+            0,
+            Math.min(
+              Math.round(rowHeight),
+              Math.round(event.clientY - trRect.top)
+            )
+          )
+        : Math.round(rowHeight / 2);
+  } else {
+    preview.className =
+      'inline-flex max-w-[260px] items-center gap-2 rounded-md border border-border bg-popover px-3 py-1.5 text-sm font-medium text-popover-foreground shadow-md';
+
+    if (row.icon) {
+      const icon = doc.createElement('span');
+
+      icon.className = 'shrink-0 leading-none';
+      icon.textContent = row.icon;
+      preview.append(icon);
+    }
+
+    const title = doc.createElement('span');
+
+    title.className = 'min-w-0 truncate';
+    title.textContent = row.title || 'Untitled';
+    preview.append(title);
+  }
+
+  host.append(preview);
+  dataTransfer.setDragImage(preview, offsetX, offsetY);
+
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => preview.remove());
+  } else {
+    preview.remove();
+  }
+}
+
 export function DatabaseTable({
   autoUpdating,
   database,
@@ -265,6 +409,7 @@ export function DatabaseTable({
   const [dragColId, setDragColId] = useState<string | null>(null);
   const [overColId, setOverColId] = useState<string | null>(null);
   const [rowMenuId, setRowMenuId] = useState<string | null>(null);
+  const [dragRowId, setDragRowId] = useState<string | null>(null);
   const dragRowIdRef = useRef<string | null>(null);
   const [overRow, setOverRow] = useState<{
     id: string;
@@ -1083,8 +1228,9 @@ export function DatabaseTable({
   ) => {
     if (!edit || propertyId === title.id) return;
 
+    event.stopPropagation();
     event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', propertyId);
+    event.dataTransfer.setData('application/x-database-col', propertyId);
     setDragColId(propertyId);
   };
 
@@ -1093,6 +1239,7 @@ export function DatabaseTable({
     targetId: string
   ) => {
     event.preventDefault();
+    event.stopPropagation();
     const sourceId = dragColId;
 
     setDragColId(null);
@@ -1116,25 +1263,38 @@ export function DatabaseTable({
 
   const handleRowDragStart = (
     event: DragEvent<HTMLButtonElement>,
-    rowId: string
+    row: DatabaseRow
   ) => {
     if (!canReorderRows) return;
 
+    event.stopPropagation();
     event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', rowId);
+    event.dataTransfer.setData('application/x-database-row', row.id);
+    attachRowDragPreview(
+      event,
+      event.currentTarget.closest('tr'),
+      row,
+      scrollElement
+    );
     setRowMenuId(null);
-    dragRowIdRef.current = rowId;
+    dragRowIdRef.current = row.id;
+    setDragRowId(row.id);
   };
 
   const handleRowDragOver = (
     event: DragEvent<HTMLTableRowElement>,
     rowId: string
   ) => {
-    if (
-      !canReorderRows ||
-      !dragRowIdRef.current ||
-      dragRowIdRef.current === rowId
-    ) {
+    if (!canReorderRows || !dragRowIdRef.current) {
+      return;
+    }
+
+    event.stopPropagation();
+    if (dragRowIdRef.current === rowId) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      setOverRow(null);
+
       return;
     }
 
@@ -1157,11 +1317,15 @@ export function DatabaseTable({
     targetRowId: string,
     targetIndex: number
   ) => {
+    if (!dragRowIdRef.current) return;
+
     event.preventDefault();
+    event.stopPropagation();
     const sourceId = dragRowIdRef.current;
     const position = overRow?.id === targetRowId ? overRow.position : 'below';
 
     dragRowIdRef.current = null;
+    setDragRowId(null);
     setOverRow(null);
 
     if (!edit || !canReorderRows || !sourceId || sourceId === targetRowId) {
@@ -1240,7 +1404,8 @@ export function DatabaseTable({
         data-row=""
         draggable={Boolean(edit && isValue)}
         key={property.id}
-        onDragEnd={() => {
+        onDragEnd={(event) => {
+          event.stopPropagation();
           setDragColId(null);
           setOverColId(null);
         }}
@@ -1250,6 +1415,7 @@ export function DatabaseTable({
           }
 
           event.preventDefault();
+          event.stopPropagation();
           event.dataTransfer.dropEffect = 'move';
           setOverColId(property.id);
         }}
@@ -1383,18 +1549,21 @@ export function DatabaseTable({
         getColSpacerProps={gridWindow.getColSpacerProps}
         gridRowIndex={gridRowIndex}
         hasRowSelection={hasRowSelection}
+        isDragging={dragRowId === row.id}
         isRowSelected={activeSelectedSet.has(row.id)}
         isScrolledLeft={isScrolledLeft}
         key={row.id}
         onArchive={() => {
           void edit?.archiveRows([row.id]);
         }}
-        onDragEnd={() => {
+        onDragEnd={(event) => {
+          event.stopPropagation();
           dragRowIdRef.current = null;
+          setDragRowId(null);
           setOverRow(null);
         }}
         onDragOver={(event) => handleRowDragOver(event, row.id)}
-        onDragStart={(event) => handleRowDragStart(event, row.id)}
+        onDragStart={(event) => handleRowDragStart(event, row)}
         onDrop={(event) => handleRowDrop(event, row.id, dataRowIndex)}
         onDuplicate={() => {
           void duplicateRows([row.id]);

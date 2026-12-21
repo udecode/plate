@@ -513,6 +513,7 @@ function TitleCell({
       {showOpen && (
         <button
           className="group/open pointer-events-none absolute top-1/2 right-0 flex -translate-y-1/2 items-center text-xs text-muted-foreground opacity-0 group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:-my-1.5 [@media(hover:none)]:min-h-10 [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:ps-1 [@media(hover:none)]:opacity-100"
+          data-row-open=""
           onClick={(event) => {
             event.stopPropagation();
             openPage(row.id);
@@ -681,7 +682,7 @@ function RowActionsMenu({
   canReorder: boolean;
   compact?: boolean;
   onArchive: () => void;
-  onDragEnd: () => void;
+  onDragEnd: (event: DragEvent<HTMLButtonElement>) => void;
   onDragStart: (event: DragEvent<HTMLButtonElement>) => void;
   onDuplicate: () => void;
   onOpenChange: (open: boolean) => void;
@@ -752,6 +753,7 @@ export function TableRow({
   getColSpacerProps,
   gridRowIndex,
   hasRowSelection,
+  isDragging = false,
   isRowSelected,
   isScrolledLeft = false,
   onArchive,
@@ -789,10 +791,11 @@ export function TableRow({
   getColSpacerProps: (range: GridMissingRange) => GridSpacerDOMProps;
   gridRowIndex: number;
   hasRowSelection: boolean;
+  isDragging?: boolean;
   isRowSelected: boolean;
   isScrolledLeft?: boolean;
   onArchive: () => void;
-  onDragEnd: () => void;
+  onDragEnd: (event: DragEvent<HTMLButtonElement>) => void;
   onDragOver: (event: DragEvent<HTMLTableRowElement>) => void;
   onDragStart: (event: DragEvent<HTMLButtonElement>) => void;
   onDrop: (event: DragEvent<HTMLTableRowElement>) => void;
@@ -864,7 +867,8 @@ export function TableRow({
   return (
     <tr
       {...rowProps}
-      className="group/row"
+      className={cn('group/row', isDragging && 'opacity-40')}
+      data-dragging={isDragging ? '' : undefined}
       data-grid-row-index={gridRowIndex}
       onDragOver={onDragOver}
       onDrop={onDrop}
