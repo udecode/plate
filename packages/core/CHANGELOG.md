@@ -1,5 +1,11 @@
 # @platejs/core
 
+## 53.6.1
+
+### Patch Changes
+
+- [#5523](https://github.com/udecode/plate/pull/5523) by [@zbeyens](https://github.com/zbeyens) – Upgrade `slate`, `slate-dom`, and `slate-react` to `0.148.0`, enabling synchronous rendering inside shadow roots (ianstormtaylor/slate#6442)
+
 ## 53.5.8
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @platejs/suggestion
 
+## 53.6.1
+
+### Patch Changes
+
+- [#5525](https://github.com/udecode/plate/pull/5525) by [@zbeyens](https://github.com/zbeyens) –
+  - Run full `normalize` passes inside `withoutSuggestions` (with `try`/`finally` restoration) so normalizers registered after `SuggestionPlugin` do not attach suggestion metadata to normalized nodes.
+
 ## 53.5.12
 
 ### Patch Changes

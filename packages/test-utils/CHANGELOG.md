@@ -1,5 +1,11 @@
 # @platejs/test-utils
 
+## 53.6.1
+
+### Patch Changes
+
+- [#5523](https://github.com/udecode/plate/pull/5523) by [@zbeyens](https://github.com/zbeyens) – Upgrade `slate` to `0.148.0`
+
 ## 53.5.8
 
 ## 53.5.7

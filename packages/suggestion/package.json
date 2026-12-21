@@ -1,6 +1,6 @@
 {
   "name": "@platejs/suggestion",
-  "version": "53.5.12",
+  "version": "53.6.1",
   "description": "Plate plugin for suggestions",
   "keywords": [
     "plate",
@@ -49,7 +49,7 @@
     "platejs": "workspace:^"
   },
   "peerDependencies": {
-    "platejs": ">=53.0.3",
+    "platejs": ">=53.6.1",
     "react": ">=18.0.0",
     "react-dom": ">=18.0.0"
   },
