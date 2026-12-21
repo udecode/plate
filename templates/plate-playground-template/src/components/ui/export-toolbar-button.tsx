@@ -107,7 +107,7 @@ export function ExportToolbarButton(props: DropdownMenuProps) {
     });
 
     const tailwindCss = `<link rel="stylesheet" href="${siteUrl}/tailwind.css">`;
-    const katexCss = `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.18/dist/katex.css" integrity="sha384-9PvLvaiSKCPkFKB1ZsEoTjgnJn+O3KvEwtsz37/XrkYft3DTk2gHdYvd9oWgW3tV" crossorigin="anonymous">`;
+    const katexCss = `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.18.4/dist/katex.css" integrity="sha384-BTYW2YbaEIuKb0WnduFElGjiUxa55Yt6KOh9vGSOkqZ8L/l6rOxx85EW3XWx6jFE" crossorigin="anonymous">`;
 
     const html = `<!DOCTYPE html>
     <html lang="en">
