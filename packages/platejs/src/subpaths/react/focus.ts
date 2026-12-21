@@ -13,6 +13,7 @@ import { useContextOrControllerEditor } from './controller';
 import {
   useDomRuntimeValue,
   unwrapModelEditor,
+  getEditorOwnerDocument,
   NOOP,
   subscribeDomRuntime,
   useStore,
@@ -91,12 +92,28 @@ export function useEditorFocused(): boolean {
 /** Subscribes to whether the current editor was the most recently focused editor. */
 export function useFocusedLast(): boolean {
   const editor = useContextOrControllerEditor();
-  return useStore(subscribeLastFocusedModelEditor, () =>
+  const modelEditor = editor ? unwrapModelEditor(editor) : null;
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      const unsubs: Array<() => void> = [
+        subscribeLastFocusedModelEditor(onStoreChange),
+      ];
+      if (editor) {
+        unsubs.push(subscribeDomRuntime(editor, onStoreChange));
+        if (modelEditor && modelEditor !== editor) {
+          unsubs.push(subscribeDomRuntime(modelEditor, onStoreChange));
+        }
+      }
+      return () => {
+        for (const unsub of unsubs) unsub();
+      };
+    },
+    [editor, modelEditor]
+  );
+  return useStore(subscribe, () =>
     Boolean(
       editor &&
-      getLastFocusedModelEditor(
-        EDITOR_DOM_RUNTIME.get(editor)?.editableElement?.ownerDocument
-      ) === unwrapModelEditor(editor)
+      getLastFocusedModelEditor(getEditorOwnerDocument(editor)) === modelEditor
     )
   );
 }

@@ -60,6 +60,7 @@ import {
   openCopilotSpeculativeLane as openSpeculativeLane,
   readCopilotLaneRoot,
   readCopilotTxToken,
+  resolveCopilotOwnerEditor,
   scheduleCopilotAfterCommit,
 } from './copilotLane.internal';
 
@@ -504,7 +505,8 @@ interface CopilotEditorRuntime {
 const COPILOT_RUNTIMES = new WeakMap<Editor, CopilotEditorRuntime>();
 
 const getCopilotRuntime = (editor: Editor): CopilotEditorRuntime => {
-  let rt = COPILOT_RUNTIMES.get(editor);
+  const owner = resolveCopilotOwnerEditor(editor);
+  let rt = COPILOT_RUNTIMES.get(owner);
   if (!rt) {
     rt = {
       activeLane: null,
@@ -519,7 +521,7 @@ const getCopilotRuntime = (editor: Editor): CopilotEditorRuntime => {
       unsubActiveLane: null,
       views: new Set(),
     };
-    COPILOT_RUNTIMES.set(editor, rt);
+    COPILOT_RUNTIMES.set(owner, rt);
   }
   return rt;
 };

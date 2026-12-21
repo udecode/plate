@@ -1,4 +1,5 @@
 import type { Descendant, Editor, NodeKey, Point } from '../../../core';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 
 export type CopilotLaneAnchor = Readonly<{
   association?: 'backward' | 'forward';
@@ -63,6 +64,17 @@ interface EditorLaneRegistry {
 }
 
 const REGISTRIES = new WeakMap<Editor, EditorLaneRegistry>();
+
+export function resolveCopilotOwnerEditor(editor: Editor): Editor {
+  let cur = editor;
+  for (let depth = 0; depth < 16; depth += 1) {
+    const parent = EDITOR_INTERNALS.get(cur)?.parentEditor;
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
+  return cur;
+}
+
 const COPILOT_LANE_TX_FIELD = Object.freeze({
   initial: () => 0,
   name: 'copilot.lane.tx',
@@ -77,7 +89,7 @@ function readRawTxToken(tx: object): number {
 }
 
 export function readCopilotTxToken(editor: Editor, tx: object): number | null {
-  const reg = REGISTRIES.get(editor);
+  const reg = REGISTRIES.get(resolveCopilotOwnerEditor(editor));
   if (!reg) return null;
   const tok = readRawTxToken(tx);
   return tok > 0 && reg.activeTokens.has(tok) ? tok : null;
@@ -102,7 +114,8 @@ export function ensureCopilotTxToken(editor: Editor, tx: object): number {
 }
 
 function getRegistry(editor: Editor): EditorLaneRegistry {
-  let reg = REGISTRIES.get(editor);
+  const owner = resolveCopilotOwnerEditor(editor);
+  let reg = REGISTRIES.get(owner);
   if (!reg) {
     reg = {
       activeTokens: new Set(),
@@ -110,16 +123,17 @@ function getRegistry(editor: Editor): EditorLaneRegistry {
       lanes: new Map(),
       pendingTxOps: new Map(),
     };
-    REGISTRIES.set(editor, reg);
+    REGISTRIES.set(owner, reg);
   }
   return reg;
 }
 
 export function flushCopilotLaneTxOps(editor: Editor): void {
-  const reg = REGISTRIES.get(editor);
+  const owner = resolveCopilotOwnerEditor(editor);
+  const reg = REGISTRIES.get(owner);
   if (!reg) return;
   const readField = (
-    editor.read as {
+    owner.read as {
       readonly getField?: (f: typeof COPILOT_LANE_TX_FIELD) => number;
     }
   ).getField;
@@ -157,7 +171,7 @@ export function getCopilotSpeculativeLane<
   TTail = readonly Descendant[],
   TMeta = Record<string, unknown>,
 >(editor: Editor, id: string): CopilotLaneSnapshot<TTail, TMeta> | null {
-  const lane = REGISTRIES.get(editor)?.lanes.get(id);
+  const lane = REGISTRIES.get(resolveCopilotOwnerEditor(editor))?.lanes.get(id);
   if (!lane) return null;
   const snap = lane.snapshot() as CopilotLaneSnapshot<TTail, TMeta>;
   return snap.status === 'active' ? snap : null;

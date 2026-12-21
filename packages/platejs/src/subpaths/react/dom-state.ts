@@ -115,11 +115,23 @@ export function unwrapModelEditor(editor: CoreEditor): CoreEditor {
   return cur;
 }
 
+export function getEditorOwnerDocument(
+  editor: CoreEditor
+): Document | undefined {
+  const ownDoc = EDITOR_DOM_RUNTIME.get(editor)?.editableElement?.ownerDocument;
+  if (ownDoc) return ownDoc;
+  const apiDoc = (
+    editor.api?.dom?.editable?.() as HTMLElement | null | undefined
+  )?.ownerDocument;
+  if (apiDoc) return apiDoc;
+  const model = unwrapModelEditor(editor);
+  return model !== editor
+    ? EDITOR_DOM_RUNTIME.get(model)?.editableElement?.ownerDocument
+    : undefined;
+}
+
 export function setLastFocusedEditor(editor: CoreEditor): void {
-  setLastFocusedModelEditor(
-    editor,
-    EDITOR_DOM_RUNTIME.get(editor)?.editableElement?.ownerDocument
-  );
+  setLastFocusedModelEditor(editor, getEditorOwnerDocument(editor));
 }
 
 export function findScrollContainer(

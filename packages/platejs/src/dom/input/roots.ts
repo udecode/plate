@@ -1923,6 +1923,13 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
       }
       const dom = getDocumentSelection(el.ownerDocument);
       if (!dom?.focusNode || !el.contains(dom.focusNode)) return;
+      if (
+        !dom.isCollapsed &&
+        !ev.shiftKey &&
+        /^(Arrow(Left|Right)|Home|End)$/.test(key)
+      ) {
+        return;
+      }
       const point = localPoint(dom.focusNode, dom.focusOffset);
       if (!point) return;
       const index = point.path[0];
