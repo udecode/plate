@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.109
+
+### Patch Changes
+
+- [`3cffc27`](https://github.com/udecode/plate/commit/3cffc2717e485ac595a5a591603cb191f386ba8e) by [@zbeyens](https://github.com/zbeyens) – Scope DOM foreign-surface checks to the active editable root so pointer selection sync and shortcuts work inside nested content roots such as boards
+
+- [`c248280`](https://github.com/udecode/plate/commit/c248280babe860ceb5f48c39310345a51df70bef) by [@zbeyens](https://github.com/zbeyens) – Preserve delegating `principal` on `SyncServer` delegated-actor `onAdmit` hooks
+
 ## 54.0.0-beta.108
 
 ### Patch Changes
