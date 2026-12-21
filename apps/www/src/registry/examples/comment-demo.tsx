@@ -1,21 +1,29 @@
 'use client';
 
-import { CommentsPlugin } from 'platejs/comments/react';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { cn } from 'cn';
+import { createEditor } from 'platejs';
+import { BaseCommentsPlugin, type SavedComments } from 'platejs/comments';
+import { EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { DiscussionKit } from '@/registry/components/editor/discussion';
+import { commentDecorationAttributes } from '@/registry/components/editor/comment-static';
+import { EditorStatic } from '@/registry/components/editor/editor-static';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import {
   CommentDemoShell,
-  CommentOverlapTab,
   CommentPersistenceTab,
-  CommentReviewTab,
-  commentDocumentKits,
+  DEMO_COLUMN,
+  formatCommentCounts,
+  useCommentDemoEditor,
 } from './comment-demo-tabs';
-import { commentUsers, createCommentSnapshot } from './values/comment-value';
+import {
+  commentStaticKits,
+  commentUsers,
+  createCommentSnapshot,
+  createOverlapCommentSnapshot,
+} from './values/comment-value';
 
 type CommentDemoTab = 'basic' | 'overlap' | 'persistence' | 'review';
 
@@ -26,27 +34,111 @@ const TABS: ReadonlyArray<{ id: CommentDemoTab; label: string }> = [
   { id: 'review', label: 'Review' },
 ];
 
-const snapshot = createCommentSnapshot();
+const basicSnapshot = createCommentSnapshot();
+const overlapSnapshot = createOverlapCommentSnapshot();
 
-function CommentBasicTab() {
-  const editor = useCreateEditor({
-    plugins: [
-      ...commentDocumentKits,
-      ...DiscussionKit,
-      CommentsPlugin.configure({
-        initialState: {
-          initialComments: snapshot.comments,
-        },
-      }),
-    ],
-    initialValue: snapshot.document,
-    userId: 'alice',
-  });
+const reviewStaticEditor = createEditor({
+  initialValue: basicSnapshot.document,
+  plugins: [
+    ...commentStaticKits,
+    BaseCommentsPlugin.configure({
+      decorate: { attributes: commentDecorationAttributes },
+      initialState: { initialComments: basicSnapshot.comments },
+    }),
+  ],
+});
+const reviewOpen = basicSnapshot.comments.threads.filter(
+  (t) => t.resolution === null
+).length;
+const reviewStaticCounts = formatCommentCounts(
+  reviewOpen,
+  0,
+  basicSnapshot.comments.threads.length - reviewOpen
+);
+
+function CommentDocTab({
+  ariaLabel,
+  snapshot,
+}: {
+  ariaLabel: string;
+  snapshot: {
+    comments: SavedComments;
+    document: typeof basicSnapshot.document;
+  };
+}) {
+  const editor = useCommentDemoEditor(snapshot.document, snapshot.comments);
 
   return (
     <UserDirectoryProvider initialUsers={commentUsers}>
       <EditorRoot editor={editor}>
-        <CommentDemoShell aria-label="Comments document" />
+        <CommentDemoShell aria-label={ariaLabel} />
+      </EditorRoot>
+    </UserDirectoryProvider>
+  );
+}
+
+function CommentReviewTab() {
+  const [view, setView] = React.useState<'comment-only' | 'static'>(
+    'comment-only'
+  );
+  const editor = useCommentDemoEditor(
+    basicSnapshot.document,
+    basicSnapshot.comments
+  );
+
+  return (
+    <UserDirectoryProvider initialUsers={commentUsers}>
+      <EditorRoot editor={editor} readOnly>
+        <CommentDemoShell
+          aria-label="Read-only comments document"
+          commentDisabled={view === 'static'}
+          countsText={view === 'static' ? reviewStaticCounts : undefined}
+          editorSlot={
+            view === 'static' ? (
+              <EditorStatic
+                aria-label="Static comments document"
+                className={cn(
+                  'h-auto pb-16 [&>blockquote+h3]:mt-[calc(1em+0.25rem)]',
+                  DEMO_COLUMN
+                )}
+                editor={reviewStaticEditor}
+                variant="demo"
+              />
+            ) : undefined
+          }
+          readOnly
+          toolbar={
+            <div
+              aria-label="Review view"
+              className="flex h-7 items-center gap-0.5 rounded-md border bg-muted/40 p-0.5"
+              role="group"
+            >
+              {(
+                [
+                  ['comment-only', 'Comment-only'],
+                  ['static', 'Static snapshot'],
+                ] as const
+              ).map(([id, label]) => (
+                <Button
+                  key={id}
+                  aria-pressed={view === id}
+                  className="h-full px-2 text-xs"
+                  size="sm"
+                  type="button"
+                  variant={view === id ? 'secondary' : 'ghost'}
+                  onClick={() => setView(id)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          }
+          toolbarEnd={
+            <span className="hidden shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground sm:inline-flex">
+              {view === 'comment-only' ? 'Text locked' : 'Static HTML'}
+            </span>
+          }
+        />
       </EditorRoot>
     </UserDirectoryProvider>
   );
@@ -81,8 +173,15 @@ export default function CommentDemo({
           </Button>
         ))}
       </div>
-      {activeTab === 'basic' && <CommentBasicTab />}
-      {activeTab === 'overlap' && <CommentOverlapTab />}
+      {activeTab === 'basic' && (
+        <CommentDocTab ariaLabel="Comments document" snapshot={basicSnapshot} />
+      )}
+      {activeTab === 'overlap' && (
+        <CommentDocTab
+          ariaLabel="Webhook delivery document"
+          snapshot={overlapSnapshot}
+        />
+      )}
       {activeTab === 'persistence' && <CommentPersistenceTab />}
       {activeTab === 'review' && <CommentReviewTab />}
     </div>

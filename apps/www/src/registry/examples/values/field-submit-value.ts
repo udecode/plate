@@ -1,12 +1,12 @@
 import {
-  createEditor,
   type Descendant,
   type EditorDocumentValue,
+  isElementNode,
+  isTextNode,
   type Value,
 } from 'platejs';
 import {
   applyFieldValues,
-  BaseFieldPlugin,
   type FieldElement,
   fillsField,
   type FieldKind,
@@ -15,14 +15,10 @@ import {
   type FieldSettings,
   type FieldSubmission,
   type FieldValue,
+  readFields,
 } from 'platejs/field';
 
-import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
-import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';
-import { BaseDateKit } from '@/registry/components/editor/date-static';
-import { BaseFieldKit } from '@/registry/components/editor/field-static';
-import { BaseMentionKit } from '@/registry/components/editor/mention-static';
-import { BaseTableKit } from '@/registry/components/editor/table-static';
+import { formatDateChipLabel } from '@/registry/lib/date-reminder';
 
 const field = (
   fieldId: string,
@@ -458,34 +454,35 @@ export const submitLease: SubmitLease = {
   ),
 };
 
-// The lease's server side: it stores the answer-free template and the
-// submissions it accepted, and replays them with `applyFieldValues`.
-const headless = (document: EditorDocumentValue | Value) =>
-  createEditor({
-    initialValue: document,
-    plugins: [
-      ...BaseBasicBlocksKit,
-      ...BaseBasicMarksKit,
-      ...BaseTableKit,
-      ...BaseDateKit,
-      ...BaseMentionKit,
-      ...BaseFieldKit,
-    ],
-  });
-
-const documentFields = (document: EditorDocumentValue) =>
-  headless(document).plugin(BaseFieldPlugin).read.fields();
-
-const withoutAnswers = (document: EditorDocumentValue | Value) => {
-  const author = headless(document);
-
-  author.update((tx) => {
-    for (const { fieldId } of author.plugin(BaseFieldPlugin).read.fields()) {
-      tx.plugin(BaseFieldPlugin).update(fieldId, { value: undefined });
+const stripFieldValues = (nodes: readonly Descendant[]): Descendant[] =>
+  nodes.map((node) => {
+    if (!isElementNode(node)) return node;
+    if (node.type === 'field') {
+      const { value: _, ...rest } = node as Record<string, unknown>;
+      return rest as Descendant;
     }
+    return { ...node, children: stripFieldValues(node.children) };
   });
 
-  return author.read.value();
+const withoutAnswers = (
+  document: EditorDocumentValue | Value
+): EditorDocumentValue => ({
+  children: stripFieldValues(
+    'children' in document ? document.children : document
+  ),
+});
+
+const roleSubmission = (
+  document: EditorDocumentValue | Value,
+  role: string
+): FieldSubmission => {
+  const values: Record<string, FieldValue> = {};
+  for (const { fieldId, node } of readFields(document)) {
+    if (node.role === role && node.value !== undefined) {
+      values[fieldId] = node.value;
+    }
+  }
+  return { role, values };
 };
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -494,7 +491,6 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const definedKeys = (value: Readonly<Record<string, unknown>>) =>
   Object.keys(value).filter((key) => value[key] !== undefined);
 
-// Key order and absent-versus-undefined keys do not count.
 const sameValue = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) || Array.isArray(right)) {
@@ -506,9 +502,7 @@ const sameValue = (left: unknown, right: unknown): boolean => {
     );
   }
   if (!isRecord(left) || !isRecord(right)) return false;
-
   const keys = definedKeys(left);
-
   return (
     keys.length === definedKeys(right).length &&
     keys.every((key) => sameValue(left[key], right[key]))
@@ -523,18 +517,16 @@ type Accepted = Readonly<{
   template: EditorDocumentValue | null;
 }>;
 
-/**
- * The app's and the landlord's submissions of the lease as it ships, so the
- * tenant is the only role left to submit.
- */
-export const seededSubmissions = (lease: SubmitLease): Accepted => {
-  const sent = headless(lease.value).plugin(BaseFieldPlugin).read;
-
-  return {
-    submissions: [sent.submission(lease.app), sent.submission(lease.landlord)],
-    template: withoutAnswers(lease.value),
-  };
-};
+export const seededSubmissions = (
+  lease: SubmitLease,
+  initialDocument: EditorDocumentValue | Value = lease.value
+): Accepted => ({
+  submissions: [
+    roleSubmission(initialDocument, lease.app),
+    roleSubmission(initialDocument, lease.landlord),
+  ],
+  template: withoutAnswers(initialDocument),
+});
 
 /**
  * Replays this role's answers after the accepted submissions that still hold,
@@ -641,7 +633,7 @@ const refused = (
   lease: SubmitLease
 ) => {
   const byId = new Map(
-    documentFields(document).map(({ fieldId, node }) => [
+    readFields(document).map(({ fieldId, node }) => [
       fieldId,
       { key: node.name ?? fieldId, label: node.label },
     ])
@@ -802,7 +794,7 @@ export const summaryGroups = (
     ])
   );
 
-  for (const { applies, fieldId, node } of documentFields(document)) {
+  for (const { applies, fieldId, node } of readFields(document)) {
     const group = groups.get(node.role);
     const key = node.name ?? fieldId;
 
@@ -829,4 +821,171 @@ export const summaryGroups = (
     rows: [...rows.values()],
     title: roleName(lease, role),
   }));
+};
+
+const SAFE_FIELD_ID = /^[\w-]+$/u;
+
+export const invalidFieldIds = (
+  fields: readonly FieldRead[],
+  issues: readonly Issue[]
+) => {
+  const direct = new Set(
+    issues.flatMap((issue) => (issue.fieldId ? [issue.fieldId] : []))
+  );
+  const names = new Set(
+    fields.flatMap(({ fieldId, node }) =>
+      direct.has(fieldId) && node.name ? [`${node.role}\n${node.name}`] : []
+    )
+  );
+  return fields.flatMap(({ fieldId, node }) =>
+    SAFE_FIELD_ID.test(fieldId) &&
+    (direct.has(fieldId) ||
+      (node.name !== undefined && names.has(`${node.role}\n${node.name}`)))
+      ? [fieldId]
+      : []
+  );
+};
+
+const formatWordInline = (
+  nodes: readonly Descendant[],
+  lease: SubmitLease
+): string =>
+  nodes
+    .map((node) => {
+      if (isTextNode(node)) return node.text;
+      if (!isElementNode(node)) return '';
+      if (node.type === 'mention') {
+        const mention = node as { label?: string; ref?: string };
+        return mention.label ?? mention.ref ?? '';
+      }
+      if (node.type === 'date') {
+        const { value } = node as { value?: string };
+        return value ? formatDateChipLabel(value, { relative: false }) : '';
+      }
+      if (node.type === 'field') {
+        const el = node as unknown as FieldElement;
+        if (el.kind === 'checkbox') {
+          return `${el.value === true ? '[x]' : '[ ]'} ${el.label}`;
+        }
+        return formatFieldDisplayValue(el, lease) ?? `[${el.label}]`;
+      }
+      return formatWordInline(node.children, lease);
+    })
+    .join('');
+
+export const formatLeasePlainText = (
+  nodes: readonly Descendant[],
+  lease: SubmitLease
+) =>
+  nodes
+    .map((block) => {
+      if (!isElementNode(block)) return '';
+      if (block.type === 'table') {
+        return block.children
+          .map((row) =>
+            isElementNode(row)
+              ? row.children
+                  .map((tableCell) =>
+                    isElementNode(tableCell)
+                      ? formatWordInline(tableCell.children, lease)
+                      : ''
+                  )
+                  .join(' | ')
+              : ''
+          )
+          .join('\n');
+      }
+      return formatWordInline(block.children, lease);
+    })
+    .filter(Boolean)
+    .join('\n\n');
+
+export const formatExportHtml = (html: string) =>
+  html
+    .replace(
+      />(?=<\/?(?:h[1-6]|p|table|tbody|thead|tr)[\s>])(?!<\/(?:h[1-6]|p)\b)/gu,
+      '>\n'
+    )
+    .replace(/<(span|time)\s+([^>]+)>/gu, (_, tag: string, attrs: string) => {
+      const lines: string[] = [];
+      let line = `  <${tag}`;
+      for (const part of attrs.match(/[\w-]+="[^"]*"|[\w-]+/gu) ?? [attrs]) {
+        if (line.length + part.length + 1 > 92 && line !== `  <${tag}`) {
+          lines.push(line);
+          line = `    ${part}`;
+        } else {
+          line = `${line} ${part}`;
+        }
+      }
+      return `\n${[...lines, `${line}>`].join('\n')}`;
+    });
+
+export const summarizeExportDiagnostics = (
+  diagnostics: ReadonlyArray<Readonly<{ count?: number; message: string }>>
+) => {
+  const lines = new Map<string, number>();
+  for (const d of diagnostics) {
+    lines.set(d.message, (lines.get(d.message) ?? 0) + (d.count ?? 1));
+  }
+  return {
+    lines: [...lines],
+    total: [...lines.values()].reduce((sum, count) => sum + count, 0),
+  };
+};
+
+export const templateFieldGroups = (
+  fields: readonly FieldRead[],
+  lease: SubmitLease
+) => {
+  const uniqueMap = new Map<
+    string,
+    { count: number; fieldId: string; node: FieldElement }
+  >();
+  for (const { fieldId, node } of fields) {
+    const key = `${node.role}\n${node.name ?? fieldId}`;
+    const existing = uniqueMap.get(key);
+    if (existing) existing.count += 1;
+    else uniqueMap.set(key, { count: 1, fieldId, node });
+  }
+  const unique = [...uniqueMap.values()];
+  const byRole = (target: string) =>
+    unique.filter((item) => item.node.role === target);
+  return {
+    app: byRole(lease.app),
+    landlord: byRole(lease.landlord),
+    linkedCount: unique.filter((item) => item.count > 1).length,
+    tenant: byRole(lease.tenant),
+  };
+};
+
+export const submissionViewModel = (
+  document: EditorDocumentValue,
+  role: string,
+  issues: readonly Issue[],
+  submitted: boolean,
+  lease: SubmitLease
+) => {
+  const groups = summaryGroups(document, lease, submitted);
+  const groupOf = (target: string) => groups.find((g) => g.role === target);
+  const issuesByKey = new Map(
+    issues.flatMap((issue) => {
+      const lookup = issue.key ?? issue.fieldId ?? issue.label;
+      return lookup ? [[lookup, issue] as const] : [];
+    })
+  );
+  const alertText =
+    issues.length > 0
+      ? issues.every((issue) => issue.code === 'missing-required')
+        ? lease.copy.fixCount(issues.length)
+        : (issues[0]?.text ?? lease.copy.fixBeforeSubmit)
+      : null;
+  return {
+    activeGroup: groupOf(role) ?? groupOf(lease.tenant),
+    alertText,
+    issuesByKey,
+    lockedLabel: lease.copy.lockedRoles(
+      groupOf(lease.app)?.rows.length ?? 0,
+      role === lease.tenant ? (groupOf(lease.landlord)?.rows.length ?? 0) : 0
+    ),
+  };
 };
