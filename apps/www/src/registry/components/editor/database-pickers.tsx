@@ -155,7 +155,7 @@ function SelectPicker({
       <input
         className={cn(
           inputClassName,
-          'border-b border-border px-2 py-1.5 pointer-coarse:text-base'
+          'min-h-12 border-b border-border px-2 py-1.5 md:min-h-0 pointer-coarse:min-h-12 pointer-coarse:text-base'
         )}
         maxLength={MAX_NAME_LENGTH}
         onChange={(event) => setQuery(event.target.value)}
@@ -186,7 +186,7 @@ function SelectPicker({
               <input
                 aria-label="Option name"
                 autoFocus
-                className="w-full rounded border border-input bg-background px-2 py-1 text-xs outline-none focus:ring-2 focus:ring-ring"
+                className="min-h-12 w-full rounded border border-input bg-background px-2 py-1 text-xs outline-none focus:ring-2 focus:ring-ring md:min-h-0 pointer-coarse:min-h-12 pointer-coarse:text-base"
                 maxLength={MAX_NAME_LENGTH}
                 onChange={(event) =>
                   setEditingOption((current) =>
@@ -206,13 +206,13 @@ function SelectPicker({
                 type="text"
                 value={editingOption.name}
               />
-              <div className="flex flex-wrap gap-1">
+              <div className="grid grid-cols-3 gap-1 md:flex md:flex-wrap pointer-coarse:grid">
                 {OPTION_COLORS.map((color) => (
                   <button
                     aria-label={`Color ${color}`}
                     aria-pressed={editingOption.color === color}
                     className={cn(
-                      'rounded px-1.5 py-0.5 text-xs capitalize',
+                      'min-h-12 rounded px-1.5 py-0.5 text-xs capitalize md:min-h-0 pointer-coarse:min-h-12',
                       OPTION_CLASSES[color],
                       editingOption.color === color && 'ring-2 ring-ring'
                     )}
@@ -230,14 +230,14 @@ function SelectPicker({
               </div>
               <div className="flex justify-end gap-1">
                 <button
-                  className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent"
+                  className="min-h-12 rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent md:min-h-0 pointer-coarse:min-h-12"
                   onClick={() => setEditingOption(null)}
                   type="button"
                 >
                   Cancel
                 </button>
                 <button
-                  className="rounded bg-primary px-2 py-0.5 text-xs text-primary-foreground hover:opacity-90"
+                  className="min-h-12 min-w-12 rounded bg-primary px-2 py-0.5 text-xs text-primary-foreground hover:opacity-90 md:min-h-0 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
                   onClick={commitOptionEdit}
                   type="button"
                 >
@@ -247,11 +247,11 @@ function SelectPicker({
             </div>
           ) : (
             <div
-              className="group flex items-center gap-1 rounded px-2 py-1 hover:bg-accent"
+              className="group flex items-center gap-1 rounded pl-2 hover:bg-accent md:px-2 md:py-1 pointer-coarse:py-0 pointer-coarse:pr-0"
               key={option.id}
             >
               <button
-                className="flex flex-1 items-center gap-2 text-left"
+                className="flex min-h-12 min-w-0 flex-1 items-center gap-2 text-left md:min-h-0 pointer-coarse:min-h-12"
                 onClick={() => toggle(option.id)}
                 type="button"
               >
@@ -262,7 +262,7 @@ function SelectPicker({
               </button>
               <button
                 aria-label={`Edit option ${option.name}`}
-                className="text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                className="inline-flex size-12 shrink-0 items-center justify-center text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 md:size-auto pointer-coarse:size-12 [@media(hover:none)]:opacity-100"
                 data-arrow-skip=""
                 onClick={() =>
                   setEditingOption({
@@ -277,7 +277,7 @@ function SelectPicker({
               </button>
               <button
                 aria-label={`Delete option ${option.name}`}
-                className="text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                className="inline-flex size-12 shrink-0 items-center justify-center text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 md:size-auto pointer-coarse:size-12 [@media(hover:none)]:opacity-100"
                 data-arrow-skip=""
                 onClick={() =>
                   edit.changeSchema({
@@ -295,7 +295,7 @@ function SelectPicker({
         )}
         {query.trim() && !exact && (
           <button
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent"
+            className="flex min-h-12 w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent md:min-h-0 pointer-coarse:min-h-12"
             onClick={create}
             type="button"
           >
@@ -348,7 +348,7 @@ export function SelectCell({
         <button
           aria-label={`${property.name}, ${row.title || 'Untitled'}`}
           className={cn(
-            'flex min-h-6 w-full min-w-0 flex-wrap items-center gap-1 overflow-hidden text-left',
+            'flex min-h-12 w-full min-w-0 flex-wrap items-center gap-1 overflow-hidden py-1.5 text-left md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
             stretch && 'after:absolute after:inset-0'
           )}
           onClick={(event) => {
@@ -435,7 +435,7 @@ export function addProperty(
 }
 
 const tileClassName =
-  'flex min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground';
+  'flex min-h-12 min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none md:min-h-0 pointer-coarse:min-h-12 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground';
 
 /** Popover listing AI autofill quick creators and every property type. */
 export function AddPropertyMenu({
@@ -503,7 +503,7 @@ export function AddPropertyMenu({
 }
 
 const pickerInputClassName =
-  'w-full min-w-0 border-b border-border bg-transparent px-2 py-1.5 text-sm outline-none select-text placeholder:text-muted-foreground pointer-coarse:text-base';
+  'min-h-12 w-full min-w-0 border-b border-border bg-transparent px-2 py-1.5 text-sm outline-none select-text placeholder:text-muted-foreground md:min-h-0 pointer-coarse:min-h-12 pointer-coarse:text-base';
 
 function cellValues(property: ValueProperty, row: DatabaseRow) {
   const view = readCell(property, row.cells[property.id], row);
@@ -591,7 +591,7 @@ function PersonPicker({
       <div className="max-h-60 overflow-y-auto p-1">
         {matches.map((person) => (
           <button
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            className="flex min-h-12 w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none md:min-h-0 pointer-coarse:min-h-12"
             key={person.id}
             onClick={() => toggle(person.name)}
             type="button"
@@ -604,7 +604,7 @@ function PersonPicker({
         ))}
         {query.trim() && !exact && (
           <button
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            className="flex min-h-12 w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none md:min-h-0 pointer-coarse:min-h-12"
             onClick={() => {
               toggle(query.trim());
               setQuery('');
@@ -685,7 +685,7 @@ function FilesPicker({
         <input
           aria-invalid={invalid || undefined}
           aria-label="File or image link"
-          className="h-7 w-full min-w-0 rounded border border-input bg-background px-2 text-xs outline-none select-text placeholder:text-muted-foreground focus:ring-2 focus:ring-ring pointer-coarse:text-base"
+          className="h-12 w-full min-w-0 rounded border border-input bg-background px-2 text-xs outline-none select-text placeholder:text-muted-foreground focus:ring-2 focus:ring-ring md:h-7 pointer-coarse:h-12 pointer-coarse:text-base"
           disabled={files.length >= MAX_FILES}
           maxLength={MAX_TEXT_LENGTH}
           onChange={(event) => {
@@ -705,7 +705,7 @@ function FilesPicker({
           value={draft}
         />
         <button
-          className="h-7 shrink-0 rounded bg-primary px-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+          className="h-12 min-w-12 shrink-0 rounded bg-primary px-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 md:h-7 md:min-w-0 pointer-coarse:h-12 pointer-coarse:min-w-12"
           disabled={!draft.trim() || files.length >= MAX_FILES}
           onClick={add}
           type="button"
@@ -759,14 +759,14 @@ export function ListValueCell({
       {property.type === 'files' ? (
         <div
           className={cn(
-            'flex min-h-6 w-full min-w-0 flex-wrap items-center gap-1',
+            'flex min-h-12 w-full min-w-0 flex-wrap items-center gap-1 py-1.5 md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
             !stretch && 'relative'
           )}
         >
           <FloatingPopoverTrigger>
             <button
               aria-label={`${property.name}, ${row.title || 'Untitled'}`}
-              className="sr-only after:not-sr-only after:absolute after:inset-0"
+              className="absolute inset-0"
               onClick={(event) => {
                 if (event.shiftKey) event.preventDefault();
               }}
@@ -781,7 +781,7 @@ export function ListValueCell({
           <button
             aria-label={`${property.name}, ${row.title || 'Untitled'}`}
             className={cn(
-              'flex min-h-6 w-full min-w-0 flex-wrap gap-1 text-left',
+              'flex min-h-12 w-full min-w-0 flex-wrap items-center gap-1 py-1.5 text-left md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
               stretch && 'after:absolute after:inset-0'
             )}
             onClick={(event) => {

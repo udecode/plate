@@ -17,7 +17,6 @@ import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import { useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 
 import {
@@ -27,6 +26,7 @@ import {
   useDatabaseAutofill,
 } from './database-autofill';
 import {
+  CellCheckbox,
   CellEditor,
   CellText,
   canEditAsText,
@@ -131,11 +131,11 @@ export function DatabaseRowProperties({
     >
       {properties.map((property, index) => (
         <div
-          className="flex min-h-10 items-start gap-2 md:min-h-8 pointer-coarse:min-h-10"
+          className="flex min-h-12 items-start gap-2 md:min-h-8 pointer-coarse:min-h-12"
           data-property={property.id}
           key={property.id}
         >
-          <div className="flex w-32 shrink-0 items-center gap-1.5 py-1.5 text-muted-foreground sm:w-40 [&_svg]:size-3.5 [&_svg]:shrink-0">
+          <div className="flex min-h-12 w-32 shrink-0 items-center gap-1.5 py-1.5 text-muted-foreground sm:w-40 md:min-h-0 pointer-coarse:min-h-12 [&_svg]:size-3.5 [&_svg]:shrink-0">
             {PROPERTY_TYPES[property.type].icon}
             <span className="truncate">{property.name}</span>
             {property.ai?.autoUpdate && (
@@ -148,7 +148,7 @@ export function DatabaseRowProperties({
               </span>
             )}
           </div>
-          <div className="group/value relative flex min-w-0 flex-1 items-start gap-1 rounded px-1.5 py-1 has-[input:focus,textarea:focus]:bg-background has-[input:focus,textarea:focus]:ring-2 has-[input:focus,textarea:focus]:ring-ring/40">
+          <div className="group/value relative flex min-h-12 min-w-0 flex-1 items-center gap-1 rounded px-1.5 has-[input:focus,textarea:focus]:bg-background has-[input:focus,textarea:focus]:ring-2 has-[input:focus,textarea:focus]:ring-ring/40 md:min-h-0 md:items-start md:py-1 pointer-coarse:min-h-12 pointer-coarse:items-center pointer-coarse:py-0">
             <div className="min-w-0 flex-1">
               <PropertyValue
                 edit={edit}
@@ -173,7 +173,7 @@ export function DatabaseRowProperties({
       {edit && (
         <AddPropertyMenu edit={edit}>
           <button
-            className="mt-1 flex h-10 w-fit items-center gap-1.5 rounded px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground md:h-8 pointer-coarse:h-10"
+            className="mt-1 flex h-12 w-fit items-center gap-1.5 rounded px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground md:h-8 pointer-coarse:h-12"
             type="button"
           >
             <PlusIcon className="size-3.5" />
@@ -235,12 +235,12 @@ function PropertyValue({
     return (
       <label
         className={cn(
-          'flex min-h-5 w-full items-center',
+          'flex min-h-12 w-full items-center md:min-h-5 pointer-coarse:min-h-12',
           edit && 'after:absolute after:inset-0'
         )}
         htmlFor={checkboxId}
       >
-        <Checkbox
+        <CellCheckbox
           aria-label={property.name}
           checked={view.type === 'checkbox' && view.value}
           disabled={!edit}
@@ -248,7 +248,7 @@ function PropertyValue({
           onCheckedChange={(checked) =>
             edit?.write([
               {
-                cells: { [property.id]: checked === true ? true : null },
+                cells: { [property.id]: checked ? true : null },
                 rowId: row.id,
               },
             ])
@@ -327,10 +327,10 @@ function PropertyValue({
     const href = linkHref(raw);
 
     return (
-      <div className="flex min-h-5 w-full items-center gap-1.5">
+      <div className="flex min-h-12 w-full items-center gap-1.5 md:min-h-5 pointer-coarse:min-h-12">
         <button
           aria-label={property.name}
-          className="min-w-0 flex-1 text-left break-words after:absolute after:inset-0"
+          className="min-h-12 min-w-0 flex-1 py-1.5 text-left break-words after:absolute after:inset-0 md:min-h-0 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5"
           onClick={onEdit}
           type="button"
         >
@@ -361,7 +361,7 @@ function PropertyValue({
   return (
     <button
       aria-label={property.name}
-      className="block min-h-5 w-full text-left break-words after:absolute after:inset-0"
+      className="block min-h-12 w-full py-1.5 text-left break-words after:absolute after:inset-0 md:min-h-5 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5"
       onClick={onEdit}
       type="button"
     >

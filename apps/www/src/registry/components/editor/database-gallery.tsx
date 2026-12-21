@@ -166,6 +166,7 @@ export function DatabaseGallery({
           ))}
           {onAddRow && (
             <button
+              aria-label={group ? `New item in ${group.label}` : 'New item'}
               className="flex min-h-28 items-center justify-center gap-1.5 rounded-lg border border-dashed border-border text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
               onClick={() =>
                 onAddRow(
@@ -183,7 +184,7 @@ export function DatabaseGallery({
         </div>
         {remaining > 0 && (
           <button
-            className="mt-2 min-h-10 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground md:min-h-0 pointer-coarse:min-h-10"
+            className="mt-2 min-h-12 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground md:min-h-0 pointer-coarse:min-h-12"
             onClick={() =>
               setLimits((current) => ({
                 ...current,

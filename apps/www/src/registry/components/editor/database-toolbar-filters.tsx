@@ -93,12 +93,12 @@ export function PropertySearchList({
 
   return (
     <div className="space-y-1 text-xs" onKeyDownCapture={moveMenuFocusByArrow}>
-      <div className="flex items-center gap-1.5 rounded border border-input bg-background px-2 py-1">
+      <div className="flex items-center gap-1.5 rounded border border-input bg-background px-2 md:py-1 pointer-coarse:py-0">
         <SearchIcon className="size-3 shrink-0 text-muted-foreground" />
         <input
           aria-label={placeholder}
           autoFocus
-          className="w-full min-w-0 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground pointer-coarse:text-base"
+          className="h-12 w-full min-w-0 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground md:h-auto pointer-coarse:h-12 pointer-coarse:text-base"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && matches[0]) {
@@ -117,7 +117,7 @@ export function PropertySearchList({
         ) : (
           matches.map((property) => (
             <button
-              className="flex w-full items-center justify-between rounded px-2 py-1 text-left hover:bg-accent"
+              className="flex min-h-12 w-full items-center justify-between rounded px-2 py-1 text-left hover:bg-accent md:min-h-0 pointer-coarse:min-h-12"
               key={property.id}
               onClick={() => onSelect(property)}
               type="button"
@@ -220,7 +220,7 @@ function FilterRulePill({
       >
         <PopoverTrigger asChild>
           <button
-            className="flex min-h-10 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-10"
+            className="flex min-h-12 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-12"
             type="button"
           >
             <span className="max-w-52 truncate">
@@ -253,14 +253,18 @@ function FilterRulePill({
             >
               <SelectTrigger
                 aria-label="Filter property"
-                className="h-7 min-w-0 flex-1 text-xs data-[size=sm]:h-7"
+                className="h-12 min-w-0 flex-1 text-xs data-[size=sm]:h-12 md:h-7 md:data-[size=sm]:h-7 pointer-coarse:h-12 pointer-coarse:data-[size=sm]:h-12"
                 size="sm"
               >
                 <SelectValue>{property.name}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {properties.map((item) => (
-                  <SelectItem className="text-xs" key={item.id} value={item.id}>
+                  <SelectItem
+                    className="min-h-12 text-xs md:min-h-0 pointer-coarse:min-h-12"
+                    key={item.id}
+                    value={item.id}
+                  >
                     {item.name}
                   </SelectItem>
                 ))}
@@ -284,14 +288,18 @@ function FilterRulePill({
             >
               <SelectTrigger
                 aria-label="Filter operator"
-                className="h-7 text-xs data-[size=sm]:h-7"
+                className="h-12 text-xs data-[size=sm]:h-12 md:h-7 md:data-[size=sm]:h-7 pointer-coarse:h-12 pointer-coarse:data-[size=sm]:h-12"
                 size="sm"
               >
                 <SelectValue>{OPERATOR_LABELS[rule.op]}</SelectValue>
               </SelectTrigger>
               <SelectContent className="w-auto min-w-(--anchor-width)">
                 {ops.map((op) => (
-                  <SelectItem className="text-xs" key={op} value={op}>
+                  <SelectItem
+                    className="min-h-12 text-xs md:min-h-0 pointer-coarse:min-h-12"
+                    key={op}
+                    value={op}
+                  >
                     {OPERATOR_LABELS[op]}
                   </SelectItem>
                 ))}
@@ -311,7 +319,7 @@ function FilterRulePill({
                   <input
                     aria-label="Search options"
                     autoFocus
-                    className="w-full rounded border border-input bg-background px-2 py-1 text-xs outline-none pointer-coarse:text-base"
+                    className="min-h-12 w-full rounded border border-input bg-background px-2 py-1 text-xs outline-none md:min-h-0 pointer-coarse:min-h-12 pointer-coarse:text-base"
                     onChange={(event) => setOptionQuery(event.target.value)}
                     placeholder="Find an option…"
                     type="text"
@@ -339,7 +347,7 @@ function FilterRulePill({
                             autoFocus={
                               property.options.length <= 6 && index === 0
                             }
-                            className="flex w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                            className="flex min-h-12 w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none md:min-h-0 pointer-coarse:min-h-12"
                             key={option.id}
                             onClick={() => {
                               onChange({
@@ -364,7 +372,7 @@ function FilterRulePill({
               <input
                 aria-label="Filter number"
                 autoFocus
-                className="w-full rounded border border-input bg-background px-2 py-1 text-xs pointer-coarse:text-base"
+                className="min-h-12 w-full rounded border border-input bg-background px-2 py-1 text-xs md:min-h-0 pointer-coarse:min-h-12 pointer-coarse:text-base"
                 inputMode="decimal"
                 onChange={(event) => {
                   const next = event.target.value;
@@ -408,7 +416,7 @@ function FilterRulePill({
               <input
                 aria-label="Filter date"
                 autoFocus
-                className="w-full rounded border border-input bg-background px-2 py-1 text-xs pointer-coarse:text-base"
+                className="min-h-12 w-full rounded border border-input bg-background px-2 py-1 text-xs md:min-h-0 pointer-coarse:min-h-12 pointer-coarse:text-base"
                 onChange={(event) =>
                   onChange({
                     ...rule,
@@ -428,7 +436,7 @@ function FilterRulePill({
               <input
                 aria-label="Filter value"
                 autoFocus
-                className="w-full rounded border border-input bg-background px-2 py-1 text-xs pointer-coarse:text-base"
+                className="min-h-12 w-full rounded border border-input bg-background px-2 py-1 text-xs md:min-h-0 pointer-coarse:min-h-12 pointer-coarse:text-base"
                 onChange={(event) =>
                   onChange({
                     ...rule,
@@ -449,7 +457,7 @@ function FilterRulePill({
 
           <div className="flex justify-end border-t border-border pt-1.5">
             <button
-              className="inline-flex min-h-10 items-center gap-1 rounded px-2 py-0.5 text-destructive hover:bg-destructive/10 md:min-h-0 pointer-coarse:min-h-10"
+              className="inline-flex min-h-12 items-center gap-1 rounded px-2 py-0.5 text-destructive hover:bg-destructive/10 md:min-h-0 pointer-coarse:min-h-12"
               onClick={() => {
                 onOpenChange(false);
                 onRemove();
@@ -464,7 +472,7 @@ function FilterRulePill({
       </Popover>
       <button
         aria-label={`Remove filter on ${property.name}`}
-        className="inline-flex min-h-10 items-center rounded-r-full pr-2 pl-1 text-muted-foreground hover:text-foreground md:min-h-0 md:pr-1.5 md:pl-0.5 pointer-coarse:min-h-10 pointer-coarse:pr-2 pointer-coarse:pl-1"
+        className="inline-flex size-12 shrink-0 items-center justify-center rounded-r-full text-muted-foreground hover:text-foreground md:size-auto md:pr-1.5 md:pl-0.5 pointer-coarse:size-12 pointer-coarse:p-0"
         onClick={onRemove}
         type="button"
       >
@@ -531,7 +539,7 @@ export function SortPopoverContent({
               >
                 <SelectTrigger
                   aria-label="Sort property"
-                  className="h-7 min-w-0 flex-1 text-xs data-[size=sm]:h-7"
+                  className="h-12 min-w-0 flex-1 text-xs data-[size=sm]:h-12 md:h-7 md:data-[size=sm]:h-7 pointer-coarse:h-12 pointer-coarse:data-[size=sm]:h-12"
                   size="sm"
                 >
                   <SelectValue>
@@ -549,7 +557,7 @@ export function SortPopoverContent({
                     )
                     .map((property) => (
                       <SelectItem
-                        className="text-xs"
+                        className="min-h-12 text-xs md:min-h-0 pointer-coarse:min-h-12"
                         key={property.id}
                         value={property.id}
                       >
@@ -564,7 +572,7 @@ export function SortPopoverContent({
                     ? 'Ascending, switch to descending'
                     : 'Descending, switch to ascending'
                 }
-                className="inline-flex items-center gap-1 rounded border border-input px-2 py-1 hover:bg-accent"
+                className="inline-flex min-h-12 items-center gap-1 rounded border border-input px-2 py-1 hover:bg-accent md:min-h-0 pointer-coarse:min-h-12"
                 onClick={() =>
                   updateSort(index, {
                     ...sort,
@@ -587,7 +595,7 @@ export function SortPopoverContent({
               </button>
               <button
                 aria-label="Remove sort"
-                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="inline-flex size-12 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:size-auto md:p-1 pointer-coarse:size-12"
                 onClick={() => removeSort(index)}
                 type="button"
               >
@@ -604,7 +612,7 @@ export function SortPopoverContent({
           <div className="max-h-40 space-y-0.5 overflow-y-auto">
             {availableSortProperties.map((property) => (
               <button
-                className="flex w-full items-center rounded px-2 py-1 text-left hover:bg-accent"
+                className="flex min-h-12 w-full items-center rounded px-2 py-1 text-left hover:bg-accent md:min-h-0 pointer-coarse:min-h-12"
                 key={property.id}
                 onClick={() => addSort(property.id)}
                 type="button"
@@ -619,7 +627,7 @@ export function SortPopoverContent({
       {sorts.length > 0 && (
         <div className="flex justify-end border-t border-border pt-1.5">
           <button
-            className="rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="min-h-12 rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-0 pointer-coarse:min-h-12"
             onClick={() => onPatchConfig({ sorts: [] })}
             type="button"
           >
@@ -695,7 +703,7 @@ export function DatabaseFilterBar({
           <Popover onOpenChange={setSortPillOpen} open={sortPillOpen}>
             <PopoverTrigger asChild>
               <button
-                className="flex min-h-10 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-10"
+                className="flex min-h-12 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-12"
                 type="button"
               >
                 {sorts.length === 1 && firstSort ? (
@@ -731,7 +739,7 @@ export function DatabaseFilterBar({
           </Popover>
           <button
             aria-label="Clear sorts"
-            className="inline-flex min-h-10 items-center rounded-r-full pr-2 pl-1 text-muted-foreground hover:text-foreground md:min-h-0 md:pr-1.5 md:pl-0.5 pointer-coarse:min-h-10 pointer-coarse:pr-2 pointer-coarse:pl-1"
+            className="inline-flex size-12 shrink-0 items-center justify-center rounded-r-full text-muted-foreground hover:text-foreground md:size-auto md:pr-1.5 md:pl-0.5 pointer-coarse:size-12 pointer-coarse:p-0"
             onClick={() => onPatchConfig({ sorts: [] })}
             type="button"
           >
@@ -747,7 +755,7 @@ export function DatabaseFilterBar({
       {filters.length > 1 && (
         <button
           aria-label="Toggle filter match mode"
-          className="min-h-10 rounded border border-border bg-background px-2.5 py-0.5 font-medium text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-0 md:px-2 pointer-coarse:min-h-10 pointer-coarse:px-2.5"
+          className="min-h-12 min-w-12 rounded border border-border bg-background px-2.5 py-0.5 font-medium text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-0 md:min-w-0 md:px-2 pointer-coarse:min-h-12 pointer-coarse:min-w-12 pointer-coarse:px-2.5"
           onClick={toggleMode}
           type="button"
         >
@@ -771,7 +779,7 @@ export function DatabaseFilterBar({
         <Popover onOpenChange={setAddOpen} open={addOpen}>
           <PopoverTrigger asChild>
             <button
-              className="inline-flex min-h-10 items-center gap-1 rounded px-2.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 md:min-h-0 md:px-2 pointer-coarse:min-h-10 pointer-coarse:px-2.5"
+              className="inline-flex min-h-12 items-center gap-1 rounded px-2.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 md:min-h-0 md:px-2 pointer-coarse:min-h-12 pointer-coarse:px-2.5"
               disabled={filters.length >= MAX_FILTERS}
               type="button"
             >
@@ -796,7 +804,7 @@ export function DatabaseFilterBar({
       )}
       {filters.length > 0 && (
         <button
-          className="min-h-10 rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-0 md:px-1.5 pointer-coarse:min-h-10 pointer-coarse:px-2"
+          className="min-h-12 min-w-12 rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-0 md:min-w-0 md:px-1.5 pointer-coarse:min-h-12 pointer-coarse:min-w-12 pointer-coarse:px-2"
           onClick={() => onPatchConfig({ filters: [] })}
           type="button"
         >
@@ -808,7 +816,7 @@ export function DatabaseFilterBar({
 }
 
 const templateFieldClassName =
-  'h-7 w-full min-w-0 rounded border border-input bg-background px-2 text-xs outline-none select-text placeholder:text-muted-foreground focus:ring-2 focus:ring-ring pointer-coarse:text-base';
+  'h-12 w-full min-w-0 rounded border border-input bg-background px-2 text-xs outline-none select-text placeholder:text-muted-foreground focus:ring-2 focus:ring-ring md:h-7 pointer-coarse:h-12 pointer-coarse:text-base';
 
 const NONE = '\u0000none';
 
@@ -880,7 +888,7 @@ export function TemplatesMenu({
           key={template.id}
         >
           <button
-            className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
+            className="flex min-h-12 min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm md:min-h-0 pointer-coarse:min-h-12"
             onClick={() => onUse(template.id)}
             type="button"
           >
@@ -902,7 +910,7 @@ export function TemplatesMenu({
                   : `Set ${template.name} as default`
               }
               className={cn(
-                'inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+                'inline-flex size-12 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground focus-visible:opacity-100 md:size-6 pointer-coarse:size-12 [@media(hover:none)]:opacity-100',
                 template.isDefault
                   ? 'opacity-100'
                   : 'opacity-0 group-hover/template:opacity-100'
@@ -926,7 +934,7 @@ export function TemplatesMenu({
           {edit.deleteTemplate && (
             <button
               aria-label={`Delete ${template.name}`}
-              className="mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/template:opacity-100 hover:bg-background hover:text-destructive focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+              className="inline-flex size-12 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/template:opacity-100 hover:bg-background hover:text-destructive focus-visible:opacity-100 md:mr-1 md:size-6 pointer-coarse:mr-0 pointer-coarse:size-12 [@media(hover:none)]:opacity-100"
               onClick={() => void edit.deleteTemplate?.(template.id)}
               title="Delete template"
               type="button"
@@ -949,7 +957,10 @@ export function TemplatesMenu({
               <div className="flex gap-1">
                 <input
                   aria-label="Template icon"
-                  className={cn(templateFieldClassName, 'w-9 px-0 text-center')}
+                  className={cn(
+                    templateFieldClassName,
+                    'w-12 px-0 text-center md:w-9 pointer-coarse:w-12'
+                  )}
                   maxLength={8}
                   onChange={(event) => setIcon(event.target.value)}
                   placeholder="📄"
@@ -1004,7 +1015,7 @@ export function TemplatesMenu({
                   >
                     <SelectTrigger
                       aria-label={`Default ${property.name}`}
-                      className="h-7 w-full text-xs data-[size=sm]:h-7"
+                      className="h-12 w-full text-xs data-[size=sm]:h-12 md:h-7 md:data-[size=sm]:h-7 pointer-coarse:h-12 pointer-coarse:data-[size=sm]:h-12"
                       size="sm"
                     >
                       <span className="shrink-0 text-muted-foreground">
@@ -1024,12 +1035,15 @@ export function TemplatesMenu({
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent className={NO_MOTION}>
-                      <SelectItem className="text-xs" value={NONE}>
+                      <SelectItem
+                        className="min-h-12 text-xs md:min-h-0 pointer-coarse:min-h-12"
+                        value={NONE}
+                      >
                         None
                       </SelectItem>
                       {property.options.map((option) => (
                         <SelectItem
-                          className="text-xs"
+                          className="min-h-12 text-xs md:min-h-0 pointer-coarse:min-h-12"
                           key={option.id}
                           value={option.id}
                         >
@@ -1046,7 +1060,7 @@ export function TemplatesMenu({
               <div className="flex justify-end gap-1 pt-0.5">
                 {templates.length > 0 && (
                   <button
-                    className="h-7 rounded px-2 text-xs text-muted-foreground hover:bg-accent"
+                    className="h-12 rounded px-2 text-xs text-muted-foreground hover:bg-accent md:h-7 pointer-coarse:h-12"
                     onClick={reset}
                     type="button"
                   >
@@ -1054,7 +1068,7 @@ export function TemplatesMenu({
                   </button>
                 )}
                 <button
-                  className="h-7 rounded bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  className="h-12 rounded bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 md:h-7 pointer-coarse:h-12"
                   disabled={!name.trim() || saving}
                   type="submit"
                 >
@@ -1064,7 +1078,7 @@ export function TemplatesMenu({
             </form>
           ) : (
             <button
-              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="flex min-h-12 w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-0 pointer-coarse:min-h-12"
               onClick={() => setCreating(true)}
               type="button"
             >

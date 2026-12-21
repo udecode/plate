@@ -154,7 +154,7 @@ export function DatabaseTimeline({
             <button
               aria-checked={scale === key}
               className={cn(
-                'h-10 rounded px-2.5 text-xs transition-colors md:h-6 md:px-2 pointer-coarse:h-10 pointer-coarse:px-2.5',
+                'h-12 rounded px-2.5 text-xs transition-colors md:h-6 md:px-2 pointer-coarse:h-12 pointer-coarse:px-2.5',
                 scale === key
                   ? 'bg-accent font-medium text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
@@ -350,6 +350,7 @@ export function DatabaseTimeline({
       )}
       {onAddRow && (
         <NewRowButton
+          aria-label="New item"
           onClick={() =>
             onAddRow(
               dateProperty?.type === 'date'

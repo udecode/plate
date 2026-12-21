@@ -205,7 +205,7 @@ function BoardCard({
       ) : (
         <button
           className={cn(
-            'text-left font-medium after:absolute after:inset-0 after:rounded-[inherit] disabled:cursor-default',
+            '-m-2.5 min-h-12 p-2.5 text-left font-medium after:absolute after:inset-0 after:rounded-[inherit] disabled:cursor-default md:m-0 md:min-h-0 md:p-0 pointer-coarse:-m-2.5 pointer-coarse:min-h-12 pointer-coarse:p-2.5',
             !row.title && 'text-muted-foreground'
           )}
           disabled={!row.canOpen}
@@ -674,7 +674,7 @@ export function DatabaseBoard({
                 {columnRows.length > shown.length && (
                   <button
                     className={cn(
-                      'min-h-10 rounded-md px-1.5 py-1 text-left text-sm text-foreground/75 md:min-h-0 pointer-coarse:min-h-10',
+                      'min-h-12 rounded-md px-1.5 py-1 text-left text-sm text-foreground/75 md:min-h-0 pointer-coarse:min-h-12',
                       !isDragging && 'hover:bg-muted/80'
                     )}
                     onClick={() =>
@@ -690,6 +690,7 @@ export function DatabaseBoard({
                 )}
                 {edit && onAddRow && (
                   <NewRowButton
+                    aria-label={`New item in ${option ? option.name : `No ${groupBy.name}`}`}
                     className={cn(
                       'gap-1 px-1.5 py-1 text-foreground/75',
                       isDragging ? 'hover:bg-transparent' : 'hover:bg-muted/80'

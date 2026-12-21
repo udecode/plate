@@ -577,7 +577,7 @@ export function DatabaseChart({
             <button
               aria-checked={chartType === option.type}
               className={cn(
-                'inline-flex h-10 items-center gap-1 rounded px-2.5 text-xs transition-colors md:h-6 md:px-2 pointer-coarse:h-10 pointer-coarse:px-2.5 [&_svg]:size-3.5',
+                'inline-flex h-12 items-center gap-1 rounded px-2.5 text-xs transition-colors md:h-6 md:px-2 pointer-coarse:h-12 pointer-coarse:px-2.5 [&_svg]:size-3.5',
                 chartType === option.type
                   ? 'bg-accent font-medium text-foreground'
                   : 'text-muted-foreground hover:text-foreground'

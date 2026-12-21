@@ -1383,7 +1383,7 @@ export function DatabaseTable({
       <th
         {...pickGridCellAriaProps(gridWindow.getCellProps(0, colIndex))}
         className={cn(
-          'group/col sticky top-0 border-y border-r border-border bg-background px-2 py-1.5 text-left font-normal',
+          'group/col sticky top-0 border-y border-r border-border bg-background h-12 px-2 py-0 text-left font-normal md:h-auto md:py-1.5 pointer-coarse:h-12 pointer-coarse:py-0',
           isValue
             ? 'z-20'
             : cn(
@@ -1509,7 +1509,7 @@ export function DatabaseTable({
             aria-valuemax={640}
             aria-valuemin={80}
             aria-valuenow={width}
-            className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize hover:bg-editor-primary/40"
+            className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize hover:bg-editor-primary/40 max-sm:hidden pointer-coarse:hidden"
             onDoubleClick={(event) => {
               event.stopPropagation();
               onPatchConfig({ columnWidths: { [property.id]: null } });
@@ -1625,7 +1625,7 @@ export function DatabaseTable({
             {activeSelectedIds.length} selected
           </span>
           <button
-            className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex min-h-12 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 md:min-h-0 pointer-coarse:min-h-12"
             disabled={activeSelectedIds.length > MAX_BULK_DUPLICATE}
             onClick={() => {
               void duplicateRows(activeSelectedIds).then(() => {
@@ -1643,7 +1643,7 @@ export function DatabaseTable({
             Duplicate
           </button>
           <button
-            className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-destructive hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex min-h-12 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-destructive hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 md:min-h-0 pointer-coarse:min-h-12"
             disabled={activeSelectedIds.length > MAX_BULK_ARCHIVE}
             onClick={() => {
               void edit.archiveRows(activeSelectedIds).then((ok) => {
@@ -1661,7 +1661,7 @@ export function DatabaseTable({
             Move to Trash
           </button>
           <button
-            className="ml-auto rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="ml-auto min-h-12 min-w-12 rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-0 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
             onClick={clearRowSelection}
             type="button"
           >
@@ -1717,7 +1717,8 @@ export function DatabaseTable({
             aria-readonly={edit ? undefined : true}
             className={cn(
               'min-w-full table-fixed border-separate border-spacing-0 text-sm',
-              edit && 'w-[calc(var(--db-gutter,3.75rem)+var(--db-cols-width))]'
+              edit &&
+                'w-[calc(var(--db-gutter,3.75rem)+var(--db-cols-width))] max-md:w-[calc(var(--db-gutter,3.75rem)+var(--db-cols-width)+0.5rem)] pointer-coarse:w-[calc(var(--db-gutter,3.75rem)+var(--db-cols-width)+0.5rem)]'
             )}
             style={
               edit
@@ -1884,11 +1885,11 @@ export function DatabaseTable({
                   return property ? header(property, colSeg.index) : null;
                 })}
                 {edit && (
-                  <th className="sticky top-0 z-20 min-w-10 border-y border-border bg-background px-1 text-left font-normal">
+                  <th className="sticky top-0 z-20 min-w-12 border-y border-border bg-background px-0 text-left font-normal md:min-w-10 md:px-1 pointer-coarse:min-w-12 pointer-coarse:px-0">
                     <AddPropertyMenu edit={edit}>
                       <button
                         aria-label="Add a property"
-                        className="rounded p-1 text-muted-foreground hover:bg-accent"
+                        className="inline-flex min-h-12 min-w-12 touch-manipulation items-center justify-center rounded p-1 text-muted-foreground hover:bg-accent md:min-h-0 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
                         data-database-add=""
                         onClick={() => {
                           addScrollLeftRef.current =
@@ -1931,7 +1932,7 @@ export function DatabaseTable({
                       <div className="flex items-center gap-2">
                         <span>No matching rows.</span>
                         <button
-                          className="rounded border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-accent"
+                          className="min-h-12 rounded border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-accent md:min-h-0 pointer-coarse:min-h-12"
                           onClick={onClearQuery}
                           type="button"
                         >
@@ -1983,7 +1984,7 @@ export function DatabaseTable({
                           className="border-b border-border p-0"
                           colSpan={renderedColCount}
                         >
-                          <div className="sticky left-0 inline-flex max-w-full px-1 pt-2">
+                          <div className="sticky left-0 inline-flex max-w-full px-1 md:pt-2 pointer-coarse:pt-0">
                             <GroupHeader
                               collapsed={isCollapsed(group)}
                               group={group}
@@ -2038,7 +2039,7 @@ export function DatabaseTable({
                     return (
                       <td
                         className={cn(
-                          'relative px-1 py-0.5 align-top',
+                          'relative px-1 py-0 align-top md:py-0.5 pointer-coarse:py-0',
                           colSeg.index === 0 && 'max-sm:pl-0',
                           colSeg.index === 0 &&
                             pinLeftCols &&
@@ -2083,6 +2084,7 @@ export function DatabaseTable({
       </div>
       {edit && (
         <NewRowButton
+          aria-label="New row"
           className="rounded-none max-sm:px-0"
           onClick={() => addRow(edit)}
         />

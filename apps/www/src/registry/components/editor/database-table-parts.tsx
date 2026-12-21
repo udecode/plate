@@ -59,6 +59,7 @@ import {
   type DatabaseAutofill,
 } from './database-autofill';
 import {
+  CellCheckbox,
   CellEditor,
   CellText,
   CommitInput,
@@ -78,7 +79,9 @@ export const STICKY_SCROLLED_EDGE =
   'sm:border-r-foreground/20 sm:after:pointer-events-none sm:after:absolute sm:after:inset-y-0 sm:after:left-full sm:after:w-4 sm:after:bg-linear-to-r sm:after:from-foreground/[0.11] sm:after:via-foreground/[0.04] sm:after:to-transparent dark:sm:after:from-black/40 dark:sm:after:via-black/15';
 
 export const cellClassName =
-  'border-border border-b border-r px-2 py-1.5 align-top break-words scroll-mt-10';
+  'border-border border-b border-r px-2 py-1.5 align-middle break-words scroll-mt-13 md:align-top md:scroll-mt-10 pointer-coarse:align-middle pointer-coarse:scroll-mt-13';
+/** Drops touch cell padding where the control itself fills the 48px row. */
+const touchCellClassName = 'py-0 md:py-1.5 pointer-coarse:py-0';
 export const focusRing =
   'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset';
 export const inputClassName =
@@ -252,7 +255,7 @@ function PropertyMenu({
       <FloatingPopoverTrigger>
         <button
           className={cn(
-            'flex w-full items-center rounded px-1 py-0.5 after:absolute after:inset-0 hover:bg-accent',
+            'flex min-h-12 w-full items-center rounded px-1 py-0.5 after:absolute after:inset-0 hover:bg-accent md:min-h-0 pointer-coarse:min-h-12',
             property.type === 'title' && 'max-sm:pl-0'
           )}
           tabIndex={-1}
@@ -280,7 +283,7 @@ function PropertyMenu({
           <div className="px-1 py-1">
             <CommitInput
               aria-label="Property name"
-              className="rounded border border-border px-2 py-1"
+              className="min-h-12 rounded border border-border px-2 py-1 md:min-h-0 pointer-coarse:min-h-12"
               maxLength={MAX_NAME_LENGTH}
               onCommit={(next) => {
                 const name = next.trim();
@@ -476,7 +479,7 @@ function TitleCell({
   const showOpen = Boolean(edit && row.canOpen && !editing);
 
   return (
-    <div className="group/title relative flex min-h-6 items-center gap-2">
+    <div className="group/title relative flex min-h-12 items-center gap-2 md:min-h-6 pointer-coarse:min-h-12">
       {row.icon && <span>{row.icon}</span>}
       {inlineEditing && edit && editing ? (
         <div className="min-w-0 flex-1">
@@ -512,7 +515,7 @@ function TitleCell({
       )}
       {showOpen && (
         <button
-          className="group/open pointer-events-none absolute top-1/2 right-0 flex -translate-y-1/2 items-center text-xs text-muted-foreground opacity-0 group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:-my-1.5 [@media(hover:none)]:min-h-10 [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:ps-1 [@media(hover:none)]:opacity-100"
+          className="group/open pointer-events-none absolute top-1/2 right-0 flex -translate-y-1/2 items-center text-xs text-muted-foreground opacity-0 group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-coarse:min-h-12 pointer-coarse:min-w-12 pointer-coarse:justify-end [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:-my-1.5 [@media(hover:none)]:min-h-12 [@media(hover:none)]:min-w-12 [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:justify-end [@media(hover:none)]:ps-1 [@media(hover:none)]:opacity-100"
           data-row-open=""
           onClick={(event) => {
             event.stopPropagation();
@@ -554,14 +557,14 @@ function TableCell({
       const view = readCell(property, row.cells[property.id]);
 
       return (
-        <Checkbox
+        <CellCheckbox
           aria-label={`${property.name}, ${row.title || 'Untitled'}`}
           checked={view.type === 'checkbox' && view.value}
           disabled={!edit}
           onCheckedChange={(checked) =>
             edit?.write([
               {
-                cells: { [property.id]: checked === true ? true : null },
+                cells: { [property.id]: checked ? true : null },
                 rowId: row.id,
               },
             ])
@@ -646,13 +649,16 @@ function TableCell({
 
   return (
     <>
-      <div className="min-w-0 pe-6" data-autofill-value="">
+      <div
+        className="min-w-0 pe-12 md:pe-6 pointer-coarse:pe-12"
+        data-autofill-value=""
+      >
         {value}
       </div>
       <AutofillButton
         busy={busy}
         className={cn(
-          'absolute top-1.5 right-2 z-10',
+          'absolute top-0 right-0 z-10 md:top-1.5 md:right-2 pointer-coarse:top-0 pointer-coarse:right-0',
           busy
             ? 'opacity-100'
             : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
@@ -823,7 +829,7 @@ export function TableRow({
       : dropPosition === 'below'
         ? 'shadow-[inset_0_-2px_0_0_var(--editor-primary,_var(--primary))]'
         : undefined;
-  const cellProps = (columnId: string, index: number) => ({
+  const cellProps = (property: Property, index: number) => ({
     ...getCellAriaProps(index),
     'aria-selected':
       selectedFrom !== null &&
@@ -834,6 +840,12 @@ export function TableRow({
         : undefined,
     className: cn(
       cellClassName,
+      (property.type === 'title' ||
+        property.type === 'checkbox' ||
+        property.type === 'files' ||
+        property.type === 'person' ||
+        isSelectProperty(property)) &&
+        touchCellClassName,
       focusRing,
       dropLineClassName,
       index === 0
@@ -856,9 +868,9 @@ export function TableRow({
             'aria-selected:bg-editor-primary/10'
           )
     ),
-    'data-column': columnId,
+    'data-column': property.id,
     'data-row': row.id,
-    tabIndex: columnId === cursorColumnId ? 0 : -1,
+    tabIndex: property.id === cursorColumnId ? 0 : -1,
   });
   const at = (columnId: string) => ({ columnId, rowId: row.id });
   const editingAt = (columnId: string) =>
@@ -957,7 +969,7 @@ export function TableRow({
 
         if (colSeg.index === 0 || property.type === 'title') {
           return (
-            <td {...cellProps(property.id, colSeg.index)} key={property.id}>
+            <td {...cellProps(property, colSeg.index)} key={property.id}>
               <TitleCell
                 edit={edit}
                 editing={editingAt(property.id)}
@@ -970,7 +982,7 @@ export function TableRow({
         }
 
         return (
-          <td {...cellProps(property.id, colSeg.index)} key={property.id}>
+          <td {...cellProps(property, colSeg.index)} key={property.id}>
             <TableCell
               autofill={autofill}
               edit={edit}
@@ -1066,7 +1078,7 @@ export function CalculationCell({
         <button
           aria-label={`Calculate ${property.name}`}
           className={cn(
-            'flex h-6 w-full min-w-0 items-center justify-start gap-1 rounded px-1 text-xs text-muted-foreground transition-colors duration-100 after:absolute after:inset-0 hover:bg-accent hover:text-foreground',
+            'flex h-12 min-h-12 w-full min-w-0 items-center justify-start gap-1 rounded px-1 text-xs text-muted-foreground transition-colors duration-100 after:absolute after:inset-0 hover:bg-accent hover:text-foreground md:h-6 md:min-h-0 pointer-coarse:h-12 pointer-coarse:min-h-12',
             property.type === 'title' && 'max-sm:pl-0'
           )}
           type="button"
@@ -1097,7 +1109,7 @@ export function CalculationCell({
         {operators.map((item) => (
           <button
             aria-checked={item === operator}
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            className="flex min-h-12 w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none md:min-h-0 pointer-coarse:min-h-12"
             key={item}
             onClick={() => {
               onPatchConfig({

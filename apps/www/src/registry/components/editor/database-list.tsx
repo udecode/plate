@@ -142,7 +142,7 @@ export function DatabaseList({
         </ul>
         {remaining > 0 && (
           <button
-            className="min-h-10 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground md:min-h-0 pointer-coarse:min-h-10"
+            className="min-h-12 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground md:min-h-0 pointer-coarse:min-h-12"
             onClick={() =>
               setLimits((current) => ({
                 ...current,
@@ -156,6 +156,7 @@ export function DatabaseList({
         )}
         {onAddRow && (
           <NewRowButton
+            aria-label={group ? `New item in ${group.label}` : 'New row'}
             onClick={() =>
               onAddRow(
                 group && groupBy

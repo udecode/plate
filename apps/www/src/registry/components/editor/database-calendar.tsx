@@ -380,14 +380,14 @@ export function DatabaseCalendar({
         <div className="flex items-center gap-1">
           <button
             aria-label="Previous month"
-            className="inline-flex size-10 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:size-7 pointer-coarse:size-10"
+            className="inline-flex size-12 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:size-7 pointer-coarse:size-12"
             onClick={() => shiftMonth(-1)}
             type="button"
           >
             <ChevronLeftIcon className="size-4" />
           </button>
           <button
-            className="inline-flex h-10 items-center rounded px-3 text-xs text-muted-foreground hover:bg-accent hover:text-foreground md:h-7 md:px-2 pointer-coarse:h-10 pointer-coarse:px-3"
+            className="inline-flex h-12 items-center rounded px-3 text-xs text-muted-foreground hover:bg-accent hover:text-foreground md:h-7 md:px-2 pointer-coarse:h-12 pointer-coarse:px-3"
             onClick={() => {
               const now = new Date();
 
@@ -399,7 +399,7 @@ export function DatabaseCalendar({
           </button>
           <button
             aria-label="Next month"
-            className="inline-flex size-10 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:size-7 pointer-coarse:size-10"
+            className="inline-flex size-12 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:size-7 pointer-coarse:size-12"
             onClick={() => shiftMonth(1)}
             type="button"
           >

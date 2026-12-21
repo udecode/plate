@@ -96,7 +96,7 @@ function LinkedSourcePicker({
         <input
           aria-label="Search databases"
           autoFocus
-          className="h-8 w-full min-w-0 bg-transparent text-sm outline-none select-text placeholder:text-muted-foreground pointer-coarse:text-base"
+          className="h-12 w-full min-w-0 bg-transparent text-sm outline-none select-text placeholder:text-muted-foreground md:h-8 pointer-coarse:h-12 pointer-coarse:text-base"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && matches[0]) {
@@ -118,7 +118,7 @@ function LinkedSourcePicker({
         ) : (
           matches.map((database) => (
             <button
-              className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+              className="flex min-h-12 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none md:min-h-0 pointer-coarse:min-h-12"
               key={database.id}
               onClick={() => onPick(database)}
               type="button"
@@ -412,16 +412,18 @@ export function DatabaseElement(
         ) : data.status === 'ready' && effectiveView ? (
           <>
             {!isPage && (
-              <div className="mb-1 flex min-w-0 items-center gap-1.5">
+              <div className="flex min-w-0 items-center gap-1.5 md:mb-1 pointer-coarse:mb-0">
                 <button
-                  className="-mx-1 min-w-0 truncate rounded px-1 text-base font-semibold no-underline transition-colors hover:bg-accent"
+                  className="-mx-1 inline-flex min-h-12 min-w-12 touch-manipulation items-center rounded px-1 text-left text-base font-semibold no-underline transition-colors hover:bg-accent md:min-h-0 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
                   onClick={() => data.openPage(data.database.id)}
                   type="button"
                 >
                   {data.database.icon && (
-                    <span className="mr-1">{data.database.icon}</span>
+                    <span className="mr-1 shrink-0">{data.database.icon}</span>
                   )}
-                  {data.database.title || 'New database'}
+                  <span className="truncate">
+                    {data.database.title || 'New database'}
+                  </span>
                 </button>
                 {isLinked && (
                   <span
@@ -527,7 +529,7 @@ export function DatabaseElement(
                       </span>
                       {edit && (
                         <button
-                          className="rounded border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-accent"
+                          className="min-h-12 rounded border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-accent md:min-h-0 pointer-coarse:min-h-12"
                           onClick={() =>
                             edit.setView(effectiveView.id, { layout: 'table' })
                           }
@@ -607,7 +609,7 @@ export function DatabaseElement(
             {data.status === 'ready' ? MESSAGES.loading : MESSAGES[data.status]}
             {data.status === 'error' && (
               <button
-                className="underline hover:text-foreground"
+                className="min-h-12 min-w-12 underline hover:text-foreground md:min-h-0 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
                 onClick={data.retry}
                 type="button"
               >

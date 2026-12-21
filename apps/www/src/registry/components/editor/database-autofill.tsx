@@ -277,7 +277,7 @@ const fieldClassName =
   'w-full min-w-0 rounded-md border border-input bg-background px-2 py-1 text-xs outline-none select-text placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:text-base';
 
 const actionButtonClassName =
-  'inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-border px-2 text-xs whitespace-nowrap transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0';
+  'inline-flex h-12 items-center justify-center gap-1.5 rounded-md border border-border px-2 text-xs whitespace-nowrap transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 md:h-7 pointer-coarse:h-12 [&_svg]:size-3.5 [&_svg]:shrink-0';
 
 /** Column-menu section that edits a property's AI rule and runs it. */
 export function AutofillRuleEditor({
@@ -343,7 +343,7 @@ export function AutofillRuleEditor({
           <button
             aria-checked={action === item.action}
             className={cn(
-              'flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0',
+              'flex min-h-12 min-w-0 items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:min-h-0 pointer-coarse:min-h-12 [&_svg]:size-3.5 [&_svg]:shrink-0',
               index === AI_ACTIONS.length - 1 &&
                 AI_ACTIONS.length % 2 === 1 &&
                 'col-span-2',
@@ -492,7 +492,7 @@ export function AutofillButton({
       aria-busy={busy || undefined}
       aria-label={label}
       className={cn(
-        'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground disabled:cursor-wait [&_svg]:size-3.5',
+        'inline-flex size-12 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground disabled:cursor-wait md:size-5 pointer-coarse:size-12 [&_svg]:size-3.5',
         className
       )}
       data-autofill-run=""

@@ -115,7 +115,7 @@ export function layoutPatch(
 }
 
 const menuItemClassName =
-  'flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent disabled:opacity-40 md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm [&_svg]:size-4 [&_svg]:shrink-0 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4';
+  'flex min-h-12 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent disabled:opacity-40 md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm [&_svg]:size-4 [&_svg]:shrink-0 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4';
 
 function LayoutGrid({
   active,
@@ -168,12 +168,12 @@ const primaryToolbarFocusRingClassName = cn(
 );
 
 const tabButtonClassName = cn(
-  'inline-flex h-10 min-h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors hover:bg-accent active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:gap-1 md:px-2 md:text-xs pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:gap-1.5 pointer-coarse:px-3 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
+  'inline-flex h-12 min-h-12 shrink-0 touch-manipulation items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors hover:bg-accent active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:gap-1 md:px-2 md:text-xs pointer-coarse:h-12 pointer-coarse:min-h-12 pointer-coarse:gap-1.5 pointer-coarse:px-3 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
   toolbarFocusRingClassName
 );
 
 const iconButtonClassName = cn(
-  'inline-flex h-10 min-h-10 min-w-10 shrink-0 touch-manipulation items-center justify-center gap-1 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:min-w-0 md:rounded md:px-1.5 md:text-xs pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:rounded-md pointer-coarse:px-2 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
+  'inline-flex h-12 min-h-12 min-w-12 shrink-0 touch-manipulation items-center justify-center gap-1 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:min-w-0 md:rounded md:px-1.5 md:text-xs pointer-coarse:h-12 pointer-coarse:min-h-12 pointer-coarse:min-w-12 pointer-coarse:rounded-md pointer-coarse:px-2 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
   toolbarFocusRingClassName
 );
 
@@ -260,7 +260,7 @@ function ViewMenuPopover({
       >
         <input
           aria-label="View name"
-          className="h-10 w-full rounded-md border border-input bg-background px-2.5 py-1 text-base outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring md:h-auto md:rounded md:px-2 md:text-sm pointer-coarse:h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-base"
+          className="h-12 w-full rounded-md border border-input bg-background px-2.5 py-1 text-base outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring md:h-auto md:rounded md:px-2 md:text-sm pointer-coarse:h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-base"
           maxLength={MAX_NAME_LENGTH}
           onBlur={commitName}
           onChange={(event) => setNameDraft(event.target.value)}
@@ -299,7 +299,7 @@ function ViewMenuPopover({
             <div className="flex flex-col gap-0.5">
               {view.layout !== 'board' && (
                 <button
-                  className="flex min-h-10 items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
+                  className="flex min-h-12 items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
                   onClick={() => edit.setView(view.id, { groupBy: null })}
                   type="button"
                 >
@@ -319,7 +319,7 @@ function ViewMenuPopover({
 
                 return (
                   <button
-                    className="flex min-h-10 items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
+                    className="flex min-h-12 items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
                     key={property.id}
                     onClick={() => {
                       if (!active) {
@@ -348,7 +348,7 @@ function ViewMenuPopover({
               <div className="flex flex-col gap-0.5">
                 {dateCandidates.map((property) => (
                   <button
-                    className="flex min-h-10 items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
+                    className="flex min-h-12 items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
                     key={property.id}
                     onClick={() =>
                       edit.setView(view.id, {
@@ -586,7 +586,7 @@ export function DatabaseViewTabs({
               <button
                 aria-label="Add view"
                 className={cn(
-                  'inline-flex size-10 min-h-10 min-w-10 shrink-0 touch-manipulation items-center justify-center rounded-full hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
+                  'inline-flex size-12 min-h-12 min-w-12 shrink-0 touch-manipulation items-center justify-center rounded-full hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-12 pointer-coarse:min-h-12 pointer-coarse:min-w-12 [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
                   toolbarFocusRingClassName
                 )}
                 disabled={!canAdd}
@@ -753,7 +753,6 @@ export function DatabaseQueryToolbar({
             <PopoverTrigger asChild>
               <button
                 aria-label="Filter"
-                aria-pressed={filterPickerOpen || filterBarOpen}
                 className={cn(
                   iconButtonClassName,
                   (filterPickerOpen || filterBarOpen) &&
@@ -782,7 +781,7 @@ export function DatabaseQueryToolbar({
         ) : (
           <button
             aria-label="Filter"
-            aria-pressed={filterBarOpen || filterCount > 0}
+            aria-expanded={filterBarOpen}
             className={cn(
               iconButtonClassName,
               'bg-accent text-accent-foreground'
@@ -808,7 +807,6 @@ export function DatabaseQueryToolbar({
               <PopoverTrigger asChild>
                 <button
                   aria-label="Group"
-                  aria-pressed={activeGroup !== undefined}
                   className={cn(
                     iconButtonClassName,
                     activeGroup &&
@@ -833,7 +831,7 @@ export function DatabaseQueryToolbar({
                 </p>
                 {view.layout !== 'board' && (
                   <button
-                    className="flex min-h-10 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:text-xs pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-sm"
+                    className="flex min-h-12 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-sm"
                     onClick={() => {
                       onGroupByChange(null);
                       setMenu('group', false);
@@ -848,7 +846,7 @@ export function DatabaseQueryToolbar({
                 )}
                 {groupCandidates.map((property) => (
                   <button
-                    className="flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:text-xs pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-sm"
+                    className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-sm"
                     key={property.id}
                     onClick={() => {
                       onGroupByChange(property.id);
@@ -873,7 +871,6 @@ export function DatabaseQueryToolbar({
           <PopoverTrigger asChild>
             <button
               aria-label="Sort"
-              aria-pressed={sortCount > 0}
               className={cn(
                 iconButtonClassName,
                 sortCount > 0 && 'bg-accent text-accent-foreground'
@@ -907,7 +904,6 @@ export function DatabaseQueryToolbar({
             <PopoverTrigger asChild>
               <button
                 aria-label="Properties visibility"
-                aria-pressed={hiddenCount > 0}
                 className={cn(
                   iconButtonClassName,
                   hiddenCount > 0 && 'bg-accent text-accent-foreground'
@@ -936,7 +932,7 @@ export function DatabaseQueryToolbar({
                 <span>Properties</span>
                 {hiddenCount > 0 && (
                   <button
-                    className="text-foreground hover:underline"
+                    className="min-h-12 px-1 text-foreground hover:underline md:min-h-0 pointer-coarse:min-h-12"
                     onClick={() => onPatchConfig({ hiddenProperties: [] })}
                     type="button"
                   >
@@ -951,7 +947,7 @@ export function DatabaseQueryToolbar({
                   return (
                     <button
                       aria-pressed={!hidden}
-                      className="flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
+                      className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
                       key={property.id}
                       onClick={() => {
                         const next = hidden
@@ -986,11 +982,11 @@ export function DatabaseQueryToolbar({
         )}
 
         {showSearchInput ? (
-          <div className="flex h-10 min-h-10 shrink-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/50 focus-within:ring-inset md:h-7 md:min-h-0 md:gap-1 md:rounded md:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:gap-1.5 pointer-coarse:rounded-md pointer-coarse:px-2">
+          <div className="flex h-12 min-h-12 shrink-0 items-center gap-1.5 rounded-md border border-input bg-background pl-2 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/50 focus-within:ring-inset md:h-7 md:min-h-0 md:gap-1 md:rounded md:px-1.5 pointer-coarse:h-12 pointer-coarse:min-h-12 pointer-coarse:gap-1.5 pointer-coarse:rounded-md pointer-coarse:pr-0 pointer-coarse:pl-2">
             <SearchIcon className="size-4 shrink-0 text-muted-foreground md:size-3.5 pointer-coarse:size-4" />
             <input
               aria-label="Search database"
-              className="w-36 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-xs pointer-coarse:text-base"
+              className="h-12 w-36 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:h-auto md:text-xs pointer-coarse:h-12 pointer-coarse:text-base"
               onChange={(event) => onSearchChange(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
@@ -1009,7 +1005,7 @@ export function DatabaseQueryToolbar({
             <button
               aria-label="Clear search"
               className={cn(
-                'extend-touch-target inline-flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground md:size-auto md:p-0.5 pointer-coarse:size-8',
+                'inline-flex size-12 shrink-0 touch-manipulation items-center justify-center rounded text-muted-foreground hover:text-foreground md:size-auto md:p-0.5 pointer-coarse:size-12',
                 toolbarFocusRingClassName
               )}
               onClick={() => {
@@ -1039,10 +1035,10 @@ export function DatabaseQueryToolbar({
         )}
 
         {onAddRow && (
-          <div className="ml-1 inline-flex h-10 min-h-10 shrink-0 items-stretch overflow-hidden rounded-md bg-primary text-primary-foreground md:h-7 md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10">
+          <div className="ml-1 inline-flex h-12 min-h-12 shrink-0 items-stretch overflow-hidden rounded-md bg-primary text-primary-foreground md:h-7 md:min-h-0 pointer-coarse:h-12 pointer-coarse:min-h-12">
             <button
               className={cn(
-                'inline-flex min-h-10 touch-manipulation items-center px-3 text-sm font-medium transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:px-2.5 md:text-xs pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-sm',
+                'inline-flex min-h-12 touch-manipulation items-center px-3 text-sm font-medium transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:px-2.5 md:text-xs pointer-coarse:min-h-12 pointer-coarse:px-3 pointer-coarse:text-sm',
                 hasTemplatesMenu ? 'rounded-l-md' : 'rounded-md',
                 primaryToolbarFocusRingClassName
               )}
@@ -1061,7 +1057,7 @@ export function DatabaseQueryToolbar({
                   <button
                     aria-label="New from template"
                     className={cn(
-                      'inline-flex min-h-10 w-10 min-w-10 touch-manipulation items-center justify-center rounded-r-md border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-10 pointer-coarse:w-10 pointer-coarse:min-w-10',
+                      'inline-flex min-h-12 w-12 min-w-12 touch-manipulation items-center justify-center rounded-r-md border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:w-12 pointer-coarse:min-w-12',
                       primaryToolbarFocusRingClassName
                     )}
                     type="button"

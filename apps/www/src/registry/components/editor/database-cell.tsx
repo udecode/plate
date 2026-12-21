@@ -136,6 +136,43 @@ export function OptionTag({
   );
 }
 
+/** Checkbox whose own box is the touch target, because mobile accessibility trees ignore pseudo-element overlays. */
+export function CellCheckbox({
+  checked,
+  onCheckedChange,
+  onClick,
+  ...props
+}: Omit<ComponentProps<'button'>, 'children' | 'className'> & {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <button
+      {...props}
+      aria-checked={checked}
+      className="group/checkbox flex min-h-12 w-full touch-manipulation items-center outline-none disabled:cursor-not-allowed disabled:opacity-50 md:inline-flex md:min-h-0 md:w-auto pointer-coarse:flex pointer-coarse:min-h-12 pointer-coarse:w-full"
+      onClick={(event) => {
+        onClick?.(event);
+        onCheckedChange(!checked);
+      }}
+      role="checkbox"
+      type="button"
+    >
+      <span
+        aria-hidden="true"
+        className="cn-checkbox shrink-0 group-focus-visible/checkbox:border-ring group-focus-visible/checkbox:ring-3 group-focus-visible/checkbox:ring-ring/50"
+        data-checked={checked || undefined}
+      >
+        {checked && (
+          <span className="cn-checkbox-indicator grid place-content-center text-current transition-none">
+            <CheckIcon className="size-3.5" />
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
 const TIMESTAMP_FORMAT = new Intl.DateTimeFormat('en-US', {
   day: 'numeric',
   hour: 'numeric',

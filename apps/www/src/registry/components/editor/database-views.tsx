@@ -304,7 +304,7 @@ export type LayoutProps = {
 };
 
 export const ROW_MENU_ITEM_CLASS =
-  'flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded pointer-coarse:min-h-10 pointer-coarse:rounded-md [&_svg]:size-4';
+  'flex min-h-12 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded pointer-coarse:min-h-12 pointer-coarse:rounded-md [&_svg]:size-4';
 
 /** Dot color from the first status (or select) value on a row. */
 export function rowAccent(
@@ -515,11 +515,11 @@ export function GroupHeader({
   onAdd?: () => void;
 }) {
   return (
-    <div className="group/group flex min-w-0 items-center gap-1.5 py-1">
+    <div className="group/group flex min-w-0 items-center gap-1.5 md:py-1 pointer-coarse:py-0">
       <button
         aria-expanded={!collapsed}
         aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${group.label}`}
-        className="inline-flex size-10 min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground md:size-5 md:min-h-0 md:min-w-0 md:rounded pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:rounded-md"
+        className="inline-flex size-12 min-h-12 min-w-12 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground md:size-5 md:min-h-0 md:min-w-0 md:rounded pointer-coarse:size-12 pointer-coarse:min-h-12 pointer-coarse:min-w-12 pointer-coarse:rounded-md"
         onClick={onToggle}
         type="button"
       >
@@ -537,7 +537,7 @@ export function GroupHeader({
       {onAdd && (
         <button
           aria-label={`New page in ${group.label}`}
-          className="inline-flex size-10 min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/group:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 md:size-5 md:min-h-0 md:min-w-0 md:rounded pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:rounded-md pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100"
+          className="inline-flex size-12 min-h-12 min-w-12 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/group:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 md:size-5 md:min-h-0 md:min-w-0 md:rounded pointer-coarse:size-12 pointer-coarse:min-h-12 pointer-coarse:min-w-12 pointer-coarse:rounded-md pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100"
           onClick={onAdd}
           type="button"
         >
@@ -549,18 +549,21 @@ export function GroupHeader({
 }
 
 export function NewRowButton({
+  'aria-label': ariaLabel,
   className,
   label = 'New',
   onClick,
 }: {
   onClick: () => void;
+  'aria-label'?: string;
   className?: string;
   label?: string;
 }) {
   return (
     <button
+      aria-label={ariaLabel}
       className={cn(
-        'flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground md:min-h-0 pointer-coarse:min-h-10',
+        'flex min-h-12 w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground md:min-h-0 pointer-coarse:min-h-12',
         className
       )}
       onClick={onClick}
@@ -587,7 +590,7 @@ export function EmptyRows({
         <>
           <span>No matching rows.</span>
           <button
-            className="inline-flex min-h-10 items-center rounded-md border border-border bg-background px-3 text-sm text-foreground hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-0.5 md:text-xs pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-3 pointer-coarse:text-sm"
+            className="inline-flex min-h-12 items-center rounded-md border border-border bg-background px-3 text-sm text-foreground hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-0.5 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-3 pointer-coarse:text-sm"
             onClick={onClearQuery}
             type="button"
           >
@@ -622,7 +625,7 @@ export function ViewSelect({
     >
       <SelectTrigger
         aria-label={label}
-        className="h-10 min-h-10 max-w-48 min-w-0 gap-1 text-sm data-[size=sm]:h-10 md:h-7 md:min-h-0 md:text-xs md:data-[size=sm]:h-7 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:text-sm pointer-coarse:data-[size=sm]:h-10"
+        className="h-12 min-h-12 max-w-48 min-w-0 gap-1 text-sm data-[size=sm]:h-12 md:h-7 md:min-h-0 md:text-xs md:data-[size=sm]:h-7 pointer-coarse:h-12 pointer-coarse:min-h-12 pointer-coarse:text-sm pointer-coarse:data-[size=sm]:h-12"
         size="sm"
       >
         <span className="shrink-0 text-muted-foreground">{label}</span>
@@ -633,7 +636,7 @@ export function ViewSelect({
       <SelectContent className={NO_MOTION}>
         {options.map((option) => (
           <SelectItem
-            className="min-h-10 text-sm md:min-h-0 md:text-xs pointer-coarse:min-h-10 pointer-coarse:text-sm"
+            className="min-h-12 text-sm md:min-h-0 md:text-xs pointer-coarse:min-h-12 pointer-coarse:text-sm"
             key={option.value}
             value={option.value}
           >
