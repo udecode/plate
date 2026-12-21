@@ -49,6 +49,9 @@ interface Rules {
   normalize?: { removeEmpty?: Removal };
 }
 
+const samePoint = (a: Point, b: Point) =>
+  a.offset === b.offset && pathEquals(a.path, b.path);
+
 function rules(entry?: CompiledPluginEntry): Rules | undefined {
   return entry?.options.rules ?? entry?.handle.spec.rules;
 }
@@ -192,8 +195,7 @@ const insertBreak: Command = ({ editor, tx, next, input }) => {
   const parentPath = path.slice(0, -1);
   const parent = element(tx, parentPath, root);
   const parentDef = parent && tx.schema.nodes.get(parent.type);
-  const collapsed =
-    pathEquals(anchor.path, focus.path) && anchor.offset === focus.offset;
+  const collapsed = samePoint(anchor, focus);
   const index = path.at(-1) ?? 0;
   if (collapsed && policy?.empty === 'reset' && isEmpty(tx, block)) {
     return tx.blocks.reset({ at: path, root });
@@ -262,12 +264,7 @@ function adjacent(
 
 const deleteAtEdge: Command = ({ editor, tx, input, next }) => {
   const sel = tx.selection();
-  if (
-    sel?.kind !== 'text' ||
-    input?.at ||
-    !pathEquals(sel.anchor.path, sel.focus.path) ||
-    sel.anchor.offset !== sel.focus.offset
-  ) {
+  if (sel?.kind !== 'text' || input?.at || !samePoint(sel.anchor, sel.focus)) {
     return next();
   }
   const { anchor, root } = sel;
@@ -280,23 +277,18 @@ const deleteAtEdge: Command = ({ editor, tx, input, next }) => {
   const edge = forward
     ? tx.points.end(path, root)
     : tx.points.start(path, root);
-  if (
-    !edge ||
-    !pathEquals(anchor.path, edge.path) ||
-    anchor.offset !== edge.offset
-  ) {
+  if (!edge || !samePoint(anchor, edge)) {
     return next();
   }
   if (root && ownerSlot(editor, root)?.locked) return false;
   if (tx.schema.isVoid(block.type)) return next();
   let other = adjacent(tx, path, root, forward);
   if (!other) return next();
-  const runtime = getEditorPluginRuntime(editor);
   const candidate = other.node;
   const selectable = () =>
     tx.schema.getElementBehavior(candidate.type).selectable;
   const canSelect =
-    runtime?.runWithReadMiddleware(
+    getEditorPluginRuntime(editor)?.runWithReadMiddleware(
       'nodes.isSelectable',
       { element: other.node },
       selectable,
@@ -322,7 +314,7 @@ const deleteAtEdge: Command = ({ editor, tx, input, next }) => {
     isEmpty(tx, block) &&
     element(tx, parent, root)?.type === 'blockquote'
   ) {
-    tx.removeNodes(parent, index, 1, root);
+    tx.removeNodes(parent, path.at(-1) ?? 0, 1, root);
     select(tx, other.path, root, true);
     return true;
   }
@@ -343,15 +335,9 @@ const deleteAtEdge: Command = ({ editor, tx, input, next }) => {
   if (
     !keep &&
     (block.type === 'heading' ||
-      other.node.type === 'paragraph' ||
-      decision(editor, other.node, other.path, 'merge', root) === true)
-  ) {
-    return next();
-  }
-  if (
-    !keep &&
-    element(tx, parent, root)?.type === 'blockquote' &&
-    !isEmpty(tx, block)
+      (decision(editor, other.node, other.path, 'merge', root) ??
+        (other.node.type === 'paragraph' || other.node.type === 'heading')) ||
+      (element(tx, parent, root)?.type === 'blockquote' && !isEmpty(tx, block)))
   ) {
     return next();
   }

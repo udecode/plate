@@ -59,7 +59,8 @@ export function isDecorationChrome(el: Element): boolean {
   return (
     hasAttr(el, ATTR_DECORATION_WIDGET) ||
     hasAttr(el, ATTR_DECORATION_REPLACE) ||
-    hasAttr(el, ATTR_FOREIGN)
+    hasAttr(el, ATTR_FOREIGN) ||
+    hasAttr(el, 'data-editor-spacer')
   );
 }
 

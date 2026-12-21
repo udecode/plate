@@ -886,6 +886,7 @@ const BaseHeading =
     }),
     key: 'heading',
     node: { type: 'heading' },
+    rules: { merge: { removeEmpty: true } },
     read: ({ editor }) => ({
       canSetLevel: (level: number) =>
         editor.can((tx) => tx.plugin({ key: 'heading' }).setLevel(level)),

@@ -1018,7 +1018,7 @@ export function attachInputController(
     command(
       'delete',
       {
-        at: sel,
+        at: isCollapsedSelection(sel) ? undefined : sel,
         direction: type.endsWith('Forward') ? 'forward' : 'backward',
         unit: type.includes('Word')
           ? 'word'
@@ -1042,22 +1042,7 @@ export function attachInputController(
     if (!isTextNode(leaf)) return;
     if (forward ? p.offset === leaf.text.length : !p.offset) {
       const removeInline = (target: Path) => {
-        editor.tx(
-          (tx) =>
-            tx.setSelection(
-              range(
-                removeInlineAndMergeSiblings(
-                  { root },
-                  tx,
-                  target.slice(0, -1),
-                  target.at(-1) ?? 0,
-                  p,
-                  true
-                )
-              )
-            ),
-          { origin }
-        );
+        editor.tx((tx) => removeInlineAt(tx, target, p), { origin });
         sync();
       };
       const ownerPath = p.path.slice(0, -1);
@@ -1200,8 +1185,13 @@ export function attachInputController(
         }
         editor.tx(
           (tx) => {
-            tx.joinNodes(rightPath, root);
-            tx.setSelection(range(left));
+            if (!forward && tx.text?.deleteBackward) {
+              tx.setSelection(sel);
+              tx.text.deleteBackward({ root });
+            } else {
+              tx.joinNodes(rightPath, root);
+              tx.setSelection(range(left));
+            }
           },
           { origin }
         );
@@ -1376,8 +1366,7 @@ export function attachInputController(
       getActiveElement(doc) === editable &&
       !EDITOR_INTERNALS.get(editor)?.getStoredMarks?.() &&
       !inputFeatures(editor).requireModelInput?.(editor) &&
-      ((root && !current) ||
-        (current?.kind === 'text' && !voidAt(current.focus)))
+      (!current || (current.kind === 'text' && !voidAt(current.focus)))
     ) {
       importSelection();
     }
@@ -1461,7 +1450,7 @@ export function attachInputController(
           if (
             !isLocked(from) &&
             !isLocked(to) &&
-            !(pathEquals(from.path, to.path) && from.offset === to.offset) &&
+            comparePoints(from, to) &&
             !(
               from.path.length !== to.path.length &&
               type.startsWith('deleteContent')
@@ -1496,14 +1485,10 @@ export function attachInputController(
       // native-override: keep text insertion and block splitting in the same editor transaction
       event.preventDefault();
       if (type === 'insertParagraph' || type === 'insertLineBreak') {
-        if (
-          type === 'insertParagraph' &&
-          applyRules(sel.focus, 'break', '\n')
-        ) {
-          return;
-        }
+        const para = type === 'insertParagraph';
+        if (para && applyRules(sel.focus, 'break', '\n')) return;
         command(
-          type === 'insertParagraph' ? 'insertBreak' : 'insertSoftBreak',
+          para ? 'insertBreak' : 'insertSoftBreak',
           {},
           `input:${type}`,
           () => edit(sel, '\n', `input:${type}`)
@@ -1539,6 +1524,20 @@ export function attachInputController(
       }
     }
   };
+  const activeSel = () => selection() ?? readSelection();
+  const removeInlineAt = (tx: Transaction, target: Path, fallback: Point) =>
+    tx.setSelection(
+      range(
+        removeInlineAndMergeSiblings(
+          { root },
+          tx,
+          target.slice(0, -1),
+          target.at(-1) ?? 0,
+          fallback,
+          true
+        )
+      )
+    );
   const inputContext = {
     editor,
     editable,
@@ -1558,8 +1557,8 @@ export function attachInputController(
     isForeign,
     isSetRoot,
     withRoot: (point: Point) => (root ? { ...point, root } : point),
-    getActiveSelection: () => selection() ?? readSelection(),
-    getSelectionHintIdx: () => inputContext.getActiveSelection()?.focus.path[0],
+    getActiveSelection: activeSel,
+    getSelectionHintIdx: () => activeSel()?.focus.path[0],
     isReadOnly: () => readOnly,
     isSchemaInline: (type: string) => editor.kit.schema.isInline(type),
     readNode,
@@ -1583,6 +1582,9 @@ export function attachInputController(
   });
   const keydown = (raw: Event) => {
     const event = raw as KeyboardEvent;
+    const { key } = event;
+    const lower = key?.toLowerCase();
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
     const foreign = isForeign(event.target);
     if (!foreign) {
       if (!lease.active && !event.defaultPrevented) claimCaret();
@@ -1597,10 +1599,10 @@ export function attachInputController(
       ) {
         return;
       }
-      if (/^(Arrow|Home|End)/.test(event.key)) claims?.openKeyGesture();
-      if (android && event.key === 'Control') ctrl = true;
+      if (/^(Arrow|Home|End)/.test(key)) claims?.openKeyGesture();
+      if (android && key === 'Control') ctrl = true;
       unidentified =
-        android && (event.ctrlKey || ctrl) && event.key === 'Unidentified';
+        android && (event.ctrlKey || ctrl) && key === 'Unidentified';
     }
     const redo = historyKey(event);
     if (
@@ -1620,18 +1622,16 @@ export function attachInputController(
       !event.metaKey &&
       !event.altKey &&
       !android &&
-      ['a', 'e'].includes(event.key?.toLowerCase()) &&
+      (lower === 'a' || lower === 'e') &&
       usesAppleDOMHotkeys(doc);
     if (
       !lineKey &&
       (event.ctrlKey || event.metaKey) &&
       !event.altKey &&
-      event.key?.toLowerCase() === 'a'
+      lower === 'a'
     ) {
       const blocks = editor.read.children(root);
-      const idx = isSetRoot()
-        ? inputContext.getActiveSelection()?.focus.path[0]
-        : undefined;
+      const idx = isSetRoot() ? activeSel()?.focus.path[0] : undefined;
       const last = idx === undefined ? blocks.at(-1) : blocks[idx];
       if (!last) return;
       // native-override: select only the active root, including unmounted blocks.
@@ -1659,23 +1659,20 @@ export function attachInputController(
     const sel =
       event.isTrusted &&
       current?.kind === 'text' &&
-      (event.key === 'ArrowRight' || event.key === 'ArrowLeft') &&
+      (key === 'ArrowRight' || key === 'ArrowLeft') &&
       !projectedSelection()
         ? (readSelection() ?? selection())
-        : inputContext.getActiveSelection();
-    const back = event.key === 'Backspace';
-    if (
-      (back || event.key === 'Delete') &&
-      sel &&
-      (isLocked(sel.focus) || isLocked(sel.anchor))
-    ) {
+        : activeSel();
+    const back = key === 'Backspace';
+    const del = back || key === 'Delete';
+    if (del && sel && (isLocked(sel.focus) || isLocked(sel.anchor))) {
       // native-override: a line command must not extend a protected caret.
       event.preventDefault();
       return;
     }
     if (
       !readOnly &&
-      (back || event.key === 'Delete') &&
+      del &&
       (current?.kind === 'node' ||
         (sel && isCollapsedSelection(sel) && voidAt(sel.focus)))
     ) {
@@ -1705,15 +1702,7 @@ export function attachInputController(
           if (!sel) return;
           const path = sel.focus.path.slice(0, -1);
           if (path.length > 1) {
-            const pt = removeInlineAndMergeSiblings(
-              { root },
-              tx,
-              path.slice(0, -1),
-              path.at(-1) ?? 0,
-              sel.focus,
-              true
-            );
-            tx.setSelection(range(pt));
+            removeInlineAt(tx, path, sel.focus);
           } else {
             const pt = adjacent(sel.focus, !back) ?? adjacent(sel.focus, back);
             tx.removeNodes([], path[0], 1, root);
@@ -1738,10 +1727,8 @@ export function attachInputController(
     if (!sel) return;
     if (
       !readOnly &&
-      event.key === 'Enter' &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
+      key === 'Enter' &&
+      plain &&
       sel.focus.path.length === 2 &&
       voidAt(sel.focus)
     ) {
@@ -1773,7 +1760,7 @@ export function attachInputController(
       event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
-      event.key === 'o'
+      key === 'o'
     ) {
       // native-override: open a line without advancing the original caret.
       event.preventDefault();
@@ -1790,7 +1777,7 @@ export function attachInputController(
       return;
     }
     if (
-      /^(Arrow|Home|End)/.test(event.key) &&
+      /^(Arrow|Home|End)/.test(key) &&
       !isSetRoot() &&
       (event.shiftKey || isCollapsedSelection(sel))
     ) {
@@ -1816,37 +1803,31 @@ export function attachInputController(
         return;
       }
     }
-    if (
-      event.metaKey &&
-      !readOnly &&
-      (event.key === 'Delete' || event.key === 'Backspace')
-    ) {
+    if (event.metaKey && !readOnly && del) {
       // native-override: some WebKit and Chromium builds omit beforeinput on Command+Delete.
       event.preventDefault();
-      const dom = inputContext.getDomSel();
+      const dom = getDomSel();
       if (dom && isCollapsedSelection(sel)) {
         modifyDOMSelection(
           dom,
           'extend',
-          event.key === 'Delete' ? 'forward' : 'backward',
+          back ? 'backward' : 'forward',
           'lineboundary'
         );
       }
       remove(
         readSelection() ?? sel,
-        event.key === 'Delete'
-          ? 'deleteSoftLineForward'
-          : 'deleteSoftLineBackward'
+        back ? 'deleteSoftLineBackward' : 'deleteSoftLineForward'
       );
       return;
     }
-    if (lineKey || event.key === 'Home' || event.key === 'End') {
+    if (lineKey || key === 'Home' || key === 'End') {
       // native-override: keep logical line boundaries independent of soft wrapping.
       event.preventDefault();
-      const end = event.key === 'End' || event.key.toLowerCase() === 'e';
+      const end = key === 'End' || lower === 'e';
       const edge = lineEdge(
         editor,
-        inputContext.getDomSel(),
+        getDomSel(),
         sel.focus,
         slotView.getBlockElement(sel.focus.path[0]),
         event.shiftKey,
@@ -1863,28 +1844,21 @@ export function attachInputController(
       sync(undefined, true);
     } else if (
       !event.isTrusted &&
-      !event.altKey &&
-      !event.metaKey &&
-      !event.ctrlKey &&
+      plain &&
       !readOnly &&
       !voidAt(sel.focus) &&
-      ['Enter', 'Delete', 'Backspace'].includes(event.key)
+      (key === 'Enter' || del)
     ) {
       // native-override: synthetic keys have no browser beforeinput event
       event.preventDefault();
-      if (event.key === 'Enter') {
+      if (key === 'Enter') {
         edit(
           sel,
           '\n',
           event.shiftKey ? 'input:insertLineBreak' : 'input:insertParagraph'
         );
       } else {
-        remove(
-          sel,
-          event.key === 'Delete'
-            ? 'deleteContentForward'
-            : 'deleteContentBackward'
-        );
+        remove(sel, back ? 'deleteContentBackward' : 'deleteContentForward');
       }
     }
   };
@@ -1924,7 +1898,7 @@ export function attachInputController(
   const copy = (event: Event) => {
     const data = (event as ClipboardEvent).clipboardData;
     const current = editor.read.selection();
-    const sel = inputContext.getActiveSelection();
+    const sel = activeSel();
     const nodeSel = current?.kind === 'node' && current.paths.length > 0;
     if (
       !data ||
