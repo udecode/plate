@@ -65,21 +65,21 @@
     "typecheck": "node ../../tooling/scripts/typecheck.mjs @platejs/test"
   },
   "dependencies": {
-    "is-hotkey": "^0.2.0"
+    "is-hotkey": "^0.2.1"
   },
   "devDependencies": {
     "@playwright/test": "1.61.0",
     "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "16.3.0",
+    "@testing-library/react": "16.3.3",
     "@types/node": "24.12.0",
-    "@types/react": "19.2.7",
-    "@vitest/browser-playwright": "^4.1.0",
+    "@types/react": "19.2.15",
+    "@vitest/browser-playwright": "^4.1.12",
     "platejs": "workspace:^",
     "playwright": "^1.58.2",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "vite": "^7.1.12",
-    "vitest": "^4.1.0"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.52.0",

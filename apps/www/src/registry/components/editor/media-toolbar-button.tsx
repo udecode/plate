@@ -132,6 +132,7 @@ function MediaToolbarButtonView({
     multiple: true,
     readFilesContent: false,
     onFilesSelected: ({ plainFiles: updatedFiles }) => {
+      if (!updatedFiles) return;
       const upload = editor.plugin(UploadPlugin);
       if (!upload.installed) return;
 

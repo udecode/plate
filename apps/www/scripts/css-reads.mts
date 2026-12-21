@@ -153,7 +153,10 @@ async function compileCandidates(theme: string, candidates: readonly string[]) {
       css
         ? cssDeclarations(css)
             .filter(({ scope }) =>
-              scope.some((selector) => selector.startsWith('.'))
+              scope.some(
+                (selector) =>
+                  !selector.startsWith('@') && selector.includes('.')
+              )
             )
             .map(({ value }) => value)
         : [],

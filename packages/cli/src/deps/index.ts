@@ -15,15 +15,10 @@ import { spinner as createSpinner } from './utils/spinner';
 const execFilePromise = promisify(execFile);
 const VERSION_PREFIX_REGEX = /^\D*/;
 
-// oxlint-disable-next-line react-doctor/zod-v4-no-deprecated-schema-apis -- This published package targets Zod 3.25, whose passthrough API is the supported contract.
-const PackageJsonSchema = z
-  .object({
-    // oxlint-disable-next-line react-doctor/zod-v4-no-deprecated-schema-apis -- This published package targets Zod 3.25, where record accepts one schema.
-    dependencies: z.record(z.string()).optional(),
-    // oxlint-disable-next-line react-doctor/zod-v4-no-deprecated-schema-apis -- This published package targets Zod 3.25, where record accepts one schema.
-    devDependencies: z.record(z.string()).optional(),
-  })
-  .passthrough();
+const PackageJsonSchema = z.looseObject({
+  dependencies: z.record(z.string(), z.string()).optional(),
+  devDependencies: z.record(z.string(), z.string()).optional(),
+});
 const NpmVersionsSchema = z.union([z.string(), z.array(z.string())]);
 
 const DepSyncOptionsSchema = z.object({

@@ -369,7 +369,9 @@ function useBoardPictureUpload() {
     accept: ['image/*'],
     multiple: true,
     readFilesContent: false,
-    onFilesSelected: ({ plainFiles }) => upload(plainFiles),
+    onFilesSelected: ({ plainFiles }) => {
+      if (plainFiles) upload(plainFiles);
+    },
   });
   const reason = writable
     ? 'Image (add UploadPlugin to upload images)'

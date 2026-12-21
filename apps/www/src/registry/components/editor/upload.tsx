@@ -225,7 +225,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
       input.multiple = api.fitsAfter(nodeKey);
     },
     onFilesSelected: ({ plainFiles }) => {
-      if (disabled || !canPick) return;
+      if (disabled || !canPick || !plainFiles) return;
 
       update.submit(plainFiles, { slot: nodeKey });
     },
