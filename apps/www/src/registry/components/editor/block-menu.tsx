@@ -117,6 +117,7 @@ import {
   getLeafFormatShortcutKeys,
   getRefusedLeafFormats,
   isWrappedInBlockquote,
+  type LeafFormat,
   LIST_LEAF_FORMATS,
   readBlocks,
   setLeafFormat,
@@ -338,11 +339,23 @@ function TurnIntoSubContent({
 }) {
   const editor = useEditor();
   const formatShortcut = useFormatShortcut();
-  const refused = useEditorSelector((current) =>
-    getRefusedLeafFormats(
-      current,
-      state.leafItems.map((item) => item.value)
-    )
+  const refused = useEditorSelector(
+    (current) =>
+      getRefusedLeafFormats(
+        current,
+        state.leafItems.map((item) => item.value)
+      ),
+    {
+      dependsOn: [
+        'selection',
+        'structure',
+        'properties',
+        'readOnly',
+        'authored',
+      ],
+      equalityFn: (a, b) =>
+        a.length === b.length && a.every((value, index) => value === b[index]),
+    }
   );
   const quoteRefused = useEditorSelector(
     (current) =>
@@ -421,6 +434,132 @@ function TurnIntoSubContent({
   );
 }
 
+const LEAF_FORMAT_SEARCH_TERMS: Record<LeafFormat, readonly string[]> = {
+  bulleted: ['Bullet', 'Bulleted list', 'ul'],
+  decimal: ['Numbered list', 'Ordered list', 'ol'],
+  disc: ['Bullet', 'Bulleted list', 'ul'],
+  'heading-1': ['Heading 1', 'h1'],
+  'heading-2': ['Heading 2', 'h2'],
+  'heading-3': ['Heading 3', 'h3'],
+  'heading-4': ['Heading 4', 'h4'],
+  'heading-5': ['Heading 5', 'h5'],
+  'heading-6': ['Heading 6', 'h6'],
+  numbered: ['Numbered list', 'Ordered list', 'ol'],
+  task: ['To-do list', 'Todo', 'Checklist', 'Task'],
+  text: ['Text', 'Paragraph', 'p'],
+  todo: ['To-do list', 'Todo', 'Checklist', 'Task'],
+};
+
+function TurnIntoSearchItems({
+  parts: { Item, Shortcut },
+  state,
+}: {
+  parts: MenuParts;
+  state: BlockMenuState;
+}) {
+  const editor = useEditor();
+  const formatShortcut = useFormatShortcut();
+  const refused = useEditorSelector(
+    (current) =>
+      getRefusedLeafFormats(
+        current,
+        state.leafItems.map((item) => item.value)
+      ),
+    {
+      dependsOn: [
+        'selection',
+        'structure',
+        'properties',
+        'readOnly',
+        'authored',
+      ],
+      equalityFn: (a, b) =>
+        a.length === b.length && a.every((value, index) => value === b[index]),
+    }
+  );
+  const quoteRefused = useEditorSelector(
+    (current) =>
+      state.quoteInstalled &&
+      !current.can((tx) => tx.plugin(BaseBlockquotePlugin).toggle()),
+    {
+      dependsOn: [
+        'selection',
+        'structure',
+        'properties',
+        'readOnly',
+        'authored',
+      ],
+    }
+  );
+  const quote = editor.plugin(BaseBlockquotePlugin);
+  const quoteShortcut = formatShortcut(
+    quote.installed ? quote.shortcuts.toggle?.keys : undefined
+  );
+
+  return (
+    <>
+      {state.leafItems.map((item) => {
+        const shortcut = formatShortcut(
+          getLeafFormatShortcutKeys(editor, item.value)
+        );
+        const aliases = LEAF_FORMAT_SEARCH_TERMS[item.value] ?? [];
+
+        return (
+          <MenuMatch
+            key={item.value}
+            terms={['Turn into', item.label, ...aliases]}
+          >
+            <Item
+              aria-keyshortcuts={shortcut?.ariaKeyShortcuts}
+              disabled={!state.editable || refused.includes(item.value)}
+              onSelect={item.onSelect}
+            >
+              <RefreshCwIcon />
+              <span>Turn into: {item.label}</span>
+              {shortcut && (
+                <Shortcut aria-hidden="true">{shortcut.label}</Shortcut>
+              )}
+            </Item>
+          </MenuMatch>
+        );
+      })}
+
+      {state.quoteInstalled && (
+        <MenuMatch terms={['Turn into', 'Blockquote', 'Quote']}>
+          <Item
+            aria-keyshortcuts={quoteShortcut?.ariaKeyShortcuts}
+            disabled={!state.editable || quoteRefused}
+            onSelect={() => {
+              if (
+                !quote.installed ||
+                !readBlocks(editor).length ||
+                editor.read.view.isReadOnly()
+              ) {
+                return;
+              }
+
+              toggleBlockquote(editor);
+            }}
+          >
+            <RefreshCwIcon />
+            <span>Turn into: Blockquote</span>
+            {quoteShortcut && (
+              <Shortcut aria-hidden="true">{quoteShortcut.label}</Shortcut>
+            )}
+          </Item>
+        </MenuMatch>
+      )}
+    </>
+  );
+}
+
+function matchesBlockMenuQuery(
+  query: string,
+  terms: readonly string[]
+): boolean {
+  return !query || terms.some((term) => term.toLowerCase().includes(query));
+}
+
 function TurnIntoItems({
   parts,
   state,
@@ -429,13 +568,22 @@ function TurnIntoItems({
   state: BlockMenuState;
 }) {
   const { Sub, SubContent, SubTrigger } = parts;
-  const visible = useBlockMenuMatch(
+  const query = useBlockMenuQuery();
+  const visible = matchesBlockMenuQuery(query, [
     'Turn into',
     'Blockquote',
-    ...state.leafItems.map((item) => item.label)
-  );
+    'Quote',
+    ...state.leafItems.flatMap((item) => [
+      item.label,
+      ...(LEAF_FORMAT_SEARCH_TERMS[item.value] ?? []),
+    ]),
+  ]);
 
   if (!visible) return null;
+
+  if (query) {
+    return <TurnIntoSearchItems parts={parts} state={state} />;
+  }
 
   return (
     <Sub>
@@ -491,17 +639,13 @@ function ColorItems({
 }) {
   const editor = useEditor();
   const modelEditor = useModelEditor();
+  const query = useBlockMenuQuery();
   const textInstalled = editor.plugin(FontColorPlugin).installed;
   const backgroundInstalled = editor.plugin(
     FontBackgroundColorPlugin
   ).installed;
-  const visible = useBlockMenuMatch(
-    'Color',
-    'Background',
-    ...TEXT_COLORS.map((color) => color.name)
-  );
 
-  if ((!textInstalled && !backgroundInstalled) || !visible) return null;
+  if (!textInstalled && !backgroundInstalled) return null;
 
   const writable = () =>
     readBlocks(editor).length > 0 && !editor.read.view.isReadOnly();
@@ -535,6 +679,78 @@ function ColorItems({
       background.update.clear();
     }
   };
+
+  if (query) {
+    return (
+      <>
+        {textInstalled && (
+          <>
+            <MenuMatch
+              terms={['Color', 'Text color', 'Default text', 'Reset color']}
+            >
+              <Item disabled={!state.editable} onSelect={() => setText()}>
+                <ColorSwatch label="A" />
+                Default text
+              </Item>
+            </MenuMatch>
+            {TEXT_COLORS.map(({ name, value }) => (
+              <MenuMatch
+                key={`text-${name}`}
+                terms={['Color', 'Text color', `${name} text`, name]}
+              >
+                <Item
+                  disabled={!state.editable}
+                  onSelect={() => setText(value, name)}
+                >
+                  <ColorSwatch color={value} label="A" />
+                  {name} text
+                </Item>
+              </MenuMatch>
+            ))}
+          </>
+        )}
+        {backgroundInstalled && (
+          <>
+            <MenuMatch
+              terms={[
+                'Color',
+                'Background color',
+                'Default background',
+                'Reset background',
+                'bg',
+              ]}
+            >
+              <Item disabled={!state.editable} onSelect={() => setBackground()}>
+                <ColorSwatch />
+                Default background
+              </Item>
+            </MenuMatch>
+            {BACKGROUND_COLORS.map(({ name, value }) => (
+              <MenuMatch
+                key={`bg-${name}`}
+                terms={[
+                  'Color',
+                  'Background color',
+                  'bg',
+                  `${name} background`,
+                  `${name} bg`,
+                  name,
+                ]}
+              >
+                <Item
+                  disabled={!state.editable}
+                  onSelect={() => setBackground(value, name)}
+                >
+                  <ColorSwatch background={value} />
+                  {name} background
+                </Item>
+              </MenuMatch>
+            ))}
+          </>
+        )}
+      </>
+    );
+  }
 
   return (
     <Sub>

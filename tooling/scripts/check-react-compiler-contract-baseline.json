@@ -5,8 +5,6 @@
     ],
     "apps/www/src/registry/components/editor/ai-block.tsx": ["try {"],
     "apps/www/src/registry/components/editor/block-menu.tsx": [
-      "...state.leafItems.map((item) => item.label)",
-      "...TEXT_COLORS.map((color) => color.name)",
       "return useBlockMenuMatch(...terms) ? children : null;"
     ],
     "apps/www/src/registry/components/editor/board.tsx": [

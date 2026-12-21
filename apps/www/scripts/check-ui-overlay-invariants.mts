@@ -376,6 +376,20 @@ const TOOLTIP_NO_EXIT_FADE_FILES = new Set([
   'private-apps/space/src/registry/components/editor/tooltip.tsx',
 ]);
 
+const BLOCK_MENU_FILES = new Set([
+  'apps/www/src/registry/components/editor/block-menu.tsx',
+  'private-apps/agent/src/registry/components/editor/block-menu.tsx',
+  'private-apps/paper/src/registry/components/editor/block-menu.tsx',
+  'private-apps/space/src/registry/components/editor/block-menu.tsx',
+]);
+
+const DND_FILES = new Set([
+  'apps/www/src/registry/components/editor/dnd.tsx',
+  'private-apps/agent/src/registry/components/editor/dnd.tsx',
+  'private-apps/paper/src/registry/components/editor/dnd.tsx',
+  'private-apps/space/src/registry/components/editor/dnd.tsx',
+]);
+
 const HEADING_MENU_FILES = new Set([
   'apps/www/src/registry/components/editor/block-menu.tsx',
   'apps/www/src/registry/components/editor/insert-toolbar-button.tsx',
@@ -482,6 +496,8 @@ function isExplicitlyTargetedFile(normalized: string): boolean {
     TOOLBAR_ADAPTER_FILES.has(normalized) ||
     TOOLTIP_NO_EXIT_FADE_FILES.has(normalized) ||
     TOOLTIP_POINTER_EVENTS_NONE_FILES.has(normalized) ||
+    BLOCK_MENU_FILES.has(normalized) ||
+    DND_FILES.has(normalized) ||
     HEADING_MENU_FILES.has(normalized) ||
     SUGGESTION_REVIEW_BAR_FILES.has(normalized) ||
     SUGGESTION_DECISION_CALLER_FILES.has(normalized) ||
@@ -608,6 +624,9 @@ export function checkUiOverlaySource(
   let guardsRadixMenubarContent = false;
   let importsEditorTooltipInToolbar = false;
   let readsConfiguredHeadingLevels = false;
+  let turnIntoFlattensSearch = false;
+  let colorItemsFlattensSearch = false;
+  let dndBindsOpenBlockMenu = false;
   let callsBuildDiscussionMarginStyle = false;
   let foundSharedMarginExcludedVariants = false;
   let commentCardHeaderSource = '';
@@ -633,7 +652,91 @@ export function checkUiOverlaySource(
     ts.isPropertyAccessExpression(expr.expression) &&
     expr.expression.name.text === 'key';
 
+  const hasSearchFlattenBranch = (body: ts.Node): boolean => {
+    let callsQuery = false;
+    let hasBranch = false;
+
+    const walk = (n: ts.Node) => {
+      if (
+        ts.isCallExpression(n) &&
+        ts.isIdentifier(n.expression) &&
+        n.expression.text === 'useBlockMenuQuery'
+      ) {
+        callsQuery = true;
+      }
+      if (ts.isIfStatement(n) || ts.isConditionalExpression(n)) {
+        hasBranch = true;
+      }
+      if (!callsQuery || !hasBranch) {
+        ts.forEachChild(n, walk);
+      }
+    };
+
+    walk(body);
+    return callsQuery && hasBranch;
+  };
+
+  const hasOpenBlockMenuShortcutBinding = (shortcutsInit: ts.Node): boolean => {
+    if (!ts.isObjectLiteralExpression(shortcutsInit)) return false;
+    for (const prop of shortcutsInit.properties) {
+      if (
+        !ts.isPropertyAssignment(prop) ||
+        getPropertyName(prop.name) !== 'openBlockMenu'
+      ) {
+        continue;
+      }
+      if (!ts.isObjectLiteralExpression(prop.initializer)) continue;
+      if (
+        prop.initializer.properties.some(
+          (inner) =>
+            ts.isPropertyAssignment(inner) &&
+            getPropertyName(inner.name) === 'keys'
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const visit = (node: ts.Node) => {
+    if (BLOCK_MENU_FILES.has(normalized)) {
+      if (ts.isFunctionDeclaration(node) && node.name && node.body) {
+        const fnName = node.name.text;
+        if (
+          (fnName === 'TurnIntoItems' || fnName === 'ColorItems') &&
+          hasSearchFlattenBranch(node.body)
+        ) {
+          if (fnName === 'TurnIntoItems') turnIntoFlattensSearch = true;
+          else colorItemsFlattensSearch = true;
+        }
+      } else if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.initializer &&
+        (ts.isArrowFunction(node.initializer) ||
+          ts.isFunctionExpression(node.initializer))
+      ) {
+        const fnName = node.name.text;
+        if (
+          (fnName === 'TurnIntoItems' || fnName === 'ColorItems') &&
+          hasSearchFlattenBranch(node.initializer.body)
+        ) {
+          if (fnName === 'TurnIntoItems') turnIntoFlattensSearch = true;
+          else colorItemsFlattensSearch = true;
+        }
+      }
+    }
+
+    if (
+      DND_FILES.has(normalized) &&
+      ts.isPropertyAssignment(node) &&
+      getPropertyName(node.name) === 'shortcuts' &&
+      hasOpenBlockMenuShortcutBinding(node.initializer)
+    ) {
+      dndBindsOpenBlockMenu = true;
+    }
+
     if (LINK_INVARIANT_FILES.has(normalized)) {
       if (
         ts.isVariableDeclaration(node) &&
@@ -1849,6 +1952,27 @@ export function checkUiOverlaySource(
       file: normalized,
       fix: 'Filter heading items through getConfiguredHeadingLevels from lib/turn-into-block.ts so unconfigured BaseHeadingPlugin levels stay hidden.',
       invariant: 'heading-formats-respect-configured-levels',
+      line: 1,
+    });
+  }
+
+  if (
+    BLOCK_MENU_FILES.has(normalized) &&
+    (!turnIntoFlattensSearch || !colorItemsFlattensSearch)
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Flatten TurnIntoItems and ColorItems into direct menu items when useBlockMenuQuery() is non-empty so block-menu search + Enter never dead-ends on submenu triggers.',
+      invariant: 'block-menu-search-flattens-submenus',
+      line: 1,
+    });
+  }
+
+  if (DND_FILES.has(normalized) && !dndBindsOpenBlockMenu) {
+    violations.push({
+      file: normalized,
+      fix: "Bind openBlockMenu ('mod+/') in DndPlugin.shortcuts so desktop keyboard users can open the block action menu without touching the gutter handle.",
+      invariant: 'dnd-binds-open-block-menu-shortcut',
       line: 1,
     });
   }

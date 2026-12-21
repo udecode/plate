@@ -32,7 +32,9 @@ export function MyEditor() {
 
 Install `platejs/ai` only when the menu keeps the Ask AI action.
 
-## Selection behavior
+## Selection and keyboard behavior
+
+Press `Cmd+/` (`Ctrl+/` on Windows and Linux) from any editable block or multi-block selection to open the drag-handle action menu with its search input focused (`DndKit` binds this shortcut and yields to CodeMirror inside code blocks). Type to filter across quick actions, `Turn into` formats (including shorthand such as `h2`, `ul`, `todo`, and `quote`), `Color` text and background swatches (such as `blue` or `yellow bg`), and `Layout` actions, then press `Enter` to run the first match.
 
 Right-clicking a selectable element creates a one-node block selection when
 the node is not already selected, or when it holds an object selection such as
@@ -79,4 +81,4 @@ separate selection package API.
 
 ## Pro and Business
 
-Plate Pro ships the `Plate Space` and `Paper` flagship templates with block menus wired alongside AI actions, block locks, drag and drop, and real-time sync. See [Pricing](/pricing).
+Plate Pro ships the `Plate Space`, `Paper`, and `Plate Agent` flagship templates alongside `@plate-pro/playwright-suite` ([Playwright Suite](/docs/pro/slices/playwright-suite)) for browser UI and IME verification. Plate Business adds `plate verify` ([Plate Verify](/docs/business/verify)) with `browser-editor` and `browser-ime` CI gates. See [Pricing](/pricing).

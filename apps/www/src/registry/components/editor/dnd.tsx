@@ -83,6 +83,8 @@ import {
 } from '@/registry/hooks/use-shortcut-props';
 import { observeResize } from '@/registry/lib/resize-observer';
 
+export const BLOCK_MENU_KEYS = 'mod+/' as const;
+
 export {
   BLOCK_LINK_KEYS,
   BlockMenuMetadataProvider,
@@ -396,6 +398,13 @@ export function BlockMenuSearch({
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (isComposingKeyEvent(event)) return;
+            if (
+              (event.metaKey || event.ctrlKey) &&
+              !event.altKey &&
+              event.key === '/'
+            ) {
+              return;
+            }
             if (event.key === 'ArrowDown') {
               event.preventDefault();
               firstMenuItem(event.currentTarget)?.focus({
@@ -723,6 +732,18 @@ export function HandleActionsMenu({
         className="flex max-h-[min(78dvh,640px)] w-[256px] max-w-[calc(100vw-16px)] animate-none! flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-md transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
         data-editor-keep-selection-visible=""
         side={rtl ? 'right' : 'left'}
+        onKeyDown={(event) => {
+          if (
+            (event.metaKey || event.ctrlKey) &&
+            !event.altKey &&
+            event.key === '/' &&
+            !isComposingKeyEvent(event)
+          ) {
+            event.preventDefault();
+            onOpenChange(false);
+            editor.api.dom.focus();
+          }
+        }}
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();
@@ -1714,6 +1735,43 @@ const sameNodeKeys = (left: readonly NodeKey[], right: readonly NodeKey[]) =>
   left.length === right.length &&
   left.every((key, index) => key === right[index]);
 
+const dndBlockMenuOpeners = new WeakMap<Editor, () => boolean>();
+
+const resolveKeyboardBlockMenuTarget = (
+  editor: Editor,
+  editable: HTMLElement | null
+): { element: ElementNode; nodeKey: NodeKey } | null => {
+  const entry = readMenuBlocks(editor)[0];
+
+  if (!entry || !ElementApi.isElement(entry[0])) return null;
+
+  let currentNode: ElementNode = entry[0];
+  let currentPath = entry[1];
+
+  while (currentPath.length > 0) {
+    if (isBlockDraggable(editor, currentNode, currentPath)) {
+      const nodeKey = editor.key(currentNode);
+
+      if (nodeKey) return { element: currentNode, nodeKey };
+    }
+
+    const parentEntry = editor.read.nodes.parent(currentNode);
+
+    if (!parentEntry || !ElementApi.isElement(parentEntry[0])) break;
+
+    currentNode = parentEntry[0];
+    currentPath = parentEntry[1];
+  }
+
+  const fallbackKey = editor.key(entry[0]);
+
+  if (fallbackKey && findBlockElement(editable, fallbackKey)) {
+    return { element: entry[0], nodeKey: fallbackKey };
+  }
+
+  return null;
+};
+
 type DndActiveMenu = Readonly<{
   blockEl: HTMLElement | null;
   editor: Editor;
@@ -1973,6 +2031,7 @@ function DndBlockGutterOverlay({
   const gutterRef = React.useRef<HTMLDivElement>(null);
   const handleRef = React.useRef<HTMLButtonElement>(null);
   const [tooltipOpen, setTooltipOpen] = React.useState(false);
+  const blockMenuShortcut = useFormatShortcut()(BLOCK_MENU_KEYS);
 
   const entry = useEditorSelector(
     editor,
@@ -2228,6 +2287,7 @@ function DndBlockGutterOverlay({
   return (
     <Gutter
       ref={gutterRef}
+      actionsOpen={actionsOpen}
       className={cn(
         'start-auto end-auto',
         (isHovered || actionsOpen || ownLocked) && 'flex! opacity-100',
@@ -2282,7 +2342,9 @@ function DndBlockGutterOverlay({
               ? 'Locked block, Option/Alt-drag to copy, click for actions'
               : inheritedLocked
                 ? 'Locked by parent, click for actions'
-                : 'Drag to move, click for actions'}
+                : blockMenuShortcut
+                  ? `Drag to move, click for actions (${blockMenuShortcut.label})`
+                  : 'Drag to move, click for actions'}
           </TooltipContent>
         </Tooltip>
       </div>
@@ -2583,10 +2645,14 @@ const isTypingKeyDown = (event: KeyboardEvent): boolean => {
 function ActiveDndOverlayController({
   editableRef,
   initialWakeEventRef,
+  openMenuFromKeyboardRef,
+  pendingKeyboardOpenRef,
   stateSetterRef,
 }: {
   editableRef: React.RefObject<HTMLDivElement | null>;
   initialWakeEventRef: React.RefObject<InitialDndWakeState | null>;
+  openMenuFromKeyboardRef: React.RefObject<(() => boolean) | null>;
+  pendingKeyboardOpenRef: React.RefObject<boolean>;
   stateSetterRef: React.RefObject<
     React.Dispatch<React.SetStateAction<DndOverlayStateValue | null>>
   >;
@@ -3248,6 +3314,72 @@ function ActiveDndOverlayController({
     [cancelCloseTimer, editableRef]
   );
 
+  const openMenuForSelection = React.useCallback((): boolean => {
+    const editable = editableRef.current;
+
+    if (
+      !editable ||
+      isCoarsePointer ||
+      inkDrawActive ||
+      isInkFrozenEditable(editable) ||
+      editor.read.view.isReadOnly()
+    ) {
+      return false;
+    }
+
+    if (actionsOpenKeyRef.current !== null) {
+      actionsOpenKeyRef.current = null;
+      setActiveMenu(null);
+      editor.api.dom.focus();
+
+      return true;
+    }
+
+    const target = resolveKeyboardBlockMenuTarget(editor, editable);
+
+    if (!target) return false;
+
+    const dnd = editor.plugin(BaseDndPlugin);
+    const blockEl = findBlockElement(editable, target.nodeKey);
+
+    blockEl?.scrollIntoView({ block: 'nearest' });
+    dnd.api.selectBlocks(target.element);
+    const actions = dnd.read.blockActions(target.element);
+    const view = editable.ownerDocument.defaultView;
+    const rtl = view?.getComputedStyle(blockEl ?? editable).direction === 'rtl';
+
+    actionsOpenKeyRef.current = target.nodeKey;
+    cancelCloseTimer();
+    setActiveMenu({
+      blockEl,
+      editor,
+      element: target.element,
+      menu: {
+        ...actions,
+        rtl,
+      },
+      menuExtension: null,
+      nodeKey: target.nodeKey,
+    });
+
+    return true;
+  }, [cancelCloseTimer, editableRef, editor, inkDrawActive, isCoarsePointer]);
+
+  React.useLayoutEffect(() => {
+    openMenuFromKeyboardRef.current = openMenuForSelection;
+
+    if (pendingKeyboardOpenRef.current) {
+      pendingKeyboardOpenRef.current = false;
+      openMenuForSelection();
+    }
+
+    return () => {
+      if (openMenuFromKeyboardRef.current === openMenuForSelection) {
+        openMenuFromKeyboardRef.current = null;
+      }
+    };
+  }, [openMenuForSelection, openMenuFromKeyboardRef, pendingKeyboardOpenRef]);
+
   const hoverSuppressed =
     inkDrawActive || editorOverlayOpen || typingSuppressed;
   const visibleActiveMenu =
@@ -3410,8 +3542,47 @@ function DndOverlayProvider({
   const [overlayState, setOverlayState] =
     React.useState<DndOverlayStateValue | null>(null);
   const initialWakeEventRef = React.useRef<InitialDndWakeState | null>(null);
+  const openMenuFromKeyboardRef = React.useRef<(() => boolean) | null>(null);
+  const pendingKeyboardOpenRef = React.useRef(false);
   const stateSetterRef = React.useRef(setOverlayState);
   const wakeRef = React.useRef(() => setActive(true));
+
+  React.useEffect(() => {
+    const opener = () => {
+      if (openMenuFromKeyboardRef.current) {
+        return openMenuFromKeyboardRef.current();
+      }
+
+      const editable = editableRef.current;
+
+      if (
+        !editable ||
+        editable.ownerDocument.defaultView?.matchMedia?.('(pointer: coarse)')
+          .matches ||
+        isInkFrozenEditable(editable) ||
+        editor.read.view.isReadOnly()
+      ) {
+        return false;
+      }
+
+      const target = resolveKeyboardBlockMenuTarget(editor, editable);
+
+      if (!target) return false;
+
+      pendingKeyboardOpenRef.current = true;
+      setActive(true);
+
+      return true;
+    };
+
+    dndBlockMenuOpeners.set(editor, opener);
+
+    return () => {
+      if (dndBlockMenuOpeners.get(editor) === opener) {
+        dndBlockMenuOpeners.delete(editor);
+      }
+    };
+  }, [editableRef, editor]);
 
   return (
     <DndOverlayStateContext value={overlayState}>
@@ -3419,6 +3590,8 @@ function DndOverlayProvider({
         <ActiveDndOverlayController
           editableRef={editableRef}
           initialWakeEventRef={initialWakeEventRef}
+          openMenuFromKeyboardRef={openMenuFromKeyboardRef}
+          pendingKeyboardOpenRef={pendingKeyboardOpenRef}
           stateSetterRef={stateSetterRef}
         />
       ) : (
@@ -3770,10 +3943,11 @@ function DndAfterEditableActive({
 }
 
 function Gutter({
+  actionsOpen,
   children,
   className,
   ...props
-}: React.ComponentProps<'div'>) {
+}: React.ComponentProps<'div'> & { actionsOpen?: boolean }) {
   return (
     <div
       {...props}
@@ -3782,7 +3956,8 @@ function Gutter({
         'pointer-events-none absolute end-full top-0 z-50 flex h-full w-[22px] select-none opacity-0 hover:opacity-100 data-dnd-inside-cell:z-35 print:hidden',
         'focus-within:opacity-100',
         className,
-        'max-sm:hidden! pointer-coarse:hidden! [@media(hover:none)]:hidden!'
+        !actionsOpen && 'max-sm:hidden!',
+        'pointer-coarse:hidden! [@media(hover:none)]:hidden!'
       )}
       contentEditable={false}
       data-editor-selectable
@@ -3893,6 +4068,25 @@ export const DndPlugin = BaseReactDndPlugin.extend({
         void copyBlockLink(editor, block);
 
         return true;
+      },
+    },
+    openBlockMenu: {
+      keys: BLOCK_MENU_KEYS,
+      handler: ({ editor }) => {
+        if (editor.read.view.isReadOnly()) return false;
+
+        const win = editor.api.dom.resolveWindow();
+        const active = win?.document.activeElement ?? null;
+        const ElementCtor = win?.Element ?? Element;
+
+        if (
+          active instanceof ElementCtor &&
+          active.closest('.cm-editor, input, textarea, select')
+        ) {
+          return false;
+        }
+
+        return dndBlockMenuOpeners.get(editor)?.() ?? false;
       },
     },
   },

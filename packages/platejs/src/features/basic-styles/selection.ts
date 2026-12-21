@@ -118,13 +118,76 @@ export function resolveFlatOffsetInParent(
   return last ? { offset: last[0].text.length, path: last[1] } : null;
 }
 
+function collectWritableNodeSelectionLeaves(
+  editor: Editor,
+  sel: Extract<CoreSelection, { kind: 'node' }>
+): Array<readonly [TextNode, Path]> {
+  if (sel.paths.length === 0) return [];
+  const doc = editor.read.value();
+  const root = sel.root ?? undefined;
+  const seen = new Set<string>();
+  const leafEntries: Array<readonly [TextNode, Path]> = [];
+  for (const selectedPath of sel.paths) {
+    const node = getNodeAtDoc(doc, selectedPath, root);
+    if (!node) continue;
+    for (const [leaf, leafPath] of collectBlockTextLeaves(node, selectedPath)) {
+      const leafKey = leafPath.join(',');
+      if (seen.has(leafKey)) continue;
+      const parentPath = leafPath.slice(0, -1);
+      if (!writableFormatTarget(editor, doc, parentPath, root)) continue;
+      seen.add(leafKey);
+      leafEntries.push([leaf, leafPath]);
+    }
+  }
+  return leafEntries;
+}
+
+function pickRepresentativeLeaves(
+  leaves: ReadonlyArray<readonly [TextNode, Path]>
+): ReadonlyArray<readonly [TextNode, Path]> {
+  const nonEmpty = leaves.filter(([leaf]) => leaf.text.length > 0);
+  return nonEmpty.length > 0 ? nonEmpty : leaves;
+}
+
+function mergeTouchedParentsDeepestFirst(
+  tx: Transaction,
+  touchedParents: ReadonlyMap<string, Path>,
+  root?: string
+): void {
+  const sorted = [...touchedParents.values()].sort(
+    (a, b) => b.length - a.length || pathCompare(b, a)
+  );
+  for (const parentPath of sorted) {
+    mergeAdjacentEqualMarkLeaves(tx, parentPath, root);
+  }
+}
+
 export function applySelectionMarkValue(
   editor: Editor,
   key: string,
   value: unknown
 ): boolean {
   const sel = editor.read.selection();
-  if (!sel || sel.kind !== 'text') return false;
+  if (!sel) return false;
+  if (sel.kind === 'node') {
+    const leafEntries = collectWritableNodeSelectionLeaves(editor, sel);
+    if (leafEntries.length === 0) return false;
+    const root = sel.root ?? undefined;
+    const patch = { [key]: value };
+    return (
+      editor.tx((tx) => {
+        const touchedParents = new Map<string, Path>();
+        for (let i = leafEntries.length - 1; i >= 0; i -= 1) {
+          const [, leafPath] = leafEntries[i];
+          tx.setLeafMarks(leafPath, patch, root);
+          const parent = leafPath.slice(0, -1);
+          touchedParents.set(parent.join(','), parent);
+        }
+        mergeTouchedParentsDeepestFirst(tx, touchedParents, root);
+      }) !== null
+    );
+  }
+  if (sel.kind !== 'text') return false;
   const { anchor, focus } = sel;
   const cmp = pathCompare(anchor.path, focus.path);
   if (cmp === 0 && anchor.offset === focus.offset) {
@@ -196,9 +259,7 @@ export function applySelectionMarkValue(
         firstTarget = target;
       }
 
-      for (const parentPath of touchedParents.values()) {
-        mergeAdjacentEqualMarkLeaves(tx, parentPath, sel.root);
-      }
+      mergeTouchedParentsDeepestFirst(tx, touchedParents, sel.root);
 
       if (firstTarget && lastTarget) {
         const nextStart = resolveFlatOffsetInParent(
@@ -272,18 +333,31 @@ export function setBlockProps(
 
 export const toggleMarkOnSelection = (editor: Editor, key: string): boolean => {
   const sel = editor.read.selection();
-  const leaf =
-    sel?.kind === 'text' ? editor.read.node(sel.anchor.path, sel.root) : null;
-  return applySelectionMarkValue(
-    editor,
-    key,
-    leaf && isTextNode(leaf) && leaf[key] ? undefined : true
-  );
+  if (sel?.kind === 'node') {
+    const targetLeaves = pickRepresentativeLeaves(
+      collectWritableNodeSelectionLeaves(editor, sel)
+    );
+    if (targetLeaves.length === 0) return false;
+    const allActive = targetLeaves.every(([leaf]) =>
+      Boolean((leaf as Record<string, unknown>)[key])
+    );
+    return applySelectionMarkValue(editor, key, allActive ? undefined : true);
+  }
+  const current = readSelectionMarkValue(editor, key);
+  return applySelectionMarkValue(editor, key, current ? undefined : true);
 };
 
 export function readSelectionMarkValue(editor: Editor, key: string): unknown {
   const sel = editor.read.selection();
-  if (!sel || sel.kind !== 'text') return undefined;
+  if (!sel) return undefined;
+  if (sel.kind === 'node') {
+    const targetLeaves = pickRepresentativeLeaves(
+      collectWritableNodeSelectionLeaves(editor, sel)
+    );
+    const firstLeaf = targetLeaves[0]?.[0];
+    return firstLeaf ? (firstLeaf as Record<string, unknown>)[key] : undefined;
+  }
+  if (sel.kind !== 'text') return undefined;
   const stored = editor.read.marks();
   if (stored && Object.hasOwn(stored, key)) {
     return stored[key];
