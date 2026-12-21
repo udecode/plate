@@ -22,7 +22,7 @@ export type MountScrollIntoViewOptions =
       readonly skipOverflowHiddenElements?: boolean;
     };
 
-const hasOverflow = (el: Element | null | undefined) =>
+const hasOverflow = (el: HTMLElement | null | undefined): el is HTMLElement =>
   !!el && el.scrollHeight > el.clientHeight + 1;
 
 const scrollable = (el: HTMLElement) =>
@@ -41,9 +41,8 @@ function walkScrollables(
     cur && cur !== doc?.body && cur !== doc?.documentElement;
     cur = cur.parentElement
   ) {
-    if (scrollable(cur) && fn(cur)) return cur;
+    if (scrollable(cur) && fn(cur)) return;
   }
-  return null;
 }
 
 function caretDelta(
@@ -53,9 +52,10 @@ function caretDelta(
   margin: number
 ) {
   const pad = Math.max(0, Math.min(margin, (height - rect.height) / 2));
-  return rect.top < top + pad
-    ? rect.top - top - pad
-    : Math.max(0, rect.bottom - top - height + pad);
+  return (
+    Math.min(rect.top - top - pad, 0) ||
+    Math.max(rect.bottom - top - height + pad, 0)
+  );
 }
 
 export function scrollTargetIntoView(
@@ -63,13 +63,15 @@ export function scrollTargetIntoView(
   options: Exclude<MountScrollIntoViewOptions, false | undefined>,
   explicitRect?: DOMRect
 ) {
+  const opts: Exclude<MountScrollIntoViewOptions, boolean | undefined> =
+    options === true ? { block: 'start' } : options;
   const {
     behavior = 'auto',
-    block = options === true ? 'start' : 'nearest',
+    block = 'nearest',
     inline,
     scrollMargin,
     scrollMode,
-  } = typeof options === 'object' ? options : {};
+  } = opts;
   const el =
     'startContainer' in target ? target.startContainer.parentElement : target;
   if (!el) return;
@@ -108,7 +110,7 @@ export function scrollTargetIntoView(
           Math.max(0, prev + delta)
         ) - prev;
       if (applied) {
-        cur.scroll({ behavior, top: prev + applied });
+        cur.scroll({ behavior, left: cur.scrollLeft, top: prev + applied });
         top -= applied;
         bottom -= applied;
       }
@@ -122,7 +124,7 @@ export function scrollTargetIntoView(
   });
 
   const root = doc.scrollingElement as HTMLElement | null;
-  if (root && hasOverflow(root)) step(root, 0, win.innerHeight);
+  if (hasOverflow(root)) step(root, 0, win.innerHeight);
 }
 
 /** Keeps the caret inside the editor's scroll host or the document viewport. */
@@ -134,8 +136,8 @@ export function ensureSelectionVisible(
   const rect = getCaretViewportRect(editable);
   if (!rect) return;
   if (scrollContainer) {
-    const box = scrollContainer.getBoundingClientRect?.();
-    if (box?.height) {
+    const box = scrollContainer.getBoundingClientRect();
+    if (box.height) {
       scrollContainer.scrollTop += caretDelta(
         rect,
         box.top,
@@ -159,9 +161,10 @@ export function scrollCaretIntoVisualViewportHelper(
 ): void {
   const win = editable.ownerDocument.defaultView;
   const rect = win && getCaretViewportRect(editable);
-  const vv = win?.visualViewport;
-  const height = vv?.height ?? win?.innerHeight ?? 0;
-  if (!rect || height <= 0) return;
+  if (!rect) return;
+  const vv = win.visualViewport;
+  const height = vv?.height ?? win.innerHeight;
+  if (height <= 0) return;
   let remaining = caretDelta(rect, vv?.offsetTop ?? 0, height, marginPx);
   const apply = (el: HTMLElement) => {
     const before = el.scrollTop;
