@@ -4,6 +4,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  promises as fsPromises,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -250,6 +251,92 @@ export function cloneDirectory(
       }
     }
   }
+}
+
+const DARWIN_CP = '/bin/cp';
+const POSIX_RM = '/bin/rm';
+const CAN_USE_DARWIN_CLONE =
+  process.platform === 'darwin' && existsSync(DARWIN_CP);
+const CAN_USE_POSIX_RM = process.platform !== 'win32' && existsSync(POSIX_RM);
+
+export async function removeDirectoryAsync(directory) {
+  if (!existsSync(directory)) return;
+  if (CAN_USE_POSIX_RM) {
+    const result = await spawnAsync(POSIX_RM, ['-rf', directory], {
+      cwd: repoRoot,
+      env: process.env,
+    });
+    if (!result.error && result.status === 0) return;
+  }
+  await fsPromises.rm(directory, { force: true, recursive: true });
+}
+
+async function copyFileFicloneAsync(srcPath, dstPath) {
+  try {
+    await fsPromises.copyFile(srcPath, dstPath, fsConstants.COPYFILE_FICLONE);
+  } catch {
+    await fsPromises.copyFile(srcPath, dstPath);
+  }
+}
+
+export async function cloneDirectoryAsync(
+  source,
+  destination,
+  { prefix = '', skipNodeModules = false, skipRelativePaths } = {}
+) {
+  const canFastCloneWholeDir =
+    CAN_USE_DARWIN_CLONE &&
+    prefix === '' &&
+    (!skipNodeModules || !existsSync(join(source, 'node_modules'))) &&
+    !existsSync(destination);
+
+  if (canFastCloneWholeDir) {
+    await fsPromises.mkdir(dirname(destination), { recursive: true });
+    // Dereference symlinks (-L) + APFS copy-on-write (-c) into a physical tree.
+    const result = await spawnAsync(DARWIN_CP, ['-cRL', source, destination], {
+      cwd: repoRoot,
+      env: process.env,
+    });
+    if (!result.error && result.status === 0) {
+      if (skipRelativePaths?.size) {
+        await Promise.all(
+          [...skipRelativePaths].map((relPath) =>
+            removeDirectoryAsync(join(destination, relPath))
+          )
+        );
+      }
+      return;
+    }
+  }
+
+  await fsPromises.mkdir(destination, { recursive: true });
+  const entries = await fsPromises.readdir(source, { withFileTypes: true });
+  await Promise.all(
+    entries.map(async (entry) => {
+      if (skipNodeModules && entry.name === 'node_modules') return;
+      const relativeEntry = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (skipRelativePaths?.has(relativeEntry)) return;
+
+      const srcPath = join(source, entry.name);
+      const dstPath = join(destination, entry.name);
+      const resolvedSrc = entry.isSymbolicLink()
+        ? await fsPromises.realpath(srcPath)
+        : srcPath;
+      const stat = entry.isSymbolicLink()
+        ? await fsPromises.stat(resolvedSrc)
+        : null;
+
+      if (entry.isDirectory() || stat?.isDirectory()) {
+        await cloneDirectoryAsync(resolvedSrc, dstPath, {
+          prefix: relativeEntry,
+          skipNodeModules,
+          skipRelativePaths,
+        });
+      } else if (entry.isFile() || stat?.isFile()) {
+        await copyFileFicloneAsync(resolvedSrc, dstPath);
+      }
+    })
+  );
 }
 
 export function walkFiles(directory, files = []) {

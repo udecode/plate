@@ -12,6 +12,23 @@ import {
 const namedExportBlockPattern = /\bexport\s*\{([^}]*)\}/g;
 const directNamedExportPattern =
   /\bexport\s+(?:async\s+)?(?:const|function|class|let|var)\s+([A-Za-z_$][\w$]*)/g;
+const hasModuleKeywordPattern = /\b(?:import|export|require)\b/u;
+const needsDeepAstWalkPattern =
+  /\b(?:import\s*\(|require\s*\(|declare\s+module\b)/u;
+const STATIC_DECLARATION_TYPES = new Set([
+  'ExportAllDeclaration',
+  'ExportNamedDeclaration',
+  'ImportDeclaration',
+]);
+const SKIP_AST_KEYS = new Set([
+  'end',
+  'extra',
+  'innerComments',
+  'leadingComments',
+  'loc',
+  'start',
+  'trailingComments',
+]);
 
 export function parseRuntimeExportNames(source) {
   const names = new Set();
@@ -35,54 +52,71 @@ export function parseRuntimeExportNames(source) {
 }
 
 function collectAstImportSpecifiers(source, plugins = []) {
+  if (!hasModuleKeywordPattern.test(source)) return [];
+
   const root = parse(source, {
     plugins,
     sourceType: 'module',
   });
   const imports = new Set();
 
-  const visit = (node) => {
-    if (!node || typeof node !== 'object') return;
-
+  for (const statement of root.program.body) {
     if (
-      (node.type === 'ImportDeclaration' ||
-        node.type === 'ExportNamedDeclaration' ||
-        node.type === 'ExportAllDeclaration') &&
-      node.source?.type === 'StringLiteral'
+      STATIC_DECLARATION_TYPES.has(statement.type) &&
+      statement.source?.type === 'StringLiteral'
     ) {
-      imports.add(node.source.value);
-    } else if (
-      node.type === 'CallExpression' &&
-      node.callee?.type === 'Import' &&
-      node.arguments?.[0]?.type === 'StringLiteral'
-    ) {
-      imports.add(node.arguments[0].value);
-    } else if (
-      node.type === 'CallExpression' &&
-      node.callee?.type === 'Identifier' &&
-      node.callee.name === 'require' &&
-      node.arguments?.[0]?.type === 'StringLiteral'
-    ) {
-      imports.add(node.arguments[0].value);
-    } else if (
-      node.type === 'ImportExpression' &&
-      node.source?.type === 'StringLiteral'
-    ) {
-      imports.add(node.source.value);
-    } else if (
-      node.type === 'TSImportType' &&
-      node.argument?.type === 'StringLiteral'
-    ) {
-      imports.add(node.argument.value);
+      imports.add(statement.source.value);
     }
+  }
 
-    for (const value of Object.values(node)) {
-      if (Array.isArray(value)) value.forEach(visit);
-      else visit(value);
-    }
-  };
+  if (needsDeepAstWalkPattern.test(source)) {
+    const visit = (node) => {
+      if (!node || typeof node !== 'object') return;
 
-  visit(root);
+      if (
+        STATIC_DECLARATION_TYPES.has(node.type) &&
+        node.source?.type === 'StringLiteral'
+      ) {
+        imports.add(node.source.value);
+      } else if (
+        node.type === 'CallExpression' &&
+        node.callee?.type === 'Import' &&
+        node.arguments?.[0]?.type === 'StringLiteral'
+      ) {
+        imports.add(node.arguments[0].value);
+      } else if (
+        node.type === 'CallExpression' &&
+        node.callee?.type === 'Identifier' &&
+        node.callee.name === 'require' &&
+        node.arguments?.[0]?.type === 'StringLiteral'
+      ) {
+        imports.add(node.arguments[0].value);
+      } else if (
+        node.type === 'ImportExpression' &&
+        node.source?.type === 'StringLiteral'
+      ) {
+        imports.add(node.source.value);
+      } else if (
+        node.type === 'TSImportType' &&
+        node.argument?.type === 'StringLiteral'
+      ) {
+        imports.add(node.argument.value);
+      }
+
+      for (const key in node) {
+        if (SKIP_AST_KEYS.has(key)) continue;
+        const value = node[key];
+        if (Array.isArray(value)) {
+          for (const item of value) visit(item);
+        } else if (value && typeof value === 'object') {
+          visit(value);
+        }
+      }
+    };
+
+    visit(root.program);
+  }
+
   return [...imports].sort(compareStrings);
 }
 

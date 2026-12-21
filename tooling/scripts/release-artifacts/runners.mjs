@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 import { DOCS_DIR, PLATE_SKILL_DIR } from '../build-package-docs.mjs';
-import { materializeResolvedDependencyClosure } from './peer-proofs.mjs';
+import { materializeResolvedDependencyClosureAsync } from './peer-proofs.mjs';
 import {
-  cloneDirectory,
+  cloneDirectoryAsync,
   ensureDirectory,
   getOptionalPeerNames,
   javascriptExtensionPattern,
@@ -188,6 +188,7 @@ export async function verifyIsolatedPackedConsumerAsync({
   runtimeProofPeers = [],
   runtimeProofs = [],
   specifiers,
+  stagedPackedDirs,
   typecheck = true,
   typePackages,
 }) {
@@ -207,6 +208,7 @@ export async function verifyIsolatedPackedConsumerAsync({
   const requiredOptional = new Set(requiredOptionalPackages);
   const queue = [...packageNames];
   const installed = new Set();
+  const packedCopyOps = [];
   const dependencyRequests = typePackages.map((name) => ({
     fromDirectory: repoRoot,
     name,
@@ -226,9 +228,13 @@ export async function verifyIsolatedPackedConsumerAsync({
       'node_modules',
       ...packageName.split('/')
     );
-    ensureDirectory(dirname(destination));
-    cloneDirectory(packedPackage.packageDirectory, destination, {
-      skipRelativePaths: new Set([DOCS_DIR, PLATE_SKILL_DIR]),
+    const stagedSource = stagedPackedDirs?.get(packageName);
+    packedCopyOps.push({
+      destination,
+      skipRelativePaths: stagedSource
+        ? undefined
+        : new Set([DOCS_DIR, PLATE_SKILL_DIR]),
+      source: stagedSource ?? packedPackage.packageDirectory,
     });
     installed.add(packageName);
 
@@ -256,12 +262,29 @@ export async function verifyIsolatedPackedConsumerAsync({
     }
   }
 
-  const dependencyClosure = materializeResolvedDependencyClosure({
+  await Promise.all(
+    packedCopyOps.map(({ destination, skipRelativePaths, source }) =>
+      cloneDirectoryAsync(source, destination, { skipRelativePaths })
+    )
+  );
+
+  // Pre-staged packed packages were already verified physical and free of
+  // forbidden packages before cloning into each isolated consumer.
+  const verifiedPackageDirs = new Set(
+    stagedPackedDirs
+      ? packedCopyOps
+          .filter(({ skipRelativePaths }) => !skipRelativePaths)
+          .map(({ destination }) => destination)
+      : []
+  );
+
+  const dependencyClosure = await materializeResolvedDependencyClosureAsync({
     destinationNodeModules: join(directory, 'node_modules'),
     forbiddenPackages,
     omittedPackages,
     requests: dependencyRequests,
     requiredOptionalPackages,
+    verifiedPackageDirs,
   });
 
   const source = [

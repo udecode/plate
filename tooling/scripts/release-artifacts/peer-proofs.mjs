@@ -1,8 +1,15 @@
-import { existsSync, readdirSync, realpathSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  promises as fsPromises,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+} from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
 import {
   cloneDirectory,
+  cloneDirectoryAsync,
   collectSubpathImportRuntimeTargets,
   compareStrings,
   ensureDirectory,
@@ -379,7 +386,42 @@ function assertPhysicalDependencyTree(directory, forbiddenPackages) {
   }
 }
 
-export function materializeResolvedDependencyClosure({
+export async function assertPhysicalDependencyTreeAsync(
+  directory,
+  forbiddenPackages,
+  { skipDirectories = new Set() } = {}
+) {
+  const walk = async (current) => {
+    const entries = await fsPromises.readdir(current, { withFileTypes: true });
+    await Promise.all(
+      entries.map(async (entry) => {
+        const absolutePath = join(current, entry.name);
+        if (entry.isSymbolicLink()) {
+          throw new Error(
+            `${relative(directory, absolutePath)} links outside the isolated dependency tree.`
+          );
+        }
+        if (entry.isDirectory()) {
+          if (skipDirectories.has(absolutePath)) return;
+          await walk(absolutePath);
+          return;
+        }
+        if (!entry.isFile() || entry.name !== 'package.json') return;
+        const packageName = JSON.parse(
+          await fsPromises.readFile(absolutePath, 'utf-8')
+        ).name;
+        if (forbiddenPackages.has(packageName)) {
+          throw new Error(
+            `${packageName} is present in the isolated dependency tree.`
+          );
+        }
+      })
+    );
+  };
+  await walk(directory);
+}
+
+function buildDependencyClosurePlan({
   destinationNodeModules,
   forbiddenPackages,
   omittedPackages = [],
@@ -398,9 +440,6 @@ export function materializeResolvedDependencyClosure({
     root: true,
     via: [request.name],
   }));
-  const copyResolvedPackage = (source, destination) => {
-    cloneDirectory(source, destination, { skipNodeModules: true });
-  };
 
   while (queue.length > 0) {
     const request = queue.shift();
@@ -498,13 +537,15 @@ export function materializeResolvedDependencyClosure({
     }
   }
 
+  const copyOps = [];
   for (const [name, source] of hoistedSources) {
-    const destination = join(destinationNodeModules, ...name.split('/'));
-    ensureDirectory(dirname(destination));
-    copyResolvedPackage(source, destination);
+    copyOps.push({
+      destination: join(destinationNodeModules, ...name.split('/')),
+      source,
+    });
   }
 
-  const installNestedOverrides = (source, destination, availableSources) => {
+  const collectNestedOverrides = (source, destination, availableSources) => {
     const packageNode = packageNodes.get(source);
     if (!packageNode) return;
 
@@ -516,12 +557,14 @@ export function materializeResolvedDependencyClosure({
         'node_modules',
         ...name.split('/')
       );
-      ensureDirectory(dirname(dependencyDestination));
-      copyResolvedPackage(dependencySource, dependencyDestination);
+      copyOps.push({
+        destination: dependencyDestination,
+        source: dependencySource,
+      });
 
       const nestedSources = new Map(availableSources);
       nestedSources.set(name, dependencySource);
-      installNestedOverrides(
+      collectNestedOverrides(
         dependencySource,
         dependencyDestination,
         nestedSources
@@ -530,20 +573,74 @@ export function materializeResolvedDependencyClosure({
   };
 
   for (const [name, source] of hoistedSources) {
-    installNestedOverrides(
+    collectNestedOverrides(
       source,
       join(destinationNodeModules, ...name.split('/')),
       hoistedSources
     );
   }
 
-  assertPhysicalDependencyTree(
-    destinationNodeModules,
-    new Set(
-      [...forbidden].filter(
-        (packageName) => !allowedForbiddenTransitives.has(packageName)
-      )
+  const remainingForbidden = new Set(
+    [...forbidden].filter(
+      (packageName) => !allowedForbiddenTransitives.has(packageName)
     )
+  );
+
+  return {
+    allowedForbiddenTransitives,
+    copyOps,
+    remainingForbidden,
+  };
+}
+
+export function materializeResolvedDependencyClosure(options) {
+  const { allowedForbiddenTransitives, copyOps, remainingForbidden } =
+    buildDependencyClosurePlan(options);
+
+  for (const { destination, source } of copyOps) {
+    ensureDirectory(dirname(destination));
+    cloneDirectory(source, destination, { skipNodeModules: true });
+  }
+
+  assertPhysicalDependencyTree(
+    options.destinationNodeModules,
+    remainingForbidden
+  );
+
+  return {
+    transitivePeerOverlaps: [...allowedForbiddenTransitives].sort(
+      compareStrings
+    ),
+  };
+}
+
+export async function materializeResolvedDependencyClosureAsync(options) {
+  const { allowedForbiddenTransitives, copyOps, remainingForbidden } =
+    buildDependencyClosurePlan(options);
+
+  // Hoisted copies first so nested overrides inside a copied package cannot race them.
+  const hoistedCount = copyOps.filter(
+    ({ destination }) =>
+      !relative(options.destinationNodeModules, destination).includes(
+        'node_modules'
+      )
+  ).length;
+  const hoistedOps = copyOps.slice(0, hoistedCount);
+  const nestedOps = copyOps.slice(hoistedCount);
+
+  await Promise.all(
+    hoistedOps.map(({ destination, source }) =>
+      cloneDirectoryAsync(source, destination, { skipNodeModules: true })
+    )
+  );
+  for (const { destination, source } of nestedOps) {
+    await cloneDirectoryAsync(source, destination, { skipNodeModules: true });
+  }
+
+  await assertPhysicalDependencyTreeAsync(
+    options.destinationNodeModules,
+    remainingForbidden,
+    { skipDirectories: options.verifiedPackageDirs }
   );
 
   return {

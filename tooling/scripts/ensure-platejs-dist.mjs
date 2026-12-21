@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Builds packages/platejs only when its dist outputs are missing or stale
-// relative to tracked sources, unless forced via --force or PLATE_FORCE_BUILD=1.
+// Builds packages/platejs (or all release packages with --release-packages)
+// only when dist outputs are missing or stale relative to tracked sources,
+// unless forced via --force, PLATE_FRESH=1, or PLATE_FORCE_BUILD=1.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -10,6 +12,55 @@ import {
   plateConsumerDistEntries,
   REPO_ROOT,
 } from './consumer-bundle-parsers.mjs';
+
+const TEST_FILE_RE = /\.(?:spec|test)\.[cm]?[jt]sx?$/u;
+
+function walkMtimeBounds(dir, { excludeTests = false } = {}) {
+  let maxMs = 0;
+  let minMs = Number.POSITIVE_INFINITY;
+  let count = 0;
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!existsSync(current)) continue;
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (entry.name === '.DS_Store' || entry.name === 'node_modules') continue;
+      const fullPath = join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile()) {
+        if (excludeTests && TEST_FILE_RE.test(entry.name)) continue;
+        const { mtimeMs } = statSync(fullPath);
+        if (mtimeMs > maxMs) maxMs = mtimeMs;
+        if (mtimeMs < minMs) minMs = mtimeMs;
+        count += 1;
+      }
+    }
+  }
+  return { count, maxMs, minMs };
+}
+
+function isSimplePackageDistStale(root, pkgDir, requiredFiles) {
+  const absPkg = join(root, pkgDir);
+  const distDir = join(absPkg, 'dist');
+  for (const rel of requiredFiles) {
+    if (!existsSync(join(distDir, rel))) return true;
+  }
+  const distBounds = walkMtimeBounds(distDir);
+  if (distBounds.count === 0) return true;
+
+  let newestInput = walkMtimeBounds(join(absPkg, 'src'), {
+    excludeTests: true,
+  }).maxMs;
+  for (const configName of ['package.json', 'tsconfig.json', 'build.mjs']) {
+    const configPath = join(absPkg, configName);
+    if (existsSync(configPath)) {
+      const { mtimeMs } = statSync(configPath);
+      if (mtimeMs > newestInput) newestInput = mtimeMs;
+    }
+  }
+  return newestInput > distBounds.minMs;
+}
 
 export function needsPlateDistBuild(
   root = REPO_ROOT,
@@ -27,9 +78,46 @@ export function needsPlateDistBuild(
   );
 }
 
+export function needsReleasePackagesBuild(
+  root = REPO_ROOT,
+  { env = process.env, force = false } = {}
+) {
+  if (needsPlateDistBuild(root, { env, force })) return true;
+  if (isSimplePackageDistStale(root, 'packages/cli', ['bin.js'])) return true;
+  if (isSimplePackageDistStale(root, 'packages/test', ['index.js'])) {
+    return true;
+  }
+  const platejsInputMax = Math.max(
+    walkMtimeBounds(join(root, 'packages/platejs/src'), {
+      excludeTests: true,
+    }).maxMs,
+    existsSync(join(root, 'packages/platejs/package.json'))
+      ? statSync(join(root, 'packages/platejs/package.json')).mtimeMs
+      : 0
+  );
+  for (const pkgDir of ['packages/cli', 'packages/test']) {
+    const distMin = walkMtimeBounds(join(root, pkgDir, 'dist')).minMs;
+    if (platejsInputMax > distMin) return true;
+  }
+  return false;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const force = process.argv.includes('--force');
-  if (needsPlateDistBuild(REPO_ROOT, { force })) {
+  const args = new Set(process.argv.slice(2));
+  const force = args.has('--force');
+  const releasePackages = args.has('--release-packages');
+
+  if (releasePackages) {
+    if (needsReleasePackagesBuild(REPO_ROOT, { force })) {
+      const result = spawnSync('pnpm', ['plite:packages:build'], {
+        cwd: REPO_ROOT,
+        env: { ...process.env, CI: '1', LEFTHOOK: '0' },
+        stdio: 'inherit',
+      });
+      if (result.error) throw result.error;
+      process.exit(result.status ?? 1);
+    }
+  } else if (needsPlateDistBuild(REPO_ROOT, { force })) {
     const result = spawnSync('pnpm', ['--filter', 'platejs', 'build'], {
       cwd: REPO_ROOT,
       env: { ...process.env, CI: '1', LEFTHOOK: '0' },

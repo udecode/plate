@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,7 @@ import {
   auditPackedPackage,
 } from './release-artifacts/package-audit.mjs';
 import {
+  assertPhysicalDependencyTreeAsync,
   collectPublicExportOptionalPeers,
   createPackedHeadlessRuntimeProofs,
   createPackedPublicExportPeerProofs,
@@ -46,12 +47,14 @@ import {
 } from './release-artifacts/readme-docs-audit.mjs';
 import {
   captureProof,
+  cloneDirectoryAsync,
   compareStrings,
   ensureDirectory,
   getPublicExports,
   javascriptExtensionPattern,
   normalizeBundle,
   readJson,
+  removeDirectoryAsync,
   repoRoot,
   resolvePackageTarget,
   resolveReleaseArtifactConcurrency,
@@ -309,20 +312,220 @@ async function checkPliteReleaseArtifacts({
     const peerProofs = createPackedPublicExportPeerProofs(packedPackages, {
       specifierCache,
     });
+    const stagedRoot = join(workDirectory, 'staged-packages');
+    const stagedPackedDirs = new Map();
+    await Promise.all(
+      packedPackages.map(async (packedPackage) => {
+        const stagedDir = join(
+          stagedRoot,
+          ...packedPackage.packageJson.name.split('/')
+        );
+        await cloneDirectoryAsync(packedPackage.packageDirectory, stagedDir, {
+          skipRelativePaths: new Set([DOCS_DIR, PLATE_SKILL_DIR]),
+        });
+        await assertPhysicalDependencyTreeAsync(stagedDir, new Set());
+        stagedPackedDirs.set(packedPackage.packageJson.name, stagedDir);
+      })
+    );
+
     const provenHeadlessSpecifiers = new Set();
     const headlessRuntimeIsolationSpecifiers = new Set();
     const transitivePeerOverlaps = new Set();
+    const peerResults = new Array(peerProofs.length);
+    const errors = [];
+    const bundles = {};
+    let dceError = null;
+    let sources = null;
 
-    const peerResults = await runWithConcurrency(
-      peerProofs,
-      concurrency,
-      (proof, index) =>
-        verifyIsolatedPackedConsumerAsync({
-          ...proof,
-          directory: join(isolatedConsumerRoot, `public-export-${index}`),
-          packedPackages,
-        })
+    if (packageBoundariesOnly) {
+      await runWithConcurrency(
+        peerProofs,
+        concurrency,
+        async (proof, index) => {
+          peerResults[index] = await verifyIsolatedPackedConsumerAsync({
+            ...proof,
+            directory: join(isolatedConsumerRoot, `public-export-${index}`),
+            packedPackages,
+            stagedPackedDirs,
+          });
+        }
+      );
+
+      for (const result of peerResults) {
+        result.transitivePeerOverlaps.forEach((name) =>
+          transitivePeerOverlaps.add(name)
+        );
+      }
+
+      console.log(
+        `Verified ${peerProofs.length} exact direct optional-peer closures across every packed Plite and Plate JavaScript export.`
+      );
+      printTransitivePeerOverlaps(transitivePeerOverlaps);
+      return;
+    }
+
+    linkConsumerDependencies({ consumerDirectory, packedPackages });
+
+    for (const packedPackage of packedPackages) {
+      errors.push(
+        ...auditInstalledPackage({
+          packageContract: packedPackage.packageContract,
+          packageDirectory: packedPackage.packageDirectory,
+          packageJson: packedPackage.packageJson,
+          specifierCache,
+        }).map((error) => `${packedPackage.packageJson.name}: ${error}`)
+      );
+    }
+
+    sources = createConsumerSources(packedPackages);
+    const bundleExternals = getConsumerBundleExternals(
+      packedPackages,
+      specifierCache
     );
+
+    if (sources.namedImportCount === 0) {
+      errors.push('No runtime named exports were found in packed artifacts.');
+    }
+
+    writeFileSync(join(consumerDirectory, 'consumer.ts'), sources.types);
+    writeFileSync(join(consumerDirectory, 'baseline.mjs'), sources.baseline);
+    writeFileSync(join(consumerDirectory, 'bare.mjs'), sources.bare);
+    writeFileSync(join(consumerDirectory, 'named.mjs'), sources.named);
+    writeFileSync(join(consumerDirectory, 'runtime.mjs'), sources.runtime);
+    writeFileSync(join(consumerDirectory, 'ssr.mjs'), sources.ssr);
+    writeTypeScriptConfigs(consumerDirectory);
+
+    const cliPackage = packedPackages.find(
+      ({ packageJson }) => packageJson.name === '@platejs/cli'
+    );
+    const cliBinPath = cliPackage
+      ? resolvePackageTarget(
+          cliPackage.packageDirectory,
+          cliPackage.packageJson.bin?.plate ?? './dist/bin.js'
+        )
+      : null;
+
+    // Overlap consumer/CLI/DCE tasks with isolated peer-closure proofs; they
+    // operate on disjoint directories and never mutate packedPackages.
+    const combinedTasks = [
+      {
+        kind: 'final',
+        label: 'TypeScript 5 Bundler declaration consumer',
+        run: () =>
+          runTypeScriptConsumerAsync(
+            consumerDirectory,
+            'tsconfig.bundler.json',
+            { command: typescript5Compiler }
+          ),
+      },
+      ...(cliBinPath
+        ? [
+            {
+              kind: 'final',
+              label: 'packed @platejs/cli NodeNext consumer',
+              run: () =>
+                verifyPackedCliGenerateAsync({
+                  cliBinPath,
+                  consumerDirectory,
+                  module: 'NodeNext',
+                  moduleResolution: 'NodeNext',
+                  name: 'cli-nodenext',
+                }),
+            },
+            {
+              kind: 'final',
+              label: 'packed @platejs/cli Bundler consumer',
+              run: () =>
+                verifyPackedCliGenerateAsync({
+                  cliBinPath,
+                  consumerDirectory,
+                  module: 'ESNext',
+                  moduleResolution: 'Bundler',
+                  name: 'cli-bundler',
+                }),
+            },
+          ]
+        : []),
+      ...peerProofs.map((proof, index) => ({
+        kind: 'peer',
+        run: async () => {
+          const proofDirectory = join(
+            isolatedConsumerRoot,
+            `public-export-${index}`
+          );
+          try {
+            peerResults[index] = await verifyIsolatedPackedConsumerAsync({
+              ...proof,
+              directory: proofDirectory,
+              packedPackages,
+              stagedPackedDirs,
+            });
+          } finally {
+            await removeDirectoryAsync(proofDirectory);
+          }
+        },
+      })),
+      {
+        kind: 'final',
+        label: 'Node import consumer',
+        run: () =>
+          runCommandAsync(process.execPath, ['runtime.mjs'], {
+            cwd: consumerDirectory,
+          }),
+      },
+      {
+        kind: 'final',
+        label: 'NodeNext declaration consumer',
+        run: () =>
+          runTypeScriptConsumerAsync(
+            consumerDirectory,
+            'tsconfig.nodenext.json'
+          ),
+      },
+      {
+        kind: 'final',
+        label: 'Bundler declaration consumer',
+        run: () =>
+          runTypeScriptConsumerAsync(
+            consumerDirectory,
+            'tsconfig.bundler.json'
+          ),
+      },
+      {
+        kind: 'final',
+        label: 'SSR runtime consumer',
+        run: () =>
+          runCommandAsync(process.execPath, ['ssr.mjs'], {
+            cwd: consumerDirectory,
+          }),
+      },
+      ...['baseline', 'bare', 'named'].map((name) => ({
+        kind: 'dce',
+        run: async () => {
+          bundles[name] = await bundleConsumerEntryAsync(
+            consumerDirectory,
+            `${name}.mjs`,
+            bundleExternals
+          );
+        },
+      })),
+    ];
+
+    await runWithConcurrency(combinedTasks, concurrency, async (task) => {
+      if (task.kind === 'peer') {
+        await task.run();
+        return;
+      }
+      if (task.kind === 'final') {
+        await captureProof(errors, task.label, task.run);
+        return;
+      }
+      try {
+        await task.run();
+      } catch (error) {
+        dceError ??= error;
+      }
+    });
 
     for (const [index, proof] of peerProofs.entries()) {
       const result = peerResults[index];
@@ -343,14 +546,6 @@ async function checkPliteReleaseArtifacts({
       }
     }
 
-    if (packageBoundariesOnly) {
-      console.log(
-        `Verified ${peerProofs.length} exact direct optional-peer closures across every packed Plite and Plate JavaScript export.`
-      );
-      printTransitivePeerOverlaps(transitivePeerOverlaps);
-      return;
-    }
-
     const headlessProofs = createPackedHeadlessRuntimeProofs(packedPackages, {
       specifierCache,
     }).filter(({ specifiers }) =>
@@ -364,12 +559,19 @@ async function checkPliteReleaseArtifacts({
     const headlessResults = await runWithConcurrency(
       headlessProofs,
       concurrency,
-      (proof, index) =>
-        verifyIsolatedPackedConsumerAsync({
-          ...proof,
-          directory: join(isolatedConsumerRoot, `headless-${index}`),
-          packedPackages,
-        })
+      async (proof, index) => {
+        const proofDirectory = join(isolatedConsumerRoot, `headless-${index}`);
+        try {
+          return await verifyIsolatedPackedConsumerAsync({
+            ...proof,
+            directory: proofDirectory,
+            packedPackages,
+            stagedPackedDirs,
+          });
+        } finally {
+          await removeDirectoryAsync(proofDirectory);
+        }
+      }
     );
     for (const [index, proof] of headlessProofs.entries()) {
       const result = headlessResults[index];
@@ -400,139 +602,6 @@ async function checkPliteReleaseArtifacts({
         `Headless packed proof differs from the canonical DAG. Expected ${expectedHeadlessSpecifiers.join(', ')}; received ${provenHeadless.join(', ')}.`
       );
     }
-
-    linkConsumerDependencies({ consumerDirectory, packedPackages });
-    const errors = [];
-
-    for (const packedPackage of packedPackages) {
-      errors.push(
-        ...auditInstalledPackage({
-          packageContract: packedPackage.packageContract,
-          packageDirectory: packedPackage.packageDirectory,
-          packageJson: packedPackage.packageJson,
-          specifierCache,
-        }).map((error) => `${packedPackage.packageJson.name}: ${error}`)
-      );
-    }
-
-    const sources = createConsumerSources(packedPackages);
-    const bundleExternals = getConsumerBundleExternals(
-      packedPackages,
-      specifierCache
-    );
-
-    if (sources.namedImportCount === 0) {
-      errors.push('No runtime named exports were found in packed artifacts.');
-    }
-
-    writeFileSync(join(consumerDirectory, 'consumer.ts'), sources.types);
-    writeFileSync(join(consumerDirectory, 'baseline.mjs'), sources.baseline);
-    writeFileSync(join(consumerDirectory, 'bare.mjs'), sources.bare);
-    writeFileSync(join(consumerDirectory, 'named.mjs'), sources.named);
-    writeFileSync(join(consumerDirectory, 'runtime.mjs'), sources.runtime);
-    writeFileSync(join(consumerDirectory, 'ssr.mjs'), sources.ssr);
-    writeTypeScriptConfigs(consumerDirectory);
-
-    const cliPackage = packedPackages.find(
-      ({ packageJson }) => packageJson.name === '@platejs/cli'
-    );
-    const cliBinPath = cliPackage
-      ? resolvePackageTarget(
-          cliPackage.packageDirectory,
-          cliPackage.packageJson.bin?.plate ?? './dist/bin.js'
-        )
-      : null;
-    const bundles = {};
-    const finalTasks = [
-      {
-        label: 'NodeNext declaration consumer',
-        run: () =>
-          runTypeScriptConsumerAsync(
-            consumerDirectory,
-            'tsconfig.nodenext.json'
-          ),
-      },
-      {
-        label: 'Bundler declaration consumer',
-        run: () =>
-          runTypeScriptConsumerAsync(
-            consumerDirectory,
-            'tsconfig.bundler.json'
-          ),
-      },
-      {
-        label: 'TypeScript 5 Bundler declaration consumer',
-        run: () =>
-          runTypeScriptConsumerAsync(
-            consumerDirectory,
-            'tsconfig.bundler.json',
-            { command: typescript5Compiler }
-          ),
-      },
-      {
-        label: 'Node import consumer',
-        run: () =>
-          runCommandAsync(process.execPath, ['runtime.mjs'], {
-            cwd: consumerDirectory,
-          }),
-      },
-      {
-        label: 'SSR runtime consumer',
-        run: () =>
-          runCommandAsync(process.execPath, ['ssr.mjs'], {
-            cwd: consumerDirectory,
-          }),
-      },
-      ...(cliBinPath
-        ? [
-            {
-              label: 'packed @platejs/cli NodeNext consumer',
-              run: () =>
-                verifyPackedCliGenerateAsync({
-                  cliBinPath,
-                  consumerDirectory,
-                  module: 'NodeNext',
-                  moduleResolution: 'NodeNext',
-                  name: 'cli-nodenext',
-                }),
-            },
-            {
-              label: 'packed @platejs/cli Bundler consumer',
-              run: () =>
-                verifyPackedCliGenerateAsync({
-                  cliBinPath,
-                  consumerDirectory,
-                  module: 'ESNext',
-                  moduleResolution: 'Bundler',
-                  name: 'cli-bundler',
-                }),
-            },
-          ]
-        : []),
-      ...['baseline', 'bare', 'named'].map((name) => ({
-        label: null,
-        run: async () => {
-          bundles[name] = await bundleConsumerEntryAsync(
-            consumerDirectory,
-            `${name}.mjs`,
-            bundleExternals
-          );
-        },
-      })),
-    ];
-
-    let dceError = null;
-    await runWithConcurrency(finalTasks, concurrency, async (task) => {
-      if (task.label) {
-        await captureProof(errors, task.label, task.run);
-        return;
-      }
-      try {
-        await task.run();
-      } catch (error) {
-        dceError ??= error;
-      }
-    });
 
     await captureProof(errors, 'bare and named DCE', () => {
       if (dceError) throw dceError;
@@ -574,10 +643,13 @@ async function checkPliteReleaseArtifacts({
   } finally {
     if (keep) {
       console.log(`Kept release artifact fixture at ${workDirectory}`);
+      await removeDirectoryAsync(isolatedConsumerRoot);
     } else {
-      rmSync(workDirectory, { force: true, recursive: true });
+      await Promise.all([
+        removeDirectoryAsync(workDirectory),
+        removeDirectoryAsync(isolatedConsumerRoot),
+      ]);
     }
-    rmSync(isolatedConsumerRoot, { force: true, recursive: true });
   }
 }
 
