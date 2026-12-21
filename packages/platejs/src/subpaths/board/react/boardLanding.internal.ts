@@ -257,17 +257,13 @@ export const createBoardLanding = ({
       }
 
       if (normalized.length > 0) {
-        if (normalized.includes('\n')) {
-          const paragraphs = normalized.split('\n').map((line) => ({
-            children: [{ text: line }],
-            type: 'paragraph',
-          }));
+        const paragraphs = normalized.split('\n').map((line) => ({
+          children: [{ text: line }],
+          type: 'paragraph',
+        }));
 
-          tx.removeNodes(holderPath, 0, 1, root);
-          tx.insertNodes(holderPath, 0, paragraphs, root);
-        } else {
-          tx.insertText([...holderPath, 0, 0], 0, normalized, root);
-        }
+        tx.removeNodes(holderPath, 0, 1, root);
+        tx.insertNodes(holderPath, 0, paragraphs, root);
       }
     };
 
@@ -295,11 +291,10 @@ export const createBoardLanding = ({
 
         if (!holder) return id;
 
-        const at = { offset: 0, path: [...holder.path, 0, 0], root };
-
-        tx.selection.set({ anchor: at, focus: at });
-
         if (matchingPasteRules.length > 0) {
+          const at = { offset: 0, path: [...holder.path, 0, 0], root };
+
+          tx.selection.set({ anchor: at, focus: at });
           pendingPoint = at;
 
           return id;
