@@ -247,9 +247,11 @@ const nextConfig = (_phase: string) => {
       ...(process.env.PLATE_WWW_WEBPACK
         ? {}
         : { turbopackRustReactCompiler: true }),
+      ...(!isDev && (isLocalBrowserProd || !basicBuild)
+        ? { turbopackFileSystemCacheForBuild: true }
+        : {}),
       ...(!isDev && isLocalBrowserProd
         ? {
-            turbopackFileSystemCacheForBuild: true,
             turbopackMinify: false,
             turbopackSourceMaps: false,
           }
@@ -270,7 +272,13 @@ const nextConfig = (_phase: string) => {
         './src/registry/**/*.spec.*',
         './src/registry/**/*.test.*',
         './src/registry/changelog/entries/**/*',
+        './tests/**/*',
+        './scripts/**/*',
+        './*.tsbuildinfo',
       ],
+      '/.well-known/skills/**/*': ['./src/**/*', './public/**/*'],
+      '/api/dev/**/*': ['./src/**/*', './public/**/*'],
+      '/dev/**/*': ['./src/**/*', './public/**/*'],
     },
     outputFileTracingIncludes: {
       '/api/registry-source/\\[name\\]': REGISTRY_SOURCE_INCLUDES,
@@ -323,7 +331,8 @@ const nextConfig = (_phase: string) => {
 
     staticPageGenerationTimeout: 1200,
 
-    ...(docsSourceDir === '.source-async'
+    ...(process.env.PLATE_WWW_WEBPACK === '1' &&
+    docsSourceDir === '.source-async'
       ? {
           // tsconfig paths resolve collections/server before resolve.alias
           // applies, so the request is rewritten before resolution starts.
@@ -364,7 +373,16 @@ const nextConfig = (_phase: string) => {
                 ),
               },
             }
-          : {}),
+          : docsSourceDir === '.source-async'
+            ? {
+                resolveAlias: {
+                  ...buildWorkspaceAliases('dist'),
+                  'collections/server': toAppImportPath(
+                    path.join(APP_ROOT, '.source-async/server.ts')
+                  ),
+                },
+              }
+            : {}),
     },
 
     // The AI demo emulators read their fonts beside their own module as they

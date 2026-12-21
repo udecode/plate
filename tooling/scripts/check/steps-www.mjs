@@ -317,17 +317,14 @@ export const steps = [
   {
     name: 'www-build',
     cores: 4,
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
     holds: [
-      'packages/platejs/dist',
-      'packages/cli/dist',
-      'packages/test/dist',
       'apps/www/.registry-build',
-      'apps/www/.source',
       'apps/www/.source-async',
       'apps/www/.next',
     ],
     after: ['www'],
-    run: 'pnpm build:www:ci && pnpm --filter www check:page-load',
+    run: 'node tooling/scripts/ensure-platejs-dist.mjs --cli && PLATE_WWW_ASYNC_DOCS=1 PLATE_BUILD_BASIC=0 PLATE_WWW_ANALYZE=1 pnpm --filter www build && pnpm --filter www check:page-load',
     fix: 'Fix www production build or page-load bundle leak and rerun pnpm check www-build',
     invariant:
       'www builds cleanly for production and keeps create-preview chunks isolated from marketing/docs pages.',
@@ -335,6 +332,7 @@ export const steps = [
     affected: wwwBuildAffected,
     key: [],
     filesOnly: true,
+    ignoredReads: ['packages/platejs/dist/', 'packages/cli/dist/'],
   },
   {
     // It reruns the Node scripts of every keyed step concurrently within its

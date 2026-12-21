@@ -386,6 +386,7 @@ const WWW_BUILD_SCRIPTS = new Set([
   'apps/www/scripts/icon-names.mts',
   'apps/www/scripts/icon-placeholders.mts',
   'apps/www/scripts/lucide-icons.mts',
+  'apps/www/scripts/page-load-analyze.ts',
   'apps/www/scripts/page-load.ts',
   'apps/www/scripts/registry-build-publication.mts',
   'apps/www/scripts/registry-build-targets.mts',
@@ -402,6 +403,7 @@ const WWW_BUILD_TOOLING_SCRIPTS = new Set([
   'tooling/scripts/build-bun-package.mjs',
   'tooling/scripts/check-package-build-artifacts.mjs',
   'tooling/scripts/check-package-declaration-brands.mjs',
+  'tooling/scripts/ensure-platejs-dist.mjs',
   'tooling/scripts/finalize-plate-declarations.mjs',
   'tooling/scripts/plite-internal-symbols.mjs',
 ]);

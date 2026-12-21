@@ -1,14 +1,49 @@
 import { spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const appRoot = path.resolve(import.meta.dirname, '..');
+const distDir = path.resolve(
+  appRoot,
+  process.env.PLATE_WWW_DIST_DIR ?? '.next'
+);
 const heapLimit = process.env.PLATE_BUILD_BASIC === '0' ? 8192 : 4096;
+const cliArgs = process.argv.slice(2);
+const useWebpack =
+  process.env.PLATE_WWW_WEBPACK === '1' || cliArgs.includes('--webpack');
+const bundlerArgs = useWebpack
+  ? cliArgs.includes('--webpack')
+    ? []
+    : ['--webpack']
+  : cliArgs.includes('--turbopack')
+    ? []
+    : ['--turbopack'];
+const analyzeArgs =
+  !useWebpack &&
+  process.env.PLATE_WWW_ANALYZE === '1' &&
+  !cliArgs.includes('--analyze')
+    ? ['--analyze']
+    : [];
+
+if (useWebpack) {
+  rmSync(path.join(distDir, 'diagnostics/analyze'), {
+    force: true,
+    recursive: true,
+  });
+} else {
+  rmSync(path.join(distDir, 'page-load-report.json'), { force: true });
+}
+
 console.log(`Next.js build heap limit: ${heapLimit} MiB`);
 const result = spawnSync(
   process.execPath,
   [
     fileURLToPath(import.meta.resolve('next/dist/bin/next')),
     'build',
-    ...process.argv.slice(2),
+    ...bundlerArgs,
+    ...analyzeArgs,
+    ...cliArgs,
   ],
   {
     env: {
