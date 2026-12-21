@@ -69,17 +69,6 @@ export function dedupeNodeSelectionPaths(paths: readonly Path[]): Path[] {
   return deduped;
 }
 
-export const TABLE_CELL_NODE_TYPES =
-  /*#__PURE__*/
-  new Set([
-    'table-cell',
-    'tableCell',
-    'tableHeader',
-    'tableHeaderCell',
-    'td',
-    'th',
-  ]);
-
 export function normalizeSelectionInput(
   selection: Selection | null
 ): Selection | null {

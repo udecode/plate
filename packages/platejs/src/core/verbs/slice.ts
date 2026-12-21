@@ -1,4 +1,3 @@
-import { getDocMainChunks } from '../chunk-list';
 import { cloneValue, isSafeObjectKey } from '../clone';
 import type { Editor } from '../editor-types';
 import { collectNodeText } from '../node-query';
@@ -11,6 +10,8 @@ import { normalizeRoot } from '../step-validate';
 import { getTxDraft } from '../tx';
 import { isPointLike, isRangeExpanded } from '../tx-delete';
 import {
+  canInsertNodesAt,
+  getDefaultBlockType,
   isSharedChildRootSlot,
   getNode,
   getRootChildren,
@@ -19,7 +20,6 @@ import {
 import type { Transaction, TxDraft } from '../tx-types';
 import {
   dedupeNodeSelectionPaths,
-  TABLE_CELL_NODE_TYPES,
   readRootSafe,
   optRoot,
   visitAllRootRefs,
@@ -171,29 +171,23 @@ export const sliceReplace = (
   opts?: Record<string, unknown>
 ): boolean => {
   const draft = getTxDraft(tx);
+  const schema = draft.activeSchema;
   if (!slice || typeof slice !== 'object') return false;
-  let rawNodes = Array.isArray(slice.content)
-    ? (slice.content as readonly Descendant[])
+  let rawNodes: readonly Descendant[] = Array.isArray(slice.content)
+    ? slice.content
     : Array.isArray(slice.fragment)
-      ? (slice.fragment as readonly Descendant[])
+      ? slice.fragment
       : [];
   const rawAt = opts?.at;
-  let normalizedAt: Selection | undefined;
-  if (isPointLike(rawAt) && !('anchor' in rawAt) && !('kind' in rawAt)) {
-    const pt: Point = {
-      offset: rawAt.offset,
-      path: rawAt.path,
-    };
-    normalizedAt = {
-      anchor: pt,
-      focus: pt,
-      kind: 'text',
-      ...optRoot(explicitRootOf(rawAt)),
-    };
-  } else {
-    normalizedAt = rawAt as Selection | undefined;
-  }
-  const targetSel = normalizedAt ?? draft.curSel;
+  const targetSel: Selection | null | undefined =
+    isPointLike(rawAt) && !('anchor' in rawAt) && !('kind' in rawAt)
+      ? {
+          anchor: { offset: rawAt.offset, path: rawAt.path },
+          focus: { offset: rawAt.offset, path: rawAt.path },
+          kind: 'text',
+          ...optRoot(explicitRootOf(rawAt)),
+        }
+      : ((rawAt as Selection | undefined) ?? draft.curSel);
   const selRoot =
     explicitRootOf(opts) ??
     explicitRootOf(targetSel) ??
@@ -406,7 +400,7 @@ export const sliceReplace = (
 
     if (allTextOnly) {
       const combinedText = nodes
-        .map((n) => (isTextNode(n) ? n.text : ''))
+        .map((n) => (n as { text: string }).text)
         .join('');
       if (combinedText.length > 0) {
         if (activeStoredMarks !== null) {
@@ -416,11 +410,11 @@ export const sliceReplace = (
           return true;
         }
         tx.insertText(pt.path, pt.offset, combinedText, root);
-        const nextPt = {
-          offset: pt.offset + combinedText.length,
-          path: pt.path,
-        };
-        setCollapsedSelection(draft, nextPt, root);
+        setCollapsedSelection(
+          draft,
+          { offset: pt.offset + combinedText.length, path: pt.path },
+          root
+        );
       }
       return true;
     }
@@ -436,8 +430,8 @@ export const sliceReplace = (
     }
     const isEmptyTextBlock =
       isElementNode(curBlock) &&
-      !draft.activeSchema.isVoid(curBlock.type) &&
-      !draft.activeSchema.isInline(curBlock.type) &&
+      !schema.isVoid(curBlock.type) &&
+      !schema.isInline(curBlock.type) &&
       curBlock.children.length === 1 &&
       isTextNode(curBlock.children[0]) &&
       curBlock.children[0].text.length === 0;
@@ -447,36 +441,32 @@ export const sliceReplace = (
     const first = nodes[0];
     const startsWithNonTextBlock =
       isElementNode(first) &&
-      !draft.activeSchema.isInline(first.type) &&
-      (draft.activeSchema.isVoid(first.type) ||
-        draft.activeSchema.isObject(first.type) ||
+      !schema.isInline(first.type) &&
+      (schema.isVoid(first.type) ||
+        schema.isObject(first.type) ||
         first.type === 'image' ||
         first.type === 'img' ||
         !first.children.every(isInlineOrText));
     const openStart = isNumber(slice.openStart) ? slice.openStart : 0;
     const openEnd = isNumber(slice.openEnd) ? slice.openEnd : 0;
-    const hasConflictingBlockProps = (el: ElementNode): boolean => {
-      for (const k of Object.keys(el)) {
-        if (k === 'type' || k === 'children' || k === 'id') continue;
-        if ((el as Record<string, unknown>)[k] !== undefined) return true;
-      }
-      return false;
-    };
     const single = nodes.length === 1 && isElementNode(first) ? first : null;
     if (
       single &&
-      !draft.activeSchema.isInline(single.type) &&
-      !draft.activeSchema.isVoid(single.type) &&
+      !schema.isInline(single.type) &&
+      !schema.isVoid(single.type) &&
       single.children.length > 0 &&
       single.children.every(isInlineOrText)
     ) {
       const openBlock =
         (openStart > 0 || openEnd > 0) &&
         (!isEmptyParagraph || (single.listType && originalCount === 1)) &&
-        !draft.activeSchema.isObject(single.type);
+        !schema.isObject(single.type);
       const plainParagraph =
         (single.type === 'paragraph' || single.type === 'p') &&
-        !hasConflictingBlockProps(single) &&
+        !Object.entries(single).some(
+          ([k, v]) =>
+            k !== 'type' && k !== 'children' && k !== 'id' && v !== undefined
+        ) &&
         isElementNode(curBlock) &&
         !isEmptyTextBlock &&
         curBlock.children.every(isInlineOrText);
@@ -518,20 +508,15 @@ export const sliceReplace = (
       ) {
         return el.listType;
       }
-      if (isString(el.listStyleType) && el.listStyleType.length > 0) {
-        const t = el.listStyleType.toLowerCase();
-        if (t === 'todo' || t === 'task') return 'task';
-        if (
-          t === 'disc' ||
-          t === 'circle' ||
-          t === 'square' ||
-          t === 'bulleted'
-        ) {
-          return 'bulleted';
-        }
-        return 'numbered';
-      }
-      return null;
+      const raw = nonEmptyString(el.listStyleType)?.toLowerCase();
+      if (!raw) return null;
+      if (raw === 'todo' || raw === 'task') return 'task';
+      return raw === 'disc' ||
+        raw === 'circle' ||
+        raw === 'square' ||
+        raw === 'bulleted'
+        ? 'bulleted'
+        : 'numbered';
     };
     const getListDepth = (el: Descendant): number =>
       isNumber(el.indent) && el.indent >= 1 ? Math.floor(el.indent) : 1;
@@ -599,30 +584,18 @@ export const sliceReplace = (
         if (isJoinedHead) firstListSourceId = sourceId;
         const next: Record<string, unknown> = { ...n, indent: landed };
         if (targetEl && sourceId === firstListSourceId) {
-          const targetId = nonEmptyString(targetEl.listId);
-          if (targetId) {
-            next.listId = targetId;
-          } else {
-            delete next.listId;
-          }
-          if (targetEl.listLevels !== undefined) {
-            next.listLevels = targetEl.listLevels;
-          } else {
-            delete next.listLevels;
-          }
+          const syncProp = (key: string, value: unknown) => {
+            if (value !== undefined) next[key] = value;
+            else delete next[key];
+          };
+          syncProp('listId', nonEmptyString(targetEl.listId) ?? undefined);
+          syncProp('listLevels', targetEl.listLevels);
           if (landed === landingDepth && kind === targetKind) {
-            if (targetEl.listStyle !== undefined) {
-              next.listStyle = targetEl.listStyle;
-            } else {
-              delete next.listStyle;
-            }
+            syncProp('listStyle', targetEl.listStyle);
           }
           if (isJoinedHead && targetEl === target && isEmptyTextBlock) {
-            if (targetEl.listRestart !== undefined) {
-              next.listRestart = targetEl.listRestart;
-            }
-            if (targetEl.listStart !== undefined) {
-              next.listStart = targetEl.listStart;
+            for (const k of ['listRestart', 'listStart'] as const) {
+              if (targetEl[k] !== undefined) next[k] = targetEl[k];
             }
           }
         } else {
@@ -653,7 +626,7 @@ export const sliceReplace = (
 
     const rootPrefixLen =
       parentPath.length === 0 && (!root || root === 'main')
-        ? (draft.activeSchema.rootConstraint?.prefix.length ?? 0)
+        ? (schema.rootConstraint?.prefix.length ?? 0)
         : 0;
     const inRequiredPrefix = rootPrefixLen > 0 && blockIdx < rootPrefixLen;
 
@@ -663,7 +636,7 @@ export const sliceReplace = (
       nodes.length === 1 &&
       originalCount > 1 &&
       isElementNode(nodes[0]) &&
-      !draft.activeSchema.isObject(nodes[0].type) &&
+      !schema.isObject(nodes[0].type) &&
       !collectNodeText(nodes[0])
     ) {
       return false;
@@ -677,7 +650,7 @@ export const sliceReplace = (
       isElementNode(parent) &&
       isElementNode(nodes[0]) &&
       getListKind(nodes[0]) &&
-      !draft.activeSchema.canPlace(nodes, { parent, replace: true })
+      !schema.canPlace(nodes, { parent, replace: true })
     ) {
       const at = (parentPath.at(-1) ?? 0) + 1;
       const outer = parentPath.slice(0, -1);
@@ -685,9 +658,7 @@ export const sliceReplace = (
       if (
         !outer.length &&
         landed.some(
-          (n) =>
-            isElementNode(n) &&
-            !draft.activeSchema.allowsElementType('root', n.type)
+          (n) => isElementNode(n) && !schema.allowsElementType('root', n.type)
         )
       ) {
         return false;
@@ -706,8 +677,7 @@ export const sliceReplace = (
       openStart > 0 &&
       head.children.every(isInlineOrText) &&
       (inRequiredPrefix ||
-        (!parentPath.length &&
-          !draft.activeSchema.allowsElementType('root', head.type)) ||
+        (!parentPath.length && !schema.allowsElementType('root', head.type)) ||
         !listHead ||
         (!!head.childRoots && !slice.roots));
     if (keepTarget) {
@@ -725,27 +695,14 @@ export const sliceReplace = (
         ...(curBlock.textAlign ? { textAlign: curBlock.textAlign } : {}),
       };
     }
-    const violatesRootConstraints = (netDelta: number): boolean => {
-      if (parentPath.length !== 0 || (root !== undefined && root !== 'main')) {
-        return false;
-      }
-      for (const n of rebasedNodes) {
-        if (
-          isElementNode(n) &&
-          !draft.activeSchema.allowsElementType('root', n.type)
-        ) {
-          return true;
-        }
-      }
-      if (
-        isNumber(draft.activeSchema.rootMax) &&
-        getRootChildren(draft, root).length + netDelta >
-          draft.activeSchema.rootMax
-      ) {
-        return true;
-      }
-      return false;
-    };
+    const violatesRootConstraints = (netDelta: number) =>
+      parentPath.length === 0 &&
+      (root === undefined || root === 'main') &&
+      (rebasedNodes.some(
+        (n) => isElementNode(n) && !schema.allowsElementType('root', n.type)
+      ) ||
+        (isNumber(schema.rootMax) &&
+          getRootChildren(draft, root).length + netDelta > schema.rootMax));
 
     if (
       (keepTarget || !inRequiredPrefix) &&
@@ -769,9 +726,9 @@ export const sliceReplace = (
       Boolean(
         n &&
         isElementNode(n) &&
-        !draft.activeSchema.isVoid(n.type) &&
-        !draft.activeSchema.isObject(n.type) &&
-        !draft.activeSchema.isInline(n.type) &&
+        !schema.isVoid(n.type) &&
+        !schema.isObject(n.type) &&
+        !schema.isInline(n.type) &&
         n.children.length > 0 &&
         n.children.every(isInlineOrText)
       );
@@ -798,7 +755,7 @@ export const sliceReplace = (
         (split ||
           openStart ||
           !isElementNode(last) ||
-          !draft.activeSchema.getElementSlicePolicy?.(last.type)?.endMatter);
+          !schema.getElementSlicePolicy?.(last.type)?.endMatter);
       if (mergeFirst || mergeLast || (split && !multiple)) {
         const middle = multiple
           ? rebasedNodes.slice(mergeFirst ? 1 : 0, mergeLast ? -1 : undefined)
@@ -861,10 +818,7 @@ export const sliceReplace = (
         const defaultChild = createDefaultChildForElement(draft, cellType);
         const defaultBlockType = isElementNode(defaultChild)
           ? defaultChild.type
-          : draft.activeSchema.element('p') &&
-              !draft.activeSchema.element('paragraph')
-            ? 'p'
-            : 'paragraph';
+          : getDefaultBlockType(draft);
         const cellBlocks: Descendant[] = [];
         let inlineBuf: Descendant[] = [];
         const flushInline = () => {
@@ -883,23 +837,11 @@ export const sliceReplace = (
             }
             flushInline();
             if (!isElementNode(item)) continue;
-            if (draft.activeSchema.allowsElementType(cellType, item.type)) {
+            if (schema.allowsElementType(cellType, item.type)) {
               cellBlocks.push(item);
-            } else if (
-              TABLE_CELL_NODE_TYPES.has(item.type) &&
-              item.children.length > 0
-            ) {
+            } else {
               visit(item.children);
-            } else if (
-              item.children.length > 0 &&
-              item.children.every(isInlineOrText)
-            ) {
-              cellBlocks.push({
-                children: coalesceAdjacentLeaves(item.children),
-                type: defaultBlockType,
-              });
-            } else if (item.children.length > 0) {
-              visit(item.children);
+              flushInline();
             }
           }
         };
@@ -914,9 +856,7 @@ export const sliceReplace = (
           cellNode.type,
           cloneValue(nodes)
         );
-        if (cellNode.children.length > 0) {
-          tx.removeNodes(cellPath, 0, cellNode.children.length, selRoot);
-        }
+        tx.removeNodes(cellPath, 0, cellNode.children.length, selRoot);
         tx.insertNodes(cellPath, 0, cellBlocks, selRoot);
       }
       return true;
@@ -955,18 +895,35 @@ export const sliceReplace = (
         inserted = nodes.map(join);
       }
     }
-    removeSelectedPaths(draft, deduped, selRoot);
-    tx.insertNodes(parentPath, insertIdx, inserted, selRoot);
-    selectEdge(draft, [...parentPath, insertIdx + nodes.length - 1], selRoot);
+    const parentNode = parentPath.length
+      ? getNode(draft, parentPath, selRoot)
+      : null;
+    const allows = (type: string) =>
+      inserted.every(
+        (n) => !isElementNode(n) || schema.allowsElementType(type, n.type)
+      );
+    let targetPath: Path = parentPath;
+    let at = insertIdx;
+    if (isElementNode(parentNode) && !allows(parentNode.type)) {
+      if (
+        deduped.length !== 1 ||
+        !isElementNode(destination) ||
+        schema.isVoid(destination.type) ||
+        !allows(destination.type)
+      ) {
+        return canInsertNodesAt(draft, parentPath, inserted, selRoot);
+      }
+      tx.removeNodes(firstPath, 0, destination.children.length, selRoot);
+      targetPath = firstPath;
+      at = 0;
+    } else {
+      removeSelectedPaths(draft, deduped, selRoot);
+    }
+    tx.insertNodes(targetPath, at, inserted, selRoot);
+    selectEdge(draft, [...targetPath, at + inserted.length - 1], selRoot);
     return true;
   }
 
-  const rootLen =
-    selRoot &&
-    draft.curValue.roots &&
-    Object.hasOwn(draft.curValue.roots, selRoot)
-      ? draft.curValue.roots[selRoot].length
-      : getDocMainChunks(draft.curValue).length;
-  tx.insertNodes([], rootLen, nodes, selRoot);
+  tx.insertNodes([], getRootChildren(draft, selRoot).length, nodes, selRoot);
   return true;
 };
