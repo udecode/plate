@@ -440,11 +440,15 @@ const formatEpisodeStepSection = (stepEntry) => {
   return lines.join('\n');
 };
 
-export const buildRedEpisodeFollowUpMessage = (plan, addedSteps) => {
+export const buildRedEpisodeFollowUpMessage = (
+  plan,
+  addedSteps,
+  existingSteps = []
+) => {
   const stepNames = addedSteps.map((s) => s.step);
-  const allStepNames = [...new Set([...plan.stepNames, ...stepNames])].toSorted(
-    (a, b) => a.localeCompare(b)
-  );
+  const allStepNames = [
+    ...new Set([...existingSteps, ...plan.stepNames, ...stepNames]),
+  ].toSorted((a, b) => a.localeCompare(b));
   const checkSteps = allStepNames.filter(isCheckCliStep);
   const unionCmd =
     checkSteps.length > 0
@@ -1048,6 +1052,27 @@ export const evaluateRedWorkerRetryState = (
   let latestRedTip = null;
   let latestRedPrivateTip = null;
 
+  const attachedStepsByThread = new Map();
+  for (const event of list) {
+    if (
+      event?.kind !== 'ephemeral-worker' ||
+      event.workerKind !== 'red' ||
+      event.attached !== true ||
+      !filled(event.threadId)
+    ) {
+      continue;
+    }
+    const tid = event.threadId.trim();
+    if (!attachedStepsByThread.has(tid)) {
+      attachedStepsByThread.set(tid, new Set());
+    }
+    const set = attachedStepsByThread.get(tid);
+    if (filled(event.step)) set.add(event.step.trim());
+    if (Array.isArray(event.steps)) {
+      for (const s of event.steps) if (filled(s)) set.add(s.trim());
+    }
+  }
+
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const event = list[i];
     if (!event || event.dry || event.offNext) continue;
@@ -1088,6 +1113,28 @@ export const evaluateRedWorkerRetryState = (
       continue;
     }
     if (!matchesEpisodeWorkerEvent(event, plan)) continue;
+    // Count a prior spawn against retry-cap only when it actually covered at
+    // least one active failing step (initial brief or delivered follow-up);
+    // an undelivered step must not be stranded at retry-cap.
+    if (activeStepNames.size > 0) {
+      const covered = new Set();
+      if (filled(event.step)) covered.add(event.step.trim());
+      if (Array.isArray(event.steps)) {
+        for (const s of event.steps) if (filled(s)) covered.add(s.trim());
+      }
+      if (filled(event.threadId)) {
+        for (const s of attachedStepsByThread.get(event.threadId.trim()) ??
+          []) {
+          covered.add(s);
+        }
+      }
+      if (
+        covered.size > 0 &&
+        ![...activeStepNames].some((step) => covered.has(step))
+      ) {
+        continue;
+      }
+    }
     episodeAttempts += 1;
     const atMs = Date.parse(event.at ?? '');
     if (Number.isFinite(atMs) && atMs > lastSpawnMs) {

@@ -342,44 +342,57 @@ export async function spawnEphemeralOpsWorker(
             env,
             homeDir,
             mcpOpts,
-            message: buildRedEpisodeFollowUpMessage(plan, addedSteps),
+            message: buildRedEpisodeFollowUpMessage(plan, addedSteps, [
+              ...delivered,
+            ]),
             t3Home,
             threadId: existing.threadId.trim(),
           });
-          if (sent.ok) {
-            const addedNames = addedSteps.map((s) => s.step);
-            if (common) {
-              recordEphemeralWorkerEvent(common, {
-                at: new Date(now).toISOString(),
-                attached: true,
-                ...(plan.culprit ? { culprit: plan.culprit } : {}),
-                episode: plan.episodeId,
-                fingerprint: plan.fingerprint,
-                kind: 'ephemeral-worker',
-                ...(existing.link ? { link: existing.link } : {}),
-                ...(plan.privateTip ? { privateTip: plan.privateTip } : {}),
-                spawned: false,
-                step: addedNames[0],
-                steps: addedNames,
-                threadId: existing.threadId.trim(),
-                ...(plan.tip ? { tip: plan.tip } : {}),
-                title: existing.title ?? plan.title,
-                wake: false,
-                workerKind: 'red',
-              });
-            }
+          if (!sent.ok) {
             return workerResult(plan, {
-              action: 'attached',
-              attachedSteps: addedNames,
-              deduped: true,
+              action: 'attach-failed',
+              deduped: false,
+              error: sent.error || 't3 thread send failed',
               existingThreadId: existing.threadId,
               link: existing.link ?? null,
-              ok: true,
-              reason: 'attached-to-active',
+              ok: false,
+              reason: 'attach-failed',
               threadId: existing.threadId,
               title: existing.title ?? plan.title,
             });
           }
+          const addedNames = addedSteps.map((s) => s.step);
+          if (common) {
+            recordEphemeralWorkerEvent(common, {
+              at: new Date(now).toISOString(),
+              attached: true,
+              ...(plan.culprit ? { culprit: plan.culprit } : {}),
+              episode: plan.episodeId,
+              fingerprint: plan.fingerprint,
+              kind: 'ephemeral-worker',
+              ...(existing.link ? { link: existing.link } : {}),
+              ...(plan.privateTip ? { privateTip: plan.privateTip } : {}),
+              spawned: false,
+              step: addedNames[0],
+              steps: addedNames,
+              threadId: existing.threadId.trim(),
+              ...(plan.tip ? { tip: plan.tip } : {}),
+              title: existing.title ?? plan.title,
+              wake: false,
+              workerKind: 'red',
+            });
+          }
+          return workerResult(plan, {
+            action: 'attached',
+            attachedSteps: addedNames,
+            deduped: true,
+            existingThreadId: existing.threadId,
+            link: existing.link ?? null,
+            ok: true,
+            reason: 'attached-to-active',
+            threadId: existing.threadId,
+            title: existing.title ?? plan.title,
+          });
         }
       }
       return workerResult(plan, {
