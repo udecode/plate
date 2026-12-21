@@ -184,6 +184,7 @@ export function attachInputController(
   let dragSource: number | undefined;
   let destroyed = false;
   const getBlock = (i: number) => editor.read.blockAt(i, root);
+  const readNode = (path: Path) => editor.read.node(path, root);
   const hiddenBoundary = (index: number) => {
     const block = slotView.getBlockElement(index);
     const selector = '[data-editor-dom-coverage-boundary]';
@@ -218,7 +219,7 @@ export function attachInputController(
   };
   const isLocked = (p: Point) =>
     p.path.some((_, i) => {
-      const n = editor.read.node(p.path.slice(0, i + 1), root);
+      const n = readNode(p.path.slice(0, i + 1));
       return (
         n &&
         isElementNode(n) &&
@@ -231,13 +232,18 @@ export function attachInputController(
     editable.contains(node) &&
     !foreignSurfaces.contains(node) &&
     !isInsideNestedEditorRoot(editable, node);
-  const targetRange = (event: InputEvent) => {
+  const targetPoints = (event: InputEvent): [Point, Point] | null => {
     const target = event.getTargetRanges?.()[0];
-    return target &&
-      inEditable(target.startContainer) &&
-      inEditable(target.endContainer)
-      ? target
-      : null;
+    if (
+      !target ||
+      !inEditable(target.startContainer) ||
+      !inEditable(target.endContainer)
+    ) {
+      return null;
+    }
+    const from = toPoint(target.startContainer, target.startOffset);
+    const to = toPoint(target.endContainer, target.endOffset);
+    return from && to ? [from, to] : null;
   };
   const selection = () => {
     const sel = editor.read.selection();
@@ -344,7 +350,7 @@ export function attachInputController(
       hiddenBoundary((backward ? sel.focus : sel.anchor).path[0])
     ) {
       const edge = backward ? (b[0] as Text).length : 0;
-      const leaf = editor.read.node(sel.anchor.path, root);
+      const leaf = readNode(sel.anchor.path);
       if (
         b[1] !== edge &&
         isTextNode(leaf) &&
@@ -380,6 +386,10 @@ export function attachInputController(
         sync(undefined, true)
       )
     : null;
+  let pointerFocus = false;
+  const isPressed = () =>
+    pointerFocus ||
+    !!(claims?.isPointerPressed() || transfer?.isPointerPressed());
   const importSelection = () => {
     if (writingSelection) return;
     const active = getActiveElement(doc);
@@ -413,8 +423,7 @@ export function attachInputController(
       !readOnly &&
       isDocRoot(active) &&
       editor.lastCommit()?.docChanged &&
-      !claims?.isPointerPressed() &&
-      !transfer?.isPointerPressed() &&
+      !isPressed() &&
       prev &&
       !isCollapsedSelection(prev) &&
       next &&
@@ -472,7 +481,7 @@ export function attachInputController(
     const path = [...p.path];
     while (path.length) {
       path[path.length - 1] += forward ? 1 : -1;
-      const n = (path.at(-1) ?? 0) < 0 ? null : editor.read.node(path, root);
+      const n = (path.at(-1) ?? 0) < 0 ? null : readNode(path);
       if (n) {
         if (!forward) return findLastLeafPoint(n, path);
         return {
@@ -487,8 +496,7 @@ export function attachInputController(
   const blockPath = (path: Path, tx?: Transaction) =>
     textBlockPath(
       path,
-      (p) =>
-        tx ? getNodeAtDoc(tx.getValue(), p, root) : editor.read.node(p, root),
+      (p) => (tx ? getNodeAtDoc(tx.getValue(), p, root) : readNode(p)),
       editor.kit.schema.isInline
     );
   const canJoin = (left: Path, right: Path) => {
@@ -496,7 +504,7 @@ export function attachInputController(
     return (
       pathEquals(left.slice(0, -1), right.slice(0, -1)) &&
       [left, right].every((path) => {
-        const node = editor.read.node(path, root);
+        const node = readNode(path);
         if (
           !node ||
           !isElementNode(node) ||
@@ -679,11 +687,11 @@ export function attachInputController(
   };
   const applyRules = (
     point: Point,
-    trigger: 'beforeInsert' | 'insert' | 'paste' | 'break',
-    text: string
+    trigger: 'beforeInsert' | 'insert' | 'paste' | 'break' = 'insert',
+    text = ''
   ) => {
     if (!editor.kit.inputRules.length) return false;
-    const leaf = editor.read.node(point.path, root);
+    const leaf = readNode(point.path);
     if (!isTextNode(leaf)) return false;
     const source =
       trigger === 'insert' || trigger === 'break'
@@ -824,7 +832,7 @@ export function attachInputController(
         tx.setSelection(range(pt));
         const active = getNodeAtDoc(tx.getValue(), pt.path, root);
         if (!text || text === '\n') {
-          const previous = editor.read.node(sel.anchor.path, root);
+          const previous = readNode(sel.anchor.path);
           if (
             isTextNode(previous) &&
             !text &&
@@ -839,11 +847,13 @@ export function attachInputController(
             isTextNode(previous)
           ) {
             const { text: _, ...carry } = previous;
-            const patch = Object.fromEntries(
-              Object.keys(carry).map((k) => [k, undefined])
-            );
-            if (Object.keys(patch).length) {
-              tx.setLeafMarks(pt.path, patch, root);
+            const keys = Object.keys(carry);
+            if (keys.length) {
+              tx.setLeafMarks(
+                pt.path,
+                Object.fromEntries(keys.map((k) => [k, undefined])),
+                root
+              );
               tx.setStoredMarks(carry);
             }
           }
@@ -1028,18 +1038,10 @@ export function attachInputController(
     }
     if (type === 'deleteByCut' || type === 'deleteByDrag') return;
     let p = sel.focus;
-    const at = (path: Path) => editor.read.node(path, root);
-    let leaf = at(p.path);
+    let leaf = readNode(p.path);
     if (!isTextNode(leaf)) return;
     if (forward ? p.offset === leaf.text.length : !p.offset) {
-      const ownerPath = p.path.slice(0, -1);
-      const owner = at(ownerPath);
-      if (
-        !leaf.text &&
-        isElementNode(owner) &&
-        editor.kit.schema.isInline(owner) &&
-        !voidAt(p)
-      ) {
+      const removeInline = (target: Path) => {
         editor.tx(
           (tx) =>
             tx.setSelection(
@@ -1047,8 +1049,8 @@ export function attachInputController(
                 removeInlineAndMergeSiblings(
                   { root },
                   tx,
-                  ownerPath.slice(0, -1),
-                  ownerPath.at(-1) ?? 0,
+                  target.slice(0, -1),
+                  target.at(-1) ?? 0,
                   p,
                   true
                 )
@@ -1057,13 +1059,23 @@ export function attachInputController(
           { origin }
         );
         sync();
+      };
+      const ownerPath = p.path.slice(0, -1);
+      const owner = readNode(ownerPath);
+      if (
+        !leaf.text &&
+        isElementNode(owner) &&
+        editor.kit.schema.isInline(owner) &&
+        !voidAt(p)
+      ) {
+        removeInline(ownerPath);
         return;
       }
       const other = adjacent(p, forward);
       if (!other) return;
       if (p.path[0] !== other.path[0] && hiddenBoundary(other.path[0])) return;
       const parent = other.path.slice(0, -1);
-      const node = at(parent);
+      const node = readNode(parent);
       const { schema } = editor.kit;
       if (
         node &&
@@ -1071,21 +1083,7 @@ export function attachInputController(
         schema.isInline(node) &&
         (schema.isVoid(node) || schema.getElementBehavior(node).readOnly)
       ) {
-        editor.tx(
-          (tx) => {
-            const caret = removeInlineAndMergeSiblings(
-              { root },
-              tx,
-              parent.slice(0, -1),
-              parent.at(-1) ?? 0,
-              p,
-              true
-            );
-            tx.setSelection(range(caret));
-          },
-          { origin }
-        );
-        sync();
+        removeInline(parent);
         return;
       }
       if (voidAt(other) && other.path.length === 2) {
@@ -1117,7 +1115,7 @@ export function attachInputController(
         const right = forward ? other : p;
         const rightPath = blockPath(right.path);
         const leftPath = blockPath(left.path);
-        const rightLeaf = at(right.path);
+        const rightLeaf = readNode(right.path);
         if (
           forward &&
           isTextNode(rightLeaf) &&
@@ -1152,8 +1150,8 @@ export function attachInputController(
           ) {
             return;
           }
-          const tail = at(leftPath);
-          const after = at(rightPath);
+          const tail = readNode(leftPath);
+          const after = readNode(rightPath);
           if (
             isElementNode(tail) &&
             schema.element(tail.type)?.structure?.role === 'cell'
@@ -1211,7 +1209,7 @@ export function attachInputController(
         return;
       }
       p = other;
-      leaf = at(p.path);
+      leaf = readNode(p.path);
       if (!isTextNode(leaf)) return;
     }
     let offset =
@@ -1249,6 +1247,7 @@ export function attachInputController(
     nativeInsert = null;
     nativeDelete = undefined;
     dragSource = undefined;
+    pointerFocus = false;
   };
   let pendingComposition: TextSelection | null = null;
   let terminalText: string | null = null;
@@ -1456,31 +1455,28 @@ export function attachInputController(
           type.startsWith('deleteWord') ||
           type.includes('Line'))
       ) {
-        const tr = unidentified ? null : targetRange(event);
-        const from = tr && toPoint(tr.startContainer, tr.startOffset);
-        const to = tr && toPoint(tr.endContainer, tr.endOffset);
-        if (
-          from &&
-          to &&
-          !isLocked(from) &&
-          !isLocked(to) &&
-          !(pathEquals(from.path, to.path) && from.offset === to.offset) &&
-          !(
-            from.path.length !== to.path.length &&
-            type.startsWith('deleteContent')
-          ) &&
-          (pathEquals(blockPath(from.path), blockPath(to.path)) ||
-            (android &&
-              !comparePoints(from, sel.anchor) &&
-              !editor.lastCommit()?.docChanged))
-        ) {
-          const target = deletionTarget(range(from, to), type, (path) =>
-            editor.read.node(path, root)
-          );
-          if (target) {
-            if (event.cancelable) remove(target, type);
-            else nativeDelete = () => remove(target, type);
-            return;
+        const pts = unidentified ? null : targetPoints(event);
+        if (pts) {
+          const [from, to] = pts;
+          if (
+            !isLocked(from) &&
+            !isLocked(to) &&
+            !(pathEquals(from.path, to.path) && from.offset === to.offset) &&
+            !(
+              from.path.length !== to.path.length &&
+              type.startsWith('deleteContent')
+            ) &&
+            (pathEquals(blockPath(from.path), blockPath(to.path)) ||
+              (android &&
+                !comparePoints(from, sel.anchor) &&
+                !editor.lastCommit()?.docChanged))
+          ) {
+            const target = deletionTarget(range(from, to), type, readNode);
+            if (target) {
+              if (event.cancelable) remove(target, type);
+              else nativeDelete = () => remove(target, type);
+              return;
+            }
           }
         }
       }
@@ -1514,7 +1510,7 @@ export function attachInputController(
         );
       } else if (type === 'insertTranspose' && isCollapsedSelection(sel)) {
         const { offset, path } = sel.focus;
-        const leaf = editor.read.node(path, root);
+        const leaf = readNode(path);
         if (!isTextNode(leaf) || offset < 1 || leaf.text.length < 2) return;
         const end = Math.min(
           offset + codePointStep(leaf.text, offset, true),
@@ -1529,19 +1525,15 @@ export function attachInputController(
         );
       } else if (event.data) {
         const text = event.data;
-        const target = targetRange(event);
-        const from =
-          target && toPoint(target.startContainer, target.startOffset);
-        const to = target && toPoint(target.endContainer, target.endOffset);
+        const pts = targetPoints(event);
         const replace =
-          from &&
-          to &&
-          (pathEquals(blockPath(from.path), blockPath(to.path)) ||
+          pts &&
+          (pathEquals(blockPath(pts[0].path), blockPath(pts[1].path)) ||
             (android && !editor.lastCommit()?.docChanged)) &&
           isCollapsedSelection(sel) &&
-          (comparePoints(from, to) ||
-            (pathEquals(from.path, sel.focus.path) && !event.isTrusted))
-            ? range(from, to)
+          (comparePoints(pts[0], pts[1]) ||
+            (pathEquals(pts[0].path, sel.focus.path) && !event.isTrusted))
+            ? range(pts[0], pts[1])
             : sel;
         insert(replace, text);
       }
@@ -1570,7 +1562,7 @@ export function attachInputController(
     getSelectionHintIdx: () => inputContext.getActiveSelection()?.focus.path[0],
     isReadOnly: () => readOnly,
     isSchemaInline: (type: string) => editor.kit.schema.isInline(type),
-    readNode: (path: Path) => editor.read.node(path, root),
+    readNode,
     commitCollapsedSelection: (tx: Transaction, point: Point) =>
       tx.setSelection(range(point)),
     syncSelectionToDOM: sync,
@@ -1578,7 +1570,7 @@ export function attachInputController(
       inputFeatures(editor).getUploadSubmitFn?.(editor) ?? null,
   };
   const voidAt = (p: Point) => {
-    const node = editor.read.node(p.path.slice(0, -1), root);
+    const node = readNode(p.path.slice(0, -1));
     return node && isElementNode(node) && editor.kit.schema.isVoid(node);
   };
   const objectSelection = (path: Path) => ({
@@ -1909,8 +1901,7 @@ export function attachInputController(
     const sel = inputContext.getActiveSelection();
     const text = data.getData('text/plain');
     const { files } = data;
-    const upload =
-      files?.length && inputFeatures(editor).getUploadSubmitFn?.(editor);
+    const upload = files?.length && inputContext.getUploadSubmitFn();
     const inserted = upload
       ? upload(files, { replaceEmpty: true })
       : clipboard?.insertData
@@ -1998,15 +1989,16 @@ export function attachInputController(
       }
     },
     pointerdown: (ev: Event) => {
-      if (inputFeatures(editor).mountPointer || isSetRoot()) return;
-      if (!isForeign(ev.target)) claims?.onPointerDown();
-      const i = index(ev);
       if (
-        i == null ||
-        (ev as MouseEvent).button !== 0 ||
-        ev.defaultPrevented ||
+        inputFeatures(editor).mountPointer ||
+        isSetRoot() ||
         isForeign(ev.target)
       ) {
+        return;
+      }
+      claims?.onPointerDown();
+      const i = index(ev);
+      if (i == null || (ev as MouseEvent).button !== 0 || ev.defaultPrevented) {
         return;
       }
       if ((ev.target as Element).closest?.('[data-widget-content]')) return;
@@ -2074,7 +2066,7 @@ export function attachInputController(
           input.data
         ) {
           const dom = getDomSel();
-          const leaf = editor.read.node(sel.focus.path, root);
+          const leaf = readNode(sel.focus.path);
           const value = dom?.focusNode?.nodeValue;
           const i = (dom?.focusOffset ?? 0) - input.data.length;
           if (
@@ -2111,6 +2103,7 @@ export function attachInputController(
       }
     },
     click: (ev) => {
+      pointerFocus = false;
       if (isForeign(ev.target)) return;
       // Model-driven edits can arrive before selectionchange publishes this click.
       if (
@@ -2163,11 +2156,9 @@ export function attachInputController(
     },
     keydown,
     keyup: (ev) => {
+      const { key, shiftKey } = ev as KeyboardEvent;
       if (editor.read.selection()?.kind === 'grid') sync();
-      else if (
-        (ev as KeyboardEvent).shiftKey &&
-        (ev as KeyboardEvent).key.startsWith('Arrow')
-      ) {
+      else if (shiftKey && key.startsWith('Arrow')) {
         // Native range extension can finish before the next selectionchange.
         importSelection();
       }
@@ -2175,16 +2166,18 @@ export function attachInputController(
         android && !lease.active && !readOnly
           ? historyKey(ev as KeyboardEvent, ctrl || !!pendingDelete)
           : undefined;
-      if ((ev as KeyboardEvent).key === 'Control') ctrl = false;
+      if (key === 'Control') ctrl = false;
       if (redo !== undefined) {
         clearKey();
         if (replayHistory(editor, redo)) sync();
-      } else if (pendingDelete && (ev as KeyboardEvent).key === 'Backspace') {
+      } else if (pendingDelete && key === 'Backspace') {
         pendingDelete();
       }
     },
     focus: () => {
-      if (claims?.isPointerPressed()) return;
+      const pressed = isPressed();
+      pointerFocus = false;
+      if (pressed) return;
       const shown = readSelection();
       if (shown && !isCollapsedSelection(shown)) importSelection();
       else {
@@ -2262,8 +2255,7 @@ export function attachInputController(
         isDestroyed: () => destroyed,
         compLease: lease,
         deleteSelectionInTx: erase,
-        runInputRules: (point, trigger = 'insert', text = '') =>
-          applyRules(point, trigger, text),
+        runInputRules: applyRules,
         getSelectionClaims: () => claims,
         onSelectionChange: importSelection,
         setCachedDomSel: (node) => {
@@ -2271,32 +2263,36 @@ export function attachInputController(
         },
         range,
       });
+      const win = doc.defaultView ?? doc;
+      const onWinPointer = (ev: Event) => {
+        const hit = ev.target instanceof Node && inEditable(ev.target);
+        if (ev.type === 'pointerdown') {
+          pointerFocus = hit;
+          return;
+        }
+        pointerFocus &&= (ev as PointerEvent).pointerType === 'touch';
+        if (
+          hit &&
+          ev.isTrusted &&
+          !ev.defaultPrevented &&
+          !inputFeatures(editor).mountPointer
+        ) {
+          importSelection();
+        }
+      };
       const native: Listener[] = [
         ...Object.entries(handlers).map(
           ([event, handler]) => [editable, event, handler] as const
         ),
-        [
-          doc.defaultView ?? doc,
-          'pointerup',
-          (ev) => {
-            if (
-              ev.isTrusted &&
-              !ev.defaultPrevented &&
-              ev.target instanceof Node &&
-              inEditable(ev.target) &&
-              !inputFeatures(editor).mountPointer
-            ) {
-              importSelection();
-            }
-          },
-          true,
-        ],
+        [win, 'pointerdown', onWinPointer, true],
+        [win, 'pointerup', onWinPointer, true],
         [doc, 'selectionchange', importSelection],
         [
           doc,
           'keydown',
 
           (ev) => {
+            pointerFocus = false;
             if (
               readOnly &&
               (ev.target === doc || isDocRoot(ev.target)) &&
@@ -2333,8 +2329,7 @@ export function attachInputController(
       nativeDelete = undefined;
     },
     isCommittingNativeInsert: () => committingNativeInsert,
-    isPointerPressed: () =>
-      !!(claims?.isPointerPressed() || transfer?.isPointerPressed()),
+    isPointerPressed: isPressed,
     updateHandlers(patch) {
       if ('nodeSelectionFocus' in patch) {
         ({ nodeSelectionFocus } = patch);
