@@ -856,15 +856,16 @@ export const BOOK_SERIF =
 const BOOK_TYPE_BASE =
   'whitespace-pre-wrap break-words text-(--book-ink) [font-family:var(--book-serif)] [font-kerning:normal] [-webkit-line-break:auto] [-webkit-nbsp-mode:normal] [&_strong]:font-bold [&_h2+p]:indent-0';
 
+// Inline raised initial: floated ::first-letter teleports ArrowDown from h2 in Chromium.
 const BOOK_DROPCAP_CLASS =
-  '[&_h2+p]:first-letter:float-left [&_h2+p]:first-letter:pe-1.5 [&_h2+p]:first-letter:pt-1 [&_h2+p]:first-letter:leading-[0.8] [&_h2+p]:first-letter:text-(--book-accent)';
+  '[&_h2+p]:first-letter:leading-[0.8] [&_h2+p]:first-letter:text-(--book-accent)';
 
 export const getBookTypeClass = (compact: boolean) =>
   cn(
     BOOK_TYPE_BASE,
     compact
-      ? 'text-[16px] leading-[1.58] [&_h2+p]:first-letter:text-[46px] [&_p]:text-left'
-      : 'text-[16px] leading-[1.54] [&_h2+p]:first-letter:text-[50px]',
+      ? 'text-[16px] leading-[1.58] [&_h2+p]:first-letter:text-[34px] [&_p]:text-left'
+      : 'text-[16px] leading-[1.54] [&_h2+p]:first-letter:text-[38px]',
     BOOK_DROPCAP_CLASS
   );
 

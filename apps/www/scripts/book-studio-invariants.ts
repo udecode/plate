@@ -352,6 +352,16 @@ check(
   'Render both live and inert title-page CTA buttons through BookTitlePageActions.'
 );
 
+check(
+  'no-floated-dropcap-first-letter',
+  'non-floated-chapter-initial',
+  !/first-letter:float-|first-letter:\[initial-letter|\binitial-letter\b/.test(
+    source
+  ),
+  'Book Studio applies floated ::first-letter or initial-letter onto the live contenteditable root, which teleports ArrowDown from h2 to the end of the book in Chromium [plate-private#613].',
+  'Style chapter opening initials inline (without float or initial-letter on ::first-letter) in BOOK_DROPCAP_CLASS.'
+);
+
 if (violations.length > 0) {
   for (const v of violations) {
     console.error(
