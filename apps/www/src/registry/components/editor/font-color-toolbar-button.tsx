@@ -46,6 +46,7 @@ import {
 } from '@/registry/components/editor/toolbar';
 import {
   useIsKeyboardToolbar,
+  useKeyboardToolbarController,
   useKeyboardToolbarMenuSide,
 } from '@/registry/components/editor/toolbar-overlay';
 import {
@@ -443,6 +444,7 @@ export function TextColorToolbarButton({
 }) {
   const editor = useEditor();
   const isKeyboardToolbar = useIsKeyboardToolbar();
+  const keyboardToolbar = useKeyboardToolbarController();
   const keyboardMenuSide = useKeyboardToolbarMenuSide();
   const resolvedSide =
     side ?? (isKeyboardToolbar ? keyboardMenuSide : undefined);
@@ -570,7 +572,9 @@ export function TextColorToolbarButton({
         side={resolvedSide}
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          if (keyboardToolbar?.mode !== 'block-preview') {
+            editor.api.dom.focus();
+          }
         }}
       >
         <TooltipProvider>

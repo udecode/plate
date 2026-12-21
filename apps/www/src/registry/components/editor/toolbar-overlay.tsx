@@ -409,13 +409,27 @@ const ToolbarTooltipSideContext = React.createContext<
   ToolbarTooltipSide | undefined
 >(undefined);
 
+export type KeyboardToolbarMode = 'block-preview' | 'keyboard';
+
+export type KeyboardToolbarController = {
+  dismiss: () => void;
+  mode: KeyboardToolbarMode;
+  openKeyboard: () => void;
+};
+
 export const KeyboardToolbarContext = React.createContext(false);
+export const KeyboardToolbarControllerContext =
+  React.createContext<KeyboardToolbarController | null>(null);
 export const KeyboardToolbarMenuSideContext = React.createContext<
   'bottom' | 'top'
 >('top');
 
 export function useIsKeyboardToolbar() {
   return React.useContext(KeyboardToolbarContext);
+}
+
+export function useKeyboardToolbarController(): KeyboardToolbarController | null {
+  return React.useContext(KeyboardToolbarControllerContext);
 }
 
 export function useKeyboardToolbarMenuSide(): 'bottom' | 'top' {

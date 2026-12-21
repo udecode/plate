@@ -89,7 +89,10 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
-import { useKeyboardToolbarMenuSide } from '@/registry/components/editor/toolbar-overlay';
+import {
+  useKeyboardToolbarController,
+  useKeyboardToolbarMenuSide,
+} from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import { observeResize } from '@/registry/lib/resize-observer';
 
@@ -327,6 +330,7 @@ function CollaborationToolbarGroup() {
 function MobileIndentToolbarButton({ direction }: { direction: 'in' | 'out' }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const keyboardToolbar = useKeyboardToolbarController();
   const indent = editor.plugin(IndentPlugin);
 
   if (!indent.installed) return null;
@@ -343,7 +347,9 @@ function MobileIndentToolbarButton({ direction }: { direction: 'in' | 'out' }) {
 
         if (direction === 'in') indent.update.increase();
         else indent.update.decrease();
-        editor.api.dom.focus();
+        if (keyboardToolbar?.mode !== 'block-preview') {
+          editor.api.dom.focus();
+        }
       }}
     >
       {direction === 'in' ? (
@@ -358,6 +364,7 @@ function MobileIndentToolbarButton({ direction }: { direction: 'in' | 'out' }) {
 function MobileMentionToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const keyboardToolbar = useKeyboardToolbarController();
   const installed = useEditorSelector(
     (current) => current.plugin(BaseMentionPlugin).installed,
     { dependsOn: 'configuration' }
@@ -386,7 +393,11 @@ function MobileMentionToolbarButton() {
           }
         }
 
-        editor.api.dom.focus();
+        if (keyboardToolbar) {
+          keyboardToolbar.openKeyboard();
+        } else {
+          editor.api.dom.focus();
+        }
         editor
           .update({ origin: 'input:insertText' })
           .text.insert(needsLeadingSpace ? ' @' : '@');
@@ -589,6 +600,7 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
 
 function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
   const editor = useEditor();
+  const keyboardToolbar = useKeyboardToolbarController();
   const guard = useEditorActionGuard();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
@@ -700,7 +712,9 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
       sideOffset={6}
       onFinalFocus={(event) => {
         event.preventDefault();
-        editor.api.dom.focus();
+        if (keyboardToolbar?.mode !== 'block-preview') {
+          editor.api.dom.focus();
+        }
       }}
     >
       {installed.ai && (
@@ -754,7 +768,9 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             className="whitespace-nowrap"
             onSelect={() => {
               insertBlockAfterElement(editor, snapshot.element);
-              editor.api.dom.focus();
+              if (keyboardToolbar?.mode !== 'block-preview') {
+                editor.api.dom.focus();
+              }
             }}
           >
             <PlusIcon />
@@ -808,7 +824,9 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
                 if (editor.read.view.isReadOnly()) return;
 
                 editor.plugin(FormattingPlugin).update.clear();
-                editor.api.dom.focus();
+                if (keyboardToolbar?.mode !== 'block-preview') {
+                  editor.api.dom.focus();
+                }
               }}
             >
               <RemoveFormattingIcon />
@@ -993,7 +1011,9 @@ function useHorizontalScrollFades(element: HTMLDivElement | null) {
 function MobileKeyboardToolbarButtons() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const keyboardToolbar = useKeyboardToolbarController();
   const menuSide = useKeyboardToolbarMenuSide();
+  const isBlockPreview = keyboardToolbar?.mode === 'block-preview';
   const [insertOpen, setInsertOpen] = React.useState(false);
   const [scrollElement, setScrollElement] =
     React.useState<HTMLDivElement | null>(null);
@@ -1297,7 +1317,9 @@ function MobileKeyboardToolbarButtons() {
                     tooltip="Move block up"
                     onClick={() => {
                       moveCurrentBlock(editor, 'previous', 'Moved up');
-                      editor.api.dom.focus();
+                      if (!isBlockPreview) {
+                        editor.api.dom.focus();
+                      }
                     }}
                   >
                     <ArrowUpToLineIcon />
@@ -1308,7 +1330,9 @@ function MobileKeyboardToolbarButtons() {
                     tooltip="Move block down"
                     onClick={() => {
                       moveCurrentBlock(editor, 'next', 'Moved down');
-                      editor.api.dom.focus();
+                      if (!isBlockPreview) {
+                        editor.api.dom.focus();
+                      }
                     }}
                   >
                     <ArrowDownToLineIcon />
@@ -1357,10 +1381,17 @@ function MobileKeyboardToolbarButtons() {
         {selectionMode !== 'node' && (
           <div className="flex shrink-0 items-center border-s border-border/60">
             <ToolbarButton
-              aria-label="Dismiss keyboard"
-              tooltip="Dismiss keyboard"
+              aria-label={isBlockPreview ? 'Open keyboard' : 'Dismiss keyboard'}
+              aria-pressed={!isBlockPreview}
+              tooltip={isBlockPreview ? 'Open keyboard' : 'Dismiss keyboard'}
               onClick={() => {
-                editor.api.dom.blur();
+                if (isBlockPreview) {
+                  keyboardToolbar.openKeyboard();
+                } else if (keyboardToolbar) {
+                  keyboardToolbar.dismiss();
+                } else {
+                  editor.api.dom.blur();
+                }
               }}
             >
               <KeyboardIcon />
