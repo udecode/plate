@@ -146,7 +146,6 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'tests/plite-browser/content-completion.spec.ts',
       'tests/plite-browser/focus-blur.test.ts',
       'tests/plite-browser/foreign-surface-bridge.test.ts',
-      'tests/plite-browser/ime-cost.spec.ts',
       'tests/plite-browser/mobile-lab.test.ts',
       'tests/plite-browser/plite-example-base-styles.spec.ts',
       'tests/plite-browser/plite-examples.spec.ts',
@@ -247,9 +246,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
     specs: [
       'tests/plite-browser/authored-changes-codemirror-caret.spec.ts',
       'tests/plite-browser/authored-changes.spec.ts',
-      'tests/plite-browser/authored-mounted-performance.spec.ts',
       'tests/plite-browser/authored-pending-join-emptied-line.spec.ts',
-      'tests/plite-browser/authored-performance.spec.ts',
       'tests/plite-browser/collaboration-undo-concurrent-tie.spec.ts',
       'tests/plite-browser/root-chrome-copies.test.ts',
       'tests/plite-browser/set-root-selection.spec.ts',
@@ -288,7 +285,6 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'tests/plite-browser/donor/examples/tables.test.ts',
       'tests/plite-browser/donor/stress/generated-editing.test.ts',
       'tests/plite-browser/donor/stress/random-walk.test.ts',
-      'tests/plite-browser/donor/stress/replay.test.ts',
     ],
   }),
   Object.freeze({
@@ -313,7 +309,6 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'tests/plite-browser/android-touch-dnd.spec.ts',
       'tests/plite-browser/board-clipboard.spec.ts',
       'tests/plite-browser/board-page.spec.ts',
-      'tests/plite-browser/board-scale.spec.ts',
       'tests/plite-browser/ios-cross-editor-drag.spec.ts',
       'tests/plite-browser/plain-text-paste-leading-space.spec.ts',
       'tests/plite-browser/range-and-line-anchors.spec.ts',
@@ -322,6 +317,34 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'tests/plite-browser/donor/examples/plate-dnd-cross-editor.test.ts',
       'tests/plite-browser/donor/examples/plate-schema-descriptors.test.ts',
     ],
+  }),
+]);
+
+export const PLITE_BROWSER_OPT_IN_SPECS = Object.freeze([
+  Object.freeze({
+    env: 'PLITE_AUTHORED_MOUNTED_PERFORMANCE',
+    spec: 'tests/plite-browser/authored-mounted-performance.spec.ts',
+    why: 'Run explicitly by benchmarks/editor/benchmarks/plite-authored-mounted-benchmark.ts.',
+  }),
+  Object.freeze({
+    env: 'PLITE_AUTHORED_PERFORMANCE',
+    spec: 'tests/plite-browser/authored-performance.spec.ts',
+    why: 'Run explicitly by benchmarks/editor/benchmarks/plite-authored-typing-benchmark.ts.',
+  }),
+  Object.freeze({
+    env: 'PLITE_BOARD_SCALE_JOB',
+    spec: 'tests/plite-browser/board-scale.spec.ts',
+    why: 'Run explicitly by apps/plite/src/board-scale/browser-lane.mjs.',
+  }),
+  Object.freeze({
+    env: 'PLITE_IME_COST',
+    spec: 'tests/plite-browser/ime-cost.spec.ts',
+    why: 'Run explicitly as an Android-path IME CPU cost probe.',
+  }),
+  Object.freeze({
+    env: 'STRESS_REPLAY',
+    spec: 'tests/plite-browser/donor/stress/replay.test.ts',
+    why: 'Run explicitly to replay a recorded stress artifact.',
   }),
 ]);
 
