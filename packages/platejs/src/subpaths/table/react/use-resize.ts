@@ -15,13 +15,13 @@ import {
 } from '../../react';
 import {
   findTablePathByKeyOrElement,
+  isRtlDomElement,
   readAuthoredViewState,
   useIsomorphicLayoutEffect,
 } from './dom-utils';
 import {
   getContentTableRowsDom,
   getElementTransformScale,
-  isRtlDomElement,
   measureTableWidths,
 } from './surface/geometry';
 import type { ResizeHandle, TableResizeOptions } from './types';

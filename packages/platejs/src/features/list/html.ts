@@ -6,10 +6,9 @@ import {
   type HtmlCodecPortApi,
   escapeHtmlAttr,
 } from '../../core';
-import { isSafeStyleValue } from '../../interchange/css-safety';
 import {
   type BaseHtmlCodecDescriptor,
-  type BaseHtmlParseFn,
+  type BaseHtmlRuntimeApi,
   decodeListAwareHtml,
   type ListHtmlDiagnostic,
 } from './html-decode';
@@ -29,14 +28,11 @@ export function activateListHtml(ed: Editor) {
   };
   type HtmlPluginLookup = {
     readonly plugin?: (handle: unknown) => {
-      readonly api?: {
-        readonly parseDocument?: BaseHtmlParseFn;
-      };
+      readonly api?: BaseHtmlRuntimeApi;
     };
   };
-  const getBaseHtmlParse = (): BaseHtmlParseFn | undefined =>
-    (ed as unknown as HtmlPluginLookup).plugin?.(htmlEntry.handle)?.api
-      ?.parseDocument;
+  const getBaseHtmlApi = (): BaseHtmlRuntimeApi | undefined =>
+    (ed as unknown as HtmlPluginLookup).plugin?.(htmlEntry.handle)?.api;
   const portHost = ed.getSession() as unknown as SessionPortHost;
   const preparedTypes = new Set<string>();
   for (const [key, codec] of ed.kit.codecs.get('html') ?? []) {
@@ -55,7 +51,7 @@ export function activateListHtml(ed: Editor) {
     );
   const parsePrepared = (html: string, options?: Record<string, unknown>) => {
     if (!preparedTypes.size && !usesRoots) return undefined;
-    const baseHtmlParse = getBaseHtmlParse();
+    const baseHtmlParse = getBaseHtmlApi()?.parseDocument;
     if (!baseHtmlParse) return undefined;
     const result = baseHtmlParse(html, options);
     return !result.ok ||
@@ -69,7 +65,7 @@ export function activateListHtml(ed: Editor) {
     const result = parsePrepared(source);
     return result?.ok && result.document
       ? [...result.document.children]
-      : [...decodeListAwareHtml(source, ed, undefined, [], getBaseHtmlParse())];
+      : [...decodeListAwareHtml(source, ed, undefined, [], getBaseHtmlApi())];
   };
   const priorCodec = ed.getPort(HtmlCodecPort);
   let unregisterCodec: (() => void) | undefined;
@@ -140,7 +136,7 @@ export function activateListHtml(ed: Editor) {
                   marker.ordinal === undefined
                     ? ''
                     : ` start="${marker.ordinal}"`;
-                if (isSafeStyleValue(marker.cssStyle)) {
+                if (/^[a-z0-9-]+$/i.test(marker.cssStyle)) {
                   css.push(`list-style-type: ${marker.cssStyle}`);
                 }
                 return `<${tag}${start}><li ${attrs.join(
@@ -199,7 +195,7 @@ export function activateListHtml(ed: Editor) {
         ed,
         parseOptions,
         diagnostics,
-        getBaseHtmlParse()
+        getBaseHtmlApi()
       ),
     };
     return diagnostics.some((d) => d.severity === 'error')

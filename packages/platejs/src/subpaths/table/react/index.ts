@@ -7,6 +7,12 @@ export {
   useHasTables,
 } from './passive-table';
 export { TableCellPlugin, TablePlugin, TableRowPlugin } from './plugin';
+export { useSurfaceControls } from './surface/controls';
+export { useSurfaceMenus } from './surface/menus';
+export { useSurfacePlacement } from './surface/placement';
+export { useSurfacePointer } from './surface/pointer';
+export { useSurfaceResize } from './surface/resize';
+export { useSurfaceState } from './surface/state';
 export { useTableSurface } from './surface/use-surface';
 export type {
   TableActiveOverlayState,

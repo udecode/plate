@@ -139,6 +139,512 @@ const extractDefaultBlockSpec = (node: unknown): DefaultBlockSpec | null => {
   return { props, type: node.type };
 };
 
+type CommentBodyFitContext = Readonly<{
+  defaultSpec: DefaultBlockSpec;
+  from: Editor | undefined;
+  sourcePlainTextCodecs:
+    | ReadonlyMap<string, Record<string, unknown>>
+    | undefined;
+  sourceSchema: Editor['kit']['schema'] | null;
+  targetPlugins: Editor['kit']['pluginsByKey'];
+  targetSchema: Editor['kit']['schema'];
+}>;
+
+const createFitContext = (
+  from: Editor | undefined,
+  to: Editor
+): CommentBodyFitContext => {
+  const targetSchema = to.kit.schema;
+  let sourceSchema: Editor['kit']['schema'] | null = null;
+  let sourcePlainTextCodecs:
+    | ReadonlyMap<string, Record<string, unknown>>
+    | undefined;
+  if (from) {
+    try {
+      const destroyed = EDITOR_INTERNALS.get(from)?.isDestroyed?.() ?? false;
+      if (!destroyed) {
+        sourceSchema = from.kit.schema;
+        sourcePlainTextCodecs = from.kit.codecs.get('plainText') as
+          | ReadonlyMap<string, Record<string, unknown>>
+          | undefined;
+      }
+    } catch {
+      sourceSchema = null;
+      sourcePlainTextCodecs = undefined;
+    }
+  }
+
+  let defaultSpec: DefaultBlockSpec | null = null;
+  try {
+    defaultSpec = extractDefaultBlockSpec(targetSchema.createDefaultChild());
+  } catch {
+    defaultSpec = null;
+  }
+
+  return {
+    defaultSpec: defaultSpec ?? { props: {}, type: 'paragraph' },
+    from,
+    sourcePlainTextCodecs,
+    sourceSchema,
+    targetPlugins: to.kit.pluginsByKey,
+    targetSchema,
+  };
+};
+
+const makeDefaultBlock = (
+  ctx: CommentBodyFitContext,
+  children: readonly Descendant[]
+): ElementNode => ({
+  ...ctx.defaultSpec.props,
+  children: children.length > 0 ? [...children] : [{ text: '' }],
+  type: ctx.defaultSpec.type,
+});
+
+const canPlaceRootCandidate = (
+  ctx: CommentBodyFitContext,
+  candidate: ElementNode
+): boolean => {
+  try {
+    return ctx.targetSchema.canPlace([candidate], { at: [0], replace: true });
+  } catch {
+    return Boolean(ctx.targetSchema.element(candidate.type));
+  }
+};
+
+const sanitizeLeaf = (
+  ctx: CommentBodyFitContext,
+  leaf: TextNode,
+  parentType: string
+): TextNode => {
+  const text = typeof leaf.text === 'string' ? leaf.text : '';
+  const next: Record<string, unknown> = { text };
+
+  for (const [key, value] of Object.entries(leaf)) {
+    if (key === 'text' || value === undefined) continue;
+    const descriptor = ctx.targetSchema.property({
+      key,
+      placement: 'text',
+      type: parentType,
+    });
+    if (descriptor !== undefined && descriptor !== null) {
+      if (isValidSchemaPropertyValue(descriptor, value)) {
+        next[key] = value;
+      }
+      continue;
+    }
+    if (BOOLEAN_TEXT_MARKS.has(key)) {
+      if (ctx.targetPlugins.has(key) && typeof value === 'boolean') {
+        next[key] = value;
+      }
+      continue;
+    }
+    if (key === 'script') {
+      if (
+        ctx.targetPlugins.has('script') &&
+        (value === 'sub' || value === 'sup')
+      ) {
+        next[key] = value;
+      }
+      continue;
+    }
+    if (key === 'subscript' || key === 'superscript') {
+      if (
+        (ctx.targetPlugins.has(key) || ctx.targetPlugins.has('script')) &&
+        typeof value === 'boolean'
+      ) {
+        next[key] = value;
+      }
+      continue;
+    }
+    if (Object.hasOwn(STRING_TEXT_MARK_PLUGIN_KEY, key)) {
+      const pluginKey = STRING_TEXT_MARK_PLUGIN_KEY[key];
+      if (
+        (ctx.targetPlugins.has(key) || ctx.targetPlugins.has(pluginKey)) &&
+        typeof value === 'string'
+      ) {
+        next[key] = value;
+      }
+      continue;
+    }
+    if (ctx.targetPlugins.has(key) && isPlainJsonValue(value)) {
+      next[key] = value;
+    }
+  }
+
+  return next as TextNode;
+};
+
+const sanitizeElementProps = (
+  ctx: CommentBodyFitContext,
+  node: ElementNode,
+  type: string
+): Record<string, unknown> | null => {
+  const targetEl = ctx.targetSchema.element(type) as
+    | { readonly properties?: Readonly<Record<string, unknown>> }
+    | undefined;
+  const declaredProps = targetEl?.properties;
+  const hasDeclaredProps = Boolean(
+    declaredProps && Object.keys(declaredProps).length > 0
+  );
+  const props: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(node)) {
+    if (
+      key === 'children' ||
+      key === 'id' ||
+      key === 'type' ||
+      value === undefined
+    ) {
+      continue;
+    }
+    const descriptor = ctx.targetSchema.property(type, key);
+    if (descriptor !== undefined && descriptor !== null) {
+      if (isValidSchemaPropertyValue(descriptor, value)) {
+        props[key] = value;
+      }
+    } else if (!hasDeclaredProps && isPlainJsonValue(value)) {
+      props[key] = value;
+    }
+  }
+
+  const probeNode: ElementNode = {
+    ...props,
+    children: [{ text: '' }],
+    type,
+  };
+  if (
+    ctx.targetSchema.validateNodeProps &&
+    !ctx.targetSchema.validateNodeProps(probeNode)
+  ) {
+    return null;
+  }
+  return props;
+};
+
+const isKnownForeignVoid = (
+  ctx: CommentBodyFitContext,
+  node: Descendant
+): boolean =>
+  isElementNode(node) &&
+  ctx.sourceSchema !== null &&
+  ctx.sourceSchema.element(node.type) !== undefined &&
+  ctx.sourceSchema.isVoid(node);
+
+const projectForeignVoidText = (
+  ctx: CommentBodyFitContext,
+  node: Descendant
+): string => {
+  if (!isElementNode(node) || !ctx.from || !ctx.sourceSchema) return '';
+  if (ctx.sourceSchema.element(node.type) === undefined) return '';
+  const codec = ctx.sourcePlainTextCodecs?.get(node.type);
+  if (!codec) return '';
+  try {
+    const encoder =
+      typeof codec.encode === 'function'
+        ? (codec.encode as (arg: {
+            readonly editor: Editor;
+            readonly node: ElementNode;
+          }) => unknown)
+        : typeof codec.serialize === 'function'
+          ? (codec.serialize as (node: ElementNode) => unknown)
+          : null;
+    if (!encoder) return '';
+    const encoded =
+      typeof codec.encode === 'function'
+        ? (
+            encoder as (arg: {
+              readonly editor: Editor;
+              readonly node: ElementNode;
+            }) => unknown
+          )({ editor: ctx.from, node })
+        : (encoder as (node: ElementNode) => unknown)(node);
+    return typeof encoded === 'string' && encoded.length > 0 ? encoded : '';
+  } catch {
+    return '';
+  }
+};
+
+const isKnownInline = (
+  ctx: CommentBodyFitContext,
+  node: Descendant
+): boolean => {
+  if (!isElementNode(node)) return false;
+  if (ctx.targetSchema.element(node.type) !== undefined) {
+    return ctx.targetSchema.isInline(node);
+  }
+  if (ctx.sourceSchema && ctx.sourceSchema.element(node.type) !== undefined) {
+    return ctx.sourceSchema.isInline(node);
+  }
+  return false;
+};
+
+const isContainerElement = (
+  ctx: CommentBodyFitContext,
+  node: Descendant
+): boolean => {
+  if (!isElementNode(node) || node.children.length === 0) return false;
+  if (node.children.some((child) => isTextNode(child))) return false;
+  if (node.children.every((child) => isKnownInline(ctx, child))) return false;
+  return node.children.every((child) => isElementNode(child));
+};
+
+const collectInlineChildren = (
+  ctx: CommentBodyFitContext,
+  nodes: readonly Descendant[],
+  parentType: string,
+  depth: number
+): Descendant[] => {
+  if (depth >= MAX_FIT_DEPTH) {
+    const text = nodes.map(safeCommentNodeString).join('');
+    return text.length > 0 ? [{ text }] : [];
+  }
+
+  const output: Descendant[] = [];
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      output.push(sanitizeLeaf(ctx, node, parentType));
+      continue;
+    }
+    if (!isElementNode(node)) continue;
+
+    if (
+      ctx.targetSchema.element(node.type) !== undefined &&
+      ctx.targetSchema.isInline(node) &&
+      ctx.targetSchema.allowsElementType(parentType, node.type)
+    ) {
+      const props = sanitizeElementProps(ctx, node, node.type);
+      if (props !== null) {
+        const children = ctx.targetSchema.isVoid(node)
+          ? [{ text: '' }]
+          : collectInlineChildren(ctx, node.children, node.type, depth + 1);
+        output.push({
+          ...props,
+          children: children.length > 0 ? children : [{ text: '' }],
+          type: node.type,
+        });
+        continue;
+      }
+    }
+
+    if (isKnownForeignVoid(ctx, node)) {
+      const projected = projectForeignVoidText(ctx, node);
+      if (projected.length > 0) {
+        output.push({ text: projected });
+        continue;
+      }
+    }
+
+    const inner = collectInlineChildren(
+      ctx,
+      node.children,
+      parentType,
+      depth + 1
+    );
+    if (inner.some((child) => safeCommentNodeString(child).length > 0)) {
+      output.push(...inner);
+    } else {
+      const projected = projectForeignVoidText(ctx, node);
+      if (projected.length > 0) {
+        output.push({ text: projected });
+      } else {
+        output.push(...inner);
+      }
+    }
+  }
+
+  return output;
+};
+
+const fitChildBlocks = (
+  ctx: CommentBodyFitContext,
+  nodes: readonly Descendant[],
+  parentType: string,
+  depth: number
+): Descendant[] => {
+  if (depth >= MAX_FIT_DEPTH) {
+    const text = nodes.map(safeCommentNodeString).join('');
+    return text.length > 0 ? [makeDefaultBlock(ctx, [{ text }])] : [];
+  }
+
+  const children: Descendant[] = [];
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      children.push(sanitizeLeaf(ctx, node, parentType));
+      continue;
+    }
+    if (!isElementNode(node)) continue;
+
+    if (
+      ctx.targetSchema.element(node.type) !== undefined &&
+      ctx.targetSchema.allowsElementType(parentType, node.type)
+    ) {
+      const props = sanitizeElementProps(ctx, node, node.type);
+      if (props !== null) {
+        const nested = ctx.targetSchema.isVoid(node)
+          ? [{ text: '' }]
+          : ctx.targetSchema.isInline(node)
+            ? collectInlineChildren(ctx, node.children, node.type, depth + 1)
+            : isContainerElement(ctx, node)
+              ? fitChildBlocks(ctx, node.children, node.type, depth + 1)
+              : collectInlineChildren(ctx, node.children, node.type, depth + 1);
+        children.push({
+          ...props,
+          children: nested.length > 0 ? nested : [{ text: '' }],
+          type: node.type,
+        });
+        continue;
+      }
+    }
+
+    if (ctx.targetSchema.allowsElementType(parentType, ctx.defaultSpec.type)) {
+      if (isContainerElement(ctx, node)) {
+        children.push(
+          ...fitChildBlocks(ctx, node.children, parentType, depth + 1)
+        );
+      } else if (isKnownForeignVoid(ctx, node)) {
+        const projected = projectForeignVoidText(ctx, node);
+        children.push(
+          makeDefaultBlock(
+            ctx,
+            projected.length > 0
+              ? [{ text: projected }]
+              : collectInlineChildren(
+                  ctx,
+                  node.children,
+                  ctx.defaultSpec.type,
+                  depth + 1
+                )
+          )
+        );
+      } else {
+        const inline = collectInlineChildren(
+          ctx,
+          node.children,
+          ctx.defaultSpec.type,
+          depth + 1
+        );
+        const hasText = inline.some(
+          (child) => safeCommentNodeString(child).length > 0
+        );
+        const projected = hasText
+          ? inline
+          : (() => {
+              const text = projectForeignVoidText(ctx, node);
+              return text.length > 0 ? [{ text }] : inline;
+            })();
+        children.push(makeDefaultBlock(ctx, projected));
+      }
+    } else {
+      children.push(
+        ...collectInlineChildren(ctx, [node], parentType, depth + 1)
+      );
+    }
+  }
+
+  return children;
+};
+
+const fitRootBlocks = (
+  ctx: CommentBodyFitContext,
+  nodes: readonly Descendant[],
+  blocks: ElementNode[],
+  depth: number
+): void => {
+  if (depth >= MAX_FIT_DEPTH) {
+    const text = nodes.map(safeCommentNodeString).join('');
+    if (text.length > 0) {
+      blocks.push(makeDefaultBlock(ctx, [{ text }]));
+    }
+    return;
+  }
+
+  let inlineRun: Descendant[] = [];
+  const flushInlineRun = () => {
+    if (inlineRun.length === 0) return;
+    blocks.push(makeDefaultBlock(ctx, inlineRun));
+    inlineRun = [];
+  };
+
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      inlineRun.push(sanitizeLeaf(ctx, node, ctx.defaultSpec.type));
+      continue;
+    }
+    if (!isElementNode(node)) continue;
+
+    if (isKnownInline(ctx, node)) {
+      inlineRun.push(
+        ...collectInlineChildren(ctx, [node], ctx.defaultSpec.type, depth + 1)
+      );
+      continue;
+    }
+
+    flushInlineRun();
+
+    if (
+      ctx.targetSchema.element(node.type) !== undefined &&
+      !ctx.targetSchema.isInline(node)
+    ) {
+      const props = sanitizeElementProps(ctx, node, node.type);
+      if (props !== null) {
+        const fittedChildren = ctx.targetSchema.isVoid(node)
+          ? [{ text: '' }]
+          : isContainerElement(ctx, node)
+            ? fitChildBlocks(ctx, node.children, node.type, depth + 1)
+            : collectInlineChildren(ctx, node.children, node.type, depth + 1);
+        if (fittedChildren.length > 0) {
+          const candidate: ElementNode = {
+            ...props,
+            children: fittedChildren,
+            type: node.type,
+          };
+          if (canPlaceRootCandidate(ctx, candidate)) {
+            blocks.push(candidate);
+            continue;
+          }
+        }
+      }
+    }
+
+    if (isContainerElement(ctx, node)) {
+      fitRootBlocks(ctx, node.children, blocks, depth + 1);
+      continue;
+    }
+
+    if (isKnownForeignVoid(ctx, node)) {
+      const projected = projectForeignVoidText(ctx, node);
+      if (projected.length > 0) {
+        blocks.push(makeDefaultBlock(ctx, [{ text: projected }]));
+        continue;
+      }
+    }
+
+    const inline = collectInlineChildren(
+      ctx,
+      node.children,
+      ctx.defaultSpec.type,
+      depth + 1
+    );
+    if (inline.some((child) => safeCommentNodeString(child).length > 0)) {
+      blocks.push(makeDefaultBlock(ctx, inline));
+    } else {
+      const projected = projectForeignVoidText(ctx, node);
+      blocks.push(
+        makeDefaultBlock(
+          ctx,
+          projected.length > 0
+            ? [{ text: projected }]
+            : inline.length > 0
+              ? inline
+              : [{ text: '' }]
+        )
+      );
+    }
+  }
+
+  flushInlineRun();
+};
+
 /** Adapts an arbitrary rich-text comment body to satisfy a target editor schema. */
 export function fitCommentBody(
   body: CommentBodyValue,
@@ -166,475 +672,26 @@ export function fitCommentBody(
     return body;
   }
 
-  const { from, to } = options;
-  const targetSchema = to.kit.schema;
-  const targetPlugins = to.kit.pluginsByKey;
-  let sourceSchema: Editor['kit']['schema'] | null = null;
-  let sourcePlainTextCodecs:
-    | ReadonlyMap<string, Record<string, unknown>>
-    | undefined;
-  if (from) {
-    try {
-      const destroyed = EDITOR_INTERNALS.get(from)?.isDestroyed?.() ?? false;
-      if (!destroyed) {
-        sourceSchema = from.kit.schema;
-        sourcePlainTextCodecs = from.kit.codecs.get('plainText') as
-          | ReadonlyMap<string, Record<string, unknown>>
-          | undefined;
-      }
-    } catch {
-      sourceSchema = null;
-      sourcePlainTextCodecs = undefined;
-    }
-  }
-
-  const tryCreateDefaultSpec = (): DefaultBlockSpec | null => {
-    try {
-      return extractDefaultBlockSpec(targetSchema.createDefaultChild());
-    } catch {
-      return null;
-    }
-  };
-
-  const defaultSpec: DefaultBlockSpec = tryCreateDefaultSpec() ?? {
-    props: {},
-    type: 'paragraph',
-  };
-
-  const makeDefaultBlock = (children: readonly Descendant[]): ElementNode => ({
-    ...defaultSpec.props,
-    children: children.length > 0 ? [...children] : [{ text: '' }],
-    type: defaultSpec.type,
-  });
-
-  const canPlaceRootCandidate = (candidate: ElementNode): boolean => {
-    try {
-      return targetSchema.canPlace([candidate], { at: [0], replace: true });
-    } catch {
-      return Boolean(targetSchema.element(candidate.type));
-    }
-  };
-
-  const sanitizeLeaf = (leaf: TextNode, parentType: string): TextNode => {
-    const text = typeof leaf.text === 'string' ? leaf.text : '';
-    const next: Record<string, unknown> = { text };
-
-    for (const [key, value] of Object.entries(leaf)) {
-      if (key === 'text' || value === undefined) continue;
-      const descriptor = targetSchema.property({
-        key,
-        placement: 'text',
-        type: parentType,
-      });
-      if (descriptor !== undefined && descriptor !== null) {
-        if (isValidSchemaPropertyValue(descriptor, value)) {
-          next[key] = value;
-        }
-        continue;
-      }
-      if (BOOLEAN_TEXT_MARKS.has(key)) {
-        if (targetPlugins.has(key) && typeof value === 'boolean') {
-          next[key] = value;
-        }
-        continue;
-      }
-      if (key === 'script') {
-        if (
-          targetPlugins.has('script') &&
-          (value === 'sub' || value === 'sup')
-        ) {
-          next[key] = value;
-        }
-        continue;
-      }
-      if (key === 'subscript' || key === 'superscript') {
-        if (
-          (targetPlugins.has(key) || targetPlugins.has('script')) &&
-          typeof value === 'boolean'
-        ) {
-          next[key] = value;
-        }
-        continue;
-      }
-      if (Object.hasOwn(STRING_TEXT_MARK_PLUGIN_KEY, key)) {
-        const pluginKey = STRING_TEXT_MARK_PLUGIN_KEY[key];
-        if (
-          (targetPlugins.has(key) || targetPlugins.has(pluginKey)) &&
-          typeof value === 'string'
-        ) {
-          next[key] = value;
-        }
-        continue;
-      }
-      if (targetPlugins.has(key) && isPlainJsonValue(value)) {
-        next[key] = value;
-      }
-    }
-
-    return next as TextNode;
-  };
-
-  const sanitizeElementProps = (
-    node: ElementNode,
-    type: string
-  ): Record<string, unknown> | null => {
-    const targetEl = targetSchema.element(type) as
-      | { readonly properties?: Readonly<Record<string, unknown>> }
-      | undefined;
-    const declaredProps = targetEl?.properties;
-    const hasDeclaredProps = Boolean(
-      declaredProps && Object.keys(declaredProps).length > 0
-    );
-    const props: Record<string, unknown> = {};
-
-    for (const [key, value] of Object.entries(node)) {
-      if (
-        key === 'children' ||
-        key === 'id' ||
-        key === 'type' ||
-        value === undefined
-      ) {
-        continue;
-      }
-      const descriptor = targetSchema.property(type, key);
-      if (descriptor !== undefined && descriptor !== null) {
-        if (isValidSchemaPropertyValue(descriptor, value)) {
-          props[key] = value;
-        }
-      } else if (!hasDeclaredProps && isPlainJsonValue(value)) {
-        props[key] = value;
-      }
-    }
-
-    const probeNode: ElementNode = {
-      ...props,
-      children: [{ text: '' }],
-      type,
-    };
-    if (
-      targetSchema.validateNodeProps &&
-      !targetSchema.validateNodeProps(probeNode)
-    ) {
-      return null;
-    }
-    return props;
-  };
-
-  const isKnownForeignVoid = (node: Descendant): boolean =>
-    isElementNode(node) &&
-    sourceSchema !== null &&
-    sourceSchema.element(node.type) !== undefined &&
-    sourceSchema.isVoid(node);
-
-  const projectForeignVoidText = (node: Descendant): string => {
-    if (!isElementNode(node) || !from || !sourceSchema) return '';
-    if (sourceSchema.element(node.type) === undefined) return '';
-    const codec = sourcePlainTextCodecs?.get(node.type);
-    if (!codec) return '';
-    try {
-      const encoder =
-        typeof codec.encode === 'function'
-          ? (codec.encode as (ctx: {
-              readonly editor: Editor;
-              readonly node: ElementNode;
-            }) => unknown)
-          : typeof codec.serialize === 'function'
-            ? (codec.serialize as (node: ElementNode) => unknown)
-            : null;
-      if (!encoder) return '';
-      const encoded =
-        typeof codec.encode === 'function'
-          ? (
-              encoder as (ctx: {
-                readonly editor: Editor;
-                readonly node: ElementNode;
-              }) => unknown
-            )({ editor: from, node })
-          : (encoder as (node: ElementNode) => unknown)(node);
-      return typeof encoded === 'string' && encoded.length > 0 ? encoded : '';
-    } catch {
-      return '';
-    }
-  };
-
-  const isKnownInline = (node: Descendant): boolean => {
-    if (!isElementNode(node)) return false;
-    if (targetSchema.element(node.type) !== undefined) {
-      return targetSchema.isInline(node);
-    }
-    if (sourceSchema && sourceSchema.element(node.type) !== undefined) {
-      return sourceSchema.isInline(node);
-    }
-    return false;
-  };
-
-  const isContainerElement = (node: Descendant): boolean => {
-    if (!isElementNode(node) || node.children.length === 0) return false;
-    if (node.children.some((child) => isTextNode(child))) return false;
-    if (node.children.every((child) => isKnownInline(child))) return false;
-    return node.children.every((child) => isElementNode(child));
-  };
-
-  const collectInlineChildren = (
-    nodes: readonly Descendant[],
-    parentType: string,
-    depth: number
-  ): Descendant[] => {
-    if (depth >= MAX_FIT_DEPTH) {
-      const text = nodes.map(safeCommentNodeString).join('');
-      return text.length > 0 ? [{ text }] : [];
-    }
-
-    const output: Descendant[] = [];
-    for (const node of nodes) {
-      if (isTextNode(node)) {
-        output.push(sanitizeLeaf(node, parentType));
-        continue;
-      }
-      if (!isElementNode(node)) continue;
-
-      if (
-        targetSchema.element(node.type) !== undefined &&
-        targetSchema.isInline(node) &&
-        targetSchema.allowsElementType(parentType, node.type)
-      ) {
-        const props = sanitizeElementProps(node, node.type);
-        if (props !== null) {
-          const children = targetSchema.isVoid(node)
-            ? [{ text: '' }]
-            : collectInlineChildren(node.children, node.type, depth + 1);
-          output.push({
-            ...props,
-            children: children.length > 0 ? children : [{ text: '' }],
-            type: node.type,
-          });
-          continue;
-        }
-      }
-
-      if (isKnownForeignVoid(node)) {
-        const projected = projectForeignVoidText(node);
-        if (projected.length > 0) {
-          output.push({ text: projected });
-          continue;
-        }
-      }
-
-      const inner = collectInlineChildren(node.children, parentType, depth + 1);
-      if (inner.some((child) => safeCommentNodeString(child).length > 0)) {
-        output.push(...inner);
-      } else {
-        const projected = projectForeignVoidText(node);
-        if (projected.length > 0) {
-          output.push({ text: projected });
-        } else {
-          output.push(...inner);
-        }
-      }
-    }
-
-    return output;
-  };
-
-  const fitChildBlocks = (
-    nodes: readonly Descendant[],
-    parentType: string,
-    depth: number
-  ): Descendant[] => {
-    if (depth >= MAX_FIT_DEPTH) {
-      const text = nodes.map(safeCommentNodeString).join('');
-      return text.length > 0 ? [makeDefaultBlock([{ text }])] : [];
-    }
-
-    const children: Descendant[] = [];
-    for (const node of nodes) {
-      if (isTextNode(node)) {
-        children.push(sanitizeLeaf(node, parentType));
-        continue;
-      }
-      if (!isElementNode(node)) continue;
-
-      if (
-        targetSchema.element(node.type) !== undefined &&
-        targetSchema.allowsElementType(parentType, node.type)
-      ) {
-        const props = sanitizeElementProps(node, node.type);
-        if (props !== null) {
-          const nested = targetSchema.isVoid(node)
-            ? [{ text: '' }]
-            : targetSchema.isInline(node)
-              ? collectInlineChildren(node.children, node.type, depth + 1)
-              : isContainerElement(node)
-                ? fitChildBlocks(node.children, node.type, depth + 1)
-                : collectInlineChildren(node.children, node.type, depth + 1);
-          children.push({
-            ...props,
-            children: nested.length > 0 ? nested : [{ text: '' }],
-            type: node.type,
-          });
-          continue;
-        }
-      }
-
-      if (targetSchema.allowsElementType(parentType, defaultSpec.type)) {
-        if (isContainerElement(node)) {
-          children.push(
-            ...fitChildBlocks(node.children, parentType, depth + 1)
-          );
-        } else if (isKnownForeignVoid(node)) {
-          const projected = projectForeignVoidText(node);
-          children.push(
-            makeDefaultBlock(
-              projected.length > 0
-                ? [{ text: projected }]
-                : collectInlineChildren(
-                    node.children,
-                    defaultSpec.type,
-                    depth + 1
-                  )
-            )
-          );
-        } else {
-          const inline = collectInlineChildren(
-            node.children,
-            defaultSpec.type,
-            depth + 1
-          );
-          const hasText = inline.some(
-            (child) => safeCommentNodeString(child).length > 0
-          );
-          const projected = hasText
-            ? inline
-            : (() => {
-                const text = projectForeignVoidText(node);
-                return text.length > 0 ? [{ text }] : inline;
-              })();
-          children.push(makeDefaultBlock(projected));
-        }
-      } else {
-        children.push(...collectInlineChildren([node], parentType, depth + 1));
-      }
-    }
-
-    return children;
-  };
-
-  const fitRootBlocks = (
-    nodes: readonly Descendant[],
-    blocks: ElementNode[],
-    depth: number
-  ): void => {
-    if (depth >= MAX_FIT_DEPTH) {
-      const text = nodes.map(safeCommentNodeString).join('');
-      if (text.length > 0) {
-        blocks.push(makeDefaultBlock([{ text }]));
-      }
-      return;
-    }
-
-    let inlineRun: Descendant[] = [];
-    const flushInlineRun = () => {
-      if (inlineRun.length === 0) return;
-      blocks.push(makeDefaultBlock(inlineRun));
-      inlineRun = [];
-    };
-
-    for (const node of nodes) {
-      if (isTextNode(node)) {
-        inlineRun.push(sanitizeLeaf(node, defaultSpec.type));
-        continue;
-      }
-      if (!isElementNode(node)) continue;
-
-      if (isKnownInline(node)) {
-        inlineRun.push(
-          ...collectInlineChildren([node], defaultSpec.type, depth + 1)
-        );
-        continue;
-      }
-
-      flushInlineRun();
-
-      if (
-        targetSchema.element(node.type) !== undefined &&
-        !targetSchema.isInline(node)
-      ) {
-        const props = sanitizeElementProps(node, node.type);
-        if (props !== null) {
-          const fittedChildren = targetSchema.isVoid(node)
-            ? [{ text: '' }]
-            : isContainerElement(node)
-              ? fitChildBlocks(node.children, node.type, depth + 1)
-              : collectInlineChildren(node.children, node.type, depth + 1);
-          if (fittedChildren.length > 0) {
-            const candidate: ElementNode = {
-              ...props,
-              children: fittedChildren,
-              type: node.type,
-            };
-            if (canPlaceRootCandidate(candidate)) {
-              blocks.push(candidate);
-              continue;
-            }
-          }
-        }
-      }
-
-      if (isContainerElement(node)) {
-        fitRootBlocks(node.children, blocks, depth + 1);
-        continue;
-      }
-
-      if (isKnownForeignVoid(node)) {
-        const projected = projectForeignVoidText(node);
-        if (projected.length > 0) {
-          blocks.push(makeDefaultBlock([{ text: projected }]));
-          continue;
-        }
-      }
-
-      const inline = collectInlineChildren(
-        node.children,
-        defaultSpec.type,
-        depth + 1
-      );
-      if (inline.some((child) => safeCommentNodeString(child).length > 0)) {
-        blocks.push(makeDefaultBlock(inline));
-      } else {
-        const projected = projectForeignVoidText(node);
-        blocks.push(
-          makeDefaultBlock(
-            projected.length > 0
-              ? [{ text: projected }]
-              : inline.length > 0
-                ? inline
-                : [{ text: '' }]
-          )
-        );
-      }
-    }
-
-    flushInlineRun();
-  };
-
+  const ctx = createFitContext(options.from, options.to);
   const fitted: ElementNode[] = [];
-  fitRootBlocks(Array.isArray(body) ? body : [], fitted, 0);
+  fitRootBlocks(ctx, Array.isArray(body) ? body : [], fitted, 0);
   const candidate: CommentBodyValue =
-    fitted.length > 0 ? fitted : [makeDefaultBlock([{ text: '' }])];
+    fitted.length > 0 ? fitted : [makeDefaultBlock(ctx, [{ text: '' }])];
 
   try {
-    return targetSchema.assertDocument({ children: candidate }).children;
+    return ctx.targetSchema.assertDocument({ children: candidate }).children;
   } catch {
     const plainBlocks: CommentBodyValue = candidate.map((block) =>
-      makeDefaultBlock([{ text: safeCommentNodeString(block) }])
+      makeDefaultBlock(ctx, [{ text: safeCommentNodeString(block) }])
     );
     try {
-      return targetSchema.assertDocument({ children: plainBlocks }).children;
+      return ctx.targetSchema.assertDocument({ children: plainBlocks })
+        .children;
     } catch {
       const plainText = (Array.isArray(body) ? body : [])
         .map(safeCommentNodeString)
         .join('\n');
-      return [makeDefaultBlock([{ text: plainText }])];
+      return [makeDefaultBlock(ctx, [{ text: plainText }])];
     }
   }
 }

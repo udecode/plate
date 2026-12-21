@@ -17,10 +17,10 @@ import {
   buildGridSelection,
   clearNativeSelectionPreservingFocus,
   collectAllTableCellPaths,
+  getRowEntriesFromMap,
   readActiveTableSelection,
   readAuthoredViewState,
 } from './dom-utils';
-import { getRowEntriesFromMap } from './surface/geometry';
 
 function selectTableCells(
   editor: Editor,

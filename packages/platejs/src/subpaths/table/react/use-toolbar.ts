@@ -7,9 +7,15 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import { type Editor, isElementNode, type NodeKey } from '../../../core';
+import {
+  type Editor,
+  getPlainText,
+  isElementNode,
+  type NodeKey,
+} from '../../../core';
 import {
   BaseTablePlugin,
+  type TableElement,
   TableMap,
   UNLOCKED_TABLE_LOCK_STATE,
 } from '../../../features/table';
@@ -24,7 +30,6 @@ import {
   readAuthoredViewState,
   resolveTableDomNode,
   resolveTableLocation,
-  serializeTable,
   tableLockStateEqual,
   useTableCommitVersion,
 } from './dom-utils';
@@ -49,6 +54,42 @@ const TABLE_DISMISSAL_MODIFIER_KEYS = new Set([
   'Meta',
   'Shift',
 ]);
+
+function serializeTable(
+  table: TableElement,
+  format: 'csv' | 'markdown'
+): string {
+  const rows: string[][] = [];
+  for (const child of table.children) {
+    if (!isElementNode(child) || child.type !== 'tr') continue;
+    const rowCells: string[] = [];
+    for (const cell of child.children) {
+      rowCells.push(getPlainText([cell]).replace(/\r?\n/g, ' ').trim());
+    }
+    rows.push(rowCells);
+  }
+  if (rows.length === 0) return '';
+  if (format === 'csv') {
+    return rows
+      .map((row) =>
+        row
+          .map((cell) =>
+            /[",\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell
+          )
+          .join(',')
+      )
+      .join('\n');
+  }
+  const width = Math.max(...rows.map((r) => r.length), 1);
+  const pad = (row: string[]) =>
+    Array.from({ length: width }, (_, i) =>
+      (row[i] ?? '').replaceAll('|', '\\|')
+    );
+  const header = `| ${pad(rows[0]).join(' | ')} |`;
+  const sep = `| ${Array.from({ length: width }, () => '---').join(' | ')} |`;
+  const body = rows.slice(1).map((r) => `| ${pad(r).join(' | ')} |`);
+  return [header, sep, ...body].join('\n');
+}
 
 type ActiveTableToolbar = {
   barRef: React.RefObject<HTMLDivElement | null>;

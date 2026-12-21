@@ -7,7 +7,6 @@ import {
   getPlainText,
   type Editor,
   isElementNode,
-  compileHtmlToNodes,
   sameValue,
 } from '../../core';
 import { htmlInlineMarks } from '../../html/html-inline-style';
@@ -17,7 +16,6 @@ import {
   VOID_HTML_TAGS,
   RAW_SKIP_HTML_TAGS,
 } from '../../html/html-scan';
-import { parseInlineCssDeclarations } from '../../interchange/css-safety';
 import { indentTargetTypes } from './indent-commands';
 import { resolveIndentOptions, num } from './indent-options';
 import {
@@ -430,17 +428,22 @@ type BaseHtmlParseResult = {
   readonly ok: boolean;
 };
 
-export type BaseHtmlParseFn = (
+type BaseHtmlParseFn = (
   html: string,
   options?: Record<string, unknown>
 ) => BaseHtmlParseResult;
+
+export type BaseHtmlRuntimeApi = {
+  readonly deserialize?: (html: string) => readonly Descendant[];
+  readonly parseDocument?: BaseHtmlParseFn;
+};
 
 export const decodeListAwareHtml = (
   html: string,
   editor: Editor,
   parseOptions?: Record<string, unknown>,
   diagnostics: ListHtmlDiagnostic[] = [],
-  parseHtmlWithCodecs?: BaseHtmlParseFn
+  baseHtmlApi?: BaseHtmlRuntimeApi
 ): readonly Descendant[] => {
   const loss = (
     action: ListHtmlDiagnostic['action'],
@@ -558,13 +561,11 @@ export const decodeListAwareHtml = (
       !html.includes('<colgroup') &&
       !html.includes('<figure'))
   ) {
-    const parsed = parseHtmlWithCodecs?.(html, parseOptions);
+    const parsed = baseHtmlApi?.parseDocument?.(html, parseOptions);
     if (parsed?.ok && parsed.document) {
       return adaptFallback(parsed.document.children);
     }
-    return adaptFallback(
-      compileHtmlToNodes(html, { htmlCodecs, knownMarkKeys })
-    );
+    return adaptFallback(baseHtmlApi?.deserialize?.(html) ?? []);
   }
 
   const hasAlignPlugin =
@@ -695,7 +696,7 @@ export const decodeListAwareHtml = (
       base,
       'span',
       undefined,
-      parseInlineCssDeclarations(style ?? '').styles,
+      parseHtmlStyleDeclarations(style),
       knownMarkKeys,
       { docs, heading, clipboard: true }
     ).marks;

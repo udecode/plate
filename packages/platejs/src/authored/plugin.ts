@@ -9,7 +9,6 @@ import {
 } from '../core';
 import { getRawDocumentValue } from '../core/commit-pipeline';
 import { inputStages } from '../core/input-stages';
-import { SyncPlugin } from '../sync';
 import {
   getEditorViewAuthored,
   isEditorViewComposing,
@@ -347,7 +346,6 @@ export const AuthoredPlugin = definePlugin({
       ? Object.assign([insertDataMiddleware], commandMap)
       : commandMap;
   },
-  dependencies: [SyncPlugin],
   inject: {
     nodeProps: {
       nodeKey: 'authored',

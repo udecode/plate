@@ -8,7 +8,6 @@ import {
 
 import {
   type Editor,
-  getPlainText,
   isElementNode,
   type NodeKey,
   type Path,
@@ -28,6 +27,13 @@ import type { ResolvedTableLocation, TableNodeKey } from './types';
 
 export const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
+
+export function isRtlDomElement(el: HTMLElement | null | undefined): boolean {
+  if (!el) return false;
+  return (
+    el.ownerDocument?.defaultView?.getComputedStyle?.(el)?.direction === 'rtl'
+  );
+}
 
 export function tableLockStateEqual(
   a: TableLockState,
@@ -643,40 +649,88 @@ export function resolveTableLocation(
   };
 }
 
-export function serializeTable(
-  table: TableElement,
-  format: 'csv' | 'markdown'
-): string {
-  const rows: string[][] = [];
-  for (const child of table.children) {
-    if (!isElementNode(child) || child.type !== 'tr') continue;
-    const rowCells: string[] = [];
-    for (const cell of child.children) {
-      rowCells.push(getPlainText([cell]).replace(/\r?\n/g, ' ').trim());
+export function getRowEntriesFromMap(
+  element: TableElement,
+  tablePath: Path,
+  rowIndex: number
+): Array<{
+  readonly col: number;
+  readonly colSpan: number;
+  readonly path: Path;
+  readonly physCol: number;
+  readonly physRow: number;
+  readonly row: number;
+  readonly rowSpan: number;
+}> {
+  const map = TableMap.get(element);
+  if (rowIndex < 0 || rowIndex >= map.height) return [];
+
+  const physByOrd = new Map<number, readonly [number, number]>();
+  let ord = 0;
+  for (let r = 0; r < element.children.length; r += 1) {
+    const row = element.children[r];
+    if (!isElementNode(row)) continue;
+    for (let c = 0; c < row.children.length; c += 1) {
+      const cell = row.children[c];
+      if (!isElementNode(cell)) continue;
+      physByOrd.set(ord, [r, c]);
+      ord += 1;
     }
-    rows.push(rowCells);
   }
-  if (rows.length === 0) return '';
-  if (format === 'csv') {
-    return rows
-      .map((row) =>
-        row
-          .map((cell) =>
-            /[",\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell
-          )
-          .join(',')
-      )
-      .join('\n');
+
+  let startRow = rowIndex;
+  let endRow = rowIndex;
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (let r = startRow; r <= endRow; r += 1) {
+      for (let c = 0; c < map.width; c += 1) {
+        const cellOrd = map.grid[r * map.width + c];
+        if (cellOrd === undefined || cellOrd < 0) continue;
+        const cellStart = map.cellRows[cellOrd] ?? r;
+        const cellEnd = cellStart + (map.cellRowSpans[cellOrd] ?? 1) - 1;
+        if (cellStart < startRow) {
+          startRow = cellStart;
+          expanded = true;
+        }
+        if (cellEnd > endRow) {
+          endRow = cellEnd;
+          expanded = true;
+        }
+      }
+    }
   }
-  const width = Math.max(...rows.map((r) => r.length), 1);
-  const pad = (row: string[]) =>
-    Array.from({ length: width }, (_, i) =>
-      (row[i] ?? '').replaceAll('|', '\\|')
-    );
-  const header = `| ${pad(rows[0]).join(' | ')} |`;
-  const sep = `| ${Array.from({ length: width }, () => '---').join(' | ')} |`;
-  const body = rows.slice(1).map((r) => `| ${pad(r).join(' | ')} |`);
-  return [header, sep, ...body].join('\n');
+
+  const seen = new Set<number>();
+  const out: Array<{
+    readonly col: number;
+    readonly colSpan: number;
+    readonly path: Path;
+    readonly physCol: number;
+    readonly physRow: number;
+    readonly row: number;
+    readonly rowSpan: number;
+  }> = [];
+
+  for (let r = startRow; r <= endRow; r += 1) {
+    for (let c = 0; c < map.width; c += 1) {
+      const cellOrd = map.grid[r * map.width + c];
+      if (cellOrd === undefined || cellOrd < 0 || seen.has(cellOrd)) continue;
+      seen.add(cellOrd);
+      const phys = physByOrd.get(cellOrd);
+      if (!phys) continue;
+      out.push({
+        col: map.cellCols[cellOrd] ?? c,
+        colSpan: map.cellColSpans[cellOrd] ?? 1,
+        path: [...tablePath, phys[0], phys[1]],
+        physCol: phys[1],
+        physRow: phys[0],
+        row: map.cellRows[cellOrd] ?? r,
+        rowSpan: map.cellRowSpans[cellOrd] ?? 1,
+      });
+    }
+  }
+  return out;
 }
 
 const NOOP_UNSUB = () => {};

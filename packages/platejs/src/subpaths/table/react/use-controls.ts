@@ -2,7 +2,11 @@ import { useState } from 'react';
 
 import { useOptionalEditor } from '../../react';
 import { useIsomorphicLayoutEffect } from './dom-utils';
-import { useSurface } from './surface/use-surface';
+import { useSurfaceControls } from './surface/controls';
+import { useSurfacePlacement } from './surface/placement';
+import { useSurfacePointer } from './surface/pointer';
+import { useSurfaceResize } from './surface/resize';
+import { useSurfaceState } from './surface/state';
 import type { TableControlsOptions, TableControlsResult } from './types';
 
 /** Binds table handles to a custom table and wrapper rendered by the caller. */
@@ -25,7 +29,7 @@ export function useTableControls(
       setHosts({ tableEl, wrapperEl });
     }
   });
-  return useSurface(
+  const ctx = useSurfaceState(
     {
       ...hosts,
       element: options.element,
@@ -33,5 +37,9 @@ export function useTableControls(
       controlColumnWidth: options.controlColumnWidth,
     },
     options
-  ).controls;
+  );
+  const placement = useSurfacePlacement(ctx);
+  const resize = useSurfaceResize(ctx, placement);
+  useSurfacePointer(ctx, placement);
+  return useSurfaceControls(ctx, placement, resize).controls;
 }

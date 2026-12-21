@@ -1,10 +1,15 @@
-import { isElementNode, type Path } from '../../../../core';
+import { type Editor, isElementNode, type Path } from '../../../../core';
 import {
   measureDomColumnWidths,
   type TableElement,
   TableMap,
 } from '../../../../features/table';
-import type { TablePageSlice } from '../types';
+import { isRtlDomElement } from '../dom-utils';
+import type {
+  ResolvedTableLocation,
+  TableControlsAxisAnchor,
+  TablePageSlice,
+} from '../types';
 
 export const TABLE_SURFACE_RESIZE_EDGE = 8;
 export const TABLE_SURFACE_CLOSE_GRACE_MS = 175;
@@ -38,11 +43,54 @@ export function parseTableSortableNumber(
   return { unit: `${prefix}|${suffix.toLowerCase()}`, value };
 }
 
-export function isRtlDomElement(el: HTMLElement | null | undefined): boolean {
-  if (!el) return false;
-  return (
-    el.ownerDocument?.defaultView?.getComputedStyle?.(el)?.direction === 'rtl'
-  );
+export function getTableAxisAnchor(
+  editor: Editor | null,
+  loc: ResolvedTableLocation | null,
+  axis: 'column' | 'row',
+  index: number
+): TableControlsAxisAnchor | null {
+  if (!editor || !loc) return null;
+  const path =
+    axis === 'row' ? [...loc.tablePath, index] : [...loc.tablePath, 0, index];
+  const key = editor.read.key(path);
+  return key !== null
+    ? { colOffset: axis === 'column' ? index : 0, key }
+    : null;
+}
+
+export function moveTableColumnInEditor(
+  editor: Editor | null,
+  loc: ResolvedTableLocation | null,
+  from: number,
+  to: number
+): boolean {
+  if (!editor || !loc || !canMoveTableColumn(loc.element, from, to)) {
+    return false;
+  }
+  editor.tx((tx) => {
+    for (let r = 0; r < loc.element.children.length; r += 1) {
+      const row = loc.element.children[r];
+      if (
+        !isElementNode(row) ||
+        from >= row.children.length ||
+        to >= row.children.length
+      ) {
+        continue;
+      }
+      tx.moveNode([...loc.tablePath, r, from], [...loc.tablePath, r, to]);
+    }
+    const stored = loc.element.columnWidths ?? loc.element.colSizes;
+    if (Array.isArray(stored) && stored.length > Math.max(from, to)) {
+      const next = [...stored];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      tx.setNodeProps(loc.tablePath, {
+        colSizes: next,
+        columnWidths: next,
+      });
+    }
+  });
+  return true;
 }
 
 export function getContentTableRowsDom(
@@ -238,90 +286,6 @@ export function measureTablePageSlicesDom(
   }
   flush();
   return slices.length > 1 ? slices : [];
-}
-
-export function getRowEntriesFromMap(
-  element: TableElement,
-  tablePath: Path,
-  rowIndex: number
-): Array<{
-  readonly col: number;
-  readonly colSpan: number;
-  readonly path: Path;
-  readonly physCol: number;
-  readonly physRow: number;
-  readonly row: number;
-  readonly rowSpan: number;
-}> {
-  const map = TableMap.get(element);
-  if (rowIndex < 0 || rowIndex >= map.height) return [];
-
-  const physByOrd = new Map<number, readonly [number, number]>();
-  let ord = 0;
-  for (let r = 0; r < element.children.length; r += 1) {
-    const row = element.children[r];
-    if (!isElementNode(row)) continue;
-    for (let c = 0; c < row.children.length; c += 1) {
-      const cell = row.children[c];
-      if (!isElementNode(cell)) continue;
-      physByOrd.set(ord, [r, c]);
-      ord += 1;
-    }
-  }
-
-  let startRow = rowIndex;
-  let endRow = rowIndex;
-  let expanded = true;
-  while (expanded) {
-    expanded = false;
-    for (let r = startRow; r <= endRow; r += 1) {
-      for (let c = 0; c < map.width; c += 1) {
-        const cellOrd = map.grid[r * map.width + c];
-        if (cellOrd === undefined || cellOrd < 0) continue;
-        const cellStart = map.cellRows[cellOrd] ?? r;
-        const cellEnd = cellStart + (map.cellRowSpans[cellOrd] ?? 1) - 1;
-        if (cellStart < startRow) {
-          startRow = cellStart;
-          expanded = true;
-        }
-        if (cellEnd > endRow) {
-          endRow = cellEnd;
-          expanded = true;
-        }
-      }
-    }
-  }
-
-  const seen = new Set<number>();
-  const out: Array<{
-    readonly col: number;
-    readonly colSpan: number;
-    readonly path: Path;
-    readonly physCol: number;
-    readonly physRow: number;
-    readonly row: number;
-    readonly rowSpan: number;
-  }> = [];
-
-  for (let r = startRow; r <= endRow; r += 1) {
-    for (let c = 0; c < map.width; c += 1) {
-      const cellOrd = map.grid[r * map.width + c];
-      if (cellOrd === undefined || cellOrd < 0 || seen.has(cellOrd)) continue;
-      seen.add(cellOrd);
-      const phys = physByOrd.get(cellOrd);
-      if (!phys) continue;
-      out.push({
-        col: map.cellCols[cellOrd] ?? c,
-        colSpan: map.cellColSpans[cellOrd] ?? 1,
-        path: [...tablePath, phys[0], phys[1]],
-        physCol: phys[1],
-        physRow: phys[0],
-        row: map.cellRows[cellOrd] ?? r,
-        rowSpan: map.cellRowSpans[cellOrd] ?? 1,
-      });
-    }
-  }
-  return out;
 }
 
 export function getColumnEntriesFromMap(

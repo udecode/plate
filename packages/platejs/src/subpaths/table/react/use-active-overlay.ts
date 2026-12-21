@@ -6,7 +6,7 @@ import {
   useState,
 } from 'react';
 
-import type { NodeKey } from '../../../core';
+import type { Editor, NodeKey } from '../../../core';
 import type { TableElement } from '../../../features/table';
 import {
   useEditorEditableElement,
@@ -38,137 +38,74 @@ import type {
   TableOverlayTarget,
 } from './types';
 
-/** Tracks the active hovered or selected table overlay target in the editor. */
-export function useTableActiveOverlay(): TableActiveOverlayState {
-  const editor = useOptionalEditor();
-  const editableRoot = useEditorEditableElement();
+type HoveredTableSnapshot = Readonly<{
+  initialHoveredRowKey: NodeKey | null;
+  initialPointer: TableOverlayInitialPointer | null;
+  tableEl: HTMLTableElement;
+  tableNodeKey: NodeKey;
+  wrapperEl: HTMLDivElement;
+}>;
 
-  const {
-    authoredPreview,
-    defaultTableWidth,
-    selectedCellCount,
-    selectedTableKey,
-  } = useEditorSelector(
-    (ed) => {
-      const nextAuthoredPreview = readAuthoredViewState(ed).authoredPreview;
+function selectActiveTableOverlaySummary(ed: Editor) {
+  const nextAuthoredPreview = readAuthoredViewState(ed).authoredPreview;
 
-      let nextDefaultWidth: number | null = null;
-      try {
-        const raw = (
-          ed.plugin(TablePlugin).store?.get?.() as
-            | Readonly<{ defaultTableWidth?: number | null }>
-            | undefined
-        )?.defaultTableWidth;
-        nextDefaultWidth = typeof raw === 'number' ? raw : null;
-      } catch {
-        nextDefaultWidth = null;
-      }
+  let nextDefaultWidth: number | null = null;
+  try {
+    const raw = (
+      ed.plugin(TablePlugin).store?.get?.() as
+        | Readonly<{ defaultTableWidth?: number | null }>
+        | undefined
+    )?.defaultTableWidth;
+    nextDefaultWidth = typeof raw === 'number' ? raw : null;
+  } catch {
+    nextDefaultWidth = null;
+  }
 
-      const loc = resolveTableLocation(ed);
-      if (!loc || !loc.tableKey) {
-        return {
-          authoredPreview: nextAuthoredPreview,
-          defaultTableWidth: nextDefaultWidth,
-          selectedCellCount: 0,
-          selectedTableKey: null as NodeKey | null,
-        };
-      }
+  const loc = resolveTableLocation(ed);
+  if (!loc || !loc.tableKey) {
+    return {
+      authoredPreview: nextAuthoredPreview,
+      defaultTableWidth: nextDefaultWidth,
+      selectedCellCount: 0,
+      selectedTableKey: null as NodeKey | null,
+    };
+  }
 
-      let cellCount = 1;
-      const sel = ed.read.selection();
-      if (sel && 'paths' in sel && Array.isArray(sel.paths)) {
-        cellCount = sel.paths.length;
-      } else {
-        try {
-          const tableSel = (
-            ed.plugin(TablePlugin).read as {
-              readonly selection?: () => {
-                readonly cells?: readonly unknown[];
-              } | null;
-            }
-          )?.selection?.();
-          if (tableSel?.cells && tableSel.cells.length > 0) {
-            cellCount = tableSel.cells.length;
-          }
-        } catch {
-          // Keep default count of 1.
+  let cellCount = 1;
+  const sel = ed.read.selection();
+  if (sel && 'paths' in sel && Array.isArray(sel.paths)) {
+    cellCount = sel.paths.length;
+  } else {
+    try {
+      const tableSel = (
+        ed.plugin(TablePlugin).read as {
+          readonly selection?: () => {
+            readonly cells?: readonly unknown[];
+          } | null;
         }
+      )?.selection?.();
+      if (tableSel?.cells && tableSel.cells.length > 0) {
+        cellCount = tableSel.cells.length;
       }
-
-      return {
-        authoredPreview: nextAuthoredPreview,
-        defaultTableWidth: nextDefaultWidth,
-        selectedCellCount: cellCount,
-        selectedTableKey: loc.tableKey,
-      };
-    },
-    {
-      dependsOn: ['selection', 'structure', 'authored', 'configuration'],
-      equalityFn: (left, right) =>
-        left.authoredPreview === right.authoredPreview &&
-        left.defaultTableWidth === right.defaultTableWidth &&
-        left.selectedCellCount === right.selectedCellCount &&
-        left.selectedTableKey === right.selectedTableKey,
+    } catch {
+      // Keep default count of 1.
     }
-  );
+  }
 
-  const [hovered, setHovered] = useState<Readonly<{
-    initialHoveredRowKey: NodeKey | null;
-    initialPointer: TableOverlayInitialPointer | null;
-    tableEl: HTMLTableElement;
-    tableNodeKey: NodeKey;
-    wrapperEl: HTMLDivElement;
-  }> | null>(null);
-  const hoverClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const busyRef = useRef(false);
-  const clearWhenIdleRef = useRef(false);
+  return {
+    authoredPreview: nextAuthoredPreview,
+    defaultTableWidth: nextDefaultWidth,
+    selectedCellCount: cellCount,
+    selectedTableKey: loc.tableKey,
+  };
+}
 
-  const selectedLive = usePassiveTableDom(
-    editor,
-    selectedTableKey,
-    editableRoot
-  );
-  const hoveredDom = usePassiveTableDom(
-    editor,
-    hovered?.tableNodeKey ?? null,
-    editableRoot
-  );
-
-  const cancelHoverClear = useCallback(() => {
-    clearWhenIdleRef.current = false;
-    if (hoverClearTimerRef.current !== null) {
-      clearTimeout(hoverClearTimerRef.current);
-      hoverClearTimerRef.current = null;
-    }
-  }, []);
-
-  const scheduleHoverClear = useCallback(() => {
-    if (busyRef.current) {
-      clearWhenIdleRef.current = true;
-      return;
-    }
-    if (hoverClearTimerRef.current !== null) return;
-    hoverClearTimerRef.current = setTimeout(() => {
-      hoverClearTimerRef.current = null;
-      if (busyRef.current) {
-        clearWhenIdleRef.current = true;
-        return;
-      }
-      setHovered((prev) => (prev === null ? prev : null));
-    }, 200);
-  }, []);
-
-  const setBusy = useCallback(
-    (busy: boolean) => {
-      busyRef.current = busy;
-      if (!busy && clearWhenIdleRef.current) {
-        clearWhenIdleRef.current = false;
-        scheduleHoverClear();
-      }
-    },
-    [scheduleHoverClear]
-  );
-
+function useSyncPassiveTables(
+  editor: Editor | null,
+  editableRoot: HTMLElement | null,
+  authoredPreview: boolean,
+  defaultTableWidth: number | null
+): void {
   useLayoutEffect(() => {
     if (!editor) return undefined;
     const root =
@@ -323,11 +260,64 @@ export function useTableActiveOverlay(): TableActiveOverlayState {
       root.removeEventListener('editor-dom-freeze-change', onPagedRemount);
     };
   }, [authoredPreview, defaultTableWidth, editableRoot, editor]);
+}
 
+function useHoveredTableTracker(
+  editor: Editor | null,
+  editableRoot: HTMLElement | null
+): {
+  readonly hovered: HoveredTableSnapshot | null;
+  readonly resetBusy: () => void;
+  readonly setBusy: (busy: boolean) => void;
+} {
+  const [hovered, setHovered] = useState<HoveredTableSnapshot | null>(null);
+  const hoverClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const busyRef = useRef(false);
+  const clearWhenIdleRef = useRef(false);
   const hoveredRef = useRef(hovered);
+
   useIsomorphicLayoutEffect(() => {
     hoveredRef.current = hovered;
   }, [hovered]);
+
+  const cancelHoverClear = useCallback(() => {
+    clearWhenIdleRef.current = false;
+    if (hoverClearTimerRef.current !== null) {
+      clearTimeout(hoverClearTimerRef.current);
+      hoverClearTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHoverClear = useCallback(() => {
+    if (busyRef.current) {
+      clearWhenIdleRef.current = true;
+      return;
+    }
+    if (hoverClearTimerRef.current !== null) return;
+    hoverClearTimerRef.current = setTimeout(() => {
+      hoverClearTimerRef.current = null;
+      if (busyRef.current) {
+        clearWhenIdleRef.current = true;
+        return;
+      }
+      setHovered((prev) => (prev === null ? prev : null));
+    }, 200);
+  }, []);
+
+  const setBusy = useCallback(
+    (busy: boolean) => {
+      busyRef.current = busy;
+      if (!busy && clearWhenIdleRef.current) {
+        clearWhenIdleRef.current = false;
+        scheduleHoverClear();
+      }
+    },
+    [scheduleHoverClear]
+  );
+
+  const resetBusy = useCallback(() => {
+    busyRef.current = false;
+  }, []);
 
   useEffect(() => {
     if (!editor) return undefined;
@@ -533,6 +523,51 @@ export function useTableActiveOverlay(): TableActiveOverlayState {
     };
   }, [cancelHoverClear, editableRoot, editor, scheduleHoverClear]);
 
+  return { hovered, resetBusy, setBusy };
+}
+
+/** Tracks the active hovered or selected table overlay target in the editor. */
+export function useTableActiveOverlay(): TableActiveOverlayState {
+  const editor = useOptionalEditor();
+  const editableRoot = useEditorEditableElement();
+
+  const {
+    authoredPreview,
+    defaultTableWidth,
+    selectedCellCount,
+    selectedTableKey,
+  } = useEditorSelector(selectActiveTableOverlaySummary, {
+    dependsOn: ['selection', 'structure', 'authored', 'configuration'],
+    equalityFn: (left, right) =>
+      left.authoredPreview === right.authoredPreview &&
+      left.defaultTableWidth === right.defaultTableWidth &&
+      left.selectedCellCount === right.selectedCellCount &&
+      left.selectedTableKey === right.selectedTableKey,
+  });
+
+  const { hovered, resetBusy, setBusy } = useHoveredTableTracker(
+    editor,
+    editableRoot
+  );
+
+  const selectedLive = usePassiveTableDom(
+    editor,
+    selectedTableKey,
+    editableRoot
+  );
+  const hoveredDom = usePassiveTableDom(
+    editor,
+    hovered?.tableNodeKey ?? null,
+    editableRoot
+  );
+
+  useSyncPassiveTables(
+    editor,
+    editableRoot,
+    authoredPreview,
+    defaultTableWidth
+  );
+
   const resolvedHoveredDom =
     hoveredDom ??
     (hovered && hovered.tableEl.isConnected && hovered.wrapperEl.isConnected
@@ -587,8 +622,8 @@ export function useTableActiveOverlay(): TableActiveOverlayState {
       : null;
 
   useEffect(() => {
-    busyRef.current = false;
-  }, [activeTableKey]);
+    resetBusy();
+  }, [activeTableKey, resetBusy]);
 
   const separateSelectedToolbar =
     selectedLive &&

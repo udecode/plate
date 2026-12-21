@@ -1,6 +1,7 @@
 import {
   AuthoredPolicyPort,
   type Descendant,
+  type DocumentValue,
   type Editor,
   isElementNode,
   isSafeObjectKey,
@@ -16,6 +17,7 @@ import {
   getMarkChangeId,
 } from '../node-helpers';
 import { readVisibleEditorSuggestions } from '../pre-view';
+import type { SuggestionRecord } from '../projection';
 import type {
   AuthoredBlockResolutionOption,
   AuthoredConflict,
@@ -29,37 +31,37 @@ import { recordAuthoredOutcome } from '../view-state';
 import { collectDecisionBlockers } from './blockers';
 import { decideInlineBatch } from './inline-batch';
 
-export function resolveAuthoredDecisions(
-  editor: Editor,
-  authoredPlugin: unknown,
-  input: AuthoredDecision | readonly AuthoredDecision[],
-  intent: 'decide' | 'withdraw'
-): AuthoredResult | undefined {
-  const getPort = () =>
-    editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-  const decisions = Array.isArray(input) ? input : [input];
-  const port = getPort();
-  if (!port) return { ids: [], status: 'unchanged' };
-  if (decisions.length === 0) return { ids: [], status: 'unchanged' };
-  if (editor.read.readOnly()) return { ids: [], status: 'unchanged' };
+type AuthoredPluginInstance = {
+  readonly api?: {
+    readonly changes?: (query?: AuthoredQuery) => AuthoredPage;
+    readonly conflicts?: () => readonly AuthoredConflict[];
+  };
+  readonly installed: boolean;
+};
 
-  const targetEditor = EDITOR_INTERNALS.get(editor)?.parentEditor ?? editor;
-  const rawDoc = getRawDocumentValue(targetEditor);
-  const visible = readVisibleEditorSuggestions(editor);
+type DecisionIndexes = {
+  readonly authorsByChangeId: Map<string, Set<string>>;
+  readonly changeGroupById: Map<string, string>;
+  readonly membersByGroupId: Map<string, Set<string>>;
+  readonly pendingOrder: Map<string, number>;
+};
 
-  const authInst = (
-    editor.plugin as (p: unknown) => {
-      readonly api?: {
-        readonly changes?: (query?: AuthoredQuery) => AuthoredPage;
-      };
-      readonly installed: boolean;
-    }
-  )(authoredPlugin);
+type AllDecisionFallback = {
+  readonly action: 'accept' | 'reject';
+  readonly authorId?: string;
+};
 
+function buildDecisionIndexes(
+  rawDoc: DocumentValue,
+  visible: readonly SuggestionRecord[],
+  authInst: AuthoredPluginInstance
+): DecisionIndexes {
   const pendingOrder = new Map<string, number>();
   const changeGroupById = new Map<string, string>();
   const membersByGroupId = new Map<string, Set<string>>();
   const authorsByChangeId = new Map<string, Set<string>>();
+  let orderSeq = 0;
+
   const addAuthorForChange = (cid: string, author: string | null) => {
     if (!author) return;
     let set = authorsByChangeId.get(cid);
@@ -69,13 +71,22 @@ export function resolveAuthoredDecisions(
     }
     set.add(author);
   };
-
-  let orderSeq = 0;
   const recordOrder = (cid: string) => {
     if (!pendingOrder.has(cid)) {
       pendingOrder.set(cid, orderSeq);
       orderSeq += 1;
     }
+  };
+  const recordGroupMember = (cid: string, gid: string, overwrite: boolean) => {
+    if (overwrite || !changeGroupById.has(cid)) {
+      changeGroupById.set(cid, gid);
+    }
+    let members = membersByGroupId.get(gid);
+    if (!members) {
+      members = new Set();
+      membersByGroupId.set(gid, members);
+    }
+    members.add(cid);
   };
 
   if (authInst.installed && typeof authInst.api?.changes === 'function') {
@@ -85,13 +96,7 @@ export function resolveAuthoredDecisions(
         recordOrder(c.id);
         addAuthorForChange(c.id, c.authorId);
         if (c.groupId !== undefined && c.groupId.length > 0) {
-          changeGroupById.set(c.id, c.groupId);
-          let members = membersByGroupId.get(c.groupId);
-          if (!members) {
-            members = new Set();
-            membersByGroupId.set(c.groupId, members);
-          }
-          members.add(c.id);
+          recordGroupMember(c.id, c.groupId, true);
         }
       }
       if (!page.cursor) break;
@@ -111,19 +116,9 @@ export function resolveAuthoredDecisions(
           typeof m.groupId === 'string' && m.groupId.length > 0
             ? m.groupId
             : null;
-        if (cid && gid) {
-          if (!changeGroupById.has(cid)) changeGroupById.set(cid, gid);
-          let members = membersByGroupId.get(gid);
-          if (!members) {
-            members = new Set();
-            membersByGroupId.set(gid, members);
-          }
-          members.add(cid);
-        }
+        if (cid && gid) recordGroupMember(cid, gid, false);
       }
-      if (isElementNode(node)) {
-        walkIndexMarks(node.children);
-      }
+      if (isElementNode(node)) walkIndexMarks(node.children);
     }
   };
   walkIndexMarks(rawDoc.children);
@@ -137,17 +132,23 @@ export function resolveAuthoredDecisions(
   for (const s of visible) {
     recordOrder(s.id);
     addAuthorForChange(s.id, s.authorId ?? null);
-    if (s.groupId) {
-      if (!changeGroupById.has(s.id)) changeGroupById.set(s.id, s.groupId);
-      let members = membersByGroupId.get(s.groupId);
-      if (!members) {
-        members = new Set();
-        membersByGroupId.set(s.groupId, members);
-      }
-      members.add(s.id);
-    }
+    if (s.groupId) recordGroupMember(s.id, s.groupId, false);
   }
 
+  return {
+    authorsByChangeId,
+    changeGroupById,
+    membersByGroupId,
+    pendingOrder,
+  };
+}
+
+function collectTargetActions(
+  decisions: readonly AuthoredDecision[],
+  visible: readonly SuggestionRecord[],
+  indexes: DecisionIndexes,
+  authInst: AuthoredPluginInstance
+) {
   const actions = new Map<string, 'accept' | 'reject'>();
   const initialIds: string[] = [];
   const seenInitial = new Set<string>();
@@ -159,10 +160,7 @@ export function resolveAuthoredDecisions(
     }
   };
 
-  const allDecisionsFallback: Array<{
-    readonly action: 'accept' | 'reject';
-    readonly authorId?: string;
-  }> = [];
+  const allDecisionsFallback: AllDecisionFallback[] = [];
   let includeRelated = false;
   let anyCascade = false;
   let allCascade = true;
@@ -190,8 +188,8 @@ export function resolveAuthoredDecisions(
           addTargetId(s.id, decision.action);
         }
       }
-      for (const cid of pendingOrder.keys()) {
-        const authors = authorsByChangeId.get(cid);
+      for (const cid of indexes.pendingOrder.keys()) {
+        const authors = indexes.authorsByChangeId.get(cid);
         if (
           !decision.authorId ||
           (authors !== undefined && authors.has(decision.authorId))
@@ -203,12 +201,12 @@ export function resolveAuthoredDecisions(
       for (const c of decision.changes) {
         addTargetId(c.id, decision.action);
         if (c.groupId !== undefined && c.groupId.length > 0) {
-          changeGroupById.set(c.id, c.groupId);
+          indexes.changeGroupById.set(c.id, c.groupId);
         }
       }
     } else if (decision.groups) {
       for (const g of decision.groups) {
-        const members = membersByGroupId.get(g.id);
+        const members = indexes.membersByGroupId.get(g.id);
         if (members && members.size > 0) {
           for (const memberId of members) {
             addTargetId(memberId, decision.action);
@@ -232,7 +230,7 @@ export function resolveAuthoredDecisions(
         for (const c of page.items) {
           addTargetId(c.id, decision.action);
           if (c.groupId !== undefined && c.groupId.length > 0) {
-            changeGroupById.set(c.id, c.groupId);
+            indexes.changeGroupById.set(c.id, c.groupId);
           }
         }
         if (!page.cursor) break;
@@ -241,10 +239,22 @@ export function resolveAuthoredDecisions(
     }
   }
 
-  const makeActionForMark =
-    (
-      map: ReadonlyMap<string, 'accept' | 'reject'>
-    ): ((mark: Record<string, unknown>) => 'accept' | 'reject' | null) =>
+  return {
+    actions,
+    allCascade,
+    allDecisionsFallback,
+    anyCascade,
+    includeRelated,
+    initialIds,
+  };
+}
+
+function createActionForMark(
+  allDecisionsFallback: readonly AllDecisionFallback[]
+) {
+  return (
+    map: ReadonlyMap<string, 'accept' | 'reject'>
+  ): ((mark: Record<string, unknown>) => 'accept' | 'reject' | null) =>
     (m) => {
       const change =
         typeof m.change === 'string' && m.change.length > 0 ? m.change : null;
@@ -268,38 +278,51 @@ export function resolveAuthoredDecisions(
       }
       return null;
     };
+}
 
+function expandActionsWithBlocker(
+  indexes: DecisionIndexes,
+  map: Map<string, 'accept' | 'reject'>,
+  blockerId: string,
+  action: 'accept' | 'reject'
+): void {
+  map.set(blockerId, action);
+  const groupId = indexes.changeGroupById.get(blockerId);
+  if (!groupId) return;
+  const members = indexes.membersByGroupId.get(groupId);
+  if (!members) return;
+  for (const memberId of members) {
+    if (!map.has(memberId)) map.set(memberId, action);
+  }
+}
+
+function resolveBlockersOrCascade(
+  rawDoc: DocumentValue,
+  decisions: readonly AuthoredDecision[],
+  actions: Map<string, 'accept' | 'reject'>,
+  initialIds: readonly string[],
+  indexes: DecisionIndexes,
+  options: {
+    readonly allCascade: boolean;
+    readonly anyCascade: boolean;
+    readonly includeRelated: boolean;
+  },
+  makeActionForMark: ReturnType<typeof createActionForMark>
+): AuthoredResult | null {
   const uniformAuthorOf = (cid: string): string | null => {
-    const set = authorsByChangeId.get(cid);
+    const set = indexes.authorsByChangeId.get(cid);
     if (!set || set.size !== 1) return null;
     return [...set][0] ?? null;
-  };
-
-  const expandActionsWithBlocker = (
-    map: Map<string, 'accept' | 'reject'>,
-    blockerId: string,
-    action: 'accept' | 'reject'
-  ) => {
-    map.set(blockerId, action);
-    const groupId = changeGroupById.get(blockerId);
-    if (groupId) {
-      const members = membersByGroupId.get(groupId);
-      if (members) {
-        for (const memberId of members) {
-          if (!map.has(memberId)) map.set(memberId, action);
-        }
-      }
-    }
   };
 
   let blockers = collectDecisionBlockers(
     rawDoc,
     makeActionForMark(actions),
     new Set(actions.keys()),
-    pendingOrder
+    indexes.pendingOrder
   );
 
-  if (includeRelated && blockers.length > 0) {
+  if (options.includeRelated && blockers.length > 0) {
     const distinctActions = new Set(actions.values());
     const commonAction: 'accept' | 'reject' =
       distinctActions.size === 1
@@ -309,7 +332,7 @@ export function resolveAuthoredDecisions(
       let addedAny = false;
       for (const blockerId of blockers) {
         if (!actions.has(blockerId)) {
-          expandActionsWithBlocker(actions, blockerId, commonAction);
+          expandActionsWithBlocker(indexes, actions, blockerId, commonAction);
           addedAny = true;
         }
       }
@@ -318,10 +341,10 @@ export function resolveAuthoredDecisions(
         rawDoc,
         makeActionForMark(actions),
         new Set(actions.keys()),
-        pendingOrder
+        indexes.pendingOrder
       );
     }
-  } else if (anyCascade && allCascade && blockers.length > 0) {
+  } else if (options.anyCascade && options.allCascade && blockers.length > 0) {
     let commonAction: 'accept' | 'reject' | undefined;
     let commonAuthor: string | undefined;
     let eligible = true;
@@ -345,67 +368,191 @@ export function resolveAuthoredDecisions(
         );
         if (!canCascade) break;
         for (const bid of blockers) {
-          expandActionsWithBlocker(actions, bid, commonAction);
+          expandActionsWithBlocker(indexes, actions, bid, commonAction);
         }
         blockers = collectDecisionBlockers(
           rawDoc,
           makeActionForMark(actions),
           new Set(actions.keys()),
-          pendingOrder
+          indexes.pendingOrder
         );
       }
     }
   }
 
-  if (blockers.length > 0) {
-    const verifiedOptions: AuthoredBlockResolutionOption[] = [];
-    const distinctActions = new Set(actions.values());
-    if (distinctActions.size === 1) {
-      const commonAction = [...distinctActions][0];
-      if (commonAction) {
-        const candidateActions = new Map(actions);
-        let currentBlockers = blockers;
-        for (let hop = 0; hop < 16 && currentBlockers.length > 0; hop += 1) {
-          let addedAny = false;
-          for (const bid of currentBlockers) {
-            if (!candidateActions.has(bid)) {
-              expandActionsWithBlocker(candidateActions, bid, commonAction);
-              addedAny = true;
+  if (blockers.length === 0) return null;
+
+  const verifiedOptions: AuthoredBlockResolutionOption[] = [];
+  const distinctActions = new Set(actions.values());
+  if (distinctActions.size === 1) {
+    const commonAction = [...distinctActions][0];
+    if (commonAction) {
+      const candidateActions = new Map(actions);
+      let currentBlockers = blockers;
+      for (let hop = 0; hop < 16 && currentBlockers.length > 0; hop += 1) {
+        let addedAny = false;
+        for (const bid of currentBlockers) {
+          if (!candidateActions.has(bid)) {
+            expandActionsWithBlocker(
+              indexes,
+              candidateActions,
+              bid,
+              commonAction
+            );
+            addedAny = true;
+          }
+        }
+        if (!addedAny) break;
+        currentBlockers = collectDecisionBlockers(
+          rawDoc,
+          makeActionForMark(candidateActions),
+          new Set(candidateActions.keys()),
+          indexes.pendingOrder
+        );
+      }
+      if (currentBlockers.length === 0) {
+        verifiedOptions.push(
+          Object.freeze({
+            decisions: Object.freeze([
+              Object.freeze({
+                action: commonAction,
+                ids: Object.freeze([...candidateActions.keys()]),
+              }),
+            ]),
+            kind: 'together',
+          })
+        );
+      }
+    }
+  }
+
+  return {
+    ids: [...initialIds],
+    ...(verifiedOptions.length > 0
+      ? { options: Object.freeze(verifiedOptions) }
+      : {}),
+    status: 'blocked',
+    with: Object.freeze(blockers),
+  };
+}
+
+function applyDecisionConflicts(
+  decisions: readonly AuthoredDecision[],
+  actions: Map<string, 'accept' | 'reject'>,
+  initialIds: readonly string[],
+  indexes: DecisionIndexes,
+  authInst: AuthoredPluginInstance
+): {
+  readonly blockedResult?: AuthoredResult;
+  readonly droppedChanges: ReadonlyArray<{
+    readonly by: string;
+    readonly id: string;
+    readonly kind: AuthoredConflict['kind'];
+  }>;
+} {
+  const droppedChanges: Array<{
+    readonly by: string;
+    readonly id: string;
+    readonly kind: AuthoredConflict['kind'];
+  }> = [];
+  const seenDropped = new Set<string>();
+  const conflictPolicy = decisions.some(
+    (d) =>
+      'onConflict' in d &&
+      (d as { readonly onConflict?: unknown }).onConflict === 'block'
+  )
+    ? 'block'
+    : 'either-or';
+  const activeConflicts =
+    authInst.installed && typeof authInst.api?.conflicts === 'function'
+      ? authInst.api.conflicts()
+      : [];
+  if (activeConflicts.length === 0) return { droppedChanges };
+
+  const conflictBlockers: string[] = [];
+  for (const [cid, act] of [...actions.entries()]) {
+    if (act !== 'accept') continue;
+    for (const conflict of activeConflicts) {
+      const [c0, c1] = conflict.changeIds;
+      const otherId = c0 === cid ? c1 : c1 === cid ? c0 : null;
+      if (!otherId || actions.has(otherId)) continue;
+      if (conflictPolicy === 'block') {
+        if (!conflictBlockers.includes(otherId)) {
+          conflictBlockers.push(otherId);
+        }
+      } else {
+        actions.set(otherId, 'reject');
+        const otherGroup = indexes.changeGroupById.get(otherId);
+        if (otherGroup) {
+          const members = indexes.membersByGroupId.get(otherGroup);
+          if (members) {
+            for (const mId of members) {
+              if (!actions.has(mId)) actions.set(mId, 'reject');
             }
           }
-          if (!addedAny) break;
-          currentBlockers = collectDecisionBlockers(
-            rawDoc,
-            makeActionForMark(candidateActions),
-            new Set(candidateActions.keys()),
-            pendingOrder
-          );
         }
-        if (currentBlockers.length === 0) {
-          verifiedOptions.push(
-            Object.freeze({
-              decisions: Object.freeze([
-                Object.freeze({
-                  action: commonAction,
-                  ids: Object.freeze([...candidateActions.keys()]),
-                }),
-              ]),
-              kind: 'together',
-            })
+        if (!seenDropped.has(otherId)) {
+          seenDropped.add(otherId);
+          droppedChanges.push(
+            Object.freeze({ by: cid, id: otherId, kind: conflict.kind })
           );
         }
       }
     }
-
+  }
+  if (conflictBlockers.length > 0) {
     return {
-      ids: initialIds,
-      ...(verifiedOptions.length > 0
-        ? { options: Object.freeze(verifiedOptions) }
-        : {}),
-      status: 'blocked',
-      with: Object.freeze(blockers),
+      blockedResult: {
+        ids: [...initialIds],
+        status: 'blocked',
+        with: Object.freeze(conflictBlockers),
+      },
+      droppedChanges,
     };
   }
+  return { droppedChanges };
+}
+
+export function resolveAuthoredDecisions(
+  editor: Editor,
+  authoredPlugin: unknown,
+  input: AuthoredDecision | readonly AuthoredDecision[],
+  intent: 'decide' | 'withdraw'
+): AuthoredResult | undefined {
+  const decisions = Array.isArray(input) ? input : [input];
+  const port = editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
+  if (!port || decisions.length === 0 || editor.read.readOnly()) {
+    return { ids: [], status: 'unchanged' };
+  }
+
+  const targetEditor = EDITOR_INTERNALS.get(editor)?.parentEditor ?? editor;
+  const rawDoc = getRawDocumentValue(targetEditor);
+  const visible = readVisibleEditorSuggestions(editor);
+  const authInst = (editor.plugin as (p: unknown) => AuthoredPluginInstance)(
+    authoredPlugin
+  );
+
+  const indexes = buildDecisionIndexes(rawDoc, visible, authInst);
+  const {
+    actions,
+    allCascade,
+    allDecisionsFallback,
+    anyCascade,
+    includeRelated,
+    initialIds,
+  } = collectTargetActions(decisions, visible, indexes, authInst);
+
+  const makeActionForMark = createActionForMark(allDecisionsFallback);
+  const blocked = resolveBlockersOrCascade(
+    rawDoc,
+    decisions,
+    actions,
+    initialIds,
+    indexes,
+    { allCascade, anyCascade, includeRelated },
+    makeActionForMark
+  );
+  if (blocked) return blocked;
 
   const applied: string[] = [];
   const seenAppliedIds = new Set<string>();
@@ -435,82 +582,20 @@ export function resolveAuthoredDecisions(
     }
   }
 
-  const droppedChanges: Array<{
-    readonly by: string;
-    readonly id: string;
-    readonly kind: AuthoredConflict['kind'];
-  }> = [];
-  const seenDropped = new Set<string>();
-  const conflictPolicy = decisions.some(
-    (d) =>
-      'onConflict' in d &&
-      (d as { readonly onConflict?: unknown }).onConflict === 'block'
-  )
-    ? 'block'
-    : 'either-or';
-  const activeConflicts =
-    authInst.installed &&
-    typeof (
-      authInst.api as {
-        readonly conflicts?: () => readonly AuthoredConflict[];
-      }
-    )?.conflicts === 'function'
-      ? (
-          authInst.api as {
-            readonly conflicts: () => readonly AuthoredConflict[];
-          }
-        ).conflicts()
-      : [];
-  if (activeConflicts.length > 0) {
-    const conflictBlockers: string[] = [];
-    for (const [cid, act] of [...actions.entries()]) {
-      if (act !== 'accept') continue;
-      for (const conflict of activeConflicts) {
-        const [c0, c1] = conflict.changeIds;
-        const otherId = c0 === cid ? c1 : c1 === cid ? c0 : null;
-        if (!otherId || actions.has(otherId)) continue;
-        if (conflictPolicy === 'block') {
-          if (!conflictBlockers.includes(otherId)) {
-            conflictBlockers.push(otherId);
-          }
-        } else {
-          actions.set(otherId, 'reject');
-          const otherGroup = changeGroupById.get(otherId);
-          if (otherGroup) {
-            const members = membersByGroupId.get(otherGroup);
-            if (members) {
-              for (const mId of members) {
-                if (!actions.has(mId)) actions.set(mId, 'reject');
-              }
-            }
-          }
-          if (!seenDropped.has(otherId)) {
-            seenDropped.add(otherId);
-            droppedChanges.push(
-              Object.freeze({
-                by: cid,
-                id: otherId,
-                kind: conflict.kind,
-              })
-            );
-          }
-        }
-      }
-    }
-    if (conflictBlockers.length > 0) {
-      return {
-        ids: initialIds,
-        status: 'blocked',
-        with: Object.freeze(conflictBlockers),
-      };
-    }
-  }
+  const { blockedResult, droppedChanges } = applyDecisionConflicts(
+    decisions,
+    actions,
+    initialIds,
+    indexes,
+    authInst
+  );
+  if (blockedResult) return blockedResult;
 
   const inlineResult = decideInlineBatch(
     editor,
     makeActionForMark(actions),
     intent,
-    changeGroupById
+    indexes.changeGroupById
   );
   if (inlineResult.refused && !applied.length) return undefined;
   for (const id of inlineResult.appliedIds) {

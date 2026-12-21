@@ -1,5 +1,6 @@
 export { setEditorViewComposing } from '../view/editor-view';
 export { createAuthoredCapability } from './capability/create-capability';
+export { AuthoredCollabPlugin } from './collab-bridge';
 export {
   AUTHORED_CAPABILITY_ID,
   AUTHORED_COLOR_COUNT,
@@ -12,6 +13,8 @@ export {
   isAuthoredRefusal,
   suggestionColorOf,
 } from './contracts';
+export { AuthoredRewindPlugin } from './decide/rewind-plugin';
+export { AuthoredDiffProposePlugin } from './diff-propose/diff-propose-plugin';
 export { authored, AuthoredPlugin } from './plugin';
 export {
   type AuthoredDocumentProjection,
@@ -21,4 +24,6 @@ export {
   projectAuthoredNodes,
   type SuggestionRecord,
 } from './projection';
+export { AuthoredProjectionPlugin } from './projection-plugin';
+export { AuthoredRemapPlugin } from './remap-plugin';
 export * from './types';

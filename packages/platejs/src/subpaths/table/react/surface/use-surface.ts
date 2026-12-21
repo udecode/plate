@@ -17,7 +17,7 @@ export function useTableSurface(
   return useSurface(options);
 }
 
-export function useSurface(
+function useSurface(
   options?: Partial<TableSurfaceOptions>,
   custom?: TableControlsOptions
 ): TableSurfaceResult {

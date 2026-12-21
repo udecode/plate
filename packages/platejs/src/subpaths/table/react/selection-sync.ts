@@ -1,8 +1,18 @@
 import type * as React from 'react';
 import { useCallback, useRef } from 'react';
 
-import { type Editor, type NodeKey, PathApi, RangeApi } from '../../../core';
-import { type TableCellElement, TableMap } from '../../../features/table';
+import {
+  type Editor,
+  type NodeKey,
+  PathApi,
+  RangeApi,
+  type Selection,
+} from '../../../core';
+import {
+  type TableCellElement,
+  TableMap,
+  type TableSelection,
+} from '../../../features/table';
 import { useEditorEditableElement, useOptionalEditor } from '../../react';
 import {
   buildPhysicalToOrdinalMap,
@@ -117,6 +127,258 @@ function syncAppliedTableAttrs(
   );
 }
 
+function computeTableSelectionAttrs(
+  editor: Editor,
+  editable: HTMLElement | null,
+  selection: Selection,
+  tableSel: TableSelection
+): Readonly<{
+  missingDom: boolean;
+  nextApplied: Map<HTMLElement, AppliedTableSelectionAttrs>;
+  tableEl: HTMLElement | null;
+}> {
+  const [tableNode, tablePath] = tableSel.table;
+  const isTableBlockSelection =
+    selection.kind === 'node' &&
+    selection.paths.length > 0 &&
+    selection.paths.every((selectedPath) =>
+      PathApi.equals(selectedPath, tablePath)
+    );
+
+  const map = TableMap.get(tableNode);
+  const byPhysical = map.hasSpans ? buildPhysicalToOrdinalMap(map) : null;
+
+  type GridCellMeta = Readonly<{
+    cellKey: NodeKey | null;
+    cellNode: TableCellElement;
+    col: number;
+    colSpan: number;
+    ord: number;
+    physCol: number;
+    physRow: number;
+    row: number;
+    rowSpan: number;
+  }>;
+
+  const selectedMeta: GridCellMeta[] = [];
+  const selectedOrdinals = tableSel.rectangular ? null : new Set<number>();
+  let minGridRow = Number.POSITIVE_INFINITY;
+  let maxGridRow = Number.NEGATIVE_INFINITY;
+  let minGridCol = Number.POSITIVE_INFINITY;
+  let maxGridCol = Number.NEGATIVE_INFINITY;
+
+  for (const [cellNode, cellPath] of tableSel.cells) {
+    const physRow = cellPath[tablePath.length] ?? 0;
+    const physCol = cellPath[tablePath.length + 1] ?? 0;
+    const ord = byPhysical
+      ? (byPhysical.get(`${physRow}:${physCol}`) ?? -1)
+      : map.ordinalAt(physRow, physCol);
+    const row = ord >= 0 ? map.cellRows[ord] : physRow;
+    const col = ord >= 0 ? map.cellCols[ord] : physCol;
+    const rowSpan = ord >= 0 ? map.cellRowSpans[ord] : 1;
+    const colSpan = ord >= 0 ? map.cellColSpans[ord] : 1;
+    if (row < minGridRow) minGridRow = row;
+    if (row + rowSpan - 1 > maxGridRow) maxGridRow = row + rowSpan - 1;
+    if (col < minGridCol) minGridCol = col;
+    if (col + colSpan - 1 > maxGridCol) maxGridCol = col + colSpan - 1;
+    if (selectedOrdinals && ord >= 0) selectedOrdinals.add(ord);
+    const cellKey =
+      editor.read.key(cellNode, tableSel.root) ??
+      editor.read.key(cellPath, tableSel.root);
+    selectedMeta.push({
+      cellKey,
+      cellNode,
+      col,
+      colSpan,
+      ord,
+      physCol,
+      physRow,
+      row,
+      rowSpan,
+    });
+  }
+
+  const hasEdge = (
+    cell: GridCellMeta,
+    side: 'bottom' | 'end' | 'start' | 'top'
+  ): boolean => {
+    if (tableSel.rectangular) {
+      if (side === 'top') return cell.row === minGridRow;
+      if (side === 'bottom') {
+        return cell.row + cell.rowSpan - 1 === maxGridRow;
+      }
+      if (side === 'start') return cell.col === minGridCol;
+      return cell.col + cell.colSpan - 1 === maxGridCol;
+    }
+    if (side === 'top' || side === 'bottom') {
+      const neighborRow =
+        side === 'top' ? cell.row - 1 : cell.row + cell.rowSpan;
+      for (let c = cell.col; c < cell.col + cell.colSpan; c += 1) {
+        const neighborOrd = map.ordinalAt(neighborRow, c);
+        if (neighborOrd < 0 || !selectedOrdinals?.has(neighborOrd)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    const neighborCol =
+      side === 'start' ? cell.col - 1 : cell.col + cell.colSpan;
+    for (let r = cell.row; r < cell.row + cell.rowSpan; r += 1) {
+      const neighborOrd = map.ordinalAt(r, neighborCol);
+      if (neighborOrd < 0 || !selectedOrdinals?.has(neighborOrd)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const tableEl = resolveTableDomNode(
+    editor,
+    editable,
+    tableSel.tableKey,
+    tableNode
+  );
+  const htmlTable =
+    tableEl instanceof HTMLTableElement
+      ? tableEl
+      : (tableEl?.querySelector<HTMLTableElement>('table') ?? null);
+  const tableRows =
+    !map.hasSpans && htmlTable !== null && htmlTable.rows.length === map.height
+      ? htmlTable.rows
+      : null;
+
+  const nextApplied = new Map<HTMLElement, AppliedTableSelectionAttrs>();
+  let missingDom = false;
+
+  for (const cell of selectedMeta) {
+    let cellEl: HTMLElement | null = null;
+    if (tableRows && cell.cellKey) {
+      const tr = tableRows[cell.physRow];
+      const candidate = tr?.cells[cell.physCol];
+      if (
+        candidate &&
+        candidate.getAttribute('data-editor-node-key') === cell.cellKey
+      ) {
+        cellEl = candidate;
+      }
+    }
+    if (!cellEl && cell.cellKey) {
+      cellEl = resolveTableDomNode(
+        editor,
+        editable,
+        cell.cellKey,
+        cell.cellNode
+      );
+    }
+    if (!cellEl) {
+      missingDom = true;
+      continue;
+    }
+
+    let edges: string | undefined;
+    if (!isTableBlockSelection) {
+      const mask =
+        (hasEdge(cell, 'top') ? 1 : 0) |
+        (hasEdge(cell, 'bottom') ? 2 : 0) |
+        (hasEdge(cell, 'start') ? 4 : 0) |
+        (hasEdge(cell, 'end') ? 8 : 0);
+      edges = EDGE_ATTR_BY_MASK[mask];
+    }
+
+    nextApplied.set(cellEl, {
+      cellSelected: true,
+      gridSelected: selection.kind === 'grid',
+      ...(edges ? { edges } : {}),
+    });
+  }
+
+  const hasExpandedCellSelection = selectedMeta.length > 1;
+  const hasMultiRowSelection =
+    !isTableBlockSelection &&
+    tableSel.rectangular &&
+    hasExpandedCellSelection &&
+    maxGridRow > minGridRow;
+  const caretTarget = htmlTable ?? tableEl;
+
+  if (tableEl) {
+    const tableAttrs: AppliedTableSelectionAttrs = {
+      ...(isTableBlockSelection ? { blockSelected: true } : {}),
+      ...(caretTarget === tableEl ? { caretColor: true } : {}),
+      ...(hasExpandedCellSelection ? { expandedSelection: true } : {}),
+      ...(hasMultiRowSelection ? { multiRowSelection: true } : {}),
+    };
+    if (
+      tableAttrs.blockSelected ||
+      tableAttrs.caretColor ||
+      tableAttrs.expandedSelection ||
+      tableAttrs.multiRowSelection
+    ) {
+      nextApplied.set(tableEl, tableAttrs);
+    }
+    if (tableEl.hasAttribute('data-widget-key')) {
+      const escapedTableKey = escapeTableAttrValue(String(tableSel.tableKey));
+      const portalInnerEl =
+        tableEl.querySelector<HTMLElement>(
+          `:scope > [data-widget-portal="true"] [data-node-key="${escapedTableKey}"]`
+        ) ??
+        tableEl.querySelector<HTMLElement>(
+          ':scope > [data-widget-portal="true"] > .editor-table, :scope > [data-widget-portal="true"] > [data-node-type="table"], :scope > [data-widget-portal="true"] > :first-child'
+        );
+      if (portalInnerEl && portalInnerEl !== tableEl) {
+        const portalAttrs: AppliedTableSelectionAttrs = {
+          ...(isTableBlockSelection ? { blockSelected: true } : {}),
+          ...(hasExpandedCellSelection ? { expandedSelection: true } : {}),
+          ...(hasMultiRowSelection ? { multiRowSelection: true } : {}),
+        };
+        if (
+          portalAttrs.blockSelected ||
+          portalAttrs.expandedSelection ||
+          portalAttrs.multiRowSelection
+        ) {
+          nextApplied.set(portalInnerEl, portalAttrs);
+        }
+      }
+    }
+    if (caretTarget && caretTarget !== tableEl) {
+      nextApplied.set(caretTarget, { caretColor: true });
+    }
+  } else {
+    missingDom = true;
+  }
+
+  if (
+    !isTableBlockSelection &&
+    tableSel.rectangular &&
+    minGridRow === maxGridRow &&
+    minGridCol === 0 &&
+    map.width > 0 &&
+    maxGridCol >= map.width - 1
+  ) {
+    const rowNode = tableNode.children[minGridRow];
+    const rowKey = rowNode ? editor.read.key(rowNode, tableSel.root) : null;
+    let rowEl: HTMLElement | null = null;
+    if (rowKey && tableRows) {
+      const candidate = tableRows[minGridRow];
+      if (
+        candidate &&
+        candidate.getAttribute('data-editor-node-key') === rowKey
+      ) {
+        rowEl = candidate;
+      }
+    }
+    if (!rowEl && rowKey) {
+      rowEl = resolveTableDomNode(editor, editable, rowKey, rowNode);
+    }
+    if (rowEl) {
+      nextApplied.set(rowEl, { rowSelected: true });
+    } else {
+      missingDom = true;
+    }
+  }
+
+  return { missingDom, nextApplied, tableEl };
+}
+
 export function TableSelectionAttributesSync({
   editableRef,
   editor: slotEditor,
@@ -183,247 +445,12 @@ export function TableSelectionAttributesSync({
       return false;
     }
 
-    const editable = resolveEditable();
-    const [tableNode, tablePath] = tableSel.table;
-    const isTableBlockSelection =
-      selection.kind === 'node' &&
-      selection.paths.length > 0 &&
-      selection.paths.every((selectedPath) =>
-        PathApi.equals(selectedPath, tablePath)
-      );
-
-    const map = TableMap.get(tableNode);
-    const byPhysical = map.hasSpans ? buildPhysicalToOrdinalMap(map) : null;
-
-    type GridCellMeta = Readonly<{
-      cellKey: NodeKey | null;
-      cellNode: TableCellElement;
-      col: number;
-      colSpan: number;
-      ord: number;
-      physCol: number;
-      physRow: number;
-      row: number;
-      rowSpan: number;
-    }>;
-
-    const selectedMeta: GridCellMeta[] = [];
-    const selectedOrdinals = tableSel.rectangular ? null : new Set<number>();
-    let minGridRow = Number.POSITIVE_INFINITY;
-    let maxGridRow = Number.NEGATIVE_INFINITY;
-    let minGridCol = Number.POSITIVE_INFINITY;
-    let maxGridCol = Number.NEGATIVE_INFINITY;
-
-    for (const [cellNode, cellPath] of tableSel.cells) {
-      const physRow = cellPath[tablePath.length] ?? 0;
-      const physCol = cellPath[tablePath.length + 1] ?? 0;
-      const ord = byPhysical
-        ? (byPhysical.get(`${physRow}:${physCol}`) ?? -1)
-        : map.ordinalAt(physRow, physCol);
-      const row = ord >= 0 ? map.cellRows[ord] : physRow;
-      const col = ord >= 0 ? map.cellCols[ord] : physCol;
-      const rowSpan = ord >= 0 ? map.cellRowSpans[ord] : 1;
-      const colSpan = ord >= 0 ? map.cellColSpans[ord] : 1;
-      if (row < minGridRow) minGridRow = row;
-      if (row + rowSpan - 1 > maxGridRow) maxGridRow = row + rowSpan - 1;
-      if (col < minGridCol) minGridCol = col;
-      if (col + colSpan - 1 > maxGridCol) maxGridCol = col + colSpan - 1;
-      if (selectedOrdinals && ord >= 0) selectedOrdinals.add(ord);
-      const cellKey =
-        editor.read.key(cellNode, tableSel.root) ??
-        editor.read.key(cellPath, tableSel.root);
-      selectedMeta.push({
-        cellKey,
-        cellNode,
-        col,
-        colSpan,
-        ord,
-        physCol,
-        physRow,
-        row,
-        rowSpan,
-      });
-    }
-
-    const hasEdge = (
-      cell: GridCellMeta,
-      side: 'bottom' | 'end' | 'start' | 'top'
-    ): boolean => {
-      if (tableSel.rectangular) {
-        if (side === 'top') return cell.row === minGridRow;
-        if (side === 'bottom') {
-          return cell.row + cell.rowSpan - 1 === maxGridRow;
-        }
-        if (side === 'start') return cell.col === minGridCol;
-        return cell.col + cell.colSpan - 1 === maxGridCol;
-      }
-      if (side === 'top' || side === 'bottom') {
-        const neighborRow =
-          side === 'top' ? cell.row - 1 : cell.row + cell.rowSpan;
-        for (let c = cell.col; c < cell.col + cell.colSpan; c += 1) {
-          const neighborOrd = map.ordinalAt(neighborRow, c);
-          if (neighborOrd < 0 || !selectedOrdinals?.has(neighborOrd)) {
-            return true;
-          }
-        }
-        return false;
-      }
-      const neighborCol =
-        side === 'start' ? cell.col - 1 : cell.col + cell.colSpan;
-      for (let r = cell.row; r < cell.row + cell.rowSpan; r += 1) {
-        const neighborOrd = map.ordinalAt(r, neighborCol);
-        if (neighborOrd < 0 || !selectedOrdinals?.has(neighborOrd)) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    const tableEl = resolveTableDomNode(
+    const { missingDom, nextApplied, tableEl } = computeTableSelectionAttrs(
       editor,
-      editable,
-      tableSel.tableKey,
-      tableNode
+      resolveEditable(),
+      selection,
+      tableSel
     );
-    const htmlTable =
-      tableEl instanceof HTMLTableElement
-        ? tableEl
-        : (tableEl?.querySelector<HTMLTableElement>('table') ?? null);
-    const tableRows =
-      !map.hasSpans &&
-      htmlTable !== null &&
-      htmlTable.rows.length === map.height
-        ? htmlTable.rows
-        : null;
-
-    const nextApplied = new Map<HTMLElement, AppliedTableSelectionAttrs>();
-    let missingDom = false;
-
-    for (const cell of selectedMeta) {
-      let cellEl: HTMLElement | null = null;
-      if (tableRows && cell.cellKey) {
-        const tr = tableRows[cell.physRow];
-        const candidate = tr?.cells[cell.physCol];
-        if (
-          candidate &&
-          candidate.getAttribute('data-editor-node-key') === cell.cellKey
-        ) {
-          cellEl = candidate;
-        }
-      }
-      if (!cellEl && cell.cellKey) {
-        cellEl = resolveTableDomNode(
-          editor,
-          editable,
-          cell.cellKey,
-          cell.cellNode
-        );
-      }
-      if (!cellEl) {
-        missingDom = true;
-        continue;
-      }
-
-      let edges: string | undefined;
-      if (!isTableBlockSelection) {
-        const mask =
-          (hasEdge(cell, 'top') ? 1 : 0) |
-          (hasEdge(cell, 'bottom') ? 2 : 0) |
-          (hasEdge(cell, 'start') ? 4 : 0) |
-          (hasEdge(cell, 'end') ? 8 : 0);
-        edges = EDGE_ATTR_BY_MASK[mask];
-      }
-
-      nextApplied.set(cellEl, {
-        cellSelected: true,
-        gridSelected: selection.kind === 'grid',
-        ...(edges ? { edges } : {}),
-      });
-    }
-
-    const hasExpandedCellSelection = selectedMeta.length > 1;
-    const hasMultiRowSelection =
-      !isTableBlockSelection &&
-      tableSel.rectangular &&
-      hasExpandedCellSelection &&
-      maxGridRow > minGridRow;
-    const caretTarget = htmlTable ?? tableEl;
-
-    if (tableEl) {
-      const tableAttrs: AppliedTableSelectionAttrs = {
-        ...(isTableBlockSelection ? { blockSelected: true } : {}),
-        ...(caretTarget === tableEl ? { caretColor: true } : {}),
-        ...(hasExpandedCellSelection ? { expandedSelection: true } : {}),
-        ...(hasMultiRowSelection ? { multiRowSelection: true } : {}),
-      };
-      if (
-        tableAttrs.blockSelected ||
-        tableAttrs.caretColor ||
-        tableAttrs.expandedSelection ||
-        tableAttrs.multiRowSelection
-      ) {
-        nextApplied.set(tableEl, tableAttrs);
-      }
-      if (tableEl.hasAttribute('data-widget-key')) {
-        const escapedTableKey = escapeTableAttrValue(String(tableSel.tableKey));
-        const portalInnerEl =
-          tableEl.querySelector<HTMLElement>(
-            `:scope > [data-widget-portal="true"] [data-node-key="${escapedTableKey}"]`
-          ) ??
-          tableEl.querySelector<HTMLElement>(
-            ':scope > [data-widget-portal="true"] > .editor-table, :scope > [data-widget-portal="true"] > [data-node-type="table"], :scope > [data-widget-portal="true"] > :first-child'
-          );
-        if (portalInnerEl && portalInnerEl !== tableEl) {
-          const portalAttrs: AppliedTableSelectionAttrs = {
-            ...(isTableBlockSelection ? { blockSelected: true } : {}),
-            ...(hasExpandedCellSelection ? { expandedSelection: true } : {}),
-            ...(hasMultiRowSelection ? { multiRowSelection: true } : {}),
-          };
-          if (
-            portalAttrs.blockSelected ||
-            portalAttrs.expandedSelection ||
-            portalAttrs.multiRowSelection
-          ) {
-            nextApplied.set(portalInnerEl, portalAttrs);
-          }
-        }
-      }
-      if (caretTarget && caretTarget !== tableEl) {
-        nextApplied.set(caretTarget, { caretColor: true });
-      }
-    } else {
-      missingDom = true;
-    }
-
-    if (
-      !isTableBlockSelection &&
-      tableSel.rectangular &&
-      minGridRow === maxGridRow &&
-      minGridCol === 0 &&
-      map.width > 0 &&
-      maxGridCol >= map.width - 1
-    ) {
-      const rowNode = tableNode.children[minGridRow];
-      const rowKey = rowNode ? editor.read.key(rowNode, tableSel.root) : null;
-      let rowEl: HTMLElement | null = null;
-      if (rowKey && tableRows) {
-        const candidate = tableRows[minGridRow];
-        if (
-          candidate &&
-          candidate.getAttribute('data-editor-node-key') === rowKey
-        ) {
-          rowEl = candidate;
-        }
-      }
-      if (!rowEl && rowKey) {
-        rowEl = resolveTableDomNode(editor, editable, rowKey, rowNode);
-      }
-      if (rowEl) {
-        nextApplied.set(rowEl, { rowSelected: true });
-      } else {
-        missingDom = true;
-      }
-    }
 
     const prevApplied = appliedRef.current;
     for (const [element, prev] of prevApplied) {

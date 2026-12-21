@@ -11,6 +11,7 @@ import {
   buildGridSelection,
   clearNativeSelectionPreservingFocus,
   expandRectangularCellPaths,
+  isRtlDomElement,
   readActiveTableSelection,
 } from './dom-utils';
 import {
@@ -20,7 +21,6 @@ import {
   writeSelectedCells,
 } from './navigate';
 import { TableSelectionAttributesSync } from './selection-sync';
-import { isRtlDomElement } from './surface/geometry';
 
 /** React plugin for table cell elements. */
 export const TableCellPlugin = toReactPlugin(BaseTableCellPlugin);

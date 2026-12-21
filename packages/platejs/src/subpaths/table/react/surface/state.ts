@@ -39,6 +39,7 @@ import {
   TABLE_SURFACE_DEFERRED_ROW_COUNT,
 } from './geometry';
 
+/** Creates shared state, refs, and selection metadata for a table surface. */
 export function useSurfaceState(
   options?: Partial<TableSurfaceOptions>,
   custom?: TableControlsOptions

@@ -38,6 +38,7 @@ export interface SurfaceResize {
   ) => void;
 }
 
+/** Manages column and row resize sessions and column auto-fit for a table surface. */
 export function useSurfaceResize(
   ctx: TableSurfaceContext,
   placement: SurfacePlacement

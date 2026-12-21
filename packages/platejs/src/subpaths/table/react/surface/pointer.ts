@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import type { NodeKey } from '../../../../core';
-import { useIsomorphicLayoutEffect } from '../dom-utils';
+import { isRtlDomElement, useIsomorphicLayoutEffect } from '../dom-utils';
 import type { TableSurfaceContext } from './context';
 import {
   getContentTableRowsDom,
   getElementTransformScale,
-  isRtlDomElement,
   paintTableIndicatorLine,
   TABLE_SURFACE_CELL_SELECTOR,
   TABLE_SURFACE_CLOSE_GRACE_MS,
@@ -14,6 +13,7 @@ import {
 } from './geometry';
 import type { SurfacePlacement } from './placement';
 
+/** Tracks pointer hover, drag holds, and row hover state on a table surface. */
 export function useSurfacePointer(
   ctx: TableSurfaceContext,
   placement: SurfacePlacement
