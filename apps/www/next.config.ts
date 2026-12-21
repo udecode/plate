@@ -230,9 +230,11 @@ const nextConfig = (_phase: string) => {
     experimental: {
       externalDir: isDev,
       // Turbopack's dev disk cache pays back mostly when a server restarts on
-      // the same folder, which happens in the main checkout. In a worktree it
-      // rewrites gigabytes that a restart rarely reads back.
-      turbopackFileSystemCacheForDev: isMainCheckout(REPO_ROOT),
+      // the same folder (main checkout and the persistent Local CI worktree).
+      // Ephemeral agent worktrees keep it off to avoid multi-gigabyte churn.
+      turbopackFileSystemCacheForDev:
+        process.env.PLATE_WWW_TURBOPACK_FS_CACHE === '1' ||
+        isMainCheckout(REPO_ROOT),
       turbopackSharedRuntime: false,
       instantInsights: {
         validationLevel: 'manual-warning',

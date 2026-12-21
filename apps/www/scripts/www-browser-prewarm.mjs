@@ -5,7 +5,8 @@ import path from 'node:path';
 export const DEFAULT_PREWARM_ROUTE = '/blocks/editor-basic';
 
 const SPEC_ROUTE_PATTERN =
-  /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|(?:view|dev)(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#])/gu;
+  /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|(?:view|dev)(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#]|\$\{)/gu;
+const ROOT_APP_ROUTE_PATTERN = /['"`](\/)(?=\?app=)/gu;
 
 const DEDICATED_BLOCK_ROUTES = new Set([
   '/blocks/playground',
@@ -937,6 +938,10 @@ const extractRoutesFromSlices = (slices, routes, families) => {
       routes.add(match[1]);
       families.add(routeFamily(match[1]));
     }
+    for (const match of slice.matchAll(ROOT_APP_ROUTE_PATTERN)) {
+      routes.add(match[1]);
+      families.add(routeFamily(match[1]));
+    }
   }
   for (const slice of slices) {
     for (const family of WARMUP_FAMILIES) {
@@ -1215,4 +1220,21 @@ export const resolveWavePlan = (appRoot, args) => {
   if (waves.length < 2) return null;
 
   return { sharedArgs, stages, waves };
+};
+
+export const shouldUseSharedServerWavePlan = (
+  wavePlan,
+  alreadyWarmed = new Set()
+) => {
+  if (!wavePlan || wavePlan.stages.length < 2 || wavePlan.waves.length < 2) {
+    return false;
+  }
+  const warmedFamilies = new Set();
+  for (const route of alreadyWarmed) {
+    const family = staticParamsFamily(route);
+    if (family) warmedFamilies.add(family);
+  }
+  return wavePlan.stages
+    .slice(1)
+    .some((stage) => !warmedFamilies.has(stage.family));
 };

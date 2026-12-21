@@ -10,6 +10,7 @@ import {
   pruneRedundantPrewarmRoutes,
   resolvePrewarmRoutes,
   resolveWavePlan,
+  shouldUseSharedServerWavePlan,
 } from './www-browser-prewarm.mjs';
 import {
   acquireSharedDistLock,
@@ -125,34 +126,133 @@ const needsManagedServer = !process.env.PLAYWRIGHT_BASE_URL && !isListMode;
 const prewarmTargetRoutes = isListMode
   ? []
   : pruneRedundantPrewarmRoutes(resolvePrewarmRoutes(appRoot, passthroughArgs));
+const wavePlan = isListMode ? null : resolveWavePlan(appRoot, passthroughArgs);
+
+const runWavePipeline = async ({
+  baseEnv,
+  baseURL,
+  plan,
+  warmStatePath = null,
+}) => {
+  const prewarmDeadline = Date.now() + SERVER_START_TIMEOUT_MS;
+  const stageReady = [];
+  const warmedSet = warmStatePath ? readWarmState(warmStatePath) : new Set();
+
+  // Warm each generateStaticParams route family sequentially in the
+  // background (preserving prerender-manifest.json write safety) while
+  // independent Playwright waves execute concurrently.
+  let chain = Promise.resolve();
+  for (const stage of plan.stages) {
+    const stagePromise = chain.then(async () => {
+      const warmed = await prewarmRoutes(
+        baseURL,
+        [stage.leader, ...stage.followups],
+        prewarmDeadline,
+        abortController.signal,
+        { alreadyWarmed: warmedSet }
+      );
+      for (const route of warmed) warmedSet.add(route);
+      if (warmStatePath && warmed.length > 0) {
+        recordWarmedRoutes(warmStatePath, warmed);
+      }
+    });
+    stagePromise.catch(() => {});
+    stageReady.push(stagePromise);
+    chain = stagePromise;
+  }
+
+  let combinedCode = 0;
+  let waveSignal = null;
+  for (const wave of plan.waves) {
+    if (terminatingSignal) {
+      waveSignal = terminatingSignal;
+      break;
+    }
+    if (wave.requiredStage >= 0) {
+      await stageReady[wave.requiredStage];
+    }
+    if (terminatingSignal) {
+      waveSignal = terminatingSignal;
+      break;
+    }
+    const result = await runPlaywright(baseEnv, [
+      ...plan.sharedArgs,
+      ...wave.specs,
+    ]);
+    if (result.signal) {
+      waveSignal = result.signal;
+      break;
+    }
+    if ((result.code ?? 1) !== 0 && combinedCode === 0) {
+      combinedCode = result.code ?? 1;
+    }
+  }
+
+  if (!waveSignal) {
+    await chain;
+  }
+  return {
+    code: waveSignal ? 1 : combinedCode,
+    signal: terminatingSignal ?? waveSignal,
+  };
+};
 
 if (!needsManagedServer) {
   let sharedBrowserPool = null;
   try {
-    if (!isListMode) {
-      if (
-        process.env.PLAYWRIGHT_BASE_URL &&
-        process.env.PLATE_WWW_SHARED_SERVER === '1' &&
-        prewarmTargetRoutes.length > 0
-      ) {
-        const warmStatePath = process.env.PLATE_WWW_SHARED_WARM_STATE;
-        const alreadyWarmed = readWarmState(warmStatePath);
-        const warmed = await prewarmRoutes(
-          process.env.PLAYWRIGHT_BASE_URL,
-          prewarmTargetRoutes,
-          Date.now() + SERVER_START_TIMEOUT_MS,
-          abortController.signal,
-          { alreadyWarmed }
-        );
-        if (terminatingSignal) {
-          exitForSignal(terminatingSignal);
-        }
-        recordWarmedRoutes(warmStatePath, warmed);
-      }
+    const isSharedServer =
+      !isListMode &&
+      Boolean(process.env.PLAYWRIGHT_BASE_URL) &&
+      process.env.PLATE_WWW_SHARED_SERVER === '1';
+    const warmStatePath = process.env.PLATE_WWW_SHARED_WARM_STATE;
+    const alreadyWarmed = isSharedServer
+      ? readWarmState(warmStatePath)
+      : new Set();
 
+    if (
+      isSharedServer &&
+      shouldUseSharedServerWavePlan(wavePlan, alreadyWarmed)
+    ) {
       sharedBrowserPool = await ensureSharedPlaywrightBrowserPool({
         argv: passthroughArgs,
       });
+      const result = await runWavePipeline({
+        baseEnv: {
+          ...process.env,
+          ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
+          PLATE_WWW_PREWARMED: '1',
+        },
+        baseURL: process.env.PLAYWRIGHT_BASE_URL,
+        plan: wavePlan,
+        warmStatePath,
+      });
+
+      exitForSignal(result.signal);
+      process.exit(result.code);
+    }
+
+    if (!isListMode) {
+      const [warmed, poolResult] = await Promise.all([
+        isSharedServer && prewarmTargetRoutes.length > 0
+          ? prewarmRoutes(
+              process.env.PLAYWRIGHT_BASE_URL,
+              prewarmTargetRoutes,
+              Date.now() + SERVER_START_TIMEOUT_MS,
+              abortController.signal,
+              { alreadyWarmed }
+            )
+          : Promise.resolve([]),
+        ensureSharedPlaywrightBrowserPool({
+          argv: passthroughArgs,
+        }),
+      ]);
+      sharedBrowserPool = poolResult;
+      if (terminatingSignal) {
+        exitForSignal(terminatingSignal);
+      }
+      if (isSharedServer && warmed.length > 0) {
+        recordWarmedRoutes(warmStatePath, warmed);
+      }
     }
     const result = await runPlaywright({
       ...process.env,
@@ -190,8 +290,6 @@ let exitSignal = null;
 let sharedBrowserPool = null;
 let managedServer = null;
 
-const wavePlan = resolveWavePlan(appRoot, passthroughArgs);
-
 try {
   const [serverResult, poolResult] = await Promise.all([
     startManagedWwwServer({
@@ -217,69 +315,18 @@ try {
   if (terminatingSignal || !managedServer) {
     exitSignal = terminatingSignal;
   } else if (wavePlan) {
-    const baseEnv = {
-      ...process.env,
-      ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
-      PLATE_WWW_PREWARMED: '1',
-      PLAYWRIGHT_BASE_URL: managedServer.baseURL,
-    };
-    const prewarmDeadline = Date.now() + SERVER_START_TIMEOUT_MS;
-    const stageReady = [];
-    const warmedSet = new Set();
-
-    // Warm each generateStaticParams route family sequentially in the
-    // background (preserving prerender-manifest.json write safety) while
-    // independent Playwright waves execute concurrently.
-    let chain = Promise.resolve();
-    for (const stage of wavePlan.stages) {
-      const stagePromise = chain.then(async () => {
-        await prewarmRoutes(
-          managedServer.baseURL,
-          [stage.leader, ...stage.followups],
-          prewarmDeadline,
-          abortController.signal,
-          { alreadyWarmed: warmedSet }
-        );
-        warmedSet.add(stage.leader);
-        for (const followup of stage.followups) warmedSet.add(followup);
-      });
-      stagePromise.catch(() => {});
-      stageReady.push(stagePromise);
-      chain = stagePromise;
-    }
-
-    let combinedCode = 0;
-    let waveSignal = null;
-    for (const wave of wavePlan.waves) {
-      if (terminatingSignal) {
-        waveSignal = terminatingSignal;
-        break;
-      }
-      if (wave.requiredStage >= 0) {
-        await stageReady[wave.requiredStage];
-      }
-      if (terminatingSignal) {
-        waveSignal = terminatingSignal;
-        break;
-      }
-      const result = await runPlaywright(baseEnv, [
-        ...wavePlan.sharedArgs,
-        ...wave.specs,
-      ]);
-      if (result.signal) {
-        waveSignal = result.signal;
-        break;
-      }
-      if ((result.code ?? 1) !== 0 && combinedCode === 0) {
-        combinedCode = result.code ?? 1;
-      }
-    }
-
-    if (!waveSignal) {
-      await chain;
-    }
-    exitSignal = terminatingSignal ?? waveSignal;
-    exitCode = waveSignal ? 1 : combinedCode;
+    const result = await runWavePipeline({
+      baseEnv: {
+        ...process.env,
+        ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
+        PLATE_WWW_PREWARMED: '1',
+        PLAYWRIGHT_BASE_URL: managedServer.baseURL,
+      },
+      baseURL: managedServer.baseURL,
+      plan: wavePlan,
+    });
+    exitSignal = result.signal;
+    exitCode = result.code;
   } else {
     const result = await runPlaywright({
       ...process.env,

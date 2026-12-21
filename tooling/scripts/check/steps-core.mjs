@@ -476,11 +476,11 @@ export const steps = [
     },
     {
       name: 'www-editor-browser',
-      cores: 4,
+      cores: 6,
       private: true,
-      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 ${WWW_EDITOR_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
+      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=6 ${WWW_EDITOR_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
       scopedRun:
-        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4',
+        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=6',
       fix: 'Fix the failing Plate UI assembly behavior (styles toolbar, clear formatting, editor padding, node selection marquee, table hover scroll, footnote click, Ink draw mode, MCP artifact sandbox, homepage IME, inline void drag, link insert exit, or comment focus retention) and rerun pnpm check www-editor-browser',
       invariant:
         'Core non-clipboard Plate UI assembly specs (styles toolbar, clear formatting, padding click, marquee selection, table hover overflow, footnote focus/caret, Ink draw mode, MCP sandbox iframe, homepage IME, inline void drag, link insert exit, and comment focus retention) stay green in real Chromium with per-domain scoped runs.',

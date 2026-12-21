@@ -24,3 +24,8 @@ export declare function resolveWavePlan(
   stages: Array<{ family: string; followups: string[]; leader: string }>;
   waves: Array<{ requiredStage: number; specs: string[] }>;
 } | null;
+
+export declare function shouldUseSharedServerWavePlan(
+  wavePlan: ReturnType<typeof resolveWavePlan>,
+  alreadyWarmed?: ReadonlySet<string>
+): boolean;
