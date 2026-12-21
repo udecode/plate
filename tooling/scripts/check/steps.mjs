@@ -35,10 +35,12 @@ export const manualOnly = {
   'check:plite:dev': 'Plans Plite proof from changed paths, for local use.',
   'check:plite:packages':
     'Runs plite:typecheck, plite:test and check:plite:contracts, which other steps cover.',
-  lint: 'Manual fast untyped lint shortcut; pnpm check runs Oxfmt in lint and all untyped + type-aware Oxlint rules once in lint-type-aware.',
+  lint: 'Manual fast untyped lint shortcut; pnpm check runs bun fmt in lint and all untyped + type-aware bun lint rules once in lint-type-aware.',
   'local-ci':
     'Runs Local CI on next after landing; its launchd job and the operator skill start it.',
   'deps:check': 'Lists available dependency updates; it gates nothing.',
+  'p:lint':
+    'Template that each package lint script calls; pnpm check covers formatting in lint and all lint rules in lint-type-aware.',
   'p:test': 'Template that each package test script calls.',
   test: 'Runs every root test file, which the test and test-slow-* shard steps split between them.',
   'plite:browser:test':
@@ -63,6 +65,8 @@ export const manualOnly = {
   'test:watch': 'Watch mode.',
   'test:create-install':
     'Installs registry items into disposable workspaces over the network.',
+  'test:www-browser:chromium':
+    'Runs www Playwright specs in Chromium; www-*-browser shard steps invoke scripts/run-www-browser.mjs directly with per-shard worker flags.',
   'test:www-browser:firefox':
     'Runs www Playwright specs in Firefox; www-focus-browser runs chromium and firefox on one shared server via scripts/run-www-browser.mjs.',
   'test:www-browser:webkit':
