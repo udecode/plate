@@ -16,6 +16,13 @@ import {
   templateSharedPathsFor,
 } from './targets.mjs';
 
+const PLATEJS_BUILD_INPUTS = [
+  'packages/platejs/package.json',
+  'packages/platejs/scripts/build-initializers.mjs',
+  'packages/platejs/scripts/build-vnext.mjs',
+  'packages/platejs/scripts/subpath-source-map.json',
+];
+
 export const steps = [
   ...packageSteps,
   ...governanceSteps,
@@ -86,10 +93,7 @@ export const steps = [
           file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
-          file === 'packages/platejs/package.json' ||
-          file === 'packages/platejs/scripts/subpath-source-map.json' ||
-          file === 'packages/platejs/scripts/build-vnext.mjs' ||
-          file === 'packages/platejs/scripts/build-initializers.mjs' ||
+          PLATEJS_BUILD_INPUTS.includes(file) ||
           file === 'packages/platejs/tsconfig.json' ||
           ['space', 'paper', 'agent'].some((appName) =>
             templateSharedPathsFor(appName).some((prefix) =>
@@ -152,8 +156,11 @@ export const steps = [
       'private-apps/pro-workbench/',
       'api/pro/registry/',
       'business/src/registry/',
-      'plate-verify/'
+      'plate-verify/',
+      ...PLATEJS_BUILD_INPUTS
     ),
+    // pnpm --filter platejs build rebuilds packages/platejs/dist from tracked sources before checking.
+    ignoredReads: ['packages/platejs/dist/'],
     key: [],
     filesOnly: true,
   },
@@ -245,8 +252,11 @@ export const steps = [
       files.some(
         (file) =>
           file.startsWith('business/') ||
+          PLATEJS_BUILD_INPUTS.includes(file) ||
           (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
+    // pnpm --filter platejs build rebuilds packages/platejs/dist from tracked sources before testing.
+    ignoredReads: ['packages/platejs/dist/'],
     key: [],
     filesOnly: true,
   },
@@ -268,8 +278,11 @@ export const steps = [
           file.startsWith('business/src/registry/') ||
           file.startsWith('business/test/') ||
           file === 'packages/cli/package.json' ||
+          PLATEJS_BUILD_INPUTS.includes(file) ||
           (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
+    // ensure-platejs-dist.mjs checks packages/platejs/dist freshness and rebuilds it from tracked sources when missing or stale.
+    ignoredReads: ['packages/platejs/dist/'],
     key: [],
     filesOnly: true,
   },

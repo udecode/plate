@@ -227,6 +227,7 @@ export const steps = [
       touches(
         'AGENTS.md',
         'CODING_STANDARDS.md',
+        'README.md',
         '.agents/hooks.json',
         '.agents/playbooks/',
         '.agents/pstack.json',
@@ -258,6 +259,7 @@ export const steps = [
         'docs/plans/topics/product-radar.map.json',
         'docs/sync/shadcn/deltas.json',
         'docs/sync/shadcn/status.json',
+        'packages/cli/README.md',
         'skills/plate/',
         'tooling/scripts/ceo/',
         'tooling/scripts/check/steps',

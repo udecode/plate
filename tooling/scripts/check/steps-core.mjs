@@ -288,6 +288,12 @@ export const steps = [
     invariant:
       'Workspace TypeScript compiles cleanly with no generated declarations leaked into package source.',
     affected: source,
+    // typecheck.mjs cleans leftover .d.ts files under .turbo/entrypoint-types
+    // before running bun check -b -i so stale declarations never mask edits.
+    ignoredReads: [
+      'packages/platejs/.turbo/entrypoint-types/',
+      'packages/test/.turbo/entrypoint-types/',
+    ],
     key: [],
     filesOnly: true,
   },
