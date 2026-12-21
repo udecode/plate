@@ -7,6 +7,7 @@ import {
 } from '../core';
 import { getEditorPluginRuntime } from '../core/editor-plugins';
 import { inputStages } from '../core/input-stages';
+import { TABLE_CELL_TYPES, TABLE_ROW_TYPES } from '../core/selected-cells';
 import {
   findFirstLeafPath,
   nodeFocusTarget,
@@ -30,13 +31,17 @@ export const mountClipboard: MountTransfer = (m) => {
   const { schema } = editor.kit;
   const runtime = getEditorPluginRuntime(editor);
   const handledClipboardEvents = new WeakSet<Event>();
-  const role = (expected: string) => (n: Descendant | null) => {
-    if (!isElementNode(n)) return false;
-    const structure = schema.element(n.type)?.structure as
-      | { role?: string }
-      | undefined;
-    return structure?.role === expected;
-  };
+  const role =
+    (expected: 'cell' | 'grid' | 'row') => (n: Descendant | null) => {
+      if (!isElementNode(n)) return false;
+      const structure = schema.element(n.type)?.structure as
+        | { role?: string }
+        | undefined;
+      if (structure?.role === expected) return true;
+      if (expected === 'cell') return TABLE_CELL_TYPES.has(n.type);
+      if (expected === 'row') return TABLE_ROW_TYPES.has(n.type);
+      return n.type === 'table';
+    };
   const isTableCellNode = role('cell');
   const isTableGridNode = role('grid');
   const ancestor = (p: Path, pred: (n: Descendant | null) => boolean) => {

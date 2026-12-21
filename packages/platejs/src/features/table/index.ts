@@ -1485,11 +1485,20 @@ function roundMeasuredTableColumnWidths(
 /** Measures rendered column widths from a DOM table element (`colgroup` or content rows). */
 export function measureDomColumnWidths(
   tableEl: {
+    readonly getBoundingClientRect?: () => { readonly width: number };
+    readonly offsetWidth?: number;
     readonly querySelectorAll?: (sel: string) => Iterable<unknown>;
   },
   columnCount: number
 ): number[] | null {
   if (columnCount <= 0 || !tableEl?.querySelectorAll) return null;
+  const tableRectW = tableEl.getBoundingClientRect?.().width ?? 0;
+  const tableOffsetW = tableEl.offsetWidth ?? 0;
+  const rawScaleX =
+    tableOffsetW > 0 && Math.abs(tableRectW - tableOffsetW) > 0.5
+      ? tableRectW / tableOffsetW
+      : 1;
+  const scaleX = Number.isFinite(rawScaleX) && rawScaleX > 0.05 ? rawScaleX : 1;
 
   const cols = Array.from(
     tableEl.querySelectorAll(':scope > colgroup > col')
@@ -1501,7 +1510,7 @@ export function measureDomColumnWidths(
     const widths: number[] = [];
     let valid = true;
     for (let i = 0; i < columnCount; i += 1) {
-      const rectW = cols[i]?.getBoundingClientRect?.().width ?? 0;
+      const rectW = (cols[i]?.getBoundingClientRect?.().width ?? 0) / scaleX;
       const styleW = Number.parseFloat(cols[i]?.style?.width ?? '');
       const w =
         rectW > 0 ? rectW : Number.isFinite(styleW) && styleW > 0 ? styleW : 0;
@@ -1533,7 +1542,9 @@ export function measureDomColumnWidths(
       cells.length === columnCount &&
       cells.every((c) => (c.colSpan || 1) === 1)
     ) {
-      const widths = cells.map((c) => c.getBoundingClientRect?.().width ?? 0);
+      const widths = cells.map(
+        (c) => (c.getBoundingClientRect?.().width ?? 0) / scaleX
+      );
       if (widths.every((w) => w > 0)) return widths;
     }
   }
@@ -1548,7 +1559,7 @@ export function measureDomColumnWidths(
     const widths: number[] = [];
     for (const cell of cells) {
       const span = Math.max(1, cell.colSpan || 1);
-      const w = (cell.getBoundingClientRect?.().width ?? 0) / span;
+      const w = (cell.getBoundingClientRect?.().width ?? 0) / scaleX / span;
       for (let s = 0; s < span; s += 1) widths.push(w);
     }
     if (widths.length === columnCount && widths.every((w) => w > 0)) {
@@ -2496,6 +2507,7 @@ export const BaseTableCellPlugin = definePlugin({
     content: 'block+',
     contentMin: 1,
     defaultChild: 'paragraph',
+    structure: { kind: 'grid', role: 'cell' },
     type: 'tableCell',
     properties: {
       colSpan: spanProperty,
@@ -2520,6 +2532,7 @@ export const BaseTableRowPlugin = definePlugin({
     content: '(tableCell|td|th)*',
     contentMin: 0,
     defaultChild: 'tableCell',
+    structure: { kind: 'grid', role: 'row' },
     type: 'tableRow',
   },
   options: defaultTableOptions,
@@ -3249,6 +3262,7 @@ const tablePlugin = definePlugin({
     content: '(tableRow|tr)+',
     contentMin: 1,
     defaultChild: 'tableRow',
+    structure: { kind: 'grid', role: 'grid' },
     type: 'table',
     properties: {
       columnWidths: {

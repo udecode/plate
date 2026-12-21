@@ -973,6 +973,16 @@ export const handlePointerUpDocRich: InputHandlers['handlePointerUpDocRich'] = (
         ctx.findEnclosingTableCellPath(anchor.path)
       ) {
         ctx.applyClampedSelection(anchor, sel.focus);
+      } else if (sel && ctx.doc.activeElement === editable) {
+        const domSel = ctx.getDomSel();
+        if (
+          !domSel ||
+          domSel.rangeCount === 0 ||
+          !domSel.anchorNode ||
+          !ctx.inEditable(domSel.anchorNode)
+        ) {
+          ctx.syncSelectionToDOM();
+        }
       }
     } finally {
       ps.pointerUpSelectionSyncTimer = setTimeout(() => {

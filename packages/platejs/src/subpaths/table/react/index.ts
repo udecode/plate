@@ -4379,6 +4379,26 @@ function paintTableIndicatorLine(
   el.style.left = `${offset}px`;
 }
 
+function getElementTransformScale(el: HTMLElement | null): {
+  readonly x: number;
+  readonly y: number;
+} {
+  if (!el) return { x: 1, y: 1 };
+  const rect = el.getBoundingClientRect();
+  const rawX =
+    el.offsetWidth > 0 && Math.abs(rect.width - el.offsetWidth) > 0.5
+      ? rect.width / el.offsetWidth
+      : 1;
+  const rawY =
+    el.offsetHeight > 0 && Math.abs(rect.height - el.offsetHeight) > 0.5
+      ? rect.height / el.offsetHeight
+      : 1;
+  return {
+    x: Number.isFinite(rawX) && rawX > 0.05 ? rawX : 1,
+    y: Number.isFinite(rawY) && rawY > 0.05 ? rawY : 1,
+  };
+}
+
 function paintLogicalTableIndicator(
   el: HTMLElement | null,
   table: HTMLTableElement | null,
@@ -4392,11 +4412,12 @@ function paintLogicalTableIndicator(
   const rtl = isRtlDomElement(table);
   const tableRect = table.getBoundingClientRect();
   const wrapperRect = wrapper.getBoundingClientRect();
+  const scaleX = getElementTransformScale(wrapper).x;
   const hasLayout = tableRect.width > 0 || wrapperRect.width > 0;
   const x = hasLayout
     ? rtl
-      ? tableRect.right - wrapperRect.left - logicalOffset
-      : tableRect.left - wrapperRect.left + logicalOffset
+      ? (tableRect.right - wrapperRect.left) / scaleX - logicalOffset
+      : (tableRect.left - wrapperRect.left) / scaleX + logicalOffset
     : rtl
       ? wrapper.clientWidth - logicalOffset
       : logicalOffset;
@@ -4444,9 +4465,7 @@ function measureTablePageSlicesDom(
   if (!hasGapRow) return [];
 
   const wrapperRect = wrapper.getBoundingClientRect();
-  const scaleY =
-    wrapper.offsetHeight > 0 ? wrapperRect.height / wrapper.offsetHeight : 1;
-  const zoom = Number.isFinite(scaleY) && scaleY > 0.05 ? scaleY : 1;
+  const zoom = getElementTransformScale(wrapper).y;
   const slices: TablePageSlice[] = [];
   let currentId: string | null = null;
   let currentTop: number | null = null;
@@ -4742,11 +4761,13 @@ function useResizeGesture({
       const [current, path] = entry;
       const plugin = editor.plugin(BaseTablePlugin);
       const isRow = handle.rowIndex !== undefined;
-      const height = isRow
+      const scale = getElementTransformScale(table);
+      const rawHeight = isRow
         ? getContentTableRowsDom(table)[
             handle.rowIndex
           ]?.getBoundingClientRect().height
         : 0;
+      const height = rawHeight ? rawHeight / scale.y : 0;
       if (isRow && !height) return false;
       const widths = !isRow
         ? measureTableWidths(table, TableMap.get(current).width)
@@ -4761,7 +4782,9 @@ function useResizeGesture({
       const start = isRow ? event.clientY : event.clientX;
       const value = (ev: PointerEvent): TableResize => {
         const delta =
-          ((isRow ? ev.clientY : ev.clientX) - start) * (rtl ? -1 : 1);
+          (((isRow ? ev.clientY : ev.clientX) - start) /
+            (isRow ? scale.y : scale.x)) *
+          (rtl ? -1 : 1);
         const next = resize(delta);
         if (next.columns && widths && !current.columnWidths) {
           const used = new Set(next.columns.map((c) => c.colIndex));
@@ -4838,7 +4861,10 @@ function measureTableWidths(table: HTMLTableElement, count: number) {
     table.querySelectorAll('colgroup > col:not([data-table-control-col])')
   );
   if (cols.length === count) {
-    const widths = cols.map((col) => col.getBoundingClientRect().width);
+    const scaleX = getElementTransformScale(table).x;
+    const widths = cols.map(
+      (col) => col.getBoundingClientRect().width / scaleX
+    );
     if (widths.every((width) => width > 0)) return widths;
   }
   return measureDomColumnWidths(table, count);
@@ -5184,8 +5210,10 @@ function useSurface(
       const widths = getRenderedWidths();
       if (!t || widths.length === 0) return null;
       const rect = t.getBoundingClientRect();
+      const scaleX = getElementTransformScale(t).x;
       const offset =
-        (isRtlDomElement(t) ? rect.right - clientX : clientX - rect.left) -
+        (isRtlDomElement(t) ? rect.right - clientX : clientX - rect.left) /
+          scaleX -
         controlColumnWidth;
       let end = 0;
       for (let i = 0; i < widths.length; i += 1) {
@@ -5267,14 +5295,15 @@ function useSurface(
       const rtl = isRtlDomElement(t);
       const origin = w.getBoundingClientRect();
       const tableRect = t.getBoundingClientRect();
+      const scaleX = getElementTransformScale(w).x;
       const gripMiddle =
         controlColumnWidth +
         sumColumnWidths(widths, colIndex) +
         (widths[colIndex] ?? 0) / 2;
       placeTableControlBox(handle, {
-        left:
-          (rtl ? tableRect.right - gripMiddle : tableRect.left + gripMiddle) -
-          origin.left,
+        left: rtl
+          ? (tableRect.right - origin.left) / scaleX - gripMiddle
+          : (tableRect.left - origin.left) / scaleX + gripMiddle,
       });
       handle.dataset.tableColumnSelected = 'true';
       return true;
@@ -5330,6 +5359,16 @@ function useSurface(
       const origin = w.getBoundingClientRect();
       const rect = target.cell.getBoundingClientRect();
       const tableRect = t.getBoundingClientRect();
+      const scale = getElementTransformScale(w);
+      const cellLeft = (rect.left - origin.left) / scale.x;
+      const cellRight = (rect.right - origin.left) / scale.x;
+      const cellTop = (rect.top - origin.top) / scale.y;
+      const cellBottom = (rect.bottom - origin.top) / scale.y;
+      const cellWidth = rect.width / scale.x;
+      const cellHeight = rect.height / scale.y;
+      const tableLeft = (tableRect.left - origin.left) / scale.x;
+      const tableRight = (tableRect.right - origin.left) / scale.x;
+      const tableTop = (tableRect.top - origin.top) / scale.y;
       const rowEl = target.cell.closest('tr');
       const atPageBreakStart =
         rowEl?.getAttribute('data-editor-page-break-start') === 'true';
@@ -5343,8 +5382,8 @@ function useSurface(
       const previousCol = target.colAtStart && info.col > 0;
       const previousRow =
         target.rowAtStart && info.row > 0 && !atPageBreakStart;
-      const startX = rtl ? rect.right : rect.left;
-      const endX = rtl ? rect.left : rect.right;
+      const startX = rtl ? cellRight : cellLeft;
+      const endX = rtl ? cellLeft : cellRight;
       const gripCol = target.gripCol ?? info.col;
       const gripRow = target.gripRow ?? info.row;
       const gripMiddle =
@@ -5354,7 +5393,7 @@ function useSurface(
 
       const placed: TableControlsPlaced = {
         colIndex: previousCol ? info.col - 1 : info.col + info.colSpan - 1,
-        columnX: (previousCol ? startX : endX) - origin.left,
+        columnX: previousCol ? startX : endX,
         gripCol,
         gripRow,
         rowIndex: previousRow ? info.row - 1 : info.row + info.rowSpan - 1,
@@ -5364,17 +5403,16 @@ function useSurface(
       const topPad = atPageBreakStart ? 0 : TABLE_SURFACE_RESIZE_EDGE / 2;
       const bottomPad = beforePageBreak ? 0 : TABLE_SURFACE_RESIZE_EDGE / 2;
       placeTableControlBox(columnResizeRef.current, {
-        height: rect.height + topPad + bottomPad,
+        height: cellHeight + topPad + bottomPad,
         left: placed.columnX,
-        top: rect.top - origin.top - topPad,
+        top: cellTop - topPad,
       });
       placeTableControlBox(rowResizeRef.current, {
-        left: rect.left - origin.left,
+        left: cellLeft,
         top:
-          (previousRow ? rect.top : rect.bottom) -
-          origin.top -
+          (previousRow ? cellTop : cellBottom) -
           (!previousRow && beforePageBreak ? TABLE_SURFACE_RESIZE_EDGE / 2 : 0),
-        width: rect.width,
+        width: cellWidth,
       });
 
       if (menuOpenRef.current) {
@@ -5387,10 +5425,7 @@ function useSurface(
           resizingRef.current
             ? null
             : {
-                left:
-                  (rtl
-                    ? tableRect.right - gripMiddle
-                    : tableRect.left + gripMiddle) - origin.left,
+                left: rtl ? tableRight - gripMiddle : tableLeft + gripMiddle,
               }
         );
         if (columnHandleRef.current) {
@@ -5412,14 +5447,14 @@ function useSurface(
       if (showInsert) {
         const colGap =
           target.colAtStart && info.col === 0
-            ? { before: true, colIndex: 0, x: startX - origin.left }
+            ? { before: true, colIndex: 0, x: startX }
             : previousCol
-              ? { before: true, colIndex: info.col, x: startX - origin.left }
+              ? { before: true, colIndex: info.col, x: startX }
               : info.col + info.colSpan < columnCount
                 ? {
                     before: false,
                     colIndex: info.col + info.colSpan - 1,
-                    x: endX - origin.left,
+                    x: endX,
                   }
                 : null;
         if (colGap) {
@@ -5429,7 +5464,7 @@ function useSurface(
           };
           placeTableControlBox(columnInsertRef.current, {
             left: colGap.x,
-            top: tableRect.top - origin.top,
+            top: tableTop,
           });
         } else {
           insertGapRef.current.column = null;
@@ -5438,14 +5473,14 @@ function useSurface(
 
         const rowGap =
           target.rowAtStart && info.row === 0
-            ? { before: true, rowIndex: 0, y: rect.top - origin.top }
+            ? { before: true, rowIndex: 0, y: cellTop }
             : previousRow
-              ? { before: true, rowIndex: info.row, y: rect.top - origin.top }
+              ? { before: true, rowIndex: info.row, y: cellTop }
               : info.row + info.rowSpan < rowCount
                 ? {
                     before: false,
                     rowIndex: info.row + info.rowSpan - 1,
-                    y: rect.bottom - origin.top,
+                    y: cellBottom,
                   }
                 : null;
         if (rowGap) {
@@ -5455,13 +5490,12 @@ function useSurface(
           };
           const rowInsertY =
             !rowGap.before && beforePageBreak
-              ? rowGap.y - Math.min(TABLE_SURFACE_RESIZE_EDGE, rect.height / 2)
+              ? rowGap.y - Math.min(TABLE_SURFACE_RESIZE_EDGE, cellHeight / 2)
               : rowGap.y;
           placeTableControlBox(rowInsertRef.current, {
-            left:
-              (rtl
-                ? tableRect.right - controlColumnWidth
-                : tableRect.left + controlColumnWidth) - origin.left,
+            left: rtl
+              ? tableRight - controlColumnWidth
+              : tableLeft + controlColumnWidth,
             top: rowInsertY,
           });
         } else {
@@ -5922,11 +5956,12 @@ function useSurface(
         setActiveRowIndex(placed.gripRow);
       }
       const origin = w?.getBoundingClientRect();
+      const scaleX = getElementTransformScale(w).x;
       const onColumnEdge =
         columnsResizable &&
         placed &&
         origin &&
-        Math.abs(event.clientX - origin.left - placed.columnX) <=
+        Math.abs((event.clientX - origin.left) / scaleX - placed.columnX) <=
           TABLE_SURFACE_RESIZE_EDGE / 2;
       paintTableIndicatorLine(
         hoverIndicatorRef.current,
@@ -6298,8 +6333,12 @@ function useSurface(
         withLoc((ed, loc) => {
           const m = TableMap.get(loc.element);
           if (m.width <= 0) return;
+          const tableElForDistribute = tableRef.current;
           const totalWidth =
-            tableRef.current?.getBoundingClientRect().width || m.width * 120;
+            (tableElForDistribute
+              ? tableElForDistribute.getBoundingClientRect().width /
+                getElementTransformScale(tableElForDistribute).x
+              : 0) || m.width * 120;
           const evenWidth = Math.max(
             TABLE_SURFACE_MIN_COL_WIDTH,
             Math.floor(totalWidth / m.width)
@@ -7035,7 +7074,10 @@ function useSurface(
           const drag = extendDragRef.current;
           if (drag?.pointerId !== event.pointerId || drag.axis !== axis) return;
           const cur = axis === 'row' ? event.clientY : event.clientX;
-          const rawDelta = drag.rtl ? drag.startPos - cur : cur - drag.startPos;
+          const scale = getElementTransformScale(wrapperRef.current);
+          const rawDelta =
+            (drag.rtl ? drag.startPos - cur : cur - drag.startPos) /
+            (axis === 'row' ? scale.y : scale.x);
           if (!drag.dragging) {
             if (Math.abs(rawDelta) < TABLE_SURFACE_EXTEND_THRESHOLD) return;
             drag.dragging = true;
@@ -7138,9 +7180,10 @@ function useSurface(
           ) {
             return;
           }
-          const h =
+          const rawH =
             getContentTableRowsDom(t)[rowIndex]?.getBoundingClientRect().height;
-          if (!h) return;
+          if (!rawH) return;
+          const h = rawH / getElementTransformScale(t).y;
           // native-override: resize focused row separator with arrow keys instead of scrolling the viewport
           event.preventDefault();
           event.stopPropagation();
@@ -7267,7 +7310,8 @@ function useSurface(
       }
       const wrapperRect = wrapperEl.getBoundingClientRect();
       const rowRect = rowEl.getBoundingClientRect();
-      slotEl.style.top = `${rowRect.top - wrapperRect.top + rowRect.height / 2}px`;
+      const scaleY = getElementTransformScale(wrapperEl).y;
+      slotEl.style.top = `${(rowRect.top - wrapperRect.top + rowRect.height / 2) / scaleY}px`;
       slotEl.style.visibility = 'visible';
     };
 
