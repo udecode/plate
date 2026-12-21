@@ -101,6 +101,7 @@
     "fix-plate-context-ssr-hydration",
     "fix-plugin-injection-domspec-parity",
     "fix-soft-keyboard-reveal-desktop-scroll",
+    "fix-sync-initial-snapshot-delegated-actor",
     "fix-table-lazy-widget-rows",
     "fix-table-render-element-and-anchor-commits",
     "fix-trailing-block-click-drag-release",

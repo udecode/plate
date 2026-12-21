@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.111
+
+### Patch Changes
+
+- [`b40e1a0`](https://github.com/udecode/plate/commit/b40e1a02396a0a1e81e5bc7ae1eec2b5289bb758) by [@zbeyens](https://github.com/zbeyens) – Fix initial WebSocket sync hydration to send snapshots before `connected` on seeded rooms, rewrite non-delegated actor IDs when rooms grant delegated actors, and return refused receipts if `SyncRoomHost` admit throws.
+
 ## 54.0.0-beta.110
 
 ## 54.0.0-beta.109
