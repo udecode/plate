@@ -166,7 +166,10 @@ function checkAddedCommentSlop(repoRoot, filePaths) {
 }
 
 function runTool(args, { binPath, cwd, quiet = false }) {
-  const result = spawnSync(args[0], args.slice(1), {
+  // Bun's automatic agent format omits the file count on a clean lint run.
+  const flags = args.slice(1);
+  if (flags[0] === 'lint') flags.splice(1, 0, '--format=pretty');
+  const result = spawnSync(args[0], flags, {
     cwd,
     encoding: 'utf-8',
     // Resolve repo-local bun and tools by name, as under `pnpm exec`.
