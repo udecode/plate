@@ -5,6 +5,7 @@ import {
   ElementApi,
   KEYS,
   NodeApi,
+  TextApi,
 } from 'platejs';
 
 import type { CodeBlockConfig } from './BaseCodeBlockPlugin';
@@ -45,7 +46,14 @@ export const withNormalizeCodeBlock: OverrideEditor<CodeBlockConfig> = ({
         );
 
         if (nonCodeLine) {
-          editor.tf.setNodes({ type: codeLineType }, { at: nonCodeLine[1] });
+          if (TextApi.isText(nonCodeLine[0])) {
+            editor.tf.wrapNodes(
+              { children: [], type: codeLineType },
+              { at: nonCodeLine[1] }
+            );
+          } else {
+            editor.tf.setNodes({ type: codeLineType }, { at: nonCodeLine[1] });
+          }
         }
       }
     },
