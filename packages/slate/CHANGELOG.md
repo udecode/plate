@@ -1,5 +1,17 @@
 # @udecode/slate
 
+## 53.6.1
+
+### Patch Changes
+
+- [#5523](https://github.com/udecode/plate/pull/5523) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix undo and redo throwing or restoring stale content when normalization runs after replay or overlaps with unsaved changes (ianstormtaylor/slate#6437, #6438, #6439)
+  - Upgrade `slate` and `slate-dom` to `0.148.0`
+
+- [#5525](https://github.com/udecode/plate/pull/5525) by [@zbeyens](https://github.com/zbeyens) –
+  - Remove `normalize` from `LEGACY_API` so plugin API overrides do not overwrite `editor.normalize` transform overrides.
+
 ## 53.5.8
 
 ### Patch Changes

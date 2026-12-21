@@ -1,5 +1,12 @@
 # @platejs/code-block
 
+## 53.6.1
+
+### Patch Changes
+
+- [#5525](https://github.com/udecode/plate/pull/5525) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix code block normalization when a code block holds bare text or inline children (for example after emptying a code block in suggestion mode, #5510). Contiguous text and inline children are now wrapped atomically in a `code_line` instead of setting `type: 'code_line'` on a text leaf, repairing malformed typed text leaves and avoiding normalization loops with plugins that strip `type` from text.
+
 ## 53.0.0
 
 ### Major Changes
