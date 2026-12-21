@@ -74,7 +74,7 @@ export const steps = [
   },
   {
     name: 'cli-test',
-    cores: 3,
+    cores: 4,
     holds: [
       'packages/platejs/dist',
       'packages/cli/dist',
@@ -83,11 +83,16 @@ export const steps = [
     after: ['public-types'],
     private: true,
     // The CLI tests pack @platejs/cli and compile/run editors against built platejs dist.
-    run: `pnpm turbo run build --filter=@platejs/cli && pnpm --filter @platejs/cli run test --timeout=${TEST_TIMEOUT_MS}`,
+    run: `node tooling/scripts/run-cli-test.mjs --timeout=${TEST_TIMEOUT_MS}`,
     fix: 'Fix @platejs/cli or package dist regressions and rerun pnpm check cli-test',
     invariant:
       'Packed @platejs/cli compiles and runs editors against built platejs dist.',
-    affected: touches('packages/cli/', 'packages/platejs/'),
+    affected: touches(
+      'packages/cli/',
+      'packages/platejs/',
+      'tooling/scripts/ensure-platejs-dist.mjs',
+      'tooling/scripts/run-cli-test.mjs'
+    ),
     key: [],
   },
   {

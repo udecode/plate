@@ -40,7 +40,7 @@ function walkMtimeBounds(dir, { excludeTests = false } = {}) {
   return { count, maxMs, minMs };
 }
 
-function isSimplePackageDistStale(root, pkgDir, requiredFiles) {
+export function isSimplePackageDistStale(root, pkgDir, requiredFiles) {
   const absPkg = join(root, pkgDir);
   const distDir = join(absPkg, 'dist');
   for (const rel of requiredFiles) {
@@ -62,6 +62,17 @@ function isSimplePackageDistStale(root, pkgDir, requiredFiles) {
   return newestInput > distBounds.minMs;
 }
 
+function newestPlatejsInputMs(root) {
+  return Math.max(
+    walkMtimeBounds(join(root, 'packages/platejs/src'), {
+      excludeTests: true,
+    }).maxMs,
+    existsSync(join(root, 'packages/platejs/package.json'))
+      ? statSync(join(root, 'packages/platejs/package.json')).mtimeMs
+      : 0
+  );
+}
+
 export function needsPlateDistBuild(
   root = REPO_ROOT,
   { env = process.env, force = false } = {}
@@ -78,23 +89,42 @@ export function needsPlateDistBuild(
   );
 }
 
+export function needsCliDistBuild(
+  root = REPO_ROOT,
+  { env = process.env, force = false } = {}
+) {
+  if (force || env.PLATE_FRESH === '1' || env.PLATE_FORCE_BUILD === '1') {
+    return true;
+  }
+  if (
+    isSimplePackageDistStale(root, 'packages/cli', [
+      'bin.js',
+      'evaluation-worker.js',
+    ])
+  ) {
+    return true;
+  }
+  const distMin = walkMtimeBounds(join(root, 'packages/cli/dist')).minMs;
+  return newestPlatejsInputMs(root) > distMin;
+}
+
 export function needsReleasePackagesBuild(
   root = REPO_ROOT,
   { env = process.env, force = false } = {}
 ) {
   if (needsPlateDistBuild(root, { env, force })) return true;
-  if (isSimplePackageDistStale(root, 'packages/cli', ['bin.js'])) return true;
+  if (
+    isSimplePackageDistStale(root, 'packages/cli', [
+      'bin.js',
+      'evaluation-worker.js',
+    ])
+  ) {
+    return true;
+  }
   if (isSimplePackageDistStale(root, 'packages/test', ['index.js'])) {
     return true;
   }
-  const platejsInputMax = Math.max(
-    walkMtimeBounds(join(root, 'packages/platejs/src'), {
-      excludeTests: true,
-    }).maxMs,
-    existsSync(join(root, 'packages/platejs/package.json'))
-      ? statSync(join(root, 'packages/platejs/package.json')).mtimeMs
-      : 0
-  );
+  const platejsInputMax = newestPlatejsInputMs(root);
   for (const pkgDir of ['packages/cli', 'packages/test']) {
     const distMin = walkMtimeBounds(join(root, pkgDir, 'dist')).minMs;
     if (platejsInputMax > distMin) return true;
@@ -102,28 +132,35 @@ export function needsReleasePackagesBuild(
   return false;
 }
 
+function runOrExit(command, args, cwd = REPO_ROOT) {
+  const result = spawnSync(command, args, {
+    cwd,
+    env: { ...process.env, CI: '1', LEFTHOOK: '0' },
+    stdio: 'inherit',
+  });
+  if (result.error) throw result.error;
+  if ((result.status ?? 1) !== 0) process.exit(result.status ?? 1);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = new Set(process.argv.slice(2));
   const force = args.has('--force');
   const releasePackages = args.has('--release-packages');
+  const cli = args.has('--cli');
 
   if (releasePackages) {
     if (needsReleasePackagesBuild(REPO_ROOT, { force })) {
-      const result = spawnSync('pnpm', ['plite:packages:build'], {
-        cwd: REPO_ROOT,
-        env: { ...process.env, CI: '1', LEFTHOOK: '0' },
-        stdio: 'inherit',
-      });
-      if (result.error) throw result.error;
-      process.exit(result.status ?? 1);
+      runOrExit('pnpm', ['plite:packages:build']);
+    }
+  } else if (cli) {
+    const buildPlate = needsPlateDistBuild(REPO_ROOT, { force });
+    if (buildPlate) {
+      runOrExit('pnpm', ['--filter', 'platejs', 'build']);
+    }
+    if (buildPlate || needsCliDistBuild(REPO_ROOT, { force })) {
+      runOrExit('bun', ['build.mjs'], join(REPO_ROOT, 'packages/cli'));
     }
   } else if (needsPlateDistBuild(REPO_ROOT, { force })) {
-    const result = spawnSync('pnpm', ['--filter', 'platejs', 'build'], {
-      cwd: REPO_ROOT,
-      env: { ...process.env, CI: '1', LEFTHOOK: '0' },
-      stdio: 'inherit',
-    });
-    if (result.error) throw result.error;
-    process.exit(result.status ?? 1);
+    runOrExit('pnpm', ['--filter', 'platejs', 'build']);
   }
 }
