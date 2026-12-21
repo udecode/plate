@@ -35,6 +35,7 @@ export const withSuggestion: OverrideEditor<BaseSuggestionConfig> = ({
     insertFragment,
     insertNodes,
     insertText,
+    normalize,
     normalizeNode,
     removeMark,
     removeNodes,
@@ -211,6 +212,12 @@ export const withSuggestion: OverrideEditor<BaseSuggestionConfig> = ({
       }
 
       insertText(text, options);
+    },
+
+    normalize(options) {
+      api.suggestion.withoutSuggestions(() => {
+        normalize(options);
+      });
     },
 
     normalizeNode(entry) {

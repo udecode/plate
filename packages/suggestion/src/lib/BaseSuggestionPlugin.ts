@@ -141,8 +141,12 @@ export const BaseSuggestionPlugin = createTSlatePlugin<BaseSuggestionConfig>({
       withoutSuggestions: (fn) => {
         const prev = getOption('isSuggesting');
         setOption('isSuggesting', false);
-        fn();
-        setOption('isSuggesting', prev);
+
+        try {
+          fn();
+        } finally {
+          setOption('isSuggesting', prev);
+        }
       },
     })
   );

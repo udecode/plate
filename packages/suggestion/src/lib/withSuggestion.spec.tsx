@@ -3,7 +3,13 @@
 import type { SlateEditor } from 'platejs';
 
 import { jsxt } from '@platejs/test-utils';
-import { createSlateEditor, createSlatePlugin, KEYS } from 'platejs';
+import {
+  createSlateEditor,
+  createSlatePlugin,
+  ElementApi,
+  KEYS,
+  TextApi,
+} from 'platejs';
 
 import { BaseSuggestionPlugin } from './BaseSuggestionPlugin';
 import { getInlineSuggestionData } from './utils';
@@ -1207,5 +1213,73 @@ describe('removeNodes when editor.getOptions(SuggestionPlugin).isSuggesting is t
       children: [{ text: 'one' }],
       type: 'p',
     });
+  });
+
+  it('suppresses suggestions during normalize for plugins registered after SuggestionPlugin', () => {
+    const WrapBareTextPlugin = createSlatePlugin({
+      key: 'wrapBareText',
+    })
+      .overrideEditor(({ editor, tf: { normalizeNode } }) => ({
+        transforms: {
+          normalizeNode(entry) {
+            const [node, path] = entry;
+
+            if (
+              ElementApi.isElement(node) &&
+              node.type === 'code_block' &&
+              node.children.length === 1 &&
+              TextApi.isText(node.children[0])
+            ) {
+              editor.tf.wrapNodes(
+                { children: [], type: 'code_line' },
+                { at: [...path, 0] }
+              );
+
+              return;
+            }
+
+            normalizeNode(entry);
+          },
+        },
+      }))
+      .overrideEditor(({ api: { isVoid } }) => ({
+        api: {
+          isVoid(element) {
+            return isVoid(element);
+          },
+        },
+      }));
+
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, WrapBareTextPlugin],
+      value: [{ children: [{ text: '' }], type: 'code_block' }] as any,
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.normalize({ force: true });
+
+    expect(editor.children).toEqual([
+      {
+        children: [{ children: [{ text: '' }], type: 'code_line' }],
+        type: 'code_block',
+      },
+    ]);
+    expect(editor.getOption(BaseSuggestionPlugin, 'isSuggesting')).toBe(true);
+  });
+
+  it('restores isSuggesting when withoutSuggestions throws', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin],
+      value: [{ children: [{ text: 'one' }], type: 'p' }],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    expect(() =>
+      editor.getApi(BaseSuggestionPlugin).suggestion.withoutSuggestions(() => {
+        throw new Error('boom');
+      })
+    ).toThrow('boom');
+
+    expect(editor.getOption(BaseSuggestionPlugin, 'isSuggesting')).toBe(true);
   });
 });
