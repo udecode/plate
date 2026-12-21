@@ -14,722 +14,432 @@ import {
   type BoardPlace,
 } from 'platejs/board';
 
-/** Stable identifier for one of the three board agent fairies. */
+import { paint } from '@/registry/components/editor/board-styles';
+
 export type BoardFairyId = 'milo' | 'pip' | 'sera';
 
-/** Lifecycle phase of a fairy on the board. */
-export type BoardFairyPhase = 'done' | 'dragging' | 'flying' | 'idle';
-
-/** Role specification and visual identity for a board agent fairy. */
-export type BoardFairyProfile = Readonly<{
-  accent: string;
-  accentSoft: string;
-  authorId: string;
-  id: BoardFairyId;
-  name: string;
-  role: string;
-  tagline: string;
-}>;
-
-/** Live animated pose of a fairy in board coordinates. */
 export type BoardFairyPose = Readonly<{
-  accent: string;
-  activeShapeId: string | null;
-  angle: number;
-  id: BoardFairyId;
   lookX: number;
   lookY: number;
-  phase: BoardFairyPhase;
+  phase: 'done' | 'flying' | 'idle';
   status: string;
-  /** The status in a word, for a badge too narrow for its count or quote. */
-  task: string;
   trail: readonly BoardPlace[];
   wingSpeed: number;
   x: number;
   y: number;
 }>;
 
-/** Temporary animated arrow preview while Milo flies between two notes. */
-export type BoardFairyArrowPreview = Readonly<{
-  color: string;
-  from: BoardPlace;
-  label: string;
-  to: BoardPlace;
-}>;
-
-/** Sticky note snapshot read from a live Plate board root. */
 export type BoardFairyNote = Readonly<{
-  center: BoardPlace;
   fill: string;
   height: number;
   id: string;
-  key: NodeKey;
   place: BoardPlace;
   text: string;
   width: number;
 }>;
 
-/** Planned target slot for a sticky note during Pip's cluster pass. */
-export type BoardFairyClusterMove = Readonly<{
-  column: 'launch' | 'ship';
-  from: BoardPlace;
-  noteId: string;
-  to: BoardPlace;
+export type FairiesState = Readonly<{
+  arrowPreview: Readonly<{
+    color: string;
+    from: BoardPlace;
+    label: string;
+    to: BoardPlace;
+  }> | null;
+  highlights: Readonly<Partial<Record<string, string>>>;
+  poses: Readonly<Record<BoardFairyId, BoardFairyPose>>;
+  streaming: boolean;
 }>;
 
-/** Planned frame wrapping an organized lane of sticky notes. */
-export type BoardFairyFramePlan = Readonly<{
-  column: 'launch' | 'ship';
-  height: number;
-  name: string;
-  width: number;
-  x: number;
-  y: number;
-}>;
-
-/** Complete spatial reorganization plan for Pip. */
-export type BoardFairyClusterPlan = Readonly<{
-  frames: readonly BoardFairyFramePlan[];
-  moves: readonly BoardFairyClusterMove[];
-}>;
-
-/** Planned bound arrow connecting two sticky notes during Milo's pass. */
-export type BoardFairyArrowPlan = Readonly<{
-  endAnchor: readonly [number, number];
-  endNoteId: string;
-  label: string;
-  startAnchor: readonly [number, number];
-  startNoteId: string;
-  strokeColor: 'blue' | 'green' | 'orange' | 'violet';
-}>;
-
-/** Structured summary synthesized from live sticky notes for Sera's pass. */
-export type BoardFairySummaryPlan = Readonly<{
-  changeId: string;
-  noteIds: readonly string[];
-  text: string;
-  tokens: readonly string[];
-}>;
-
-/** Canonical profiles for the three board fairies. */
-export const BOARD_FAIRIES: readonly BoardFairyProfile[] = [
+export const BOARD_FAIRIES = [
   {
     accent: '#7c3aed',
-    accentSoft: 'rgba(124, 58, 237, 0.14)',
-    authorId: 'fairy-pip',
     id: 'pip',
+    launchX: 132,
     name: 'Pip',
+    perchX: 76,
     role: 'Cluster',
     tagline: 'Groups stickies into clean lanes',
   },
   {
     accent: '#ea580c',
-    accentSoft: 'rgba(234, 88, 12, 0.14)',
-    authorId: 'fairy-milo',
     id: 'milo',
+    launchX: 245,
     name: 'Milo',
+    perchX: 250,
     role: 'Connect',
     tagline: 'Wires bound arrows between notes',
   },
   {
     accent: '#059669',
-    accentSoft: 'rgba(5, 150, 105, 0.14)',
-    authorId: 'fairy-sera',
     id: 'sera',
+    launchX: 356,
     name: 'Sera',
+    perchX: 434,
     role: 'Summarize',
     tagline: 'Drafts a live Plate summary block',
   },
-];
+] as const;
 
-/** Default changeId used when Sera drafts the live document summary. */
+export const FAIRY_BY_ID = {
+  milo: BOARD_FAIRIES[1],
+  pip: BOARD_FAIRIES[0],
+  sera: BOARD_FAIRIES[2],
+} as const;
+
 export const FAIRY_SUMMARY_CHANGE_ID = 'fairy-sera-summary';
-
-/** Default block id for the live summary paragraph under the board. */
 export const FAIRY_SUMMARY_BLOCK_ID = 'fairies-summary-body';
-
-/** Placeholder shown in the summary block before Sera drafts into it. */
 export const FAIRY_SUMMARY_PLACEHOLDER =
   'Drop Sera onto the sticky cluster to synthesize a live sprint summary here.';
 
-const SHIP_FRAME_NAME = 'Ship Now';
-const LAUNCH_FRAME_NAME = 'Unblock & Launch';
+const LAUNCH_FILLS = new Set(['green', 'orange', 'violet']);
+const LAUNCH_KEYWORDS =
+  /\b(block|cold|cut|export|gate|launch|pdf|perf|price|pricing|pro|unblock|worker)/i;
+const CURATED_ARROWS = [
+  ['note-perf', 'note-auth', 'speeds up', 'orange'],
+  ['note-sync', 'note-export', 'feeds', 'blue'],
+  ['note-mobile', 'note-pricing', 'unlocks', 'violet'],
+] as const;
+const CANCELLED = new Error('fairy-cancelled');
 
-const LANE_LAYOUT = {
-  frameMarginX: 16,
-  frameMarginY: 14,
-  frameTop: 34,
-  launchX: 298,
-  noteGapY: 14,
-  noteHeight: 72,
-  noteWidth: 152,
-  shipX: 40,
-} as const;
+type ArrowColor = 'blue' | 'green' | 'orange' | 'violet';
 
-const LAUNCH_KEYWORDS = [
-  'block',
-  'cold',
-  'cut',
-  'export',
-  'gate',
-  'launch',
-  'pdf',
-  'perf',
-  'price',
-  'pricing',
-  'pro',
-  'unblock',
-  'worker',
-];
+const anchorOf = (n: BoardFairyNote, ax: number, ay: number): BoardPlace => ({
+  x: n.place.x + n.width * ax,
+  y: n.place.y + n.height * ay,
+});
+const centerOf = (n: BoardFairyNote) => anchorOf(n, 0.5, 0.5);
+const distSq = (a: BoardPlace, b: BoardPlace) =>
+  (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+const easeInOut = (t: number) =>
+  t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+const shapesOf = (editor: Editor, boardKey: NodeKey) =>
+  editor.plugin(BaseBoardPlugin).read.shapes(boardKey);
 
-/** A relation Milo draws between two sticky notes, by shape id. */
-export type BoardFairyRelation = Readonly<{
-  end: string;
-  label: string;
-  start: string;
-  strokeColor: BoardFairyArrowPlan['strokeColor'];
-}>;
-
-/**
- * What a host answers for the fairies in place of their stock answers, as a
- * model behind them would.
- */
-export type BoardFairyBrief = Readonly<{
-  /** The relations Milo draws between notes. */
-  relations?: readonly BoardFairyRelation[];
-  /** Writes Sera's summary from the note texts of each lane. */
-  summarize?: (
-    lanes: Readonly<{ launch: readonly string[]; ship: readonly string[] }>
-  ) => string;
-}>;
-
-const CURATED_ARROWS: readonly BoardFairyRelation[] = [
-  {
-    end: 'note-auth',
-    label: 'speeds up',
-    start: 'note-perf',
-    strokeColor: 'orange',
-  },
-  {
-    end: 'note-export',
-    label: 'feeds',
-    start: 'note-sync',
-    strokeColor: 'blue',
-  },
-  {
-    end: 'note-pricing',
-    label: 'unlocks',
-    start: 'note-mobile',
-    strokeColor: 'violet',
-  },
-];
-
-/** Find the first Plate board block key in the editor document. */
 export const findBoardBlockKey = (
   editor: Editor,
   preferredId?: string
 ): NodeKey | null => {
   const boardType = editor.plugin(BaseBoardPlugin).schema.type;
+  const pref = preferredId ? editor.read.nodes.byId(preferredId)?.node : null;
+  const target =
+    pref && ElementApi.isElement(pref) && pref.type === boardType
+      ? pref
+      : editor.read
+          .value()
+          .children.find(
+            (n) => ElementApi.isElement(n) && n.type === boardType
+          );
 
-  if (preferredId) {
-    const entry = editor.read.nodes.byId(preferredId);
-
-    if (
-      entry &&
-      ElementApi.isElement(entry.node) &&
-      entry.node.type === boardType
-    ) {
-      return editor.key(entry.node);
-    }
-  }
-
-  for (const node of editor.read.value().children) {
-    if (ElementApi.isElement(node) && node.type === boardType) {
-      return editor.key(node);
-    }
-  }
-
-  return null;
+  return target ? editor.key(target) : null;
 };
 
-/** Read all live sticky notes from a Plate board block. */
-export const readBoardNotes = (
-  editor: Editor,
-  boardKey: NodeKey
-): BoardFairyNote[] => {
-  const members = editor.plugin(BaseBoardPlugin).read.shapes(boardKey);
-
-  return members.flatMap((entry) => {
-    if (entry.kind !== 'shape' || entry.node.type !== 'boardNote') return [];
-
-    const text = NodeApi.string(entry.node).trim();
-    const fill =
-      typeof entry.node.fill === 'string' ? entry.node.fill : 'yellow';
-
-    return [
-      {
-        center: {
-          x: entry.place.x + entry.size.width / 2,
-          y: entry.place.y + entry.size.height / 2,
-        },
-        fill,
+const toFairyNote = (entry: BoardMemberEntry): BoardFairyNote | null =>
+  entry.kind === 'shape' && entry.node.type === 'boardNote'
+    ? {
+        fill: typeof entry.node.fill === 'string' ? entry.node.fill : 'yellow',
         height: entry.size.height,
         id: entry.id,
-        key: entry.key,
         place: entry.place,
-        text,
+        text: NodeApi.string(entry.node).trim(),
         width: entry.size.width,
-      },
-    ];
-  });
+      }
+    : null;
+
+const readBoardNote = (editor: Editor, noteId: string) => {
+  const entry = editor.plugin(BaseBoardPlugin).read.shape(noteId);
+
+  return entry ? toFairyNote(entry) : null;
 };
 
-/** Classify whether a sticky note belongs in the Ship Now or Unblock & Launch lane. */
-export const classifyNoteLane = (note: BoardFairyNote): 'launch' | 'ship' => {
-  const lower = note.text.toLowerCase();
+export const readBoardNotes = (editor: Editor, boardKey: NodeKey) =>
+  shapesOf(editor, boardKey)
+    .map(toFairyNote)
+    .filter((n): n is BoardFairyNote => n !== null);
 
-  if (
-    note.fill === 'orange' ||
-    note.fill === 'violet' ||
-    note.fill === 'green'
-  ) {
-    return 'launch';
-  }
-  if (LAUNCH_KEYWORDS.some((keyword) => lower.includes(keyword))) {
-    return 'launch';
-  }
+const classifyLane = (note: BoardFairyNote): 'launch' | 'ship' =>
+  LAUNCH_FILLS.has(note.fill) || LAUNCH_KEYWORDS.test(note.text)
+    ? 'launch'
+    : 'ship';
 
-  return 'ship';
-};
-
-const distanceSq = (a: BoardPlace, b: BoardPlace): number => {
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-
-  return dx * dx + dy * dy;
-};
-
-const sortByFocusNote = (
+const prioritizeNearest = (
   notes: readonly BoardFairyNote[],
-  focusPoint: BoardPlace | null
-): BoardFairyNote[] => {
-  if (!focusPoint || notes.length <= 1) return [...notes];
+  focus: BoardPlace | null
+) => {
+  if (!focus || notes.length <= 1) return [...notes];
+  let best = 0;
 
-  let nearestIndex = 0;
-  let nearestDistance = Number.POSITIVE_INFINITY;
-
-  for (let i = 0; i < notes.length; i += 1) {
-    const dist = distanceSq(notes[i].center, focusPoint);
-
-    if (dist < nearestDistance) {
-      nearestDistance = dist;
-      nearestIndex = i;
+  for (let i = 1; i < notes.length; i += 1) {
+    if (
+      distSq(centerOf(notes[i]), focus) < distSq(centerOf(notes[best]), focus)
+    ) {
+      best = i;
     }
   }
-
   const ordered = [...notes];
-  const [first] = ordered.splice(nearestIndex, 1);
 
-  return [first, ...ordered];
+  return [...ordered.splice(best, 1), ...ordered];
 };
 
-/** Plan Pip's cluster layout and enclosing frames for all notes on the board. */
 export const planFairyCluster = (
   notes: readonly BoardFairyNote[],
   focusPoint: BoardPlace | null = null
-): BoardFairyClusterPlan => {
-  if (notes.length === 0) {
-    return { frames: [], moves: [] };
+) => {
+  const lanes: Record<'launch' | 'ship', BoardFairyNote[]> = {
+    launch: [],
+    ship: [],
+  };
+
+  for (const note of notes) lanes[classifyLane(note)].push(note);
+  while (lanes.ship.length > lanes.launch.length + 2) {
+    const m = lanes.ship.pop();
+
+    if (m) lanes.launch.push(m);
+  }
+  while (lanes.launch.length > lanes.ship.length + 2) {
+    const m = lanes.launch.pop();
+
+    if (m) lanes.ship.push(m);
   }
 
-  const shipNotes: BoardFairyNote[] = [];
-  const launchNotes: BoardFairyNote[] = [];
+  const moveById = new Map<
+    string,
+    {
+      column: 'launch' | 'ship';
+      from: BoardPlace;
+      noteId: string;
+      to: BoardPlace;
+    }
+  >();
+  const frames = (
+    [
+      ['ship', 'Ship Now', 40],
+      ['launch', 'Unblock & Launch', 298],
+    ] as const
+  ).flatMap(([column, name, x]) => {
+    if (lanes[column].length === 0) return [];
+    let y = 48;
+    let maxW = 152;
 
-  for (const note of notes) {
-    if (classifyNoteLane(note) === 'launch') launchNotes.push(note);
-    else shipNotes.push(note);
-  }
-
-  // Keep two balanced visual columns even if a user adds custom notes.
-  while (shipNotes.length > launchNotes.length + 2) {
-    const moved = shipNotes.pop();
-
-    if (moved) launchNotes.push(moved);
-  }
-  while (launchNotes.length > shipNotes.length + 2) {
-    const moved = launchNotes.pop();
-
-    if (moved) shipNotes.push(moved);
-  }
-
-  const buildLaneMoves = (
-    laneNotes: readonly BoardFairyNote[],
-    column: 'launch' | 'ship',
-    x: number
-  ): BoardFairyClusterMove[] => {
-    let cursorY = LANE_LAYOUT.frameTop + LANE_LAYOUT.frameMarginY;
-
-    return laneNotes.map((note) => {
-      const target = { x, y: cursorY };
-
-      cursorY +=
-        Math.max(note.height, LANE_LAYOUT.noteHeight) + LANE_LAYOUT.noteGapY;
-
-      return {
+    for (const note of lanes[column]) {
+      moveById.set(note.id, {
         column,
         from: note.place,
         noteId: note.id,
-        to: target,
-      };
-    });
-  };
+        to: { x, y },
+      });
+      maxW = Math.max(maxW, note.width);
+      y += Math.max(note.height, 72) + 14;
+    }
 
-  const shipMoves = buildLaneMoves(shipNotes, 'ship', LANE_LAYOUT.shipX);
-  const launchMoves = buildLaneMoves(
-    launchNotes,
-    'launch',
-    LANE_LAYOUT.launchX
-  );
-  const allMoves = [...shipMoves, ...launchMoves];
-  const noteById = new Map(notes.map((note) => [note.id, note]));
-
-  const orderedIds = new Set(
-    sortByFocusNote(notes, focusPoint).map((note) => note.id)
-  );
-  const moves = [...orderedIds].flatMap((id) => {
-    const match = allMoves.find((move) => move.noteId === id);
-
-    return match ? [match] : [];
+    return [
+      { column, height: y - 34, name, width: maxW + 32, x: x - 16, y: 34 },
+    ];
   });
 
-  const buildFrame = (
-    laneMoves: readonly BoardFairyClusterMove[],
-    column: 'launch' | 'ship',
-    name: string,
-    laneX: number
-  ): BoardFairyFramePlan | null => {
-    if (laneMoves.length === 0) return null;
-
-    const maxWidth = Math.max(
-      LANE_LAYOUT.noteWidth,
-      ...laneMoves.map((move) => noteById.get(move.noteId)?.width ?? 0)
-    );
-    const lastMove = laneMoves.at(-1);
-
-    if (!lastMove) return null;
-    const lastHeight =
-      noteById.get(lastMove.noteId)?.height ?? LANE_LAYOUT.noteHeight;
-    const bottomY = lastMove.to.y + lastHeight + LANE_LAYOUT.frameMarginY;
-
-    return {
-      column,
-      height: bottomY - LANE_LAYOUT.frameTop,
-      name,
-      width: maxWidth + LANE_LAYOUT.frameMarginX * 2,
-      x: laneX - LANE_LAYOUT.frameMarginX,
-      y: LANE_LAYOUT.frameTop,
-    };
+  return {
+    frames,
+    moves: prioritizeNearest(notes, focusPoint)
+      .map((n) => moveById.get(n.id))
+      .filter((m) => m !== undefined),
   };
-
-  const frames = [
-    buildFrame(shipMoves, 'ship', SHIP_FRAME_NAME, LANE_LAYOUT.shipX),
-    buildFrame(launchMoves, 'launch', LAUNCH_FRAME_NAME, LANE_LAYOUT.launchX),
-  ].filter((frame): frame is BoardFairyFramePlan => frame !== null);
-
-  return { frames, moves };
 };
 
-const hasExistingBoundArrow = (
+const hasBoundArrow = (
   members: readonly BoardMemberEntry[],
-  startNoteId: string,
-  endNoteId: string
-): boolean =>
+  a: string,
+  b: string
+) =>
   members.some(
-    (entry) =>
-      entry.kind === 'arrow' &&
-      'shape' in entry.start &&
-      'shape' in entry.end &&
-      ((entry.start.shape === startNoteId && entry.end.shape === endNoteId) ||
-        (entry.start.shape === endNoteId && entry.end.shape === startNoteId))
+    (e) =>
+      e.kind === 'arrow' &&
+      'shape' in e.start &&
+      'shape' in e.end &&
+      ((e.start.shape === a && e.end.shape === b) ||
+        (e.start.shape === b && e.end.shape === a))
   );
 
-const pickArrowAnchors = (
-  start: BoardFairyNote,
-  end: BoardFairyNote
-): Readonly<{
-  endAnchor: readonly [number, number];
-  startAnchor: readonly [number, number];
-}> => {
-  const dx = end.center.x - start.center.x;
-  const dy = end.center.y - start.center.y;
+const pickArrowAnchors = (start: BoardFairyNote, end: BoardFairyNote) => {
+  const dx = centerOf(end).x - centerOf(start).x;
+  const dy = centerOf(end).y - centerOf(start).y;
 
   if (Math.abs(dx) >= Math.abs(dy)) {
     return dx >= 0
-      ? { endAnchor: [0, 0.5], startAnchor: [1, 0.5] }
-      : { endAnchor: [1, 0.5], startAnchor: [0, 0.5] };
+      ? { endAnchor: [0, 0.5] as const, startAnchor: [1, 0.5] as const }
+      : { endAnchor: [1, 0.5] as const, startAnchor: [0, 0.5] as const };
   }
 
   return dy >= 0
-    ? { endAnchor: [0.5, 0], startAnchor: [0.5, 1] }
-    : { endAnchor: [0.5, 1], startAnchor: [0.5, 0] };
+    ? { endAnchor: [0.5, 0] as const, startAnchor: [0.5, 1] as const }
+    : { endAnchor: [0.5, 1] as const, startAnchor: [0.5, 0] as const };
 };
 
-/** Plan bound arrows Milo should draw between sticky notes on the board. */
 export const planFairyArrows = (
   notes: readonly BoardFairyNote[],
   existingMembers: readonly BoardMemberEntry[],
-  focusPoint: BoardPlace | null = null,
-  relations: readonly BoardFairyRelation[] = CURATED_ARROWS
-): BoardFairyArrowPlan[] => {
+  focusPoint: BoardPlace | null = null
+) => {
   if (notes.length < 2) return [];
+  const byId = new Map(notes.map((n) => [n.id, n]));
+  const curatedIds = new Set<string>(
+    CURATED_ARROWS.flatMap(([s, e]) => [s, e])
+  );
+  const pairs: Array<readonly [string, string, string, ArrowColor]> = [
+    ...CURATED_ARROWS,
+  ];
 
-  const noteById = new Map(notes.map((note) => [note.id, note]));
-  const planned: BoardFairyArrowPlan[] = [];
-  const plannedPairs = new Set<string>();
+  for (const n of notes) {
+    if (curatedIds.has(n.id)) continue;
+    const [closest] = notes
+      .filter((c) => c.id !== n.id)
+      .toSorted(
+        (a, b) =>
+          distSq(centerOf(n), centerOf(a)) - distSq(centerOf(n), centerOf(b))
+      );
 
-  const addPair = (
-    start: BoardFairyNote,
-    end: BoardFairyNote,
-    label: string,
-    strokeColor: BoardFairyArrowPlan['strokeColor']
-  ) => {
-    if (start.id === end.id) return;
+    if (closest) pairs.push([n.id, closest.id, 'relates', 'green']);
+  }
 
-    const pairKey = [start.id, end.id].sort().join('::');
+  const seen = new Set<string>();
+  const planned = pairs.flatMap(([sId, eId, label, strokeColor]) => {
+    const start = byId.get(sId);
+    const end = byId.get(eId);
+    const key = sId < eId ? `${sId}::${eId}` : `${eId}::${sId}`;
 
     if (
-      plannedPairs.has(pairKey) ||
-      hasExistingBoundArrow(existingMembers, start.id, end.id)
+      !start ||
+      !end ||
+      sId === eId ||
+      seen.has(key) ||
+      hasBoundArrow(existingMembers, sId, eId)
     ) {
-      return;
+      return [];
     }
+    seen.add(key);
 
-    plannedPairs.add(pairKey);
-    const { endAnchor, startAnchor } = pickArrowAnchors(start, end);
-
-    planned.push({
-      endAnchor,
-      endNoteId: end.id,
-      label,
-      startAnchor,
-      startNoteId: start.id,
-      strokeColor,
-    });
-  };
-
-  for (const curated of relations) {
-    const start = noteById.get(curated.start);
-    const end = noteById.get(curated.end);
-
-    if (start && end) {
-      addPair(start, end, curated.label, curated.strokeColor);
-    }
-  }
-
-  // Also wire any custom user-added sticky note to its closest peer.
-  const curatedIds = new Set(
-    relations.flatMap((item) => [item.start, item.end])
-  );
-  const extraNotes = notes.filter((note) => !curatedIds.has(note.id));
-
-  for (const extra of extraNotes) {
-    let closest: BoardFairyNote | null = null;
-    let bestDist = Number.POSITIVE_INFINITY;
-
-    for (const candidate of notes) {
-      if (candidate.id === extra.id) continue;
-
-      const dist = distanceSq(extra.center, candidate.center);
-
-      if (dist < bestDist) {
-        bestDist = dist;
-        closest = candidate;
-      }
-    }
-
-    if (closest) {
-      addPair(extra, closest, 'relates', 'green');
-    }
-  }
+    return [
+      {
+        ...pickArrowAnchors(start, end),
+        endNoteId: eId,
+        label,
+        startNoteId: sId,
+        strokeColor,
+      },
+    ];
+  });
 
   if (planned.length <= 1 || !focusPoint) return planned;
 
-  return [...planned].sort((a, b) => {
-    const aStart = noteById.get(a.startNoteId)?.center ?? focusPoint;
-    const bStart = noteById.get(b.startNoteId)?.center ?? focusPoint;
+  return planned.toSorted((a, b) => {
+    const sa = byId.get(a.startNoteId);
+    const sb = byId.get(b.startNoteId);
 
-    return distanceSq(aStart, focusPoint) - distanceSq(bStart, focusPoint);
+    return (
+      distSq(sa ? centerOf(sa) : focusPoint, focusPoint) -
+      distSq(sb ? centerOf(sb) : focusPoint, focusPoint)
+    );
   });
 };
 
-const formatList = (items: readonly string[]): string => {
-  if (items.length === 0) return '';
-  if (items.length === 1) return items[0];
-  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+const formatList = (items: readonly string[]) =>
+  items.length <= 2
+    ? items.join(' and ')
+    : `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}`;
 
-  return `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}`;
-};
-
-/** Synthesize a concise live summary from current board sticky notes for Sera. */
 export const planFairySummary = (
   notes: readonly BoardFairyNote[],
-  focusPoint: BoardPlace | null = null,
-  summarize?: BoardFairyBrief['summarize']
-): BoardFairySummaryPlan => {
-  const ordered = sortByFocusNote(notes, focusPoint);
-  const shipItems: string[] = [];
-  const launchItems: string[] = [];
+  focusPoint: BoardPlace | null = null
+) => {
+  const ship: string[] = [];
+  const launch: string[] = [];
 
   for (const note of notes) {
     const clean = note.text.replace(/[.!?]+$/, '').trim();
 
-    if (!clean) continue;
-    if (classifyNoteLane(note) === 'launch') launchItems.push(clean);
-    else shipItems.push(clean);
+    if (clean) (classifyLane(note) === 'launch' ? launch : ship).push(clean);
   }
-
-  const parts: string[] = [];
-
-  if (shipItems.length > 0) {
-    parts.push(`Ship first: ${formatList(shipItems)}.`);
-  }
-  if (launchItems.length > 0) {
-    parts.push(`Unblock before launch: ${formatList(launchItems)}.`);
-  }
-
   const text =
-    parts.length === 0
-      ? 'Add sticky notes to the board and drop Sera to synthesize a summary.'
-      : (summarize?.({ launch: launchItems, ship: shipItems }) ??
-        parts.join(' '));
-
-  const tokens = text
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word, index) => (index === 0 ? word : ` ${word}`));
+    [
+      ship.length > 0 && `Ship first: ${formatList(ship)}.`,
+      launch.length > 0 && `Unblock before launch: ${formatList(launch)}.`,
+    ]
+      .filter(Boolean)
+      .join(' ') ||
+    'Add sticky notes to the board and drop Sera to synthesize a summary.';
 
   return {
     changeId: FAIRY_SUMMARY_CHANGE_ID,
-    noteIds: ordered.map((note) => note.id),
+    noteIds: prioritizeNearest(notes, focusPoint).map((n) => n.id),
     text,
-    tokens,
+    tokens: text
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w, i) => (i === 0 ? w : ` ${w}`)),
   };
 };
 
-/** Smooth quadratic flight interpolation between two board coordinates. */
-export const interpolateFairyFlight = (
-  from: BoardPlace,
-  to: BoardPlace,
-  progress: number,
-  arcLift = 36
-): Readonly<{ angle: number; point: BoardPlace }> => {
-  const t = Math.max(0, Math.min(1, progress));
-  // Smooth ease-in-out cubic curve.
-  const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const dist = Math.hypot(dx, dy);
-  const lift = Math.min(arcLift, Math.max(12, dist * 0.22));
-  const control: BoardPlace = {
-    x: (from.x + to.x) / 2,
-    y: (from.y + to.y) / 2 - lift,
-  };
-  const inv = 1 - eased;
-  const x =
-    inv * inv * from.x + 2 * inv * eased * control.x + eased * eased * to.x;
-  const y =
-    inv * inv * from.y + 2 * inv * eased * control.y + eased * eased * to.y;
-  const tangentX =
-    2 * inv * (control.x - from.x) + 2 * eased * (to.x - control.x);
-  const tangentY =
-    2 * inv * (control.y - from.y) + 2 * eased * (to.y - control.y);
-  const angle =
-    Math.hypot(tangentX, tangentY) > 0.01 ? Math.atan2(tangentY, tangentX) : 0;
-
-  return { angle, point: { x, y } };
-};
-
-/** Move a sticky note on the Plate board to an absolute board coordinate. */
 export const moveBoardNoteTo = (
   editor: Editor,
   noteId: string,
   target: BoardPlace,
   historyMode: 'merge' | 'newBatch' = 'newBatch'
 ): boolean => {
-  const current = editor.plugin(BaseBoardPlugin).read.shape(noteId);
+  const cur = editor.plugin(BaseBoardPlugin).read.shape(noteId);
 
-  if (current?.kind !== 'shape') return false;
+  if (cur?.kind !== 'shape') return false;
+  const delta = { x: target.x - cur.place.x, y: target.y - cur.place.y };
 
-  const deltaX = target.x - current.place.x;
-  const deltaY = target.y - current.place.y;
-
-  if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) return false;
-
+  if (Math.abs(delta.x) < 0.5 && Math.abs(delta.y) < 0.5) return false;
   editor.update((tx) => {
     if (historyMode === 'merge') tx.history.merge();
     else tx.history.newBatch();
-    tx.plugin(BaseBoardPlugin).move([noteId], { x: deltaX, y: deltaY });
+    tx.plugin(BaseBoardPlugin).move([noteId], delta);
   });
 
   return true;
 };
 
-/** Ensure a named cluster frame exists on the board without creating duplicates. */
 export const ensureBoardClusterFrame = (
   editor: Editor,
   boardKey: NodeKey,
-  frame: BoardFairyFramePlan
+  {
+    height,
+    name,
+    width,
+    x,
+    y,
+  }: ReturnType<typeof planFairyCluster>['frames'][number]
 ): string | null => {
-  const existing = editor
-    .plugin(BaseBoardPlugin)
-    .read.shapes(boardKey)
-    .find((entry) => entry.kind === 'frame' && entry.node.name === frame.name);
-
-  if (existing?.kind === 'frame') {
-    editor.update((tx) => {
-      tx.history.merge();
-      tx.plugin(BaseBoardPlugin).resize(existing.id, {
-        height: frame.height,
-        width: frame.width,
-        x: frame.x,
-        y: frame.y,
-      });
-    });
-
-    return existing.id;
-  }
-
-  let createdId: string | undefined;
+  const existing = shapesOf(editor, boardKey).find(
+    (e) => e.kind === 'frame' && e.node.name === name
+  );
+  const rect = { height, width, x, y };
+  let id: string | undefined;
 
   editor.update((tx) => {
     tx.history.merge();
-    createdId = tx.plugin(BaseBoardFramePlugin).insert(
-      {
-        height: frame.height,
-        name: frame.name,
-        width: frame.width,
-        x: frame.x,
-        y: frame.y,
-      },
-      { board: boardKey }
-    );
+    if (existing?.kind === 'frame') {
+      ({ id } = existing);
+      tx.plugin(BaseBoardPlugin).resize(id, rect);
+    } else {
+      id = tx
+        .plugin(BaseBoardFramePlugin)
+        .insert({ ...rect, name }, { board: boardKey });
+    }
   });
 
-  return createdId ?? null;
+  return id ?? null;
 };
 
-/** Commit a real bound arrow between two sticky notes on the Plate board. */
 export const commitFairyArrow = (
   editor: Editor,
   boardKey: NodeKey,
-  plan: BoardFairyArrowPlan
+  plan: ReturnType<typeof planFairyArrows>[number]
 ): string | null => {
-  const members = editor.plugin(BaseBoardPlugin).read.shapes(boardKey);
-
-  if (hasExistingBoundArrow(members, plan.startNoteId, plan.endNoteId)) {
+  if (
+    hasBoundArrow(shapesOf(editor, boardKey), plan.startNoteId, plan.endNoteId)
+  ) {
     return null;
   }
-
   let arrowId: string | undefined;
 
   editor.update((tx) => {
@@ -750,74 +460,15 @@ export const commitFairyArrow = (
   return arrowId ?? null;
 };
 
-const findSummaryBlockPath = (
-  editor: Editor,
-  blockId: string
-): readonly number[] | null => editor.read.nodes.byId(blockId)?.path ?? null;
-
-/** Clear any prior summary text and begin Sera's authored suggestion stream. */
-export const resetSummaryBlockForDraft = (
-  editor: Editor,
-  blockId = FAIRY_SUMMARY_BLOCK_ID
-): boolean => {
-  const path = findSummaryBlockPath(editor, blockId);
-
-  if (!path) return false;
-
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (authored.installed) {
-    const existing = authored.read.change(FAIRY_SUMMARY_CHANGE_ID);
-
-    if (existing) {
-      editor.update((tx) => {
-        tx.history.newBatch();
-        tx.plugin(AuthoredPlugin).decide([
-          { action: 'reject', changes: [existing] },
-        ]);
-      });
-    }
-  }
-
-  const nextPath = findSummaryBlockPath(editor, blockId);
-
-  if (!nextPath) return false;
-
-  const block = editor.read.nodes.get(nextPath)?.[0];
-
-  if (!block || !ElementApi.isElement(block)) return false;
-
-  const currentText = NodeApi.string(block);
-
-  if (currentText.length === 0) return true;
-
-  const blockStart = editor.read.points.start(nextPath);
-  const blockEnd = editor.read.points.end(nextPath);
-
-  if (!blockStart || !blockEnd) return false;
-
-  editor.update((tx) => {
-    tx.history.newBatch();
-    tx.text.delete({ at: { anchor: blockStart, focus: blockEnd } });
-  });
-
-  return true;
-};
-
-/** Accept or reject Sera's pending authored summary proposal in one step. */
 export const decideFairySummary = (
   editor: Editor,
   action: 'accept' | 'reject',
   changeId = FAIRY_SUMMARY_CHANGE_ID
 ): boolean => {
   const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return false;
-
-  const existing = authored.read.change(changeId);
+  const existing = authored.installed ? authored.read.change(changeId) : null;
 
   if (!existing) return false;
-
   editor.update((tx) => {
     tx.history.newBatch();
     tx.plugin(AuthoredPlugin).decide([{ action, changes: [existing] }]);
@@ -826,7 +477,28 @@ export const decideFairySummary = (
   return true;
 };
 
-/** Append one streamed token to Sera's authored summary paragraph. */
+export const resetSummaryBlockForDraft = (
+  editor: Editor,
+  blockId = FAIRY_SUMMARY_BLOCK_ID
+): boolean => {
+  if (!editor.read.nodes.byId(blockId)) return false;
+  decideFairySummary(editor, 'reject');
+  const entry = editor.read.nodes.byId(blockId);
+
+  if (!entry || !ElementApi.isElement(entry.node)) return false;
+  if (NodeApi.string(entry.node).length === 0) return true;
+  const anchor = editor.read.points.start(entry.path);
+  const focus = editor.read.points.end(entry.path);
+
+  if (!anchor || !focus) return false;
+  editor.update((tx) => {
+    tx.history.newBatch();
+    tx.text.delete({ at: { anchor, focus } });
+  });
+
+  return true;
+};
+
 export const appendSummaryDraftToken = (
   editor: Editor,
   token: string,
@@ -838,29 +510,336 @@ export const appendSummaryDraftToken = (
     noteCount?: number;
   }> = {}
 ): boolean => {
-  const blockId = options.blockId ?? FAIRY_SUMMARY_BLOCK_ID;
-  const path = findSummaryBlockPath(editor, blockId);
+  const path = editor.read.nodes.byId(
+    options.blockId ?? FAIRY_SUMMARY_BLOCK_ID
+  )?.path;
+  const at = path ? editor.read.points.end(path) : null;
 
-  if (!path) return false;
-
-  const endPoint = editor.read.points.end(path);
-
-  if (!endPoint) return false;
-
-  const authorId = options.authorId ?? 'fairy-sera';
-  const changeId = options.changeId ?? FAIRY_SUMMARY_CHANGE_ID;
-
-  createEditorView(editor, { authorId }).update((tx) => {
+  if (!at) return false;
+  createEditorView(editor, {
+    authorId: options.authorId ?? 'fairy-sera',
+  }).update((tx) => {
     if (options.mergeHistory) tx.history.merge();
     else tx.history.newBatch();
     tx.plugin(AuthoredPlugin).propose({
-      changeId,
+      changeId: options.changeId ?? FAIRY_SUMMARY_CHANGE_ID,
       data: {
         reason: `Synthesized from ${options.noteCount ?? 6} board stickies`,
       },
     });
-    tx.text.insert(token, { at: endPoint });
+    tx.text.insert(token, { at });
   });
 
   return true;
 };
+
+export async function runFairyFlight({
+  boardId,
+  editor,
+  fairyId,
+  isCancelled,
+  patch,
+  startPoint,
+  summaryBlockId,
+}: Readonly<{
+  boardId: string;
+  editor: Editor;
+  fairyId: BoardFairyId;
+  isCancelled: () => boolean;
+  patch: (fn: (s: FairiesState) => Partial<FairiesState>) => void;
+  startPoint: BoardPlace;
+  summaryBlockId: string;
+}>): Promise<void> {
+  const boardKey = findBoardBlockKey(editor, boardId);
+
+  if (!boardKey) return;
+  const profile = FAIRY_BY_ID[fairyId];
+  const perch = { x: profile.perchX, y: 342 };
+  let cursor = startPoint;
+  let trail: BoardPlace[] = [startPoint];
+  let activeHighlight: string | null = null;
+
+  const animate = (
+    durationMs: number,
+    onFrame?: (progress: number, now: number) => void
+  ) =>
+    new Promise<void>((resolve, reject) => {
+      const start = performance.now();
+      const tick = (now: number) => {
+        if (isCancelled()) {
+          reject(CANCELLED);
+
+          return;
+        }
+        const p = Math.min(1, (now - start) / Math.max(16, durationMs));
+
+        onFrame?.(p, now);
+        if (p >= 1) {
+          resolve();
+
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+
+      requestAnimationFrame(tick);
+    });
+
+  const highlight = (shapeId: string | null) => {
+    const prevId = activeHighlight;
+
+    activeHighlight = shapeId;
+    if (!prevId && !shapeId) return;
+    patch((s) => {
+      const next = { ...s.highlights };
+
+      if (prevId && prevId !== shapeId) delete next[prevId];
+      if (shapeId) next[shapeId] = profile.accent;
+
+      return { highlights: next };
+    });
+  };
+
+  const setPose = (update: Partial<BoardFairyPose>) =>
+    patch((s) => ({
+      poses: { ...s.poses, [fairyId]: { ...s.poses[fairyId], ...update } },
+    }));
+
+  const fly = async (
+    to: BoardPlace,
+    status: string,
+    durationMs: number,
+    opts?: Readonly<{
+      arcLift?: number;
+      onStep?: (point: BoardPlace, progress: number) => void;
+      wingSpeed?: number;
+    }>
+  ) => {
+    const from = cursor;
+    const lift = Math.min(
+      opts?.arcLift ?? 32,
+      Math.max(12, Math.hypot(to.x - from.x, to.y - from.y) * 0.22)
+    );
+    const cx = (from.x + to.x) / 2;
+    const cy = (from.y + to.y) / 2 - lift;
+    const angle = Math.atan2(to.y - from.y, to.x - from.x);
+    let lastTrail = 0;
+
+    await animate(durationMs, (p, now) => {
+      const e = easeInOut(p);
+      const inv = 1 - e;
+      const pt = {
+        x: inv * inv * from.x + 2 * inv * e * cx + e * e * to.x,
+        y: inv * inv * from.y + 2 * inv * e * cy + e * e * to.y,
+      };
+
+      if (now - lastTrail >= 36 || p >= 1) {
+        lastTrail = now;
+        trail = [...trail.slice(-6), pt];
+      }
+      setPose({
+        lookX: Math.cos(angle) * 2.2,
+        lookY: Math.sin(angle) * 1.6,
+        phase: 'flying',
+        status,
+        trail,
+        wingSpeed: opts?.wingSpeed ?? 2.6,
+        x: pt.x,
+        y: pt.y,
+      });
+      opts?.onStep?.(pt, p);
+    });
+    cursor = to;
+  };
+
+  const finish = (status: string, lookX = 0, lookY = 0) =>
+    setPose({
+      lookX,
+      lookY,
+      phase: 'done',
+      status,
+      trail: [],
+      wingSpeed: 1,
+      x: perch.x,
+      y: perch.y,
+    });
+
+  try {
+    if (fairyId === 'pip') {
+      const plan = planFairyCluster(
+        readBoardNotes(editor, boardKey),
+        startPoint
+      );
+      let batchStarted = false;
+
+      for (const [i, move] of plan.moves.entries()) {
+        const note = readBoardNote(editor, move.noteId);
+
+        if (!note) continue;
+        const settled =
+          Math.hypot(note.place.x - move.to.x, note.place.y - move.to.y) < 3;
+
+        await fly(
+          anchorOf(note, 0.5, 0.74),
+          `sorting ${i + 1}/${plan.moves.length}`,
+          settled ? 140 : 210
+        );
+        if (settled) continue;
+
+        highlight(note.id);
+        const origin = note.place;
+        let lastCommit = 0;
+
+        await fly(
+          {
+            x: move.to.x + note.width * 0.5,
+            y: move.to.y + note.height * 0.74,
+          },
+          move.column === 'ship' ? 'lane: Ship Now' : 'lane: Unblock',
+          250,
+          {
+            arcLift: 14,
+            onStep: (_pt, p) => {
+              if (p - lastCommit < 0.16 && p < 1) return;
+              lastCommit = p;
+              const e = easeInOut(p);
+
+              moveBoardNoteTo(
+                editor,
+                note.id,
+                {
+                  x: origin.x + (move.to.x - origin.x) * e,
+                  y: origin.y + (move.to.y - origin.y) * e,
+                },
+                batchStarted ? 'merge' : 'newBatch'
+              );
+              batchStarted = true;
+            },
+            wingSpeed: 3.2,
+          }
+        );
+        highlight(null);
+      }
+
+      for (const frame of plan.frames) {
+        await fly(
+          { x: frame.x + frame.width - 14, y: frame.y + 8 },
+          `framing ${frame.name}`,
+          220
+        );
+        ensureBoardClusterFrame(editor, boardKey, frame);
+      }
+      await fly(perch, 'grouped', 240, { arcLift: 20, wingSpeed: 1.6 });
+      finish('grouped', 0, 0.4);
+    } else if (fairyId === 'milo') {
+      const plans = planFairyArrows(
+        readBoardNotes(editor, boardKey),
+        shapesOf(editor, boardKey),
+        startPoint
+      );
+      let drawn = 0;
+
+      for (const [i, plan] of plans.entries()) {
+        const a = readBoardNote(editor, plan.startNoteId);
+        const b = readBoardNote(editor, plan.endNoteId);
+
+        if (!a || !b) continue;
+        const from = anchorOf(a, plan.startAnchor[0], plan.startAnchor[1]);
+        const to = anchorOf(b, plan.endAnchor[0], plan.endAnchor[1]);
+
+        await fly(from, `linking ${i + 1}/${plans.length}`, 230);
+        highlight(a.id);
+        const color = paint(plan.strokeColor);
+
+        await fly(to, `arrow: "${plan.label}"`, 360, {
+          arcLift: 12,
+          onStep: (pt) =>
+            patch(() => ({
+              arrowPreview: { color, from, label: plan.label, to: pt },
+            })),
+          wingSpeed: 3.1,
+        });
+        patch(() => ({ arrowPreview: null }));
+        highlight(null);
+
+        const freshA = readBoardNote(editor, plan.startNoteId);
+        const freshB = readBoardNote(editor, plan.endNoteId);
+
+        if (
+          commitFairyArrow(
+            editor,
+            boardKey,
+            freshA && freshB
+              ? { ...plan, ...pickArrowAnchors(freshA, freshB) }
+              : plan
+          )
+        ) {
+          drawn += 1;
+        }
+      }
+      const status = drawn > 0 ? `${drawn} arrows` : 'linked';
+
+      await fly(perch, status, 240, { arcLift: 22, wingSpeed: 1.6 });
+      finish(status);
+    } else {
+      const initial = planFairySummary(
+        readBoardNotes(editor, boardKey),
+        startPoint
+      );
+
+      for (const [i, id] of initial.noteIds.entries()) {
+        const note = readBoardNote(editor, id);
+
+        if (!note) continue;
+        await fly(
+          { x: note.place.x + note.width * 0.5, y: note.place.y - 4 },
+          `reading ${i + 1}/${initial.noteIds.length}`,
+          185,
+          { arcLift: 24, wingSpeed: 2.8 }
+        );
+        highlight(note.id);
+        await animate(90);
+        highlight(null);
+      }
+
+      const freshNotes = readBoardNotes(editor, boardKey);
+      const summary = planFairySummary(freshNotes, startPoint);
+
+      await fly(perch, 'drafting summary…', 260, {
+        arcLift: 24,
+        wingSpeed: 2.4,
+      });
+      patch(() => ({ streaming: true }));
+      resetSummaryBlockForDraft(editor, summaryBlockId);
+
+      for (const [i, token] of summary.tokens.entries()) {
+        if (isCancelled()) throw CANCELLED;
+        appendSummaryDraftToken(editor, token, {
+          blockId: summaryBlockId,
+          changeId: summary.changeId,
+          mergeHistory: i > 0,
+          noteCount: freshNotes.length,
+        });
+        setPose({
+          lookX: -0.6,
+          lookY: 1.8,
+          phase: 'flying',
+          status: 'drafting summary…',
+          wingSpeed: 2.2,
+          x: perch.x - (i % 2 === 0 ? 4 : -4),
+          y: perch.y + (i % 2 === 0 ? 2 : -2),
+        });
+        await animate(58);
+      }
+
+      patch(() => ({ streaming: false }));
+      finish('drafted', -0.4, 1.4);
+    }
+  } catch (error) {
+    if (error !== CANCELLED) throw error;
+  } finally {
+    highlight(null);
+    if (fairyId === 'milo') patch(() => ({ arrowPreview: null }));
+    if (fairyId === 'sera') patch(() => ({ streaming: false }));
+  }
+}

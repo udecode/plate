@@ -45,11 +45,6 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     files: [
       'previews/board-fairies/board-fairies-demo.tsx',
       'previews/board-fairies/board-fairies.tsx',
-      'previews/board-fairies/board-fairies-context.ts',
-      'previews/board-fairies/board-fairies-sprites.tsx',
-      'previews/board-fairies/board-fairies-flights.ts',
-      'previews/board-fairies/board-fairies-overlay.tsx',
-      'previews/board-fairies/board-fairies-controls.tsx',
       'previews/board-fairies/board-fairies-engine.ts',
     ],
     name: 'board-fairies-demo',
