@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-update-katex-0-19",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-update-katex-0-19.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Update KaTeX dependency and HTML export stylesheet to 0.19.1",
+  "targets": [
+    {
+      "name": "math",
+      "files": ["apps/www/src/registry/components/editor/math.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "math-static",
+      "files": ["apps/www/src/registry/components/editor/math-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "html-export",
+      "files": [
+        "apps/www/src/registry/blocks/html-export/components/editor/html-export-value.ts",
+        "apps/www/src/registry/blocks/html-export/page.tsx",
+        "apps/www/src/registry/components/editor/html-export.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-math-update-katex-dependency-html-export-0-19-1",
+      "kind": "fix",
+      "summary": "Update `katex` and the exported HTML stylesheet to `0.19.1` to fix GHSA-238p-pmpm-9mq7.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["math", "math-static", "html-export"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-update-katex-0-19",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

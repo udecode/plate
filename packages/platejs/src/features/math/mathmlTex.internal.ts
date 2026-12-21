@@ -1350,6 +1350,14 @@ const style = (element: MathmlElementLike, context: Context): Tex => {
     'mathsize',
     'scriptlevel',
   ]);
+  const children = childrenOf(element);
+  if (
+    children.length === 1 &&
+    children[0].localName === 'mstyle' &&
+    signature(children[0]) === signature(element)
+  ) {
+    return style(children[0], context);
+  }
   let inner = context;
   const switches: string[] = [];
   const switchTo = (key: string) => {
@@ -1387,7 +1395,7 @@ const style = (element: MathmlElementLike, context: Context): Tex => {
     switchTo(signatureOf('mstyle', new Map([['mathsize', mathsize]])));
   }
   if (attributes.has('mathbackground')) context.lost.add('color');
-  let body = row(childrenOf(element), inner);
+  let body = row(children, inner);
   if (switches.length > 0) body = group(join([...switches, body.tex]));
   const mathcolor = attributes.get('mathcolor');
   return mathcolor === undefined ? body : color(mathcolor, body, context);

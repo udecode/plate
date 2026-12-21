@@ -170,7 +170,7 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['katex@0.16.22'],
+    dependencies: ['katex@0.19.1'],
     files: [
       {
         path: 'components/editor/math-static.tsx',
@@ -1422,7 +1422,7 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['katex@0.16.22'],
+    dependencies: ['katex@0.19.1'],
     files: [
       {
         path: 'components/editor/math.tsx',

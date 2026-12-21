@@ -417,8 +417,8 @@ importers:
         specifier: 2.3.4
         version: 2.3.4(@types/react@19.2.7)(jotai@2.8.4(@types/react@19.2.7)(react@19.2.8))(react@19.2.8)
       katex:
-        specifier: 0.16.22
-        version: 0.16.22
+        specifier: 0.19.1
+        version: 0.19.1
       lodash:
         specifier: 4.17.21
         version: 4.17.21
@@ -561,9 +561,6 @@ importers:
       '@tailwindcss/cli':
         specifier: 4.1.8
         version: 4.1.8
-      '@types/katex':
-        specifier: 0.16.7
-        version: 0.16.7
       '@types/mdast':
         specifier: ^4.0.4
         version: 4.0.4
@@ -737,9 +734,6 @@ importers:
       '@testing-library/react':
         specifier: 16.3.0
         version: 16.3.0(@testing-library/dom@10.4.0)(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
-      '@types/katex':
-        specifier: 0.16.7
-        version: 0.16.7
       '@types/node':
         specifier: 24.12.0
         version: 24.12.0
@@ -762,8 +756,8 @@ importers:
         specifier: ^3.23.2
         version: 3.23.2
       katex:
-        specifier: 0.16.22
-        version: 0.16.22
+        specifier: 0.19.1
+        version: 0.19.1
       linkedom:
         specifier: 0.18.13
         version: 0.18.13
@@ -6873,6 +6867,10 @@ packages:
 
   katex@0.16.22:
     resolution: {integrity: sha512-XCHRdUw4lf3SKBaJe4EvgqIuWwkPSo9XoeO8GjQW94Bp7TWv9hNhzZjZ+OH9yf1UmLygb7DIT5GSFQiyt16zYg==}
+    hasBin: true
+
+  katex@0.19.1:
+    resolution: {integrity: sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA==}
     hasBin: true
 
   kind-of@6.0.3:
@@ -15716,6 +15714,10 @@ snapshots:
   katex@0.16.22:
     dependencies:
       commander: 8.3.0
+
+  katex@0.19.1:
+    dependencies:
+      commander: 15.0.0
 
   kind-of@6.0.3: {}
 
