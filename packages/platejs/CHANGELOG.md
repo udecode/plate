@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.115
+
+### Patch Changes
+
+- [`c16a8ed`](https://github.com/udecode/plate/commit/c16a8edd9b848584a20325bb0069c4b5adf00c18) by [@zbeyens](https://github.com/zbeyens) – Skip untracked non-editor siblings when resolving root block elements during in-place DOM updates so prepending external elements inside `Editable` does not shift block indices or drop inline annotations.
+
+- [`4e9f2d3`](https://github.com/udecode/plate/commit/4e9f2d3bcda0d476a59ebda9e04fefa8bb8f825a) by [@zbeyens](https://github.com/zbeyens) – Fix board live-region page height overflow, `isUrl`-approved browser `blob:` upload completion, and single-step URL autolinking when pasting onto an empty board
+
 ## 54.0.0-beta.114
 
 ### Patch Changes
