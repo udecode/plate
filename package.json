@@ -25,7 +25,6 @@
     "build:watch": "ROARR_LOG=true turbowatch ./tooling/config/turbowatch.config.ts | roarr",
     "check": "node tooling/scripts/check.mjs",
     "local-ci": "node tooling/scripts/local-ci.mjs",
-    "kb": "node tooling/scripts/knowledge/kb.mjs",
     "check:menu-ranking-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/menu-ranking-invariants.ts",
     "check:docx-import-report": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/docx-import-report.ts",
     "check:docx-round-trip": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/docx-round-trip.ts",
