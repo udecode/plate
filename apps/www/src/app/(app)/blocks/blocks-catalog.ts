@@ -346,11 +346,11 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Switch between passive Pen and executable violet Magic, then hit Run to turn a voice memo into a live Plate story, rewrite crossed-out words globally, recolor a live shell, and materialize playable audio cards.',
+        'Charcoal Pen stays as human notes while violet Magic ink compiles into real Plate tables, typed global rewrites, bullets, callouts, and block deletions in one undoable Play press.',
       docHref: '/docs/ink',
       slug: 'magic-ink-demo',
       tier: 'Demo',
-      title: 'Executable Magic Ink studio',
+      title: 'Executable Magic Ink',
       topic: 'ink',
     },
     {

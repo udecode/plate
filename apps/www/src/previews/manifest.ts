@@ -78,13 +78,13 @@ export const APP_PREVIEW_MANIFEST: Readonly<
   'magic-ink-demo': {
     containerClassName: 'h-dvh',
     description:
-      'Switch between a passive charcoal Pen and executable violet Magic, then hit Run: turn a voice memo into an editable Plate story, cross out a word to rewrite every occurrence, recolor a live Pocket Pet shell, and turn sketched pills into playable audio cards.',
+      'Keep passive charcoal Pen notes on the page while violet Magic ink compiles into real Plate blocks on Play: sketch a grid to turn pricing prose into an editable table, cross out a word and type its replacement right on the paper for a global rewrite, circle a paragraph into bullets or a callout, or scribble to delete with single-step undo.',
     files: [
       'previews/magic-ink/magic-ink-demo.tsx',
       'previews/magic-ink/magic-ink-model.ts',
     ],
     name: 'magic-ink-demo',
-    title: 'Executable Magic Ink studio',
+    title: 'Executable Magic Ink',
   },
   'pengpt-demo': {
     containerClassName: 'h-dvh',

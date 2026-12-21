@@ -3,7 +3,7 @@ import {
   definePlugin,
   type Editor,
   ElementApi,
-  property,
+  NodeApi,
   TextApi,
   type Value,
 } from 'platejs';
@@ -13,100 +13,91 @@ import {
   type InkBrush,
   type InkCopy,
   type InkMark,
+  type InkSample,
 } from 'platejs/ink';
-import { InkPlugin } from 'platejs/ink/react';
-
-export const MAGIC_PET_ID = 'magic-pet';
-export const MAGIC_VOICE_ID = 'magic-voice';
-export const MAGIC_STORY_SLOT_ID = 'magic-story-slot';
-export const MAGIC_AUDIO_RACK_ID = 'magic-audio-rack';
-export const SHELL_COLORS = ['amber', 'mint', 'purple', 'sky'] as const;
-export type PetShellColor = (typeof SHELL_COLORS)[number];
-export type AudioRackState = 'materialized' | 'sketched';
 
 export const MAGIC_INK_COLOR = '#7c3aed';
 export const HANDWRITING_FONT = "'Bradley Hand', 'Caveat', cursive";
 export const PASSIVE_INK_BRUSH: InkBrush = {
   color: '#27272a',
   opacity: 1,
-  size: 2.6,
+  size: 2.5,
 };
 export const MAGIC_INK_BRUSH: InkBrush = {
   color: MAGIC_INK_COLOR,
   opacity: 1,
-  size: 3.2,
+  size: 3,
 };
 
-const voiceWave = (seed: number, len: number) =>
-  Array.from({ length: len }, (_, i) => {
-    const t = i / Math.max(1, len - 1);
-    const phrase = 0.45 + 0.55 * Math.abs(Math.sin(t * Math.PI * 3.2 + seed));
-    const detail = 0.3 + 0.7 * Math.abs(Math.sin(seed * 2.1 + i * 1.73));
-    return Math.round(16 + 84 * phrase * detail);
-  });
-
-export const VOICE_MEMO = {
-  bars: voiceWave(0.6, 54),
-  color: '#7c3aed',
-  durationSec: 21,
-  freqHz: 246.94,
-  id: 'voice-memo',
-  title: 'Voice memo',
-  transcript:
-    'Short story draft: Marcus finds a silver compass in the rain at the harbor lighthouse.',
-};
-
-export const AUDIO_TRACKS = (
-  [
-    ['track-rain', 'Rain ambience', 18, 220, '#0d9488', 1.2],
-    ['track-synth', 'Harbor synth', 24, 277.18, '#7c3aed', 2.4],
-    ['track-piano', 'Soft piano', 31, 329.63, '#e11d48', 3.6],
-  ] as const
-).map(([id, title, durationSec, freqHz, color, seed]) => ({
-  bars: voiceWave(seed, 24),
-  color,
-  durationSec,
-  freqHz,
-  id,
-  title,
-}));
-
-export type AudioTrackSpec = Readonly<{
-  bars: readonly number[];
-  color: string;
-  durationSec: number;
-  freqHz: number;
-  id: string;
-  title: string;
-}>;
+export type StructureTarget = 'bullets' | 'callout';
 
 export type MagicAction = Readonly<{
-  label: string;
+  blockId: string;
   markIds: readonly string[];
 }> &
   (
-    | { readonly kind: 'materialize-audio' | 'materialize-story' }
-    | { readonly kind: 'recolor-shell'; readonly targetColor: PetShellColor }
     | {
         readonly count: number;
+        readonly end: number;
         readonly fromWord: string;
         readonly key: string;
         readonly kind: 'rewrite-word';
+        readonly start: number;
         readonly toWord: string;
       }
+    | { readonly kind: 'to-table'; readonly rowCount: number }
+    | { readonly kind: 'delete-block' }
+    | { readonly kind: 'structure-block'; readonly target: StructureTarget }
   );
 
-const DEFAULT_REWRITES: Record<string, string> = {
-  compass: 'lantern',
-  harbor: 'canyon',
-  lighthouse: 'observatory',
-  marcus: 'Fred',
-  rain: 'snow',
-  silver: 'golden',
-};
+export const createInitialMagicInkValue = (): Value => [
+  {
+    children: [{ text: 'Acme v2 Launch Spec' }],
+    id: 'spec-title',
+    level: 2,
+    type: 'heading',
+  },
+  {
+    children: [
+      {
+        text: 'Acme ships May 12 with real-time sync, offline drafts, and native ink annotations.',
+      },
+    ],
+    id: 'spec-intro',
+    type: 'paragraph',
+  },
+  {
+    children: [
+      {
+        text: 'Pricing: Starter $0 (solo), Pro $29 (editors), Team $79 (teams).',
+      },
+    ],
+    id: 'spec-pricing',
+    type: 'paragraph',
+  },
+  {
+    children: [
+      {
+        text: 'Draft note: double check legacy v1 waitlist banner before publishing.',
+      },
+    ],
+    id: 'spec-filler',
+    type: 'paragraph',
+  },
+  {
+    children: [
+      {
+        text: 'Rollout: ship Acme changelog Tuesday, notify workspace owners Wednesday, open signups Thursday.',
+      },
+    ],
+    id: 'spec-rollout',
+    type: 'paragraph',
+  },
+];
 
 const escapeRegExp = (s: string) =>
   s.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 export const BaseMagicHighlightPlugin = definePlugin('magicHighlight', {
   decorate: {
@@ -160,110 +151,159 @@ export const BaseMagicHighlightPlugin = definePlugin('magicHighlight', {
   initialState: (): {
     appliedWords: readonly string[];
     pendingWords: readonly string[];
-  } => ({ appliedWords: [], pendingWords: [] }),
+  } => ({
+    appliedWords: [],
+    pendingWords: [],
+  }),
 });
 
-export const BaseMagicBlockPlugin = definePlugin('magicBlock', {
-  schema: {
-    element: {
-      properties: {
-        fedCount: property.number(),
-        kind: property.enum(
-          ['pet', 'voice', 'story-slot', 'audio-rack'] as const,
-          { required: true }
-        ),
-        label: property.string(),
-        mood: property.enum(['happy', 'idle'] as const),
-        shellColor: property.enum(SHELL_COLORS),
-        state: property.enum(['materialized', 'sketched'] as const),
-      },
-      void: 'block',
-    },
-  },
-});
+type StrokeMetrics = Readonly<{
+  h: number;
+  isHorizontal: boolean;
+  isLoop: boolean;
+  isScribble: boolean;
+  isVertical: boolean;
+  maxX: number;
+  maxY: number;
+  minX: number;
+  minY: number;
+  w: number;
+}>;
 
-const STORY_PARAS = [
-  'Rain hammered the harbor windows while Marcus turned the silver compass over in his palm. Its needle refused to point north.',
-  'Outside, the pier lanterns flickered through the fog. Marcus slipped the silver dial into his coat and stepped down the wet stairs toward the lighthouse.',
-  'At the top landing, Marcus opened the silver latch and heard a low hum answer from the dark water below.',
-] as const;
+const analyzeStroke = (samples: readonly InkSample[]): StrokeMetrics => {
+  if (samples.length === 0) {
+    return {
+      h: 0,
+      isHorizontal: false,
+      isLoop: false,
+      isScribble: false,
+      isVertical: false,
+      maxX: 0,
+      maxY: 0,
+      minX: 0,
+      minY: 0,
+      w: 0,
+    };
+  }
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let pathLen = 0;
+  let area2 = 0;
+  let dirX = 0;
+  let runX = 0;
+  let xReversals = 0;
+  let dirY = 0;
+  let runY = 0;
+  let yReversals = 0;
 
-export const createMaterializedStoryBlocks = (): Value => [
-  {
-    children: [{ text: 'The Silver Compass' }],
-    id: 'story-title',
-    level: 3,
-    type: 'heading',
-  },
-  ...STORY_PARAS.map((text, i) => ({
-    children: [{ text }],
-    id: `story-p${i + 1}`,
-    type: 'paragraph',
-  })),
-];
+  for (let i = 0; i < samples.length; i += 1) {
+    const [x, y] = samples[i];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (i === 0) continue;
+    const [px, py] = samples[i - 1];
+    const dx = x - px;
+    const dy = y - py;
+    pathLen += Math.hypot(dx, dy);
+    area2 += px * y - x * py;
+    if (dx !== 0) {
+      const s = dx > 0 ? 1 : -1;
+      if (dirX === 0) {
+        runX += dx;
+        if (Math.abs(runX) >= 14) {
+          dirX = runX > 0 ? 1 : -1;
+          runX = 0;
+        }
+      } else if (s === dirX) {
+        runX = 0;
+      } else {
+        runX += dx;
+        if (Math.abs(runX) >= 14) {
+          xReversals += 1;
+          dirX = s;
+          runX = 0;
+        }
+      }
+    }
+    if (dy !== 0) {
+      const sy = dy > 0 ? 1 : -1;
+      if (dirY === 0) {
+        runY += dy;
+        if (Math.abs(runY) >= 10) {
+          dirY = runY > 0 ? 1 : -1;
+          runY = 0;
+        }
+      } else if (sy === dirY) {
+        runY = 0;
+      } else {
+        runY += dy;
+        if (Math.abs(runY) >= 10) {
+          yReversals += 1;
+          dirY = sy;
+          runY = 0;
+        }
+      }
+    }
+  }
 
-export const createInitialMagicInkValue = (): Value => [
-  {
-    children: [{ text: '' }],
-    id: MAGIC_VOICE_ID,
-    kind: 'voice',
-    type: 'magicBlock',
-  },
-  {
-    children: [{ text: '' }],
-    id: MAGIC_STORY_SLOT_ID,
-    kind: 'story-slot',
-    label: 'short story draft',
-    type: 'magicBlock',
-  },
-  {
-    children: [{ text: '' }],
-    id: MAGIC_AUDIO_RACK_ID,
-    kind: 'audio-rack',
-    state: 'sketched',
-    type: 'magicBlock',
-  },
-  {
-    children: [{ text: '' }],
-    fedCount: 1,
-    id: MAGIC_PET_ID,
-    kind: 'pet',
-    mood: 'idle',
-    shellColor: 'mint',
-    type: 'magicBlock',
-  },
-];
+  const [fx, fy] = samples[0];
+  const [lx, ly] = samples.at(-1) ?? samples[0];
+  area2 += lx * fy - fx * ly;
+  const w = maxX - minX;
+  const h = maxY - minY;
+  const endDist = Math.hypot(lx - fx, ly - fy);
+  const loopFill = (Math.abs(area2) * 0.5) / Math.max(1, w * h);
 
-const readProp = <T>(editor: Editor, id: string, prop: string): T | null => {
-  const n = editor.read.nodes.byId(id)?.node;
-  return n && ElementApi.isElement(n) && prop in n
-    ? ((n as Record<string, unknown>)[prop] as T)
-    : null;
+  const isLoop =
+    w >= 40 &&
+    h >= 22 &&
+    xReversals <= 2 &&
+    yReversals >= 1 &&
+    yReversals <= 2 &&
+    endDist <= Math.max(w, h) * 0.55 &&
+    pathLen >= (w + h) * 1.6 &&
+    loopFill >= 0.42;
+  const isScribble = !isLoop && xReversals >= 2 && w >= 42;
+  const isHorizontal = !isLoop && !isScribble && w >= 16 && w >= h * 1.55;
+  const isVertical = !isLoop && !isScribble && h >= 18 && h >= w * 1.3;
+
+  return {
+    h,
+    isHorizontal,
+    isLoop,
+    isScribble,
+    isVertical,
+    maxX,
+    maxY,
+    minX,
+    minY,
+    w,
+  };
 };
 
-export const readPetShellColor = (editor: Editor) =>
-  readProp<PetShellColor>(editor, MAGIC_PET_ID, 'shellColor');
-export const readAudioRackState = (editor: Editor) =>
-  readProp<AudioRackState>(editor, MAGIC_AUDIO_RACK_ID, 'state');
-export const hasStorySlot = (editor: Editor) =>
-  Boolean(editor.read.nodes.byId(MAGIC_STORY_SLOT_ID));
+const boxesNear = (a: StrokeMetrics, b: StrokeMetrics, pad: number) =>
+  a.minX - pad <= b.maxX &&
+  b.minX - pad <= a.maxX &&
+  a.minY - pad <= b.maxY &&
+  b.minY - pad <= a.maxY;
 
-const wordAt = (text: string, start: number, end: number) => {
+const wordSpanAt = (text: string, start: number, end: number) => {
   const a = Math.max(0, Math.min(text.length, start));
   const b = Math.max(a, Math.min(text.length, end));
-  let best = '';
+  let best: { end: number; start: number; word: string } | null = null;
   let rank = -1e9;
   for (const m of text.matchAll(/\p{L}[\p{L}\p{N}'-]*/gu)) {
     const s = m.index ?? 0;
     const e = s + m[0].length;
     const ov = Math.min(e, Math.max(b, a + 1)) - Math.max(s, a);
-    const r =
-      ov > 0
-        ? 1000 + ov + (DEFAULT_REWRITES[m[0].toLowerCase()] ? 4 : 0)
-        : -Math.abs((s + e) / 2 - (a + b) / 2);
+    const r = ov > 0 ? 1000 + ov : -Math.abs((s + e) / 2 - (a + b) / 2);
     if (r > rank) {
       rank = r;
-      best = m[0];
+      best = { end: e, start: s, word: m[0] };
     }
   }
   return best;
@@ -278,26 +318,120 @@ const crossedWord = (
     if (!copy?.text.trim()) continue;
     const run = blk.runs[0];
     if (run) {
-      return wordAt(copy.text, run.start, (blk.runs.at(-1) ?? run).end);
+      const span = wordSpanAt(
+        copy.text,
+        run.start,
+        (blk.runs.at(-1) ?? run).end
+      );
+      if (span) return { ...span, blockId: copy.block };
     }
-    if (copy.lines[0] && copy.width > 0 && mark.samples.length > 0) {
+    if (copy.width > 0 && mark.samples.length > 0) {
       const mx =
         mark.samples.reduce((s, [x]) => s + x, 0) / mark.samples.length -
         blk.left;
       const i = Math.round(
         Math.max(0, Math.min(1, mx / copy.width)) * copy.text.length
       );
-      return wordAt(copy.text, i, i + 1);
+      const span = wordSpanAt(copy.text, i, i + 1);
+      if (span) return { ...span, blockId: copy.block };
     }
   }
-  return '';
+  return null;
+};
+
+const primaryBlockOf = (
+  mark: InkMark,
+  readCopy: (id: string) => InkCopy | undefined
+) => {
+  for (const blk of mark.blocks) {
+    const id = readCopy(blk.copy)?.block;
+    if (id) return id;
+  }
+  return null;
+};
+
+const splitClauses = (raw: string) => {
+  const cleaned = raw.trim().replace(/\.$/u, '');
+  const colonIdx = cleaned.indexOf(':');
+  const hasPrefix =
+    colonIdx > 0 && colonIdx <= 24 && !cleaned.slice(0, colonIdx).includes(',');
+  const prefix = hasPrefix ? cleaned.slice(0, colonIdx).trim() : '';
+  const body = (hasPrefix ? cleaned.slice(colonIdx + 1) : cleaned).trim();
+  const items = body
+    .split(/\s*(?:;|,\s+and\s+|,)\s*/u)
+    .map((s) => s.trim().replace(/^and\s+/iu, ''))
+    .filter(Boolean);
+  return { items, prefix };
+};
+
+export const parseParagraphToTable = (text: string) => {
+  const { items, prefix } = splitClauses(text);
+  const priceRe =
+    /^(.+?)\s+([$€£]\d[\d.,/a-zA-Z]*)\s*(?:\(([^)]+)\)|[-–—]\s*(.+)|\s+(.+))?$/u;
+  const priced = items
+    .map((item) => item.match(priceRe))
+    .filter((m): m is RegExpMatchArray => Boolean(m));
+  if (items.length >= 2 && priced.length === items.length) {
+    const hasNotes = priced.some((m) => Boolean(m[3] ?? m[4] ?? m[5]));
+    return {
+      headers: hasNotes ? ['Plan', 'Price', 'For'] : ['Plan', 'Price'],
+      rows: priced.map((m) => {
+        const note = (m[3] ?? m[4] ?? m[5] ?? '').trim();
+        return hasNotes
+          ? [m[1].trim(), m[2].trim(), capitalize(note)]
+          : [m[1].trim(), m[2].trim()];
+      }),
+    };
+  }
+  const pairRe = /^([^:–—-]+?)\s*(?::|[-–—])\s*(.+)$/u;
+  const paired = items
+    .map((item) => item.match(pairRe))
+    .filter((m): m is RegExpMatchArray => Boolean(m));
+  if (items.length >= 2 && paired.length === items.length) {
+    return {
+      headers: [prefix || 'Item', 'Detail'],
+      rows: paired.map((m) => [m[1].trim(), capitalize(m[2].trim())]),
+    };
+  }
+  return {
+    headers: [prefix || 'Item', 'Notes'],
+    rows: (items.length > 0 ? items : [text.trim()]).map((item, i) => [
+      `${i + 1}`,
+      capitalize(item),
+    ]),
+  };
+};
+
+const makeTableNode = (
+  id: string,
+  headers: readonly string[],
+  rows: ReadonlyArray<readonly string[]>
+) => {
+  const mkRow = (cells: readonly string[], header: boolean) => ({
+    children: cells.map((text) => ({
+      children: [
+        {
+          children: [header ? { bold: true, text } : { text }],
+          type: 'paragraph',
+        },
+      ],
+      header,
+      type: 'tableCell',
+    })),
+    type: 'tableRow',
+  });
+  return {
+    children: [mkRow(headers, true), ...rows.map((r) => mkRow(r, false))],
+    id,
+    type: 'table',
+  };
 };
 
 export const classifyMagicMarks = (
   editor: Editor,
   overrides: {
     replacements?: Readonly<Record<string, string>>;
-    shellColor?: PetShellColor;
+    structures?: Readonly<Record<string, StructureTarget>>;
   } = {}
 ): MagicAction[] => {
   const ink = editor.plugin(BaseInkPlugin).read;
@@ -306,109 +440,170 @@ export const classifyMagicMarks = (
     .filter((m) => m.brush.color.toLowerCase() === MAGIC_INK_COLOR);
   if (marks.length === 0) return [];
 
-  const slotOpen = hasStorySlot(editor);
-  const rackSketched = readAudioRackState(editor) === 'sketched';
-  const buckets = new Map<'audio' | 'pet' | 'story', string[]>();
-  const addBucket = (k: 'audio' | 'pet' | 'story', id: string) => {
-    const arr = buckets.get(k);
-    if (arr) arr.push(id);
-    else buckets.set(k, [id]);
+  const metrics = new Map(marks.map((m) => [m.id, analyzeStroke(m.samples)]));
+  const used = new Set<string>();
+  const actions: MagicAction[] = [];
+
+  const textBlock = (id: string) => {
+    const node = editor.read.nodes.byId(id)?.node;
+    if (!node || !ElementApi.isElement(node)) return null;
+    if (node.type !== 'paragraph' && node.type !== 'heading') return null;
+    return { node, text: NodeApi.string(node) };
   };
-  const rewrites = new Map<string, { fromWord: string; markIds: string[] }>();
+
+  const straight = marks.filter((m) => {
+    const s = metrics.get(m.id);
+    return Boolean(s && (s.isHorizontal || s.isVertical));
+  });
+  const visited = new Set<string>();
+  const tableBlocks = new Set<string>();
+  for (const seed of straight) {
+    if (visited.has(seed.id)) continue;
+    const cluster: InkMark[] = [];
+    const queue = [seed];
+    visited.add(seed.id);
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      if (!cur) break;
+      cluster.push(cur);
+      const cm = metrics.get(cur.id);
+      if (!cm) continue;
+      for (const other of straight) {
+        const om = metrics.get(other.id);
+        if (!visited.has(other.id) && om && boxesNear(cm, om, 36)) {
+          visited.add(other.id);
+          queue.push(other);
+        }
+      }
+    }
+    const hasH = cluster.some((m) => metrics.get(m.id)?.isHorizontal);
+    const hasV = cluster.some((m) => metrics.get(m.id)?.isVertical);
+    if (!hasH || !hasV) continue;
+
+    const blockId = cluster
+      .map((m) => primaryBlockOf(m, ink.copy))
+      .find((id): id is string => Boolean(id && textBlock(id)));
+    const targetBlk = blockId ? textBlock(blockId) : null;
+    if (!blockId || !targetBlk || tableBlocks.has(blockId)) continue;
+
+    tableBlocks.add(blockId);
+    for (const m of cluster) used.add(m.id);
+    actions.push({
+      blockId,
+      kind: 'to-table',
+      markIds: cluster.map((m) => m.id),
+      rowCount: parseParagraphToTable(targetBlk.text).rows.length,
+    });
+  }
+
+  const rewrites = new Map<
+    string,
+    {
+      blockId: string;
+      end: number;
+      fromWord: string;
+      markIds: string[];
+      start: number;
+    }
+  >();
+  const structuredBlocks = new Set<string>();
+  const deletedBlocks = new Set<string>();
 
   for (const mark of marks) {
-    const blks = mark.blocks
-      .map((b) => ink.copy(b.copy)?.block)
-      .filter((id): id is string => Boolean(id));
+    if (used.has(mark.id)) continue;
+    const s = metrics.get(mark.id);
+    const blockId = primaryBlockOf(mark, ink.copy);
+    if (!s || !blockId) continue;
+
     if (
-      slotOpen &&
-      (blks.includes(MAGIC_STORY_SLOT_ID) || blks.includes(MAGIC_VOICE_ID))
+      s.isLoop &&
+      !tableBlocks.has(blockId) &&
+      !structuredBlocks.has(blockId)
     ) {
-      addBucket('story', mark.id);
-    } else if (blks.includes(MAGIC_PET_ID)) {
-      addBucket('pet', mark.id);
-    } else if (rackSketched && blks.includes(MAGIC_AUDIO_RACK_ID)) {
-      addBucket('audio', mark.id);
-    } else if (blks.some((id) => !id.startsWith('magic-'))) {
-      const w = crossedWord(mark, ink.copy);
-      if (!w) continue;
-      const key = w.toLowerCase();
+      const blk = textBlock(blockId);
+      if (!blk) continue;
+      structuredBlocks.add(blockId);
+      const target =
+        overrides.structures?.[blockId] ??
+        (splitClauses(blk.text).items.length >= 2 ? 'bullets' : 'callout');
+      actions.push({
+        blockId,
+        kind: 'structure-block',
+        markIds: [mark.id],
+        target,
+      });
+      continue;
+    }
+
+    if (
+      s.isScribble &&
+      !tableBlocks.has(blockId) &&
+      !structuredBlocks.has(blockId) &&
+      !deletedBlocks.has(blockId)
+    ) {
+      if (!textBlock(blockId)) continue;
+      deletedBlocks.add(blockId);
+      actions.push({ blockId, kind: 'delete-block', markIds: [mark.id] });
+      continue;
+    }
+
+    if (s.isHorizontal && s.w <= 150) {
+      const hit = crossedWord(mark, ink.copy);
+      if (!hit) continue;
+      const key = hit.word.toLowerCase();
       const prev = rewrites.get(key);
       if (prev) prev.markIds.push(mark.id);
-      else rewrites.set(key, { fromWord: w, markIds: [mark.id] });
+      else {
+        rewrites.set(key, {
+          blockId: hit.blockId,
+          end: hit.end,
+          fromWord: hit.word,
+          markIds: [mark.id],
+          start: hit.start,
+        });
+      }
     }
   }
 
-  const actions: MagicAction[] = [];
-  const storyIds = buckets.get('story');
-  if (storyIds) {
-    actions.push({
-      kind: 'materialize-story',
-      label: 'Voice memo → short story draft',
-      markIds: storyIds,
-    });
-  }
-  const petIds = buckets.get('pet');
-  if (petIds) {
-    const targetColor =
-      overrides.shellColor ??
-      (readPetShellColor(editor) === 'purple' ? 'amber' : 'purple');
-    actions.push({
-      kind: 'recolor-shell',
-      label: `Make shell ${targetColor}`,
-      markIds: petIds,
-      targetColor,
-    });
-  }
   const children = editor.read.children();
-  for (const [key, { fromWord, markIds }] of rewrites) {
-    const preset = DEFAULT_REWRITES[key];
-    const toWord =
-      overrides.replacements?.[key] ??
-      (preset ? applyPreserveCase(fromWord, preset) : '');
-    const count = findTextMatches(children, fromWord, {
+  for (const [key, rw] of rewrites) {
+    const count = findTextMatches(children, rw.fromWord, {
       wholeWord: true,
     }).length;
-    if (count > 0) {
-      actions.push({
-        count,
-        fromWord,
-        key,
-        kind: 'rewrite-word',
-        label: toWord ? `${fromWord} → ${toWord}` : `Rewrite ${fromWord}`,
-        markIds,
-        toWord,
-      });
-    }
-  }
-  const audioIds = buckets.get('audio');
-  if (audioIds) {
+    if (count === 0) continue;
     actions.push({
-      kind: 'materialize-audio',
-      label: 'Background music → 3 audio cards',
-      markIds: audioIds,
+      blockId: rw.blockId,
+      count,
+      end: rw.end,
+      fromWord: rw.fromWord,
+      key,
+      kind: 'rewrite-word',
+      markIds: rw.markIds,
+      start: rw.start,
+      toWord: overrides.replacements?.[key] ?? '',
     });
   }
+
   return actions;
 };
+
+export const isActionRunnable = (action: MagicAction) =>
+  action.kind !== 'rewrite-word' || action.toWord.trim().length > 0;
 
 export const executeMagicActions = (
   editor: Editor,
   actions: readonly MagicAction[]
 ) => {
-  const runnable = actions.filter(
-    (a) => a.kind !== 'rewrite-word' || a.toWord.trim().length > 0
-  );
+  const runnable = actions.filter(isActionRunnable);
   if (runnable.length === 0) {
     return {
       appliedCount: 0,
-      highlightedBlockIds: [] as string[],
       rewrittenWords: [] as string[],
-      summary: 'Draw with violet Magic ink, then click Run.',
+      summary: 'Draw violet Magic ink, then Play.',
     };
   }
+
   const allMarkIds = [...new Set(runnable.flatMap((a) => a.markIds))];
-  const highlighted: string[] = [];
   const rewrittenWords: string[] = [];
   const summary: string[] = [];
 
@@ -423,156 +618,93 @@ export const executeMagicActions = (
         ...(round ? { roundId: round.id } : {}),
       });
     }
-    const patch = (id: string, props: Record<string, unknown>, msg: string) => {
-      const entry = tx.nodes.byId(id);
-      if (!entry) return;
-      tx.nodes.set(props, { at: entry.path });
-      highlighted.push(id);
-      summary.push(msg);
-    };
+
+    // Structural transforms run first so word rewrites also update new table/list/callout text.
     for (const action of runnable) {
-      if (action.kind === 'materialize-story') {
-        const slot = tx.nodes.byId(MAGIC_STORY_SLOT_ID);
-        if (!slot) continue;
-        tx.nodes.remove({ at: slot.path });
-        for (const [i, blk] of createMaterializedStoryBlocks().entries()) {
-          tx.nodes.insert(blk, { at: [slot.path[0] + i] });
-          if (typeof blk.id === 'string') highlighted.push(blk.id);
-        }
-        summary.push('Materialized short story draft');
-      } else if (action.kind === 'recolor-shell') {
-        patch(
-          MAGIC_PET_ID,
-          { mood: 'happy', shellColor: action.targetColor },
-          `Recolored shell ${action.targetColor}`
+      if (action.kind === 'to-table') {
+        const entry = tx.nodes.byId(action.blockId);
+        if (!entry) continue;
+        const { headers, rows } = parseParagraphToTable(
+          NodeApi.string(entry.node)
         );
-      } else if (action.kind === 'materialize-audio') {
-        patch(
-          MAGIC_AUDIO_RACK_ID,
-          { state: 'materialized' },
-          'Generated 3 audio cards'
+        tx.nodes.remove({ at: entry.path });
+        tx.nodes.insert(
+          makeTableNode(`${action.blockId}-table`, headers, rows),
+          { at: entry.path }
         );
-      } else if (action.kind === 'rewrite-word') {
-        const rep = action.toWord.trim();
-        const hits = findTextMatches(tx.children(), action.fromWord, {
-          wholeWord: true,
-        });
-        for (const m of [...hits].reverse()) {
-          tx.text.delete({ at: { anchor: m.anchor, focus: m.focus } });
-          tx.text.insert(applyPreserveCase(m.text, rep), { at: m.anchor });
-          const blk = tx.children()[m.anchor.path[0]];
-          if (ElementApi.isElement(blk) && typeof blk.id === 'string') {
-            highlighted.push(blk.id);
-          }
-        }
-        if (hits.length > 0) {
-          rewrittenWords.push(rep);
-          summary.push(
-            `Rewrote “${action.fromWord}” → “${rep}” (${hits.length}×)`
+        summary.push('Table');
+      } else if (action.kind === 'structure-block') {
+        const entry = tx.nodes.byId(action.blockId);
+        if (!entry) continue;
+        const text = NodeApi.string(entry.node);
+        const at = entry.path;
+        tx.nodes.remove({ at });
+        if (action.target === 'callout') {
+          tx.nodes.insert(
+            {
+              children: [{ children: [{ text }], type: 'paragraph' }],
+              icon: '💡',
+              id: `${action.blockId}-callout`,
+              type: 'callout',
+              variant: 'info',
+            },
+            { at }
           );
+          summary.push('Callout');
+        } else {
+          const { items, prefix } = splitClauses(text);
+          const listBlocks = [
+            ...(prefix
+              ? [
+                  {
+                    children: [{ bold: true, text: prefix }],
+                    id: `${action.blockId}-label`,
+                    type: 'paragraph',
+                  },
+                ]
+              : []),
+            ...(items.length > 0 ? items : [text]).map((item, i) => ({
+              children: [{ text: capitalize(item) }],
+              id: `${action.blockId}-li-${i + 1}`,
+              indent: 1,
+              listType: 'bulleted',
+              type: 'paragraph',
+            })),
+          ];
+          for (const [i, blk] of listBlocks.entries()) {
+            tx.nodes.insert(blk, { at: [at[0] + i] });
+          }
+          summary.push(`${items.length || 1} bullets`);
         }
+      } else if (action.kind === 'delete-block') {
+        if (tx.children().length <= 1) continue;
+        const entry = tx.nodes.byId(action.blockId);
+        if (!entry) continue;
+        tx.nodes.remove({ at: entry.path });
+        summary.push('1 cut');
+      }
+    }
+
+    for (const action of runnable) {
+      if (action.kind !== 'rewrite-word') continue;
+      const rep = action.toWord.trim();
+      const hits = findTextMatches(tx.children(), action.fromWord, {
+        wholeWord: true,
+      });
+      for (const m of [...hits].reverse()) {
+        tx.text.delete({ at: { anchor: m.anchor, focus: m.focus } });
+        tx.text.insert(applyPreserveCase(m.text, rep), { at: m.anchor });
+      }
+      if (hits.length > 0) {
+        rewrittenWords.push(rep);
+        summary.push(`${hits.length}× ${rep}`);
       }
     }
   });
 
   return {
     appliedCount: summary.length,
-    highlightedBlockIds: [...new Set(highlighted)],
     rewrittenWords: [...new Set(rewrittenWords)],
     summary: summary.join(' · ') || 'Applied magic ink.',
   };
-};
-
-export const feedMagicPet = (editor: Editor) => {
-  const pet = editor.read.nodes.byId(MAGIC_PET_ID);
-  if (!pet) return;
-  const fedCount =
-    (readProp<number>(editor, MAGIC_PET_ID, 'fedCount') ?? 0) + 1;
-  editor.update((tx) => {
-    tx.history.newBatch();
-    tx.nodes.set({ fedCount, mood: 'happy' }, { at: pet.path });
-  });
-};
-
-const ARROW_STROKES = [
-  [
-    [0.33, -0.04, 0.58],
-    [0.345, 0.06, 0.65],
-    [0.358, 0.16, 0.67],
-    [0.365, 0.25, 0.58],
-  ],
-  [
-    [0.33, 0.18, 0.52],
-    [0.365, 0.26, 0.65],
-    [0.4, 0.18, 0.5],
-  ],
-] as const;
-
-export const sketchMagicCrossOut = (
-  editor: Editor,
-  word = 'Marcus'
-): boolean => {
-  const ink = editor.plugin(InkPlugin);
-  const id = ink.api.addAnchoredMark({
-    brush: MAGIC_INK_BRUSH,
-    samples: [
-      [0.02, 0.56, 0.62],
-      [0.34, 0.48, 0.68],
-      [0.68, 0.54, 0.66],
-      [0.98, 0.46, 0.54],
-    ],
-    target: { blockId: 'story-p1', kind: 'text', text: word },
-  });
-  return Boolean(id);
-};
-
-export const sketchMagicAudioInk = (editor: Editor): boolean => {
-  const ink = editor.plugin(InkPlugin);
-  const id = ink.api.addAnchoredMark({
-    brush: MAGIC_INK_BRUSH,
-    samples: [
-      [0.12, 0.72, 0.58],
-      [0.34, 0.64, 0.66],
-      [0.62, 0.74, 0.65],
-      [0.88, 0.65, 0.56],
-    ],
-    target: { blockId: MAGIC_AUDIO_RACK_ID, kind: 'block' },
-  });
-  return Boolean(id);
-};
-
-export const sketchMagicPetInk = (editor: Editor): boolean => {
-  const ink = editor.plugin(InkPlugin);
-  const id = ink.api.addAnchoredMark({
-    brush: MAGIC_INK_BRUSH,
-    samples: [
-      [0.22, 0.36, 0.56],
-      [0.42, 0.64, 0.66],
-      [0.58, 0.34, 0.65],
-      [0.74, 0.62, 0.55],
-    ],
-    target: { blockId: MAGIC_PET_ID, kind: 'block' },
-  });
-  return Boolean(id);
-};
-
-export const seedOpeningMagicArrow = (editor: Editor): boolean => {
-  const ink = editor.plugin(InkPlugin);
-  if (ink.read.marks().length > 0) return true;
-  const slot = ink.api.measureAnchor({
-    blockId: MAGIC_STORY_SLOT_ID,
-    kind: 'block',
-  });
-  if (!slot || slot.box.width < 120 || slot.box.height < 40) return false;
-  const now = Date.now();
-  for (const [i, samples] of ARROW_STROKES.entries()) {
-    ink.api.addAnchoredMark({
-      at: now + i * 20,
-      brush: MAGIC_INK_BRUSH,
-      history: 'skip',
-      samples,
-      target: { blockId: MAGIC_STORY_SLOT_ID, kind: 'block' },
-    });
-  }
-  return ink.read.marks().length > 0;
 };
