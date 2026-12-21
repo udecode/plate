@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-questionnaire-ghost-hover-contrast",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-questionnaire-ghost-hover-contrast.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Improve dark-mode hover contrast for questionnaire ghost buttons",
+  "targets": [
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-agent-starter-improve-dark-mode-hover-9feb8e5b",
+      "kind": "fix",
+      "summary": "Improve dark-mode hover contrast for questionnaire ghost buttons",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-starter"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-questionnaire-ghost-hover-contrast",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

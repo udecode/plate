@@ -19,6 +19,8 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const GHOST_ACTION_CLASS =
+  'cursor-pointer border border-transparent hover:border-border hover:bg-accent hover:text-accent-foreground dark:hover:border-input dark:hover:bg-accent dark:hover:text-accent-foreground';
 
 type QuestionnaireCardProps = {
   className?: string;
@@ -358,6 +360,7 @@ function PendingQuestionnaireForm({
       <div className="flex items-center gap-2 sm:min-h-8">
         {!isFirst ? (
           <Button
+            className={GHOST_ACTION_CLASS}
             disabled={disabled}
             size="sm"
             type="button"
@@ -373,6 +376,7 @@ function PendingQuestionnaireForm({
         ) : null}
         {onDismiss ? (
           <Button
+            className={GHOST_ACTION_CLASS}
             disabled={disabled}
             size="sm"
             type="button"
