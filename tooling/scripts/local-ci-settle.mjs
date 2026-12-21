@@ -21,12 +21,12 @@ export {
   evaluateRedWorkerRetryState,
   FLAKE_WORKER_COOLDOWN_MS,
   FRICTION_WORKER_COOLDOWN_MS,
+  groupRedEpisodes,
+  isRedStepStale,
   MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
   MAX_RED_WORKER_ATTEMPTS,
   PENDING_RED_GRACE_MS,
   RED_WORKER_AWAIT_RERUN_TIMEOUT_MS,
-  RED_WORKER_EXHAUSTED_COOLDOWN_MS,
-  RED_WORKER_RETRY_COOLDOWN_MS,
 } from './local-ci-ephemeral-plan.mjs';
 export {
   dispatchCiRunEphemeralWorkers,

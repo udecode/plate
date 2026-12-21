@@ -5,10 +5,17 @@ import { join, resolve } from 'node:path';
 
 import {
   buildEphemeralOpsWorkerPlan,
+  buildRedEpisodeFollowUpMessage,
+  collectDeliveredStepsForThread,
   countLiveRedFixerThreads,
   evaluateRedWorkerRetryState,
   findMatchingActiveEphemeralThread,
+  groupRedEpisodes,
+  hasDeadUnsettledRedThread,
   isEphemeralWorkerInCooldown,
+  isLiveEphemeralThread,
+  isOrangeEscalatedThread,
+  isRedStepStale,
   MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
   PENDING_RED_GRACE_MS,
   sortRedRecoveryEntries,
@@ -23,7 +30,11 @@ import {
   readLocalCiEvents,
   readLocalCiState,
 } from './local-ci-store.mjs';
-import { canonicalPathCandidates } from './local-ci-t3-env.mjs';
+import {
+  canonicalPathCandidates,
+  resolveLocalT3Home,
+  runLocalT3Cli,
+} from './local-ci-t3-env.mjs';
 import {
   callLocalT3McpTools,
   extractMcpToolPayload,
@@ -33,6 +44,8 @@ import {
   probeLocalT3ProjectId,
   readActiveAntigravityInstanceId,
 } from './local-ci-t3-threads.mjs';
+
+const T3_THREAD_SEND_TIMEOUT_MS = 15_000;
 
 const recordEphemeralWorkerEvent = (common, payload) => {
   if (!common) return;
@@ -55,6 +68,49 @@ const workerResult = (plan, fields) => ({
   title: plan.title,
   ...fields,
 });
+
+const sendRedEpisodeFollowUp = async ({
+  callLocalMcp,
+  cwd,
+  env,
+  homeDir,
+  mcpOpts,
+  message,
+  t3Home,
+  threadId,
+}) => {
+  if (callLocalMcp !== callLocalT3McpTools) {
+    const results = await callLocalMcp(
+      [['t3_thread_send', { message, threadId }]],
+      mcpOpts
+    );
+    const ok = isMcpCallResultOk(results, 0, 't3_thread_send');
+    return {
+      error: ok ? null : results?.[0]?.error || 't3_thread_send failed',
+      ok,
+    };
+  }
+  try {
+    const baseDir = resolveLocalT3Home({ env, homeDir, t3Home });
+    await runLocalT3Cli(
+      ['thread', 'send', '--base-dir', baseDir, '--json', threadId, '-'],
+      {
+        cwd,
+        env,
+        homeDir,
+        input: message,
+        t3Home,
+        timeoutMs: T3_THREAD_SEND_TIMEOUT_MS,
+      }
+    );
+    return { error: null, ok: true };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : String(error),
+      ok: false,
+    };
+  }
+};
 
 const resolveProjectAndThreads = async ({
   callLocalMcp,
@@ -171,6 +227,7 @@ export async function spawnEphemeralOpsWorker(
     events = null,
     homeDir = homedir(),
     instanceId = null,
+    isAncestor = () => false,
     listProjects = null,
     listThreads = null,
     matchedProject: providedProject = null,
@@ -181,16 +238,48 @@ export async function spawnEphemeralOpsWorker(
     thoughtLevel = 'high',
   } = {}
 ) {
-  let plan = buildEphemeralOpsWorkerPlan(spec, { cwd, now });
-  if (env?.LOCAL_CI_EPHEMERAL_WORKERS === '0') {
-    return workerResult(plan, { action: 'disabled', reason: 'disabled' });
-  }
-
   const existingEvents = Array.isArray(events)
     ? events
     : common
       ? readLocalCiEvents(common)
       : [];
+
+  let effectiveSpec = spec;
+  if (spec?.kind === 'red') {
+    const rawSteps =
+      Array.isArray(spec.steps) && spec.steps.length > 0 ? spec.steps : [spec];
+    const activeSteps = rawSteps.filter(
+      (entry) => !isRedStepStale(existingEvents, entry, { isAncestor })
+    );
+    if (activeSteps.length === 0) {
+      const stalePlan = buildEphemeralOpsWorkerPlan(spec, { cwd, now });
+      return workerResult(stalePlan, {
+        action: 'skipped',
+        deduped: true,
+        ok: true,
+        reason: 'already-passed',
+      });
+    }
+    if (!Array.isArray(spec.steps) || activeSteps.length !== rawSteps.length) {
+      const [grouped] = groupRedEpisodes(activeSteps, existingEvents, {
+        isAncestor,
+      });
+      if (grouped) {
+        effectiveSpec = {
+          ...grouped,
+          ...(Number.isInteger(spec.attempt) && spec.attempt > 0
+            ? { attempt: spec.attempt }
+            : {}),
+        };
+      }
+    }
+  }
+
+  let plan = buildEphemeralOpsWorkerPlan(effectiveSpec, { cwd, now });
+  if (env?.LOCAL_CI_EPHEMERAL_WORKERS === '0') {
+    return workerResult(plan, { action: 'disabled', reason: 'disabled' });
+  }
+
   if (isEphemeralWorkerInCooldown(existingEvents, plan, now)) {
     return workerResult(plan, {
       action: 'skipped',
@@ -232,6 +321,67 @@ export async function spawnEphemeralOpsWorker(
   try {
     const existing = findMatchingActiveEphemeralThread(activeThreads, plan);
     if (existing) {
+      if (
+        plan.kind === 'red' &&
+        filled(existing.threadId) &&
+        isLiveEphemeralThread(existing, activeThreads) &&
+        !isOrangeEscalatedThread(existing)
+      ) {
+        const delivered = collectDeliveredStepsForThread(
+          existingEvents,
+          existing,
+          plan
+        );
+        const addedSteps = plan.steps.filter(
+          (entry) => !delivered.has(entry.step)
+        );
+        if (addedSteps.length > 0) {
+          const sent = await sendRedEpisodeFollowUp({
+            callLocalMcp,
+            cwd,
+            env,
+            homeDir,
+            mcpOpts,
+            message: buildRedEpisodeFollowUpMessage(plan, addedSteps),
+            t3Home,
+            threadId: existing.threadId.trim(),
+          });
+          if (sent.ok) {
+            const addedNames = addedSteps.map((s) => s.step);
+            if (common) {
+              recordEphemeralWorkerEvent(common, {
+                at: new Date(now).toISOString(),
+                attached: true,
+                ...(plan.culprit ? { culprit: plan.culprit } : {}),
+                episode: plan.episodeId,
+                fingerprint: plan.fingerprint,
+                kind: 'ephemeral-worker',
+                ...(existing.link ? { link: existing.link } : {}),
+                ...(plan.privateTip ? { privateTip: plan.privateTip } : {}),
+                spawned: false,
+                step: addedNames[0],
+                steps: addedNames,
+                threadId: existing.threadId.trim(),
+                ...(plan.tip ? { tip: plan.tip } : {}),
+                title: existing.title ?? plan.title,
+                wake: false,
+                workerKind: 'red',
+              });
+            }
+            return workerResult(plan, {
+              action: 'attached',
+              attachedSteps: addedNames,
+              deduped: true,
+              existingThreadId: existing.threadId,
+              link: existing.link ?? null,
+              ok: true,
+              reason: 'attached-to-active',
+              threadId: existing.threadId,
+              title: existing.title ?? plan.title,
+            });
+          }
+        }
+      }
       return workerResult(plan, {
         action: 'deduped',
         deduped: true,
@@ -248,6 +398,8 @@ export async function spawnEphemeralOpsWorker(
       const retry = evaluateRedWorkerRetryState(existingEvents, plan, now, {
         currentPrivateTip,
         currentTip,
+        deadUnsettledThread: hasDeadUnsettledRedThread(activeThreads, plan),
+        isAncestor,
       });
       if (!retry.allow) {
         return workerResult(plan, {
@@ -259,7 +411,7 @@ export async function spawnEphemeralOpsWorker(
       }
       if (retry.attempt > 0 && retry.attempt !== plan.attempt) {
         plan = buildEphemeralOpsWorkerPlan(
-          { ...spec, attempt: retry.attempt },
+          { ...effectiveSpec, attempt: retry.attempt },
           { cwd, now }
         );
       }
@@ -317,18 +469,20 @@ export async function spawnEphemeralOpsWorker(
         at: new Date(now).toISOString(),
         ...(plan.attempt > 0 ? { attempt: plan.attempt } : {}),
         clientRequestId: plan.clientRequestId,
-        ...(filled(spec?.culprit) ? { culprit: spec.culprit.trim() } : {}),
+        ...(plan.culprit ? { culprit: plan.culprit } : {}),
+        ...(plan.episodeId ? { episode: plan.episodeId } : {}),
         fingerprint: plan.fingerprint,
         kind: 'ephemeral-worker',
         ...(link ? { link } : {}),
-        ...(filled(spec?.privateTip)
-          ? { privateTip: spec.privateTip.trim() }
-          : {}),
-        ...(filled(spec?.redSince) ? { redSince: spec.redSince.trim() } : {}),
+        ...(plan.privateTip ? { privateTip: plan.privateTip } : {}),
+        ...(plan.redSince ? { redSince: plan.redSince } : {}),
         spawned: true,
         ...(plan.step ? { step: plan.step } : {}),
+        ...(Array.isArray(plan.stepNames) && plan.stepNames.length > 0
+          ? { steps: plan.stepNames }
+          : {}),
         ...(threadId ? { threadId } : {}),
-        ...(filled(spec?.tip) ? { tip: spec.tip.trim() } : {}),
+        ...(plan.tip ? { tip: plan.tip } : {}),
         title: plan.title,
         wake: false,
         workerKind: plan.kind,
@@ -361,6 +515,7 @@ export async function dispatchCiRunEphemeralWorkers({
   events = null,
   homeDir = homedir(),
   instanceId = null,
+  isAncestor = () => false,
   listProjects = null,
   listThreads = null,
   log = (msg) => console.info(msg),
@@ -399,27 +554,15 @@ export async function dispatchCiRunEphemeralWorkers({
     : common
       ? readLocalCiEvents(common)
       : [];
+  const rawRedEntries = [...byStep.values()]
+    .filter((entry) => entry.kind === 'red' && entry.shouldSpawn)
+    .map(({ event }) => event);
   const redSpecs = sortRedRecoveryEntries(
-    [...byStep.values()].filter(
-      (entry) => entry.kind === 'red' && entry.shouldSpawn
-    ),
+    groupRedEpisodes(rawRedEntries, existingEvents, { isAncestor }),
     existingEvents,
-    now
-  ).map(({ event }) => ({
-    author: event.author,
-    culprit: event.culprit,
-    failures: event.failures,
-    kind: 'red',
-    log: event.log,
-    privateTip: event.privateTip,
-    range: event.range,
-    redSince: event.redSince ?? event.at,
-    results: event.results,
-    session: event.session,
-    step: event.step,
-    subject: event.subject,
-    tip: event.tip,
-  }));
+    now,
+    { isAncestor }
+  );
   const otherSpecs = [
     ...[...byStep.values()]
       .filter((entry) => entry.kind === 'flake' && entry.shouldSpawn)
@@ -497,6 +640,7 @@ export async function dispatchCiRunEphemeralWorkers({
           events: common ? null : existingEvents,
           homeDir,
           instanceId,
+          isAncestor,
           listProjects,
           listThreads,
           matchedProject: sharedProject,
@@ -514,6 +658,10 @@ export async function dispatchCiRunEphemeralWorkers({
       });
       log(
         `[local-ci] spawned ephemeral worker "${res.title}" (${res.threadId ?? res.clientRequestId})`
+      );
+    } else if (res.action === 'attached') {
+      log(
+        `[local-ci] attached ${(res.attachedSteps ?? []).join(', ')} to active ephemeral worker "${res.title}" (${res.threadId})`
       );
     } else if (res.deduped) {
       log(
@@ -605,6 +753,7 @@ export async function reconcileStrandedRedWorkers({
     events,
     homeDir,
     instanceId,
+    isAncestor,
     listProjects,
     listThreads,
     log,

@@ -1,4 +1,4 @@
-// Ephemeral ops worker plan construction, thread dedupe matching, and cooldown checks.
+// Ephemeral ops worker plan construction, red episode grouping, thread dedupe matching, and cooldown checks.
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
@@ -6,11 +6,9 @@ import { filled } from './local-ci-settle-core.mjs';
 
 export const FLAKE_WORKER_COOLDOWN_MS = 6 * 3_600_000;
 export const FRICTION_WORKER_COOLDOWN_MS = 6 * 3_600_000;
-export const RED_WORKER_RETRY_COOLDOWN_MS = 15 * 60_000;
 export const RED_WORKER_AWAIT_RERUN_TIMEOUT_MS = 60 * 60_000;
-export const RED_WORKER_EXHAUSTED_COOLDOWN_MS = 6 * 3_600_000;
 export const PENDING_RED_GRACE_MS = 10 * 60_000;
-export const MAX_RED_WORKER_ATTEMPTS = 3;
+export const MAX_RED_WORKER_ATTEMPTS = 2;
 export const MAX_EPHEMERAL_RED_WORKERS_PER_RUN = 3;
 
 const EPHEMERAL_ACTIVE_STATUSES = new Set([
@@ -52,17 +50,417 @@ const sanitizeBranchPart = (value, maxLen = 28) =>
 const shortHash = (input, len = 6) =>
   createHash('sha256').update(String(input)).digest('hex').slice(0, len);
 
-const formatFailureLines = (failures) => {
+const shortSha = (value) => (filled(value) ? value.trim().slice(0, 10) : '');
+
+const isNonRoutineStep = (step) =>
+  typeof step === 'string' &&
+  (step.startsWith('deploy-') ||
+    step.startsWith('sync-template-') ||
+    step === 'cross-editor-perf-gate');
+
+const isCheckCliStep = (step) =>
+  typeof step === 'string' &&
+  Boolean(step) &&
+  !step.startsWith('deploy-') &&
+  !step.startsWith('sync-template-');
+
+const formatFailureLines = (failures, maxLines = 25) => {
   const list = (Array.isArray(failures) ? failures : [])
     .map((item) => String(item ?? '').trim())
     .filter(Boolean);
   if (list.length === 0) return 'none captured';
-  const shown = list.slice(0, 25);
+  const shown = list.slice(0, maxLines);
   const suffix =
     list.length > shown.length
       ? `\n- ... (+${list.length - shown.length} more)`
       : '';
   return `${shown.map((line) => `- ${line}`).join('\n')}${suffix}`;
+};
+
+const earliestIso = (...values) => {
+  let best = null;
+  let bestMs = Number.POSITIVE_INFINITY;
+  for (const value of values) {
+    if (!filled(value)) continue;
+    const trimmed = value.trim();
+    const ms = Date.parse(trimmed);
+    if (Number.isFinite(ms) && ms < bestMs) {
+      best = trimmed;
+      bestMs = ms;
+    } else if (!best) {
+      best = trimmed;
+    }
+  }
+  return best;
+};
+
+const normalizeRedStepEntry = (raw) => {
+  const step = String(raw?.step ?? '').trim();
+  if (!step) throw new Error('red ephemeral worker requires step');
+  return {
+    at: filled(raw?.at) ? raw.at.trim() : null,
+    attribution: filled(raw?.attribution) ? raw.attribution.trim() : null,
+    attributionUpdate: Boolean(raw?.attributionUpdate),
+    author: filled(raw?.author) ? raw.author.trim() : null,
+    culprit: filled(raw?.culprit) ? raw.culprit.trim() : null,
+    failures: (Array.isArray(raw?.failures) ? raw.failures : [])
+      .map((item) => String(item ?? '').trim())
+      .filter(Boolean),
+    known: Boolean(raw?.known),
+    log: filled(raw?.log) ? raw.log.trim() : null,
+    originPrivateTip: filled(raw?.originPrivateTip)
+      ? raw.originPrivateTip.trim()
+      : null,
+    originTip: filled(raw?.originTip) ? raw.originTip.trim() : null,
+    privateTip: filled(raw?.privateTip) ? raw.privateTip.trim() : null,
+    range: filled(raw?.range) ? raw.range.trim() : null,
+    redSince: filled(raw?.redSince) ? raw.redSince.trim() : null,
+    results: filled(raw?.results) ? raw.results.trim() : null,
+    session: filled(raw?.session) ? raw.session.trim() : null,
+    step,
+    subject: filled(raw?.subject) ? raw.subject.trim() : null,
+    tip: filled(raw?.tip) ? raw.tip.trim() : null,
+  };
+};
+
+export const isRedStepStale = (
+  events,
+  entry,
+  { isAncestor = () => false } = {}
+) => {
+  const step = String(entry?.step ?? '').trim();
+  if (!step) return false;
+  const list = Array.isArray(events) ? events : [];
+  const candTip = filled(entry?.tip) ? entry.tip.trim() : null;
+  const candPriv = filled(entry?.privateTip) ? entry.privateTip.trim() : null;
+  const candCulprit = filled(entry?.culprit) ? entry.culprit.trim() : null;
+  const candAtMs = Date.parse(entry?.at ?? '');
+
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const event = list[i];
+    if (!event || event.dry || event.offNext) continue;
+    const clearsStep =
+      (event.kind === 'passed' && event.step === step) ||
+      (event.kind === 'flake' && event.step === step) ||
+      (event.kind === 'green' && !isNonRoutineStep(step));
+    if (clearsStep) {
+      const clearTip = filled(event.tip) ? event.tip.trim() : null;
+      const clearPriv = filled(event.privateTip)
+        ? event.privateTip.trim()
+        : null;
+      const clearAtMs = Date.parse(event.at ?? '');
+
+      if (
+        candTip &&
+        clearTip &&
+        clearTip !== candTip &&
+        isAncestor(candTip, clearTip)
+      ) {
+        return true;
+      }
+      if (
+        candTip &&
+        clearTip &&
+        clearTip === candTip &&
+        (!candPriv || !clearPriv || clearPriv === candPriv) &&
+        (!Number.isFinite(candAtMs) ||
+          !Number.isFinite(clearAtMs) ||
+          clearAtMs >= candAtMs)
+      ) {
+        return true;
+      }
+      if (
+        Number.isFinite(candAtMs) &&
+        Number.isFinite(clearAtMs) &&
+        clearAtMs >= candAtMs
+      ) {
+        return true;
+      }
+      for (let j = i - 1; j >= 0; j -= 1) {
+        const prev = list[j];
+        if (!prev || prev.dry || prev.offNext) continue;
+        if (prev.kind !== 'red' || prev.step !== step) continue;
+        const prevTip = filled(prev.tip) ? prev.tip.trim() : null;
+        const prevCulprit = filled(prev.culprit) ? prev.culprit.trim() : null;
+        if (
+          (candTip && prevTip === candTip) ||
+          (candCulprit && prevCulprit === candCulprit)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (event.kind === 'red' && event.step === step) {
+      const evTip = filled(event.tip) ? event.tip.trim() : null;
+      const evPriv = filled(event.privateTip) ? event.privateTip.trim() : null;
+      if (
+        (!candTip || evTip === candTip) &&
+        (!candPriv || !evPriv || evPriv === candPriv)
+      ) {
+        return false;
+      }
+    }
+  }
+  return false;
+};
+
+const enrichRedStepFromHistory = (events, rawEntry) => {
+  const entry = normalizeRedStepEntry(rawEntry);
+  const list = Array.isArray(events) ? events : [];
+  let originTip = entry.originTip ?? entry.tip;
+  let originPrivateTip = entry.originPrivateTip ?? entry.privateTip;
+  let { culprit } = entry;
+  let { subject } = entry;
+  let { author } = entry;
+  let { session } = entry;
+  let { range } = entry;
+  let redSince = earliestIso(entry.redSince, entry.at);
+  const entryRedSinceMs = Date.parse(entry.redSince ?? '');
+
+  // Fresh non-continuing reds start their own streak on their current tip;
+  // only walk history when continuing a known/updated streak.
+  if (entry.known || entry.attributionUpdate) {
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const event = list[i];
+      if (!event || event.dry || event.offNext) continue;
+      if (
+        (event.kind === 'passed' && event.step === entry.step) ||
+        (event.kind === 'green' && !isNonRoutineStep(entry.step))
+      ) {
+        break;
+      }
+      if (event.kind !== 'red' || event.step !== entry.step) continue;
+      const evRedSinceMs = Date.parse(event.redSince ?? event.at ?? '');
+      if (
+        Number.isFinite(entryRedSinceMs) &&
+        Number.isFinite(evRedSinceMs) &&
+        entryRedSinceMs - evRedSinceMs > 60_000
+      ) {
+        break;
+      }
+      if (filled(event.tip)) originTip = event.tip.trim();
+      if (filled(event.privateTip)) originPrivateTip = event.privateTip.trim();
+      if (!culprit && filled(event.culprit)) culprit = event.culprit.trim();
+      if (!subject && filled(event.subject)) subject = event.subject.trim();
+      if (!author && filled(event.author)) author = event.author.trim();
+      if (!session && filled(event.session)) session = event.session.trim();
+      if (!range && filled(event.range)) range = event.range.trim();
+      redSince = earliestIso(redSince, event.redSince, event.at);
+      if (!event.known && !event.attributionUpdate) break;
+    }
+  }
+
+  return {
+    ...entry,
+    author,
+    culprit,
+    originPrivateTip,
+    originTip,
+    range,
+    redSince,
+    session,
+    subject,
+  };
+};
+
+const collectActiveConfirmedRoutineCulprits = (events, entries) => {
+  const culprits = new Set();
+  for (const entry of entries) {
+    if (!isNonRoutineStep(entry.step) && filled(entry.culprit)) {
+      culprits.add(shortSha(entry.culprit));
+    }
+  }
+  const clearedSteps = new Set();
+  const list = Array.isArray(events) ? events : [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const event = list[i];
+    if (!event || event.dry || event.offNext) continue;
+    if (event.kind === 'green') break;
+    if (event.kind === 'passed' && filled(event.step)) {
+      clearedSteps.add(event.step.trim());
+      continue;
+    }
+    if (
+      event.kind === 'red' &&
+      filled(event.step) &&
+      !isNonRoutineStep(event.step) &&
+      !clearedSteps.has(event.step.trim()) &&
+      filled(event.culprit)
+    ) {
+      culprits.add(shortSha(event.culprit));
+    }
+  }
+  return culprits;
+};
+
+const resolveRedEpisodeKey = (entry, confirmedRoutineCulprits = new Set()) => {
+  const culpritShort = shortSha(entry.culprit);
+  if (culpritShort) {
+    return {
+      episodeId: culpritShort,
+      episodeKind: 'culprit',
+      fingerprint: `red-episode:${culpritShort}`,
+    };
+  }
+  const tipShort = shortSha(entry.originTip ?? entry.tip) || 'unknown';
+  const privShort = shortSha(entry.originPrivateTip ?? entry.privateTip);
+  const tipToken = privShort ? `${tipShort}+${privShort}` : tipShort;
+
+  if (isNonRoutineStep(entry.step)) {
+    return {
+      episodeId: `${entry.step}:${tipToken}`,
+      episodeKind: 'step-tip',
+      fingerprint: `red-episode:${sanitizeToken(entry.step)}:${tipToken}`,
+    };
+  }
+  if (tipShort !== 'unknown' && confirmedRoutineCulprits.has(tipShort)) {
+    return {
+      episodeId: tipShort,
+      episodeKind: 'culprit',
+      fingerprint: `red-episode:${tipShort}`,
+    };
+  }
+  return {
+    episodeId: tipToken,
+    episodeKind: 'tip',
+    fingerprint: `red-episode:tip:${tipToken}`,
+  };
+};
+
+export const groupRedEpisodes = (
+  rawEntries,
+  existingEvents = [],
+  { isAncestor = () => false } = {}
+) => {
+  const byStep = new Map();
+  for (const item of Array.isArray(rawEntries) ? rawEntries : []) {
+    const raw = item?.event ?? item;
+    if (!raw || !filled(raw.step)) continue;
+    const step = raw.step.trim();
+    const prev = byStep.get(step);
+    byStep.set(step, prev ? { ...prev, ...raw } : raw);
+  }
+
+  const activeEnriched = [];
+  for (const raw of byStep.values()) {
+    if (isRedStepStale(existingEvents, raw, { isAncestor })) continue;
+    activeEnriched.push(enrichRedStepFromHistory(existingEvents, raw));
+  }
+  if (activeEnriched.length === 0) return [];
+
+  const confirmedCulprits = collectActiveConfirmedRoutineCulprits(
+    existingEvents,
+    activeEnriched
+  );
+
+  const grouped = new Map();
+  for (const entry of activeEnriched) {
+    const key = resolveRedEpisodeKey(entry, confirmedCulprits);
+    let bucket = grouped.get(key.fingerprint);
+    if (!bucket) {
+      bucket = {
+        ...key,
+        steps: [],
+      };
+      grouped.set(key.fingerprint, bucket);
+    }
+    bucket.steps.push(entry);
+  }
+
+  const episodes = [];
+  for (const bucket of grouped.values()) {
+    bucket.steps.sort((a, b) => a.step.localeCompare(b.step));
+    const culpritEntry = bucket.steps.find((s) => filled(s.culprit)) ?? null;
+    const primary = culpritEntry ?? bucket.steps[0];
+    const latestTipEntry =
+      [...bucket.steps]
+        .filter((s) => filled(s.tip))
+        .sort((a, b) => Date.parse(b.at ?? 0) - Date.parse(a.at ?? 0))[0] ??
+      primary;
+    const latestPrivEntry =
+      [...bucket.steps]
+        .filter((s) => filled(s.privateTip))
+        .sort((a, b) => Date.parse(b.at ?? 0) - Date.parse(a.at ?? 0))[0] ??
+      primary;
+    const culprit =
+      culpritEntry?.culprit ??
+      (bucket.episodeKind === 'culprit' ? primary.originTip : null);
+    const redSince = earliestIso(
+      ...bucket.steps.map((s) => earliestIso(s.redSince, s.at))
+    );
+    const totalFailures = bucket.steps.reduce(
+      (sum, s) => sum + s.failures.length,
+      0
+    );
+
+    episodes.push({
+      author: bucket.steps.find((s) => filled(s.author))?.author ?? null,
+      culprit,
+      episodeId: bucket.episodeId,
+      episodeKind: bucket.episodeKind,
+      failures: bucket.steps.flatMap((s) =>
+        s.failures.map((line) =>
+          bucket.steps.length > 1 ? `[${s.step}] ${line}` : line
+        )
+      ),
+      fingerprint: bucket.fingerprint,
+      kind: 'red',
+      log: primary.log,
+      originPrivateTip: primary.originPrivateTip,
+      originTip: primary.originTip,
+      privateTip: latestPrivEntry?.privateTip ?? null,
+      range: bucket.steps.find((s) => filled(s.range))?.range ?? null,
+      redSince,
+      results: primary.results,
+      session: bucket.steps.find((s) => filled(s.session))?.session ?? null,
+      step: primary.step,
+      steps: bucket.steps,
+      subject: bucket.steps.find((s) => filled(s.subject))?.subject ?? null,
+      tip: latestTipEntry?.tip ?? null,
+      totalFailures,
+    });
+  }
+  return episodes;
+};
+
+const formatEpisodeStepSection = (stepEntry) => {
+  const lines = [`#### \`${stepEntry.step}\``];
+  if (stepEntry.tip || stepEntry.privateTip) {
+    lines.push(
+      `- Tip: ${stepEntry.tip ? `\`${stepEntry.tip}\`` : 'unknown'}${stepEntry.privateTip ? ` (private: \`${stepEntry.privateTip}\`)` : ''}`
+    );
+  }
+  if (stepEntry.log) lines.push(`- Log: \`${stepEntry.log}\``);
+  if (stepEntry.results) {
+    lines.push(`- Playwright results: \`${stepEntry.results}\``);
+  }
+  lines.push(`- Failures (${stepEntry.failures.length}):`);
+  lines.push(formatFailureLines(stepEntry.failures, 15));
+  return lines.join('\n');
+};
+
+export const buildRedEpisodeFollowUpMessage = (plan, addedSteps) => {
+  const stepNames = addedSteps.map((s) => s.step);
+  const allStepNames = [...new Set([...plan.stepNames, ...stepNames])].toSorted(
+    (a, b) => a.localeCompare(b)
+  );
+  const checkSteps = allStepNames.filter(isCheckCliStep);
+  const unionCmd =
+    checkSteps.length > 0
+      ? `pnpm check ${checkSteps.join(' ')}`
+      : 'pnpm check --affected';
+
+  return [
+    `Additional Local CI step(s) failed in this same episode (\`${plan.fingerprint}\`): ${stepNames.map((s) => `\`${s}\``).join(', ')}.`,
+    '',
+    '### Newly Attached Failing Steps',
+    ...addedSteps.map(formatEpisodeStepSection),
+    '',
+    '### Updated Verification Requirement',
+    `- Include all red steps in this episode (${allStepNames.map((s) => `\`${s}\``).join(', ')}) in your diagnosis and verification.`,
+    `- **Union-gated revert:** if you revert instead of forward-fixing, you MUST verify \`${unionCmd}\` PLUS \`pnpm check --affected\` (and \`typecheck\`) before landing. Never land a revert that only verifies one step.`,
+  ].join('\n');
 };
 
 export const buildEphemeralOpsWorkerPlan = (
@@ -73,66 +471,143 @@ export const buildEphemeralOpsWorkerPlan = (
   const mainRoot = resolve(cwd);
 
   if (kind === 'red') {
-    const step = String(spec?.step ?? '').trim();
-    if (!step) throw new Error('red ephemeral worker requires step');
-    const culprit = filled(spec?.culprit) ? spec.culprit.trim() : null;
-    const tip = filled(spec?.tip) ? spec.tip.trim() : null;
-    const privateTip = filled(spec?.privateTip) ? spec.privateTip.trim() : null;
-    const redSince = filled(spec?.redSince) ? spec.redSince.trim() : null;
+    const rawSteps =
+      Array.isArray(spec?.steps) && spec.steps.length > 0
+        ? spec.steps.map(normalizeRedStepEntry)
+        : [normalizeRedStepEntry(spec)];
+    const uniqueSteps = [
+      ...new Map(rawSteps.map((entry) => [entry.step, entry])).values(),
+    ].toSorted((a, b) => a.step.localeCompare(b.step));
+
+    const primaryStep =
+      (filled(spec?.step) &&
+        uniqueSteps.find((s) => s.step === spec.step.trim())) ||
+      uniqueSteps[0];
+    const stepNames = uniqueSteps.map((s) => s.step);
+    const culprit = filled(spec?.culprit)
+      ? spec.culprit.trim()
+      : (uniqueSteps.find((s) => filled(s.culprit))?.culprit ?? null);
+    const tip = filled(spec?.tip)
+      ? spec.tip.trim()
+      : (uniqueSteps.find((s) => filled(s.tip))?.tip ?? null);
+    const privateTip = filled(spec?.privateTip)
+      ? spec.privateTip.trim()
+      : (uniqueSteps.find((s) => filled(s.privateTip))?.privateTip ?? null);
+    const redSince = earliestIso(
+      spec?.redSince,
+      ...uniqueSteps.map((s) => earliestIso(s.redSince, s.at))
+    );
     const attempt =
       Number.isInteger(spec?.attempt) && spec.attempt > 0 ? spec.attempt : 0;
-    const shortCulprit = culprit ? culprit.slice(0, 10) : '';
-    const shortTip = tip ? tip.slice(0, 10) : '';
-    const identity = shortCulprit || shortTip || 'unknown';
-    const fingerprint = `red:${step}:${identity}`;
-    const title = `CI fix: ${step}${shortCulprit ? ` (${shortCulprit})` : shortTip ? ` (${shortTip})` : ''}`;
+
+    const resolvedKey =
+      filled(spec?.fingerprint) &&
+      filled(spec?.episodeId) &&
+      filled(spec?.episodeKind)
+        ? {
+            episodeId: spec.episodeId.trim(),
+            episodeKind: spec.episodeKind.trim(),
+            fingerprint: spec.fingerprint.trim(),
+          }
+        : resolveRedEpisodeKey({
+            culprit,
+            originPrivateTip: spec?.originPrivateTip ?? privateTip,
+            originTip: spec?.originTip ?? tip,
+            privateTip,
+            step: primaryStep.step,
+            tip,
+          });
+
+    const { episodeId, episodeKind, fingerprint } = resolvedKey;
+    const titleTag =
+      episodeKind === 'step-tip'
+        ? episodeId.slice(primaryStep.step.length + 1)
+        : episodeId;
+    const stepSummary =
+      stepNames.length > 1
+        ? `${primaryStep.step} +${stepNames.length - 1}`
+        : primaryStep.step;
+    const title = `CI fix: ${stepSummary} (${titleTag})`;
     const branchSeed = attempt > 0 ? `${fingerprint}:r${attempt}` : fingerprint;
-    const branch = `ci/fix-${sanitizeBranchPart(step)}-${shortHash(branchSeed, 6)}`;
-    const clientRequestId = `ephemeral-ops:red:${sanitizeToken(step)}:${identity}${attempt > 0 ? `:r${attempt}` : ''}`;
-    const failures = Array.isArray(spec?.failures) ? spec.failures : [];
+    const branchPart =
+      episodeKind === 'culprit'
+        ? shortSha(culprit) || primaryStep.step
+        : primaryStep.step;
+    const branch = `ci/fix-${sanitizeBranchPart(branchPart)}-${shortHash(branchSeed, 6)}`;
+    const clientRequestId = `ephemeral-ops:${fingerprint
+      .split(':')
+      .map((part) => sanitizeToken(part))
+      .join(':')}${attempt > 0 ? `:r${attempt}` : ''}`;
+
+    const checkSteps = stepNames.filter(isCheckCliStep);
+    const unionCheckCmd =
+      checkSteps.length > 0
+        ? `pnpm check ${checkSteps.join(' ')}`
+        : 'pnpm check --affected';
+    const stepListInline = stepNames.map((s) => `\`${s}\``).join(', ');
+    const subject = filled(spec?.subject)
+      ? spec.subject.trim()
+      : (uniqueSteps.find((s) => filled(s.subject))?.subject ?? null);
+    const range = filled(spec?.range)
+      ? spec.range.trim()
+      : (uniqueSteps.find((s) => filled(s.range))?.range ?? null);
+    const author = filled(spec?.author)
+      ? spec.author.trim()
+      : (uniqueSteps.find((s) => filled(s.author))?.author ?? null);
+    const session = filled(spec?.session)
+      ? spec.session.trim()
+      : (uniqueSteps.find((s) => filled(s.session))?.session ?? null);
+
     const retryNote =
       attempt >= MAX_RED_WORKER_ATTEMPTS - 1
-        ? `Note: this is automatic recovery attempt ${attempt + 1}/${MAX_RED_WORKER_ATTEMPTS}; prior fixer thread(s) exited without clearing this red. If genuinely blocked on an owner decision or external outage you cannot fix, rename yourself to \`🟠 ${title}\` via \`t3_thread_update\` and leave yourself unsettled instead of settling.`
+        ? `Note: this is automatic recovery attempt ${attempt + 1}/${MAX_RED_WORKER_ATTEMPTS}; a prior fixer exited without clearing this red episode. If genuinely blocked on an owner decision or external outage you cannot fix, rename yourself to \`🟠 ${title}\` via \`t3_thread_update\` and leave yourself unsettled instead of settling.`
         : attempt > 0
-          ? `Note: this is automatic recovery attempt ${attempt + 1}/${MAX_RED_WORKER_ATTEMPTS}; a prior fixer exited without clearing this red. Diagnose why \`${step}\` still fails on \`origin/next\` and land a verified fix.`
+          ? `Note: this is automatic recovery attempt ${attempt + 1}/${MAX_RED_WORKER_ATTEMPTS}; a prior fixer exited without clearing this red episode. Diagnose why ${stepListInline} still fail on \`origin/next\` and land a verified fix.`
           : null;
+
     const prompt = [
-      `Local CI step \`${step}\` failed on \`origin/next\`. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/references/briefs.md\`.`,
+      `Local CI failed on \`origin/next\` (${stepNames.length === 1 ? `step ${stepListInline}` : `${stepNames.length} red steps: ${stepListInline}`}). Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/references/briefs.md\`.`,
       ...(retryNote ? ['', retryNote] : []),
       '',
-      '### Failure Context',
-      `- Step: \`${step}\``,
-      `- Culprit: ${culprit ? `\`${culprit}\`` : 'unbisected'}${spec?.subject ? ` (${spec.subject})` : ''}`,
-      `- Range: ${spec?.range ? `\`${spec.range}\`` : tip ? `\`${tip}\`` : 'unknown'}`,
-      `- Tip: ${tip ? `\`${tip}\`` : 'unknown'}${spec?.privateTip ? ` (private: \`${spec.privateTip}\`)` : ''}`,
+      '### Episode Context',
+      `- Episode: \`${fingerprint}\``,
+      `- Culprit: ${culprit ? `\`${culprit}\`` : 'unbisected'}${subject ? ` (${subject})` : ''}`,
+      `- Range: ${range ? `\`${range}\`` : tip ? `\`${tip}\`` : 'unknown'}`,
+      `- Tip: ${tip ? `\`${tip}\`` : 'unknown'}${privateTip ? ` (private: \`${privateTip}\`)` : ''}`,
       ...(redSince ? [`- Red since: \`${redSince}\``] : []),
-      ...(spec?.author ? [`- Author: ${spec.author}`] : []),
-      ...(spec?.session ? [`- Originating session: \`${spec.session}\``] : []),
-      ...(spec?.log ? [`- Log: \`${spec.log}\``] : []),
-      ...(spec?.results ? [`- Playwright results: \`${spec.results}\``] : []),
-      `- Failures (${failures.length}):`,
-      formatFailureLines(failures),
+      ...(author ? [`- Author: ${author}`] : []),
+      ...(session ? [`- Originating session: \`${session}\``] : []),
+      `- Red steps (${stepNames.length}): ${stepListInline}`,
+      '',
+      '### Failing Steps',
+      ...uniqueSteps.map(formatEpisodeStepSection),
       '',
       '### Instructions',
-      `1. Check \`${mainRoot}/.git/plate-local-ci/events.jsonl\` first: if \`${step}\` already passed on a newer tip, stop and settle immediately.`,
-      `2. Inspect the log and run \`pnpm check ${step}\` (if already green on \`origin/next\`, stop and settle).`,
-      '3. Follow the 3-step green-convergence loop (never cut sync tests, park, retry, or raise limits):',
-      '   - Big red (>=3 failures with bisected culprit): try clean code-only `git revert <culprit>` (+ `Lands-With:`, skipping `docs/plans/` and `.decisions.tsv`). If `typecheck` and the failing step pass, land via `land.mjs`.',
-      '   - Small red (1-2 failures), unknown culprit, or tangled revert: diagnose root cause via `.agents/playbooks/bug-fix.md`, add/verify regression coverage, and land via `land.mjs`.',
+      `1. Check \`${mainRoot}/.git/plate-local-ci/events.jsonl\` first: if all red steps in this episode (${stepListInline}) already passed on a newer tip, stop and settle immediately.`,
+      `2. Inspect every failing step's log and run \`${unionCheckCmd}\` (if already green on \`origin/next\`, stop and settle).`,
+      '3. Follow the green-convergence loop (never cut sync tests, park, retry, or raise limits):',
+      `   - **Union-gated revert** (when reverting ${culprit ? `\`${culprit}\`` : 'a culprit commit'} instead of forward-fixing, e.g. big red >=3 failures with bisected culprit): try clean code-only \`git revert ${culprit ?? '<culprit>'}\` (+ \`Lands-With:\`, skipping \`docs/plans/\` and \`.decisions.tsv\`). Before landing any revert, you MUST verify the union of ALL red steps for this episode (\`${unionCheckCmd}\`) PLUS \`pnpm check --affected\` (and \`typecheck\`) on the reverted tree — never land a blind revert that only verified one step and breaks other steps. If reverting fails any step in the union or affected checks, abort the revert and forward-fix the root cause instead.`,
+      `   - **Forward fix** (small red, unknown culprit, or tangled/failing revert): diagnose root cause across all failing steps via \`.agents/playbooks/bug-fix.md\`, add/verify regression coverage, verify \`${unionCheckCmd}\` plus \`pnpm check --affected\`, and land via \`node .agents/pstack/land.mjs --check 'pnpm check --affected'\`.`,
       '   - For `deploy-beta` / `deploy-<template>`: inspect the deploy log (and `$passwords` before alerting on auth/secrets), fix, land, and redeploy if needed.',
       `4. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
     ].join('\n');
+
     return {
       attempt,
       branch,
       clientRequestId,
       cooldownMs: 0,
+      culprit,
+      episodeId,
+      episodeKind,
       fingerprint,
       kind,
       privateTip,
       prompt,
       redSince,
-      step,
+      step: primaryStep.step,
+      stepNames,
+      steps: uniqueSteps,
       tip,
       title,
     };
@@ -309,7 +784,17 @@ const matchesPrefixToken = (cleanedTitle, prefix) => {
   return nextChar === ' ' || nextChar === '(' || nextChar === ':';
 };
 
-const isOrangeEscalatedThread = (thread) =>
+const extractTitleParenTag = (cleanedTitle) => {
+  const match = /\(([^()]+)\)\s*$/u.exec(cleanedTitle);
+  return match ? match[1].trim().toLowerCase() : '';
+};
+
+const extractTitleStepName = (cleanedTitle) => {
+  const match = /^ci fix:\s+([^\s(+]+)/iu.exec(cleanedTitle);
+  return match ? match[1].trim() : '';
+};
+
+export const isOrangeEscalatedThread = (thread) =>
   String(thread?.title ?? '')
     .trimStart()
     .startsWith('🟠');
@@ -365,6 +850,27 @@ export const countLiveRedFixerThreads = (threads = []) => {
   return count;
 };
 
+const threadMatchesRedPlan = (cleaned, plan) => {
+  if (!cleaned) return false;
+  if (cleaned.toLowerCase() === plan.title.toLowerCase()) return true;
+  if (!matchesPrefixToken(cleaned, 'CI fix:')) return false;
+  const threadStep = extractTitleStepName(cleaned);
+  if (plan.episodeKind === 'step-tip') {
+    return Boolean(
+      plan.step && matchesPrefixToken(cleaned, `CI fix: ${plan.step}`)
+    );
+  }
+  if (threadStep && isNonRoutineStep(threadStep)) return false;
+  const threadTag = extractTitleParenTag(cleaned);
+  const planTag = String(plan.episodeId ?? '').toLowerCase();
+  if (!threadTag || !planTag) return false;
+  return (
+    threadTag === planTag ||
+    (plan.episodeKind === 'culprit' && threadTag.startsWith(`${planTag}+`)) ||
+    (plan.episodeKind === 'tip' && planTag.startsWith(`${threadTag}+`))
+  );
+};
+
 export const findMatchingActiveEphemeralThread = (threads, plan) => {
   const list = Array.isArray(threads) ? threads : [];
   for (const thread of list) {
@@ -378,11 +884,10 @@ export const findMatchingActiveEphemeralThread = (threads, plan) => {
     }
     const cleaned = stripStatusEmojiPrefix(thread.title);
     if (!cleaned) continue;
-    if (cleaned.toLowerCase() === plan.title.toLowerCase()) {
+    if (plan.kind === 'red') {
+      if (threadMatchesRedPlan(cleaned, plan)) return thread;
+    } else if (cleaned.toLowerCase() === plan.title.toLowerCase()) {
       return thread;
-    }
-    if (plan.kind === 'red' && plan.step) {
-      if (matchesPrefixToken(cleaned, `CI fix: ${plan.step}`)) return thread;
     } else if (plan.kind === 'flake' && plan.step) {
       if (matchesPrefixToken(cleaned, `CI flake: ${plan.step}`)) return thread;
     } else if (plan.kind === 'beta-release') {
@@ -398,48 +903,181 @@ export const findMatchingActiveEphemeralThread = (threads, plan) => {
   return null;
 };
 
-const isNonRoutineStep = (step) =>
-  typeof step === 'string' &&
-  (step.startsWith('deploy-') ||
-    step.startsWith('sync-template-') ||
-    step === 'cross-editor-perf-gate');
+export const hasDeadUnsettledRedThread = (threads, plan) => {
+  if (!plan || plan.kind !== 'red') return false;
+  const list = Array.isArray(threads) ? threads : [];
+  for (const thread of list) {
+    if (!thread || typeof thread !== 'object') continue;
+    if (thread.archived || thread.settled || thread.parentThreadId) continue;
+    if (
+      isLiveEphemeralThread(thread, list) ||
+      isOrangeEscalatedThread(thread)
+    ) {
+      continue;
+    }
+    const cleaned = stripStatusEmojiPrefix(thread.title);
+    if (threadMatchesRedPlan(cleaned, plan)) return true;
+  }
+  return false;
+};
+
+export const collectDeliveredStepsForThread = (events, thread, plan) => {
+  const delivered = new Set();
+  const threadStep = extractTitleStepName(
+    stripStatusEmojiPrefix(thread?.title)
+  );
+  if (threadStep) delivered.add(threadStep);
+  const threadId = filled(thread?.threadId) ? thread.threadId.trim() : null;
+  const list = Array.isArray(events) ? events : [];
+  const planSteps = new Set(
+    Array.isArray(plan?.stepNames)
+      ? plan.stepNames
+      : filled(plan?.step)
+        ? [plan.step.trim()]
+        : []
+  );
+  const uncleared = new Set(planSteps);
+
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const event = list[i];
+    if (!event || event.dry || event.offNext) continue;
+    if (event.kind === 'passed' && filled(event.step)) {
+      uncleared.delete(event.step.trim());
+      if (uncleared.size === 0 && !threadId) break;
+      continue;
+    }
+    if (event.kind === 'green') {
+      for (const step of [...uncleared]) {
+        if (!isNonRoutineStep(step)) uncleared.delete(step);
+      }
+      if (uncleared.size === 0 && !threadId) break;
+      continue;
+    }
+    if (event.kind !== 'ephemeral-worker' || event.workerKind !== 'red') {
+      continue;
+    }
+    const matchesThread =
+      (threadId && event.threadId === threadId) ||
+      (!threadId && event.fingerprint === plan?.fingerprint);
+    if (!matchesThread) continue;
+    if (filled(event.step)) delivered.add(event.step.trim());
+    if (Array.isArray(event.steps)) {
+      for (const step of event.steps) {
+        if (filled(step)) delivered.add(step.trim());
+      }
+    }
+  }
+  return delivered;
+};
+
+const matchesEpisodeWorkerEvent = (event, plan) => {
+  if (event.fingerprint === plan.fingerprint) return true;
+  if (plan.episodeKind === 'culprit') {
+    const culpritShort = shortSha(plan.culprit) || String(plan.episodeId ?? '');
+    if (
+      culpritShort &&
+      filled(event.culprit) &&
+      shortSha(event.culprit) === culpritShort
+    ) {
+      return true;
+    }
+    if (
+      culpritShort &&
+      typeof event.fingerprint === 'string' &&
+      (event.fingerprint === `red-episode:tip:${culpritShort}` ||
+        event.fingerprint.startsWith(`red-episode:tip:${culpritShort}+`))
+    ) {
+      return true;
+    }
+  }
+  if (
+    plan.episodeKind === 'step-tip' &&
+    filled(plan.step) &&
+    event.step === plan.step
+  ) {
+    return true;
+  }
+  return false;
+};
 
 export const evaluateRedWorkerRetryState = (
   events,
   plan,
   now = Date.now(),
-  { currentPrivateTip = null, currentTip = null } = {}
+  {
+    currentPrivateTip = null,
+    currentTip = null,
+    deadUnsettledThread = false,
+    isAncestor = () => false,
+  } = {}
 ) => {
   if (!plan || plan.kind !== 'red') {
     return { allow: true, attempt: 0, episodeAttempts: 0, reason: null };
   }
   const list = Array.isArray(events) ? events : [];
+  const planSteps =
+    Array.isArray(plan.steps) && plan.steps.length > 0
+      ? plan.steps
+      : filled(plan.step)
+        ? [
+            {
+              culprit: plan.culprit ?? null,
+              privateTip: plan.privateTip ?? null,
+              step: plan.step.trim(),
+              tip: plan.tip ?? null,
+            },
+          ]
+        : [];
+  const activeSteps = planSteps.filter(
+    (entry) => !isRedStepStale(list, entry, { isAncestor })
+  );
+  if (planSteps.length > 0 && activeSteps.length === 0) {
+    return {
+      allow: false,
+      attempt: 0,
+      episodeAttempts: 0,
+      reason: 'already-passed',
+    };
+  }
+
+  const activeStepNames = new Set(activeSteps.map((s) => s.step));
+  const unclearedSteps = new Set(activeStepNames);
   let episodeAttempts = 0;
-  let windowAttempts = 0;
   let lastSpawnMs = Number.NEGATIVE_INFINITY;
+  let latestRedMs = Number.NEGATIVE_INFINITY;
   let latestRedTip = null;
   let latestRedPrivateTip = null;
 
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const event = list[i];
     if (!event || event.dry || event.offNext) continue;
-    if (event.kind === 'passed' && plan.step && event.step === plan.step) {
-      break;
+    if (event.kind === 'passed' && filled(event.step)) {
+      unclearedSteps.delete(event.step.trim());
+      if (unclearedSteps.size === 0) break;
+      continue;
     }
-    if (event.kind === 'green' && !isNonRoutineStep(plan.step)) {
-      break;
+    if (event.kind === 'green') {
+      for (const step of [...unclearedSteps]) {
+        if (!isNonRoutineStep(step)) unclearedSteps.delete(step);
+      }
+      if (unclearedSteps.size === 0) break;
+      continue;
     }
     if (
       event.kind === 'red' &&
-      plan.step &&
-      event.step === plan.step &&
-      latestRedTip === null &&
-      latestRedPrivateTip === null
+      filled(event.step) &&
+      activeStepNames.has(event.step.trim())
     ) {
-      latestRedTip = filled(event.tip) ? event.tip.trim() : null;
-      latestRedPrivateTip = filled(event.privateTip)
-        ? event.privateTip.trim()
-        : null;
+      const redAtMs = Date.parse(event.at ?? '');
+      if (Number.isFinite(redAtMs) && redAtMs > latestRedMs) {
+        latestRedMs = redAtMs;
+      }
+      if (latestRedTip === null && latestRedPrivateTip === null) {
+        latestRedTip = filled(event.tip) ? event.tip.trim() : null;
+        latestRedPrivateTip = filled(event.privateTip)
+          ? event.privateTip.trim()
+          : null;
+      }
       continue;
     }
     if (
@@ -449,37 +1087,18 @@ export const evaluateRedWorkerRetryState = (
     ) {
       continue;
     }
-    const matches =
-      event.fingerprint === plan.fingerprint ||
-      (Boolean(plan.step) && event.step === plan.step);
-    if (!matches) continue;
+    if (!matchesEpisodeWorkerEvent(event, plan)) continue;
     episodeAttempts += 1;
     const atMs = Date.parse(event.at ?? '');
-    if (Number.isFinite(atMs)) {
-      if (atMs > lastSpawnMs) lastSpawnMs = atMs;
-      if (now - atMs < RED_WORKER_EXHAUSTED_COOLDOWN_MS) {
-        windowAttempts += 1;
-      }
-    } else {
-      windowAttempts += 1;
+    if (Number.isFinite(atMs) && atMs > lastSpawnMs) {
+      lastSpawnMs = atMs;
     }
   }
 
   if (episodeAttempts === 0) {
     return { allow: true, attempt: 0, episodeAttempts: 0, reason: null };
   }
-  if (
-    Number.isFinite(lastSpawnMs) &&
-    now - lastSpawnMs < RED_WORKER_RETRY_COOLDOWN_MS
-  ) {
-    return {
-      allow: false,
-      attempt: episodeAttempts,
-      episodeAttempts,
-      reason: 'retry-cooldown',
-    };
-  }
-  if (windowAttempts >= MAX_RED_WORKER_ATTEMPTS) {
+  if (episodeAttempts >= MAX_RED_WORKER_ATTEMPTS) {
     return {
       allow: false,
       attempt: episodeAttempts,
@@ -499,11 +1118,26 @@ export const evaluateRedWorkerRetryState = (
     filled(currentPrivateTip) &&
     filled(checkedPrivateTip) &&
     currentPrivateTip.trim() !== checkedPrivateTip;
-  if (
-    (tipAdvanced || privateTipAdvanced) &&
+  const withinAwaitTimeout =
     Number.isFinite(lastSpawnMs) &&
-    now - lastSpawnMs < RED_WORKER_AWAIT_RERUN_TIMEOUT_MS
-  ) {
+    now - lastSpawnMs < RED_WORKER_AWAIT_RERUN_TIMEOUT_MS;
+  if ((tipAdvanced || privateTipAdvanced) && withinAwaitTimeout) {
+    return {
+      allow: false,
+      attempt: episodeAttempts,
+      episodeAttempts,
+      reason: 'awaiting-rerun',
+    };
+  }
+  // A prior fixer that settled cleanly waits for Local CI to confirm the
+  // episode is still red in a post-spawn run (or for the stall timeout).
+  // A fixer that died unsettled (failed/interrupted/completed without settling)
+  // recovers immediately within the episode attempt cap.
+  const confirmedPostSpawnRed =
+    Number.isFinite(latestRedMs) &&
+    Number.isFinite(lastSpawnMs) &&
+    latestRedMs > lastSpawnMs;
+  if (!deadUnsettledThread && !confirmedPostSpawnRed && withinAwaitTimeout) {
     return {
       allow: false,
       attempt: episodeAttempts,
@@ -519,25 +1153,26 @@ export const evaluateRedWorkerRetryState = (
   };
 };
 
-export const sortRedRecoveryEntries = (entries, events, now = Date.now()) => {
-  const scored = entries.map((entry) => {
-    const event = entry.event ?? entry;
+export const sortRedRecoveryEntries = (
+  episodes,
+  events,
+  now = Date.now(),
+  { isAncestor = () => false } = {}
+) => {
+  const scored = episodes.map((episode) => {
+    const stepList = Array.isArray(episode.steps) ? episode.steps : [];
+    const totalFailures =
+      episode.totalFailures ??
+      stepList.reduce((sum, s) => sum + (s.failures?.length ?? 0), 0);
     const big =
-      (Array.isArray(event.failures) ? event.failures.length : 0) >= 3 &&
-      Boolean(event.culprit);
-    const retry = evaluateRedWorkerRetryState(
-      events,
-      {
-        fingerprint: `red:${event.step}:${filled(event.culprit) ? event.culprit.trim().slice(0, 10) : filled(event.tip) ? event.tip.trim().slice(0, 10) : 'unknown'}`,
-        kind: 'red',
-        step: event.step,
-      },
-      now
-    );
-    const redSinceMs = Date.parse(event.redSince ?? event.at ?? '');
+      Boolean(episode.culprit) && (totalFailures >= 3 || stepList.length >= 2);
+    const retry = evaluateRedWorkerRetryState(events, episode, now, {
+      isAncestor,
+    });
+    const redSinceMs = Date.parse(episode.redSince ?? episode.at ?? '');
     return {
       big,
-      entry,
+      episode,
       neverSpawned: retry.episodeAttempts === 0,
       redSinceMs: Number.isFinite(redSinceMs)
         ? redSinceMs
@@ -548,11 +1183,11 @@ export const sortRedRecoveryEntries = (entries, events, now = Date.now()) => {
     if (a.big !== b.big) return a.big ? -1 : 1;
     if (a.neverSpawned !== b.neverSpawned) return a.neverSpawned ? -1 : 1;
     if (a.redSinceMs !== b.redSinceMs) return a.redSinceMs - b.redSinceMs;
-    return String(a.entry.event?.step ?? '').localeCompare(
-      String(b.entry.event?.step ?? '')
+    return String(a.episode.fingerprint ?? '').localeCompare(
+      String(b.episode.fingerprint ?? '')
     );
   });
-  return scored.map((item) => item.entry);
+  return scored.map((item) => item.episode);
 };
 
 export const isEphemeralWorkerInCooldown = (events, plan, now) => {
