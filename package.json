@@ -102,7 +102,7 @@
     "plite:browser:install": "pnpm --filter plite exec playwright install",
     "plite:browser:test": "pnpm --filter @platejs/test test",
     "plite:packages:build": "turbo build --filter=./packages/test --filter=./packages/cli --filter=./packages/platejs",
-    "plite:public-types": "pnpm plite:packages:build && node tooling/scripts/check-declaration-consumer.mjs",
+    "plite:public-types": "node tooling/scripts/ensure-platejs-dist.mjs && node tooling/scripts/check-declaration-consumer.mjs",
     "plite:release:packages": "node tooling/scripts/ensure-platejs-dist.mjs --release-packages && node tooling/scripts/check-plite-release-artifacts.mjs",
     "plite:release:boundaries": "turbo build --filter=./packages/platejs && node tooling/scripts/check-plite-release-artifacts.mjs --package-boundaries-only",
     "plite:test": "turbo run test --filter=platejs --filter=@platejs/test --concurrency=6 --continue --output-logs=errors-only --log-order=grouped",

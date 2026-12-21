@@ -55,14 +55,20 @@ export const steps = [
   },
   {
     name: 'public-types',
-    cores: 2,
-    holds: ['packages/platejs/dist', 'packages/cli/dist', 'packages/test/dist'],
+    cores: 4,
+    holds: ['packages/platejs/dist'],
     private: true,
     run: 'pnpm plite:public-types',
     fix: 'Fix public declaration leaks or TypeScript 5 consumer errors and rerun pnpm plite:public-types',
     invariant:
       'Built platejs declarations emit cleanly without private paths and compile under TypeScript 5.',
-    affected: source,
+    affected: (files) =>
+      source(files) ||
+      touches(
+        'tooling/scripts/ensure-platejs-dist.mjs',
+        'tooling/scripts/check-declaration-consumer.mjs'
+      )(files),
+    ignoredReads: ['packages/platejs/dist/'],
     key: [],
     filesOnly: true,
   },
