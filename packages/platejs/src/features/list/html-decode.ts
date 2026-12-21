@@ -10,7 +10,6 @@ import {
   compileHtmlToNodes,
   sameValue,
 } from '../../core';
-import { parseHtml as _parseHtmlWithCodecs } from '../../html';
 import { htmlInlineMarks } from '../../html/html-inline-style';
 import {
   scanHtmlTokens,
@@ -422,11 +421,26 @@ export type ListHtmlDiagnostic = {
   severity: 'warning' | 'error';
   source: { kind: 'tree'; tag: string; attribute?: string };
 };
+type BaseHtmlParseResult = {
+  readonly diagnostics?: readonly ListHtmlDiagnostic[];
+  readonly document?: {
+    readonly children: readonly Descendant[];
+    readonly roots?: Record<string, unknown>;
+  };
+  readonly ok: boolean;
+};
+
+export type BaseHtmlParseFn = (
+  html: string,
+  options?: Record<string, unknown>
+) => BaseHtmlParseResult;
+
 export const decodeListAwareHtml = (
   html: string,
   editor: Editor,
   parseOptions?: Record<string, unknown>,
-  diagnostics: ListHtmlDiagnostic[] = []
+  diagnostics: ListHtmlDiagnostic[] = [],
+  parseHtmlWithCodecs?: BaseHtmlParseFn
 ): readonly Descendant[] => {
   const loss = (
     action: ListHtmlDiagnostic['action'],
@@ -544,31 +558,8 @@ export const decodeListAwareHtml = (
       !html.includes('<colgroup') &&
       !html.includes('<figure'))
   ) {
-    const editorPlugins = editor.kit.pluginsOrdered.map((entry) => {
-      let pluginState: unknown;
-      try {
-        const pluginLookup = (
-          editor as {
-            readonly plugin?: (handle: unknown) => {
-              readonly store?: { readonly get?: () => unknown };
-            };
-          }
-        ).plugin;
-        pluginState = pluginLookup?.(entry.handle)?.store?.get?.();
-      } catch {
-        pluginState = undefined;
-      }
-      return {
-        handle: entry.handle,
-        options: entry.options,
-        ...(pluginState !== undefined ? { pluginState } : {}),
-      };
-    });
-    const parsed = _parseHtmlWithCodecs(html, {
-      ...parseOptions,
-      plugins: editorPlugins,
-    });
-    if (parsed.ok) {
+    const parsed = parseHtmlWithCodecs?.(html, parseOptions);
+    if (parsed?.ok && parsed.document) {
       return adaptFallback(parsed.document.children);
     }
     return adaptFallback(

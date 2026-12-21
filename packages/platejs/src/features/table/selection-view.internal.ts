@@ -1,6 +1,6 @@
 import type { Editor, Selection } from '../../core';
 import { countWork } from '../../core/ports';
-import type { TableSelection } from './index';
+import type { TableSelection } from './types';
 
 const selections = new WeakMap<
   Editor,

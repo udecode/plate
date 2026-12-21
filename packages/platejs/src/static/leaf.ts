@@ -1,0 +1,364 @@
+import { isSafeObjectKey } from '../core/clone';
+import type { Editor } from '../core/editor-types';
+import type { CompiledKit } from '../core/plugins';
+import type { Path, TextNode } from '../core/types';
+import { type HtmlRenderSpec, resolveSanitizedAttrs } from '../html/core-html';
+import { renderStaticDecoratedText } from './decorate';
+import {
+  createStaticElement,
+  mergeAttributes,
+  staticRender,
+  toStaticReactProps,
+} from './kit';
+import type {
+  StaticInterval,
+  StaticReactElement,
+  StaticReactNode,
+} from './types';
+
+interface StaticMarkRenderConfig {
+  readonly attributes?: Readonly<Record<string, unknown>>;
+  readonly leafAttributes?: unknown;
+  readonly leafComponent?: (props: Record<string, unknown>) => unknown;
+  readonly placement: 'leaf' | 'text';
+  readonly textAttributes?: unknown;
+}
+
+export function collectStaticMarkRenderConfigs(
+  kit: CompiledKit | undefined
+): Map<string, StaticMarkRenderConfig> {
+  const configs = new Map<string, StaticMarkRenderConfig>();
+  if (!kit) return configs;
+  for (const entry of kit.pluginsOrdered) {
+    const renderObj = staticRender(entry);
+    const markCfg =
+      renderObj.mark && typeof renderObj.mark === 'object'
+        ? (renderObj.mark as Record<string, unknown>)
+        : undefined;
+    const attributes =
+      renderObj.attributes && typeof renderObj.attributes === 'object'
+        ? (renderObj.attributes as Readonly<Record<string, unknown>>)
+        : undefined;
+    const leafAttributes = markCfg?.leafAttributes;
+    const textAttributes = markCfg?.textAttributes;
+    const leafComponent =
+      typeof markCfg?.leafComponent === 'function'
+        ? (markCfg.leafComponent as (props: Record<string, unknown>) => unknown)
+        : undefined;
+    const placement = markCfg?.placement === 'text' ? 'text' : 'leaf';
+    if (
+      attributes ||
+      leafAttributes ||
+      textAttributes ||
+      leafComponent ||
+      markCfg?.placement !== undefined
+    ) {
+      configs.set(entry.key, {
+        ...(attributes ? { attributes } : {}),
+        ...(leafAttributes ? { leafAttributes } : {}),
+        ...(leafComponent ? { leafComponent } : {}),
+        placement,
+        ...(textAttributes ? { textAttributes } : {}),
+      });
+    }
+  }
+  return configs;
+}
+
+const STATIC_LEAF_MARK_ORDER: ReadonlyArray<
+  readonly [markKey: string, fallbackTag: string | null]
+> = [
+  ['code', 'code'],
+  ['bold', 'strong'],
+  ['italic', 'em'],
+  ['underline', 'u'],
+  ['strikethrough', 's'],
+  ['highlight', 'mark'],
+  ['kbd', 'kbd'],
+  ['subscript', 'sub'],
+  ['superscript', 'sup'],
+  ['script', null],
+];
+
+const BUILTIN_STATIC_LEAF_KEYS = new Set(
+  STATIC_LEAF_MARK_ORDER.map(([markKey]) => markKey)
+);
+
+export function renderStaticTextLeafElement(
+  leaf: TextNode,
+  path: Path,
+  rootName: string,
+  key: string,
+  decorateTextLeaf?: HtmlRenderSpec['decorateTextLeaf'],
+  componentRenderers?: ReadonlyMap<
+    string,
+    (props: Record<string, unknown>) => unknown
+  >,
+  effectiveKit?: CompiledKit,
+  readEditor?: Editor,
+  includeStringSpan?: boolean,
+  includeEditorAttrs = true,
+  inline?: readonly StaticInterval[]
+): StaticReactElement {
+  const decoratedSpans =
+    leaf.text.length > 0 && decorateTextLeaf
+      ? decorateTextLeaf(leaf, path)
+      : undefined;
+  const rawTextNode: StaticReactNode =
+    decoratedSpans?.length || inline?.length
+      ? renderStaticDecoratedText(
+          leaf.text,
+          decoratedSpans ?? [],
+          key,
+          includeStringSpan,
+          inline,
+          path
+        )
+      : includeStringSpan
+        ? createStaticElement(
+            'span',
+            {
+              'data-editor-string': 'true',
+              'data-editor-start': 0,
+              'data-editor-end': leaf.text.length,
+            },
+            leaf.text.length > 0 ? leaf.text : '\uFEFF',
+            `${key}.s`
+          )
+        : leaf.text;
+  let leafInner: StaticReactNode =
+    !includeEditorAttrs || includeStringSpan
+      ? rawTextNode
+      : createStaticElement(
+          'span',
+          { 'data-editor-string': 'true' },
+          rawTextNode,
+          `${key}.str`
+        );
+  const leafRec = leaf as Readonly<Record<string, unknown>>;
+  const markConfigs = collectStaticMarkRenderConfigs(effectiveKit);
+  const textAttrs: Record<string, unknown> = {};
+  const leafAttrs: Record<string, unknown> = {};
+  for (const resolve of effectiveKit?.domLeafSpecs ?? []) {
+    const hint = resolve(leaf, leaf, path);
+    if (hint.tags?.length !== 0) continue;
+    const safe = resolveSanitizedAttrs(hint.attrs, hint.className, hint.style);
+    const attrs: Record<string, string> = {};
+    for (const { name, value } of safe.attrs.values()) attrs[name] = value;
+    if (safe.style) attrs.style = safe.style;
+    mergeAttributes(
+      leafAttrs,
+      toStaticReactProps(attrs, safe.className, undefined)
+    );
+  }
+
+  const activeMarkKeys: Array<{
+    readonly comp?: (props: Record<string, unknown>) => unknown;
+    readonly cfg?: StaticMarkRenderConfig;
+    readonly fallbackTag: string | null;
+    readonly markKey: string;
+  }> = [];
+
+  for (const [markKey, fallbackTag] of STATIC_LEAF_MARK_ORDER) {
+    const val = leafRec[markKey];
+    if (!val) continue;
+    const resolvedKey =
+      markKey === 'script'
+        ? val === 'sub'
+          ? 'subscript'
+          : val === 'sup'
+            ? 'superscript'
+            : markKey
+        : markKey;
+    const comp =
+      componentRenderers?.get(markKey) ??
+      (resolvedKey !== markKey
+        ? componentRenderers?.get(resolvedKey)
+        : undefined);
+    const cfg =
+      markConfigs.get(markKey) ??
+      (resolvedKey !== markKey ? markConfigs.get(resolvedKey) : undefined);
+    const tag =
+      markKey === 'script'
+        ? val === 'sub' || val === 'sup'
+          ? val
+          : null
+        : fallbackTag;
+    activeMarkKeys.push({ cfg, comp, fallbackTag: tag, markKey });
+  }
+  for (const [leafKey, leafVal] of Object.entries(leafRec)) {
+    if (
+      leafVal == null ||
+      leafVal === false ||
+      leafKey === 'text' ||
+      BUILTIN_STATIC_LEAF_KEYS.has(leafKey)
+    ) {
+      continue;
+    }
+    const comp = componentRenderers?.get(leafKey);
+    const cfg = markConfigs.get(leafKey);
+    if (!comp && !cfg) continue;
+    if (effectiveKit?.schema?.element?.(leafKey)) continue;
+    activeMarkKeys.push({ cfg, comp, fallbackTag: null, markKey: leafKey });
+  }
+
+  for (const item of activeMarkKeys) {
+    for (const [attrs, config, defaults] of [
+      [leafAttrs, item.cfg?.leafAttributes, { 'data-editor-leaf': true }],
+      [textAttrs, item.cfg?.textAttributes, { 'data-editor-node': 'text' }],
+    ] as const) {
+      mergeAttributes(
+        attrs,
+        typeof config === 'function'
+          ? config({
+              attributes: { ...defaults, ...attrs },
+              editor: readEditor,
+              leaf,
+              text: leaf,
+              path,
+            })
+          : config
+      );
+    }
+  }
+
+  const wrapMark = (
+    current: StaticReactNode,
+    markKey: string,
+    comp: ((props: Record<string, unknown>) => unknown) | undefined,
+    fallbackTag: string | null,
+    extraAttrs: Readonly<Record<string, unknown>> | undefined,
+    suffix: string
+  ): StaticReactNode => {
+    if (comp) {
+      return createStaticElement(
+        comp,
+        {
+          attributes: extraAttrs ? { ...extraAttrs } : {},
+          editor: readEditor,
+          leaf,
+          text: leaf,
+        },
+        current,
+        `${key}.${suffix}.${markKey}`
+      );
+    }
+    if (fallbackTag) {
+      return createStaticElement(
+        fallbackTag,
+        extraAttrs ? { ...extraAttrs } : {},
+        current,
+        `${key}.${suffix}.${markKey}`
+      );
+    }
+    return current;
+  };
+
+  for (const item of activeMarkKeys) {
+    if (item.cfg?.leafComponent) {
+      leafInner = wrapMark(
+        leafInner,
+        item.markKey,
+        item.cfg.leafComponent,
+        null,
+        undefined,
+        'lc'
+      );
+    }
+    if (item.cfg?.placement !== 'text') {
+      leafInner = wrapMark(
+        leafInner,
+        item.markKey,
+        item.comp,
+        item.fallbackTag,
+        item.cfg?.attributes,
+        'm'
+      );
+    }
+  }
+
+  const style: Record<string, string> = {};
+  if (typeof leaf.color === 'string') style.color = leaf.color;
+  if (typeof leaf.backgroundColor === 'string') {
+    style.backgroundColor = leaf.backgroundColor;
+  }
+
+  for (const { inject } of effectiveKit?.injects ?? []) {
+    const prop = inject.nodeProps;
+    if (!prop || typeof prop !== 'object' || inject.isElement === true) {
+      continue;
+    }
+    const { styleKey, nodeKey, transformProps, query } = prop as Record<
+      string,
+      unknown
+    >;
+    if (
+      typeof nodeKey === 'string' &&
+      leaf[nodeKey] !== undefined &&
+      typeof transformProps === 'function'
+    ) {
+      const ctx = {
+        editor: readEditor,
+        leaf,
+        text: leaf,
+        node: leaf,
+        nodeValue: leaf[nodeKey],
+        path,
+        props: textAttrs,
+      };
+      if (typeof query !== 'function' || query(ctx)) {
+        mergeAttributes(textAttrs, transformProps(ctx));
+      }
+    }
+    if (
+      typeof styleKey === 'string' &&
+      typeof nodeKey === 'string' &&
+      typeof leaf[nodeKey] === 'string' &&
+      isSafeObjectKey(styleKey)
+    ) {
+      style[styleKey] = leaf[nodeKey];
+    }
+  }
+
+  let textInner: StaticReactNode = createStaticElement(
+    'span',
+    {
+      ...(includeEditorAttrs ? { 'data-editor-leaf': 'true' } : {}),
+      ...leafAttrs,
+    },
+    leafInner,
+    `${key}.leaf`
+  );
+
+  for (const item of activeMarkKeys) {
+    if (item.cfg?.placement === 'text') {
+      textInner = wrapMark(
+        textInner,
+        item.markKey,
+        item.comp,
+        item.fallbackTag,
+        item.cfg.attributes,
+        'tm'
+      );
+    }
+  }
+
+  return createStaticElement(
+    'span',
+    {
+      ...(includeEditorAttrs
+        ? {
+            'data-editor-node': 'text',
+            'data-editor-path': path.join(','),
+            'data-editor-root': rootName,
+          }
+        : {}),
+      ...textAttrs,
+      ...(Object.keys(style).length > 0
+        ? { style: { ...(textAttrs.style as object), ...style } }
+        : {}),
+    },
+    textInner,
+    key
+  );
+}

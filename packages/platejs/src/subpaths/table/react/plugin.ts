@@ -1,0 +1,445 @@
+import { type Editor, isElementNode, type Path, PathApi } from '../../../core';
+import { usesAppleDOMHotkeys, writeDOMSelectionRange } from '../../../dom';
+import {
+  BaseTableCellPlugin,
+  BaseTablePlugin,
+  BaseTableRowPlugin,
+  type TableElement,
+} from '../../../features/table';
+import { toReactPlugin } from '../../react';
+import {
+  buildGridSelection,
+  clearNativeSelectionPreservingFocus,
+  expandRectangularCellPaths,
+  readActiveTableSelection,
+} from './dom-utils';
+import {
+  isImeProcessKey,
+  navigateTable,
+  selectAllInTable,
+  writeSelectedCells,
+} from './navigate';
+import { TableSelectionAttributesSync } from './selection-sync';
+import { isRtlDomElement } from './surface/geometry';
+
+/** React plugin for table cell elements. */
+export const TableCellPlugin = toReactPlugin(BaseTableCellPlugin);
+
+/** React plugin for table row elements with selection attribute syncing. */
+export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin).extend({
+  dependencies: [TableCellPlugin],
+  slots: {
+    afterEditable: TableSelectionAttributesSync,
+  },
+});
+
+/** React plugin for table blocks with keyboard navigation and cell selection. */
+export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
+  dependencies: [TableRowPlugin],
+  shortcuts: {
+    tab: {
+      keys: 'tab',
+      priority: 10,
+      handler: ({ editor }) =>
+        navigateTable(editor, { shiftKey: false }, 'Tab') ?? false,
+    },
+    untab: {
+      keys: 'shift+tab',
+      priority: 10,
+      handler: ({ editor }) =>
+        navigateTable(editor, { shiftKey: true }, 'Tab') ?? false,
+    },
+  },
+  on: {
+    paste: ({
+      editor,
+      event,
+      onPasteResult,
+    }: {
+      editor: Editor;
+      event: ClipboardEvent;
+      onPasteResult?: (result: {
+        diagnostics: readonly unknown[];
+        inserted: boolean;
+      }) => void;
+    }) => {
+      if (
+        event.defaultPrevented ||
+        !event.clipboardData ||
+        editor.read.view.isReadOnly()
+      ) {
+        return undefined;
+      }
+      const result = editor
+        .plugin(BaseTablePlugin)
+        .api.pasteCells(event.clipboardData);
+      if (!result) return undefined;
+      onPasteResult?.(result);
+      return true;
+    },
+    copy: writeSelectedCells,
+    cut: writeSelectedCells,
+    compositionKeyDown: ({
+      editor,
+      event,
+    }: {
+      editor: Editor;
+      event: KeyboardEvent;
+    }) => {
+      if (
+        !editor.read.view.isReadOnly() &&
+        !event.isComposing &&
+        isImeProcessKey(event)
+      ) {
+        navigateTable(editor, event, event.key);
+      }
+    },
+    keyDown: ({
+      editor,
+      event,
+    }: Readonly<{ editor: Editor; event: KeyboardEvent }>) => {
+      if (
+        event.defaultPrevented ||
+        editor.read.view.isReadOnly() ||
+        event.isComposing ||
+        ('nativeEvent' in event &&
+          (event.nativeEvent as KeyboardEvent).isComposing)
+      ) {
+        return undefined;
+      }
+      const apple = usesAppleDOMHotkeys(event.currentTarget);
+      const horizontal =
+        event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+      const table = horizontal
+        ? readActiveTableSelection(editor)?.table[0]
+        : null;
+      const rtl =
+        table && isRtlDomElement(editor.api.dom.resolveDOMNode(table));
+      const key = rtl
+        ? event.key === 'ArrowLeft'
+          ? 'ArrowRight'
+          : 'ArrowLeft'
+        : event.key;
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        (!event.shiftKey || key === 'Tab') &&
+        (!event.altKey ||
+          (apple && (key === 'ArrowUp' || key === 'ArrowDown'))) &&
+        (key === 'Tab' ||
+          key === 'Enter' ||
+          key === 'Escape' ||
+          horizontal ||
+          key === 'ArrowUp' ||
+          key === 'ArrowDown' ||
+          isImeProcessKey(event))
+      ) {
+        const handled = navigateTable(editor, event, key);
+        if (handled) {
+          // native-override: keep the DOM caret at the table navigation target.
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return handled;
+      }
+      if (
+        event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        (key === 'ArrowUp' ||
+          key === 'ArrowDown' ||
+          key === 'ArrowLeft' ||
+          key === 'ArrowRight')
+      ) {
+        const sel = editor.read.selection();
+        let gridContext: {
+          readonly anchorCell: readonly [number, number];
+          readonly focusCell: readonly [number, number];
+          readonly root?: string;
+          readonly tableNode: TableElement;
+          readonly tablePath: Path;
+        } | null = null;
+        if (sel?.kind === 'grid') {
+          const tableNode = editor.read.node(sel.tablePath, sel.root);
+          if (
+            tableNode &&
+            isElementNode(tableNode) &&
+            tableNode.type === 'table' &&
+            tableNode.children.length > 0
+          ) {
+            gridContext = {
+              anchorCell: sel.anchorCell,
+              focusCell: sel.focusCell,
+              root: sel.root,
+              tableNode: tableNode as TableElement,
+              tablePath: sel.tablePath,
+            };
+          }
+        } else if (sel?.kind === 'text' || sel?.kind === 'node') {
+          const tableSel = readActiveTableSelection(editor);
+          const isWholeTableBlockSel =
+            sel.kind === 'node' &&
+            tableSel !== null &&
+            sel.paths.some((p) => PathApi.equals(p, tableSel.table[1]));
+          if (
+            tableSel &&
+            !isWholeTableBlockSel &&
+            tableSel.table[0].children.length > 0 &&
+            (sel.kind === 'node' || tableSel.cells.length > 1)
+          ) {
+            const [tableNode, tablePath] = tableSel.table;
+            const depth = tablePath.length;
+            let anchorCellPath: Path | null = null;
+            let focusCellPath: Path | null = null;
+            for (const [cellNode, cellPath] of tableSel.cells) {
+              const cellKey =
+                editor.read.key(cellNode, tableSel.root) ??
+                editor.read.key(cellPath, tableSel.root);
+              if (cellKey === tableSel.anchor) anchorCellPath = cellPath;
+              if (cellKey === tableSel.focus) focusCellPath = cellPath;
+            }
+            if (!anchorCellPath) {
+              anchorCellPath = tableSel.cells[0]?.[1] ?? null;
+            }
+            if (!focusCellPath) {
+              focusCellPath = tableSel.cells.at(-1)?.[1] ?? anchorCellPath;
+            }
+            if (
+              anchorCellPath &&
+              focusCellPath &&
+              anchorCellPath.length >= depth + 2 &&
+              focusCellPath.length >= depth + 2
+            ) {
+              const aRow = anchorCellPath[depth];
+              const aCol = anchorCellPath[depth + 1];
+              const fRow = focusCellPath[depth];
+              const fCol = focusCellPath[depth + 1];
+              if (
+                aRow !== undefined &&
+                aCol !== undefined &&
+                fRow !== undefined &&
+                fCol !== undefined
+              ) {
+                gridContext = {
+                  anchorCell: [aRow, aCol],
+                  focusCell: [fRow, fCol],
+                  root: tableSel.root,
+                  tableNode,
+                  tablePath,
+                };
+              }
+            }
+          } else if (
+            sel.kind === 'text' &&
+            tableSel &&
+            !isWholeTableBlockSel &&
+            tableSel.table[0].children.length > 0 &&
+            tableSel.cells.length === 1
+          ) {
+            const [tableNode, tablePath] = tableSel.table;
+            const depth = tablePath.length;
+            const onlyCellPath = tableSel.cells[0]?.[1];
+            const rowIdx = onlyCellPath?.[depth];
+            const colIdx = onlyCellPath?.[depth + 1];
+            if (onlyCellPath && rowIdx !== undefined && colIdx !== undefined) {
+              const movingForward = key === 'ArrowRight' || key === 'ArrowDown';
+              const boundaryPt = movingForward
+                ? editor.read.points.end(onlyCellPath, tableSel.root)
+                : editor.read.points.start(onlyCellPath, tableSel.root);
+              const atBoundary = Boolean(
+                boundaryPt &&
+                boundaryPt.offset === sel.focus.offset &&
+                PathApi.equals(boundaryPt.path, sel.focus.path)
+              );
+              const dr = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
+              const dc =
+                key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0;
+              const nextRow = rowIdx + dr;
+              const targetRow =
+                nextRow >= 0 && nextRow < tableNode.children.length
+                  ? tableNode.children[nextRow]
+                  : undefined;
+              const nextCol = colIdx + dc;
+              const hasAdjacentCell = Boolean(
+                targetRow &&
+                isElementNode(targetRow) &&
+                nextCol >= 0 &&
+                nextCol < targetRow.children.length &&
+                (nextRow !== rowIdx || nextCol !== colIdx)
+              );
+              if (atBoundary && hasAdjacentCell) {
+                gridContext = {
+                  anchorCell: [rowIdx, colIdx],
+                  focusCell: [rowIdx, colIdx],
+                  root: tableSel.root,
+                  tableNode,
+                  tablePath,
+                };
+              }
+            }
+          }
+        }
+        if (gridContext) {
+          const dr = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
+          const dc = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0;
+          const { anchorCell, focusCell, root, tableNode, tablePath } =
+            gridContext;
+          const nextRow = Math.max(
+            0,
+            Math.min(tableNode.children.length - 1, focusCell[0] + dr)
+          );
+          const targetRow = tableNode.children[nextRow];
+          if (
+            targetRow &&
+            isElementNode(targetRow) &&
+            targetRow.children.length > 0
+          ) {
+            const nextCol = Math.max(
+              0,
+              Math.min(targetRow.children.length - 1, focusCell[1] + dc)
+            );
+            if (nextRow !== focusCell[0] || nextCol !== focusCell[1]) {
+              const anchorRow = anchorCell[0];
+              const anchorCol = anchorCell[1];
+              const anchorPath: Path = [...tablePath, anchorRow, anchorCol];
+              const focusPath: Path = [...tablePath, nextRow, nextCol];
+              const paths = expandRectangularCellPaths(
+                tableNode,
+                tablePath,
+                anchorRow,
+                anchorCol,
+                nextRow,
+                nextCol
+              );
+              if (paths.length > 0) {
+                const nextSel = buildGridSelection(
+                  tablePath,
+                  paths,
+                  anchorPath,
+                  focusPath,
+                  root
+                );
+                editor.tx(
+                  (tx) => {
+                    tx.setSelection(nextSel);
+                  },
+                  { origin: 'table:selection', save: false }
+                );
+                const editable =
+                  (editor.api?.dom?.editable?.() as
+                    | HTMLElement
+                    | null
+                    | undefined) ?? null;
+                clearNativeSelectionPreservingFocus(editable);
+              }
+            }
+            // native-override: extend multi-cell table grid selection on Shift+Arrow instead of native text selection
+            event.preventDefault();
+            event.stopPropagation();
+            return true;
+          }
+        }
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.key.toLowerCase() === 'c' || event.key.toLowerCase() === 'x')
+      ) {
+        const selected = readActiveTableSelection(editor);
+        if (selected?.rectangular && selected.cells.length > 1) {
+          const gridPaths = selected.cells
+            .map(([, path]) => path)
+            .sort(PathApi.compare);
+          const editable =
+            (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ??
+            null;
+          const doc = editable?.ownerDocument ?? null;
+          const win = doc?.defaultView ?? null;
+          const winSel = win?.getSelection?.() ?? null;
+          if (
+            editable &&
+            doc &&
+            editable.contains(doc.activeElement) &&
+            winSel &&
+            winSel.isCollapsed
+          ) {
+            const firstPath = gridPaths[0];
+            const lastPath = gridPaths.at(-1);
+            let firstCellEl =
+              firstPath !== undefined
+                ? (editor.api?.dom?.resolveDOMNode?.(
+                    editor.read.node(firstPath, selected.root)
+                  ) as HTMLElement | null | undefined)
+                : null;
+            let lastCellEl =
+              lastPath !== undefined
+                ? (editor.api?.dom?.resolveDOMNode?.(
+                    editor.read.node(lastPath, selected.root)
+                  ) as HTMLElement | null | undefined)
+                : null;
+            if (!firstCellEl || !lastCellEl) {
+              const selectedEls = editable.querySelectorAll<HTMLElement>(
+                '[data-table-cell-selected="true"]'
+              );
+              firstCellEl ??= selectedEls[0] ?? null;
+              lastCellEl ??=
+                selectedEls.length > 0
+                  ? selectedEls.item(selectedEls.length - 1)
+                  : null;
+            }
+            if (firstCellEl && lastCellEl) {
+              try {
+                const domRange = doc.createRange();
+                domRange.setStart(firstCellEl, 0);
+                domRange.setEnd(lastCellEl, lastCellEl.childNodes.length);
+                writeDOMSelectionRange(winSel, domRange);
+
+                let cleaned = false;
+                const cleanup = () => {
+                  if (cleaned) return;
+                  cleaned = true;
+                  doc.removeEventListener('copy', onClipDone, false);
+                  doc.removeEventListener('cut', onClipDone, false);
+                  doc.removeEventListener('keyup', cleanup, true);
+                  clearTimeout(timer);
+                  if (
+                    winSel.anchorNode === domRange.startContainer &&
+                    winSel.anchorOffset === domRange.startOffset &&
+                    winSel.focusNode === domRange.endContainer &&
+                    winSel.focusOffset === domRange.endOffset
+                  ) {
+                    clearNativeSelectionPreservingFocus(editable);
+                  }
+                };
+                const onClipDone = () => {
+                  cleanup();
+                };
+                const timer = setTimeout(cleanup, 150);
+                doc.addEventListener('copy', onClipDone, false);
+                doc.addEventListener('cut', onClipDone, false);
+                doc.addEventListener('keyup', cleanup, true);
+              } catch {
+                // Ignore disconnected range errors.
+              }
+            }
+          }
+        }
+      }
+      if (
+        !event.altKey &&
+        !event.shiftKey &&
+        (apple ? event.metaKey : event.ctrlKey) &&
+        event.key.toLowerCase() === 'a' &&
+        selectAllInTable(editor)
+      ) {
+        // native-override: progressive table select-all selects table cells instead of the entire document
+        event.preventDefault();
+        event.stopPropagation();
+        return true;
+      }
+      return undefined;
+    },
+  },
+});

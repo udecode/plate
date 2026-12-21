@@ -6,10 +6,10 @@ import {
   type HtmlCodecPortApi,
   escapeHtmlAttr,
 } from '../../core';
-import { parseHtml as _parseHtmlWithCodecs } from '../../html';
 import { isSafeStyleValue } from '../../interchange/css-safety';
 import {
   type BaseHtmlCodecDescriptor,
+  type BaseHtmlParseFn,
   decodeListAwareHtml,
   type ListHtmlDiagnostic,
 } from './html-decode';
@@ -17,7 +17,8 @@ import { resolveIndentOptions, num } from './indent-options';
 import { readListMarker } from './numbering';
 
 export function activateListHtml(ed: Editor) {
-  if (!ed.kit.pluginsByKey.has('html')) return undefined;
+  const htmlEntry = ed.kit.pluginsByKey.get('html');
+  if (!htmlEntry) return undefined;
   type SessionPortHost = {
     readonly getPort?: <T>(token: typeof HtmlCodecPort) => T | undefined;
     readonly replacePort?: <T>(token: typeof HtmlCodecPort, impl: T) => void;
@@ -26,6 +27,16 @@ export function activateListHtml(ed: Editor) {
       expectedImpl?: T
     ) => void;
   };
+  type HtmlPluginLookup = {
+    readonly plugin?: (handle: unknown) => {
+      readonly api?: {
+        readonly parseDocument?: BaseHtmlParseFn;
+      };
+    };
+  };
+  const getBaseHtmlParse = (): BaseHtmlParseFn | undefined =>
+    (ed as unknown as HtmlPluginLookup).plugin?.(htmlEntry.handle)?.api
+      ?.parseDocument;
   const portHost = ed.getSession() as unknown as SessionPortHost;
   const preparedTypes = new Set<string>();
   for (const [key, codec] of ed.kit.codecs.get('html') ?? []) {
@@ -44,22 +55,21 @@ export function activateListHtml(ed: Editor) {
     );
   const parsePrepared = (html: string, options?: Record<string, unknown>) => {
     if (!preparedTypes.size && !usesRoots) return undefined;
-    const result = _parseHtmlWithCodecs(html, {
-      ...options,
-      plugins: ed.kit.pluginsOrdered,
-    });
+    const baseHtmlParse = getBaseHtmlParse();
+    if (!baseHtmlParse) return undefined;
+    const result = baseHtmlParse(html, options);
     return !result.ok ||
-      result.document.roots ||
-      hasPreparedElement(result.document.children)
+      result.document?.roots ||
+      hasPreparedElement(result.document?.children ?? [])
       ? result
       : undefined;
   };
   const deserialize = (html = '') => {
     const source = typeof html === 'string' ? html : '';
     const result = parsePrepared(source);
-    return result?.ok
+    return result?.ok && result.document
       ? [...result.document.children]
-      : [...decodeListAwareHtml(source, ed)];
+      : [...decodeListAwareHtml(source, ed, undefined, [], getBaseHtmlParse())];
   };
   const priorCodec = ed.getPort(HtmlCodecPort);
   let unregisterCodec: (() => void) | undefined;
@@ -184,7 +194,13 @@ export function activateListHtml(ed: Editor) {
     }
     const diagnostics: ListHtmlDiagnostic[] = [];
     const document = {
-      children: decodeListAwareHtml(html, ed, parseOptions, diagnostics),
+      children: decodeListAwareHtml(
+        html,
+        ed,
+        parseOptions,
+        diagnostics,
+        getBaseHtmlParse()
+      ),
     };
     return diagnostics.some((d) => d.severity === 'error')
       ? { ok: false, diagnostics }

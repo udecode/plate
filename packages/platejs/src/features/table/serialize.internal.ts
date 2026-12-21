@@ -1,6 +1,6 @@
 import { type Descendant, type Editor, isElementNode } from '../../core';
 import { buildTableSlotGrid } from './grid-layout.internal';
-import type { TableSelection } from './index';
+import type { TableSelection } from './types';
 
 export type TableFormat = 'csv' | 'markdown' | 'tsv';
 

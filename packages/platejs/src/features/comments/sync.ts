@@ -1,4 +1,5 @@
-import type { BaseCommentsPlugin, CommentRemoteUpdate } from './index';
+import type { CommentsPlugin as BaseCommentsPlugin } from './plugin';
+import type { CommentRemoteUpdate } from './types';
 
 /** Default room event name used for broadcasting comment sync updates. */
 export const COMMENT_SYNC_EVENT = 'comments:update';

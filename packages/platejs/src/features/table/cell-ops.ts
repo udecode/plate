@@ -1,0 +1,410 @@
+import {
+  type Editor,
+  type ElementNode,
+  getNodeAtDoc,
+  isElementNode,
+  LockPolicyPort,
+  type Path,
+  RangeApi,
+  type Selection,
+  SelectionApi,
+  type Transaction,
+} from '../../core';
+import { hasDefaultCellContent } from './grid-ops.internal';
+import { isTableGridLocked } from './presentation.internal';
+import { readTableSelectionInfo } from './queries-selection';
+import {
+  createEmptyCell,
+  getColSpan,
+  inferTableRowAndCellTypes,
+  isCellElement,
+  isTableRowNode,
+  TableMap,
+} from './table-map';
+import type { TableElement, TableSelection } from './types';
+
+function spliceTableColumnWidthsInTx(
+  tx: Transaction,
+  table: ElementNode,
+  tablePath: Path,
+  mode: 'delete' | 'insert',
+  colIndex: number,
+  root: string | undefined
+): void {
+  const tableEl = table as TableElement;
+  const rawWidths = Array.isArray(tableEl.columnWidths)
+    ? tableEl.columnWidths
+    : Array.isArray(tableEl.colSizes)
+      ? tableEl.colSizes
+      : null;
+  if (!rawWidths || rawWidths.length === 0) return;
+  const nextWidths = [...rawWidths];
+  if (mode === 'insert') {
+    const insertAt = Math.max(0, Math.min(colIndex, nextWidths.length));
+    const fallbackW =
+      nextWidths[insertAt] ??
+      nextWidths[Math.max(0, insertAt - 1)] ??
+      nextWidths[0] ??
+      0;
+    nextWidths.splice(insertAt, 0, fallbackW);
+  } else {
+    if (colIndex < 0 || colIndex >= nextWidths.length) return;
+    nextWidths.splice(colIndex, 1);
+  }
+  tx.setNodeProps(
+    tablePath,
+    {
+      columnWidths: nextWidths,
+      ...(Array.isArray(tableEl.colSizes) ? { colSizes: nextWidths } : {}),
+    },
+    root
+  );
+}
+
+export function applyDeleteColumnInTx(
+  tx: Transaction,
+  table: ElementNode,
+  tablePath: Path,
+  colIndex: number,
+  root: string | undefined
+): boolean {
+  const map = TableMap.get(table);
+  if (map.width <= 1 || colIndex < 0 || colIndex >= map.width) return false;
+  let removed = false;
+  let rowIdx = 0;
+  let ordCursor = 0;
+  for (let r = 0; r < table.children.length; r += 1) {
+    const row = table.children[r];
+    if (!isElementNode(row) || !isTableRowNode(row)) continue;
+    while (ordCursor < map.cellCount && map.cellRows[ordCursor] < rowIdx) {
+      ordCursor += 1;
+    }
+    const rowCells: Array<{
+      readonly cell: ElementNode;
+      readonly col: number;
+      readonly colSpan: number;
+      readonly physIdx: number;
+    }> = [];
+    for (let c = 0; c < row.children.length; c += 1) {
+      const child = row.children[c];
+      if (!isElementNode(child)) continue;
+      if (ordCursor < map.cellCount && map.cellRows[ordCursor] === rowIdx) {
+        rowCells.push({
+          cell: child,
+          col: map.cellCols[ordCursor],
+          colSpan: map.cellColSpans[ordCursor],
+          physIdx: c,
+        });
+        ordCursor += 1;
+      }
+    }
+    const hit = rowCells.find(
+      (entry) => entry.col <= colIndex && entry.col + entry.colSpan > colIndex
+    );
+    if (hit) {
+      if (hit.colSpan > 1) {
+        const nextSpan = hit.colSpan - 1;
+        tx.setNodeProps(
+          [...tablePath, r, hit.physIdx],
+          { colSpan: nextSpan > 1 ? nextSpan : undefined },
+          root
+        );
+        removed = true;
+      } else if (row.children.length > 1) {
+        tx.removeNodes([...tablePath, r], hit.physIdx, 1, root);
+        removed = true;
+      }
+    }
+    rowIdx += 1;
+  }
+  if (removed) {
+    spliceTableColumnWidthsInTx(tx, table, tablePath, 'delete', colIndex, root);
+  }
+  return removed;
+}
+
+export function applyInsertColumnInTx(
+  tx: Transaction,
+  table: ElementNode,
+  tablePath: Path,
+  colIndex: number,
+  root: string | undefined
+): boolean {
+  const { cellType } = inferTableRowAndCellTypes(table);
+  const map = TableMap.get(table);
+  let inserted = false;
+  let rowIdx = 0;
+  let ordCursor = 0;
+  for (let r = 0; r < table.children.length; r += 1) {
+    const row = table.children[r];
+    if (!isElementNode(row) || !isTableRowNode(row)) continue;
+    while (ordCursor < map.cellCount && map.cellRows[ordCursor] < rowIdx) {
+      ordCursor += 1;
+    }
+    const rowCells: Array<{
+      readonly cell: ElementNode;
+      readonly col: number;
+      readonly colSpan: number;
+      readonly physIdx: number;
+    }> = [];
+    for (let c = 0; c < row.children.length; c += 1) {
+      const child = row.children[c];
+      if (!isElementNode(child)) continue;
+      if (ordCursor < map.cellCount && map.cellRows[ordCursor] === rowIdx) {
+        rowCells.push({
+          cell: child,
+          col: map.cellCols[ordCursor],
+          colSpan: map.cellColSpans[ordCursor],
+          physIdx: c,
+        });
+        ordCursor += 1;
+      }
+    }
+    const spanningInRow = rowCells.find(
+      (entry) => entry.col < colIndex && entry.col + entry.colSpan > colIndex
+    );
+    if (spanningInRow) {
+      tx.setNodeProps(
+        [...tablePath, r, spanningInRow.physIdx],
+        { colSpan: getColSpan(spanningInRow.cell) + 1 },
+        root
+      );
+      inserted = true;
+      rowIdx += 1;
+      continue;
+    }
+    const occupyingOrd =
+      colIndex > 0 && colIndex < map.width
+        ? map.ordinalAt(rowIdx, colIndex)
+        : -1;
+    if (
+      occupyingOrd >= 0 &&
+      map.cellRows[occupyingOrd] < rowIdx &&
+      map.cellCols[occupyingOrd] < colIndex &&
+      map.cellCols[occupyingOrd] + map.cellColSpans[occupyingOrd] > colIndex
+    ) {
+      inserted = true;
+      rowIdx += 1;
+      continue;
+    }
+    const firstAfter = rowCells.find((entry) => entry.col >= colIndex);
+    const idx = firstAfter ? firstAfter.physIdx : row.children.length;
+    const rowCellType = row.type === 'tableRow' ? 'tableCell' : cellType;
+    tx.insertNodes(
+      [...tablePath, r],
+      idx,
+      [createEmptyCell('', rowCellType)],
+      root
+    );
+    inserted = true;
+    rowIdx += 1;
+  }
+  if (inserted) {
+    spliceTableColumnWidthsInTx(tx, table, tablePath, 'insert', colIndex, root);
+  }
+  return inserted;
+}
+
+export function clearTableCellsInTx(
+  tx: Transaction,
+  editor: Editor,
+  view: TableSelection | null,
+  text?: string
+): boolean {
+  if (!view || isTableGridLocked(view.table[0])) return false;
+  const { root, cells } = view;
+  const locks = editor.getPort(LockPolicyPort);
+  const doc = tx.getValue();
+  for (const [, path] of cells) {
+    if (locks?.isPathLocked(path, root, { includeDescendants: true })) {
+      return false;
+    }
+    for (let depth = 1; depth <= path.length; depth++) {
+      const node = getNodeAtDoc(doc, path.slice(0, depth), root);
+      if (
+        !isElementNode(node) ||
+        editor.read.schema.element(node.type)?.behavior.readOnly
+      ) {
+        return false;
+      }
+    }
+  }
+  let cleared = false;
+  for (const [, path] of cells) {
+    const cell = getNodeAtDoc(doc, path, root);
+    if (!isCellElement(cell)) continue;
+    if (hasDefaultCellContent(cell)) continue;
+    tx.removeNodes(path, 0, cell.children.length, root);
+    tx.insertNodes(
+      path,
+      0,
+      [{ children: [{ text: '' }], type: 'paragraph' }],
+      root
+    );
+    cleared = true;
+  }
+  if (text) {
+    const focus =
+      cells.find(([cell]) => editor.read.key(cell, root) === view.focus) ??
+      cells.at(-1);
+    if (!focus) return false;
+    const at = tx.points.start(focus[1], root);
+    if (!at) return false;
+    const previous = tx.selection();
+    const preserve =
+      previous && (SelectionApi.root(previous) ?? 'main') !== (root ?? 'main');
+    tx.text.insert(text, { at, root });
+    if (preserve) tx.setSelection(previous);
+    else {
+      const end = tx.points.end(focus[1], root);
+      if (end) {
+        tx.setSelection({
+          kind: 'text',
+          anchor: end,
+          focus: end,
+          ...(root ? { root } : {}),
+        });
+      }
+    }
+    return true;
+  }
+  return cleared;
+}
+
+export function insertCellText(
+  editor: Editor,
+  tx: Transaction,
+  rawInput: unknown
+) {
+  const { text, options } = (rawInput ?? {}) as {
+    text?: string;
+    options?: { at?: Selection; root?: string };
+  };
+  if (!text) return undefined;
+  const at = options?.at;
+  if (at && (typeof at !== 'object' || !('anchor' in at || 'kind' in at))) {
+    return undefined;
+  }
+  const selection =
+    at && 'anchor' in at
+      ? {
+          ...at,
+          kind: 'text' as const,
+          root: SelectionApi.root(at) ?? options?.root,
+        }
+      : (at ?? tx.selection());
+  if (
+    !selection ||
+    (selection.kind === 'text' &&
+      selection.anchor.path.length === selection.focus.path.length &&
+      selection.anchor.path.every(
+        (part, index) => part === selection.focus.path[index]
+      ))
+  ) {
+    return undefined;
+  }
+  const view = deleteCellSelection(editor, selection);
+  if (!view) return undefined;
+  return clearTableCellsInTx(tx, editor, view, text);
+}
+
+export function deleteBesideTable(
+  editor: Editor,
+  tx: Transaction,
+  forward: boolean
+) {
+  const selection = tx.selection();
+  if (!selection) return undefined;
+  const root = SelectionApi.root(selection) ?? undefined;
+  const doc = tx.getValue();
+  const locks = editor.getPort(LockPolicyPort);
+  const isTable = (path: Path) =>
+    getNodeAtDoc(doc, path, root)?.type === 'table';
+  if (selection.kind === 'node') {
+    const related = selection.paths.some(
+      (path) =>
+        isTable(path.slice(0, 1)) ||
+        (path.length === 1 && isTable([path[0] + (forward ? 1 : -1)]))
+    );
+    if (!related) return undefined;
+    for (const path of selection.paths) {
+      if (locks?.isPathLocked(path, root, { includeDescendants: true })) {
+        return false;
+      }
+      for (let depth = 1; depth <= path.length; depth++) {
+        const node = getNodeAtDoc(doc, path.slice(0, depth), root);
+        if (
+          !isElementNode(node) ||
+          editor.read.schema.element(node.type)?.behavior.readOnly ||
+          (isCellElement(node) && depth === path.length) ||
+          (isTableRowNode(node) && depth === path.length)
+        ) {
+          return false;
+        }
+      }
+    }
+    tx.slice.delete();
+    return true;
+  }
+  if (selection.kind !== 'text' || !RangeApi.isCollapsed(selection)) {
+    return undefined;
+  }
+  const { path, offset } = selection.anchor;
+  if (path.length !== 2 || offset !== 0 || path[1] !== 0) return undefined;
+  const index = path[0];
+  const tableIndex = index + (forward ? 1 : -1);
+  if (tableIndex < 0 || !isTable([tableIndex])) return undefined;
+  const paragraph = getNodeAtDoc(doc, [index], root);
+  if (!isElementNode(paragraph) || paragraph.type !== 'paragraph') {
+    return undefined;
+  }
+  const empty =
+    paragraph.children.length === 1 && paragraph.children[0].text === '';
+  if (forward && !empty) return undefined;
+  if (locks?.isPathLocked([index], root, { includeDescendants: true })) {
+    return false;
+  }
+  const trailing =
+    !root &&
+    index === doc.children.length - 1 &&
+    editor.kit.pluginsByKey.has('trailingBlock');
+  if (empty && !trailing) tx.removeNodes([], index, 1, root);
+  const point = forward
+    ? tx.points.start([index], root)
+    : tx.points.end([tableIndex], root);
+  if (point) {
+    tx.setSelection({
+      kind: 'text',
+      anchor: point,
+      focus: point,
+      ...(root ? { root } : {}),
+    });
+  }
+  return true;
+}
+
+export function deleteCellSelection(editor: Editor, at?: Selection) {
+  const selection = at ?? editor.read.selection();
+  if (
+    !selection ||
+    (selection.kind !== 'grid' &&
+      selection.kind !== 'node' &&
+      selection.kind !== 'text')
+  ) {
+    return null;
+  }
+  const view = readTableSelectionInfo(editor, selection);
+  if (!view || (selection.kind === 'text' && view.cells.length < 2)) {
+    return null;
+  }
+  const depth = view.table[1].length;
+  if (
+    selection.kind === 'node' &&
+    selection.paths.some(
+      (path) => path.length <= depth || path.length > depth + 2
+    )
+  ) {
+    return null;
+  }
+  return view;
+}

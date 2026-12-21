@@ -1,5 +1,5 @@
 import { isElementNode } from '../../core';
-import type { TableElement } from './index';
+import type { TableElement } from './types';
 
 interface AuthoredMarkLike {
   readonly before?: unknown;

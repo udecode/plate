@@ -6,7 +6,7 @@ import {
   type Transaction,
 } from '../core';
 import { getEditorViewAuthored } from '../view/editor-view';
-import type { AuthoredApi } from './index';
+import type { AuthoredApi } from './contracts';
 
 function inputMode(editor: Editor) {
   const view = getEditorViewAuthored(editor);
