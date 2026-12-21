@@ -490,7 +490,23 @@ const scrollElementInContainer = (
     0,
     container.scrollHeight - container.clientHeight
   );
-  const nextTop = Math.min(maxScroll, Math.max(0, relativeTop - offset));
+  let nextTop = Math.min(maxScroll, Math.max(0, relativeTop - offset));
+
+  // Snap code-diff scrolling to a full row boundary so the first visible line
+  // under the toolbar never starts sliced in half.
+  if (element.closest('[data-slot="diff-code-row"]')) {
+    const rows = container.querySelectorAll('[data-slot="diff-code-row"]');
+    for (const row of rows) {
+      const rowTop =
+        row.getBoundingClientRect().top -
+        containerRect.top +
+        container.scrollTop;
+      if (rowTop >= nextTop - 1) {
+        nextTop = Math.min(maxScroll, Math.max(0, Math.ceil(rowTop)));
+        break;
+      }
+    }
+  }
 
   if (behavior === 'smooth' && typeof container.scrollTo === 'function') {
     container.scrollTo({ behavior: 'smooth', top: nextTop });
@@ -2732,7 +2748,10 @@ function CodeDiffLineRow({
           data-line-sign={sign}
         />
       </span>
-      <span className="min-w-0 flex-1 ps-2 pe-3 wrap-break-word whitespace-pre-wrap">
+      <span
+        className="min-w-0 flex-1 ps-2 pe-3 wrap-break-word whitespace-pre-wrap"
+        style={codeHangingIndentStyle(line.text)}
+      >
         {emptyDiff && <span {...emptyDiff} />}
         {codeSegmentsOf(
           line,
@@ -2762,6 +2781,18 @@ function CodeDiffLineRow({
     </span>
   );
 }
+
+const codeHangingIndentStyle = (text: string): React.CSSProperties => {
+  const match = /^[ \t]+/.exec(text);
+  const indentCh = match
+    ? Math.min(24, match[0].replaceAll('\t', '  ').length)
+    : 0;
+
+  return {
+    paddingInlineStart: `calc(0.5rem + ${indentCh + 2}ch)`,
+    textIndent: `-${indentCh + 2}ch`,
+  };
+};
 
 const useCodeSyntax = (editor: Editor, element: ElementNode) => {
   const highlight = useCodeHighlightState(editor);

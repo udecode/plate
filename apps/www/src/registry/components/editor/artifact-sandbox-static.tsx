@@ -30,6 +30,12 @@ const tokenClassName = (token: string) => {
 const summarizeDirective = (values: readonly string[] | undefined) =>
   values && values.length > 0 ? values.join(' ') : "'none'";
 
+const leadingIndentCh = (text: string) => {
+  const match = /^[ \t]+/.exec(text);
+
+  return match ? Math.min(24, match[0].replaceAll('\t', '  ').length) : 0;
+};
+
 /** Read-only, line-numbered HTML source with light tag and attribute coloring. */
 export function ArtifactSandboxSource({
   className,
@@ -39,6 +45,7 @@ export function ArtifactSandboxSource({
   html: string;
 }) {
   const lines = html.split('\n').map((text, index) => ({
+    indentCh: leadingIndentCh(text),
     number: index + 1,
     parts: text.split(HTML_TOKEN).map((part, partIndex) => ({
       isToken: partIndex % 2 === 1,
@@ -55,13 +62,19 @@ export function ArtifactSandboxSource({
       )}
       data-slot="artifact-sandbox-source"
     >
-      <code className='table w-full [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+      <code className='table w-full table-fixed [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
         {lines.map((line) => (
           <span key={line.number} className="table-row">
-            <span className="table-cell pr-4 text-right text-muted-foreground/60 select-none">
+            <span className="table-cell w-10 pr-4 text-right align-top text-muted-foreground/60 select-none">
               {line.number}
             </span>
-            <span className="table-cell whitespace-pre">
+            <span
+              className="table-cell whitespace-pre-wrap"
+              style={{
+                paddingInlineStart: `${line.indentCh + 2}ch`,
+                textIndent: `-${line.indentCh + 2}ch`,
+              }}
+            >
               {line.parts.map((part) =>
                 part.text ? (
                   <span

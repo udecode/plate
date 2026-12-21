@@ -4,11 +4,14 @@ import { cn } from 'cn';
 import {
   TriangleAlert,
   Ban,
+  CheckIcon,
   Code2,
   Columns2,
+  CopyIcon,
   EyeIcon,
   FrameIcon,
   GitBranchIcon,
+  Loader2Icon,
   LockIcon,
   MoreHorizontalIcon,
   PaletteIcon,
@@ -1008,12 +1011,10 @@ export function ArtifactSandboxPane({
         errorMessage={sandboxError}
         events={events}
         lifecycle={effectiveLifecycle}
-        pip={displayMode === 'pip'}
         proxyMode={Boolean(sandboxProxyUrl)}
         resourceUri={resourceUri}
         status={sandboxStatus}
         syncStatusSlot={inlineSyncStatus ? null : syncStatusSlot}
-        onTogglePip={togglePip}
       />
     </>
   );
@@ -1046,15 +1047,15 @@ export function ArtifactSandboxPane({
             key={value}
             aria-label={label}
             aria-selected={tab === value}
-            className="extend-touch-target inline-flex size-9 shrink-0 items-center justify-center gap-1 rounded-md px-0 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs md:h-6.5 md:w-auto md:px-1.5 @[700px]:w-auto @[700px]:px-2"
+            className="extend-touch-target inline-flex h-9 w-auto shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs md:h-6.5 md:px-2"
             data-state={tab === value ? 'active' : 'inactive'}
             onClick={() => setTab(value)}
             role="tab"
             title={label}
             type="button"
           >
-            {icon}
-            <span className="hidden @[700px]:inline">{label}</span>
+            <span className="hidden @[700px]:inline-flex">{icon}</span>
+            <span>{label}</span>
           </button>
         ))}
       </div>
@@ -1154,7 +1155,7 @@ export function ArtifactSandboxPane({
       <div
         className={cn(
           'relative min-h-0 flex-1 bg-muted/40',
-          tab === 'diff' && previousHtml !== undefined
+          tab === 'code' || (tab === 'diff' && previousHtml !== undefined)
             ? 'overflow-hidden'
             : 'overflow-auto'
         )}
@@ -1340,7 +1341,7 @@ export function ArtifactSandboxPane({
               }
             />
           ) : (
-            <ArtifactSandboxSource className="bg-background" html={html} />
+            <ArtifactSandboxReadonlySource html={html} />
           )
         ) : null}
         {tab === 'diff' ? (
@@ -1354,16 +1355,69 @@ export function ArtifactSandboxPane({
               afterLabel="Current"
               before={toCodeDocument(previousHtml)}
               beforeLabel="Previous"
-              className="h-full bg-background p-3"
+              className="h-full bg-background p-3 [&_[data-diff-code-row-kind=unchanged]_[data-slot=diff-code-gutter]]:bg-background! [&_[data-diff-code-split]_pre]:bg-background! [&_[data-diff-code-unified]_pre]:bg-background! [&_[data-slot=document-diff-body]]:rounded-md [&_[data-slot=document-diff-body]]:border [&_[data-slot=document-diff-body]]:bg-background"
               defaultView="unified"
               identity="authoritative"
               onBackToEdit={() => setTab('code')}
               plugins={DIFF_PLUGINS}
+              unifiedContentClassName="border-0 p-0"
             />
           )
         ) : null}
       </div>
     </ArtifactModalityShell>
+  );
+}
+
+function ArtifactSandboxReadonlySource({ html }: { html: string }) {
+  const [copied, setCopied] = React.useState(false);
+  const timerRef = React.useRef<number | null>(null);
+  const lines = html === '' ? 0 : html.split('\n').length;
+
+  React.useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    []
+  );
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(html).then(() => {
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    });
+  };
+
+  return (
+    <div
+      className="flex h-full min-h-0 flex-col gap-2 bg-background p-3"
+      data-slot="artifact-sandbox-readonly-source"
+    >
+      <div className="flex min-h-8 shrink-0 items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-xs text-muted-foreground tabular-nums">
+          {lines.toLocaleString()} {lines === 1 ? 'line' : 'lines'} · HTML
+        </span>
+        <Button
+          className="h-7 gap-1.5 px-2 text-xs"
+          onClick={handleCopy}
+          size="xs"
+          type="button"
+          variant="outline"
+        >
+          {copied ? (
+            <CheckIcon className="size-3.5" />
+          ) : (
+            <CopyIcon className="size-3.5" />
+          )}
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
+      <ArtifactSandboxSource
+        className="min-h-0 flex-1 rounded-md border bg-background"
+        html={html}
+      />
+    </div>
   );
 }
 
@@ -1421,8 +1475,6 @@ function SandboxStatusBadge({
   errorMessage,
   events,
   lifecycle,
-  onTogglePip,
-  pip,
   proxyMode,
   resourceUri,
   status,
@@ -1433,8 +1485,6 @@ function SandboxStatusBadge({
   errorMessage: string | null;
   events: readonly ArtifactSandboxRpcEvent[];
   lifecycle: Lifecycle;
-  onTogglePip: () => void;
-  pip: boolean;
   proxyMode: boolean;
   resourceUri?: string;
   status?: ArtifactSandboxStatus;
@@ -1469,7 +1519,7 @@ function SandboxStatusBadge({
     ? 'danger'
     : blocked
       ? 'warning'
-      : isVerified || (badgeLabel === 'Live' && isReady)
+      : isReady
         ? 'success'
         : 'neutral';
   const shieldState = isError
@@ -1501,6 +1551,11 @@ function SandboxStatusBadge({
                 <button
                   aria-label={`${isError ? 'Error' : blocked ? 'Blocked' : badgeLabel} · ${cspSummary}`}
                   className={getArtifactStatusPillClassName({
+                    className: cn(
+                      'h-10 rounded-lg px-2 md:h-7.5 md:px-2.5',
+                      tone === 'success' && 'text-foreground'
+                    ),
+                    compactOnMobile: false,
                     interactive: true,
                     tone,
                   })}
@@ -1508,12 +1563,22 @@ function SandboxStatusBadge({
                   data-state={shieldState}
                   type="button"
                 >
-                  <ArtifactStatusDot tone={tone} />
-                  <span className="hidden md:inline">
+                  {isPending ? (
+                    <Loader2Icon
+                      aria-hidden="true"
+                      className="size-3 shrink-0 animate-spin text-foreground/75 motion-reduce:animate-none"
+                    />
+                  ) : (
+                    <>
+                      <ArtifactStatusDot compactOnMobile={false} tone={tone} />
+                      {renderStatusIcon('size-3 shrink-0')}
+                    </>
+                  )}
+                  <span>
                     {isError ? 'Error' : blocked ? 'Blocked' : badgeLabel}
                   </span>
                   {blocked && !isError ? (
-                    <span className="hidden rounded-full bg-rose-600 px-1.5 text-[10px] leading-4 text-white tabular-nums md:inline">
+                    <span className="rounded-full bg-rose-600 px-1.5 text-[10px] leading-4 text-white tabular-nums">
                       {blockedCount}
                     </span>
                   ) : null}
@@ -1556,7 +1621,9 @@ function SandboxStatusBadge({
                         : 'text-muted-foreground'
                   )
                 )}
-                <p className="min-w-0 flex-1 text-foreground">{note}</p>
+                <p className="min-w-0 flex-1 font-medium text-foreground">
+                  {note}
+                </p>
                 {isVerified ? (
                   <span className="shrink-0 rounded border bg-background px-1.5 font-mono text-xs">
                     Verified
@@ -1586,17 +1653,6 @@ function SandboxStatusBadge({
                   {syncStatusSlot}
                 </div>
               ) : null}
-              <Button
-                aria-pressed={pip}
-                className="extend-touch-target -ml-2 h-7 px-2 text-xs"
-                onClick={onTogglePip}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                <SquareSplitHorizontal />
-                {pip ? 'Dock widget' : 'Float as picture in picture'}
-              </Button>
             </div>
             <div className="flex items-center justify-between border-b px-3 py-2">
               <p className="text-sm font-medium">Sandbox activity</p>
