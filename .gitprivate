@@ -19,7 +19,6 @@
 !/.gitattributes
 !/.gitignore
 !/.gitprivate
-!/.npmrc
 !/.nvmrc
 !/CONTRIBUTING.md
 !/LICENSE

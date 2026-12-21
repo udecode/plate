@@ -9,6 +9,8 @@ allowBuilds:
   puppeteer: true
   sharp: true
 
+autoInstallPeers: false
+
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - 'shadcn@4.24.0'
@@ -52,9 +54,18 @@ minimumReleaseAgeExclude:
   - '@typescript/typescript-win32-arm64@7.1.2'
   - '@typescript/typescript-win32-x64@7.1.2'
 
+overrides:
+  happy-dom: 20.11.15
+
 packages:
   - 'apps/*'
   - 'packages/*'
+
+patchedDependencies:
+  '@ui-sdk/core@0.1.0-beta.24': patches/@ui-sdk__core@0.1.0-beta.24.patch
+  mdast-util-find-and-replace@3.0.2: patches/mdast-util-find-and-replace@3.0.2.patch
+
+resolvePeersFromWorkspaceRoot: true
 
 trustPolicy: no-downgrade
 trustPolicyExclude:
@@ -64,3 +75,5 @@ trustPolicyExclude:
   - 'mermaid@10.9.3'
   - 'semver@6.3.1'
   - 'undici-types@6.21.0'
+
+verifyDepsBeforeRun: false

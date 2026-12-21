@@ -118,6 +118,7 @@ pnpm-error.log*
 .env.development.local
 .env.test.local
 .env.production.local
+.npmrc
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
