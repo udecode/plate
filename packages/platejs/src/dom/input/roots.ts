@@ -90,6 +90,15 @@ import {
   unwrapModelEditorForRootFocus,
 } from './root-state';
 
+function hasClosestWithin(
+  root: Element,
+  target: Element | null,
+  selector: string
+): boolean {
+  const match = target?.closest(selector);
+  return !!match && match !== root && root.contains(match);
+}
+
 function getCollapsedCaretClientRect(doc: Document): DOMRect | null {
   const sel = doc.getSelection();
   if (!sel || sel.rangeCount === 0) return null;
@@ -543,7 +552,9 @@ export function attachCrossRootController({
       ev.type === 'pointerdown' &&
       !ev.shiftKey &&
       isEventOwnedByEditable(el, ev.target) &&
-      !targetEl?.closest(
+      !hasClosestWithin(
+        el,
+        targetEl,
         'button, input, textarea, select, a, [role="button"], [data-foreign-surface]'
       ) &&
       !(targetEl && isInsideNonEditableDescendant(el, targetEl))
@@ -802,8 +813,8 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
       ).filter((th) => {
         if (
           th.closest('[data-editor="true"]') !== el ||
-          th.closest('[data-foreign-surface]') ||
-          th.closest('[data-editor-hidden-slot="true"]')
+          hasClosestWithin(el, th, '[data-foreign-surface]') ||
+          hasClosestWithin(el, th, '[data-editor-hidden-slot="true"]')
         ) {
           return false;
         }
@@ -3014,7 +3025,9 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
           ? ev.target.parentElement
           : null;
     if (
-      targetEl?.closest(
+      hasClosestWithin(
+        el,
+        targetEl,
         'button, input, textarea, select, a, [role="button"], [data-foreign-surface]'
       )
     ) {
@@ -3416,7 +3429,9 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
           : null;
     if (!target || !el.contains(target)) return;
     if (
-      target.closest(
+      hasClosestWithin(
+        el,
+        target,
         'button, input, textarea, select, a, [role="button"], [data-foreign-surface]'
       )
     ) {

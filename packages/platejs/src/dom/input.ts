@@ -199,16 +199,23 @@ export function attachInputController(
         .__projectedViewSelection ||
       readProjectedViewSelection(editor)
     );
-  const isForeign = (target: EventTarget | null) =>
-    !!foreignSurfaces.contains(target) ||
-    !!(
-      target &&
-      target !== editable &&
-      (target as Element).closest?.(
-        'input,textarea,select,[data-foreign-surface]'
-      ) &&
-      editable.contains(target as Node)
-    );
+  const isForeign = (target: EventTarget | null) => {
+    if (foreignSurfaces.contains(target)) return true;
+    if (
+      !target ||
+      target === editable ||
+      typeof (target as Node).nodeType !== 'number' ||
+      !editable.contains(target as Node)
+    ) {
+      return false;
+    }
+    const el =
+      (target as Node).nodeType === 1
+        ? (target as Element)
+        : (target as Node).parentElement;
+    const match = el?.closest?.('input,textarea,select,[data-foreign-surface]');
+    return !!match && match !== editable && editable.contains(match);
+  };
   const isLocked = (p: Point) =>
     p.path.some((_, i) => {
       const n = editor.read.node(p.path.slice(0, i + 1), root);
