@@ -192,8 +192,27 @@ const lockfileSections = (text) => {
   }
   return sections;
 };
+const splitLockfileDocuments = (text) => {
+  const docs = text
+    .replaceAll('\r\n', '\n')
+    .split(/^---[ \t]*$/mu)
+    .map((doc) => doc.trim())
+    .filter(Boolean);
+  if (docs.length === 0) return { boot: '', project: '' };
+  return {
+    boot: docs.slice(0, -1).join('\n---\n'),
+    project: docs.at(-1),
+  };
+};
 const lockfileChange = (before, after) => {
-  const [was, now] = [lockfileSections(before), lockfileSections(after)];
+  const beforeDocs = splitLockfileDocuments(before);
+  const afterDocs = splitLockfileDocuments(after);
+  // Boot-document edits change pnpm/configDependencies and reach every step.
+  if (beforeDocs.boot !== afterDocs.boot) return null;
+  const [was, now] = [
+    lockfileSections(beforeDocs.project),
+    lockfileSections(afterDocs.project),
+  ];
   if (!was || !now) return null;
   const manifests = [];
   for (const name of new Set([...was.keys(), ...now.keys()])) {

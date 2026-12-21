@@ -50,6 +50,13 @@ const binShimsMatchRoot = (root) => {
   return true;
 };
 
+const projectLockfileDocument = (text) =>
+  text
+    .replaceAll('\r\n', '\n')
+    .split(/^---[ \t]*$/mu)
+    .map((doc) => doc.trim())
+    .findLast(Boolean) ?? '';
+
 /**
  * Whether node_modules holds `root`'s pnpm-lock.yaml and its pnpm `.bin` shims
  * still point at `root`; null when pnpm never installed there.
@@ -58,8 +65,8 @@ export const lockfileInstalled = (root) => {
   const installed = join(root, 'node_modules', '.pnpm', 'lock.yaml');
   if (!existsSync(installed)) return null;
   if (
-    readFileSync(installed, 'utf-8') !==
-    readFileSync(join(root, 'pnpm-lock.yaml'), 'utf-8')
+    projectLockfileDocument(readFileSync(installed, 'utf-8')) !==
+    projectLockfileDocument(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf-8'))
   ) {
     return false;
   }

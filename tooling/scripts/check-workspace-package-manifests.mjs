@@ -109,13 +109,22 @@ const readAllWorkspaceManifests = async (root = repoRoot) => {
 };
 
 export const parsePnpmLockfileImporters = (lockfileContent) => {
+  // pnpm 12 can prepend a YAML boot document (`---`) for packageManagerDependencies;
+  // the workspace project lockfile is always the final non-empty document.
+  const projectDoc =
+    lockfileContent
+      .replaceAll('\r\n', '\n')
+      .split(/^---[ \t]*$/mu)
+      .map((doc) => doc.trim())
+      .findLast(Boolean) ?? '';
+
   const importers = new Map();
   let inImporters = false;
   let currentImporter = null;
   let currentSection = null;
   let currentDependency = null;
 
-  for (const line of lockfileContent.replaceAll('\r\n', '\n').split('\n')) {
+  for (const line of projectDoc.split('\n')) {
     if (/^\S/u.test(line)) {
       if (inImporters) break;
       inImporters = line.trim() === 'importers:';
