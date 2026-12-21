@@ -1,6 +1,6 @@
 export const SHARED_PARALLEL_MIN_FILES = 8;
 export const SHARED_PARALLEL_MIN_MS = 6000;
-export const SHARED_WORKERS_MAX = 4;
+export const SHARED_WORKERS_MAX = 6;
 export const SHARED_SLOW_WORKERS_MAX = 6;
 
 export function selectSharedBatchParallelArgs({
