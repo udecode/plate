@@ -3,18 +3,17 @@
 import Link from 'next/link';
 import type { Value } from 'platejs';
 import {
-  createEditor,
   EditorContent,
-  hiddenBoundaries,
   EditorElement,
   type EditorElementProps,
   EditorRoot,
   HeadingPlugin,
+  hiddenBoundaries,
   ParagraphPlugin,
+  useCreateEditor,
   useElementSelected,
 } from 'platejs/react';
 import React, {
-  type CSSProperties,
   type Dispatch,
   StrictMode,
   useCallback,
@@ -33,377 +32,228 @@ import {
 } from 'slate-react';
 
 import { Button } from '@/components/ui/button';
+import { EditorContainer } from '@/registry/components/editor/editor';
 
-import { createHugeDocumentValue } from './values/huge-document-value';
+import {
+  type ContentVisibilityMode,
+  createHugeDocumentBenchmarkHref,
+  createHugeDocumentValue,
+  type EngineKind,
+  type EngineStatistics,
+  getMountedEngines,
+  HUGE_DOCUMENT_BLOCK_OPTIONS,
+  HUGE_DOCUMENT_CHUNK_SIZE_OPTIONS,
+  HUGE_DOCUMENT_ENGINE_OPTIONS,
+  type HugeDocumentConfig,
+  type MountedEngines,
+  STAT_METRICS,
+} from './values/huge-document-value';
 
-const getBrowserSupportsEventTiming = () =>
-  typeof window !== 'undefined' && 'PerformanceEventTiming' in window;
+const hasPerfApi = (name: string) =>
+  typeof window !== 'undefined' && name in window;
 
-const getBrowserSupportsLoafTiming = () =>
-  typeof window !== 'undefined' &&
-  'PerformanceLongAnimationFrameTiming' in window;
+const PANE_BOX =
+  'max-h-[560px] flex-none overflow-auto rounded-lg border border-border p-4';
 
-export type EngineStatistics = {
-  averageKeyPressDuration: number | null;
-  lastKeyPressDuration: number | null;
-  lastLongAnimationFrameDuration: number | null;
-};
+const PARAGRAPH_DOM_SPEC = Object.freeze({ tag: 'p' });
 
-const lastThreeDigitsPattern = /(\d{3})$/;
-
-export const defaultStatistics: EngineStatistics = {
-  averageKeyPressDuration: null,
-  lastKeyPressDuration: null,
-  lastLongAnimationFrameDuration: null,
-};
-
-const DEFAULT_HUGE_DOCUMENT_BLOCKS = 10_000;
-const DEFAULT_HUGE_DOCUMENT_CHUNK_SIZE = 1000;
-const HUGE_DOCUMENT_BENCHMARK_SCENARIO_WORKLOAD = 'huge-mixed-block';
-
-const HUGE_DOCUMENT_BLOCK_OPTIONS = [
-  2, 1000, 2500, 5000, 7500, 10_000, 15_000, 20_000, 25_000, 30_000, 40_000,
-  50_000, 100_000, 200_000,
-];
-
-const HUGE_DOCUMENT_CHUNK_SIZE_OPTIONS = [3, 10, 100, 1000];
-
-export type EngineKind = 'plate' | 'upstream-slate';
-type ContentVisibilityMode = 'chunk' | 'element' | 'none';
-type MountedEngines = 'both' | EngineKind;
-
-export type HugeDocumentConfig = {
-  blocks: number;
-  chunkDivs: boolean;
-  chunkOutlines: boolean;
-  chunkSize: number;
-  chunking: boolean;
-  contentVisibilityMode: ContentVisibilityMode;
-  mountedEngines: MountedEngines;
-  showSelectedHeadings: boolean;
-  strictMode: boolean;
-};
-
-type BenchmarkConfig = {
-  blocks: number;
-  chunkSize: number;
-  chunking: boolean;
-  contentVisibility: ContentVisibilityMode;
-  scenarioWorkload: string;
-};
-
-const DEFAULT_CONFIG: HugeDocumentConfig = {
-  blocks: DEFAULT_HUGE_DOCUMENT_BLOCKS,
-  chunkDivs: true,
-  chunkOutlines: false,
-  chunkSize: DEFAULT_HUGE_DOCUMENT_CHUNK_SIZE,
-  chunking: true,
-  contentVisibilityMode: 'chunk',
-  mountedEngines: 'both',
-  showSelectedHeadings: false,
-  strictMode: false,
-};
-
-const PlateRenderConfigContext = React.createContext({
-  contentVisibility: false,
-  showSelectedHeadings: false,
-});
-
-function getDocumentSearchParams() {
-  if (typeof document === 'undefined') return null;
-
-  return new URLSearchParams(document.location.search);
+function HugeDocumentPlateParagraph(
+  props: EditorElementProps<typeof ParagraphPlugin>
+) {
+  return <EditorElement {...props} as="p" />;
 }
+HugeDocumentPlateParagraph.domSpec = () => PARAGRAPH_DOM_SPEC;
 
-function parseNumber({
-  defaultValue,
-  key,
-  searchParams,
-}: {
-  defaultValue: number;
-  key: string;
-  searchParams: URLSearchParams | null;
-}) {
-  return Number.parseInt(searchParams?.get(key) ?? '', 10) || defaultValue;
-}
-
-function parseBoolean({
-  defaultValue,
-  key,
-  searchParams,
-}: {
-  defaultValue: boolean;
-  key: string;
-  searchParams: URLSearchParams | null;
-}) {
-  const value = searchParams?.get(key);
-
-  if (value) return value === 'true';
-
-  return defaultValue;
-}
-
-function parseEnum<T extends string>({
-  defaultValue,
-  key,
-  options,
-  searchParams,
-}: {
-  defaultValue: T;
-  key: string;
-  options: readonly T[];
-  searchParams: URLSearchParams | null;
-}) {
-  const value = searchParams?.get(key) as T | null | undefined;
-
-  if (value && options.includes(value)) return value;
-
-  return defaultValue;
-}
-
-function replaceSearchParams(searchParams: URLSearchParams) {
-  history.replaceState({}, '', `?${searchParams.toString()}`);
-}
-
-export function getInitialHugeDocumentConfig(): HugeDocumentConfig {
-  const searchParams = getDocumentSearchParams();
-
-  return {
-    blocks: parseNumber({
-      defaultValue: DEFAULT_CONFIG.blocks,
-      key: 'blocks',
-      searchParams,
-    }),
-    chunkDivs: parseBoolean({
-      defaultValue: DEFAULT_CONFIG.chunkDivs,
-      key: 'chunk_divs',
-      searchParams,
-    }),
-    chunkOutlines: parseBoolean({
-      defaultValue: DEFAULT_CONFIG.chunkOutlines,
-      key: 'chunk_outlines',
-      searchParams,
-    }),
-    chunkSize: parseNumber({
-      defaultValue: DEFAULT_CONFIG.chunkSize,
-      key: 'chunk_size',
-      searchParams,
-    }),
-    chunking: parseBoolean({
-      defaultValue: DEFAULT_CONFIG.chunking,
-      key: 'chunking',
-      searchParams,
-    }),
-    contentVisibilityMode: parseEnum({
-      defaultValue: DEFAULT_CONFIG.contentVisibilityMode,
-      key: 'content_visibility',
-      options: ['none', 'element', 'chunk'],
-      searchParams,
-    }),
-    mountedEngines: parseEnum({
-      defaultValue: DEFAULT_CONFIG.mountedEngines,
-      key: 'engines',
-      options: ['both', 'plate', 'upstream-slate'],
-      searchParams,
-    }),
-    showSelectedHeadings: parseBoolean({
-      defaultValue: DEFAULT_CONFIG.showSelectedHeadings,
-      key: 'selected_headings',
-      searchParams,
-    }),
-    strictMode: parseBoolean({
-      defaultValue: DEFAULT_CONFIG.strictMode,
-      key: 'strict',
-      searchParams,
-    }),
-  };
-}
-
-export function writeHugeDocumentSearchParams(config: HugeDocumentConfig) {
-  const searchParams = getDocumentSearchParams();
-
-  if (!searchParams) return;
-
-  searchParams.set('blocks', config.blocks.toString());
-  searchParams.set('chunking', config.chunking ? 'true' : 'false');
-  searchParams.set('chunk_size', config.chunkSize.toString());
-  searchParams.set('chunk_divs', config.chunkDivs ? 'true' : 'false');
-  searchParams.set('chunk_outlines', config.chunkOutlines ? 'true' : 'false');
-  searchParams.set('content_visibility', config.contentVisibilityMode);
-  searchParams.set('engines', config.mountedEngines);
-  searchParams.set(
-    'selected_headings',
-    config.showSelectedHeadings ? 'true' : 'false'
-  );
-  searchParams.set('strict', config.strictMode ? 'true' : 'false');
-  replaceSearchParams(searchParams);
-}
-
-export function getMountedEngines({
-  mountedEngines,
-}: Pick<HugeDocumentConfig, 'mountedEngines'>) {
-  return mountedEngines === 'both'
-    ? (['plate', 'upstream-slate'] as const)
-    : [mountedEngines];
-}
-
-function toBenchmarkConfig({
-  blocks,
-  chunkSize,
-  chunking,
-  contentVisibilityMode,
-}: Pick<
-  HugeDocumentConfig,
-  'blocks' | 'chunkSize' | 'chunking' | 'contentVisibilityMode'
->): BenchmarkConfig {
-  return {
-    blocks,
-    chunkSize,
-    chunking,
-    contentVisibility: contentVisibilityMode,
-    scenarioWorkload: HUGE_DOCUMENT_BENCHMARK_SCENARIO_WORKLOAD,
-  };
-}
-
-function createHugeDocumentBenchmarkHref(config: HugeDocumentConfig) {
-  const searchParams = new URLSearchParams();
-  const benchmarkConfig = toBenchmarkConfig(config);
-
-  searchParams.set('blocks', benchmarkConfig.blocks.toString());
-  searchParams.set('chunking', benchmarkConfig.chunking ? 'true' : 'false');
-  searchParams.set('chunk_size', benchmarkConfig.chunkSize.toString());
-  searchParams.set('content_visibility', benchmarkConfig.contentVisibility);
-  searchParams.set('scenario_workload', benchmarkConfig.scenarioWorkload);
-
-  return `/dev/editor-perf?${searchParams.toString()}` as const;
-}
-
-const createBenchmarkEditor = ({
-  config,
-  engine,
-  initialValue,
-}: {
-  config: HugeDocumentConfig;
-  engine: EngineKind;
-  initialValue: Value;
-}) => {
-  if (engine === 'upstream-slate') {
-    const editor = withReact(createSlateEditor());
-
-    editor.getChunkSize = (node) =>
-      config.chunking && node === editor ? config.chunkSize : null;
-
-    return { editor, engine: 'upstream-slate' as const };
-  }
-
-  const editor = createEditor({
-    initialValue: structuredClone(initialValue),
-    plugins: [
-      ParagraphPlugin.configure({ component: HugeDocumentPlateParagraph }),
-      HeadingPlugin.configure({ component: HugeDocumentPlateHeading }),
-    ],
-  });
-
-  return { editor, engine: 'plate' as const };
-};
-
-const Chunk = ({
-  attributes,
-  children,
-  contentVisibilityLowest,
-  lowest,
-  outline,
-}: RenderChunkProps & {
-  contentVisibilityLowest: boolean;
-  outline: boolean;
-}) => {
-  const style: CSSProperties = {
-    border: outline ? '1px solid red' : undefined,
-    contentVisibility: contentVisibilityLowest && lowest ? 'auto' : undefined,
-    marginBottom: outline ? 20 : undefined,
-    padding: outline ? 20 : undefined,
-  };
-
-  return (
-    <div {...attributes} style={style}>
-      {children}
-    </div>
-  );
-};
-
-const HugeDocumentPlateHeading = (
+function HugeDocumentPlateHeading(
   props: EditorElementProps<typeof HeadingPlugin>
-) => {
-  const { contentVisibility, showSelectedHeadings } = React.useContext(
-    PlateRenderConfigContext
-  );
-  const selected = useElementSelected();
-  const highlightSelected = showSelectedHeadings && selected;
-  const tag = `h${props.element.level}` as const;
+) {
+  return <EditorElement {...props} as={`h${props.element.level}` as const} />;
+}
+HugeDocumentPlateHeading.domSpec = ({
+  element,
+}: {
+  element: EditorElementProps<typeof HeadingPlugin>['element'];
+}) => ({ tag: `h${element.level ?? 1}` });
 
+function SelectedPlateHeading(props: EditorElementProps<typeof HeadingPlugin>) {
+  const selected = useElementSelected();
   return (
     <EditorElement
       {...props}
-      as={tag}
+      as={`h${props.element.level}` as const}
       attributes={{
         ...props.attributes,
-        'data-selected': highlightSelected ? '' : undefined,
+        'data-selected': selected ? '' : undefined,
       }}
-      style={{
-        color: highlightSelected ? 'green' : undefined,
-        contentVisibility: contentVisibility ? 'auto' : undefined,
-      }}
+      style={{ color: selected ? 'green' : undefined }}
     />
   );
-};
+}
 
-const HugeDocumentPlateParagraph = (
-  props: EditorElementProps<typeof ParagraphPlugin>
-) => {
-  const { contentVisibility } = React.useContext(PlateRenderConfigContext);
+const DEFAULT_PLATE_PLUGINS = [
+  ParagraphPlugin.configure({ component: HugeDocumentPlateParagraph }),
+  HeadingPlugin.configure({ component: HugeDocumentPlateHeading }),
+];
 
+const SELECTED_HEADING_PLATE_PLUGINS = [
+  ParagraphPlugin.configure({ component: HugeDocumentPlateParagraph }),
+  HeadingPlugin.configure({ component: SelectedPlateHeading }),
+];
+
+function useEngineStatistics(
+  active: boolean,
+  engine: EngineKind,
+  onStatisticsChange: (engine: EngineKind, stats: EngineStatistics) => void
+) {
+  const [keyPresses, setKeyPresses] = useState<number[]>([]);
+  const [lastLoaf, setLastLoaf] = useState<number | null>(null);
+  const afterChange = useRef(false);
+
+  useEffect(() => {
+    onStatisticsChange(engine, {
+      averageKeyPressDuration:
+        keyPresses.length === 10
+          ? Math.round(keyPresses.reduce((a, b) => a + b, 0) / 10)
+          : null,
+      lastKeyPressDuration: keyPresses[0] ?? null,
+      lastLongAnimationFrameDuration: lastLoaf,
+    });
+  }, [engine, keyPresses, lastLoaf, onStatisticsChange]);
+
+  useEffect(() => {
+    const observers: PerformanceObserver[] = [];
+    if (hasPerfApi('PerformanceEventTiming')) {
+      const obs = new PerformanceObserver((list) => {
+        if (!active) return;
+        for (const entry of list.getEntries()) {
+          if (entry.name !== 'keypress') continue;
+          // @ts-expect-error browser EventTiming fields lag DOM lib typings
+          const ms = Math.round(entry.processingEnd - entry.processingStart);
+          setKeyPresses((prev) => [ms, ...prev.slice(0, 9)]);
+        }
+      });
+      // @ts-expect-error browser durationThreshold option lags DOM lib typings
+      obs.observe({ durationThreshold: 16, type: 'event' });
+      observers.push(obs);
+    }
+    if (hasPerfApi('PerformanceLongAnimationFrameTiming')) {
+      const obs = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (!afterChange.current) continue;
+          setLastLoaf(Math.round(entry.duration));
+          afterChange.current = false;
+        }
+      });
+      obs.observe({ type: 'long-animation-frame' });
+      observers.push(obs);
+    }
+    return () => {
+      for (const obs of observers) obs.disconnect();
+    };
+  }, [active]);
+
+  return useCallback(() => {
+    afterChange.current = true;
+  }, []);
+}
+
+function PlatePaneContent({
+  config,
+  initialValue,
+  onCommit,
+}: {
+  config: HugeDocumentConfig;
+  initialValue: Value;
+  onCommit: () => void;
+}) {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: config.showSelectedHeadings
+      ? SELECTED_HEADING_PLATE_PLUGINS
+      : DEFAULT_PLATE_PLUGINS,
+  });
+  const boxClass =
+    config.contentVisibilityMode === 'element'
+      ? `${PANE_BOX} [&_[data-editor-node=element]]:[content-visibility:auto]`
+      : PANE_BOX;
   return (
-    <EditorElement
-      {...props}
-      as="p"
-      style={{ contentVisibility: contentVisibility ? 'auto' : undefined }}
-    />
+    <EditorRoot editor={editor} onCommit={onCommit}>
+      <EditorContainer className={boxClass}>
+        <EditorContent
+          placeholder="Enter some text…"
+          spellCheck
+          stages={[hiddenBoundaries()]}
+          virtualized={config.chunking}
+        />
+      </EditorContainer>
+    </EditorRoot>
   );
-};
+}
 
-const SlateElement = ({
-  attributes,
-  children,
-  contentVisibility,
-  element,
-}: RenderElementProps & {
-  contentVisibility: boolean;
-}) => {
-  const style: CSSProperties = {
-    contentVisibility: contentVisibility ? 'auto' : undefined,
-  };
-  const elementType =
-    'type' in element && typeof element.type === 'string'
-      ? element.type
-      : undefined;
-
-  switch (elementType) {
-    case 'heading-one': {
+function SlatePaneContent({
+  config,
+  initialValue,
+  onChange,
+}: {
+  config: HugeDocumentConfig;
+  initialValue: Value;
+  onChange: () => void;
+}) {
+  const [editor] = useState(() => {
+    const next = withReact(createSlateEditor());
+    next.getChunkSize = (node) =>
+      config.chunking && node === next ? config.chunkSize : null;
+    return next;
+  });
+  const cv = config.contentVisibilityMode;
+  const renderElement = useCallback(
+    ({ attributes, children, element }: RenderElementProps) => {
+      const Tag =
+        'type' in element && element.type === 'heading-one' ? 'h1' : 'p';
       return (
-        <h1 {...attributes} style={style}>
+        <Tag
+          {...attributes}
+          style={{ contentVisibility: cv === 'element' ? 'auto' : undefined }}
+        >
           {children}
-        </h1>
+        </Tag>
       );
-    }
-    default: {
-      return (
-        <p {...attributes} style={style}>
-          {children}
-        </p>
-      );
-    }
-  }
-};
+    },
+    [cv]
+  );
+  const renderChunk = useCallback(
+    ({ attributes, children, lowest }: RenderChunkProps) => (
+      <div
+        {...attributes}
+        className={config.chunkOutlines ? 'mb-5 border border-red-500 p-5' : ''}
+        style={{
+          contentVisibility: cv === 'chunk' && lowest ? 'auto' : undefined,
+        }}
+      >
+        {children}
+      </div>
+    ),
+    [config.chunkOutlines, cv]
+  );
+  return (
+    <div className={PANE_BOX}>
+      <Slate
+        editor={editor}
+        initialValue={
+          initialValue as unknown as Parameters<typeof Slate>[0]['initialValue']
+        }
+        onChange={onChange}
+      >
+        <SlateEditable
+          placeholder="Enter some text…"
+          renderChunk={config.chunkDivs ? renderChunk : undefined}
+          renderElement={renderElement}
+          spellCheck
+        />
+      </Slate>
+    </div>
+  );
+}
 
 export function EnginePane({
   active,
@@ -417,203 +267,64 @@ export function EnginePane({
   config: HugeDocumentConfig;
   engine: EngineKind;
   onFocus: (engine: EngineKind) => void;
-  onStatisticsChange: (
-    engine: EngineKind,
-    statistics: EngineStatistics
-  ) => void;
+  onStatisticsChange: (engine: EngineKind, stats: EngineStatistics) => void;
   rendering: boolean;
 }) {
-  const [keyPressDurations, setKeyPressDurations] = useState<number[]>([]);
-  const [lastLongAnimationFrameDuration, setLastLongAnimationFrameDuration] =
-    useState<number | null>(null);
-  const afterChange = useRef(false);
-
+  const markChange = useEngineStatistics(active, engine, onStatisticsChange);
   const initialValue = useMemo(
     () => createHugeDocumentValue({ blocks: config.blocks, engine }),
     [config.blocks, engine]
   );
-
-  const [benchmarkEditor] = useState(() =>
-    createBenchmarkEditor({
-      config,
-      engine,
-      initialValue,
-    })
-  );
-
-  const lastKeyPressDuration = keyPressDurations[0] ?? null;
-  const averageKeyPressDuration =
-    keyPressDurations.length === 10
-      ? Math.round(
-          keyPressDurations.reduce((total, duration) => total + duration, 0) /
-            10
-        )
-      : null;
-
-  useEffect(() => {
-    onStatisticsChange(engine, {
-      averageKeyPressDuration,
-      lastKeyPressDuration,
-      lastLongAnimationFrameDuration,
-    });
-  }, [
-    averageKeyPressDuration,
-    engine,
-    lastKeyPressDuration,
-    lastLongAnimationFrameDuration,
-    onStatisticsChange,
-  ]);
-
-  useEffect(() => {
-    if (!getBrowserSupportsEventTiming()) return undefined;
-
-    const observer = new PerformanceObserver((list) => {
-      if (!active) return;
-
-      list.getEntries().forEach((entry) => {
-        if (entry.name !== 'keypress') return;
-
-        const duration = Math.round(
-          // @ts-expect-error browser API typing lags the runtime here
-          entry.processingEnd - entry.processingStart
-        );
-
-        setKeyPressDurations((durations) => [
-          duration,
-          ...durations.slice(0, 9),
-        ]);
-      });
-    });
-
-    // @ts-expect-error browser API typing lags the runtime here
-    observer.observe({ durationThreshold: 16, type: 'event' });
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [active]);
-
-  useEffect(() => {
-    if (!getBrowserSupportsLoafTiming()) return undefined;
-
-    const observer = new PerformanceObserver((list) => {
-      list.getEntries().forEach((entry) => {
-        if (!afterChange.current) return;
-
-        setLastLongAnimationFrameDuration(Math.round(entry.duration));
-        afterChange.current = false;
-      });
-    });
-
-    observer.observe({ type: 'long-animation-frame' });
-
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-
-  const renderElement = useCallback(
-    (props: RenderElementProps) => (
-      <SlateElement
-        {...props}
-        contentVisibility={config.contentVisibilityMode === 'element'}
-      />
-    ),
-    [config.contentVisibilityMode]
-  );
-
-  const plateRenderConfig = useMemo(
-    () => ({
-      contentVisibility: config.contentVisibilityMode === 'element',
-      showSelectedHeadings: config.showSelectedHeadings,
-    }),
-    [config.contentVisibilityMode, config.showSelectedHeadings]
-  );
-
-  const renderChunk = useCallback(
-    (props: RenderChunkProps) => (
-      <Chunk
-        {...props}
-        contentVisibilityLowest={config.contentVisibilityMode === 'chunk'}
-        outline={config.chunkOutlines}
-      />
-    ),
-    [config.contentVisibilityMode, config.chunkOutlines]
-  );
-
-  const editable = rendering ? (
-    <div>Rendering&hellip;</div>
-  ) : benchmarkEditor.engine === 'upstream-slate' ? (
-    <Slate
-      editor={benchmarkEditor.editor}
-      initialValue={
-        initialValue as unknown as Parameters<typeof Slate>[0]['initialValue']
-      }
-      onChange={() => {
-        afterChange.current = true;
-      }}
-    >
-      <SlateEditable
-        placeholder="Enter some text…"
-        renderChunk={config.chunkDivs ? renderChunk : undefined}
-        renderElement={renderElement}
-        spellCheck
-      />
-    </Slate>
+  const body = rendering ? (
+    <div className={PANE_BOX}>Rendering&hellip;</div>
+  ) : engine === 'plate' ? (
+    <PlatePaneContent
+      config={config}
+      initialValue={initialValue}
+      onCommit={markChange}
+    />
   ) : (
-    <EditorRoot
-      editor={benchmarkEditor.editor}
-      onCommit={() => {
-        afterChange.current = true;
-      }}
-    >
-      <PlateRenderConfigContext.Provider value={plateRenderConfig}>
-        <EditorContent
-          stages={[hiddenBoundaries()]}
-          placeholder="Enter some text…"
-          spellCheck
-          virtualized={config.chunking}
-        />
-      </PlateRenderConfigContext.Provider>
-    </EditorRoot>
+    <SlatePaneContent
+      config={config}
+      initialValue={initialValue}
+      onChange={markChange}
+    />
   );
-
-  const editableWithStrictMode = config.strictMode ? (
-    <StrictMode>{editable}</StrictMode>
-  ) : (
-    editable
-  );
-
   return (
     <section
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 12,
-        minWidth: 0,
-      }}
-      onFocusCapture={() => {
-        onFocus(engine);
-      }}
+      className="flex min-w-0 flex-col gap-3"
+      onFocusCapture={() => onFocus(engine)}
     >
-      <h2 style={{ margin: 0 }}>
-        {engine === 'plate' ? 'Plate' : 'Upstream Slate'}
-      </h2>
-
-      <div
-        style={{
-          border: '1px solid color-mix(in srgb, currentColor 16%, transparent)',
-          borderRadius: 8,
-          maxHeight: 560,
-          overflow: 'auto',
-          padding: 16,
-        }}
-      >
-        {editableWithStrictMode}
-      </div>
+      <h2 className="m-0">{engine === 'plate' ? 'Plate' : 'Upstream Slate'}</h2>
+      {config.strictMode ? <StrictMode>{body}</StrictMode> : body}
     </section>
   );
 }
+
+const Dropdown = ({
+  label,
+  onChange,
+  options,
+  value,
+}: {
+  label: React.ReactNode;
+  onChange: (value: string) => void;
+  options: ReadonlyArray<[string, string]>;
+  value: string;
+}) => (
+  <p>
+    <label>
+      {label}{' '}
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map(([v, text]) => (
+          <option key={v} value={v}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
+  </p>
+);
 
 export function PerformanceControls({
   config,
@@ -624,211 +335,111 @@ export function PerformanceControls({
   setConfig: Dispatch<Partial<HugeDocumentConfig>>;
   statistics: Record<EngineKind, EngineStatistics>;
 }) {
-  const [configurationOpen, setConfigurationOpen] = useState(false);
-  const supportsEventTiming = getBrowserSupportsEventTiming();
-  const supportsLoafTiming = getBrowserSupportsLoafTiming();
+  const eventTiming = hasPerfApi('PerformanceEventTiming');
+  const mounted = getMountedEngines(config);
+  const stat = (engine: EngineKind, api: string, value: number | null) =>
+    !mounted.includes(engine)
+      ? 'Not mounted'
+      : hasPerfApi(api)
+        ? (value ?? '-')
+        : 'Not supported';
 
-  const renderStatisticValue = (
-    mounted: boolean,
-    supported: boolean,
-    value: number | null
-  ): React.ReactNode => {
-    if (!mounted) return 'Not mounted';
-    if (!supported) return 'Not supported';
+  const check = (
+    key:
+      | 'chunkDivs'
+      | 'chunkOutlines'
+      | 'chunking'
+      | 'showSelectedHeadings'
+      | 'strictMode',
+    label: React.ReactNode
+  ) => (
+    <p>
+      <label>
+        <input
+          checked={config[key]}
+          type="checkbox"
+          onChange={(e) => setConfig({ [key]: e.target.checked })}
+        />{' '}
+        {label}
+      </label>
+    </p>
+  );
 
-    return value ?? '-';
-  };
-
-  const mountedEngines = getMountedEngines(config);
-  const benchmarkHref = createHugeDocumentBenchmarkHref(config);
+  const visibilityOptions: Array<[string, string]> = [
+    ['none', 'None'],
+    ['element', 'Elements'],
+    ...(config.chunking && config.chunkDivs
+      ? ([['chunk', 'Lowest chunks']] as Array<[string, string]>)
+      : []),
+  ];
 
   return (
     <div className="performance-controls">
-      <div style={{ marginBottom: 16 }}>
+      <div className="mb-4">
         <Button asChild size="sm" variant="outline">
-          <Link href={benchmarkHref}>Open in benchmark mode</Link>
+          <Link href={createHugeDocumentBenchmarkHref(config)}>
+            Open in benchmark mode
+          </Link>
         </Button>
       </div>
 
-      <p>
-        <label>
-          Blocks:{' '}
-          <select
-            value={config.blocks}
-            onChange={(event) => {
-              setConfig({
-                blocks: Number.parseInt(event.target.value, 10),
-              });
-            }}
-          >
-            {HUGE_DOCUMENT_BLOCK_OPTIONS.map((blocks) => (
-              <option key={blocks} value={blocks}>
-                {blocks.toString().replace(lastThreeDigitsPattern, ',$1')}
-              </option>
-            ))}
-          </select>
-        </label>
-      </p>
+      <Dropdown
+        label="Blocks:"
+        options={HUGE_DOCUMENT_BLOCK_OPTIONS}
+        value={String(config.blocks)}
+        onChange={(v) => setConfig({ blocks: Number.parseInt(v, 10) })}
+      />
+      <Dropdown
+        label="Mounted editors:"
+        options={HUGE_DOCUMENT_ENGINE_OPTIONS}
+        value={config.mountedEngines}
+        onChange={(v) => setConfig({ mountedEngines: v as MountedEngines })}
+      />
 
-      <p>
-        <label>
-          Mounted editors:{' '}
-          <select
-            value={config.mountedEngines}
-            onChange={(event) => {
-              setConfig({
-                mountedEngines: event.target
-                  .value as HugeDocumentConfig['mountedEngines'],
-              });
-            }}
-          >
-            <option value="both">Plate + upstream Slate</option>
-            <option value="plate">Plate only</option>
-            <option value="upstream-slate">Upstream Slate only</option>
-          </select>
-        </label>
-      </p>
-
-      <details
-        open={configurationOpen}
-        onToggle={(event) => {
-          setConfigurationOpen(event.currentTarget.open);
-        }}
-      >
+      <details>
         <summary>Configuration</summary>
-
-        <p>
-          <label>
-            <input
-              checked={config.chunking}
-              type="checkbox"
-              onChange={(event) => {
-                setConfig({
-                  chunking: event.target.checked,
-                });
-              }}
-            />{' '}
-            Virtualization / chunking enabled
-          </label>
-        </p>
-
+        {check('chunking', 'Virtualization / chunking enabled')}
         {config.chunking && (
           <>
-            <p>
-              <label>
-                <input
-                  checked={config.chunkDivs}
-                  type="checkbox"
-                  onChange={(event) => {
-                    setConfig({
-                      chunkDivs: event.target.checked,
-                    });
-                  }}
-                />{' '}
+            {check(
+              'chunkDivs',
+              <>
                 Render each chunk as a separate <code>&lt;div&gt;</code>
-              </label>
-            </p>
-
-            {config.chunkDivs && (
-              <p>
-                <label>
-                  <input
-                    checked={config.chunkOutlines}
-                    type="checkbox"
-                    onChange={(event) => {
-                      setConfig({
-                        chunkOutlines: event.target.checked,
-                      });
-                    }}
-                  />{' '}
-                  Outline each chunk
-                </label>
-              </p>
+              </>
             )}
-
-            <p>
-              <label>
-                Chunk size:{' '}
-                <select
-                  value={config.chunkSize}
-                  onChange={(event) => {
-                    setConfig({
-                      chunkSize: Number.parseInt(event.target.value, 10),
-                    });
-                  }}
-                >
-                  {HUGE_DOCUMENT_CHUNK_SIZE_OPTIONS.map((chunkSize) => (
-                    <option key={chunkSize} value={chunkSize}>
-                      {chunkSize}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </p>
+            {config.chunkDivs && check('chunkOutlines', 'Outline each chunk')}
+            <Dropdown
+              label="Chunk size:"
+              options={HUGE_DOCUMENT_CHUNK_SIZE_OPTIONS}
+              value={String(config.chunkSize)}
+              onChange={(v) => setConfig({ chunkSize: Number.parseInt(v, 10) })}
+            />
           </>
         )}
-
-        <p>
-          <label>
-            Set <code>content-visibility: auto</code> on:{' '}
-            <select
-              value={config.contentVisibilityMode}
-              onChange={(event) => {
-                setConfig({
-                  contentVisibilityMode: event.target
-                    .value as HugeDocumentConfig['contentVisibilityMode'],
-                });
-              }}
-            >
-              <option value="none">None</option>
-              <option value="element">Elements</option>
-              {config.chunking && config.chunkDivs && (
-                <option value="chunk">Lowest chunks</option>
-              )}
-            </select>
-          </label>
-        </p>
-
-        <p>
-          <label>
-            <input
-              checked={config.showSelectedHeadings}
-              type="checkbox"
-              onChange={(event) => {
-                setConfig({
-                  showSelectedHeadings: event.target.checked,
-                });
-              }}
-            />{' '}
+        <Dropdown
+          label={
+            <>
+              Set <code>content-visibility: auto</code> on:
+            </>
+          }
+          options={visibilityOptions}
+          value={config.contentVisibilityMode}
+          onChange={(v) =>
+            setConfig({ contentVisibilityMode: v as ContentVisibilityMode })
+          }
+        />
+        {check(
+          'showSelectedHeadings',
+          <>
             Call <code>useElementSelected</code> in each Plate heading
-          </label>
-        </p>
-
-        <p>
-          <label>
-            <input
-              checked={config.strictMode}
-              type="checkbox"
-              onChange={(event) => {
-                setConfig({
-                  strictMode: event.target.checked,
-                });
-              }}
-            />{' '}
-            React strict mode (only works in localhost)
-          </label>
-        </p>
+          </>
+        )}
+        {check('strictMode', 'React strict mode (only works in localhost)')}
       </details>
 
       <details>
         <summary>Statistics</summary>
-
-        <table
-          style={{
-            borderCollapse: 'collapse',
-            width: '100%',
-          }}
-        >
+        <table className="w-full border-collapse">
           <thead>
             <tr>
               <th align="left">Metric</th>
@@ -836,63 +447,25 @@ export function PerformanceControls({
               <th align="right">Upstream Slate</th>
             </tr>
           </thead>
-
           <tbody>
-            <tr>
-              <td>Last keypress (ms)</td>
-              <td align="right">
-                {renderStatisticValue(
-                  mountedEngines.includes('plate'),
-                  supportsEventTiming,
-                  statistics.plate.lastKeyPressDuration
-                )}
-              </td>
-              <td align="right">
-                {renderStatisticValue(
-                  mountedEngines.includes('upstream-slate'),
-                  supportsEventTiming,
-                  statistics['upstream-slate'].lastKeyPressDuration
-                )}
-              </td>
-            </tr>
-            <tr>
-              <td>Average of last 10 keypresses (ms)</td>
-              <td align="right">
-                {renderStatisticValue(
-                  mountedEngines.includes('plate'),
-                  supportsEventTiming,
-                  statistics.plate.averageKeyPressDuration
-                )}
-              </td>
-              <td align="right">
-                {renderStatisticValue(
-                  mountedEngines.includes('upstream-slate'),
-                  supportsEventTiming,
-                  statistics['upstream-slate'].averageKeyPressDuration
-                )}
-              </td>
-            </tr>
-            <tr>
-              <td>Last long animation frame (ms)</td>
-              <td align="right">
-                {renderStatisticValue(
-                  mountedEngines.includes('plate'),
-                  supportsLoafTiming,
-                  statistics.plate.lastLongAnimationFrameDuration
-                )}
-              </td>
-              <td align="right">
-                {renderStatisticValue(
-                  mountedEngines.includes('upstream-slate'),
-                  supportsLoafTiming,
-                  statistics['upstream-slate'].lastLongAnimationFrameDuration
-                )}
-              </td>
-            </tr>
+            {STAT_METRICS.map(([label, field, api]) => (
+              <tr key={field}>
+                <td>{label}</td>
+                <td align="right">
+                  {stat('plate', api, statistics.plate[field])}
+                </td>
+                <td align="right">
+                  {stat(
+                    'upstream-slate',
+                    api,
+                    statistics['upstream-slate'][field]
+                  )}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
-
-        {supportsEventTiming &&
+        {eventTiming &&
           statistics.plate.lastKeyPressDuration === null &&
           statistics['upstream-slate'].lastKeyPressDuration === null && (
             <p>
@@ -900,7 +473,6 @@ export function PerformanceControls({
               detected.
             </p>
           )}
-
         {config.mountedEngines === 'both' && (
           <p>
             Mount one editor at a time for cleaner engine-specific numbers. The

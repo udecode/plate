@@ -1,24 +1,8 @@
 'use client';
 
 import { Columns2, RotateCcw, Send, Table } from 'lucide-react';
-import {
-  createEditor,
-  type EditorDocumentValue,
-  NodeApi,
-  type Value,
-} from 'platejs';
+import { type EditorDocumentValue, NodeApi } from 'platejs';
 import { LinkPlugin } from 'platejs/react';
-import {
-  createWorkspace,
-  createWorkspaceBranch,
-  type DocId,
-  type DocSummaryInput,
-  parseDocId,
-} from 'platejs/workspace';
-import type {
-  BranchReviewComment,
-  BranchWriteSetPolicy,
-} from 'platejs/workspace/branch-inbox';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -31,13 +15,27 @@ import {
   type BranchInboxDecision,
   type BranchInboxDecisionDisposition,
   type BranchInboxDecisionEvidenceContext,
-  digestBranchDocument,
-  executeSelectiveBranchMerge,
-  readBranchInboxSnapshots,
-  rebaseApprovedBranchFiles,
-  rebaseBranchOntoLive,
+  useWorkspaceBranchInbox,
   WorkspaceBranchInbox,
 } from '@/registry/components/editor/workspace-branch-inbox';
+
+import {
+  API_DOC_ID,
+  BRANCH_REVIEW_COMMENTS,
+  BRANCH_REVIEW_CREATED_SUMMARIES,
+  BRANCH_REVIEW_POLICY,
+  createBranchReviewWorkspace,
+  EMPTY_BRANCH_DOC,
+  LOCKED_CLAUSE,
+  normalizeBranchDoc,
+  NOTES_DOC_ID,
+  NOTES_LINES,
+  PRICING_DOC_ID,
+  SEAT_COUNT,
+  SLA_DOC_ID,
+  toBranchDoc,
+  triggerBranchReviewDrift,
+} from './values/branch-review-inbox-value';
 
 const PLUGINS = [
   ...BasicNodesKit,
@@ -47,219 +45,19 @@ const PLUGINS = [
   }),
 ];
 
-type Lines = Readonly<Record<string, string>>;
-
-const LOCKED_CLAUSE = 'sla-liability';
-const LINK_RE = /^(.*)\[(.+)\]\(([\w-]+)\)(.*)$/u;
-const SEAT_COUNT = 120;
-const EMPTY_DOC: EditorDocumentValue = {
-  children: [{ children: [{ text: '' }], type: 'paragraph' }],
+const STEP_LABELS: Partial<Record<BranchInboxDecisionDisposition, string>> = {
+  accepted: 'Approved',
+  merged: 'Merged',
+  rejected: 'Rejected',
 };
 
-const toBlock = ([id, text]: [string, string]): Value[number] => {
-  if (text.startsWith('## ')) {
-    return {
-      children: [{ text: text.slice(3) }],
-      id,
-      level: 2,
-      type: 'heading',
-    };
-  }
-  const link = LINK_RE.exec(text);
-  return {
-    children: link
-      ? [
-          { text: link[1] ?? '' },
-          {
-            children: [{ text: link[2] ?? '' }],
-            type: 'link',
-            url: `doc://${link[3]}`,
-          },
-          { text: link[4] ?? '' },
-        ]
-      : [{ text }],
-    id,
-    type: 'paragraph',
-    ...(id === LOCKED_CLAUSE ? { locked: true } : {}),
-  };
-};
-
-const toDoc = (lines: Lines): EditorDocumentValue => ({
-  children: Object.entries(lines).map(toBlock),
-});
-
-const normalizeWithPlugins = (
-  doc: EditorDocumentValue
-): EditorDocumentValue => {
-  const editor = createEditor({ initialValue: doc, plugins: PLUGINS });
-  try {
-    return editor.read.value();
-  } finally {
-    editor.destroy();
-  }
-};
-
-const PRICING = parseDocId('pricing') as DocId;
-const API = parseDocId('api-overview') as DocId;
-const SLA = parseDocId('sla-terms') as DocId;
-const COMP = parseDocId('private-comp') as DocId;
-const NOTES = parseDocId('release-notes') as DocId;
-
-const SEEDS = [
-  {
-    edits: {
-      'pr-team':
-        'Acme Corp Team plan: $59 per seat per month, billed annually.',
-      'pr-over':
-        'Usage above plan limits follows the [API rate limits](api-overview).',
-    },
-    id: PRICING,
-    live: {
-      'pr-h': '## Pricing',
-      'pr-team':
-        'Acme Corp Team plan: $49 per seat per month, billed annually.',
-      'pr-ent': 'Enterprise: custom pricing with SSO and audit logs.',
-    },
-    summary: { properties: { path: 'docs/pricing.md' }, title: 'Pricing' },
-  },
-  {
-    edits: {
-      'api-rate': 'Rate limit: 1,200 requests per minute per token.',
-      'api-burst': 'Bursts up to 2,000 requests are allowed for 10 seconds.',
-    },
-    id: API,
-    live: {
-      'api-h': '## API overview',
-      'api-auth':
-        'All Acme Corp API calls use bearer tokens scoped to one workspace.',
-      'api-rate': 'Rate limit: 600 requests per minute per token.',
-    },
-    summary: {
-      properties: { path: 'docs/api-overview.md' },
-      title: 'API overview',
-    },
-  },
-  {
-    edits: {
-      'sla-uptime': 'Acme Corp targets 99.95% monthly uptime for paid plans.',
-    },
-    id: SLA,
-    live: {
-      'sla-h': '## SLA terms',
-      'sla-uptime': 'Acme Corp targets 99.9% monthly uptime for paid plans.',
-      [LOCKED_CLAUSE]:
-        'Liability for downtime is capped at the fees Acme Corp customers paid in the prior 12 months.',
-    },
-    summary: { properties: { path: 'docs/sla-terms.md' }, title: 'SLA terms' },
-  },
-  {
-    edits: { 'comp-bands': 'Acme Corp engineering bands: L4 $190k, L5 $240k.' },
-    id: COMP,
-    live: { 'comp-bands': 'Acme Corp engineering bands: L4 $182k, L5 $214k.' },
-    summary: {
-      properties: { cloudSafePrivate: true, path: 'hr/private-comp.md' },
-      title: 'Compensation bands',
-    },
-  },
-] as const;
-
-const NOTES_LINES: Lines = {
-  'rn-h': '## Release notes',
-  'rn-price':
-    'The Acme Corp Team plan moves to $59 per seat on January 1. See [pricing](pricing).',
-};
-const CREATED_SUMMARIES: Record<string, DocSummaryInput> = {
-  [NOTES]: {
-    properties: { path: 'docs/release-notes.md' },
-    title: 'Release notes',
-  },
-};
-const POLICY: BranchWriteSetPolicy = {
-  allowCreate: true,
-  allowedDocIds: [PRICING, API, SLA, NOTES],
-};
-const OPENED = { createdAt: 1_733_300_000_000, status: 'open' as const };
-const COMMENTS: readonly BranchReviewComment[] = [
-  {
-    ...OPENED,
-    authorId: 'maya',
-    blockId: 'pr-team',
-    body: 'Hold the Team plan at $49 until the January notice goes out.',
-    decision: 'request-change',
-    docId: PRICING,
-    docPath: 'docs/pricing.md',
-    id: 'c-pricing',
-    quote: '$59 per seat per month',
-    updatedAt: OPENED.createdAt,
-  },
-  {
-    ...OPENED,
-    authorId: 'devon',
-    blockId: 'sla-uptime',
-    body: 'Legal signed off on 99.95% uptime for paid plans.',
-    decision: 'comment',
-    docId: SLA,
-    docPath: 'docs/sla-terms.md',
-    id: 'c-sla',
-    updatedAt: OPENED.createdAt,
-  },
-];
-
-const createBranchReview = () => {
-  const workspace = createWorkspace({
-    createEditor: ({ initialValue }) =>
-      createEditor({ initialValue, plugins: PLUGINS }),
-  });
-  for (const { id, live, summary } of SEEDS) {
-    workspace.create({ id, initialValue: toDoc(live), summary });
-  }
-  const branch = createWorkspaceBranch(workspace);
-  for (const { edits, id, live } of SEEDS) {
-    branch.doc(id).update.value.replace(toDoc({ ...live, ...edits }));
-  }
-  branch.create({
-    id: NOTES,
-    initialValue: normalizeWithPlugins(toDoc(NOTES_LINES)),
-    summary: CREATED_SUMMARIES[NOTES],
-  });
-  return { branch, workspace };
-};
-
-type BranchReview = ReturnType<typeof createBranchReview>;
-
-const DISPOSAL_TIMERS = new WeakMap<object, ReturnType<typeof setTimeout>>();
-
-function useDestroyOnUnmount(target: { readonly destroy: () => void }) {
-  React.useEffect(() => {
-    const pending = DISPOSAL_TIMERS.get(target);
-    if (pending !== undefined) {
-      clearTimeout(pending);
-      DISPOSAL_TIMERS.delete(target);
-    }
-    return () => {
-      DISPOSAL_TIMERS.set(
-        target,
-        setTimeout(() => {
-          DISPOSAL_TIMERS.delete(target);
-          target.destroy();
-        }, 0)
-      );
-    };
-  }, [target]);
-}
-
-const blockText = (
-  doc: EditorDocumentValue | null | undefined,
-  blockId: string
-) => {
-  const block = doc?.children.find(
-    (child) => 'id' in child && child.id === blockId
-  );
+const blockText = (doc: EditorDocumentValue | null | undefined, id: string) => {
+  const block = doc?.children.find((child) => 'id' in child && child.id === id);
   return block ? NodeApi.string(block) : '';
 };
 
-const parseNum = (text: string, pattern: RegExp, fallback: number) => {
-  const parsed = Number(pattern.exec(text)?.[1]?.replaceAll(',', ''));
+const parseNum = (text: string, re: RegExp, fallback: number) => {
+  const parsed = Number(re.exec(text)?.[1]?.replaceAll(',', ''));
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
@@ -275,9 +73,9 @@ const formatCompactArr = (delta: number) => {
 };
 
 const readMetrics = (ctx: BranchInboxDecisionEvidenceContext) => {
-  const pricing = ctx.snapshotsById.get(PRICING);
-  const api = ctx.snapshotsById.get(API);
-  const sla = ctx.snapshotsById.get(SLA);
+  const pricing = ctx.snapshotsById.get(PRICING_DOC_ID);
+  const api = ctx.snapshotsById.get(API_DOC_ID);
+  const sla = ctx.snapshotsById.get(SLA_DOC_ID);
   const beforeSeat = parseNum(
     blockText(pricing?.before, 'pr-team'),
     /\$(\d+(?:,\d+)*)/u,
@@ -317,22 +115,10 @@ const readMetrics = (ctx: BranchInboxDecisionEvidenceContext) => {
   };
 };
 
-const stepState = (
-  status: BranchInboxDecisionDisposition | undefined,
-  fallback: string
-) =>
-  status === 'merged'
-    ? 'Merged'
-    : status === 'accepted'
-      ? 'Approved'
-      : status === 'rejected'
-        ? 'Rejected'
-        : fallback;
-
 const DECISIONS: readonly BranchInboxDecision[] = [
   {
     agent: 'pricing-agent',
-    docIds: [PRICING, API],
+    docIds: [PRICING_DOC_ID, API_DOC_ID],
     evidenceIcon: <Table className="size-3.5 shrink-0 text-muted-foreground" />,
     evidenceLabel: 'Table delta',
     human: 'maya',
@@ -397,7 +183,7 @@ const DECISIONS: readonly BranchInboxDecision[] = [
   },
   {
     agent: 'sla-agent',
-    docIds: [SLA],
+    docIds: [SLA_DOC_ID],
     evidenceIcon: (
       <Columns2 className="size-3.5 shrink-0 text-muted-foreground" />
     ),
@@ -409,14 +195,14 @@ const DECISIONS: readonly BranchInboxDecision[] = [
     rankingReason:
       'Raises paid SLA uptime beside locked liability clause after legal sign-off',
     renderEvidence: (ctx) => {
-      const snap = ctx.snapshotsById.get(SLA);
+      const snap = ctx.snapshotsById.get(SLA_DOC_ID);
       return (
         <BranchDecisionRedlineEvidence
-          after={snap?.after ?? EMPTY_DOC}
-          before={snap?.before ?? EMPTY_DOC}
+          after={snap?.after ?? EMPTY_BRANCH_DOC}
+          before={snap?.before ?? EMPTY_BRANCH_DOC}
           lockedBlockIds={[LOCKED_CLAUSE]}
           note={ctx.comments.find(
-            (c) => c.docId === SLA && c.status === 'open'
+            (c) => c.docId === SLA_DOC_ID && c.status === 'open'
           )}
           plugins={PLUGINS}
         />
@@ -426,7 +212,7 @@ const DECISIONS: readonly BranchInboxDecision[] = [
   },
   {
     agent: 'release-agent',
-    docIds: [NOTES],
+    docIds: [NOTES_DOC_ID],
     editable: true,
     evidenceIcon: <Send className="size-3.5 shrink-0 text-muted-foreground" />,
     evidenceLabel: 'Rollout plan',
@@ -438,6 +224,8 @@ const DECISIONS: readonly BranchInboxDecision[] = [
       'Publishes Jan 1 customer announcement once pricing and SLA settle',
     renderEvidence: (ctx) => {
       const m = readMetrics(ctx);
+      const stateFor = (id: string, fallback: string) =>
+        STEP_LABELS[ctx.statusesById.get(id) ?? 'pending'] ?? fallback;
       return (
         <BranchDecisionRolloutEvidence
           draftLabel="Release announcement draft (docs/release-notes.md)"
@@ -451,15 +239,19 @@ const DECISIONS: readonly BranchInboxDecision[] = [
             { label: 'Rollback', value: '1-click branch revert' },
           ]}
           noteText={
-            blockText(ctx.snapshotsById.get(NOTES)?.after, 'rn-price') ||
-            (NOTES_LINES['rn-price'] ?? '')
+            blockText(ctx.snapshotsById.get(NOTES_DOC_ID)?.after, 'rn-price') ||
+            (NOTES_LINES[1]?.[1] ?? '')
           }
           onCancelEdit={ctx.onCloseEdit}
           onSaveDraft={(text) =>
             ctx.onUpdateDoc(
-              NOTES,
-              normalizeWithPlugins(
-                toDoc({ 'rn-h': '## Release notes', 'rn-price': text })
+              NOTES_DOC_ID,
+              normalizeBranchDoc(
+                toBranchDoc([
+                  ['rn-h', '## Release notes'],
+                  ['rn-price', text],
+                ]),
+                PLUGINS
               ),
               {
                 notice:
@@ -472,17 +264,17 @@ const DECISIONS: readonly BranchInboxDecision[] = [
             {
               detail: 'docs/pricing.md, docs/api-overview.md',
               label: `Update pricing tiers ($${m.afterSeat}/mo) and ${m.afterRate.toLocaleString('en-US')} rpm API limits`,
-              state: stepState(ctx.statusesById.get('pricing-limits'), 'Ready'),
+              state: stateFor('pricing-limits', 'Ready'),
             },
             {
               detail: 'docs/sla-terms.md (locked liability clause untouched)',
               label: `Publish ${m.slaUptime} paid SLA uptime commitment`,
-              state: stepState(ctx.statusesById.get('sla-uptime'), 'Verified'),
+              state: stateFor('sla-uptime', 'Verified'),
             },
             {
               detail: 'docs/release-notes.md linked to Team plan pricing',
               label: 'Post January 1 billing notice for Team owners',
-              state: stepState(ctx.statusesById.get('q1-rollout'), 'Scheduled'),
+              state: stateFor('q1-rollout', 'Scheduled'),
             },
           ]}
         />
@@ -492,91 +284,23 @@ const DECISIONS: readonly BranchInboxDecision[] = [
   },
 ];
 
-const readSnapshots = ({ branch, workspace }: BranchReview) =>
-  readBranchInboxSnapshots({
-    branch,
-    createdSummaries: CREATED_SUMMARIES,
-    workspace,
-  });
+const createReview = () => createBranchReviewWorkspace(PLUGINS);
 
 export default function BranchReviewInboxDemo() {
-  const [review, setReview] = React.useState(createBranchReview);
-  const [snapshots, setSnapshots] = React.useState(() => readSnapshots(review));
-  const [round, setRound] = React.useState(0);
-
-  useDestroyOnUnmount(review.workspace);
-  useDestroyOnUnmount(review.branch);
-
-  const refresh = (current: BranchReview = review) =>
-    setSnapshots(readSnapshots(current));
-
-  const applyBranchEdits = (
-    updates: Readonly<Record<string, EditorDocumentValue>>
-  ) => {
-    let changed = false;
-    for (const [docId, next] of Object.entries(updates)) {
-      const current = review.branch.doc(docId as DocId).read.value();
-      if (digestBranchDocument(current) === digestBranchDocument(next)) {
-        continue;
-      }
-      review.branch.doc(docId as DocId).update.value.replace(next);
-      changed = true;
-    }
-    if (changed) refresh();
-  };
-
-  const triggerConcurrentLiveEdit = (decisionId: string) => {
-    if (decisionId === 'pricing-limits') {
-      review.workspace
-        .doc(PRICING)
-        .editor()
-        ?.update.value.replace(
-          toDoc({
-            ...SEEDS[0].live,
-            'pr-team':
-              'Acme Corp Team plan: $54 per seat per month, billed annually (finance draft).',
-          })
-        );
-    } else if (decisionId === 'sla-uptime') {
-      review.workspace
-        .doc(SLA)
-        .editor()
-        ?.update.value.replace(
-          toDoc({
-            ...SEEDS[2].live,
-            'sla-uptime':
-              'Acme Corp targets 99.92% monthly uptime for paid plans (ops baseline).',
-          })
-        );
-    } else {
-      review.branch.doc(NOTES).update.value.replace(
-        normalizeWithPlugins(
-          toDoc({
-            ...NOTES_LINES,
-            'rn-price':
-              'The Acme Corp Team plan moves to $59 per seat on January 15. See [pricing](pricing).',
-          })
-        )
-      );
-    }
-    refresh();
-    return decisionId === 'q1-rollout'
-      ? 'Branch draft changed since review opened. Approval blocked until refreshed.'
-      : 'Live workspace doc changed since review opened. Approval blocked until refreshed.';
-  };
+  const { branch, inboxProps, refresh, reset, round, workspace } =
+    useWorkspaceBranchInbox({
+      create: createReview,
+      createdSummaries: BRANCH_REVIEW_CREATED_SUMMARIES,
+    });
 
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col overflow-y-auto p-3 sm:p-4">
       <WorkspaceBranchInbox
+        {...inboxProps}
         actions={
           <Button
             aria-label="Start over"
-            onClick={() => {
-              const next = createBranchReview();
-              setReview(next);
-              setSnapshots(readSnapshots(next));
-              setRound((current) => current + 1);
-            }}
+            onClick={reset}
             size="sm"
             variant="ghost"
           >
@@ -588,45 +312,20 @@ export default function BranchReviewInboxDemo() {
         className="min-h-[560px] shrink-0"
         currentUserId="you"
         decisions={DECISIONS}
-        defaultComments={COMMENTS}
+        defaultComments={BRANCH_REVIEW_COMMENTS}
         defaultRefactorQuery={{ find: 'Acme Corp', replace: 'Plate Labs' }}
         key={round}
-        onEditDocs={applyBranchEdits}
-        onMerge={async (files) => {
-          const result = await executeSelectiveBranchMerge({
-            files,
-            snapshots,
-            sourceBranch: review.branch,
-            workspace: review.workspace,
-          });
+        onTriggerDecisionDrift={(decisionId) => {
+          const message = triggerBranchReviewDrift(
+            decisionId,
+            { branch, workspace },
+            PLUGINS
+          );
           refresh();
-          return result;
+          return message;
         }}
-        onRebase={(files) => {
-          const result = rebaseApprovedBranchFiles({
-            files,
-            sourceBranch: review.branch,
-          });
-          refresh();
-          return result;
-        }}
-        onRefreshDecision={() => {
-          const nextBranch = rebaseBranchOntoLive({
-            branch: review.branch,
-            createdSummaries: CREATED_SUMMARIES,
-            workspace: review.workspace,
-          });
-          const nextReview = {
-            branch: nextBranch,
-            workspace: review.workspace,
-          };
-          setReview(nextReview);
-          refresh(nextReview);
-        }}
-        onTriggerDecisionDrift={triggerConcurrentLiveEdit}
         plugins={PLUGINS}
-        policy={POLICY}
-        snapshots={snapshots}
+        policy={BRANCH_REVIEW_POLICY}
       />
     </div>
   );

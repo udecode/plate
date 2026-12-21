@@ -184,6 +184,10 @@ export const examples: Registry['items'] = [
         path: 'examples/branch-review-inbox-demo.tsx',
         type: 'registry:example',
       },
+      {
+        path: 'examples/values/branch-review-inbox-value.ts',
+        type: 'registry:example',
+      },
     ],
     meta: {
       docs: [{ route: '/docs/diff', title: 'Diff' }],

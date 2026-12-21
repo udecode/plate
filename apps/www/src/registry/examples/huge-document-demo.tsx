@@ -4,23 +4,22 @@ import { useCallback, useState } from 'react';
 
 import { useMounted } from '@/registry/hooks/use-mounted';
 
+import { EnginePane, PerformanceControls } from './huge-document-workbench';
 import {
   defaultStatistics,
   type EngineKind,
-  EnginePane,
   type EngineStatistics,
   getInitialHugeDocumentConfig,
   getMountedEngines,
   type HugeDocumentConfig,
-  PerformanceControls,
   writeHugeDocumentSearchParams,
-} from './huge-document-workbench';
+} from './values/huge-document-value';
 
 export default function HugeDocumentDemo() {
   const browserReady = useMounted();
   const [activePane, setActivePane] = useState<EngineKind>('upstream-slate');
-  const [config, baseSetConfig] = useState<HugeDocumentConfig>(() =>
-    getInitialHugeDocumentConfig()
+  const [config, baseSetConfig] = useState<HugeDocumentConfig>(
+    getInitialHugeDocumentConfig
   );
   const [paneVersion, setPaneVersion] = useState(0);
   const [rendering, setRendering] = useState(false);
@@ -33,21 +32,17 @@ export default function HugeDocumentDemo() {
 
   const setConfig = useCallback(
     (partialConfig: Partial<HugeDocumentConfig>) => {
-      const newConfig = { ...config, ...partialConfig };
-      const nextActivePane =
-        newConfig.mountedEngines === 'both'
-          ? activePane
-          : newConfig.mountedEngines;
-
+      const next = { ...config, ...partialConfig };
       setRendering(true);
-      baseSetConfig(newConfig);
-      setActivePane(nextActivePane);
-      writeHugeDocumentSearchParams(newConfig);
+      baseSetConfig(next);
+      setActivePane(
+        next.mountedEngines === 'both' ? activePane : next.mountedEngines
+      );
+      writeHugeDocumentSearchParams(next);
       setStatistics({
         plate: defaultStatistics,
         'upstream-slate': defaultStatistics,
       });
-
       setTimeout(() => {
         setRendering(false);
         setPaneVersion((version) => version + 1);
@@ -57,25 +52,18 @@ export default function HugeDocumentDemo() {
   );
 
   const handleStatisticsChange = useCallback(
-    (engine: EngineKind, nextStatistics: EngineStatistics) => {
+    (engine: EngineKind, next: EngineStatistics) => {
       setStatistics((current) => {
-        const previous = current[engine];
-
+        const prev = current[engine];
         if (
-          previous.averageKeyPressDuration ===
-            nextStatistics.averageKeyPressDuration &&
-          previous.lastKeyPressDuration ===
-            nextStatistics.lastKeyPressDuration &&
-          previous.lastLongAnimationFrameDuration ===
-            nextStatistics.lastLongAnimationFrameDuration
+          prev.averageKeyPressDuration === next.averageKeyPressDuration &&
+          prev.lastKeyPressDuration === next.lastKeyPressDuration &&
+          prev.lastLongAnimationFrameDuration ===
+            next.lastLongAnimationFrameDuration
         ) {
           return current;
         }
-
-        return {
-          ...current,
-          [engine]: nextStatistics,
-        };
+        return { ...current, [engine]: next };
       });
     },
     []
@@ -84,15 +72,8 @@ export default function HugeDocumentDemo() {
   if (!browserReady) return null;
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 24,
-        padding: 16,
-      }}
-    >
-      <p style={{ margin: 0 }}>Huge-document controls, two isolated editors.</p>
+    <div className="flex flex-col gap-6 p-4">
+      <p className="m-0">Huge-document controls, two isolated editors.</p>
 
       <PerformanceControls
         config={config}
@@ -100,14 +81,7 @@ export default function HugeDocumentDemo() {
         statistics={statistics}
       />
 
-      <div
-        style={{
-          display: 'grid',
-          gap: 16,
-          gridTemplateColumns:
-            'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
-        }}
-      >
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-4">
         {getMountedEngines(config).map((engine) => (
           <EnginePane
             key={`${engine}:${paneVersion}`}

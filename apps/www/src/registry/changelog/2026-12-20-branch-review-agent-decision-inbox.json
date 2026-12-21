@@ -19,7 +19,10 @@
   "targets": [
     {
       "name": "branch-review-inbox-demo",
-      "files": ["apps/www/src/registry/examples/branch-review-inbox-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/branch-review-inbox-demo.tsx",
+        "apps/www/src/registry/examples/values/branch-review-inbox-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }

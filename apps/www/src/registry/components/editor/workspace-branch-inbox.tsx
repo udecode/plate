@@ -276,10 +276,38 @@ interface ExcerptHeaderSnapshot {
 }
 
 const BRANCH_INBOX_SYNC_ORIGIN = 'branch-inbox-sync';
-const SESSION_DISPOSAL_TIMERS = new WeakMap<
-  BranchInboxMultiBuffer,
+const DEFERRED_DISPOSAL_TIMERS = new WeakMap<
+  object,
   ReturnType<typeof setTimeout>
 >();
+
+const destroyDisposable = (target: { readonly destroy: () => void }) =>
+  target.destroy();
+
+const disposeMultiBufferSession = (target: BranchInboxMultiBuffer) =>
+  target.dispose();
+
+function useDeferredDispose<T extends object>(
+  target: T,
+  dispose: (target: T) => void
+) {
+  React.useEffect(() => {
+    const pendingTimer = DEFERRED_DISPOSAL_TIMERS.get(target);
+    if (pendingTimer !== undefined) {
+      clearTimeout(pendingTimer);
+      DEFERRED_DISPOSAL_TIMERS.delete(target);
+    }
+    return () => {
+      DEFERRED_DISPOSAL_TIMERS.set(
+        target,
+        setTimeout(() => {
+          DEFERRED_DISPOSAL_TIMERS.delete(target);
+          dispose(target);
+        }, 0)
+      );
+    };
+  }, [dispose, target]);
+}
 const EMPTY_DOC: EditorDocumentValue = {
   children: [{ children: [{ text: '' }], type: 'paragraph' }],
 };
@@ -678,6 +706,127 @@ export function rebaseApprovedBranchFiles({
     return { message: result.message, status: 'blocked' };
   }
   return { rebasedDocIds: result.rebased, status: 'rebased' };
+}
+
+export interface WorkspaceBranchReviewState<
+  TEditor extends CoreEditor = CoreEditor,
+> {
+  readonly branch: WorkspaceBranch<TEditor>;
+  readonly workspace: Workspace<TEditor>;
+}
+
+/**
+ * Manages live `Workspace` + `WorkspaceBranch` state, StrictMode-safe disposal,
+ * snapshots, edits, selective merges, and rebases for `<WorkspaceBranchInbox>`.
+ */
+export function useWorkspaceBranchInbox<
+  TEditor extends CoreEditor = CoreEditor,
+>({
+  create,
+  createdSummaries,
+}: Readonly<{
+  create: () => WorkspaceBranchReviewState<TEditor>;
+  createdSummaries?: Readonly<Record<string, DocSummaryInput>>;
+}>) {
+  const [review, setReview] = React.useState(create);
+  const [snapshots, setSnapshots] = React.useState(() =>
+    readBranchInboxSnapshots({
+      branch: review.branch,
+      createdSummaries,
+      workspace: review.workspace,
+    })
+  );
+  const [round, setRound] = React.useState(0);
+
+  useDeferredDispose(review.workspace, destroyDisposable);
+  useDeferredDispose(review.branch, destroyDisposable);
+
+  const refresh = React.useCallback(
+    (current: WorkspaceBranchReviewState<TEditor> = review) =>
+      setSnapshots(
+        readBranchInboxSnapshots({
+          branch: current.branch,
+          createdSummaries,
+          workspace: current.workspace,
+        })
+      ),
+    [createdSummaries, review]
+  );
+
+  const onEditDocs = React.useCallback(
+    (updates: Readonly<Record<string, EditorDocumentValue>>) => {
+      let changed = false;
+      for (const [docId, next] of Object.entries(updates)) {
+        const current = review.branch.doc(docId as DocId).read.value();
+        if (digestBranchDocument(current) === digestBranchDocument(next)) {
+          continue;
+        }
+        review.branch.doc(docId as DocId).update.value.replace(next);
+        changed = true;
+      }
+      if (changed) refresh();
+    },
+    [refresh, review.branch]
+  );
+
+  const onMerge = React.useCallback(
+    async (files: readonly BranchInboxFileEntry[]) => {
+      const result = await executeSelectiveBranchMerge({
+        files,
+        snapshots,
+        sourceBranch: review.branch,
+        workspace: review.workspace,
+      });
+      refresh();
+      return result;
+    },
+    [refresh, review.branch, review.workspace, snapshots]
+  );
+
+  const onRebase = React.useCallback(
+    (files: readonly BranchInboxFileEntry[]) => {
+      const result = rebaseApprovedBranchFiles({
+        files,
+        sourceBranch: review.branch,
+      });
+      refresh();
+      return result;
+    },
+    [refresh, review.branch]
+  );
+
+  const onRefreshDecision = React.useCallback(() => {
+    const nextBranch = rebaseBranchOntoLive({
+      branch: review.branch,
+      createdSummaries,
+      workspace: review.workspace,
+    });
+    const nextReview = { branch: nextBranch, workspace: review.workspace };
+    setReview(nextReview);
+    refresh(nextReview);
+  }, [createdSummaries, refresh, review.branch, review.workspace]);
+
+  const reset = React.useCallback(() => {
+    const next = create();
+    setReview(next);
+    refresh(next);
+    setRound((current) => current + 1);
+  }, [create, refresh]);
+
+  return {
+    branch: review.branch,
+    inboxProps: {
+      onEditDocs,
+      onMerge,
+      onRebase,
+      onRefreshDecision,
+      snapshots,
+    },
+    refresh,
+    reset,
+    round,
+    workspace: review.workspace,
+  };
 }
 
 const blockIdOf = (block: unknown): string | null =>
@@ -2626,22 +2775,7 @@ export function WorkspaceBranchInbox({
     [canEditMultiBuffer, currentUserId, headerStore, plugins]
   );
 
-  React.useEffect(() => {
-    const pendingTimer = SESSION_DISPOSAL_TIMERS.get(session);
-    if (pendingTimer !== undefined) {
-      clearTimeout(pendingTimer);
-      SESSION_DISPOSAL_TIMERS.delete(session);
-    }
-    return () => {
-      SESSION_DISPOSAL_TIMERS.set(
-        session,
-        setTimeout(() => {
-          SESSION_DISPOSAL_TIMERS.delete(session);
-          session.dispose();
-        }, 0)
-      );
-    };
-  }, [session]);
+  useDeferredDispose(session, disposeMultiBufferSession);
 
   const decideDoc = React.useCallback(
     (docId: string, disposition: Exclude<BranchFileDisposition, 'blocked'>) => {
