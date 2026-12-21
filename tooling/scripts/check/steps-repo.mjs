@@ -40,9 +40,10 @@ export const steps = [
   },
   {
     name: 'private-space',
+    cores: 6,
     holds: ['packages/platejs/dist'],
     private: true,
-    run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test && bun test tooling/internal"',
+    run: 'node private-apps/shared/template-sync/check-template.mjs space',
     fix: 'Fix private-apps/space type/test errors and rerun pnpm check private-space',
     invariant:
       'private-apps/space builds, typechecks, and passes tests against local Plate packages.',
@@ -122,9 +123,10 @@ export const steps = [
   },
   {
     name: 'private-paper',
+    cores: 4,
     holds: ['packages/platejs/dist'],
     private: true,
-    run: 'sh -c "cd private-apps/paper && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
+    run: 'node private-apps/shared/template-sync/check-template.mjs paper',
     fix: 'Fix private-apps/paper type/test errors and rerun pnpm check private-paper',
     invariant:
       'private-apps/paper builds, typechecks, and passes tests against local Plate packages.',
@@ -134,9 +136,10 @@ export const steps = [
   },
   {
     name: 'private-agent',
+    cores: 4,
     holds: ['packages/platejs/dist'],
     private: true,
-    run: 'sh -c "cd private-apps/agent && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
+    run: 'node private-apps/shared/template-sync/check-template.mjs agent',
     fix: 'Fix private-apps/agent type/test errors and rerun pnpm check private-agent',
     invariant:
       'private-apps/agent builds, typechecks, and passes tests against local Plate packages.',
@@ -148,7 +151,7 @@ export const steps = [
     name: 'private-pro-workbench',
     holds: ['packages/platejs/dist'],
     private: true,
-    run: 'pnpm --filter platejs build && pnpm --dir private-apps/pro-workbench run check',
+    run: 'node tooling/scripts/ensure-platejs-dist.mjs && pnpm --dir private-apps/pro-workbench run check',
     fix: 'Fix private-apps/pro-workbench worker, SQLite/D1, Playwright E2E, or plate-verify errors and rerun pnpm check private-pro-workbench',
     invariant:
       'All 12 non-template @plate-pro/* domain packs pass typecheck, SQLite/D1 Worker integration tests, live Chromium E2E, and plate-verify against the composed 3-pack @plate-business/* security kernel in private-apps/pro-workbench.',
@@ -244,7 +247,7 @@ export const steps = [
     cores: 3,
     holds: ['packages/platejs/dist'],
     private: true,
-    run: 'pnpm --filter platejs build && pnpm --dir business typecheck && pnpm --dir business run check:artifacts && pnpm --dir business test',
+    run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(pnpm --dir business typecheck) & p1=$!; (pnpm --dir business run check:artifacts) & p2=$!; (pnpm --dir business test) & p3=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; wait "$p3"; s3=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && [ "$s3" -eq 0 ]'`,
     fix: 'Fix business/ typecheck, security tests, or artifacts and rerun pnpm check private-business-tests',
     invariant:
       'All business/ packs and tests typecheck cleanly, pass artifact checks, and pass all security-kernel, compliance-pdf, and security-proof canary specs against built plitejs and platejs dist.',
