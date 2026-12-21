@@ -1127,6 +1127,7 @@ export type BacklinkGroup = Readonly<{
   occurrences: ReadonlyArray<
     Readonly<{
       blockId?: string;
+      count: number;
       snippet: string;
       sourceBlockId?: string;
       sourceRoot: string;
@@ -1137,6 +1138,8 @@ export type BacklinkGroup = Readonly<{
 }>;
 
 export type UnlinkedMention = Readonly<{
+  matchEnd?: number;
+  matchStart?: number;
   pathKey: string;
   snippet: string;
   sourceBlockId?: string;
@@ -1144,6 +1147,9 @@ export type UnlinkedMention = Readonly<{
   sourceRoot: string;
   sourceTitle: string;
 }>;
+
+const MENTION_LEADING_CONTEXT = 18;
+const MENTION_SNIPPET_LIMIT = 120;
 
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1154,9 +1160,46 @@ const buildTitleMatchPattern = (title: string): RegExp | null => {
   const escaped = escapeRegExp(trimmed);
   const startsWithWord = /^[\p{L}\p{N}_]/u.test(trimmed);
   const endsWithWord = /[\p{L}\p{N}_]$/u.test(trimmed);
-  const prefix = startsWithWord ? '(?:^|[^\\p{L}\\p{N}_])' : '';
+  const prefix = startsWithWord ? '(^|[^\\p{L}\\p{N}_])' : '()';
   const suffix = endsWithWord ? '(?=$|[^\\p{L}\\p{N}_])' : '';
-  return new RegExp(`${prefix}${escaped}${suffix}`, 'iu');
+  return new RegExp(`${prefix}(${escaped})${suffix}`, 'iu');
+};
+
+const buildMentionSnippet = (
+  text: string,
+  matchStart: number,
+  matchEnd: number
+): { matchEnd: number; matchStart: number; snippet: string } => {
+  let start = 0;
+  if (matchStart > MENTION_LEADING_CONTEXT) {
+    const rawStart = matchStart - MENTION_LEADING_CONTEXT;
+    const nextSpace = text.indexOf(' ', rawStart);
+    start =
+      nextSpace !== -1 && nextSpace < matchStart ? nextSpace + 1 : rawStart;
+  }
+
+  const leadingEllipsis = start > 0 ? '…' : '';
+  const body = text.slice(start);
+  const adjustedStart = leadingEllipsis.length + (matchStart - start);
+  const adjustedEnd = leadingEllipsis.length + (matchEnd - start);
+
+  if (leadingEllipsis.length + body.length <= MENTION_SNIPPET_LIMIT) {
+    return {
+      matchEnd: adjustedEnd,
+      matchStart: adjustedStart,
+      snippet: `${leadingEllipsis}${body}`,
+    };
+  }
+
+  const maxBody = Math.max(
+    adjustedEnd - leadingEllipsis.length,
+    MENTION_SNIPPET_LIMIT - leadingEllipsis.length - 1
+  );
+  return {
+    matchEnd: adjustedEnd,
+    matchStart: adjustedStart,
+    snippet: `${leadingEllipsis}${body.slice(0, maxBody).trimEnd()}…`,
+  };
 };
 
 export function BacklinksPanel({
@@ -1194,20 +1237,49 @@ export function BacklinksPanel({
       );
 
       if (refs.length > 0) {
+        const occurrencesByKey = new Map<
+          string,
+          {
+            blockId?: string;
+            count: number;
+            snippet: string;
+            sourceBlockId?: string;
+            sourceRoot: string;
+          }
+        >();
+
+        for (let index = 0; index < refs.length; index += 1) {
+          const entry = refs[index];
+          const snippet = extractBlockSnippet(
+            doc.document,
+            entry.sourceRoot,
+            entry.sourceBlockId,
+            workspace.store
+          );
+          const key = entry.sourceBlockId
+            ? `${entry.sourceRoot}:${entry.sourceBlockId}`
+            : `${entry.sourceRoot}:snippet:${snippet || index}`;
+          const existing = occurrencesByKey.get(key);
+          if (existing) {
+            existing.count += 1;
+            if (!existing.blockId && entry.blockId) {
+              existing.blockId = entry.blockId;
+            }
+          } else {
+            occurrencesByKey.set(key, {
+              ...(entry.blockId ? { blockId: entry.blockId } : {}),
+              count: 1,
+              snippet,
+              ...(entry.sourceBlockId
+                ? { sourceBlockId: entry.sourceBlockId }
+                : {}),
+              sourceRoot: entry.sourceRoot,
+            });
+          }
+        }
+
         groups.push({
-          occurrences: refs.map((entry) => ({
-            ...(entry.blockId ? { blockId: entry.blockId } : {}),
-            snippet: extractBlockSnippet(
-              doc.document,
-              entry.sourceRoot,
-              entry.sourceBlockId,
-              workspace.store
-            ),
-            ...(entry.sourceBlockId
-              ? { sourceBlockId: entry.sourceBlockId }
-              : {}),
-            sourceRoot: entry.sourceRoot,
-          })),
+          occurrences: Array.from(occurrencesByKey.values()),
           sourceDocumentId: doc.id,
           sourceTitle: doc.title,
         });
@@ -1258,13 +1330,16 @@ export function BacklinksPanel({
             const text = readNodeReadableText(el, workspace.store)
               .replace(/\s+/g, ' ')
               .trim();
-            if (titlePattern.test(text)) {
+            const match = titlePattern.exec(text);
+            if (match) {
+              const matchStart = match.index + (match[1]?.length ?? 0);
+              const matchEnd = matchStart + (match[2]?.length ?? 0);
+              const excerpt = buildMentionSnippet(text, matchStart, matchEnd);
               unlinked.push({
+                matchEnd: excerpt.matchEnd,
+                matchStart: excerpt.matchStart,
                 pathKey: path.join('.'),
-                snippet:
-                  text.length <= 120
-                    ? text
-                    : `${text.slice(0, 117).trimEnd()}...`,
+                snippet: excerpt.snippet,
                 ...(el.id ? { sourceBlockId: el.id } : {}),
                 sourceDocumentId: doc.id,
                 sourceRoot,
@@ -1319,32 +1394,45 @@ export function BacklinksPanel({
           </p>
         ) : (
           <ul className="space-y-2">
-            {backlinks.map((group) => (
-              <li
-                key={group.sourceDocumentId}
-                className="space-y-1 rounded-md border bg-background p-2"
-              >
-                <button
-                  className="text-xs font-medium hover:underline"
-                  type="button"
-                  onClick={() => navigate?.(group.sourceDocumentId)}
+            {backlinks.map((group) => {
+              const refCount = group.occurrences.reduce(
+                (sum, occ) => sum + occ.count,
+                0
+              );
+              return (
+                <li
+                  key={group.sourceDocumentId}
+                  className="space-y-1 rounded-md border bg-background p-2"
                 >
-                  {group.sourceTitle}
-                </button>
-                {group.occurrences.map((occ, idx) => (
-                  <button
-                    key={`${group.sourceDocumentId}:${occ.sourceRoot}:${occ.sourceBlockId ?? ''}:${idx}`}
-                    className="line-clamp-2 block w-full text-left text-xs text-muted-foreground hover:text-foreground"
-                    type="button"
-                    onClick={() =>
-                      navigate?.(group.sourceDocumentId, occ.sourceBlockId)
-                    }
-                  >
-                    {occ.snippet}
-                  </button>
-                ))}
-              </li>
-            ))}
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      className="truncate text-left text-xs font-medium hover:underline"
+                      type="button"
+                      onClick={() => navigate?.(group.sourceDocumentId)}
+                    >
+                      {group.sourceTitle}
+                    </button>
+                    {refCount > 1 && (
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                        {refCount} refs
+                      </span>
+                    )}
+                  </div>
+                  {group.occurrences.map((occ, idx) => (
+                    <button
+                      key={`${group.sourceDocumentId}:${occ.sourceRoot}:${occ.sourceBlockId ?? ''}:${idx}`}
+                      className="line-clamp-3 w-full text-left text-xs text-muted-foreground hover:text-foreground"
+                      type="button"
+                      onClick={() =>
+                        navigate?.(group.sourceDocumentId, occ.sourceBlockId)
+                      }
+                    >
+                      {occ.snippet}
+                    </button>
+                  ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
@@ -1374,8 +1462,20 @@ export function BacklinksPanel({
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="text-xs font-medium">{item.sourceTitle}</div>
-                  <p className="line-clamp-2 text-xs text-muted-foreground">
-                    {item.snippet}
+                  <p className="line-clamp-3 text-xs text-muted-foreground">
+                    {item.matchStart !== undefined &&
+                    item.matchEnd !== undefined &&
+                    item.matchEnd > item.matchStart ? (
+                      <>
+                        {item.snippet.slice(0, item.matchStart)}
+                        <mark className="rounded-xs bg-muted px-0.5 font-medium text-foreground">
+                          {item.snippet.slice(item.matchStart, item.matchEnd)}
+                        </mark>
+                        {item.snippet.slice(item.matchEnd)}
+                      </>
+                    ) : (
+                      item.snippet
+                    )}
                   </p>
                 </div>
                 {onLinkMention && (

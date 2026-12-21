@@ -78,8 +78,8 @@ function DocumentEditor({
       editor={editor}
       onValueChange={() => onChange(editor.read.value())}
     >
-      <EditorFrame className="min-h-0 flex-1 [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold">
-        <EditorContainer>
+      <EditorFrame className="h-auto max-h-none flex-none @2xl:h-full @2xl:max-h-full @2xl:min-h-0 @2xl:flex-1 [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold">
+        <EditorContainer className="flex-none overflow-visible @2xl:min-h-0 @2xl:flex-1 @2xl:overflow-y-auto">
           <Editor
             aria-label={doc.title}
             className="px-6 pt-2 pb-6 text-sm leading-relaxed"
@@ -132,10 +132,10 @@ export default function ReferenceDemo() {
       }}
     >
       <div
-        className="@container mx-auto flex w-full max-w-5xl flex-col p-3 sm:p-4"
+        className="@container mx-auto flex w-full max-w-5xl flex-col overflow-y-auto p-3 sm:p-4"
         data-slot="reference-demo"
       >
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-xs">
+        <div className="flex shrink-0 flex-col overflow-hidden rounded-xl border bg-background shadow-xs @2xl:min-h-0 @2xl:flex-1">
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2">
             <div
               aria-label="Workspace documents"
@@ -198,8 +198,8 @@ export default function ReferenceDemo() {
             </div>
           </div>
 
-          <div className="grid min-h-0 flex-1 @2xl:grid-cols-[minmax(0,1fr)_228px] @4xl:grid-cols-[minmax(0,1fr)_256px]">
-            <div className="flex min-h-[380px] min-w-0 flex-col in-data-[block-preview]:min-h-0">
+          <div className="grid @2xl:min-h-0 @2xl:flex-1 @2xl:grid-cols-[minmax(0,1fr)_228px] @4xl:grid-cols-[minmax(0,1fr)_256px]">
+            <div className="flex min-w-0 flex-col @2xl:min-h-[380px] in-data-[block-preview]:@2xl:min-h-0">
               <div className="px-4.5 pt-5">
                 <input
                   aria-label="Document title"
@@ -232,7 +232,7 @@ export default function ReferenceDemo() {
             </div>
 
             <BacklinksPanel
-              className="rounded-none border-0 border-t bg-muted/20 @2xl:border-t-0 @2xl:border-l"
+              className="rounded-none border-0 border-t bg-muted/20 @2xl:overflow-y-auto @2xl:border-t-0 @2xl:border-l"
               documentId={activeDoc.id}
               onLinkMention={(mention) => {
                 const source = store.getDocument(mention.sourceDocumentId);

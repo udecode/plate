@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-polish-reference-backlinks-mobile",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-polish-reference-backlinks-mobile.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Deduplicate backlinks per block, center and highlight unlinked mentions, and unclip mobile editor height",
+  "targets": [
+    {
+      "name": "reference",
+      "files": ["apps/www/src/registry/components/editor/reference.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "reference-demo",
+      "files": [
+        "apps/www/src/registry/examples/reference-demo.tsx",
+        "apps/www/src/registry/examples/values/reference-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-reference-deduplicate-backlinks-per-block-3cf33438",
+      "kind": "fix",
+      "summary": "Deduplicate backlinks per block, center and highlight unlinked mentions, and unclip mobile editor height",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["reference", "reference-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-polish-reference-backlinks-mobile",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
