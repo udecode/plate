@@ -4,11 +4,12 @@ import {
   type Editor,
   HistoryReplayPort,
   mapSelection,
-  pathEquals,
   type Selection,
+  type TextSelection,
 } from '../../core';
-import { isComposingKeyEvent } from '../../dom';
+import { FORM_CONTROL_TAGS, isComposingKeyEvent } from '../../dom';
 import { registerEditableKeyDownHandler } from '../../dom/editable-keydown.internal';
+import { isCollapsedSelection } from '../../dom/input-helpers';
 import { historyKey } from '../../dom/input/android';
 import type {
   EditorPresentationStandaloneEntry,
@@ -78,6 +79,22 @@ export type ContentBindings = {
   standaloneEntryRef: RefObject<EditorPresentationStandaloneEntry | null>;
 };
 
+export function proxyEvent<
+  TEvent extends object,
+  TOverrides extends Record<PropertyKey, unknown>,
+>(ev: TEvent, overrides: TOverrides): TEvent & TOverrides {
+  return new Proxy(ev, {
+    get(target, prop) {
+      if (Object.hasOwn(overrides, prop)) return Reflect.get(overrides, prop);
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+    has(target, prop) {
+      return Object.hasOwn(overrides, prop) || Reflect.has(target, prop);
+    },
+  }) as TEvent & TOverrides;
+}
+
 /** Bind the active root's plugin handlers and controller to one editable. */
 export function bindContentEvents(
   options: ContentBindings & {
@@ -130,18 +147,12 @@ export function bindContentEvents(
       },
     };
 
-    return new Proxy(ev, {
-      get(target, prop) {
-        if (Object.hasOwn(overrides, prop)) {
-          return Reflect.get(overrides, prop);
-        }
-        const value = Reflect.get(target, prop, target);
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-      has(target, prop) {
-        return Object.hasOwn(overrides, prop) || Reflect.has(target, prop);
-      },
-    }) as TEvent & typeof overrides;
+    return proxyEvent(ev, overrides);
+  };
+  const consumeEvent = (ev: Event) => {
+    // native-override: prevent native browser handling when a handler explicitly consumes the event
+    ev.preventDefault();
+    if ((ev as KeyboardEvent).key === 'Escape') ev.stopPropagation();
   };
   const dispatchPluginOn = (
     handlerName: string,
@@ -168,11 +179,7 @@ export function bindContentEvents(
         onPasteResult: handlersRef.current.onPasteResult,
       });
       if (res === true) {
-        // native-override: prevent native browser handling when a plugin event handler explicitly consumes the event
-        ev.preventDefault();
-        if ((ev as KeyboardEvent).key === 'Escape') {
-          ev.stopPropagation();
-        }
+        consumeEvent(ev);
         return true;
       }
       if (res === false) continue;
@@ -221,9 +228,7 @@ export function bindContentEvents(
         cur.getAttribute('data-editor') === 'true' ||
         cur.hasAttribute('data-foreign-surface') ||
         cur.hasAttribute('data-editor-foreign-surface') ||
-        cur.tagName === 'INPUT' ||
-        cur.tagName === 'TEXTAREA' ||
-        cur.tagName === 'SELECT'
+        FORM_CONTROL_TAGS.has(cur.tagName)
       ) {
         return false;
       }
@@ -246,9 +251,7 @@ export function bindContentEvents(
         editor,
       }) === true
     ) {
-      // native-override: the editable prop consumed the key.
-      ev.preventDefault();
-      if (ev.key === 'Escape') ev.stopPropagation();
+      consumeEvent(ev);
       return;
     }
     if (
@@ -270,17 +273,17 @@ export function bindContentEvents(
     }
   };
   dragBridgeRef.current = {
-    dispatchDragOver: (ev, reactEvent, propPrevented) => {
-      if (propPrevented) return false;
-      if (preventedByEditable.has(ev)) {
-        const synth = toSyntheticEventLike(ev, false, true);
-        return dispatchPluginOn('dragOver', ev, synth);
-      }
-      if (reactEvent.isDefaultPrevented() || ev.defaultPrevented) {
-        return false;
-      }
-      return dispatchPluginOn('dragOver', ev, reactEvent as unknown as Event);
-    },
+    dispatchDragOver: (ev, reactEvent, propPrevented) =>
+      !propPrevented &&
+      (preventedByEditable.has(ev)
+        ? dispatchPluginOn(
+            'dragOver',
+            ev,
+            toSyntheticEventLike(ev, false, true)
+          )
+        : !reactEvent.isDefaultPrevented() &&
+          !ev.defaultPrevented &&
+          dispatchPluginOn('dragOver', ev, reactEvent as unknown as Event)),
     dispatchPluginOn,
     isOwnedTarget: isOwnedKeyTarget,
   };
@@ -300,18 +303,21 @@ export function bindContentEvents(
   };
   const pointer = options.pointer?.(options, isOwnedKeyTarget);
   let pressed = false;
+  const ownedOn =
+    (name: string, before?: () => void): EventListener =>
+    (ev) => {
+      before?.();
+      if (isOwnedKeyTarget(ev.target)) dispatchPluginOn(name, ev);
+    };
   const onMouseDownCapture: EventListener = (ev) => {
     pressed = ev.target === el && !ev.defaultPrevented;
-    if (!isOwnedKeyTarget(ev.target)) return;
-    dispatchPluginOn('mouseDownCapture', ev);
+    if (isOwnedKeyTarget(ev.target)) dispatchPluginOn('mouseDownCapture', ev);
   };
   const onDragStartCapture: EventListener = (ev) => {
     pressed = false;
     const propHandler = handlersRef.current.onDragStart;
     if (!propHandler) return;
-    const synth = toSyntheticEventLike(ev);
-    const handled = propHandler(synth as any, { editor });
-    if (handled === true) {
+    if (propHandler(toSyntheticEventLike(ev) as any, { editor }) === true) {
       ev.stopImmediatePropagation();
     }
   };
@@ -320,44 +326,18 @@ export function bindContentEvents(
       pointer?.onClick(ev);
     }
   };
-  const onMouseLeavePlugin: EventListener = (ev) => {
-    if (!isOwnedKeyTarget(ev.target)) return;
-    dispatchPluginOn('mouseLeave', ev);
-  };
-  const onMouseMovePlugin: EventListener = (ev) => {
-    if (!isOwnedKeyTarget(ev.target)) return;
-    dispatchPluginOn('mouseMove', ev);
-  };
-  const onDragOverCaptureTrack: EventListener = (ev) => {
-    if (ev.defaultPrevented) {
-      preventedBeforeEditable.add(ev);
-    }
-  };
-  const onDragOverBubbleTrack: EventListener = (ev) => {
-    if (!preventedBeforeEditable.has(ev) && ev.defaultPrevented) {
-      preventedByEditable.add(ev);
-    }
-  };
   const flushDeferredStop: EventListener = (ev) => {
-    if (deferredStopPropagation.has(ev)) {
-      ev.stopPropagation();
-    }
+    if (deferredStopPropagation.has(ev)) ev.stopPropagation();
   };
-  const onKeyCapture: EventListener = (ev) => {
-    if (
-      isComposingKeyEvent(ev as KeyboardEvent) ||
-      !isOwnedKeyTarget(ev.target)
-    ) {
-      return;
-    }
-    fwd('onKeyDownCapture', undefined, true, 'keyDownCapture')(ev);
-  };
-  const onInputCaptureEvent = fwd(
-    'onInputCapture',
+  const onKeyDownCapture = fwd(
+    'onKeyDownCapture',
     undefined,
     true,
-    'inputCapture'
+    'keyDownCapture'
   );
+  const onKeyCapture: EventListener = (ev) => {
+    if (!isComposingKeyEvent(ev as KeyboardEvent)) onKeyDownCapture(ev);
+  };
   const onPointerUp: EventListener = (ev) => {
     if (!editor || !isOwnedKeyTarget(ev.target)) return;
     const listeners = getEditorHandlersByEvent(editor).get(
@@ -365,49 +345,49 @@ export function bindContentEvents(
     );
     if (!listeners && !handlersRef.current.onPointerSelectionEnd) return;
     let mapped: Selection | null = editor.read.selection();
-    if (
-      mapped?.kind !== 'text' ||
-      (mapped.anchor.offset === mapped.focus.offset &&
-        pathEquals(mapped.anchor.path, mapped.focus.path))
-    ) {
+    if (mapped?.kind !== 'text' || isCollapsedSelection(mapped)) {
       return;
     }
     const stop = editor.subscribe((commit) => {
       for (const step of commit.steps) mapped = mapSelection(mapped, step);
     });
     try {
+      const rangeOf = (sel: TextSelection) => ({
+        anchor: sel.anchor,
+        focus: sel.focus,
+      });
       for (const { handle, fn } of listeners ?? []) {
         if (mapped?.kind !== 'text') return;
         if (handle.spec.editOnly && editor.read.view.isReadOnly()) continue;
         fn({
           api: editor.plugin(handle).api,
           editor,
-          selection: { anchor: mapped.anchor, focus: mapped.focus },
+          selection: rangeOf(mapped),
         });
       }
       if (mapped?.kind === 'text') {
-        handlersRef.current.onPointerSelectionEnd?.({
-          anchor: mapped.anchor,
-          focus: mapped.focus,
-        });
+        handlersRef.current.onPointerSelectionEnd?.(rangeOf(mapped));
       }
     } finally {
       stop();
     }
   };
-  const onCopyCapture = fwd('onCopy', undefined, true, 'copy', true);
-  const onCutCapture = fwd('onCut', undefined, true, 'cut', true);
-  const onPasteCapture = fwd('onPaste', undefined, true, 'paste', true);
   const events: ReadonlyArray<readonly [string, EventListener, boolean?]> = [
     ['beforeinput', onBeforeInputCapture, true],
     ['keydown', onKeyCapture, true],
-    ['input', onInputCaptureEvent, true],
+    ['input', fwd('onInputCapture', undefined, true, 'inputCapture'), true],
     ['mousedown', onMouseDownCapture, true],
     ['dragstart', onDragStartCapture, true],
-    ['dragover', onDragOverCaptureTrack, true],
-    ['copy', onCopyCapture, true],
-    ['cut', onCutCapture, true],
-    ['paste', onPasteCapture, true],
+    [
+      'dragover',
+      (ev) => {
+        if (ev.defaultPrevented) preventedBeforeEditable.add(ev);
+      },
+      true,
+    ],
+    ['copy', fwd('onCopy', undefined, true, 'copy', true), true],
+    ['cut', fwd('onCut', undefined, true, 'cut', true), true],
+    ['paste', fwd('onPaste', undefined, true, 'paste', true), true],
     ['focus', fwd('onFocus', () => setFlag('focused', true), false, 'focus')],
     [
       'focusin',
@@ -421,12 +401,10 @@ export function bindContentEvents(
     [
       'dblclick',
       () => {
-        const active = el.ownerDocument?.activeElement;
+        const active = el.ownerDocument.activeElement;
         if (
           active === el ||
-          (active instanceof Node &&
-            el.contains(active) &&
-            isOwnedKeyTarget(active))
+          (active && el.contains(active) && isOwnedKeyTarget(active))
         ) {
           setFlag('focused', true);
         }
@@ -435,29 +413,12 @@ export function bindContentEvents(
     ['blur', fwd('onBlur', () => setFlag('focused', false), false, 'blur')],
     [
       'compositionstart',
-      (ev) => {
-        setFlag('composing', true);
-        if (isOwnedKeyTarget(ev.target)) {
-          dispatchPluginOn('compositionStart', ev);
-        }
-      },
+      ownedOn('compositionStart', () => setFlag('composing', true)),
     ],
-    [
-      'compositionupdate',
-      (ev) => {
-        if (isOwnedKeyTarget(ev.target)) {
-          dispatchPluginOn('compositionUpdate', ev);
-        }
-      },
-    ],
+    ['compositionupdate', ownedOn('compositionUpdate')],
     [
       'compositionend',
-      (ev) => {
-        setFlag('composing', false);
-        if (isOwnedKeyTarget(ev.target)) {
-          dispatchPluginOn('compositionEnd', ev);
-        }
-      },
+      ownedOn('compositionEnd', () => setFlag('composing', false)),
     ],
     ['input', fwd('onInput', undefined, true)],
     [
@@ -475,18 +436,25 @@ export function bindContentEvents(
       },
     ],
     ['pointerup', onPointerUp],
-    ['dragover', onDragOverBubbleTrack],
+    [
+      'dragover',
+      (ev) => {
+        if (!preventedBeforeEditable.has(ev) && ev.defaultPrevented) {
+          preventedByEditable.add(ev);
+        }
+      },
+    ],
     ['dragend', fwd('onDragEnd')],
     ['copy', flushDeferredStop],
     ['cut', flushDeferredStop],
     ['paste', flushDeferredStop],
     ['click', onClickPlugin],
-    ['mouseleave', onMouseLeavePlugin],
+    ['mouseleave', ownedOn('mouseLeave')],
   ];
   const unsubKitMouseMove = subscribeOptionalMouseMove(
     el,
     editor,
-    onMouseMovePlugin
+    ownedOn('mouseMove')
   );
   for (const [name, fn, capture] of events) {
     el.addEventListener(name, fn, capture);

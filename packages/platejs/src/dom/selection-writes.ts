@@ -1,4 +1,5 @@
 import { readShadowAwareSelectionPoints } from './foreign-surface';
+import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
 
 /** Pair of browser DOM anchor and focus node-offset tuples. */
@@ -280,29 +281,28 @@ export const FORM_CONTROL_TAGS =
   /*#__PURE__*/
   new Set(['INPUT', 'SELECT', 'TEXTAREA']);
 
+function elementOf(node: Node): Element | null {
+  return node.nodeType === 1 ? (node as Element) : node.parentElement;
+}
+
 /** Checks whether a DOM node resides inside an editor-owned void widget content container. */
 export function isOwnedBlockVoidContentNode(
   editable: HTMLElement,
   node: Node,
   foreignSurfaces?: ForeignSurfaceRegistry
 ): boolean {
-  if (!editable.contains(node)) return false;
-  const el = node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
-  if (!el || !editable.contains(el)) return false;
-  const content = el.closest<HTMLElement>('[data-widget-content="true"]');
+  const el = editable.contains(node) ? elementOf(node) : null;
+  const content = el?.closest<HTMLElement>('[data-widget-content="true"]');
   if (!content || !editable.contains(content)) return false;
 
   let reachedContent = false;
-  let cur: HTMLElement | null = el;
-  while (cur && cur !== editable) {
+  for (let cur = el as HTMLElement | null; cur && cur !== editable;) {
     if (
       cur.hasAttribute('data-editor-root') ||
       cur.getAttribute('data-editor') === 'true' ||
-      FORM_CONTROL_TAGS.has(cur.tagName)
+      FORM_CONTROL_TAGS.has(cur.tagName) ||
+      (!reachedContent && cur.hasAttribute('data-foreign-surface'))
     ) {
-      return false;
-    }
-    if (!reachedContent && cur.hasAttribute('data-foreign-surface')) {
       return false;
     }
     if (cur === content) reachedContent = true;
@@ -310,21 +310,15 @@ export function isOwnedBlockVoidContentNode(
   }
 
   const voidHost = content.closest<HTMLElement>('[data-editor-void="true"]');
-  if (!voidHost || !editable.contains(voidHost)) {
-    return false;
-  }
+  if (!voidHost || !editable.contains(voidHost)) return false;
 
   const entry = foreignSurfaces?.contains(node);
-  if (
+  return !(
     entry &&
     (entry.kind !== 'foreign-widget' ||
       !entry.element.contains(content) ||
       entry.element === content)
-  ) {
-    return false;
-  }
-
-  return true;
+  );
 }
 
 function canWriteEditableDOMSelection(
@@ -334,7 +328,9 @@ function canWriteEditableDOMSelection(
   focusNode: Node,
   focusOffset: number,
   rootNode: Node,
-  foreignSurfaces?: ForeignSurfaceRegistry
+  domSel: Selection,
+  foreignSurfaces?: ForeignSurfaceRegistry,
+  resetRanges?: boolean
 ): boolean {
   const sameNode = anchorNode === focusNode;
   if (
@@ -365,27 +361,51 @@ function canWriteEditableDOMSelection(
   const doc = editable.ownerDocument;
   const shadow = rootNode.nodeType === 11 ? (rootNode as ShadowRoot) : null;
   const active = shadow ? shadow.activeElement : doc.activeElement;
-  const idleDocument = (element: Element) =>
-    element === doc.body || element === doc.documentElement;
-  if (active) {
-    if (active === editable) return true;
-    if (isBlockedForeign(active)) return false;
+  const allowsReadOnly = (target: Element): boolean => {
+    if (editable.getAttribute('aria-readonly') !== 'true') return false;
+    const live = resetRanges ? null : domSel.anchorNode;
+    if (
+      live?.isConnected &&
+      !editable.contains(live) &&
+      elementOf(live)?.closest('[data-editor="true"]')
+    ) {
+      return false;
+    }
+    const el = getActiveElement(doc) ?? target;
+    const other = el.closest('[data-editor="true"],[role="dialog"]');
     return (
-      (!shadow && (!editable.isConnected || idleDocument(active))) ||
-      editable.contains(active)
+      !FORM_CONTROL_TAGS.has(el.tagName) &&
+      !(el as HTMLElement).isContentEditable &&
+      (!other || other === editable || other.contains(editable))
+    );
+  };
+  const idleOrReadOnly = (el: Element) =>
+    el === doc.body || el === doc.documentElement || allowsReadOnly(el);
+  if (active) {
+    return (
+      active === editable ||
+      (!isBlockedForeign(active) &&
+        (editable.contains(active) ||
+          (!shadow && !editable.isConnected) ||
+          (shadow ? allowsReadOnly(active) : idleOrReadOnly(active))))
     );
   }
   if (shadow && editable.isConnected) {
-    let host: Element | null = shadow.host;
-    while (host) {
+    for (let host: Element | null = shadow.host; host;) {
       const hostRoot = host.getRootNode();
       if (hostRoot.nodeType !== 11) {
         const docActive = doc.activeElement;
-        return !docActive || idleDocument(docActive) || docActive === host;
+        return !docActive || docActive === host || idleOrReadOnly(docActive);
       }
       const parentShadow = hostRoot as ShadowRoot;
       const parentActive = parentShadow.activeElement;
-      if (parentActive && parentActive !== host) return false;
+      if (
+        parentActive &&
+        parentActive !== host &&
+        !allowsReadOnly(parentActive)
+      ) {
+        return false;
+      }
       ({ host } = parentShadow);
     }
   }
@@ -420,7 +440,9 @@ export function writeEditableDOMSelection(
       focusNode,
       focusOffset,
       rootNode,
-      options?.foreignSurfaces
+      domSel,
+      options?.foreignSurfaces,
+      options?.resetRanges
     )
   ) {
     return false;
@@ -492,8 +514,8 @@ export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
   if (r && (r.height > 0 || r.width > 0)) return r;
   const b = range.getBoundingClientRect?.();
   if (b && (b.height > 0 || b.width > 0)) return b;
-  const s = range.startContainer;
-  const target = s.nodeType === 1 ? (s as HTMLElement) : s.parentElement;
-  if (!target || target === editable) return null;
-  return target.getBoundingClientRect?.() ?? null;
+  const target = elementOf(range.startContainer);
+  return target && target !== editable
+    ? (target.getBoundingClientRect?.() ?? null)
+    : null;
 }

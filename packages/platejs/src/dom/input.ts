@@ -185,6 +185,11 @@ export function attachInputController(
   let destroyed = false;
   const getBlock = (i: number) => editor.read.blockAt(i, root);
   const readNode = (path: Path) => editor.read.node(path, root);
+  const readSel = () => editor.read.selection();
+  const txNode = (tx: Transaction, path: Path) =>
+    getNodeAtDoc(tx.getValue(), path, root);
+  const features = () => inputFeatures(editor);
+  const getSchema = () => editor.kit.schema;
   const hiddenBoundary = (index: number) => {
     const block = slotView.getBlockElement(index);
     const selector = '[data-editor-dom-coverage-boundary]';
@@ -221,9 +226,7 @@ export function attachInputController(
     p.path.some((_, i) => {
       const n = readNode(p.path.slice(0, i + 1));
       return (
-        n &&
-        isElementNode(n) &&
-        editor.kit.schema.getElementBehavior(n).readOnly
+        n && isElementNode(n) && getSchema().getElementBehavior(n).readOnly
       );
     });
   const toPoint = (node: Node, offset: number) =>
@@ -246,7 +249,7 @@ export function attachInputController(
     return from && to ? [from, to] : null;
   };
   const selection = () => {
-    const sel = editor.read.selection();
+    const sel = readSel();
     if (sel?.kind !== 'text') return null;
     const owner = sel.root ?? readPointRoot(sel.anchor);
     return (owner ?? 'main') === (root ?? 'main') ? sel : null;
@@ -265,6 +268,12 @@ export function attachInputController(
       origin: 'dom:selection',
       save: false,
     });
+  const pType = () => (getSchema().element('p') ? 'p' : 'paragraph');
+  const zeroRest = (p: Path) => p.slice(1).every((i) => !i);
+  const setAndSync = (next: TextSelection) => {
+    setDomSelection(next);
+    sync(undefined, true);
+  };
   let visibleRange:
     | { model: TextSelection; node: Node; offset: number }
     | undefined;
@@ -312,7 +321,7 @@ export function attachInputController(
     override
   ) => {
     if (destroyed || lease.active || projectedSelection()) return;
-    const current = override ?? editor.read.selection();
+    const current = override ?? readSel();
     visibleRange = undefined;
     if (current?.kind === 'node' || current?.kind === 'grid') {
       if ((current.root ?? 'main') !== (root ?? 'main')) return;
@@ -334,7 +343,7 @@ export function attachInputController(
       return;
     }
     const sel = override ?? selection();
-    if (!sel || (!force && getActiveElement(doc) !== editable)) {
+    if (!sel || (!force && !readOnly && getActiveElement(doc) !== editable)) {
       return;
     }
     let a = toDOMPoint(slotView, sel.anchor, null, getBlock);
@@ -441,7 +450,7 @@ export function attachInputController(
     ) {
       setDomSelection(null);
     }
-    const kind = editor.read.selection()?.kind;
+    const kind = readSel()?.kind;
     // Arrow keyup can restore a native caret. Keep expanded clipboard ranges intact.
     if (kind === 'grid' && next && isCollapsedSelection(next)) sync();
     if (!next || kind === 'node' || kind === 'grid') return;
@@ -497,7 +506,7 @@ export function attachInputController(
     textBlockPath(
       path,
       (p) => (tx ? getNodeAtDoc(tx.getValue(), p, root) : readNode(p)),
-      editor.kit.schema.isInline
+      getSchema().isInline
     );
   const canJoin = (left: Path, right: Path) => {
     const { schema } = editor.kit;
@@ -533,7 +542,7 @@ export function attachInputController(
   ): Point => {
     const [a, b] = orderedSelectionPoints(sel);
     if (!pathEquals(a.path, b.path)) {
-      const handled = inputFeatures(editor).table?.deleteSelectedTableRange(
+      const handled = features().table?.deleteSelectedTableRange(
         tx,
         a,
         b,
@@ -560,13 +569,13 @@ export function attachInputController(
       a.path[0] === 0 &&
       b.path[0] === last &&
       !a.offset &&
-      a.path.every((i) => i === 0) &&
+      !a.path[0] &&
+      zeroRest(a.path) &&
       !comparePoints(b, findLastLeafPoint(children[last], [last])) &&
-      !editor.kit.schema.rootConstraint?.prefix.length
+      !getSchema().rootConstraint?.prefix.length
     ) {
       const type =
-        editor.kit.schema.element('p') &&
-        !editor.kit.schema.element('paragraph')
+        getSchema().element('p') && !getSchema().element('paragraph')
           ? 'p'
           : 'paragraph';
       const first = children[0];
@@ -586,7 +595,7 @@ export function attachInputController(
       a.path[0] === b.path[0] &&
       a.path[1] !== b.path[1] &&
       !a.offset &&
-      a.path.slice(1).every((i) => !i) &&
+      zeroRest(a.path) &&
       !comparePoints(b, findLastLeafPoint(children[a.path[0]], [a.path[0]])) &&
       children.length > 1
     ) {
@@ -599,9 +608,9 @@ export function attachInputController(
     }
     if (pathEquals(a.path, b.path)) {
       const parent = a.path.slice(0, -1);
-      const leaf = getNodeAtDoc(tx.getValue(), a.path, root);
+      const leaf = txNode(tx, a.path);
       if (!isTextNode(leaf)) return a;
-      const container = getNodeAtDoc(tx.getValue(), parent, root);
+      const container = txNode(tx, parent);
       const i = a.path.at(-1) ?? 0;
       const full = !a.offset && b.offset === leaf.text.length;
       if (
@@ -618,7 +627,7 @@ export function attachInputController(
         mode === 'delete' &&
         !full &&
         isElementNode(container) &&
-        editor.kit.schema.isInline(container) &&
+        getSchema().isInline(container) &&
         !isCollapsedSelection(selection() ?? range(a))
       ) {
         if (!a.offset && !i) return adjacent(a, false) ?? a;
@@ -631,15 +640,15 @@ export function attachInputController(
       }
       return a;
     }
-    const start = getNodeAtDoc(tx.getValue(), a.path, root);
+    const start = txNode(tx, a.path);
     if (
       b.path[0] > a.path[0] &&
       !b.offset &&
-      b.path.slice(1).every((i) => !i) &&
+      zeroRest(b.path) &&
       !a.offset &&
-      a.path.slice(1).every((i) => !i) &&
+      zeroRest(a.path) &&
       isTextNode(start) &&
-      !editor.kit.schema.rootConstraint?.prefix.length
+      !getSchema().rootConstraint?.prefix.length
     ) {
       tx.deleteText(a.path, 0, start.text.length, root);
       if (b.path[0] > a.path[0] + 1) {
@@ -657,7 +666,7 @@ export function attachInputController(
     }
     for (let i = a.path.length - 1; i > common; i--) {
       const parent = a.path.slice(0, i);
-      const n = getNodeAtDoc(tx.getValue(), parent, root);
+      const n = txNode(tx, parent);
       const count = isElementNode(n) ? n.children.length - a.path[i] - 1 : 0;
       if (count > 0) tx.removeNodes(parent, a.path[i] + 1, count, root);
     }
@@ -671,8 +680,8 @@ export function attachInputController(
       tx.joinNodes(nextSiblingPath(left), root);
     }
     const siblingPath = nextSiblingPath(a.path);
-    const before = getNodeAtDoc(tx.getValue(), a.path, root);
-    const after = getNodeAtDoc(tx.getValue(), siblingPath, root);
+    const before = txNode(tx, a.path);
+    const after = txNode(tx, siblingPath);
     if (
       isTextNode(before) &&
       isTextNode(after) &&
@@ -706,6 +715,11 @@ export function attachInputController(
     }
     return false;
   };
+  const semanticOpts = (origin: string, merge?: boolean) => ({
+    origin,
+    merge,
+    tags: ['semantic-command'],
+  });
   let cancelReplacement: (() => void) | undefined;
   let inCommand = false;
   let compositionReplaced = false;
@@ -738,16 +752,7 @@ export function attachInputController(
     const committed = editor.tx(
       (tx) => {
         if (origin === 'clipboard:paste') tx.tags.add('paste');
-        if (
-          inputFeatures(editor).applyModelEdit?.(
-            editor,
-            tx,
-            sel,
-            text,
-            origin,
-            root
-          )
-        ) {
+        if (features().applyModelEdit?.(editor, tx, sel, text, origin, root)) {
           return;
         }
         let pt = isCollapsedSelection(sel)
@@ -756,12 +761,7 @@ export function attachInputController(
         if (
           isCollapsedSelection(sel) &&
           typing &&
-          inputFeatures(editor).insertTextExitingInlineLink?.(
-            tx,
-            pt,
-            text,
-            inputContext
-          )
+          features().insertTextExitingInlineLink?.(tx, pt, text, inputContext)
         ) {
           return;
         }
@@ -784,7 +784,7 @@ export function attachInputController(
         for (const [i, line] of lines.entries()) {
           if (i) {
             const block = blockPath(pt.path, tx);
-            const leaf = getNodeAtDoc(tx.getValue(), pt.path, root);
+            const leaf = txNode(tx, pt.path);
             if (
               origin === 'input:insertParagraph' &&
               isTextNode(leaf) &&
@@ -817,7 +817,7 @@ export function attachInputController(
               );
             }
             const path = nextSiblingPath(block);
-            const next = getNodeAtDoc(tx.getValue(), path, root);
+            const next = txNode(tx, path);
             if (!isElementNode(next)) return;
             pt = { path: findFirstLeafPath(next.children, path), offset: 0 };
           }
@@ -830,31 +830,23 @@ export function attachInputController(
           }
         }
         tx.setSelection(range(pt));
-        const active = getNodeAtDoc(tx.getValue(), pt.path, root);
+        const active = txNode(tx, pt.path);
         if (!text || text === '\n') {
           const previous = readNode(sel.anchor.path);
-          if (
-            isTextNode(previous) &&
-            !text &&
-            android &&
-            !pathEquals(sel.anchor.path, pt.path)
-          ) {
+          if (isTextNode(previous)) {
             const { text: _, ...carry } = previous;
-            tx.setStoredMarks(carry);
-          } else if (
-            isTextNode(active) &&
-            !active.text &&
-            isTextNode(previous)
-          ) {
-            const { text: _, ...carry } = previous;
-            const keys = Object.keys(carry);
-            if (keys.length) {
-              tx.setLeafMarks(
-                pt.path,
-                Object.fromEntries(keys.map((k) => [k, undefined])),
-                root
-              );
+            if (!text && android && !pathEquals(sel.anchor.path, pt.path)) {
               tx.setStoredMarks(carry);
+            } else if (isTextNode(active) && !active.text) {
+              const keys = Object.keys(carry);
+              if (keys.length) {
+                tx.setLeafMarks(
+                  pt.path,
+                  Object.fromEntries(keys.map((k) => [k, undefined])),
+                  root
+                );
+                tx.setStoredMarks(carry);
+              }
             }
           }
         } else if (
@@ -866,8 +858,8 @@ export function attachInputController(
           if (
             Object.keys(carry).some(
               (key) =>
-                editor.kit.schema.property?.({ key, placement: 'text' })
-                  ?.lifecycle?.inclusive === false
+                getSchema().property?.({ key, placement: 'text' })?.lifecycle
+                  ?.inclusive === false
             )
           ) {
             tx.setStoredMarks(carry);
@@ -875,17 +867,14 @@ export function attachInputController(
         }
         if (initialMarks && text === '\n') tx.setStoredMarks(initialMarks);
       },
-      {
-        origin:
-          origin === 'input:compositionStart' ? 'input:compositionEnd' : origin,
-        merge:
-          origin === 'input:compositionEnd'
-            ? compositionReplaced
-            : origin === 'input:insertText' && isCollapsedSelection(sel)
-              ? undefined
-              : false,
-        tags: ['semantic-command'],
-      }
+      semanticOpts(
+        origin === 'input:compositionStart' ? 'input:compositionEnd' : origin,
+        origin === 'input:compositionEnd'
+          ? compositionReplaced
+          : origin === 'input:insertText' && isCollapsedSelection(sel)
+            ? undefined
+            : false
+      )
     );
     if (android && typing) keyboard?.reveal();
     if (inCommand) return true;
@@ -938,12 +927,10 @@ export function attachInputController(
           inCommand = false;
         }
       },
-      {
+      semanticOpts(
         origin,
-        merge:
-          origin === 'input:compositionEnd' ? compositionReplaced : undefined,
-        tags: ['semantic-command'],
-      }
+        origin === 'input:compositionEnd' ? compositionReplaced : undefined
+      )
     );
     const point = selection()?.focus;
     if (committed && point && name === 'insertText') {
@@ -962,7 +949,7 @@ export function attachInputController(
     let at = sel;
     if (inputRules.length && isCollapsedSelection(sel)) {
       if (composing) {
-        const point = inputFeatures(editor).compositionPoint?.(
+        const point = features().compositionPoint?.(
           editor,
           sel.focus,
           text,
@@ -994,11 +981,7 @@ export function attachInputController(
             }
             editor.update.text.insert(text);
           },
-          {
-            origin,
-            merge: composing ? compositionReplaced : undefined,
-            tags: ['semantic-command'],
-          }
+          semanticOpts(origin, composing ? compositionReplaced : undefined)
         );
         sync();
         return !!committed;
@@ -1050,7 +1033,7 @@ export function attachInputController(
       if (
         !leaf.text &&
         isElementNode(owner) &&
-        editor.kit.schema.isInline(owner) &&
+        getSchema().isInline(owner) &&
         !voidAt(p)
       ) {
         removeInline(ownerPath);
@@ -1101,6 +1084,16 @@ export function attachInputController(
         const rightPath = blockPath(right.path);
         const leftPath = blockPath(left.path);
         const rightLeaf = readNode(right.path);
+        const txLeft = (fn: (tx: Transaction) => void, force?: boolean) => {
+          editor.tx(
+            (tx) => {
+              fn(tx);
+              tx.setSelection(range(left));
+            },
+            { origin }
+          );
+          sync(undefined, force);
+        };
         if (
           forward &&
           isTextNode(rightLeaf) &&
@@ -1109,22 +1102,17 @@ export function attachInputController(
           canJoin(leftPath, rightPath)
         ) {
           const n = rightLeaf.text.indexOf('\n');
-          editor.tx(
-            (tx) => {
-              if (n) {
-                tx.insertText(
-                  left.path,
-                  left.offset,
-                  rightLeaf.text.slice(0, n),
-                  root
-                );
-              }
-              tx.deleteText(right.path, 0, n + 1, root);
-              tx.setSelection(range(left));
-            },
-            { origin }
-          );
-          sync();
+          txLeft((tx) => {
+            if (n) {
+              tx.insertText(
+                left.path,
+                left.offset,
+                rightLeaf.text.slice(0, n),
+                root
+              );
+            }
+            tx.deleteText(right.path, 0, n + 1, root);
+          });
           return;
         }
         if (!canJoin(leftPath, rightPath)) {
@@ -1141,22 +1129,17 @@ export function attachInputController(
             isElementNode(tail) &&
             schema.element(tail.type)?.structure?.role === 'cell'
           ) {
-            editor.tx(
-              (tx) => {
-                if (
-                  !forward &&
-                  isElementNode(after) &&
-                  after.children.length === 1 &&
-                  isTextNode(leaf) &&
-                  !leaf.text
-                ) {
-                  tx.removeNodes([], rightPath[0], 1, root);
-                }
-                tx.setSelection(range(left));
-              },
-              { origin }
-            );
-            sync(undefined, true);
+            txLeft((tx) => {
+              if (
+                !forward &&
+                isElementNode(after) &&
+                after.children.length === 1 &&
+                isTextNode(leaf) &&
+                !leaf.text
+              ) {
+                tx.removeNodes([], rightPath[0], 1, root);
+              }
+            }, true);
             return;
           }
           if (
@@ -1167,20 +1150,15 @@ export function attachInputController(
           ) {
             return;
           }
-          editor.tx(
-            (tx) => {
-              tx.removeNodes([], rightPath[0], 1, root);
-              tx.insertNodes(
-                leftPath,
-                tail.children.length,
-                after.children,
-                root
-              );
-              tx.setSelection(range(left));
-            },
-            { origin }
-          );
-          sync();
+          txLeft((tx) => {
+            tx.removeNodes([], rightPath[0], 1, root);
+            tx.insertNodes(
+              leftPath,
+              tail.children.length,
+              after.children,
+              root
+            );
+          });
           return;
         }
         editor.tx(
@@ -1242,7 +1220,7 @@ export function attachInputController(
   let pendingComposition: TextSelection | null = null;
   let terminalText: string | null = null;
   const startComposition = (event: Event) => {
-    if (readOnly || lease.active || editor.read.selection()?.kind === 'node') {
+    if (readOnly || lease.active || readSel()?.kind === 'node') {
       return;
     }
     const current = selection();
@@ -1283,7 +1261,7 @@ export function attachInputController(
   });
   const finish = (event: Event) => {
     if (!lease.active) {
-      if (editor.read.selection()?.kind === 'node') {
+      if (readSel()?.kind === 'node') {
         const dom = getDomSel();
         const point = readSelection()?.anchor;
         if (point) repair(point.path[0]);
@@ -1316,8 +1294,8 @@ export function attachInputController(
       if (event.isTrusted) transfer.onBeforePaste?.();
       return;
     }
-    if (!lease.active && editor.read.selection()?.kind !== 'node') claimCaret();
-    const current = editor.read.selection();
+    if (!lease.active && readSel()?.kind !== 'node') claimCaret();
+    const current = readSel();
     if (
       readOnly ||
       (current?.kind === 'node' && event.inputType.includes('Composition')) ||
@@ -1340,35 +1318,34 @@ export function attachInputController(
     }
     const terminal = terminalText;
     terminalText = null;
-    if (
-      !lease.active &&
-      (event.inputType === 'insertFromComposition' ||
-        (!event.inputType && terminal && event.data === terminal))
-    ) {
-      // native-override: compositionend already committed this text.
-      event.preventDefault();
-      return;
-    }
-    if (
-      !lease.active &&
-      !slotView.isVirtualized &&
-      editable.isConnected &&
-      (anchorNode || getActiveElement(doc) === editable) &&
-      current?.kind === 'text' &&
-      !voidAt(current.focus) &&
-      !getDomSel()?.rangeCount
-    ) {
-      return;
-    }
-
-    if (
-      !lease.active &&
-      getActiveElement(doc) === editable &&
-      !EDITOR_INTERNALS.get(editor)?.getStoredMarks?.() &&
-      !inputFeatures(editor).requireModelInput?.(editor) &&
-      (!current || (current.kind === 'text' && !voidAt(current.focus)))
-    ) {
-      importSelection();
+    if (!lease.active) {
+      if (
+        event.inputType === 'insertFromComposition' ||
+        (!event.inputType && terminal && event.data === terminal)
+      ) {
+        // native-override: compositionend already committed this text.
+        event.preventDefault();
+        return;
+      }
+      const focused = getActiveElement(doc) === editable;
+      const textNonVoid = current?.kind === 'text' && !voidAt(current.focus);
+      if (
+        !slotView.isVirtualized &&
+        editable.isConnected &&
+        (anchorNode || focused) &&
+        textNonVoid &&
+        !getDomSel()?.rangeCount
+      ) {
+        return;
+      }
+      if (
+        focused &&
+        !EDITOR_INTERNALS.get(editor)?.getStoredMarks?.() &&
+        !features().requireModelInput?.(editor) &&
+        (!current || textNonVoid)
+      ) {
+        importSelection();
+      }
     }
     const sel = selection() ?? readSelection();
     if (
@@ -1393,7 +1370,7 @@ export function attachInputController(
     }
     const type = event.inputType;
     if (!sel || (current && current.kind !== 'text')) {
-      const apply = inputFeatures(editor).applyModelEdit;
+      const apply = features().applyModelEdit;
       if (
         (apply || current?.kind === 'node') &&
         (type.startsWith('delete') || type.startsWith('insert'))
@@ -1412,12 +1389,9 @@ export function attachInputController(
               !event.isComposing &&
               (type === 'insertText' || type === 'insertReplacementText')
             ) {
-              const paragraph = editor.kit.schema.element('p')
-                ? 'p'
-                : 'paragraph';
               tx.slice?.replace(
                 {
-                  content: [{ type: paragraph, children: [{ text }] }],
+                  content: [{ type: pType(), children: [{ text }] }],
                   openStart: 0,
                   openEnd: 0,
                 },
@@ -1560,17 +1534,16 @@ export function attachInputController(
     getActiveSelection: activeSel,
     getSelectionHintIdx: () => activeSel()?.focus.path[0],
     isReadOnly: () => readOnly,
-    isSchemaInline: (type: string) => editor.kit.schema.isInline(type),
+    isSchemaInline: (type: string) => getSchema().isInline(type),
     readNode,
     commitCollapsedSelection: (tx: Transaction, point: Point) =>
       tx.setSelection(range(point)),
     syncSelectionToDOM: sync,
-    getUploadSubmitFn: () =>
-      inputFeatures(editor).getUploadSubmitFn?.(editor) ?? null,
+    getUploadSubmitFn: () => features().getUploadSubmitFn?.(editor) ?? null,
   };
   const voidAt = (p: Point) => {
     const node = readNode(p.path.slice(0, -1));
-    return node && isElementNode(node) && editor.kit.schema.isVoid(node);
+    return node && isElementNode(node) && getSchema().isVoid(node);
   };
   const objectSelection = (path: Path) => ({
     kind: 'node' as const,
@@ -1655,7 +1628,7 @@ export function attachInputController(
       sync(undefined, true);
       return;
     }
-    const current = editor.read.selection();
+    const current = readSel();
     const sel =
       event.isTrusted &&
       current?.kind === 'text' &&
@@ -1665,6 +1638,7 @@ export function attachInputController(
         : activeSel();
     const back = key === 'Backspace';
     const del = back || key === 'Delete';
+    const delType = back ? 'deleteContentBackward' : 'deleteContentForward';
     if (del && sel && (isLocked(sel.focus) || isLocked(sel.anchor))) {
       // native-override: a line command must not extend a protected caret.
       event.preventDefault();
@@ -1678,20 +1652,11 @@ export function attachInputController(
     ) {
       // native-override: non-editable selections do not receive beforeinput.
       event.preventDefault();
-      const origin = back
-        ? 'input:deleteContentBackward'
-        : 'input:deleteContentForward';
+      const origin = `input:${delType}`;
       editor.tx(
         (tx) => {
           if (
-            inputFeatures(editor).applyModelEdit?.(
-              editor,
-              tx,
-              current,
-              '',
-              origin,
-              root
-            )
+            features().applyModelEdit?.(editor, tx, current, '', origin, root)
           ) {
             return;
           }
@@ -1725,13 +1690,7 @@ export function attachInputController(
       return;
     }
     const objArrow = () =>
-      inputFeatures(editor).objectArrow?.(
-        inputContext,
-        event,
-        current,
-        sel,
-        blockPath
-      );
+      features().objectArrow?.(inputContext, event, current, sel, blockPath);
     if (!sel) {
       objArrow();
       return;
@@ -1753,7 +1712,7 @@ export function attachInputController(
             i,
             [
               {
-                type: editor.kit.schema.element('p') ? 'p' : 'paragraph',
+                type: pType(),
                 children: [{ text: '' }],
               },
             ],
@@ -1784,7 +1743,7 @@ export function attachInputController(
       );
       return;
     }
-    if (inputFeatures(editor).table?.handleTableKeyDown(inputContext, event)) {
+    if (features().table?.handleTableKeyDown(inputContext, event)) {
       return;
     }
     if (objArrow()) return;
@@ -1810,8 +1769,7 @@ export function attachInputController(
         ) {
           return;
         }
-        setDomSelection(range(event.shiftKey ? sel.anchor : next, next));
-        sync(undefined, true);
+        setAndSync(range(event.shiftKey ? sel.anchor : next, next));
         return;
       }
     }
@@ -1852,8 +1810,7 @@ export function attachInputController(
         importSelection();
         return;
       }
-      setDomSelection(range(event.shiftKey ? sel.anchor : edge, edge));
-      sync(undefined, true);
+      setAndSync(range(event.shiftKey ? sel.anchor : edge, edge));
     } else if (
       !event.isTrusted &&
       plain &&
@@ -1870,7 +1827,7 @@ export function attachInputController(
           event.shiftKey ? 'input:insertLineBreak' : 'input:insertParagraph'
         );
       } else {
-        remove(sel, back ? 'deleteContentBackward' : 'deleteContentForward');
+        remove(sel, delType);
       }
     }
   };
@@ -1909,7 +1866,7 @@ export function attachInputController(
   };
   const copy = (event: Event) => {
     const data = (event as ClipboardEvent).clipboardData;
-    const current = editor.read.selection();
+    const current = readSel();
     const sel = activeSel();
     const nodeSel = current?.kind === 'node' && current.paths.length > 0;
     if (
@@ -1966,8 +1923,8 @@ export function attachInputController(
   const handlers: Record<string, EventListener> = {
     mousedown: (ev) => {
       if (!ev.defaultPrevented && !lease.active) {
-        if (!inputFeatures(editor).mountPointer) claims?.onMouseDown();
-        inputFeatures(editor).handleCodeBlockPointerDown?.(
+        if (!features().mountPointer) claims?.onMouseDown();
+        features().handleCodeBlockPointerDown?.(
           inputContext,
           ev,
           ev as MouseEvent
@@ -1975,11 +1932,7 @@ export function attachInputController(
       }
     },
     pointerdown: (ev: Event) => {
-      if (
-        inputFeatures(editor).mountPointer ||
-        isSetRoot() ||
-        isForeign(ev.target)
-      ) {
+      if (features().mountPointer || isSetRoot() || isForeign(ev.target)) {
         return;
       }
       claims?.onPointerDown();
@@ -1992,7 +1945,7 @@ export function attachInputController(
       if (!node || !isElementNode(node)) return;
       const path = [i];
       if (!isObjectBlock(editor, node)) {
-        if (!editor.kit.schema.isVoid(node)) return;
+        if (!getSchema().isVoid(node)) return;
         if (!readOnly) {
           // native-override: the model owns the hidden caret of an atomic block.
           ev.preventDefault();
@@ -2080,7 +2033,7 @@ export function attachInputController(
         if (
           !data ||
           !insert(pending, data) ||
-          inputFeatures(editor).requireModelInput?.(editor)
+          features().requireModelInput?.(editor)
         ) {
           repair(pending.focus.path[0]);
         }
@@ -2095,12 +2048,12 @@ export function attachInputController(
       if (
         ev.isTrusted &&
         !ev.defaultPrevented &&
-        inputFeatures(editor).requireModelInput?.(editor)
+        features().requireModelInput?.(editor)
       ) {
         importSelection();
       }
       if (
-        editor.read.selection()?.kind === 'node' &&
+        readSel()?.kind === 'node' &&
         !ev.defaultPrevented &&
         !(ev.target as Element).closest?.(
           'button,[contenteditable="false"],[data-editor-void]'
@@ -2143,7 +2096,7 @@ export function attachInputController(
     keydown,
     keyup: (ev) => {
       const { key, shiftKey } = ev as KeyboardEvent;
-      const k = editor.read.selection()?.kind;
+      const k = readSel()?.kind;
       if (k === 'grid' || (k === 'node' && key.startsWith('Arrow'))) sync();
       else if (shiftKey && key.startsWith('Arrow')) {
         // Native range extension can finish before the next selectionchange.
@@ -2208,7 +2161,7 @@ export function attachInputController(
       const files = drag.dataTransfer?.files;
       if (
         files?.length &&
-        inputFeatures(editor).handleDroppedFilesUpload?.(
+        features().handleDroppedFilesUpload?.(
           inputContext,
           ev,
           drag,
@@ -2235,7 +2188,7 @@ export function attachInputController(
     editable,
     () => {
       transfer?.destroy();
-      transfer = inputFeatures(editor).mountClipboard?.({
+      transfer = features().mountClipboard?.({
         ...inputContext,
         options,
         edit,
@@ -2271,7 +2224,7 @@ export function attachInputController(
           hit &&
           ev.isTrusted &&
           !ev.defaultPrevented &&
-          !inputFeatures(editor).mountPointer
+          !features().mountPointer
         ) {
           importSelection();
         }

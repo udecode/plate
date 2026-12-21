@@ -169,7 +169,11 @@ export function mountEditor(
   };
   let isReadOnlyState = computeReadOnly();
 
-  editable.setAttribute('contenteditable', ceAttr(isReadOnlyState));
+  const syncReadOnlyAttrs = (ro: boolean) => {
+    syncAttr(editable, 'contenteditable', ceAttr(ro));
+    syncAttr(editable, 'aria-readonly', ro ? 'true' : null);
+  };
+  syncReadOnlyAttrs(isReadOnlyState);
   editable.setAttribute('role', 'textbox');
   editable.setAttribute('data-editor', 'true');
   editable.setAttribute('data-editor-root', root ?? 'main');
@@ -542,11 +546,12 @@ export function mountEditor(
     return null;
   };
   const findPathForDOMNode = (domNode: unknown): Path | null => {
-    const el = isObj(domNode)
-      ? domNode instanceof HTMLElement
+    const el =
+      domNode instanceof HTMLElement
         ? domNode
-        : (domNode as Node).parentElement
-      : null;
+        : isObj(domNode)
+          ? (domNode as Node).parentElement
+          : null;
     if (
       !el ||
       !editable.contains(el) ||
@@ -839,7 +844,7 @@ export function mountEditor(
           : focusOpts
       );
       const focused = isFocused();
-      if (focused) syncSelectionToDOM(undefined, true);
+      if (focused || isReadOnlyState) syncSelectionToDOM(undefined, true);
       return focused;
     },
     isComposing: inputController.isComposing,
@@ -1019,7 +1024,7 @@ export function mountEditor(
     const nextRo = computeReadOnly();
     if (nextRo === isReadOnlyState) return;
     isReadOnlyState = nextRo;
-    editable.setAttribute('contenteditable', ceAttr(nextRo));
+    syncReadOnlyAttrs(nextRo);
     syncWidgetContentReadOnly(nextRo);
     inputController.updateReadOnly(nextRo);
     if (notify) EDITOR_INTERNALS.get(editor)?.notifyViewState?.();
@@ -1188,7 +1193,7 @@ export function mountEditor(
     return false;
   };
   const detachInspector = options.inspect?.({
-    clearNonTextFocusGuard: () => inputController.clearNonTextFocusGuard?.(),
+    clearNonTextFocusGuard: () => {},
     domSpec,
     editable,
     editor,
@@ -1204,8 +1209,7 @@ export function mountEditor(
       syncLiveOrParkedSel();
     },
     foreignSurfaces,
-    hasPendingDOMSelectionImport: () =>
-      inputController.hasPendingDOMSelectionImport?.() === true,
+    hasPendingDOMSelectionImport: () => false,
     registerTextHostRepair: (fn) => {
       repairTextHosts = fn;
     },
