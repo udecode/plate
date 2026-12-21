@@ -375,12 +375,19 @@ interface IndexedDbTransactionLike extends IndexedDbEventTargetLike {
 }
 
 interface IndexedDbDatabaseLike {
+  readonly addEventListener?: (
+    type: string,
+    listener: () => void,
+    options?: { readonly once?: boolean }
+  ) => void;
+  readonly close?: () => void;
   readonly createObjectStore: (name: string) => IndexedDbObjectStoreLike;
   readonly objectStoreNames: { readonly contains: (name: string) => boolean };
   readonly transaction: (
     storeName: string,
     mode: 'readonly' | 'readwrite'
   ) => IndexedDbTransactionLike;
+  readonly version?: number;
 }
 
 interface IndexedDbFactoryLike {
@@ -400,6 +407,14 @@ function getIndexedDbFactory(): IndexedDbFactoryLike | null {
 
 function toIdbError(error: unknown, fallback: string): Error {
   return error instanceof Error ? error : new Error(fallback);
+}
+
+function getIdbErrorName(error: unknown): string | null {
+  if (typeof error === 'object' && error !== null && 'name' in error) {
+    const { name } = error as { name?: unknown };
+    return typeof name === 'string' ? name : null;
+  }
+  return null;
 }
 
 function extractStoredRecord(value: unknown): StoredIdbRecord | null {
@@ -443,39 +458,91 @@ export function indexedDbStorageAdapter(
       ? (options.storeName ?? 'kv')
       : 'kv';
 
+  const openRaw = (version?: number): Promise<IndexedDbDatabaseLike> =>
+    new Promise<IndexedDbDatabaseLike>((resolve, reject) => {
+      const req =
+        version === undefined
+          ? factory.open(dbName)
+          : factory.open(dbName, version);
+      req.addEventListener(
+        'upgradeneeded',
+        () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(storeName)) {
+            db.createObjectStore(storeName);
+          }
+        },
+        { once: true }
+      );
+      req.addEventListener(
+        'success',
+        () => {
+          resolve(req.result);
+        },
+        { once: true }
+      );
+      req.addEventListener(
+        'error',
+        () => {
+          reject(
+            toIdbError(req.error, `Failed to open IndexedDB "${dbName}".`)
+          );
+        },
+        { once: true }
+      );
+    });
+
   let dbPromise: Promise<IndexedDbDatabaseLike> | null = null;
   const openDb = (): Promise<IndexedDbDatabaseLike> => {
     if (!dbPromise) {
-      dbPromise = new Promise<IndexedDbDatabaseLike>((resolve, reject) => {
-        const req = factory.open(dbName, 1);
-        req.addEventListener(
-          'upgradeneeded',
-          () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains(storeName)) {
-              db.createObjectStore(storeName);
+      const pending = (async (): Promise<IndexedDbDatabaseLike> => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          let db = await openRaw();
+          if (!db.objectStoreNames.contains(storeName)) {
+            const currentVersion =
+              typeof db.version === 'number' &&
+              Number.isFinite(db.version) &&
+              db.version >= 1
+                ? Math.floor(db.version)
+                : 1;
+            db.close?.();
+            try {
+              db = await openRaw(currentVersion + 1);
+            } catch (error) {
+              if (attempt === 0 && getIdbErrorName(error) === 'VersionError') {
+                continue;
+              }
+              throw error;
             }
-          },
-          { once: true }
-        );
-        req.addEventListener(
-          'success',
-          () => {
-            resolve(req.result);
-          },
-          { once: true }
-        );
-        req.addEventListener(
-          'error',
-          () => {
-            dbPromise = null;
-            reject(
-              toIdbError(req.error, `Failed to open IndexedDB "${dbName}".`)
-            );
-          },
-          { once: true }
-        );
+            if (!db.objectStoreNames.contains(storeName)) {
+              db.close?.();
+              throw new Error(
+                `IndexedDB "${dbName}" is missing object store "${storeName}".`
+              );
+            }
+          }
+
+          const clearIfCurrent = () => {
+            if (dbPromise === pending) dbPromise = null;
+          };
+          db.addEventListener?.(
+            'versionchange',
+            () => {
+              clearIfCurrent();
+              db.close?.();
+            },
+            { once: true }
+          );
+          db.addEventListener?.('close', clearIfCurrent, { once: true });
+          return db;
+        }
+
+        throw new Error(`Failed to open IndexedDB "${dbName}".`);
+      })().catch((error: unknown) => {
+        if (dbPromise === pending) dbPromise = null;
+        throw error;
       });
+      dbPromise = pending;
     }
     return dbPromise;
   };
@@ -490,24 +557,44 @@ export function indexedDbStorageAdapter(
       reject: (err: Error) => void
     ) => IndexedDbRequestLike
   ): Promise<T> => {
-    const db = await openDb();
-    return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(storeName, mode);
-      const req = exec(tx.objectStore(storeName), tx, resolve, reject);
-      const fail = (err: unknown, suffix: string) =>
-        reject(toIdbError(err, `IndexedDB ${label} ${suffix}.`));
-      tx.addEventListener('abort', () => fail(tx.error, 'aborted'), {
-        once: true,
-      });
-      if (mode === 'readwrite') {
-        tx.addEventListener('error', () => fail(tx.error, 'failed'), {
+    const runOnce = async (allowRetry: boolean): Promise<T> => {
+      const currentPromise = openDb();
+      const db = await currentPromise;
+      let tx: IndexedDbTransactionLike;
+      try {
+        tx = db.transaction(storeName, mode);
+      } catch (error) {
+        const name = getIdbErrorName(error);
+        if (
+          allowRetry &&
+          (name === 'InvalidStateError' || name === 'NotFoundError')
+        ) {
+          if (dbPromise === currentPromise) dbPromise = null;
+          db.close?.();
+          return runOnce(false);
+        }
+        throw toIdbError(error, `IndexedDB ${label} failed.`);
+      }
+
+      return new Promise<T>((resolve, reject) => {
+        const req = exec(tx.objectStore(storeName), tx, resolve, reject);
+        const fail = (err: unknown, suffix: string) =>
+          reject(toIdbError(err, `IndexedDB ${label} ${suffix}.`));
+        tx.addEventListener('abort', () => fail(tx.error, 'aborted'), {
           once: true,
         });
-      }
-      req.addEventListener('error', () => fail(req.error, 'failed'), {
-        once: true,
+        if (mode === 'readwrite') {
+          tx.addEventListener('error', () => fail(tx.error, 'failed'), {
+            once: true,
+          });
+        }
+        req.addEventListener('error', () => fail(req.error, 'failed'), {
+          once: true,
+        });
       });
-    });
+    };
+
+    return runOnce(true);
   };
 
   return {
