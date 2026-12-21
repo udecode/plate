@@ -159,7 +159,8 @@ export function ColumnElement({
       >
         <div
           className={cn(
-            'relative h-full border border-transparent p-1.5',
+            'relative h-full border border-transparent px-2.5 py-2.5 sm:px-3.5 sm:py-3',
+            '[&>*:first-child]:mt-0 [&_[data-widget-content]>*:first-child]:mt-0',
             !readOnly &&
               'rounded-lg border-border border-dashed print:border-transparent',
             '[[data-editor-dragging]>&]:opacity-50',
@@ -372,7 +373,12 @@ function ColumnDivider({
       }}
       onPointerUp={(event) => finish(event, true)}
     >
-      <div className="h-full w-0.5 rounded-full bg-transparent transition-colors group-hover/divider:bg-ring group-focus-visible/divider:bg-ring group-data-resizing/divider:bg-ring" />
+      <div className="relative flex h-full w-0.5 items-center justify-center rounded-full bg-transparent transition-colors group-hover/divider:bg-ring group-focus-visible/divider:bg-ring group-data-resizing/divider:bg-ring">
+        <span
+          aria-hidden
+          className="h-7 w-1 shrink-0 rounded-full bg-muted-foreground/30 transition-colors group-hover/divider:bg-ring group-focus-visible/divider:bg-ring group-data-resizing/divider:bg-ring"
+        />
+      </div>
     </div>
   );
 }
@@ -507,7 +513,7 @@ export function ColumnGroupElement(
   props: EditorElementProps<typeof ColumnGroupPlugin>
 ) {
   return (
-    <EditorElement className="mb-2" {...props}>
+    <EditorElement className="my-4" {...props}>
       <div className="flex size-full gap-4 rounded [&>[data-editor-content-host]>[data-widget-content]]:contents [&>[data-editor-content-host]>[data-widget-content]>[data-widget-key]]:contents [&>[data-widget-key]]:contents">
         {props.children}
       </div>
@@ -597,7 +603,7 @@ function ColumnFloatingToolbarOverlay() {
         }}
         align="center"
         side="top"
-        sideOffset={10}
+        sideOffset={4}
       >
         {open && (
           <ColumnFloatingToolbarControls element={activeGroup.element} />

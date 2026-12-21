@@ -13,7 +13,7 @@ export function ColumnElementStatic(
       }
     >
       <EditorElement className="h-full pt-2" {...props}>
-        <div className="relative h-full border border-transparent p-1.5">
+        <div className="relative h-full border border-transparent px-2.5 py-2.5 sm:px-3.5 sm:py-3 [&_[data-widget-content]>*:first-child]:mt-0 [&>*:first-child]:mt-0">
           {props.children}
         </div>
       </EditorElement>
@@ -25,7 +25,7 @@ export function ColumnGroupElementStatic(
   props: EditorElementProps<typeof BaseColumnGroupPlugin>
 ) {
   return (
-    <EditorElement className="mb-2" {...props}>
+    <EditorElement className="my-4" {...props}>
       <div className="flex size-full gap-4 rounded">{props.children}</div>
     </EditorElement>
   );
