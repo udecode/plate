@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.114
+
+### Patch Changes
+
+- [`4b4a0b5`](https://github.com/udecode/plate/commit/4b4a0b5a178aaf56fb93bf0d46898f241e56c745) by [@zbeyens](https://github.com/zbeyens) – Upgrade default linear history when `BaseCommentsPlugin` is installed so comment creation and resolution undo and redo without an explicit `HistoryPlugin`, and skip redundant view-state `Editable` re-renders on scoped views when read-only and preview state are unchanged.
+
 ## 54.0.0-beta.113
 
 ### Patch Changes
