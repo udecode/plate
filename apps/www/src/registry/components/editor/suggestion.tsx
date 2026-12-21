@@ -33,26 +33,16 @@ import { Button } from '@/components/ui/button';
 import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
 import {
   areRelatedSuggestionsOwnedByEditor,
+  buildActiveSuggestionCss,
   canRewindSuggestionDecision,
   decideSuggestionGroup,
+  escapeSuggestionCssString,
   formatSuggestionAppliedMessage,
   formatSuggestionOutcomeMessage,
   rewindSuggestionDecision,
   snapshotConflictAuthorById,
   type SuggestionDecisionAction,
 } from '@/registry/lib/suggestion-review';
-
-const escapeCssString = (value: string) =>
-  Array.from(value)
-    .map((character) => {
-      const code = character.codePointAt(0) ?? 0;
-
-      if (character === '"' || character === '\\') return `\\${character}`;
-      if (code < 0x20 || code === 0x7f) return `\\${code.toString(16)} `;
-
-      return character;
-    })
-    .join('');
 
 const slotColor = (slot: number) => `var(--editor-suggestion-${slot + 1})`;
 
@@ -63,13 +53,6 @@ const restingDeclarations = (slot: number) => {
   const color = slotColor(slot);
 
   return `--suggestion-bg:${tint(color, 14)};--suggestion-fg:${color};--suggestion-hover:${tint(color, 22)};`;
-};
-
-const activeDeclarations = (slot: number) => {
-  const color = slotColor(slot);
-  const hover = tint(color, 22);
-
-  return `--suggestion-bg:${hover};--suggestion-fg:color-mix(in oklab, ${color} 72%, var(--foreground));--suggestion-hover:${hover};`;
 };
 
 function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
@@ -103,7 +86,7 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
     };
   }, [editableRef, scopeId]);
 
-  const scope = `[data-editor-suggestion-scope="${escapeCssString(scopeId)}"]`;
+  const scope = `[data-editor-suggestion-scope="${escapeSuggestionCssString(scopeId)}"]`;
   const rules = [
     `${scope} :where([data-editor-authored-change]){${restingDeclarations(0)}}`,
     ...Array.from(
@@ -116,11 +99,12 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
     `${scope} [data-editor-authored-author="ai"]{--editor-suggestion-5:var(--editor-suggestion-7);}`,
     `${scope} [data-editor-authored-author^="agent:"]{--editor-suggestion-5:var(--editor-suggestion-1);}`,
     activeCard
-      ? `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
-          activeCard.id
-        )}"]{${activeDeclarations(activeCard.color)}}${scope} [data-editor-node=text][data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
-          activeCard.id
-        )}"]{background-color:var(--suggestion-bg);}`
+      ? buildActiveSuggestionCss({
+          colorSlot: activeCard.color,
+          groupId: activeCard.id,
+          scopeAttr: 'data-editor-suggestion-scope',
+          scopeId,
+        })
       : '',
   ];
 
@@ -402,7 +386,7 @@ const collectGroupSpanRects = (
   editable: Element,
   groupId: string
 ): BoxRect[] => {
-  const selector = `[data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
+  const selector = `[data-editor-authored-change][data-editor-authored-groups~="${escapeSuggestionCssString(
     groupId
   )}"]`;
   const rects: BoxRect[] = [];
@@ -802,7 +786,7 @@ const avoidBlockCollision = (
 });
 
 const reviewCardSelector = (groupId: string) =>
-  `[data-suggestion-review="${escapeCssString(groupId)}"]`;
+  `[data-suggestion-review="${escapeSuggestionCssString(groupId)}"]`;
 
 const isReviewCardOpen = (ownerDocument: Document, groupId: string) =>
   Boolean(ownerDocument.querySelector(reviewCardSelector(groupId)));
@@ -1358,13 +1342,13 @@ export function SuggestionHoverActions({
 // Deletions read as muted strikethrough and insertions carry the author tint,
 // so adjacent replaced and inserted words never fuse into one colored run.
 const SUGGESTED_TEXT =
-  '[&_[data-editor-node=text][data-editor-authored-change]:not([data-editor-authored-kind~=delete])]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,var(--background)))] [&_[data-editor-node=text][data-editor-authored-change]:not([data-editor-authored-kind~=delete])]:text-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-editor-node=text][data-editor-authored-change]:not([data-editor-authored-kind~=delete]):hover]:bg-[var(--suggestion-hover,color-mix(in_oklab,var(--editor-suggestion-1)_22%,var(--background)))] [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:rounded-xs [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:underline [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:decoration-2 [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:underline-offset-2 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:me-1 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-transparent [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-muted-foreground [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:line-through [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-muted-foreground/70 [&_[data-editor-node=text][data-editor-authored-kind~=delete]:hover]:bg-muted/60';
+  '[&_[data-editor-node=text][data-editor-authored-change]:not([data-editor-authored-kind~=delete])]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,var(--background)))] [&_[data-editor-node=text][data-editor-authored-change]:not([data-editor-authored-kind~=delete])]:text-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-editor-node=text][data-editor-authored-change]:not([data-editor-authored-kind~=delete]):hover]:bg-[var(--suggestion-hover,color-mix(in_oklab,var(--editor-suggestion-1)_22%,var(--background)))] [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:rounded-xs [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:underline [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:decoration-2 [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:underline-offset-2 [&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:ms-1 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:me-1 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-transparent [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-muted-foreground [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:line-through [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-muted-foreground/70 [&_[data-editor-node=text][data-editor-authored-kind~=delete]:hover]:bg-muted/60';
 const CHANGED_BLOCK_BAR =
   '[&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:pointer-events-none [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:absolute [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:inset-y-1 [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(0.75rem+var(--editor-indent-start,0px)))] sm:[&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(1.75rem+var(--editor-indent-start,0px)))] [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:w-0.5 [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:rounded-full [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:bg-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:content-[""]';
 const LINE_BREAK_PILCROW =
   '[&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:start-[calc(-1*(1rem+var(--editor-indent-start,0px)))] sm:[&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:start-[calc(-1*(2rem+var(--editor-indent-start,0px)))] [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:w-auto [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:bg-transparent [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:font-semibold [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:text-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:content-["¶"] [&_[data-editor-node=element][data-editor-authored-change][data-editor-authored-kind~=join]:not([data-editor-inline])]:after:line-through';
 const WHOLE_TABLE_TINT =
-  '[&_:is(td,th):is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,var(--background)))] [&_:is(tr,td,th)[data-editor-node=element]:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete]):not([data-editor-inline],[data-editor-authored-kind~=format])]:after:content-none [&_:is(td,th):is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])_[data-editor-node=element][data-editor-authored-change]:not([data-editor-authored-kind~=split],[data-editor-authored-kind~=join],[data-editor-authored-kind~=format])]:after:content-none';
+  '[&_:is(td,th)[data-editor-authored-kind~=insert]]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,var(--background)))] [&_tr[data-editor-authored-kind~=insert]>:is(td,th)]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,var(--background)))] [&_:is(td,th)[data-editor-authored-kind~=delete]]:bg-[color-mix(in_oklab,var(--editor-delete,var(--destructive))_8%,var(--background))] [&_:is(td,th)[data-editor-authored-kind~=delete]]:text-muted-foreground [&_:is(td,th)[data-editor-authored-kind~=delete]]:line-through [&_:is(td,th)[data-editor-authored-kind~=delete]]:decoration-muted-foreground/70 [&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:bg-[color-mix(in_oklab,var(--editor-delete,var(--destructive))_8%,var(--background))] [&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:text-muted-foreground [&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:line-through [&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:decoration-muted-foreground/70 [&_tr[data-editor-authored-kind~=delete]:hover>:is(td,th)]:bg-[color-mix(in_oklab,var(--editor-delete,var(--destructive))_13%,var(--background))] [&_:is(tr,td,th)[data-editor-node=element]:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete]):not([data-editor-inline],[data-editor-authored-kind~=format])]:after:content-none [&_:is(td,th):is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])_[data-editor-node=element][data-editor-authored-change]:not([data-editor-authored-kind~=split],[data-editor-authored-kind~=join],[data-editor-authored-kind~=format])]:after:content-none';
 
 /**
  * Build the suggestion kit. Hover quick actions are on by default; pass

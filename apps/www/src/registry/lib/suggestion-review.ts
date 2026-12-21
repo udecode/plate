@@ -18,6 +18,58 @@ import { isSyncRefusal } from 'platejs/sync';
 
 export const EMPTY_CONFLICT_AUTHORS: readonly string[] = Object.freeze([]);
 
+/** Escape a string for safe interpolation inside a quoted CSS attribute selector. */
+export const escapeSuggestionCssString = (value: string) =>
+  Array.from(value)
+    .map((character) => {
+      const code = character.codePointAt(0) ?? 0;
+
+      if (character === '"' || character === '\\') return `\\${character}`;
+      if (code < 0x20 || code === 0x7f) return `\\${code.toString(16)} `;
+
+      return character;
+    })
+    .join('');
+
+/** Build scoped CSS rules highlighting the active suggestion group across text and table rows. */
+export const buildActiveSuggestionCss = ({
+  colorSlot,
+  groupId,
+  scopeAttr,
+  scopeId,
+}: Readonly<{
+  colorSlot: number;
+  groupId: string;
+  scopeAttr: string;
+  scopeId: string;
+}>): string => {
+  const scope = `[${scopeAttr}="${escapeSuggestionCssString(scopeId)}"]`;
+  const escaped = escapeSuggestionCssString(groupId);
+  const color = `var(--editor-suggestion-${colorSlot + 1})`;
+  const activeBg = `color-mix(in oklab, ${color} 24%, var(--background))`;
+  const activeFg = `color-mix(in oklab, ${color} 72%, var(--foreground))`;
+  const delBg =
+    'color-mix(in oklab, var(--editor-delete, var(--destructive)) 14%, var(--background))';
+  const delRing =
+    'color-mix(in oklab, var(--editor-delete, var(--destructive)) 75%, transparent)';
+  const groupSel = `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
+  const textSel = `${scope} [data-editor-node=text][data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
+  const rowSel = `${scope} tr[data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
+  const delRowSel = `${scope} tr[data-editor-authored-kind~=delete][data-editor-authored-groups~="${escaped}"]`;
+
+  return [
+    `${groupSel}{--suggestion-bg:${activeBg};--suggestion-fg:${activeFg};--suggestion-hover:${activeBg};}`,
+    `${textSel}:not([data-editor-authored-kind~=delete]){background-color:var(--suggestion-bg);border-radius:3px;box-shadow:0 0 0 1.5px color-mix(in oklab,var(--suggestion-fg) 60%,transparent);}`,
+    `${textSel}[data-editor-authored-kind~=delete]{background-color:${delBg};border-radius:3px;box-shadow:0 0 0 1.5px ${delRing};}`,
+    `${rowSel}>:is(td,th){box-shadow:inset 0 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
+    `${rowSel}>:is(td,th):first-child{box-shadow:inset 1.5px 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
+    `${rowSel}>:is(td,th):last-child{box-shadow:inset -1.5px 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
+    `${delRowSel}>:is(td,th){background-color:${delBg};box-shadow:inset 0 1.5px 0 ${delRing},inset 0 -1.5px 0 ${delRing};}`,
+    `${delRowSel}>:is(td,th):first-child{box-shadow:inset 1.5px 1.5px 0 ${delRing},inset 0 -1.5px 0 ${delRing};}`,
+    `${delRowSel}>:is(td,th):last-child{box-shadow:inset -1.5px 1.5px 0 ${delRing},inset 0 -1.5px 0 ${delRing};}`,
+  ].join('');
+};
+
 const BUILTIN_AI_AUTHOR_NAMES: Readonly<Record<string, string>> = Object.freeze(
   {
     ai: 'AI',

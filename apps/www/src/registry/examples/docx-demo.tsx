@@ -92,7 +92,10 @@ function DocxEditor() {
           <EditorContainer className="min-h-0 flex-1">
             <Editor />
           </EditorContainer>
-          <SuggestionReviewBar className="shrink-0 border-t" />
+          <SuggestionReviewBar
+            className="shrink-0 border-t"
+            showViewToggle={false}
+          />
         </EditorFrame>
       </ImportDropzone>
     </EditorRoot>

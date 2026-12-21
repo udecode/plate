@@ -1447,7 +1447,9 @@ function DiscussionPopover({
 
   const editorDecidesOpen = !effectivePending && visibleActiveItems.length > 0;
   const isBlockTrigger = React.useCallback(
-    (element: Element) => store.isBlockTrigger(element),
+    (element: Element) =>
+      store.isBlockTrigger(element) ||
+      Boolean(element.closest('[data-slot="suggestion-review-bar"]')),
     [store]
   );
   const narrow = useNarrowViewport(

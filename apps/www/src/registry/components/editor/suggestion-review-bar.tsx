@@ -15,6 +15,7 @@ import {
   type AuthoredChangeGroup,
   type AuthoredGroupQuery,
   AuthoredPlugin,
+  suggestionColorOf,
 } from 'platejs/authored';
 import {
   AuthoredReactPlugin,
@@ -55,6 +56,7 @@ import {
 } from '@/registry/components/editor/user-directory';
 import {
   areRelatedSuggestionsOwnedByEditor,
+  buildActiveSuggestionCss,
   canRewindSuggestionDecision,
   decideSuggestionBatch,
   decideSuggestionGroup,
@@ -87,6 +89,44 @@ type ReviewSummary = Readonly<{
   label: string;
   reason: string | null;
 }>;
+
+function ReviewTargetStyles({
+  editor,
+  group,
+}: {
+  editor: Editor;
+  group: AuthoredChangeGroup;
+}) {
+  const scopeId = React.useId();
+
+  React.useEffect(() => {
+    const editable = editor.api.dom.editable();
+    if (!editable) return undefined;
+
+    editable.setAttribute('data-editor-review-scope', scopeId);
+
+    return () => {
+      if (editable.getAttribute('data-editor-review-scope') === scopeId) {
+        editable.removeAttribute('data-editor-review-scope');
+      }
+    };
+  }, [editor, scopeId]);
+
+  const colorSlot = suggestionColorOf(group.authorId, {
+    userId: editor.userId,
+  });
+
+  return (
+    <style data-editor-review-target={group.id}>
+      {buildActiveSuggestionCss({
+        colorSlot,
+        groupId: group.id,
+        scopeAttr: 'data-editor-review-scope',
+        scopeId,
+      })}
+    </style>
+  );
+}
 
 const sameSummary = (left: ReviewSummary, right: ReviewSummary) =>
   left.label === right.label && left.reason === right.reason;
@@ -197,14 +237,41 @@ const summarizeGroup = (editor: Editor, groupId: string): ReviewSummary => {
     }
   }
 
-  const label = {
-    delete: 'Deletion',
-    format: 'Formatting',
-    insert: 'Insertion',
-    mixed: 'Edit',
-    move: 'Move',
-    structure: 'Structure',
-  }[kind ?? 'mixed'];
+  let isReplacement = false;
+
+  if (kind === 'insert' || kind === 'delete' || kind === 'mixed') {
+    const parts =
+      authored.read.groupDetails(groupId, { limit: MAX_SUMMARY_MEMBERS })
+        ?.parts ?? [];
+
+    if (parts.length > 0 && parts.every((part) => part.kind === 'content')) {
+      let hasInsert = false;
+      let hasDelete = false;
+
+      for (const part of parts) {
+        if (part.kind !== 'content') continue;
+        if (part.action === 'replace') {
+          isReplacement = true;
+          break;
+        }
+        if (part.action === 'insert') hasInsert = true;
+        if (part.action === 'delete') hasDelete = true;
+      }
+
+      if (hasInsert && hasDelete) isReplacement = true;
+    }
+  }
+
+  const label = isReplacement
+    ? 'Replacement'
+    : {
+        delete: 'Deletion',
+        format: 'Formatting',
+        insert: 'Insertion',
+        mixed: 'Edit',
+        move: 'Move',
+        structure: 'Structure',
+      }[kind ?? 'mixed'];
 
   return { label, reason };
 };
@@ -466,16 +533,27 @@ function ActiveSuggestionMeta({
 
   return (
     <div
-      className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-muted-foreground"
+      className={cn(
+        'flex min-w-0 flex-1 overflow-hidden text-muted-foreground',
+        compact
+          ? 'items-center gap-1.5'
+          : 'flex-col justify-center @[46rem]/bar:flex-row @[46rem]/bar:items-center @[46rem]/bar:justify-start @[46rem]/bar:gap-1.5'
+      )}
       data-slot="suggestion-review-meta"
       title={[summary.label, conflictLabel, summary.reason]
         .filter(Boolean)
         .join(' — ')}
     >
-      <ActiveAuthorLabel authorId={authorId} />
+      <ActiveAuthorLabel
+        authorId={authorId}
+        className={!compact ? 'leading-tight' : undefined}
+      />
       {!compact && (
-        <span className="hidden shrink-0 whitespace-nowrap @[46rem]/bar:inline">
-          · {summary.label}
+        <span className="truncate text-[11px] leading-tight text-muted-foreground @[46rem]/bar:shrink-0 @[46rem]/bar:overflow-visible @[46rem]/bar:text-xs @[46rem]/bar:leading-normal @[46rem]/bar:whitespace-nowrap">
+          <span aria-hidden="true" className="hidden @[46rem]/bar:inline">
+            ·{' '}
+          </span>
+          {summary.label}
         </span>
       )}
       {conflictLabel && (
@@ -1226,6 +1304,9 @@ function SuggestionReviewBarContent({
       data-slot="suggestion-review-bar"
       role="region"
     >
+      {activeGroup && !isPreview && (
+        <ReviewTargetStyles editor={editor} group={activeGroup} />
+      )}
       {showStepper && (
         <div className="flex shrink-0 items-center gap-0.5 @[34rem]/bar:gap-1">
           {!compact && (
