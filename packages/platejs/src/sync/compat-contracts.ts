@@ -1284,7 +1284,7 @@ export function webSocketTransport(
             setStatus({ version: lastKnownRevision });
           }
         }
-        if (awaitingInitialSnapshot || !welcomed) {
+        if (!awaitingCatchupBatch && (awaitingInitialSnapshot || !welcomed)) {
           completeWelcome();
         }
         return;

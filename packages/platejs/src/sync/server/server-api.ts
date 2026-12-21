@@ -4172,6 +4172,17 @@ export function loopbackTransport(
   let connectPromise: Promise<void> | null = null;
   let disconnected = false;
   let receivedWelcome = false;
+  let awaitingCatchupBatch = false;
+  let lastKnownRevision: number | null = null;
+  let pendingWelcomeStatus: Partial<SyncStatus> | null = null;
+  const advanceRevision = (rev: unknown) => {
+    if (
+      typeof rev === 'number' &&
+      (lastKnownRevision === null || rev > lastKnownRevision)
+    ) {
+      lastKnownRevision = rev;
+    }
+  };
   let welcomeProjectionToken: string | undefined;
   let lastSchemaIdentity: SchemaIdentity | null = null;
   const pendingReceipts = new Map<
@@ -4225,6 +4236,8 @@ export function loopbackTransport(
       activeConn?.close();
       activeConn = null;
       receivedWelcome = false;
+      awaitingCatchupBatch = false;
+      pendingWelcomeStatus = null;
       welcomeGrant = undefined;
       welcomeProjectionToken = undefined;
       welcomePromise = new Promise<void>((resolve) => {
@@ -4323,6 +4336,11 @@ export function loopbackTransport(
               try {
                 const parsed = JSON.parse(frame) as Record<string, unknown>;
                 if (parsed?.type === 'error' || parsed?.type === 'refused') {
+                  awaitingCatchupBatch = false;
+                  pendingWelcomeStatus = null;
+                  if (parsed.reason === 'epoch') {
+                    lastKnownRevision = null;
+                  }
                   const stoppedReason: SyncStoppedReason =
                     parsed.reason === 'unauthorized'
                       ? 'auth'
@@ -4355,14 +4373,17 @@ export function loopbackTransport(
                     parsed.access === 'suggest'
                       ? parsed.access
                       : welcomeGrant?.access;
-                  setStatus({
+                  const hasCatchup = parsed.hasCatchup === true;
+                  if (!hasCatchup) {
+                    advanceRevision(parsed.revision ?? parsed.version);
+                  }
+                  const metaPatch: Partial<SyncStatus> = {
                     ...(access ? { access } : {}),
                     ...(welcomeGrant?.actor
                       ? { actor: welcomeGrant.actor }
                       : typeof parsed.actor === 'string'
                         ? { actor: parsed.actor }
                         : {}),
-                    connection: 'connected',
                     ...(typeof parsed.decide === 'boolean'
                       ? { decide: parsed.decide }
                       : {}),
@@ -4372,13 +4393,24 @@ export function loopbackTransport(
                     ...(typeof parsed.peer === 'string'
                       ? { peer: parsed.peer }
                       : {}),
-                    stalled: false,
-                    stoppedReason: undefined,
-                    ...(typeof parsed.version === 'number'
-                      ? { version: parsed.version }
-                      : {}),
-                  });
-                  resolveWelcome?.();
+                  };
+                  if (hasCatchup) {
+                    awaitingCatchupBatch = true;
+                    pendingWelcomeStatus = metaPatch;
+                  } else {
+                    awaitingCatchupBatch = false;
+                    pendingWelcomeStatus = null;
+                    setStatus({
+                      ...metaPatch,
+                      connection: 'connected',
+                      stalled: false,
+                      stoppedReason: undefined,
+                      ...(lastKnownRevision !== null
+                        ? { version: lastKnownRevision }
+                        : {}),
+                    });
+                    resolveWelcome?.();
+                  }
                   return;
                 }
                 if (parsed?.type === 'grant') {
@@ -4450,6 +4482,7 @@ export function loopbackTransport(
                         'string'
                     ) {
                       let env = rawEnv as WireEnvelopeV4;
+                      advanceRevision(env.revision);
                       const mapped = localEnvByWireKey.get(
                         `${env.actorId}:${env.clientSeq}`
                       );
@@ -4465,6 +4498,24 @@ export function loopbackTransport(
                       }
                     }
                   }
+                  advanceRevision(parsed.revision ?? parsed.version);
+                  if (awaitingCatchupBatch) {
+                    awaitingCatchupBatch = false;
+                    const welcomePatch = pendingWelcomeStatus ?? {};
+                    pendingWelcomeStatus = null;
+                    setStatus({
+                      ...welcomePatch,
+                      connection: 'connected',
+                      stalled: false,
+                      stoppedReason: undefined,
+                      ...(lastKnownRevision !== null
+                        ? { version: lastKnownRevision }
+                        : {}),
+                    });
+                    resolveWelcome?.();
+                  } else if (lastKnownRevision !== null) {
+                    setStatus({ version: lastKnownRevision });
+                  }
                   return;
                 }
                 if (
@@ -4472,6 +4523,7 @@ export function loopbackTransport(
                   typeof parsed.actorId === 'string'
                 ) {
                   let env = parsed as unknown as WireEnvelopeV4;
+                  advanceRevision(env.revision);
                   const mapped = localEnvByWireKey.get(
                     `${env.actorId}:${env.clientSeq}`
                   );
@@ -4515,7 +4567,7 @@ export function loopbackTransport(
               schema: lastSchemaIdentity,
               ...(token !== undefined ? { token } : {}),
               type: 'hello',
-              version: null,
+              version: lastKnownRevision,
             })
           );
         }
@@ -4573,6 +4625,8 @@ export function loopbackTransport(
       connectPromise = null;
       activeConn?.close();
       activeConn = null;
+      awaitingCatchupBatch = false;
+      pendingWelcomeStatus = null;
       flushPendingReceipts('disconnected');
       resolveWelcome?.();
       setStatus({
@@ -4770,6 +4824,9 @@ export function loopbackTransport(
           ...(peerId ? { peerId } : {}),
           ...(resolved.token !== undefined ? { token: resolved.token } : {}),
         });
+      }
+      if (res.accepted) {
+        advanceRevision(res.revision);
       }
       if (res.accepted && res.committed) {
         return {
