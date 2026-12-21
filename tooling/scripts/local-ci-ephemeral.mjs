@@ -5,17 +5,23 @@ import { join, resolve } from 'node:path';
 
 import {
   buildEphemeralOpsWorkerPlan,
+  countLiveRedFixerThreads,
+  evaluateRedWorkerRetryState,
   findMatchingActiveEphemeralThread,
   isEphemeralWorkerInCooldown,
   MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
+  PENDING_RED_GRACE_MS,
+  sortRedRecoveryEntries,
 } from './local-ci-ephemeral-plan.mjs';
 import { frictionCommand } from './local-ci-friction.mjs';
 import { withDirLock } from './local-ci-locks.mjs';
+import { activeRedEvents } from './local-ci-rules.mjs';
 import { filled } from './local-ci-settle-core.mjs';
 import {
   appendLocalCiEvent,
   localCiFiles,
   readLocalCiEvents,
+  readLocalCiState,
 } from './local-ci-store.mjs';
 import { canonicalPathCandidates } from './local-ci-t3-env.mjs';
 import {
@@ -23,7 +29,10 @@ import {
   extractMcpToolPayload,
   isMcpCallResultOk,
 } from './local-ci-t3-rpc.mjs';
-import { readActiveAntigravityInstanceId } from './local-ci-t3-threads.mjs';
+import {
+  probeLocalT3ProjectId,
+  readActiveAntigravityInstanceId,
+} from './local-ci-t3-threads.mjs';
 
 const recordEphemeralWorkerEvent = (common, payload) => {
   if (!common) return;
@@ -33,69 +42,28 @@ const recordEphemeralWorkerEvent = (common, payload) => {
   });
 };
 
-export async function spawnEphemeralOpsWorker(
-  spec,
-  {
-    callLocalMcp = callLocalT3McpTools,
-    common = null,
-    cwd = process.cwd(),
-    env = process.env,
-    events = null,
-    homeDir = homedir(),
-    instanceId = null,
-    listProjects = null,
-    listThreads = null,
-    model = 'gemini-4-neon',
-    now = Date.now(),
-    projectId: explicitProjectId = null,
-    t3Home = null,
-    thoughtLevel = 'high',
-  } = {}
-) {
-  const plan = buildEphemeralOpsWorkerPlan(spec, { cwd, now });
-  if (env?.LOCAL_CI_EPHEMERAL_WORKERS === '0') {
-    return {
-      action: 'disabled',
-      clientRequestId: plan.clientRequestId,
-      deduped: false,
-      error: null,
-      link: null,
-      ok: false,
-      reason: 'disabled',
-      spawned: false,
-      threadId: null,
-      title: plan.title,
-    };
-  }
+const workerResult = (plan, fields) => ({
+  action: 'fallback',
+  clientRequestId: plan.clientRequestId,
+  deduped: false,
+  error: null,
+  link: null,
+  ok: false,
+  reason: null,
+  spawned: false,
+  threadId: null,
+  title: plan.title,
+  ...fields,
+});
 
-  const existingEvents = Array.isArray(events)
-    ? events
-    : common
-      ? readLocalCiEvents(common)
-      : [];
-  if (isEphemeralWorkerInCooldown(existingEvents, plan, now)) {
-    return {
-      action: 'skipped',
-      clientRequestId: plan.clientRequestId,
-      deduped: true,
-      error: null,
-      link: null,
-      ok: true,
-      reason: 'cooldown',
-      spawned: false,
-      threadId: null,
-      title: plan.title,
-    };
-  }
-
-  const mcpOpts = {
-    cwd,
-    env,
-    homeDir,
-    label: `local-ci-ephemeral-${plan.kind}`,
-    t3Home,
-  };
-
+const resolveProjectAndThreads = async ({
+  callLocalMcp,
+  cwd,
+  explicitProjectId,
+  listProjects,
+  listThreads,
+  mcpOpts,
+}) => {
   let projectId = filled(explicitProjectId) ? explicitProjectId.trim() : null;
   let matchedProject = null;
   if (!projectId) {
@@ -110,16 +78,9 @@ export async function spawnEphemeralOpsWorker(
         );
         if (!isMcpCallResultOk(projResults, 0, 't3_project_list')) {
           return {
-            action: 'fallback',
-            clientRequestId: plan.clientRequestId,
-            deduped: false,
             error: projResults?.[0]?.error || 't3_project_list failed',
-            link: null,
             ok: false,
             reason: 'mcp-unreachable',
-            spawned: false,
-            threadId: null,
-            title: plan.title,
           };
         }
         const payload = extractMcpToolPayload(projResults[0]?.result);
@@ -141,35 +102,19 @@ export async function spawnEphemeralOpsWorker(
       projectId = matchedProject?.id ? String(matchedProject.id) : null;
     } catch (error) {
       return {
-        action: 'fallback',
-        clientRequestId: plan.clientRequestId,
-        deduped: false,
         error: error instanceof Error ? error.message : String(error),
-        link: null,
         ok: false,
         reason: 'mcp-unreachable',
-        spawned: false,
-        threadId: null,
-        title: plan.title,
       };
     }
   }
-
   if (!projectId) {
     return {
-      action: 'fallback',
-      clientRequestId: plan.clientRequestId,
-      deduped: false,
       error: `Project is not registered in local T3 Code server: ${resolve(cwd)}`,
-      link: null,
       ok: false,
       reason: 'project-not-registered',
-      spawned: false,
-      threadId: null,
-      title: plan.title,
     };
   }
-
   try {
     let activeThreads = [];
     if (typeof listThreads === 'function') {
@@ -191,16 +136,9 @@ export async function spawnEphemeralOpsWorker(
       );
       if (!isMcpCallResultOk(listResults, 0, 't3_thread_list')) {
         return {
-          action: 'fallback',
-          clientRequestId: plan.clientRequestId,
-          deduped: false,
           error: listResults?.[0]?.error || 't3_thread_list failed',
-          link: null,
           ok: false,
           reason: 'mcp-unreachable',
-          spawned: false,
-          threadId: null,
-          title: plan.title,
         };
       }
       const listPayload = extractMcpToolPayload(listResults[0]?.result);
@@ -210,22 +148,116 @@ export async function spawnEphemeralOpsWorker(
           ? listPayload
           : [];
     }
+    return { activeThreads, matchedProject, ok: true, projectId };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : String(error),
+      ok: false,
+      reason: 'mcp-unreachable',
+    };
+  }
+};
 
+export async function spawnEphemeralOpsWorker(
+  spec,
+  {
+    activeThreads: providedThreads = null,
+    callLocalMcp = callLocalT3McpTools,
+    common = null,
+    cwd = process.cwd(),
+    env = process.env,
+    events = null,
+    homeDir = homedir(),
+    instanceId = null,
+    listProjects = null,
+    listThreads = null,
+    matchedProject: providedProject = null,
+    model = 'gemini-4-neon',
+    now = Date.now(),
+    projectId: explicitProjectId = null,
+    t3Home = null,
+    thoughtLevel = 'high',
+  } = {}
+) {
+  let plan = buildEphemeralOpsWorkerPlan(spec, { cwd, now });
+  if (env?.LOCAL_CI_EPHEMERAL_WORKERS === '0') {
+    return workerResult(plan, { action: 'disabled', reason: 'disabled' });
+  }
+
+  const existingEvents = Array.isArray(events)
+    ? events
+    : common
+      ? readLocalCiEvents(common)
+      : [];
+  if (isEphemeralWorkerInCooldown(existingEvents, plan, now)) {
+    return workerResult(plan, {
+      action: 'skipped',
+      deduped: true,
+      ok: true,
+      reason: 'cooldown',
+    });
+  }
+
+  const mcpOpts = {
+    cwd,
+    env,
+    homeDir,
+    label: `local-ci-ephemeral-${plan.kind}`,
+    t3Home,
+  };
+
+  let projectId = filled(explicitProjectId) ? explicitProjectId.trim() : null;
+  let matchedProject = providedProject;
+  let activeThreads = Array.isArray(providedThreads) ? providedThreads : null;
+  if (!projectId || !activeThreads) {
+    const resolved = await resolveProjectAndThreads({
+      callLocalMcp,
+      cwd,
+      explicitProjectId: projectId,
+      listProjects,
+      listThreads,
+      mcpOpts,
+    });
+    if (!resolved.ok) {
+      return workerResult(plan, {
+        error: resolved.error,
+        reason: resolved.reason,
+      });
+    }
+    ({ activeThreads, matchedProject, projectId } = resolved);
+  }
+
+  try {
     const existing = findMatchingActiveEphemeralThread(activeThreads, plan);
     if (existing) {
-      return {
+      return workerResult(plan, {
         action: 'deduped',
-        clientRequestId: plan.clientRequestId,
         deduped: true,
-        error: null,
         existingThreadId: existing.threadId ?? null,
         link: existing.link ?? null,
         ok: true,
         reason: 'already-active',
-        spawned: false,
         threadId: existing.threadId ?? null,
         title: existing.title ?? plan.title,
-      };
+      });
+    }
+
+    if (plan.kind === 'red') {
+      const retry = evaluateRedWorkerRetryState(existingEvents, plan, now);
+      if (!retry.allow) {
+        return workerResult(plan, {
+          action: 'skipped',
+          deduped: true,
+          ok: true,
+          reason: retry.reason,
+        });
+      }
+      if (retry.attempt > 0 && retry.attempt !== plan.attempt) {
+        plan = buildEphemeralOpsWorkerPlan(
+          { ...spec, attempt: retry.attempt },
+          { cwd, now }
+        );
+      }
     }
 
     const resolvedInstanceId =
@@ -261,18 +293,10 @@ export async function spawnEphemeralOpsWorker(
       mcpOpts
     );
     if (!isMcpCallResultOk(launchResults, 0, 't3_thread_launch')) {
-      return {
-        action: 'fallback',
-        clientRequestId: plan.clientRequestId,
-        deduped: false,
+      return workerResult(plan, {
         error: launchResults?.[0]?.error || 't3_thread_launch failed',
-        link: null,
-        ok: false,
         reason: 'launch-failed',
-        spawned: false,
-        threadId: null,
-        title: plan.title,
-      };
+      });
     }
 
     const launchPayload = extractMcpToolPayload(launchResults[0]?.result);
@@ -286,11 +310,13 @@ export async function spawnEphemeralOpsWorker(
     if (common) {
       recordEphemeralWorkerEvent(common, {
         at: new Date(now).toISOString(),
+        ...(plan.attempt > 0 ? { attempt: plan.attempt } : {}),
         clientRequestId: plan.clientRequestId,
         ...(filled(spec?.culprit) ? { culprit: spec.culprit.trim() } : {}),
         fingerprint: plan.fingerprint,
         kind: 'ephemeral-worker',
         ...(link ? { link } : {}),
+        ...(filled(spec?.redSince) ? { redSince: spec.redSince.trim() } : {}),
         spawned: true,
         ...(plan.step ? { step: plan.step } : {}),
         ...(threadId ? { threadId } : {}),
@@ -301,31 +327,18 @@ export async function spawnEphemeralOpsWorker(
       });
     }
 
-    return {
+    return workerResult(plan, {
       action: 'spawned',
-      clientRequestId: plan.clientRequestId,
-      deduped: false,
-      error: null,
       link,
       ok: true,
-      reason: null,
       spawned: true,
       threadId,
-      title: plan.title,
-    };
+    });
   } catch (error) {
-    return {
-      action: 'fallback',
-      clientRequestId: plan.clientRequestId,
-      deduped: false,
+    return workerResult(plan, {
       error: error instanceof Error ? error.message : String(error),
-      link: null,
-      ok: false,
       reason: 'mcp-unreachable',
-      spawned: false,
-      threadId: null,
-      title: plan.title,
-    };
+    });
   }
 }
 
@@ -335,6 +348,7 @@ export async function dispatchCiRunEphemeralWorkers({
   cwd = process.cwd(),
   emittedEvents = [],
   env = process.env,
+  events = null,
   homeDir = homedir(),
   instanceId = null,
   listProjects = null,
@@ -354,77 +368,61 @@ export async function dispatchCiRunEphemeralWorkers({
       item && typeof item === 'object' && 'rawWake' in item
         ? Boolean(item.rawWake)
         : Boolean(event?.wake);
-    if (
-      !event ||
-      event.dry ||
-      event.offNext ||
-      event.known ||
-      event.leftToMain
-    ) {
-      continue;
-    }
+    if (!event || event.dry || event.offNext || event.leftToMain) continue;
     if (event.kind === 'flake' && filled(event.step)) {
-      byStep.set(event.step, {
-        event,
-        kind: 'flake',
-        shouldSpawn: rawWake,
-      });
+      byStep.set(event.step, { event, kind: 'flake', shouldSpawn: rawWake });
     } else if (event.kind === 'red' && filled(event.step)) {
       const prev = byStep.get(event.step);
       if (prev?.kind === 'flake') continue;
       byStep.set(event.step, {
         event: prev ? { ...prev.event, ...event } : event,
         kind: 'red',
-        shouldSpawn: Boolean(prev?.shouldSpawn || rawWake),
+        shouldSpawn: true,
       });
     } else if (event.kind === 'release' && rawWake) {
       releases.push(event);
     }
   }
 
-  const redTargets = [...byStep.values()]
-    .filter((entry) => entry.kind === 'red' && entry.shouldSpawn)
-    .toSorted((a, b) => {
-      const aBig =
-        (Array.isArray(a.event.failures) ? a.event.failures.length : 0) >= 3 &&
-        Boolean(a.event.culprit);
-      const bBig =
-        (Array.isArray(b.event.failures) ? b.event.failures.length : 0) >= 3 &&
-        Boolean(b.event.culprit);
-      if (aBig !== bBig) return aBig ? -1 : 1;
-      return String(a.event.step).localeCompare(String(b.event.step));
-    })
-    .slice(0, Math.max(0, maxRedPerRun));
-
-  const flakeTargets = [...byStep.values()].filter(
-    (entry) => entry.kind === 'flake' && entry.shouldSpawn
-  );
-
-  const specs = [
-    ...redTargets.map(({ event }) => ({
-      author: event.author,
-      culprit: event.culprit,
-      failures: event.failures,
-      kind: 'red',
-      log: event.log,
-      privateTip: event.privateTip,
-      range: event.range,
-      results: event.results,
-      session: event.session,
-      step: event.step,
-      subject: event.subject,
-      tip: event.tip,
-    })),
-    ...flakeTargets.map(({ event }) => ({
-      failures: event.failures,
-      kind: 'flake',
-      load: event.load,
-      loaded: event.loaded,
-      log: event.log,
-      results: event.results,
-      step: event.step,
-      tip: event.tip,
-    })),
+  const existingEvents = Array.isArray(events)
+    ? events
+    : common
+      ? readLocalCiEvents(common)
+      : [];
+  const redSpecs = sortRedRecoveryEntries(
+    [...byStep.values()].filter(
+      (entry) => entry.kind === 'red' && entry.shouldSpawn
+    ),
+    existingEvents,
+    now
+  ).map(({ event }) => ({
+    author: event.author,
+    culprit: event.culprit,
+    failures: event.failures,
+    kind: 'red',
+    log: event.log,
+    privateTip: event.privateTip,
+    range: event.range,
+    redSince: event.redSince ?? event.at,
+    results: event.results,
+    session: event.session,
+    step: event.step,
+    subject: event.subject,
+    tip: event.tip,
+  }));
+  const otherSpecs = [
+    ...[...byStep.values()]
+      .filter((entry) => entry.kind === 'flake' && entry.shouldSpawn)
+      .map(({ event }) => ({
+        failures: event.failures,
+        kind: 'flake',
+        load: event.load,
+        loaded: event.loaded,
+        log: event.log,
+        results: event.results,
+        step: event.step,
+        tip: event.tip,
+      })),
     ...releases.map((event) => ({
       green: event.green ?? event.tip,
       kind: 'beta-release',
@@ -435,23 +433,73 @@ export async function dispatchCiRunEphemeralWorkers({
     })),
   ];
 
-  const results = [];
-  for (const spec of specs) {
-    const res = await spawnEphemeralOpsWorker(spec, {
+  if (redSpecs.length === 0 && otherSpecs.length === 0) return [];
+
+  let sharedProjectId = projectId;
+  let sharedProject = null;
+  let sharedThreads = null;
+  let lookupError = null;
+  if (env?.LOCAL_CI_EPHEMERAL_WORKERS !== '0') {
+    const resolved = await resolveProjectAndThreads({
       callLocalMcp,
-      common,
       cwd,
-      env,
-      homeDir,
-      instanceId,
+      explicitProjectId: projectId,
       listProjects,
       listThreads,
-      now,
-      projectId,
-      t3Home,
+      mcpOpts: {
+        cwd,
+        env,
+        homeDir,
+        label: 'local-ci-ephemeral-dispatch',
+        t3Home,
+      },
     });
+    if (resolved.ok) {
+      sharedProjectId = resolved.projectId;
+      sharedProject = resolved.matchedProject;
+      sharedThreads = [...resolved.activeThreads];
+    } else {
+      lookupError = resolved;
+    }
+  }
+
+  const redCap = Math.max(0, maxRedPerRun);
+  let liveRedFixers = sharedThreads
+    ? countLiveRedFixerThreads(sharedThreads)
+    : 0;
+  let offlineCount = 0;
+
+  const results = [];
+  const runSpec = async (spec) => {
+    const res = lookupError
+      ? workerResult(buildEphemeralOpsWorkerPlan(spec, { cwd, now }), {
+          error: lookupError.error,
+          reason: lookupError.reason,
+        })
+      : await spawnEphemeralOpsWorker(spec, {
+          activeThreads: sharedThreads,
+          callLocalMcp,
+          common,
+          cwd,
+          env,
+          events: common ? null : existingEvents,
+          homeDir,
+          instanceId,
+          listProjects,
+          listThreads,
+          matchedProject: sharedProject,
+          now,
+          projectId: sharedProjectId,
+          t3Home,
+        });
     results.push({ res, spec });
     if (res.spawned) {
+      sharedThreads?.push({
+        settled: false,
+        status: 'running',
+        threadId: res.threadId ?? res.clientRequestId,
+        title: res.title,
+      });
       log(
         `[local-ci] spawned ephemeral worker "${res.title}" (${res.threadId ?? res.clientRequestId})`
       );
@@ -464,8 +512,91 @@ export async function dispatchCiRunEphemeralWorkers({
         `[local-ci] ephemeral worker fallback for "${res.title}": ${res.error ?? res.reason}`
       );
     }
+    return res;
+  };
+
+  for (const spec of redSpecs) {
+    if (lookupError && offlineCount >= redCap) break;
+    if (sharedThreads && liveRedFixers >= redCap) {
+      const plan = buildEphemeralOpsWorkerPlan(spec, { cwd, now });
+      if (!findMatchingActiveEphemeralThread(sharedThreads, plan)) {
+        log(
+          `[local-ci] deferred ephemeral worker "${plan.title}" (red-slot-cap: ${liveRedFixers}/${redCap} live)`
+        );
+        continue;
+      }
+    }
+    const res = await runSpec(spec);
+    if (res.spawned) liveRedFixers += 1;
+    else if (lookupError) offlineCount += 1;
+  }
+  for (const spec of otherSpecs) {
+    await runSpec(spec);
   }
   return results;
+}
+
+export async function reconcileStrandedRedWorkers({
+  callLocalMcp = callLocalT3McpTools,
+  common,
+  cwd = process.cwd(),
+  env = process.env,
+  homeDir = homedir(),
+  instanceId = null,
+  isAncestor = () => false,
+  listProjects = null,
+  listThreads = null,
+  log = (msg) => console.info(msg),
+  maxRedPerRun = MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
+  now = Date.now(),
+  projectId = null,
+  t3Home = null,
+  validSteps = null,
+} = {}) {
+  if (!common || env?.LOCAL_CI_EPHEMERAL_WORKERS === '0') return [];
+  const state = readLocalCiState(common);
+  const events = readLocalCiEvents(common);
+  const active = activeRedEvents(state, events, isAncestor, { validSteps });
+  const stranded = [];
+  for (const event of active.values()) {
+    if (event?.kind !== 'red' || !filled(event.step)) continue;
+    if (event.attribution === 'pending') {
+      const atMs = Date.parse(event.at ?? '');
+      if (Number.isFinite(atMs) && now - atMs < PENDING_RED_GRACE_MS) {
+        continue;
+      }
+    }
+    stranded.push({ event, rawWake: false });
+  }
+  if (stranded.length === 0) return [];
+
+  let resolvedProjectId = filled(projectId) ? projectId.trim() : null;
+  if (
+    !resolvedProjectId &&
+    callLocalMcp === callLocalT3McpTools &&
+    typeof listProjects !== 'function'
+  ) {
+    resolvedProjectId = probeLocalT3ProjectId({ cwd, env, homeDir, t3Home });
+    if (!resolvedProjectId) return [];
+  }
+
+  return dispatchCiRunEphemeralWorkers({
+    callLocalMcp,
+    common,
+    cwd,
+    emittedEvents: stranded,
+    env,
+    events,
+    homeDir,
+    instanceId,
+    listProjects,
+    listThreads,
+    log,
+    maxRedPerRun,
+    now,
+    projectId: resolvedProjectId,
+    t3Home,
+  });
 }
 
 const clearFrictionWakeIfHandled = (common, id, workerThreadId) => {

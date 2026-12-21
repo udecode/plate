@@ -6,11 +6,25 @@ import { filled } from './local-ci-settle-core.mjs';
 
 export const FLAKE_WORKER_COOLDOWN_MS = 6 * 3_600_000;
 export const FRICTION_WORKER_COOLDOWN_MS = 6 * 3_600_000;
+export const RED_WORKER_RETRY_COOLDOWN_MS = 15 * 60_000;
+export const RED_WORKER_EXHAUSTED_COOLDOWN_MS = 6 * 3_600_000;
+export const PENDING_RED_GRACE_MS = 10 * 60_000;
+export const MAX_RED_WORKER_ATTEMPTS = 3;
 export const MAX_EPHEMERAL_RED_WORKERS_PER_RUN = 3;
 
-const EPHEMERAL_TERMINAL_FAILED_STATUSES = new Set([
+const EPHEMERAL_ACTIVE_STATUSES = new Set([
+  'preparing',
+  'queued',
+  'running',
+  'starting',
+  'waiting',
+]);
+const EPHEMERAL_TERMINAL_STATUSES = new Set([
   'cancelled',
+  'completed',
   'failed',
+  'idle',
+  'interrupted',
   'rolled_back',
 ]);
 const STATUS_EMOJI_PREFIX_RE = /^(?:(?:⚪|🔴|🟠|🔥|⏳|📌)\uFE0F?\s*)+/u;
@@ -62,22 +76,34 @@ export const buildEphemeralOpsWorkerPlan = (
     if (!step) throw new Error('red ephemeral worker requires step');
     const culprit = filled(spec?.culprit) ? spec.culprit.trim() : null;
     const tip = filled(spec?.tip) ? spec.tip.trim() : null;
+    const redSince = filled(spec?.redSince) ? spec.redSince.trim() : null;
+    const attempt =
+      Number.isInteger(spec?.attempt) && spec.attempt > 0 ? spec.attempt : 0;
     const shortCulprit = culprit ? culprit.slice(0, 10) : '';
     const shortTip = tip ? tip.slice(0, 10) : '';
     const identity = shortCulprit || shortTip || 'unknown';
     const fingerprint = `red:${step}:${identity}`;
     const title = `CI fix: ${step}${shortCulprit ? ` (${shortCulprit})` : shortTip ? ` (${shortTip})` : ''}`;
-    const branch = `ci/fix-${sanitizeBranchPart(step)}-${shortHash(fingerprint, 6)}`;
-    const clientRequestId = `ephemeral-ops:red:${sanitizeToken(step)}:${identity}`;
+    const branchSeed = attempt > 0 ? `${fingerprint}:r${attempt}` : fingerprint;
+    const branch = `ci/fix-${sanitizeBranchPart(step)}-${shortHash(branchSeed, 6)}`;
+    const clientRequestId = `ephemeral-ops:red:${sanitizeToken(step)}:${identity}${attempt > 0 ? `:r${attempt}` : ''}`;
     const failures = Array.isArray(spec?.failures) ? spec.failures : [];
+    const retryNote =
+      attempt >= MAX_RED_WORKER_ATTEMPTS - 1
+        ? `Note: this is automatic recovery attempt ${attempt + 1}/${MAX_RED_WORKER_ATTEMPTS}; prior fixer thread(s) exited without clearing this red. If genuinely blocked on an owner decision or external outage you cannot fix, rename yourself to \`🟠 ${title}\` via \`t3_thread_update\` and leave yourself unsettled instead of settling.`
+        : attempt > 0
+          ? `Note: this is automatic recovery attempt ${attempt + 1}/${MAX_RED_WORKER_ATTEMPTS}; a prior fixer exited without clearing this red. Diagnose why \`${step}\` still fails on \`origin/next\` and land a verified fix.`
+          : null;
     const prompt = [
       `Local CI step \`${step}\` failed on \`origin/next\`. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/references/briefs.md\`.`,
+      ...(retryNote ? ['', retryNote] : []),
       '',
       '### Failure Context',
       `- Step: \`${step}\``,
       `- Culprit: ${culprit ? `\`${culprit}\`` : 'unbisected'}${spec?.subject ? ` (${spec.subject})` : ''}`,
       `- Range: ${spec?.range ? `\`${spec.range}\`` : tip ? `\`${tip}\`` : 'unknown'}`,
       `- Tip: ${tip ? `\`${tip}\`` : 'unknown'}${spec?.privateTip ? ` (private: \`${spec.privateTip}\`)` : ''}`,
+      ...(redSince ? [`- Red since: \`${redSince}\``] : []),
       ...(spec?.author ? [`- Author: ${spec.author}`] : []),
       ...(spec?.session ? [`- Originating session: \`${spec.session}\``] : []),
       ...(spec?.log ? [`- Log: \`${spec.log}\``] : []),
@@ -95,12 +121,14 @@ export const buildEphemeralOpsWorkerPlan = (
       `4. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
     ].join('\n');
     return {
+      attempt,
       branch,
       clientRequestId,
       cooldownMs: 0,
       fingerprint,
       kind,
       prompt,
+      redSince,
       step,
       title,
     };
@@ -277,20 +305,78 @@ const matchesPrefixToken = (cleanedTitle, prefix) => {
   return nextChar === ' ' || nextChar === '(' || nextChar === ':';
 };
 
+const isOrangeEscalatedThread = (thread) =>
+  String(thread?.title ?? '')
+    .trimStart()
+    .startsWith('🟠');
+
+const hasLiveSelfExecution = (thread) => {
+  if (!thread || typeof thread !== 'object') return false;
+  const status = String(thread.status ?? '')
+    .trim()
+    .toLowerCase();
+  if (
+    EPHEMERAL_ACTIVE_STATUSES.has(status) ||
+    filled(thread.activeRunId) ||
+    thread.blockedOnThreadWait === true ||
+    thread.hasPendingChildRuns === true ||
+    (Array.isArray(thread.pendingChildRuns) &&
+      thread.pendingChildRuns.length > 0) ||
+    (Array.isArray(thread.pendingBackgroundTasks) &&
+      thread.pendingBackgroundTasks.length > 0)
+  ) {
+    return true;
+  }
+  return status === '';
+};
+
+export const isLiveEphemeralThread = (thread, threads = []) => {
+  if (!thread || typeof thread !== 'object') return false;
+  if (thread.archived || thread.settled || thread.parentThreadId) return false;
+  if (hasLiveSelfExecution(thread)) return true;
+  const status = String(thread.status ?? '')
+    .trim()
+    .toLowerCase();
+  if (
+    EPHEMERAL_TERMINAL_STATUSES.has(status) &&
+    Array.isArray(threads) &&
+    filled(thread.threadId)
+  ) {
+    return threads.some(
+      (child) =>
+        child?.parentThreadId === thread.threadId && hasLiveSelfExecution(child)
+    );
+  }
+  return false;
+};
+
+export const countLiveRedFixerThreads = (threads = []) => {
+  const list = Array.isArray(threads) ? threads : [];
+  let count = 0;
+  for (const thread of list) {
+    if (!isLiveEphemeralThread(thread, list)) continue;
+    const cleaned = stripStatusEmojiPrefix(thread.title);
+    if (matchesPrefixToken(cleaned, 'CI fix:')) count += 1;
+  }
+  return count;
+};
+
 export const findMatchingActiveEphemeralThread = (threads, plan) => {
   const list = Array.isArray(threads) ? threads : [];
   for (const thread of list) {
     if (!thread || typeof thread !== 'object') continue;
     if (thread.archived || thread.settled || thread.parentThreadId) continue;
-    const status = String(thread.status ?? '')
-      .trim()
-      .toLowerCase();
+    if (
+      !isLiveEphemeralThread(thread, list) &&
+      !isOrangeEscalatedThread(thread)
+    ) {
+      continue;
+    }
     const cleaned = stripStatusEmojiPrefix(thread.title);
     if (!cleaned) continue;
     if (cleaned.toLowerCase() === plan.title.toLowerCase()) {
       return thread;
     }
-    if (EPHEMERAL_TERMINAL_FAILED_STATUSES.has(status)) continue;
     if (plan.kind === 'red' && plan.step) {
       if (matchesPrefixToken(cleaned, `CI fix: ${plan.step}`)) return thread;
     } else if (plan.kind === 'flake' && plan.step) {
@@ -306,6 +392,119 @@ export const findMatchingActiveEphemeralThread = (threads, plan) => {
     }
   }
   return null;
+};
+
+const isNonRoutineStep = (step) =>
+  typeof step === 'string' &&
+  (step.startsWith('deploy-') ||
+    step.startsWith('sync-template-') ||
+    step === 'cross-editor-perf-gate');
+
+export const evaluateRedWorkerRetryState = (events, plan, now = Date.now()) => {
+  if (!plan || plan.kind !== 'red') {
+    return { allow: true, attempt: 0, episodeAttempts: 0, reason: null };
+  }
+  const list = Array.isArray(events) ? events : [];
+  let episodeAttempts = 0;
+  let windowAttempts = 0;
+  let lastSpawnMs = Number.NEGATIVE_INFINITY;
+
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const event = list[i];
+    if (!event || event.dry || event.offNext) continue;
+    if (event.kind === 'passed' && plan.step && event.step === plan.step) {
+      break;
+    }
+    if (event.kind === 'green' && !isNonRoutineStep(plan.step)) {
+      break;
+    }
+    if (
+      event.kind !== 'ephemeral-worker' ||
+      event.workerKind !== 'red' ||
+      event.spawned !== true
+    ) {
+      continue;
+    }
+    const matches =
+      event.fingerprint === plan.fingerprint ||
+      (Boolean(plan.step) && event.step === plan.step);
+    if (!matches) continue;
+    episodeAttempts += 1;
+    const atMs = Date.parse(event.at ?? '');
+    if (Number.isFinite(atMs)) {
+      if (atMs > lastSpawnMs) lastSpawnMs = atMs;
+      if (now - atMs < RED_WORKER_EXHAUSTED_COOLDOWN_MS) {
+        windowAttempts += 1;
+      }
+    } else {
+      windowAttempts += 1;
+    }
+  }
+
+  if (episodeAttempts === 0) {
+    return { allow: true, attempt: 0, episodeAttempts: 0, reason: null };
+  }
+  if (
+    Number.isFinite(lastSpawnMs) &&
+    now - lastSpawnMs < RED_WORKER_RETRY_COOLDOWN_MS
+  ) {
+    return {
+      allow: false,
+      attempt: episodeAttempts,
+      episodeAttempts,
+      reason: 'retry-cooldown',
+    };
+  }
+  if (windowAttempts >= MAX_RED_WORKER_ATTEMPTS) {
+    return {
+      allow: false,
+      attempt: episodeAttempts,
+      episodeAttempts,
+      reason: 'retry-cap',
+    };
+  }
+  return {
+    allow: true,
+    attempt: episodeAttempts,
+    episodeAttempts,
+    reason: 'recovery-retry',
+  };
+};
+
+export const sortRedRecoveryEntries = (entries, events, now = Date.now()) => {
+  const scored = entries.map((entry) => {
+    const event = entry.event ?? entry;
+    const big =
+      (Array.isArray(event.failures) ? event.failures.length : 0) >= 3 &&
+      Boolean(event.culprit);
+    const retry = evaluateRedWorkerRetryState(
+      events,
+      {
+        fingerprint: `red:${event.step}:${filled(event.culprit) ? event.culprit.trim().slice(0, 10) : filled(event.tip) ? event.tip.trim().slice(0, 10) : 'unknown'}`,
+        kind: 'red',
+        step: event.step,
+      },
+      now
+    );
+    const redSinceMs = Date.parse(event.redSince ?? event.at ?? '');
+    return {
+      big,
+      entry,
+      neverSpawned: retry.episodeAttempts === 0,
+      redSinceMs: Number.isFinite(redSinceMs)
+        ? redSinceMs
+        : Number.POSITIVE_INFINITY,
+    };
+  });
+  scored.sort((a, b) => {
+    if (a.big !== b.big) return a.big ? -1 : 1;
+    if (a.neverSpawned !== b.neverSpawned) return a.neverSpawned ? -1 : 1;
+    if (a.redSinceMs !== b.redSinceMs) return a.redSinceMs - b.redSinceMs;
+    return String(a.entry.event?.step ?? '').localeCompare(
+      String(b.entry.event?.step ?? '')
+    );
+  });
+  return scored.map((item) => item.entry);
 };
 
 export const isEphemeralWorkerInCooldown = (events, plan, now) => {
