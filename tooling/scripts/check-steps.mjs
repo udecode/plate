@@ -95,7 +95,12 @@ export const installLockfile = (
     );
     if (result.status === 0) return null;
     output = result.error?.message ?? `${result.stdout}${result.stderr}`;
-    if (output.includes('ERR_PNPM_OUTDATED_LOCKFILE')) break;
+    if (
+      output.includes('ERR_PNPM_OUTDATED_LOCKFILE') ||
+      output.includes('ERR_PNPM_IGNORED_BUILDS')
+    ) {
+      break;
+    }
   }
   return output;
 };
@@ -110,7 +115,8 @@ const STANDALONE_SKIP = new Set([
 
 /**
  * Top-level package directories outside the root workspace that carry their own
- * pnpm-lock.yaml and need an isolated `--ignore-workspace` install.
+ * pnpm-lock.yaml and need an isolated install (using their own
+ * pnpm-workspace.yaml when present, or `--ignore-workspace` otherwise).
  */
 export const standaloneLockfileDirs = (root) =>
   readdirSync(root, { withFileTypes: true })
@@ -136,7 +142,10 @@ export const ensureStandaloneLockfiles = (
   for (const dir of dirs) {
     if (lockfileInstalled(dir) === true) continue;
     onInstall?.(dir);
-    const output = installLockfile(dir, { env, ignoreWorkspace: true });
+    const output = installLockfile(dir, {
+      env,
+      ignoreWorkspace: !existsSync(join(dir, 'pnpm-workspace.yaml')),
+    });
     if (output !== null) return { dir, output };
   }
   return null;
