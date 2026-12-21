@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-ios-selection-menu-toolbar-clearance",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-ios-selection-menu-toolbar-clearance.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Shift mobile keyboard toolbar clear of the iOS selection menu when text is selected near the viewport top",
+  "targets": [
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-floating-toolbar-shift-mobile-keyboard-clear-0fd5a3ce",
+      "kind": "fix",
+      "summary": "Shift mobile keyboard toolbar clear of the iOS selection menu when text is selected near the viewport top",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-ios-selection-menu-toolbar-clearance",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
