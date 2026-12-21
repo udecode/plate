@@ -1,5 +1,7 @@
 # @platejs/test
 
+## 54.0.0-beta.119
+
 ## 54.0.0-beta.118
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.119
+
+### Patch Changes
+
+- [`ae5aa07`](https://github.com/udecode/plate/commit/ae5aa07720264583313e8e54269a9e3056682d16) by [@zbeyens](https://github.com/zbeyens) – Support block `NodeSelection` in `BaseFontColorPlugin`, `BaseFontBackgroundColorPlugin`, `BaseFontFamilyPlugin`, `BaseFontSizePlugin`, `BaseKbdPlugin`, and `BaseScriptPlugin` so applying, reading, or clearing style marks across selected blocks updates all writable text leaves.
+
+- [`71ea106`](https://github.com/udecode/plate/commit/71ea10665cca8ab3cd5c3d78fc855019dc9a15bf) by [@zbeyens](https://github.com/zbeyens) – Align EmailPress Bento cards to equal height, fix email masthead divider spacing, complete dark-mode email borders and badges, and match Web Page CTA alignment and accent card styling
+
 ## 54.0.0-beta.118
 
 ### Patch Changes
