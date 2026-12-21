@@ -66,8 +66,8 @@ const getPageTitle = async (page: PlateLLMPage) => {
   const frontmatterData = await getPageFrontmatter(page);
 
   return (
-    page.data.title?.trim() ||
     frontmatterData.title?.trim() ||
+    page.data.title?.trim() ||
     page.url.split('/').findLast(Boolean) ||
     'Docs'
   );

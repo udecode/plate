@@ -929,21 +929,21 @@ function SuggestionReviewBarContent({
             resolveAuthorName,
           }),
           {
-            id: 'suggestion-decision',
-            ...(canUndoDecision && rewindChangeId
-              ? {
-                  action: {
+            action:
+              canUndoDecision && rewindChangeId
+                ? {
                     label: 'Undo',
                     onClick: () => {
                       if (!rewindSuggestionDecision(editor, rewindChangeId)) {
                         toast.info('That decision can no longer be undone.', {
+                          action: undefined,
                           id: 'suggestion-decision',
                         });
                       }
                     },
-                  },
-                }
-              : {}),
+                  }
+                : undefined,
+            id: 'suggestion-decision',
           }
         );
       }
@@ -1019,21 +1019,21 @@ function SuggestionReviewBarContent({
             resolveAuthorName,
           }),
           {
-            id: 'suggestion-decision',
-            ...(canUndoDecision && rewindChangeId
-              ? {
-                  action: {
+            action:
+              canUndoDecision && rewindChangeId
+                ? {
                     label: 'Undo',
                     onClick: () => {
                       if (!rewindSuggestionDecision(editor, rewindChangeId)) {
                         toast.info('That decision can no longer be undone.', {
+                          action: undefined,
                           id: 'suggestion-decision',
                         });
                       }
                     },
-                  },
-                }
-              : {}),
+                  }
+                : undefined,
+            id: 'suggestion-decision',
           }
         );
       }
