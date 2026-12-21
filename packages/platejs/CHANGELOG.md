@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.108
+
+### Patch Changes
+
+- [`5db3b7e`](https://github.com/udecode/plate/commit/5db3b7edccd21e65de8c170b5fd8a60dd43017a8) by [@zbeyens](https://github.com/zbeyens) – Preserve `data-editor-length` when `browserHandle` wraps a plain text host in an inner `[data-editor-string]` span.
+
 ## 54.0.0-beta.107
 
 ### Patch Changes
