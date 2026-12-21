@@ -38,10 +38,14 @@ function updateLedger(ledger, record, nowMs) {
   const win = ok && speed.ci95Low >= 15;
   ledger.loopPlateaus = win ? 0 : ledger.loopPlateaus + 1;
   const plateaus = win ? 0 : (previous?.plateaus ?? 0) + 1;
+  const lastWinAt = win ? nowMs : previous?.lastWinAt;
+  const winField = Number.isFinite(lastWinAt) ? { lastWinAt } : {};
   ledger.targets = {
     ...ledger.targets,
     [step]:
-      plateaus >= 2 ? { plateaus: 0, until: nowMs + 14 * DAY } : { plateaus },
+      plateaus >= 2
+        ? { plateaus: 0, until: nowMs + 14 * DAY, ...winField }
+        : { plateaus, ...winField },
   };
 }
 
@@ -69,10 +73,11 @@ export function collectCheckSpeed(
         })
       : read();
 
-  const lines = readStepLog(join(dir, STEP_LOG)).filter((row) => {
+  const windowStart = nowMs - days * DAY;
+  const allRows = readStepLog(join(dir, STEP_LOG)).filter((row) => {
     const at = Date.parse(row?.at);
     return (
-      at >= nowMs - days * DAY &&
+      at >= windowStart &&
       at <= nowMs &&
       typeof row.step === 'string' &&
       row.step &&
@@ -81,9 +86,17 @@ export function collectCheckSpeed(
       row.seconds >= 0
     );
   });
-  const steps = summarize(lines)
+  const totalRunsByStep = new Map();
+  for (const row of allRows) {
+    totalRunsByStep.set(row.step, (totalRunsByStep.get(row.step) ?? 0) + 1);
+  }
+  const recentRows = allRows.filter((row) => {
+    const lastWinAt = ledger.targets[row.step]?.lastWinAt;
+    return !Number.isFinite(lastWinAt) || Date.parse(row.at) >= lastWinAt;
+  });
+  const steps = summarize(recentRows)
     .map(({ step, runs, p50, p90 }) => {
-      const dailyRuns = runs / days;
+      const dailyRuns = (totalRunsByStep.get(step) ?? runs) / days;
       const { plateaus = 0, until } = ledger.targets[step] ?? {};
       return {
         step,
