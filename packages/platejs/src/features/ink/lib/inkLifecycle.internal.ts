@@ -580,6 +580,54 @@ export const reconcileVnextInkLifecycle = (
     secondId: string;
   }> = [];
 
+  const recordBlockMerge = (
+    firstId: string | undefined,
+    secondId: string | undefined,
+    allowExactConcat: boolean
+  ) => {
+    if (
+      !firstId ||
+      !secondId ||
+      firstId === secondId ||
+      afterBlocks.has(secondId) ||
+      merges.some((m) => m.firstId === firstId && m.secondId === secondId)
+    ) {
+      return;
+    }
+    const snapFirst = beforeBlocks.get(firstId);
+    const snapSecond = beforeBlocks.get(secondId);
+    const afterFirst = afterBlocks.get(firstId);
+    if (!snapFirst?.isText || !snapSecond?.isText || !afterFirst?.isText) {
+      return;
+    }
+    const leftText = snapFirst.text.text;
+    const rightText = snapSecond.text.text;
+    const mergedText = afterFirst.text.text;
+    let mergeLeftOffset = leftText.length;
+    let mergeRightTrim = 0;
+    if (!(allowExactConcat && mergedText === leftText + rightText)) {
+      mergeLeftOffset = 0;
+      while (
+        mergeLeftOffset < leftText.length &&
+        mergeLeftOffset < mergedText.length &&
+        leftText[mergeLeftOffset] === mergedText[mergeLeftOffset]
+      ) {
+        mergeLeftOffset += 1;
+      }
+      const trailing = mergedText.slice(mergeLeftOffset);
+      if (!trailing || !rightText.endsWith(trailing)) return;
+      mergeRightTrim = rightText.length - trailing.length;
+    }
+    merges.push({
+      beforeFirstText: snapFirst.text,
+      beforeSecondText: snapSecond.text,
+      firstId,
+      mergeLeftOffset,
+      mergeRightTrim,
+      secondId,
+    });
+  };
+
   for (const step of steps) {
     if (step.kind === 'splitNode') {
       const beforeNode = getNodeAtPath(beforeDoc.children, step.path);
@@ -613,17 +661,24 @@ export const reconcileVnextInkLifecycle = (
 
         // A break across paragraphs moves the surviving suffix through the first
         // paragraph before splitting it back out under a fresh id.
-        const removed = steps.find(
+        const consumed = steps.find(
           (s) =>
-            s.kind === 'spliceChildren' &&
-            s.removed.length > 0 &&
-            PathApi.equals([...s.path, s.index], nextPath)
+            (s.kind === 'spliceChildren' &&
+              s.removed.length > 0 &&
+              PathApi.equals([...s.path, s.index], nextPath)) ||
+            (s.kind === 'joinNodes' && PathApi.equals(s.path, nextPath))
         );
         const last =
-          removed?.kind === 'spliceChildren'
-            ? removed.removed.at(-1)
-            : undefined;
-        const sourceId = idOf(last);
+          consumed?.kind === 'spliceChildren'
+            ? consumed.removed.at(-1)
+            : consumed?.kind === 'joinNodes'
+              ? getNodeAtPath(beforeDoc.children, nextPath)
+              : undefined;
+        const sourceId =
+          consumed?.kind === 'joinNodes' &&
+          typeof consumed.prevProps.id === 'string'
+            ? consumed.prevProps.id
+            : idOf(last);
         const source = sourceId ? beforeBlocks.get(sourceId) : undefined;
         const suffix = afterSecondSnap.text.text;
         if (
@@ -632,7 +687,8 @@ export const reconcileVnextInkLifecycle = (
           !afterBlocks.has(source.id) &&
           suffix &&
           source.text.text.endsWith(suffix) &&
-          inkText(schema, last).text === suffix
+          (consumed?.kind === 'joinNodes' ||
+            inkText(schema, last).text === suffix)
         ) {
           splits.push({
             beforeFirstText: source.text,
@@ -663,89 +719,33 @@ export const reconcileVnextInkLifecycle = (
       }
     } else if (step.kind === 'joinNodes') {
       const prevPath = PathApi.previous(step.path);
-      const beforeFirst = prevPath
-        ? getNodeAtPath(beforeDoc.children, prevPath)
-        : undefined;
-      const beforeSecond = getNodeAtPath(beforeDoc.children, step.path);
-      const firstId = idOf(beforeFirst);
-      const secondId = idOf(beforeSecond);
-      const snapFirst = firstId ? beforeBlocks.get(firstId) : undefined;
-      const snapSecond = secondId ? beforeBlocks.get(secondId) : undefined;
-
       if (
-        firstId &&
-        secondId &&
-        firstId !== secondId &&
-        snapFirst?.isText &&
-        snapSecond?.isText &&
-        afterBlocks.has(firstId) &&
-        !afterBlocks.has(secondId)
+        prevPath &&
+        !steps.some(
+          (s) => s.kind === 'splitNode' && PathApi.equals(s.path, prevPath)
+        )
       ) {
-        const leftLen = snapFirst.text.text.length;
-
-        merges.push({
-          beforeFirstText: snapFirst.text,
-          beforeSecondText: snapSecond.text,
-          firstId,
-          mergeLeftOffset: leftLen,
-          mergeRightTrim: 0,
-          secondId,
-        });
+        recordBlockMerge(
+          idOf(getNodeAtPath(beforeDoc.children, prevPath)),
+          idOf(getNodeAtPath(beforeDoc.children, step.path)),
+          true
+        );
       }
     } else if (
       step.kind === 'spliceChildren' &&
       step.removed.length > 0 &&
       step.index > 0
     ) {
-      const prevPath = [...step.path, step.index - 1];
-      const beforeFirst = getNodeAtPath(beforeDoc.children, prevPath);
-      const firstId = idOf(beforeFirst);
-      const snapFirst = firstId ? beforeBlocks.get(firstId) : undefined;
-      const afterFirst = firstId ? afterBlocks.get(firstId) : undefined;
-
-      if (firstId && snapFirst?.isText && afterFirst?.isText) {
-        const removedLastPath = [
-          ...step.path,
-          step.index + step.removed.length - 1,
-        ];
-        const beforeSecond = getNodeAtPath(beforeDoc.children, removedLastPath);
-        const secondId = idOf(beforeSecond);
-        const snapSecond = secondId ? beforeBlocks.get(secondId) : undefined;
-
-        if (
-          secondId &&
-          firstId !== secondId &&
-          snapSecond?.isText &&
-          !afterBlocks.has(secondId) &&
-          !merges.some((m) => m.firstId === firstId && m.secondId === secondId)
-        ) {
-          const leftText = snapFirst.text.text;
-          const rightText = snapSecond.text.text;
-          const mergedText = afterFirst.text.text;
-          let prefixLen = 0;
-
-          while (
-            prefixLen < leftText.length &&
-            prefixLen < mergedText.length &&
-            leftText[prefixLen] === mergedText[prefixLen]
-          ) {
-            prefixLen += 1;
-          }
-
-          const trailingMerged = mergedText.slice(prefixLen);
-
-          if (trailingMerged.length > 0 && rightText.endsWith(trailingMerged)) {
-            merges.push({
-              beforeFirstText: snapFirst.text,
-              beforeSecondText: snapSecond.text,
-              firstId,
-              mergeLeftOffset: prefixLen,
-              mergeRightTrim: rightText.length - trailingMerged.length,
-              secondId,
-            });
-          }
-        }
-      }
+      recordBlockMerge(
+        idOf(getNodeAtPath(beforeDoc.children, [...step.path, step.index - 1])),
+        idOf(
+          getNodeAtPath(beforeDoc.children, [
+            ...step.path,
+            step.index + step.removed.length - 1,
+          ])
+        ),
+        false
+      );
     }
   }
 
