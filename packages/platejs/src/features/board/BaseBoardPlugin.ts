@@ -188,12 +188,28 @@ type TransferVetoLikeInput = Readonly<{
 }>;
 
 const TRANSFER_VETO_POINT = Object.freeze({ id: 'transfer.veto' });
+const NODE_WRITE_VETO_POINT = Object.freeze({ id: 'node.write.veto' });
+
+type NodeWriteVetoLikeInput = Readonly<{
+  kind?: string;
+  node?: Descendant;
+  type?: string;
+}>;
 
 const isStaticBoardMember = (node: Descendant | undefined): boolean =>
   !!node &&
   isElementNode(node) &&
   (DEFAULT_BOARD_MEMBER_TYPES.has(node.type) ||
     (typeof node.shapeId === 'string' && node.shapeId.length > 0));
+
+const staticVetoBoardWrite = (write: NodeWriteVetoLikeInput): boolean =>
+  !!write.node &&
+  isElementNode(write.node) &&
+  (write.node.type === 'board' ||
+    (write.kind === 'retype' &&
+      isStaticBoardMember(write.node) &&
+      typeof write.type === 'string' &&
+      !DEFAULT_BOARD_MEMBER_TYPES.has(write.type)));
 
 const staticMoveTouchesShape = ({
   intent,
@@ -795,6 +811,10 @@ export const BaseBoardPlugin: PluginHandle<
       point: TRANSFER_VETO_POINT,
       value: staticMoveTouchesShape,
     }),
+    Object.freeze({
+      point: NODE_WRITE_VETO_POINT,
+      value: staticVetoBoardWrite,
+    }),
   ],
   commands: ({ editor }) => {
     const ed = editor;
@@ -1096,10 +1116,12 @@ export const BaseBoardPlugin: PluginHandle<
           readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
         };
         readonly steps?: ReadonlyArray<{
+          readonly insert?: readonly Descendant[];
           readonly kind?: string;
           readonly next?: Readonly<Record<string, unknown>>;
           readonly path?: Path;
           readonly prev?: Readonly<Record<string, unknown>>;
+          readonly removed?: readonly Descendant[];
           readonly root?: string;
         }>;
       }) => {
@@ -1153,7 +1175,36 @@ export const BaseBoardPlugin: PluginHandle<
             }
           }
         }
+        const removedBoardRoots = new Set<string>();
+        const insertedNestedBoardRoots = new Set<string>();
+        const collectNestedBoardRoots = (
+          nodes: readonly Descendant[],
+          nested: boolean
+        ) => {
+          for (const node of nodes) {
+            if (!isElementNode(node)) continue;
+            if (nested && node.type === 'board') {
+              const root = node.childRoots?.[BOARD_SHAPES_SLOT];
+              if (typeof root === 'string') insertedNestedBoardRoots.add(root);
+            }
+            if (node.children.length > 0) {
+              collectNestedBoardRoots(node.children, true);
+            }
+          }
+        };
         for (const step of ctx.steps) {
+          if (step.kind === 'spliceChildren') {
+            for (const node of step.removed ?? []) {
+              if (isElementNode(node) && node.type === 'board') {
+                const root = node.childRoots?.[BOARD_SHAPES_SLOT];
+                if (typeof root === 'string') removedBoardRoots.add(root);
+              }
+            }
+            if (step.insert?.length) {
+              collectNestedBoardRoots(step.insert, false);
+            }
+            continue;
+          }
           if (step.kind !== 'setProps') continue;
           const nextType = step.next?.type;
           if (typeof nextType !== 'string') continue;
@@ -1187,6 +1238,11 @@ export const BaseBoardPlugin: PluginHandle<
           }
           if (isElementNode(cur) && cur.type === 'board') {
             return { allow: false, reason: 'board-type-immutable' };
+          }
+        }
+        for (const root of removedBoardRoots) {
+          if (insertedNestedBoardRoots.has(root)) {
+            return { allow: false, reason: 'node-write-veto' };
           }
         }
         return true;
@@ -1225,11 +1281,24 @@ export const BaseBoardPlugin: PluginHandle<
     Array.isArray(payload.nodes) &&
     payload.nodes.some(isShape);
 
+  const vetoBoardWrite = (write: NodeWriteVetoLikeInput): boolean =>
+    !!write.node &&
+    isElementNode(write.node) &&
+    (write.node.type === 'board' ||
+      (write.kind === 'retype' &&
+        isShape(write.node) &&
+        typeof write.type === 'string' &&
+        !getBoardMemberTypes(ed).includes(write.type)));
+
   return {
     contributions: [
       Object.freeze({
         point: TRANSFER_VETO_POINT,
         value: moveTouchesShape,
+      }),
+      Object.freeze({
+        point: NODE_WRITE_VETO_POINT,
+        value: vetoBoardWrite,
       }),
     ],
     commands: ({ around }: any) => [

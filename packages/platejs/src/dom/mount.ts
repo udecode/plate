@@ -720,8 +720,6 @@ export function mountEditor(
     repairTextHosts?.();
     return true;
   };
-  const resolvePrimaryScrollContainer = () =>
-    options.scrollContainer ?? scrollTarget ?? null;
   const reveal = (
     target?: unknown,
     scrollOpts?: MountScrollIntoViewOptions
@@ -761,7 +759,7 @@ export function mountEditor(
         ? findDOMNodeInView(mountedViewEntry, path)
         : findDOMNodeForTarget(target));
     if (!location) return revealed;
-    scrollTargetIntoView(location, resolvePrimaryScrollContainer(), scrollOpts);
+    scrollTargetIntoView(location, scrollOpts);
     return true;
   };
 
@@ -889,7 +887,7 @@ export function mountEditor(
     },
     reveal: revealActive,
     root: () => host,
-    scroll: () => resolvePrimaryScrollContainer() ?? editable,
+    scroll: () => options.scrollContainer ?? scrollTarget ?? editable,
     scrollIntoView: (
       target?: unknown,
       scrollOpts?: Record<string, unknown>

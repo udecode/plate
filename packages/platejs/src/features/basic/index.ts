@@ -1123,7 +1123,9 @@ function wrapQuote(tx: Transaction, opts?: { at?: Path; root?: string }) {
     !blocks.length ||
     blocks.some(
       ([block, path]) =>
-        block.locked || !canRetype(tx, path, 'blockquote', root)
+        block.locked ||
+        !canRetype(tx, path, 'blockquote', root) ||
+        !tx.schema.canInsert('blockquote', block.type)
     )
   ) {
     return false;
