@@ -66,11 +66,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
       'Copyedit a launch post with a pen: scratch out words into tracked deletions, slice between sentences to split a paragraph, and circle a phrase for one-tap rewrites.',
     files: [
       'previews/ink-gestures/ink-gestures-demo.tsx',
-      'previews/ink-gestures/ink-gestures.tsx',
       'previews/ink-gestures/ink-gestures-engine.ts',
-      'previews/ink-gestures/ink-gestures-geometry.ts',
-      'previews/ink-gestures/ink-gestures-classify.ts',
-      'previews/ink-gestures/ink-gestures-rewrites.ts',
     ],
     name: 'ink-gestures-demo',
     title: 'Ink-to-action gestures',

@@ -1,123 +1,594 @@
 import {
   type Editor,
-  type ElementNode,
   ElementApi,
   HistoryPlugin,
-  NodeApi,
   type Path,
   PathApi,
   type Point,
   TextApi,
+  type Transaction,
 } from 'platejs';
+import { pointAtOffset } from 'platejs/ai/artifacts';
 import { AuthoredPlugin } from 'platejs/authored';
 import { History } from 'platejs/history';
-import { BaseInkPlugin } from 'platejs/ink';
+import {
+  BaseInkPlugin,
+  type InkBox,
+  type InkCopy,
+  type InkLine,
+  type InkMark,
+  type InkSample,
+} from 'platejs/ink';
 
-import type { InkGestureMatch } from './ink-gestures-geometry';
+export type InkGestureKind = 'circle' | 'scratch-out' | 'split';
+export type InkGestureBox = InkBox;
+export type InkGestureWord = InkBox &
+  Readonly<{ end: number; lineIndex: number; start: number; text: string }>;
+export type InkGestureMatch =
+  | Readonly<{
+      blockId: string;
+      end: number;
+      kind: 'scratch-out';
+      markId: string;
+      start: number;
+      text: string;
+    }>
+  | Readonly<{
+      blockId: string;
+      kind: 'split';
+      markId: string;
+      offset: number;
+      trimEnd: number;
+      trimStart: number;
+    }>
+  | Readonly<{
+      blockId: string;
+      end: number;
+      kind: 'circle';
+      markId: string;
+      rect: InkBox;
+      start: number;
+      text: string;
+    }>;
+export type ClassifyInkGestureInput = Readonly<{
+  blockId: string;
+  blockLeft: number;
+  blockTop: number;
+  copy: InkCopy;
+  mark: InkMark;
+  words: readonly InkGestureWord[];
+}>;
+export type InkInlineSuggestion = Readonly<{
+  description: string;
+  label: string;
+  replacement: string;
+}>;
 
-export {
-  classifyInkGesture,
-  pickDominantInkBlock,
-} from './ink-gestures-classify';
-export {
-  type ClassifyInkGestureInput,
-  extractInkWords,
-  type InkGestureBox,
-  type InkGestureKind,
-  type InkGestureMatch,
-  type InkGestureWord,
-} from './ink-gestures-geometry';
-export {
-  type InkInlineSuggestion,
-  suggestInlineEdits,
-} from './ink-gestures-rewrites';
+type Vec2 = readonly [number, number];
+type SpanTarget = Readonly<{ blockId: string; end: number; start: number }>;
 
-const isInsideVoidDescendant = (
-  editor: Editor,
-  rootNode: ElementNode,
-  relativePath: Path
-): boolean => {
-  let current: ElementNode = rootNode;
+const FILLER_RE =
+  /\b(?:actually|basically|completely|extremely|just|literally|really|simply|totally|very)\s+/giu;
 
-  for (let i = 0; i < relativePath.length - 1; i += 1) {
-    const child = current.children[relativePath[i]];
+const trimPunct = (text: string, s: number, e: number) => {
+  const slice = text.slice(s, e);
+  const start = s + (slice.match(/^["'([{“‘]+/)?.[0].length ?? 0);
+  const end = e - (slice.match(/[.,!?;:)\]}”’]+$/)?.[0].length ?? 0);
 
-    if (!child || !ElementApi.isElement(child)) break;
-    if (editor.read.schema.isVoid(child)) return true;
+  return start < end ? ([start, end] as const) : ([s, e] as const);
+};
 
-    current = child;
+const unionBoxes = (boxes: readonly InkBox[]): InkBox => {
+  const left = Math.min(...boxes.map((b) => b.left));
+  const top = Math.min(...boxes.map((b) => b.top));
+
+  return {
+    height: Math.max(...boxes.map((b) => b.top + b.height)) - top,
+    left,
+    top,
+    width: Math.max(...boxes.map((b) => b.left + b.width)) - left,
+  };
+};
+
+const ccw = (a: Vec2, b: Vec2, c: Vec2) =>
+  (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+
+const hasSelfIntersection = (points: readonly Vec2[]) => {
+  const stride = Math.max(1, Math.floor(points.length / 48));
+  const pts = points.filter((_, i) => i % stride === 0);
+
+  const lastPt = points.at(-1);
+
+  if (lastPt && pts.at(-1) !== lastPt) pts.push(lastPt);
+  for (let i = 0; i < pts.length - 3; i += 1) {
+    for (let j = i + 2; j < pts.length - 1; j += 1) {
+      if (
+        ccw(pts[i], pts[i + 1], pts[j]) * ccw(pts[i], pts[i + 1], pts[j + 1]) <
+          0 &&
+        ccw(pts[j], pts[j + 1], pts[i]) * ccw(pts[j], pts[j + 1], pts[i + 1]) <
+          0
+      ) {
+        return true;
+      }
+    }
   }
 
   return false;
 };
 
-/**
- * Resolve a block-local character offset into a Slate leaf `Point`, skipping
- * inline void descendants so offsets stay aligned with `InkCopy.text`.
- */
-export const resolveInkOffsetToPoint = (
-  editor: Editor,
-  node: ElementNode,
-  blockPath: Path,
-  charOffset: number,
-  affinity: 'end' | 'start' = 'start'
-): Point | null => {
-  const texts = [...NodeApi.texts(node)].filter(
-    ([, relativePath]) => !isInsideVoidDescendant(editor, node, relativePath)
-  );
-  let remaining = charOffset;
+const inPoly = ([px, py]: Vec2, poly: readonly Vec2[]) => {
+  let inside = false;
 
-  for (let i = 0; i < texts.length; i += 1) {
-    const [textNode, relativePath] = texts[i];
-    const isLast = i === texts.length - 1;
-    const matches =
-      affinity === 'end'
-        ? remaining <= textNode.text.length
-        : remaining < textNode.text.length ||
-          (isLast && remaining <= textNode.text.length);
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const [[xi, yi], [xj, yj]] = [poly[i], poly[j]];
 
-    if (matches) {
-      return {
-        offset: Math.max(0, Math.min(remaining, textNode.text.length)),
-        path: [...blockPath, ...relativePath],
-      };
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      inside = !inside;
     }
-
-    remaining -= textNode.text.length;
   }
 
-  return null;
+  return inside;
 };
 
-/**
- * Remove a transient gesture stroke cleanly from both the document and the undo
- * stack so a single Cmd+Z undoes the resulting suggestion without reviving ink.
- */
+const crossesBox = (points: readonly Vec2[], box: InkBox, pad: number) =>
+  points.some(([ax, ay], i) => {
+    const [bx, by] = points[i + 1] ?? points[i];
+    let [lo, hi] = [0, 1];
+
+    for (const [p, q] of [
+      [ax - bx, ax - (box.left - pad)],
+      [bx - ax, box.left + box.width + pad - ax],
+      [ay - by, ay - (box.top - pad)],
+      [by - ay, box.top + box.height + pad - ay],
+    ]) {
+      if (p === 0) {
+        if (q < 0) return false;
+      } else {
+        const k = q / p;
+
+        if (p < 0) lo = Math.max(lo, k);
+        else hi = Math.min(hi, k);
+        if (lo > hi) return false;
+      }
+    }
+
+    return true;
+  });
+
+const analyzeStroke = (
+  samples: readonly InkSample[],
+  ox: number,
+  oy: number,
+  avgLh: number
+) => {
+  const points: Vec2[] = [];
+
+  for (const [x, y] of samples) {
+    const pt: Vec2 = [x - ox, y - oy];
+    const prev = points.at(-1);
+
+    if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 0.5) {
+      points.push(pt);
+    }
+  }
+  if (points.length < 3) return null;
+
+  const minTurn = Math.max(6, 0.25 * avgLh);
+  let [minX, minY, maxX, maxY, pathLen, dir, extX, xRev] = [
+    points[0][0],
+    points[0][1],
+    points[0][0],
+    points[0][1],
+    0,
+    0,
+    points[0][0],
+    0,
+  ];
+
+  for (let i = 1; i < points.length; i += 1) {
+    const [x, y] = points[i];
+
+    pathLen += Math.hypot(x - points[i - 1][0], y - points[i - 1][1]);
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+    if (dir === 0) {
+      if (Math.abs(x - extX) >= minTurn) [dir, extX] = [x > extX ? 1 : -1, x];
+    } else if (dir > 0 ? x > extX : x < extX) {
+      extX = x;
+    } else if (Math.abs(x - extX) >= minTurn) {
+      [xRev, dir, extX] = [xRev + 1, -dir, x];
+    }
+  }
+  if (pathLen < 16) return null;
+
+  const [w, h] = [maxX - minX, maxY - minY];
+  const [cx, cy] = [minX + w / 2, minY + h / 2];
+  let [winding, prev] = [0, null as number | null];
+
+  for (const [x, y] of points) {
+    if (Math.hypot(x - cx, y - cy) < 2) continue;
+    const angle = Math.atan2(y - cy, x - cx);
+
+    if (prev !== null) {
+      const d = angle - prev;
+
+      winding +=
+        d > Math.PI ? d - Math.PI * 2 : d < -Math.PI ? d + Math.PI * 2 : d;
+    }
+    prev = angle;
+  }
+
+  const last = points.at(-1);
+
+  if (!last) return null;
+
+  return {
+    cx,
+    diag: Math.hypot(w, h),
+    endGap: Math.hypot(last[0] - points[0][0], last[1] - points[0][1]),
+    first: points[0],
+    h,
+    last,
+    maxX,
+    maxY,
+    minX,
+    minY,
+    pathLen,
+    points,
+    w,
+    winding: Math.abs(winding),
+    xRev,
+  };
+};
+
+export const extractInkWords = (text: string, lines: readonly InkLine[]) =>
+  [...text.matchAll(/\S+/gu)].flatMap((m) => {
+    if (m.index === undefined) return [];
+    const idx = lines.findIndex((line) => m.index < line.end);
+
+    return [
+      {
+        end: m.index + m[0].length,
+        lineIndex: idx === -1 ? Math.max(0, lines.length - 1) : idx,
+        start: m.index,
+        text: m[0],
+      },
+    ];
+  });
+
+export const pickDominantInkBlock = (
+  mark: InkMark,
+  readCopy: (copyId: string) => InkCopy | undefined
+) => {
+  if (mark.blocks.length === 0 || mark.blocks.length > 2) return null;
+  if (mark.blocks.length === 1) {
+    const copy = readCopy(mark.blocks[0].copy);
+
+    return copy ? { block: mark.blocks[0], copy } : null;
+  }
+  const scored = mark.blocks
+    .flatMap((block) => {
+      const copy = readCopy(block.copy);
+
+      return copy
+        ? [
+            {
+              block,
+              copy,
+              hits: mark.samples.filter(
+                ([x, y]) =>
+                  x >= block.left - 4 &&
+                  x <= block.left + copy.width + 4 &&
+                  y >= block.top &&
+                  y <= block.top + copy.height
+              ).length,
+            },
+          ]
+        : [];
+    })
+    .sort((a, b) => b.hits - a.hits);
+  const total = scored.reduce((s, item) => s + item.hits, 0);
+
+  return scored[0] && total > 0 && scored[0].hits / total >= 0.6
+    ? { block: scored[0].block, copy: scored[0].copy }
+    : null;
+};
+
+export const classifyInkGesture = ({
+  blockId,
+  blockLeft,
+  blockTop,
+  copy,
+  mark,
+  words,
+}: ClassifyInkGestureInput): InkGestureMatch | null => {
+  if (
+    mark.brush.opacity < 1 ||
+    mark.margin !== undefined ||
+    mark.blocks.length === 0 ||
+    mark.blocks.length > 2 ||
+    words.length === 0 ||
+    copy.lines.length === 0
+  ) {
+    return null;
+  }
+
+  const avgLh =
+    copy.lines.reduce((sum, l) => sum + l.height, 0) / copy.lines.length || 24;
+  const s = analyzeStroke(mark.samples, blockLeft, blockTop, avgLh);
+
+  if (!s) return null;
+  const { first, last } = s;
+
+  if (
+    s.h >= Math.max(18, 0.85 * avgLh) &&
+    s.h <= 2.8 * avgLh &&
+    s.w <= Math.max(22, 0.55 * s.h) &&
+    Math.abs(last[1] - first[1]) >= 0.72 * s.pathLen &&
+    s.endGap >= 0.65 * s.h &&
+    s.xRev <= 1
+  ) {
+    const [hit] = copy.lines
+      .map((line, i) => ({
+        i,
+        line,
+        ov:
+          Math.min(s.maxY, line.top + line.height) - Math.max(s.minY, line.top),
+      }))
+      .sort((a, b) => b.ov - a.ov);
+    const lw = hit ? words.filter((w) => w.lineIndex === hit.i) : [];
+
+    if (hit && hit.ov >= 0.45 * hit.line.height && lw.length > 0) {
+      const band = s.points.filter(
+        ([, y]) =>
+          y >= hit.line.top - 4 && y <= hit.line.top + hit.line.height + 4
+      );
+      const sx = band.length
+        ? band.reduce((sum, [x]) => sum + x, 0) / band.length
+        : s.cx;
+
+      if (
+        sx >= hit.line.left - 16 &&
+        sx <= hit.line.left + hit.line.width + 16
+      ) {
+        const cands = lw.slice(0, -1).map((w, i) => ({
+          d: Math.abs(sx - (w.left + w.width + lw[i + 1].left) / 2),
+          offset: lw[i + 1].start,
+          trimStart: w.end,
+        }));
+        const firstIdx = words.indexOf(lw[0]);
+
+        if (firstIdx > 0) {
+          cands.push({
+            d: Math.abs(sx - lw[0].left),
+            offset: lw[0].start,
+            trimStart: words[firstIdx - 1].end,
+          });
+        }
+        const [best] = cands.sort((a, b) => a.d - b.d);
+
+        if (best && best.offset > 0 && best.offset < copy.text.length) {
+          return {
+            blockId,
+            kind: 'split',
+            markId: mark.id,
+            offset: best.offset,
+            trimEnd: best.offset,
+            trimStart: best.trimStart,
+          };
+        }
+      }
+    }
+  }
+
+  if (
+    s.w >= Math.max(20, 0.75 * avgLh) &&
+    s.h >= Math.max(15, 0.65 * avgLh) &&
+    s.xRev <= 3 &&
+    s.winding >= 3.5 &&
+    ((s.diag > 0 && s.endGap <= 0.62 * s.diag) || hasSelfIntersection(s.points))
+  ) {
+    const enclosed = words
+      .filter((w) => {
+        const ox = Math.max(
+          0,
+          Math.min(w.left + w.width, s.maxX) - Math.max(w.left, s.minX)
+        );
+        const oy = Math.max(
+          0,
+          Math.min(w.top + w.height, s.maxY) - Math.max(w.top, s.minY)
+        );
+
+        return (
+          inPoly([w.left + w.width / 2, w.top + w.height / 2], s.points) ||
+          (ox * oy) / Math.max(1, w.width * w.height) >= 0.55
+        );
+      })
+      .sort((a, b) => a.start - b.start);
+
+    const lastWord = enclosed.at(-1);
+
+    if (lastWord) {
+      const [start, end] = trimPunct(
+        copy.text,
+        enclosed[0].start,
+        lastWord.end
+      );
+
+      return {
+        blockId,
+        end,
+        kind: 'circle',
+        markId: mark.id,
+        rect: unionBoxes(enclosed),
+        start,
+        text: copy.text.slice(start, end),
+      };
+    }
+  }
+
+  const direct = words.filter((w) =>
+    crossesBox(s.points, w, Math.max(2, mark.brush.size / 2))
+  );
+
+  if (direct.length === 0) return null;
+
+  const ranges = new Map<number, [number, number]>();
+
+  for (const w of direct) {
+    const p = ranges.get(w.lineIndex);
+
+    ranges.set(
+      w.lineIndex,
+      p
+        ? [Math.min(p[0], w.left), Math.max(p[1], w.left + w.width)]
+        : [w.left, w.left + w.width]
+    );
+  }
+  const covered = words
+    .filter((w) => {
+      if (direct.includes(w)) return true;
+      const r = ranges.get(w.lineIndex);
+      const mid = w.left + w.width / 2;
+
+      return r !== undefined && mid >= r[0] && mid <= r[1];
+    })
+    .sort((a, b) => a.start - b.start);
+
+  const box = unionBoxes(covered);
+  const inBand = s.points.filter(
+    ([, y]) =>
+      y >= box.top - 0.25 * avgLh && y <= box.top + box.height + 0.15 * avgLh
+  ).length;
+  const isZigzag =
+    (s.xRev >= 2 || s.pathLen / Math.max(1, s.w) >= 1.85) &&
+    inBand / s.points.length >= 0.35;
+  const lines = new Set(covered.map((w) => w.lineIndex));
+  const strikeLine =
+    !isZigzag && lines.size === 1 ? copy.lines[[...lines][0]] : undefined;
+  const meanY = s.points.reduce((sum, [, y]) => sum + y, 0) / s.points.length;
+  // Require meanY through the text body (<= 0.72 of line height) so an
+  // underline drawn below the baseline stays normal ink.
+  const isStrike =
+    strikeLine !== undefined &&
+    s.w >= Math.max(22, 1.8 * s.h) &&
+    s.h <= 1.05 * strikeLine.height &&
+    Math.abs(last[0] - first[0]) >= 0.72 * s.pathLen &&
+    meanY >= strikeLine.top + 0.12 * strikeLine.height &&
+    meanY <= strikeLine.top + 0.72 * strikeLine.height;
+
+  const lastCovered = covered.at(-1);
+
+  if (!lastCovered || (!isZigzag && !isStrike)) return null;
+
+  let [start, end] = trimPunct(copy.text, covered[0].start, lastCovered.end);
+
+  if (copy.text[end] === ' ' && (start === 0 || copy.text[start - 1] === ' ')) {
+    end += 1;
+  } else if (
+    start > 0 &&
+    copy.text[start - 1] === ' ' &&
+    (end === copy.text.length || /^[.,!?;:)\]]/.test(copy.text[end] ?? ''))
+  ) {
+    start -= 1;
+  }
+
+  return {
+    blockId,
+    end,
+    kind: 'scratch-out',
+    markId: mark.id,
+    start,
+    text: copy.text.slice(start, end),
+  };
+};
+
+const matchCase = (src: string, dst: string) => {
+  const h = src.charAt(0);
+
+  return h && dst && h === h.toUpperCase() && h !== h.toLowerCase()
+    ? dst.charAt(0).toUpperCase() + dst.slice(1)
+    : dst;
+};
+
+export const suggestInlineEdits = (
+  selectedText: string
+): readonly InkInlineSuggestion[] => {
+  const t = selectedText.trim();
+
+  if (!t) return [];
+  if (/awkward lines/i.test(t)) {
+    return [
+      {
+        description: 'Crisper editorial wording',
+        label: 'Tighten',
+        replacement: matchCase(t, 'rough spots'),
+      },
+      {
+        description: 'Product-focused phrasing',
+        label: 'Sharper',
+        replacement: matchCase(t, 'clunky copy'),
+      },
+    ];
+  }
+  const tight = t
+    .replace(FILLER_RE, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  return tight && tight.toLowerCase() !== t.toLowerCase()
+    ? [
+        {
+          description: 'Drop filler modifiers',
+          label: 'Tighten',
+          replacement: matchCase(t, tight),
+        },
+      ]
+    : [
+        {
+          description: 'Uppercase emphasis',
+          label: 'UPPERCASE',
+          replacement: t.toUpperCase(),
+        },
+      ];
+};
+
+export const offsetPoint = (
+  node: unknown,
+  blockPath: Path,
+  offset: number
+): Point | null => {
+  const pt = pointAtOffset(node, blockPath, offset);
+
+  return pt ? { offset: pt.offset, path: [...pt.path] } : null;
+};
+
+// Pop the transient ink stroke from undo history without leaving a redo entry
+// so one Cmd+Z undoes the resulting suggestion without reviving the stroke.
 export const consumeGestureMark = (editor: Editor, markId: string): void => {
   const ink = editor.plugin(BaseInkPlugin);
 
   if (!ink.read.mark(markId)) return;
-
   const history = editor.plugin(HistoryPlugin);
 
   if (history.installed && editor.read.history().undos.length > 0) {
-    const prevRedoCount = editor.read.history().redos.length;
+    const prevRedos = editor.read.history().redos.length;
 
     history.api.undo();
+    if (editor.read.history().redos.length > prevRedos) {
+      const snap = History.toJSON(editor);
 
-    const after = editor.read.history();
-
-    if (after.redos.length > prevRedoCount) {
-      const snapshot = History.toJSON(editor);
-      const trimmed = History.fromJSON(editor, {
-        ...snapshot,
-        redos: snapshot.redos.slice(0, prevRedoCount),
-      });
-
-      History.restore(editor, trimmed);
+      History.restore(
+        editor,
+        History.fromJSON(editor, {
+          ...snap,
+          redos: snap.redos.slice(0, prevRedos),
+        })
+      );
     }
   }
-
   if (ink.read.mark(markId)) {
     editor.update((tx) => {
       tx.history.skip();
@@ -126,85 +597,65 @@ export const consumeGestureMark = (editor: Editor, markId: string): void => {
   }
 };
 
-/**
- * Apply a `scratch-out` gesture as a tracked `AuthoredPlugin` deletion after
- * removing the transient stroke so one Cmd+Z restores the original draft.
- */
+const proposeSpan = (
+  editor: Editor,
+  target: SpanTarget,
+  reason: string,
+  apply: (tx: Transaction, anchor: Point, focus: Point) => boolean | void,
+  markId?: string
+): boolean => {
+  if (markId) consumeGestureMark(editor, markId);
+  let applied = false;
+
+  editor.update((tx) => {
+    const entry = tx.nodes.byId(target.blockId);
+
+    if (!entry || !ElementApi.isElement(entry.node)) return;
+    const anchor = offsetPoint(entry.node, entry.path, target.start);
+    const focus = offsetPoint(entry.node, entry.path, target.end);
+
+    if (!anchor || !focus) return;
+    tx.plugin(AuthoredPlugin).propose({ data: { reason } });
+    applied = apply(tx, anchor, focus) !== false;
+  });
+
+  return applied;
+};
+
 export const applyScratchOutGesture = (
   editor: Editor,
   match: Extract<InkGestureMatch, { kind: 'scratch-out' }>
-): boolean => {
-  consumeGestureMark(editor, match.markId);
+) =>
+  proposeSpan(
+    editor,
+    match,
+    'Scratched out with ink gesture',
+    (tx, anchor, focus) => tx.text.delete({ at: { anchor, focus } }),
+    match.markId
+  );
 
-  let applied = false;
-
-  editor.update((tx) => {
-    const entry = tx.nodes.byId(match.blockId);
-
-    if (!entry || !ElementApi.isElement(entry.node)) return;
-
-    const start = resolveInkOffsetToPoint(
-      editor,
-      entry.node,
-      entry.path,
-      match.start,
-      'start'
-    );
-    const end = resolveInkOffsetToPoint(
-      editor,
-      entry.node,
-      entry.path,
-      match.end,
-      'end'
-    );
-
-    if (!start || !end) return;
-
-    tx.plugin(AuthoredPlugin).propose({
-      data: { reason: 'Scratched out with ink gesture' },
-    });
-    tx.text.delete({ at: { anchor: start, focus: end } });
-    applied = true;
-  });
-
-  return applied;
-};
-
-/**
- * Apply a vertical-line `split` gesture as a tracked `AuthoredPlugin`
- * paragraph split after removing the transient stroke.
- */
 export const applySplitGesture = (
   editor: Editor,
   match: Extract<InkGestureMatch, { kind: 'split' }>
-): boolean => {
+) => {
   consumeGestureMark(editor, match.markId);
-
   let applied = false;
 
   editor.update((tx) => {
     const entry = tx.nodes.byId(match.blockId);
+    const at =
+      entry && ElementApi.isElement(entry.node)
+        ? offsetPoint(entry.node, entry.path, match.offset)
+        : null;
 
-    if (!entry || !ElementApi.isElement(entry.node)) return;
-
+    if (!entry || !at) return;
     tx.plugin(AuthoredPlugin).propose({
       data: { reason: 'Sliced with ink gesture' },
     });
-
-    const splitPoint = resolveInkOffsetToPoint(
-      editor,
-      entry.node,
-      entry.path,
-      match.offset,
-      'start'
-    );
-
-    if (!splitPoint) return;
-
     tx.nodes.split({
       always: true,
-      at: splitPoint,
-      match: (_node: unknown, path: Path) => PathApi.equals(path, entry.path),
+      at,
+      match: (_n: unknown, path: Path) => PathApi.equals(path, entry.path),
     });
     applied = true;
   });
@@ -212,142 +663,42 @@ export const applySplitGesture = (
   return applied;
 };
 
-/** Propose a tracked text replacement for a circled span. */
 export const applyCircleReplace = (
   editor: Editor,
-  target: Readonly<{ blockId: string; end: number; start: number }>,
+  target: SpanTarget,
   replacement: string,
   reason: string
-): boolean => {
-  let applied = false;
+) =>
+  proposeSpan(editor, target, reason, (tx, anchor, focus) => {
+    tx.text.delete({ at: { anchor, focus } });
+    const after = tx.nodes.byId(target.blockId);
+    const at =
+      after && ElementApi.isElement(after.node)
+        ? offsetPoint(after.node, after.path, target.start)
+        : null;
 
-  editor.update((tx) => {
-    const entry = tx.nodes.byId(target.blockId);
+    if (!at) return false;
+    tx.text.insert(replacement, { at });
 
-    if (!entry || !ElementApi.isElement(entry.node)) return;
-
-    const start = resolveInkOffsetToPoint(
-      editor,
-      entry.node,
-      entry.path,
-      target.start,
-      'start'
-    );
-    const end = resolveInkOffsetToPoint(
-      editor,
-      entry.node,
-      entry.path,
-      target.end,
-      'end'
-    );
-
-    if (!start || !end) return;
-
-    tx.plugin(AuthoredPlugin).propose({ data: { reason } });
-    tx.text.delete({ at: { anchor: start, focus: end } });
-
-    const afterDelete = tx.nodes.byId(target.blockId);
-
-    if (!afterDelete || !ElementApi.isElement(afterDelete.node)) return;
-
-    const insertAt = resolveInkOffsetToPoint(
-      editor,
-      afterDelete.node,
-      afterDelete.path,
-      target.start,
-      'start'
-    );
-
-    if (!insertAt) return;
-
-    tx.text.insert(replacement, { at: insertAt });
-    applied = true;
+    return true;
   });
 
-  return applied;
-};
+export const applyCircleBold = (editor: Editor, target: SpanTarget) =>
+  proposeSpan(
+    editor,
+    target,
+    'Bolded circled span with ink gesture',
+    (tx, anchor, focus) =>
+      tx.nodes.set(
+        { bold: true },
+        { at: { anchor, focus }, match: TextApi.isText, split: true }
+      )
+  );
 
-/** Propose tracked bold formatting for a circled span. */
-export const applyCircleBold = (
-  editor: Editor,
-  target: Readonly<{ blockId: string; end: number; start: number }>
-): boolean => {
-  let applied = false;
-
-  editor.update((tx) => {
-    const entry = tx.nodes.byId(target.blockId);
-
-    if (!entry || !ElementApi.isElement(entry.node)) return;
-
-    const start = resolveInkOffsetToPoint(
-      editor,
-      entry.node,
-      entry.path,
-      target.start,
-      'start'
-    );
-    const end = resolveInkOffsetToPoint(
-      editor,
-      entry.node,
-      entry.path,
-      target.end,
-      'end'
-    );
-
-    if (!start || !end) return;
-
-    tx.plugin(AuthoredPlugin).propose({
-      data: { reason: 'Bolded circled span with ink gesture' },
-    });
-    tx.nodes.set(
-      { bold: true },
-      {
-        at: { anchor: start, focus: end },
-        match: TextApi.isText,
-        split: true,
-      }
-    );
-    applied = true;
-  });
-
-  return applied;
-};
-
-/** Propose a tracked deletion for a circled span. */
-export const applyCircleDelete = (
-  editor: Editor,
-  target: Readonly<{ blockId: string; end: number; start: number }>
-): boolean => {
-  let applied = false;
-
-  editor.update((tx) => {
-    const entry = tx.nodes.byId(target.blockId);
-
-    if (!entry || !ElementApi.isElement(entry.node)) return;
-
-    const start = resolveInkOffsetToPoint(
-      editor,
-      entry.node,
-      entry.path,
-      target.start,
-      'start'
-    );
-    const end = resolveInkOffsetToPoint(
-      editor,
-      entry.node,
-      entry.path,
-      target.end,
-      'end'
-    );
-
-    if (!start || !end) return;
-
-    tx.plugin(AuthoredPlugin).propose({
-      data: { reason: 'Deleted circled span with ink gesture' },
-    });
-    tx.text.delete({ at: { anchor: start, focus: end } });
-    applied = true;
-  });
-
-  return applied;
-};
+export const applyCircleDelete = (editor: Editor, target: SpanTarget) =>
+  proposeSpan(
+    editor,
+    target,
+    'Deleted circled span with ink gesture',
+    (tx, anchor, focus) => tx.text.delete({ at: { anchor, focus } })
+  );

@@ -1,12 +1,37 @@
 'use client';
 
-import { BadgeHelpIcon, SignatureIcon } from 'lucide-react';
-import type { Value } from 'platejs';
+import {
+  BadgeHelpIcon,
+  BoldIcon,
+  CheckIcon,
+  PencilLineIcon,
+  SignatureIcon,
+  Trash2Icon,
+  XIcon,
+} from 'lucide-react';
+import { ElementApi, type ElementNode, type Path, type Value } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
+import { useActiveAuthored } from 'platejs/authored/react';
+import {
+  type InkBox,
+  type InkLine,
+  type InkMark,
+  strokeToSvgPath,
+} from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
-import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
+import {
+  EditorRoot,
+  measureRangeAnchors,
+  type Editor as PlateEditor,
+  type RangeAnchorTarget,
+  useCreateEditor,
+  useEditor,
+  useEditorScrollElement,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Popover,
   PopoverContent,
@@ -22,6 +47,11 @@ import {
 } from '@/registry/components/editor/editor';
 import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
 import {
+  FloatingPopover,
+  FloatingPopoverAnchor,
+  FloatingPopoverContent,
+} from '@/registry/components/editor/floating-popover';
+import {
   RedoToolbarButton,
   UndoToolbarButton,
 } from '@/registry/components/editor/history-toolbar-button';
@@ -35,18 +65,52 @@ import {
 } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
-import { type InkGestureEvent, InkGesturesController } from './ink-gestures';
+import {
+  applyCircleBold,
+  applyCircleDelete,
+  applyCircleReplace,
+  applyScratchOutGesture,
+  applySplitGesture,
+  classifyInkGesture,
+  consumeGestureMark,
+  extractInkWords,
+  type InkGestureKind,
+  type InkGestureMatch,
+  offsetPoint,
+  pickDominantInkBlock,
+  suggestInlineEdits,
+} from './ink-gestures-engine';
 
-const GESTURE_DOT_COLOR = {
+type CircleMatch = Extract<InkGestureMatch, { kind: 'circle' }>;
+type CircleState = Readonly<{
+  match: CircleMatch;
+  rect: InkBox;
+  strokePath: string;
+  strokeWidth: number;
+}>;
+type Ghost = Readonly<{ color: string; d: string; id: number; w: number }>;
+
+const COLORS: Record<InkGestureKind, string> = {
   circle: '#7c3aed',
-  'scratch-out': 'var(--editor-suggestion-1)',
-  split: 'var(--editor-suggestion-1)',
-} as const;
-
-const EDITORIAL_PEN = {
+  'scratch-out': '#d55e00',
+  split: '#0072b2',
+};
+const PEN = {
   brush: { color: '#d55e00', opacity: 1, size: 2.5 },
   type: 'draw',
 } as const;
+const PTR = {
+  bubbles: true,
+  buttons: 1,
+  isPrimary: true,
+  pointerId: 41,
+  pointerType: 'pen',
+  pressure: 0.6,
+} as const;
+const EDITOR_CLS =
+  'mx-auto max-w-2xl px-6 pt-14 pb-36 text-[17px] leading-[1.85] sm:px-12 [&_.editor-paragraph]:mb-3 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-[color-mix(in_oklab,var(--editor-suggestion-1)_12%,var(--background))]! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:px-0.5 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-[var(--editor-suggestion-1)]! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-[var(--editor-suggestion-1)]! [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-6 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground';
+const REVIEW_CLS =
+  '[container-type:normal] absolute bottom-20 left-1/2 z-40 w-fit max-w-[calc(100%-2rem)] -translate-x-1/2 gap-x-1.5 rounded-xl border bg-background/95 px-2.5 shadow-lg backdrop-blur-md [&_[data-slot=button]]:px-1.5 [&_[data-slot=suggestion-review-counter]]:min-w-9 [&>*]:order-none [&>*]:ml-0 [&>[data-slot=suggestion-review-meta]]:min-w-0 [&>[data-slot=suggestion-review-meta]]:flex-none';
 
 const createInitialValue = (): Value => [
   {
@@ -68,16 +132,16 @@ const createInitialValue = (): Value => [
   })),
 ];
 
-// Strokes shaped to pass classifyInkGesture's scribble, slice and loop checks.
 const TOUR = [
   {
     action: 'Suggest a cut',
     anchor: 'completely unnecessary',
+    blockId: 'essay-p1',
     color: '#d55e00',
     glyph: 'M3 12L7 6L10 14L14 6L17 12',
     label: 'Try scratch-out',
     name: 'Scratch out',
-    stroke: (r: DOMRect, t: number): [number, number] => [
+    stroke: (r: InkBox, t: number): [number, number] => [
       r.left + 3 + (r.width - 6) * (1 - Math.abs(((t * 4) % 2) - 1)),
       r.top + r.height / 2 - 4 + t * 8,
     ],
@@ -85,11 +149,12 @@ const TOUR = [
   {
     action: 'Split paragraph',
     anchor: 'Activation',
+    blockId: 'essay-p2',
     color: '#0072b2',
     glyph: 'M12.5 3.5L7.5 16.5',
     label: 'Try split',
     name: 'Slice down',
-    stroke: (r: DOMRect, t: number): [number, number] => [
+    stroke: (r: InkBox, t: number): [number, number] => [
       r.left + 6 - 16 * t + Math.sin(t * Math.PI) * 1.5,
       r.top - 16 + (r.height + 34) * t,
     ],
@@ -97,113 +162,112 @@ const TOUR = [
   {
     action: 'Rewrite or bold',
     anchor: 'awkward lines',
+    blockId: 'essay-p3',
     color: '#7c3aed',
     glyph:
       'M16.5 9.5C16.5 13 13.6 15.2 10 15.2C6.2 15.2 3.5 12.9 3.5 10C3.5 6.9 6.3 4.8 10.2 4.8C13.9 4.8 16.5 6.8 16.5 9.5Z',
     label: 'Try circle',
     name: 'Circle phrase',
-    stroke: (r: DOMRect, t: number): [number, number] => [
-      (r.left + r.right) / 2 + (r.width / 2 + 7) * Math.cos(t * 7.5 - 1.9),
-      (r.top + r.bottom) / 2 + (r.height / 2 + 6) * Math.sin(t * 7.5 - 1.9),
+    stroke: (r: InkBox, t: number): [number, number] => [
+      r.left + r.width / 2 + (r.width / 2 + 7) * Math.cos(t * 7.5 - 1.9),
+      r.top + r.height / 2 + (r.height / 2 + 6) * Math.sin(t * 7.5 - 1.9),
     ],
   },
 ] as const;
 
 const nextFrame = () => new Promise(requestAnimationFrame);
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const clip = (s: string, max = 28) =>
+  s.trim().length > max ? `${s.trim().slice(0, max - 1)}…` : s.trim();
 
-const phraseRects = (
-  root: Element,
-  phrase: string,
-  scrollIntoView = false
-): DOMRect[] => {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+const measureWords = (
+  editor: PlateEditor,
+  node: ElementNode,
+  path: Path,
+  blockEl: HTMLElement,
+  text: string,
+  lines: readonly InkLine[]
+) => {
+  const tokens = extractInkWords(text, lines);
+  const targets = new Map<string, RangeAnchorTarget>(
+    tokens.flatMap((t, i) => {
+      const [anchor, focus] = [
+        offsetPoint(node, path, t.start),
+        offsetPoint(node, path, t.end),
+      ];
 
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const at = node.textContent?.indexOf(phrase) ?? -1;
+      return anchor && focus
+        ? [[String(i), { kind: 'range', range: { anchor, focus } }]]
+        : [];
+    })
+  );
+  const rects = measureRangeAnchors(editor, targets, { container: blockEl });
 
-    if (at === -1) continue;
+  return tokens.flatMap((t, i) => {
+    const r = rects.get(String(i))?.relativeRect;
 
-    const range = document.createRange();
-
-    range.setStart(node, at);
-    range.setEnd(node, at + phrase.length);
-    if (scrollIntoView) {
-      node.parentElement?.scrollIntoView({ block: 'nearest' });
-    }
-
-    return [...range.getClientRects()].filter(
-      (rect) => rect.width > 0 && rect.height > 0
-    );
-  }
-
-  return [];
-};
-
-const phraseRect = (root: Element, phrase: string) =>
-  phraseRects(root, phrase, true)[0] ?? null;
-
-const buildCueScribblePaths = (
-  canvas: HTMLElement,
-  rects: readonly DOMRect[]
-): string[] => {
-  const canvasRect = canvas.getBoundingClientRect();
-
-  return rects.map((rect) => {
-    const parts: string[] = [];
-    const midY = rect.top + rect.height / 2 - canvasRect.top;
-    const left = rect.left + 3 - canvasRect.left;
-    const width = Math.max(16, rect.width - 6);
-    const steps = 64;
-    const cycles = Math.max(3, Math.round(width / 26));
-
-    for (let i = 0; i <= steps; i += 1) {
-      const t = i / steps;
-      const x = left + width * t + Math.sin(t * cycles * Math.PI * 2) * 3.5;
-      const y =
-        midY +
-        Math.cos(t * cycles * Math.PI * 2) * (rect.height * 0.34) +
-        (t - 0.5) * 2;
-
-      parts.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`);
-    }
-
-    return parts.join(' ');
+    return r && (r.width > 0 || r.height > 0)
+      ? [{ ...t, height: r.height, left: r.left, top: r.top, width: r.width }]
+      : [];
   });
 };
 
-const PEN_POINTER = {
-  bubbles: true,
-  buttons: 1,
-  isPrimary: true,
-  pointerId: 41,
-  pointerType: 'pen',
-  pressure: 0.6,
-} as const;
+const cuePathsFor = (boxes: readonly InkBox[]) =>
+  boxes.map((b) => {
+    const [midY, w] = [b.top + b.height / 2, Math.max(16, b.width - 6)];
+    const cycles = Math.max(3, Math.round(w / 26));
 
-// Skips targets the reader already edited by hand; returns the next step.
-const playTourStep = async (canvas: HTMLElement | null, from: number) => {
-  const editable = canvas?.querySelector('[contenteditable]');
+    return strokeToSvgPath(
+      Array.from({ length: 65 }, (_, i) => {
+        const t = i / 64;
+        const a = t * cycles * Math.PI * 2;
+
+        return {
+          x: r1(b.left + 3 + w * t + Math.sin(a) * 3.5),
+          y: r1(midY + Math.cos(a) * b.height * 0.34 + (t - 0.5) * 2),
+        };
+      })
+    );
+  });
+
+const playTourStep = async (
+  editor: PlateEditor,
+  canvas: HTMLElement | null,
+  from: number
+) => {
   const layer = canvas?.querySelector('[data-ink-layer]');
 
-  if (!editable || !layer) return from;
-
+  if (!layer) return from;
   for (let at = from; at < TOUR.length; at += 1) {
-    const rect = phraseRect(editable, TOUR[at].anchor);
+    const item = TOUR[at];
+    const entry = editor.read.nodes.byId(item.blockId);
+    const el = entry ? editor.api.dom.resolveDOMNode(entry.key) : null;
 
-    if (!rect) continue;
+    if (el instanceof HTMLElement) el.scrollIntoView({ block: 'nearest' });
+    const a = editor.plugin(InkPlugin).api.measureAnchor({
+      blockId: item.blockId,
+      kind: 'text',
+      occurrence: 0,
+      text: item.anchor,
+    });
+    const rect = a?.rangeGeometry?.rects[0] ?? a?.geometry.viewportRect;
 
+    if (!rect || rect.width <= 0 || rect.height <= 0) continue;
     for (let i = 0; i <= 48; i += 1) {
-      const [clientX, clientY] = TOUR[at].stroke(rect, i / 48);
-      const type = i === 0 ? 'pointerdown' : 'pointermove';
+      const [clientX, clientY] = item.stroke(rect, i / 48);
 
       if (i > 0) await nextFrame();
       layer.dispatchEvent(
-        new PointerEvent(type, { ...PEN_POINTER, clientX, clientY })
+        new PointerEvent(i === 0 ? 'pointerdown' : 'pointermove', {
+          ...PTR,
+          clientX,
+          clientY,
+        })
       );
     }
-    layer.dispatchEvent(new PointerEvent('pointerup', PEN_POINTER));
+    layer.dispatchEvent(new PointerEvent('pointerup', PTR));
     layer.dispatchEvent(
-      new PointerEvent('pointerleave', { ...PEN_POINTER, bubbles: false })
+      new PointerEvent('pointerleave', { ...PTR, bubbles: false })
     );
 
     return at + 1;
@@ -211,6 +275,27 @@ const playTourStep = async (canvas: HTMLElement | null, from: number) => {
 
   return TOUR.length;
 };
+
+const StrokeSvg = ({
+  children,
+  className = 'z-[55]',
+  slot,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  slot: string;
+}) => (
+  <svg
+    aria-hidden="true"
+    className={`pointer-events-none absolute inset-0 size-full overflow-visible ${className}`}
+    data-slot={slot}
+    fill="none"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    {children}
+  </svg>
+);
 
 export default function InkGesturesDemo() {
   const [resetKey, setResetKey] = React.useState(0);
@@ -243,57 +328,265 @@ function InkDraft({ onReset }: { onReset: () => void }) {
 
 function InkWorkspace({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
+  const scrollEl = useEditorScrollElement(editor);
+  const { setActiveId } = useActiveAuthored();
   const canvasRef = React.useRef<HTMLDivElement>(null);
-  const [gesturesEnabled, setGesturesEnabled] = React.useState(true);
-  const [lastGesture, setLastGesture] = React.useState<InkGestureEvent>();
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const seenIdsRef = React.useRef<Set<string>>(new Set());
+  const nextIdRef = React.useRef(1);
+
+  const [enabled, setEnabled] = React.useState(true);
+  const [last, setLast] = React.useState<{
+    id: number;
+    kind: InkGestureKind;
+    label: string;
+  }>();
   const [step, setStep] = React.useState(0);
   const [playing, setPlaying] = React.useState(false);
   const [cuePaths, setCuePaths] = React.useState<readonly string[]>([]);
-  const showCue = !playing && step === 0 && !lastGesture;
+  const [circle, setCircle] = React.useState<CircleState | null>(null);
+  const [targetEl, setTargetEl] = React.useState<HTMLDivElement | null>(null);
+  const [draft, setDraft] = React.useState('');
+  const [ghosts, setGhosts] = React.useState<readonly Ghost[]>([]);
+  const showCue = !playing && step === 0 && !last;
 
-  // Arm the pen on first paint so any pointer, finger included, draws at once.
+  const nextId = () => {
+    nextIdRef.current += 1;
+
+    return nextIdRef.current;
+  };
+  const emit = (kind: InkGestureKind, label: string) =>
+    setLast({ id: nextId(), kind, label });
+
+  const runAuthored = (
+    kind: InkGestureKind,
+    run: () => boolean,
+    proposeLabel: string,
+    directLabel: string
+  ) => {
+    const authored = editor.plugin(AuthoredPlugin);
+    const prev = new Set(
+      authored.installed ? authored.read.groups().map((g) => g.id) : []
+    );
+
+    if (!run()) return false;
+    const view = authored.installed ? authored.read.view() : null;
+
+    if (authored.installed) {
+      const groups = authored.read.groups();
+      const created = groups.find((g) => !prev.has(g.id)) ?? groups.at(-1);
+
+      if (created) setActiveId(created.id);
+    }
+    emit(
+      kind,
+      view && 'intent' in view && view.intent === 'propose'
+        ? proposeLabel
+        : directLabel
+    );
+
+    return true;
+  };
+
+  const applyGesture = React.useEffectEvent(
+    (
+      match: InkGestureMatch,
+      mark: InkMark,
+      blockEl: HTMLElement,
+      markBlock: InkMark['blocks'][number]
+    ) => {
+      const br = blockEl.getBoundingClientRect();
+      const cr = scrollEl?.getBoundingClientRect();
+      const [dx, dy] = cr
+        ? [
+            br.left - cr.left + (scrollEl?.scrollLeft ?? 0),
+            br.top - cr.top + (scrollEl?.scrollTop ?? 0),
+          ]
+        : [0, 0];
+      const d = cr
+        ? strokeToSvgPath(
+            mark.samples.map(([x, y]) => ({
+              x: r1(x + dx - markBlock.left),
+              y: r1(y + dy - markBlock.top),
+            }))
+          )
+        : '';
+      const w = Math.max(2.5, mark.brush.size);
+
+      if (match.kind !== 'circle') {
+        if (d) {
+          const id = nextId();
+
+          setGhosts((c) => [...c, { color: COLORS[match.kind], d, id, w }]);
+          window.setTimeout(
+            () => setGhosts((c) => c.filter((g) => g.id !== id)),
+            280
+          );
+        }
+        const ok =
+          match.kind === 'scratch-out'
+            ? runAuthored(
+                'scratch-out',
+                () => applyScratchOutGesture(editor, match),
+                `Suggested cut: \u201C${clip(match.text)}\u201D`,
+                `Deleted \u201C${clip(match.text)}\u201D`
+              )
+            : runAuthored(
+                'split',
+                () => applySplitGesture(editor, match),
+                'Suggested paragraph split',
+                'Split paragraph'
+              );
+
+        if (ok) setCircle(null);
+
+        return;
+      }
+
+      consumeGestureMark(editor, match.markId);
+      if (!cr) return;
+      setCircle({
+        match,
+        rect: {
+          height: match.rect.height,
+          left: match.rect.left + dx,
+          top: match.rect.top + dy,
+          width: match.rect.width,
+        },
+        strokePath: d,
+        strokeWidth: w,
+      });
+      setDraft(match.text);
+      emit('circle', `Circled \u201C${clip(match.text)}\u201D`);
+    }
+  );
+
+  const handleCommit = React.useEffectEvent(() => {
+    const ink = editor.plugin(InkPlugin);
+    const added = ink.read.marks().filter((m) => {
+      if (seenIdsRef.current.has(m.id)) return false;
+      seenIdsRef.current.add(m.id);
+
+      return true;
+    });
+
+    if (!enabled || added.length !== 1) return;
+    const [mark] = added;
+    const dominant = pickDominantInkBlock(mark, (id) => ink.read.copy(id));
+
+    if (!dominant) return;
+    const { block: markBlock, copy } = dominant;
+    const entry = editor.read.nodes.byId(copy.block);
+    const blockEl = entry ? editor.api.dom.resolveDOMNode(entry.key) : null;
+
+    if (
+      !entry ||
+      !ElementApi.isElement(entry.node) ||
+      !(blockEl instanceof HTMLElement)
+    ) {
+      return;
+    }
+    const match = classifyInkGesture({
+      blockId: copy.block,
+      blockLeft: markBlock.left,
+      blockTop: markBlock.top,
+      copy,
+      mark,
+      words: measureWords(
+        editor,
+        entry.node,
+        entry.path,
+        blockEl,
+        copy.text,
+        copy.lines
+      ),
+    });
+
+    if (match) {
+      queueMicrotask(() => applyGesture(match, mark, blockEl, markBlock));
+    }
+  });
+
   React.useEffect(() => {
-    editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
-    editor.plugin(InkPlugin).api.setFingerDraws(true);
+    const ink = editor.plugin(InkPlugin);
+
+    ink.api.setTool(PEN);
+    ink.api.setFingerDraws(true);
+    seenIdsRef.current = new Set(ink.read.marks().map((m) => m.id));
+
+    return editor.subscribeCommit(handleCommit);
   }, [editor]);
 
-  // Show a faint vermilion scribble cue over the first phrase until the reader acts.
   React.useEffect(() => {
-    if (!showCue) return undefined;
-
     const canvas = canvasRef.current;
 
-    if (!canvas) return undefined;
-
+    if (!showCue || !canvas) return undefined;
+    let [frame, tries] = [0, 0];
     const measure = () => {
-      const editable = canvas.querySelector('[contenteditable]');
+      const a = editor.plugin(InkPlugin).api.measureAnchor(
+        {
+          blockId: TOUR[0].blockId,
+          kind: 'text',
+          occurrence: 0,
+          text: TOUR[0].anchor,
+        },
+        { container: canvas }
+      );
 
-      if (!editable) return;
-
-      const rects = phraseRects(editable, TOUR[0].anchor);
-
-      setCuePaths(rects.length > 0 ? buildCueScribblePaths(canvas, rects) : []);
+      if (a?.segmentBoxes.length) {
+        setCuePaths(cuePathsFor(a.segmentBoxes));
+      } else if (tries < 20) {
+        tries += 1;
+        frame = requestAnimationFrame(measure);
+      }
     };
 
-    const frame = requestAnimationFrame(measure);
-    const observer = new ResizeObserver(measure);
+    frame = requestAnimationFrame(measure);
+    const obs = new ResizeObserver(measure);
 
-    observer.observe(canvas);
+    obs.observe(canvas);
 
     return () => {
       cancelAnimationFrame(frame);
-      observer.disconnect();
+      obs.disconnect();
     };
-  }, [showCue]);
+  }, [editor, showCue]);
 
-  const playNextGesture = async () => {
+  const stepIdx = step;
+  const reset = () => {
+    setCircle(null);
+    setLast(undefined);
+    setStep((cur) => (cur >= TOUR.length ? 2 : cur));
+  };
+  const runCircle = (run: () => boolean, propose: string, direct: string) => {
+    runAuthored('circle', run, propose, direct);
+    setCircle(null);
+  };
+  const commitReplace = (next: string, reason: string) => {
+    const t = next.trim();
+
+    if (circle && t && t !== circle.match.text) {
+      runAuthored(
+        'circle',
+        () => applyCircleReplace(editor, circle.match, t, reason),
+        `Suggested \u201C${clip(t)}\u201D`,
+        `Replaced with \u201C${clip(t)}\u201D`
+      );
+    }
+    setCircle(null);
+  };
+  const playNext = async () => {
     setPlaying(true);
-    setGesturesEnabled(true);
-    editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
+    setEnabled(true);
+    editor.plugin(InkPlugin).api.setTool(PEN);
     await nextFrame();
-    setStep(await playTourStep(canvasRef.current, step));
+    setStep(await playTourStep(editor, canvasRef.current, step));
     setPlaying(false);
   };
+  const suggestions = React.useMemo(
+    () => (circle ? suggestInlineEdits(circle.match.text) : []),
+    [circle]
+  );
 
   return (
     <>
@@ -302,8 +595,8 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
           <DrawToolbarButton />
           <ToolbarButton
             className="gap-1.5 px-2 text-xs font-medium"
-            onClick={() => setGesturesEnabled((current) => !current)}
-            pressed={gesturesEnabled}
+            onClick={() => setEnabled((c) => !c)}
+            pressed={enabled}
             tooltip="Turn strokes into edits"
           >
             <SignatureIcon className="size-3.5" />
@@ -314,7 +607,6 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
           <UndoToolbarButton aria-label="Undo" />
           <RedoToolbarButton aria-label="Redo" />
         </ToolbarGroup>
-
         <div className="ms-auto flex items-center gap-1">
           <ModeToolbarButton />
           <Popover>
@@ -360,44 +652,207 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
           <EditorContainer className="bg-background">
             <Editor
               aria-label="Launch post draft"
-              className="mx-auto max-w-2xl px-6 pt-14 pb-36 text-[17px] leading-[1.85] sm:px-12 [&_.editor-paragraph]:mb-3 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-[color-mix(in_oklab,var(--editor-suggestion-1)_12%,var(--background))]! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:px-0.5 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-[var(--editor-suggestion-1)]! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-[var(--editor-suggestion-1)]! [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-6 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground"
+              className={EDITOR_CLS}
               variant="none"
             />
-            <InkGesturesController
-              enabled={gesturesEnabled}
-              onCircleDismiss={() => {
-                setLastGesture(undefined);
-                setStep((current) => (current >= TOUR.length ? 2 : current));
-              }}
-              onGesture={setLastGesture}
-            />
+            {ghosts.length > 0 && (
+              <StrokeSvg slot="ink-gesture-ghost">
+                {ghosts.map((g) => (
+                  <path
+                    className="animate-out opacity-80 fade-out-0 fill-mode-forwards"
+                    d={g.d}
+                    key={g.id}
+                    stroke={g.color}
+                    strokeWidth={g.w}
+                    style={{
+                      animationDelay: '60ms',
+                      animationDuration: '220ms',
+                    }}
+                  />
+                ))}
+              </StrokeSvg>
+            )}
+            {circle && (
+              <>
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute z-[55] rounded-sm bg-violet-500/10"
+                  data-slot="ink-gesture-target"
+                  ref={setTargetEl}
+                  style={{
+                    height: circle.rect.height + 2,
+                    left: circle.rect.left - 2,
+                    top: circle.rect.top - 1,
+                    width: circle.rect.width + 4,
+                  }}
+                />
+                {circle.strokePath && (
+                  <StrokeSvg
+                    className="z-[56]"
+                    slot="ink-gesture-circle-stroke"
+                  >
+                    <path
+                      d={circle.strokePath}
+                      stroke={COLORS.circle}
+                      strokeOpacity={0.85}
+                      strokeWidth={circle.strokeWidth}
+                    />
+                  </StrokeSvg>
+                )}
+                {targetEl && (
+                  <FloatingPopover
+                    key={`${circle.match.blockId}:${circle.match.start}:${circle.match.end}`}
+                    open
+                    onOpenChange={(open) => !open && reset()}
+                  >
+                    <FloatingPopoverAnchor element={targetEl} />
+                    <FloatingPopoverContent
+                      boundary={scrollEl}
+                      className="pointer-events-auto z-[60] w-[min(304px,calc(100vw-1.5rem))] rounded-xl border bg-popover/98 p-2.5 text-popover-foreground shadow-lg ring-1 ring-black/5 backdrop-blur-md dark:ring-white/10"
+                      data-ink-ui=""
+                      data-slot="ink-gesture-popover"
+                      side="bottom"
+                      sideOffset={10}
+                      onInitialFocus={(e) => {
+                        e.preventDefault();
+                        inputRef.current?.focus({ preventScroll: true });
+                        inputRef.current?.select();
+                      }}
+                    >
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                          <PencilLineIcon className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
+                          <span className="truncate">
+                            Edit &ldquo;{clip(circle.match.text, 22)}&rdquo;
+                          </span>
+                        </div>
+                        <Button
+                          aria-label="Close inline edit"
+                          className="size-6 shrink-0"
+                          onClick={reset}
+                          size="icon-sm"
+                          variant="ghost"
+                        >
+                          <XIcon className="size-3.5" />
+                        </Button>
+                      </div>
+                      <form
+                        className="flex items-center gap-1.5"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          commitReplace(
+                            draft,
+                            'Edited circled span with ink gesture'
+                          );
+                        }}
+                      >
+                        <Input
+                          aria-label="Replacement text"
+                          className="h-8 text-xs"
+                          onChange={(e) => setDraft(e.target.value)}
+                          placeholder="Replace circled text..."
+                          ref={inputRef}
+                          value={draft}
+                        />
+                        <Button
+                          aria-label="Apply edit"
+                          className="h-8 shrink-0 px-2.5 text-xs"
+                          disabled={
+                            !draft.trim() || draft.trim() === circle.match.text
+                          }
+                          size="sm"
+                          type="submit"
+                        >
+                          <CheckIcon className="me-1 size-3.5" />
+                          Apply
+                        </Button>
+                      </form>
+                      {suggestions.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {suggestions.map((item) => (
+                            <button
+                              className="inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/50 px-2 py-1 text-left text-xs transition-colors hover:border-violet-500/50 hover:bg-violet-500/10"
+                              key={item.label}
+                              onClick={() =>
+                                commitReplace(
+                                  item.replacement,
+                                  `${item.label} circled span with ink gesture`
+                                )
+                              }
+                              title={item.description}
+                              type="button"
+                            >
+                              <span className="shrink-0 font-medium text-violet-700 dark:text-violet-300">
+                                {item.label}:
+                              </span>
+                              <span className="truncate text-foreground">
+                                {item.replacement}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-2 flex items-center justify-between border-t pt-1.5">
+                        <div className="flex items-center gap-1">
+                          <Button
+                            className="h-7 px-2 text-xs"
+                            onClick={() =>
+                              runCircle(
+                                () => applyCircleBold(editor, circle.match),
+                                `Suggested bold: \u201C${clip(circle.match.text)}\u201D`,
+                                `Bolded \u201C${clip(circle.match.text)}\u201D`
+                              )
+                            }
+                            size="sm"
+                            type="button"
+                            variant="ghost"
+                          >
+                            <BoldIcon className="me-1 size-3.5" />
+                            Bold
+                          </Button>
+                          <Button
+                            className="h-7 px-2 text-xs text-destructive hover:text-destructive"
+                            onClick={() =>
+                              runCircle(
+                                () => applyCircleDelete(editor, circle.match),
+                                `Suggested cut: \u201C${clip(circle.match.text)}\u201D`,
+                                `Deleted \u201C${clip(circle.match.text)}\u201D`
+                              )
+                            }
+                            size="sm"
+                            type="button"
+                            variant="ghost"
+                          >
+                            <Trash2Icon className="me-1 size-3.5" />
+                            Delete
+                          </Button>
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          Tracked edit
+                        </span>
+                      </div>
+                    </FloatingPopoverContent>
+                  </FloatingPopover>
+                )}
+              </>
+            )}
           </EditorContainer>
         </EditorFrame>
 
-        <SuggestionReviewBar
-          className="[container-type:normal] absolute bottom-20 left-1/2 z-40 w-fit max-w-[calc(100%-2rem)] -translate-x-1/2 gap-x-1.5 rounded-xl border bg-background/95 px-2.5 shadow-lg backdrop-blur-md [&_[data-slot=button]]:px-1.5 [&_[data-slot=suggestion-review-counter]]:min-w-9 [&>*]:order-none [&>*]:ml-0 [&>[data-slot=suggestion-review-meta]]:min-w-0 [&>[data-slot=suggestion-review-meta]]:flex-none"
-          showViewToggle={false}
-        />
+        <SuggestionReviewBar className={REVIEW_CLS} showViewToggle={false} />
 
         {showCue && cuePaths.length > 0 && (
-          <svg
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-20 size-full overflow-visible"
-            data-slot="ink-gesture-cue"
-          >
+          <StrokeSvg className="z-20" slot="ink-gesture-cue">
             {cuePaths.map((d) => (
               <path
                 d={d}
-                fill="none"
                 key={d}
                 stroke={TOUR[0].color}
-                strokeLinecap="round"
-                strokeLinejoin="round"
                 strokeOpacity={0.62}
                 strokeWidth={2.5}
               />
             ))}
-          </svg>
+          </StrokeSvg>
         )}
 
         <div
@@ -409,36 +864,41 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
             aria-live="polite"
             className="flex min-w-0 items-center gap-1.5 font-medium"
           >
-            {lastGesture ? (
+            {last ? (
               <>
                 <span
                   aria-hidden="true"
                   className="size-1.5 shrink-0 rounded-full"
                   style={{
-                    backgroundColor: GESTURE_DOT_COLOR[lastGesture.kind],
+                    backgroundColor:
+                      last.kind === 'circle'
+                        ? COLORS.circle
+                        : 'var(--editor-suggestion-1)',
                   }}
                 />
-                <span className="truncate text-foreground">
-                  {lastGesture.label}
-                </span>
+                <span className="truncate text-foreground">{last.label}</span>
               </>
-            ) : step === 2 ? (
-              <span className="truncate text-foreground/85">
-                Circle a phrase to rewrite or bold
-              </span>
             ) : (
               <span className="truncate text-foreground/85">
-                <span className="max-sm:hidden">
-                  Scratch out, slice, or circle any phrase
-                </span>
-                <span className="sm:hidden">Draw a gesture on any phrase</span>
+                {stepIdx === 2 ? (
+                  'Circle a phrase to rewrite or bold'
+                ) : (
+                  <>
+                    <span className="max-sm:hidden">
+                      Scratch out, slice, or circle any phrase
+                    </span>
+                    <span className="sm:hidden">
+                      Draw a gesture on any phrase
+                    </span>
+                  </>
+                )}
               </span>
             )}
           </span>
           <Button
             className="h-6 shrink-0 rounded-full px-2.5 text-xs"
             disabled={playing}
-            onClick={step < TOUR.length ? playNextGesture : onReset}
+            onClick={step < TOUR.length ? playNext : onReset}
             size="sm"
           >
             {step < TOUR.length ? TOUR[step].label : 'Reset draft'}
