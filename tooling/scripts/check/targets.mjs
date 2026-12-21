@@ -44,6 +44,8 @@ const partitionTasks = (pkg, partitions) =>
     .join(' ');
 const SHARED_ENTRYPOINT_PREFIXES = [
   'tooling/entrypoints/',
+  'tooling/config/bun-test-shard-preload.mjs',
+  'tooling/scripts/bun-test-shard.mjs',
   'tooling/scripts/run-entrypoint-package-task.mjs',
   'tooling/scripts/run-entrypoint-task.mjs',
 ];

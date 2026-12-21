@@ -15,6 +15,10 @@ import {
   getPackageRuntimeTestFiles,
   repoRoot,
 } from '../entrypoints/entrypoint-turbo.mjs';
+import {
+  BUN_SHARD_PRELOAD_PATH,
+  planBunTestShards,
+} from './bun-test-shard.mjs';
 import { commonDir } from './check-steps.mjs';
 import {
   createMockModuleDetector,
@@ -198,7 +202,7 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
             : 1;
       }
     } else {
-      maxWorkers = Math.min(turboCap, Math.floor(coreBudget / 3));
+      maxWorkers = Math.min(turboCap, Math.max(2, Math.floor(coreBudget / 2)));
     }
 
     if (maxWorkers <= 1) return 1;
@@ -245,24 +249,104 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
   };
 
   const batches = [];
-  const queueBatch = (configFile, executable, args, cwd = packageRoot) => {
+  const queueBatch = (
+    configFile,
+    executable,
+    args,
+    cwd = packageRoot,
+    { env: extraEnv = null, estimatedMs = 0, slots = 1 } = {}
+  ) => {
+    const tracedEnv = traceEnv([executable, ...args].join(' '), configFile);
     batches.push({
       args,
       cwd,
-      env: traceEnv([executable, ...args].join(' '), configFile),
+      env: extraEnv ? { ...tracedEnv, ...extraEnv } : tracedEnv,
+      estimatedMs,
       executable,
+      slots,
     });
   };
 
+  const shardPoolCapacity = () => {
+    const cpus = availableParallelism();
+    if (!process.env.TURBO_HASH) {
+      return Math.max(4, Math.min(8, Math.floor(cpus / 2)));
+    }
+    if (coreBudget === null) {
+      return Math.max(4, Math.min(8, Math.floor(cpus / 3)));
+    }
+    return Math.max(2, Math.min(8, coreBudget + (coreBudget >= 4 ? 2 : 0)));
+  };
+
+  const queueShardedBunFile = ({ absFile, file, recordedMs, shardCount }) => {
+    const perShardMs = recordedMs / shardCount;
+    for (let shardIndex = 0; shardIndex < shardCount; shardIndex += 1) {
+      const shardEnv = {
+        PLATE_BUN_TEST_SHARD: `${shardIndex}/${shardCount}`,
+        PLATE_BUN_TEST_SHARD_FILE: absFile,
+      };
+      if (packageName === 'platejs') {
+        queueBatch(
+          path.join(repoRoot, 'bunfig.toml'),
+          'bun',
+          [
+            `--config=${path.join(repoRoot, 'bunfig.toml')}`,
+            `--cwd=${repoRoot}`,
+            'test',
+            '--preload',
+            BUN_SHARD_PRELOAD_PATH,
+            `--timeout=${TEST_TIMEOUT_MS}`,
+            ...reporterArgs('bun', repoRoot),
+            `./${path.join(definition.packageRoot, file)}`,
+          ],
+          repoRoot,
+          { env: shardEnv, estimatedMs: perShardMs, slots: 1 }
+        );
+      } else {
+        queueBatch(
+          path.join(packageRoot, 'bunfig.toml'),
+          'bun',
+          [
+            'test',
+            '--preload',
+            BUN_SHARD_PRELOAD_PATH,
+            `--timeout=${TEST_TIMEOUT_MS}`,
+            ...reporterArgs(),
+            `--preload=${path.join(repoRoot, 'config/plite-source-test-setup.ts')}`,
+            `./${file}`,
+          ],
+          packageRoot,
+          { env: shardEnv, estimatedMs: perShardMs, slots: 1 }
+        );
+      }
+    }
+  };
+
   const queueBunTestBatch = (testFiles, { isolated = false } = {}) => {
+    const batchMs = recordedBatchMs(testFiles);
+    const maxFileMs = testFiles.reduce(
+      (max, filename) =>
+        Math.max(
+          max,
+          recordedTimes[path.join(definition.packageRoot, filename)] ?? 0
+        ),
+      0
+    );
     const workers = bunParallelWorkers(testFiles.length, {
-      batchMs: recordedBatchMs(testFiles),
+      batchMs,
       isolated,
     });
     const parallelArgs =
-      workers > 1
-        ? [`--parallel=${workers}`, ...(isolated ? [] : ['--no-isolate'])]
-        : [];
+      workers > 1 ? [`--parallel=${workers}`, '--parallel-delay=0'] : [];
+    // Multi-file batches also pay per-file startup and tail latency from their
+    // slowest unsharded file; scheduling them ahead of smaller single-file
+    // shards avoids a late tail once single-slot shards drain.
+    const batchMeta = {
+      estimatedMs:
+        Math.max(maxFileMs, batchMs / Math.max(1, workers)) +
+        testFiles.length * 150,
+      slots: Math.max(1, Math.min(workers, 3)),
+    };
 
     if (packageName === 'platejs') {
       queueBatch(
@@ -280,20 +364,27 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
             (filename) => `./${path.join(definition.packageRoot, filename)}`
           ),
         ],
-        repoRoot
+        repoRoot,
+        batchMeta
       );
       return;
     }
 
     // Bun reads bunfig.toml from its cwd.
-    queueBatch(path.join(packageRoot, 'bunfig.toml'), 'bun', [
-      'test',
-      ...parallelArgs,
-      `--timeout=${TEST_TIMEOUT_MS}`,
-      ...reporterArgs(),
-      `--preload=${path.join(repoRoot, 'config/plite-source-test-setup.ts')}`,
-      ...testFiles.map((filename) => `./${filename}`),
-    ]);
+    queueBatch(
+      path.join(packageRoot, 'bunfig.toml'),
+      'bun',
+      [
+        'test',
+        ...parallelArgs,
+        `--timeout=${TEST_TIMEOUT_MS}`,
+        ...reporterArgs(),
+        `--preload=${path.join(repoRoot, 'config/plite-source-test-setup.ts')}`,
+        ...testFiles.map((filename) => `./${filename}`),
+      ],
+      packageRoot,
+      batchMeta
+    );
   };
 
   // Schedule slowest files first (LPT) so large late-alphabet specs do not
@@ -337,7 +428,16 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
       testFiles.filter((filename) => !isolatedFiles.includes(filename))
     );
 
-    if (sharedFiles.length > 0) queueBunTestBatch(sharedFiles);
+    if (sharedFiles.length > 0) {
+      const { sharded, unsharded } = planBunTestShards(sharedFiles, {
+        maxShards: shardPoolCapacity(),
+        recordedMsOf: (filename) =>
+          recordedTimes[path.join(definition.packageRoot, filename)] ?? 0,
+        resolveFile: (filename) => path.join(packageRoot, filename),
+      });
+      for (const entry of sharded) queueShardedBunFile(entry);
+      if (unsharded.length > 0) queueBunTestBatch(unsharded);
+    }
 
     if (
       isolatedFiles.length > 1 &&
@@ -389,13 +489,59 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
   }
 
   const buffered = batches.length > 1;
-  const batchStatuses = await Promise.all(
-    batches.map(({ args, cwd, env, executable }) =>
-      runProcessAsync(executable, args, cwd, env, { buffered })
-    )
+  const capacity = shardPoolCapacity();
+  const pending = [...batches].sort(
+    (left, right) => right.estimatedMs - left.estimatedMs
   );
+  let activeSlots = 0;
+  let firstFailure = 0;
 
-  return batchStatuses.find((status) => status !== 0) ?? 0;
+  await new Promise((resolveAll, rejectAll) => {
+    let inFlight = 0;
+    let settled = false;
+
+    const launchNext = () => {
+      if (settled) return;
+      if (pending.length === 0 && inFlight === 0) {
+        settled = true;
+        resolveAll();
+        return;
+      }
+
+      while (pending.length > 0) {
+        const nextIndex = pending.findIndex(
+          (batch) => inFlight === 0 || activeSlots + batch.slots <= capacity
+        );
+        if (nextIndex === -1) break;
+        const [batch] = pending.splice(nextIndex, 1);
+        activeSlots += batch.slots;
+        inFlight += 1;
+
+        runProcessAsync(batch.executable, batch.args, batch.cwd, batch.env, {
+          buffered,
+        }).then(
+          (status) => {
+            activeSlots -= batch.slots;
+            inFlight -= 1;
+            if (status !== 0 && firstFailure === 0) firstFailure = status;
+            launchNext();
+          },
+          (error) => {
+            if (!settled) {
+              settled = true;
+              rejectAll(
+                error instanceof Error ? error : new Error(String(error))
+              );
+            }
+          }
+        );
+      }
+    };
+
+    launchNext();
+  });
+
+  return firstFailure;
 };
 
 const runTestTask = async () => {

@@ -533,6 +533,8 @@ export const steps = [
       touches(
         'packages/test/',
         'tooling/entrypoints/',
+        'tooling/config/bun-test-shard-preload.mjs',
+        'tooling/scripts/bun-test-shard.mjs',
         'tooling/scripts/run-entrypoint-package-task.mjs',
         'tooling/scripts/run-entrypoint-task.mjs'
       )(files) || files.some((file) => isPackageCodeOrConfig('platejs')(file)),

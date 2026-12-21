@@ -136,6 +136,8 @@ export const testModuleEffects = {
   },
   'tooling/config/bunTestSetup.ts':
     'reads only the www modules Bun is loading, which the trace records, and reads the module registry without changing it',
+  'tooling/config/bun-test-shard-preload.mjs':
+    'reads only the sharded test file already in the task hash and partitions its test registrations across worker processes',
   'tooling/config/load-trace-preload.ts':
     'reads the module registry and writes the load trace',
   'tooling/config/vitest-load-trace.mjs': 'writes the load trace',
