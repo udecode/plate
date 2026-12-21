@@ -126,10 +126,10 @@ const editorVariants = cva(
           'rounded-none border-none bg-transparent text-base md:text-sm'
         ),
         default:
-          'min-h-full w-full px-4 pt-4 pb-72 text-base max-sm:has-[[data-bookmark]]:ps-8 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] print:pb-0',
-        demo: 'min-h-full w-full px-4 pt-4 pb-72 text-base max-sm:has-[[data-bookmark]]:ps-8 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] print:pb-0',
+          'min-h-full w-full px-3 pt-2 pb-72 text-base sm:pt-4 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-lg:pointer-coarse:pt-2 max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-3 max-sm:has-[[data-bookmark]]:ps-8 max-lg:pointer-coarse:has-[[data-bookmark]]:ps-8 print:pb-0',
+        demo: 'min-h-full w-full px-3 pt-2 pb-72 text-base sm:pt-4 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-lg:pointer-coarse:pt-2 max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-3 max-sm:has-[[data-bookmark]]:ps-8 max-lg:pointer-coarse:has-[[data-bookmark]]:ps-8 print:pb-0',
         fullWidth:
-          'min-h-full w-full px-4 pt-4 pb-72 text-base max-sm:has-[[data-bookmark]]:ps-8 sm:ps-[clamp(24px,15%,96px)] sm:pe-[clamp(52px,15%,96px)] print:pb-0',
+          'min-h-full w-full px-3 pt-2 pb-72 text-base sm:pt-4 sm:ps-[clamp(24px,15%,96px)] sm:pe-[clamp(52px,15%,96px)] max-lg:pointer-coarse:pt-2 max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-3 lg:pointer-coarse:ps-6 lg:pointer-coarse:pe-6 max-sm:has-[[data-bookmark]]:ps-8 max-lg:pointer-coarse:has-[[data-bookmark]]:ps-8 print:pb-0',
         none: '',
         select: 'px-3 py-2 text-base data-readonly:w-fit',
       },

@@ -1218,7 +1218,7 @@ function SuggestionReviewBarContent({
           ? 'flex-nowrap py-1'
           : 'flex-wrap py-1 md:py-1.5 pointer-coarse:py-1.5',
         align === 'editor'
-          ? 'px-4 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]'
+          ? 'px-3 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-3'
           : 'px-1.5 md:px-2 @[34rem]/bar:px-3',
         className
       )}

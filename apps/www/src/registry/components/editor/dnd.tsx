@@ -15,13 +15,7 @@ import {
   SlidersHorizontalIcon,
   Trash2Icon,
 } from 'lucide-react';
-import {
-  type ElementNode,
-  ElementApi,
-  type NodeKey,
-  type Path,
-  SelectionApi,
-} from 'platejs';
+import { type ElementNode, ElementApi, type NodeKey } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import {
   BaseDndPlugin,
@@ -48,7 +42,6 @@ import {
   type Editor,
   type WrapRootProps,
   useEditor,
-  useEditorFocused,
   useEditorOverlay,
   useEditorOverlayOpen,
   useEditorSelector,
@@ -1677,6 +1670,7 @@ type DndOverlayStateValue = Readonly<{
   hasTableCellSelection: boolean;
   hoveredKey: NodeKey | null;
   inkDrawActive: boolean;
+  isCoarsePointer: boolean;
   lockedKeys: readonly NodeKey[];
   nodeSelectedKeys: readonly NodeKey[];
   onGutterButtonActive: (nodeKey: NodeKey, active: boolean) => void;
@@ -2539,7 +2533,6 @@ function ActiveDndOverlayController({
   >;
 }) {
   const editor = useEditor();
-  const editorFocused = useEditorFocused();
   const [ownerDoc, setOwnerDoc] = React.useState<Document | undefined>(
     () =>
       editor.api.dom.resolveWindow()?.document ??
@@ -2613,55 +2606,6 @@ function ActiveDndOverlayController({
       return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
     },
     { dependsOn: 'selection', equalityFn: sameNodeKeys }
-  );
-
-  const coarseCaretKey = useEditorSelector(
-    (innerEditor) => {
-      if (!isCoarsePointer || !editorFocused) return null;
-      if (innerEditor.read.selection.nodeMode()) return null;
-
-      const selection = innerEditor.read.selection();
-
-      if (!selection) return null;
-
-      const viewRoot = innerEditor.read.view.root() ?? 'main';
-      const selectionRoot = SelectionApi.root(selection) ?? 'main';
-
-      if (selectionRoot !== viewRoot) return null;
-
-      const rootOption = selection.root ? { root: selection.root } : undefined;
-      const block = innerEditor.read.nodes.block({
-        at: selection.focus,
-        mode: 'lowest',
-        ...rootOption,
-      });
-
-      if (!block) return null;
-
-      let node: ElementNode = block[0];
-      let path: Path = block[1];
-
-      while (true) {
-        if (isBlockDraggable(innerEditor, node, path)) {
-          return innerEditor.key(node) ?? null;
-        }
-
-        if (path.length <= 1) break;
-
-        const parent = innerEditor.read.nodes.get(path.slice(0, -1), {
-          match: ElementApi.isElement,
-          ...rootOption,
-        });
-
-        if (!parent || !ElementApi.isElement(parent[0])) break;
-
-        node = parent[0];
-        path = parent[1];
-      }
-
-      return null;
-    },
-    { dependsOn: ['selection', 'structure'] }
   );
 
   const lockedKeys = useEditorSelector(collectOwnLockedKeys, {
@@ -2882,26 +2826,15 @@ function ActiveDndOverlayController({
     const handleCompositionStart = () => {
       onTypingEvent();
     };
-    const handleTouchPointerDown = (event: PointerEvent) => {
-      if (event.pointerType === 'touch' && typingSuppressedRef.current) {
-        typingSuppressedRef.current = false;
-        suppressedPointerPosRef.current = null;
-        setTypingSuppressed(false);
-      }
-    };
 
     editable.addEventListener('keydown', handleKeyDown);
     editable.addEventListener('beforeinput', handleBeforeInput);
     editable.addEventListener('compositionstart', handleCompositionStart);
-    editable.addEventListener('pointerdown', handleTouchPointerDown, {
-      passive: true,
-    });
 
     return () => {
       editable.removeEventListener('keydown', handleKeyDown);
       editable.removeEventListener('beforeinput', handleBeforeInput);
       editable.removeEventListener('compositionstart', handleCompositionStart);
-      editable.removeEventListener('pointerdown', handleTouchPointerDown);
     };
   }, [editableRef]);
 
@@ -2912,7 +2845,7 @@ function ActiveDndOverlayController({
         clearHoverImmediate();
         return;
       }
-      if (event.pointerType === 'touch') return;
+      if (event.pointerType === 'touch' || isCoarsePointer) return;
       if (!clearTypingSuppressionIfMoved(event.clientX, event.clientY)) return;
 
       const gutterKey = getGutterNodeKey(event.target);
@@ -2947,7 +2880,13 @@ function ActiveDndOverlayController({
         clearHoverImmediate();
         return;
       }
-      if (event.pointerType === 'touch' || event.buttons !== 0) return;
+      if (
+        event.pointerType === 'touch' ||
+        event.buttons !== 0 ||
+        isCoarsePointer
+      ) {
+        return;
+      }
       if (!clearTypingSuppressionIfMoved(event.clientX, event.clientY)) return;
 
       const currentKey = hoveredKeyRef.current;
@@ -3175,6 +3114,7 @@ function ActiveDndOverlayController({
 
       if (
         !editable ||
+        isCoarsePointer ||
         inkDrawActive ||
         isInkFrozenEditable(editable) ||
         editorOverlayOpen ||
@@ -3203,6 +3143,7 @@ function ActiveDndOverlayController({
       editor,
       editorOverlayOpen,
       inkDrawActive,
+      isCoarsePointer,
     ]
   );
 
@@ -3250,10 +3191,10 @@ function ActiveDndOverlayController({
 
   const hoverSuppressed =
     inkDrawActive || editorOverlayOpen || typingSuppressed;
-  const visibleActiveMenu = inkDrawActive ? null : activeMenu;
-  const visibleHoveredKey = hoverSuppressed
-    ? null
-    : (hoveredKey ?? coarseCaretKey);
+  const visibleActiveMenu =
+    inkDrawActive || isCoarsePointer ? null : activeMenu;
+  const visibleHoveredKey =
+    hoverSuppressed || isCoarsePointer ? null : hoveredKey;
 
   const stateValue = React.useMemo<DndOverlayStateValue>(
     () => ({
@@ -3262,6 +3203,7 @@ function ActiveDndOverlayController({
       hasTableCellSelection,
       hoveredKey: visibleHoveredKey,
       inkDrawActive,
+      isCoarsePointer,
       lockedKeys,
       nodeSelectedKeys,
       onGutterButtonActive,
@@ -3279,6 +3221,7 @@ function ActiveDndOverlayController({
       visibleHoveredKey,
       hoverSuppressed,
       inkDrawActive,
+      isCoarsePointer,
       lockedKeys,
       nodeSelectedKeys,
       onGutterButtonActive,
@@ -3327,10 +3270,6 @@ function subscribeColdDndWake({
         }
 
         if ('pointerType' in event && event.pointerType === 'touch') {
-          if (event.type === 'pointerdown') {
-            wake();
-          }
-
           return;
         }
 
@@ -3716,6 +3655,7 @@ function DndAfterEditableActive({
 
   if (
     overlayState &&
+    !overlayState.isCoarsePointer &&
     !overlayState.hasTableCellSelection &&
     !overlayState.inkDrawActive
   ) {
@@ -3782,8 +3722,8 @@ function Gutter({
         'editor-gutterLeft',
         'pointer-events-none absolute end-full top-0 z-50 flex h-full w-[22px] select-none opacity-0 hover:opacity-100 data-dnd-inside-cell:z-35 print:hidden',
         'focus-within:opacity-100',
-        'max-sm:hidden [@media(hover:none)]:hidden',
-        className
+        className,
+        'max-sm:hidden! pointer-coarse:hidden! [@media(hover:none)]:hidden!'
       )}
       contentEditable={false}
       data-editor-selectable
