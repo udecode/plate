@@ -476,7 +476,7 @@ function TitleCell({
   const showOpen = Boolean(edit && row.canOpen && !editing);
 
   return (
-    <div className="group/title relative flex items-center gap-2">
+    <div className="group/title relative flex min-h-6 items-center gap-2">
       {row.icon && <span>{row.icon}</span>}
       {inlineEditing && edit && editing ? (
         <div className="min-w-0 flex-1">

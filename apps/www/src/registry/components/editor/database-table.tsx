@@ -1219,11 +1219,11 @@ export function DatabaseTable({
       <th
         {...pickGridCellAriaProps(gridWindow.getCellProps(0, colIndex))}
         className={cn(
-          'group/col sticky top-0 border-y border-border bg-background px-2 py-1.5 text-left font-normal',
+          'group/col sticky top-0 border-y border-r border-border bg-background px-2 py-1.5 text-left font-normal',
           isValue
             ? 'z-20'
             : cn(
-                'z-20 border-r max-sm:pl-0',
+                'z-20 max-sm:pl-0',
                 pinLeftCols &&
                   cn(
                     'sm:z-30',
