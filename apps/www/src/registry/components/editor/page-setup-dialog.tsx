@@ -846,6 +846,7 @@ export function PageSetupDialogContent({
             Cancel
           </Button>
           <Button
+            className="bg-clip-border"
             disabled={disabled}
             type="button"
             variant="default"
