@@ -30,10 +30,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     files: [
       'previews/doc-canvas-morph/doc-canvas-morph-demo.tsx',
       'previews/doc-canvas-morph/doc-canvas-morph.tsx',
-      'previews/doc-canvas-morph/doc-canvas-morph-surface.tsx',
-      'previews/doc-canvas-morph/doc-canvas-morph-wire-drawer.tsx',
       'previews/doc-canvas-morph/doc-canvas-morph-engine.ts',
-      'previews/doc-canvas-morph/doc-canvas-morph-protocol.ts',
     ],
     name: 'doc-canvas-morph-demo',
     title: 'Doc to board morph',

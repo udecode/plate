@@ -1,7 +1,3 @@
 'use client';
 
-import { DocCanvasMorphWorkbench } from './doc-canvas-morph';
-
-export default function DocCanvasMorphDemo() {
-  return <DocCanvasMorphWorkbench />;
-}
+export { DocCanvasMorphWorkbench as default } from './doc-canvas-morph';
