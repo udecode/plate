@@ -40,13 +40,12 @@
     "typecheck": "plate-pkg p:typecheck"
   },
   "dependencies": {
-    "katex": "0.16.22",
+    "katex": "0.18.4",
     "react-compiler-runtime": "^1.0.0"
   },
   "devDependencies": {
     "@plate/scripts": "workspace:*",
-    "platejs": "workspace:^",
-    "@types/katex": "0.16.7"
+    "platejs": "workspace:^"
   },
   "peerDependencies": {
     "platejs": ">=53.0.0",

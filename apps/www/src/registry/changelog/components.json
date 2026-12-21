@@ -1,6 +1,17 @@
 {
   "schemaVersion": 1,
   "components": {
+    "export-toolbar-button": [
+      "2026-12-21-update-katex-stylesheet",
+      "2026-01-20-add-docx-file-import-word-export-support",
+      "2025-10-17-fix-react-decouple"
+    ],
+    "slate-to-html": [
+      "2026-12-21-update-katex-stylesheet",
+      "2026-03-28-render-url-videos-media-node",
+      "2025-11-20-biome-ultracite",
+      "2025-10-17-fix-react-decouple"
+    ],
     "plugin-rules-demo": ["2026-10-09-fix-empty-demo-elements"],
     "code-block-demo": ["2026-10-09-fix-empty-demo-elements"],
     "block-discussion": [
@@ -199,11 +210,6 @@
     "table-nomerge-demo": ["2026-03-31-resolve-merged-border-neighbors"],
     "editor-ai": ["2026-03-28-render-url-videos-media-node"],
     "editor-basic": ["2026-03-28-render-url-videos-media-node"],
-    "slate-to-html": [
-      "2026-03-28-render-url-videos-media-node",
-      "2025-11-20-biome-ultracite",
-      "2025-10-17-fix-react-decouple"
-    ],
     "ai-kit": [
       "2026-03-27-snapshot-ai-streaming-preview-task-pr-flow",
       "2025-11-20-biome-ultracite"
@@ -224,10 +230,6 @@
     "turn-into-toolbar-button": ["2026-01-28-add-code-drawing-node"],
     "docx-export-kit": ["2026-01-20-add-docx-file-import-word-export-support"],
     "import-toolbar-button": [
-      "2026-01-20-add-docx-file-import-word-export-support",
-      "2025-10-17-fix-react-decouple"
-    ],
-    "export-toolbar-button": [
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
     ],
