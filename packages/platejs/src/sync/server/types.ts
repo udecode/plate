@@ -1,5 +1,6 @@
 import type { DocumentValue, EditorLensPort, Step } from '../../core';
 import type { WireEnvelopeV4 } from '../wire';
+import type { SymmetricCorrectionFn } from './rebase';
 
 /** Access level granted to a sync peer. */
 export type SyncAccess = 'edit' | 'read' | 'suggest';
@@ -126,6 +127,7 @@ export type SyncAdmitHook = (
 /** Configuration options for constructing a `SyncServerRoom` instance. */
 export interface SyncServerRoomOptions {
   readonly admit?: SyncAdmitHook;
+  readonly correct?: SymmetricCorrectionFn;
   readonly epoch?: string;
   readonly initialLog?: readonly WireEnvelopeV4[];
   readonly initialRevision?: number;

@@ -13,6 +13,12 @@ import type {
 } from './types';
 
 export { canonicalAuditChange, resolveDelegatedActorGrant } from './audit';
+export {
+  type RebasePipelinedResult,
+  type ServerCommittedUpdate,
+  type SymmetricCorrectionFn,
+  transformServerUpdate,
+} from './rebase';
 export { SyncServerRoom } from './room';
 export * from './server-api';
 export type {

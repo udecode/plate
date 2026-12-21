@@ -2,10 +2,19 @@ import { cloneValue, type DocumentValue } from '../../core';
 import { cloneDocument } from '../../core/clone';
 import type { PersistedClientSyncState } from '../index';
 import type { WireEnvelopeV4 } from '../wire';
+import {
+  type EgWalkerBaseAnchor,
+  EgWalkerBranchSession,
+  type EgWalkerMergeOptions,
+  type EgWalkerMergeResult,
+  type SerializedEgWalkerDag,
+} from './eg-walker';
 
 export * from './authority-dag';
+export type { RelayBaseVersionAnchor } from './blind-relay-core';
 export * from './contracts';
 export * from './crypto';
+export * from './eg-walker';
 export * from './ratchet-tree';
 
 /** In-process publish-subscribe channel for exchanging wire envelopes within a room. */
@@ -78,6 +87,8 @@ export interface LocalSyncStorageAdapter {
 
 /** Versioned snapshot record combining document value and persisted client sync state. */
 export interface PersistedLocalDocRecord {
+  readonly baseAnchor?: EgWalkerBaseAnchor;
+  readonly eventDag?: SerializedEgWalkerDag;
   readonly syncState: PersistedClientSyncState;
   readonly value: DocumentValue;
   readonly version: 1;
@@ -115,14 +126,63 @@ export class LocalSyncStore {
   async save(
     docId: string,
     value: DocumentValue,
-    syncState: PersistedClientSyncState
+    syncState: PersistedClientSyncState,
+    options?: Readonly<{
+      readonly baseAnchor?: EgWalkerBaseAnchor;
+      readonly eventDag?: SerializedEgWalkerDag;
+    }>
   ): Promise<void> {
     const record: PersistedLocalDocRecord = {
+      ...(options?.baseAnchor !== undefined
+        ? { baseAnchor: cloneValue(options.baseAnchor) }
+        : {}),
+      ...(options?.eventDag !== undefined
+        ? { eventDag: cloneValue(options.eventDag) }
+        : {}),
       syncState: cloneValue(syncState),
       value: cloneDocument(value),
       version: 1,
     };
     await this.storage.put(`${this.prefix}${docId}`, JSON.stringify(record));
+  }
+
+  /**
+   * Merges a remote offline/E2EE Eg-walker event DAG into the persisted local
+   * document record via transient CRDT replay, discarding merge tombstones once
+   * converged and checkpointing the merged document and DAG atomically.
+   */
+  async mergeOfflineBranch(
+    docId: string,
+    remoteDag: SerializedEgWalkerDag,
+    options?: EgWalkerMergeOptions & Readonly<{ readonly actorId?: string }>
+  ): Promise<EgWalkerMergeResult> {
+    const existing = await this.load(docId);
+    const actorId = options?.actorId ?? existing?.syncState.actorId ?? 'local';
+    const session = existing?.eventDag
+      ? EgWalkerBranchSession.fromSerialized(existing.eventDag, {
+          actorId,
+          verifier: options?.verifier,
+        })
+      : new EgWalkerBranchSession({
+          actorId,
+          baseAnchor: existing?.baseAnchor ?? remoteDag.baseAnchor,
+          baseDocument: existing?.value ?? remoteDag.baseDocument,
+          verifier: options?.verifier,
+        });
+    const merged = await session.mergeBranch(remoteDag, options);
+    const serialized = session.serialize();
+    const nextSyncState: PersistedClientSyncState = existing?.syncState ?? {
+      actorId,
+      clientSeq: 0,
+      committedLog: [],
+      pendingOutbound: [],
+      revision: serialized.baseAnchor.revision,
+    };
+    await this.save(docId, merged.document, nextSyncState, {
+      baseAnchor: serialized.baseAnchor,
+      eventDag: serialized,
+    });
+    return merged;
   }
 
   async load(docId: string): Promise<PersistedLocalDocRecord | null> {

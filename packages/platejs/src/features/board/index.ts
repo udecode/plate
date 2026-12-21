@@ -6,6 +6,7 @@ export * from './BaseBoardNotePlugin';
 export * from './BaseBoardPlugin';
 export * from './BaseBoardStrokePlugin';
 export * from './BaseBoardTextPlugin';
+export * from './boardLwwSync';
 export type { BoardInkPoint, BoardStrokePoints } from './boardStroke.internal';
 export type {
   BoardDash,

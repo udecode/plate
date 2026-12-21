@@ -30,7 +30,13 @@ import type {
   SyncTokenResult,
   SyncTransport,
 } from './compat-contracts';
-import { transformStepLists } from './ot';
+import {
+  EgWalkerBranchSession,
+  type EgWalkerMergeOptions,
+  type EgWalkerMergeResult,
+  type SerializedEgWalkerDag,
+} from './local/eg-walker';
+import { composeStepLists, transformStepLists } from './ot';
 import {
   type E2EECipher,
   isEncryptedEnvelope,
@@ -51,6 +57,7 @@ export interface SyncPluginOptions {
   readonly delegatedActors?: ReadonlyArray<
     string | Readonly<{ readonly prefix: string }>
   >;
+  readonly dualBucket?: boolean;
   readonly initial?: unknown;
   readonly initialState?: PersistedClientSyncState;
   readonly locks?: unknown;
@@ -86,6 +93,8 @@ export interface SyncState {
   readonly bufferedEnvelopes: Map<number, BufferedServerEnvelope>;
   clientSeq: number;
   readonly committedLog: WireEnvelopeV4[];
+  nextUpdate: WireEnvelopeV4 | null;
+  openUpdate: WireEnvelopeV4 | null;
   readonly pendingOutbound: WireEnvelopeV4[];
   readonly readOnly: boolean;
   revision: number;
@@ -102,6 +111,10 @@ export interface SyncControllerApi {
   readonly flushOutbound: () => readonly WireEnvelopeV4[];
   readonly getActorId: () => string;
   readonly getCommittedLog: () => readonly WireEnvelopeV4[];
+  readonly getDualBucketState: () => Readonly<{
+    readonly nextUpdate: WireEnvelopeV4 | null;
+    readonly openUpdate: WireEnvelopeV4 | null;
+  }>;
   readonly getKeptEntry: (id: string) => Readonly<{
     readonly item: SyncKeptItem;
     readonly steps?: readonly Step[];
@@ -111,6 +124,10 @@ export interface SyncControllerApi {
   readonly getRevision: () => number;
   readonly isReadOnly: () => boolean;
   readonly kept: () => readonly SyncKeptItem[];
+  readonly mergeOfflineBranch: (
+    remoteDag: SerializedEgWalkerDag,
+    mergeOptions?: EgWalkerMergeOptions
+  ) => Promise<EgWalkerMergeResult>;
   readonly pushKept: (item: SyncKeptItem, steps?: readonly Step[]) => boolean;
   readonly receiveRemote: (
     envelope: WireEnvelopeV4,
@@ -127,6 +144,7 @@ export interface SyncControllerApi {
   readonly remoteCursors: () => readonly SyncRemoteCursor[];
   readonly resolveKept: (id: string) => boolean;
   readonly selectiveUndoForActor: (actorId: string) => boolean;
+  readonly sendableUpdate: () => WireEnvelopeV4 | null;
   readonly setOnline: (online: boolean) => void;
   readonly setPresenceMeta: (meta: SyncPresenceMeta | null) => void;
   readonly status: () => SyncStatus;
@@ -487,10 +505,39 @@ export function createSyncCapability(
         bufferedEnvelopes: new Map(),
         clientSeq: seed?.clientSeq ?? 0,
         committedLog: seed ? cloneValue([...seed.committedLog]) : [],
+        nextUpdate: null,
+        openUpdate: null,
         pendingOutbound: seed ? cloneValue([...seed.pendingOutbound]) : [],
         readOnly: options.readOnly ?? false,
         revision: seed?.revision ?? 0,
         seenKeys: new Set<string>(),
+      };
+
+      const dualBucketEnabled = Boolean(
+        options.dualBucket ?? options.transport
+      );
+      let lockedNextKey: string | null = null;
+
+      const syncDualBucketView = () => {
+        const head = state.pendingOutbound[0] ?? null;
+        if (!head) {
+          state.nextUpdate = null;
+          state.openUpdate = null;
+          lockedNextKey = null;
+          return;
+        }
+        const headKey = envelopeKey(head.actorId, head.clientSeq);
+        const headLocked =
+          headKey === lockedNextKey ||
+          headKey === inFlightKey ||
+          headKey === awaitingHeadKey;
+        if (headLocked) {
+          state.nextUpdate = head;
+          state.openUpdate = state.pendingOutbound[1] ?? null;
+        } else {
+          state.nextUpdate = null;
+          state.openUpdate = head;
+        }
       };
 
       for (const env of state.committedLog) {
@@ -995,6 +1042,8 @@ export function createSyncCapability(
         state.seenKeys.add(key);
         state.pendingOutbound.length = 0;
         state.pendingOutbound.push(...nextPending);
+        if (lockedNextKey === key) lockedNextKey = null;
+        syncDualBucketView();
         state.revision = nextRevision;
 
         if (envelope.revision !== undefined) {
@@ -1234,6 +1283,7 @@ export function createSyncCapability(
           state.seenKeys.add(key);
           state.pendingOutbound.length = 0;
           state.pendingOutbound.push(...rebasedPending);
+          syncDualBucketView();
           for (const conflict of conflicts) {
             const conflictKey = envelopeKey(
               conflict.actorId,
@@ -1375,6 +1425,13 @@ export function createSyncCapability(
         flushOutbound: () => cloneValue(state.pendingOutbound),
         getActorId: () => state.actorId,
         getCommittedLog: () => cloneValue(state.committedLog),
+        getDualBucketState: () => {
+          syncDualBucketView();
+          return {
+            nextUpdate: state.nextUpdate ? cloneValue(state.nextUpdate) : null,
+            openUpdate: state.openUpdate ? cloneValue(state.openUpdate) : null,
+          };
+        },
         getKeptEntry: (id: string) =>
           keptEntries.find((entry) => entry.item.id === id) ?? null,
         getPendingOutbound: () => cloneValue(state.pendingOutbound),
@@ -1392,6 +1449,27 @@ export function createSyncCapability(
         getRevision: () => state.revision,
         isReadOnly: () => state.readOnly,
         kept: (): readonly SyncKeptItem[] => cachedKept,
+        mergeOfflineBranch: async (remoteDag, mergeOptions) => {
+          const session = new EgWalkerBranchSession({
+            actorId: state.actorId,
+            baseAnchor: { revision: state.revision },
+            baseDocument: remoteDag.baseDocument,
+            verifier: mergeOptions?.verifier,
+          });
+          for (const pending of state.pendingOutbound) {
+            const pendingSteps = isEncryptedEnvelope(pending)
+              ? unpackWireV4(pending, options.cipher)
+              : pending.steps;
+            if (pendingSteps.length > 0) {
+              session.appendLocal(pendingSteps, pending.timestamp);
+            }
+          }
+          const result = await session.mergeBranch(remoteDag, mergeOptions);
+          hydrateSnapshotValue(result.document, state.revision);
+          persistLocalState();
+          updateSyncStatus();
+          return result;
+        },
         pushKept: pushKeptEntry,
         receiveRemote: (envelope, cipher) =>
           api.applyRemoteEnvelope(envelope, cipher),
@@ -1453,6 +1531,8 @@ export function createSyncCapability(
               state.pendingOutbound.length - idx,
               ...transformedSubsequent
             );
+            if (lockedNextKey === key) lockedNextKey = null;
+            syncDualBucketView();
             undoneKeys.delete(key);
             selectiveUndoKeys.delete(key);
             state.seenKeys.delete(key);
@@ -1530,6 +1610,17 @@ export function createSyncCapability(
             return false;
           }
           return false;
+        },
+        sendableUpdate: () => {
+          const head = state.pendingOutbound[0];
+          if (!head) {
+            syncDualBucketView();
+            return null;
+          }
+          const headKey = envelopeKey(head.actorId, head.clientSeq);
+          lockedNextKey = headKey;
+          syncDualBucketView();
+          return cloneValue(head);
         },
         setOnline: (online: boolean) => {
           manualOffline = !online;
@@ -1751,6 +1842,8 @@ export function createSyncCapability(
         }
         inFlightSends += 1;
         inFlightKey = key;
+        lockedNextKey = key;
+        syncDualBucketView();
         updateSyncStatus();
         void Promise.resolve(transport.send(envToSend))
           .then((res) => {
@@ -1886,7 +1979,9 @@ export function createSyncCapability(
               awaitingHeadKey = key;
             } else if (headAfterKey !== key) {
               awaitingHeadKey = null;
+              if (lockedNextKey === key) lockedNextKey = null;
             }
+            syncDualBucketView();
             updateSyncStatus();
             if (
               !destroyed &&
@@ -2340,30 +2435,46 @@ export function createSyncCapability(
             const tailKey = tail
               ? envelopeKey(tail.actorId, tail.clientSeq)
               : null;
+            const tailIsFrozenNext =
+              tailKey !== null &&
+              (tailKey === inFlightKey ||
+                tailKey === awaitingHeadKey ||
+                tailKey === lockedNextKey);
+            const useDualBucketCoalesce =
+              dualBucketEnabled || lockedNextKey !== null;
             const canCoalesce =
-              Boolean(options.transport) &&
-              (manualOffline || state.pendingOutbound.length > 1) &&
+              useDualBucketCoalesce &&
               !stagedIsSelectiveUndo &&
               tail !== undefined &&
-              tailKey !== inFlightKey &&
+              !tailIsFrozenNext &&
               tail.actorId === committedOutbound.actorId &&
               !isEncryptedEnvelope(tail) &&
               !isEncryptedEnvelope(committedOutbound) &&
-              !selectiveUndoKeys.has(tailKey ?? '') &&
-              tail.steps.length + committedOutbound.steps.length <= 200;
+              !selectiveUndoKeys.has(tailKey ?? '');
             if (canCoalesce && tail) {
-              const merged: WireEnvelopeV4 = {
-                ...tail,
-                steps: [...tail.steps, ...committedOutbound.steps],
-                timestamp: committedOutbound.timestamp,
-              };
-              state.pendingOutbound[state.pendingOutbound.length - 1] = merged;
+              const composedSteps = composeStepLists(
+                tail.steps,
+                committedOutbound.steps
+              );
               const logIdx = state.committedLog.findIndex(
                 (e) =>
                   e.actorId === tail.actorId && e.clientSeq === tail.clientSeq
               );
-              if (logIdx !== -1) {
-                state.committedLog[logIdx] = cloneValue(merged);
+              if (composedSteps.length === 0) {
+                state.pendingOutbound.pop();
+                if (logIdx !== -1) state.committedLog.splice(logIdx, 1);
+                if (tailKey !== null) state.seenKeys.delete(tailKey);
+              } else {
+                const merged: WireEnvelopeV4 = {
+                  ...tail,
+                  steps: composedSteps,
+                  timestamp: committedOutbound.timestamp,
+                };
+                state.pendingOutbound[state.pendingOutbound.length - 1] =
+                  merged;
+                if (logIdx !== -1) {
+                  state.committedLog[logIdx] = cloneValue(merged);
+                }
               }
             } else {
               state.pendingOutbound.push(committedOutbound);
@@ -2373,6 +2484,7 @@ export function createSyncCapability(
               recordCommittedLogEntry(committedOutbound);
               state.seenKeys.add(key);
             }
+            syncDualBucketView();
             stagedOutbound = null;
             stagedIsSelectiveUndo = false;
             persistLocalState();
@@ -2431,6 +2543,9 @@ export function createSyncCapability(
           remoteCursorListeners.clear();
           state.bufferedEnvelopes.clear();
           state.pendingOutbound.length = 0;
+          state.nextUpdate = null;
+          state.openUpdate = null;
+          lockedNextKey = null;
           state.committedLog.length = 0;
           state.seenKeys.clear();
           undoneKeys.clear();
@@ -2489,12 +2604,22 @@ const BaseSyncPlugin = definePlugin({
       getActorId: (): string => getCtrl()?.getActorId() ?? '',
       getCommittedLog: (): readonly WireEnvelopeV4[] =>
         getCtrl()?.getCommittedLog() ?? [],
+      getDualBucketState: () =>
+        getCtrl()?.getDualBucketState() ?? {
+          nextUpdate: null,
+          openUpdate: null,
+        },
       getPendingOutbound: (): readonly WireEnvelopeV4[] =>
         getCtrl()?.getPendingOutbound() ?? [],
       getPersistedState: (): PersistedClientSyncState | null =>
         getCtrl()?.getPersistedState() ?? null,
       getRevision: (): number => getCtrl()?.getRevision() ?? 0,
       kept: (): readonly SyncKeptItem[] => getCtrl()?.kept() ?? [],
+      mergeOfflineBranch: (
+        remoteDag: SerializedEgWalkerDag,
+        mergeOptions?: EgWalkerMergeOptions
+      ): Promise<EgWalkerMergeResult> | null =>
+        getCtrl()?.mergeOfflineBranch(remoteDag, mergeOptions) ?? null,
       receiveRemote: (envelope: WireEnvelopeV4, cipher?: E2EECipher) =>
         getCtrl()?.receiveRemote(envelope, cipher) ?? null,
       rejectPendingEnvelope: (actorId: string, clientSeq: number) =>
@@ -2509,6 +2634,8 @@ const BaseSyncPlugin = definePlugin({
       resolveKept: (id: string): boolean => getCtrl()?.resolveKept(id) ?? false,
       selectiveUndoForActor: (actorId: string): boolean =>
         getCtrl()?.selectiveUndoForActor(actorId) ?? false,
+      sendableUpdate: (): WireEnvelopeV4 | null =>
+        getCtrl()?.sendableUpdate() ?? null,
       setOnline: (online: boolean): void => {
         getCtrl()?.setOnline(online);
       },

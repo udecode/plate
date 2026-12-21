@@ -9,6 +9,7 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
+  getNodeAtDoc,
   type HistoryEffectRegistration,
   type HistoryEntryView,
   type HistoryReadSnapshot,
@@ -20,7 +21,9 @@ import {
   type HistorySettlement,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
+  invertStep,
   invertSteps,
+  isElementNode,
   isSafeObjectKey,
   isTextNode,
   LockPolicyPort,
@@ -28,6 +31,7 @@ import {
   mapSelection,
   pathEquals,
   pathIsAncestor,
+  sameValue,
   type Selection,
   type SessionHost,
   type Step,
@@ -629,6 +633,143 @@ function rebaseEntry(entry: HistoryEntry, steps: readonly Step[]) {
   mapSelectionsOverSteps(entry, steps);
 }
 
+/**
+ * Computes the inverse of `steps` against the live pre-replay document
+ * (Figma multiplayer undo law).
+ *
+ * When Undo runs, every touched property, mark, meta key, record, removed
+ * child subtree, or text slice captures the actual live pre-undo state so
+ * Undo -> copy -> Redo returns the document to its pre-undo state without
+ * clobbering concurrent peer edits.
+ */
+function captureLiveInverseSteps(
+  liveDocBeforeReplay: DocumentValue,
+  steps: readonly Step[]
+): Step[] {
+  if (steps.length === 0) return [];
+  let curDoc = liveDocBeforeReplay;
+  const inverses: Step[] = [];
+
+  for (const step of steps) {
+    let inv: Step | null = null;
+    if (step.kind === 'setProps' || step.kind === 'setLeafMarks') {
+      const liveNode = getNodeAtDoc(curDoc, step.path, step.root);
+      if (liveNode) {
+        const liveRec = liveNode as Readonly<Record<string, unknown>>;
+        const invPrev: Record<string, unknown> = {};
+        const invNext: Record<string, unknown> = {};
+        let hasChanges = false;
+        for (const k of propKeys(step)) {
+          const liveVal = Object.hasOwn(liveRec, k) ? liveRec[k] : undefined;
+          const afterVal = Object.hasOwn(step.next, k)
+            ? step.next[k]
+            : undefined;
+          if (!sameValue(liveVal, afterVal)) {
+            invPrev[k] = cloneValue(afterVal);
+            invNext[k] = cloneValue(liveVal);
+            hasChanges = true;
+          }
+        }
+        inv = hasChanges ? { ...step, next: invNext, prev: invPrev } : null;
+      } else {
+        inv = invertStep(step);
+      }
+    } else if (step.kind === 'setMeta') {
+      const liveMeta = curDoc.meta ?? {};
+      const invPrev: Record<string, unknown> = {};
+      const invNext: Record<string, unknown> = {};
+      let hasChanges = false;
+      for (const k of propKeys(step)) {
+        const liveVal = Object.hasOwn(liveMeta, k) ? liveMeta[k] : undefined;
+        const afterVal = Object.hasOwn(step.next, k) ? step.next[k] : undefined;
+        if (!sameValue(liveVal, afterVal)) {
+          invPrev[k] = cloneValue(afterVal);
+          invNext[k] = cloneValue(liveVal);
+          hasChanges = true;
+        }
+      }
+      inv = hasChanges ? { ...step, next: invNext, prev: invPrev } : null;
+    } else if (step.kind === 'recordOp') {
+      const col = curDoc.records?.[step.collection];
+      const liveVal =
+        col && Object.hasOwn(col, step.id) ? col[step.id] : undefined;
+      if (!sameValue(liveVal, step.next)) {
+        inv = {
+          collection: step.collection,
+          id: step.id,
+          kind: 'recordOp',
+          next: liveVal !== undefined ? cloneValue(liveVal) : undefined,
+          prev: step.next !== undefined ? cloneValue(step.next) : undefined,
+        };
+      }
+    } else if (step.kind === 'spliceChildren') {
+      const list =
+        step.path.length === 0
+          ? step.root !== undefined
+            ? curDoc.roots && Object.hasOwn(curDoc.roots, step.root)
+              ? curDoc.roots[step.root]
+              : undefined
+            : curDoc.children
+          : (() => {
+              const parent = getNodeAtDoc(curDoc, step.path, step.root);
+              return parent && isElementNode(parent)
+                ? parent.children
+                : undefined;
+            })();
+      const liveRemoved =
+        list && step.removed.length > 0
+          ? list.slice(step.index, step.index + step.removed.length)
+          : step.removed;
+      const effectiveInsert = sameValue(liveRemoved, step.removed)
+        ? step.removed
+        : liveRemoved;
+      inv = {
+        ...step,
+        insert: effectiveInsert,
+        removed: step.insert,
+      };
+    } else if (step.kind === 'spliceText') {
+      const liveNode = getNodeAtDoc(curDoc, step.path, step.root);
+      const liveRemoved =
+        liveNode && isTextNode(liveNode) && step.removed.length > 0
+          ? liveNode.text.slice(step.offset, step.offset + step.removed.length)
+          : step.removed;
+      inv = {
+        ...step,
+        insert: liveRemoved,
+        removed: step.insert,
+      };
+    } else if (step.kind === 'rootOp') {
+      if (step.op === 'delete') {
+        const liveRoot =
+          curDoc.roots && Object.hasOwn(curDoc.roots, step.root)
+            ? curDoc.roots[step.root]
+            : undefined;
+        inv = {
+          kind: 'rootOp',
+          next: liveRoot ?? step.prev ?? [],
+          op: 'create',
+          root: step.root,
+        };
+      } else {
+        inv = invertStep(step);
+      }
+    } else if (step.kind !== 'setSelection') {
+      inv = invertStep(step);
+    }
+
+    if (inv !== null) inverses.push(inv);
+    try {
+      curDoc = applyStep(curDoc, step);
+    } catch {
+      return invertSteps(steps);
+    }
+  }
+
+  inverses.reverse();
+  return inverses;
+}
+
 function rebaseStack(
   stack: HistoryEntry[],
   remoteSteps: readonly Step[]
@@ -1152,6 +1293,7 @@ function historyCapability(
       ): {
         readonly blocked?: string;
         readonly committedCommit: Commit | null;
+        readonly liveInverseSteps?: Step[];
         readonly published: boolean;
       } => {
         const direction: 'redo' | 'undo' = isUndo ? 'undo' : 'redo';
@@ -1161,6 +1303,11 @@ function historyCapability(
         if (guard && !guard.allow(host.getValue(), entry.steps, isUndo)) {
           return { committedCommit: null, published: false };
         }
+        const liveDocBeforeReplay = host.getValue();
+        const liveInverseSteps = captureLiveInverseSteps(
+          liveDocBeforeReplay,
+          entry.steps
+        );
         const targetSel = isUndo ? entry.selectionBefore : entry.selectionAfter;
         const liveSel =
           (
@@ -1265,6 +1412,7 @@ function historyCapability(
         return {
           blocked: published ? undefined : refusalReason(),
           committedCommit,
+          liveInverseSteps,
           published,
         };
       };
@@ -1274,12 +1422,15 @@ function historyCapability(
         isUndo: boolean,
         targetInsertIdx: number,
         startWriteGen: number,
-        reactiveBuf?: readonly Step[]
+        reactiveBuf?: readonly Step[],
+        liveInverseSteps?: readonly Step[]
       ): void => {
         const inverted: HistoryEntry = {
           ...entry,
           rebased: true,
-          steps: invertSteps(entry.steps),
+          steps: liveInverseSteps
+            ? liveInverseSteps.slice()
+            : invertSteps(entry.steps),
         };
         if (reactiveBuf?.length) rebaseEntry(inverted, reactiveBuf);
         if (!hasEntryContent(inverted)) return;
@@ -1336,7 +1487,8 @@ function historyCapability(
         const finishEntry = (
           entry: HistoryEntry,
           outcome: ReplayOutcome,
-          reactiveBuf: readonly Step[]
+          reactiveBuf: readonly Step[],
+          liveInverseSteps?: readonly Step[]
         ): HistorySettlement | undefined => {
           if (!current()) return { status: 'applied' };
           if (entry.firstWriteBlockedReason !== undefined) {
@@ -1348,7 +1500,8 @@ function historyCapability(
               isUndo,
               targetInsertIdx,
               startWriteGen,
-              reactiveBuf
+              reactiveBuf,
+              liveInverseSteps
             );
             return report({ status: 'applied' });
           }
@@ -1396,6 +1549,7 @@ function historyCapability(
         type Pending = {
           entry: HistoryEntry;
           effects: Promise<ReplayOutcome>;
+          liveInverseSteps?: Step[];
           reactiveBuf: Step[];
         };
 
@@ -1436,6 +1590,7 @@ function historyCapability(
             if (!hasEntryContent(entry)) continue;
             if (!resuming) state.pendingDirection = direction;
             const reactiveBuf: Step[] = [];
+            let liveInverseSteps: Step[] | undefined;
             if (entry.steps.length) {
               if (
                 !resuming &&
@@ -1451,8 +1606,10 @@ function historyCapability(
               const {
                 blocked: reason,
                 committedCommit,
+                liveInverseSteps: capturedInverse,
                 published,
               } = replayEntrySteps(entry, isUndo, reactiveBuf);
+              liveInverseSteps = capturedInverse;
               if (!published) {
                 const active = current();
                 if (active) {
@@ -1498,8 +1655,15 @@ function historyCapability(
               }
             }
             const effects = runEntryEffects(entry, isUndo, startEpoch);
-            if (isThenable(effects)) return { entry, effects, reactiveBuf };
-            const settled = finishEntry(entry, effects, reactiveBuf);
+            if (isThenable(effects)) {
+              return { entry, effects, liveInverseSteps, reactiveBuf };
+            }
+            const settled = finishEntry(
+              entry,
+              effects,
+              reactiveBuf,
+              liveInverseSteps
+            );
             if (settled) {
               if (!resuming) clearDirection();
               return settled;
@@ -1517,8 +1681,12 @@ function historyCapability(
             let next: Pending | HistorySettlement = pending;
             while ('effects' in next) {
               next =
-                finishEntry(next.entry, await next.effects, next.reactiveBuf) ??
-                advance(true);
+                finishEntry(
+                  next.entry,
+                  await next.effects,
+                  next.reactiveBuf,
+                  next.liveInverseSteps
+                ) ?? advance(true);
             }
             return next;
           } finally {

@@ -22,7 +22,10 @@ import {
   validateWireSteps,
   type WireEnvelopeV4,
 } from '../wire';
-import { rebasePipelinedPlaintextSteps } from './rebase';
+import {
+  rebasePipelinedPlaintextSteps,
+  type SymmetricCorrectionFn,
+} from './rebase';
 import type {
   PersistedSyncRoomState,
   ServerAdmissionResult,
@@ -812,6 +815,7 @@ interface PreparedAdmitPlan {
 export class SyncServerRoom {
   private readonly admitHook?: SyncAdmitHook;
   private admitQueue: Promise<unknown> = Promise.resolve();
+  private readonly correctFn?: SymmetricCorrectionFn;
   private readonly defaultEpoch: string;
   private encryptedMode: boolean | null;
   private readonly lensResolver?: (
@@ -837,6 +841,7 @@ export class SyncServerRoom {
     this.schema = schema;
     this.value = cloneDocument(initialValue);
     this.admitHook = options?.admit;
+    this.correctFn = options?.correct;
     this.defaultEpoch = options?.epoch ?? 'epoch-1';
     this.lensResolver = options?.lens;
     this.roomName = options?.room;
@@ -1358,7 +1363,8 @@ export class SyncServerRoom {
       envelope,
       validatedSteps,
       this.revision,
-      logFloor
+      logFloor,
+      this.correctFn ? { correct: this.correctFn } : undefined
     );
     if (!rebased.ok) return reject(rebased.reason);
     let rebasedSteps = rebased.steps;

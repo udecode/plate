@@ -8,6 +8,15 @@ import {
   transformTextSplice,
 } from '../core';
 import {
+  composeMarkModifications,
+  composeStepLists,
+  diffMarkRecords,
+  invertMarkModifications,
+  type MarkModification,
+  markModificationsToPatch,
+  transformMarkModifications,
+} from './ot-marks';
+import {
   lastIdx,
   moveTargetInS,
   parentOf,
@@ -22,7 +31,16 @@ import {
   transformSplitOverSplit,
 } from './ot-structural';
 
-export { transformChildrenSplice };
+export {
+  composeMarkModifications,
+  composeStepLists,
+  diffMarkRecords,
+  invertMarkModifications,
+  type MarkModification,
+  markModificationsToPatch,
+  transformChildrenSplice,
+  transformMarkModifications,
+};
 
 const isPrimitivePropValue = (v: unknown): boolean =>
   v === null ||
@@ -836,6 +854,39 @@ function transformStepPair(
       Step,
       { kind: 'setLeafMarks' | 'setMeta' | 'setProps' }
     >;
+    // Disjoint { rem, add } mark Modification algebra for non-authored leaf marks (WG-10).
+    if (
+      a.kind === 'setLeafMarks' &&
+      !Object.hasOwn(a.prev, 'authored') &&
+      !Object.hasOwn(a.next, 'authored') &&
+      !Object.hasOwn(bProp.prev, 'authored') &&
+      !Object.hasOwn(bProp.next, 'authored')
+    ) {
+      const aMods = diffMarkRecords(a.prev, a.next);
+      const bMods = diffMarkRecords(bProp.prev, bProp.next);
+      const aTransformed = transformMarkModifications(aMods, bMods, !aWinsTie);
+      const bTransformed = transformMarkModifications(bMods, aMods, aWinsTie);
+      const aBase: Record<string, unknown> = { ...a.prev };
+      for (const k of Object.keys(bProp.next)) aBase[k] = bProp.next[k];
+      for (const k of Object.keys(bProp.prev)) {
+        if (!Object.hasOwn(bProp.next, k)) aBase[k] = undefined;
+      }
+      const bBase: Record<string, unknown> = { ...bProp.prev };
+      for (const k of Object.keys(a.next)) bBase[k] = a.next[k];
+      for (const k of Object.keys(a.prev)) {
+        if (!Object.hasOwn(a.next, k)) bBase[k] = undefined;
+      }
+      const aPatch = markModificationsToPatch(aBase, aTransformed);
+      const bPatch = markModificationsToPatch(bBase, bTransformed);
+      return {
+        aPrime: aPatch.hasChanges
+          ? [{ ...a, next: aPatch.next, prev: aPatch.prev }]
+          : [],
+        bPrime: bPatch.hasChanges
+          ? [{ ...bProp, next: bPatch.next, prev: bPatch.prev }]
+          : [],
+      };
+    }
     const m = mergePropMaps(
       a.prev,
       a.next,

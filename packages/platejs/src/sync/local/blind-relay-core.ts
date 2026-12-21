@@ -80,8 +80,16 @@ export function isRelayStorageAdapter(
   );
 }
 
+/** Base-version anchor metadata linking an E2EE blind-relay envelope to a causal DAG checkpoint. */
+export interface RelayBaseVersionAnchor {
+  readonly baseFrontiers?: readonly string[];
+  readonly dagDigest?: string;
+  readonly revision?: number;
+}
+
 interface RelayEnvelopeLike {
   readonly algorithm: 'aes-256-gcm+hkdf+ed25519';
+  readonly baseAnchor?: RelayBaseVersionAnchor;
   readonly ciphertext: string;
   readonly dekId?: string;
   readonly docId: string;
@@ -384,6 +392,35 @@ export function mapRelayErrorToFailure<TReason extends string>(
   return { message, ok: false, reason: reason as TReason };
 }
 
+function isValidBaseAnchor(value: unknown): value is RelayBaseVersionAnchor {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const rec = value as Record<string, unknown>;
+  if (
+    rec.revision !== undefined &&
+    (typeof rec.revision !== 'number' ||
+      !Number.isSafeInteger(rec.revision) ||
+      rec.revision < 0)
+  ) {
+    return false;
+  }
+  if (
+    rec.dagDigest !== undefined &&
+    (typeof rec.dagDigest !== 'string' || rec.dagDigest.length === 0)
+  ) {
+    return false;
+  }
+  if (
+    rec.baseFrontiers !== undefined &&
+    (!Array.isArray(rec.baseFrontiers) ||
+      !rec.baseFrontiers.every((f) => typeof f === 'string' && f.length > 0))
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function isValidEnvelopeShape(value: unknown): value is RelayEnvelopeLike {
   if (typeof value !== 'object' || value === null) return false;
   const r = value as Record<string, unknown>;
@@ -400,7 +437,8 @@ function isValidEnvelopeShape(value: unknown): value is RelayEnvelopeLike {
     !nonEmpty(r.epochId) ||
     !nonEmpty(r.writerDeviceId) ||
     !nonEmpty(r.spaceId) ||
-    !nonEmpty(r.docId)
+    !nonEmpty(r.docId) ||
+    (r.baseAnchor !== undefined && !isValidBaseAnchor(r.baseAnchor))
   ) {
     return false;
   }
@@ -731,7 +769,14 @@ export class BlindRelayCore<
         storedEnvelope,
         serialized
       );
-      const result = { audit: access.audit, envelope: storedEnvelope, seq };
+      const result = {
+        audit: access.audit,
+        ...(storedEnvelope.baseAnchor !== undefined
+          ? { baseAnchor: cloneValue(storedEnvelope.baseAnchor) }
+          : {}),
+        envelope: storedEnvelope,
+        seq,
+      };
       await hooks?.afterAppend?.(result);
       return result;
     });

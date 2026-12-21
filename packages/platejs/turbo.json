@@ -2540,6 +2540,7 @@
         "test:partition:footnote",
         "test:partition:footnote-react",
         "test:partition:format-blocks",
+        "test:partition:history",
         "test:partition:ink",
         "test:partition:ink-react",
         "test:partition:lens",
@@ -3946,6 +3947,33 @@
         "test/format-blocks/**",
         "test/format-blocks.*",
         "test/format-blocks-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:history": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/history/**",
+        "test/history/**",
+        "test/history.*",
+        "test/history-*"
       ],
       "env": [
         "BENCH_MEASURE",
