@@ -86,7 +86,6 @@
     "apps/www/src/registry/components/editor/lazy-editor-kits.tsx": [
       "import('remark-emoji')"
     ],
-    "apps/www/src/registry/components/editor/local-sync-status.tsx": ["try {"],
     "apps/www/src/registry/components/editor/merge-view.tsx": [
       "try {",
       "try {"

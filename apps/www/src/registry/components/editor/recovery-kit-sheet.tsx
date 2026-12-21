@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import {
   CheckIcon,
-  LockIcon,
+  LifeBuoyIcon,
   PrinterIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
@@ -69,6 +69,35 @@ export function QrCode({
 }
 
 /**
+ * Render inside overlay content whose own trigger may be hidden: when the
+ * content unmounts, focus moves to `to` if that element is visible.
+ */
+export function ReturnFocus({
+  to,
+}: {
+  to: React.RefObject<HTMLElement | null>;
+}) {
+  const mounted = React.useRef(false);
+
+  React.useEffect(() => {
+    const target = to.current;
+
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      // The overlay restores focus in its own timer after unmount. Strict Mode
+      // also runs this cleanup once at mount, when the overlay is still open.
+      setTimeout(() => {
+        if (!mounted.current && target?.offsetParent) target.focus();
+      }, 0);
+    };
+  }, [to]);
+
+  return null;
+}
+
+/**
  * Printable recovery kit for an E2EE room: the 12-word recovery phrase, its
  * QR code, the space ID, the offline restore command, and a check that the
  * owner wrote the words down correctly. Client-only: the phrase never leaves
@@ -77,12 +106,19 @@ export function QrCode({
 export function RecoveryKitSheet({
   archiveName,
   className,
+  onOpenChange,
+  open,
   phrase,
+  returnFocusRef,
   spaceId,
 }: {
   archiveName?: string;
   className?: string;
+  onOpenChange?: (open: boolean) => void;
+  open?: boolean;
   phrase: string;
+  /** Gets focus on close when the built-in trigger is hidden. */
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   spaceId: string;
 }) {
   const [draft, setDraft] = React.useState('');
@@ -103,7 +139,7 @@ export function RecoveryKitSheet({
   };
 
   return (
-    <Dialog>
+    <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogTrigger asChild>
         <Button
           aria-label="Recovery kit"
@@ -111,7 +147,7 @@ export function RecoveryKitSheet({
           size="sm"
           variant="ghost"
         >
-          <LockIcon data-icon="inline-start" />
+          <LifeBuoyIcon data-icon="inline-start" />
           <span className="hidden sm:inline">Recovery</span>
         </Button>
       </DialogTrigger>
@@ -121,6 +157,7 @@ export function RecoveryKitSheet({
         data-slot="recovery-kit-sheet"
       >
         <style>{PRINT_CSS}</style>
+        {returnFocusRef && <ReturnFocus to={returnFocusRef} />}
         <DialogHeader>
           <DialogTitle>Recovery kit</DialogTitle>
           <DialogDescription>

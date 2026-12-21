@@ -5,12 +5,19 @@ import {
   ArchiveIcon,
   BanIcon,
   CheckIcon,
+  ChevronDownIcon,
   DownloadIcon,
+  GitCompareArrowsIcon,
+  KeyRoundIcon,
+  LaptopIcon,
+  LifeBuoyIcon,
   Loader2Icon,
-  LockIcon,
+  MoreHorizontalIcon,
+  RadioTowerIcon,
   RefreshCwIcon,
   ScanIcon,
   ShieldCheckIcon,
+  TabletIcon,
   UsersIcon,
 } from 'lucide-react';
 import { type Descendant, NodeApi } from 'platejs';
@@ -77,9 +84,19 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import { LocalSyncStatusBar } from '@/registry/components/editor/local-sync-status';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
-import { QrCode } from '@/registry/components/editor/recovery-kit-sheet';
+import {
+  QrCode,
+  RecoveryKitSheet,
+  ReturnFocus,
+} from '@/registry/components/editor/recovery-kit-sheet';
 
 export type RoomRotationStatus = 'failed' | 'pending' | 'rotated';
 
@@ -376,7 +393,9 @@ export function createRoomRotationJournal({
 }
 
 type RoomDeviceSpec = Readonly<{
+  color?: string;
   deviceId: string;
+  iconClass?: string;
   id: string;
   name: string;
   role: string;
@@ -803,6 +822,13 @@ type ArchiveState = Readonly<{
 // The SAS is a fixed 7-emoji sequence, so each position is its own identity.
 const SAS_SLOTS = [0, 1, 2, 3, 4, 5, 6] as const;
 
+type RoomPanel = 'archive' | 'devices' | 'menu' | 'recovery' | 'relay';
+
+// Below `sm` the room menu replaces the inline triggers. A popover still needs
+// a laid-out trigger to anchor to, so this one sits hidden under the menu button.
+const POPOVER_TRIGGER =
+  'px-2 max-sm:invisible max-sm:absolute max-sm:end-3 max-sm:top-2';
+
 const STATUS_STYLE: Record<RoomRotationStatus, string> = {
   failed: 'text-destructive',
   pending: 'text-muted-foreground',
@@ -811,31 +837,38 @@ const STATUS_STYLE: Record<RoomRotationStatus, string> = {
 
 /**
  * Toolbar for a multi-doc E2EE room: linked-doc switcher, blind relay
- * inspector, device pairing and revocation, encrypted archive export, and
- * room-wide key rotation.
+ * inspector, device pairing and revocation, recovery kit, encrypted archive
+ * export, and room-wide key rotation. Below `sm` the room actions fold into one
+ * menu.
  */
 export function E2eeRoomConsole({
   activeDocId,
   adminOnline,
-  children,
+  conflictCount = 0,
   newDevice,
   onActiveDocChange,
+  onResolveConflict,
   onSync,
   room,
+  syncState = 'idle',
   syncing,
 }: {
   activeDocId: string;
   adminOnline: boolean;
-  children?: React.ReactNode;
+  conflictCount?: number;
   newDevice: Readonly<{ deviceId: string; name: string }>;
   onActiveDocChange: (docId: string) => void;
+  onResolveConflict?: () => void;
   onSync: () => void;
   room: E2eeRoom;
+  syncState?: 'conflict' | 'idle' | 'synced';
   syncing: boolean;
 }) {
   const [envelopes, setEnvelopes] = React.useState<Envelopes>([]);
+  const [relayExpanded, setRelayExpanded] = React.useState(false);
   const [zeroPlaintext, setZeroPlaintext] = React.useState(true);
-  const [headSeq, setHeadSeq] = React.useState(0);
+  const [panel, setPanel] = React.useState<RoomPanel | null>(null);
+  const menuRef = React.useRef<HTMLButtonElement>(null);
   const [working, setWorking] = React.useState<string | null>(null);
   const [failure, setFailure] = React.useState<string | null>(null);
   const [pairing, setPairing] = React.useState<PairingState | null>(null);
@@ -858,14 +891,10 @@ export function E2eeRoomConsole({
   React.useEffect(() => {
     let live = true;
     const load = () =>
-      void Promise.all([
-        room.relay.listEnvelopes(room.spaceId, activeDocId),
-        room.relay.listEpochs(room.spaceId, activeDocId),
-      ]).then(([page, chain]) => {
+      void room.relay.listEnvelopes(room.spaceId, activeDocId).then((page) => {
         if (!live) return;
         setEnvelopes(page.envelopes);
         setZeroPlaintext(isRelayOpaque(page.envelopes, room));
-        setHeadSeq(chain.at(-1)?.depth ?? 0);
       });
 
     load();
@@ -1056,19 +1085,44 @@ export function E2eeRoomConsole({
     URL.revokeObjectURL(url);
   };
 
+  const showPanel = (id: RoomPanel, open: boolean) => {
+    if (open && id === 'relay') {
+      setZeroPlaintext(isRelayOpaque(envelopes, room));
+    }
+    setPanel((current) => (open ? id : current === id ? null : current));
+  };
+  const rotateKey = () =>
+    run('rotate', async () => {
+      await rotateRoom();
+    });
+  const menuItems: ReadonlyArray<{
+    icon: React.ReactNode;
+    id: Exclude<RoomPanel, 'menu'>;
+    label: string;
+  }> = [
+    {
+      icon: <RadioTowerIcon />,
+      id: 'relay',
+      label: `Relay (${envelopes.length})`,
+    },
+    { icon: <UsersIcon />, id: 'devices', label: 'Devices' },
+    { icon: <LifeBuoyIcon />, id: 'recovery', label: 'Recovery kit' },
+    { icon: <ArchiveIcon />, id: 'archive', label: 'Archive' },
+  ];
+
   const failed = entries.some(({ status }) => status === 'failed');
 
   return (
     <div
-      className="flex min-h-11 flex-wrap items-center gap-1.5 border-b border-border px-3 py-2"
+      className="relative flex min-h-11 flex-wrap items-center gap-x-1.5 gap-y-2 border-b border-border px-3 py-2"
       data-slot="e2ee-room-console"
     >
-      <div className="flex min-w-0 basis-full items-center gap-1 sm:flex-1 sm:basis-auto">
-        <ShieldCheckIcon className="me-1 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+      <div className="flex min-w-0 flex-1 items-center gap-1 sm:basis-auto">
+        <ShieldCheckIcon className="me-1 size-4 shrink-0 text-muted-foreground" />
         {room.docs.map((doc) => (
           <button
             aria-pressed={doc.docId === activeDoc.docId}
-            className="rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:bg-muted aria-pressed:font-medium aria-pressed:text-foreground"
+            className="rounded-md px-2 py-1 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:bg-muted aria-pressed:font-medium aria-pressed:text-foreground"
             data-e2ee-doc-tab={doc.docId}
             key={doc.docId}
             onClick={() => onActiveDocChange(doc.docId)}
@@ -1078,67 +1132,212 @@ export function E2eeRoomConsole({
             {doc.label}
           </button>
         ))}
-        <span className="ms-1 hidden shrink-0 font-mono text-xs text-muted-foreground xl:inline">
-          Epoch {headSeq}
-        </span>
       </div>
 
+      {syncState === 'synced' && (
+        <span className="inline-flex h-7 items-center gap-1 px-1.5 text-xs font-medium text-muted-foreground sm:hidden">
+          <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+          Synced
+        </span>
+      )}
+      {syncState === 'conflict' && (
+        <Button
+          className="h-7 px-1.5 text-xs font-medium text-foreground has-[>svg]:px-1.5 sm:hidden"
+          onClick={onResolveConflict ?? onSync}
+          size="xs"
+          type="button"
+          variant="ghost"
+        >
+          <GitCompareArrowsIcon
+            className="text-amber-600 dark:text-amber-400"
+            data-icon="inline-start"
+          />
+          {`${Math.max(1, conflictCount)} ${Math.max(1, conflictCount) === 1 ? 'conflict' : 'conflicts'}`}
+        </Button>
+      )}
+
+      <DropdownMenu
+        modal={false}
+        onOpenChange={(open) => showPanel('menu', open)}
+        open={panel === 'menu'}
+      >
+        <DropdownMenuTrigger>
+          <Button
+            aria-label="Room actions"
+            className="sm:hidden"
+            ref={menuRef}
+            size="icon-xs"
+            variant="ghost"
+          >
+            {working === 'rotate' ? (
+              <Loader2Icon className="animate-spin" />
+            ) : (
+              <MoreHorizontalIcon />
+            )}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48 sm:hidden">
+          {menuItems.map((item) => (
+            <DropdownMenuItem
+              data-e2ee-menu-item={item.id}
+              // The panel this item opens takes focus.
+              finalFocus={false}
+              key={item.id}
+              onSelect={() => showPanel(item.id, true)}
+            >
+              {item.icon}
+              {item.label}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuItem
+            data-e2ee-menu-item="rotate"
+            disabled={busy || !adminOnline}
+            onSelect={rotateKey}
+          >
+            <KeyRoundIcon />
+            Rotate key
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
       <Popover
-        onOpenChange={(open) => {
-          if (open) setZeroPlaintext(isRelayOpaque(envelopes, room));
-        }}
+        onOpenChange={(open) => showPanel('relay', open)}
+        open={panel === 'relay'}
       >
         <PopoverTrigger asChild>
           <Button
-            className="px-2"
+            className={POPOVER_TRIGGER}
             data-local-sync-relay-trigger
             size="sm"
             variant="ghost"
           >
-            Relay ({envelopes.length})
+            <RadioTowerIcon data-icon="inline-start" />
+            Relay
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              {envelopes.length}
+            </span>
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80 p-0">
-          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-sm font-medium">
-            Blind relay
-            <span
-              className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-xs text-emerald-700 dark:text-emerald-300"
-              data-local-sync-zero-plaintext={zeroPlaintext}
-            >
-              <ShieldCheckIcon className="size-3" />
-              {zeroPlaintext ? 'Zero plaintext on relay' : 'Leak found'}
-            </span>
+          <ReturnFocus to={menuRef} />
+          <div className="grid gap-0.5 border-b border-border px-3 py-2">
+            <div className="flex items-center justify-between gap-2 text-sm font-medium">
+              Blind relay
+              <span
+                className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-xs text-emerald-700 dark:text-emerald-300"
+                data-local-sync-zero-plaintext={zeroPlaintext}
+              >
+                <ShieldCheckIcon className="size-3" />
+                {zeroPlaintext ? 'Zero plaintext on relay' : 'Leak found'}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              The relay only sees ciphertext.
+            </p>
           </div>
-          <ul className="max-h-72 divide-y divide-border overflow-y-auto font-mono text-xs text-muted-foreground">
+          <ul className="divide-y divide-border font-mono text-xs text-muted-foreground">
             {envelopes.length === 0 && (
               <li className="px-3 py-3 font-sans text-xs">
                 Nothing relayed for {activeDoc.label} yet. Sync to send
                 encrypted updates.
               </li>
             )}
-            {envelopes.map(({ envelope: env, id }) => (
-              <li className="grid gap-0.5 px-3 py-2" key={id}>
-                <span className="font-sans text-xs text-foreground">{`${room.devices.find((d) => d.deviceId === env.writerDeviceId)?.name ?? env.writerDeviceId} · ${env.kind} · ${Math.floor((env.ciphertext.length * 3) / 4)} B · Ed25519 verified`}</span>
-                <span className="truncate">{`${env.ciphertext.slice(0, 32)}… epoch ${env.epochId.slice(0, 8)} iv ${env.iv.slice(0, 12)}`}</span>
+            {room.devices.map((device, index) => {
+              const sent = envelopes.filter(
+                ({ envelope }) => envelope.writerDeviceId === device.deviceId
+              );
+              const latest = sent.at(-1)?.envelope;
+
+              if (!latest) return null;
+              const bytes = sent.reduce(
+                (sum, { envelope }) =>
+                  sum + Math.floor((envelope.ciphertext.length * 3) / 4),
+                0
+              );
+
+              return (
+                <li className="grid gap-1 px-3 py-2" key={device.deviceId}>
+                  <span className="flex items-center gap-1.5 font-sans text-xs text-foreground">
+                    {index === 0 ? (
+                      <LaptopIcon
+                        aria-hidden
+                        className={cn('size-3.5 shrink-0', device.iconClass)}
+                      />
+                    ) : (
+                      <TabletIcon
+                        aria-hidden
+                        className={cn('size-3.5 shrink-0', device.iconClass)}
+                      />
+                    )}
+                    <span className="font-medium">{device.name}</span>
+                    <span className="text-muted-foreground">
+                      {`· ${sent.length} ${sent.length === 1 ? 'envelope' : 'envelopes'} · ${(bytes / 1024).toFixed(1)} KB`}
+                    </span>
+                    <span className="ms-auto text-muted-foreground">
+                      Signed
+                    </span>
+                  </span>
+                  <span className="truncate text-xs">
+                    {`${latest.ciphertext.slice(0, 44)}…`}
+                  </span>
+                </li>
+              );
+            })}
+            {envelopes.length > 0 && (
+              <li className="px-3 py-1.5 font-sans">
+                <button
+                  aria-expanded={relayExpanded}
+                  className="flex w-full items-center justify-between text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  onClick={() => setRelayExpanded((prev) => !prev)}
+                  type="button"
+                >
+                  <span>
+                    {relayExpanded
+                      ? `Hide all ${envelopes.length} envelopes`
+                      : `Inspect all ${envelopes.length} envelopes`}
+                  </span>
+                  <ChevronDownIcon
+                    className={cn(
+                      'size-3.5 transition-transform',
+                      relayExpanded && 'rotate-180'
+                    )}
+                  />
+                </button>
+                {relayExpanded && (
+                  <ul className="mt-1.5 max-h-48 divide-y divide-border overflow-y-auto overscroll-contain rounded-md border border-border font-mono text-xs">
+                    {envelopes.map(({ envelope: env, id }) => (
+                      <li className="grid gap-0.5 px-2 py-1.5" key={id}>
+                        <span className="font-sans text-xs text-foreground">{`${room.devices.find((d) => d.deviceId === env.writerDeviceId)?.name ?? env.writerDeviceId} · ${env.kind === 'snap' ? 'Snapshot' : 'Edit'} · ${Math.floor((env.ciphertext.length * 3) / 4)} B · key ${env.epochId.slice(0, 4)}`}</span>
+                        <span className="truncate">
+                          {`${env.ciphertext.slice(0, 40)}…`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
-            ))}
+            )}
           </ul>
         </PopoverContent>
       </Popover>
 
-      <Dialog>
+      <Dialog
+        onOpenChange={(open) => showPanel('devices', open)}
+        open={panel === 'devices'}
+      >
         <DialogTrigger asChild>
           <Button
             aria-label="Devices"
-            className="px-2"
+            className="hidden px-2 sm:inline-flex"
             size="sm"
             variant="ghost"
           >
             <UsersIcon data-icon="inline-start" />
-            <span className="hidden sm:inline">Devices</span>
+            Devices
           </Button>
         </DialogTrigger>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+          <ReturnFocus to={menuRef} />
           <DialogHeader>
             <DialogTitle>Room devices</DialogTitle>
             <DialogDescription>
@@ -1303,7 +1502,7 @@ export function E2eeRoomConsole({
                   data-e2ee-rotation-status={entry.status}
                   key={entry.docId}
                 >
-                  <LockIcon className="size-3 text-muted-foreground" />
+                  <KeyRoundIcon className="size-3 text-muted-foreground" />
                   {room.docs.find((d) => d.docId === entry.docId)?.label}
                   <span className={cn('ms-auto', STATUS_STYLE[entry.status])}>
                     {entry.status === 'rotated' && entry.epoch
@@ -1335,21 +1534,32 @@ export function E2eeRoomConsole({
         </DialogContent>
       </Dialog>
 
-      {children}
+      <RecoveryKitSheet
+        className="hidden sm:inline-flex"
+        onOpenChange={(open) => showPanel('recovery', open)}
+        open={panel === 'recovery'}
+        phrase={room.recovery.phrase}
+        returnFocusRef={menuRef}
+        spaceId={room.spaceId}
+      />
 
-      <Popover>
+      <Popover
+        onOpenChange={(open) => showPanel('archive', open)}
+        open={panel === 'archive'}
+      >
         <PopoverTrigger asChild>
           <Button
             aria-label="Archive"
-            className="px-2"
+            className={POPOVER_TRIGGER}
             size="sm"
             variant="ghost"
           >
             <ArchiveIcon data-icon="inline-start" />
-            <span className="hidden sm:inline">Archive</span>
+            Archive
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="grid w-80 gap-3 text-sm">
+          <ReturnFocus to={menuRef} />
           <div className="grid gap-1">
             <p className="font-medium">Encrypted archive</p>
             <p className="text-xs text-muted-foreground">
@@ -1367,7 +1577,7 @@ export function E2eeRoomConsole({
             {working === 'archive' ? (
               <Loader2Icon className="animate-spin" data-icon="inline-start" />
             ) : (
-              <LockIcon data-icon="inline-start" />
+              <ArchiveIcon data-icon="inline-start" />
             )}
             {archive ? 'Seal again' : 'Seal archive'}
           </Button>
@@ -1411,7 +1621,7 @@ export function E2eeRoomConsole({
                   size="xs"
                   variant="outline"
                 >
-                  <LockIcon data-icon="inline-start" />
+                  <LifeBuoyIcon data-icon="inline-start" />
                   Restore with phrase
                 </Button>
                 <Button
@@ -1457,33 +1667,57 @@ export function E2eeRoomConsole({
 
       <Button
         aria-label="Rotate key"
-        className="px-2.5"
+        className="hidden px-2 sm:inline-flex"
         data-local-sync-action="rotate-epoch"
         disabled={busy || !adminOnline}
-        onClick={() =>
-          run('rotate', async () => {
-            await rotateRoom();
-          })
-        }
+        onClick={rotateKey}
         size="sm"
-        variant="outline"
+        variant="ghost"
       >
         {working === 'rotate' ? (
           <Loader2Icon className="animate-spin" data-icon="inline-start" />
         ) : (
-          <LockIcon data-icon="inline-start" />
+          <KeyRoundIcon data-icon="inline-start" />
         )}
-        <span className="hidden sm:inline">Rotate key</span>
+        Rotate key
       </Button>
-      <Button
-        data-local-sync-action="sync-relay"
-        disabled={busy}
-        onClick={onSync}
-        size="sm"
-      >
-        <RefreshCwIcon data-icon="inline-start" />
-        Sync via E2EE relay
-      </Button>
+      {syncState === 'synced' ? (
+        <span
+          className="hidden h-8 items-center justify-end gap-1.5 pe-1.5 text-sm font-medium text-muted-foreground sm:inline-flex sm:min-w-44"
+          data-local-sync-action="sync-relay"
+        >
+          <CheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" />
+          Synced
+        </span>
+      ) : syncState === 'conflict' ? (
+        <Button
+          className="hidden justify-end ps-2 pe-1.5 font-medium text-foreground hover:bg-transparent has-[>svg]:ps-2 has-[>svg]:pe-1.5 sm:inline-flex sm:min-w-44"
+          data-local-sync-action="sync-relay"
+          disabled={busy}
+          onClick={onResolveConflict ?? onSync}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <GitCompareArrowsIcon
+            className="text-amber-600 dark:text-amber-400"
+            data-icon="inline-start"
+          />
+          {`${Math.max(1, conflictCount)} ${Math.max(1, conflictCount) === 1 ? 'conflict' : 'conflicts'}`}
+        </Button>
+      ) : (
+        <Button
+          className="h-10 w-full sm:h-8 sm:w-auto sm:min-w-44"
+          data-local-sync-action="sync-relay"
+          disabled={busy}
+          onClick={onSync}
+          size="sm"
+          variant="default"
+        >
+          <RefreshCwIcon data-icon="inline-start" />
+          Sync via E2EE relay
+        </Button>
+      )}
     </div>
   );
 }
