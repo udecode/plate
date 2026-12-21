@@ -810,8 +810,13 @@ export function browserHandle(options: MountInspection): () => void {
     zwMode: 'n' | 'z' = 'n'
   ): boolean => {
     let changed = false;
+    const hostLength = textHost.getAttribute('data-editor-length');
     if (textHost.hasAttribute('data-editor-string')) {
       textHost.removeAttribute('data-editor-string');
+      changed = true;
+    }
+    if (hostLength !== null) {
+      textHost.removeAttribute('data-editor-length');
       changed = true;
     }
     if (isEmpty) {
@@ -843,11 +848,18 @@ export function browserHandle(options: MountInspection): () => void {
           changed = true;
         }
       }
-      if (
-        textHost.querySelector(
-          '[data-editor-string="true"], [data-editor-zero-width], [data-md-role], [data-slot-token]'
-        )
-      ) {
+      const existing = textHost.querySelector<HTMLElement>(
+        '[data-editor-string="true"], [data-editor-zero-width], [data-md-role], [data-slot-token]'
+      );
+      if (existing) {
+        if (
+          hostLength !== null &&
+          existing.getAttribute('data-editor-string') === 'true' &&
+          !existing.hasAttribute('data-editor-length')
+        ) {
+          existing.setAttribute('data-editor-length', hostLength);
+          changed = true;
+        }
         return changed;
       }
       const stampTextBearingSpans = (rootEl: HTMLElement): boolean => {
@@ -880,6 +892,14 @@ export function browserHandle(options: MountInspection): () => void {
         return stamped;
       };
       if (stampTextBearingSpans(textHost)) {
+        if (hostLength !== null) {
+          const stamped = textHost.querySelector<HTMLElement>(
+            '[data-editor-string="true"]'
+          );
+          if (stamped && !stamped.hasAttribute('data-editor-length')) {
+            stamped.setAttribute('data-editor-length', hostLength);
+          }
+        }
         return true;
       }
     }
@@ -919,6 +939,9 @@ export function browserHandle(options: MountInspection): () => void {
       inner.setAttribute('data-editor-length', '0');
     } else {
       inner.setAttribute('data-editor-string', 'true');
+      if (hostLength !== null) {
+        inner.setAttribute('data-editor-length', hostLength);
+      }
     }
     while (target.firstChild) {
       inner.appendChild(target.firstChild);
