@@ -1,5 +1,79 @@
 import { TEST, touches } from './affected.mjs';
 
+const UI_SLOP_ROOTS = [
+  'apps/www/src/',
+  'apps/plite/src/',
+  'private-apps/space/src/',
+  'private-apps/space/apps/web/src/',
+  'private-apps/paper/src/',
+  'private-apps/agent/src/',
+];
+const UI_SLOP_EXT_RE = /\.(?:[cm]?tsx?|css)$/u;
+const UI_SLOP_SKIP_DIR_RE =
+  /(?:^|\/)(?:__registry__|\.next|dist|generated|node_modules)\//u;
+const isUiSlopSourceFile = (file) =>
+  UI_SLOP_ROOTS.some((prefix) => file.startsWith(prefix)) &&
+  UI_SLOP_EXT_RE.test(file) &&
+  !TEST.test(file) &&
+  !UI_SLOP_SKIP_DIR_RE.test(file);
+
+const PROD_GUARD_FULL_TOUCHES = touches(
+  '.agents/skills/prod-guard/',
+  '.gitignore',
+  '.prod-guard.json',
+  '.github/actions/',
+  '.github/workflows/',
+  'README.md',
+  'SECURITY.md',
+  'api/',
+  'apps/plite/next.config',
+  'apps/www/next.config',
+  'apps/www/public/.well-known/security.txt',
+  'apps/www/src/app/robots.ts',
+  'apps/www/vercel.json',
+  'apps/www/wrangler.',
+  'business/',
+  'content/docs/license.mdx',
+  'packages/platejs/THIRD_PARTY_NOTICES.md',
+  'packages/platejs/src/sync/',
+  'plate-verify/',
+  'private-apps/',
+  'tooling/scripts/ceo/go-live-sensors.mjs',
+  'tooling/scripts/check-prod-guard.mjs',
+  'vercel.json',
+  'wrangler.'
+);
+const PROD_GUARD_SCOPED_FULL_PREFIXES = [
+  'apps/www/src/app/(app)/account/',
+  'apps/www/src/app/(app)/og/',
+  'apps/www/src/app/(app)/pricing/',
+  'apps/www/src/app/(app)/privacy/',
+  'apps/www/src/app/(app)/security/',
+  'apps/www/src/app/(app)/terms/',
+  'apps/www/src/app/api/',
+  'apps/www/src/app/rd/',
+];
+const PROD_GUARD_SCOPED_FULL_EXACT = new Set([
+  'apps/www/src/app/robots.ts',
+  'apps/www/src/lib/account-session.ts',
+  'apps/www/src/lib/pricing.ts',
+  'apps/www/src/lib/trust-subprocessors.ts',
+  'apps/www/src/proxy.ts',
+  'apps/www/src/registry/components/editor/artifact-sheets-plugin.ts',
+]);
+const PROD_GUARD_SCOPED_CODE_RE = /\.(?:[cm]?[jt]sx?)$/u;
+const PROD_GUARD_AI_GUARD_RE =
+  /(?:^|\/)(?:ai-models|ai-route-guard|bill-protection)\.ts$/u;
+const isProdGuardScopedAppFile = (file) =>
+  (file.startsWith('apps/www/src/') || file.startsWith('apps/plite/src/')) &&
+  !PROD_GUARD_SCOPED_FULL_EXACT.has(file) &&
+  !PROD_GUARD_SCOPED_FULL_PREFIXES.some((prefix) => file.startsWith(prefix)) &&
+  !/(?:^|\/)(?:__registry__|__tests__)\//u.test(file) &&
+  !PROD_GUARD_AI_GUARD_RE.test(file) &&
+  !TEST.test(file) &&
+  !/\.d\.[cm]?ts$/u.test(file) &&
+  PROD_GUARD_SCOPED_CODE_RE.test(file);
+
 export const steps = [
   {
     name: 'registry-icons',
@@ -25,18 +99,13 @@ export const steps = [
     fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts, gate leading-separator truncate spans with a container query or shrink-0, and move {props.children} outside flex/grid gap-* or space-* pill/card containers in inline/void EditorElements",
     invariant:
       'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace, unguarded leading-separator truncate spans that collapse to orphan `·…` stubs, and void EditorElement children placed directly inside flex/grid gap-* or space-* containers.',
-    affected: touches(
-      'apps/www/src/',
-      'apps/plite/src/',
-      'private-apps/space/src/',
-      'private-apps/space/apps/web/src/',
-      'private-apps/paper/src/',
-      'private-apps/agent/src/',
-      'tooling/scripts/check-ui-slop.mjs',
-      'tooling/scripts/check-ui-slop-void-flex.mjs',
-      'tooling/scripts/check-ui-slop.test.mjs',
-      'tooling/scripts/private-files.mjs'
-    ),
+    affected: (files) =>
+      touches(
+        'tooling/scripts/check-ui-slop.mjs',
+        'tooling/scripts/check-ui-slop-void-flex.mjs',
+        'tooling/scripts/check-ui-slop.test.mjs',
+        'tooling/scripts/private-files.mjs'
+      )(files) || files.filter(isUiSlopSourceFile),
     key: [],
   },
   {
@@ -174,45 +243,24 @@ export const steps = [
     land: true,
     private: true,
     run: 'node tooling/scripts/check-prod-guard.mjs',
+    scopedRun: 'node tooling/scripts/check-prod-guard.mjs --files',
     fix: 'Fix the reported prod-guard invariant above (or add an expiring allowlist entry in .prod-guard.json) and rerun node tooling/scripts/check-prod-guard.mjs',
     invariant:
       'Deployed apps, Workers, auth/billing/legal configs, packages, migrations, headers, secrets, and GitHub workflows satisfy static prod-guard invariants (<300ms).',
     affected: (files) =>
-      touches(
-        '.agents/skills/prod-guard/',
-        '.gitignore',
-        '.prod-guard.json',
-        '.github/actions/',
-        '.github/workflows/',
-        'README.md',
-        'SECURITY.md',
-        'api/',
-        'apps/plite/next.config',
-        'apps/plite/src/',
-        'apps/www/next.config',
-        'apps/www/public/.well-known/security.txt',
-        'apps/www/src/app/robots.ts',
-        'apps/www/vercel.json',
-        'apps/www/wrangler.',
-        'business/',
-        'content/docs/license.mdx',
-        'packages/platejs/THIRD_PARTY_NOTICES.md',
-        'plate-verify/',
-        'private-apps/',
-        'tooling/scripts/ceo/go-live-sensors.mjs',
-        'tooling/scripts/check-prod-guard.mjs',
-        'vercel.json',
-        'wrangler.'
-      )(files) ||
+      PROD_GUARD_FULL_TOUCHES(files) ||
       files.some(
         (file) =>
           /^packages\/(?:cli|platejs|test)\/(?:LICENSE|package\.json)$/u.test(
             file
           ) ||
-          (file.startsWith('apps/www/src/') &&
+          ((file.startsWith('apps/www/src/') ||
+            file.startsWith('apps/plite/src/')) &&
             !file.startsWith('apps/www/src/__tests__/') &&
-            !TEST.test(file))
-      ),
+            !TEST.test(file) &&
+            !isProdGuardScopedAppFile(file))
+      ) ||
+      files.filter(isProdGuardScopedAppFile),
     key: [],
   },
   {

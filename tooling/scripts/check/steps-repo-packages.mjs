@@ -114,11 +114,13 @@ export const steps = [
       )(files) ||
       files.some(
         (file) =>
-          (file.startsWith('apps/www/src/registry/') &&
-            /\.tsx?$/u.test(file)) ||
-          (/(?:^|\/)package\.json$/u.test(file) &&
-            !file.startsWith('apps/www/public/') &&
-            !file.startsWith('docs/transplant/'))
+          /(?:^|\/)package\.json$/u.test(file) &&
+          !file.startsWith('apps/www/public/') &&
+          !file.startsWith('docs/transplant/')
+      ) ||
+      files.filter(
+        (file) =>
+          file.startsWith('apps/www/src/registry/') && /\.tsx?$/u.test(file)
       ),
     key: [],
   },

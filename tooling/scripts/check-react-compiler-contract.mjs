@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { parse } from '@babel/parser';
@@ -182,14 +182,16 @@ export function auditReactCompilerBailouts(source, file = 'fixture.tsx') {
   return issues;
 }
 
-function auditCachedRegistryBailouts(registryFiles) {
+function auditCachedRegistryBailouts(registryFiles, { partial = false } = {}) {
   const targets = registryFiles.filter(
     (file) =>
       (file.startsWith(copiedUiRoot) || file.startsWith(registryHooksRoot)) &&
       !TEST_FILE_RE.test(file)
   );
+  if (targets.length === 0) return [];
   const hidden = privatePaths(repoRoot, targets);
   const publicTargets = targets.filter((file) => !hidden.has(file));
+  if (publicTargets.length === 0) return [];
 
   const { babelVersion, compilerVersion } = loadReactCompilerRuntime();
   const cachePath = resolveBailoutCachePath();
@@ -210,7 +212,7 @@ function auditCachedRegistryBailouts(registryFiles) {
 
   let dirty = false;
   const issues = [];
-  const nextFiles = {};
+  const nextFiles = partial ? { ...cache.files } : {};
   for (const file of publicTargets) {
     const source = readFileSync(resolve(repoRoot, file), 'utf-8');
     const hash = sha256(source);
@@ -891,8 +893,53 @@ function auditReactCompilerContract() {
 const formatIssue = (issue) =>
   `- ${issue.file}:${issue.line}:${issue.column}: ${issue.reason}`;
 
+function resolveScopedRegistryFiles(explicitFiles) {
+  if (!Array.isArray(explicitFiles) || explicitFiles.length === 0) return null;
+  const scoped = [];
+  for (const rawFile of explicitFiles) {
+    const rel = (isAbsolute(rawFile) ? relative(repoRoot, rawFile) : rawFile)
+      .split(sep)
+      .join('/')
+      .replace(/^\.\//u, '');
+    if (!rel.startsWith(registryRoot) || !/\.tsx?$/u.test(rel)) {
+      return null;
+    }
+    if (existsSync(resolve(repoRoot, rel))) {
+      scoped.push(rel);
+    }
+  }
+  return [...new Set(scoped)].sort((a, b) => a.localeCompare(b));
+}
+
+export function auditScopedRegistryFiles(explicitFiles) {
+  const scopedFiles = resolveScopedRegistryFiles(explicitFiles);
+  if (scopedFiles === null) return null;
+  const registryIssues = scopedFiles.flatMap((file) =>
+    auditRegistryReactSource(
+      readFileSync(resolve(repoRoot, file), 'utf-8'),
+      file
+    )
+  );
+  const bailoutIssues = auditCachedRegistryBailouts(scopedFiles, {
+    partial: true,
+  });
+  return {
+    fileCount: scopedFiles.length,
+    issues: [...registryIssues, ...bailoutIssues],
+  };
+}
+
 function runAudit() {
-  const { fileCount, issues } = auditReactCompilerContract();
+  const explicitFiles = process.argv
+    .slice(2)
+    .filter((arg) => !arg.startsWith('-'));
+  const isCheck = process.argv.includes('--check');
+  const scopedResult =
+    isCheck && explicitFiles.length > 0
+      ? auditScopedRegistryFiles(explicitFiles)
+      : null;
+  const isScoped = scopedResult !== null;
+  const { fileCount, issues } = scopedResult ?? auditReactCompilerContract();
   const baselinedRules = new Set([RENDER_STATE_READ, COMPILER_BAILOUT]);
   const baselined = issues.filter((issue) => baselinedRules.has(issue.rule));
   const failures = issues.filter((issue) => !baselinedRules.has(issue.rule));
@@ -921,11 +968,13 @@ function runAudit() {
       ...groupFindings(baselined),
     },
     lowerCommand: 'node tooling/scripts/check-react-compiler-contract.mjs',
-    mode: process.argv.includes('--check')
-      ? 'check'
-      : process.argv.includes('--init')
-        ? 'init'
-        : 'lower',
+    mode: isScoped
+      ? 'light'
+      : isCheck
+        ? 'check'
+        : process.argv.includes('--init')
+          ? 'init'
+          : 'lower',
     newFindingsHelp: [
       'New React Compiler contract findings in shipped registry UI/hooks:',
       ...unknown.map(formatIssue),
