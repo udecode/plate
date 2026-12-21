@@ -344,7 +344,11 @@
     },
     "source-hash:partition:comments": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:lens", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:history",
+        "source-hash:partition:lens",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/features/comments/**",
         "!src/**/*.spec.*",

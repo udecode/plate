@@ -24,6 +24,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./history.json"
+    },
+    {
       "path": "./lens.json"
     }
   ]

@@ -545,10 +545,10 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
     renderVoid,
   ]);
 
-  const controls = EDITOR_INTERNALS.get(editor);
-  const isViewEditor = Boolean(controls?.isView);
   const hasAuthoredPort = Boolean(editor.getPort(AuthoredPolicyPort));
-  const isAuthoredPreviewView = Boolean(controls?.getActiveProjectionMode?.());
+  const isAuthoredPreviewView = Boolean(
+    EDITOR_INTERNALS.get(editor)?.getActiveProjectionMode?.()
+  );
   const ownDomHostPortRef = useRef<unknown>(null);
   const readOnlySnapshot = () =>
     getEditorIsReadOnly(editor, ownDomHostPortRef.current);
@@ -572,31 +572,28 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
         const el = internalEditableRef.current;
         if (
           el &&
-          !isViewEditor &&
           !hasAuthoredPort &&
           !propsRef.current.nodeSelectionFocus &&
-          editor.kit.injects.length === 0
-        ) {
-          const nextRo = Boolean(
+          !editor.kit.injects.length &&
+          Boolean(
             propsRef.current.readOnly ||
             getEditorIsReadOnly(editor, ownDomHostPortRef.current) ||
             editor.read.view.isViewing()
+          ) === effectiveReadOnlyRef.current
+        ) {
+          const nextFocused = Boolean(editor.api?.dom?.isFocused?.());
+          el.setAttribute(
+            'data-editor-focused',
+            nextFocused ? 'true' : 'false'
           );
-          if (nextRo === effectiveReadOnlyRef.current) {
-            const nextFocused = Boolean(editor.api?.dom?.isFocused?.());
-            el.setAttribute(
-              'data-editor-focused',
-              nextFocused ? 'true' : 'false'
-            );
-            if (nextFocused && !nextRo) {
-              const active = el.ownerDocument.activeElement;
-              if (isFocusedSpacerIn(el, active)) {
-                active.removeAttribute('contenteditable');
-                el.focus({ preventScroll: true });
-              }
+          if (nextFocused && !effectiveReadOnlyRef.current) {
+            const active = el.ownerDocument.activeElement;
+            if (isFocusedSpacerIn(el, active)) {
+              active.removeAttribute('contenteditable');
+              el.focus({ preventScroll: true });
             }
-            return;
           }
+          return;
         }
         bumpRender((v) => v + 1);
       }),
@@ -604,7 +601,6 @@ export function useEditableMount(session: ViewSession, overlay?: OverlayState) {
       editor,
       externalTextRuntime,
       hasAuthoredPort,
-      isViewEditor,
       internalEditableRef,
       bumpRender,
     ]

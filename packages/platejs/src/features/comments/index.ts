@@ -23,6 +23,7 @@ import {
   sameValue,
   type Selection,
   SelectionApi,
+  type SessionHost,
   subscribeEditorViewState,
   type TextNode,
   type Transaction,
@@ -40,6 +41,7 @@ import {
 import { countWork } from '../../core/ports';
 import { EDITOR_PRESENTATIONS } from '../../core/presentation-bindings';
 import { mapPoint } from '../../core/steps';
+import { registerCollabHistory } from '../../history/rebase';
 import { fnv1a64Hex } from '../../lens/sensitivity';
 
 function snapshotComment<T>(value: T): T {
@@ -1727,11 +1729,25 @@ function refreshSharedCommentAnchors({
   }
 }
 
+const COMMENTS_HISTORY_CAPABILITY_ID =
+  /*#__PURE__*/
+  Symbol.for('platejs.comments.history');
+
 /**
  * Comments plugin storing threads in DocumentSession.records['comments']
  * and attaching Lane 2 DOM semantic attribute spans (`comment_<id>` -> `[data-comment-id]`).
  */
 export const CommentsPlugin = definePlugin({
+  capabilities: [
+    {
+      createSessionState: (host: SessionHost) => {
+        registerCollabHistory(host);
+        return { state: null };
+      },
+      hookMask: 0,
+      id: COMMENTS_HISTORY_CAPABILITY_ID,
+    },
+  ],
   activate: ({ editor, onCleanup }) => {
     const session = getRawSession(editor as Editor);
     (onCleanup as (cleanup: () => void) => void)(() => {

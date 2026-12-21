@@ -158,7 +158,7 @@ export const platejsEntrypointDag = {
       })
     ),
     comments: headless(
-      directory('features/comments', ['core', 'lens'], [], {
+      directory('features/comments', ['core', 'history', 'lens'], [], {
         runtimeProof: 'plate-plugin',
       })
     ),
