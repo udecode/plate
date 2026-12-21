@@ -602,6 +602,7 @@
     "preserve-table-selection-on-focus-refresh",
     "prompt-editor-headless-plugin",
     "redaction-ai-document-filter",
+    "restore-blind-relay-sqlite-migrations",
     "restore-editor-tab-and-widget-keys",
     "slice-replace-node-selection-container",
     "sources-reference-plugin",

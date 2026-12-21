@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.117
+
+### Patch Changes
+
+- [`6af6723`](https://github.com/udecode/plate/commit/6af67230f7eb41ead2f079dff95d2c00600b7f9f) by [@zbeyens](https://github.com/zbeyens) – Restore idempotent SQLite `is_chunked` and `part_idx -> part` column migrations in Cloudflare blind-relay storage
+
 ## 54.0.0-beta.116
 
 ### Patch Changes
