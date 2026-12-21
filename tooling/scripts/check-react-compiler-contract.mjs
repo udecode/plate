@@ -667,7 +667,6 @@ export function auditRegistryReactSource(source, file = 'fixture.tsx') {
 
 function auditReactCompilerTextContract({
   appConfigs,
-  compilerConfig,
   lintConfig,
   lockfile,
   manifests,
@@ -675,17 +674,6 @@ function auditReactCompilerTextContract({
   const issues = [];
   const report = (file, reason) =>
     issues.push({ column: 1, file, line: 1, reason });
-
-  if (
-    !/babel-plugin-react-compiler['"][\s\S]{0,240}?target:\s*['"]19['"]/.test(
-      compilerConfig.source
-    )
-  ) {
-    report(
-      compilerConfig.file,
-      'package compilation must target the React 19 runtime'
-    );
-  }
 
   if (lintConfig) {
     const enabledReactRules = [
@@ -880,13 +868,6 @@ function auditReactCompilerContract() {
         ),
       },
     ],
-    compilerConfig: {
-      file: 'tooling/config/tsdown.config.ts',
-      source: readFileSync(
-        resolve(repoRoot, 'tooling/config/tsdown.config.ts'),
-        'utf-8'
-      ),
-    },
     lockfile: {
       file: 'pnpm-lock.yaml',
       source: readFileSync(resolve(repoRoot, 'pnpm-lock.yaml'), 'utf-8'),
@@ -902,7 +883,7 @@ function auditReactCompilerContract() {
   });
 
   return {
-    fileCount: registryFiles.length + manifestFiles.length + 4,
+    fileCount: registryFiles.length + manifestFiles.length + 3,
     issues: [...registryIssues, ...bailoutIssues, ...textIssues],
   };
 }

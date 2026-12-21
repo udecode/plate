@@ -88,10 +88,9 @@ export const steps = [
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           file === 'packages/platejs/package.json' ||
           file === 'packages/platejs/scripts/subpath-source-map.json' ||
+          file === 'packages/platejs/scripts/build-vnext.mjs' ||
+          file === 'packages/platejs/scripts/build-initializers.mjs' ||
           file === 'packages/platejs/tsconfig.json' ||
-          file === 'packages/platejs/tsdown.config.mts' ||
-          file === 'tooling/config/tsdown.config.ts' ||
-          file === 'tooling/config/direct-package.config.mts' ||
           ['space', 'paper', 'agent'].some((appName) =>
             templateSharedPathsFor(appName).some((prefix) =>
               file.startsWith(prefix)

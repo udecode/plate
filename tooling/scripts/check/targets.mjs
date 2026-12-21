@@ -397,10 +397,10 @@ const WWW_BUILD_SCRIPTS = new Set([
   'apps/www/scripts/vendored-shadcn.mts',
 ]);
 const WWW_BUILD_TOOLING_SCRIPTS = new Set([
+  'tooling/scripts/build-bun-package.mjs',
   'tooling/scripts/check-package-build-artifacts.mjs',
   'tooling/scripts/check-package-declaration-brands.mjs',
   'tooling/scripts/finalize-plate-declarations.mjs',
-  'tooling/scripts/fix-declaration-specifiers.mjs',
   'tooling/scripts/plite-internal-symbols.mjs',
 ]);
 export const wwwBuildAffected = (files) =>

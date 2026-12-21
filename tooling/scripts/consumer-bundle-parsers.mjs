@@ -123,7 +123,8 @@ const SOURCE_RESOLVE_EXTS = [
 const PACKAGE_SOURCE_PATHS = [
   'packages/platejs/src',
   'packages/platejs/package.json',
-  'packages/platejs/tsdown.config.mts',
+  'packages/platejs/scripts/build-vnext.mjs',
+  'packages/platejs/scripts/build-initializers.mjs',
 ];
 const STATIC_RELATIVE_IMPORT_RE =
   /import\s*(?:[^;"']*?\s*from\s*)?["']\.\/([^"']+\.js)["']/gu;

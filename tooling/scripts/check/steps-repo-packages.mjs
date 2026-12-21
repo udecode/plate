@@ -15,7 +15,6 @@ export const steps = [
       'packages/platejs/src/',
       'packages/platejs/package.json',
       'packages/platejs/scripts/build-vnext.mjs',
-      'packages/platejs/scripts/build-esm.mjs',
       'packages/platejs/scripts/build-initializers.mjs',
       'packages/platejs/scripts/subpath-source-map.json',
       'packages/platejs/tsconfig.json',
@@ -99,7 +98,6 @@ export const steps = [
         'apps/plite/next.config.ts',
         'oxlint.config.ts',
         'pnpm-lock.yaml',
-        'tooling/config/tsdown.config.ts',
         'tooling/scripts/check-react-compiler-contract'
       )(files) ||
       files.some(
@@ -146,8 +144,8 @@ export const steps = [
         'apps/www/src/previews/manifest.ts',
         'content/docs/',
         'skills/plate/',
-        'tooling/config/tsdown.config.ts',
         'tooling/entrypoints/',
+        'tooling/scripts/build-bun-package.mjs',
         'tooling/scripts/build-package-docs.mjs',
         'tooling/scripts/check-plite-release-artifacts.mjs',
         'tooling/scripts/release-artifacts/',
@@ -157,7 +155,7 @@ export const steps = [
       )(files) ||
       files.some(
         (file) =>
-          /^packages\/[^/]+\/(?:package\.json$|README\.md$|THIRD_PARTY_NOTICES\.md$|tsdown\.config\.|src\/)/u.test(
+          /^packages\/[^/]+\/(?:package\.json$|README\.md$|THIRD_PARTY_NOTICES\.md$|build\.mjs$|scripts\/|src\/)/u.test(
             file
           ) && !TEST.test(file)
       ),

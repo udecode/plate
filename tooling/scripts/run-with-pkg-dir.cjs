@@ -20,8 +20,6 @@ if (!command) {
 const PROJECT_CWD = path.resolve(__dirname, '..', '..');
 const INIT_CWD = process.cwd();
 
-const tsdownConfig = path.join(PROJECT_CWD, 'tooling/config/tsdown.config.ts');
-
 function run(cmd, cmdArgs = [], options = {}) {
   const spawnOptions = {
     stdio: 'inherit',
@@ -44,44 +42,10 @@ function runPnpm(script, scriptArgs = []) {
   return run(pnpmCmd, ['exec', script, ...scriptArgs]);
 }
 
-const runTsdown = (watch = false) => {
-  const tsdownBin = path.join(
-    PROJECT_CWD,
-    'node_modules',
-    '.bin',
-    process.platform === 'win32' ? 'tsdown.cmd' : 'tsdown'
-  );
-  const args = ['--config', tsdownConfig, '--log-level', 'warn'];
-  if (watch) args.push('--watch');
-  const result = run(tsdownBin, [...args, ...commandArgs]);
-
-  if (!watch && result.status === 0) {
-    const buildTsconfig = path.join(INIT_CWD, 'tsconfig.build.json');
-    const declarations = runPnpm('tsc', ['-p', buildTsconfig]);
-
-    if (declarations.status !== 0) return declarations;
-
-    return run(process.execPath, [
-      path.join(
-        PROJECT_CWD,
-        'tooling/scripts/check-package-declaration-brands.mjs'
-      ),
-      INIT_CWD,
-    ]);
-  }
-
-  return result;
-};
-
 let result;
 switch (command) {
-  case 'p:build':
-  case 'p:tsdown': {
-    result = runTsdown(false);
-    break;
-  }
-  case 'p:build:watch': {
-    result = runTsdown(true);
+  case 'p:build': {
+    result = runPnpm('bun', ['build.mjs', ...commandArgs]);
     break;
   }
   case 'p:clean': {

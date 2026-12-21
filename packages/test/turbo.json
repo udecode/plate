@@ -12,11 +12,10 @@
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
         "!src/**/__tests__/**",
-        "$TURBO_ROOT$/tooling/config/direct-package.config.mts",
-        "$TURBO_ROOT$/tooling/config/tsdown.config.ts",
+        "$TURBO_ROOT$/tooling/scripts/build-bun-package.mjs",
         "$TURBO_ROOT$/tooling/scripts/check-package-build-artifacts.mjs",
         "tsconfig.build.json",
-        "tsdown.config.mts"
+        "build.mjs"
       ],
       "outputLogs": "errors-only",
       "outputs": ["dist/**"]

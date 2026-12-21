@@ -319,15 +319,24 @@ const reduceSourceTaskDependencies = (packageName, deps) => {
     .sort(compareStrings);
 };
 
-const buildInputs = [
-  'src/**',
-  ...sourceTestInputNegations,
-  '$TURBO_ROOT$/tooling/config/direct-package.config.mts',
-  '$TURBO_ROOT$/tooling/config/tsdown.config.ts',
-  '$TURBO_ROOT$/tooling/scripts/check-package-build-artifacts.mjs',
-  'tsconfig.build.json',
-  'tsdown.config.mts',
-];
+const packageBuildInputs = (packageName) =>
+  packageName === 'platejs'
+    ? [
+        'src/**',
+        ...sourceTestInputNegations,
+        'scripts/build-vnext.mjs',
+        'scripts/build-initializers.mjs',
+        'scripts/subpath-source-map.json',
+        'tsconfig.json',
+      ]
+    : [
+        'src/**',
+        ...sourceTestInputNegations,
+        '$TURBO_ROOT$/tooling/scripts/build-bun-package.mjs',
+        '$TURBO_ROOT$/tooling/scripts/check-package-build-artifacts.mjs',
+        'tsconfig.build.json',
+        'build.mjs',
+      ];
 
 export const createPackageTurboConfig = (packageName) => {
   const definition = entrypointDags[packageName];
@@ -339,7 +348,7 @@ export const createPackageTurboConfig = (packageName) => {
       cache: true,
       dependsOn: ['^build'],
       env: ['CI'],
-      inputs: buildInputs,
+      inputs: packageBuildInputs(packageName),
       outputLogs: 'errors-only',
       outputs: ['dist/**'],
     },

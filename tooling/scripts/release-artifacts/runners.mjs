@@ -460,21 +460,16 @@ export async function bundleConsumerEntryAsync(
   ]);
 
   await runCommandAsync(
-    join(repoRoot, 'node_modules', '.bin', 'tsdown'),
+    join(repoRoot, 'node_modules', '.bin', 'bun'),
     [
+      'build',
       entryName,
-      '--no-config',
-      '--format',
-      'esm',
-      '--platform',
-      'node',
-      '--out-dir',
+      '--format=esm',
+      '--target=node',
+      '--outdir',
       outputDirectory,
-      '--tsconfig',
-      'tsconfig.bundler.json',
+      '--tsconfig-override=tsconfig.bundler.json',
       '--minify',
-      '--logLevel',
-      'error',
       ...externalArguments,
     ],
     { cwd: consumerDirectory }

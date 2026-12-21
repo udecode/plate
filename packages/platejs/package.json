@@ -647,7 +647,7 @@
   "scripts": {
     "brl": "echo 'No barrels to generate'",
     "build": "node scripts/build-vnext.mjs",
-    "build:watch": "node ../../tooling/scripts/plate-pkg.cjs p:build:watch",
+    "build:watch": "bun --watch scripts/build-vnext.mjs",
     "clean": "node ../../tooling/scripts/plate-pkg.cjs p:clean",
     "lint": "node ../../tooling/scripts/plate-pkg.cjs p:lint",
     "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
@@ -743,7 +743,6 @@
     "@zip.js/zip.js": "2.15.0",
     "commonmark-spec": "0.31.2",
     "diff-match-patch-ts": "^0.6.0",
-    "esbuild": "0.25.12",
     "fast-check": "^3.23.2",
     "katex": "0.16.22",
     "linkedom": "0.18.13",
