@@ -14,6 +14,7 @@ import {
   matches,
   PROSE,
   reachesProduct,
+  repoTrackedFiles,
   RESOLVER_CONFIG,
   root,
   source,
@@ -46,6 +47,7 @@ export {
   reachesProduct,
   reachesTests,
   reachesTestsDetail,
+  repoTrackedFiles,
   RESOLVER_CONFIG,
   root,
   source,
@@ -106,6 +108,9 @@ const runtimeImportGraph = () => {
     return seen;
   };
   runtimeImports = { closureOf, real, save };
+  process.once('exit', () => {
+    runtimeImports?.save();
+  });
   return runtimeImports;
 };
 // A formal check is one Bun script under the source aliases, so a source file

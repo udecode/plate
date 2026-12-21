@@ -387,8 +387,8 @@ export function releaseDue({
 const commonDir = (runner) =>
   runner.git('rev-parse', '--path-format=absolute', '--git-common-dir');
 
-const usage = (message) => {
-  console.error(`${message}\n${USAGE}`);
+const usage = (message, error = console.error) => {
+  error(`${message}\n${USAGE}`);
   return 2;
 };
 
@@ -408,13 +408,16 @@ const dispatchReleaseWorkflow = (runner, mode) =>
 // Triggers the hands-free beta workflow when green changesets clear the
 // cooldown (at most once per WAKE_GAP_MS), or keeps the open version PR
 // synced to a newer green tip with pending changesets.
-const wake = () => {
-  const runner = makeRunner();
+const wake = ({
+  error = console.error,
+  log = console.info,
+  runner = makeRunner(),
+} = {}) => {
   const common = commonDir(runner);
   const events = readLocalCiEvents(common);
   const decision = releaseDue({ runner });
   if (decision.stuck) {
-    console.error(`Stuck beta release: ${decision.why}.`);
+    error(`Stuck beta release: ${decision.why}.`);
     return 1;
   }
   if (decision.due) {
@@ -424,7 +427,7 @@ const wake = () => {
         (event) => event.kind === 'release' && Date.parse(event.at) > since
       )
     ) {
-      console.info(
+      log(
         `A release event came in the last ${Math.round(WAKE_GAP_MS / 60_000)} minutes.`
       );
       return 0;
@@ -438,7 +441,7 @@ const wake = () => {
       wake: false,
       why: decision.why,
     });
-    console.info(
+    log(
       `Triggered beta auto-release for green tip ${decision.green.slice(0, 10)}: ${decision.why}.`
     );
     return 0;
@@ -462,25 +465,26 @@ const wake = () => {
         tip: decision.green,
         wake: false,
       });
-      console.info(
+      log(
         `No beta is due: ${decision.why}. Synced version PR to green tip ${decision.green.slice(0, 10)}.`
       );
       return 0;
     }
   }
-  console.info(`No beta is due: ${decision.why}.`);
+  log(`No beta is due: ${decision.why}.`);
   return 0;
 };
 
-const due = () => {
-  const runner = makeRunner();
+const due = ({ log = console.info, runner = makeRunner() } = {}) => {
   const result = releaseDue({ runner });
-  console.info(JSON.stringify(result, null, 2));
+  log(JSON.stringify(result, null, 2));
   return 0;
 };
 
-const trigger = (args) => {
-  const runner = makeRunner();
+const trigger = (
+  args,
+  { error = console.error, log = console.info, runner = makeRunner() } = {}
+) => {
   const dry = args.includes('--dry');
   const auto = args.includes('--auto');
   const sync = args.includes('--sync');
@@ -491,7 +495,8 @@ const trigger = (args) => {
     1
   ) {
     return usage(
-      'pass at most one of --manual, --auto, --sync, or --sync-tags'
+      'pass at most one of --manual, --auto, --sync, or --sync-tags',
+      error
     );
   }
   const mode = auto
@@ -503,42 +508,57 @@ const trigger = (args) => {
         : 'manual';
   if (syncTags) {
     if (dry) {
-      console.info('Would dispatch release.yml mode=sync-tags.');
+      log('Would dispatch release.yml mode=sync-tags.');
       return 0;
     }
     dispatchReleaseWorkflow(runner, 'sync-tags');
-    console.info('Dispatched release.yml mode=sync-tags.');
+    log('Dispatched release.yml mode=sync-tags.');
     return 0;
   }
   fetchNext(runner);
   const green = fetchGreenRef(runner);
   if (!green || runner.contains(green, 'origin/next') !== 0) {
-    console.error(`origin has no ${GREEN_REF} commit on next to release.`);
+    error(`origin has no ${GREEN_REF} commit on next to release.`);
     return 1;
   }
   if (dry) {
-    console.info(
+    log(
       `Would dispatch release.yml mode=${mode} for green tip ${green.slice(0, 10)}.`
     );
     return 0;
   }
   dispatchReleaseWorkflow(runner, mode);
-  console.info(
+  log(
     `Dispatched release.yml mode=${mode} for green tip ${green.slice(0, 10)}.`
   );
   return 0;
 };
 
-const COMMANDS = { due, trigger, wake };
+export function runBetaRelease(
+  argv,
+  {
+    error: writeError = console.error,
+    log = console.info,
+    runner = makeRunner(),
+  } = {}
+) {
+  const [command, ...rest] = argv;
+  try {
+    if (command === 'due') return due({ log, runner });
+    if (command === 'wake') return wake({ error: writeError, log, runner });
+    if (command === 'trigger') {
+      return trigger(rest, { error: writeError, log, runner });
+    }
+    return usage(
+      command ? `unknown command ${command}` : 'name a command',
+      writeError
+    );
+  } catch (error) {
+    writeError(`beta-release ${command}: ${error.message}`);
+    return 1;
+  }
+}
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [command, ...rest] = process.argv.slice(2);
-  try {
-    process.exitCode = COMMANDS[command]
-      ? COMMANDS[command](rest)
-      : usage(command ? `unknown command ${command}` : 'name a command');
-  } catch (error) {
-    console.error(`beta-release ${command}: ${error.message}`);
-    process.exitCode = 1;
-  }
+  process.exitCode = runBetaRelease(process.argv.slice(2));
 }

@@ -4,7 +4,6 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import { commonDir, INTERRUPTED } from '../check-steps.mjs';
-import { trackedFiles } from '../private-files.mjs';
 import { failureFile, failuresOf } from '../step-failures.mjs';
 import {
   GLOBAL_PATHS,
@@ -13,6 +12,7 @@ import {
   lockfileReach,
   matches,
   reachesTestsDetail,
+  repoTrackedFiles,
   root,
   TEST,
   toolingReach,
@@ -37,7 +37,7 @@ const slowTestFileSet = () => {
 };
 export const fastTestSuiteFiles = () => {
   const slow = slowTestFileSet();
-  return trackedFiles(root, { untracked: true })
+  return repoTrackedFiles()
     .filter((file) => inTestSuite(file) && !slow.has(file))
     .sort((a, b) => a.localeCompare(b));
 };

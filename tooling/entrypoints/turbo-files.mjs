@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { vitestSuiteOf } from '../config/test-suites.mjs';
 import { commonDir } from '../scripts/check-steps.mjs';
 import {
-  importClosure,
   isTypecheckedSource,
   moduleSpecifiers,
   resolveImport,
@@ -61,6 +60,7 @@ const typecheckedExternalTestFiles = {
 };
 
 let graphStore;
+const resolvedEdgesCache = new Map();
 const getGraphStore = () => {
   if (graphStore !== undefined) return graphStore;
   const common = commonDir(repoRoot);
@@ -73,6 +73,11 @@ const getGraphStore = () => {
         }
       )
     : null;
+  if (graphStore) {
+    process.once('exit', () => {
+      graphStore?.save();
+    });
+  }
   return graphStore;
 };
 
@@ -80,14 +85,34 @@ export const saveEntrypointImportGraph = () => {
   graphStore?.save();
 };
 
-const cachedImportClosure = (files, follows = () => true) => {
+const resolvedEdgesOf = (filename) => {
+  let edges = resolvedEdgesCache.get(filename);
+  if (edges) return edges;
   const store = getGraphStore();
-  return importClosure(
-    files,
-    follows,
-    store ? store.moduleSpecifiers : moduleSpecifiers,
-    store ? store.resolveImport : resolveImport
-  );
+  const specifiersOf = store ? store.moduleSpecifiers : moduleSpecifiers;
+  const resolve = store ? store.resolveImport : resolveImport;
+  edges = [];
+  for (const specifier of specifiersOf(filename)) {
+    const resolved = resolve(filename, specifier);
+    if (resolved) edges.push(resolved);
+  }
+  resolvedEdgesCache.set(filename, edges);
+  return edges;
+};
+
+const cachedImportClosure = (files, follows = () => true) => {
+  const seen = new Set();
+  const pending = [...files];
+  while (pending.length > 0) {
+    const filename = pending.pop();
+    if (seen.has(filename)) continue;
+    seen.add(filename);
+    if (!follows(filename)) continue;
+    for (const resolved of resolvedEdgesOf(filename)) {
+      if (!seen.has(resolved)) pending.push(resolved);
+    }
+  }
+  return [...seen];
 };
 
 const tsconfigChainCache = new Map();
@@ -169,15 +194,26 @@ const sourceFileCategory = (packageName, filename) => {
     : 'source';
 };
 
+const externalTestCandidatesCache = new WeakMap();
+
+const externalTestCandidates = (definition) => {
+  let cached = externalTestCandidatesCache.get(definition);
+  if (!cached) {
+    cached = Object.entries(definition.entrypoints)
+      .filter(([, entrypoint]) => entrypoint.sourceKind !== 'root')
+      .toSorted(
+        ([, left], [, right]) => right.source.length - left.source.length
+      );
+    externalTestCandidatesCache.set(definition, cached);
+  }
+  return cached;
+};
+
 const classifyExternalTest = (definition, relativePath) => {
   const normalizedRelativePath = normalizeSourcePath(relativePath);
-  const candidates = Object.entries(definition.entrypoints)
-    .filter(([, entrypoint]) => entrypoint.sourceKind !== 'root')
-    .toSorted(
-      ([, left], [, right]) => right.source.length - left.source.length
-    );
-
-  for (const [entrypointName, entrypoint] of candidates) {
+  for (const [entrypointName, entrypoint] of externalTestCandidates(
+    definition
+  )) {
     if (
       normalizedRelativePath === entrypoint.source ||
       normalizedRelativePath.startsWith(`${entrypoint.source}/`) ||
@@ -191,37 +227,58 @@ const classifyExternalTest = (definition, relativePath) => {
   return 'root';
 };
 
+const classifyFileCache = new Map();
+
 export const classifyPackageFile = (packageName, filename) => {
+  let perPackage = classifyFileCache.get(packageName);
+  if (!perPackage) {
+    perPackage = new Map();
+    classifyFileCache.set(packageName, perPackage);
+  }
+  const cached = perPackage.get(filename);
+  if (cached !== undefined) return cached;
+
   const definition = entrypointDags[packageName];
   const relativePath = packageRelativePath(packageName, filename);
-
+  let result = 'root';
   if (relativePath.startsWith('src/')) {
-    return classifyEntrypoint(definition, relativePath.slice('src/'.length));
+    result = classifyEntrypoint(definition, relativePath.slice('src/'.length));
+  } else if (relativePath.startsWith('test/')) {
+    result = classifyExternalTest(
+      definition,
+      relativePath.slice('test/'.length)
+    );
   }
-  if (relativePath.startsWith('test/')) {
-    return classifyExternalTest(definition, relativePath.slice('test/'.length));
-  }
-
-  return 'root';
+  perPackage.set(filename, result);
+  return result;
 };
+
+const packageSourceFilesCache = new Map();
+const packagePartitionSourceFilesCache = new Map();
+const packageRuntimeTestFilesCache = new Map();
 
 export const getPackageSourceFiles = (
   packageName,
   { entrypointName, tests = false } = {}
-) =>
-  walkFiles(path.join(packageRoot(packageName), 'src'))
-    .filter((filename) => sourceFilePattern.test(filename))
-    .filter(
-      (filename) =>
-        sourceFileCategory(packageName, filename) ===
-        (tests ? 'tests' : 'source')
-    )
-    .filter(
-      (filename) =>
-        entrypointName === undefined ||
-        classifyPackageFile(packageName, filename) === entrypointName
-    )
-    .sort(compareStrings);
+) => {
+  const baseKey = `${packageName}:${tests ? 'tests' : 'source'}`;
+  let base = packageSourceFilesCache.get(baseKey);
+  if (!base) {
+    base = walkFiles(path.join(packageRoot(packageName), 'src'))
+      .filter((filename) => sourceFilePattern.test(filename))
+      .filter(
+        (filename) =>
+          sourceFileCategory(packageName, filename) ===
+          (tests ? 'tests' : 'source')
+      )
+      .sort(compareStrings);
+    packageSourceFilesCache.set(baseKey, base);
+  }
+  if (entrypointName === undefined) return [...base];
+  return base.filter(
+    (filename) => classifyPackageFile(packageName, filename) === entrypointName
+  );
+};
 
 const partitionEntrypoints = (packageName, partitionName) =>
   entrypointDags[packageName].taskPartitions[partitionName];
@@ -235,21 +292,52 @@ export const getPackagePartitionSourceFiles = (
   packageName,
   partitionName,
   { tests = false } = {}
-) =>
-  getPackageSourceFiles(packageName, { tests }).filter((filename) =>
-    partitionOwnsFile(packageName, partitionName, filename)
-  );
+) => {
+  const groupKey = `${packageName}:${tests ? 'tests' : 'source'}`;
+  let byPartition = packagePartitionSourceFilesCache.get(groupKey);
+  if (!byPartition) {
+    byPartition = new Map();
+    const definition = entrypointDags[packageName];
+    for (const part of Object.keys(definition.taskPartitions)) {
+      byPartition.set(part, []);
+    }
+    for (const filename of getPackageSourceFiles(packageName, { tests })) {
+      const part = entrypointTaskPartition(
+        packageName,
+        classifyPackageFile(packageName, filename)
+      );
+      byPartition.get(part)?.push(filename);
+    }
+    packagePartitionSourceFilesCache.set(groupKey, byPartition);
+  }
+  return [...(byPartition.get(partitionName) ?? [])];
+};
 
-export const getPackageRuntimeTestFiles = (packageName, partitionName) =>
-  [
-    ...walkFiles(path.join(packageRoot(packageName), 'src')),
-    ...walkFiles(path.join(packageRoot(packageName), 'test')),
-  ]
-    .filter((filename) => runtimeTestPattern.test(filename))
-    .filter((filename) =>
-      partitionOwnsFile(packageName, partitionName, filename)
-    )
-    .sort(compareStrings);
+export const getPackageRuntimeTestFiles = (packageName, partitionName) => {
+  let byPartition = packageRuntimeTestFilesCache.get(packageName);
+  if (!byPartition) {
+    byPartition = new Map();
+    const definition = entrypointDags[packageName];
+    for (const part of Object.keys(definition.taskPartitions)) {
+      byPartition.set(part, []);
+    }
+    const all = [
+      ...walkFiles(path.join(packageRoot(packageName), 'src')),
+      ...walkFiles(path.join(packageRoot(packageName), 'test')),
+    ]
+      .filter((filename) => runtimeTestPattern.test(filename))
+      .sort(compareStrings);
+    for (const filename of all) {
+      const part = entrypointTaskPartition(
+        packageName,
+        classifyPackageFile(packageName, filename)
+      );
+      byPartition.get(part)?.push(filename);
+    }
+    packageRuntimeTestFilesCache.set(packageName, byPartition);
+  }
+  return [...(byPartition.get(partitionName) ?? [])];
+};
 
 export const packageTestFiles = () => {
   const files = new Map();

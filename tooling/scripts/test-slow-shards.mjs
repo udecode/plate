@@ -72,7 +72,7 @@ export const TEST_SLOW_SHARDS = Object.freeze([
   }),
   Object.freeze({
     areas: ['tooling', '.agents'],
-    cores: 4,
+    cores: 6,
     holds: [],
     id: 'tooling-ops-ci',
     matches: isToolingOpsCiFile,

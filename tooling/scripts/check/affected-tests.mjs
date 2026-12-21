@@ -4,13 +4,13 @@ import { basename, dirname, join, relative } from 'node:path';
 import { packageTestFiles } from '../../entrypoints/entrypoint-turbo.mjs';
 import { commonDir } from '../check-steps.mjs';
 import { mentionsOutsideComments, storedGraph } from '../import-graph.mjs';
-import { trackedFiles } from '../private-files.mjs';
 import {
   CODE,
   inTestSuite,
   latin1Text,
   literal,
   reachesProduct,
+  repoTrackedFiles,
   root,
   sources,
   TEST,
@@ -29,10 +29,16 @@ let imports;
 const importGraph = () => {
   if (imports) return imports;
   const real = realpathSync(root);
+  const realPrefix = `${real}/`;
+  const relPath = (file) =>
+    file.startsWith(realPrefix)
+      ? file.slice(realPrefix.length)
+      : relative(real, file);
   const { moduleSpecifiers, resolveImport, save } = storedGraph(
     join(commonDir(root), 'plate-imports'),
     real
   );
+  process.once('exit', save);
   const edges = new Map();
   const edgesOf = (file) => {
     if (!edges.has(file)) {
@@ -52,17 +58,15 @@ const importGraph = () => {
     }
     return edges.get(file);
   };
-  imports = { edgesOf, real, save };
+  imports = { edgesOf, real, relPath };
   return imports;
 };
 let testImporters;
 const fastTestImporters = () => {
   if (testImporters) return testImporters;
-  const { edgesOf, real, save } = importGraph();
+  const { edgesOf, real, relPath } = importGraph();
   testImporters = new Map();
-  for (const test of trackedFiles(root, { untracked: true }).filter(
-    inTestSuite
-  )) {
+  for (const test of repoTrackedFiles().filter(inTestSuite)) {
     const seen = new Set();
     const pending = [join(real, test)];
     while (pending.length > 0) {
@@ -72,12 +76,11 @@ const fastTestImporters = () => {
       pending.push(...edgesOf(file));
     }
     for (const file of seen) {
-      const loaded = relative(real, file);
+      const loaded = relPath(file);
       if (!testImporters.has(loaded)) testImporters.set(loaded, new Set());
       testImporters.get(loaded).add(test);
     }
   }
-  save();
   return testImporters;
 };
 const namingTestsCache = new Map();
@@ -141,9 +144,9 @@ const SCRIPT_TEST_DIR =
 let scriptDirImporters;
 const scriptDirTests = (file) => {
   if (!scriptDirImporters) {
-    const { edgesOf, real, save } = importGraph();
+    const { edgesOf, real, relPath } = importGraph();
     scriptDirImporters = new Map();
-    const scripts = trackedFiles(root, { untracked: true }).filter(
+    const scripts = repoTrackedFiles().filter(
       (candidate) =>
         SCRIPT_TEST_DIR.test(candidate) &&
         CODE.test(candidate) &&
@@ -159,7 +162,7 @@ const scriptDirTests = (file) => {
         pending.push(...edgesOf(current));
       }
       for (const loaded of seen) {
-        const rel = relative(real, loaded);
+        const rel = relPath(loaded);
         if (!SCRIPT_TEST_DIR.test(rel)) continue;
         if (!scriptDirImporters.has(rel)) {
           scriptDirImporters.set(rel, new Set());
@@ -167,7 +170,6 @@ const scriptDirTests = (file) => {
         scriptDirImporters.get(rel).add(script);
       }
     }
-    save();
   }
   const scripts = scriptDirImporters.get(file) ?? new Set([file]);
   return [...new Set([...scripts].flatMap((script) => namingTests(script)))];
@@ -363,7 +365,7 @@ const testOwnsModule = (test, mod) => {
 let packageGraphCache;
 const packageTestGraph = () => {
   if (packageGraphCache) return packageGraphCache;
-  const { edgesOf, real, save } = importGraph();
+  const { edgesOf, real, relPath } = importGraph();
   const tests = new Set();
   for (const [test, { browser }] of packageTestFiles()) {
     if (!browser) tests.add(test);
@@ -376,10 +378,10 @@ const packageTestGraph = () => {
     const current = pending.pop();
     if (seen.has(current)) continue;
     seen.add(current);
-    const currentRel = relative(real, current);
+    const currentRel = relPath(current);
     const isTest = tests.has(currentRel);
     for (const dep of edgesOf(current)) {
-      const depRel = relative(real, dep);
+      const depRel = relPath(dep);
       if (!reverseEdges.has(depRel)) reverseEdges.set(depRel, new Set());
       reverseEdges.get(depRel).add(currentRel);
       if (isTest) {
@@ -389,7 +391,6 @@ const packageTestGraph = () => {
       if (!seen.has(dep)) pending.push(dep);
     }
   }
-  save();
   packageGraphCache = { directTests, reverseEdges, tests };
   return packageGraphCache;
 };
@@ -417,9 +418,9 @@ const WORKSPACE_REVERSE_IGNORED_PREFIXES = [
 let workspaceReverseCache;
 const workspaceReverseEdges = () => {
   if (workspaceReverseCache) return workspaceReverseCache;
-  const { edgesOf, real, save } = importGraph();
+  const { edgesOf, real, relPath } = importGraph();
   const reverse = new Map();
-  for (const file of trackedFiles(root, { untracked: true })) {
+  for (const file of repoTrackedFiles()) {
     if (
       !/\.[cm]?[jt]sx?$/u.test(file) ||
       file.endsWith('.d.ts') ||
@@ -433,12 +434,11 @@ const workspaceReverseEdges = () => {
     const abs = join(real, file);
     if (!existsSync(abs)) continue;
     for (const dep of edgesOf(abs)) {
-      const depRel = relative(real, dep);
+      const depRel = relPath(dep);
       if (!reverse.has(depRel)) reverse.set(depRel, new Set());
       reverse.get(depRel).add(file);
     }
   }
-  save();
   workspaceReverseCache = reverse;
   return workspaceReverseCache;
 };

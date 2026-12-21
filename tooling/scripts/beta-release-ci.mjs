@@ -941,35 +941,51 @@ const parseFinalizeArgs = (args) => {
   return { dryRun, version };
 };
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [command, ...rest] = process.argv.slice(2);
+export function runBetaReleaseCi(
+  argv,
+  {
+    env = process.env,
+    error: writeError = console.error,
+    log = console.info,
+    runner = makeRunner(),
+  } = {}
+) {
+  const [command, ...rest] = argv;
   try {
     if (command === 'plan') {
-      const plan = planBetaRelease();
-      setOutputs(plan);
-      console.info(JSON.stringify(plan, null, 2));
+      const plan = planBetaRelease({ env, runner });
+      setOutputs(plan, env.GITHUB_OUTPUT);
+      log(JSON.stringify(plan, null, 2));
       if (plan.stuck === 'true') {
-        console.error(`::warning::${plan.reason}`);
+        writeError(`::warning::${plan.reason}`);
       }
-      process.exitCode = 0;
-    } else if (command === 'version') {
-      process.exitCode = runBetaVersion();
-    } else if (command === 'publish') {
-      process.exitCode = runBetaPublish();
-    } else if (command === 'finalize-tags' || command === 'finalize-beta-tag') {
+      return 0;
+    }
+    if (command === 'version') {
+      return runBetaVersion({ env, runner });
+    }
+    if (command === 'publish') {
+      return runBetaPublish({ env, runner });
+    }
+    if (command === 'finalize-tags' || command === 'finalize-beta-tag') {
       const { dryRun, version } = parseFinalizeArgs(rest);
       const summary = finalizeBetaTags({
         dryRun,
+        env,
+        runner,
         version: version || undefined,
       });
-      console.info(JSON.stringify(summary, null, 2));
-      process.exitCode = 0;
-    } else {
-      console.error(USAGE);
-      process.exitCode = 2;
+      log(JSON.stringify(summary, null, 2));
+      return 0;
     }
+    writeError(USAGE);
+    return 2;
   } catch (error) {
-    console.error(`beta-release-ci ${command}: ${error.message}`);
-    process.exitCode = 1;
+    writeError(`beta-release-ci ${command}: ${error.message}`);
+    return 1;
   }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  process.exitCode = runBetaReleaseCi(process.argv.slice(2));
 }

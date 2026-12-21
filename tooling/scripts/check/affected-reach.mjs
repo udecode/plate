@@ -40,9 +40,17 @@ export const RESOLVER_CONFIG = /(?:^|\/)(?:tsconfig[^/]*|package)\.json$/u;
 export const TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const BUILD_CONFIG = /(?:^|\/)(?:package|turbo|tsconfig[\w.-]*)\.json$/u;
 
+const ALL_TEST_PATTERNS_MATCH_TEST = TEST_FILE_PATTERNS.every((pattern) =>
+  /\.(?:test|spec)\./u.test(pattern)
+);
 export const inTestSuite = (file) =>
+  (!ALL_TEST_PATTERNS_MATCH_TEST || TEST.test(file)) &&
   TEST_FILE_PATTERNS.some((pattern) => matchesGlob(file, pattern)) &&
   !TEST_FAST_IGNORE_PATTERNS.some((pattern) => matchesGlob(file, pattern));
+
+let trackedFilesCache;
+export const repoTrackedFiles = () =>
+  (trackedFilesCache ??= trackedFiles(root, { untracked: true }));
 const isToolingScript = (file) =>
   CODE.test(file) &&
   (file.startsWith('tooling/scripts/') ||
@@ -53,7 +61,7 @@ const isAgentFile = (file) => file.startsWith('.agents/') && !isProse(file);
 const CLASSIFIED = new RegExp(`(?:${CODE.source}|${BUILD_CONFIG.source})`, 'u');
 let reachSources;
 export const sources = () =>
-  (reachSources ??= trackedFiles(root, { untracked: true }).flatMap((file) => {
+  (reachSources ??= repoTrackedFiles().flatMap((file) => {
     if (file.startsWith('docs/') || !CLASSIFIED.test(file)) return [];
     try {
       return [{ bytes: readFileSync(join(root, file)), file, text: null }];
@@ -73,7 +81,7 @@ const namePattern = (paths) =>
 let reachIndexCache;
 const reachIndex = () => {
   if (reachIndexCache) return reachIndexCache;
-  const tracked = trackedFiles(root, { untracked: true });
+  const tracked = repoTrackedFiles();
   const dottedNames = new Set();
   const byPrefix = new Map();
   const plainNames = [];
@@ -114,17 +122,10 @@ const reachIndex = () => {
     pattern: new RegExp(`(?<![\\w.-])${literal(name)}`, 'u'),
   }));
   const files = [];
-  for (const file of tracked) {
-    if (file.startsWith('docs/') || !CLASSIFIED.test(file)) continue;
-    let bytes;
-    try {
-      bytes = readFileSync(join(root, file));
-    } catch {
-      continue;
-    }
+  for (const source of sources()) {
+    const { bytes, file } = source;
     files.push(file);
-    let text = null;
-    const getText = () => (text ??= bytes.toString('latin1'));
+    const getText = () => latin1Text(source);
     if (dottedNames.size > 0) {
       const seen = new Set();
       for (const match of getText().matchAll(DOTTED_TOKEN)) {
