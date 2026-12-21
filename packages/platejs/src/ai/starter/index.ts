@@ -22,6 +22,8 @@ export {
   type StarterBoardCard,
   type StarterBoardPayload,
   type StarterChatMessage,
+  type StarterChatTraceEntry,
+  type StarterChatTurnMeta,
   type StarterChatTurnRequest,
   type StarterInkPayload,
   type StarterInkStroke,

@@ -431,8 +431,10 @@ function DocCanvasBody({
   const editor = useEditor();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
-  const isSyncConnected =
-    !hasLiveSync || !syncApi || syncStatus.connection === 'connected';
+  const isSyncSettled =
+    !hasLiveSync ||
+    !syncApi ||
+    (syncStatus.connection === 'connected' && syncStatus.version !== null);
   const hasDocContent = useEditorSelector(
     (current) => !isBlankArtifactDocument(current.read.value()),
     { dependsOn: 'document' }
@@ -450,9 +452,9 @@ function DocCanvasBody({
   );
 
   React.useEffect(() => {
-    if (!isSyncConnected) return;
+    if (!isSyncSettled) return;
     store.reconcileAuthoredTurns(editor, artifactId);
-  }, [artifactId, editor, isSyncConnected, pendingAuthoredKey, store]);
+  }, [artifactId, editor, isSyncSettled, pendingAuthoredKey, store]);
 
   return (
     <>

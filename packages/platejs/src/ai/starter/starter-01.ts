@@ -197,6 +197,33 @@ export interface StarterPendingQuestionnaire {
   readonly toolCallId: string;
 }
 
+/** Bounded tool execution trace step persisted on an assistant starter message. */
+export interface StarterChatTraceEntry {
+  readonly actor: string;
+  readonly affectedBlockIds?: readonly string[];
+  readonly changeId?: string;
+  readonly durationMs?: number;
+  readonly errorCode?: string;
+  readonly inputKeys: readonly string[];
+  readonly policyCode?: string;
+  readonly reason?: string;
+  readonly status: 'denied' | 'done' | 'error' | 'running';
+  readonly summary?: string;
+  readonly threadId?: string;
+  readonly tool: string;
+  readonly ts: number;
+}
+
+/** Persisted artifact edit metadata linking an assistant message to room changes and checkpoints. */
+export interface StarterChatTurnMeta {
+  readonly artifactId: string;
+  readonly blockId?: string;
+  readonly changeIds?: readonly string[];
+  readonly checkpointId?: string;
+  readonly checkpointVersion?: number;
+  readonly tier?: 'auto' | 'propose-only' | 'supervised';
+}
+
 /** Single user, assistant, or tool chat turn stored inside a starter thread. */
 export interface StarterChatMessage {
   readonly attachments?: readonly StarterAttachmentRef[];
@@ -207,7 +234,9 @@ export interface StarterChatMessage {
   readonly role: 'assistant' | 'user';
   readonly steer?: boolean;
   readonly text: string;
+  readonly traces?: readonly StarterChatTraceEntry[];
   readonly traceSummary?: string;
+  readonly turn?: StarterChatTurnMeta;
 }
 
 /** Conversation thread bundling messages, artifacts, model selection, and active artifact focus. */

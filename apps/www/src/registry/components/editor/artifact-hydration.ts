@@ -8,6 +8,7 @@ import {
 
 import type {
   AgentWorkspaceArtifact,
+  AgentWorkspaceMessage,
   CheckpointHistory,
 } from './agent-workspace-types';
 import {
@@ -595,6 +596,79 @@ export const mergeHydratedWorkspaceHistory = (
     }
   }
   return history;
+};
+
+const TURN_CHECKPOINT_LABEL_RE = /^Turn\s+\d+/u;
+
+/**
+ * Links hydrated or persisted edit-turn messages to their matching checkpoints
+ * and remaps local checkpoint ids to server-confirmed checkpoint ids.
+ */
+export const reconcileMessageCheckpoints = (
+  messages: readonly AgentWorkspaceMessage[],
+  checkpoints: readonly ArtifactCheckpoint[],
+  previousCheckpoints?: readonly ArtifactCheckpoint[]
+): readonly AgentWorkspaceMessage[] => {
+  if (messages.length === 0 || checkpoints.length === 0) return messages;
+  const byId = new Map(checkpoints.map((cp) => [cp.id, cp]));
+  const prevById = previousCheckpoints
+    ? new Map(previousCheckpoints.map((cp) => [cp.id, cp]))
+    : null;
+  const turnCheckpointsByArtifact = new Map<string, ArtifactCheckpoint[]>();
+  for (const cp of checkpoints) {
+    if (
+      cp.version > 1 &&
+      !cp.targetCheckpointId &&
+      TURN_CHECKPOINT_LABEL_RE.test(cp.label)
+    ) {
+      const list = turnCheckpointsByArtifact.get(cp.artifactId) ?? [];
+      list.push(cp);
+      turnCheckpointsByArtifact.set(cp.artifactId, list);
+    }
+  }
+  const usedByArtifact = new Map<string, number>();
+  let changed = false;
+  const next = messages.map((message) => {
+    if (message.role !== 'agent') return message;
+    const artifactId = message.turn?.artifactId;
+    const currentId = message.checkpointId;
+    if (currentId && byId.has(currentId)) {
+      if (artifactId) {
+        usedByArtifact.set(
+          artifactId,
+          (usedByArtifact.get(artifactId) ?? 0) + 1
+        );
+      }
+      return message;
+    }
+    if (currentId && prevById) {
+      const prevCp = prevById.get(currentId);
+      if (prevCp) {
+        const remapped = checkpoints.find(
+          (cp) =>
+            cp.artifactId === prevCp.artifactId && cp.version === prevCp.version
+        );
+        if (remapped) {
+          if (artifactId) {
+            usedByArtifact.set(
+              artifactId,
+              (usedByArtifact.get(artifactId) ?? 0) + 1
+            );
+          }
+          changed = true;
+          return { ...message, checkpointId: remapped.id };
+        }
+      }
+    }
+    if (!artifactId) return message;
+    const ordinal = usedByArtifact.get(artifactId) ?? 0;
+    usedByArtifact.set(artifactId, ordinal + 1);
+    const matched = turnCheckpointsByArtifact.get(artifactId)?.[ordinal];
+    if (!matched || matched.id === currentId) return message;
+    changed = true;
+    return { ...message, checkpointId: matched.id };
+  });
+  return changed ? next : messages;
 };
 
 export const resolveHydratedWorkspaceDocument = (

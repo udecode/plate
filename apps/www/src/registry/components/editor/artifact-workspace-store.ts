@@ -50,6 +50,7 @@ import {
   getHydrationDisplayVersion,
   isArtifactVersionConfirmed,
   mergeHydratedWorkspaceHistory,
+  reconcileMessageCheckpoints,
   reduceArtifactHydration,
   resolveHydratedWorkspaceDocument,
   writeCachedWorkspaceArtifact,
@@ -195,6 +196,14 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
   const initialModalityId =
     initModalities.find((item) => item.id === init.defaultTabId)?.id ?? null;
 
+  const initialHistory = buildInitialWorkspaceHistory(initDocs, initialDocs, {
+    cacheScope,
+    cap: init.cap,
+    defaultTier: init.defaultTier,
+    hasLoader,
+    userId: init.userId,
+  });
+
   let state: ArtifactWorkspaceState = {
     activeDocId: firstDocId,
     activeEditor: null,
@@ -210,16 +219,13 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     diffInitialScrollTop: 0,
     docs: initialDocs,
     forks: [],
-    history: buildInitialWorkspaceHistory(initDocs, initialDocs, {
-      cacheScope,
-      cap: init.cap,
-      defaultTier: init.defaultTier,
-      hasLoader,
-      userId: init.userId,
-    }),
+    history: initialHistory,
     hydration: createInitialHydrationMap(initDocs, { cacheScope, hasLoader }),
     layout: init.defaultLayout,
-    messages: init.initialMessages,
+    messages: reconcileMessageCheckpoints(
+      init.initialMessages,
+      initialHistory.checkpoints
+    ),
     notice: null,
     ownPanelMode: init.defaultPanelMode,
     paneMode: 'edit',
@@ -319,6 +325,14 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
               saved,
               type: 'persist-saved',
             }),
+            messages:
+              nextHistory === prev.history
+                ? prev.messages
+                : reconcileMessageCheckpoints(
+                    prev.messages,
+                    nextHistory.checkpoints,
+                    prev.history.checkpoints
+                  ),
             preview: nextPreview,
           };
         });
@@ -441,6 +455,14 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
             saved,
             type: 'load-settled',
           }),
+          messages:
+            nextHistory === prev.history
+              ? prev.messages
+              : reconcileMessageCheckpoints(
+                  prev.messages,
+                  nextHistory.checkpoints,
+                  prev.history.checkpoints
+                ),
         }));
       })
       .catch(() => {
