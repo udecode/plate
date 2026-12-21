@@ -103,8 +103,18 @@ export function createTxDeleteHelpers(
 ) {
   const activeSchema = tx.schema;
   const { deleteText, insertNodes, joinNodes, removeNodes } = tx;
+  const nodeDef = (node: ElementNode) => activeSchema.nodes.get(node.type);
   const removeNodeAt = (path: Path, root?: string): void => {
     removeNodes(path.slice(0, -1), path.at(-1) ?? 0, 1, root);
+  };
+  const isRequiredPrefixSlot = (parent: Path, index: number, root?: string) => {
+    if (!parent.length) {
+      return !root && Boolean(activeSchema.rootConstraint?.prefix[index]);
+    }
+    const node = getNode(parent, root);
+    return (
+      isElementNode(node) && Boolean(nodeDef(node)?.contentPrefix?.[index])
+    );
   };
   const clampOffset = (offset: number, leaf: TextNode): number =>
     Math.max(0, Math.min(offset, leaf.text.length));
@@ -195,12 +205,21 @@ export function createTxDeleteHelpers(
       findEdgeNonVoidTextPoint(ch, [...path, i], isEnd)
     );
   };
+  const firstTextPoint = (path: Path, root?: string) =>
+    findEdgeNonVoidTextPoint(getNode(path, root), path, false);
+  const selectIf = (
+    pt: Point | null,
+    root: string | undefined,
+    update: boolean
+  ) => {
+    if (update && pt) setCollapsedSelection(pt, root);
+  };
 
   const isInlineElementAt = (path: Path, root?: string): boolean => {
     if (path.length < 2) return false;
     const node = getNode(path, root);
     if (!isElementNode(node)) return false;
-    const def = activeSchema.nodes.get(node.type);
+    const def = nodeDef(node);
     if (def?.inline !== undefined) return def.inline;
     if (activeSchema.isInline(node.type)) return true;
     if (isVoidElement(node)) return DEFAULT_INLINE_TYPES.has(node.type);
@@ -247,18 +266,17 @@ export function createTxDeleteHelpers(
     return a === null ? b !== null : b === null || !pathEquals(a, b);
   };
 
-  const isEmptyText = (node: Descendant): boolean =>
-    isTextNode(node) && node.text.length === 0;
+  const isEmptyText = (node: Descendant) => isTextNode(node) && !node.text;
 
-  const isEmptyInlineElement = (node: Descendant | null): boolean =>
-    isElementNode(node) &&
-    !isVoidElement(node) &&
-    node.children.every((ch) =>
-      isTextNode(ch) ? ch.text.length === 0 : isEmptyInlineElement(ch)
-    );
+  const isEmptyNode = (node: Descendant | null): boolean =>
+    isTextNode(node)
+      ? !node.text
+      : isElementNode(node) &&
+        !isVoidElement(node) &&
+        node.children.every(isEmptyNode);
 
-  const isEmptyNode = (node: Descendant): boolean =>
-    isEmptyText(node) || isEmptyInlineElement(node);
+  const isEmptyInlineElement = (node: Descendant | null) =>
+    isElementNode(node) && isEmptyNode(node);
 
   const pruneEmptyAncestors = (
     startPath: Path,
@@ -480,18 +498,8 @@ export function createTxDeleteHelpers(
         !pathIsAncestor(initStartBlockPath, initEndBlockPath) &&
         !crossesTableBoundary(initStartBlockPath, initEndBlockPath, root)
       ) {
-        const startBlockNode = getNode(initStartBlockPath, root);
-        const endBlockNode = getNode(initEndBlockPath, root);
-        const startBlockFirst = findEdgeNonVoidTextPoint(
-          startBlockNode,
-          initStartBlockPath,
-          false
-        );
-        const endBlockFirst = findEdgeNonVoidTextPoint(
-          endBlockNode,
-          initEndBlockPath,
-          false
-        );
+        const startBlockFirst = firstTextPoint(initStartBlockPath, root);
+        const endBlockFirst = firstTextPoint(initEndBlockPath, root);
         if (
           startBlockFirst &&
           pathEquals(start.path, startBlockFirst.path) &&
@@ -512,31 +520,26 @@ export function createTxDeleteHelpers(
             ) {
               end = { offset: prevAdj[0].text.length, path: prevAdj[1] };
             }
-          } else if (
-            initStartBlockPath.length === initEndBlockPath.length &&
-            pathEquals(
-              initStartBlockPath.slice(0, -1),
-              initEndBlockPath.slice(0, -1)
-            )
-          ) {
+          } else {
             const commonAncestor = initStartBlockPath.slice(0, -1);
             const sChild = initStartBlockPath.at(-1);
             const eChild = initEndBlockPath.at(-1);
             if (
+              pathEquals(commonAncestor, initEndBlockPath.slice(0, -1)) &&
               sChild !== undefined &&
               eChild !== undefined &&
-              eChild > sChild
+              eChild > sChild &&
+              !isRequiredPrefixSlot(commonAncestor, sChild, root)
             ) {
               const beforeCount = getChildCount(commonAncestor, root);
               removeNodes(commonAncestor, sChild, eChild - sChild, root);
-              const afterCount = getChildCount(commonAncestor, root);
-              const removedCount = Math.max(0, beforeCount - afterCount);
-              const landingIdx = Math.max(0, eChild - removedCount);
-              const landingBlockPath = [...commonAncestor, landingIdx];
-              const landing = findEdgeNonVoidTextPoint(
-                getNode(landingBlockPath, root),
-                landingBlockPath,
-                false
+              const removedCount = Math.max(
+                0,
+                beforeCount - getChildCount(commonAncestor, root)
+              );
+              const landing = firstTextPoint(
+                [...commonAncestor, Math.max(0, eChild - removedCount)],
+                root
               );
               return { offset: 0, path: landing?.path ?? start.path };
             }
@@ -554,25 +557,24 @@ export function createTxDeleteHelpers(
         const parent = parentPath.length > 0 ? getNode(parentPath, root) : null;
         if (
           isTextNode(afterLeaf) &&
-          afterLeaf.text.length === 0 &&
+          !afterLeaf.text &&
           isElementNode(parent) &&
           parent.children.length > 1
         ) {
-          const prev = leafIdx > 0 ? parent.children[leafIdx - 1] : undefined;
-          const next =
-            leafIdx + 1 < parent.children.length
-              ? parent.children[leafIdx + 1]
-              : undefined;
+          const prev = parent.children[leafIdx - 1];
+          const next = parent.children[leafIdx + 1];
           const prevIsInline =
             prev !== undefined &&
             isInlineElementAt([...parentPath, leafIdx - 1], root);
           const nextIsInline =
             next !== undefined &&
             isInlineElementAt([...parentPath, leafIdx + 1], root);
-          const isSpacer =
-            (prevIsInline && !isTextNode(next)) ||
-            (nextIsInline && !isTextNode(prev));
-          if (!isSpacer) {
+          if (
+            !(
+              (prevIsInline && !isTextNode(next)) ||
+              (nextIsInline && !isTextNode(prev))
+            )
+          ) {
             removeNodes(parentPath, leafIdx, 1, root);
             mergeAdjacentTextAt(parentPath, leafIdx, root);
             if (leafIdx > 0) {
@@ -580,21 +582,14 @@ export function createTxDeleteHelpers(
               const prevNow = getNode(prevPath, root);
               if (isTextNode(prevNow)) {
                 return {
-                  offset: isTextNode(prev)
-                    ? prev.text.length
-                    : prevNow.text.length,
+                  offset: (isTextNode(prev) ? prev : prevNow).text.length,
                   path: prevPath,
                 };
               }
               const edge = findEdgeNonVoidTextPoint(prevNow, prevPath, true);
               if (edge) return edge;
             }
-            const edge = findEdgeNonVoidTextPoint(
-              getNode(start.path, root),
-              start.path,
-              false
-            );
-            if (edge) return edge;
+            return firstTextPoint(start.path, root) ?? start;
           }
         }
       }
@@ -731,24 +726,23 @@ export function createTxDeleteHelpers(
     if (
       isElementNode(startBlock) &&
       isElementNode(endBlockAfter) &&
-      !activeSchema.nodes.get(startBlock.type)?.isolating &&
-      !activeSchema.nodes.get(endBlockAfter.type)?.isolating &&
+      !nodeDef(startBlock)?.isolating &&
+      !nodeDef(endBlockAfter)?.isolating &&
       !hasVoidAncestor(startBlockPath, root) &&
       !hasVoidAncestor(survivingEndBlockPath, root) &&
       activeSchema.canPlace(endBlockAfter.children, {
         parentType: startBlock.type,
       })
     ) {
-      const startPlain = activeSchema.nodes.get(startBlock.type)?.slice
-        ?.plainText;
-      const endPlain = activeSchema.nodes.get(endBlockAfter.type)?.slice
-        ?.plainText;
+      const startPlain = nodeDef(startBlock)?.slice?.plainText;
+      const endPlain = nodeDef(endBlockAfter)?.slice?.plainText;
       if (
         endPlain &&
         !startPlain &&
         startBlockPath.length === commonLen + 1 &&
         survivingEndBlockPath.length === commonLen + 1 &&
-        isEmptyNode(startBlock)
+        isEmptyNode(startBlock) &&
+        !isRequiredPrefixSlot(commonAncestor, startBlockPath[commonLen], root)
       ) {
         removeNodeAt(startBlockPath, root);
         return { ...result, path: [...startBlockPath, 0], offset: 0 };
@@ -790,13 +784,8 @@ export function createTxDeleteHelpers(
       }
     }
 
-    const finalNode = getNode(result.path, root);
-    if (!isTextNode(finalNode)) {
-      const blockNow = getNode(startBlockPath, root);
-      const fallback = isElementNode(blockNow)
-        ? findEdgeNonVoidTextPoint(blockNow, startBlockPath, false)
-        : null;
-      if (fallback) return fallback;
+    if (!isTextNode(getNode(result.path, root))) {
+      return firstTextPoint(startBlockPath, root) ?? result;
     }
     return result;
   };
@@ -832,12 +821,11 @@ export function createTxDeleteHelpers(
       }
       const delStart = isBackward ? anchorPt.offset - delLen : anchorPt.offset;
       deleteText(anchorPt.path, delStart, delLen, targetRoot);
-      if (isBackward && updateSelection) {
-        setCollapsedSelection(
-          { offset: delStart, path: anchorPt.path },
-          targetRoot
-        );
-      }
+      selectIf(
+        { offset: delStart, path: anchorPt.path },
+        targetRoot,
+        isBackward && updateSelection
+      );
       return;
     }
 
@@ -854,8 +842,11 @@ export function createTxDeleteHelpers(
       curBlockPath
     );
     if (hit) {
-      const next = removeAndSettleInline(hit, curBlockPath, targetRoot, true);
-      if (updateSelection && next) setCollapsedSelection(next, targetRoot);
+      selectIf(
+        removeAndSettleInline(hit, curBlockPath, targetRoot, true),
+        targetRoot,
+        updateSelection
+      );
       return;
     }
 
@@ -874,9 +865,7 @@ export function createTxDeleteHelpers(
       !sameBlock &&
       ([curBlockPath, adjBlockPath].some((path) => {
         const node = getNode(path, targetRoot);
-        return (
-          isElementNode(node) && activeSchema.nodes.get(node.type)?.isolating
-        );
+        return isElementNode(node) && nodeDef(node)?.isolating;
       }) ||
         crossesTableBoundary(curBlockPath, adjBlockPath, targetRoot))
     ) {
@@ -889,8 +878,11 @@ export function createTxDeleteHelpers(
       offset: isBackward ? adjLen - count : count,
       path: adjPath,
     };
-    const nextPt = deleteExpandedTextRange(anchorPt, adjPt, targetRoot, false);
-    if (updateSelection && nextPt) setCollapsedSelection(nextPt, targetRoot);
+    selectIf(
+      deleteExpandedTextRange(anchorPt, adjPt, targetRoot, false),
+      targetRoot,
+      updateSelection
+    );
   };
 
   const deleteAtPoint = (
@@ -916,13 +908,16 @@ export function createTxDeleteHelpers(
           activeSchema.isInline(node.type) &&
           activeSchema.isVoid(node.type)
         ) {
-          const next = removeAndSettleInline(
-            path,
-            findTextBlockPath(path, targetRoot),
+          selectIf(
+            removeAndSettleInline(
+              path,
+              findTextBlockPath(path, targetRoot),
+              targetRoot,
+              true
+            ),
             targetRoot,
-            true
+            updateSelection
           );
-          if (updateSelection && next) setCollapsedSelection(next, targetRoot);
           break;
         }
       }
