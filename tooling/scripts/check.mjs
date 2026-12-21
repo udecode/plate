@@ -29,6 +29,7 @@ import {
   LOCKFILE,
   lockfileReach,
   matches,
+  prependWorkspaceBinPath,
   RESOLVER_CONFIG,
   root,
   saveRuntimeImports,
@@ -345,16 +346,18 @@ const runStep = (
       ? FRESH_ENV
       : { PLITE_BROWSER_FORCE_PROOF: '1' }
     : {};
+  const env = {
+    ...process.env,
+    ...extraEnv,
+    ...freshEnv,
+    CHECK_CORES: String(cores),
+    TURBO_DAEMON: 'false',
+  };
+  env.PATH = prependWorkspaceBinPath(env.PATH, root);
   const child = spawn('bash', ['-o', 'pipefail', '-c', command], {
     cwd: root,
     detached: process.platform !== 'win32',
-    env: {
-      ...process.env,
-      ...extraEnv,
-      ...freshEnv,
-      CHECK_CORES: String(cores),
-      TURBO_DAEMON: 'false',
-    },
+    env,
     stdio: ['ignore', output, output],
   });
   closeSync(output);

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { cpus, freemem } from 'node:os';
-import { join, relative } from 'node:path';
+import { delimiter, join, relative } from 'node:path';
 
 import { commonDir } from '../check-steps.mjs';
 import { storedGraph } from '../import-graph.mjs';
@@ -330,6 +330,21 @@ export const computeCheckConcurrency = ({
   return Math.max(
     1,
     Math.min(Math.floor(cpuCount / 2), Math.floor(availRamBytes / (6 * GIB)))
+  );
+};
+
+export const prependWorkspaceBinPath = (
+  envPath = '',
+  repoRoot = root,
+  pathDelimiter = delimiter
+) => {
+  const binDir = join(repoRoot, 'node_modules/.bin');
+  const entries = String(envPath ?? '')
+    .split(pathDelimiter)
+    .filter(Boolean);
+  if (entries[0] === binDir) return String(envPath ?? '');
+  return [binDir, ...entries.filter((entry) => entry !== binDir)].join(
+    pathDelimiter
   );
 };
 
