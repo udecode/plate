@@ -30,6 +30,7 @@ import {
   decideInterchangeUrl,
   hasAsciiControl,
   hasDangerousUrlScheme,
+  isWellFormedBlobUrl,
 } from '../../interchange/url-policy';
 import {
   getEditorViewAuthored,
@@ -620,24 +621,6 @@ function resolveUploadIsUrlPolicy(
     if (fromEntryOpts) return fromEntryOpts;
   }
   return readIsUrlFromPluginConfig(options);
-}
-
-function isWellFormedBlobUrl(url: string): boolean {
-  if (!/^blob:/i.test(url)) return false;
-  if (hasAsciiControl(url) || /[\s\\]/.test(url)) return false;
-  const inner = url.slice(5);
-  if (!inner) return false;
-  if (/^null\/[^\s\\]+$/i.test(inner)) return true;
-  if (!/^https?:\/\/[^/?#]/i.test(inner)) return false;
-  try {
-    const parsed = new URL(inner);
-    return (
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      parsed.host.length > 0
-    );
-  } catch {
-    return false;
-  }
 }
 
 function sanitizeUploadUrl(

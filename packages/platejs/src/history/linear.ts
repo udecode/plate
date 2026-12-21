@@ -268,9 +268,10 @@ function linearHistory(
             previous.view.origin === origin &&
             (merge ||
               (delay > 0 && timestamp - previous.view.timestamp <= delay)) &&
-            (steps.length === 1 && steps[0].kind === 'spliceText'
-              ? mergeText(previous.steps, steps[0])
-              : merge && previous.steps.push(...steps));
+            ((steps.length === 1 &&
+              steps[0].kind === 'spliceText' &&
+              mergeText(previous.steps, steps[0])) ||
+              (merge && previous.steps.push(...steps)));
           if (group) {
             previous.effects.push(...recorded);
             previous.view = { ...previous.view, timestamp };

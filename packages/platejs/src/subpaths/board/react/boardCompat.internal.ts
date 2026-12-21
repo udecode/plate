@@ -498,10 +498,17 @@ export const mountBoardLiveRegion = (doc: Document) => {
     element.setAttribute('role', 'status');
     element.setAttribute('aria-live', 'polite');
     Object.assign(element.style, {
-      position: 'absolute',
+      border: '0',
       clipPath: 'inset(50%)',
-      width: '1px',
       height: '1px',
+      left: '0',
+      margin: '-1px',
+      overflow: 'hidden',
+      padding: '0',
+      position: 'fixed',
+      top: '0',
+      whiteSpace: 'nowrap',
+      width: '1px',
     });
     doc.body.append(element);
     region = { element, count: 0 };
@@ -560,6 +567,26 @@ export const runWithoutSaving = (
     return;
   }
   fn();
+};
+
+export const runWithHistoryMerge = <T>(
+  editor: RuntimeEditor,
+  fn: () => T
+): T => {
+  const controls = EDITOR_INTERNALS.get(editor as CoreEditor);
+  const stack =
+    controls?.historyMetaStack ??
+    (controls?.parentEditor
+      ? EDITOR_INTERNALS.get(controls.parentEditor)?.historyMetaStack
+      : undefined);
+
+  if (!stack) return fn();
+  stack.push({ merge: true });
+  try {
+    return fn();
+  } finally {
+    stack.pop();
+  }
 };
 
 export const deselectEditor = (editor: RuntimeEditor): void => {

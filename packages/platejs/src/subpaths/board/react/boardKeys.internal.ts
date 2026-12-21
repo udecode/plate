@@ -142,7 +142,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   const focusToolbar = () => {
     const [first] = toolbarControls();
 
-    first?.focus();
+    first?.focus({ preventScroll: true });
 
     return !!first;
   };

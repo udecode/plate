@@ -714,9 +714,10 @@ function mergeEntrySteps(
   const current = steps[0];
   if (steps.length === 1 && current.kind === 'spliceText') {
     const merged = mergeUndoText(entry.steps[0], current);
-    if (!merged) return false;
-    entry.steps[0] = merged;
-    return true;
+    if (merged) {
+      entry.steps[0] = merged;
+      return true;
+    }
   }
   if (
     !hasEffects &&

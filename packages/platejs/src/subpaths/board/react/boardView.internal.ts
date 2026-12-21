@@ -304,7 +304,10 @@ export type BoardViewCore = Readonly<{
   hasLocks: () => boolean;
   inView: (layout: BoardShapeLayout) => boolean;
   index: BoardIndex;
-  insertAndSelect: (insert: (tx: Transaction) => string | undefined) => boolean;
+  insertAndSelect: (
+    insert: (tx: Transaction) => string | undefined,
+    after?: (id: string) => void
+  ) => boolean;
   deselectOnBoard: () => boolean;
   land: (slice: ContentSlice, place?: BoardPlace) => boolean;
   landPictureFiles: (
@@ -1270,20 +1273,25 @@ export const createBoardView = (
     voice.removed(before - boards.read.shapes(board).length);
   };
 
-  const insertAndSelect = (insert: (tx: Transaction) => string | undefined) => {
+  const insertAndSelect = (
+    insert: (tx: Transaction) => string | undefined,
+    after?: (id: string) => void
+  ) => {
     if (!writable()) return false;
 
     const id = write((tx) => {
       const written = insert(tx);
-      const holder = written
-        ? findUniqueShapeHolder(tx, written)?.[0]
-        : undefined;
 
-      if (holder) setShapeSelection(tx, [holder.key]);
+      if (!after && written) {
+        const holder = findUniqueShapeHolder(tx, written)?.[0];
+
+        if (holder) setShapeSelection(tx, [holder.key]);
+      }
 
       return written;
     });
     if (!id || !boards.read.shape(id)) return false;
+    after?.(id);
     if (!state.toolLocked) setState({ tool: 'select' });
     selectIds([id]);
 

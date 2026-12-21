@@ -2030,6 +2030,9 @@ export function createEditor(
         for (const scope of historyMetaStack) {
           if (scope.save === false) mergedSave = false;
           if (scope.merge === false) mergedMerge = false;
+          else if (scope.merge === true && mergedMerge === undefined) {
+            mergedMerge = true;
+          }
         }
         const { curValue, curSel, curStoredMarks, recordedSteps } = runner;
         const needsMetaCopy =
@@ -2635,6 +2638,7 @@ export function createEditor(
     },
     runWithAdmissionCheck: withScope(scopedAdmissionChecks),
     runWithTxProjector: withScope(txProjectorStack),
+    historyMetaStack,
     setViewFlags: (patch) => {
       let changed = false;
       if (patch.focused !== undefined && viewFlags.focused !== patch.focused) {

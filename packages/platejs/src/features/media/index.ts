@@ -31,6 +31,8 @@ import {
 } from '../../interchange';
 import {
   encodeInterchangeUrlInput,
+  hasDangerousUrlScheme,
+  isWellFormedBlobUrl,
   parseInterchangeSrcset,
 } from '../../interchange/url-policy';
 import { getEditorViewAuthored } from '../../view/editor-view';
@@ -592,9 +594,20 @@ function normalizeMediaUrlForType(
     }
   }
   const safe = sanitizeInterchangeUrl(transformed, role);
-  if (!safe) return null;
-  if (isUrl ? !isUrl(safe) : !isDefaultMediaUrl(safe)) return null;
-  return { url: safe };
+  if (safe) {
+    if (isUrl ? !isUrl(safe) : !isDefaultMediaUrl(safe)) return null;
+    return { url: safe };
+  }
+  if (
+    role !== 'embed' &&
+    isUrl &&
+    isWellFormedBlobUrl(transformed) &&
+    !hasDangerousUrlScheme(transformed) &&
+    isUrl(transformed)
+  ) {
+    return { url: transformed };
+  }
+  return null;
 }
 
 function findMediaElementPathInTx(

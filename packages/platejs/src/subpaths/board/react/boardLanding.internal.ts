@@ -15,6 +15,7 @@ import {
   insertClipboardData,
   type NodeKey,
   readSliceFromClipboard,
+  runWithHistoryMerge,
   type RuntimeEditor,
   type Transaction,
   uploadDraftsOf,
@@ -52,7 +53,10 @@ export const createBoardLanding = ({
   boardPointAt: (client: BoardPlace) => BoardPlace;
   editedShape: () => unknown;
   editor: Editor;
-  insertAndSelect: (insert: (tx: Transaction) => string | undefined) => boolean;
+  insertAndSelect: (
+    insert: (tx: Transaction) => string | undefined,
+    after?: (id: string) => void
+  ) => boolean;
   isClipboardBridge: (node: Node | null) => boolean;
   measure: () => void;
   mounted: Editor;
@@ -66,7 +70,10 @@ export const createBoardLanding = ({
   surface: () => HTMLElement | null;
   takesPictureFiles: () => boolean;
   writable: () => boolean;
-  write: <T>(change: (tx: Transaction) => T) => T | undefined;
+  write: <T>(
+    change: (tx: Transaction) => T,
+    historyMode?: 'merge' | 'new-batch'
+  ) => T | undefined;
 }>) => {
   const pendingPictures = createPendingPictures({
     editor,
@@ -210,49 +217,26 @@ export const createBoardLanding = ({
       .replaceAll('\r\n', '\n')
       .replaceAll('\r', '\n');
 
-    return insertAndSelect((tx) => {
-      const id = tx.plugin(BaseBoardNotePlugin).insert(
-        {
-          height,
-          width,
-          x: point.x - width / 2,
-          y: point.y - height / 2,
-          ...noteStyle(),
-        },
-        { board }
-      );
-      const holder = id ? findUniqueShapeHolder(tx, id)?.[0] : undefined;
+    const matchingPasteRules =
+      normalized.length > 0 && !normalized.includes('\n')
+        ? editor.kit.inputRules.flatMap((rule) => {
+            if (
+              !rule ||
+              !(rule.match instanceof RegExp) ||
+              typeof rule.run !== 'function'
+            ) {
+              return [];
+            }
+            const trigger = (rule as { readonly on?: string }).on ?? 'insert';
 
-      if (!holder) return id;
+            if (trigger !== 'paste') return [];
+            const match = normalized.match(rule.match);
 
-      const targetPath = [...holder.path, 0, 0];
-      const at = { offset: 0, path: targetPath, root };
+            return match ? [{ match, run: rule.run }] : [];
+          })
+        : [];
 
-      tx.selection.set({ anchor: at, focus: at });
-
-      // Apply single-line paste input rules (e.g. bare URL -> link) inside this transaction.
-      if (normalized.length > 0 && !normalized.includes('\n')) {
-        const view = shownView();
-
-        for (const rule of editor.kit.inputRules) {
-          if (
-            !rule ||
-            !(rule.match instanceof RegExp) ||
-            typeof rule.run !== 'function'
-          ) {
-            continue;
-          }
-          const trigger = (rule as { readonly on?: string }).on ?? 'insert';
-
-          if (trigger !== 'paste') continue;
-          const match = normalized.match(rule.match);
-
-          if (match && rule.run(view, match, at)) {
-            return id;
-          }
-        }
-      }
-
+    const fillNote = (tx: Transaction, holderPath: readonly number[]) => {
       if (html) {
         const parsed = editor.api.html?.parseSlice(html, {
           lossPolicy: 'allow',
@@ -265,10 +249,10 @@ export const createBoardLanding = ({
               : { children: [item], type: 'paragraph' }
           );
 
-          tx.removeNodes(holder.path, 0, 1, root);
-          tx.insertNodes(holder.path, 0, blocks, root);
+          tx.removeNodes(holderPath, 0, 1, root);
+          tx.insertNodes(holderPath, 0, blocks, root);
 
-          return id;
+          return;
         }
       }
 
@@ -279,15 +263,77 @@ export const createBoardLanding = ({
             type: 'paragraph',
           }));
 
-          tx.removeNodes(holder.path, 0, 1, root);
-          tx.insertNodes(holder.path, 0, paragraphs, root);
+          tx.removeNodes(holderPath, 0, 1, root);
+          tx.insertNodes(holderPath, 0, paragraphs, root);
         } else {
-          tx.insertText(targetPath, 0, normalized, root);
+          tx.insertText([...holderPath, 0, 0], 0, normalized, root);
         }
       }
+    };
 
-      return id;
-    });
+    let pendingPoint:
+      | Readonly<{
+          offset: number;
+          path: readonly number[];
+          root: string;
+        }>
+      | undefined;
+
+    return insertAndSelect(
+      (tx) => {
+        const id = tx.plugin(BaseBoardNotePlugin).insert(
+          {
+            height,
+            width,
+            x: point.x - width / 2,
+            y: point.y - height / 2,
+            ...noteStyle(),
+          },
+          { board }
+        );
+        const holder = id ? findUniqueShapeHolder(tx, id)?.[0] : undefined;
+
+        if (!holder) return id;
+
+        const at = { offset: 0, path: [...holder.path, 0, 0], root };
+
+        tx.selection.set({ anchor: at, focus: at });
+
+        if (matchingPasteRules.length > 0) {
+          pendingPoint = at;
+
+          return id;
+        }
+
+        fillNote(tx, holder.path);
+
+        return id;
+      },
+      matchingPasteRules.length > 0
+        ? (id) => {
+            if (!pendingPoint) return;
+            const at = pendingPoint;
+            const view = shownView();
+            const handled = runWithHistoryMerge(mounted, () => {
+              for (const { match, run } of matchingPasteRules) {
+                if (run(view, match, at)) return true;
+              }
+
+              return false;
+            });
+
+            if (!handled) {
+              write((tx) => {
+                const holder = findUniqueShapeHolder(tx, id)?.[0];
+
+                if (!holder) return;
+                fillNote(tx, holder.path);
+                setShapeSelection(tx, [holder.key]);
+              }, 'merge');
+            }
+          }
+        : undefined
+    );
   };
 
   const onFileDrag = (event: DragEvent) => {

@@ -355,6 +355,31 @@ export const sanitizeInterchangeSrcset = (
 export const isCanonicalBlobUri = (value: unknown): value is string =>
   typeof value === 'string' && CANONICAL_BLOB_URI.test(value);
 
+export const isWellFormedBlobUrl = (url: string): boolean => {
+  if (!/^blob:/i.test(url)) return false;
+  if (
+    hasControl(url, true) ||
+    INVISIBLE_FORMAT_RE.test(url) ||
+    /[\s\\\uD800-\uDFFF]/u.test(url)
+  ) {
+    return false;
+  }
+  const inner = url.slice(5);
+  if (!inner) return false;
+  if (/^null\/[^\s\\]+$/i.test(inner)) return true;
+  if (!/^https?:\/\/[^/?#]/i.test(inner)) return false;
+  try {
+    const parsed = new URL(inner);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.host.length > 0 &&
+      parsed.pathname.length > 1
+    );
+  } catch {
+    return false;
+  }
+};
+
 /** Whether `url` is a bare `http://` or `https://` autolink literal. */
 export const isBareAutolinkLiteral = (url: string): boolean =>
   BARE_AUTOLINK_LITERAL_RE.test(url);

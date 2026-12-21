@@ -109,6 +109,10 @@ export interface EditorInternalControls {
   readonly getRawSession: () => InternalSession;
   readonly getViewFlags: () => EditorViewStatePatch;
   readonly getViewScopeChain?: () => readonly CoreEditorViewScope[];
+  readonly historyMetaStack?: Array<{
+    readonly merge?: boolean;
+    readonly save?: boolean;
+  }>;
   readonly isDestroyed: () => boolean;
   readonly isDryRun: () => boolean;
   readonly isReadOnly?: (ignoreHost?: unknown) => boolean;
