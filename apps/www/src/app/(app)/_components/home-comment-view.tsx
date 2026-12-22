@@ -109,37 +109,45 @@ function RedlineMessage({
           </span>
         </div>
         <div className="mt-1 overflow-hidden rounded-lg border bg-background">
-          <p className="border-s-2 border-amber-500/60 px-3 py-2 text-[13px] leading-5 dark:border-amber-400/50">
+          <p
+            className={cn(
+              'border-s-2 px-3 py-2 text-[13px] leading-5',
+              status === 'dismissed'
+                ? 'border-border text-muted-foreground'
+                : 'border-amber-500/60 dark:border-amber-400/50'
+            )}
+          >
             <span
               className={cn(
-                status !== 'dismissed' &&
-                  'text-red-700 line-through decoration-red-600/70 dark:text-red-400'
+                status === 'dismissed'
+                  ? 'text-foreground'
+                  : 'text-red-700 line-through decoration-red-600/70 dark:text-red-400'
               )}
             >
               {HOME_MSA.cap.before}
-            </span>{' '}
-            {status !== 'dismissed' && (
-              <span
-                className={cn(
-                  status === 'pending' &&
-                    'text-emerald-700 underline decoration-emerald-600/60 underline-offset-2 dark:text-emerald-400',
-                  status === 'accepted' &&
-                    'font-medium text-emerald-700 dark:text-emerald-400'
-                )}
-              >
-                12 months of fees
-              </span>
-            )}
+            </span>
+            {status === 'dismissed' ? ' → ' : ' '}
+            <span
+              className={cn(
+                status === 'pending' &&
+                  'text-emerald-700 underline decoration-emerald-600/60 underline-offset-2 dark:text-emerald-400',
+                status === 'accepted' &&
+                  'font-medium text-emerald-700 dark:text-emerald-400',
+                status === 'dismissed' && 'line-through'
+              )}
+            >
+              12 months of fees
+            </span>
             <span className="text-muted-foreground">
               , per{' '}
               <span className="font-mono text-xs">playbooks/liability.md</span>
             </span>
           </p>
-          <div className="flex flex-wrap items-center gap-1.5 border-t bg-muted/30 px-2 py-1.5">
+          <div className="flex items-center gap-1.5 border-t bg-muted/30 px-2 py-1.5">
             {status === 'pending' ? (
               <>
                 <Button
-                  className="h-7 gap-1"
+                  className="h-7 shrink-0 gap-1"
                   size="sm"
                   onClick={() => onChange('accepted')}
                 >
@@ -147,7 +155,7 @@ function RedlineMessage({
                   Accept
                 </Button>
                 <Button
-                  className="h-7"
+                  className="h-7 shrink-0"
                   size="sm"
                   variant="ghost"
                   onClick={() => onChange('dismissed')}
@@ -160,13 +168,23 @@ function RedlineMessage({
               </>
             ) : (
               <>
-                <span className="truncate ps-1 text-xs text-muted-foreground">
-                  {status === 'accepted'
-                    ? 'Maya Chen applied the redline to §8.2'
-                    : 'Maya Chen kept the original cap'}
+                <span className="min-w-0 flex-1 truncate ps-1 text-xs text-muted-foreground">
+                  {status === 'accepted' ? (
+                    <>
+                      <span className="max-sm:hidden">Maya Chen applied </span>
+                      <span className="sm:hidden">Applied </span>
+                      the redline to §8.2
+                    </>
+                  ) : (
+                    <>
+                      <span className="max-sm:hidden">Maya Chen kept </span>
+                      <span className="sm:hidden">Kept </span>
+                      the original cap
+                    </>
+                  )}
                 </span>
                 <Button
-                  className="ms-auto h-7 gap-1"
+                  className="ms-auto h-7 shrink-0 gap-1"
                   size="sm"
                   variant="ghost"
                   onClick={() => onChange('pending')}

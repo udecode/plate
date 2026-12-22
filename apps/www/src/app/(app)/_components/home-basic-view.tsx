@@ -72,7 +72,7 @@ function RecordList({
   const List = ordered ? 'ol' : 'ul';
 
   return (
-    <div className="border-t pt-2.5">
+    <div className="border-t pt-2">
       <p className="flex items-center justify-between text-xs text-muted-foreground">
         {label}
         <span className="tabular-nums">{items.length}</span>
@@ -93,6 +93,13 @@ function RecordList({
     </div>
   );
 }
+
+const hasOverflowBelow = (el: HTMLDivElement) => {
+  const paddingBottom =
+    Number.parseFloat(window.getComputedStyle(el).paddingBottom) || 0;
+
+  return el.scrollHeight - paddingBottom - el.scrollTop - el.clientHeight > 2;
+};
 
 /** The matter an app would file, read from the form and stored blocks. */
 function MatterRecord({
@@ -116,10 +123,47 @@ function MatterRecord({
       .filter((block) => block.listType === listType)
       .map((block) => block.text);
 
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [canScrollDown, setCanScrollDown] = React.useState(false);
+
+  const syncFade = () => {
+    const el = scrollRef.current;
+
+    if (!el) return;
+
+    setCanScrollDown(hasOverflowBelow(el));
+  };
+
+  React.useEffect(() => {
+    const el = scrollRef.current;
+
+    if (!el) return undefined;
+
+    const update = () => {
+      setCanScrollDown(hasOverflowBelow(el));
+    };
+
+    update();
+
+    if (typeof ResizeObserver === 'undefined') return undefined;
+
+    const observer = new ResizeObserver(update);
+
+    observer.observe(el);
+
+    return () => observer.disconnect();
+  }, [fields, value]);
+
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain px-4 py-3"
+      ref={scrollRef}
+      className={cn(
+        'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-4 pt-3 pb-5',
+        canScrollDown &&
+          '[mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)]'
+      )}
       data-slot="home-basic-record"
+      onScroll={syncFade}
     >
       <div>
         <div className="flex items-center justify-between gap-2">
@@ -135,17 +179,17 @@ function MatterRecord({
             In review
           </span>
         </div>
-        <p className="mt-1.5 text-[15px] leading-5 font-semibold tracking-tight text-pretty [overflow-wrap:anywhere]">
+        <p className="mt-1 text-[15px] leading-5 font-semibold tracking-tight text-pretty [overflow-wrap:anywhere]">
           {title?.text ?? 'Untitled matter'}
         </p>
         {summary && (
-          <p className="mt-1 line-clamp-2 text-[13px] leading-5 text-pretty [overflow-wrap:anywhere] text-muted-foreground">
+          <p className="mt-0.5 line-clamp-2 text-[13px] leading-5 text-pretty [overflow-wrap:anywhere] text-muted-foreground">
             {summary.text}
           </p>
         )}
       </div>
       <dl
-        className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t pt-2.5 text-xs"
+        className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t pt-2 text-xs"
         data-slot="home-basic-record-meta"
       >
         {INTAKE_FIELD_META.map(({ key, label }) => (
@@ -235,7 +279,7 @@ export function HomeBasicView() {
         <div className="absolute end-1.5 top-0 z-10 flex h-10 items-center gap-1.5 lg:end-2">
           <button
             className={cn(
-              'extend-touch-target inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:size-7 max-sm:px-0 pointer-coarse:h-8 max-sm:pointer-coarse:size-8',
+              'extend-touch-target inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none sm:gap-1.5 pointer-coarse:h-8',
               view === 'form' && 'max-lg:hidden'
             )}
             data-slot="home-basic-copy-json"
@@ -252,7 +296,9 @@ export function HomeBasicView() {
             ) : (
               <CopyIcon className="size-3.5" />
             )}
-            <span className="max-sm:sr-only">Copy JSON</span>
+            <span>
+              <span className="max-sm:sr-only">Copy </span>JSON
+            </span>
             <span className="sr-only" role="status">
               {isCopied ? 'Copied' : ''}
             </span>

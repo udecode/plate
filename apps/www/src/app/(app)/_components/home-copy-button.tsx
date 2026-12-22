@@ -22,14 +22,16 @@ const COPY = {
 } as const;
 
 /**
- * Copies an install command. Icon-only below `sm`; pass a `min-w-*` wide enough
- * for `label` so the swap to "Copied" never moves its neighbors.
+ * Copies an install command. Icon-only below `sm` unless `showLabelOnMobile` is
+ * set; pass a `min-w-*` wide enough for `label` so the swap to "Copied" never
+ * moves its neighbors.
  */
 export function HomeCopyButton({
   className,
   command,
   label,
   locale,
+  showLabelOnMobile = false,
   slot,
 }: {
   command: string;
@@ -37,6 +39,7 @@ export function HomeCopyButton({
   locale: HomeLocale;
   slot: string;
   className?: string;
+  showLabelOnMobile?: boolean;
 }) {
   const copy = COPY[locale];
   const [status, setStatus] = React.useState<'blocked' | 'copied' | 'idle'>(
@@ -55,7 +58,9 @@ export function HomeCopyButton({
     <button
       aria-label={copy.copyCommand}
       className={cn(
-        'group extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:size-8 max-sm:px-0 pointer-coarse:h-9 max-sm:pointer-coarse:size-9',
+        'group extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none pointer-coarse:h-9',
+        !showLabelOnMobile &&
+          'max-sm:size-8 max-sm:px-0 max-sm:pointer-coarse:size-9',
         className
       )}
       data-slot={slot}
@@ -82,7 +87,7 @@ export function HomeCopyButton({
         ) : (
           <CopyIcon className="size-3.5 text-muted-foreground group-hover:text-foreground" />
         )}
-        <span className="max-sm:sr-only">
+        <span className={cn(!showLabelOnMobile && 'max-sm:sr-only')}>
           {status === 'copied'
             ? copy.copied
             : status === 'blocked'

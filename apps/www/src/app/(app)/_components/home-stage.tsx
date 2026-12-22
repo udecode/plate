@@ -255,10 +255,11 @@ function StageBar({
         ) : (
           <>
             <HomeCopyButton
-              className={locale === 'cn' ? 'sm:min-w-29' : 'sm:min-w-27'}
+              className={locale === 'cn' ? 'min-w-29' : 'min-w-27'}
               command={`npx shadcn@latest add @plate/${registry}`}
               label={copy.install}
               locale={locale}
+              showLabelOnMobile
               slot="starter-install"
             />
             <Button
