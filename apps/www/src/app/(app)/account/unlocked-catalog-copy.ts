@@ -47,7 +47,6 @@ export const COPY = {
   cn: {
     businessDocs: 'Business 文档',
     businessLocked: `升级至 Business 以解锁 ${BUSINESS_MODULES.length} 个安全模块、${BUSINESS_CANARY_COUNT} 项必败安全金丝雀与 plate verify CI。`,
-    businessTabExtra: ' + CI',
     clearFilter: '清除筛选',
     compare: '比较方案',
     copied: '已复制',
@@ -66,7 +65,8 @@ export const COPY = {
     proDocs: 'Pro 文档',
     quickInstall: '快速安装',
     quickInstallLead:
-      '克隆模板或复制任意模块。命令会读取 .env.local 中的 PLATE_API_KEY。',
+      '使用 plate-plus GitHub 席位克隆模板。模块与技能命令会读取 .env.local 中的 PLATE_API_KEY。',
+    registryCommandsHeading: '注册表模块、技能与 CI',
     requires: '依赖',
     sync: '增量同步',
     tabNames: { business: 'Business', modules: '模块', skills: '技能' },
@@ -95,7 +95,6 @@ export const COPY = {
   en: {
     businessDocs: 'Business docs',
     businessLocked: `Upgrade to Business to unlock ${BUSINESS_MODULES.length} security modules, ${BUSINESS_CANARY_COUNT} must-fail canaries, and plate verify CI.`,
-    businessTabExtra: ' + skill + CI',
     clearFilter: 'Clear filter',
     compare: 'Compare plans',
     copied: 'Copied',
@@ -114,7 +113,8 @@ export const COPY = {
     proDocs: 'Pro docs',
     quickInstall: 'Quick install',
     quickInstallLead:
-      'Clone a template or copy any module. Commands read PLATE_API_KEY from .env.local.',
+      'Clone templates with your plate-plus GitHub seat. Module commands read PLATE_API_KEY from .env.local.',
+    registryCommandsHeading: 'Registry modules, skills & CI',
     requires: 'Requires',
     sync: 'Upgrade sync',
     tabNames: { business: 'Business', modules: 'Modules', skills: 'Skills' },

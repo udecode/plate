@@ -17,10 +17,10 @@ import { hrefWithLocale } from '@/lib/withLocale';
 import type { AccountLocale } from './account-catalog';
 import { COPY, PLAN_LABELS } from './account-page-copy';
 import { StatusDot, Tile } from './account-section-primitives';
-import { PRO_CTA_LABEL } from './unlocked-catalog-copy';
 
 export function AccountProfileSection({
   account,
+  demoteUpsell,
   isLinkingGitHub,
   isSigningOut,
   linkError,
@@ -40,6 +40,7 @@ export function AccountProfileSection({
   seatActive: number;
   seatCap: number;
   signOutError: string | null;
+  demoteUpsell?: boolean;
   onFocusKeyName: () => void;
   onLinkGitHub: () => void;
   onSignOut: () => void;
@@ -142,7 +143,12 @@ export function AccountProfileSection({
               </Button>
             )}
             {businessLoyaltyHref && (
-              <Button asChild className="max-sm:order-first" size="sm">
+              <Button
+                asChild
+                className="max-sm:order-first"
+                size="sm"
+                variant={demoteUpsell ? 'outline' : 'default'}
+              >
                 <a href={businessLoyaltyHref}>
                   {t.upgradeBusinessLoyalty}
                   <ArrowUpRightIcon />
@@ -173,35 +179,29 @@ export function AccountProfileSection({
       )}
 
       <div className="grid grid-cols-2 gap-px border-t bg-border md:grid-cols-4">
-        {entitlement.hasProBlueprints ? (
-          <Tile
-            hint={
-              account.apiKeys.length === 0 && (
-                <button
-                  className="w-fit cursor-pointer text-left text-xs text-muted-foreground hover:text-foreground"
-                  onClick={onFocusKeyName}
-                  type="button"
-                >
-                  {t.mintFirst}
-                </button>
-              )
-            }
-            label={t.apiKeysTile}
+        <Tile
+          hint={
+            entitlement.hasProBlueprints &&
+            account.apiKeys.length === 0 && (
+              <button
+                className="w-fit cursor-pointer text-left text-xs text-muted-foreground hover:text-foreground"
+                onClick={onFocusKeyName}
+                type="button"
+              >
+                {t.mintFirst}
+              </button>
+            )
+          }
+          label={t.apiKeysTile}
+        >
+          <span
+            className={cn(
+              !entitlement.hasProBlueprints && 'text-muted-foreground'
+            )}
           >
             {account.apiKeys.length}
-          </Tile>
-        ) : (
-          <a
-            className="flex min-w-0 flex-col gap-1 bg-primary px-5 py-4 text-primary-foreground hover:bg-primary/90"
-            href="#upgrade"
-          >
-            <span className="text-xs opacity-70">{t.upgradeTile}</span>
-            <span className="text-base font-semibold">
-              {PRO_CTA_LABEL[locale]}
-            </span>
-            <span className="text-xs tabular-nums opacity-70">$1,490/yr →</span>
-          </a>
-        )}
+          </span>
+        </Tile>
         <Tile label="Pro">
           <StatusDot
             active={entitlement.hasProBlueprints}

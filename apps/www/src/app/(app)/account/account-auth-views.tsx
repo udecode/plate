@@ -18,7 +18,12 @@ import type { AuthProviders } from '@/lib/account-session';
 import { cn } from '@/lib/utils';
 
 import type { AccountLocale } from './account-catalog';
-import { COPY, SETUP_STEPS, type SetupProgress } from './account-page-copy';
+import {
+  COPY,
+  SETUP_STEPS,
+  type SetupProgress,
+  type SetupStep,
+} from './account-page-copy';
 
 function SignInConsentNotice({
   className,
@@ -81,14 +86,17 @@ function SignInConsentNotice({
 
 export function CheckoutBanner({
   locale,
+  onAction,
   onDismiss,
   progress,
 }: {
   locale: AccountLocale;
   progress: SetupProgress;
+  onAction?: (step: SetupStep) => void;
   onDismiss: () => void;
 }) {
   const t = COPY[locale];
+  const activeStep = SETUP_STEPS.find((step) => !progress[step]);
 
   return (
     <div
@@ -97,38 +105,60 @@ export function CheckoutBanner({
       role="status"
     >
       <CircleCheckIcon className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium">{t.checkoutTitle}</p>
-        <ol className="mt-2 flex flex-col gap-1.5 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-          {SETUP_STEPS.map((step, index) => (
-            <li
-              key={step}
-              className={cn(
-                'inline-flex items-center gap-1.5',
-                !progress[step] && 'text-muted-foreground'
-              )}
-              data-state={progress[step] ? 'done' : 'todo'}
-            >
-              <span className="flex size-5 items-center justify-center rounded-full border bg-background text-xs tabular-nums">
-                {progress[step] ? (
-                  <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
-                ) : (
-                  index + 1
-                )}
-              </span>
-              {t.steps[step]}
-              {index < SETUP_STEPS.length - 1 && (
-                <ArrowRightIcon
-                  aria-hidden
-                  className="hidden size-3 text-muted-foreground sm:inline"
-                />
-              )}
-            </li>
-          ))}
-        </ol>
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">
+            {activeStep ? t.checkoutTitle : t.checkoutDoneTitle}
+          </p>
+          <ol className="mt-2 flex flex-col gap-1.5 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+            {SETUP_STEPS.map((step, index) => {
+              const isActive = step === activeStep;
+              return (
+                <li
+                  key={step}
+                  aria-current={isActive ? 'step' : undefined}
+                  className={cn(
+                    'inline-flex items-center gap-1.5',
+                    isActive && 'font-medium',
+                    !isActive && !progress[step] && 'text-muted-foreground'
+                  )}
+                  data-state={
+                    progress[step] ? 'done' : isActive ? 'active' : 'todo'
+                  }
+                >
+                  <span
+                    className={cn(
+                      'flex size-5 items-center justify-center rounded-full border bg-background text-xs tabular-nums',
+                      isActive && 'border-foreground'
+                    )}
+                  >
+                    {progress[step] ? (
+                      <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      index + 1
+                    )}
+                  </span>
+                  {t.steps[step]}
+                  {index < SETUP_STEPS.length - 1 && (
+                    <ArrowRightIcon
+                      aria-hidden
+                      className="hidden size-3 text-muted-foreground sm:inline"
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+        {activeStep && onAction && (
+          <Button onClick={() => onAction(activeStep)} size="sm" type="button">
+            {t.stepActions[activeStep]}
+          </Button>
+        )}
       </div>
       <Button
         aria-label={t.dismiss}
+        className="sm:self-center"
         onClick={onDismiss}
         size="icon-sm"
         type="button"

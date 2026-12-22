@@ -49,6 +49,7 @@ export const COPY = {
     apiKeysTile: 'API 密钥',
     cancel: '取消',
     checkingSession: '正在检查 api.platejs.org 会话...',
+    checkoutDoneTitle: '设置已完成，方案已启用。',
     checkoutTitle: '付款成功，方案已启用。约一分钟即可完成设置：',
     confirmRevoke: '确认撤销',
     continueGitHub: '使用 GitHub 登录',
@@ -56,6 +57,8 @@ export const COPY = {
     copied: '已复制',
     copyCommand: '复制命令',
     copyComponents: '复制 components.json',
+    copyComponentsHint:
+      '合并到现有 components.json 中。还没有该文件？先运行 npx shadcn@latest init。',
     copyEnv: '复制 .env.local',
     copyOnce: '密钥仅显示一次，请立即复制。',
     created: '创建于',
@@ -107,11 +110,18 @@ export const COPY = {
     preview: '预览',
     retry: '重试',
     revoke: '撤销',
-    seatsCap: (cap: number) =>
-      `每个组织不限开发者人数。为防滥用，席位上限为 ${cap}。`,
+    seatsCap: (cap: number) => [
+      `授权覆盖组织内不限开发者人数。自助 GitHub 组织访问包含 ${cap} 个席位；如需更多，发邮件至`,
+      '免费提高上限。',
+    ],
     seatsHeading: '组织 GitHub 席位 (plate-plus)',
     seatsLead: ['邀请开发者加入私有', 'GitHub 组织。'],
     seatsTile: '组织 GitHub 席位',
+    setupGuide: '配置指南',
+    setupHeading: '注册表配置',
+    setupHide: '收起配置',
+    setupPlaceholderHint:
+      '将 <your-api-key> 替换为已保存的密钥，或在上方新建一个。',
     signInCues: {
       keys: ['API 密钥', '全组织可用'],
       packs: [
@@ -129,11 +139,16 @@ export const COPY = {
     soloDev: '1 位开发者',
     soloNote:
       'Founding Plus Personal 包含 1 个开发者席位（你关联的 GitHub 账号）。升级至 Pro 即可不限组织开发者。',
+    stepActions: {
+      install: '浏览并安装',
+      key: '创建 API 密钥',
+      setup: '打开配置',
+    },
     steps: { install: '安装', key: '创建密钥', setup: '复制配置' },
     upgradeBusinessLoyalty: '升级到 Business（享 8 折）',
     upgradeProCredit: '升级到 Pro 组织版（首年减 $299）',
     upgradeProOrg: '升级到 Pro 组织版',
-    upgradeTile: '升级',
+    verifyAccess: '验证访问权限 (/whoami)',
     viewPricing: '查看定价',
   },
   en: {
@@ -143,6 +158,7 @@ export const COPY = {
     apiKeysTile: 'API keys',
     cancel: 'Cancel',
     checkingSession: 'Checking your session on api.platejs.org...',
+    checkoutDoneTitle: 'Setup complete. Your plan is active.',
     checkoutTitle:
       'Payment received. Your plan is active. Finish setup in about a minute:',
     confirmRevoke: 'Confirm revoke',
@@ -151,6 +167,8 @@ export const COPY = {
     copied: 'Copied',
     copyCommand: 'Copy command',
     copyComponents: 'Copy components.json',
+    copyComponentsHint:
+      'Merge into your existing components.json. No file yet? Run npx shadcn@latest init first.',
     copyEnv: 'Copy .env.local',
     copyOnce: 'Shown once. Copy it now.',
     created: 'Created',
@@ -203,11 +221,18 @@ export const COPY = {
     preview: 'Preview',
     retry: 'Retry',
     revoke: 'Revoke',
-    seatsCap: (cap: number) =>
-      `Unlimited developers per org. Seats cap at ${cap} to deter abuse.`,
+    seatsCap: (cap: number) => [
+      `Your license covers unlimited developers. Self-serve GitHub access includes ${cap} seats. Email`,
+      'to raise the cap for free.',
+    ],
     seatsHeading: 'Org GitHub seats (plate-plus)',
     seatsLead: ['Invite developers to the private', 'GitHub org.'],
     seatsTile: 'Org GitHub seats',
+    setupGuide: 'Setup guide',
+    setupHeading: 'Registry setup',
+    setupHide: 'Hide setup',
+    setupPlaceholderHint:
+      'Replace <your-api-key> with a saved key, or create a new one above.',
     signInCues: {
       keys: ['API keys', 'Org-wide'],
       packs: [
@@ -227,11 +252,16 @@ export const COPY = {
     soloDev: '1 developer',
     soloNote:
       'Founding Plus Personal covers 1 developer seat using your linked GitHub account. Upgrade to Pro for unlimited org developers.',
+    stepActions: {
+      install: 'Browse & install',
+      key: 'Create API key',
+      setup: 'Open setup',
+    },
     steps: { install: 'Install', key: 'Create key', setup: 'Copy setup' },
     upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
     upgradeProCredit: 'Upgrade to Pro org ($299 off Year 1)',
     upgradeProOrg: 'Upgrade to Pro org',
-    upgradeTile: 'Upgrade',
+    verifyAccess: 'Verify access (/whoami)',
     viewPricing: 'View pricing',
   },
 } as const;

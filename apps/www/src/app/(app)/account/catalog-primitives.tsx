@@ -45,13 +45,31 @@ export function CopyButton({
       type="button"
       variant={variant}
     >
-      {isCopied ? (
-        <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
-      ) : (
-        <CopyIcon />
-      )}
-      <span className={cn(collapseLabel && 'max-sm:sr-only')}>
-        {isCopied ? copiedLabel : label}
+      <span className="inline-grid items-center justify-items-center">
+        <span
+          aria-hidden={isCopied || undefined}
+          className={cn(
+            'col-start-1 row-start-1 inline-flex items-center justify-center',
+            size === 'xs' ? 'gap-1' : 'gap-1.5',
+            isCopied && 'invisible'
+          )}
+        >
+          <CopyIcon />
+          <span className={cn(collapseLabel && 'max-sm:sr-only')}>{label}</span>
+        </span>
+        <span
+          aria-hidden={!isCopied || undefined}
+          className={cn(
+            'col-start-1 row-start-1 inline-flex items-center justify-center',
+            size === 'xs' ? 'gap-1' : 'gap-1.5',
+            !isCopied && 'invisible'
+          )}
+        >
+          <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
+          <span className={cn(collapseLabel && 'max-sm:sr-only')}>
+            {copiedLabel}
+          </span>
+        </span>
       </span>
     </Button>
   );

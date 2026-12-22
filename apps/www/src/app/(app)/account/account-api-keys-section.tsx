@@ -1,6 +1,5 @@
 'use client';
 
-import { CheckIcon, ChevronDownIcon } from 'lucide-react';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -14,202 +13,86 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { type AccountResponse, PLATE_API_URL } from '@/lib/account-session';
-import { cn } from '@/lib/utils';
 
 import {
   type AccountLocale,
   getComponentsJsonSnippet,
-  getWhoamiCommand,
 } from './account-catalog';
 import { type ApiKeyScopePreset, COPY, formatDate } from './account-page-copy';
 import { InlineRevokeConfirm } from './account-section-primitives';
-import { CopyButton } from './catalog-primitives';
-
-function SetupItem({
-  children,
-  index,
-  title,
-}: {
-  children: React.ReactNode;
-  index: number;
-  title: string;
-}) {
-  return (
-    <li className="flex gap-3">
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-full border bg-background text-xs tabular-nums">
-        {index}
-      </span>
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="font-mono text-xs font-medium">{title}</div>
-        {children}
-      </div>
-    </li>
-  );
-}
-
-function SetupPanel({
-  componentsJson,
-  locale,
-  onCopied,
-  onDone,
-  token,
-}: {
-  componentsJson: string;
-  locale: AccountLocale;
-  token: string;
-  onCopied: () => void;
-  onDone: () => void;
-}) {
-  const t = COPY[locale];
-  const [showJson, setShowJson] = React.useState(false);
-
-  return (
-    <div
-      className="mt-4 rounded-lg border bg-muted/30 p-4"
-      data-slot="account-setup-panel"
-    >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <Badge className="gap-1" variant="outline">
-          <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
-          {t.keyCreated}
-        </Badge>
-        <span className="order-last w-full text-xs text-muted-foreground sm:order-none sm:w-auto sm:flex-1">
-          {t.copyOnce}
-        </span>
-        <Button
-          className="ml-auto sm:ml-0"
-          onClick={onDone}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          {t.done}
-        </Button>
-      </div>
-      <ol className="mt-3 space-y-4">
-        <SetupItem index={1} title=".env.local">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <code
-              className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap"
-              title={`PLATE_API_KEY=${token}`}
-            >
-              PLATE_API_KEY=<span>{token}</span>
-            </code>
-            <CopyButton
-              copiedLabel={t.copied}
-              label={t.copyEnv}
-              onCopied={onCopied}
-              text={`PLATE_API_KEY=${token}`}
-              variant="default"
-            />
-          </div>
-        </SetupItem>
-        <SetupItem index={2} title="components.json">
-          <div className="flex flex-col gap-2 sm:flex-row sm:gap-0">
-            <CopyButton
-              className="w-full sm:w-auto sm:rounded-r-none"
-              copiedLabel={t.copied}
-              label={t.copyComponents}
-              onCopied={onCopied}
-              text={componentsJson}
-            />
-            <Button
-              aria-expanded={showJson}
-              className="w-full sm:w-auto sm:rounded-l-none sm:border-l-0"
-              onClick={() => setShowJson((open) => !open)}
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              {t.preview}
-              <ChevronDownIcon
-                className={cn('transition-transform', showJson && 'rotate-180')}
-              />
-            </Button>
-          </div>
-          {showJson && (
-            <pre className="max-h-64 overflow-auto rounded-md border bg-background p-3 font-mono text-xs">
-              {componentsJson}
-            </pre>
-          )}
-        </SetupItem>
-        <SetupItem index={3} title="/whoami">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <code
-              className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap"
-              title={getWhoamiCommand(PLATE_API_URL).replace(
-                '$PLATE_API_KEY',
-                token
-              )}
-            >
-              {getWhoamiCommand(PLATE_API_URL).replace('$PLATE_API_KEY', token)}
-            </code>
-            <CopyButton
-              copiedLabel={t.copied}
-              label={t.copyCommand}
-              onCopied={onCopied}
-              text={getWhoamiCommand(PLATE_API_URL).replace(
-                '$PLATE_API_KEY',
-                token
-              )}
-            />
-          </div>
-          <p className="text-xs text-muted-foreground">{t.expect200}</p>
-        </SetupItem>
-      </ol>
-    </div>
-  );
-}
+import { SetupPanel } from './account-setup-panel';
 
 export function AccountApiKeysSection({
   account,
+  demotePrimary,
   isCreatingKey,
+  isSetupOpen,
   keyError,
   keyName,
-  keyNameRef,
   keyScopePreset,
   locale,
+  onCloseSetup,
   onCreateKey,
-  onDismissCreatedToken,
   onKeyNameChange,
   onKeyScopePresetChange,
   onRevokeKey,
   onSetupCopied,
+  onToggleSetup,
   revokingKeyId,
   visibleCreatedToken,
 }: {
   account: AccountResponse;
   isCreatingKey: boolean;
+  isSetupOpen: boolean;
   keyError: string | null;
   keyName: string;
-  keyNameRef: React.RefObject<HTMLInputElement | null>;
   keyScopePreset: ApiKeyScopePreset;
   locale: AccountLocale;
   revokingKeyId: string | null;
   visibleCreatedToken: string | null;
+  demotePrimary?: boolean;
+  onCloseSetup: () => void;
   onCreateKey: (event: React.SubmitEvent<HTMLFormElement>) => void;
-  onDismissCreatedToken: () => void;
   onKeyNameChange: (value: string) => void;
   onKeyScopePresetChange: (value: ApiKeyScopePreset) => void;
   onRevokeKey: (id: string) => void;
   onSetupCopied: () => void;
+  onToggleSetup: () => void;
 }) {
   const t = COPY[locale];
   const { entitlement } = account;
   const [armedKeyId, setArmedKeyId] = React.useState<string | null>(null);
 
   return (
-    <section className="rounded-xl border bg-card p-5" id="keys">
-      <h2 className="text-base font-semibold tracking-tight">
-        {t.keysHeading}
-      </h2>
-      <p className="mt-0.5 text-sm text-muted-foreground">{t.keysLead}</p>
+    <section
+      className="scroll-mt-20 rounded-xl border bg-card p-5 outline-none"
+      id="keys"
+      tabIndex={-1}
+    >
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold tracking-tight">
+            {t.keysHeading}
+          </h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">{t.keysLead}</p>
+        </div>
+        {!visibleCreatedToken && (
+          <Button
+            aria-expanded={isSetupOpen}
+            onClick={onToggleSetup}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {isSetupOpen ? t.setupHide : t.setupGuide}
+          </Button>
+        )}
+      </div>
       <form
         className="mt-4 flex flex-col gap-2 sm:flex-row"
         onSubmit={onCreateKey}
       >
         <Input
-          ref={keyNameRef}
           aria-label={t.keyName}
           className="pointer-coarse:text-base"
           id="key-name"
@@ -246,13 +129,18 @@ export function AccountApiKeysSection({
             </SelectContent>
           </Select>
         )}
-        <Button className="shrink-0" disabled={isCreatingKey} type="submit">
+        <Button
+          className="shrink-0"
+          disabled={isCreatingKey}
+          type="submit"
+          variant={demotePrimary ? 'outline' : 'default'}
+        >
           {isCreatingKey ? t.creatingKey : t.createKey}
         </Button>
       </form>
       {keyError && <p className="mt-2 text-xs text-destructive">{keyError}</p>}
 
-      {visibleCreatedToken && (
+      {(visibleCreatedToken || isSetupOpen) && (
         <SetupPanel
           componentsJson={getComponentsJsonSnippet(
             PLATE_API_URL,
@@ -260,7 +148,7 @@ export function AccountApiKeysSection({
           )}
           locale={locale}
           onCopied={onSetupCopied}
-          onDone={onDismissCreatedToken}
+          onDone={onCloseSetup}
           token={visibleCreatedToken}
         />
       )}
@@ -274,7 +162,7 @@ export function AccountApiKeysSection({
           account.apiKeys.map((key) => (
             <li
               key={key.id}
-              className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 pr-2 pl-4 lg:flex-nowrap"
+              className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 lg:flex-nowrap lg:py-2 lg:pr-2"
             >
               <div className="flex min-w-0 flex-1 flex-col gap-x-3 xl:flex-row xl:items-center">
                 <span className="truncate text-sm font-medium" title={key.name}>

@@ -38,6 +38,23 @@ import { AccountProfileSection } from './account-profile-section';
 import { UnlockedCatalog } from './unlocked-catalog';
 import { UpgradeCard } from './upgrade-card';
 
+const SETUP_STEP_TARGET_IDS: Record<SetupStep, string> = {
+  install: 'unlocked-catalog',
+  key: 'key-name',
+  setup: 'keys',
+};
+
+const goToSetupStep = (step: SetupStep) => {
+  const target = document.getElementById(SETUP_STEP_TARGET_IDS[step]);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth',
+    block: step === 'key' ? 'center' : 'start',
+  });
+};
+
 export function AccountPageClient({
   locale = 'en',
 }: {
@@ -154,7 +171,6 @@ function AccountPageContent({
   });
   const isMountedRef = React.useRef(true);
   const sessionFetchIdRef = React.useRef(0);
-  const keyNameRef = React.useRef<HTMLInputElement>(null);
 
   const [isLinkingGitHub, setIsLinkingGitHub] = React.useState(false);
   const [linkError, setLinkError] = React.useState<string | null>(null);
@@ -170,6 +186,8 @@ function AccountPageContent({
     token: string;
     userId: string;
   } | null>(null);
+
+  const [isSetupOpen, setIsSetupOpen] = React.useState(false);
 
   const [inviteUsername, setInviteUsername] = React.useState('');
   const [inviteError, setInviteError] = React.useState<string | null>(null);
@@ -589,7 +607,7 @@ function AccountPageContent({
         )}
 
         {state.status === 'loading' && (
-          <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+          <div className="min-h-[820px] rounded-xl border bg-card p-6 text-sm text-muted-foreground">
             {t.checkingSession}
           </div>
         )}
@@ -620,6 +638,14 @@ function AccountPageContent({
             {checkoutProgress && (
               <CheckoutBanner
                 locale={locale}
+                onAction={
+                  entitlement.hasProBlueprints
+                    ? (step) => {
+                        if (step === 'setup') setIsSetupOpen(true);
+                        goToSetupStep(step);
+                      }
+                    : undefined
+                }
                 onDismiss={onDismissCheckout}
                 progress={{
                   ...checkoutProgress,
@@ -630,11 +656,12 @@ function AccountPageContent({
 
             <AccountProfileSection
               account={account}
+              demoteUpsell={Boolean(checkoutProgress)}
               isLinkingGitHub={isLinkingGitHub}
               isSigningOut={isSigningOut}
               linkError={linkError}
               locale={locale}
-              onFocusKeyName={() => keyNameRef.current?.focus()}
+              onFocusKeyName={() => goToSetupStep('key')}
               onLinkGitHub={() => void handleLinkGitHub()}
               onSignOut={() => void handleSignOut()}
               seatActive={seatActive}
@@ -647,24 +674,30 @@ function AccountPageContent({
                 <div className="flex flex-col gap-4">
                   <AccountApiKeysSection
                     account={account}
+                    demotePrimary={Boolean(checkoutProgress)}
                     isCreatingKey={isCreatingKey}
+                    isSetupOpen={isSetupOpen}
                     keyError={keyError}
                     keyName={keyName}
-                    keyNameRef={keyNameRef}
                     keyScopePreset={keyScopePreset}
                     locale={locale}
+                    onCloseSetup={() => {
+                      setCreatedToken(null);
+                      setIsSetupOpen(false);
+                    }}
                     onCreateKey={(event) => void handleCreateKey(event)}
-                    onDismissCreatedToken={() => setCreatedToken(null)}
                     onKeyNameChange={setKeyName}
                     onKeyScopePresetChange={setKeyScopePreset}
                     onRevokeKey={(id) => void handleRevokeKey(id)}
                     onSetupCopied={() => onSetupStep('setup')}
+                    onToggleSetup={() => setIsSetupOpen((open) => !open)}
                     revokingKeyId={revokingKeyId}
                     visibleCreatedToken={visibleCreatedToken}
                   />
 
                   <AccountOrgSeatsSection
                     account={account}
+                    demotePrimary={Boolean(checkoutProgress)}
                     inviteError={inviteError}
                     inviteUsername={inviteUsername}
                     isInviting={isInviting}

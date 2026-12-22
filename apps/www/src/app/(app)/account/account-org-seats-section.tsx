@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { AccountResponse } from '@/lib/account-session';
+import { PLATE_SALES_EMAIL } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 import type { AccountLocale } from './account-catalog';
@@ -14,6 +15,7 @@ import { InlineRevokeConfirm } from './account-section-primitives';
 
 export function AccountOrgSeatsSection({
   account,
+  demotePrimary,
   inviteError,
   inviteUsername,
   isInviting,
@@ -31,12 +33,14 @@ export function AccountOrgSeatsSection({
   locale: AccountLocale;
   revokingLicenseId: string | null;
   seatCap: number;
+  demotePrimary?: boolean;
   onInviteMember: (username: string) => void;
   onInviteUsernameChange: (value: string) => void;
   onRevokeLicense: (id: string) => void;
 }) {
   const t = COPY[locale];
   const { entitlement } = account;
+  const [capBefore, capAfter] = t.seatsCap(seatCap);
   const githubUsername = account.user.githubUsername ?? null;
   const [armedLicenseId, setArmedLicenseId] = React.useState<string | null>(
     null
@@ -86,7 +90,7 @@ export function AccountOrgSeatsSection({
               className="shrink-0"
               disabled={isInviting}
               type="submit"
-              variant={githubUsername ? 'outline' : 'default'}
+              variant={githubUsername || demotePrimary ? 'outline' : 'default'}
             >
               {isInviting ? t.inviting : t.invite}
             </Button>
@@ -120,7 +124,7 @@ export function AccountOrgSeatsSection({
               account.licenses.map((lic) => (
                 <li
                   key={lic.id}
-                  className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 pr-2 pl-4 sm:flex-nowrap"
+                  className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 sm:flex-nowrap sm:py-2 sm:pr-2 sm:pl-4"
                 >
                   <div className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-0.5 sm:flex-row sm:items-center">
                     <span
@@ -155,7 +159,14 @@ export function AccountOrgSeatsSection({
             )}
           </ul>
           <p className="mt-3 text-xs text-muted-foreground tabular-nums">
-            {t.seatsCap(seatCap)}
+            {capBefore}{' '}
+            <a
+              className="underline underline-offset-4 hover:text-foreground"
+              href={`mailto:${PLATE_SALES_EMAIL}`}
+            >
+              {PLATE_SALES_EMAIL}
+            </a>{' '}
+            {capAfter}
           </p>
         </>
       ) : (

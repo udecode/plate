@@ -13,6 +13,7 @@ import { hrefWithLocale } from '@/lib/withLocale';
 import {
   type AccountLocale,
   BUSINESS_MODULES,
+  BUSINESS_SKILLS,
   type CatalogEntitlement,
   getCatalogAccess,
   PRO_SKILLS,
@@ -34,7 +35,7 @@ import {
 } from './unlocked-catalog-copy';
 
 const TAB_TOTALS = {
-  business: BUSINESS_MODULES.length,
+  business: BUSINESS_MODULES.length + BUSINESS_SKILLS.length + 1,
   modules: PRO_SLICES.length,
   skills: PRO_SKILLS.length,
 } as const;
@@ -129,19 +130,31 @@ export function UnlockedCatalog({
 
   return (
     <section
-      className="rounded-xl border bg-card"
+      className="scroll-mt-20 rounded-xl border bg-card outline-none"
       data-slot="unlocked-catalog"
       id="unlocked-catalog"
+      tabIndex={-1}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 p-5 pb-4">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold tracking-tight">
-            {t.quickInstall}
-          </h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            {t.quickInstallLead}
-          </p>
-        </div>
+      <div className="p-5 pb-4">
+        <h2 className="text-base font-semibold tracking-tight">
+          {t.quickInstall}
+        </h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          {t.quickInstallLead}
+        </p>
+      </div>
+
+      <div className="px-5">
+        <CatalogTemplateRows
+          locale={locale}
+          onInstallCopied={onInstallCopied}
+        />
+      </div>
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t px-5 pt-4">
+        <h3 className="text-xs font-medium text-muted-foreground">
+          {t.registryCommandsHeading}
+        </h3>
         {apiKeyCount > 0 ? (
           <Badge variant="secondary">
             <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
@@ -154,15 +167,8 @@ export function UnlockedCatalog({
         )}
       </div>
 
-      <div className="px-5">
-        <CatalogTemplateRows
-          locale={locale}
-          onInstallCopied={onInstallCopied}
-        />
-      </div>
-
       <Tabs
-        className="mt-5 gap-4 px-5"
+        className="mt-3 gap-4 px-5"
         onValueChange={(value) => {
           const tab = CATALOG_TABS.find((id) => id === value);
           if (tab) setActiveTab(tab);
@@ -182,13 +188,7 @@ export function UnlockedCatalog({
                 )}
                 <span>
                   {t.tabNames[tab]} (
-                  {normalizedQuery ? matchCounts[tab] : TAB_TOTALS[tab]}
-                  {tab === 'business' && !normalizedQuery && (
-                    <span className="hidden sm:inline">
-                      {t.businessTabExtra}
-                    </span>
-                  )}
-                  )
+                  {normalizedQuery ? matchCounts[tab] : TAB_TOTALS[tab]})
                 </span>
               </TabsTrigger>
             ))}
