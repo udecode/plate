@@ -201,10 +201,6 @@ const matchesRegex = (regex, value) => {
   return regex.test(value);
 };
 
-const isBrowserTestTarget = (candidate) =>
-  /\.(?:spec|test)\.[cm]?[jt]sx?$/u.test(candidate) ||
-  /(?:^|\/)tests\/browser\/suites\/.+\.[cm]?[jt]sx?$/u.test(candidate);
-
 const parseCliArgs = (appRoot, args) => {
   const targetsByFile = new Map();
   let grepPattern = null;
@@ -253,7 +249,7 @@ const parseCliArgs = (appRoot, args) => {
     const candidate = locationMatch ? locationMatch[1] : arg;
     const line = locationMatch ? Number.parseInt(locationMatch[2], 10) : null;
 
-    if (!isBrowserTestTarget(candidate)) continue;
+    if (!/\.(?:spec|test)\.[cm]?[jt]sx?$/u.test(candidate)) continue;
 
     const resolvedFile = [
       path.resolve(appRoot, candidate),
@@ -804,22 +800,6 @@ const collectSpecTests = (ts, sourceFile) => {
     loopExprs,
     loopEnvs
   ) => {
-    if (
-      ts.isFunctionDeclaration(stmt) &&
-      stmt.name?.text === 'register' &&
-      stmt.body
-    ) {
-      visitStatement(
-        stmt.body,
-        scope,
-        describeLines,
-        titleParts,
-        loopExprs,
-        loopEnvs
-      );
-      return;
-    }
-
     if (ts.isBlock(stmt)) {
       const childScope = createScope(scope);
       visitStatementList(
@@ -1169,7 +1149,7 @@ export const resolveWavePlan = (appRoot, args) => {
     }
 
     if (/:\d+(?::\d+)?$/u.test(arg)) return null;
-    if (!isBrowserTestTarget(arg)) return null;
+    if (!/\.(?:spec|test)\.[cm]?[jt]sx?$/u.test(arg)) return null;
 
     const resolvedFile = [
       path.resolve(appRoot, arg),

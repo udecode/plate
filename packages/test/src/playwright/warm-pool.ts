@@ -26,10 +26,8 @@ export type WarmPageEntry = {
   heldMouseButtons: Set<'left' | 'middle' | 'right'>;
   key: string;
   openedCdpSessions: Set<CDPSession>;
-  origGoto: Page['goto'];
   page: Page;
   pageListeners: Map<string | symbol, Set<ListenerCallback>>;
-  resetPending: boolean;
   resetViewportSize: Page['setViewportSize'];
   tainted: boolean;
   transientNewDocumentScriptIds: string[];
@@ -301,68 +299,6 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
   markOnCall(entry.page, ['route'], () => {
     entry.hasPageRoutes = true;
   });
-
-  const { origGoto } = entry;
-  entry.page.goto = async (
-    url: string,
-    options?: Parameters<Page['goto']>[1]
-  ) => {
-    if (
-      entry.resetPending &&
-      !entry.tainted &&
-      !entry.hasPageRoutes &&
-      !options?.referer &&
-      entry.context.pages().length === 1
-    ) {
-      const currentUrl = entry.page.url();
-      let sameRoute = false;
-      try {
-        if (currentUrl && currentUrl !== 'about:blank') {
-          const current = new URL(currentUrl);
-          const target = new URL(url, current.origin);
-          sameRoute =
-            target.origin === current.origin &&
-            target.pathname === current.pathname &&
-            target.search === current.search &&
-            target.hash === current.hash;
-        }
-      } catch {
-        sameRoute = false;
-      }
-      if (sameRoute) {
-        const remounted = await entry.page
-          .evaluate(async () => {
-            const controller = (
-              window as {
-                __EDITOR_EXAMPLE_RESET__?: {
-                  isMounted?: () => boolean;
-                  mount?: (opts?: { url?: string }) => Promise<void> | void;
-                };
-              }
-            ).__EDITOR_EXAMPLE_RESET__;
-            if (
-              typeof controller?.mount !== 'function' ||
-              controller.isMounted?.() === true
-            ) {
-              return false;
-            }
-            await controller.mount({ url: window.location.href });
-            return true;
-          })
-          .catch(() => false);
-        if (remounted) {
-          entry.resetPending = false;
-          return {
-            ok: () => true,
-            status: () => 200,
-            url: () => entry.page.url(),
-          } as unknown as Awaited<ReturnType<Page['goto']>>;
-        }
-      }
-    }
-    entry.resetPending = false;
-    return origGoto(url, options);
-  };
 
   const origNewCdpSession = entry.context.newCDPSession.bind(entry.context);
   entry.context.newCDPSession = async (target) => {
@@ -659,10 +595,8 @@ export const acquireWarmPageEntry = async ({
       heldMouseButtons: new Set(),
       key,
       openedCdpSessions: new Set(),
-      origGoto: page.goto.bind(page),
       page,
       pageListeners: new Map(),
-      resetPending: false,
       resetViewportSize: page.setViewportSize.bind(page),
       tainted: false,
       transientNewDocumentScriptIds: [],
@@ -735,8 +669,7 @@ export const acquireWarmPageEntry = async ({
           uaPlatformSignature(previousUa) !==
             uaPlatformSignature(targetUserAgent)
         ) {
-          entry.resetPending = false;
-          await entry.origGoto('about:blank', { waitUntil: 'commit' });
+          await entry.page.goto('about:blank', { waitUntil: 'commit' });
         }
       } catch {
         await pool.discard({ closePagesFirst: true });
@@ -770,8 +703,7 @@ export const acquireWarmPageEntry = async ({
       .catch(() => {});
     entry.currentUserAgent = null;
     if (entry.page.url() !== 'about:blank') {
-      entry.resetPending = false;
-      await entry.origGoto('about:blank', { waitUntil: 'commit' });
+      await entry.page.goto('about:blank', { waitUntil: 'commit' });
     }
   }
   if (
@@ -958,7 +890,6 @@ export const releaseWarmPageEntry = async ({
     ]);
     const needsMouseReset = clearResult?.pointerDirty !== false;
     if (clearResult?.reset) {
-      entry.resetPending = true;
       await Promise.all([
         needsMouseReset ? entry.page.mouse.move(0, 0) : Promise.resolve(),
         clearResult.hasCookies
@@ -967,12 +898,11 @@ export const releaseWarmPageEntry = async ({
       ]);
       return;
     }
-    entry.resetPending = false;
     await Promise.all([
       needsMouseReset ? entry.page.mouse.move(0, 0) : Promise.resolve(),
       entry.context.clearCookies(),
     ]);
-    await entry.origGoto('about:blank', { waitUntil: 'commit' });
+    await entry.page.goto('about:blank', { waitUntil: 'commit' });
     // Clear origin storage again after navigation so pagehide handlers cannot
     // persist data into the next same-origin test.
     if (soleOrigin && entry.cdpSession) {

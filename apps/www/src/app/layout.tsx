@@ -3,7 +3,6 @@ import Script from 'next/script';
 import { NuqsAdapter } from 'nuqs/adapters/next/app';
 import React from 'react';
 
-import { BrowserRouteResetBoundary } from '@/components/browser-route-reset';
 import { Providers } from '@/components/context/providers';
 import { DriveBeacon } from '@/components/drive-beacon';
 import { DriveStamp } from '@/components/drive-stamp';
@@ -18,8 +17,6 @@ import { cn } from '@/lib/utils';
 import '@/app/globals.css';
 
 const isPliteMode = process.env.PLATE_WWW_PLITE === '1';
-const isBrowserHandleEnabled =
-  process.env.NEXT_PUBLIC_PLATE_BROWSER_HANDLE === '1';
 
 export const metadata: Metadata = {
   authors: [
@@ -130,25 +127,13 @@ export default function RootLayout({
         )}
         suppressHydrationWarning
       >
-        {isBrowserHandleEnabled ? (
-          <BrowserRouteResetBoundary>
-            <NuqsAdapter>
-              <Providers>
-                <div className="relative flex min-h-svh flex-col bg-background">
-                  {children}
-                </div>
-              </Providers>
-            </NuqsAdapter>
-          </BrowserRouteResetBoundary>
-        ) : (
-          <NuqsAdapter>
-            <Providers>
-              <div className="relative flex min-h-svh flex-col bg-background">
-                {children}
-              </div>
-            </Providers>
-          </NuqsAdapter>
-        )}
+        <NuqsAdapter>
+          <Providers>
+            <div className="relative flex min-h-svh flex-col bg-background">
+              {children}
+            </div>
+          </Providers>
+        </NuqsAdapter>
 
         {!isPliteMode && <TailwindIndicator />}
 
