@@ -63,17 +63,17 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
@@ -1322,7 +1322,7 @@ export function SyncedBlockElement(
                 }}
                 open={moreOpen}
               >
-                <DropdownMenuTrigger asChild>
+                <DropdownMenuTrigger>
                   <Button
                     aria-label="More synced block actions"
                     className="size-5 p-0 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground sm:size-6"
@@ -1445,7 +1445,7 @@ export function SyncedBlockToolbarButton() {
   return (
     <div className="inline-flex" data-slot="synced-block-toolbar">
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+        <DropdownMenuTrigger>
           <Button
             className="h-7 gap-1 px-2 text-xs data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
             size="xs"
