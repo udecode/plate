@@ -94,10 +94,12 @@ const readTopLevel = (editor: Editor) =>
   editor.read((state) => state.value().children);
 
 const findOccurrenceKey = (editor: Editor, occurrenceId: string) => {
-  const node = readTopLevel(editor).findLast(
-    (block) =>
-      block.type === CLAUSE_TYPE && block.clauseOccurrenceId === occurrenceId
-  );
+  const node = [...readTopLevel(editor)]
+    .reverse()
+    .find(
+      (block) =>
+        block.type === CLAUSE_TYPE && block.clauseOccurrenceId === occurrenceId
+    );
 
   return node?.id
     ? editor.read((state) => state.nodes.byId(node.id)?.key)
@@ -726,9 +728,9 @@ const jumpToClauseBlock = (
 ): boolean => {
   const targetPath = editor.read((state) => {
     if (occurrenceId) {
-      const occBlock = state
-        .value()
-        .children.findLast(
+      const occBlock = [...state.value().children]
+        .reverse()
+        .find(
           (block) =>
             block.type === CLAUSE_TYPE &&
             block.clauseOccurrenceId === occurrenceId

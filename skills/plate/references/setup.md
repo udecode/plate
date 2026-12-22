@@ -17,7 +17,7 @@ Default MIT starter: `editor-markdown` (CommonMark/GFM with Rich, Split, and Sou
 npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-markdown.json --preset b0 --base ui-sdk --template next
 ```
 
-Templates: `next`, `vite`, `start`, `react-router`, `astro`. `shadcn create` writes `"registries": {}` in `components.json`; add `@plate` below before installing more kits.
+Templates: `next`, `vite`, `start`, `react-router`, `astro`. In Next.js, the starter route lives at `app/editor/page.tsx` (`/editor`). `shadcn create` writes `"registries": {}` in `components.json`; add `@plate` below before installing more kits.
 
 2. **Existing project:** keep installed `platejs` (or install `platejs@beta`), configure `@plate` in `components.json`, then run:
 

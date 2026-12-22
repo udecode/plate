@@ -454,7 +454,9 @@ function WorkspaceMessage({
     ? checkpoints.find((item) => item.id === message.checkpointId)
     : undefined;
   const liveCheckpointId = turn
-    ? checkpoints.findLast((item) => item.artifactId === turn.artifactId)?.id
+    ? [...checkpoints]
+        .reverse()
+        .find((item) => item.artifactId === turn.artifactId)?.id
     : undefined;
 
   return (

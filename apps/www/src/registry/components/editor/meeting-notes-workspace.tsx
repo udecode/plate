@@ -172,7 +172,9 @@ const pointAt = (node: unknown, path: Path, offset: number): Point | null => {
   const runs = collectRuns(node, path);
   const run =
     runs.find((item) => offset >= item.start && offset < item.end) ??
-    runs.findLast((item) => offset >= item.start && offset <= item.end);
+    [...runs]
+      .reverse()
+      .find((item) => offset >= item.start && offset <= item.end);
 
   return run ? { offset: offset - run.start, path: run.path } : null;
 };
@@ -351,7 +353,13 @@ export function MeetingNotesWorkspace({
       });
 
       if (action.kind === 'insert') {
-        const index = blocks.findLastIndex((block) => block.locked !== true);
+        let index = -1;
+        for (let i = blocks.length - 1; i >= 0; i -= 1) {
+          if (blocks[i]?.locked !== true) {
+            index = i;
+            break;
+          }
+        }
         const previous = blocks[index];
         if (!previous) continue;
         editor.update((tx) => {

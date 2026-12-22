@@ -60,7 +60,7 @@ const TRACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   withdraw_suggestion: 'Withdraw suggestion',
 };
 
-const TRACE_TOOL_SUFFIXES = Object.keys(TRACE_TOOL_LABELS).toSorted(
+const TRACE_TOOL_SUFFIXES = Object.keys(TRACE_TOOL_LABELS).sort(
   (a, b) => b.length - a.length
 );
 

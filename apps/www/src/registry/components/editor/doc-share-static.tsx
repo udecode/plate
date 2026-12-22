@@ -79,7 +79,7 @@ export function DocumentShareSummaryStatic({
   const openTasks = tasks.filter((t) => t.status === 'open');
   const milestones = versions
     .filter((v) => v.isNamed)
-    .toSorted((a, b) => b.createdAtMs - a.createdAtMs);
+    .sort((a, b) => b.createdAtMs - a.createdAtMs);
 
   return (
     <section

@@ -829,9 +829,9 @@ const retrieve = (
             },
           ];
     })
-    .toSorted(byScore('cosine'))
+    .sort(byScore('cosine'))
     .slice(0, RETRIEVAL_TOP_K);
-  const reranked = candidates.toSorted(byScore('rerank'));
+  const reranked = [...candidates].sort(byScore('rerank'));
 
   return candidates.map((hit, index) => ({
     ...hit,
@@ -979,7 +979,7 @@ const syncVaultNotes = (
     sources: [
       ...sources
         .filter((source) => source.id.startsWith(VAULT_SOURCE_PREFIX))
-        .toSorted((a, b) => a.name.localeCompare(b.name)),
+        .sort((a, b) => a.name.localeCompare(b.name)),
       ...sources.filter((source) => !source.id.startsWith(VAULT_SOURCE_PREFIX)),
     ],
   };
@@ -2078,7 +2078,7 @@ function VaultGroundingDrawer({
     (source) => source.name === SAMPLE_POLICY.name
   );
   const terms = queryTerms(state.ran?.query ?? '');
-  const hits = (state.ran?.hits ?? []).toSorted((a, b) =>
+  const hits = [...(state.ran?.hits ?? [])].sort((a, b) =>
     rerank ? a.rerankRank - b.rerankRank : a.cosineRank - b.cosineRank
   );
 

@@ -583,9 +583,9 @@ export const mergeHydratedWorkspaceHistory = (
     };
   }
   if (saved.version > 0) {
-    const latest = history.checkpoints.findLast(
-      (item) => item.artifactId === artifactId
-    );
+    const latest = [...history.checkpoints]
+      .reverse()
+      .find((item) => item.artifactId === artifactId);
     if (latest && latest.version !== saved.version) {
       return {
         ...history,

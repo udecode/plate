@@ -359,8 +359,8 @@ export function useDiscussionPanelEntries(options?: {
       });
     }
 
-    const next = keyed
-      .toSorted((left, right) => {
+    const next = [...keyed]
+      .sort((left, right) => {
         if (left.isPageComment !== right.isPageComment) {
           return left.isPageComment ? -1 : 1;
         }
@@ -441,7 +441,7 @@ export function useDiscussionPanelFilter(
   const filteredEntries =
     sortOrder === 'document'
       ? matchingEntries
-      : matchingEntries.toSorted((left, right) =>
+      : [...matchingEntries].sort((left, right) =>
           sortOrder === 'newest'
             ? right.createdAt - left.createdAt
             : left.createdAt - right.createdAt

@@ -204,7 +204,7 @@ export function searchBuildingBlocks(
       return { block, score };
     })
     .filter((hit) => hit !== null)
-    .toSorted((a, b) => b.score - a.score)
+    .sort((a, b) => b.score - a.score)
     .map((hit) => hit.block);
 }
 

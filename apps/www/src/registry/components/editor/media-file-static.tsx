@@ -8,7 +8,7 @@ import { MiddleTruncate } from './middle-truncate';
 const deriveExtension = (name?: string, url?: string) => {
   const source = name || url || '';
   const clean = source.split(/[?#]/u, 1)[0] ?? '';
-  const leaf = clean.split('/').findLast(Boolean) ?? '';
+  const leaf = clean.split('/').reverse().find(Boolean) ?? '';
   const dot = leaf.lastIndexOf('.');
 
   if (dot <= 0 || dot === leaf.length - 1) return undefined;

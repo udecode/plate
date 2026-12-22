@@ -26,9 +26,9 @@ Create a new project or add the starter editor to an existing shadcn/ui app (Nex
 npx shadcn@latest add @plate/editor-markdown
 ```
 
-For registry configuration, style presets, and feature kits, see [Plate UI](/docs/installation/plate-ui).
+For registry configuration, style presets, and feature kits, see [Plate UI](/docs/installation/plate-ui). `@plate/editor-markdown` installs `MarkdownEditor` in `components/editor/markdown-editor.tsx` (and an `/editor` route in Next.js App Router).
 
-Render the starter editor inside a client component (`'use client'` in Next.js App Router):
+To compose a minimal custom editor from individual kits instead, install `@plate/editor-basic` (or `@plate/basic-blocks @plate/basic-marks @plate/editor`) and render inside a client component (`'use client'` in Next.js App Router):
 
 ```tsx title="components/my-editor.tsx"
 'use client';

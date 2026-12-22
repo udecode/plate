@@ -93,7 +93,7 @@ const carriesFiles = (dataTransfer: DataTransfer | null) =>
 
 const deriveFileName = (url: string) => {
   try {
-    const segment = new URL(url).pathname.split('/').findLast(Boolean);
+    const segment = new URL(url).pathname.split('/').reverse().find(Boolean);
 
     return segment ? decodeURIComponent(segment) : undefined;
   } catch {

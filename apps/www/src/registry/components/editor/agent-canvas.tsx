@@ -1376,7 +1376,8 @@ function tableTitle(text: string) {
   const tableAt = blocks.findIndex((block) => block.kind === 'table');
   const heading = blocks
     .slice(0, Math.max(0, tableAt))
-    .findLast((block) => block.kind === 'heading');
+    .reverse()
+    .find((block) => block.kind === 'heading');
 
   return heading ? heading.text.replace(/^#{1,6}\s+/, '') : 'Table';
 }
@@ -1519,7 +1520,7 @@ export function AgentCanvasWorkspace({
     'screenshot'
   );
   const [tableMessageId, setTableMessageId] = React.useState(
-    () => thread.messages.findLast(hasTable)?.id ?? null
+    () => [...thread.messages].reverse().find(hasTable)?.id ?? null
   );
   const [composerChips, setComposerChips] = React.useState<
     readonly AgentCanvasChip[]
@@ -1556,8 +1557,9 @@ export function AgentCanvasWorkspace({
       : message.text;
 
   const agentName =
-    thread.messages.findLast((message) => message.role === 'assistant')
-      ?.author ?? 'Agent';
+    [...thread.messages]
+      .reverse()
+      .find((message) => message.role === 'assistant')?.author ?? 'Agent';
   const steerMessage =
     messages.find((message) => message.id === thread.steerMessageId) ??
     messages.find(

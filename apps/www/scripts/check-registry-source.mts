@@ -632,12 +632,16 @@ assert(
 const JSX_PRAGMA_RE = /@(?:jsxRuntime|jsx\s+jsx)\b/;
 const RADIX_ONLY_OVERLAY_PROP_RE =
   /\b(onCloseAutoFocus|onOpenAutoFocus|collisionPadding)\s*=/g;
-const BIGINT_LITERAL_RE = /(?<![A-Za-z0-9_$.])\d+n\b/;
+const BIGINT_LITERAL_RE =
+  /(?<![A-Za-z0-9_$.])(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*)n\b/;
+const ES2023_ARRAY_METHOD_RE =
+  /\.(toSorted|toReversed|toSpliced|findLast|findLastIndex)\s*\(/g;
 const COMMENTS_AND_STRINGS_RE =
   /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g;
 const publicHyperscriptViolations: string[] = [];
 const radixOnlyOverlayPropViolations: string[] = [];
 const bigintLiteralViolations: string[] = [];
+const es2023ArrayMethodViolations: string[] = [];
 const checkedBuyerCompatFiles = new Set<string>();
 
 for (const item of normalizedRegistry.items) {
@@ -695,6 +699,18 @@ for (const item of normalizedRegistry.items) {
           bigintLiteralViolations.push(
             `${item.name}:${file.path} uses BigInt literal syntax (fails create-next-app default ES2017 target; use BigInt(...) instead)`
           );
+        }
+        if (file.path.endsWith('.ts') || file.path.endsWith('.tsx')) {
+          const es2023Methods = [
+            ...new Set(
+              Array.from(codeOnly.matchAll(ES2023_ARRAY_METHOD_RE), (m) => m[1])
+            ),
+          ];
+          if (es2023Methods.length > 0) {
+            es2023ArrayMethodViolations.push(
+              `${item.name}:${file.path} uses ES2023+ Array method(s) ${es2023Methods.join(', ')} (fails create-vite default ES2022 lib; use ES2022-compatible equivalents instead)`
+            );
+          }
         }
       }
     }
@@ -900,6 +916,14 @@ assert(
   [
     'Expected public registry TypeScript files to use `BigInt(...)` instead of BigInt literals (`0n`) so clean-room Next.js apps with default `"target": "ES2017"` typecheck cleanly:',
     ...bigintLiteralViolations,
+  ].join('\n')
+);
+
+assert(
+  es2023ArrayMethodViolations.length === 0,
+  [
+    'Expected public registry TypeScript files to avoid ES2023+ Array methods (`toSorted`, `toReversed`, `toSpliced`, `findLast`, `findLastIndex`) so clean-room Vite and TanStack Start apps with default `"lib": ["ES2022", ...]` typecheck cleanly:',
+    ...es2023ArrayMethodViolations,
   ].join('\n')
 );
 

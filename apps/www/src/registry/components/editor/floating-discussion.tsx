@@ -109,12 +109,14 @@ const readItems = (
   openThreadIds: readonly string[],
   suggestions: boolean
 ): readonly FloatingItem[] =>
-  readFloatingDiscussionItems(editor, {
-    authoredPlugin: suggestions ? AuthoredPlugin : undefined,
-    commentsPlugin: BaseCommentsPlugin,
-    includeSuggestions: suggestions,
-    visibleThreadIds: openThreadIds,
-  }).toSorted(
+  [
+    ...readFloatingDiscussionItems(editor, {
+      authoredPlugin: suggestions ? AuthoredPlugin : undefined,
+      commentsPlugin: BaseCommentsPlugin,
+      includeSuggestions: suggestions,
+      visibleThreadIds: openThreadIds,
+    }),
+  ].sort(
     (left, right) =>
       compareDiscussionOrder(
         itemOrderKey(editor, left),

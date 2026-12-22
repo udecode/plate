@@ -268,9 +268,9 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     resolvePermissionTier(state.requestedTier, host.cap).effective;
   const nextId = (prefix: string) => `${prefix}-${(seq += 1)}`;
   const latestCp = (artifactId: string) =>
-    state.history.checkpoints.findLast(
-      (item) => item.artifactId === artifactId
-    );
+    [...state.history.checkpoints]
+      .reverse()
+      .find((item) => item.artifactId === artifactId);
 
   const enqueueTask = <T>(key: string, run: () => Promise<T>): Promise<T> =>
     persistQueue.enqueue(key, run);
@@ -554,9 +554,9 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     const id = nextId(`${artifact.id}:checkpoint`);
     const createdAt = Date.now();
     update((prev) => {
-      const parent = prev.history.checkpoints.findLast(
-        (item) => item.artifactId === artifact.id
-      );
+      const parent = [...prev.history.checkpoints]
+        .reverse()
+        .find((item) => item.artifactId === artifact.id);
       return {
         history: {
           checkpoints: appendArtifactCheckpoint(prev.history.checkpoints, {

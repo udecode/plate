@@ -147,7 +147,7 @@ function AgentChatToolMarker({
   readonly toolName: string;
 }) {
   const [expanded, setExpanded] = React.useState(false);
-  const inputKeys = input ? Object.keys(input).toSorted().slice(0, 12) : [];
+  const inputKeys = input ? Object.keys(input).sort().slice(0, 12) : [];
   const hasDetails =
     inputKeys.length > 0 ||
     Boolean(errorMessage) ||

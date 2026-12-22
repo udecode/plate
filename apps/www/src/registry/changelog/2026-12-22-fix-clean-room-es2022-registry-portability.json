@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-fix-clean-room-es2022-registry-portability",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-fix-clean-room-es2022-registry-portability.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Replace ES2023+ Array methods in copied registry files for ES2022 consumer projects",
+  "targets": [
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "turn-into-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-preview-dialog",
+      "files": [
+        "apps/www/src/registry/components/editor/media-preview-dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-file",
+      "files": ["apps/www/src/registry/components/editor/media-file.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-file-static",
+      "files": [
+        "apps/www/src/registry/components/editor/media-file-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-chat-context.ts",
+        "apps/www/src/registry/components/editor/agent-chat-ink.ts",
+        "apps/www/src/registry/components/editor/agent-chat-message.tsx",
+        "apps/www/src/registry/components/editor/agent-chat.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-trace-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-trace-drawer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "database",
+      "files": [
+        "apps/www/src/registry/components/editor/database-autofill.tsx",
+        "apps/www/src/registry/components/editor/database-board-dnd.ts",
+        "apps/www/src/registry/components/editor/database-board.tsx",
+        "apps/www/src/registry/components/editor/database-calendar.tsx",
+        "apps/www/src/registry/components/editor/database-cell.tsx",
+        "apps/www/src/registry/components/editor/database-chart.tsx",
+        "apps/www/src/registry/components/editor/database-gallery.tsx",
+        "apps/www/src/registry/components/editor/database-list.tsx",
+        "apps/www/src/registry/components/editor/database-pickers.tsx",
+        "apps/www/src/registry/components/editor/database-row-properties.tsx",
+        "apps/www/src/registry/components/editor/database-static.tsx",
+        "apps/www/src/registry/components/editor/database-table-parts.tsx",
+        "apps/www/src/registry/components/editor/database-table.tsx",
+        "apps/www/src/registry/components/editor/database-timeline.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar-filters.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar.tsx",
+        "apps/www/src/registry/components/editor/database-views.tsx",
+        "apps/www/src/registry/components/editor/database.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-discussion-layout.ts",
+        "apps/www/src/registry/components/editor/floating-discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "upload",
+      "files": ["apps/www/src/registry/components/editor/upload.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "row-automations",
+      "files": [
+        "apps/www/src/registry/components/editor/row-automations-static.tsx",
+        "apps/www/src/registry/components/editor/row-automations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-chat-pane.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-io.ts",
+        "apps/www/src/registry/components/editor/agent-workspace-shell.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-types.ts",
+        "apps/www/src/registry/components/editor/artifact-chrome-menus.tsx",
+        "apps/www/src/registry/components/editor/artifact-doc-pane.tsx",
+        "apps/www/src/registry/components/editor/artifact-hydration.ts",
+        "apps/www/src/registry/components/editor/artifact-turn-controller.ts",
+        "apps/www/src/registry/components/editor/artifact-workspace-store.ts",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "playbook",
+      "files": [
+        "apps/www/src/registry/components/editor/playbook-plugin.ts",
+        "apps/www/src/registry/components/editor/playbook.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "meeting-notes-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/meeting-notes-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/meeting-notes-workspace.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-composer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-controls.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-model.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-header.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-panels.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-tools-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "doc-share-static",
+      "files": ["apps/www/src/registry/components/editor/doc-share-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "format-blocks",
+      "files": [
+        "apps/www/src/registry/components/editor/format-blocks-static.tsx",
+        "apps/www/src/registry/components/editor/format-blocks.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-slash-replace-es2023-array-methods-87663d30",
+      "kind": "fix",
+      "summary": "Replace ES2023+ Array methods in copied registry files for ES2022 consumer projects",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "slash",
+        "turn-into-toolbar-button",
+        "diff",
+        "agent-starter",
+        "media-preview-dialog",
+        "media-file",
+        "media-file-static",
+        "agent-chat",
+        "agent-trace-drawer",
+        "database",
+        "discussion",
+        "floating-discussion",
+        "upload",
+        "row-automations",
+        "agent-artifact-workspace",
+        "playbook",
+        "meeting-notes-workspace",
+        "workspace-ai-drawer",
+        "doc-share-static",
+        "format-blocks"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-fix-clean-room-es2022-registry-portability",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -1685,9 +1685,13 @@ export function useWorkspaceAiDrawerController({
 
   /** Re-runs the prompt before the reply at `index`. */
   const retry = (index: number) => {
-    const userIndex = messages.findLastIndex(
-      (message, messageIndex) => messageIndex < index && message.role === 'user'
-    );
+    let userIndex = -1;
+    for (let i = Math.min(index - 1, messages.length - 1); i >= 0; i -= 1) {
+      if (messages[i]?.role === 'user') {
+        userIndex = i;
+        break;
+      }
+    }
     const prompt = messages[userIndex];
 
     if (prompt?.role === 'user') rerun(userIndex, prompt.text);

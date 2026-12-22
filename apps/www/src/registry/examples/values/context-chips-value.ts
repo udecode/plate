@@ -369,7 +369,7 @@ const composeReply = (
   const labels = refs.map((ref) => contextItem(ref)?.label ?? ref);
   const findings = refs
     .flatMap((ref) => FINDINGS[ref] ?? [])
-    .toSorted((a, b) => severityRank(a.severity) - severityRank(b.severity));
+    .sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
   const subject = labels.length > 0 ? joinLabels(labels) : 'this release';
   const summarize = command?.name === 'summarize';
 

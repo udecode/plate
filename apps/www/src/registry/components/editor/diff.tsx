@@ -2620,7 +2620,7 @@ const codeSegmentsOf = (
         .filter(covers)
         .map(({ className }) => className)
         .join(' '),
-      diff: lineRanges.findLast(covers)?.attributes,
+      diff: [...lineRanges].reverse().find(covers)?.attributes,
       start,
       text: line.text.slice(start - line.start, end - line.start),
     };

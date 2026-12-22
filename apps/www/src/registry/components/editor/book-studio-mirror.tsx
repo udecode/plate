@@ -633,7 +633,7 @@ const mergeSelectionRects = (
 ): MirrorSelectionRect[] => {
   if (rects.length <= 1) return [...rects];
 
-  const sorted = [...rects].toSorted(
+  const sorted = [...rects].sort(
     (a, b) => a.top - b.top || a.left - b.left || b.width - a.width
   );
   const lines: MirrorSelectionRect[][] = [];

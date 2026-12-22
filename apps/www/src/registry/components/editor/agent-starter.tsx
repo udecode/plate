@@ -2173,8 +2173,8 @@ export function AgentStarterWorkspace({
                             className="flex max-h-72 flex-col gap-0.5 overflow-y-auto"
                             data-slot="agent-starter-checkpoints"
                           >
-                            {artifact.checkpoints
-                              .toReversed()
+                            {[...artifact.checkpoints]
+                              .reverse()
                               .map((checkpoint) => {
                                 const current =
                                   checkpoint.revision === artifact.revision;

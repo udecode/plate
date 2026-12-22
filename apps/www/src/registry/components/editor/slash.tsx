@@ -507,7 +507,7 @@ export const applyToggleHeading = (
   // Wrapping selected blocks puts the details block where the first one was.
   const firstSelectedPath =
     before && SelectionApi.isNode(before)
-      ? before.paths.toSorted(PathApi.compare)[0]
+      ? [...before.paths].sort(PathApi.compare)[0]
       : undefined;
   const details = tx.plugin(BaseDetailsPlugin);
   const applied =

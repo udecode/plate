@@ -188,7 +188,9 @@ export const MediaPreviewPlugin = definePlugin('mediaPreview', {
     },
     zoomOut: () => {
       const current = viewStore.get('scale');
-      const scale = ZOOM_LEVELS.findLast((target) => current > target);
+      const scale = [...ZOOM_LEVELS]
+        .reverse()
+        .find((target) => current > target);
 
       if (scale !== undefined) {
         viewStore.set(scale <= 1 ? { ...resetZoom, scale } : { scale });
@@ -667,7 +669,7 @@ function ScaleInput({
 function getImageDownloadFilename(url: string, baseHref: string) {
   try {
     const { pathname } = new URL(url, baseHref);
-    const filename = pathname.split('/').findLast(Boolean);
+    const filename = pathname.split('/').reverse().find(Boolean);
 
     return filename || DEFAULT_DOWNLOAD_FILENAME;
   } catch {

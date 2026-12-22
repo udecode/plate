@@ -815,7 +815,7 @@ function DiscussionPopover({
         ];
       }),
       ...activeGroups.map((group) => suggestionItemOf(threads, group)),
-    ].toSorted(
+    ].sort(
       (left, right) =>
         (activeOrder.get(left.id) ?? activeCommentIds.length) -
         (activeOrder.get(right.id) ?? activeCommentIds.length)
@@ -893,7 +893,7 @@ function DiscussionPopover({
         item,
         start: startOf(item),
       }))
-      .toSorted(compareDiscussionOrder)
+      .sort(compareDiscussionOrder)
       .map(({ item }) => item);
   }, [
     blockThreadIds,
@@ -1216,8 +1216,8 @@ function DiscussionPopover({
       const maxX = (clippedEditable?.right ?? editableRect.right) - 1;
       const anchorX = Math.min(contentRight, maxX);
 
-      return rects
-        .toSorted((left, right) => left.top - right.top)
+      return [...rects]
+        .sort((left, right) => left.top - right.top)
         .map((rect) =>
           DOMRectReadOnly.fromRect({
             height: rect.height,

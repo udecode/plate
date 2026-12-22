@@ -568,13 +568,15 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                       entityLabel={entityLabel}
                       isLatestAppliedForPage={
                         message.outcome.kind === 'applied' &&
-                        messages.findLastIndex(
-                          (item) =>
-                            item.role === 'ai' &&
-                            item.outcome.kind === 'applied' &&
-                            (item.outcome.pageId ?? activePageId) ===
-                              activePageId
-                        ) === messages.indexOf(message)
+                        [...messages]
+                          .reverse()
+                          .find(
+                            (item) =>
+                              item.role === 'ai' &&
+                              item.outcome.kind === 'applied' &&
+                              (item.outcome.pageId ?? activePageId) ===
+                                activePageId
+                          )?.id === message.id
                       }
                       key={message.id}
                       markdownEditor={markdownEditor}
@@ -587,7 +589,8 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                           ? (title?: string) => {
                               const prompt = messages
                                 .slice(0, index)
-                                .findLast((item) => item.role === 'user')?.text;
+                                .reverse()
+                                .find((item) => item.role === 'user')?.text;
 
                               void createPageFromReply(
                                 message,

@@ -933,10 +933,12 @@ export function RowAutomationsWorkbench({
                   row.id
                 }
                 nameOf={nameOf}
-                pendingRequest={requests.findLast(
-                  (request) =>
-                    request.rowId === row.id && request.status === 'pending'
-                )}
+                pendingRequest={[...requests]
+                  .reverse()
+                  .find(
+                    (request) =>
+                      request.rowId === row.id && request.status === 'pending'
+                  )}
                 row={row}
                 onOpenRequest={setOpenRequestId}
                 onRun={runButton}

@@ -120,7 +120,7 @@ const isContiguousSiblingRun = (
 ) => {
   if (entries.length === 0) return false;
 
-  const paths = entries.map(([, path]) => path).toSorted(PathApi.compare);
+  const paths = entries.map(([, path]) => path).sort(PathApi.compare);
   const parent = PathApi.parent(paths[0]);
   const firstIndex = paths[0].at(-1);
 

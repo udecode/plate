@@ -271,7 +271,7 @@ export function fileName(value: string) {
 
   try {
     const url = new URL(value);
-    const last = url.pathname.split('/').findLast(Boolean);
+    const last = url.pathname.split('/').reverse().find(Boolean);
 
     return last ? decodeURIComponent(last) : url.hostname;
   } catch {
