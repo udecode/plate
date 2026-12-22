@@ -58,7 +58,7 @@ Flags: `--registry <url>` (required), `--token-env <name>`, `--dir <path>`, `--s
 
 ### `plate verify [args...]`
 
-Run Plate Business zero-PII security and fuzzing CI (34 available security checks across 4 packs and 6 suites: `editor`, `sync-security`, `ai-sandbox`, `records-security`, `browser-editor`, and `browser-ime`). Forwards all arguments verbatim to a local `plate-verify` executable in `node_modules/.bin` or `PATH`. When `plate-verify` is not installed locally and `PLATE_VERIFY_KEY` is set, downloads, SHA-256 and Ed25519 verifies, caches, and executes the signed `plate-verify` bundle while exposing `@platejs/cli`'s bundled `esbuild` for TypeScript entrypoints.
+Run Plate Business zero-PII security and fuzzing CI (37 available security checks across 4 packs and 6 suites: `editor`, `sync-security`, `ai-sandbox`, `records-security`, `browser-editor`, and `browser-ime`). Forwards all arguments verbatim to a local `plate-verify` executable in `node_modules/.bin` or `PATH`. When `plate-verify` is not installed locally and `PLATE_VERIFY_KEY` is set, downloads, SHA-256 and Ed25519 verifies, caches, and executes the signed `plate-verify` bundle while exposing `@platejs/cli`'s bundled `esbuild` for TypeScript entrypoints.
 
 Run `npx @platejs/cli@beta verify --help` for full suite and option details, inspect a [live Red PR and SARIF alert](https://github.com/udecode/plate-verify-demo/pull/1), or run via `udecode/plate-verify-action@v1` ([Plate Verify CI docs](https://beta.platejs.org/docs/business/verify)).
 

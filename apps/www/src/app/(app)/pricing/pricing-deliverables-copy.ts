@@ -23,7 +23,7 @@ export const COPY = {
       },
       moduleLink: `在 Business 文档中查看全部 ${BUSINESS_MODULE_COUNT} 个安全包与 ${BUSINESS_CANARY_COUNT} 项可选检查`,
       moduleStrip: `${BUSINESS_MODULE_COUNT} 个独立安全包 + plate verify CI`,
-      securityLink: '1 页安全与采购说明',
+      securityLink: '安全与采购说明',
       risks: [
         {
           fix: 'Business 在服务端过滤同步帧，受限内容不会到达浏览器或模型。',
@@ -210,7 +210,7 @@ export const COPY = {
       },
       moduleLink: `All ${BUSINESS_MODULE_COUNT} packs & ${BUSINESS_CANARY_COUNT} available checks in Business docs`,
       moduleStrip: `${BUSINESS_MODULE_COUNT} standalone security packs + plate verify CI`,
-      securityLink: '1-page Security & Procurement sheet',
+      securityLink: 'Security & Procurement sheet',
       risks: [
         {
           fix: 'Business filters sync frames on the server, so restricted text never reaches the browser or the model.',

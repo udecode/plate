@@ -51,7 +51,7 @@ const VERIFY_HELP_TEXT = [
   'Usage: plate verify [entry] [options]',
   '',
   'Run Plate Business zero-PII security and fuzzing suites via plate-verify',
-  '(34 available security checks across 4 packs: security-kernel, agent-security,',
+  '(37 available security checks across 4 packs: security-kernel, agent-security,',
   'records-security, compliance-pdf).',
   '',
   'Suites:',

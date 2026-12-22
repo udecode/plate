@@ -45,7 +45,7 @@ registerSkillsCommand(program);
 const verifyCommand = program
   .command('verify')
   .description(
-    'Run Plate Business security and fuzzing suites via plate-verify (34 checks across 6 suites).'
+    'Run Plate Business security and fuzzing suites via plate-verify (37 checks across 6 suites).'
   )
   .allowUnknownOption(true)
   .argument('[args...]', 'arguments forwarded to plate-verify');

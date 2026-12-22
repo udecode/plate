@@ -1,36 +1,46 @@
 import {
+  ArrowRightIcon,
   ArrowUpRightIcon,
   FileCheck2Icon,
   FileSpreadsheetIcon,
+  Link2Icon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
 } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
-import { TrustPrintButton } from '@/components/trust-document-chrome';
 import {
-  type TrustDocumentSection,
-  TrustDocumentLayout,
-  TrustSubprocessorsTable,
-  type TrustSummaryItem,
-} from '@/components/trust-document-layout';
+  TrustDocumentRail,
+  TrustPrintButton,
+} from '@/components/trust-document-chrome';
+import type { TrustCrossLink } from '@/components/trust-document-layout';
 import { Button } from '@/components/ui/button';
 import { siteConfig } from '@/config/site';
 import { createOgImageUrl } from '@/lib/og-signature';
-import { PLATE_VERIFY_DEMO_PR_URL } from '@/lib/pricing';
+import { PLATE_SALES_EMAIL, PLATE_VERIFY_DEMO_PR_URL } from '@/lib/pricing';
+import { cn } from '@/lib/utils';
+import { toLinkHref } from '@/lib/withLocale';
+
+import {
+  INVOICE_HREF,
+  INVOICE_LABEL,
+  PAGE_DESCRIPTION,
+  POSTURE,
+} from './security-facts';
+import { HAIRLINE_GRID, SECURITY_SECTIONS } from './security-sections';
 
 const title = 'Security & Procurement Sheet';
-const description =
-  'One-page printable zero-hosting deployment boundary, what stays in your infra vs api.platejs.org, plate verify license & offline JWT model, SOC 2 scope, UDECODE SRL vendor details, and prepaid $4,990/yr PO invoicing.';
-const ogImage = createOgImageUrl(title, description);
+const lastUpdated = 'December 22, 2026';
+const ogImage = createOgImageUrl(title, PAGE_DESCRIPTION);
 
 export const metadata: Metadata = {
   alternates: {
     canonical: `${siteConfig.url}/security`,
   },
-  description,
+  description: PAGE_DESCRIPTION,
   openGraph: {
-    description,
+    description: PAGE_DESCRIPTION,
     images: [{ url: ogImage }],
     title,
     url: `${siteConfig.url}/security`,
@@ -38,320 +48,209 @@ export const metadata: Metadata = {
   title,
   twitter: {
     card: 'summary_large_image',
-    description,
+    description: PAGE_DESCRIPTION,
     images: [{ url: ogImage }],
     title,
   },
 };
 
-const SUMMARY: readonly TrustSummaryItem[] = [
-  {
-    text: 'Zero production hosting: your editor, sync server, database, AI keys, and customer documents stay 100% inside your cloud or VPC.',
-  },
-  {
-    text: 'Honest CI boundary: plate verify runs locally and exchanges only PLATE_VERIFY_KEY at POST /verify/license (72h cached grace; --offline --license-jwt for air-gapped CI).',
-  },
-  {
-    text: 'Verifiable before purchase: inspect a real failing redaction PR, SARIF Code Scanning alert, and zero-key cryptographic proofs on GitHub.',
-  },
-  {
-    text: 'Fast B2B procurement: UDECODE SRL (Belgium, VAT BE0775.660.203) offers $4,990/yr Business via self-serve annual checkout or prepaid annual invoice & PO with zero sales calls.',
-  },
-];
+const RAIL_SECTIONS = SECURITY_SECTIONS.map(({ id, title: sectionTitle }) => ({
+  id,
+  title: sectionTitle,
+}));
 
-const BOUNDARY_ROWS = [
-  {
-    data: 'End-user documents, CRDT sync frames, comments & approvals',
-    plateApi: 'Never sent to Plate',
-    yourInfra: '100% in your Cloudflare, Vercel, or VPC infra',
-  },
-  {
-    data: 'LLM prompts, AI agent tool calls & model API keys',
-    plateApi: 'Never sent to Plate',
-    yourInfra: 'Direct BYOK from your server to your model provider',
-  },
-  {
-    data: 'Compliance PDF rendering, watermarks & WORM audit chains',
-    plateApi: 'Never sent to Plate',
-    yourInfra: 'Zero-network worker + your D1/Postgres/R2 storage',
-  },
-  {
-    data: 'Installed @plate-pro/* & @plate-business/* source modules',
-    plateApi: 'Downloaded at install/sync time only (zero runtime calls)',
-    yourInfra: 'Copy-owned TypeScript inside your repo (perpetual fallback)',
-  },
-  {
-    data: 'plate verify CI runs (fuzzing, breach probes, SARIF, counterexamples)',
-    plateApi:
-      'POST /verify/license key exchange only (zero source/docs/findings; 72h cached grace; 0 calls with --offline)',
-    yourInfra: 'Runs 100% inside your CI runner or workstation',
-  },
-  {
-    data: 'Buyer account, billing, SHA-256 API key hashes & GitHub seat invites',
-    plateApi: 'api.platejs.org (Cloudflare Workers/D1/R2) + Stripe PCI DSS L1',
-    yourInfra: 'Managed self-serve at platejs.org/account',
-  },
-] as const;
-
-const SECTIONS: readonly TrustDocumentSection[] = [
-  {
-    body: (
-      <>
-        <p>
-          Plate is a zero-hosting, copy-owned editor framework operated by{' '}
-          <strong>UDECODE SRL</strong> (Rue du Villageois 69, 1160 Auderghem,
-          Brussels, Belgium; RPM Bruxelles / RPR Brussel; Enterprise &amp; VAT{' '}
-          <span className="tabular-nums">BE0775.660.203</span>).
-        </p>
-        <div className="my-4 overflow-x-auto rounded-lg border">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b bg-muted/40">
-                <th className="px-3 py-2 font-medium text-foreground">
-                  Workload / Data
-                </th>
-                <th className="px-3 py-2 font-medium text-foreground">
-                  Stays in your infra
-                </th>
-                <th className="px-3 py-2 font-medium text-foreground">
-                  Touches api.platejs.org
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {BOUNDARY_ROWS.map((row) => (
-                <tr key={row.data} className="border-b last:border-b-0">
-                  <td className="px-3 py-2 font-medium text-foreground">
-                    {row.data}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
-                    {row.yourInfra}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
-                    {row.plateApi}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p>
-          Inspect a live public proof before procurement:{' '}
-          <a
-            className="font-medium underline underline-offset-4"
-            href={PLATE_VERIFY_DEMO_PR_URL}
-            rel="noreferrer"
-            target="_blank"
-          >
-            udecode/plate-verify-demo PR #1
-          </a>{' '}
-          shows a real failing wire-redaction and agent-sandbox refactor caught
-          in GitHub Code Scanning SARIF, plus zero-key verifiable{' '}
-          <code>pae1.</code> audit evidence and byte-stripped Compliance PDF
-          attestation artifacts.
-        </p>
-      </>
-    ),
-    id: 'zero-hosting-boundary',
-    title: 'What stays in your infra vs. what touches api.platejs.org',
-  },
-  {
-    body: (
-      <>
-        <p>
-          <strong>
-            Explicitly NOT held: SOC 2 Type II, ISO 27001, HIPAA BAA.
-          </strong>{' '}
-          UDECODE SRL does not hold a SOC 2 Type II report because Plate is not
-          a hosted SaaS data processor for your customer documents. Your
-          production editor, sync backend, and AI keys run entirely inside
-          infrastructure you already audit. <code>@plate-business/*</code>{' '}
-          modules and <code>plate verify</code> CI are self-hosted engineering
-          tools and do not constitute legal advice, a HIPAA BAA, or regulatory
-          certification.
-        </p>
-        <p>
-          <strong>Held by billing &amp; delivery subprocessors:</strong> Buyer
-          accounts, billing records, SHA-256 API key hashes, and private
-          registry downloads run on audited infrastructure providers (Stripe PCI
-          DSS Level 1, Cloudflare, Vercel, and GitHub).
-        </p>
-      </>
-    ),
-    id: 'soc2-scope',
-    title: 'Compliance boundary & SOC 2 scope',
-  },
-  {
-    body: (
-      <ul>
-        <li>
-          <strong>
-            <code>plate verify</code> online license exchange &amp; outage
-            resilience:
-          </strong>{' '}
-          Default CI runs exchange <code>PLATE_VERIFY_KEY</code> at{' '}
-          <code>POST https://api.platejs.org/verify/license</code> (zero source
-          code, schemas, documents, or findings transmitted) for a signed
-          Ed25519 JWT cached locally under <code>~/.cache/plate-verify</code>{' '}
-          (or <code>XDG_CACHE_HOME</code>). Transient <code>5xx</code>/network
-          blips fall back to a bounded 72-hour grace window on valid cached JWTs
-          so an API hiccup never blocks PR merges. Cached JWTs remain valid
-          locally until their short TTL expires (up to 24 hours), after which
-          explicit <code>401</code>/<code>403</code> revocations fail closed (
-          <code>exit 2</code>).
-        </li>
-        <li>
-          <strong>Air-gapped / VPC offline mode:</strong> Release bundles are
-          signed offline with pinned Ed25519 keys (<code>plate-release-v1</code>
-          ), and <code>--offline --license-jwt</code> runs with zero outbound
-          network calls.
-        </li>
-        <li>
-          <strong>API keys &amp; session hygiene:</strong>{' '}
-          <code>pk_plate_*</code> tokens are stored only as SHA-256 hashes;
-          authenticated routes enforce strict origin checks,{' '}
-          <code>Sec-Fetch-Site</code> guards, and{' '}
-          <code>Cache-Control: private, no-store</code>.
-        </li>
-      </ul>
-    ),
-    id: 'api-and-delivery',
-    title: 'plate verify CI license model & API delivery',
-  },
-  {
-    body: (
-      <>
-        <p>
-          Subprocessors touch only buyer account, billing, artifact-delivery,
-          and public evaluation demo traffic (never your self-hosted production
-          documents):
-        </p>
-        <TrustSubprocessorsTable />
-      </>
-    ),
-    id: 'subprocessors',
-    title: 'Subprocessors',
-  },
-  {
-    body: (
-      <>
-        <p>
-          <strong>Vendor record:</strong> UDECODE SRL, Rue du Villageois 69,
-          1160 Auderghem, Brussels, Belgium. RPM Bruxelles / RPR Brussel. VAT{' '}
-          <span className="tabular-nums">BE0775.660.203</span>. Belgian domestic
-          B2B invoices support Peppol structured e-invoicing; EU and non-EU
-          buyers receive VAT-compliant invoices via Stripe.
-        </p>
-        <p>
-          <strong>
-            Business ($4,990/yr, 1 org unlimited devs &amp; own apps):
-          </strong>{' '}
-          Request a{' '}
-          <Link
-            className="font-medium underline underline-offset-4"
-            href="/pricing#business-invoice"
-          >
-            Prepaid Annual Invoice &amp; Purchase Order (PO) at $4,990/yr
-          </Link>{' '}
-          under standard click-through Terms with zero sales calls (access
-          provisions once payment clears; self-serve card checkout unlocks at
-          v54 GA).
-        </p>
-        <p>
-          <strong>Enterprise / OEM (Custom, async email only):</strong> Net-30
-          or wire terms, custom MSA/DPA redlines, security questionnaires, OEM
-          redistribution, and multi-entity licensing are handled asynchronously
-          via <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
-          Report security vulnerabilities privately to the same address or via{' '}
-          <a href="/.well-known/security.txt" rel="noreferrer" target="_blank">
-            /.well-known/security.txt
-          </a>
-          .
-        </p>
-      </>
-    ),
-    id: 'procurement',
-    title: 'Vendor summary, prepaid PO invoicing & disclosure',
-  },
-];
-
-const CROSS_LINKS = [
-  {
-    href: '/pricing#business-invoice',
-    label: 'Prepaid Invoice & PO ($4,990/yr)',
-  },
+const CROSS_LINKS: readonly TrustCrossLink[] = [
+  { href: INVOICE_HREF, label: INVOICE_LABEL },
+  { href: '/docs/business', label: 'Business docs' },
   { href: '/privacy', label: 'Privacy Policy' },
   { href: '/terms', label: 'Terms of Service' },
   { href: '/docs/license', label: 'Commercial License' },
   { href: '/pricing', label: 'Pricing' },
-] as const;
+];
 
-export default function SecurityPage() {
+// Dark-mode tokens would print near-white text on white paper.
+const PRINT_TOKENS =
+  'dark:print:[--background:white] dark:print:[--border:lightgray] dark:print:[--card:white] dark:print:[--foreground:black] dark:print:[--muted-foreground:dimgray] dark:print:[--muted:white]';
+
+const sectionNumber = (index: number) => String(index + 1).padStart(2, '0');
+
+function SecurityHero() {
   return (
-    <TrustDocumentLayout
-      actions={
-        <>
-          <Button
-            asChild
-            className="h-8 gap-1.5 px-3 text-xs shadow-none"
-            size="sm"
-            variant="default"
-          >
-            <Link href="/pricing#business-invoice">
-              <FileSpreadsheetIcon aria-hidden className="size-3.5" />
-              <span>Prepaid Invoice &amp; PO ($4,990/yr)</span>
-            </Link>
-          </Button>
-          <Button
-            asChild
-            className="h-8 gap-1.5 px-3 text-xs shadow-none"
-            size="sm"
-            variant="outline"
-          >
-            <a href={PLATE_VERIFY_DEMO_PR_URL} rel="noreferrer" target="_blank">
-              <span>Live Red PR #1 proof</span>
-              <ArrowUpRightIcon aria-hidden className="size-3.5" />
-            </a>
-          </Button>
-          <Button
-            asChild
-            className="h-8 gap-1.5 px-3 text-xs shadow-none"
-            size="sm"
-            variant="outline"
-          >
-            <a href="mailto:zbeyens@udecode.dev?subject=Plate%20DPA%20Request">
+    <header>
+      <div className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground uppercase">
+        <ShieldCheckIcon aria-hidden className="size-3.5 text-foreground" />
+        <span>Zero-hosting vendor review</span>
+      </div>
+      <h1 className="mt-4 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+        {title}
+      </h1>
+      <p className="mt-2.5 text-sm text-balance text-muted-foreground sm:text-base">
+        You run the editor, sync, database, and AI keys. We never host your
+        documents.
+      </p>
+
+      <div className="mt-5 flex flex-col gap-2 sm:flex-row print:hidden">
+        <Button asChild className="shadow-none" variant="default">
+          <Link className="tabular-nums" href={toLinkHref(INVOICE_HREF)}>
+            <FileSpreadsheetIcon aria-hidden />
+            {INVOICE_LABEL}
+          </Link>
+        </Button>
+        <Button asChild className="shadow-none" variant="outline">
+          <a href={PLATE_VERIFY_DEMO_PR_URL} rel="noreferrer" target="_blank">
+            Inspect Live Red PR #1
+            <ArrowUpRightIcon aria-hidden />
+          </a>
+        </Button>
+      </div>
+
+      <dl
+        className={cn(
+          HAIRLINE_GRID,
+          'mt-6 grid-cols-2 lg:grid-cols-4 print:grid-cols-4'
+        )}
+      >
+        {POSTURE.map((item) => (
+          <div key={item.label} className="min-w-0 bg-card p-3.5 sm:p-4">
+            <dt className="font-mono text-xs font-medium text-muted-foreground uppercase">
+              {item.label}
+            </dt>
+            <dd className="mt-1.5 text-sm font-semibold tracking-tight text-foreground tabular-nums">
+              {item.fact}
+            </dd>
+            <dd className="mt-1 text-xs leading-relaxed text-pretty text-muted-foreground">
+              {item.detail}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className="mt-2.5 flex flex-col gap-x-4 gap-y-1 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+        <p className="tabular-nums max-sm:order-last">
+          Last updated: {lastUpdated}
+        </p>
+        {/* TrustPrintButton takes no className, so the row quiets its outline. */}
+        <div className="-mx-2 flex items-center *:data-[slot=button]:border-transparent *:data-[slot=button]:bg-transparent *:data-[slot=button]:px-2 *:data-[slot=button]:text-xs *:data-[slot=button]:hover:bg-accent max-sm:justify-between dark:*:data-[slot=button]:border-transparent dark:*:data-[slot=button]:bg-transparent dark:*:data-[slot=button]:hover:bg-accent/50 print:hidden max-sm:[&_svg]:hidden">
+          <Button asChild size="sm" variant="ghost">
+            <a
+              href={`mailto:${PLATE_SALES_EMAIL}?subject=Plate%20DPA%20Request`}
+            >
               <FileCheck2Icon aria-hidden className="size-3.5" />
-              <span>Request DPA</span>
+              Request DPA
             </a>
           </Button>
-          <Button
-            asChild
-            className="h-8 gap-1.5 px-3 text-xs shadow-none"
-            size="sm"
-            variant="outline"
-          >
+          <Button asChild size="sm" variant="ghost">
             <a
               href="/.well-known/security.txt"
               rel="noreferrer"
               target="_blank"
             >
               <ShieldAlertIcon aria-hidden className="size-3.5" />
-              <span>Report vulnerability</span>
+              Report vulnerability
             </a>
           </Button>
           <TrustPrintButton />
-        </>
-      }
-      badgeIcon="shield"
-      badgeLabel="1-Page Zero-Hosting & Procurement Sheet"
-      crossLinks={CROSS_LINKS}
-      crossLinksLabel="Related trust and procurement links"
-      lastUpdated="December 17, 2026"
-      sections={SECTIONS}
-      summaryHeading="CISO 60-second summary"
-      summaryHeadingId="security-summary-heading"
-      summaryItems={SUMMARY}
-      title={title}
-    />
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function SectionIndex() {
+  return (
+    <nav
+      aria-label="Section index"
+      className="mt-6 rounded-xl border bg-card p-4 xl:hidden print:hidden"
+    >
+      <p className="font-mono text-xs font-medium tracking-[0.06em] text-muted-foreground uppercase">
+        On this page
+      </p>
+      <ol className="mt-2 grid gap-x-6 sm:grid-cols-2">
+        {RAIL_SECTIONS.map((section, index) => (
+          <li key={section.id} className="min-w-0">
+            <a
+              className="flex items-baseline gap-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              href={`#${section.id}`}
+            >
+              <span className="shrink-0 font-mono text-xs tabular-nums">
+                {sectionNumber(index)}
+              </span>
+              <span className="min-w-0">{section.title}</span>
+            </a>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+export default function SecurityPage() {
+  return (
+    <div
+      className={cn(
+        'container-wrapper flex-1 text-foreground print:px-0 print:[zoom:0.75]',
+        PRINT_TOKENS
+      )}
+    >
+      <div className="mx-auto flex w-full max-w-[1080px] items-stretch print:max-w-none">
+        <article className="mx-auto w-full max-w-[780px] min-w-0 flex-1 px-4 pt-6 pb-10 sm:px-6 md:py-14 xl:pr-12 xl:pl-6 print:max-w-none print:px-0 print:py-0">
+          <SecurityHero />
+          <SectionIndex />
+
+          <div className="mt-8 divide-y border-y md:mt-10 print:mt-4 print:border-b-0">
+            {SECURITY_SECTIONS.map((section, index) => (
+              <section
+                key={section.id}
+                aria-labelledby={`${section.id}-heading`}
+                className="scroll-mt-24 py-8 print:py-4"
+                data-slot="legal-section"
+                id={section.id}
+              >
+                <h2
+                  className="group flex items-baseline gap-3 text-lg font-semibold tracking-tight text-balance text-foreground print:break-after-avoid"
+                  id={`${section.id}-heading`}
+                >
+                  <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground tabular-nums">
+                    {sectionNumber(index)}
+                  </span>
+                  <a
+                    className="underline-offset-4 hover:underline"
+                    href={`#${section.id}`}
+                  >
+                    {section.title}
+                    <Link2Icon
+                      aria-hidden
+                      className="ml-1.5 inline size-3.5 text-muted-foreground/40 transition-colors group-hover:text-foreground/70 print:hidden"
+                    />
+                  </a>
+                </h2>
+                <div className="mt-4 space-y-4 text-sm leading-6 text-pretty text-foreground/90">
+                  {section.body}
+                </div>
+              </section>
+            ))}
+          </div>
+
+          <nav
+            aria-label="Related trust and procurement links"
+            className="mt-8 grid gap-x-5 gap-y-2.5 rounded-xl border bg-card px-5 py-4 text-sm tabular-nums sm:grid-cols-[repeat(3,auto)] sm:justify-between print:hidden"
+            data-slot="legal-cross-links"
+          >
+            {CROSS_LINKS.map((link) => (
+              <Link
+                key={link.href}
+                className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+                href={toLinkHref(link.href)}
+              >
+                {link.label}
+                <ArrowRightIcon aria-hidden className="size-3.5" />
+              </Link>
+            ))}
+          </nav>
+        </article>
+
+        <TrustDocumentRail sections={RAIL_SECTIONS} />
+      </div>
+    </div>
   );
 }

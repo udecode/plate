@@ -446,7 +446,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Revision-pinned approval gates, append-only WORM audit logs with signed pae1. evidence export, SIEM sinks & IP/CIDR allowlists',
+          'Revision-pinned approval gates, append-only WORM audit logs with signed tamper-evident evidence export, SIEM sinks & IP/CIDR allowlists',
       },
       {
         availability: 'available',
@@ -458,8 +458,9 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label:
-          'Self-serve card checkout or prepaid annual invoice & Purchase Order (PO) at $4,990/yr under standard click-through Terms (zero sales calls; access provisions upon cleared payment)',
+        label: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
+          ? 'Self-serve card checkout or prepaid annual invoice & Purchase Order (PO) at $4,990/yr under standard click-through Terms (zero sales calls; access provisions upon cleared payment)'
+          : 'Email checkout or prepaid annual invoice & Purchase Order (PO) at $4,990/yr under standard click-through Terms (zero sales calls; access provisions upon cleared payment)',
       },
     ],
     description:

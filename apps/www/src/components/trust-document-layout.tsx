@@ -39,37 +39,64 @@ export function TrustSubprocessorsTable({
 }) {
   return (
     <div className="space-y-3">
-      <div className="w-full overflow-x-auto rounded-lg border">
-        <table className="w-full border-collapse text-left text-[13.5px]">
-          <thead>
-            <tr className="border-b bg-muted/40">
-              <th className="px-3.5 py-2.5 font-medium whitespace-nowrap text-foreground">
+      <div className="w-full overflow-x-auto rounded-xl border bg-card">
+        <table className="w-full border-collapse text-left text-[13px] leading-5 max-sm:block">
+          <thead className="border-b bg-muted/40 text-xs max-sm:sr-only">
+            <tr>
+              <th
+                className="px-3.5 py-2.5 font-medium whitespace-nowrap text-foreground"
+                scope="col"
+              >
                 Vendor
               </th>
-              <th className="px-3.5 py-2.5 font-medium whitespace-nowrap text-foreground">
+              <th
+                className="px-3.5 py-2.5 font-medium whitespace-nowrap text-foreground"
+                scope="col"
+              >
                 Role / Scope
               </th>
-              <th className="px-3.5 py-2.5 font-medium whitespace-nowrap text-foreground">
+              <th
+                className="px-3.5 py-2.5 font-medium whitespace-nowrap text-foreground"
+                scope="col"
+              >
                 Surface
               </th>
-              <th className="px-3.5 py-2.5 font-medium whitespace-nowrap text-foreground">
+              <th
+                className="px-3.5 py-2.5 font-medium whitespace-nowrap text-foreground"
+                scope="col"
+              >
                 Transfer / Region
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y">
+          <tbody className="divide-y max-sm:block">
             {TRUST_SUBPROCESSORS.map((item) => (
-              <tr key={item.vendor} className="align-top">
-                <td className="px-3.5 py-2.5 font-medium whitespace-nowrap text-foreground">
+              <tr
+                key={item.vendor}
+                className="align-top max-sm:grid max-sm:gap-2.5 max-sm:p-4 sm:*:px-3.5 sm:*:py-2.5 print:break-inside-avoid"
+              >
+                <th
+                  className="font-medium text-foreground max-sm:text-sm sm:whitespace-nowrap"
+                  scope="row"
+                >
                   {item.vendor}
-                </td>
-                <td className="min-w-[14rem] px-3.5 py-2.5 leading-relaxed text-foreground/90">
+                </th>
+                <td className="leading-relaxed text-foreground/90 sm:min-w-[13rem]">
+                  <span className="mb-0.5 block font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase sm:hidden">
+                    Role / Scope
+                  </span>
                   {item.role}
                 </td>
-                <td className="min-w-[9rem] px-3.5 py-2.5 leading-relaxed text-muted-foreground">
+                <td className="leading-relaxed text-muted-foreground sm:min-w-[8.5rem]">
+                  <span className="mb-0.5 block font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase sm:hidden">
+                    Surface
+                  </span>
                   {item.surface}
                 </td>
-                <td className="px-3.5 py-2.5 whitespace-nowrap text-muted-foreground">
+                <td className="text-muted-foreground sm:whitespace-nowrap">
+                  <span className="mb-0.5 block font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase sm:hidden">
+                    Transfer / Region
+                  </span>
                   {item.region}
                 </td>
               </tr>

@@ -104,6 +104,7 @@ const isPrelaunchGuardedSurface = (file) =>
     file.startsWith('apps/www/src/app/(app)/pricing.md/') ||
     file.startsWith('apps/www/src/app/(app)/account/') ||
     file.startsWith('apps/www/src/app/(app)/blocks/') ||
+    file.startsWith('apps/www/src/app/(app)/security/') ||
     file.startsWith('apps/www/src/app/cn/pricing/') ||
     file.startsWith('apps/www/src/app/cn/account/') ||
     file.startsWith('content/docs/pro/') ||
@@ -153,6 +154,7 @@ const SCANNED_DIRS = [
   { dir: 'apps/www/src/app/(app)/pricing.md', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/account', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/blocks', ext: /\.(?:ts|tsx)$/u },
+  { dir: 'apps/www/src/app/(app)/security', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/pricing', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/account', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/registry/examples', ext: /-demo\.tsx$/u },

@@ -57,4 +57,4 @@ export const TRUST_SUBPROCESSORS: readonly TrustSubprocessor[] = [
 ];
 
 export const TRUST_SUBPROCESSOR_CONNECTORS_NOTE =
-  'Optional web-search connectors on agent.platejs.org (such as Tavily, Exa, Brave, or Firecrawl), when enabled on a hosted demo, receive only the search query submitted during that run. Self-hosted Plate software never contacts these subprocessors or sends customer documents to UDECODE SRL.';
+  'Optional web-search connectors on agent.platejs.org (such as Tavily, Exa, Brave, or Firecrawl), when enabled on a hosted demo, receive only the search query submitted during that run. Installed Plate runtime code never calls back. Only source installs and online plate verify runs contact api.platejs.org, and neither sends your customer documents to UDECODE SRL.';
