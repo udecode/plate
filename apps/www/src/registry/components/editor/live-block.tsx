@@ -173,6 +173,15 @@ const STATUS_PILL_CLASSES: Readonly<Record<string, string>> = {
   'To do': 'border border-border bg-background text-foreground hover:bg-accent',
 };
 
+const STATUS_BADGE_READONLY_CLASSES: Readonly<Record<string, string>> = {
+  Blocked:
+    'border border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300',
+  Done: 'border border-border/70 bg-muted text-foreground/80 dark:text-foreground/85',
+  'In progress':
+    'border border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300',
+  'To do': 'border border-border bg-background text-foreground',
+};
+
 const BUTTON_SIZES = {
   default: 'sm',
   icon: 'icon-sm',
@@ -611,10 +620,17 @@ const LiveBlockRuntimeContext = React.createContext<
   Readonly<{
     canEdit: boolean;
     editor: Editor | null;
+    inDiffView: boolean;
     inert: boolean;
     store: LiveBlockStore | null;
   }>
->({ canEdit: false, editor: null, inert: true, store: null });
+>({
+  canEdit: false,
+  editor: null,
+  inDiffView: false,
+  inert: true,
+  store: null,
+});
 
 const clampToRange = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
@@ -633,7 +649,9 @@ function LiveBlockSlider({
     value?: number;
   }>;
 }) {
-  const { inert, store } = React.useContext(LiveBlockRuntimeContext);
+  const { inDiffView, inert, store } = React.useContext(
+    LiveBlockRuntimeContext
+  );
   const id = React.useId();
   const path = bindings?.value;
   const step = props.step ?? 1;
@@ -687,36 +705,45 @@ function LiveBlockSlider({
           ) : null}
         </span>
       </div>
-      <input
-        ref={inputRef}
-        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-muted accent-primary disabled:cursor-not-allowed disabled:opacity-50 [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-primary [&::-moz-range-thumb]:bg-background [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-primary [&::-webkit-slider-thumb]:bg-background [&::-webkit-slider-thumb]:shadow-sm"
-        disabled={inert || !path}
-        id={id}
-        max={props.max}
-        min={props.min}
-        step={step}
-        style={{
-          background: `linear-gradient(to right, var(--primary) ${percent}%, var(--muted) ${percent}%)`,
-        }}
-        type="range"
-        value={value}
-        onBlur={(event) => commit(event.currentTarget.value)}
-        onChange={(event) => {
-          if (!path || !store) return;
+      {inDiffView ? (
+        <div className="relative h-1.5 w-full rounded-full bg-muted">
+          <div
+            className="h-full rounded-full bg-primary"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+      ) : (
+        <input
+          ref={inputRef}
+          className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-muted accent-primary disabled:cursor-not-allowed disabled:opacity-50 [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-primary [&::-moz-range-thumb]:bg-background [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-primary [&::-webkit-slider-thumb]:bg-background [&::-webkit-slider-thumb]:shadow-sm"
+          disabled={inert || !path}
+          id={id}
+          max={props.max}
+          min={props.min}
+          step={step}
+          style={{
+            background: `linear-gradient(to right, var(--primary) ${percent}%, var(--muted) ${percent}%)`,
+          }}
+          type="range"
+          value={value}
+          onBlur={(event) => commit(event.currentTarget.value)}
+          onChange={(event) => {
+            if (!path || !store) return;
 
-          const next = Number(event.target.value);
+            const next = Number(event.target.value);
 
-          if (store.isBound(path)) {
-            dirty.current = true;
-            lastPreview.current = next;
-            store.previewBound(path, next, step);
-          } else {
-            store.setText(path, next);
-          }
-        }}
-        onKeyUp={(event) => commit(event.currentTarget.value)}
-        onPointerUp={(event) => commit(event.currentTarget.value)}
-      />
+            if (store.isBound(path)) {
+              dirty.current = true;
+              lastPreview.current = next;
+              store.previewBound(path, next, step);
+            } else {
+              store.setText(path, next);
+            }
+          }}
+          onKeyUp={(event) => commit(event.currentTarget.value)}
+          onPointerUp={(event) => commit(event.currentTarget.value)}
+        />
+      )}
       <div className="flex justify-between text-xs text-muted-foreground tabular-nums">
         <span>{formatStepValue(props.min, step)}</span>
         <span>{formatStepValue(props.max, step)}</span>
@@ -940,7 +967,9 @@ function LiveBlockDiagram({
     title?: string;
   }>;
 }) {
-  const { canEdit, editor, inert } = React.useContext(LiveBlockRuntimeContext);
+  const { canEdit, editor, inDiffView, inert } = React.useContext(
+    LiveBlockRuntimeContext
+  );
   const { resolvedTheme } = useTheme();
   const [domDark, setDomDark] = React.useState(false);
 
@@ -1051,51 +1080,55 @@ function LiveBlockDiagram({
       )}
       {picture.ok && picture.steps.length > 0 ? (
         <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-1.5">
-            <Button
-              aria-label="Previous step"
-              className="extend-touch-target size-9 rounded-full md:size-7"
-              disabled={inert || activeStep <= 0}
-              size="icon-xs"
-              type="button"
-              variant="outline"
-              onClick={() => setStep(Math.max(0, activeStep - 1))}
-            >
-              <ChevronLeftIcon className="size-3.5" />
-            </Button>
-            <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
-              {picture.steps.map((step) => (
-                <button
-                  key={step.index}
-                  aria-current={step.index === activeStep ? 'step' : undefined}
-                  className={cn(
-                    'extend-touch-target h-9 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors md:h-7 md:px-2.5',
-                    step.index === activeStep
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
-                  )}
-                  disabled={inert}
-                  type="button"
-                  onClick={() => setStep(step.index)}
-                >
-                  {step.index + 1}. {step.title}
-                </button>
-              ))}
+          {!inDiffView ? (
+            <div className="flex items-center gap-1.5">
+              <Button
+                aria-label="Previous step"
+                className="extend-touch-target size-9 rounded-full md:size-7"
+                disabled={inert || activeStep <= 0}
+                size="icon-xs"
+                type="button"
+                variant="outline"
+                onClick={() => setStep(Math.max(0, activeStep - 1))}
+              >
+                <ChevronLeftIcon className="size-3.5" />
+              </Button>
+              <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+                {picture.steps.map((step) => (
+                  <button
+                    key={step.index}
+                    aria-current={
+                      step.index === activeStep ? 'step' : undefined
+                    }
+                    className={cn(
+                      'extend-touch-target h-9 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors md:h-7 md:px-2.5',
+                      step.index === activeStep
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                    )}
+                    disabled={inert}
+                    type="button"
+                    onClick={() => setStep(step.index)}
+                  >
+                    {step.index + 1}. {step.title}
+                  </button>
+                ))}
+              </div>
+              <Button
+                aria-label="Next step"
+                className="extend-touch-target size-9 rounded-full md:size-7"
+                disabled={inert || activeStep >= picture.steps.length - 1}
+                size="icon-xs"
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  setStep(Math.min(picture.steps.length - 1, activeStep + 1))
+                }
+              >
+                <ChevronRightIcon className="size-3.5" />
+              </Button>
             </div>
-            <Button
-              aria-label="Next step"
-              className="extend-touch-target size-9 rounded-full md:size-7"
-              disabled={inert || activeStep >= picture.steps.length - 1}
-              size="icon-xs"
-              type="button"
-              variant="outline"
-              onClick={() =>
-                setStep(Math.min(picture.steps.length - 1, activeStep + 1))
-              }
-            >
-              <ChevronRightIcon className="size-3.5" />
-            </Button>
-          </div>
+          ) : null}
           {picture.activeStepInfo ? (
             <p className="text-sm text-muted-foreground">
               <span className="font-medium text-foreground">
@@ -1195,7 +1228,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
       <Badge variant={props.variant ?? 'secondary'}>{props.label}</Badge>
     ),
     Button: ({ emit, props }) => {
-      const { inert } = React.useContext(LiveBlockRuntimeContext);
+      const { inDiffView, inert } = React.useContext(LiveBlockRuntimeContext);
       const isMinus = props.label === '-';
       const isPlus = props.label === '+';
       const isStepIcon = isMinus || isPlus;
@@ -1203,9 +1236,49 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         typeof props.label === 'string'
           ? STATUS_PILL_CLASSES[props.label]
           : undefined;
+      const statusBadgeClass =
+        typeof props.label === 'string'
+          ? STATUS_BADGE_READONLY_CLASSES[props.label]
+          : undefined;
       const isSelectTier =
         typeof props.label === 'string' && props.label.startsWith('Select ');
       const sizeKey = props.size ?? 'sm';
+
+      if (inDiffView) {
+        if (isStepIcon || (isSelectTier && !props.active)) return null;
+        if (statusBadgeClass) {
+          return (
+            <span
+              className={cn(
+                'inline-flex h-7 shrink-0 items-center justify-center rounded-full px-2.5 text-xs font-medium',
+                statusBadgeClass
+              )}
+              data-slot="live-block-status-badge"
+            >
+              {props.label}
+            </span>
+          );
+        }
+        if (props.active) {
+          return (
+            <span
+              className="mt-auto inline-flex h-8 w-full items-center justify-center rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:mt-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:w-auto @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:min-w-[84px] @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:px-3"
+              data-slot="live-block-active-badge"
+              data-state="active"
+            >
+              {props.label}
+            </span>
+          );
+        }
+        return (
+          <span
+            className="inline-flex h-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/60 px-2.5 text-xs font-medium text-foreground"
+            data-slot="live-block-readonly-badge"
+          >
+            {props.label}
+          </span>
+        );
+      }
 
       return (
         <Button
@@ -1363,9 +1436,28 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         />
       ) : null,
     Input: ({ bindings, props }) => {
-      const { inert, store } = React.useContext(LiveBlockRuntimeContext);
+      const { inDiffView, inert, store } = React.useContext(
+        LiveBlockRuntimeContext
+      );
       const id = React.useId();
       const path = bindings?.value;
+
+      if (inDiffView) {
+        return (
+          <div className="flex flex-col gap-1.5">
+            {props.label ? (
+              <span className="text-xs font-medium text-muted-foreground">
+                {props.label}
+              </span>
+            ) : null}
+            <span className="rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-sm text-foreground">
+              {props.value === undefined
+                ? (props.placeholder ?? '')
+                : String(props.value)}
+            </span>
+          </div>
+        );
+      }
 
       return (
         <div className="flex flex-col gap-1.5">
@@ -1474,11 +1566,36 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
       </div>
     ),
     Switch: ({ bindings, emit, props }) => {
-      const { inert } = React.useContext(LiveBlockRuntimeContext);
+      const { inDiffView, inert } = React.useContext(LiveBlockRuntimeContext);
       const [checked, setChecked] = useBoundProp(
         props.checked,
         bindings?.checked
       );
+
+      if (inDiffView) {
+        const isChecked = checked ?? false;
+
+        return (
+          <div
+            className="inline-flex items-center gap-2 text-sm text-foreground"
+            data-slot="live-block-switch-readonly"
+            data-state={isChecked ? 'checked' : 'unchecked'}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                'inline-flex h-4 w-7 items-center rounded-full border p-0.5',
+                isChecked
+                  ? 'justify-end border-primary bg-primary'
+                  : 'justify-start border-border bg-muted'
+              )}
+            >
+              <span className="size-3 rounded-full bg-background shadow-xs" />
+            </span>
+            {props.label ? <span>{props.label}</span> : null}
+          </div>
+        );
+      }
 
       return (
         <label className="inline-flex items-center gap-2 text-sm">
@@ -1524,8 +1641,28 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
       </div>
     ),
     Tabs: ({ bindings, emit, props }) => {
-      const { inert } = React.useContext(LiveBlockRuntimeContext);
+      const { inDiffView, inert } = React.useContext(LiveBlockRuntimeContext);
       const [value, setValue] = useBoundProp(props.value, bindings?.value);
+
+      if (inDiffView) {
+        if (bindings?.value === '/filter') return null;
+
+        const currentValue = value ?? props.options[0]?.value;
+        const activeOption =
+          props.options.find((option) => option.value === currentValue) ??
+          props.options[0];
+
+        if (!activeOption) return null;
+
+        return (
+          <span
+            className="inline-flex h-7 items-center rounded-full border border-border bg-muted/60 px-2.5 text-xs font-medium text-foreground"
+            data-slot="live-block-readonly-tab"
+          >
+            {activeOption.label}
+          </span>
+        );
+      }
 
       return (
         <Tabs
@@ -1687,7 +1824,13 @@ export function LiveBlockSurface({
     [store]
   );
   const runtime = React.useMemo(
-    () => ({ canEdit: true, editor: null, inert: false, store }),
+    () => ({
+      canEdit: true,
+      editor: null,
+      inDiffView: false,
+      inert: false,
+      store,
+    }),
     [store]
   );
 
@@ -1807,12 +1950,32 @@ export function LiveBlockElement(
     { dependsOn: 'authored' }
   );
 
+  const attrs = props.attributes as Record<string, unknown>;
+  const rawDiffKind = attrs['data-diff-change-kind'];
+  const diffChangeKind =
+    rawDiffKind === 'insert' ||
+    rawDiffKind === 'delete' ||
+    rawDiffKind === 'edit'
+      ? rawDiffKind
+      : null;
+  const rawDiffSummary = attrs['data-diff-change-summary'];
+  const diffChangeSummary =
+    typeof rawDiffSummary === 'string' && rawDiffSummary.length > 0
+      ? rawDiffSummary
+      : null;
+  const rawDiffSide = attrs['data-diff-side'];
+  const diffSide =
+    rawDiffSide === 'before' || rawDiffSide === 'after' ? rawDiffSide : null;
+  const inDiffView =
+    attrs['data-diff-view'] === 'true' || diffChangeKind !== null;
+
   const blockId = typeof element.id === 'string' ? element.id : '';
   const stateMode = element.stateMode === 'local' ? 'local' : 'document';
   const stateVersion =
     typeof element.stateVersion === 'number' ? element.stateVersion : 1;
   const scope = locked || stateMode === 'local' ? 'session' : 'document';
-  const mode = pending ? 'inert' : readOnly || proposing ? 'local' : 'write';
+  const mode =
+    pending || inDiffView ? 'inert' : readOnly || proposing ? 'local' : 'write';
   const canEdit = mode === 'write';
   const recordSet =
     scope === 'session'
@@ -1890,30 +2053,13 @@ export function LiveBlockElement(
     () => ({
       canEdit: mode === 'write',
       editor,
+      inDiffView,
       inert: mode === 'inert',
       store,
     }),
-    [editor, mode, store]
+    [editor, inDiffView, mode, store]
   );
   const title = spec?.title || element.title || 'Live block';
-  const attrs = props.attributes as Record<string, unknown>;
-  const rawDiffKind = attrs['data-diff-change-kind'];
-  const diffChangeKind =
-    rawDiffKind === 'insert' ||
-    rawDiffKind === 'delete' ||
-    rawDiffKind === 'edit'
-      ? rawDiffKind
-      : null;
-  const rawDiffSummary = attrs['data-diff-change-summary'];
-  const diffChangeSummary =
-    typeof rawDiffSummary === 'string' && rawDiffSummary.length > 0
-      ? rawDiffSummary
-      : null;
-  const rawDiffSide = attrs['data-diff-side'];
-  const diffSide =
-    rawDiffSide === 'before' || rawDiffSide === 'after' ? rawDiffSide : null;
-  const inDiffView =
-    attrs['data-diff-view'] === 'true' || diffChangeKind !== null;
   const diffToneKey = diffChangeKind
     ? diffChangeKind === 'insert'
       ? 'insert'
@@ -1945,13 +2091,12 @@ export function LiveBlockElement(
       className="group/selected my-3 rounded-xl [--editor-block-radius:var(--radius-xl)]"
     >
       <div
-        aria-disabled={pending || undefined}
+        aria-disabled={(pending && !inDiffView) || undefined}
         className={cn(
           'group/live-block @container/live-block relative overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xs transition-shadow group-data-[editor-selection-mode~=node]/selected:ring-2 group-data-[editor-selection-mode~=node]/selected:ring-ring/40',
           diffTone?.card,
           diffChangeKind === 'delete' && 'opacity-85',
-          pending && 'pointer-events-none',
-          pending && !diffChangeKind && 'opacity-80'
+          pending && !inDiffView && 'pointer-events-none opacity-80'
         )}
         contentEditable={false}
         data-diff-change-kind={diffChangeKind ?? undefined}
@@ -1959,7 +2104,7 @@ export function LiveBlockElement(
         data-live-block-id={blockId || undefined}
         data-live-block-mode={stateMode}
         data-slot="live-block"
-        data-state={pending ? 'pending' : mode}
+        data-state={pending && !inDiffView ? 'pending' : mode}
       >
         {diffTone ? (
           <span
@@ -2150,7 +2295,7 @@ export function LiveBlockElement(
               ) : null}
             </div>
           </div>
-          {spec?.subtitle ? (
+          {spec?.subtitle && !inDiffView ? (
             <div className={cn('text-xs text-pretty', headerMetaTextClass)}>
               {spec.subtitle}
             </div>
