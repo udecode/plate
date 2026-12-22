@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import {
   CheckIcon,
+  ChevronDownIcon,
   EyeIcon,
   GitBranchIcon,
   PaletteIcon,
@@ -112,19 +113,28 @@ const DOC_STOP_MESSAGES: Readonly<Record<string, string>> = {
     'This document cannot sync with the server right now. Copy or export your content.',
 };
 
+type DiffBaseOption = Readonly<{
+  description?: string;
+  document: EditorDocumentValue;
+  id: string;
+  label: string;
+}>;
+
 function TurnDiff({
   after,
+  baseOptions,
   before,
+  currentLabel,
   designClassName,
-  initialScrollTop,
   onBackToEdit,
   plugins,
   streaming = false,
 }: Readonly<{
   after: EditorDocumentValue;
+  baseOptions: readonly DiffBaseOption[];
   before: EditorDocumentValue;
+  currentLabel: string;
   designClassName?: string;
-  initialScrollTop?: number;
   onBackToEdit?: () => void;
   plugins: readonly PluginReference[];
   streaming?: boolean;
@@ -132,6 +142,10 @@ function TurnDiff({
   const editor = useEditor();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const [selectedBaseId, setSelectedBaseId] = React.useState<string | null>(
+    null
+  );
+  const [basePickerOpen, setBasePickerOpen] = React.useState(false);
   const pendingCount = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
@@ -160,6 +174,76 @@ function TurnDiff({
     () => projectAuthoredDocument(after, { projection: 'proposed' }).document,
     [after]
   );
+
+  const activeBase =
+    baseOptions.find((option) => option.id === selectedBaseId) ??
+    baseOptions[0] ??
+    null;
+  const effectiveBefore = activeBase?.document ?? before;
+  const beforeLabel = activeBase?.label ?? 'Before this turn';
+
+  const headerPrefix = activeBase ? (
+    <div
+      className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+      data-slot="document-diff-base"
+    >
+      {baseOptions.length > 1 ? (
+        <Popover onOpenChange={setBasePickerOpen} open={basePickerOpen}>
+          <PopoverTrigger asChild>
+            <button
+              aria-label={`Compare base version: ${activeBase.label}`}
+              className="inline-flex h-6 items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+              data-slot="document-diff-base-picker"
+              type="button"
+            >
+              <span>{activeBase.label}</span>
+              <ChevronDownIcon className="size-3 text-muted-foreground" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-60 p-1">
+            <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
+              Compare against
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {baseOptions.map((option) => {
+                const selected = option.id === activeBase.id;
+                return (
+                  <button
+                    key={option.id}
+                    aria-pressed={selected}
+                    className={cn(
+                      ARTIFACT_MENU_ITEM,
+                      selected && 'bg-accent text-accent-foreground'
+                    )}
+                    onClick={() => {
+                      setSelectedBaseId(option.id);
+                      setBasePickerOpen(false);
+                    }}
+                    type="button"
+                  >
+                    <span className="w-7 shrink-0 font-mono text-xs font-medium">
+                      {option.label}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                      {option.description ?? 'Checkpoint'}
+                    </span>
+                    {selected ? (
+                      <CheckIcon className="size-3.5 shrink-0 text-foreground" />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </PopoverContent>
+        </Popover>
+      ) : (
+        <span className="font-medium text-foreground">{activeBase.label}</span>
+      )}
+      <span aria-hidden>→</span>
+      <span className="font-medium text-foreground">{currentLabel}</span>
+      <span aria-hidden>·</span>
+    </div>
+  ) : null;
 
   const headerActions =
     !streaming && pendingCount > 0 ? (
@@ -200,18 +284,19 @@ function TurnDiff({
 
   return (
     <DocumentDiff
+      key={activeBase?.id ?? 'default'}
       after={proposed}
-      afterLabel="After this turn"
-      before={before}
-      beforeLabel="Before this turn"
+      afterLabel={currentLabel}
+      before={effectiveBefore}
+      beforeLabel={beforeLabel}
       contentClassName={ARTIFACT_TYPOGRAPHY}
       defaultView="unified"
       headerActions={headerActions}
+      headerPrefix={headerPrefix}
       identity="reconcile"
-      initialScrollTop={initialScrollTop}
       onBackToEdit={onBackToEdit}
       plugins={plugins}
-      scrollOnMount={false}
+      scrollOnMount
       unifiedContentClassName={cn(ARTIFACT_CANVAS_PADDING, designClassName)}
       variant="frameless"
     />
@@ -341,7 +426,7 @@ function VersionPreviewPane({
             identity="reconcile"
             onBackToEdit={onExit}
             plugins={plugins}
-            scrollOnMount={false}
+            scrollOnMount
             unifiedContentClassName={cn(
               ARTIFACT_CANVAS_PADDING,
               getArtifactDesignClasses(
@@ -725,6 +810,53 @@ export function ArtifactDocPane({
   } = derived;
   const cacheScope = host.persist?.cacheScope;
   const baselineDoc = state.baselines[active.id] ?? active.document;
+  const acceptedBaseline = projectAuthoredDocument(baselineDoc, {
+    projection: 'accepted',
+  }).document;
+  const proposedLive = projectAuthoredDocument(liveDoc, {
+    projection: 'proposed',
+  }).document;
+  const hasCurrentChanges =
+    proposedCheckpointIds.size > 0 ||
+    JSON.stringify(proposedLive) !== JSON.stringify(acceptedBaseline);
+  const latestCheckpoint = activeCheckpoints.at(-1);
+  const currentDiffLabel =
+    latestCheckpoint && proposedCheckpointIds.has(latestCheckpoint.id)
+      ? `v${latestCheckpoint.version} Proposed`
+      : liveCheckpoint
+        ? `v${liveCheckpoint.version}`
+        : `v${active.version}`;
+  const earlierBaseOptions: DiffBaseOption[] = [...activeCheckpoints]
+    .reverse()
+    .flatMap((cp) => {
+      if (cp.id === liveCheckpoint?.id || proposedCheckpointIds.has(cp.id)) {
+        return [];
+      }
+      const snapshot = state.history.snapshots[cp.id];
+      if (!snapshot) return [];
+      return [
+        {
+          description: cp.label,
+          document: projectAuthoredDocument(snapshot, {
+            projection: 'proposed',
+          }).document,
+          id: cp.id,
+          label: `v${cp.version}`,
+        },
+      ];
+    });
+  const diffBaseOptions: readonly DiffBaseOption[] = hasCurrentChanges
+    ? [
+        {
+          description: liveCheckpoint ? liveCheckpoint.label : 'Before edits',
+          document: acceptedBaseline,
+          id: 'baseline',
+          label: liveCheckpoint ? `v${liveCheckpoint.version}` : 'Before turn',
+        },
+        ...earlierBaseOptions,
+      ]
+    : earlierBaseOptions;
+  const canDiff = diffBaseOptions.length > 0;
   const designRecord = readArtifactDesignRecord(liveDoc, ARTIFACT_FRAME_ID);
   const designDiffs = diffArtifactDesignRecords(
     readArtifactDesignState(
@@ -748,7 +880,6 @@ export function ArtifactDocPane({
       userId={userId}
     >
       {(editor, hasLiveSync) => {
-        const latestCheckpoint = activeCheckpoints.at(-1);
         const versionSavedLabel =
           latestCheckpoint && proposedCheckpointIds.has(latestCheckpoint.id)
             ? `v${latestCheckpoint.version} awaiting review`
@@ -805,10 +936,18 @@ export function ArtifactDocPane({
               <button
                 aria-label="Diff"
                 aria-pressed={isDiffActive}
-                className={ARTIFACT_SEGMENT}
+                className={cn(
+                  ARTIFACT_SEGMENT,
+                  'disabled:cursor-not-allowed disabled:opacity-45'
+                )}
                 data-state={isDiffActive ? 'on' : 'off'}
+                disabled={!canDiff && !isDiffActive}
                 onClick={() => onChangePaneMode('diff')}
-                title="Diff"
+                title={
+                  canDiff || isDiffActive
+                    ? 'Diff'
+                    : 'No earlier version or pending changes to compare'
+                }
                 type="button"
               >
                 <GitBranchIcon className="size-4 md:size-3.5" />
@@ -929,9 +1068,10 @@ export function ArtifactDocPane({
                 >
                   <TurnDiff
                     after={liveDoc}
+                    baseOptions={diffBaseOptions}
                     before={baselineDoc}
+                    currentLabel={currentDiffLabel}
                     designClassName={getArtifactDesignClasses(designRecord)}
-                    initialScrollTop={state.diffInitialScrollTop}
                     onBackToEdit={() => onChangePaneMode('edit')}
                     plugins={diffPlugins}
                     streaming={derived.streaming}

@@ -4807,6 +4807,8 @@ type DocumentDiffProps = (
     defaultView?: 'split' | 'unified';
     /** Optional action controls rendered in the diff header beside view toggles. */
     headerActions?: React.ReactNode;
+    /** Optional comparison context rendered before the change count in the diff header. */
+    headerPrefix?: React.ReactNode;
     /** Initial scroll offset restored on the diff body once content mounts. */
     initialScrollTop?: number;
     /** Called when the user clicks Back to Edit from a comparison error state. */
@@ -4873,6 +4875,7 @@ export function DocumentDiff({
   defaultCollapseUnchanged = false,
   defaultView = 'unified',
   headerActions,
+  headerPrefix,
   identity,
   initialScrollTop,
   onBackToEdit,
@@ -5754,6 +5757,7 @@ export function DocumentDiff({
         )}
         data-slot="document-diff-header"
       >
+        {headerPrefix}
         <span aria-live="polite" className="text-xs text-muted-foreground">
           {result?.error
             ? 'Comparison failed'
@@ -5763,7 +5767,7 @@ export function DocumentDiff({
                 : `${visibleChangeCount} ${visibleChangeCount === 1 ? 'change' : 'changes'}`
               : 'Comparing…'}
         </span>
-        {committedEditor && (
+        {committedEditor && visibleChangeCount > 0 && (
           <div className="order-last flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto">
             <div
               aria-label="Diff view mode"
