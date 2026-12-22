@@ -235,9 +235,12 @@ export function clearTableCellsInTx(
     if (!isCellElement(cell)) continue;
     if (hasDefaultCellContent(cell)) continue;
     tx.removeNodes(path, 0, cell.children.length, root);
+    const afterCell = getNodeAtDoc(tx.getValue(), path, root);
+    const insertAt =
+      afterCell && isElementNode(afterCell) ? afterCell.children.length : 0;
     tx.insertNodes(
       path,
-      0,
+      insertAt,
       [{ children: [{ text: '' }], type: 'paragraph' }],
       root
     );
@@ -276,10 +279,13 @@ export function insertCellText(
   tx: Transaction,
   rawInput: unknown
 ) {
-  const { text, options } = (rawInput ?? {}) as {
-    text?: string;
-    options?: { at?: Selection; root?: string };
-  };
+  const { text, options } =
+    typeof rawInput === 'string'
+      ? { options: undefined, text: rawInput }
+      : ((rawInput ?? {}) as {
+          text?: string;
+          options?: { at?: Selection; root?: string };
+        });
   if (!text) return undefined;
   const at = options?.at;
   if (at && (typeof at !== 'object' || !('anchor' in at || 'kind' in at))) {

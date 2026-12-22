@@ -392,9 +392,12 @@ export function aroundTableReplaceSlice({
     const rootCopies = new Map<string, string>();
     for (const [cell, cellPath] of view.cells) {
       tx.removeNodes(cellPath, 0, cell.children.length, view.root);
+      const afterCell = getNodeAtDoc(tx.getValue(), cellPath, view.root);
+      const insertAt =
+        afterCell && isElementNode(afterCell) ? afterCell.children.length : 0;
       tx.insertNodes(
         cellPath,
-        0,
+        insertAt,
         copyTableTile(tx, blocks, slice.roots, rootCopies),
         view.root
       );

@@ -12,7 +12,7 @@ export const GRID_DELETED_MESSAGE =
 export const GRID_PENDING_MESSAGE =
   'Review cannot hold this table change because it conflicts with a pending row, column, or column-width suggestion on the same target. Decide its pending change first.';
 export const GRID_UNSUPPORTED_MESSAGE =
-  'Review cannot hold this table change: Suggesting cannot move a row, add or remove a single cell, merge or split cells, or edit a table with merged cells yet. Switch to Editing to make it.';
+  'Review cannot hold this table change: Suggesting cannot add or remove a single cell or apply a structural change that breaks a merged cell. Switch to Editing to make it.';
 export const GRID_CONTAINER_MESSAGE =
   'Review cannot hold adding, deleting, wrapping or unwrapping a block that holds a table. Switch to Editing to change it.';
 export const GRID_REPLAY_MESSAGE =

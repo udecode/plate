@@ -119,7 +119,10 @@ export const markSubtreeDeleted = (
   const delMark =
     sharedDeleteMark ?? makeInlineMark(ctx, 'delete', undefined, changeId);
   const alreadyMarked = existing.some(
-    (m) => m.kind === 'delete' && getMarkChangeId(m) === changeId
+    (m) =>
+      m.kind === 'delete' &&
+      (getMarkChangeId(m) === changeId ||
+        (m.move === undefined && getMarkAuthor(m) === actor))
   );
   if (!alreadyMarked) {
     ctx.origSetNodeProps(

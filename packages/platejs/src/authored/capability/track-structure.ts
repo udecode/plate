@@ -354,6 +354,32 @@ export const applyInlineUnwrap = (
   return true;
 };
 
+const rowMoveBreaksVerticalSpan = (
+  table: ElementNode,
+  fromIdx: number,
+  toIdx: number
+): boolean => {
+  const gap = toIdx > fromIdx ? toIdx + 1 : toIdx;
+  for (let r = 0; r < table.children.length; r += 1) {
+    const row = table.children[r];
+    if (!isTableRowElement(row)) continue;
+    for (const cell of row.children) {
+      if (!isTableCellElement(cell)) continue;
+      const raw = (cell as Readonly<Record<string, unknown>>).rowSpan;
+      const rs =
+        typeof raw === 'number' && Number.isFinite(raw) && raw > 1
+          ? Math.floor(raw)
+          : 1;
+      if (rs <= 1) continue;
+      const end = r + rs;
+      if ((r <= fromIdx && end > fromIdx) || (r < gap && end > gap)) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 export const applyInlineMoveNode = (
   ctx: AuthoredTxContext,
   from: Path,
@@ -384,6 +410,13 @@ export const applyInlineMoveNode = (
       pending.hasPendingColumnWidths
     ) {
       emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
+      return;
+    }
+    if (
+      isTableRowElement(target) &&
+      rowMoveBreaksVerticalSpan(anc.table, from.at(-1) ?? 0, to.at(-1) ?? 0)
+    ) {
+      emitGridRefusal(ctx, GRID_UNSUPPORTED_MESSAGE);
       return;
     }
   } else if ((anc.table && !isTableElement(target)) || gridMove) {

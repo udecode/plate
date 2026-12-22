@@ -13,6 +13,7 @@ import {
   expandRectangularCellPaths,
   isRtlDomElement,
   readActiveTableSelection,
+  readAuthoredViewState,
 } from './dom-utils';
 import {
   isImeProcessKey,
@@ -438,6 +439,29 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
         event.preventDefault();
         event.stopPropagation();
         return true;
+      }
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.key.length === 1 &&
+        !readAuthoredViewState(editor).authoredPreview
+      ) {
+        const sel = editor.read.selection();
+        if (sel?.kind === 'grid' || sel?.kind === 'node') {
+          const view = readActiveTableSelection(editor);
+          const isWholeTableBlockSel =
+            sel.kind === 'node' &&
+            view !== null &&
+            sel.paths.some((p) => PathApi.equals(p, view.table[1]));
+          if (view?.rectangular && !isWholeTableBlockSel) {
+            editor.update.text.insert(event.key);
+            // native-override: grid selections clear the native DOM range, so printable keys must route through insertText
+            event.preventDefault();
+            event.stopPropagation();
+            return true;
+          }
+        }
       }
       return undefined;
     },

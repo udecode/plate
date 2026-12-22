@@ -78,9 +78,9 @@ function replaceCellChildrenInTx(
     nextChildren.length > 0
       ? nextChildren.map((child) => cloneDescendantWithoutIds(child))
       : [{ children: [{ text: '' }], type: 'paragraph' }];
-  tx.insertNodes(cellPath, 0, safeChildren, root);
+  tx.insertNodes(cellPath, oldLen, safeChildren, root);
   if (oldLen > 0) {
-    tx.removeNodes(cellPath, safeChildren.length, oldLen, root);
+    tx.removeNodes(cellPath, 0, oldLen, root);
   }
 }
 
