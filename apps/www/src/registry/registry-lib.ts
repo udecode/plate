@@ -89,6 +89,18 @@ export const registryLib: Registry['items'] = [
     type: 'registry:lib',
   },
   {
+    description:
+      'CSS color comparison in sRGB and the per-editor recently used colors that color pickers and slash commands share.',
+    files: [
+      {
+        path: 'lib/editor-colors.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'editor-colors',
+    type: 'registry:lib',
+  },
+  {
     dependencies: [],
     description:
       'Shared per-window ResizeObserver pool for copied editor components.',

@@ -103,13 +103,13 @@ import {
 import { useEditorActionGuard } from '@/registry/components/editor/editor';
 import {
   BACKGROUND_COLORS,
-  recordRecentEditorColor,
   ScrollableMenuArea,
   TEXT_COLORS,
 } from '@/registry/components/editor/font-color-toolbar-button';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
+import { recordRecentEditorColor } from '@/registry/lib/editor-colors';
 import {
   getConfiguredHeadingLevels,
   getHeadingLeafFormats,

@@ -2,12 +2,14 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
-import { PathApi, RangeApi, TextApi } from 'platejs';
+import { PathApi, RangeApi, SelectionApi, TextApi } from 'platejs';
 import {
+  type Editor,
   FontFamilyPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useModelEditor,
   useOptionalEditor,
 } from 'platejs/react';
 import * as React from 'react';
@@ -148,6 +150,56 @@ function normalizeRecentFonts(values: readonly string[]): string[] {
   return result;
 }
 
+type RecentFontStore = {
+  fonts: readonly string[];
+  listeners: Set<() => void>;
+};
+
+const EMPTY_RECENT_FONTS: readonly string[] = [];
+const recentFontStoresByEditor = new WeakMap<Editor, RecentFontStore>();
+
+function getRecentFontStore(editor: Editor): RecentFontStore {
+  let store = recentFontStoresByEditor.get(editor);
+
+  if (!store) {
+    store = { fonts: EMPTY_RECENT_FONTS, listeners: new Set() };
+    recentFontStoresByEditor.set(editor, store);
+  }
+
+  return store;
+}
+
+function recordRecentFont(editor: Editor, value: string) {
+  const store = getRecentFontStore(editor);
+
+  store.fonts = normalizeRecentFonts([value, ...store.fonts]);
+  for (const listener of store.listeners) {
+    listener();
+  }
+}
+
+/** Recent fonts of a model editor, shared live by every font menu on it. */
+function useRecentFonts(editor: Editor): readonly string[] {
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => {
+      const store = getRecentFontStore(editor);
+
+      store.listeners.add(onStoreChange);
+
+      return () => {
+        store.listeners.delete(onStoreChange);
+      };
+    },
+    [editor]
+  );
+  const getSnapshot = React.useCallback(
+    () => recentFontStoresByEditor.get(editor)?.fonts ?? EMPTY_RECENT_FONTS,
+    [editor]
+  );
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 export function FontFamilyToolbarButton(props: {
   className?: string;
   defaultFontFamily?: string;
@@ -190,9 +242,10 @@ function MountedFontFamilyToolbarButton({
   tooltip = 'Font',
 }: React.ComponentProps<typeof FontFamilyToolbarButton>) {
   const editor = useEditor();
+  const modelEditor = useModelEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
-  const [localRecentFonts, setLocalRecentFonts] = React.useState<string[]>([]);
+  const sharedRecentFonts = useRecentFonts(modelEditor);
   const { installed } = editor.plugin(FontFamilyPlugin);
   const disabled = readOnly || !installed;
 
@@ -216,6 +269,7 @@ function MountedFontFamilyToolbarButton({
       for (const [text, path] of current.read.nodes.entries({
         at: selection,
         match: TextApi.isText,
+        root: SelectionApi.root(selection),
       })) {
         if (scanned >= MAX_SCANNED_TEXTS) break;
         scanned += 1;
@@ -255,8 +309,8 @@ function MountedFontFamilyToolbarButton({
   );
 
   const normalizedRecentFonts = React.useMemo(
-    () => normalizeRecentFonts(recentFonts ?? localRecentFonts),
-    [localRecentFonts, recentFonts]
+    () => normalizeRecentFonts(recentFonts ?? sharedRecentFonts),
+    [recentFonts, sharedRecentFonts]
   );
 
   const recentFontOptions = React.useMemo(
@@ -297,13 +351,10 @@ function MountedFontFamilyToolbarButton({
 
     plugin.update.set(next);
 
-    const nextRecentFonts = normalizeRecentFonts([
-      next,
-      ...normalizedRecentFonts,
-    ]);
-
-    if (recentFonts === undefined) setLocalRecentFonts(nextRecentFonts);
-    onRecentFontsChange?.(nextRecentFonts);
+    recordRecentFont(modelEditor, next);
+    onRecentFontsChange?.(
+      normalizeRecentFonts([next, ...normalizedRecentFonts])
+    );
     setOpen(false);
   };
 

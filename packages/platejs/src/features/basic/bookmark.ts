@@ -499,11 +499,27 @@ export const BaseBookmarkPlugin =
         ) {
           return;
         }
+        const canCreateDuplicate = commit.steps.some(
+          (step) =>
+            step.kind !== 'spliceText' &&
+            step.kind !== 'setLeafMarks' &&
+            step.kind !== 'setSelection'
+        );
+        if (!canCreateDuplicate) return;
+
+        const roots = new Set<string | undefined>();
+        for (const step of commit.steps) {
+          if (step.kind === 'moveNode') {
+            roots.add(step.toRoot);
+          } else if ('root' in step) {
+            roots.add(step.root);
+          } else {
+            roots.add(undefined);
+          }
+        }
         const dupPaths: Array<{ readonly path: Path; readonly root?: string }> =
           [];
-        for (const root of new Set(
-          commit.steps.map((step) => ('root' in step ? step.root : undefined))
-        )) {
+        for (const root of roots) {
           const seen = new Set<string>();
           for (const entry of collectBookmarkEntries(
             editor.read.children(root),

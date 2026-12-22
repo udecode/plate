@@ -6,11 +6,13 @@ import {
   NodeApi,
   normalizeBookmarkSlug,
   type Path,
+  PathApi,
 } from 'platejs';
 import {
   BookmarkPlugin,
   type EditableSiblingProps,
   type Editor,
+  readContainerFrame,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
@@ -58,6 +60,42 @@ export const openBookmarkIndicator = (
   }
 };
 
+function useCopyBookmarkLink(onError: (message: string | null) => void) {
+  const [copiedSlug, setCopiedSlug] = React.useState<string | null>(null);
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    []
+  );
+
+  const copyLink = async (slug: string) => {
+    const href = `#${slug}`;
+
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      onError('Clipboard access is unavailable in this browser.');
+
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(href);
+      onError(null);
+      setCopiedSlug(slug);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        setCopiedSlug(null);
+      }, 1600);
+    } catch {
+      onError(`Could not copy ${href} to the clipboard.`);
+    }
+  };
+
+  return { copiedSlug, copyLink };
+}
+
 type BookmarkListItem = Readonly<{
   href: string;
   key: string;
@@ -71,6 +109,7 @@ const INDICATOR_TOP_OFFSET_PX = 3;
 const INDICATOR_SIZE_PX = 20;
 const POPOVER_GAP_PX = 6;
 const POPOVER_ESTIMATED_HEIGHT_PX = 48;
+const POPOVER_EDGE_PADDING_PX = 8;
 
 type ViewportBox = Readonly<{
   bottom: number;
@@ -102,11 +141,14 @@ type MeasuredBookmarkIndicator = Readonly<{
 type MeasuredOverlayState = Readonly<{
   clip: MeasuredClipRect | null;
   indicators: readonly MeasuredBookmarkIndicator[];
+  /** Rightmost x the popover may reach, or null before layout. */
+  popoverRight: number | null;
 }>;
 
 const EMPTY_OVERLAY_STATE: MeasuredOverlayState = {
   clip: null,
   indicators: [],
+  popoverRight: null,
 };
 
 const sameBookmarkItems = (
@@ -119,7 +161,8 @@ const sameBookmarkItems = (
       (item, index) =>
         item.key === next[index]?.key &&
         item.slug === next[index]?.slug &&
-        item.text === next[index]?.text
+        item.text === next[index]?.text &&
+        PathApi.equals(item.path, next[index].path)
     ));
 
 const sameMeasuredClip = (
@@ -157,115 +200,88 @@ const sameMeasuredOverlayState = (
   previous: MeasuredOverlayState,
   next: MeasuredOverlayState
 ) =>
+  (previous.popoverRight === next.popoverRight ||
+    (previous.popoverRight !== null &&
+      next.popoverRight !== null &&
+      Math.abs(previous.popoverRight - next.popoverRight) < 0.5)) &&
   sameMeasuredClip(previous.clip, next.clip) &&
   sameMeasuredIndicators(previous.indicators, next.indicators);
 
-const readElementScale = (
-  element: HTMLElement,
-  rect: DOMRect
-): Readonly<{ scaleX: number; scaleY: number }> => {
-  let scaleX: number | null =
-    element.offsetWidth > 0 && rect.width > 0
-      ? rect.width / element.offsetWidth
-      : null;
-  let scaleY: number | null =
-    element.offsetHeight > 0 && rect.height > 0
-      ? rect.height / element.offsetHeight
-      : null;
+type ElementScale = Readonly<{ scaleX: number; scaleY: number }>;
 
-  if (scaleX !== null && scaleY !== null) {
-    return { scaleX, scaleY };
-  }
+const readElementScale = (element: HTMLElement): ElementScale => {
+  const frame = readContainerFrame(element);
+  const scaleX = frame?.scaleX ?? 1;
+  const scaleY = frame?.scaleY ?? 1;
 
-  for (
-    let ancestor = element.parentElement;
-    (scaleX === null || scaleY === null) &&
-    ancestor &&
-    ancestor !== element.ownerDocument.documentElement;
-    ancestor = ancestor.parentElement
-  ) {
-    const ancestorRect = ancestor.getBoundingClientRect();
-    const ancestorScaleX =
-      ancestor.offsetWidth > 0 && ancestorRect.width > 0
-        ? ancestorRect.width / ancestor.offsetWidth
-        : null;
-    const ancestorScaleY =
-      ancestor.offsetHeight > 0 && ancestorRect.height > 0
-        ? ancestorRect.height / ancestor.offsetHeight
-        : null;
-
-    if (
-      scaleX !== null &&
-      ancestorScaleX !== null &&
-      Math.abs(ancestorScaleX - scaleX) > 1e-3
-    ) {
-      break;
-    }
-
-    if (
-      scaleY !== null &&
-      ancestorScaleY !== null &&
-      Math.abs(ancestorScaleY - scaleY) > 1e-3
-    ) {
-      break;
-    }
-
-    if (scaleX === null && ancestorScaleX !== null) {
-      scaleX = ancestorScaleX;
-    }
-
-    if (scaleY === null && ancestorScaleY !== null) {
-      scaleY = ancestorScaleY;
-    }
-  }
-
+  // The zero-height overlay has no height to compare, so its Y scale follows X.
   return {
-    scaleX: scaleX ?? 1,
-    scaleY: scaleY ?? scaleX ?? 1,
+    scaleX,
+    scaleY: element.offsetHeight === 0 && scaleY === 1 ? scaleX : scaleY,
   };
 };
 
 const readElementPaddingBox = (
   element: HTMLElement,
   rect: DOMRect,
-  scaleX: number,
-  scaleY: number
+  { scaleX, scaleY }: ElementScale
 ): ViewportBox => {
   const left = rect.left + element.clientLeft * scaleX;
   const top = rect.top + element.clientTop * scaleY;
-  const right =
-    element.clientWidth > 0 ? left + element.clientWidth * scaleX : rect.right;
-  const bottom =
-    element.clientHeight > 0
-      ? top + element.clientHeight * scaleY
-      : rect.bottom;
 
-  return { bottom, left, right, top };
+  return {
+    bottom:
+      element.clientHeight > 0
+        ? top + element.clientHeight * scaleY
+        : rect.bottom,
+    left,
+    right:
+      element.clientWidth > 0
+        ? left + element.clientWidth * scaleX
+        : rect.right,
+    top,
+  };
 };
 
+const intersectBoxes = (a: ViewportBox, b: ViewportBox): ViewportBox => {
+  const left = Math.max(a.left, b.left);
+  const top = Math.max(a.top, b.top);
+
+  return {
+    bottom: Math.max(top, Math.min(a.bottom, b.bottom)),
+    left,
+    right: Math.max(left, Math.min(a.right, b.right)),
+    top,
+  };
+};
+
+const UNBOUNDED_BOX: ViewportBox = {
+  bottom: Number.POSITIVE_INFINITY,
+  left: Number.NEGATIVE_INFINITY,
+  right: Number.POSITIVE_INFINITY,
+  top: Number.NEGATIVE_INFINITY,
+};
+
+/**
+ * Ancestors between the editable and the overlay clip nothing the overlay
+ * draws, so `overlayClip` reapplies them. Ancestors of both already clip the
+ * overlay: `hostClip` is their box, and `visibleViewport` is where a bookmarked
+ * block is on screen.
+ */
 const computeBookmarkClipBoxes = (
   editable: HTMLElement,
   overlay: HTMLElement,
   editableRect: DOMRect,
-  scaleX: number,
-  scaleY: number
+  editableScale: ElementScale
 ) => {
   const doc = editable.ownerDocument;
   const win = doc.defaultView;
-  const editableBox = readElementPaddingBox(
+  let overlayClip = readElementPaddingBox(
     editable,
     editableRect,
-    scaleX,
-    scaleY
+    editableScale
   );
-  let overlayLeft = editableBox.left;
-  let overlayTop = editableBox.top;
-  let overlayRight = editableBox.right;
-  let overlayBottom = editableBox.bottom;
-  let visibleLeft = editableBox.left;
-  let visibleTop = editableBox.top;
-  let visibleRight = editableBox.right;
-  let visibleBottom = editableBox.bottom;
+  let hostClip = UNBOUNDED_BOX;
   const clippingAncestors: HTMLElement[] = [];
 
   for (
@@ -285,58 +301,37 @@ const computeBookmarkClipBoxes = (
     clippingAncestors.push(parent);
 
     const parentRect = parent.getBoundingClientRect();
-
-    if (parentRect.width <= 0 && parentRect.height <= 0) continue;
-
-    const parentScaleX =
-      parent.offsetWidth > 0 && parentRect.width > 0
-        ? parentRect.width / parent.offsetWidth
-        : scaleX;
-    const parentScaleY =
-      parent.offsetHeight > 0 && parentRect.height > 0
-        ? parentRect.height / parent.offsetHeight
-        : scaleY;
     const parentBox = readElementPaddingBox(
       parent,
       parentRect,
-      parentScaleX,
-      parentScaleY
+      readElementScale(parent)
     );
-    const strictlyBetween = !parent.contains(overlay);
+    const clip: ViewportBox = {
+      ...UNBOUNDED_BOX,
+      ...(clipsX &&
+        parentRect.width > 0 && {
+          left: parentBox.left,
+          right: parentBox.right,
+        }),
+      ...(clipsY &&
+        parentRect.height > 0 && {
+          bottom: parentBox.bottom,
+          top: parentBox.top,
+        }),
+    };
 
-    if (clipsX && parentRect.width > 0) {
-      visibleLeft = Math.max(visibleLeft, parentBox.left);
-      visibleRight = Math.min(visibleRight, parentBox.right);
-      if (strictlyBetween) {
-        overlayLeft = Math.max(overlayLeft, parentBox.left);
-        overlayRight = Math.min(overlayRight, parentBox.right);
-      }
-    }
-
-    if (clipsY && parentRect.height > 0) {
-      visibleTop = Math.max(visibleTop, parentBox.top);
-      visibleBottom = Math.min(visibleBottom, parentBox.bottom);
-      if (strictlyBetween) {
-        overlayTop = Math.max(overlayTop, parentBox.top);
-        overlayBottom = Math.min(overlayBottom, parentBox.bottom);
-      }
+    if (parent.contains(overlay)) {
+      hostClip = intersectBoxes(hostClip, clip);
+    } else {
+      overlayClip = intersectBoxes(overlayClip, clip);
     }
   }
 
   return {
     clippingAncestors,
-    overlayClip: {
-      bottom: Math.max(overlayTop, overlayBottom),
-      left: overlayLeft,
-      right: Math.max(overlayLeft, overlayRight),
-      top: overlayTop,
-    },
-    visibleViewport: {
-      bottom: Math.max(visibleTop, visibleBottom),
-      left: visibleLeft,
-      right: Math.max(visibleLeft, visibleRight),
-      top: visibleTop,
-    },
+    hostClip,
+    overlayClip,
+    visibleViewport: intersectBoxes(overlayClip, hostClip),
   };
 };
 
@@ -376,10 +371,14 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
   const bookmarkPortal = editor.plugin(BookmarkPlugin);
   const overlayRef = React.useRef<HTMLDivElement>(null);
   const popoverRef = React.useRef<HTMLDivElement>(null);
-  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [openSlug, setOpenSlug] = React.useState<string | null>(null);
-  const [copiedSlug, setCopiedSlug] = React.useState<string | null>(null);
+  const [openBookmark, setOpenBookmark] = React.useState<Readonly<{
+    /** Whether the popover has been on screen since it was opened. */
+    shown: boolean;
+    slug: string;
+  }> | null>(null);
+  const openSlug = openBookmark?.slug ?? null;
   const [copyError, setCopyError] = React.useState<string | null>(null);
+  const { copiedSlug, copyLink } = useCopyBookmarkLink(setCopyError);
   const [measured, setMeasured] =
     React.useState<MeasuredOverlayState>(EMPTY_OVERLAY_STATE);
 
@@ -410,7 +409,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
     const handleExternalOpen: BookmarkIndicatorListener = (slug) => {
       setCopyError(null);
-      setOpenSlug(slug);
+      setOpenBookmark(slug === null ? null : { shown: false, slug });
     };
 
     listeners.add(handleExternalOpen);
@@ -420,13 +419,6 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
       if (listeners.size === 0) bookmarkIndicatorListeners.delete(editor.id);
     };
   }, [editor.id]);
-
-  React.useEffect(
-    () => () => {
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    },
-    []
-  );
 
   React.useLayoutEffect(() => {
     if (bookmarks.length === 0) return undefined;
@@ -453,16 +445,15 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
       const editableRect = editable.getBoundingClientRect();
       const overlayRect = overlay.getBoundingClientRect();
-      const editableScale = readElementScale(editable, editableRect);
-      const overlayScale = readElementScale(overlay, overlayRect);
+      const editableScale = readElementScale(editable);
+      const overlayScale = readElementScale(overlay);
       const hasLayout = editableRect.width > 0 || editableRect.height > 0;
       const clipBoxes = hasLayout
         ? computeBookmarkClipBoxes(
             editable,
             overlay,
             editableRect,
-            editableScale.scaleX,
-            editableScale.scaleY
+            editableScale
           )
         : null;
       const clip: MeasuredClipRect | null = clipBoxes
@@ -494,6 +485,16 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
           ? Math.min(visibleViewport.bottom, win.innerHeight)
           : visibleViewport.bottom
         : 0;
+      const visualViewport = win?.visualViewport;
+      const viewportRight = visualViewport?.width
+        ? visualViewport.offsetLeft + visualViewport.width
+        : (win?.innerWidth ?? Number.POSITIVE_INFINITY);
+      const popoverRight = clipBoxes
+        ? (Math.min(clipBoxes.hostClip.right, viewportRight) -
+            overlayRect.left) /
+            overlayScale.scaleX -
+          POPOVER_EDGE_PADDING_PX
+        : null;
       const popoverHeight =
         (popoverRef.current?.offsetHeight || POPOVER_ESTIMATED_HEIGHT_PX) *
         overlayScale.scaleY;
@@ -576,7 +577,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
         });
       }
 
-      const next: MeasuredOverlayState = { clip, indicators };
+      const next: MeasuredOverlayState = { clip, indicators, popoverRight };
 
       setMeasured((previous) =>
         sameMeasuredOverlayState(previous, next) ? previous : next
@@ -678,10 +679,20 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
       ) ?? null)
     : null;
 
-  useYieldFloatingToolbar(Boolean(activeItem));
+  const popoverShown = activeItem !== null;
+
+  useYieldFloatingToolbar(popoverShown);
+
+  // `openBookmarkIndicator` may target a bookmark that is still off-screen, so
+  // only a popover that was shown closes when its bookmark leaves the view.
+  if (openBookmark && openBookmark.shown !== popoverShown) {
+    setOpenBookmark(popoverShown ? { ...openBookmark, shown: true } : null);
+  }
 
   React.useEffect(() => {
     if (!openSlug) return undefined;
+
+    const doc = editableRef.current?.ownerDocument ?? document;
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
@@ -694,55 +705,33 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
         return;
       }
 
-      setOpenSlug(null);
+      setOpenBookmark(null);
       setCopyError(null);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      setOpenSlug(null);
+      setOpenBookmark(null);
       setCopyError(null);
       editor.api.dom.focus();
     };
 
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('keydown', handleKeyDown);
+    doc.addEventListener('pointerdown', handlePointerDown, true);
+    doc.addEventListener('keydown', handleKeyDown);
 
     return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('keydown', handleKeyDown);
+      doc.removeEventListener('pointerdown', handlePointerDown, true);
+      doc.removeEventListener('keydown', handleKeyDown);
     };
-  }, [editor, openSlug]);
+  }, [editableRef, editor, openSlug]);
 
   if (!bookmarkPortal.installed || bookmarks.length === 0) return null;
-
-  const handleCopy = async (slug: string) => {
-    const href = `#${slug}`;
-
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      setCopyError('Clipboard access is unavailable in this browser.');
-
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(href);
-      setCopyError(null);
-      setCopiedSlug(slug);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => {
-        setCopiedSlug(null);
-      }, 1600);
-    } catch {
-      setCopyError(`Could not copy ${href} to the clipboard.`);
-    }
-  };
 
   const handleRemove = (slug: string) => {
     if (editor.read.view.isReadOnly()) return;
 
     editor.plugin(BookmarkPlugin).update.remove(slug);
-    setOpenSlug(null);
+    setOpenBookmark(null);
     setCopyError(null);
     editor.api.dom.focus();
   };
@@ -770,10 +759,10 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
           event.preventDefault();
           event.stopPropagation();
           setCopyError(null);
-          setOpenSlug((current) =>
-            current?.toLowerCase() === item.slug.toLowerCase()
+          setOpenBookmark((current) =>
+            current?.slug.toLowerCase() === item.slug.toLowerCase()
               ? null
-              : item.slug
+              : { shown: true, slug: item.slug }
           );
         }}
         onMouseDown={(event) => {
@@ -793,6 +782,15 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
       </button>
     );
   };
+
+  const popoverMinLeft = activeClip ? activeClip.left + 4 : 0;
+  const popoverLeft = Math.max(popoverMinLeft, activeItem?.left ?? 0);
+  // `100%` is the popover's own width here, so it stays inside the right edge
+  // whatever its content, and never moves past its left limit.
+  const popoverShift =
+    measured.popoverRight === null
+      ? '0px'
+      : `max(${popoverMinLeft - popoverLeft}px, min(0px, calc(${measured.popoverRight - popoverLeft}px - 100%)))`;
 
   return (
     <div
@@ -827,15 +825,11 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
           role="toolbar"
           aria-label={`Bookmark #${activeItem.slug} actions`}
           style={{
-            left: activeClip
-              ? Math.max(activeClip.left + 4, activeItem.left)
-              : Math.max(0, activeItem.left),
+            left: popoverLeft,
             top: activeItem.popoverAbove
               ? activeItem.top - POPOVER_GAP_PX
               : activeItem.bottom + POPOVER_GAP_PX,
-            transform: activeItem.popoverAbove
-              ? 'translateY(-100%)'
-              : undefined,
+            transform: `translate(${popoverShift}, ${activeItem.popoverAbove ? '-100%' : '0px'})`,
           }}
         >
           <div className="flex items-center gap-0.5">
@@ -865,7 +859,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
               type="button"
               variant="ghost"
               onClick={() => {
-                void handleCopy(activeItem.slug);
+                void copyLink(activeItem.slug);
               }}
               onMouseDown={(event) => {
                 event.preventDefault();
@@ -964,8 +958,7 @@ function MountedBookmarkToolbarButton(
   const [open, setOpen] = React.useState(false);
   const [draftSlug, setDraftSlug] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
-  const [copiedSlug, setCopiedSlug] = React.useState<string | null>(null);
-  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { copiedSlug, copyLink } = useCopyBookmarkLink(setError);
 
   useYieldFloatingToolbar(open);
 
@@ -1005,13 +998,6 @@ function MountedBookmarkToolbarButton(
     { dependsOn: ['document', 'selection'] }
   );
 
-  React.useEffect(
-    () => () => {
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    },
-    []
-  );
-
   if (!bookmarkPlugin.installed) return null;
 
   const syncDomSelectionIfMissing = () => {
@@ -1049,28 +1035,6 @@ function MountedBookmarkToolbarButton(
     }
     setOpen(nextOpen);
     setError(null);
-  };
-
-  const handleCopy = async (slug: string) => {
-    const href = `#${slug}`;
-
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      setError('Clipboard access is unavailable in this browser.');
-
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(href);
-      setError(null);
-      setCopiedSlug(slug);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => {
-        setCopiedSlug(null);
-      }, 1600);
-    } catch {
-      setError(`Could not copy ${href} to the clipboard.`);
-    }
   };
 
   const handleSubmit = (event: React.SyntheticEvent<HTMLFormElement>) => {
@@ -1223,7 +1187,7 @@ function MountedBookmarkToolbarButton(
                         type="button"
                         variant="ghost"
                         onClick={() => {
-                          void handleCopy(activeSlug);
+                          void copyLink(activeSlug);
                         }}
                       >
                         {copiedSlug === activeSlug ? (
@@ -1311,7 +1275,7 @@ function MountedBookmarkToolbarButton(
                       type="button"
                       variant="ghost"
                       onClick={() => {
-                        void handleCopy(item.slug);
+                        void copyLink(item.slug);
                       }}
                     >
                       {copiedSlug === item.slug ? (

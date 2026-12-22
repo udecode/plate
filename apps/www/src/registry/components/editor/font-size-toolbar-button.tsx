@@ -3,7 +3,9 @@
 import { cn } from 'cn';
 import { Minus, Plus } from 'lucide-react';
 import {
-  type Descendant,
+  ElementApi,
+  type ElementNode,
+  type Path,
   PathApi,
   RangeApi,
   SelectionApi,
@@ -71,7 +73,7 @@ const toDisplaySize = (value: string) => String(toPixels(value) ?? value);
 
 function readBlockSizes(
   editor: ReturnType<typeof useEditor>,
-  blocks: readonly Descendant[]
+  blocks: readonly ElementNode[]
 ) {
   const next = new Map<object, string>();
 
@@ -99,6 +101,36 @@ function sameBlockSizes(
   }
 
   return true;
+}
+
+type FontSizeSources = Readonly<{
+  blocks: readonly ElementNode[];
+  /** Each block with its containers, outermost first: what its drawn size depends on. */
+  chains: ReadonlyArray<readonly ElementNode[]>;
+  mixed: boolean;
+  sizes: readonly string[];
+}>;
+
+// Typing replaces a block and its containers, but only their children differ.
+function sameOwnProps(left: ElementNode, right: ElementNode) {
+  if (left === right) return true;
+
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+
+  keys.delete('children');
+
+  return [...keys].every((key) => Object.is(left[key], right[key]));
+}
+
+function sameList<T>(
+  left: readonly T[],
+  right: readonly T[],
+  same: (a: T, b: T) => boolean
+) {
+  return (
+    left.length === right.length &&
+    left.every((item, index) => same(item, right[index]))
+  );
 }
 
 export function FontSizeToolbarButton() {
@@ -156,30 +188,38 @@ function MountedFontSizeToolbarButton() {
   // Inline sizes are read from the model. A text without one shows its
   // block's drawn size, which only the DOM knows, so blocks are measured below.
   const sources = useEditorSelector(
-    (innerEditor) => {
+    (innerEditor): FontSizeSources | null => {
       const selection = innerEditor.read.selection();
 
       if (!selection) return null;
 
       const portal = innerEditor.plugin(FontSizePlugin);
+      const selectionRoot = SelectionApi.root(selection);
+      const readChain = (path: Path) =>
+        PathApi.levels(path).flatMap((at) => {
+          const node = innerEditor.read.nodes.get(at, {
+            root: selectionRoot,
+          })?.[0];
+
+          return node && ElementApi.isElement(node) ? [node] : [];
+        });
 
       if (!RangeApi.isExpanded(selection)) {
         const fontSize = portal.installed ? portal.read.value() : undefined;
-        const block = fontSize
-          ? undefined
-          : innerEditor.read.nodes.block()?.[0];
+        const entry = fontSize ? undefined : innerEditor.read.nodes.block();
 
         return {
-          blocks: block ? [block] : [],
+          blocks: entry ? [entry[0]] : [],
+          chains: entry ? [readChain(entry[1])] : [],
           mixed: false,
           sizes: fontSize ? [toDisplaySize(fontSize)] : [],
         };
       }
 
       const [start, end] = RangeApi.edges(selection);
-      const selectionRoot = SelectionApi.root(selection);
       const crossesTexts = !PathApi.equals(start.path, end.path);
-      const blocks: Descendant[] = [];
+      const blocks: ElementNode[] = [];
+      const chains: Array<readonly ElementNode[]> = [];
       const sizes: string[] = [];
       let scanned = 0;
 
@@ -205,21 +245,43 @@ function MountedFontSizeToolbarButton() {
           const size = toDisplaySize(fontSize);
 
           if (!sizes.includes(size)) sizes.push(size);
-          if (sizes.length > 1) return { blocks: [], mixed: true, sizes: [] };
+          if (sizes.length > 1) {
+            return { blocks: [], chains: [], mixed: true, sizes: [] };
+          }
 
           continue;
         }
 
-        const block = innerEditor.read.nodes.block({
+        const entry = innerEditor.read.nodes.block({
           at: selectionRoot ? { path, root: selectionRoot } : path,
-        })?.[0];
+        });
 
-        if (block && !blocks.includes(block)) blocks.push(block);
+        if (entry && !blocks.includes(entry[0])) {
+          blocks.push(entry[0]);
+          chains.push(readChain(entry[1]));
+        }
       }
 
-      return { blocks, mixed: false, sizes };
+      return { blocks, chains, mixed: false, sizes };
     },
-    { dependsOn: ['document', 'selection', 'marks'] }
+    {
+      dependsOn: ['document', 'selection', 'marks'],
+      // Typing must not measure the DOM again, so text changes compare equal.
+      equalityFn: (left, right) =>
+        left === right ||
+        (left !== null &&
+          right !== null &&
+          left.mixed === right.mixed &&
+          sameList(left.sizes, right.sizes, Object.is) &&
+          sameList(
+            left.blocks,
+            right.blocks,
+            (a, b) => editor.key(a) === editor.key(b)
+          ) &&
+          sameList(left.chains, right.chains, (a, b) =>
+            sameList(a, b, sameOwnProps)
+          )),
+    }
   );
 
   const [blockSizes, setBlockSizes] = React.useState<

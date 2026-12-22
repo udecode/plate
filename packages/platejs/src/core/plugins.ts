@@ -1708,7 +1708,7 @@ export function createKit(
         );
       }
       if (isObj(src.nodeProps) || isFunction(src.nodeProps)) {
-        addInject({ nodeProps: src.nodeProps });
+        addInject({ nodeProps: src.nodeProps }, pluginTargetPlugins);
       }
     }
   }

@@ -9,6 +9,7 @@ import {
   normalizeParagraphBorder,
   type ParagraphBorder,
   type ParagraphBorderStyle,
+  SelectionApi,
 } from 'platejs';
 import {
   ParagraphBorderPlugin,
@@ -27,6 +28,8 @@ import {
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
+import { sameColor } from '@/registry/lib/editor-colors';
 
 type BorderSideKey = 'between' | 'bottom' | 'left' | 'right' | 'top';
 
@@ -166,9 +169,15 @@ function BorderSideIcon({ side }: { side: BorderSideKey }) {
   );
 }
 
-const sameColorToken = (left: string | undefined, right: string | undefined) =>
-  (left ?? '').trim().toLowerCase().replaceAll(/\s+/g, '') ===
-  (right ?? '').trim().toLowerCase().replaceAll(/\s+/g, '');
+type ParagraphStyleState = Readonly<{
+  border: ParagraphBorder | undefined;
+  shading: string | undefined;
+}>;
+
+const NO_PARAGRAPH_STYLE: ParagraphStyleState = {
+  border: undefined,
+  shading: undefined,
+};
 
 export function ParagraphBorderToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
@@ -199,6 +208,8 @@ function MountedParagraphBorderToolbarButton(
   const [open, setOpen] = React.useState(false);
   const [draft, setDraft] = React.useState<BorderDraft>(DEFAULT_DRAFT);
 
+  useYieldFloatingToolbar(open);
+
   const installed = useEditorSelector(
     (current) => ({
       border: current.plugin(ParagraphBorderPlugin).installed,
@@ -212,21 +223,18 @@ function MountedParagraphBorderToolbarButton(
   );
 
   const selectionState = useEditorSelector(
-    (current) => {
-      if (!current.read.selection()) {
-        return {
-          border: undefined as ParagraphBorder | undefined,
-          shading: undefined as string | undefined,
-        };
-      }
+    (current): ParagraphStyleState => {
+      const selection = current.read.selection();
 
-      const firstBlock = current.read.nodes.blocks({ mode: 'lowest' })[0]?.[0];
+      if (!selection) return NO_PARAGRAPH_STYLE;
+
+      const firstBlock = current.read.nodes.blocks({
+        mode: 'lowest',
+        root: SelectionApi.root(selection),
+      })[0]?.[0];
 
       if (!firstBlock || !ElementApi.isElement(firstBlock)) {
-        return {
-          border: undefined as ParagraphBorder | undefined,
-          shading: undefined as string | undefined,
-        };
+        return NO_PARAGRAPH_STYLE;
       }
 
       return {
@@ -238,7 +246,11 @@ function MountedParagraphBorderToolbarButton(
           : undefined,
       };
     },
-    { dependsOn: ['document', 'selection'] }
+    {
+      dependsOn: ['document', 'selection'],
+      equalityFn: (left, right) =>
+        left.border === right.border && left.shading === right.shading,
+    }
   );
 
   if (!installed.border && !installed.shading) return null;
@@ -263,8 +275,11 @@ function MountedParagraphBorderToolbarButton(
     }
   };
 
+  const canApply = () =>
+    !editor.read.view.isReadOnly() && editor.read.selection() !== null;
+
   const applyBorder = (next: ParagraphBorder | undefined) => {
-    if (editor.read.view.isReadOnly() || !installed.border) return;
+    if (!canApply() || !installed.border) return;
 
     const normalized = normalizeParagraphBorder(next);
     const borderPlugin = editor.plugin(ParagraphBorderPlugin);
@@ -301,7 +316,7 @@ function MountedParagraphBorderToolbarButton(
   };
 
   const applyPreset = (preset: 'box' | 'callout') => {
-    if (editor.read.view.isReadOnly()) return;
+    if (!canApply()) return;
 
     if (preset === 'box') {
       const next: ParagraphBorder = {
@@ -351,7 +366,7 @@ function MountedParagraphBorderToolbarButton(
   };
 
   const applyShading = (color: string | null) => {
-    if (editor.read.view.isReadOnly() || !installed.shading) return;
+    if (!canApply() || !installed.shading) return;
 
     const shadingPlugin = editor.plugin(ParagraphShadingPlugin);
 
@@ -363,7 +378,7 @@ function MountedParagraphBorderToolbarButton(
   };
 
   const handleReset = () => {
-    if (editor.read.view.isReadOnly()) return;
+    if (!canApply()) return;
 
     editor.update((tx) => {
       if (installed.border) tx.plugin(ParagraphBorderPlugin).clear();
@@ -550,7 +565,7 @@ function MountedParagraphBorderToolbarButton(
                     aria-label="Default border color"
                     aria-pressed={effectiveColor === undefined}
                     className={cn(
-                      'flex size-6 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-xs font-medium text-foreground transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                      'flex size-6 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                       effectiveColor === undefined &&
                         'ring-2 ring-ring ring-offset-1 ring-offset-popover'
                     )}
@@ -558,13 +573,12 @@ function MountedParagraphBorderToolbarButton(
                     type="button"
                     onClick={() => updateBorderOption({ color: undefined })}
                   >
-                    A
+                    <RotateCcwIcon className="size-3" />
                   </button>
                   {BORDER_COLORS.map((swatch) => {
-                    const selected = sameColorToken(
-                      effectiveColor,
-                      swatch.value
-                    );
+                    const selected =
+                      !!effectiveColor &&
+                      sameColor(effectiveColor, swatch.value);
 
                     return (
                       <button
@@ -647,8 +661,7 @@ function MountedParagraphBorderToolbarButton(
                 </button>
                 {SHADING_COLORS.map((swatch) => {
                   const selected =
-                    Boolean(activeShading) &&
-                    sameColorToken(activeShading, swatch.value);
+                    !!activeShading && sameColor(activeShading, swatch.value);
 
                   return (
                     <button

@@ -38,7 +38,20 @@ export interface ParagraphBorder extends ParagraphBorderSide {
   readonly [key: string]: unknown;
 }
 
-const PARAGRAPH_BORDER_STYLES = ['solid', 'dashed', 'dotted'] as const;
+const PARAGRAPH_BORDER_STYLES = [
+  'solid',
+  'dashed',
+  'dotted',
+  'double',
+] as const;
+const TEXT_ALIGN_VALUES = new Set([
+  'center',
+  'end',
+  'justify',
+  'left',
+  'right',
+  'start',
+]);
 const PARAGRAPH_BORDER_SIDES = ['top', 'bottom', 'left', 'right'] as const;
 const PARAGRAPH_BORDER_KEYS = new Set([
   'between',
@@ -162,9 +175,11 @@ export const normalizeParagraphBorder = (
   return next;
 };
 
-/** Type guard checking whether a value is a non-empty paragraph shading color. */
+/** Type guard checking whether a value is a safe non-empty paragraph shading color. */
 export const isParagraphShading = (value: unknown): value is string =>
-  typeof value === 'string' && value.trim().length > 0;
+  typeof value === 'string' &&
+  value.trim().length > 0 &&
+  isSafeStyleValue(value.trim());
 
 /** Horizontal alignment mode for a paragraph tab stop. */
 export type ParagraphTabStopAlignment = 'center' | 'left' | 'right';
@@ -258,8 +273,6 @@ export const BaseLineHeightPlugin =
         ),
       set: (lineHeight: number | string | undefined, opts?: BlockStyleTarget) =>
         setBlockProps(editor, { lineHeight }, opts),
-      setLineHeight: (lineHeight: number | string | undefined) =>
-        setBlockProps(editor, { lineHeight }),
       setSpacing: (
         spacing: {
           readonly after?: number | null;
@@ -309,12 +322,6 @@ export const BaseLineHeightPlugin =
         if (!element) return undefined;
         const style: Record<string, string> = {};
         if (
-          typeof element.lineHeight === 'number' ||
-          typeof element.lineHeight === 'string'
-        ) {
-          style.lineHeight = String(element.lineHeight);
-        }
-        if (
           typeof element.spaceBefore === 'number' &&
           Number.isFinite(element.spaceBefore)
         ) {
@@ -351,11 +358,6 @@ export const BaseParagraphBorderPlugin =
           },
           opts
         ),
-      clearBorder: () =>
-        setBlockProps(editor, {
-          border: undefined,
-          paragraphBorder: undefined,
-        }),
       set: (
         border: ParagraphBorder | null | undefined,
         opts?: BlockStyleTarget
@@ -368,10 +370,6 @@ export const BaseParagraphBorderPlugin =
           },
           opts
         ),
-      setBorder: (border: ParagraphBorder) =>
-        setBlockProps(editor, {
-          paragraphBorder: normalizeParagraphBorder(border),
-        }),
     }),
     inject: {
       nodeProps: {
@@ -460,19 +458,16 @@ export const BaseParagraphShadingPlugin =
           },
           opts
         ),
-      clearShading: () =>
-        setBlockProps(editor, {
-          paragraphShading: undefined,
-          shading: undefined,
-        }),
-      set: (shading: string | null | undefined) =>
-        setBlockProps(editor, {
-          paragraphShading: isParagraphShading(shading) ? shading : undefined,
-        }),
-      setShading: (shading: string) =>
-        setBlockProps(editor, {
-          paragraphShading: isParagraphShading(shading) ? shading : undefined,
-        }),
+      set: (shading: string | null | undefined, opts?: BlockStyleTarget) =>
+        setBlockProps(
+          editor,
+          {
+            paragraphShading: isParagraphShading(shading)
+              ? shading.trim()
+              : undefined,
+          },
+          opts
+        ),
     }),
     inject: {
       nodeProps: {
@@ -497,8 +492,6 @@ export const BaseTextAlignPlugin =
         setBlockProps(editor, { align: undefined, textAlign: undefined }, opts),
       set: (align: string | undefined, opts?: BlockStyleTarget) =>
         setBlockProps(editor, { textAlign: align }, opts),
-      setAlign: (align: string | undefined) =>
-        setBlockProps(editor, { textAlign: align }),
     }),
     schema: ({
       targetElementTypes,
@@ -534,7 +527,9 @@ export const BaseTextAlignPlugin =
               : typeof element.align === 'string'
                 ? element.align
                 : undefined;
-          return align ? { style: { textAlign: align } } : undefined;
+          return align && TEXT_ALIGN_VALUES.has(align)
+            ? { style: { textAlign: align } }
+            : undefined;
         },
       },
     },

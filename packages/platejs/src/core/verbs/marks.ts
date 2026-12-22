@@ -1,6 +1,7 @@
 import { getNodeAt, hasSameLeafMarks, pathCompare } from '../clone';
 import { queryBounds, walkNodeEntries } from '../node-query';
 import { isString } from '../plugin-utils';
+import { LockPolicyPort } from '../ports';
 import {
   getTxScope,
   resolveScopeLeafPath,
@@ -36,12 +37,57 @@ const orderPts = (a: Point, b: Point): readonly [Point, Point] => {
   return cmp < 0 || (cmp === 0 && a.offset <= b.offset) ? [a, b] : [b, a];
 };
 
-const acceptsMarks = (draft: TxDraft, path: Path, root?: string) => {
-  const parent = draftNode(draft, path.slice(0, -1), root);
-  return (
-    !isElementNode(parent) ||
-    draft.activeSchema.nodes.get(parent.type)?.marks?.length !== 0
+const canMarkLeaf = (
+  draft: TxDraft,
+  path: Path,
+  root: string | undefined,
+  skipLocked = false
+): boolean => {
+  const lockPolicy = (
+    draft.params.editor as
+      | { readonly getPort?: <T>(port: unknown) => T | undefined }
+      | undefined
+  )?.getPort?.<{ readonly isPathLocked: (p: Path, r?: string) => boolean }>(
+    LockPolicyPort
   );
+  if (skipLocked && lockPolicy?.isPathLocked(path, root)) return false;
+  for (let i = path.length - 1; i > 0; i -= 1) {
+    const el = draftNode(draft, path.slice(0, i), root);
+    if (!el || !isElementNode(el)) continue;
+    const def = draft.activeSchema.nodes.get(el.type);
+    if (i === path.length - 1 && def?.marks?.length === 0) return false;
+    if (def?.readOnly || (def?.void && !def.markableVoid)) return false;
+    if ((skipLocked || !lockPolicy) && el.locked) return false;
+  }
+  return true;
+};
+
+const collectTargetLeaves = (
+  draft: TxDraft,
+  sel: TxDraft['curSel'],
+  exemptAuthored: boolean
+): {
+  readonly leaves: Array<readonly [TextNode, Path]>;
+  readonly root?: string;
+} | null => {
+  const cells = selectedCells(sel, (p, r) => draftNode(draft, p, r));
+  const nodeSel = !cells && sel?.kind === 'node' ? sel : null;
+  const paths = cells ? cells.paths : nodeSel?.paths;
+  if (!paths) return null;
+  const root = (cells ? cells.root : nodeSel?.root) ?? undefined;
+  const seen = new Set<string>();
+  const leaves: Array<readonly [TextNode, Path]> = [];
+  for (const at of paths) {
+    for (const [node, path] of walkDraftEntries(draft, null, root, at)) {
+      if (!isTextNode(node)) continue;
+      const key = path.join(',');
+      if (seen.has(key)) continue;
+      if (!exemptAuthored && !canMarkLeaf(draft, path, root, !cells)) continue;
+      seen.add(key);
+      leaves.push([node, path]);
+    }
+  }
+  return { leaves, root };
 };
 
 export function findFirstRangeLeaf(
@@ -130,7 +176,10 @@ export const mergeTouchedLeafParents = (
   parents: ReadonlyMap<string, Path>,
   root?: string
 ) => {
-  for (const p of parents.values()) {
+  const sorted = [...parents.values()].sort(
+    (a, b) => b.length - a.length || pathCompare(b, a)
+  );
+  for (const p of sorted) {
     mergeAdjacentEqualMarkLeaves(draft, p, root);
   }
 };
@@ -154,7 +203,7 @@ export const coalesceAdjacentLeaves = (
 
 const walkDraftEntries = (
   draft: TxDraft,
-  range: { readonly anchor: Point; readonly focus: Point },
+  range: { readonly anchor: Point; readonly focus: Point } | null,
   root?: string,
   scopePath: Path | null = null
 ) => {
@@ -163,7 +212,7 @@ const walkDraftEntries = (
     (p) => getNodeAt(kids, p),
     kids.length,
     (i) => kids[i],
-    { bounds: scopePath ? null : queryBounds(range), scopePath }
+    { bounds: scopePath || !range ? null : queryBounds(range), scopePath }
   );
 };
 
@@ -195,8 +244,8 @@ export const applyRangeMarkPatch = (
   const allow = (n: TextNode, p: Path) =>
     (!opts?.match || opts.match(n, p)) &&
     (!opts?.respectAcceptsMarks ||
-      acceptsMarks(draft, p, root) ||
-      Object.hasOwn(patch, 'authored'));
+      Object.hasOwn(patch, 'authored') ||
+      canMarkLeaf(draft, p, root));
 
   if (samePath) {
     const leaf = draftNode(draft, start.path, root);
@@ -312,27 +361,16 @@ export const marksAdd = (
   const patch: Record<string, unknown> = isString(keyOrMap)
     ? { [keyOrMap]: value }
     : { ...keyOrMap };
-  const cells = selectedCells(draft.curSel, (p, r) => draftNode(draft, p, r));
-  if (cells) {
+  const exemptAuthored = Object.hasOwn(patch, 'authored');
+  const targeted = collectTargetLeaves(draft, draft.curSel, exemptAuthored);
+  if (targeted) {
     const touched = new Map<string, Path>();
-    for (const at of cells.paths) {
-      const entries = [
-        ...walkDraftEntries(
-          draft,
-          { anchor: { offset: 0, path: at }, focus: { offset: 0, path: at } },
-          cells.root,
-          at
-        ),
-      ];
-      for (let i = entries.length - 1; i >= 0; i -= 1) {
-        const [node, path] = entries[i];
-        if (isTextNode(node) && acceptsMarks(draft, path, cells.root)) {
-          rawTx.setLeafMarks(path, patch, cells.root);
-          trackLeafParent(draft, touched, path);
-        }
-      }
+    for (let i = targeted.leaves.length - 1; i >= 0; i -= 1) {
+      const [, path] = targeted.leaves[i];
+      rawTx.setLeafMarks(path, patch, targeted.root);
+      trackLeafParent(draft, touched, path);
     }
-    mergeTouchedLeafParents(draft, touched, cells.root);
+    mergeTouchedLeafParents(draft, touched, targeted.root);
     return;
   }
   const patchStored = (next: Record<string, unknown>, keepEmpty = false) => {
@@ -352,8 +390,8 @@ export const marksAdd = (
   const samePath = pathCompare(start.path, end.path) === 0;
   if (
     samePath &&
-    !acceptsMarks(draft, start.path, sel.root) &&
-    !Object.hasOwn(patch, 'authored')
+    !exemptAuthored &&
+    !canMarkLeaf(draft, start.path, sel.root)
   ) {
     return;
   }
@@ -391,11 +429,7 @@ export const marksRemove = (tx: Transaction, key: string) => {
     draft.txHandle.marks.remove(key);
     return;
   }
-  if (
-    draft.curSel?.kind !== 'text' &&
-    !selectedCells(draft.curSel, (p, r) => draftNode(draft, p, r)) &&
-    !draft.curStoredMarks
-  ) {
+  if (!draft.curSel && !draft.curStoredMarks) {
     return;
   }
   draft.txHandle.marks.add({ [key]: undefined });
@@ -434,6 +468,20 @@ export const toggleMark = (
   }
   const rawTx = draft.txHandle;
   const sel = draft.curSel;
+  const exemptAuthored = key === 'authored';
+  const matchesValue = (node: Record<string, unknown>) =>
+    value === true ? Boolean(node[key]) : node[key] === value;
+
+  const targeted = collectTargetLeaves(draft, sel, exemptAuthored);
+  if (targeted) {
+    const nonEmpty = targeted.leaves.filter(([leaf]) => leaf.text.length > 0);
+    const leaves = nonEmpty.length > 0 ? nonEmpty : targeted.leaves;
+    if (!leaves.length) return;
+    if (leaves.every(([leaf]) => matchesValue(leaf))) rawTx.marks.remove(key);
+    else rawTx.marks.add(key, value);
+    return;
+  }
+
   if (sel?.kind !== 'text') {
     if (draft.curStoredMarks?.[key] === value) rawTx.marks.remove(key);
     else rawTx.marks.add(key, value);
@@ -441,19 +489,19 @@ export const toggleMark = (
   }
   const cmp = pathCompare(sel.anchor.path, sel.focus.path);
   if (cmp === 0 && sel.anchor.offset === sel.focus.offset) {
-    if (key !== 'authored' && !acceptsMarks(draft, sel.anchor.path, sel.root)) {
-      return;
-    }
-    const leaf =
-      draft.curStoredMarks === null
-        ? draftNode(draft, sel.anchor.path, sel.root)
+    const leaf = draftNode(draft, sel.anchor.path, sel.root);
+    const parent =
+      sel.anchor.path.length >= 2
+        ? draftNode(draft, sel.anchor.path.slice(0, -1), sel.root)
         : null;
-    const base: Record<string, unknown> = isTextNode(leaf)
-      ? extractLeafMarks(leaf)
-      : { ...draft.curStoredMarks };
-    if (base[key] === value) delete base[key];
-    else base[key] = value;
-    rawTx.setStoredMarks(base);
+    const base =
+      isElementNode(parent) &&
+      draft.activeSchema.nodes.get(parent.type)?.markableVoid
+        ? leaf
+        : (draft.curStoredMarks ?? leaf);
+    if (base && matchesValue(base)) {
+      rawTx.marks.remove(key);
+    } else rawTx.marks.add(key, value);
     return;
   }
   const [start, end] = orderPts(sel.anchor, sel.focus);
@@ -463,7 +511,7 @@ export const toggleMark = (
     isTextNode(activeLeaf) &&
     activeLeaf.text.length &&
     (start.offset >= activeLeaf.text.length ||
-      !acceptsMarks(draft, start.path, sel.root))
+      (!exemptAuthored && !canMarkLeaf(draft, start.path, sel.root)))
   ) {
     activeLeaf =
       findFirstRangeLeaf(
@@ -471,10 +519,11 @@ export const toggleMark = (
         start,
         end,
         (_n, p) =>
-          pathCompare(p, start.path) > 0 && acceptsMarks(draft, p, sel.root)
+          pathCompare(p, start.path) > 0 &&
+          (exemptAuthored || canMarkLeaf(draft, p, sel.root))
       ) ?? activeLeaf;
   }
-  if (isTextNode(activeLeaf) && activeLeaf[key] === value) {
+  if (isTextNode(activeLeaf) && matchesValue(activeLeaf)) {
     rawTx.marks.remove(key);
   } else rawTx.marks.add(key, value);
 };

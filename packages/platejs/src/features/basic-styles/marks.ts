@@ -1,6 +1,7 @@
 import { definePlugin as _defineCorePlugin } from '../../core';
 import { isSafeStyleValue } from '../../interchange/css-safety';
 import {
+  applySelectionMarks,
   applySelectionMarkValue,
   readSelectionMarkValue,
   toggleMarkOnSelection,
@@ -9,20 +10,12 @@ import {
 const defineStyleMarkPlugin = <const TKey extends string>(
   key: TKey,
   format?: (v: unknown) => string | undefined
-) => {
-  const cap = key[0].toUpperCase() + key.slice(1);
-  return _defineCorePlugin({
-    commands: ({ editor }) =>
-      ({
-        clear: () => applySelectionMarkValue(editor, key, undefined),
-        [`clear${cap}`]: () => applySelectionMarkValue(editor, key, undefined),
-        set: (val: any) => applySelectionMarkValue(editor, key, val),
-        [`set${cap}`]: (val: any) => applySelectionMarkValue(editor, key, val),
-      }) as Record<`set${Capitalize<TKey>}`, (v: any) => boolean> &
-        Record<`clear${Capitalize<TKey>}`, () => boolean> & {
-          readonly clear: () => boolean;
-          readonly set: (v: any) => boolean;
-        },
+) =>
+  _defineCorePlugin({
+    commands: ({ editor }) => ({
+      clear: () => applySelectionMarkValue(editor, key, undefined),
+      set: (val: any) => applySelectionMarkValue(editor, key, val),
+    }),
     dom: {
       leaf: (marks) => {
         const raw = marks[key];
@@ -50,7 +43,6 @@ const defineStyleMarkPlugin = <const TKey extends string>(
       value: () => readSelectionMarkValue(editor, key) as any,
     }),
   });
-};
 
 /** Core plugin for text background color marks. */
 export const BaseFontBackgroundColorPlugin =
@@ -96,52 +88,30 @@ export const BaseScriptPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => ({
-      clear: () => {
-        applySelectionMarkValue(editor, 'script', undefined);
-        applySelectionMarkValue(editor, 'subscript', undefined);
-        return applySelectionMarkValue(editor, 'superscript', undefined);
-      },
-      set: (value?: 'sub' | 'sup' | (string & {})) => {
-        if (value === 'sub') {
-          applySelectionMarkValue(editor, 'superscript', undefined);
-          applySelectionMarkValue(editor, 'subscript', undefined);
-          return applySelectionMarkValue(editor, 'script', 'sub');
-        }
-        if (value === 'sup') {
-          applySelectionMarkValue(editor, 'subscript', undefined);
-          applySelectionMarkValue(editor, 'superscript', undefined);
-          return applySelectionMarkValue(editor, 'script', 'sup');
-        }
-        return applySelectionMarkValue(editor, 'script', value);
-      },
+      clear: () =>
+        applySelectionMarks(editor, {
+          script: undefined,
+          subscript: undefined,
+          superscript: undefined,
+        }),
+      set: (value?: 'sub' | 'sup' | (string & {})) =>
+        applySelectionMarks(editor, {
+          script: value,
+          subscript: undefined,
+          superscript: undefined,
+        }),
       toggle: (value?: 'sub' | 'sup' | (string & {})) => {
+        if (value !== 'sub' && value !== 'sup') return false;
         const cur = readSelectionMarkValue(editor, 'script');
-        const curSub = Boolean(readSelectionMarkValue(editor, 'subscript'));
-        const curSup = Boolean(readSelectionMarkValue(editor, 'superscript'));
-        if (value === 'sub') {
-          const active = cur === 'sub' || curSub;
-          applySelectionMarkValue(editor, 'superscript', undefined);
-          applySelectionMarkValue(editor, 'subscript', undefined);
-          return applySelectionMarkValue(
-            editor,
-            'script',
-            active ? undefined : 'sub'
-          );
-        }
-        if (value === 'sup') {
-          const active = cur === 'sup' || curSup;
-          applySelectionMarkValue(editor, 'subscript', undefined);
-          applySelectionMarkValue(editor, 'superscript', undefined);
-          return applySelectionMarkValue(
-            editor,
-            'script',
-            active ? undefined : 'sup'
-          );
-        }
-        return false;
+        const legacyKey = value === 'sub' ? 'subscript' : 'superscript';
+        const active =
+          cur === value || Boolean(readSelectionMarkValue(editor, legacyKey));
+        return applySelectionMarks(editor, {
+          script: active ? undefined : value,
+          subscript: undefined,
+          superscript: undefined,
+        });
       },
-      toggleSubscript: () => toggleMarkOnSelection(editor, 'subscript'),
-      toggleSuperscript: () => toggleMarkOnSelection(editor, 'superscript'),
     }),
     dom: {
       leaf: (marks) => {

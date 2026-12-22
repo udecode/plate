@@ -18,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 
 const CAPITALIZATION_ITEMS: ReadonlyArray<
   Readonly<{
@@ -53,7 +54,7 @@ function MountedCapitalizationToolbarButton(
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const formatting = editor.plugin(FormattingPlugin);
-  const hasSelection = useEditorSelector(
+  const hasExpandedSelection = useEditorSelector(
     (current) => {
       if (current.read.selection.nodeMode() !== null) return true;
 
@@ -65,9 +66,11 @@ function MountedCapitalizationToolbarButton(
   );
   const [open, setOpen] = React.useState(false);
 
+  useYieldFloatingToolbar(open);
+
   if (!formatting.installed) return null;
 
-  const disabled = props.disabled || readOnly;
+  const disabled = props.disabled || readOnly || !hasExpandedSelection;
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
@@ -87,6 +90,7 @@ function MountedCapitalizationToolbarButton(
       <DropdownMenuContent
         align="start"
         className="min-w-44"
+        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();
@@ -96,7 +100,7 @@ function MountedCapitalizationToolbarButton(
           <DropdownMenuItem
             key={item.value}
             className="flex items-center justify-between gap-3"
-            disabled={disabled || !hasSelection}
+            disabled={disabled}
             onSelect={() => {
               if (editor.read.view.isReadOnly()) return;
 

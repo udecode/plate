@@ -1,14 +1,59 @@
 import {
   definePlugin as _defineCorePlugin,
   type ElementNode,
-  type DOMElementSpecHint,
+  SelectionApi,
 } from '../../core';
+import { writableFormatTarget } from './selection';
+
+type PageFlowTargetOptions = {
+  readonly at?: any;
+  readonly mode?: 'all' | 'highest' | 'lowest';
+};
+
+const resolvePageFlowRoot = (
+  at: unknown,
+  selectionRoot: string | undefined
+): string | undefined => {
+  if (
+    at &&
+    typeof at === 'object' &&
+    'root' in at &&
+    typeof (at as { readonly root?: unknown }).root === 'string'
+  ) {
+    return (at as { readonly root: string }).root;
+  }
+  return selectionRoot;
+};
 
 /** Core plugin for pagination flow properties such as keep-with-next and page breaks. */
 export const BasePageFlowPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => {
+      const writeProps = (
+        patch: Readonly<Record<string, boolean | undefined>>,
+        opts?: PageFlowTargetOptions
+      ): boolean => {
+        let changed = false;
+        const committed = editor.tx((tx) => {
+          const root = resolvePageFlowRoot(
+            opts?.at,
+            SelectionApi.root(tx.selection())
+          );
+          const blocks = tx.nodes.blocks({
+            ...(opts?.at !== undefined ? { at: opts.at } : {}),
+            mode: opts?.mode ?? 'lowest',
+            ...(root !== undefined ? { root } : {}),
+          });
+          const doc = tx.getValue();
+          for (const [, path] of blocks) {
+            if (!writableFormatTarget(editor, doc, path, root)) continue;
+            tx.setNodeProps(path, patch, root);
+            changed = true;
+          }
+        });
+        return changed && committed !== null;
+      };
       const setProp = (
         prop:
           | 'keepLinesTogether'
@@ -17,135 +62,42 @@ export const BasePageFlowPlugin =
           | 'pageBreakBefore'
           | 'widowControl',
         value: boolean | null,
-        opts?: {
-          readonly at?: any;
-          readonly mode?: 'all' | 'highest' | 'lowest';
-        }
-      ): boolean => {
-        let changed = false;
-        editor.tx((tx) => {
-          const blocks = tx.nodes.blocks({
-            ...(opts?.at !== undefined ? { at: opts.at } : {}),
-            mode: opts?.mode ?? 'lowest',
-          });
-          for (const [, path] of blocks) {
-            tx.setNodeProps(
-              path,
-              { [prop]: value === null ? undefined : value },
-              tx.selection()?.root
-            );
-            changed = true;
-          }
-        });
-        return changed;
-      };
+        opts?: PageFlowTargetOptions
+      ): boolean =>
+        writeProps({ [prop]: value === null ? undefined : value }, opts);
       return {
-        clearPageFlow: (opts?: {
-          readonly at?: any;
-          readonly mode?: 'all' | 'highest' | 'lowest';
-        }) => {
-          let changed = false;
-          editor.tx((tx) => {
-            const blocks = tx.nodes.blocks({
-              ...(opts?.at !== undefined ? { at: opts.at } : {}),
-              mode: opts?.mode ?? 'lowest',
-            });
-            for (const [, path] of blocks) {
-              tx.setNodeProps(
-                path,
-                {
-                  keepLinesTogether: undefined,
-                  keepWithNext: undefined,
-                  pageBreakAfter: undefined,
-                  pageBreakBefore: undefined,
-                  widowControl: undefined,
-                },
-                tx.selection()?.root
-              );
-              changed = true;
-            }
-          });
-          return changed;
-        },
+        clearPageFlow: (opts?: PageFlowTargetOptions) =>
+          writeProps(
+            {
+              keepLinesTogether: undefined,
+              keepWithNext: undefined,
+              pageBreakAfter: undefined,
+              pageBreakBefore: undefined,
+              widowControl: undefined,
+            },
+            opts
+          ),
         setKeepLinesTogether: (
           keepLinesTogether: boolean | null,
-          opts?: {
-            readonly at?: any;
-            readonly mode?: 'all' | 'highest' | 'lowest';
-          }
+          opts?: PageFlowTargetOptions
         ) => setProp('keepLinesTogether', keepLinesTogether, opts),
         setKeepWithNext: (
           keepWithNext: boolean | null,
-          opts?: {
-            readonly at?: any;
-            readonly mode?: 'all' | 'highest' | 'lowest';
-          }
+          opts?: PageFlowTargetOptions
         ) => setProp('keepWithNext', keepWithNext, opts),
         setPageBreakAfter: (
           pageBreakAfter: boolean | null,
-          opts?: {
-            readonly at?: any;
-            readonly mode?: 'all' | 'highest' | 'lowest';
-          }
+          opts?: PageFlowTargetOptions
         ) => setProp('pageBreakAfter', pageBreakAfter, opts),
         setPageBreakBefore: (
           pageBreakBefore: boolean | null,
-          opts?: {
-            readonly at?: any;
-            readonly mode?: 'all' | 'highest' | 'lowest';
-          }
+          opts?: PageFlowTargetOptions
         ) => setProp('pageBreakBefore', pageBreakBefore, opts),
         setWidowControl: (
           widowControl: boolean | null,
-          opts?: {
-            readonly at?: any;
-            readonly mode?: 'all' | 'highest' | 'lowest';
-          }
+          opts?: PageFlowTargetOptions
         ) => setProp('widowControl', widowControl, opts),
       };
-    },
-    dom: {
-      element: (el: ElementNode) => {
-        const attrs: Record<string, string | undefined> = {};
-        const style: Record<string, string> = {};
-        if (el.keepLinesTogether !== undefined) {
-          attrs['data-editor-keep-lines-together'] =
-            typeof el.keepLinesTogether === 'boolean' ||
-            typeof el.keepLinesTogether === 'number' ||
-            typeof el.keepLinesTogether === 'string'
-              ? String(el.keepLinesTogether)
-              : String(Boolean(el.keepLinesTogether));
-        }
-        if (el.keepWithNext) {
-          attrs['data-editor-keep-with-next'] = 'true';
-          style.breakAfter = 'avoid';
-        } else if (el.keepWithNext === false) {
-          attrs['data-editor-keep-with-next'] = 'false';
-        }
-        if (el.pageBreakAfter) {
-          attrs['data-page-break-after'] = 'true';
-        }
-        if (el.pageBreakBefore !== undefined) {
-          attrs['data-editor-page-break-before'] =
-            typeof el.pageBreakBefore === 'boolean' ||
-            typeof el.pageBreakBefore === 'number' ||
-            typeof el.pageBreakBefore === 'string'
-              ? String(el.pageBreakBefore)
-              : String(Boolean(el.pageBreakBefore));
-        }
-        if (el.widowControl !== undefined) {
-          attrs['data-editor-widow-control'] =
-            typeof el.widowControl === 'boolean' ||
-            typeof el.widowControl === 'number' ||
-            typeof el.widowControl === 'string'
-              ? String(el.widowControl)
-              : String(Boolean(el.widowControl));
-        }
-        return {
-          ...(Object.keys(attrs).length > 0 ? { attrs } : {}),
-          ...(Object.keys(style).length > 0 ? { style } : {}),
-        } as DOMElementSpecHint;
-      },
     },
     inject: {
       nodeProps: {
@@ -223,9 +175,11 @@ export const BasePageFlowPlugin =
     read: ({ editor }) => {
       const readBlock = () => {
         const sel = editor.read.selection();
+        const root = SelectionApi.root(sel);
         const blocks = editor.read.nodes.blocks({
           ...(sel ? { at: sel } : {}),
           mode: 'lowest',
+          ...(root !== undefined ? { root } : {}),
         });
         return blocks[0]?.[0] as Record<string, unknown> | undefined;
       };
@@ -239,6 +193,9 @@ export const BasePageFlowPlugin =
             ...(typeof b?.keepWithNext === 'boolean'
               ? { keepWithNext: b.keepWithNext }
               : {}),
+            ...(typeof b?.pageBreakAfter === 'boolean'
+              ? { pageBreakAfter: b.pageBreakAfter }
+              : {}),
             ...(typeof b?.pageBreakBefore === 'boolean'
               ? { pageBreakBefore: b.pageBreakBefore }
               : {}),
@@ -249,6 +206,7 @@ export const BasePageFlowPlugin =
         },
         keepLinesTogether: () => Boolean(readBlock()?.keepLinesTogether),
         keepWithNext: () => Boolean(readBlock()?.keepWithNext),
+        pageBreakAfter: () => Boolean(readBlock()?.pageBreakAfter),
         pageBreakBefore: () => Boolean(readBlock()?.pageBreakBefore),
         widowControl: () => Boolean(readBlock()?.widowControl),
       };

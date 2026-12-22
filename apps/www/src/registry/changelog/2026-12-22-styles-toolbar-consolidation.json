@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-styles-toolbar-consolidation",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-styles-toolbar-consolidation.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Consolidate styles toolbars, BookmarkOverlay scaling, and shared editor colors",
+  "targets": [
+    {
+      "name": "bookmark-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/bookmark-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "capitalization-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/capitalization-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "command-bar",
+      "files": ["apps/www/src/registry/components/editor/command-bar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-colors",
+      "files": ["apps/www/src/registry/lib/editor-colors.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-family-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-family-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-size-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-size-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "paragraph-border-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/paragraph-border-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-bookmark-toolbar-consolidate-styles-toolbars-bookmarkoverlay-506c49a1",
+      "kind": "fix",
+      "summary": "Replace `BookmarkOverlay` scale math with `readContainerFrame`, add popover right-edge clamping, stale-path refresh, and scroll-off dismissal; extract shared `@plate/editor-colors` so slash and command-bar color actions populate Recently used colors; and fix selection visibility, remount-persistent recent fonts, font-size selector memoization, border color matching, and capitalization disabled state.",
+      "details": [],
+      "migrationNotes": [
+        "Import `recordRecentEditorColor`, `useRecentEditorColors`, and `sameColor` from `@/registry/lib/editor-colors` instead of `@/registry/components/editor/font-color-toolbar-button`."
+      ],
+      "targets": [
+        "bookmark-toolbar-button",
+        "capitalization-toolbar-button",
+        "command-bar",
+        "editor-colors",
+        "font-color-toolbar-button",
+        "font-family-toolbar-button",
+        "font-size-toolbar-button",
+        "paragraph-border-toolbar-button",
+        "slash",
+        "block-menu"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-styles-toolbar-consolidation",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

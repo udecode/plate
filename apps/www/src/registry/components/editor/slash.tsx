@@ -85,6 +85,7 @@ import {
   type Editor,
   definePlugin,
   useEditor,
+  useModelEditor,
   usePluginStore,
   useViewStore,
 } from 'platejs/react';
@@ -108,6 +109,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { recordRecentEditorColor } from '@/registry/lib/editor-colors';
 import { observeResize } from '@/registry/lib/resize-observer';
 import {
   applyLeafFormat,
@@ -174,7 +176,7 @@ type BuiltInSchemaProbe =
   | { kind: 'duplicate' }
   | { kind: 'inline'; type: (editor: Editor) => string }
   | { kind: 'insert'; summarySafe?: boolean; type: (editor: Editor) => string }
-  | { kind: 'mark'; key: 'backgroundColor' | 'color' }
+  | { kind: 'mark'; key: 'backgroundColor' | 'color'; value?: string }
   | {
       kind: 'turn-into';
       summarySafe?: boolean;
@@ -831,7 +833,7 @@ const slashColorItems = (): Item[] => [
         label: `${name} text`,
         onSelect: (_editor, tx) => applyBlockMarkColor(tx, 'color', value),
       },
-      { kind: 'mark', key: 'color' }
+      { kind: 'mark', key: 'color', value }
     )
   ),
   withProbe(
@@ -876,10 +878,37 @@ const slashColorItems = (): Item[] => [
         onSelect: (_editor, tx) =>
           applyBlockMarkColor(tx, 'backgroundColor', value),
       },
-      { kind: 'mark', key: 'backgroundColor' }
+      { kind: 'mark', key: 'backgroundColor', value }
     )
   ),
 ];
+
+/**
+ * Adds a color item to the recently used colors. The caret must carry the
+ * color, so a refused or vetoed command records nothing.
+ */
+export const recordSlashColor = (
+  editor: Editor,
+  modelEditor: Editor,
+  item: SlashMenuItem
+) => {
+  const probe = BUILT_IN_SCHEMA_PROBES.get(item);
+
+  if (probe?.kind !== 'mark' || !probe.value) return;
+
+  const isText = probe.key === 'color';
+  const plugin = editor.plugin(
+    isText ? BaseFontColorPlugin : BaseFontBackgroundColorPlugin
+  );
+
+  if (!plugin.installed || plugin.read.value() !== probe.value) return;
+
+  recordRecentEditorColor(modelEditor, {
+    kind: isText ? 'text' : 'background',
+    label: item.label,
+    value: probe.value,
+  });
+};
 
 const groups: Group[] = [
   // Each label lives in exactly one group, so search never lists it twice.
@@ -2620,6 +2649,7 @@ function SlashComboboxContentView({
   uploadRules: unknown;
 }) {
   const editor = useEditor();
+  const modelEditor = useModelEditor();
   const query = useInlineComboboxQuery();
   const match = useInlineComboboxMatch();
   const dismiss = useInlineComboboxDismiss();
@@ -2829,6 +2859,7 @@ function SlashComboboxContentView({
                       replaceEmpty: true,
                     });
                   } else {
+                    recordSlashColor(editor, modelEditor, originalItem);
                     onClick?.(editor);
                   }
                 }}

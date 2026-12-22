@@ -3,59 +3,12 @@ import {
   definePlugin,
   type Editor,
   type ElementNode,
-  getNodeAtDoc,
   isElementNode,
   isTextNode,
-  mapPath,
   type Path,
-  pathCompare,
   pathEquals,
-  type Point,
   type Selection,
 } from '../../core';
-import { comparePoints } from '../../core/clone';
-import { nextSiblingPath } from './block-utils';
-
-const canSplitLeafAt = (leaf: Descendant | null, offset: number): boolean =>
-  Boolean(leaf && isTextNode(leaf) && offset > 0 && offset < leaf.text.length);
-
-function collectLeafPathsInBlockRange(
-  getBlock: (index: number) => Descendant | null,
-  startPath: Path,
-  endPath: Path,
-  excludeStart: boolean,
-  excludeEnd: boolean
-): Path[] {
-  const firstBlock = startPath[0] ?? 0;
-  const lastBlock = endPath[0] ?? firstBlock;
-  const out: Path[] = [];
-  const walk = (node: Descendant, p: Path) => {
-    if (isTextNode(node)) {
-      const cmpStart = pathCompare(p, startPath);
-      const cmpEnd = pathCompare(p, endPath);
-      if (
-        cmpStart < 0 ||
-        cmpEnd > 0 ||
-        (excludeStart && cmpStart === 0) ||
-        (excludeEnd && cmpEnd === 0)
-      ) {
-        return;
-      }
-      out.push(p);
-      return;
-    }
-    if (isElementNode(node)) {
-      for (let i = 0; i < node.children.length; i += 1) {
-        walk(node.children[i], [...p, i]);
-      }
-    }
-  };
-  for (let bi = firstBlock; bi <= lastBlock; bi += 1) {
-    const block = getBlock(bi);
-    if (block) walk(block, [bi]);
-  }
-  return out;
-}
 
 const isTableCellType = (type: string): boolean =>
   type === 'td' ||
@@ -232,160 +185,32 @@ function toggleMarkAt(ed: Editor, mark: string): void {
   const sel = ed.read.selection();
   if (!sel) return;
 
-  const cellSelection = resolveSelectedCellPaths(ed, sel);
-  if (cellSelection) {
-    const leaves = collectTextLeavesInPaths(
-      ed,
-      cellSelection.paths,
-      cellSelection.root
-    );
-    if (leaves.length === 0) return;
-    const nonEmpty = leaves.filter(({ leaf }) => leaf.text.length > 0);
-    const allActive =
-      nonEmpty.length > 0
-        ? nonEmpty.every(({ leaf }) => Boolean(leaf[mark]))
-        : leaves.every(({ leaf }) => Boolean(leaf[mark]));
-    const nextVal = allActive ? undefined : true;
-    ed.tx((tx) => {
-      for (const { path } of leaves) {
-        tx.setLeafMarks(path, { [mark]: nextVal }, cellSelection.root);
-      }
-    });
-    return;
-  }
-
-  if (sel.kind !== 'text') return;
-
-  const cmp = comparePoints(sel.anchor, sel.focus);
-  const backward = cmp > 0;
-  const start = backward ? sel.focus : sel.anchor;
-  const end = backward ? sel.anchor : sel.focus;
-  const rootField = sel.root !== undefined ? { root: sel.root } : {};
-  const buildSel = (nextStart: Point, nextEnd: Point) => ({
-    anchor: backward ? nextEnd : nextStart,
-    focus: backward ? nextStart : nextEnd,
-    kind: 'text' as const,
-    ...rootField,
-  });
-
-  if (cmp === 0) {
-    const leaf = ed.read.node(start.path, sel.root);
-    const curMarks = ed.read.marks();
-    const leafMarks: Record<string, unknown> = {};
-    if (leaf && isTextNode(leaf)) {
-      for (const [k, v] of Object.entries(leaf)) {
-        if (k !== 'text' && v !== undefined && v !== false) leafMarks[k] = v;
-      }
-    }
-    const baseMarks: Record<string, unknown> =
-      curMarks !== null ? { ...curMarks } : { ...leafMarks };
-    const active = Boolean(
-      Object.hasOwn(baseMarks, mark) ? baseMarks[mark] : leafMarks[mark]
-    );
-    if (active) {
-      if (leafMarks[mark]) baseMarks[mark] = false;
-      else delete baseMarks[mark];
-    } else {
-      baseMarks[mark] = true;
-    }
-    ed.tx((tx) => {
-      tx.setStoredMarks(Object.keys(baseMarks).length > 0 ? baseMarks : null);
-    });
-    return;
-  }
-
-  if (pathEquals(start.path, end.path)) {
-    const leaf = ed.read.node(start.path, sel.root);
-    if (!leaf || !isTextNode(leaf)) return;
-    const from = Math.max(0, Math.min(start.offset, leaf.text.length));
-    const to = Math.max(from, Math.min(end.offset, leaf.text.length));
-    const nextVal = leaf[mark] ? undefined : true;
-    ed.tx((tx) => {
-      if (to < leaf.text.length) tx.splitLeaf(start.path, to, sel.root);
-      if (from > 0) tx.splitLeaf(start.path, from, sel.root);
-      const targetPath = nextSiblingPath(start.path, from > 0 ? 1 : 0);
-      tx.setLeafMarks(targetPath, { [mark]: nextVal }, sel.root);
-      tx.setSelection(
-        buildSel(
-          { offset: 0, path: targetPath },
-          { offset: to - from, path: targetPath }
-        )
+  if (sel.kind === 'text') {
+    const cellSelection = resolveSelectedCellPaths(ed, sel);
+    if (cellSelection) {
+      const leaves = collectTextLeavesInPaths(
+        ed,
+        cellSelection.paths,
+        cellSelection.root
       );
-    });
-    return;
+      if (leaves.length === 0) return;
+      const nonEmpty = leaves.filter(({ leaf }) => leaf.text.length > 0);
+      const allActive =
+        nonEmpty.length > 0
+          ? nonEmpty.every(({ leaf }) => Boolean(leaf[mark]))
+          : leaves.every(({ leaf }) => Boolean(leaf[mark]));
+      const nextVal = allActive ? undefined : true;
+      ed.tx((tx) => {
+        for (const { path } of leaves) {
+          tx.setLeafMarks(path, { [mark]: nextVal }, cellSelection.root);
+        }
+      });
+      return;
+    }
   }
-
-  const startLeaf = ed.read.node(start.path, sel.root);
-  const endLeaf = ed.read.node(end.path, sel.root);
-  const excludeStart = Boolean(
-    startLeaf && isTextNode(startLeaf) && start.offset >= startLeaf.text.length
-  );
-  const excludeEnd = end.offset === 0;
-  const leafPaths = collectLeafPathsInBlockRange(
-    (bi) => ed.read.blockAt(bi, sel.root),
-    start.path,
-    end.path,
-    excludeStart,
-    excludeEnd
-  );
-  if (leafPaths.length === 0) return;
-  const firstLeaf = ed.read.node(leafPaths[0], sel.root);
-  if (!firstLeaf || !isTextNode(firstLeaf)) return;
-  const nextVal = firstLeaf[mark] ? undefined : true;
-  const splitEnd = canSplitLeafAt(endLeaf, end.offset);
-  const splitStart = canSplitLeafAt(startLeaf, start.offset);
 
   ed.tx((tx) => {
-    if (splitEnd) tx.splitLeaf(end.path, end.offset, sel.root);
-    if (splitStart) tx.splitLeaf(start.path, start.offset, sel.root);
-    const nextStartPath = splitStart ? nextSiblingPath(start.path) : start.path;
-    const nextEndPath: Path = splitStart
-      ? (mapPath(
-          end.path,
-          {
-            kind: 'splitNode',
-            path: start.path,
-            position: start.offset,
-            props: {},
-            ...rootField,
-          },
-          sel.root
-        ) ?? end.path)
-      : end.path;
-    const val = tx.getValue();
-    const formattedLeafPaths = collectLeafPathsInBlockRange(
-      (bi) => getNodeAtDoc(val, [bi], sel.root),
-      nextStartPath,
-      nextEndPath,
-      excludeStart,
-      excludeEnd
-    );
-    for (const lp of formattedLeafPaths) {
-      tx.setLeafMarks(lp, { [mark]: nextVal }, sel.root);
-    }
-    let nextEndPoint: Point = { offset: end.offset, path: nextEndPath };
-    if (excludeEnd && formattedLeafPaths.length > 0) {
-      const lastFormattedPath = formattedLeafPaths.at(-1);
-      if (lastFormattedPath) {
-        const lastFormattedLeaf = getNodeAtDoc(
-          tx.getValue(),
-          lastFormattedPath,
-          sel.root
-        );
-        if (lastFormattedLeaf && isTextNode(lastFormattedLeaf)) {
-          nextEndPoint = {
-            offset: lastFormattedLeaf.text.length,
-            path: lastFormattedPath,
-          };
-        }
-      }
-    }
-    tx.setSelection(
-      buildSel(
-        { offset: splitStart ? 0 : start.offset, path: nextStartPath },
-        nextEndPoint
-      )
-    );
+    tx.marks.toggle(mark, true);
   });
 }
 
@@ -404,9 +229,18 @@ function isMarkActive(ed: Editor, mark: string): boolean {
       nonEmpty.length > 0 && nonEmpty.every(({ leaf }) => Boolean(leaf[mark]))
     );
   }
+  if (sel.kind === 'node') {
+    const leaves = collectTextLeavesInPaths(ed, sel.paths, sel.root);
+    const nonEmpty = leaves.filter(({ leaf }) => leaf.text.length > 0);
+    const representative = nonEmpty.length > 0 ? nonEmpty : leaves;
+    return (
+      representative.length > 0 &&
+      representative.every(({ leaf }) => Boolean(leaf[mark]))
+    );
+  }
   if (sel.kind !== 'text') return false;
   const curMarks = ed.read.marks();
-  if (curMarks !== null && Object.hasOwn(curMarks, mark)) {
+  if (curMarks !== null) {
     return Boolean(curMarks[mark]);
   }
   const leaf = ed.read.node(sel.anchor.path, sel.root);

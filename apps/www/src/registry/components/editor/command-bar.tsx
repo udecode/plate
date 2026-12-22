@@ -8,6 +8,7 @@ import {
   type Editor,
   definePlugin,
   useEditor,
+  useModelEditor,
   usePluginStore,
   useViewStore,
 } from 'platejs/react';
@@ -35,6 +36,7 @@ import type { CommandArgument } from './command-arguments';
 import type { MentionSourceItem } from './mention';
 import {
   getAvailableSlashGroups,
+  recordSlashColor,
   type SlashMenuItem,
   SlashPlugin,
 } from './slash';
@@ -376,6 +378,7 @@ const captureSelectionAnchor = (editor: Editor) => {
 
 export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
   const editor = useEditor();
+  const modelEditor = useModelEditor();
   const request = useViewStore(CommandBarPlugin, 'request');
   const open = useViewStore(
     CommandBarPlugin,
@@ -612,6 +615,7 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
                             editor.update({ history: 'new-batch' }, (tx) =>
                               item.onSelect?.(editor, tx)
                             );
+                            recordSlashColor(editor, modelEditor, item);
                           }
                           item.onClick?.(editor);
                         }}

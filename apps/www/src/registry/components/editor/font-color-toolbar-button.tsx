@@ -1,6 +1,6 @@
 'use client';
 
-import { type Color, convertColor, parseColor } from '@ui-sdk/react/color';
+import { parseColor } from '@ui-sdk/react/color';
 import {
   ColorPicker as UiSdkColorPicker,
   ColorPickerArea,
@@ -54,11 +54,17 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
+import {
+  hasAlpha,
+  normalizeRecentColors,
+  parseSrgb,
+  type RecentEditorColorKind,
+  recordRecentEditorColor,
+  sameColor,
+  useRecentEditorColors,
+} from '@/registry/lib/editor-colors';
 
-const MAX_RECENT_COLORS = 10;
 const MAX_RECENT_TEXT_COLORS = 5;
-const CHANNEL_EPSILON = 0.004;
-const ALPHA_EPSILON = 0.005;
 const SWATCH_NAV_KEYS = new Set([
   'ArrowDown',
   'ArrowLeft',
@@ -78,32 +84,6 @@ function stopMenuKeyPropagation(event: React.KeyboardEvent) {
   }
 }
 
-function parseSrgb(color: string): Color | null {
-  const parsed = parseColor(color.trim());
-
-  return parsed ? convertColor(parsed, 'srgb') : null;
-}
-
-function sameColor(left: string, right: string) {
-  const a = parseSrgb(left);
-  const b = parseSrgb(right);
-
-  if (!a || !b) return false;
-
-  return (
-    Math.abs((a.coords[0] ?? 0) - (b.coords[0] ?? 0)) <= CHANNEL_EPSILON &&
-    Math.abs((a.coords[1] ?? 0) - (b.coords[1] ?? 0)) <= CHANNEL_EPSILON &&
-    Math.abs((a.coords[2] ?? 0) - (b.coords[2] ?? 0)) <= CHANNEL_EPSILON &&
-    Math.abs(a.alpha - b.alpha) <= ALPHA_EPSILON
-  );
-}
-
-function hasAlpha(color: string) {
-  const parsed = parseColor(color.trim());
-
-  return parsed ? parsed.alpha < 1 - ALPHA_EPSILON : false;
-}
-
 function computeIsBrightColor(color: string): boolean {
   const srgb = parseSrgb(color);
 
@@ -112,24 +92,6 @@ function computeIsBrightColor(color: string): boolean {
   const [r, g, b] = srgb.coords;
 
   return (r ?? 0) * 0.299 + (g ?? 0) * 0.587 + (b ?? 0) * 0.114 > 0.51;
-}
-
-function normalizeRecentColors(colors: readonly string[]): string[] {
-  const result: string[] = [];
-
-  for (const color of colors) {
-    const value = color.trim();
-
-    if (result.length >= MAX_RECENT_COLORS) break;
-    if (
-      parseColor(value) !== null &&
-      !result.some((recentColor) => sameColor(recentColor, value))
-    ) {
-      result.push(value);
-    }
-  }
-
-  return result;
 }
 
 type ColorPlugin = typeof FontBackgroundColorPlugin | typeof FontColorPlugin;
@@ -275,7 +237,7 @@ function MountedFontColorToolbarButton({
   );
 
   return (
-    <DropdownMenu modal onOpenChange={setOpen} open={open}>
+    <DropdownMenu modal={false} onOpenChange={setOpen} open={open}>
       <DropdownMenuTrigger>
         <ToolbarButton disabled={disabled} pressed={open} tooltip={tooltip}>
           <span className="relative inline-flex">
@@ -297,6 +259,9 @@ function MountedFontColorToolbarButton({
 
       <DropdownMenuContent
         align="start"
+        className="ignore-click-outside/toolbar"
+        data-editor-keep-selection-visible=""
+        data-slot="font-color-menu"
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();
@@ -323,101 +288,6 @@ function MountedFontColorToolbarButton({
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
-
-export type RecentEditorColorKind = 'background' | 'text';
-
-type RecentTextColor = Readonly<{
-  kind: RecentEditorColorKind;
-  label: string;
-  value: string;
-}>;
-
-type RecentColorStore = {
-  entries: readonly RecentTextColor[];
-  listeners: Set<() => void>;
-};
-
-const EMPTY_RECENT_COLORS: readonly RecentTextColor[] = [];
-const recentColorStoresByEditor = new WeakMap<Editor, RecentColorStore>();
-
-function getRecentColorStore(editor: Editor): RecentColorStore {
-  let store = recentColorStoresByEditor.get(editor);
-
-  if (!store) {
-    store = { entries: EMPTY_RECENT_COLORS, listeners: new Set() };
-    recentColorStoresByEditor.set(editor, store);
-  }
-
-  return store;
-}
-
-/** Records a recently applied text or background color for all color pickers on an editor. */
-export function recordRecentEditorColor(
-  editor: Editor,
-  entry: Readonly<{
-    kind: RecentEditorColorKind;
-    label?: string;
-    value: string;
-  }>
-): readonly RecentTextColor[] {
-  const value = entry.value.trim();
-
-  if (parseColor(value) === null) {
-    return (
-      recentColorStoresByEditor.get(editor)?.entries ?? EMPTY_RECENT_COLORS
-    );
-  }
-
-  const store = getRecentColorStore(editor);
-  const normalized: RecentTextColor = {
-    kind: entry.kind,
-    label: entry.label ?? value,
-    value,
-  };
-  const deduped = [
-    normalized,
-    ...store.entries.filter(
-      (item) => !(item.kind === normalized.kind && sameColor(item.value, value))
-    ),
-  ];
-  const counts = { background: 0, text: 0 };
-  const next: RecentTextColor[] = [];
-
-  for (const item of deduped) {
-    if (counts[item.kind] >= MAX_RECENT_COLORS) continue;
-    counts[item.kind] += 1;
-    next.push(item);
-  }
-
-  store.entries = next;
-  for (const listener of store.listeners) {
-    listener();
-  }
-
-  return next;
-}
-
-function useRecentEditorColors(editor: Editor): readonly RecentTextColor[] {
-  const subscribe = React.useCallback(
-    (onStoreChange: () => void) => {
-      const store = getRecentColorStore(editor);
-
-      store.listeners.add(onStoreChange);
-
-      return () => {
-        store.listeners.delete(onStoreChange);
-      };
-    },
-    [editor]
-  );
-
-  const getSnapshot = React.useCallback(
-    () => recentColorStoresByEditor.get(editor)?.entries ?? EMPTY_RECENT_COLORS,
-    [editor]
-  );
-
-  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /**

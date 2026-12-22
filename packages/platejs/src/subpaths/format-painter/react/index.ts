@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect } from 'react';
 
-import type { Editor, Range } from '../../../core';
+import type { Range } from '../../../core';
 import {
   BaseFormatPainterPlugin,
   resolveDocumentEdgePoint,
@@ -21,7 +21,7 @@ const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const FORMAT_PAINTER_ATTRIBUTE = 'data-editor-format-painter';
-const mountedHosts = new WeakMap<Editor, number>();
+const mountedHosts = new WeakMap<object, number>();
 
 function FormatPainterHostAttribute({ editableRef }: EditableSiblingProps) {
   useFormatPainter(BaseFormatPainterPlugin, editableRef);
@@ -37,13 +37,14 @@ function useFormatPainter(
   const readOnly = useEditorReadOnly();
 
   useIsomorphicLayoutEffect(() => {
-    mountedHosts.set(editor, (mountedHosts.get(editor) ?? 0) + 1);
+    const scopeKey = editor.plugin(plugin).viewStore ?? editor;
+    mountedHosts.set(scopeKey, (mountedHosts.get(scopeKey) ?? 0) + 1);
     return () => {
-      const remaining = (mountedHosts.get(editor) ?? 1) - 1;
+      const remaining = (mountedHosts.get(scopeKey) ?? 1) - 1;
       if (remaining > 0) {
-        mountedHosts.set(editor, remaining);
+        mountedHosts.set(scopeKey, remaining);
       } else {
-        mountedHosts.delete(editor);
+        mountedHosts.delete(scopeKey);
         editor.plugin(plugin).api.disarm();
       }
     };
