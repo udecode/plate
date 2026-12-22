@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 
 import {
-  getAllRegistrySourceNames,
   getFullHighlightedRegistryFiles,
   getRegistrySourceFiles,
   getSingleHighlightedRegistryFile,
@@ -19,18 +18,6 @@ const ALLOWED_QUERY_KEYS = new Set(['file', 'lazy']);
 const ParamsSchema = z.object({
   name: z.string().min(1, 'Name parameter is required'),
 });
-
-export function generateStaticParams() {
-  if (
-    !process.env.VERCEL &&
-    !process.env.VERCEL_ENV &&
-    process.env.PLATE_WWW_BROWSER_PROD === '1'
-  ) {
-    return [{ name: 'editor-basic' }];
-  }
-
-  return getAllRegistrySourceNames().map((name) => ({ name }));
-}
 
 export async function GET(
   request: Request,

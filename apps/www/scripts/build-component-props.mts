@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   writeFileSync,
 } from 'node:fs';
@@ -43,9 +45,18 @@ export type ComponentPropsManifest = {
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(appRoot, '../..');
+const scriptPath = fileURLToPath(import.meta.url);
 const metadataPath = join(appRoot, 'src/__registry__/registry-metadata.json');
 const outputPath = join(appRoot, 'src/generated/component-props-manifest.json');
-const args = new Set(process.argv.slice(2));
+const defaultCachePath = join(
+  appRoot,
+  'node_modules/.cache/plate-www/component-props-manifest.json'
+);
+
+export const COMPONENT_PROPS_CACHE_SCHEMA_VERSION = 1;
+
+const sha256Buffer = (value: Buffer | string) =>
+  createHash('sha256').update(value).digest('hex');
 
 const PASCAL_CASE_REGEX = /^[A-Z][A-Za-z0-9]*$/;
 const WHITESPACE_REGEX = /\s+/g;
@@ -679,29 +690,166 @@ function buildManifest(): ComponentPropsManifest {
   };
 }
 
-const manifest = buildManifest();
-const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
-
-let existing: string | null = null;
-try {
-  existing = readFileSync(outputPath, 'utf-8');
-} catch {
-  existing = null;
+export function computeComponentPropsInputHash({
+  appDir = appRoot,
+  metadataFile = metadataPath,
+  scriptFile = scriptPath,
+}: {
+  appDir?: string;
+  metadataFile?: string;
+  scriptFile?: string;
+} = {}) {
+  const metadataRaw = readFileSync(metadataFile, 'utf-8');
+  const metadata = JSON.parse(metadataRaw) as RegistryMetadataFile;
+  const items = (metadata.registries.base?.items ?? []).filter(
+    hasComponentDocsPage
+  );
+  const tsxRelPaths = new Set<string>();
+  for (const item of items) {
+    for (const file of item.files ?? []) {
+      if (typeof file.path === 'string' && file.path.endsWith('.tsx')) {
+        tsxRelPaths.add(file.path);
+      }
+    }
+  }
+  const hash = createHash('sha256').update(
+    `component-props-manifest:v${COMPONENT_PROPS_CACHE_SCHEMA_VERSION}\0`
+  );
+  hash.update('script\0').update(readFileSync(scriptFile)).update('\0');
+  hash.update('metadata\0').update(metadataRaw).update('\0');
+  for (const relPath of [...tsxRelPaths].toSorted((a, b) =>
+    a.localeCompare(b)
+  )) {
+    const absPath = join(appDir, 'src/registry', relPath);
+    hash.update(relPath).update('\0');
+    if (existsSync(absPath)) {
+      hash.update('1\0').update(readFileSync(absPath)).update('\0');
+    } else {
+      hash.update('0\0');
+    }
+  }
+  return hash.digest('hex');
 }
 
-if (existing !== serialized) {
-  mkdirSync(dirname(outputPath), { recursive: true });
-  const tempOutputPath = `${outputPath}.${process.pid}.tmp`;
-  writeFileSync(tempOutputPath, serialized, 'utf-8');
-  renameSync(tempOutputPath, outputPath);
+export function readFreshComponentPropsCache({
+  cachePath = defaultCachePath,
+  inputSha256,
+  manifestPath = outputPath,
+}: {
+  cachePath?: string;
+  inputSha256: string;
+  manifestPath?: string;
+}): { componentCount: number } | null {
+  if (!existsSync(manifestPath) || !existsSync(cachePath)) return null;
+  try {
+    const stamp = JSON.parse(readFileSync(cachePath, 'utf-8')) as {
+      componentCount?: number;
+      inputSha256?: string;
+      outputSha256?: string;
+      schemaVersion?: number;
+    };
+    if (
+      stamp.schemaVersion !== COMPONENT_PROPS_CACHE_SCHEMA_VERSION ||
+      stamp.inputSha256 !== inputSha256 ||
+      typeof stamp.outputSha256 !== 'string' ||
+      !Number.isInteger(stamp.componentCount)
+    ) {
+      return null;
+    }
+    if (sha256Buffer(readFileSync(manifestPath)) !== stamp.outputSha256) {
+      return null;
+    }
+    return { componentCount: stamp.componentCount as number };
+  } catch {
+    return null;
+  }
 }
 
-if (args.has('--check')) {
-  console.info(
-    `Component props manifest is up to date (${Object.keys(manifest.components).length} components).`
+export function writeComponentPropsCache({
+  cachePath = defaultCachePath,
+  componentCount,
+  inputSha256,
+  manifestPath = outputPath,
+}: {
+  cachePath?: string;
+  componentCount: number;
+  inputSha256: string;
+  manifestPath?: string;
+}) {
+  if (!existsSync(manifestPath)) return;
+  mkdirSync(dirname(cachePath), { recursive: true });
+  const tempPath = `${cachePath}.${process.pid}.tmp`;
+  writeFileSync(
+    tempPath,
+    `${JSON.stringify({
+      componentCount,
+      inputSha256,
+      outputSha256: sha256Buffer(readFileSync(manifestPath)),
+      schemaVersion: COMPONENT_PROPS_CACHE_SCHEMA_VERSION,
+    })}\n`
   );
-} else {
-  console.info(
-    `Wrote ${relative(repoRoot, outputPath)} (${Object.keys(manifest.components).length} components).`
-  );
+  renameSync(tempPath, cachePath);
+}
+
+function main(argv = process.argv.slice(2)) {
+  const args = new Set(argv);
+  const force = args.has('--force');
+
+  if (!existsSync(metadataPath)) {
+    ensureRegistry(appRoot, { onlyIfMissing: true, quiet: true });
+  }
+
+  const inputSha256 = computeComponentPropsInputHash();
+  if (!force) {
+    const cached = readFreshComponentPropsCache({ inputSha256 });
+    if (cached) {
+      console.info(
+        `Component props manifest is up to date (${cached.componentCount} components).`
+      );
+      return;
+    }
+  }
+
+  const manifest = buildManifest();
+  const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
+  const componentCount = Object.keys(manifest.components).length;
+
+  let existing: string | null = null;
+  try {
+    existing = readFileSync(outputPath, 'utf-8');
+  } catch {
+    existing = null;
+  }
+
+  if (existing !== serialized) {
+    mkdirSync(dirname(outputPath), { recursive: true });
+    const tempOutputPath = `${outputPath}.${process.pid}.tmp`;
+    writeFileSync(tempOutputPath, serialized, 'utf-8');
+    renameSync(tempOutputPath, outputPath);
+  }
+
+  writeComponentPropsCache({ componentCount, inputSha256 });
+
+  if (args.has('--check')) {
+    console.info(
+      `Component props manifest is up to date (${componentCount} components).`
+    );
+  } else {
+    console.info(
+      `Wrote ${relative(repoRoot, outputPath)} (${componentCount} components).`
+    );
+  }
+}
+
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(scriptPath);
+  } catch {
+    return resolve(process.argv[1]) === scriptPath;
+  }
+};
+
+if (isMain()) {
+  main();
 }

@@ -378,8 +378,11 @@ export const lintBaselineAffected = (files) => {
   return targets.length > 0 ? targets : [];
 };
 const WWW_BUILD_SCRIPTS = new Set([
+  'apps/www/scripts/build-api-reference.mts',
+  'apps/www/scripts/build-component-props.mts',
   'apps/www/scripts/build-next.mjs',
   'apps/www/scripts/build-registry.mts',
+  'apps/www/scripts/build-search-index.mts',
   'apps/www/scripts/check-page-load.mts',
   'apps/www/scripts/create-preview-trees.mts',
   'apps/www/scripts/ensure-registry.mjs',
@@ -388,6 +391,7 @@ const WWW_BUILD_SCRIPTS = new Set([
   'apps/www/scripts/lucide-icons.mts',
   'apps/www/scripts/page-load-analyze.ts',
   'apps/www/scripts/page-load.ts',
+  'apps/www/scripts/prepare-www-build.mjs',
   'apps/www/scripts/registry-build-publication.mts',
   'apps/www/scripts/registry-build-targets.mts',
   'apps/www/scripts/registry-cache.mjs',
@@ -405,6 +409,7 @@ const WWW_BUILD_TOOLING_SCRIPTS = new Set([
   'tooling/scripts/check-package-declaration-brands.mjs',
   'tooling/scripts/ensure-platejs-dist.mjs',
   'tooling/scripts/finalize-plate-declarations.mjs',
+  'tooling/scripts/generate-ui-changelog-entries.mjs',
   'tooling/scripts/plite-internal-symbols.mjs',
 ]);
 export const wwwBuildAffected = (files) =>
@@ -434,7 +439,10 @@ export const wwwBuildAffected = (files) =>
     ) {
       return true;
     }
-    if (WWW_BUILD_TOOLING_SCRIPTS.has(file)) {
+    if (
+      WWW_BUILD_TOOLING_SCRIPTS.has(file) ||
+      file.startsWith('tooling/scripts/ui-changelog/')
+    ) {
       return true;
     }
     if (

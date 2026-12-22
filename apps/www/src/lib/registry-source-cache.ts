@@ -4,7 +4,7 @@ import type { RegistryItemFile } from 'shadcn/schema';
 import { highlightFiles } from '@/lib/highlight-code';
 import { getRegistryMetadata } from '@/lib/registry-metadata';
 import { getRegistryItem } from '@/lib/rehype-utils';
-import { getAllAppPreviewNames, isAppPreview } from '@/previews/manifest';
+import { isAppPreview } from '@/previews/manifest';
 import { readAppPreviewFiles } from '@/previews/source';
 
 export type HighlightedRegistryFile = RegistryItemFile & {
@@ -31,13 +31,6 @@ const singleFileHighlightedCache = new LRUCache<
   max: 256,
   ttl: 1000 * 60 * 60,
 });
-
-export function getAllRegistrySourceNames(): string[] {
-  return [
-    ...registry.items.map(({ name }) => name),
-    ...getAllAppPreviewNames(),
-  ];
-}
 
 export function hasRegistrySource(name: string): boolean {
   return validRegistryNames.has(name) || isAppPreview(name);

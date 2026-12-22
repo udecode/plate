@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -15,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import ts from '@typescript/typescript6';
 
+import { needsPlateDistBuild } from '../../../tooling/scripts/ensure-platejs-dist.mjs';
 import {
   enforceBaseline,
   groupFindings,
@@ -34,13 +38,119 @@ type SymbolFact = {
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(appRoot, '../..');
+const scriptPath = fileURLToPath(import.meta.url);
 const declarationSuffixPattern = /\.d\.ts$/;
 const outputPath = join(appRoot, 'src/generated/api-reference-manifest.json');
+const defaultCachePath = join(
+  appRoot,
+  'node_modules/.cache/plate-www/api-reference-manifest.json'
+);
 const baselineFile = 'apps/www/api-reference-baseline.json';
 const undocumentedRule = 'undocumented-export';
 const packageName = 'platejs';
 const packageDirectory = join(repoRoot, 'packages/platejs');
-const args = new Set(process.argv.slice(2));
+const DIST_INPUT_PATTERN = /\.(?:d\.[cm]?ts|[cm]?js|json)$/u;
+
+export const API_REFERENCE_CACHE_SCHEMA_VERSION = 1;
+
+const sha256Buffer = (value: Buffer | string) =>
+  createHash('sha256').update(value).digest('hex');
+
+const walkDistFiles = (dir: string, rel = ''): string[] => {
+  if (!existsSync(dir)) return [];
+  const entries = readdirSync(dir, { withFileTypes: true }).toSorted((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+  const files: string[] = [];
+  for (const entry of entries) {
+    const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+    const fullPath = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...walkDistFiles(fullPath, nextRel));
+    } else if (entry.isFile() && DIST_INPUT_PATTERN.test(entry.name)) {
+      files.push(nextRel);
+    }
+  }
+  return files;
+};
+
+export const computeApiReferenceManifestInputHash = ({
+  packageDir = packageDirectory,
+  scriptFile = scriptPath,
+}: {
+  packageDir?: string;
+  scriptFile?: string;
+} = {}) => {
+  const hash = createHash('sha256').update(
+    `api-reference-manifest:v${API_REFERENCE_CACHE_SCHEMA_VERSION}\0`
+  );
+  hash.update('script\0').update(readFileSync(scriptFile)).update('\0');
+  hash
+    .update('package.json\0')
+    .update(readFileSync(join(packageDir, 'package.json')))
+    .update('\0');
+  const distDir = join(packageDir, 'dist');
+  for (const relPath of walkDistFiles(distDir)) {
+    hash
+      .update(relPath)
+      .update('\0')
+      .update(readFileSync(join(distDir, relPath)))
+      .update('\0');
+  }
+  return hash.digest('hex');
+};
+
+export const readFreshApiReferenceCache = ({
+  cachePath = defaultCachePath,
+  inputSha256,
+  manifestPath = outputPath,
+}: {
+  cachePath?: string;
+  inputSha256: string;
+  manifestPath?: string;
+}) => {
+  if (!existsSync(manifestPath) || !existsSync(cachePath)) return false;
+  try {
+    const stamp = JSON.parse(readFileSync(cachePath, 'utf-8')) as {
+      inputSha256?: string;
+      outputSha256?: string;
+      schemaVersion?: number;
+    };
+    if (
+      stamp.schemaVersion !== API_REFERENCE_CACHE_SCHEMA_VERSION ||
+      stamp.inputSha256 !== inputSha256 ||
+      typeof stamp.outputSha256 !== 'string'
+    ) {
+      return false;
+    }
+    return sha256Buffer(readFileSync(manifestPath)) === stamp.outputSha256;
+  } catch {
+    return false;
+  }
+};
+
+export const writeApiReferenceCache = ({
+  cachePath = defaultCachePath,
+  inputSha256,
+  manifestPath = outputPath,
+}: {
+  cachePath?: string;
+  inputSha256: string;
+  manifestPath?: string;
+}) => {
+  if (!existsSync(manifestPath)) return;
+  mkdirSync(dirname(cachePath), { recursive: true });
+  const tempPath = `${cachePath}.${process.pid}.tmp`;
+  writeFileSync(
+    tempPath,
+    `${JSON.stringify({
+      inputSha256,
+      outputSha256: sha256Buffer(readFileSync(manifestPath)),
+      schemaVersion: API_REFERENCE_CACHE_SCHEMA_VERSION,
+    })}\n`
+  );
+  renameSync(tempPath, cachePath);
+};
 
 const specifier = (entrypoint: string) =>
   entrypoint === '.' ? packageName : `${packageName}${entrypoint.slice(1)}`;
@@ -258,12 +368,17 @@ const extractEntrypoint = async (
   });
 };
 
-const main = async () => {
+const main = async (argv = process.argv.slice(2)) => {
+  const args = new Set(argv);
+  const manifestOnly = args.has('--manifest-only');
+  const force = args.has('--force');
+
   if (
     !(
       process.env.TURBO_HASH &&
       existsSync(join(packageDirectory, 'dist/index.d.ts'))
-    )
+    ) &&
+    needsPlateDistBuild(repoRoot)
   ) {
     execFileSync(
       process.execPath,
@@ -273,6 +388,11 @@ const main = async () => {
         stdio: 'inherit',
       }
     );
+  }
+
+  const inputSha256 = computeApiReferenceManifestInputHash();
+  if (manifestOnly && !force && readFreshApiReferenceCache({ inputSha256 })) {
+    return;
   }
 
   const tempRoot = mkdtempSync(join(tmpdir(), 'plate-api-reference-'));
@@ -411,7 +531,9 @@ const main = async () => {
     renameSync(tempOutputPath, outputPath);
   }
 
-  if (args.has('--manifest-only')) return;
+  writeApiReferenceCache({ inputSha256 });
+
+  if (manifestOnly) return;
 
   process.exitCode = enforceBaseline({
     file: baselineFile,
@@ -436,4 +558,15 @@ const main = async () => {
   });
 };
 
-await main();
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(scriptPath);
+  } catch {
+    return resolve(process.argv[1]) === scriptPath;
+  }
+};
+
+if (isMain()) {
+  await main();
+}
