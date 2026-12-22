@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import {
   AudioLinesIcon,
   CheckIcon,
+  ChevronDownIcon,
   FrameIcon,
   GitBranchIcon,
   KeyboardIcon,
@@ -15,266 +16,653 @@ import {
   XIcon,
 } from 'lucide-react';
 import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
-import { useEditor } from 'platejs/react';
+import { useEditorSelector } from 'platejs/react';
+import type { DocId } from 'platejs/workspace';
 import * as React from 'react';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import type { VoiceTranscriptWord } from '@/registry/lib/spoken-feedback';
 
 import type { VoiceRecorderState } from './use-voice-recorder';
 import {
-  type VoiceDemoTake,
-  type VoiceLinkedSuggestion,
   type VoiceNoteRecord,
+  type VoiceSampleTake,
   type VoiceSuggestionStatus,
   type VoiceTarget,
   activeWordIndexAt,
-  decideVoiceSuggestion,
   formatVoiceDuration,
-  hasPendingVoiceChanges,
+  generateSpeechWaveform,
+  readVoiceSuggestionStatus,
 } from './voice-suggestions-engine';
 
-const LIVE_BARS = Array.from({ length: 16 }, (_, i) => i);
+const STATUS_PILLS: Readonly<
+  Record<VoiceSuggestionStatus, Readonly<{ className: string; label: string }>>
+> = {
+  accepted: {
+    className: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+    label: 'Accepted',
+  },
+  pending: {
+    className: 'bg-amber-500/12 text-amber-800 dark:text-amber-300',
+    label: 'Pending',
+  },
+  rejected: {
+    className: 'bg-destructive/10 text-destructive',
+    label: 'Rejected',
+  },
+  undone: { className: 'bg-muted text-muted-foreground', label: 'Undone' },
+};
 
-const targetIcon = (kind?: VoiceTarget['kind'], crossDoc?: boolean) =>
-  crossDoc ? (
-    <GitBranchIcon className="size-3 text-amber-600 dark:text-amber-400" />
-  ) : kind === 'board-frame' ? (
-    <FrameIcon className="size-3 text-amber-600" />
+const targetIcon = (kind: VoiceTarget['kind']) =>
+  kind === 'board-frame' ? (
+    <FrameIcon className="size-3 text-muted-foreground" />
   ) : (
     <TypeIcon className="size-3 text-muted-foreground" />
   );
 
+function SourceBadge({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <Badge
+      className="px-1.5 py-0 font-medium text-muted-foreground"
+      data-slot="voice-source-badge"
+      variant="outline"
+    >
+      {children}
+    </Badge>
+  );
+}
+
+function RecordingStrip({
+  hint,
+  phase,
+  onCancel,
+}: Readonly<{
+  hint: string;
+  onCancel: () => void;
+  phase: Extract<VoiceRecorderState['phase'], { kind: 'recording' }>;
+}>) {
+  const { sample } = phase;
+  const spoken = phase.transcript ? phase.transcript.split(' ').length : 0;
+  const bars = sample
+    ? generateSpeechWaveform(sample.take.transcript, phase.levels.length)
+    : phase.levels;
+  const progress = sample
+    ? spoken / sample.take.transcript.split(' ').length
+    : 1;
+
+  return (
+    <>
+      <span className="shrink-0 font-medium text-red-600 tabular-nums dark:text-red-400">
+        {formatVoiceDuration(phase.elapsedMs)}
+      </span>
+      <span
+        aria-hidden
+        className={cn(
+          'flex h-5 shrink-0 items-center gap-0.5',
+          sample && 'max-sm:hidden'
+        )}
+        data-slot="voice-live-waveform"
+      >
+        {bars.map((level, i) => (
+          <span
+            className={cn(
+              'w-0.5 rounded-full',
+              (i + 0.5) / bars.length <= progress
+                ? 'bg-red-500'
+                : 'bg-muted-foreground/30'
+            )}
+            key={i}
+            style={{ height: `${Math.round(3 + level * 15)}px` }}
+          />
+        ))}
+      </span>
+      {sample && (
+        <SourceBadge>
+          <span className="sm:hidden">Sample</span>
+          <span className="max-sm:hidden">{sample.badge}</span>
+        </SourceBadge>
+      )}
+      {/* Long transcripts overflow at the start, so the newest words show. */}
+      <span
+        aria-live="polite"
+        className="flex min-w-0 flex-1 justify-end overflow-hidden"
+        data-slot="voice-live-transcript"
+      >
+        <span
+          className={cn(
+            'min-w-full shrink-0 whitespace-nowrap',
+            phase.transcript ? 'font-medium' : 'text-muted-foreground'
+          )}
+        >
+          {phase.transcript ||
+            (sample
+              ? sample.take.label
+              : phase.listening
+                ? `Try “${hint}”`
+                : 'Waiting for mic')}
+        </span>
+      </span>
+      <Button
+        aria-label="Cancel voice recording"
+        className="extend-touch-target text-muted-foreground"
+        onClick={onCancel}
+        size="icon-sm"
+        type="button"
+        variant="ghost"
+      >
+        <XIcon className="size-4" />
+      </Button>
+    </>
+  );
+}
+
+/** One fixed-height row in every state, so starting a take never moves the page. */
 export function VoiceRecorderDock(
   props: Readonly<{
-    activeTarget: VoiceTarget | null;
     branchOpen: boolean;
-    crossDocTake: Readonly<{ id: string; label: string; transcript: string }>;
-    onCycleTarget: () => void;
+    hint: string;
     recorder: VoiceRecorderState;
-    takes: readonly VoiceDemoTake[];
+    samples: ReadonlyArray<
+      Readonly<{ enabled: boolean; take: VoiceSampleTake }>
+    >;
   }>
 ) {
-  const { activeTarget, branchOpen, crossDocTake, recorder } = props;
-  const { phase } = recorder;
+  const { hint, recorder } = props;
+  const { phase, status } = recorder;
+  const recording = phase.kind === 'recording';
+
   return (
     <div
-      className="flex flex-col gap-1.5 border-b bg-muted/30 px-2 py-1.5 text-xs sm:px-3"
-      data-slot="voice-recorder-dock"
-    >
-      {phase.kind === 'recording' ? (
-        <div
-          className="flex min-w-0 flex-wrap items-center gap-2 rounded-full border border-red-500/35 bg-red-500/5 px-2.5 py-1"
-          data-slot="voice-live-bar"
-        >
-          <span className="inline-flex items-center gap-1.5 font-medium text-red-600 tabular-nums dark:text-red-400">
-            <span className="size-2 animate-pulse rounded-full bg-red-500" />
-            {formatVoiceDuration(phase.elapsedMs)}
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-background/90 px-2 py-0.5 font-medium text-foreground shadow-xs">
-            {targetIcon(phase.target.kind, phase.crossDoc)}
-            {phase.crossDoc ? '2 vault docs' : phase.target.label}
-          </span>
-          <div
-            aria-hidden
-            className="flex h-5 items-center gap-0.5"
-            data-slot="voice-live-waveform"
-          >
-            {LIVE_BARS.map((i) => (
-              <span
-                className="w-0.5 rounded-full bg-red-500/80 transition-[height] duration-75"
-                key={i}
-                style={{
-                  height: `${Math.round(7 + 10 * Math.abs(Math.sin(phase.elapsedMs / 170 + i * 0.55)))}px`,
-                }}
-              />
-            ))}
-          </div>
-          <span
-            aria-live="polite"
-            className="min-w-0 flex-1 truncate font-medium text-foreground"
-            data-slot="voice-live-transcript"
-          >
-            {phase.transcript ? `"${phase.transcript}"` : 'Listening...'}
-          </span>
-          <div className="ms-auto flex items-center gap-1">
-            {phase.live && (
-              <button
-                className="inline-flex h-6 items-center gap-1 rounded-full bg-destructive px-2.5 font-medium text-white hover:bg-destructive/90"
-                data-slot="voice-stop-button"
-                onClick={recorder.stopLiveRecording}
-                type="button"
-              >
-                <SquareIcon className="size-2.5 fill-current" />
-                Stop & Suggest
-              </button>
-            )}
-            <button
-              aria-label="Cancel voice recording"
-              className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-              onClick={recorder.cancelRecording}
-              type="button"
-            >
-              <XIcon className="size-3.5" />
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          data-slot="voice-action-strip"
-        >
-          <button
-            className="inline-flex h-7 items-center gap-1.5 rounded-full bg-red-600 ps-2.5 pe-2 font-medium text-white shadow-xs hover:bg-red-700 disabled:opacity-50 dark:bg-red-500"
-            data-slot="voice-record-button"
-            disabled={!activeTarget || branchOpen}
-            onClick={recorder.startLiveRecording}
-            type="button"
-          >
-            <MicIcon className="size-3.5" />
-            <span>Record</span>
-            <kbd className="hidden rounded-full bg-white/20 px-1.5 font-sans sm:inline">
-              Hold Space
-            </kbd>
-          </button>
-
-          {activeTarget && (
-            <button
-              aria-label="Voice note target"
-              className="inline-flex h-7 max-w-36 items-center gap-1 truncate rounded-full border border-border bg-background px-2.5 font-medium text-foreground hover:bg-muted disabled:opacity-50"
-              data-slot="voice-target-select"
-              disabled={branchOpen}
-              onClick={props.onCycleTarget}
-              title="Click to cycle target block or board frame"
-              type="button"
-            >
-              <span className="truncate">{activeTarget.label}</span>
-            </button>
-          )}
-
-          {branchOpen ? (
-            <span
-              className="inline-flex items-center gap-1.5 text-muted-foreground"
-              data-slot="voice-branch-hint"
-            >
-              <GitBranchIcon className="size-3.5 text-amber-600 dark:text-amber-400" />
-              Review both files, then merge or discard.
-            </span>
-          ) : (
-            <>
-              <button
-                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-amber-500/45 bg-amber-500/10 px-3 font-semibold text-amber-900 shadow-2xs hover:bg-amber-500/20 dark:text-amber-200"
-                data-voice-take={crossDocTake.id}
-                onClick={recorder.runCrossDocTake}
-                title={crossDocTake.transcript}
-                type="button"
-              >
-                <GitBranchIcon className="size-3.5" />
-                {crossDocTake.label}
-              </button>
-              {props.takes.map((take) => (
-                <button
-                  className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-background px-2.5 font-medium text-foreground shadow-2xs hover:border-red-500/40 hover:bg-red-500/5"
-                  data-voice-take={take.id}
-                  key={take.id}
-                  onClick={() => recorder.runDemoTake(take)}
-                  title={take.transcript}
-                  type="button"
-                >
-                  <AudioLinesIcon className="size-3.5 text-red-500" />
-                  {take.label}
-                </button>
-              ))}
-            </>
-          )}
-
-          <div className="ms-auto flex items-center gap-1">
-            {recorder.statusMessage && (
-              <span
-                aria-live="polite"
-                className="hidden max-w-64 truncate rounded-full bg-foreground/5 px-2.5 py-0.5 font-medium text-foreground lg:inline"
-                data-slot="voice-status"
-              >
-                {recorder.statusMessage}
-              </span>
-            )}
-            <button
-              aria-label="Type spoken command"
-              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-              data-slot="voice-type-toggle"
-              disabled={branchOpen}
-              onClick={() => recorder.setManualOpen((c) => !c)}
-              type="button"
-            >
-              <KeyboardIcon className="size-3.5" />
-              <span className="hidden xl:inline">Type</span>
-            </button>
-          </div>
-        </div>
+      className={cn(
+        'flex h-11 shrink-0 items-center gap-2 border-b px-3 text-xs transition-colors',
+        recording ? 'bg-red-500/5' : 'bg-muted/30'
       )}
-
-      {!branchOpen && recorder.manualOpen && (
+      data-slot="voice-recorder-dock"
+      data-state={
+        props.branchOpen
+          ? 'branch'
+          : recording
+            ? 'recording'
+            : recorder.manualOpen
+              ? 'typing'
+              : 'idle'
+      }
+    >
+      {props.branchOpen ? (
+        <p
+          className="flex min-w-0 items-center gap-2 text-muted-foreground"
+          data-slot="voice-branch-hint"
+        >
+          <GitBranchIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span className="truncate">
+            Merge or discard the voice branch to record again.
+          </span>
+        </p>
+      ) : recorder.manualOpen ? (
         <form
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex min-w-0 flex-1 items-center gap-1.5"
           data-slot="voice-manual-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const raw = new FormData(e.currentTarget).get('cmd');
+          onSubmit={(event) => {
+            event.preventDefault();
+            const raw = new FormData(event.currentTarget).get('command');
             if (typeof raw === 'string') recorder.submitManual(raw);
-            e.currentTarget.reset();
           }}
         >
           <input
-            aria-label="Spoken voice command"
-            className="h-7 min-w-48 flex-1 rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:ring-1 focus:ring-ring"
-            name="cmd"
-            placeholder={`e.g. ${crossDocTake.transcript}`}
+            aria-label="Voice command"
+            className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:max-w-md sm:text-xs"
+            name="command"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') recorder.setManualOpen(false);
+            }}
+            placeholder={hint}
+            ref={(input) => input?.focus()}
           />
-          <button
-            className="inline-flex h-7 items-center rounded-md bg-primary px-2.5 font-medium text-primary-foreground hover:bg-primary/90"
-            type="submit"
-          >
+          <Button size="sm" type="submit">
             Suggest
-          </button>
-          {recorder.statusMessage && phase.kind === 'recording' && (
-            <span className="w-full text-muted-foreground">
-              {recorder.statusMessage}
-            </span>
-          )}
+          </Button>
+          <Button
+            aria-label="Close command input"
+            className="extend-touch-target text-muted-foreground"
+            onClick={() => recorder.setManualOpen(false)}
+            size="icon-sm"
+            type="button"
+            variant="ghost"
+          >
+            <XIcon className="size-4" />
+          </Button>
         </form>
+      ) : (
+        <>
+          <Button
+            className="extend-touch-target w-24 bg-red-600 text-white hover:bg-red-700 dark:bg-red-600 dark:hover:bg-red-700"
+            data-slot={recording ? 'voice-stop-button' : 'voice-record-button'}
+            onClick={recording ? recorder.stop : recorder.record}
+            size="sm"
+            type="button"
+          >
+            {recording ? (
+              <SquareIcon className="size-3 fill-current" />
+            ) : (
+              <MicIcon className="size-4" />
+            )}
+            {recording ? 'Stop' : 'Record'}
+          </Button>
+
+          {recording ? (
+            <RecordingStrip
+              hint={hint}
+              onCancel={recorder.cancel}
+              phase={phase}
+            />
+          ) : (
+            <>
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    className="extend-touch-target text-foreground/80"
+                    data-slot="voice-sample-menu"
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    Try a sample
+                    <ChevronDownIcon className="size-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  className="w-72 max-w-[calc(100vw-1rem)]"
+                  onCloseAutoFocus={(event) => event.preventDefault()}
+                >
+                  {props.samples.map(({ enabled, take }) => (
+                    <DropdownMenuItem
+                      className="items-start"
+                      data-voice-take={take.id}
+                      disabled={!enabled}
+                      key={take.id}
+                      onSelect={() => recorder.playSample(take)}
+                    >
+                      {take.target ? (
+                        <AudioLinesIcon className="mt-0.5" />
+                      ) : (
+                        <GitBranchIcon className="mt-0.5" />
+                      )}
+                      <span className="min-w-0">
+                        <span className="block font-medium">{take.label}</span>
+                        <span
+                          className={cn(
+                            'block text-xs',
+                            enabled
+                              ? 'text-muted-foreground'
+                              : 'text-foreground'
+                          )}
+                        >
+                          {enabled
+                            ? take.transcript
+                            : 'Already applied. Reset to replay it.'}
+                        </span>
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    data-slot="voice-type-toggle"
+                    onSelect={() => recorder.setManualOpen(true)}
+                  >
+                    <KeyboardIcon />
+                    <span className="font-medium">Type a command…</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {!status?.failed && (
+                <span
+                  className="hidden min-w-0 truncate text-muted-foreground md:block"
+                  data-slot="voice-hint"
+                >
+                  Say “{hint}”. It lands as a tracked edit.
+                </span>
+              )}
+            </>
+          )}
+        </>
       )}
+      <p
+        aria-live="polite"
+        className={cn(
+          status?.failed && !recording && !props.branchOpen
+            ? 'min-w-0 truncate text-muted-foreground'
+            : 'sr-only'
+        )}
+        data-slot="voice-status"
+      >
+        {status?.text}
+      </p>
     </div>
   );
 }
 
-export function VoiceNoteCard(
+export function VoiceBranchCard(
   props: Readonly<{
-    active: boolean;
-    decisions: Readonly<Record<string, VoiceSuggestionStatus>>;
-    note: VoiceNoteRecord;
-    onDecide: (id: string, status: 'accepted' | 'rejected') => void;
-    onFocus: () => void;
-    onStatus: (msg: string) => void;
+    activeId: DocId;
+    badge: string | null;
+    docs: ReadonlyArray<
+      Readonly<{ docId: DocId; labels: readonly string[]; name: string }>
+    >;
+    onDiscard: () => void;
+    onMerge: () => void;
+    onSelectDoc: (docId: DocId) => void;
+    transcript: string;
   }>
 ) {
-  const { note } = props;
-  const editor = useEditor();
-  const { setActiveId } = useActiveAuthored();
-  const authoredGroups = useAuthoredGroups();
+  const { docs } = props;
+  const editCount = docs.reduce((sum, doc) => sum + doc.labels.length, 0);
+
+  return (
+    <section
+      aria-label="Voice branch review"
+      className="space-y-2 rounded-xl border border-amber-500/40 bg-background p-2.5 text-xs shadow-2xs lg:space-y-2.5 lg:p-3"
+      data-slot="voice-branch-card"
+    >
+      <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
+        <GitBranchIcon className="size-3.5 text-amber-600 dark:text-amber-400" />
+        Voice branch
+        {props.badge && <SourceBadge>{props.badge}</SourceBadge>}
+      </div>
+      <p className="text-[13px] leading-snug text-foreground lg:leading-relaxed">
+        {`“${props.transcript}”`}
+      </p>
+      <div className="space-y-1">
+        {docs.map((doc) => (
+          <button
+            aria-current={doc.docId === props.activeId ? 'page' : undefined}
+            className="flex w-full flex-col gap-0.5 rounded-lg bg-muted/50 px-2.5 py-1 text-start outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-amber-500/10 lg:py-1.5"
+            data-voice-branch-doc={doc.docId}
+            key={doc.docId}
+            onClick={() => props.onSelectDoc(doc.docId)}
+            type="button"
+          >
+            <span className="font-medium text-foreground">{doc.name}</span>
+            <span className="text-muted-foreground">
+              {doc.labels.join(', ')}
+            </span>
+          </button>
+        ))}
+      </div>
+      <p className="leading-snug text-muted-foreground lg:leading-relaxed">
+        Merges {editCount} staged branch {editCount === 1 ? 'edit' : 'edits'}{' '}
+        across {docs.map((doc) => doc.name).join(' and ')}. Pending edits stay
+        untouched.
+      </p>
+      <div className="flex items-center justify-end gap-1.5">
+        <Button
+          className="text-xs"
+          data-slot="voice-branch-discard"
+          onClick={props.onDiscard}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          Discard
+        </Button>
+        <Button
+          className="text-xs"
+          data-slot="voice-branch-merge"
+          onClick={props.onMerge}
+          size="sm"
+          type="button"
+        >
+          <GitBranchIcon />
+          Merge branch
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+export function MergedVoiceBranchCard(
+  props: Readonly<{
+    activeId: DocId;
+    badge: string | null;
+    docs: ReadonlyArray<
+      Readonly<{ docId: DocId; labels: readonly string[]; name: string }>
+    >;
+    durationMs: number;
+    onSelectDoc: (docId: DocId) => void;
+    waveform: readonly number[];
+    words: readonly VoiceTranscriptWord[];
+  }>
+) {
   const [playing, setPlaying] = React.useState(false);
   const [playheadMs, setPlayheadMs] = React.useState(0);
   const originRef = React.useRef(0);
 
-  const decide = (s: VoiceLinkedSuggestion, action: 'accept' | 'reject') => {
-    if (!decideVoiceSuggestion(editor, s.changeIds, action)) return;
-    props.onDecide(s.id, action === 'accept' ? 'accepted' : 'rejected');
-    props.onStatus(
-      `${action === 'accept' ? 'Accepted' : 'Rejected'}: ${s.label}`
-    );
+  React.useEffect(() => {
+    if (!playing) return undefined;
+    let id = 0;
+    const tick = () => {
+      const next = performance.now() - originRef.current;
+      if (next >= props.durationMs) {
+        setPlayheadMs(props.durationMs);
+        setPlaying(false);
+        return;
+      }
+      setPlayheadMs(next);
+      id = window.requestAnimationFrame(tick);
+    };
+    id = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(id);
+  }, [playing, props.durationMs]);
+
+  const startFrom = (startMs: number) => {
+    const clamped = Math.max(0, Math.min(props.durationMs - 50, startMs));
+    originRef.current = performance.now() - clamped;
+    setPlayheadMs(clamped);
+    setPlaying(true);
   };
 
-  // Check live AuthoredPlugin state first so Undo restores pending buttons.
-  const statusOf = (s: VoiceLinkedSuggestion): VoiceSuggestionStatus =>
-    authoredGroups.length > 0 && hasPendingVoiceChanges(editor, s.changeIds)
-      ? 'pending'
-      : (props.decisions[s.id] ?? 'resolved');
+  const activeWord =
+    playing || playheadMs > 0 ? activeWordIndexAt(props.words, playheadMs) : -1;
+  const progress =
+    props.durationMs > 0 ? Math.min(1, playheadMs / props.durationMs) : 0;
+
+  return (
+    <article
+      className="rounded-xl border border-emerald-500/35 bg-background p-3 text-xs shadow-2xs"
+      data-slot="voice-merged-branch-card"
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="inline-flex items-center gap-1 font-medium text-foreground">
+          <GitBranchIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+          Voice branch
+        </span>
+        {props.badge && <SourceBadge>{props.badge}</SourceBadge>}
+      </div>
+
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          aria-label={playing ? 'Pause voice branch' : 'Play voice branch'}
+          className="extend-touch-target size-7 rounded-full"
+          onClick={() =>
+            playing
+              ? setPlaying(false)
+              : startFrom(playheadMs >= props.durationMs - 80 ? 0 : playheadMs)
+          }
+          size="icon-sm"
+          type="button"
+        >
+          {playing ? (
+            <PauseIcon className="size-3.5 fill-current" />
+          ) : (
+            <PlayIcon className="ms-0.5 size-3.5 fill-current" />
+          )}
+        </Button>
+        <div
+          aria-label="Voice branch waveform scrubber"
+          aria-valuemax={Math.round(props.durationMs)}
+          aria-valuemin={0}
+          aria-valuenow={Math.round(playheadMs)}
+          className="flex h-7 flex-1 cursor-pointer items-center gap-[2px] rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={(event) => {
+            const { left, width } = event.currentTarget.getBoundingClientRect();
+            startFrom(
+              ((event.clientX - left) / Math.max(1, width)) * props.durationMs
+            );
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+              event.preventDefault();
+              startFrom(playheadMs + (event.key === 'ArrowRight' ? 500 : -500));
+            }
+          }}
+          role="slider"
+          tabIndex={0}
+        >
+          {props.waveform.map((level, i) => (
+            <span
+              className={cn(
+                'flex-1 rounded-full transition-colors duration-75',
+                (i + 0.5) / props.waveform.length <= progress
+                  ? 'bg-emerald-600 dark:bg-emerald-400'
+                  : 'bg-muted-foreground/30'
+              )}
+              key={i}
+              style={{ height: `${Math.round(4 + level * 18)}px` }}
+            />
+          ))}
+        </div>
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          {formatVoiceDuration(
+            playing || playheadMs > 0 ? playheadMs : props.durationMs
+          )}
+        </span>
+      </div>
+
+      <p className="mt-2 flex flex-wrap gap-x-0.5 text-[13px] leading-relaxed">
+        {props.words.map((word) => {
+          const isCurrent = word.index === activeWord;
+          return (
+            <button
+              className={cn(
+                'rounded-xs px-0.5 text-left text-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+                isCurrent && 'bg-emerald-500/15 hover:bg-emerald-500/15'
+              )}
+              key={word.index}
+              onClick={() => startFrom(word.startMs)}
+              type="button"
+            >
+              {word.text}
+            </button>
+          );
+        })}
+      </p>
+
+      <div className="mt-2 space-y-1 border-t pt-2">
+        {props.docs.map((doc) => (
+          <button
+            aria-current={doc.docId === props.activeId ? 'page' : undefined}
+            className="flex w-full items-start gap-2 rounded-lg bg-muted/45 px-2 py-1.5 text-start outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-emerald-500/8"
+            key={doc.docId}
+            onClick={() => props.onSelectDoc(doc.docId)}
+            type="button"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium text-foreground">
+                {doc.name}
+              </span>
+              <span className="block text-muted-foreground">
+                {doc.labels.join(', ')}
+              </span>
+            </span>
+            <span className="shrink-0 rounded-full bg-emerald-500/12 px-1.5 font-medium text-emerald-700 dark:text-emerald-300">
+              Merged
+            </span>
+          </button>
+        ))}
+      </div>
+    </article>
+  );
+}
+
+export function VoiceMergeReceipt(
+  props: Readonly<{
+    detail: string;
+    ok: boolean;
+    onDismiss: () => void;
+    title: string;
+  }>
+) {
+  return (
+    <div
+      className={cn(
+        'flex items-start gap-2 rounded-xl border py-2 ps-3 pe-1.5 text-xs leading-relaxed',
+        props.ok
+          ? 'border-emerald-500/30 bg-emerald-500/8 text-emerald-800 dark:text-emerald-300'
+          : 'border-destructive/30 bg-destructive/5 text-destructive'
+      )}
+      data-slot="voice-merge-receipt"
+      role="status"
+    >
+      {props.ok ? (
+        <CheckIcon className="mt-0.5 size-3.5 shrink-0" />
+      ) : (
+        <XIcon className="mt-0.5 size-3.5 shrink-0" />
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{props.title}</span>
+        {props.detail}
+      </span>
+      <Button
+        aria-label="Dismiss"
+        className="extend-touch-target shrink-0 hover:bg-transparent"
+        onClick={props.onDismiss}
+        size="icon-xs"
+        type="button"
+        variant="ghost"
+      >
+        <XIcon />
+      </Button>
+    </div>
+  );
+}
+
+export function VoiceNoteCard({
+  highlightCurrent = true,
+  note,
+  onReveal,
+}: Readonly<{
+  highlightCurrent?: boolean;
+  note: VoiceNoteRecord;
+  onReveal: (changeId: string) => void;
+}>) {
+  const { activeId } = useActiveAuthored();
+  const groups = useAuthoredGroups();
+  const currentGroupId = highlightCurrent
+    ? activeId && groups.some((group) => group.id === activeId)
+      ? activeId
+      : (groups[0]?.id ?? null)
+    : null;
+  const statuses = useEditorSelector(
+    (editor) =>
+      note.suggestions.map((suggestion) =>
+        readVoiceSuggestionStatus(editor, suggestion)
+      ),
+    {
+      dependsOn: ['document', 'authored'],
+      equalityFn: (left, right) => left.join(',') === right.join(','),
+    }
+  );
+  const [playing, setPlaying] = React.useState(false);
+  const [playheadMs, setPlayheadMs] = React.useState(0);
+  const originRef = React.useRef(0);
 
   React.useEffect(() => {
     if (!playing) return undefined;
@@ -294,7 +682,6 @@ export function VoiceNoteCard(
   }, [note.durationMs, playing]);
 
   const startFrom = (startMs: number) => {
-    props.onFocus();
     const clamped = Math.max(0, Math.min(note.durationMs - 50, startMs));
     originRef.current = performance.now() - clamped;
     setPlayheadMs(clamped);
@@ -305,44 +692,48 @@ export function VoiceNoteCard(
     playing || playheadMs > 0 ? activeWordIndexAt(note.words, playheadMs) : -1;
   const progress =
     note.durationMs > 0 ? Math.min(1, playheadMs / note.durationMs) : 0;
+  const speakingChangeIds =
+    activeWord >= 0
+      ? note.suggestions.flatMap((suggestion) =>
+          activeWord >= suggestion.phraseStartWord &&
+          activeWord <= suggestion.phraseEndWord
+            ? suggestion.changeIds
+            : []
+        )
+      : [];
+  const speakingCss = speakingChangeIds
+    .map((id) => {
+      const escaped = id.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+      return `[data-slot="voice-suggestions-demo"] [data-editor-authored-change][data-editor-authored-groups~="${escaped}"]{background-color:color-mix(in oklab,var(--color-red-500) 20%,var(--background))!important;box-shadow:0 0 0 1.5px color-mix(in oklab,var(--color-red-500) 55%,transparent);border-radius:3px;}`;
+    })
+    .join('');
 
   return (
     <article
-      className={cn(
-        'rounded-xl border bg-background p-3 shadow-2xs transition-colors',
-        props.active
-          ? 'border-red-500/45 ring-1 ring-red-500/15'
-          : 'border-border/80 hover:border-border'
-      )}
-      data-active={props.active ? 'true' : undefined}
+      className="rounded-xl border bg-background p-3 shadow-2xs"
       data-slot="voice-note-card"
       data-voice-note={note.id}
     >
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <button
-          className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 font-medium text-foreground hover:bg-muted/80"
-          onClick={props.onFocus}
-          type="button"
-        >
+      {speakingCss && <style data-voice-speaking-target>{speakingCss}</style>}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <span className="inline-flex min-w-0 items-center gap-1 font-medium text-foreground">
           {targetIcon(note.target.kind)}
-          {note.target.label}
-        </button>
-        <span className="font-mono text-muted-foreground tabular-nums">
-          {formatVoiceDuration(playheadMs)} /{' '}
-          {formatVoiceDuration(note.durationMs)}
+          <span className="truncate">{note.target.label}</span>
         </span>
+        {note.badge && <SourceBadge>{note.badge}</SourceBadge>}
       </div>
 
-      <div className="mt-2.5 flex items-center gap-2">
-        <button
+      <div className="mt-2 flex items-center gap-2">
+        <Button
           aria-label={playing ? 'Pause voice note' : 'Play voice note'}
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background hover:bg-foreground/90"
+          className="extend-touch-target size-7 rounded-full"
           data-slot="voice-play-button"
           onClick={() =>
             playing
               ? setPlaying(false)
               : startFrom(playheadMs >= note.durationMs - 80 ? 0 : playheadMs)
           }
+          size="icon-sm"
           type="button"
         >
           {playing ? (
@@ -350,34 +741,31 @@ export function VoiceNoteCard(
           ) : (
             <PlayIcon className="ms-0.5 size-3.5 fill-current" />
           )}
-        </button>
+        </Button>
 
         <div
           aria-label="Voice waveform scrubber"
           aria-valuemax={Math.round(note.durationMs)}
           aria-valuemin={0}
           aria-valuenow={Math.round(playheadMs)}
-          className="flex h-7 flex-1 cursor-pointer items-center gap-[2px]"
+          className="flex h-7 flex-1 cursor-pointer items-center gap-[2px] rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           data-slot="voice-waveform"
-          onClick={(e) => {
-            const { left, width } = e.currentTarget.getBoundingClientRect();
+          onClick={(event) => {
+            const { left, width } = event.currentTarget.getBoundingClientRect();
             startFrom(
-              Math.max(
-                0,
-                Math.min(1, (e.clientX - left) / Math.max(1, width))
-              ) * note.durationMs
+              ((event.clientX - left) / Math.max(1, width)) * note.durationMs
             );
           }}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-              e.preventDefault();
-              startFrom(playheadMs + (e.key === 'ArrowRight' ? 500 : -500));
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+              event.preventDefault();
+              startFrom(playheadMs + (event.key === 'ArrowRight' ? 500 : -500));
             }
           }}
           role="slider"
           tabIndex={0}
         >
-          {note.waveform.map((amp, i) => (
+          {note.waveform.map((level, i) => (
             <span
               className={cn(
                 'flex-1 rounded-full transition-colors duration-75',
@@ -386,14 +774,19 @@ export function VoiceNoteCard(
                   : 'bg-muted-foreground/30'
               )}
               key={i}
-              style={{ height: `${Math.round(5 + amp * 20)}px` }}
+              style={{ height: `${Math.round(4 + level * 18)}px` }}
             />
           ))}
         </div>
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          {formatVoiceDuration(
+            playing || playheadMs > 0 ? playheadMs : note.durationMs
+          )}
+        </span>
       </div>
 
       <p
-        className="mt-2.5 flex flex-wrap gap-x-1 gap-y-0.5 text-base leading-snug text-muted-foreground"
+        className="mt-2 flex flex-wrap gap-x-0.5 text-[13px] leading-relaxed"
         data-slot="voice-transcript"
       >
         {note.words.map((word) => {
@@ -405,22 +798,17 @@ export function VoiceNoteCard(
           return (
             <button
               className={cn(
-                'rounded-xs px-0.5 text-left transition-colors',
-                isCurrent
-                  ? 'bg-red-500/15 font-semibold text-foreground'
-                  : activeWord >= 0 && word.index < activeWord
-                    ? 'text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
+                'rounded-xs px-0.5 text-left text-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+                isCurrent && 'bg-red-500/15 hover:bg-red-500/15',
                 linked &&
-                  !isCurrent &&
-                  'underline decoration-red-500/40 decoration-dotted underline-offset-2'
+                  'underline decoration-muted-foreground/60 decoration-dotted underline-offset-3'
               )}
               data-active-word={isCurrent ? 'true' : undefined}
               data-word-index={word.index}
               key={word.index}
               onClick={() => {
                 startFrom(word.startMs);
-                if (linked?.changeIds[0]) setActiveId(linked.changeIds[0]);
+                if (linked) onReveal(linked.changeIds[0]);
               }}
               type="button"
             >
@@ -430,74 +818,59 @@ export function VoiceNoteCard(
         })}
       </p>
 
-      {note.suggestions.length > 0 && (
+      {note.suggestions.length > 0 ? (
         <div
-          className="mt-2.5 space-y-1.5 border-t pt-2"
+          className="mt-2 space-y-1 border-t pt-2"
           data-slot="voice-suggestion-list"
         >
-          {note.suggestions.map((s) => {
-            const status = statusOf(s);
+          {note.suggestions.map((suggestion, i) => {
+            const status = statuses[i] ?? 'undone';
+            const pill = STATUS_PILLS[status];
             const isSpeaking =
-              activeWord >= s.phraseStartWord && activeWord <= s.phraseEndWord;
+              activeWord >= suggestion.phraseStartWord &&
+              activeWord <= suggestion.phraseEndWord;
+            const isCurrent =
+              status === 'pending' &&
+              currentGroupId !== null &&
+              suggestion.changeIds.includes(currentGroupId);
             return (
-              <div
+              <button
                 className={cn(
-                  'flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-base transition-colors',
+                  'flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-start text-xs leading-relaxed transition-colors outline-none enabled:hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
                   isSpeaking
-                    ? 'bg-red-500/12 ring-1 ring-red-500/30'
-                    : 'bg-muted/45'
+                    ? 'bg-red-500/12'
+                    : isCurrent
+                      ? 'bg-muted'
+                      : 'bg-muted/45'
                 )}
+                data-current={isCurrent ? 'true' : undefined}
                 data-speaking={isSpeaking ? 'true' : undefined}
                 data-suggestion-status={status}
-                data-voice-suggestion={s.id}
-                key={s.id}
+                data-voice-suggestion={suggestion.id}
+                disabled={status !== 'pending'}
+                key={suggestion.id}
+                onClick={() => onReveal(suggestion.changeIds[0])}
+                type="button"
               >
-                <button
-                  className="min-w-0 truncate text-left font-medium text-foreground hover:underline"
-                  onClick={() => s.changeIds[0] && setActiveId(s.changeIds[0])}
-                  type="button"
+                <span className="min-w-0 flex-1 font-medium text-foreground">
+                  {suggestion.label}
+                </span>
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full px-1.5 font-medium',
+                    pill.className
+                  )}
                 >
-                  {s.label}
-                </button>
-                {status === 'pending' ? (
-                  <span className="flex shrink-0 items-center gap-1">
-                    <button
-                      aria-label={`Accept ${s.label}`}
-                      className="inline-flex size-5 items-center justify-center rounded-full text-emerald-600 hover:bg-emerald-500/15"
-                      data-voice-action="accept"
-                      onClick={() => decide(s, 'accept')}
-                      type="button"
-                    >
-                      <CheckIcon className="size-3" />
-                    </button>
-                    <button
-                      aria-label={`Reject ${s.label}`}
-                      className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                      data-voice-action="reject"
-                      onClick={() => decide(s, 'reject')}
-                      type="button"
-                    >
-                      <XIcon className="size-3" />
-                    </button>
-                  </span>
-                ) : (
-                  <span
-                    className={cn(
-                      'shrink-0 rounded-full px-1.5 py-0.5 text-xs font-medium capitalize',
-                      status === 'accepted'
-                        ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                        : status === 'rejected'
-                          ? 'bg-muted text-muted-foreground line-through'
-                          : 'bg-muted text-muted-foreground'
-                    )}
-                  >
-                    {status}
-                  </span>
-                )}
-              </div>
+                  {pill.label}
+                </span>
+              </button>
             );
           })}
         </div>
+      ) : (
+        <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+          Nothing new to change. Saved as a comment on {note.target.label}.
+        </p>
       )}
     </article>
   );

@@ -3,15 +3,19 @@
 import { cn } from 'cn';
 import {
   CheckIcon,
+  ChevronUpIcon,
   FileTextIcon,
   GitBranchIcon,
   MicIcon,
   RotateCcwIcon,
-  XIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
+import { useActiveAuthored } from 'platejs/authored/react';
+import { BoardPlugin, useBoardActions } from 'platejs/board/react';
 import {
   type Editor,
+  type EditorElementProps,
   EditorRoot,
   createEditor,
   useEditor,
@@ -26,10 +30,11 @@ import {
 } from 'platejs/workspace';
 import * as React from 'react';
 
+import { Button } from '@/components/ui/button';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
-import { BoardKit } from '@/registry/components/editor/board';
-import { DiscussionKit } from '@/registry/components/editor/discussion';
+import { BoardElement, BoardKit } from '@/registry/components/editor/board';
+import { CommentKit } from '@/registry/components/editor/comment';
 import {
   Editor as PlateEditor,
   EditorContainer,
@@ -41,26 +46,78 @@ import {
   UndoToolbarButton,
 } from '@/registry/components/editor/history-toolbar-button';
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
-import { SuggestionKit } from '@/registry/components/editor/suggestion';
+import { createSuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
-import {
-  ToolbarButton,
-  ToolbarGroup,
-} from '@/registry/components/editor/toolbar';
+import { ToolbarGroup } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+import { firstSuggestionGroupRange } from '@/registry/lib/suggestion-review';
 
-import { useVoiceRecorder } from './use-voice-recorder';
-import { VoiceNoteCard, VoiceRecorderDock } from './voice-suggestions-card';
 import {
-  type VoiceDemoTake,
+  type VoiceRecorderState,
+  useVoiceRecorder,
+} from './use-voice-recorder';
+import {
+  MergedVoiceBranchCard,
+  VoiceBranchCard,
+  VoiceMergeReceipt,
+  VoiceNoteCard,
+  VoiceRecorderDock,
+} from './voice-suggestions-card';
+import {
+  BOARD_NOTE,
   type VoiceNoteRecord,
-  type VoiceSuggestionStatus,
+  type VoiceSampleTake,
+  buildWordTimings,
+  canApplyVoicePlan,
+  generateSpeechWaveform,
   mergeVoiceBranch,
   planCrossDocVoiceEdits,
+  proposeVoiceEdits,
   readVoiceTargets,
   stageVoiceBranch,
   targetKeyOf,
 } from './voice-suggestions-engine';
+
+// The board is part of the page here, so its toolbar waits for hover or focus
+// and leaves the small-screen board to the shapes. A proposed note already has
+// a dashed outline, and the change bar beside it would cross its neighbor.
+const BOARD_CLASS =
+  '[&_[data-editor-node=element]]:after:content-none! max-sm:[&>[data-board-toolbar]]:hidden sm:[&>[data-board-toolbar]]:transition-opacity sm:[&>[data-board-toolbar]]:duration-150 sm:[&:not(:hover,:focus-within)>[data-board-toolbar]]:opacity-0';
+const BOARD_FRAME = {
+  height: BOARD_NOTE.height + 2 * BOARD_NOTE.inset,
+  width: 3 * BOARD_NOTE.width + 2 * BOARD_NOTE.gap + 2 * BOARD_NOTE.inset,
+  x: 62,
+  y: 36,
+};
+
+/** Zoom out when the page is narrower than the frame. */
+function FitNarrowBoard() {
+  const { fit } = useBoardActions();
+  const ref = React.useRef<HTMLSpanElement>(null);
+
+  React.useEffect(() => {
+    const board = ref.current?.closest<HTMLElement>('[data-board]');
+    if (!board) return undefined;
+    const observer = new ResizeObserver(() => {
+      if (board.clientWidth < BOARD_FRAME.width + BOARD_FRAME.x) fit();
+    });
+    observer.observe(board);
+    return () => observer.disconnect();
+  }, [fit]);
+
+  return <span hidden ref={ref} />;
+}
+
+function VaultBoardElement(props: EditorElementProps<typeof BoardPlugin>) {
+  return (
+    <BoardElement
+      {...props}
+      className={BOARD_CLASS}
+      extraToolbar={<FitNarrowBoard />}
+      height="min(216px, 46vw)"
+    />
+  );
+}
 
 const createVaultEditor = (initialValue?: EditorDocumentValue) =>
   createEditor({
@@ -69,8 +126,13 @@ const createVaultEditor = (initialValue?: EditorDocumentValue) =>
       ...BasicBlocksKit,
       ...BasicMarksKit,
       ...BoardKit,
-      ...SuggestionKit,
-      ...DiscussionKit,
+      BoardPlugin.configure({ component: VaultBoardElement }),
+      // Branch editors inherit these plugins but not `userId`.
+      AuthoredPlugin.configure({ authorId: 'alice' }),
+      // `SuggestionReviewBar` owns every decision: hovering a change offers
+      // none, and comments skip the discussion popover that repeats them.
+      ...createSuggestionKit({ hoverActions: false }),
+      ...CommentKit,
     ],
     userId: 'alice',
   });
@@ -78,8 +140,12 @@ const createVaultEditor = (initialValue?: EditorDocumentValue) =>
 const LAUNCH_SPEC = parseDocId('launch-spec') as DocId;
 const Q4_PRICING = parseDocId('q4-pricing') as DocId;
 const VAULT_FILES = [
-  { id: LAUNCH_SPEC, name: 'launch-spec.md' },
-  { id: Q4_PRICING, name: 'q4-pricing.md' },
+  {
+    hint: 'Bold guided onboarding',
+    id: LAUNCH_SPEC,
+    name: 'launch-spec.md',
+  },
+  { hint: 'Bold audit logs', id: Q4_PRICING, name: 'q4-pricing.md' },
 ] as const;
 
 const h2 = (id: string, text: string) => ({
@@ -97,14 +163,19 @@ const sticky = (
   shapeId: string,
   text: string,
   fill: string,
-  x: number,
+  column: number,
   zIndex: string
 ) => ({
   children: [{ children: [{ text }], type: 'paragraph' }],
   fill,
-  place: { frame: 'frame-launch', frameOrigin: { x: 16, y: 20 }, x, y: 32 },
+  place: {
+    frame: 'frame-launch',
+    frameOrigin: { x: BOARD_FRAME.x, y: BOARD_FRAME.y },
+    x: BOARD_NOTE.inset + column * (BOARD_NOTE.width + BOARD_NOTE.gap),
+    y: BOARD_NOTE.inset,
+  },
   shapeId,
-  size: { height: 76, width: 162 },
+  size: { height: BOARD_NOTE.height, width: BOARD_NOTE.width },
   type: 'boardNote',
   zIndex,
 });
@@ -123,7 +194,6 @@ const DOCS: Record<DocId, EditorDocumentValue> = {
       {
         childRoots: { shapes: 'board:voice-launch' },
         children: [{ text: '' }],
-        height: 196,
         id: 'voice-board',
         type: 'board',
       },
@@ -137,14 +207,18 @@ const DOCS: Record<DocId, EditorDocumentValue> = {
         {
           children: [{ text: '' }],
           name: 'Launch Board',
-          place: { origin: { x: 16, y: 20 }, x: 16, y: 20 },
+          place: {
+            origin: { x: BOARD_FRAME.x, y: BOARD_FRAME.y },
+            x: BOARD_FRAME.x,
+            y: BOARD_FRAME.y,
+          },
           shapeId: 'frame-launch',
-          size: { height: 132, width: 548 },
+          size: { height: BOARD_FRAME.height, width: BOARD_FRAME.width },
           type: 'boardFrame',
           zIndex: 'a0',
         },
-        sticky('note-onboarding', 'Manual setup wizard', 'yellow', 16, 'a1'),
-        sticky('note-pricing', 'Hide annual pricing', 'blue', 192, 'a2'),
+        sticky('note-onboarding', 'Manual setup wizard', 'yellow', 0, 'a1'),
+        sticky('note-pricing', 'Show annual pricing', 'blue', 1, 'a2'),
       ],
     },
   },
@@ -167,42 +241,73 @@ const DOCS: Record<DocId, EditorDocumentValue> = {
   },
 };
 
-const DEMO_TAKES: readonly VoiceDemoTake[] = [
-  {
-    durationMs: 3800,
-    id: 'ship-friday',
-    label: 'Cut & ship Friday',
-    targetKey: 'block:voice-p1',
-    transcript: 'Cut completely manual and change next month to this Friday.',
-  },
-  {
-    durationMs: 3400,
-    id: 'board-clip-note',
-    label: 'Pin note to frame',
-    targetKey: 'frame:voice-board:frame-launch',
-    transcript: 'Add a green note saying Record 30s iPhone clip.',
-  },
-];
+const PRELOADED_TAKE = {
+  durationMs: 3800,
+  targetKey: 'block:voice-p1',
+  transcript: 'Cut completely manual and change next month to this Friday.',
+} as const;
 
-const CROSS_DOC_TAKE = {
+const CROSS_DOC_TAKE: VoiceSampleTake = {
   durationMs: 4600,
   id: 'cross-doc-sla-discount',
   label: 'Cross-doc: SLA & discount',
+  target: null,
   transcript:
     'Tighten the SLA in launch-spec to 99.95% and flag the 20% annual discount in q4-pricing.',
-} as const;
+};
+
+const BOARD_TAKE: VoiceSampleTake = {
+  durationMs: 3400,
+  id: 'board-clip-note',
+  label: 'Pin note to frame',
+  target: { docId: LAUNCH_SPEC, key: 'frame:voice-board:frame-launch' },
+  transcript: 'Add a green note saying Record 30s iPhone clip.',
+};
+
+/** In the order a take without speech falls back to them. */
+const SAMPLE_TAKES = [CROSS_DOC_TAKE, BOARD_TAKE];
+
+const fileName = (docId: DocId) =>
+  VAULT_FILES.find((file) => file.id === docId)?.name ?? docId;
+
+/** The launch brief with a finished take, so review can start on load. */
+const createPreloadedBrief = () => {
+  const { durationMs, targetKey, transcript } = PRELOADED_TAKE;
+  const editor = createVaultEditor(DOCS[LAUNCH_SPEC]);
+  const words = buildWordTimings(transcript, durationMs);
+  const notes = readVoiceTargets(editor)
+    .filter((target) => targetKeyOf(target) === targetKey)
+    .map((target): VoiceNoteRecord => ({
+      badge: 'Sample',
+      docId: LAUNCH_SPEC,
+      durationMs,
+      id: 'voice-0',
+      suggestions: proposeVoiceEdits(
+        editor,
+        target,
+        transcript,
+        words,
+        'voice-0'
+      ),
+      target,
+      waveform: generateSpeechWaveform(transcript),
+      words,
+    }));
+  return { notes, value: editor.read.value() };
+};
 
 const createVault = () => {
-  const ws = createWorkspace({
+  const { notes, value } = createPreloadedBrief();
+  const workspace = createWorkspace({
     createEditor: ({ initialValue }) => createVaultEditor(initialValue),
   });
-  for (const f of VAULT_FILES) {
-    ws.create({ id: f.id, initialValue: DOCS[f.id] });
-  }
-  return ws;
+  workspace.create({ id: LAUNCH_SPEC, initialValue: value });
+  workspace.create({ id: Q4_PRICING, initialValue: DOCS[Q4_PRICING] });
+  return { notes, workspace };
 };
 
 type BranchSession = Readonly<{
+  badge: string | null;
   branch: WorkspaceBranch;
   docs: ReadonlyArray<
     ReturnType<typeof stageVoiceBranch>[number] & Readonly<{ review: Editor }>
@@ -211,147 +316,242 @@ type BranchSession = Readonly<{
   transcript: string;
 }>;
 
-const EDITOR_SURFACE = (
-  <>
-    <SuggestionReviewBar />
-    <EditorFrame className="min-h-0 min-w-0 flex-1">
-      <EditorContainer className="bg-background">
-        <PlateEditor
-          aria-label="Voice vault document"
-          className="mx-auto max-w-2xl px-5 pt-4 pb-24 text-[17px] leading-[1.65] sm:px-10 sm:pt-8 sm:leading-[1.8] [&_[data-board-note-paper]_*]:text-base [&_h2]:mb-2 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-3"
-          variant="none"
-        />
-      </EditorContainer>
-    </EditorFrame>
-  </>
-);
+type MergedBranchNote = Readonly<{
+  badge: string | null;
+  docs: ReadonlyArray<
+    Readonly<{ docId: DocId; labels: readonly string[]; name: string }>
+  >;
+  durationMs: number;
+  id: string;
+  transcript: string;
+  waveform: readonly number[];
+  words: ReturnType<typeof buildWordTimings>;
+}>;
+
+type Reveal = Readonly<{ changeId: string }>;
+
+const stagedReveal = (
+  docs: BranchSession['docs'],
+  docId: DocId
+): Reveal | null => {
+  const changeId = docs.find((doc) => doc.docId === docId)?.changeIds[0];
+  return changeId ? { changeId } : null;
+};
 
 const useVault = () => {
-  const [workspace, setWorkspace] = React.useState(createVault);
+  const [{ notes: initialNotes, workspace }] = React.useState(createVault);
   const [activeId, setActiveId] = React.useState<DocId>(LAUNCH_SPEC);
-  const [notes, setNotes] = React.useState<readonly VoiceNoteRecord[]>([]);
-  const [decisions, setDecisions] = React.useState<
-    Readonly<Record<string, VoiceSuggestionStatus>>
-  >({});
+  const [notes, setNotes] = React.useState(initialNotes);
+  const [mergedBranches, setMergedBranches] = React.useState<
+    readonly MergedBranchNote[]
+  >([]);
   const [session, setSession] = React.useState<BranchSession | null>(null);
   const [receipt, setReceipt] = React.useState<Readonly<{
+    detail: string;
     ok: boolean;
-    text: string;
+    title: string;
   }> | null>(null);
+  const [reveal, setReveal] = React.useState<Reveal | null>(null);
   const seq = React.useRef({ branch: 0, note: 0 });
-  const closeBranch = (nextReceipt: typeof receipt) => {
+
+  const closeBranch = () => {
     session?.branch.destroy();
     setSession(null);
-    setReceipt(nextReceipt);
-  };
-
-  const stage = (transcript: string) => {
-    const plans = planCrossDocVoiceEdits(transcript, VAULT_FILES);
-    if (plans.length < 2) return false;
-    session?.branch.destroy();
-    const branch = createWorkspaceBranch(workspace);
-    const docs = stageVoiceBranch(branch, plans).map((doc) => ({
-      ...doc,
-      review: createVaultEditor(branch.doc(doc.docId).read.value()),
-    }));
-    if (docs.length < 2) {
-      branch.destroy();
-      setSession(null);
-      return false;
-    }
-    seq.current.branch += 1;
-    setSession({ branch, docs, id: seq.current.branch, transcript });
-    setReceipt(null);
-    return true;
-  };
-
-  const merge = () => {
-    if (!session) return;
-    const res = mergeVoiceBranch(session.branch, session.docs);
-    if (res.status !== 'merged') {
-      setReceipt({
-        ok: false,
-        text:
-          res.status === 'blocked'
-            ? res.message
-            : 'Branch conflicts with live edits',
-      });
-      return;
-    }
-    closeBranch({
-      ok: true,
-      text: `Merged ${res.modified.length} docs atomically`,
-    });
-  };
-
-  const reset = () => {
-    session?.branch.destroy();
-    workspace.destroy();
-    seq.current.note = 0;
-    setWorkspace(createVault());
-    setActiveId(LAUNCH_SPEC);
-    setNotes([]);
-    setDecisions({});
-    setSession(null);
-    setReceipt(null);
+    setReveal(null);
   };
 
   return {
     activeId,
-    closeBranch,
-    decisions,
+    /** Whether a sample still has something to change. */
+    canPlay: ({ target, transcript }: VoiceSampleTake) => {
+      if (target) {
+        const editor = workspace.doc(target.docId).editor();
+        return (
+          editor !== null &&
+          readVoiceTargets(editor).some((t) => targetKeyOf(t) === target.key)
+        );
+      }
+      const plans = planCrossDocVoiceEdits(transcript, VAULT_FILES);
+      return (
+        plans.filter((plan) => {
+          const editor = workspace.doc(plan.docId).editor();
+          return editor !== null && canApplyVoicePlan(editor, plan);
+        }).length > 1
+      );
+    },
+    destroy: () => {
+      session?.branch.destroy();
+      workspace.destroy();
+    },
+    discard: closeBranch,
+    editorOf: (docId: DocId) => workspace.doc(docId).editor(),
     live: workspace.doc(activeId).editor(),
-    merge,
+    merge: () => {
+      if (!session) return;
+      const result = mergeVoiceBranch(session.branch, session.docs);
+      if (result.status !== 'merged') {
+        setReceipt({
+          detail:
+            result.status === 'blocked'
+              ? result.message
+              : 'The branch has no changes.',
+          ok: false,
+          title: 'Not merged',
+        });
+        return;
+      }
+      const edits = session.docs.flatMap((doc) => doc.changeIds).length;
+      const { durationMs } = CROSS_DOC_TAKE;
+      setMergedBranches((current) => [
+        {
+          badge: session.badge,
+          docs: session.docs.map(({ docId, labels }) => ({
+            docId,
+            labels,
+            name: fileName(docId),
+          })),
+          durationMs,
+          id: `branch-${session.id}`,
+          transcript: session.transcript,
+          waveform: generateSpeechWaveform(session.transcript),
+          words: buildWordTimings(session.transcript, durationMs),
+        },
+        ...current,
+      ]);
+      setReceipt({
+        detail: result.modified.map(fileName).join(' and '),
+        ok: true,
+        title: `Merged ${edits} ${edits === 1 ? 'edit' : 'edits'}`,
+      });
+      closeBranch();
+    },
+    mergedBranches,
     nextNoteId: () => {
       seq.current.note += 1;
       return `voice-${seq.current.note}`;
     },
     notes,
-    onAddNote: (n: VoiceNoteRecord) => setNotes((cur) => [n, ...cur]),
-    onDecide: (id: string, status: 'accepted' | 'rejected') =>
-      setDecisions((cur) => ({ ...cur, [id]: status })),
+    onAddNote: (note: VoiceNoteRecord) => {
+      setNotes((current) => [note, ...current]);
+      const changeId = note.suggestions[0]?.changeIds[0];
+      if (changeId) setReveal({ changeId });
+    },
     receipt,
-    reset,
-    selectDoc: setActiveId,
+    reveal,
+    selectDoc: (docId: DocId) => {
+      setActiveId(docId);
+      setReveal(session ? stagedReveal(session.docs, docId) : null);
+    },
     session,
-    stage,
+    setReceipt,
+    setReveal,
+    stage: (transcript: string, badge: string | null) => {
+      const plans = planCrossDocVoiceEdits(transcript, VAULT_FILES);
+      if (session || plans.length < 2) return false;
+      const branch = createWorkspaceBranch(workspace);
+      const staged = stageVoiceBranch(branch, plans);
+      if (staged.length < 2) {
+        branch.destroy();
+        return false;
+      }
+      const docs = staged.map((doc) => ({
+        ...doc,
+        review: createVaultEditor(branch.doc(doc.docId).read.value()),
+      }));
+      seq.current.branch += 1;
+      setSession({ badge, branch, docs, id: seq.current.branch, transcript });
+      setReveal(stagedReveal(docs, activeId));
+      return true;
+    },
   };
 };
 
-function VoiceVaultBody({
-  vault,
-}: Readonly<{ vault: ReturnType<typeof useVault> }>) {
-  const { activeId, receipt, session } = vault;
-  const docNotes = vault.notes.filter((n) => n.docId === activeId);
+function VaultDocument({
+  children,
+  reveal,
+}: Readonly<{ children: React.ReactNode; reveal: Reveal | null }>) {
   const editor = useEditor();
-  const targets = useEditorSelector((cur) => readVoiceTargets(cur), {
+  const { setActiveId } = useActiveAuthored();
+
+  React.useEffect(() => {
+    if (!reveal) return undefined;
+    setActiveId(reveal.changeId);
+    const range = firstSuggestionGroupRange(editor, reveal.changeId);
+    return range
+      ? editor.api.dom.scrollIntoView(range, {
+          block: 'nearest',
+          scrollMargin: 72,
+          scrollMode: 'if-needed',
+        })
+      : undefined;
+  }, [editor, reveal, setActiveId]);
+
+  return (
+    <>
+      {children}
+      <EditorFrame className="min-h-0 min-w-0 flex-1">
+        <EditorContainer className="bg-background">
+          <PlateEditor
+            aria-label="Voice vault document"
+            className="mx-auto max-w-2xl px-5 pt-4 pb-24 text-[17px] leading-[1.65] sm:px-10 sm:pt-8 sm:leading-[1.8] [&_[data-board-note-paper]_*]:text-base [&_h2]:mb-2 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-3"
+            variant="none"
+          />
+        </EditorContainer>
+      </EditorFrame>
+    </>
+  );
+}
+
+function VoiceVaultBody({
+  onRailOpenChange: setRailOpen,
+  onReset,
+  railOpen,
+  recorder,
+  vault,
+}: Readonly<{
+  onRailOpenChange: (open: boolean) => void;
+  onReset: () => void;
+  railOpen: boolean;
+  recorder: VoiceRecorderState;
+  vault: ReturnType<typeof useVault>;
+}>) {
+  const { activeId, receipt, reveal, session } = vault;
+  const playable = useEditorSelector(() => SAMPLE_TAKES.map(vault.canPlay), {
     dependsOn: 'document',
+    equalityFn: (left, right) => left.join(',') === right.join(','),
   });
-  const [selectedTargetKey, setSelectedTargetKey] = React.useState<
-    string | null
-  >(null);
-
-  const activeTarget =
-    targets.find((t) => targetKeyOf(t) === selectedTargetKey) ??
-    targets[1] ??
-    targets[0] ??
-    null;
-
-  const recorder = useVoiceRecorder({
-    activeTarget,
-    branchOpen: session !== null,
-    crossDocTake: CROSS_DOC_TAKE,
-    docId: activeId,
-    editor,
-    nextNoteId: vault.nextNoteId,
-    onAddNote: vault.onAddNote,
-    onSelectTargetKey: setSelectedTargetKey,
-    onStageCrossDoc: vault.stage,
-    targets,
-  });
-
-  const review = session?.docs.find((d) => d.docId === activeId)?.review;
   const recording = recorder.phase.kind === 'recording';
+  const review = session?.docs.find((doc) => doc.docId === activeId)?.review;
+  const docNotes = vault.notes.filter((note) => note.docId === activeId);
+  const docMerged = vault.mergedBranches.filter((branch) =>
+    branch.docs.some((doc) => doc.docId === activeId)
+  );
+  const noteCount = docNotes.length + docMerged.length + (session ? 1 : 0);
+  const railSummary = session
+    ? {
+        detail: railOpen ? `${session.docs.length} files` : 'Review and merge',
+        icon: (
+          <GitBranchIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+        ),
+        title: 'Voice branch',
+      }
+    : !railOpen && receipt?.ok
+      ? {
+          detail: receipt.detail,
+          icon: (
+            <CheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          ),
+          title: receipt.title,
+        }
+      : {
+          detail: 'Synced transcripts',
+          icon: <MicIcon className="size-3.5 shrink-0 text-red-500" />,
+          title: `Voice Notes (${noteCount})`,
+        };
+  const revealFromRail = (changeId: string) => {
+    vault.setReveal({ changeId });
+    setRailOpen(false);
+  };
 
   return (
     <div
@@ -359,20 +559,20 @@ function VoiceVaultBody({
       data-slot="voice-suggestions-workspace"
     >
       <div
-        className="flex min-w-0 flex-wrap items-center gap-x-1 border-b bg-background px-2 sm:flex-nowrap"
+        className="flex h-11 shrink-0 items-center gap-1 border-b bg-background px-1.5 sm:px-2"
         data-slot="voice-vault-bar"
       >
         <div
           aria-label="Vault files"
-          className="flex min-w-0 items-center gap-0.5 py-1"
+          className="flex min-w-0 items-center gap-0.5"
           role="tablist"
         >
           {VAULT_FILES.map((tab) => {
-            const staged = session?.docs.find((d) => d.docId === tab.id);
+            const staged = session?.docs.find((doc) => doc.docId === tab.id);
             return (
               <button
                 aria-selected={tab.id === activeId}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50 aria-selected:bg-muted aria-selected:text-foreground"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none aria-selected:bg-muted aria-selected:text-foreground sm:px-2.5"
                 data-state={staged ? 'staged' : undefined}
                 data-voice-file={tab.id}
                 disabled={recording}
@@ -381,11 +581,11 @@ function VoiceVaultBody({
                 role="tab"
                 type="button"
               >
-                <FileTextIcon className="size-3.5 shrink-0" />
-                <span>{tab.name}</span>
+                <FileTextIcon className="size-3.5 shrink-0 max-sm:hidden" />
+                {tab.name}
                 {staged && (
-                  <span className="rounded-full bg-amber-500/15 px-1.5 font-semibold text-amber-700 tabular-nums dark:text-amber-300">
-                    {staged.labels.length}
+                  <span className="rounded-full bg-amber-500/15 px-1.5 text-amber-800 tabular-nums dark:text-amber-300">
+                    {staged.changeIds.length}
                   </span>
                 )}
               </button>
@@ -393,40 +593,44 @@ function VoiceVaultBody({
           })}
         </div>
         <div className="ms-auto flex shrink-0 items-center">
-          <FixedToolbar
-            aria-label="Vault toolbar"
-            className="w-auto gap-0.5 rounded-none border-b-0 bg-transparent p-0"
-          >
-            <ToolbarGroup>
-              <UndoToolbarButton aria-label="Undo" />
-              <RedoToolbarButton aria-label="Redo" />
-            </ToolbarGroup>
-            <ModeToolbarButton />
-            <ToolbarButton
-              aria-label="Reset vault"
-              onClick={vault.reset}
-              tooltip="Reset vault"
+          {!session && (
+            <FixedToolbar
+              aria-label="Vault toolbar"
+              className="w-auto gap-0.5 rounded-none border-b-0 bg-transparent p-0"
             >
-              <RotateCcwIcon className="size-3.5" />
-            </ToolbarButton>
-          </FixedToolbar>
+              <ToolbarGroup>
+                <UndoToolbarButton aria-label="Undo" />
+                <RedoToolbarButton aria-label="Redo" />
+              </ToolbarGroup>
+              <ModeToolbarButton />
+            </FixedToolbar>
+          )}
+          <Button
+            aria-label="Reset"
+            className="extend-touch-target"
+            data-slot="voice-reset"
+            onClick={onReset}
+            size="icon-sm"
+            title="Reset"
+            type="button"
+            variant="ghost"
+          >
+            <RotateCcwIcon className="size-3.5" />
+          </Button>
         </div>
       </div>
 
       <VoiceRecorderDock
-        activeTarget={activeTarget}
         branchOpen={session !== null}
-        crossDocTake={CROSS_DOC_TAKE}
-        onCycleTarget={() => {
-          const list = targets.slice(1);
-          const idx = activeTarget ? list.indexOf(activeTarget) : -1;
-          const next = list[(idx + 1) % list.length];
-          if (next) setSelectedTargetKey(targetKeyOf(next));
-        }}
+        hint={
+          VAULT_FILES.find((file) => file.id === activeId)?.hint ??
+          VAULT_FILES[0].hint
+        }
         recorder={recorder}
-        takes={DEMO_TAKES.filter((take) =>
-          targets.some((t) => targetKeyOf(t) === take.targetKey)
-        )}
+        samples={SAMPLE_TAKES.map((take, i) => ({
+          enabled: playable[i] ?? false,
+          take,
+        }))}
       />
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -438,123 +642,143 @@ function VoiceVaultBody({
               key={`${session.id}:${activeId}`}
               readOnly
             >
-              {EDITOR_SURFACE}
+              <VaultDocument reveal={reveal}>
+                <div
+                  className="flex min-h-10 shrink-0 items-center gap-2 border-b bg-amber-500/8 px-3 text-xs pointer-coarse:min-h-[53px]"
+                  data-slot="voice-branch-preview-bar"
+                >
+                  <GitBranchIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="font-medium">Branch preview</span>
+                  <span className="text-muted-foreground">
+                    · {session.docs.length} files
+                  </span>
+                  <span className="ms-auto truncate text-muted-foreground max-sm:hidden">
+                    Read-only until you merge or discard
+                  </span>
+                </div>
+              </VaultDocument>
             </EditorRoot>
           ) : (
-            EDITOR_SURFACE
+            <VaultDocument reveal={reveal}>
+              <SuggestionReviewBar showWhenProposing />
+            </VaultDocument>
           )}
         </div>
 
         <aside
           aria-label="Voice notes and synced transcripts"
-          className="flex max-h-[38%] shrink-0 flex-col border-t bg-muted/20 lg:max-h-none lg:w-80 lg:border-s lg:border-t-0"
+          className="relative z-20 flex shrink-0 flex-col border-t bg-background lg:w-72 lg:border-s lg:border-t-0 lg:bg-muted/20"
           data-slot="voice-notes-rail"
         >
-          <div className="flex items-center justify-between border-b px-3 py-2 text-xs">
-            <span className="flex items-center gap-1.5 font-semibold text-foreground">
+          <button
+            aria-controls="voice-notes-panel"
+            aria-expanded={railOpen}
+            className="flex h-11 items-center gap-1.5 px-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:hidden"
+            data-slot="voice-notes-toggle"
+            onClick={() => setRailOpen(!railOpen)}
+            type="button"
+          >
+            {railSummary.icon}
+            <span className="shrink-0 font-medium text-foreground">
+              {railSummary.title}
+            </span>
+            <span aria-hidden className="shrink-0 text-muted-foreground">
+              ·
+            </span>
+            <span className="min-w-0 truncate text-muted-foreground">
+              {railSummary.detail}
+            </span>
+            <ChevronUpIcon
+              className={cn(
+                'ms-auto size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none',
+                railOpen && 'rotate-180'
+              )}
+            />
+          </button>
+          <div className="hidden h-10 shrink-0 items-center justify-between border-b px-3 text-xs lg:flex">
+            <span className="flex items-center gap-1.5 font-medium text-foreground">
               <MicIcon className="size-3.5 text-red-500" />
-              Voice Notes ({docNotes.length})
+              Voice Notes ({noteCount})
             </span>
             <span className="text-muted-foreground">Synced transcripts</span>
           </div>
 
-          <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+          <div
+            className={cn(
+              'space-y-2.5 overflow-y-auto overscroll-contain p-3 lg:min-h-0 lg:flex-1',
+              'max-lg:absolute max-lg:inset-x-0 max-lg:bottom-full max-lg:rounded-t-xl max-lg:border max-lg:bg-background max-lg:shadow-[0_-8px_24px_rgba(0,0,0,0.12)]',
+              session
+                ? 'max-lg:max-h-[46svh] max-lg:p-2.5'
+                : 'max-lg:max-h-[60svh]',
+              railOpen
+                ? 'max-lg:animate-in max-lg:duration-200 max-lg:fade-in-0 max-lg:slide-in-from-bottom-4 motion-reduce:animate-none'
+                : 'max-lg:hidden'
+            )}
+            id="voice-notes-panel"
+          >
             {session && (
-              <section
-                aria-label="Voice branch review"
-                className="space-y-2 rounded-xl border border-amber-500/35 bg-card p-3 text-xs shadow-xs"
-                data-slot="voice-branch-card"
-              >
-                <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <GitBranchIcon className="size-3.5 text-amber-600 dark:text-amber-400" />
-                  Voice branch ({session.docs.length} docs)
-                </div>
-                <p className="leading-relaxed text-muted-foreground">{`"${session.transcript}"`}</p>
-                {session.docs.map((doc) => (
-                  <button
-                    aria-current={doc.docId === activeId ? 'page' : undefined}
-                    className="flex w-full flex-col gap-0.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-start hover:border-amber-500/50 aria-[current=page]:border-amber-500/60 aria-[current=page]:bg-amber-500/5"
-                    data-voice-branch-doc={doc.docId}
-                    key={doc.docId}
-                    onClick={() => vault.selectDoc(doc.docId)}
-                    type="button"
-                  >
-                    <span className="font-medium text-foreground">
-                      {VAULT_FILES.find((f) => f.id === doc.docId)?.name ??
-                        doc.docId}
-                    </span>
-                    <span className="truncate text-muted-foreground">
-                      {doc.labels.join(' · ')}
-                    </span>
-                  </button>
-                ))}
-                <div className="flex items-center gap-1.5 pt-1">
-                  <button
-                    className="h-7 rounded-md px-2 font-medium text-muted-foreground hover:bg-muted"
-                    data-slot="voice-branch-discard"
-                    onClick={() => vault.closeBranch(null)}
-                    type="button"
-                  >
-                    Discard
-                  </button>
-                  <button
-                    className="ms-auto inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 font-medium text-primary-foreground hover:bg-primary/90"
-                    data-slot="voice-branch-merge"
-                    onClick={vault.merge}
-                    type="button"
-                  >
-                    <GitBranchIcon className="size-3.5" />
-                    Merge branch
-                  </button>
-                </div>
-              </section>
+              <VoiceBranchCard
+                activeId={activeId}
+                badge={session.badge}
+                docs={session.docs.map(({ docId, labels }) => ({
+                  docId,
+                  labels,
+                  name: fileName(docId),
+                }))}
+                onDiscard={() => {
+                  vault.discard();
+                  setRailOpen(false);
+                }}
+                onMerge={() => {
+                  vault.merge();
+                  setRailOpen(false);
+                }}
+                onSelectDoc={(docId) => {
+                  vault.selectDoc(docId);
+                }}
+                transcript={session.transcript}
+              />
             )}
-
-            {receipt && (
-              <p
-                className={cn(
-                  'flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium',
-                  receipt.ok
-                    ? 'border-emerald-500/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300'
-                    : 'border-destructive/30 bg-destructive/5 text-destructive'
-                )}
-                data-slot="voice-merge-receipt"
-              >
-                {receipt.ok ? (
-                  <CheckIcon className="size-3.5" />
-                ) : (
-                  <XIcon className="size-3.5" />
-                )}
-                {receipt.text}
-              </p>
+            {receipt && !receipt.ok && (
+              <VoiceMergeReceipt
+                detail={receipt.detail}
+                ok={receipt.ok}
+                onDismiss={() => vault.setReceipt(null)}
+                title={receipt.title}
+              />
             )}
-
-            {docNotes.length === 0 ? (
-              session || receipt ? null : (
-                <p
-                  className="rounded-xl border border-dashed border-border/80 bg-background/60 p-3 text-xs leading-relaxed text-muted-foreground"
-                  data-slot="voice-notes-empty"
-                >
-                  Tap <strong className="text-foreground">Record</strong>, hold
-                  Space, or pick a take above to turn spoken feedback into
-                  tracked suggestions with karaoke playback.
-                </p>
-              )
-            ) : (
-              docNotes.map((note) => (
+            <div className={cn('space-y-2.5', session && 'max-lg:hidden')}>
+              {docMerged.map((branch) => (
+                <MergedVoiceBranchCard
+                  activeId={activeId}
+                  badge={branch.badge}
+                  docs={branch.docs}
+                  durationMs={branch.durationMs}
+                  key={branch.id}
+                  onSelectDoc={(docId) => {
+                    vault.selectDoc(docId);
+                    setRailOpen(false);
+                  }}
+                  waveform={branch.waveform}
+                  words={branch.words}
+                />
+              ))}
+              {docNotes.map((note) => (
                 <VoiceNoteCard
-                  active={recorder.activeNoteId === note.id}
-                  decisions={vault.decisions}
+                  highlightCurrent={!session}
                   key={note.id}
                   note={note}
-                  onDecide={vault.onDecide}
-                  onFocus={() => {
-                    recorder.setActiveNoteId(note.id);
-                    setSelectedTargetKey(targetKeyOf(note.target));
-                  }}
-                  onStatus={recorder.setStatusMessage}
+                  onReveal={revealFromRail}
                 />
-              ))
+              ))}
+            </div>
+            {noteCount === 0 && !receipt && (
+              <p
+                className="px-1 text-xs text-muted-foreground"
+                data-slot="voice-notes-empty"
+              >
+                No voice notes on {fileName(activeId)} yet.
+              </p>
             )}
           </div>
         </aside>
@@ -563,9 +787,48 @@ function VoiceVaultBody({
   );
 }
 
-export function VoiceVaultWorkspace() {
+function VoiceVault({ onReset }: Readonly<{ onReset: () => void }>) {
   const vault = useVault();
+  const [railOpen, setRailOpen] = React.useState(false);
+  // `EditorRoot` remounts its children when the document changes, and a take
+  // can switch documents, so the recorder lives above it.
+  const recorder = useVoiceRecorder({
+    docId: vault.activeId,
+    editorOf: vault.editorOf,
+    nextNoteId: vault.nextNoteId,
+    onAddNote: vault.onAddNote,
+    onSelectDoc: vault.selectDoc,
+    onStage: (transcript, badge) => {
+      const staged = vault.stage(transcript, badge);
+      if (staged) setRailOpen(true);
+      return staged;
+    },
+    onStart: () => {
+      vault.setReceipt(null);
+      setRailOpen(false);
+    },
+    pickSample: () => SAMPLE_TAKES.find(vault.canPlay) ?? null,
+  });
   if (!vault.live) return null;
+
+  return (
+    <EditorRoot authored={{ intent: 'propose' }} editor={vault.live}>
+      <VoiceVaultBody
+        onRailOpenChange={setRailOpen}
+        onReset={() => {
+          vault.destroy();
+          onReset();
+        }}
+        railOpen={railOpen}
+        recorder={recorder}
+        vault={vault}
+      />
+    </EditorRoot>
+  );
+}
+
+export function VoiceVaultWorkspace() {
+  const [epoch, setEpoch] = React.useState(0);
 
   return (
     <div
@@ -575,9 +838,7 @@ export function VoiceVaultWorkspace() {
       <UserDirectoryProvider
         initialUsers={{ alice: { id: 'alice', name: 'Alice' } }}
       >
-        <EditorRoot authored={{ intent: 'propose' }} editor={vault.live}>
-          <VoiceVaultBody vault={vault} />
-        </EditorRoot>
+        <VoiceVault key={epoch} onReset={() => setEpoch((n) => n + 1)} />
       </UserDirectoryProvider>
     </div>
   );

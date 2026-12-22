@@ -1,369 +1,412 @@
 'use client';
 
 import type { Editor } from 'platejs/react';
+import type { DocId } from 'platejs/workspace';
 import * as React from 'react';
 
 import {
-  type VoiceDemoTake,
   type VoiceNoteRecord,
-  type VoiceTarget,
+  type VoiceSampleTake,
   applyVoiceFeedbackToEditor,
   buildWordTimings,
   generateSpeechWaveform,
+  readVoiceTargets,
+  resampleLevels,
+  resolveVoiceTarget,
   targetKeyOf,
 } from './voice-suggestions-engine';
+
+export const LIVE_BAR_COUNT = 16;
+
+const TICK_MS = 80;
+const FINAL_RESULT_GRACE_MS = 250;
+/** An ignored mic prompt or a silent speech service ends as a sample. */
+const SILENT_TAKE_MS = 10_000;
+const SILENCE: readonly number[] = Array.from(
+  { length: LIVE_BAR_COUNT },
+  () => 0
+);
 
 type RecorderPhase =
   | Readonly<{ kind: 'idle' }>
   | Readonly<{
-      crossDoc?: boolean;
       elapsedMs: number;
       kind: 'recording';
-      live: boolean;
-      target: VoiceTarget;
+      /** Newest microphone levels, 0 to 1. Stays at zero without a microphone. */
+      levels: readonly number[];
+      listening: boolean;
+      sample: Readonly<{ badge: string; take: VoiceSampleTake }> | null;
       transcript: string;
     }>;
 
+type LiveTake = {
+  readonly controller: AbortController;
+  readonly levels: number[];
+  mic: Awaited<ReturnType<typeof openMic>> | null;
+  speech: SpeechRec | null;
+  readonly startedAt: number;
+  text: string;
+};
+
+type SpeechRecEvent = Readonly<{
+  error?: string;
+  results?: ArrayLike<{ 0?: { transcript?: string } }>;
+}>;
+
 type SpeechRec = {
+  abort: () => void;
   addEventListener: (
-    t: 'end' | 'error' | 'result',
-    fn: (e: { results?: ArrayLike<{ 0?: { transcript?: string } }> }) => void,
-    o?: { once?: boolean; signal?: AbortSignal }
+    type: 'end' | 'error' | 'result',
+    listener: (event: SpeechRecEvent) => void,
+    options: { signal: AbortSignal }
   ) => void;
   start: () => void;
   stop: () => void;
 };
 
-const startSpeech = (onText: (t: string) => void, onError: () => void) => {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as Record<
+const SPEECH_ERROR_REASONS: Readonly<Record<string, string>> = {
+  'audio-capture': 'no mic',
+  network: 'speech offline',
+  'no-speech': 'no speech heard',
+  'not-allowed': 'mic blocked',
+  'service-not-allowed': 'mic blocked',
+};
+
+const readSpeechRecognition = () => {
+  const scope = window as unknown as Record<
     string,
     (new () => SpeechRec) | undefined
   >;
-  const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
-  if (!Ctor) return null;
-  const rec = new Ctor();
-  const ac = new AbortController();
-  Object.assign(rec, { continuous: true, interimResults: true, lang: 'en-US' });
-  rec.addEventListener(
-    'result',
-    (e) =>
-      e.results &&
-      onText(
-        Array.from(e.results, (r) => r[0]?.transcript ?? '')
-          .join(' ')
-          .replaceAll(/\s+/g, ' ')
-          .trim()
-      ),
-    { signal: ac.signal }
-  );
-  rec.addEventListener('error', onError, { signal: ac.signal });
-  rec.start();
-  const stop = () => {
-    try {
-      rec.stop();
-    } catch {
-      // Already stopped.
-    }
+  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition;
+};
+
+const openMic = async (signal: AbortSignal) => {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const context = new AudioContext();
+  const close = () => {
+    for (const track of stream.getTracks()) track.stop();
+    void context.close();
   };
+  if (signal.aborted) close();
+  else signal.addEventListener('abort', close, { once: true });
+
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 1024;
+  context.createMediaStreamSource(stream).connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+
   return {
-    cancel: () => {
-      ac.abort();
-      stop();
+    /** Loudness right now, 0 to 1. */
+    level: () => {
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const sample of samples) sum += sample * sample;
+      return Math.min(1, Math.sqrt(sum / samples.length) * 7);
     },
-    finish: () =>
-      new Promise<void>((resolve) => {
-        const done = () => {
-          window.clearTimeout(timer);
-          ac.abort();
-          resolve();
-        };
-        const timer = window.setTimeout(done, 250);
-        rec.addEventListener('end', done, { once: true, signal: ac.signal });
-        stop();
-      }),
   };
+};
+
+const every = (take: LiveTake, tick: (elapsedMs: number) => void) => {
+  const timer = window.setInterval(
+    () => tick(performance.now() - take.startedAt),
+    TICK_MS
+  );
+  take.controller.signal.addEventListener(
+    'abort',
+    () => window.clearInterval(timer),
+    { once: true }
+  );
 };
 
 export function useVoiceRecorder(
   props: Readonly<{
-    activeTarget: VoiceTarget | null;
-    branchOpen: boolean;
-    crossDocTake: Readonly<{ durationMs: number; transcript: string }>;
-    docId: string;
-    editor: Editor;
+    docId: DocId;
+    editorOf: (docId: DocId) => Editor | null;
     nextNoteId: () => string;
     onAddNote: (note: VoiceNoteRecord) => void;
-    onSelectTargetKey: (key: string) => void;
-    onStageCrossDoc: (transcript: string) => boolean;
-    targets: readonly VoiceTarget[];
+    onSelectDoc: (docId: DocId) => void;
+    onStage: (transcript: string, badge: string | null) => boolean;
+    onStart: () => void;
+    /** Sample that still has something to change, or null when all are used. */
+    pickSample: () => VoiceSampleTake | null;
   }>
 ) {
   const [phase, setPhase] = React.useState<RecorderPhase>({ kind: 'idle' });
-  const [activeNoteId, setActiveNoteId] = React.useState<string | null>(null);
   const [manualOpen, setManualOpen] = React.useState(false);
-  const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
-  const refs = React.useRef({
-    holdingSpace: false,
-    liveText: '',
-    speech: null as ReturnType<typeof startSpeech>,
-    start: 0,
-    timer: null as number | null,
-  });
+  const [status, setStatus] = React.useState<Readonly<{
+    failed: boolean;
+    text: string;
+  }> | null>(null);
+  const takeRef = React.useRef<LiveTake | null>(null);
 
-  const stopTimers = () => {
-    if (refs.current.timer !== null) window.clearInterval(refs.current.timer);
-    refs.current.timer = null;
-    refs.current.speech?.cancel();
-    refs.current.speech = null;
+  const release = () => {
+    takeRef.current?.controller.abort();
+    takeRef.current = null;
   };
-  React.useEffect(() => stopTimers, []);
+  React.useEffect(() => release, []);
+
+  const begin = (
+    sample: Extract<RecorderPhase, { sample: unknown }>['sample']
+  ) => {
+    release();
+    props.onStart();
+    const take: LiveTake = {
+      controller: new AbortController(),
+      levels: [],
+      mic: null,
+      speech: null,
+      startedAt: performance.now(),
+      text: '',
+    };
+    takeRef.current = take;
+    setStatus(null);
+    setManualOpen(false);
+    setPhase({
+      elapsedMs: 0,
+      kind: 'recording',
+      levels: SILENCE,
+      listening: false,
+      sample,
+      transcript: '',
+    });
+    return take;
+  };
+
+  const patchRecording = (
+    patch: Partial<Extract<RecorderPhase, { kind: 'recording' }>>
+  ) =>
+    setPhase((current) =>
+      current.kind === 'recording' ? { ...current, ...patch } : current
+    );
 
   const submit = async (
-    target: VoiceTarget,
-    raw: string,
-    durationMs: number,
-    crossDocOnly = false
+    take: Readonly<{
+      badge: string | null;
+      durationMs: number;
+      levels?: readonly number[];
+      target: VoiceSampleTake['target'];
+      transcript: string;
+    }>
   ) => {
-    stopTimers();
-    refs.current.holdingSpace = false;
-    const clean = raw.trim();
+    release();
     setPhase({ kind: 'idle' });
     setManualOpen(false);
-    if (!clean) {
-      setStatusMessage('No speech detected. Type a command or pick a take.');
+
+    const { badge, target: pinned, transcript } = take;
+    if (!pinned && props.onStage(transcript, badge)) {
+      setStatus({
+        failed: false,
+        text: 'Staged a voice branch across 2 files',
+      });
       return;
     }
-    if (!props.branchOpen && props.onStageCrossDoc(clean)) {
-      setStatusMessage('Staged a cross-doc voice branch');
-      return;
-    }
-    if (crossDocOnly) {
-      setStatusMessage('No cross-doc edits matched that take');
+
+    const docId = pinned?.docId ?? props.docId;
+    const editor = props.editorOf(docId);
+    const target =
+      editor &&
+      (pinned
+        ? readVoiceTargets(editor).find((t) => targetKeyOf(t) === pinned.key)
+        : resolveVoiceTarget(editor, transcript));
+    if (!editor || !target) {
+      setStatus({
+        failed: true,
+        text: 'Nothing left to edit. Reset to replay.',
+      });
       return;
     }
 
     const id = props.nextNoteId();
-    const words = buildWordTimings(clean, durationMs);
-    const ms = words.at(-1)?.endMs ?? Math.max(1200, Math.round(durationMs));
-    const waveform = generateSpeechWaveform(clean);
-    const { suggestions, threadId } = await applyVoiceFeedbackToEditor(
-      props.editor,
+    const words = buildWordTimings(transcript, take.durationMs);
+    const { suggestions } = await applyVoiceFeedbackToEditor(
+      editor,
       target,
-      clean,
+      transcript,
       words,
       { noteId: id }
     );
     props.onAddNote({
-      docId: props.docId,
-      durationMs: ms,
+      badge,
+      docId,
+      durationMs: words.at(-1)?.endMs ?? take.durationMs,
       id,
       suggestions,
       target,
-      waveform,
+      waveform: take.levels?.some((level) => level > 0)
+        ? resampleLevels(take.levels)
+        : generateSpeechWaveform(transcript),
       words,
     });
-    setActiveNoteId(id);
-    props.onSelectTargetKey(targetKeyOf(target));
-    setStatusMessage(
+    setStatus(
       suggestions.length > 0
-        ? `Proposed ${suggestions.length} tracked ${suggestions.length === 1 ? 'edit' : 'edits'} on ${target.label}`
-        : threadId
-          ? `Added voice comment on ${target.label}`
-          : `No matching edit found on ${target.label}`
+        ? {
+            failed: false,
+            text: `Proposed ${suggestions.length} tracked ${suggestions.length === 1 ? 'edit' : 'edits'} on ${target.label}`,
+          }
+        : { failed: true, text: 'Nothing new to change. Saved as a comment.' }
     );
   };
 
-  const begin = (
-    target: VoiceTarget,
-    sim?: Readonly<{
-      autoFinish?: boolean;
-      crossDoc?: boolean;
-      durationMs: number;
-      transcript: string;
-    }>
-  ) => {
-    const live = !sim;
-    setStatusMessage(null);
-    setManualOpen(false);
-    refs.current.liveText = '';
-    refs.current.start = performance.now();
+  const submitSample = ({
+    badge,
+    take,
+  }: Readonly<{ badge: string; take: VoiceSampleTake }>) =>
+    submit({ ...take, badge });
 
-    if (live) {
-      const fallback = (msg: string) => {
-        setStatusMessage(msg);
-        setManualOpen(true);
-      };
-      try {
-        refs.current.speech = startSpeech(
-          (text) => {
-            refs.current.liveText = text;
-            setPhase((c) =>
-              c.kind === 'recording' ? { ...c, transcript: text } : c
-            );
-          },
-          () => fallback('Speech error. Type your command below.')
-        );
-        if (!refs.current.speech) {
-          fallback('Browser speech unavailable. Type or tap a take.');
-        }
-      } catch {
-        fallback('Mic unavailable. Type a command or tap a take.');
-      }
+  const playSample = (sample: VoiceSampleTake | null, badge: string) => {
+    if (!sample) {
+      release();
+      setPhase({ kind: 'idle' });
+      setStatus({
+        failed: true,
+        text: 'Nothing left to edit. Reset to replay.',
+      });
+      return;
     }
+    if (sample.target) props.onSelectDoc(sample.target.docId);
 
-    const words = sim ? buildWordTimings(sim.transcript, sim.durationMs) : [];
-    const stepMs = Math.max(
-      95,
-      Math.min(165, Math.round(1350 / Math.max(1, words.length)))
-    );
-    const finishMs = (words.length + 2) * stepMs;
-    setPhase({
-      crossDoc: sim?.crossDoc,
-      elapsedMs: 0,
-      kind: 'recording',
-      live,
-      target,
-      transcript: '',
-    });
-    refs.current.timer = window.setInterval(() => {
-      const elapsedMs = performance.now() - refs.current.start;
-      if (sim?.autoFinish && elapsedMs >= finishMs) {
-        void submit(
-          target,
-          sim.transcript,
-          sim.durationMs,
-          Boolean(sim.crossDoc)
-        );
+    const words = sample.transcript.split(' ');
+    const stepMs = Math.max(95, Math.min(165, 1350 / words.length));
+    every(begin({ badge, take: sample }), (elapsedMs) => {
+      if (elapsedMs >= (words.length + 2) * stepMs) {
+        void submitSample({ badge, take: sample });
         return;
       }
-      const spoken = sim
-        ? words
-            .slice(0, Math.min(words.length, Math.floor(elapsedMs / stepMs)))
-            .map((w) => w.text)
+      patchRecording({
+        elapsedMs,
+        transcript: words.slice(0, Math.floor(elapsedMs / stepMs)).join(' '),
+      });
+    });
+  };
+
+  /** End a live take. A take without words becomes a labeled sample. */
+  const land = (take: LiveTake, reason: string) => {
+    if (takeRef.current !== take) return;
+    if (!take.text) {
+      playSample(props.pickSample(), `Sample take (${reason})`);
+      return;
+    }
+    void submit({
+      badge: null,
+      durationMs: Math.max(1200, performance.now() - take.startedAt),
+      levels: take.levels,
+      target: null,
+      transcript: take.text,
+    });
+  };
+
+  const listen = async (take: LiveTake, Recognition: new () => SpeechRec) => {
+    const { signal } = take.controller;
+    try {
+      take.mic = await openMic(signal);
+      if (signal.aborted) return;
+      patchRecording({ listening: true });
+
+      const speech = new Recognition();
+      take.speech = speech;
+      Object.assign(speech, {
+        continuous: true,
+        interimResults: true,
+        lang: 'en-US',
+      });
+      speech.addEventListener(
+        'result',
+        ({ results }) => {
+          if (!results) return;
+          take.text = Array.from(results, (r) => r[0]?.transcript ?? '')
             .join(' ')
-        : undefined;
-      setPhase((c) =>
-        c.kind === 'recording'
-          ? {
-              ...c,
-              elapsedMs,
-              ...(spoken !== undefined ? { transcript: spoken } : {}),
-            }
-          : c
+            .replaceAll(/\s+/g, ' ')
+            .trim();
+          patchRecording({ transcript: take.text });
+        },
+        { signal }
       );
-    }, 85);
-  };
-
-  const onSpace = React.useEffectEvent((e: KeyboardEvent) => {
-    if (e.code !== 'Space' || !props.activeTarget) return;
-    if (e.type === 'keyup') {
-      if (!refs.current.holdingSpace) return;
-      e.preventDefault();
-      void submit(
-        props.activeTarget,
-        props.crossDocTake.transcript,
-        props.crossDocTake.durationMs,
-        true
+      speech.addEventListener(
+        'error',
+        ({ error = '' }) =>
+          land(take, SPEECH_ERROR_REASONS[error] ?? 'speech unavailable'),
+        { signal }
       );
-      return;
+      speech.addEventListener('end', () => land(take, 'no speech heard'), {
+        signal,
+      });
+      signal.addEventListener('abort', () => speech.abort(), { once: true });
+      speech.start();
+    } catch (error) {
+      land(
+        take,
+        error instanceof DOMException && error.name === 'NotAllowedError'
+          ? 'mic blocked'
+          : 'no mic'
+      );
     }
-    if (
-      e.target instanceof HTMLElement &&
-      (e.target.isContentEditable ||
-        e.target.closest(
-          'input, textarea, select, button, a, [role="button"], [role="tab"], [role="slider"], [contenteditable="true"]'
-        ))
-    ) {
-      return;
-    }
-    if (refs.current.holdingSpace) {
-      e.preventDefault();
-      return;
-    }
-    if (e.repeat || phase.kind !== 'idle' || props.branchOpen) return;
-    refs.current.holdingSpace = true;
-    e.preventDefault();
-    begin(props.activeTarget, { crossDoc: true, ...props.crossDocTake });
-  });
-
-  const cancelRecording = () => {
-    refs.current.holdingSpace = false;
-    stopTimers();
-    setPhase({ kind: 'idle' });
-    setStatusMessage(null);
   };
-
-  const onBlur = React.useEffectEvent(() => {
-    if (refs.current.holdingSpace) cancelRecording();
-  });
-
-  React.useEffect(() => {
-    window.addEventListener('keydown', onSpace);
-    window.addEventListener('keyup', onSpace);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onSpace);
-      window.removeEventListener('keyup', onSpace);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, []);
-
-  const elapsed = () =>
-    Math.max(1200, Math.round(performance.now() - refs.current.start));
 
   return {
-    activeNoteId,
-    cancelRecording,
+    cancel: () => {
+      release();
+      setPhase({ kind: 'idle' });
+    },
     manualOpen,
     phase,
-    runCrossDocTake: () => {
-      if (props.activeTarget && phase.kind === 'idle' && !props.branchOpen) {
-        begin(props.activeTarget, {
-          autoFinish: true,
-          crossDoc: true,
-          ...props.crossDocTake,
-        });
+    playSample: (sample: VoiceSampleTake) => playSample(sample, 'Sample'),
+    record: () => {
+      const Recognition = readSpeechRecognition();
+      if (!Recognition) {
+        playSample(props.pickSample(), 'Sample take (no speech support)');
+        return;
       }
+      const take = begin(null);
+      every(take, (elapsedMs) => {
+        if (!take.text && elapsedMs > SILENT_TAKE_MS) {
+          land(take, take.speech ? 'no speech heard' : 'no mic');
+          return;
+        }
+        const level = take.mic?.level() ?? 0;
+        take.levels.push(level);
+        setPhase((current) =>
+          current.kind === 'recording'
+            ? {
+                ...current,
+                elapsedMs,
+                levels: [...current.levels.slice(1), level],
+              }
+            : current
+        );
+      });
+      void listen(take, Recognition);
     },
-    runDemoTake: (take: VoiceDemoTake) => {
-      if (phase.kind !== 'idle' || props.branchOpen) return;
-      const target = props.targets.find(
-        (t) => targetKeyOf(t) === take.targetKey
-      );
-      if (!target) return;
-      props.onSelectTargetKey(take.targetKey);
-      begin(target, { autoFinish: true, ...take });
-    },
-    setActiveNoteId,
     setManualOpen,
-    setStatusMessage,
-    startLiveRecording: () => {
-      if (props.activeTarget && phase.kind === 'idle') {
-        begin(props.activeTarget);
-      }
-    },
-    statusMessage,
-    stopLiveRecording: () => {
+    status,
+    stop: () => {
       if (phase.kind !== 'recording') return;
-      const { target, transcript } = phase;
-      const { speech } = refs.current;
-      refs.current.speech = null;
-      stopTimers();
-      void (async () => {
-        await speech?.finish();
-        await submit(target, refs.current.liveText || transcript, elapsed());
-      })();
+      if (phase.sample) {
+        void submitSample(phase.sample);
+        return;
+      }
+      const take = takeRef.current;
+      if (!take) return;
+      if (!take.speech) {
+        land(take, 'no mic');
+        return;
+      }
+      // Recognition delivers its last words after stop, then ends the take.
+      take.speech.stop();
+      window.setTimeout(
+        () => land(take, 'no speech heard'),
+        FINAL_RESULT_GRACE_MS
+      );
     },
     submitManual: (text: string) => {
-      const target =
-        phase.kind === 'recording' ? phase.target : props.activeTarget;
-      if (props.branchOpen || !target || !text.trim()) return;
-      const ms =
-        phase.kind === 'recording'
-          ? elapsed()
-          : (buildWordTimings(text).at(-1)?.endMs ?? 2400);
-      void submit(target, text, ms);
+      const transcript = text.trim();
+      if (!transcript) return;
+      props.onStart();
+      void submit({
+        badge: 'Typed',
+        durationMs: buildWordTimings(transcript).at(-1)?.endMs ?? 2400,
+        target: null,
+        transcript,
+      });
     },
   };
 }

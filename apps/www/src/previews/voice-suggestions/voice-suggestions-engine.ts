@@ -28,7 +28,6 @@ import {
   parseSpokenFeedback,
   splitTranscriptClauses,
 } from '@/registry/lib/spoken-feedback';
-import { watchSuggestionThreads } from '@/registry/lib/suggestion-review';
 
 export { type VoiceTarget, buildWordTimings, parseSpokenFeedback };
 
@@ -36,7 +35,7 @@ export type VoiceSuggestionStatus =
   | 'accepted'
   | 'pending'
   | 'rejected'
-  | 'resolved';
+  | 'undone';
 
 export type VoiceLinkedSuggestion = Readonly<{
   changeIds: readonly string[];
@@ -48,7 +47,9 @@ export type VoiceLinkedSuggestion = Readonly<{
 }>;
 
 export type VoiceNoteRecord = Readonly<{
-  docId: string;
+  /** Names the source of any note the visitor did not speak, such as `Sample`. */
+  badge: string | null;
+  docId: DocId;
   durationMs: number;
   id: string;
   suggestions: readonly VoiceLinkedSuggestion[];
@@ -57,17 +58,24 @@ export type VoiceNoteRecord = Readonly<{
   words: readonly VoiceTranscriptWord[];
 }>;
 
-export type VoiceDemoTake = Readonly<{
+export type VoiceSampleTake = Readonly<{
   durationMs: number;
   id: string;
   label: string;
-  targetKey: string;
+  /** Where the take lands. A take without one stages a cross-doc branch. */
+  target: Readonly<{ docId: DocId; key: string }> | null;
   transcript: string;
 }>;
 
 type DocEditor = Pick<Editor, 'plugin' | 'read' | 'update'>;
 
+export const BOARD_NOTE = { gap: 12, height: 76, inset: 24, width: 140 };
+
+const BOARD_NOTE_COLUMNS = 3;
 const NUMBER_TOKEN = /[$€£]?\d+(?:[.,]\d+)?%?/g;
+
+const isBoardAction = (action: VoiceClauseAction) =>
+  action.kind === 'board-add-note' || action.kind === 'board-rename-frame';
 
 export const targetKeyOf = (t: VoiceTarget) =>
   t.kind === 'block' ? `block:${t.blockId}` : `frame:${t.boardId}:${t.frameId}`;
@@ -106,6 +114,17 @@ export const generateSpeechWaveform = (transcript: string, barCount = 32) => {
     return Number(Math.min(1, Math.max(0.14, v)).toFixed(2));
   });
 };
+
+/** Peak microphone level per bar, so a recorded note shows what was heard. */
+export const resampleLevels = (levels: readonly number[], barCount = 32) =>
+  Array.from({ length: barCount }, (_, i) => {
+    const start = Math.floor((i * levels.length) / barCount);
+    const end = Math.max(
+      start + 1,
+      Math.floor(((i + 1) * levels.length) / barCount)
+    );
+    return Math.max(0.08, ...levels.slice(start, end));
+  });
 
 const toPoint = (node: unknown, path: Path, offset: number): Point | null => {
   const pt = pointAtOffset(node, path, offset);
@@ -163,6 +182,18 @@ const findValueSpan = (
   return best;
 };
 
+const findActionSpan = (
+  text: string,
+  action: VoiceClauseAction
+): SpanMatch | null => {
+  if (action.kind === 'set-value') {
+    if (!text.toLowerCase().includes(action.subject.toLowerCase())) return null;
+    const span = findValueSpan(text, action.subject, action.value);
+    return span?.matchedText === action.value ? null : span;
+  }
+  return 'find' in action ? findSpokenSpanInText(text, action.find) : null;
+};
+
 const applyBlockAction = (
   editor: DocEditor,
   blockId: string,
@@ -195,18 +226,8 @@ const applyBlockAction = (
       return;
     }
 
-    const span =
-      action.kind === 'set-value'
-        ? findValueSpan(text, action.subject, action.value)
-        : 'find' in action
-          ? findSpokenSpanInText(text, action.find)
-          : null;
-    if (
-      !span ||
-      (action.kind === 'set-value' && span.matchedText === action.value)
-    ) {
-      return;
-    }
+    const span = findActionSpan(text, action);
+    if (!span) return;
 
     let { end, start } = span;
     if (action.kind === 'delete') {
@@ -270,6 +291,9 @@ const applyBoardFrameAction = (
       const n = board
         .shapes(key)
         .filter((s) => s.kind === 'shape' && s.frame === target.frameId).length;
+      // Notes past the last column pile onto it instead of leaving the frame.
+      const column = Math.min(n, BOARD_NOTE_COLUMNS - 1);
+      const stacked = (n - column) * 6;
       changeId = tx
         .plugin(AuthoredPlugin)
         .propose({ data: { reason: action.reason } });
@@ -278,10 +302,14 @@ const applyBoardFrameAction = (
           children: [{ children: [{ text: action.text }], type: 'paragraph' }],
           fill: action.fill,
           frame: target.frameId,
-          height: 76,
-          width: 162,
-          x: (place?.x ?? 24) + 16 + (n % 3) * 176,
-          y: (place?.y ?? 24) + 32 + Math.floor(n / 3) * 90,
+          height: BOARD_NOTE.height,
+          width: BOARD_NOTE.width,
+          x:
+            (place?.x ?? 0) +
+            BOARD_NOTE.inset +
+            column * (BOARD_NOTE.width + BOARD_NOTE.gap) +
+            stacked,
+          y: (place?.y ?? 0) + BOARD_NOTE.inset + stacked,
         },
         { board: key }
       );
@@ -338,13 +366,38 @@ export const readVoiceTargets = (editor: Editor): readonly VoiceTarget[] => {
   return targets;
 };
 
-export const applyVoiceFeedbackToEditor = async (
+/**
+ * Without a target picker, the words decide where a take lands: board commands
+ * go to a frame, and text commands go to the first block that has the phrase.
+ * Anything else stays with the first paragraph.
+ */
+export const resolveVoiceTarget = (
+  editor: Editor,
+  transcript: string
+): VoiceTarget | null => {
+  const targets = readVoiceTargets(editor);
+  const matches = (target: VoiceTarget) => {
+    const actions = parseSpokenFeedback(transcript, target);
+    if (target.kind === 'board-frame') return actions.some(isBoardAction);
+    const node = editor.read.nodes.byId(target.blockId)?.node;
+    const text = node ? NodeApi.string(node) : '';
+    return actions.some((action) => findActionSpan(text, action) !== null);
+  };
+  return (
+    targets.find(matches) ??
+    targets.find((target) => target.label !== 'Title') ??
+    targets[0] ??
+    null
+  );
+};
+
+export const proposeVoiceEdits = (
   editor: Editor,
   target: VoiceTarget,
   transcript: string,
   words: readonly VoiceTranscriptWord[],
-  meta: Readonly<{ noteId: string }>
-) => {
+  noteId: string
+): readonly VoiceLinkedSuggestion[] => {
   const suggestions: VoiceLinkedSuggestion[] = [];
 
   for (const [i, action] of parseSpokenFeedback(
@@ -356,10 +409,11 @@ export const applyVoiceFeedbackToEditor = async (
       target.kind === 'block'
         ? applyBlockAction(editor, target.blockId, action)
         : applyBoardFrameAction(editor, target, action);
-    if (changeId) {
+    // Repeating a cut that is already pending proposes nothing new.
+    if (changeId && hasPendingVoiceChanges(editor, [changeId])) {
       suggestions.push({
         changeIds: [changeId],
-        id: `${meta.noteId}-s-${i}`,
+        id: `${noteId}-s-${i}`,
         kind: action.kind,
         label: describeAction(action),
         phraseEndWord: action.phraseEndWord,
@@ -367,6 +421,23 @@ export const applyVoiceFeedbackToEditor = async (
       });
     }
   }
+  return suggestions;
+};
+
+export const applyVoiceFeedbackToEditor = async (
+  editor: Editor,
+  target: VoiceTarget,
+  transcript: string,
+  words: readonly VoiceTranscriptWord[],
+  meta: Readonly<{ noteId: string }>
+) => {
+  const suggestions = proposeVoiceEdits(
+    editor,
+    target,
+    transcript,
+    words,
+    meta.noteId
+  );
 
   let threadId: string | null = null;
   const comments = editor.plugin(CommentsPlugin);
@@ -422,28 +493,23 @@ const readAuthoredChanges = (
     : [];
 };
 
-export const decideVoiceSuggestion = (
-  editor: Editor,
-  changeIds: readonly string[],
-  action: 'accept' | 'reject'
-) => {
-  const changes = readAuthoredChanges(editor, changeIds);
-  if (changes.length === 0) return false;
-  const resolveThreads = watchSuggestionThreads(editor);
-  const res = editor.update.result((tx) =>
-    tx.plugin(AuthoredPlugin).decide([{ action, changes }])
-  );
-  const ok =
-    res.status !== 'refused' &&
-    (res.value?.status === 'applied' || res.value?.status === 'unchanged');
-  if (ok) resolveThreads();
-  return ok;
-};
-
 export const hasPendingVoiceChanges = (
   editor: Editor,
   changeIds: readonly string[]
 ) => readAuthoredChanges(editor, changeIds).length > 0;
+
+/** Pending, decided or undone, read from the editor so Undo needs no bookkeeping. */
+export const readVoiceSuggestionStatus = (
+  editor: Editor,
+  { changeIds }: VoiceLinkedSuggestion
+): VoiceSuggestionStatus => {
+  const outcome = editor.plugin(AuthoredPlugin).read.outcome(changeIds[0]);
+  return outcome === 'accepted' ||
+    outcome === 'pending' ||
+    outcome === 'rejected'
+    ? outcome
+    : 'undone';
+};
 
 export const planCrossDocVoiceEdits = (
   transcript: string,
@@ -481,38 +547,41 @@ export const planCrossDocVoiceEdits = (
     .map(([docId, actions]) => ({ actions, docId }));
 };
 
+type VoiceDocPlan = Readonly<{
+  actions: readonly VoiceClauseAction[];
+  docId: DocId;
+}>;
+
+const findActionBlockId = (doc: DocEditor, action: VoiceClauseAction) => {
+  for (const node of doc.read.value().children) {
+    if (
+      ElementApi.isElement(node) &&
+      typeof node.id === 'string' &&
+      findActionSpan(NodeApi.string(node), action)
+    ) {
+      return node.id;
+    }
+  }
+  return null;
+};
+
+export const canApplyVoicePlan = (doc: DocEditor, { actions }: VoiceDocPlan) =>
+  actions.some((action) => findActionBlockId(doc, action) !== null);
+
 export const stageVoiceBranch = (
   branch: WorkspaceBranch,
-  plans: ReadonlyArray<
-    Readonly<{
-      actions: readonly VoiceClauseAction[];
-      docId: DocId;
-    }>
-  >
+  plans: readonly VoiceDocPlan[]
 ) => {
   const staged = plans.map(({ actions, docId }) => {
     const doc = branch.doc(docId);
     const changeIds: string[] = [];
     const labels: string[] = [];
     for (const action of actions) {
-      for (const node of doc.read.value().children) {
-        if (!ElementApi.isElement(node) || typeof node.id !== 'string') {
-          continue;
-        }
-        const text = NodeApi.string(node);
-        const matched =
-          action.kind === 'set-value'
-            ? text.toLowerCase().includes(action.subject.toLowerCase()) &&
-              findValueSpan(text, action.subject, action.value) !== null
-            : 'find' in action &&
-              findSpokenSpanInText(text, action.find) !== null;
-        if (!matched) continue;
-        const changeId = applyBlockAction(doc, node.id, action);
-        if (changeId) {
-          changeIds.push(changeId);
-          labels.push(describeAction(action));
-        }
-        break;
+      const blockId = findActionBlockId(doc, action);
+      const changeId = blockId ? applyBlockAction(doc, blockId, action) : null;
+      if (changeId) {
+        changeIds.push(changeId);
+        labels.push(describeAction(action));
       }
     }
     return { changeIds, docId, labels };
