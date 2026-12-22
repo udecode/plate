@@ -1,5 +1,16 @@
 # platejs
 
+## 54.0.0-beta.135
+
+### Patch Changes
+
+- [`30ce3f1`](https://github.com/udecode/plate/commit/30ce3f163777dc66632d361c4db2d9a643aa1b2c) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Export remaining flat tree and selection helpers (`nodeFindTextRanges`, `nodeExtractProps`, `nodeMatches`, `isNodeList`, `nodeParent`, `nodeAncestor`, `nodeAncestors`, `nodeLevels`, `nodeCommon`, `nodeDescendant`, `nodeFragment`, `isRangeSelection`, `selectionText`, `selectionEquals`) from `platejs` and `platejs/core`.
+  - Implement the `at` path filter in `nodeFindTextRanges` (and `NodeApi.findTextRanges`), throwing `RangeError` when the target path does not exist.
+
+- [`d9000cb`](https://github.com/udecode/plate/commit/d9000cbe223e4bd03a66d59d31a68bf8a7e8a6e5) by [@zbeyens](https://github.com/zbeyens) – Preserve block identity on single-block rich-text `editor_edit` replacements, project multi-leaf block-stream AI presence offsets on the sync server, and restore both peers' remote cursors when an offline peer reconnects.
+
 ## 54.0.0-beta.134
 
 ### Patch Changes
