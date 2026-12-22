@@ -5,12 +5,11 @@ import Link from 'next/link';
 import type * as React from 'react';
 
 import { BUSINESS_MODULES } from '@/app/(app)/account/account-catalog';
-import type { PricingAttributionSource } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import { BusinessInvoicePoSection } from './business-invoice-po-section';
-import { type PricingLocale, TierCta } from './pricing-cta';
+import type { PricingLocale } from './pricing-cta';
 import { COPY } from './pricing-deliverables-copy';
 import { PackChips, QUIET_LINK, SectionHeader } from './pricing-delivery-steps';
 import {
@@ -43,13 +42,7 @@ function VisualTile({
   );
 }
 
-export function BusinessDeliverables({
-  from,
-  locale,
-}: {
-  locale: PricingLocale;
-  from?: PricingAttributionSource;
-}) {
+export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
   const t = COPY[locale].business;
 
   return (
@@ -59,7 +52,6 @@ export function BusinessDeliverables({
       id="business-deliverables"
     >
       <SectionHeader
-        cta={<TierCta from={from} locale={locale} tierId="business" />}
         eyebrow={t.eyebrow}
         id="business-deliverables-heading"
         label="Business"

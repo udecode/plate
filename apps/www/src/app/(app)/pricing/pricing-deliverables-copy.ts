@@ -1,11 +1,16 @@
 import {
   BUSINESS_CANARY_COUNT,
   BUSINESS_MODULE_COUNT,
+  PRICING_CHECKOUT_FLAGS,
   PRO_SKILL_COUNT,
   PRO_SLICE_COUNT,
 } from '@/lib/pricing';
 
 import { formatAnnualPrice } from './pricing-cta';
+
+const SELF_SERVE_CHECKOUT =
+  PRICING_CHECKOUT_FLAGS.proStripeHandoff ||
+  PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
 
 export const COPY = {
   cn: {
@@ -51,13 +56,19 @@ export const COPY = {
       title: '生产环境承受不起的三类文档泄露',
     },
     delivery: {
-      heading: '订阅后如何开通',
+      heading: '如何开通与交付',
       steps: [
-        {
-          body: '订阅并在 /cn/account 生成组织 API 密钥、邀请团队 GitHub 开发者。仅使用 Google 账号的管理者也可直接结账并邀请开发者。',
-          chip: 'PLATE_API_KEY=pk_plate_…',
-          title: '订阅、生成密钥并邀请团队',
-        },
+        SELF_SERVE_CHECKOUT
+          ? {
+              body: '在 /cn/account 完成结账、生成组织 API 密钥并邀请团队 GitHub 开发者。仅使用 Google 账号的管理者也可直接结账并邀请开发者。',
+              chip: 'PLATE_API_KEY=pk_plate_…',
+              title: '订阅、生成密钥并邀请团队',
+            }
+          : {
+              body: '发送预填的 Pro 或 Business 邮件并按我们的回复完成付款。开通后打开 /cn/account 生成组织 API 密钥并邀请团队 GitHub 开发者。',
+              chip: 'PLATE_API_KEY=pk_plate_…',
+              title: '邮件下单并在 /cn/account 开通',
+            },
         {
           body: '克隆 Space、Paper 或 Agent，或通过 shadcn CLI 将任意 @plate-pro/* 领域包安装到你的仓库。',
           chip: 'npx shadcn@latest add @plate-pro/doc-share',
@@ -236,13 +247,19 @@ export const COPY = {
       title: "Three document leaks you can't afford in production",
     },
     delivery: {
-      heading: 'After you subscribe',
+      heading: 'How provisioning works',
       steps: [
-        {
-          body: 'Subscribe, mint an org API key, and invite GitHub devs in /account. A Google-only manager can pay and invite GitHub teammates without a GitHub account.',
-          chip: 'PLATE_API_KEY=pk_plate_…',
-          title: 'Subscribe, mint key & invite devs',
-        },
+        SELF_SERVE_CHECKOUT
+          ? {
+              body: 'Complete checkout in /account, mint an org API key, and invite GitHub teammates. A Google-only manager can pay and invite devs without a GitHub account.',
+              chip: 'PLATE_API_KEY=pk_plate_…',
+              title: 'Subscribe, mint key & invite devs',
+            }
+          : {
+              body: 'Send the prefilled Pro or Business email and complete payment from our reply. Once provisioned, open /account to mint an org API key and invite GitHub teammates.',
+              chip: 'PLATE_API_KEY=pk_plate_…',
+              title: 'Email checkout & /account setup',
+            },
         {
           body: 'Clone Space, Paper, or Plate Agent, or install any @plate-pro/* pack straight into your repo with the shadcn CLI.',
           chip: 'npx shadcn@latest add @plate-pro/doc-share',

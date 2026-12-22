@@ -11,24 +11,15 @@ import Link from 'next/link';
 import { TemplateScreenshot } from '@/app/(app)/_components/template-screenshot';
 import { PRO_SKILLS } from '@/app/(app)/account/account-catalog';
 import { LabelPill } from '@/components/label-pill';
-import {
-  type PricingAttributionSource,
-  PRO_OUTCOME_BUCKETS,
-} from '@/lib/pricing';
+import { PRO_OUTCOME_BUCKETS } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
-import { type PricingLocale, TierCta } from './pricing-cta';
+import type { PricingLocale } from './pricing-cta';
 import { COPY } from './pricing-deliverables-copy';
 import { PackChips, QUIET_LINK, SectionHeader } from './pricing-delivery-steps';
 
-export function ProDeliverables({
-  from,
-  locale,
-}: {
-  locale: PricingLocale;
-  from?: PricingAttributionSource;
-}) {
+export function ProDeliverables({ locale }: { locale: PricingLocale }) {
   const t = COPY[locale].pro;
   const docsHref = hrefWithLocale('/docs/pro/templates', locale);
 
@@ -39,9 +30,6 @@ export function ProDeliverables({
       id="pro-deliverables"
     >
       <SectionHeader
-        cta={
-          <TierCta from={from} locale={locale} tierId="pro" variant="default" />
-        }
         eyebrow={t.eyebrow}
         id="pro-deliverables-heading"
         label="Pro"

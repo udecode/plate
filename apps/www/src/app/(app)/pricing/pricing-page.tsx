@@ -170,9 +170,9 @@ export function PricingPageClient({
           onTierChange={setTierId}
         />
 
-        <ProDeliverables from={from} locale={locale} />
+        <ProDeliverables locale={locale} />
 
-        <BusinessDeliverables from={from} locale={locale} />
+        <BusinessDeliverables locale={locale} />
 
         <PricingFaqSection locale={locale} />
 

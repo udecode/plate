@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import type * as React from 'react';
 
 import { LabelPill } from '@/components/label-pill';
 import { cn } from '@/lib/utils';
@@ -48,14 +47,12 @@ export function PackChips({
 }
 
 export function SectionHeader({
-  cta,
   eyebrow,
   id,
   label,
   subtitle,
   title,
 }: {
-  cta: React.ReactNode;
   eyebrow: string;
   id: string;
   label: 'Business' | 'Pro';
@@ -63,23 +60,20 @@ export function SectionHeader({
   title: string;
 }) {
   return (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-8">
-      <div className="max-w-3xl">
-        <p className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
-          <LabelPill label={label} />
-          {eyebrow}
-        </p>
-        <h2
-          className="mt-2 text-2xl font-semibold tracking-tight text-balance"
-          id={id}
-        >
-          {title}
-        </h2>
-        <p className="mt-1.5 text-sm text-pretty text-muted-foreground">
-          {subtitle}
-        </p>
-      </div>
-      {cta}
+    <div className="max-w-3xl">
+      <p className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
+        <LabelPill label={label} />
+        {eyebrow}
+      </p>
+      <h2
+        className="mt-2 text-2xl font-semibold tracking-tight text-balance"
+        id={id}
+      >
+        {title}
+      </h2>
+      <p className="mt-1.5 text-sm text-pretty text-muted-foreground">
+        {subtitle}
+      </p>
     </div>
   );
 }
