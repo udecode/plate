@@ -5,10 +5,7 @@ import {
   type Placement,
   type VirtualElement,
   autoUpdate,
-  flip,
   offset,
-  shift,
-  size,
   useDismiss,
   useFloating,
   useInteractions,
@@ -37,9 +34,9 @@ import {
   watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
 import {
+  createCanvasPopoverMiddleware,
   readEditorMobileInsetBottom,
   VISUAL_VIEWPORT_PADDING_PX,
-  visualViewportClampMiddleware,
 } from '@/registry/hooks/use-floating-rect';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 import { observeResize } from '@/registry/lib/resize-observer';
@@ -1017,6 +1014,14 @@ const InlineComboboxContent = ({
     [anchorCache, editableRef]
   );
 
+  const [anchorEl, setAnchorEl] = React.useState<HTMLDivElement | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const next = editableRef.current;
+
+    if (next !== anchorEl) setAnchorEl(next);
+  });
+
   const {
     context,
     floatingStyles,
@@ -1027,11 +1032,10 @@ const InlineComboboxContent = ({
   } = useFloating<VirtualElement>({
     middleware: [
       offset(sideOffset),
-      flip(),
-      shift({ padding: 8 }),
-      visualViewportClampMiddleware({ padding: 8 }),
-      size({
-        apply({ availableHeight, elements }) {
+      ...createCanvasPopoverMiddleware({
+        anchor: anchorEl,
+        padding: 8,
+        sizeApply({ availableHeight, elements }) {
           const doc = elements.floating.ownerDocument;
           const mobileInsetBottom = readEditorMobileInsetBottom(doc);
           const rawViewportHeight =
@@ -1058,7 +1062,6 @@ const InlineComboboxContent = ({
             `${Math.max(0, resolvedHeight)}px`
           );
         },
-        padding: 8,
       }),
     ],
     open,

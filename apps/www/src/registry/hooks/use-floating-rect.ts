@@ -292,6 +292,62 @@ function readCanvasBoundary(canvas: HTMLElement) {
   };
 }
 
+/**
+ * Dynamic canvas-bounded flip, shift, mobile viewport clamp, and size
+ * middleware for range/trigger popovers that stay below topbars and fixed
+ * toolbars.
+ */
+export function createCanvasPopoverMiddleware({
+  anchor,
+  padding = 8,
+  sizeApply,
+}: {
+  anchor: Element | null;
+  padding?: number;
+  sizeApply: (args: {
+    availableHeight: number;
+    elements: { floating: HTMLElement };
+  }) => void;
+}): Middleware[] {
+  const canvas = findEditorCanvas(anchor);
+  const canvasToken = getCanvasToken(canvas);
+  const readBoundary = () => {
+    if (!canvas) return undefined;
+
+    const boundary = readCanvasBoundary(canvas);
+
+    return boundary && boundary.width > 0 && boundary.height > 0
+      ? boundary
+      : undefined;
+  };
+
+  return [
+    flip(
+      () => ({
+        boundary: readBoundary(),
+        padding,
+      }),
+      [canvasToken, padding]
+    ),
+    shift(
+      () => ({
+        boundary: readBoundary(),
+        padding,
+      }),
+      [canvasToken, padding]
+    ),
+    visualViewportClampMiddleware({ padding }),
+    size(
+      () => ({
+        apply: sizeApply,
+        boundary: readBoundary(),
+        padding,
+      }),
+      [canvasToken, padding]
+    ),
+  ];
+}
+
 /** Position copied UI beside one range. */
 export function useFloatingRect(
   geometry: RangeGeometry | null,

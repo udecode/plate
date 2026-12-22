@@ -2726,7 +2726,7 @@ function SlashComboboxContentView({
 
   return (
     <InlineComboboxContent
-      className="max-h-[min(36rem,var(--popover-available-height,36rem))] w-[324px] max-w-[calc(100vw-16px)] rounded-xl border border-border/80 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] ring-0 dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]"
+      className="max-h-[min(26rem,var(--popover-available-height,26rem))] w-[324px] max-w-[calc(100vw-16px)] rounded-xl border border-border/80 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] ring-0 dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]"
       sideOffset={6}
       footer={
         <div
