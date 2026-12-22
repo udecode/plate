@@ -96,9 +96,9 @@ export const steps = [
     name: 'ui-slop',
     land: true,
     run: 'node tooling/scripts/check-ui-slop.mjs',
-    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts, gate leading-separator truncate spans with a container query or shrink-0, and move {props.children} outside flex/grid gap-* or space-* pill/card containers in inline/void EditorElements",
+    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts, gate leading-separator truncate spans with a container query or shrink-0, move {props.children} outside flex/grid gap-* or space-* pill/card containers in inline/void EditorElements, and replace transition-all/ease-in/scale-0/isAnimating/onAnimationEnd in editor registry components with explicit GPU transitions",
     invariant:
-      'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace, unguarded leading-separator truncate spans that collapse to orphan `·…` stubs, and void EditorElement children placed directly inside flex/grid gap-* or space-* containers.',
+      'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace, unguarded leading-separator truncate spans that collapse to orphan `·…` stubs, void EditorElement children placed directly inside flex/grid gap-* or space-* containers, and banned motion slop (transition-all, ease-in, scale-0, isAnimating, onAnimationEnd) in editor registry components.',
     affected: (files) =>
       touches(
         'tooling/scripts/check-ui-slop.mjs',
@@ -283,6 +283,7 @@ export const steps = [
         '.agents/pstack/',
         '.agents/skills/',
         '.changeset/pre.json',
+        '.claude/launch.json',
         '.claude/pstack-models.md',
         '.claude/settings.json',
         '.codex/hooks.json',

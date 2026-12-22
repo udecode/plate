@@ -130,6 +130,49 @@ const PASSIVE_BLOCK_HOOK_RE =
 const PASSIVE_BLOCK_HOOK_FIX_HINT =
   'Idle passive block/mark templates must stay zero-hook so EditableBlockFlow keeps them in native DOM; move selection, hover, or readOnly chrome into a single active/hovered overlay or CSS selector.';
 
+const EDITOR_REGISTRY_FILE_RE = /(?:^|\/)src\/registry\/components\/editor\//u;
+
+const EDITOR_MOTION_CLASS_RULES = [
+  {
+    base: 'transition-all',
+    fix: 'Animate only explicit GPU properties (`transition-transform`, `transition-opacity`, `transition-colors`, or `transition-[...]`) instead of `transition-all`.',
+  },
+  {
+    base: 'scale-0',
+    fix: 'Start popovers and overlays from `scale-95` + opacity instead of `scale-0`.',
+  },
+  {
+    base: 'ease-in',
+    fix: 'Use an ease-out curve (`ease-out` or `cubic-bezier(0.23, 1, 0.32, 1)`) instead of `ease-in`.',
+  },
+];
+
+const EDITOR_MOTION_CSS_RULES = [
+  {
+    label: 'transition: all',
+    re: /\btransition\s*:\s*['"`]?\s*all\b/giu,
+    fix: 'Animate only explicit GPU properties (`transform`, `opacity`, `clip-path`) instead of `transition: all`.',
+  },
+  {
+    label: 'scale(0)',
+    re: /\bscale\(\s*0\s*\)/giu,
+    fix: 'Start popovers and overlays from `scale(0.95)` + opacity instead of `scale(0)`.',
+  },
+];
+
+const EDITOR_MOTION_CODE_RULES = [
+  {
+    label: 'isAnimating',
+    re: /\bisAnimating\b/gu,
+    fix: 'Keep editor animations interruptible with CSS transitions or data-state attributes instead of `isAnimating` locks.',
+  },
+  {
+    label: 'onAnimationEnd',
+    re: /\bonAnimationEnd\b/gu,
+    fix: 'Keep editor animations interruptible without `onAnimationEnd` handlers.',
+  },
+];
+
 const CONTAINER_DISPLAY_RE =
   /(?:^|[\s'"`])@(?:\[[^\]]+\]|3xs|2xs|xs|sm|md|lg|xl|2xl)(?:\/[A-Za-z0-9_-]+)?:(?:block|inline|inline-block|flex|inline-flex)(?=[\s'"`]|$)/;
 const LEADING_SEPARATOR_TEXT_RE = /^\s*(?:·|•|—)\s+\S/;
@@ -746,6 +789,7 @@ export function checkSourceContent(relativePath, content, filePath) {
   }
 
   if (!SKIP_STYLE_SHEET_RE.test(relativePath)) {
+    const isEditorRegistry = EDITOR_REGISTRY_FILE_RE.test(relativePath);
     for (const { index, value } of extractClassLiterals(content)) {
       const issue = findCurvedSingleSideBorderInClasses(value);
       if (issue) {
@@ -756,6 +800,37 @@ export function checkSourceContent(relativePath, content, filePath) {
           findings.push(
             `${relativePath}:${line}: ${issue}. ${BORDER_FIX_HINT}`
           );
+        }
+      }
+      if (isEditorRegistry) {
+        for (const token of value.trim().split(/\s+/)) {
+          if (!token) continue;
+          const { base } = splitVariant(token);
+          const rule = EDITOR_MOTION_CLASS_RULES.find((r) => r.base === base);
+          if (!rule) continue;
+          const line = lineNumberAt(content, index);
+          const key = `motion-class:${line}:${rule.base}`;
+          if (!seenLines.has(key)) {
+            seenLines.add(key);
+            findings.push(
+              `${relativePath}:${line}: editor registry component uses \`${token}\`. ${rule.fix}`
+            );
+          }
+        }
+      }
+    }
+    if (isEditorRegistry) {
+      const stripped = stripJsCommentsPreserveLines(content);
+      for (const rule of EDITOR_MOTION_CSS_RULES) {
+        for (const m of stripped.matchAll(rule.re)) {
+          const line = lineNumberAt(content, m.index ?? 0);
+          const key = `motion-css:${line}:${rule.label}`;
+          if (!seenLines.has(key)) {
+            seenLines.add(key);
+            findings.push(
+              `${relativePath}:${line}: editor registry component uses \`${rule.label}\`. ${rule.fix}`
+            );
+          }
         }
       }
     }
@@ -845,6 +920,21 @@ export function checkSourceContent(relativePath, content, filePath) {
           findings.push(
             `${relativePath}:${line}: passive native block component calls \`${hookName}()\`, which ejects idle blocks from native block flow. ${PASSIVE_BLOCK_HOOK_FIX_HINT}`
           );
+        }
+      }
+    }
+
+    if (EDITOR_REGISTRY_FILE_RE.test(relativePath)) {
+      for (const rule of EDITOR_MOTION_CODE_RULES) {
+        for (const m of code.matchAll(rule.re)) {
+          const line = lineNumberAt(content, m.index ?? 0);
+          const key = `motion-code:${line}:${rule.label}`;
+          if (!seenLines.has(key)) {
+            seenLines.add(key);
+            findings.push(
+              `${relativePath}:${line}: editor registry component uses \`${rule.label}\`. ${rule.fix}`
+            );
+          }
         }
       }
     }
