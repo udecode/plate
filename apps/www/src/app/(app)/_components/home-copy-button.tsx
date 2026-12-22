@@ -42,17 +42,19 @@ export function HomeCopyButton({
   showLabelOnMobile?: boolean;
 }) {
   const copy = COPY[locale];
-  const [status, setStatus] = React.useState<'blocked' | 'copied' | 'idle'>(
-    'idle'
-  );
+  const [feedback, setFeedback] = React.useState<{
+    command: string;
+    kind: 'blocked' | 'copied';
+  } | null>(null);
+  const status = feedback?.command === command ? feedback.kind : 'idle';
 
   React.useEffect(() => {
-    if (status === 'idle') return undefined;
+    if (!feedback) return undefined;
 
-    const timeout = window.setTimeout(() => setStatus('idle'), 2000);
+    const timeout = window.setTimeout(() => setFeedback(null), 2000);
 
     return () => window.clearTimeout(timeout);
-  }, [status]);
+  }, [feedback]);
 
   return (
     <button
@@ -67,9 +69,11 @@ export function HomeCopyButton({
       title={command}
       type="button"
       onClick={async () => {
-        setStatus(
-          (await copyToClipboardWithMeta(command)) ? 'copied' : 'blocked'
-        );
+        const kind = (await copyToClipboardWithMeta(command))
+          ? 'copied'
+          : 'blocked';
+
+        setFeedback({ command, kind });
       }}
     >
       <span
