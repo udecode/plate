@@ -14,7 +14,7 @@ import {
   writeClipboardHtml,
   writeClipboardText,
 } from './clipboard';
-import { BROWSER_HANDLE_KEY, FAST_POLL_INTERVALS } from './constants';
+import { BROWSER_HANDLE_KEY, getFastPollIntervals } from './constants';
 import {
   commitSyntheticCompositionText,
   composeText,
@@ -235,7 +235,7 @@ const pasteThroughTransport = async ({
             return status.applied && status.reached;
           },
           {
-            intervals: FAST_POLL_INTERVALS,
+            intervals: getFastPollIntervals(),
             message: `The ${transport} paste did not apply`,
             timeout: timeoutMs,
           }
@@ -316,15 +316,9 @@ export const createEditorHarnessClipboard = ({
   readHtml: async () =>
     withExclusiveClipboardAccess(async () => readClipboardHtml(surface)),
   copyEventPayload: async () => copyPayloadThroughEvent(root),
-  copyNativeEventPayload: async () =>
-    withExclusiveClipboardAccess(async () =>
-      copyPayloadThroughNativeEvent(root)
-    ),
+  copyNativeEventPayload: async () => copyPayloadThroughNativeEvent(root),
   cutEventPayload: async () => cutPayloadThroughEvent(root),
-  cutNativeEventPayload: async () =>
-    withExclusiveClipboardAccess(async () =>
-      cutPayloadThroughNativeEvent(root)
-    ),
+  cutNativeEventPayload: async () => cutPayloadThroughNativeEvent(root),
   copyPayload: async () =>
     withExclusiveClipboardAccess(async () => {
       await root.press('ControlOrMeta+C');

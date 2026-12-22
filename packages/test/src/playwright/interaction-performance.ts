@@ -603,6 +603,8 @@ export const measureTrustedTyping = async ({
     { handleKey: BROWSER_HANDLE_KEY, traceKey }
   );
 
+  let finished = false;
+
   try {
     for (const [index, key] of Array.from(text).entries()) {
       await page.keyboard.type(key, { delay });
@@ -633,33 +635,38 @@ export const measureTrustedTyping = async ({
         { expectedKey: key, expectedRowCount: index + 1, traceKey }
       );
     }
-    await root.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              requestAnimationFrame(() => resolve());
-            });
-          });
-        })
-    );
 
-    return await root.evaluate((_element, innerTraceKey3) => {
-      const trace = (globalThis as Record<string, unknown>)[innerTraceKey3] as {
+    const result = await root.evaluate(async (_element, innerTraceKey3) => {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => resolve());
+          });
+        });
+      });
+      const target = globalThis as Record<string, unknown>;
+      const trace = target[innerTraceKey3] as {
         finish(): TrustedTypingResult;
       };
-
-      return trace.finish();
+      const value = trace.finish();
+      delete target[innerTraceKey3];
+      return value;
     }, traceKey);
+    finished = true;
+    return result;
   } finally {
-    await root
-      .evaluate((_element, innerTraceKey4) => {
-        const target = globalThis as Record<string, unknown>;
-        const trace = target[innerTraceKey4] as { cleanup(): void } | undefined;
+    if (!finished) {
+      await root
+        .evaluate((_element, innerTraceKey4) => {
+          const target = globalThis as Record<string, unknown>;
+          const trace = target[innerTraceKey4] as
+            | { cleanup(): void }
+            | undefined;
 
-        trace?.cleanup();
-        delete target[innerTraceKey4];
-      }, traceKey)
-      .catch(() => {});
+          trace?.cleanup();
+          delete target[innerTraceKey4];
+        }, traceKey)
+        .catch(() => {});
+    }
   }
 };

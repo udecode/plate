@@ -2,7 +2,7 @@ import { expect, type Locator } from '@playwright/test';
 
 import {
   BROWSER_HANDLE_KEY,
-  FAST_POLL_INTERVALS,
+  getFastPollIntervals,
   READY_TIMEOUT_MS,
 } from './constants';
 import { waitForSelectionIfPresent } from './selection-handle';
@@ -110,7 +110,7 @@ export const waitForReady = async (
               return lastState;
             },
             {
-              intervals: FAST_POLL_INTERVALS,
+              intervals: getFastPollIntervals(),
               message:
                 'editor did not finish installing browserHandle or committing eager widget portals',
               timeout: timeoutMs,

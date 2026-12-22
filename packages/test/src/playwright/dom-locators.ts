@@ -12,7 +12,7 @@ export const getBrowserEditable = (
   const scopeSelector = options.scope ?? (options.frame ? 'body' : undefined);
   const scope = scopeSelector ? surface.locator(scopeSelector) : surface;
 
-  return scope.getByRole('textbox').first();
+  return scope.locator('[role="textbox"], textarea').first();
 };
 
 const DIRECT_SLOT_SELECTOR = [

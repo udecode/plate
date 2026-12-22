@@ -210,9 +210,11 @@ export const cutPayloadThroughEvent = async (
 
 const captureNativeClipboardPayload = async (
   root: Locator,
-  eventName: 'copy' | 'cut'
+  eventName: 'copy' | 'cut',
+  runPress: (press: () => Promise<void>) => Promise<void> = (press) => press()
 ): Promise<ClipboardPayloadSnapshot> => {
   const snapshotKey = `__EDITOR_NATIVE_CLIPBOARD_PAYLOAD_${eventName}_${Date.now()}_${Math.random()}`;
+  let cleaned = false;
 
   await root.evaluate(
     (
@@ -262,66 +264,78 @@ const captureNativeClipboardPayload = async (
   );
 
   try {
-    await root.press(
-      eventName === 'copy' ? 'ControlOrMeta+C' : 'ControlOrMeta+X'
+    await runPress(() =>
+      root.press(eventName === 'copy' ? 'ControlOrMeta+C' : 'ControlOrMeta+X')
     );
 
+    const retryDelays = [2, 5, 10, 20];
     for (let attempt = 0; attempt < 50; attempt++) {
       const payload = await root.evaluate((element: HTMLElement, key) => {
         const ownerWindow = element.ownerDocument.defaultView;
 
         if (!ownerWindow) return null;
 
-        const capture = (
-          ownerWindow as unknown as Record<
-            string,
-            { payload?: ClipboardPayloadSnapshot | null } | undefined
-          >
-        )[key];
+        const snapshots = ownerWindow as unknown as Record<
+          string,
+          { payload?: ClipboardPayloadSnapshot | null } | undefined
+        >;
+        const capture = snapshots[key];
 
-        return capture?.payload ?? null;
+        if (capture?.payload) {
+          delete snapshots[key];
+          return capture.payload;
+        }
+
+        return null;
       }, snapshotKey);
 
       if (payload) {
+        cleaned = true;
         return payload;
       }
 
-      await sleep(20);
+      await sleep(retryDelays[Math.min(attempt, retryDelays.length - 1)]);
     }
 
     throw new Error(`No native ${eventName} event reached the editor window`);
   } finally {
-    await root.evaluate(
-      (
-        element: HTMLElement,
-        { eventName: innerEventName2, snapshotKey: innerSnapshotKey2 }
-      ) => {
-        const ownerWindow = element.ownerDocument.defaultView;
+    if (!cleaned) {
+      await root.evaluate(
+        (
+          element: HTMLElement,
+          { eventName: innerEventName2, snapshotKey: innerSnapshotKey2 }
+        ) => {
+          const ownerWindow = element.ownerDocument.defaultView;
 
-        if (!ownerWindow) return;
+          if (!ownerWindow) return;
 
-        const snapshots = ownerWindow as unknown as Record<string, unknown>;
-        const capture = snapshots[innerSnapshotKey2] as
-          | { listener?: EventListener }
-          | undefined;
+          const snapshots = ownerWindow as unknown as Record<string, unknown>;
+          const capture = snapshots[innerSnapshotKey2] as
+            | { listener?: EventListener }
+            | undefined;
 
-        if (capture?.listener) {
-          ownerWindow.removeEventListener(innerEventName2, capture.listener);
-        }
-        delete snapshots[innerSnapshotKey2];
-      },
-      { eventName, snapshotKey }
-    );
+          if (capture?.listener) {
+            ownerWindow.removeEventListener(innerEventName2, capture.listener);
+          }
+          delete snapshots[innerSnapshotKey2];
+        },
+        { eventName, snapshotKey }
+      );
+    }
   }
 };
 
 /** Capture the payload written by the editor during a real copy shortcut. */
-export const copyPayloadThroughNativeEvent = async (root: Locator) =>
-  captureNativeClipboardPayload(root, 'copy');
+export const copyPayloadThroughNativeEvent = async (
+  root: Locator,
+  runPress?: (press: () => Promise<void>) => Promise<void>
+) => captureNativeClipboardPayload(root, 'copy', runPress);
 
 /** Capture the payload written by the editor during a real cut shortcut. */
-export const cutPayloadThroughNativeEvent = async (root: Locator) =>
-  captureNativeClipboardPayload(root, 'cut');
+export const cutPayloadThroughNativeEvent = async (
+  root: Locator,
+  runPress?: (press: () => Promise<void>) => Promise<void>
+) => captureNativeClipboardPayload(root, 'cut', runPress);
 
 export const pastePayloadThroughEvent = async (
   root: Locator,

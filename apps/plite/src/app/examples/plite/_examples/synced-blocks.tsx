@@ -10,7 +10,7 @@ import {
   useCreateEditor,
   useRootEditor,
 } from 'platejs/react';
-import type { PointerEvent } from 'react';
+import { createContext, type PointerEvent, useContext, useState } from 'react';
 
 import { Button, Icon, Toolbar } from './components';
 import type {
@@ -20,24 +20,28 @@ import type {
 } from './custom-types.d';
 import { richTextBlock } from './rich-text-dom';
 
-let syncedBlockCopyId = 0;
+const CopyIdContext = createContext<() => string>(() => 'synced-copy:0');
 
 const paragraph = (text: string): ParagraphElementType => ({
   type: 'paragraph',
   children: [{ text }],
 });
 
-const nextSyncedBlockCopyId = () => {
-  syncedBlockCopyId += 1;
+const createCopyIdGenerator = () => {
+  let count = 0;
 
-  return `synced-copy:${syncedBlockCopyId}`;
+  return () => {
+    count += 1;
+
+    return `synced-copy:${count}`;
+  };
 };
 
 const nextSyncedBlockRoot = () => `synced-block:${crypto.randomUUID()}:body`;
 
 const createSyncedBlock = (
   bodyRoot: string,
-  copyId = nextSyncedBlockCopyId()
+  copyId: string
 ): SyncedBlockElement => ({
   type: 'synced-block',
   childRoots: { body: bodyRoot },
@@ -58,8 +62,9 @@ const getNextSiblingPath = (path: readonly number[]) => [
 const SyncedBlocksExample = () => {
   const sharedBodyRoot = 'synced-block:shared:body';
   const separateBodyRoot = 'synced-block:separate:body';
+  const [nextCopyId] = useState(createCopyIdGenerator);
   const editor = useCreateEditor({
-    plugins: [HtmlPlugin, history(), syncedBlocks()],
+    plugins: [HtmlPlugin, history(), syncedBlocks(nextCopyId)],
     initialValue: {
       children: [
         paragraph('p1'),
@@ -81,29 +86,31 @@ const SyncedBlocksExample = () => {
   });
 
   return (
-    <EditorRoot editor={editor}>
-      <Toolbar>
-        <InsertSyncedBlockButton />
-      </Toolbar>
+    <CopyIdContext.Provider value={nextCopyId}>
+      <EditorRoot editor={editor}>
+        <Toolbar>
+          <InsertSyncedBlockButton />
+        </Toolbar>
 
-      <EditorContent
-        aria-label="Synced blocks editor"
-        placeholder="Write around synced blocks..."
-        domSpec={{
-          element: (element) =>
-            element.type === 'synced-block' ? null : richTextBlock(element),
-        }}
-        stages={[
-          registryWidgetAdapter({
-            components: { 'synced-block': SyncedBlock },
-          }),
-        ]}
-      />
-    </EditorRoot>
+        <EditorContent
+          aria-label="Synced blocks editor"
+          placeholder="Write around synced blocks..."
+          domSpec={{
+            element: (element) =>
+              element.type === 'synced-block' ? null : richTextBlock(element),
+          }}
+          stages={[
+            registryWidgetAdapter({
+              components: { 'synced-block': SyncedBlock },
+            }),
+          ]}
+        />
+      </EditorRoot>
+    </CopyIdContext.Provider>
   );
 };
 
-const syncedBlocks = () =>
+const syncedBlocks = (nextCopyId: () => string) =>
   definePlugin('syncedBlocks', {
     schema: {
       elements: {
@@ -123,7 +130,7 @@ const syncedBlocks = () =>
       properties: [
         schema.elementProperty(
           'copyId',
-          property.string({ generate: nextSyncedBlockCopyId }),
+          property.string({ generate: nextCopyId }),
           {
             copy: 'drop',
             role: 'metadata',
@@ -142,6 +149,7 @@ const SyncedBlock = ({
 }: RenderElementProps<SyncedBlockElement>) => {
   const editor = useEditor();
   const path = usePath();
+  const nextCopyId = useContext(CopyIdContext);
   const bodyRoot = element.childRoots.body;
   const isOriginal = element.copyId === 'original';
 
@@ -150,7 +158,7 @@ const SyncedBlock = ({
       return;
     }
 
-    editor.update.nodes.insert(createSyncedBlock(bodyRoot), {
+    editor.update.nodes.insert(createSyncedBlock(bodyRoot, nextCopyId()), {
       at: getNextSiblingPath(path),
     });
   };
@@ -162,7 +170,7 @@ const SyncedBlock = ({
 
     editor.update((tx) => {
       tx.roots.fork(nextSyncedBlockRoot(), { at: path, slot: 'body' });
-      tx.nodes.set({ copyId: nextSyncedBlockCopyId() }, { at: path });
+      tx.nodes.set({ copyId: nextCopyId() }, { at: path });
     });
   };
 
@@ -212,6 +220,7 @@ const SyncedBlock = ({
 
 const InsertSyncedBlockButton = () => {
   const editor = useRootEditor();
+  const nextCopyId = useContext(CopyIdContext);
 
   return (
     <Button
@@ -222,7 +231,7 @@ const InsertSyncedBlockButton = () => {
 
         editor.update((tx) => {
           tx.roots.create(bodyRoot, createSyncedBlockBody());
-          tx.nodes.insert(createSyncedBlock(bodyRoot));
+          tx.nodes.insert(createSyncedBlock(bodyRoot, nextCopyId()));
         });
       }}
       onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {

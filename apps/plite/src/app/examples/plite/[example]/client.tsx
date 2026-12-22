@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { PliteExampleId } from '../plite-example-loaders';
 import { pliteExampleComponents } from '../plite-example-loaders';
@@ -14,6 +16,25 @@ const exampleLabels = new Map(
   EXAMPLE_NAMES_AND_PATHS.map(([name, slug]) => [slug, name])
 );
 
+const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
+  'authored-changes',
+  'comment-mode',
+  'multi-root-document',
+  'persistent-annotation-anchors',
+  'sync-collaboration',
+  'synced-blocks',
+]);
+
+declare global {
+  interface Window {
+    __EDITOR_EXAMPLE_RESET__?: {
+      exampleId: string;
+      mount: (query?: string) => Promise<void> | void;
+      unmount: () => Promise<void> | void;
+    };
+  }
+}
+
 export function PliteExampleClient({
   exampleId,
 }: {
@@ -21,6 +42,40 @@ export function PliteExampleClient({
 }) {
   const Example = pliteExampleComponents[exampleId];
   const title = exampleLabels.get(exampleId) ?? exampleId;
+  const [instance, setInstance] = useState({ epoch: 0, mounted: true });
+
+  useEffect(() => {
+    if (!IN_PAGE_RESET_EXAMPLES.has(exampleId)) {
+      return undefined;
+    }
+
+    const controller = {
+      exampleId,
+      mount: () => {
+        flushSync(() => {
+          setInstance((current) => ({
+            epoch: current.epoch + 1,
+            mounted: true,
+          }));
+        });
+      },
+      unmount: () => {
+        flushSync(() => {
+          setInstance((current) => ({
+            epoch: current.epoch,
+            mounted: false,
+          }));
+        });
+      },
+    };
+    window.__EDITOR_EXAMPLE_RESET__ = controller;
+
+    return () => {
+      if (window.__EDITOR_EXAMPLE_RESET__ === controller) {
+        delete window.__EDITOR_EXAMPLE_RESET__;
+      }
+    };
+  }, [exampleId]);
 
   return (
     <main
@@ -31,7 +86,7 @@ export function PliteExampleClient({
       <h1 className="example-page-title text-3xl font-semibold tracking-tight">
         {title}
       </h1>
-      <Example />
+      {instance.mounted ? <Example key={instance.epoch} /> : null}
       <PliteExampleNavigation activeExample={exampleId} />
     </main>
   );

@@ -3,7 +3,7 @@ import { expect, type Locator } from '@playwright/test';
 import { evaluateBrowserOp } from './browser-ops';
 import {
   BROWSER_HANDLE_KEY,
-  FAST_POLL_INTERVALS,
+  getFastPollIntervals,
   READY_TIMEOUT_MS,
 } from './constants';
 import {
@@ -339,7 +339,7 @@ export const waitForPendingNativeTextInputRepair = async (
             },
             { key: BROWSER_HANDLE_KEY }
           ),
-        { intervals: FAST_POLL_INTERVALS, timeout: timeoutMs }
+        { intervals: getFastPollIntervals(), timeout: timeoutMs }
       )
       .toBe(null);
   } catch {

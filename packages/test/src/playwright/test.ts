@@ -16,6 +16,7 @@ import {
   type TestType,
 } from '@playwright/test';
 
+import { getFastPollIntervals } from './constants';
 import { type FrameRead, readFrame, readOptions } from './read-frame';
 import {
   acquireWarmPageEntry,
@@ -477,10 +478,13 @@ export const test: TestType<
       return;
     }
 
+    const { viewport: requestedViewport, ...warmKeyOptions } =
+      _combinedContextOptions;
     const key = serializeWarmPoolKey({
       actionTimeout,
+      hasViewport: requestedViewport !== null,
       navigationTimeout,
-      options: _combinedContextOptions,
+      options: warmKeyOptions,
     });
 
     if (key === null) {
@@ -582,5 +586,22 @@ export const test: TestType<
   ],
 });
 
+const fastExpectPoll: typeof baseExpect.poll = (fn, options) => {
+  if (options && typeof options === 'object') {
+    return baseExpect.poll(fn, {
+      ...options,
+      intervals: options.intervals
+        ? [...options.intervals]
+        : getFastPollIntervals(),
+    });
+  }
+  return baseExpect.poll(fn, { intervals: getFastPollIntervals() });
+};
+
 /** Playwright's `expect`, exported beside `test` so a spec imports both from here. */
-export { baseExpect as expect };
+export const expect: typeof baseExpect = new Proxy(baseExpect, {
+  get(target, prop, receiver) {
+    if (prop === 'poll') return fastExpectPoll;
+    return Reflect.get(target, prop, receiver);
+  },
+});

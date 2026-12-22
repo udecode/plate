@@ -225,6 +225,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'apps/plite/src/app/dev/sync-m3/',
       'apps/plite/src/app/dev/view-focus-chain/',
       'apps/plite/src/app/suggestion-first-paint/',
+      'apps/plite/tests/plite-browser/sync-m3-host-daemon.ts',
       'apps/plite/tests/plite-browser/sync-m3-hosts.ts',
       'apps/plite/tests/plite-browser/sync-m3-worker.ts',
       'apps/plite/src/app/examples/plite/_examples/authored-changes',

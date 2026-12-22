@@ -1,7 +1,5 @@
 'use client';
 
-import { standardKeymap } from '@codemirror/commands';
-import { keymap } from '@codemirror/view';
 import {
   HtmlPlugin,
   definePlugin,
@@ -14,7 +12,7 @@ import {
   type AuthoredMark,
   authored,
 } from 'platejs/authored';
-import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
+import type { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
 import type { DOMSpec } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
@@ -37,9 +35,28 @@ import { cn } from '@/lib/utils';
 import { textareaAdapter } from './external-text';
 
 const historyPlugin = history();
-const codeMirrorAdapter = createCodeMirrorAdapter({
-  extensions: keymap.of(standardKeymap),
-});
+
+type CodeMirrorAdapter = ReturnType<typeof createCodeMirrorAdapter>;
+
+let resolvedCodeMirrorAdapter: CodeMirrorAdapter | null = null;
+let pendingCodeMirrorAdapter: Promise<CodeMirrorAdapter> | null = null;
+
+const loadCodeMirrorAdapter = () => {
+  if (resolvedCodeMirrorAdapter) {
+    return Promise.resolve(resolvedCodeMirrorAdapter);
+  }
+  pendingCodeMirrorAdapter ??= Promise.all([
+    import('@codemirror/commands'),
+    import('@codemirror/view'),
+    import('platejs/code-block/codemirror'),
+  ]).then(([{ standardKeymap }, { keymap }, { createCodeMirrorAdapter }]) => {
+    resolvedCodeMirrorAdapter = createCodeMirrorAdapter({
+      extensions: keymap.of(standardKeymap),
+    });
+    return resolvedCodeMirrorAdapter;
+  });
+  return pendingCodeMirrorAdapter;
+};
 const inlineSchema = definePlugin('authoredExampleInlineSchema', {
   schema: {
     unknown: 'preserve',
@@ -316,16 +333,33 @@ const ReviewEditable = ({
   external?: 'codemirror' | 'textarea';
   label: string;
 }) => {
+  const [cmAdapter, setCmAdapter] = useState<CodeMirrorAdapter | null>(() =>
+    external === 'codemirror' ? resolvedCodeMirrorAdapter : null
+  );
+
+  useEffect(() => {
+    if (external !== 'codemirror' || cmAdapter) return undefined;
+    let active = true;
+    void loadCodeMirrorAdapter().then((adapter) => {
+      if (active) setCmAdapter(adapter);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cmAdapter, external]);
+
   const Code = useCallback(
     ({ attributes, element, slots }: RenderElementProps) => (
       <div {...attributes} className={splitJoinMark(element)}>
         {external
           ? external === 'codemirror'
-            ? slots.externalText({
-                adapter: codeMirrorAdapter,
-                ariaLabel: `${label} code`,
-                config: {},
-              })
+            ? cmAdapter
+              ? slots.externalText({
+                  adapter: cmAdapter,
+                  ariaLabel: `${label} code`,
+                  config: {},
+                })
+              : null
             : slots.externalText({
                 adapter: textareaAdapter,
                 ariaLabel: `${label} text`,
@@ -333,7 +367,7 @@ const ReviewEditable = ({
           : slots.children()}
       </div>
     ),
-    [external, label]
+    [cmAdapter, external, label]
   );
 
   return (

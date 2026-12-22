@@ -1,6 +1,6 @@
 import { expect, type Locator } from '@playwright/test';
 
-import { BROWSER_HANDLE_KEY, FAST_POLL_INTERVALS } from './constants';
+import { BROWSER_HANDLE_KEY, getFastPollIntervals } from './constants';
 import { hasDOMSelectionInRoot } from './root-focus';
 import { waitForSelectionSync } from './selection-snapshots';
 import type { EditorRoot, SelectionSnapshot } from './types';
@@ -39,7 +39,7 @@ export const waitForSelectionHandle = async (root: Locator, timeout = 2000) => {
     if (await hasSelectionHandle(root)) return true;
     await expect
       .poll(() => hasSelectionHandle(root), {
-        intervals: FAST_POLL_INTERVALS,
+        intervals: getFastPollIntervals(),
         timeout,
       })
       .toBe(true);
@@ -71,7 +71,7 @@ export const waitForHandleFocus = async (root: Locator, timeout = 2000) => {
           },
           { key: BROWSER_HANDLE_KEY }
         ),
-      { intervals: FAST_POLL_INTERVALS, timeout }
+      { intervals: getFastPollIntervals(), timeout }
     )
     .toBe(true);
 };
@@ -97,7 +97,7 @@ export const waitForSelectionRange = async (root: Locator) => {
             );
           return inside(rootSelection) || inside(documentSelection);
         }),
-      { intervals: FAST_POLL_INTERVALS }
+      { intervals: getFastPollIntervals() }
     )
     .toBe(true);
   // Sandboxed iframes without allow-scripts block rAF callbacks inside root.evaluate.

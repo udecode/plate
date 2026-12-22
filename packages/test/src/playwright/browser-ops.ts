@@ -145,12 +145,16 @@ type BrowserHandleLike = {
 
 // Self-contained Playwright evaluate entrypoint: keep all helpers nested inside
 // so Playwright serializes the callback with zero external closures.
-export const runEditorBrowserOp = (
+export function runEditorBrowserOp(
   first: HTMLElement | BrowserOpArg,
   second?: BrowserOpArg
-): unknown => {
+): unknown {
   const isElement =
     first !== null && typeof first === 'object' && 'nodeType' in first;
+  const host = (
+    isElement ? (first.ownerDocument.defaultView ?? globalThis) : globalThis
+  ) as Record<string, unknown>;
+  host.__EDITOR_BROWSER_OP__ = runEditorBrowserOp;
   const arg = (isElement ? second : first) as BrowserOpArg;
   const element = isElement
     ? first
@@ -984,22 +988,65 @@ export const runEditorBrowserOp = (
       return null;
     }
   }
+}
+
+type CachedBrowserOpResult = { hit: false } | { hit: true; value: unknown };
+
+const invokeCachedRootBrowserOp = (
+  element: HTMLElement,
+  arg: BrowserOpArg
+): CachedBrowserOpResult => {
+  const host = (element.ownerDocument.defaultView ?? globalThis) as Record<
+    string,
+    unknown
+  >;
+  const fn = host.__EDITOR_BROWSER_OP__;
+  if (typeof fn === 'function') {
+    return { hit: true, value: fn(element, arg) };
+  }
+  return { hit: false };
 };
 
-export const evaluateBrowserOp = <Op extends BrowserOpPayload>(
+const invokeCachedPageBrowserOp = (
+  arg: BrowserOpArg
+): CachedBrowserOpResult => {
+  const fn = (globalThis as Record<string, unknown>).__EDITOR_BROWSER_OP__;
+  if (typeof fn === 'function') {
+    return { hit: true, value: fn(arg) };
+  }
+  return { hit: false };
+};
+
+export const evaluateBrowserOp = async <Op extends BrowserOpPayload>(
   root: EditorRoot,
   payload: Op
-): Promise<BrowserOpResultMap[Op['op']]> =>
-  root.evaluate(runEditorBrowserOp, {
+): Promise<BrowserOpResultMap[Op['op']]> => {
+  const arg = {
     ...payload,
     key: BROWSER_HANDLE_KEY,
-  }) as Promise<BrowserOpResultMap[Op['op']]>;
+  };
+  const cached = await root.evaluate(invokeCachedRootBrowserOp, arg);
+  if (cached.hit) {
+    return cached.value as BrowserOpResultMap[Op['op']];
+  }
+  return root.evaluate(runEditorBrowserOp, arg) as Promise<
+    BrowserOpResultMap[Op['op']]
+  >;
+};
 
-export const evaluatePageBrowserOp = <Op extends BrowserOpPayload>(
+export const evaluatePageBrowserOp = async <Op extends BrowserOpPayload>(
   page: Page,
   payload: Op
-): Promise<BrowserOpResultMap[Op['op']] | null> =>
-  page.evaluate(runEditorBrowserOp, {
+): Promise<BrowserOpResultMap[Op['op']] | null> => {
+  const arg = {
     ...payload,
     key: BROWSER_HANDLE_KEY,
-  }) as Promise<BrowserOpResultMap[Op['op']] | null>;
+  };
+  const cached = await page.evaluate(invokeCachedPageBrowserOp, arg);
+  if (cached.hit) {
+    return cached.value as BrowserOpResultMap[Op['op']] | null;
+  }
+  return page.evaluate(runEditorBrowserOp, arg) as Promise<
+    BrowserOpResultMap[Op['op']] | null
+  >;
+};

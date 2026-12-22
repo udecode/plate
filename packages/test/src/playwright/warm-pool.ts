@@ -23,6 +23,7 @@ export type WarmPageEntry = {
   heldKeys: Set<string>;
   heldMouseButtons: Set<'left' | 'middle' | 'right'>;
   key: string;
+  openedCdpSessions: Set<CDPSession>;
   page: Page;
   pageListeners: Map<string | symbol, Set<ListenerCallback>>;
   resetViewportSize: Page['setViewportSize'];
@@ -127,7 +128,6 @@ const CONTEXT_TAINT_METHODS: readonly string[] = [
   'exposeBinding',
   'exposeFunction',
   'grantPermissions',
-  'newCDPSession',
   'newPage',
   'route',
   'routeFromHAR',
@@ -266,6 +266,25 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
     entry.hasPageRoutes = true;
   });
 
+  const origNewCdpSession = entry.context.newCDPSession.bind(entry.context);
+  entry.context.newCDPSession = async (target) => {
+    const session = await origNewCdpSession(target);
+    entry.openedCdpSessions.add(session);
+    const origSend = session.send;
+    const origDetach = session.detach.bind(session);
+    session.send = ((...args: Parameters<CDPSession['send']>) => {
+      if (typeof args[0] === 'string' && !args[0].startsWith('Input.')) {
+        entry.tainted = true;
+      }
+      return Reflect.apply(origSend, session, args);
+    }) as CDPSession['send'];
+    session.detach = async () => {
+      entry.openedCdpSessions.delete(session);
+      return origDetach();
+    };
+    return session;
+  };
+
   const origKeyDown = entry.page.keyboard.down.bind(entry.page.keyboard);
   const origKeyUp = entry.page.keyboard.up.bind(entry.page.keyboard);
   entry.page.keyboard.down = async (key: string) => {
@@ -304,7 +323,13 @@ export const createWarmPagePool = (): WarmPagePool => {
       const current = pool.entry;
       pool.entry = null;
       if (!current) return;
-      await current.cdpSession?.detach().catch(() => {});
+      await Promise.all([
+        current.cdpSession?.detach().catch(() => {}),
+        ...[...current.openedCdpSessions].map((s) =>
+          s.detach().catch(() => {})
+        ),
+      ]);
+      current.openedCdpSessions.clear();
       if (closePagesFirst) {
         // Closing stale pages before context.close() stops _setupArtifacts from
         // capturing about:blank during a subsequent test's setup phase.
@@ -348,18 +373,38 @@ export const acquireWarmPageEntry = async ({
       context.setDefaultNavigationTimeout(navigationTimeout);
     }
     const page = await context.newPage();
+    await page
+      .addInitScript(() => {
+        window.addEventListener(
+          'pointermove',
+          (event) => {
+            if (event.clientX !== 0 || event.clientY !== 0) {
+              (
+                window as { __EDITOR_POINTER_DIRTY__?: boolean }
+              ).__EDITOR_POINTER_DIRTY__ = true;
+            }
+          },
+          { capture: true, passive: true }
+        );
+      })
+      .catch(() => {});
     const rawCdp = await context.newCDPSession(page).catch(() => null);
     const cdpSession =
       rawCdp && typeof rawCdp.send === 'function' ? rawCdp : null;
+    const resolvedViewport =
+      options.viewport === undefined
+        ? { height: 720, width: 1280 }
+        : options.viewport;
     const entry: WarmPageEntry = {
       cdpSession,
       context,
       contextListeners: new Map(),
-      defaultViewport: options.viewport ?? null,
+      defaultViewport: resolvedViewport,
       hasPageRoutes: false,
       heldKeys: new Set(),
       heldMouseButtons: new Set(),
       key,
+      openedCdpSessions: new Set(),
       page,
       pageListeners: new Map(),
       resetViewportSize: page.setViewportSize.bind(page),
@@ -395,58 +440,106 @@ export const acquireWarmPageEntry = async ({
   }
 
   const { entry } = pool;
+  const targetViewport =
+    options.viewport === undefined
+      ? { height: 720, width: 1280 }
+      : options.viewport;
+  if (
+    targetViewport &&
+    (entry.defaultViewport?.width !== targetViewport.width ||
+      entry.defaultViewport?.height !== targetViewport.height)
+  ) {
+    await entry.resetViewportSize(targetViewport);
+    entry.defaultViewport = targetViewport;
+  }
   entry.hasPageRoutes = false;
   entry.heldKeys.clear();
   entry.heldMouseButtons.clear();
   entry.tainted = false;
   entry.viewportDirty = false;
   entry.visitedOrigins.clear();
+  const initialOrigin = readHttpOrigin(entry.page.url());
+  if (initialOrigin) entry.visitedOrigins.add(initialOrigin);
   return entry;
 };
 
+type ClearOriginResult = {
+  hasCookies: boolean;
+  pointerDirty: boolean;
+  reset: boolean;
+};
+
 const clearCurrentOriginStorage = (page: Page) =>
-  page.evaluate(async () => {
+  page.evaluate(async (): Promise<ClearOriginResult> => {
+    const win = window as {
+      __EDITOR_EXAMPLE_RESET__?: { unmount?: () => Promise<void> | void };
+      __EDITOR_POINTER_DIRTY__?: boolean;
+    };
+    const pointerDirty = Boolean(win.__EDITOR_POINTER_DIRTY__);
+    win.__EDITOR_POINTER_DIRTY__ = false;
+    const resetter = win.__EDITOR_EXAMPLE_RESET__;
+    let reset = false;
+    if (typeof resetter?.unmount === 'function') {
+      await resetter.unmount();
+      reset = true;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement) active.blur();
+      window.getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+    }
     if (window.localStorage.length > 0) window.localStorage.clear();
     if (window.sessionStorage.length > 0) window.sessionStorage.clear();
-    if (typeof caches !== 'undefined') {
-      const cacheNames = await caches.keys();
-      await Promise.all(cacheNames.map((name) => caches.delete(name)));
-    }
-    if (
-      typeof indexedDB !== 'undefined' &&
-      typeof indexedDB.databases === 'function'
-    ) {
-      const databases = await indexedDB.databases();
-      const dbs = databases
-        .map((db) => db.name)
-        .filter((name): name is string => typeof name === 'string');
-      await Promise.all(
-        dbs.map(
-          (name) =>
-            new Promise<void>((resolve, reject) => {
-              const req = indexedDB.deleteDatabase(name);
-              req.addEventListener('success', () => resolve(), { once: true });
-              req.addEventListener(
-                'error',
-                () =>
-                  reject(
-                    req.error ?? new Error(`IndexedDB ${name} delete failed`)
-                  ),
-                { once: true }
-              );
-              req.addEventListener(
-                'blocked',
-                () => reject(new Error(`IndexedDB ${name} delete blocked`)),
-                { once: true }
-              );
-            })
-        )
-      );
-    }
-    if ('serviceWorker' in navigator) {
-      const registrations = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(registrations.map((reg) => reg.unregister()));
-    }
+    await Promise.all([
+      typeof caches === 'undefined'
+        ? Promise.resolve()
+        : caches
+            .keys()
+            .then((names) => Promise.all(names.map((n) => caches.delete(n)))),
+      typeof indexedDB === 'undefined' ||
+      typeof indexedDB.databases !== 'function'
+        ? Promise.resolve()
+        : indexedDB.databases().then((databases) => {
+            const dbs = databases
+              .map((db) => db.name)
+              .filter((name): name is string => typeof name === 'string');
+            return Promise.all(
+              dbs.map(
+                (name) =>
+                  new Promise<void>((resolve, reject) => {
+                    const req = indexedDB.deleteDatabase(name);
+                    req.addEventListener('success', () => resolve(), {
+                      once: true,
+                    });
+                    req.addEventListener(
+                      'error',
+                      () =>
+                        reject(
+                          req.error ??
+                            new Error(`IndexedDB ${name} delete failed`)
+                        ),
+                      { once: true }
+                    );
+                    req.addEventListener(
+                      'blocked',
+                      () =>
+                        reject(new Error(`IndexedDB ${name} delete blocked`)),
+                      { once: true }
+                    );
+                  })
+              )
+            );
+          }),
+      'serviceWorker' in navigator
+        ? navigator.serviceWorker
+            .getRegistrations()
+            .then((regs) => Promise.all(regs.map((reg) => reg.unregister())))
+        : Promise.resolve(),
+    ]);
+    return {
+      hasCookies: document.cookie.length > 0,
+      pointerDirty,
+      reset,
+    };
   });
 
 export const releaseWarmPageEntry = async ({
@@ -490,16 +583,33 @@ export const releaseWarmPageEntry = async ({
   try {
     restoreListeners(entry.page, entry.pageListeners);
     restoreListeners(entry.context, entry.contextListeners);
-    await Promise.all([
+    const lingeringSessions = [...entry.openedCdpSessions];
+    entry.openedCdpSessions.clear();
+    const [clearResult] = await Promise.all([
+      soleOrigin
+        ? clearCurrentOriginStorage(entry.page)
+        : Promise.resolve(null),
+      ...lingeringSessions.map((session) => session.detach().catch(() => {})),
       entry.viewportDirty && entry.defaultViewport
         ? entry.resetViewportSize(entry.defaultViewport)
         : Promise.resolve(),
       entry.hasPageRoutes
         ? entry.page.unrouteAll({ behavior: 'ignoreErrors' })
         : Promise.resolve(),
-      soleOrigin ? clearCurrentOriginStorage(entry.page) : Promise.resolve(),
+    ]);
+    const needsMouseReset = clearResult?.pointerDirty !== false;
+    if (clearResult?.reset) {
+      await Promise.all([
+        needsMouseReset ? entry.page.mouse.move(0, 0) : Promise.resolve(),
+        clearResult.hasCookies
+          ? entry.context.clearCookies()
+          : Promise.resolve(),
+      ]);
+      return;
+    }
+    await Promise.all([
+      needsMouseReset ? entry.page.mouse.move(0, 0) : Promise.resolve(),
       entry.context.clearCookies(),
-      entry.page.mouse.move(0, 0),
     ]);
     await entry.page.goto('about:blank', { waitUntil: 'commit' });
     // Clear origin storage again after navigation so pagehide handlers cannot

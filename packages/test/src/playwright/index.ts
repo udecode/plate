@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 
+import { BROWSER_HANDLE_KEY } from './constants';
 import { getExampleRoute } from './example-route';
 import { createEditorHarness } from './harness';
 import { resolveSurface, type SurfaceTarget } from './surface';
@@ -227,21 +228,124 @@ export const openExample = async (
       ? new URL(currentUrl).pathname
       : null;
 
-  if (query && currentPath === examplePath) {
-    await page.goto('about:blank', { waitUntil: 'commit' });
-  }
-
-  await page.goto(exampleUrl, {
-    waitUntil: 'commit',
-  });
-  const resolvedSurface = await resolveSurface(page, surface);
-  const editor = createEditorHarness(page, name, resolvedSurface, surface);
-
   const normalizedReady: ReadyOptions = ready ?? {
     editor: 'visible',
   };
+  const rootSelector = surface?.scope
+    ? `${surface.scope} [role="textbox"][data-editor="true"]`
+    : '[role="textbox"][data-editor="true"]';
+  const canVerifyReadyInline =
+    !surface?.frame &&
+    normalizedReady.editor === 'visible' &&
+    !normalizedReady.placeholder &&
+    !normalizedReady.selector &&
+    !normalizedReady.text &&
+    !normalizedReady.selection;
 
-  if (normalizedReady) {
+  let remountedInPage = false;
+  let readyVerifiedInline = false;
+  if (!query && currentPath === examplePath) {
+    const exampleSlug = examplePath.replace(/^\/examples\/plite\//, '');
+    const remountResult = await page
+      .evaluate(
+        async ({
+          checkReady,
+          handleKey,
+          selector,
+          slug,
+        }: {
+          checkReady: boolean;
+          handleKey: string;
+          selector: string;
+          slug: string;
+        }) => {
+          const controller = (
+            window as {
+              __EDITOR_EXAMPLE_RESET__?: {
+                exampleId: string;
+                mount: () => void;
+              };
+            }
+          ).__EDITOR_EXAMPLE_RESET__;
+          if (!controller || controller.exampleId !== slug) {
+            return { ready: false, remounted: false };
+          }
+          window.getSelection()?.removeAllRanges();
+          controller.mount();
+          if (!checkReady) {
+            return { ready: false, remounted: true };
+          }
+          const isReady = () => {
+            const element = document.querySelector<HTMLElement>(selector);
+            if (!element) return false;
+            if (
+              typeof element.checkVisibility === 'function' &&
+              !element.checkVisibility({ checkVisibilityCSS: true })
+            ) {
+              return false;
+            }
+            const rect = element.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) {
+              return false;
+            }
+            if (!(element as Record<string, any>)[handleKey]?.selectRange) {
+              return false;
+            }
+            if (
+              element.getAttribute('data-editor-portals-pending') === 'true'
+            ) {
+              return false;
+            }
+            const isPlateView =
+              element.hasAttribute('data-editor-portals-ready') ||
+              element.hasAttribute('data-editor-portals-pending');
+            if (!isPlateView) return true;
+            const pendingTables = element.querySelectorAll(
+              '[data-widget-key][data-node-type="table"] > table[style*="display:contents"], [data-widget-key][data-node-type="table"] > table[style*="display: contents"]'
+            );
+            for (const table of pendingTables) {
+              const portal = table.parentElement?.querySelector(
+                ':scope > [data-widget-portal="true"]'
+              );
+              if (!portal || portal.childElementCount === 0) {
+                return false;
+              }
+            }
+            return true;
+          };
+          if (isReady()) {
+            return { ready: true, remounted: true };
+          }
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => resolve());
+          });
+          return { ready: isReady(), remounted: true };
+        },
+        {
+          checkReady: canVerifyReadyInline,
+          handleKey: BROWSER_HANDLE_KEY,
+          selector: rootSelector,
+          slug: exampleSlug,
+        }
+      )
+      .catch(() => ({ ready: false, remounted: false }));
+    remountedInPage = remountResult.remounted;
+    readyVerifiedInline = remountResult.ready;
+  }
+
+  if (!remountedInPage) {
+    if (query && currentPath === examplePath) {
+      await page.goto('about:blank', { waitUntil: 'commit' });
+    }
+
+    await page.goto(exampleUrl, {
+      waitUntil: 'commit',
+    });
+  }
+  const resolvedSurface = await resolveSurface(page, surface);
+  const editor = createEditorHarness(page, name, resolvedSurface, surface);
+
+  if (normalizedReady && !readyVerifiedInline) {
     await editor.ready(normalizedReady);
   }
 
