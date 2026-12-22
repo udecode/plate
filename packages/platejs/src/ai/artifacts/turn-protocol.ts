@@ -229,6 +229,7 @@ export function selectArtifactTarget(
     targets.find(
       (item) => item.type !== 'heading' && item.text.trim().length > 0
     ) ??
+    targets.find((item) => item.type !== 'heading') ??
     targets[0] ??
     null
   );

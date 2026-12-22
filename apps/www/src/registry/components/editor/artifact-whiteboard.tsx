@@ -12,6 +12,9 @@ import type {
   PluginReference,
 } from 'platejs';
 import {
+  BoardArrowhead,
+  BoardArrowLabel,
+  BoardArrowPath,
   BoardArrowPlugin,
   BoardFramePlugin,
   BoardGeoPlugin,
@@ -188,13 +191,73 @@ function WhiteboardNoteElement(
   );
 }
 
+function WhiteboardGeoElement(
+  props: EditorElementProps<typeof BoardGeoPlugin>
+) {
+  const fill =
+    typeof props.element.fill === 'string' ? props.element.fill : 'blue';
+
+  return (
+    <BoardShape
+      {...props}
+      className={cn(
+        'flex flex-col justify-center rounded-xl border-2 px-3 py-2 text-center text-xs leading-4 shadow-xs',
+        NOTE_FILL_STYLES[fill] ?? NOTE_FILL_STYLES.blue
+      )}
+    >
+      {props.children}
+    </BoardShape>
+  );
+}
+
+function WhiteboardArrowElement(
+  props: EditorElementProps<typeof BoardArrowPlugin>
+) {
+  const { element } = props;
+
+  return (
+    <BoardShape {...props} className="text-muted-foreground">
+      <div className="absolute top-0 [left:0]" contentEditable={false}>
+        <svg
+          aria-hidden
+          className="pointer-events-none overflow-visible"
+          height={1}
+          width={1}
+        >
+          <g
+            style={{
+              color:
+                typeof element.strokeColor === 'string'
+                  ? element.strokeColor
+                  : 'currentColor',
+            }}
+          >
+            <BoardArrowPath
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeWidth={1.75}
+            />
+            <BoardArrowhead>
+              <polygon fill="currentColor" points="-9,-4 0,0 -9,4" />
+            </BoardArrowhead>
+          </g>
+        </svg>
+      </div>
+      <BoardArrowLabel className="rounded bg-background/95 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-muted-foreground shadow-2xs">
+        {props.children}
+      </BoardArrowLabel>
+    </BoardShape>
+  );
+}
+
 /** Client plugins of the whiteboard workspace; a synced room server mirrors their schema. */
 export const ArtifactWhiteboardKit = [
   ...BasicNodesKit,
   BoardPlugin.configure({ component: WhiteboardElement }),
   BoardNotePlugin.configure({ component: WhiteboardNoteElement }),
-  BoardGeoPlugin,
-  BoardArrowPlugin,
+  BoardGeoPlugin.configure({ component: WhiteboardGeoElement }),
+  BoardArrowPlugin.configure({ component: WhiteboardArrowElement }),
   BoardFramePlugin,
   BoardStrokePlugin,
   BoardTextPlugin,

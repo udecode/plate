@@ -74,7 +74,8 @@ const LedgerTableContext = React.createContext<LedgerEvaluation | null>(null);
 // ships its own formula-safe CSV export.
 const LEDGER_DATA_TOOLS = { csv: false, sort: false };
 
-const RATE_COLUMN_RE = /(?:\/|\bper\b|\brate\b|\bprice\b)/iu;
+const RATE_COLUMN_RE =
+  /(?:\/|%|\bper\b|\brate\b|\bprice\b|\bmargin\b|\bpct\b|\bpercent\b)/iu;
 const FORMULA_IDENT_RE = /\b[a-z_][a-z0-9_]*\b/giu;
 const FORMULA_IDENT_NORMALIZE_RE = /[^a-z0-9]+/gu;
 const FORMULA_EDGE_UNDERSCORES_RE = /^_+|_+$/gu;

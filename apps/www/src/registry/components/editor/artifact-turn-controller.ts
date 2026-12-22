@@ -241,7 +241,10 @@ function inferTargetBlockId(
   artifactTitle?: string
 ): string | undefined {
   const candidates = targets.filter(
-    (item) => item.type !== 'heading' && item.text.trim().length > 0
+    (item) =>
+      item.type !== 'heading' &&
+      item.type !== 'table' &&
+      item.text.trim().length > 0
   );
   if (candidates.length <= 1) return undefined;
 
@@ -455,7 +458,11 @@ export function useArtifactTurnController({
         ? undefined
         : explicitBlockId && targets.some((item) => item.id === explicitBlockId)
           ? explicitBlockId
-          : inferTargetBlockId(doc, targets, prompt, artifact.title);
+          : (inferTargetBlockId(doc, targets, prompt, artifact.title) ??
+            targets.find(
+              (item) => item.type !== 'heading' && item.text.trim().length > 0
+            )?.id ??
+            targets.find((item) => item.type !== 'heading')?.id);
       return activeModality
         ? { id: '', text: '', type: 'paragraph' }
         : selectArtifactTarget(targets, preferredBlockId);
@@ -645,7 +652,8 @@ export function useArtifactTurnController({
 
     const cleanReason = formatPromptTitle(prompt) || 'Rewrite';
     const reason = truncateText(`Turn ${turnIndex}: ${cleanReason}`, 80);
-    let fingerprint = canonicalizeWorkspaceJson(currentDoc);
+    const initialFingerprint = canonicalizeWorkspaceJson(currentDoc);
+    let fingerprint = initialFingerprint;
     let editedDocument = false;
     const preTurnChangeIds = new Set<string>();
     const initialAuthored = liveEditor?.plugin(AuthoredPlugin);
@@ -863,6 +871,17 @@ export function useArtifactTurnController({
           editedDocument = true;
           activeChangeIds = detected;
         }
+      }
+    }
+
+    if (editedDocument && !activeModality && serverRoomChangeIds.length === 0) {
+      const liveOrDetached = getBoundActiveEditor() ?? detachedSlot.peek();
+      if (
+        liveOrDetached &&
+        canonicalizeWorkspaceJson(liveOrDetached.read.value()) ===
+          initialFingerprint
+      ) {
+        editedDocument = false;
       }
     }
 
