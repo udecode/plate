@@ -388,7 +388,7 @@ function ScopedContentHost({
   const resolvedRoot = normMain(props.root ?? rootCtx?.root ?? normParent);
   const source = meta?.source ?? parentEd;
   const [hostGen, replaceHost] = useReducer((n: number) => n + 1, 0);
-  const lastHost = useRef<HTMLDivElement | null>(null);
+  const lastHost = useRef<{ dom: HTMLDivElement; gen: number } | null>(null);
   const areaId = useId();
   const initView = meta?.initialView;
   const createView = meta?.createView;
@@ -469,18 +469,19 @@ function ScopedContentHost({
   const onAreaHostMounted = useCallback(
     (dom: HTMLDivElement | null) => {
       if (dom && areaEditor) {
-        if (lastHost.current && lastHost.current !== dom) {
+        const prev = lastHost.current;
+        lastHost.current = { dom, gen: hostGen };
+        if (prev && prev.gen === hostGen && prev.dom !== dom) {
           if (initialAreaOwner.has(areaEditor)) {
             initialAreaOwner.set(areaEditor, null);
           }
           setEditorReadOnly(areaEditor, true);
-          lastHost.current = null;
           replaceHost();
-        } else lastHost.current = dom;
+        }
       }
       setMountSeq((s) => s + 1);
     },
-    [areaEditor]
+    [areaEditor, hostGen]
   );
 
   const getWidgetOwner = useCallback(

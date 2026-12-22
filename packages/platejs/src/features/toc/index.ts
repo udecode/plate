@@ -810,7 +810,10 @@ function createStatefulHoistController(editor: Editor): HoistController {
   };
 }
 
-const hoists = new WeakMap<object, Map<string, HoistController>>();
+const outlines = new WeakMap<
+  object,
+  Map<string, { fold: FoldController; hoist: HoistController }>
+>();
 
 function outlineControllers(editor: Editor): {
   fold: FoldController;
@@ -822,18 +825,21 @@ function outlineControllers(editor: Editor): {
     return { fold: api.foldController(), hoist: api.hoistController() };
   }
   const owner = EDITOR_PRESENTATIONS.get(editor) ?? editor;
-  let roots = hoists.get(owner);
+  let roots = outlines.get(owner);
   if (!roots) {
     roots = new Map();
-    hoists.set(owner, roots);
+    outlines.set(owner, roots);
   }
   const root = editor.read.view.root() ?? 'main';
-  let hoist = roots.get(root);
-  if (!hoist) {
-    hoist = createStatefulHoistController(editor);
-    roots.set(root, hoist);
+  let entry = roots.get(root);
+  if (!entry) {
+    entry = {
+      fold: createStatefulFoldController(editor),
+      hoist: createStatefulHoistController(editor),
+    };
+    roots.set(root, entry);
   }
-  return { fold: createStatefulFoldController(editor), hoist };
+  return entry;
 }
 const defaultTocOptions: BaseTocPluginOptions = {};
 

@@ -180,7 +180,10 @@ function EditorContentSurface({
     ...rest
   } = props;
   const optEd = useCoreOptionalEditor();
-  const parentEd = area?.rootEditor ?? optEd;
+  const isAreaOverride = Boolean(
+    optEd && area?.areaEditor && optEd !== area.areaEditor
+  );
+  const parentEd = isAreaOverride ? optEd : (area?.rootEditor ?? optEd);
   const ctrl = useContext(EditorControllerContext);
   const rootCtx = useContext(EditorControllerRootContext);
   const meta = rootCtx?.meta;
@@ -194,7 +197,7 @@ function EditorContentSurface({
   const normParentRoot = normRoot(parentEd?.read?.view?.root?.());
   const contentRoot = root ?? rootCtx?.root ?? normParentRoot;
   const resolvedRoot = normRoot(contentRoot);
-  const editor = area?.areaEditor ?? parentEd;
+  const editor = isAreaOverride ? optEd : (area?.areaEditor ?? parentEd);
   const modelEd = editor ? unwrapModelEditor(editor) : null;
 
   const ctrlTarget = meta?.nested ? null : editor;
@@ -304,7 +307,10 @@ function EditorContentSurface({
     }
   });
 
-  const onAreaHostMounted = area?.onAreaHostMounted;
+  const onAreaHostMounted = isAreaOverride
+    ? undefined
+    : area?.onAreaHostMounted;
+  const areaEditorForRuntime = isAreaOverride ? area?.areaEditor : null;
   const lastDomRef = useRef<HTMLDivElement | null>(null);
   const handleMounted = useCallback(
     (handle: MountedEditorHandle | null) => {
@@ -325,6 +331,7 @@ function EditorContentSurface({
         const targets = new Set<CoreEditor>([editor]);
         if (modelEd) targets.add(modelEd);
         if (parentEd && resolvedRoot === normParentRoot) targets.add(parentEd);
+        if (areaEditorForRuntime) targets.add(areaEditorForRuntime);
         for (const t of targets) {
           const rt = getOrCreateDomRuntime(t);
           if (!dom) {
@@ -371,6 +378,7 @@ function EditorContentSurface({
       handlersRef.current.onMounted?.(handle);
     },
     [
+      areaEditorForRuntime,
       editor,
       elRef,
       handlersRef,
