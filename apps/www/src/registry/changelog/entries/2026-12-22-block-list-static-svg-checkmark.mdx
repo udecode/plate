@@ -1,0 +1,14 @@
+---
+id: 2026-12-22-block-list-static-svg-checkmark
+date: 2026-12-22
+status: draft
+kind: fix
+summary: 'Render SVG task checkmarks in BoardPictureKit while keeping BlockListStatic HTML-safe'
+change: { 'type': 'source', 'date': '2026-12-22', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-22-block-list-render-svg-checkmark-blockliststatic-a0505260","kind":"fix","migrationNotes":[]} -->
+
+- **`board`**, **`list-static`**, **`block-list-static`**: Pass the SVG task checkmark through `createBaseListKit` / `createBlockListStatic` in `BoardPictureKit` so exported board notes match live checkboxes while keeping `BlockListStatic` pure HTML.

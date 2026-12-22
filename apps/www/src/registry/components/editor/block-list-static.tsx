@@ -36,33 +36,41 @@ export const drawsBulletOnRoot = (editor: Editor, element: ElementNode) =>
     return plugin.installed && element.type === plugin.schema.type;
   });
 
-export const BlockListStatic: ListWrapper = (props) => {
-  const { listStyle, listType } = props.element;
+export function createBlockListStatic(
+  checkmark?: React.ReactNode
+): ListWrapper {
+  return (props) => {
+    const { listStyle, listType } = props.element;
 
-  if (!listType || drawsBulletOnRoot(props.editor, props.element)) {
-    return undefined;
-  }
+    if (!listType || drawsBulletOnRoot(props.editor, props.element)) {
+      return undefined;
+    }
 
-  return function BlockListStaticWrapper(innerProps) {
-    const list = innerProps.editor.plugin(BaseListPlugin);
-    const marker = list.read.marker(innerProps.path);
-    const listStart = listType === 'numbered' ? marker?.ordinal : undefined;
+    return function BlockListStaticWrapper(innerProps) {
+      const list = innerProps.editor.plugin(BaseListPlugin);
+      const marker = list.read.marker(innerProps.path);
+      const listStart = listType === 'numbered' ? marker?.ordinal : undefined;
 
-    return (
-      <List
-        {...innerProps}
-        listMarkerLabel={marker?.label}
-        listMarkerStyle={marker?.cssStyle}
-        listStart={listStart}
-        listStyle={listStyle}
-        listType={listType}
-      />
-    );
+      return (
+        <List
+          {...innerProps}
+          checkmark={checkmark}
+          listMarkerLabel={marker?.label}
+          listMarkerStyle={marker?.cssStyle}
+          listStart={listStart}
+          listStyle={listStyle}
+          listType={listType}
+        />
+      );
+    };
   };
-};
+}
+
+export const BlockListStatic: ListWrapper = createBlockListStatic();
 
 function List(
   props: Parameters<NonNullable<ReturnType<ListWrapper>>>[0] & {
+    checkmark?: React.ReactNode;
     listMarkerLabel?: string;
     listMarkerStyle?: string;
     listStart?: number;
@@ -139,6 +147,7 @@ function List(
 
 function TodoMarkerStatic(
   props: Parameters<NonNullable<ReturnType<ListWrapper>>>[0] & {
+    checkmark?: React.ReactNode;
     listStart?: number;
     listStyle?: string;
     listType: ListType;
@@ -165,12 +174,13 @@ function TodoMarkerStatic(
           className="cn-checkbox-indicator grid place-content-center text-current"
           data-slot="checkbox-indicator"
         >
-          {checked && (
-            <span
-              aria-hidden="true"
-              className="mb-0.5 h-2.5 w-1.5 rotate-45 border-r-2 border-b-2 border-current"
-            />
-          )}
+          {checked &&
+            (props.checkmark ?? (
+              <span
+                aria-hidden="true"
+                className="mb-0.5 h-2.5 w-1.5 rotate-45 border-r-2 border-b-2 border-current"
+              />
+            ))}
         </span>
       </span>
     </div>

@@ -84,6 +84,8 @@ const BUILTIN_STATIC_LEAF_KEYS = new Set(
   STATIC_LEAF_MARK_ORDER.map(([markKey]) => markKey)
 );
 
+const DIRECT_STRING_MARK_TAGS = new Set(['code', 'kbd', 'mark', 'sub', 'sup']);
+
 export function renderStaticTextLeafElement(
   leaf: TextNode,
   path: Path,
@@ -126,15 +128,6 @@ export function renderStaticTextLeafElement(
             `${key}.s`
           )
         : leaf.text;
-  let leafInner: StaticReactNode =
-    !includeEditorAttrs || includeStringSpan
-      ? rawTextNode
-      : createStaticElement(
-          'span',
-          { 'data-editor-string': 'true' },
-          rawTextNode,
-          `${key}.str`
-        );
   const leafRec = leaf as Readonly<Record<string, unknown>>;
   const markConfigs = collectStaticMarkRenderConfigs(effectiveKit);
   const textAttrs: Record<string, unknown> = {};
@@ -254,6 +247,32 @@ export function renderStaticTextLeafElement(
     return current;
   };
 
+  const firstLeafMark = activeMarkKeys.find(
+    (item) =>
+      Boolean(item.cfg?.leafComponent) ||
+      (item.cfg?.placement !== 'text' && Boolean(item.comp || item.fallbackTag))
+  );
+  const directStringMark =
+    includeEditorAttrs &&
+    !includeStringSpan &&
+    !(decoratedSpans?.length || inline?.length) &&
+    firstLeafMark &&
+    !firstLeafMark.cfg?.leafComponent &&
+    firstLeafMark.fallbackTag !== null &&
+    DIRECT_STRING_MARK_TAGS.has(firstLeafMark.fallbackTag)
+      ? firstLeafMark
+      : undefined;
+
+  let leafInner: StaticReactNode =
+    !includeEditorAttrs || includeStringSpan || directStringMark
+      ? rawTextNode
+      : createStaticElement(
+          'span',
+          { 'data-editor-string': 'true' },
+          rawTextNode,
+          `${key}.str`
+        );
+
   for (const item of activeMarkKeys) {
     if (item.cfg?.leafComponent) {
       leafInner = wrapMark(
@@ -271,7 +290,9 @@ export function renderStaticTextLeafElement(
         item.markKey,
         item.comp,
         item.fallbackTag,
-        item.cfg?.attributes,
+        item === directStringMark
+          ? { 'data-editor-string': 'true', ...item.cfg?.attributes }
+          : item.cfg?.attributes,
         'm'
       );
     }

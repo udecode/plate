@@ -33,7 +33,7 @@ import {
   isPendingRemoteMediaNode,
 } from '@/registry/components/editor/inert-remote-media';
 import { BaseLinkKit } from '@/registry/components/editor/link-static';
-import { BaseListKit } from '@/registry/components/editor/list-static';
+import { createBaseListKit } from '@/registry/components/editor/list-static';
 import { ImageElementStatic } from '@/registry/components/editor/media-image-static';
 import { BaseMentionKit } from '@/registry/components/editor/mention-static';
 
@@ -474,6 +474,21 @@ export const BoardImageStaticKit = [
   BaseBoardImagePlugin.configure({ component: BoardImageElementStatic }),
 ];
 
+const BOARD_TASK_CHECKMARK = (
+  <svg
+    aria-hidden="true"
+    className="size-3.5"
+    fill="none"
+    stroke="currentColor"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    strokeWidth={2}
+    viewBox="0 0 24 24"
+  >
+    <path d="M20 6 9 17l-5-5" />
+  </svg>
+);
+
 /** The presentation that draws a board as a picture, with what its notes hold. */
 export const BoardPictureKit = [
   ...BoardStaticKit,
@@ -482,6 +497,6 @@ export const BoardPictureKit = [
   ...BaseBasicBlocksKit,
   ...BaseBasicMarksKit,
   ...BaseLinkKit,
-  ...BaseListKit,
+  ...createBaseListKit(BOARD_TASK_CHECKMARK),
   ...BaseMentionKit,
 ];

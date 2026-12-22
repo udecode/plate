@@ -2218,10 +2218,10 @@ function createRichPluginExtension(
         viewEditor as { readonly options?: Readonly<Record<string, unknown>> }
       ).options;
       if (
-        viewEditor.read.view.root() === rootEditor.read.view.root() &&
         !viewOpts?.document &&
         resolveViewStateSpec(activeHandle) === undefined &&
-        getPluginExtendFns(activeHandle).length > 0
+        getPluginExtendFns(activeHandle).length > 0 &&
+        viewEditor.read.view.root() === rootEditor.read.view.root()
       ) {
         resolvePlugin(key, activeHandle);
         const rootRec = lifecycleByLineage.get(getPluginLineage(activeHandle));
