@@ -32,7 +32,7 @@ const SKIP_LEAF_ATTRS =
   ]);
 
 function markAttributes(props: Record<string, unknown>): DOMLeafSpecHint {
-  const attrs: Record<string, string> = {};
+  let attrs: Record<string, string> | undefined;
   for (const [name, value] of Object.entries(props)) {
     if (
       name === 'className' ||
@@ -46,14 +46,23 @@ function markAttributes(props: Record<string, unknown>): DOMLeafSpecHint {
       typeof value === 'number' ||
       value === true
     ) {
-      attrs[name] = String(value);
+      (attrs ??= {})[name] = String(value);
     }
   }
+  const className =
+    typeof props.className === 'string'
+      ? props.className.trim() || undefined
+      : undefined;
+  const style =
+    props.style &&
+    typeof props.style === 'object' &&
+    Object.keys(props.style).length > 0
+      ? (props.style as DOMLeafSpecHint['style'])
+      : undefined;
   return {
-    attrs,
-    className:
-      typeof props.className === 'string' ? props.className.trim() : undefined,
-    style: props.style as DOMLeafSpecHint['style'],
+    ...(attrs ? { attrs } : {}),
+    ...(className ? { className } : {}),
+    ...(style ? { style } : {}),
   };
 }
 
@@ -94,14 +103,22 @@ export function buildLeafSpecFn(
       editor.read.view.isReadOnly()
     );
     const mark = markAttributes(props.attrs);
+    const textHost = markAttributes(props.text);
+    const attrs =
+      base?.attrs || mark.attrs ? { ...base?.attrs, ...mark.attrs } : undefined;
+    const style =
+      base?.style || mark.style ? { ...base?.style, ...mark.style } : undefined;
     return {
       ...base,
-      attrs: { ...base?.attrs, ...mark.attrs },
-      style: { ...base?.style, ...mark.style },
+      ...(attrs ? { attrs } : {}),
+      ...(style ? { style } : {}),
       className:
         [base?.className, mark.className].filter(Boolean).join(' ') ||
         undefined,
-      textHost: markAttributes(props.text),
+      textHost:
+        textHost.attrs || textHost.className || textHost.style
+          ? textHost
+          : undefined,
       placement: props.placement,
       textKey: editor.read.key(text),
     };

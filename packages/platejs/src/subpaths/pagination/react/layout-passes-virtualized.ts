@@ -354,15 +354,27 @@ export function runVirtualizedLayoutPass(
   const mountedRects = new Map<number, DOMRect>();
 
   for (const el of elements) {
-    const idxAttr = el.getAttribute('data-index');
     const keyAttr =
       el.getAttribute('data-editor-node-key') ??
       el.getAttribute('data-widget-key');
-    let modelIdx = idxAttr !== null ? Number.parseInt(idxAttr, 10) : Number.NaN;
-    if (!Number.isInteger(modelIdx) || modelIdx < 0 || modelIdx >= totalCount) {
-      modelIdx = keyAttr !== null ? (keyToModelIndex.get(keyAttr) ?? -1) : -1;
+    const blockIdx = (el as { readonly __edBlockIdx?: number }).__edBlockIdx;
+    let modelIdx = keyAttr !== null ? (keyToModelIndex.get(keyAttr) ?? -1) : -1;
+    if (modelIdx < 0 || modelIdx >= totalCount) {
+      modelIdx =
+        typeof blockIdx === 'number' &&
+        Number.isInteger(blockIdx) &&
+        blockIdx >= 0 &&
+        blockIdx < totalCount
+          ? blockIdx
+          : -1;
     }
-    if (modelIdx < 0 || modelIdx >= totalCount) continue;
+    if (modelIdx < 0 || modelIdx >= totalCount) {
+      const idxAttr = el.getAttribute('data-index');
+      modelIdx = idxAttr !== null ? Number.parseInt(idxAttr, 10) : -1;
+    }
+    if (!Number.isInteger(modelIdx) || modelIdx < 0 || modelIdx >= totalCount) {
+      continue;
+    }
     const key = allKeys[modelIdx];
     if (!key) continue;
 

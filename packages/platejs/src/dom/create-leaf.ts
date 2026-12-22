@@ -226,17 +226,20 @@ export function createLeafDomNode(
     (custom || !decorated);
   if (!hostAuthored) Object.assign(semantic, authored);
   applyAttrs(host, textHost ?? {}, hostAuthored ? authored : undefined);
+  const hasValues = (o?: Record<string, unknown>) =>
+    Boolean(o && Object.values(o).some((v) => v !== undefined));
   const hasProps =
-    Boolean(mergedClass) ||
-    [attrs, style, semantic, authored].some((o) =>
-      Object.values(o).some((v) => v !== undefined)
-    );
+    Boolean(mergedClass) || [attrs, style, semantic, authored].some(hasValues);
+  const hasTextHostProps =
+    Boolean(textHost?.className) ||
+    hasValues(textHost?.attrs) ||
+    hasValues(textHost?.style);
   if (
     (isString || (decorated && custom)) &&
     !placement &&
     !hasProps &&
     !tags.length &&
-    !(textHost?.attrs || textHost?.className || textHost?.style)
+    !hasTextHostProps
   ) {
     if (isString) setString(host);
     if (custom) host.setAttribute('data-editor-leaf', 'true');

@@ -940,8 +940,7 @@ export function createToroidalSlotView(
     navigateVertical: (ed, el, p, forward, root, hitPoint) => {
       const idx = p.path[0] + (forward ? 1 : -1);
       const bk = ed.read.blockAt(idx, root);
-      const nextEl =
-        bk && el.querySelector<HTMLElement>(`[data-index="${idx}"]`);
+      const nextEl = bk && (blockToSlot.get(idx)?.blockEl ?? null);
       if (
         nextEl &&
         !/Firefox/i.test(
@@ -1217,7 +1216,6 @@ export function createToroidalSlotView(
           s.blockIndex += delta;
           if (s.blockEl) {
             s.blockEl.__edBlockIdx = s.blockIndex;
-            syncAttr(s.blockEl, 'data-index', String(s.blockIndex));
           }
           toKeep.push(s);
         } else {
