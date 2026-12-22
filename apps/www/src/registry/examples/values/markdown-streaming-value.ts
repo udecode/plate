@@ -441,12 +441,35 @@ export function useMarkdownStreamPlayer({
 
 // How far from the bottom the reader may sit and still count as following.
 const FOLLOW_SLACK = 40;
+const SCROLLBAR_HIT_PX = 20;
 
 const distanceToBottom = (scroller: HTMLElement) =>
   scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 
-// The editable preview scrolls its editor or container and the static one its
-// root, so the scroller is the nearest scrollable box around the editor root.
+const isScrollUpKey = (event: KeyboardEvent) =>
+  event.key === 'ArrowUp' ||
+  event.key === 'PageUp' ||
+  event.key === 'Home' ||
+  (event.key === ' ' && event.shiftKey);
+
+const isScrollbarHit = (scroller: HTMLElement, event: MouseEvent) => {
+  if (event.target !== scroller) return false;
+
+  const rect = scroller.getBoundingClientRect();
+  const scrollbarWidth = Math.max(
+    scroller.offsetWidth - scroller.clientWidth,
+    SCROLLBAR_HIT_PX
+  );
+
+  return getComputedStyle(scroller).direction === 'rtl'
+    ? event.clientX <= rect.left + scrollbarWidth
+    : event.clientX >= rect.right - scrollbarWidth;
+};
+
+// The editable preview scrolls its outer container (its inner `[data-editor]`
+// computes `overflow-y: auto` from `overflow-x: hidden` without overflowing)
+// and the static preview scrolls its root, so prefer the outermost scrollable
+// box when nothing overflows yet.
 const findScroller = (output: HTMLElement) => {
   let fallback: HTMLElement | null = null;
 
@@ -459,7 +482,7 @@ const findScroller = (output: HTMLElement) => {
 
     if (overflowY !== 'auto' && overflowY !== 'scroll') continue;
     if (element.scrollHeight > element.clientHeight) return element;
-    fallback ??= element;
+    fallback = element;
   }
 
   return fallback;
@@ -500,10 +523,11 @@ export function useStreamFollow(status: StreamStatus) {
   const [away, setAway] = useState(false);
   // Our own writes fire scroll events too; `writtenTop` tells them apart.
   const follow = useRef<{
+    lastTop: number;
     pinned: boolean;
     scroller: HTMLElement | null;
     writtenTop: number;
-  }>({ pinned: true, scroller: null, writtenTop: 0 });
+  }>({ lastTop: 0, pinned: true, scroller: null, writtenTop: 0 });
   const previousStatus = useRef(status);
   const streaming = status === 'streaming';
 
@@ -513,13 +537,26 @@ export function useStreamFollow(status: StreamStatus) {
     const state = follow.current;
     if (!output) return undefined;
 
+    const win = output.ownerDocument.defaultView;
     let marked: Element | null = null;
+    let touchY: number | null = null;
+    let touchScrolledUp = false;
+    let scrollbarDragging = false;
+    let keyScrollUp = false;
+
+    const isUserScrollActive = () => scrollbarDragging || keyScrollUp;
+    const scrollToBottom = (scroller: HTMLElement) => {
+      scroller.scrollTop = scroller.scrollHeight;
+      state.writtenTop = scroller.scrollTop;
+      state.lastTop = state.writtenTop;
+    };
     const resolve = () => {
       const scroller = findScroller(output);
 
       if (scroller !== state.scroller) {
         state.scroller = scroller;
         state.writtenTop = scroller?.scrollTop ?? 0;
+        state.lastTop = state.writtenTop;
       }
 
       return scroller;
@@ -539,15 +576,16 @@ export function useStreamFollow(status: StreamStatus) {
       }
       if (!scroller) return;
       if (streaming && state.pinned) {
-        // A reader scroll whose event has not arrived yet still wins.
+        // A reader scroll whose event has not arrived yet still wins, while
+        // layout-induced scroll clamps during block replacement stay pinned.
         if (
+          isUserScrollActive() &&
           scroller.scrollTop !== state.writtenTop &&
           distanceToBottom(scroller) > FOLLOW_SLACK
         ) {
           state.pinned = false;
         } else {
-          scroller.scrollTop = scroller.scrollHeight;
-          state.writtenTop = scroller.scrollTop;
+          scrollToBottom(scroller);
         }
       }
       setAway(distanceToBottom(scroller) > FOLLOW_SLACK);
@@ -561,25 +599,84 @@ export function useStreamFollow(status: StreamStatus) {
     };
     const onScroll = (event: Event) => {
       const scroller = resolve();
+      if (!scroller || event.target !== scroller) return;
 
-      if (
-        scroller &&
-        event.target === scroller &&
-        scroller.scrollTop !== state.writtenTop
-      ) {
-        repin();
+      const top = scroller.scrollTop;
+      const prevTop = state.lastTop;
+      const distance = distanceToBottom(scroller);
+
+      state.lastTop = top;
+      if (!streaming) {
+        state.pinned = distance <= FOLLOW_SLACK;
+        setAway(!state.pinned);
+        return;
+      }
+      if (!state.pinned) {
+        if (distance <= FOLLOW_SLACK && top > prevTop) {
+          state.pinned = true;
+          state.writtenTop = top;
+          setAway(false);
+        } else {
+          setAway(distance > FOLLOW_SLACK);
+        }
+        return;
+      }
+      if (top === state.writtenTop) return;
+
+      if (isUserScrollActive()) {
+        if (distance > FOLLOW_SLACK || top < prevTop) {
+          state.pinned = false;
+          setAway(distance > FOLLOW_SLACK);
+        }
+      } else if (distance > FOLLOW_SLACK) {
+        scrollToBottom(scroller);
+        setAway(false);
       }
     };
     const onWheel = (event: WheelEvent) => {
       if (event.deltaY < 0) state.pinned = false;
     };
-    const onTouchMove = () => {
-      state.pinned = false;
+    const onTouchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY ?? null;
+      touchScrolledUp = false;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const nextY = event.touches[0]?.clientY ?? null;
+
+      if (touchY === null || nextY === null || nextY >= touchY) {
+        touchScrolledUp = true;
+        state.pinned = false;
+      } else {
+        touchScrolledUp = false;
+      }
+      touchY = nextY;
+    };
+    const onTouchEnd = () => {
+      touchY = null;
+      if (!touchScrolledUp) repin();
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      const scroller = resolve();
+
+      if (scroller && isScrollbarHit(scroller, event)) {
+        scrollbarDragging = true;
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isScrollUpKey(event)) keyScrollUp = true;
+    };
+    const clearKeyScroll = () => {
+      keyScrollUp = false;
+    };
+    const clearUserScroll = () => {
+      scrollbarDragging = false;
+      keyScrollUp = false;
     };
     // Resuming a pause keeps the reader where they scrolled to.
     if (streaming && previousStatus.current !== 'paused') {
       state.pinned = true;
       state.writtenTop = resolve()?.scrollTop ?? 0;
+      state.lastTop = state.writtenTop;
     }
     previousStatus.current = status;
 
@@ -597,16 +694,30 @@ export function useStreamFollow(status: StreamStatus) {
       passive: true,
     });
     output.addEventListener('wheel', onWheel, { passive: true });
+    output.addEventListener('touchstart', onTouchStart, { passive: true });
     output.addEventListener('touchmove', onTouchMove, { passive: true });
-    output.addEventListener('touchend', repin, { passive: true });
+    output.addEventListener('touchend', onTouchEnd, { passive: true });
+    output.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    output.addEventListener('mousedown', onMouseDown, { passive: true });
+    output.addEventListener('keydown', onKeyDown, { passive: true });
+    output.addEventListener('keyup', clearKeyScroll, { passive: true });
+    win?.addEventListener('mouseup', clearUserScroll, { passive: true });
+    win?.addEventListener('blur', clearUserScroll, { passive: true });
 
     return () => {
       observer.disconnect();
       marked?.removeAttribute('data-editor-streaming-end');
       output.removeEventListener('scroll', onScroll, { capture: true });
       output.removeEventListener('wheel', onWheel);
+      output.removeEventListener('touchstart', onTouchStart);
       output.removeEventListener('touchmove', onTouchMove);
-      output.removeEventListener('touchend', repin);
+      output.removeEventListener('touchend', onTouchEnd);
+      output.removeEventListener('touchcancel', onTouchEnd);
+      output.removeEventListener('mousedown', onMouseDown);
+      output.removeEventListener('keydown', onKeyDown);
+      output.removeEventListener('keyup', clearKeyScroll);
+      win?.removeEventListener('mouseup', clearUserScroll);
+      win?.removeEventListener('blur', clearUserScroll);
     };
   }, [status, streaming]);
 
@@ -620,6 +731,7 @@ export function useStreamFollow(status: StreamStatus) {
 
       scroller.scrollTop = scroller.scrollHeight;
       state.writtenTop = scroller.scrollTop;
+      state.lastTop = state.writtenTop;
       state.pinned = true;
       setAway(false);
     },

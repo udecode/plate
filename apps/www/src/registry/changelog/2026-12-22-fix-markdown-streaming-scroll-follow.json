@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-fix-markdown-streaming-scroll-follow",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-fix-markdown-streaming-scroll-follow.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep markdown streaming auto-follow pinned through layout clamps",
+  "targets": [
+    {
+      "name": "markdown-streaming-demo",
+      "files": [
+        "apps/www/src/registry/examples/markdown-streaming-demo.tsx",
+        "apps/www/src/registry/examples/markdown-streaming-inspector.tsx",
+        "apps/www/src/registry/examples/values/markdown-streaming-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-markdown-streaming-keep-auto-follow-pinned-8efec830",
+      "kind": "fix",
+      "summary": "Keep markdown streaming auto-follow pinned through layout clamps",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["markdown-streaming-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-fix-markdown-streaming-scroll-follow",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
