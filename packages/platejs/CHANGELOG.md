@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.131
+
+### Patch Changes
+
+- [`79a27f2`](https://github.com/udecode/plate/commit/79a27f2219843d579278d0cbcb19aa74b9066762) by [@zbeyens](https://github.com/zbeyens) – Repair stray DOM text and keep active IME composition intact before cleanup when composing over a node selection.
+
 ## 54.0.0-beta.130
 
 ### Patch Changes
