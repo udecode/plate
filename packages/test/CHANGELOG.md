@@ -1,5 +1,13 @@
 # @platejs/test
 
+## 54.0.0-beta.123
+
+### Patch Changes
+
+- [`5a26ec7`](https://github.com/udecode/plate/commit/5a26ec7221a4fce01157d915b61217f8aead08e9) by [@zbeyens](https://github.com/zbeyens) – Register Playwright render-profiler scripts on warm pages via removable CDP document scripts, support query-aware and cross-example in-page resets when untainted, taint warm pages on `addStyleTag` and `addScriptTag`, speed up `findTextElement` with direct handle lookups, and cache scenario undo hotkeys.
+
+- [`197d583`](https://github.com/udecode/plate/commit/197d583838297c66c1bfb6bc81ae0abf08f011ad) by [@zbeyens](https://github.com/zbeyens) – Serialize `copyPayloadThroughNativeEvent` and `cutPayloadThroughNativeEvent` through `withExclusiveClipboardAccess` so parallel Playwright workers cannot overwrite the OS clipboard during copy/cut/paste tests.
+
 ## 54.0.0-beta.122
 
 ### Patch Changes

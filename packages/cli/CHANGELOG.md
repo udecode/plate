@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.123
+
+### Patch Changes
+
+- [`fb0463f`](https://github.com/udecode/plate/commit/fb0463fe9c60718e894ec73a175a76135b578307) by [@zbeyens](https://github.com/zbeyens) – Use request filesystem layers instead of callback FS RPC in `plate generate` to prevent TypeScript IPC stalls
+
 ## 54.0.0-beta.122
 
 ## 54.0.0-beta.121
