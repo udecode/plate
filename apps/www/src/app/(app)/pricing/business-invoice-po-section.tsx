@@ -45,6 +45,10 @@ export function BusinessInvoicePoSection({
   const [mailtoSentPo, setMailtoSentPo] = React.useState<string | null>(null);
   const [referenceCode, setReferenceCode] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
+  const companyInputRef = React.useRef<HTMLInputElement>(null);
+  const emailInputRef = React.useRef<HTMLInputElement>(null);
+  const poInputRef = React.useRef<HTMLInputElement>(null);
+  const termsCheckboxRef = React.useRef<HTMLButtonElement>(null);
 
   const clearFeedback = () => {
     if (error) setError(null);
@@ -54,30 +58,27 @@ export function BusinessInvoicePoSection({
 
   const stripeLive = PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
   const showPeppolNote = isBelgianVat(vatId);
+  const invalidFields = {
+    acceptTerms: !acceptTerms,
+    billingEmail: !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(billingEmail.trim()),
+    companyLegalName: companyLegalName.trim().length < 2,
+    poNumber: poNumber.trim().length < 1,
+  };
 
   const formattedBody = React.useMemo(
     () =>
       [
         'Plate Business - Prepaid Annual Invoice & PO Request ($4,990/yr)',
         '',
-        `Company legal name: ${companyLegalName.trim() || '[Company legal name]'}`,
-        `Billing email: ${billingEmail.trim() || '[ap@company.com]'}`,
-        `PO number: ${poNumber.trim() || '[PO-2026-001]'}`,
+        `Company legal name: ${companyLegalName.trim()}`,
+        `Billing email: ${billingEmail.trim()}`,
+        `PO number: ${poNumber.trim()}`,
         `VAT / Tax ID: ${vatId.trim() || 'N/A'}`,
         `Belgian B2B Peppol e-invoice needed: ${showPeppolNote ? 'Yes (BE VAT)' : 'No'}`,
         'Plan: Plate Business Annual ($4,990/yr excl. VAT, 1 org unlimited devs & own apps)',
-        acceptTerms
-          ? 'Terms: Standard click-through Plate Business Terms accepted (prepaid; access provisions on cleared payment; async default).'
-          : 'Terms: Pending buyer confirmation of standard Plate Business Terms (https://platejs.org/terms).',
+        'Terms: Standard click-through Plate Business Terms accepted (prepaid; access provisions on cleared payment; async default).',
       ].join('\n'),
-    [
-      acceptTerms,
-      billingEmail,
-      companyLegalName,
-      poNumber,
-      showPeppolNote,
-      vatId,
-    ]
+    [billingEmail, companyLegalName, poNumber, showPeppolNote, vatId]
   );
 
   const mailtoHref = React.useMemo(() => {
@@ -86,17 +87,28 @@ export function BusinessInvoicePoSection({
   }, [formattedBody, poNumber]);
 
   const validate = () => {
-    if (
-      companyLegalName.trim().length < 2 ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(billingEmail.trim()) ||
-      poNumber.trim().length < 1 ||
-      !acceptTerms
-    ) {
+    const firstInvalidRef = invalidFields.companyLegalName
+      ? companyInputRef
+      : invalidFields.billingEmail
+        ? emailInputRef
+        : invalidFields.poNumber
+          ? poInputRef
+          : invalidFields.acceptTerms
+            ? termsCheckboxRef
+            : null;
+
+    if (firstInvalidRef) {
       setError(t.validationError);
+      firstInvalidRef.current?.focus();
       return false;
     }
     setError(null);
     return true;
+  };
+
+  const handleCopyRequest = () => {
+    if (!validate()) return;
+    copyToClipboard(formattedBody);
   };
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
@@ -169,13 +181,16 @@ export function BusinessInvoicePoSection({
         </dl>
       </div>
 
-      <form className="flex flex-col" onSubmit={handleSubmit}>
+      <form className="flex flex-col" noValidate onSubmit={handleSubmit}>
         <div className="grid gap-4 p-5 sm:grid-cols-2 md:p-6">
           <div className="space-y-2">
             <Label className="text-xs" htmlFor="po-company-name">
               {t.companyLegalName}
             </Label>
             <Input
+              ref={companyInputRef}
+              aria-describedby={error ? 'po-form-error' : undefined}
+              aria-invalid={Boolean(error && invalidFields.companyLegalName)}
               className="scroll-mt-24"
               id="po-company-name"
               placeholder={t.companyLegalNamePlaceholder}
@@ -192,6 +207,9 @@ export function BusinessInvoicePoSection({
               {t.billingEmail}
             </Label>
             <Input
+              ref={emailInputRef}
+              aria-describedby={error ? 'po-form-error' : undefined}
+              aria-invalid={Boolean(error && invalidFields.billingEmail)}
               className="scroll-mt-24"
               id="po-billing-email"
               placeholder={t.billingEmailPlaceholder}
@@ -209,6 +227,9 @@ export function BusinessInvoicePoSection({
               {t.poNumber}
             </Label>
             <Input
+              ref={poInputRef}
+              aria-describedby={error ? 'po-form-error' : undefined}
+              aria-invalid={Boolean(error && invalidFields.poNumber)}
               className="scroll-mt-24"
               id="po-number"
               placeholder={t.poNumberPlaceholder}
@@ -244,6 +265,9 @@ export function BusinessInvoicePoSection({
 
           <div className="relative flex items-start gap-2.5 sm:col-span-2">
             <Checkbox
+              ref={termsCheckboxRef}
+              aria-describedby={error ? 'po-form-error' : undefined}
+              aria-invalid={Boolean(error && invalidFields.acceptTerms)}
               checked={acceptTerms}
               className="mt-0.5 scroll-mt-24"
               id="po-accept-terms"
@@ -263,6 +287,7 @@ export function BusinessInvoicePoSection({
           {error && (
             <p
               className="text-xs font-medium text-destructive sm:col-span-2"
+              id="po-form-error"
               role="alert"
             >
               {error}
@@ -307,7 +332,7 @@ export function BusinessInvoicePoSection({
             className="w-full sm:w-auto"
             type="button"
             variant="outline"
-            onClick={() => copyToClipboard(formattedBody)}
+            onClick={handleCopyRequest}
           >
             {isCopied ? (
               <CheckIcon aria-hidden className="size-3.5" />
