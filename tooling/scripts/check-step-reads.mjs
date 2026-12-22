@@ -106,17 +106,20 @@ const runTraced = ({ command, dir }) =>
     const log = mkdtempSync(path.join(tmpdir(), 'step-reads-'));
     const cwd = path.join(root, dir);
     const started = Date.now();
+    // Trace each step standalone without check.mjs's upfront prebuild shortcut
+    // so ensure-platejs-dist.mjs exercises its normal dist staleness probes.
+    const { PLATE_DIST_PREBUILT: _prebuiltDist, ...tracedEnv } = process.env;
     const child = spawn('bash', ['-o', 'pipefail', '-c', command], {
       cwd,
       env: {
-        ...process.env,
-        NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${preload}`]
+        ...tracedEnv,
+        NODE_OPTIONS: [tracedEnv.NODE_OPTIONS, `--import=${preload}`]
           .filter(Boolean)
           .join(' '),
         PATH: [
           path.join(cwd, 'node_modules/.bin'),
           path.join(root, 'node_modules/.bin'),
-          process.env.PATH,
+          tracedEnv.PATH,
         ].join(path.delimiter),
         STEP_READS_LOG: log,
       },

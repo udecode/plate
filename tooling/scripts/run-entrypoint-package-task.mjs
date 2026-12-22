@@ -119,13 +119,14 @@ const runFocused = () => {
 };
 
 const assertDependencyCache = () => {
+  const { TURBO_FORCE: _turboForce, ...dryEnv } = process.env;
   const result = spawnSync(
     turboExecutable,
     ['run', taskName, `--filter=${packageName}`, '--dry=json'],
     {
       cwd: repoRoot,
       encoding: 'utf-8',
-      env: process.env,
+      env: dryEnv,
       maxBuffer: 64 * 1024 * 1024,
     }
   );

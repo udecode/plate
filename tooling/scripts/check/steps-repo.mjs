@@ -200,6 +200,7 @@ export const steps = [
     affected: touches(
       '.gitignore',
       'private-apps/',
+      'tooling/scripts/local-ci-store.mjs',
       'tooling/scripts/private-files.mjs',
       'tooling/scripts/publish-templates.materialize.mjs',
       'tooling/scripts/template-deploy.guards.mjs'

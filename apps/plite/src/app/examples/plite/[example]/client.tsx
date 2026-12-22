@@ -5,6 +5,10 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
+import type {
+  ExampleResetController,
+  ExampleResetMountOptions,
+} from '../../../editor-example-reset';
 import {
   type PliteExampleId,
   pliteExampleComponents,
@@ -47,22 +51,6 @@ const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
   'synced-blocks',
   'tables',
 ]);
-
-type ExampleResetMountOptions = {
-  exampleId?: string;
-  url?: string;
-};
-
-declare global {
-  interface Window {
-    __EDITOR_EXAMPLE_RESET__?: {
-      exampleId: string;
-      mount: (options?: ExampleResetMountOptions) => Promise<void> | void;
-      supportsExample?: (exampleId: string) => boolean;
-      unmount: () => Promise<void> | void;
-    };
-  }
-}
 
 function SearchParamsMirror({
   onSearchChange,
@@ -118,12 +106,14 @@ export function PliteExampleClient({
       return undefined;
     }
 
-    const controller = {
+    const controller: ExampleResetController = {
       exampleId,
       supportsExample: (targetId: string) =>
         IN_PAGE_RESET_EXAMPLES.has(targetId as PliteExampleId),
-      mount: async (options?: ExampleResetMountOptions) => {
-        const nextExampleId = (options?.exampleId ??
+      mount: async (options?: ExampleResetMountOptions | string) => {
+        const resolvedOptions =
+          typeof options === 'string' ? { url: options } : options;
+        const nextExampleId = (resolvedOptions?.exampleId ??
           instanceRef.current.exampleId) as PliteExampleId;
         if (!IN_PAGE_RESET_EXAMPLES.has(nextExampleId)) {
           throw new Error(`Example "${nextExampleId}" does not support reset`);
@@ -141,8 +131,8 @@ export function PliteExampleClient({
           });
         }
 
-        if (typeof options?.url === 'string') {
-          const parsed = new URL(options.url, window.location.origin);
+        if (typeof resolvedOptions?.url === 'string') {
+          const parsed = new URL(resolvedOptions.url, window.location.origin);
           const nextRelative = `${parsed.pathname}${parsed.search}${parsed.hash}`;
           const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
           const targetSearch = parsed.searchParams.toString();

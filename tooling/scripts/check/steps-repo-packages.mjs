@@ -246,7 +246,9 @@ export const steps = [
             file === 'tooling/scripts/check-hook-generics.mjs' ||
             file === 'tooling/scripts/check-hook-generics-baseline.json' ||
             file === 'tooling/scripts/finding-baseline.mjs' ||
+            file === 'packages/platejs/scripts/build-initializers.mjs' ||
             file === 'packages/platejs/scripts/build-vnext.mjs' ||
+            file === 'packages/platejs/scripts/subpath-source-map.json' ||
             file === 'tooling/scripts/vnext-esbuild.mjs' ||
             file.startsWith('tooling/entrypoints/') ||
             /^packages\/platejs\/(?:package|tsconfig)\.json$/u.test(file)
@@ -295,6 +297,7 @@ export const steps = [
     affected: (files) =>
       touches(
         'apps/www/api-reference-baseline.json',
+        'packages/platejs/scripts/subpath-source-map.json',
         'tooling/scripts/check-api-reference-docs.mjs',
         'tooling/scripts/finding-baseline.mjs',
         'tooling/scripts/plate-public-exports.mjs'
@@ -316,6 +319,7 @@ export const steps = [
     affected: touches(
       'packages/platejs/src/',
       'packages/platejs/package.json',
+      'packages/platejs/scripts/subpath-source-map.json',
       'tooling/entrypoints/',
       'tooling/scripts/migrate-platejs-entrypoint-imports.mjs'
     ),

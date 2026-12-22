@@ -316,9 +316,15 @@ export const createEditorHarnessClipboard = ({
   readHtml: async () =>
     withExclusiveClipboardAccess(async () => readClipboardHtml(surface)),
   copyEventPayload: async () => copyPayloadThroughEvent(root),
-  copyNativeEventPayload: async () => copyPayloadThroughNativeEvent(root),
+  copyNativeEventPayload: async () =>
+    withExclusiveClipboardAccess(async () =>
+      copyPayloadThroughNativeEvent(root)
+    ),
   cutEventPayload: async () => cutPayloadThroughEvent(root),
-  cutNativeEventPayload: async () => cutPayloadThroughNativeEvent(root),
+  cutNativeEventPayload: async () =>
+    withExclusiveClipboardAccess(async () =>
+      cutPayloadThroughNativeEvent(root)
+    ),
   copyPayload: async () =>
     withExclusiveClipboardAccess(async () => {
       await root.press('ControlOrMeta+C');

@@ -329,13 +329,19 @@ const captureNativeClipboardPayload = async (
 export const copyPayloadThroughNativeEvent = async (
   root: Locator,
   runPress?: (press: () => Promise<void>) => Promise<void>
-) => captureNativeClipboardPayload(root, 'copy', runPress);
+) =>
+  withExclusiveClipboardAccess(() =>
+    captureNativeClipboardPayload(root, 'copy', runPress)
+  );
 
 /** Capture the payload written by the editor during a real cut shortcut. */
 export const cutPayloadThroughNativeEvent = async (
   root: Locator,
   runPress?: (press: () => Promise<void>) => Promise<void>
-) => captureNativeClipboardPayload(root, 'cut', runPress);
+) =>
+  withExclusiveClipboardAccess(() =>
+    captureNativeClipboardPayload(root, 'cut', runPress)
+  );
 
 export const pastePayloadThroughEvent = async (
   root: Locator,
