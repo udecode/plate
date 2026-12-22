@@ -273,7 +273,7 @@ function Chip({
 
 function PromptGlimpse() {
   return (
-    <div className="flex h-full flex-col justify-end gap-1.5 bg-muted/40 p-2 lg:max-xl:gap-1 lg:max-xl:p-1.5 dark:bg-muted/15">
+    <div className="flex h-full flex-col justify-end gap-1.5 bg-muted/40 p-2 lg:[container-type:size] lg:max-xl:gap-1 lg:max-xl:p-1.5 dark:bg-muted/15">
       <div className="hidden min-h-0 flex-1 flex-col justify-end overflow-hidden [@media(min-height:980px)]:flex">
         <div className="rounded-lg border bg-background/85 px-2.5 py-2 text-[11px] leading-[1.5] text-muted-foreground">
           <span className="font-medium text-foreground">
@@ -287,13 +287,13 @@ function PromptGlimpse() {
         {HOME_PROMPT.suggestions.slice(0, 3).map((item) => (
           <span
             key={item.label}
-            className="inline-flex h-5 shrink-0 items-center rounded-full border bg-background px-2 text-[10.5px] font-medium"
+            className="inline-flex h-5 shrink-0 items-center rounded-full border bg-background px-2 text-[10.5px] font-medium lg:[@container(max-height:142px)]:h-[18px]"
           >
             {item.label}
           </span>
         ))}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col justify-between gap-1 rounded-xl border bg-background px-2 py-1.5 shadow-xs [@media(min-height:980px)]:flex-none">
+      <div className="flex min-h-0 flex-1 flex-col justify-between gap-2 rounded-xl border bg-background px-2 py-1.5 shadow-xs [@media(min-height:980px)]:flex-none">
         <div className="flex min-h-0 flex-col gap-1">
           <div className="flex min-w-0 shrink-0 items-center gap-1">
             <span className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-[5px] border bg-muted/40 px-1.5 text-[10px] leading-none text-muted-foreground">
@@ -305,7 +305,7 @@ function PromptGlimpse() {
               <span className="truncate">{HOME_PROMPT.citeText}</span>
             </span>
           </div>
-          <p className="text-xs leading-[1.5] text-pretty lg:max-xl:text-[11px] lg:max-xl:leading-[1.45]">
+          <p className="text-xs leading-[1.4] text-pretty lg:max-xl:text-[11px] lg:max-xl:leading-[1.35]">
             Draft the notice clause for <Chip>@{HOME_PROMPT.file.label}</Chip>,
             run <Chip>${HOME_PROMPT.skill}</Chip>
             {HOME_PROMPT.tail}
@@ -313,11 +313,11 @@ function PromptGlimpse() {
           </p>
         </div>
         <div className="flex shrink-0 items-center justify-between gap-2">
-          <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground lg:[@container(max-height:142px)]:hidden">
             <PaperclipIcon className="size-3 shrink-0" />
             <span className="truncate">@ context · / commands · $ skills</span>
           </span>
-          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
+          <span className="ml-auto flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
             <ArrowUpIcon className="size-3" />
           </span>
         </div>
@@ -338,21 +338,23 @@ const MD_SOURCE: ReadonlyArray<readonly [string, string, string]> = [
 function MarkdownGlimpse() {
   return (
     <div className="grid h-full grid-cols-2 divide-x">
-      <div className="min-w-0 overflow-hidden bg-muted/40 [mask-image:linear-gradient(to_right,black_88%,transparent)] px-2.5 py-2 font-mono text-[10px] leading-[1.7] dark:bg-muted/15">
-        {MD_SOURCE.map(([id, tone, line], index) => (
-          <div key={id} className={cn('whitespace-pre', tone)}>
-            <span className="mr-2 text-muted-foreground/50 select-none">
-              {index + 1}
-            </span>
-            {line || ' '}
-          </div>
-        ))}
+      <div className="min-w-0 overflow-hidden bg-muted/40 [mask-image:linear-gradient(to_bottom,black_86%,transparent)] dark:bg-muted/15">
+        <div className="h-full overflow-hidden [mask-image:linear-gradient(to_right,black_88%,transparent)] px-2.5 py-1.5 font-mono text-[10px] leading-[1.45]">
+          {MD_SOURCE.map(([id, tone, line], index) => (
+            <div key={id} className={cn('whitespace-pre', tone)}>
+              <span className="mr-2 text-muted-foreground/50 select-none">
+                {index + 1}
+              </span>
+              {line || ' '}
+            </div>
+          ))}
+        </div>
       </div>
-      <div className="min-w-0 overflow-hidden px-3 py-2">
+      <div className="min-w-0 overflow-hidden px-3 py-1.5">
         <p className="text-xs leading-4 font-semibold tracking-tight">
           Positions
         </p>
-        <div className="mt-1.5 overflow-hidden rounded-md border text-[10px] leading-none">
+        <div className="mt-1 overflow-hidden rounded-md border text-[10px] leading-none">
           <div className="grid grid-cols-[1fr_auto] gap-3 border-b bg-muted/50 px-2 py-1 font-medium text-muted-foreground">
             <span>Clause</span>
             <span>Cap</span>
@@ -402,7 +404,7 @@ function CommentGlimpse() {
   const [, first, second] = HOME_COMMENT_THREAD;
 
   return (
-    <div className="flex h-full flex-col gap-1.5 bg-muted/40 p-2.5 dark:bg-muted/15">
+    <div className="flex h-full flex-col gap-1.5 bg-muted/40 p-2.5 lg:[container-type:size] dark:bg-muted/15">
       <div className="flex items-start gap-2 rounded-lg border bg-background p-2">
         <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-violet-600 text-[9px] font-semibold text-white">
           {first.initials}
@@ -428,7 +430,7 @@ function CommentGlimpse() {
           </span>
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 items-start gap-2 overflow-hidden rounded-lg border bg-background p-2">
+      <div className="flex min-h-0 flex-1 items-start gap-2 overflow-hidden rounded-lg border bg-background p-2 lg:[@container(max-height:112px)]:hidden">
         <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-sky-600 text-[9px] font-semibold text-white">
           {second.initials}
         </span>
@@ -668,7 +670,7 @@ export function HomeBento({
           ))}
           <GlimpseTile
             app={starter('comment')}
-            className="h-44 sm:col-span-3 lg:col-span-1 lg:h-auto"
+            className="h-auto sm:col-span-3 sm:h-48 lg:col-span-1 lg:h-auto"
             locale={locale}
             onOpen={onOpen}
           >
@@ -676,7 +678,7 @@ export function HomeBento({
           </GlimpseTile>
           <GlimpseTile
             app={starter('basic')}
-            className="h-44 sm:col-span-3 lg:col-span-1 lg:h-auto"
+            className="h-44 sm:col-span-3 sm:h-48 lg:col-span-1 lg:h-auto"
             locale={locale}
             onOpen={onOpen}
           >

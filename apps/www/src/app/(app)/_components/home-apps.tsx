@@ -174,9 +174,9 @@ export const isHomeProApp = (id: HomeAppId): id is TemplateAppId =>
  * laptops (1280x760) as well as standard desktop (1280x900).
  */
 export const HOME_BENTO_HEIGHT =
-  'lg:h-[clamp(33rem,calc(100dvh-var(--header-height)-14.125rem),58rem)]';
+  'lg:h-[clamp(31.25rem,calc(100dvh-var(--header-height)-14.5rem),58rem)]';
 export const HOME_STAGE_BODY_HEIGHT =
-  'h-[clamp(24rem,calc(100dvh-var(--header-height)-var(--home-stage-footer,0px)-16.25rem-env(safe-area-inset-bottom,0px)),38rem)] md:h-[max(27.25rem_-_var(--home-stage-footer,0px),100dvh_-_var(--header-height)_-_var(--home-stage-footer,0px)_-_16.875rem)]';
+  'h-[clamp(24rem,calc(100dvh-var(--header-height)-var(--home-stage-footer,0px)-16.25rem-env(safe-area-inset-bottom,0px)),38rem)] md:h-[max(27.25rem_-_var(--home-stage-footer,0px),100dvh_-_var(--header-height)_-_var(--home-stage-footer,0px)_-_17.25rem)]';
 
 const ICONS: Record<HomeAppId, React.ReactNode> = {
   agent: (

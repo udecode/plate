@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import * as React from 'react';
 
+import { siteConfig } from '@/config/site';
 import { createOgImageUrl } from '@/lib/og-signature';
 import { getPlaygroundPreviewData } from '@/lib/playground-preview-data';
 
@@ -12,6 +13,7 @@ const { description, title } = HOME_HERO_COPY.cn;
 const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {
+  alternates: { canonical: `${siteConfig.url}/cn` },
   description,
   openGraph: { images: [{ url: ogImage }] },
   title,

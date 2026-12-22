@@ -14,13 +14,15 @@ export function Logo() {
   return (
     <Button
       asChild
-      size="icon"
+      size="sm"
       variant="ghost"
-      className="hidden size-8 lg:flex"
+      className="h-8 shrink-0 gap-1.5 px-2 text-foreground lg:mr-1"
     >
       <Link href={getLocalizedPath(locale, '/')}>
-        <Icons.logo className="size-5" />
-        <span className="sr-only">{siteConfig.name}</span>
+        <Icons.logo aria-hidden="true" className="size-4 shrink-0" />
+        <span className="text-sm font-semibold tracking-tight">
+          {siteConfig.name}
+        </span>
       </Link>
     </Button>
   );

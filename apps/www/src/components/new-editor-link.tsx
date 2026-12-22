@@ -21,6 +21,8 @@ export function NewEditorLink({ className }: { className?: string }) {
     return null;
   }
 
+  const isHome = pathname === '/' || pathname === '/cn';
+
   return (
     <Button
       asChild
@@ -30,7 +32,7 @@ export function NewEditorLink({ className }: { className?: string }) {
       )}
       data-slot="new-editor-link"
       size="sm"
-      variant="default"
+      variant={isHome ? 'outline' : 'default'}
     >
       <Link href={getLocalizedPath(locale, '/create')}>
         <PlusIcon aria-hidden="true" className="size-3.5" />

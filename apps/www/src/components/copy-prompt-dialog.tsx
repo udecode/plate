@@ -1,6 +1,7 @@
 'use client';
 
 import { CheckIcon, CopyIcon, TerminalIcon } from 'lucide-react';
+import { usePathname } from 'next/navigation';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -161,20 +162,27 @@ function PromptPickerBody({
 
 export function CopyPromptDialog({
   className,
+  hideOnHome = false,
   label = 'Copy Prompt',
   showIcon = true,
   size = 'sm',
   variant = 'outline',
 }: {
   className?: string;
+  hideOnHome?: boolean;
   label?: string;
   showIcon?: boolean;
   size?: React.ComponentProps<typeof Button>['size'];
   variant?: React.ComponentProps<typeof Button>['variant'];
 }) {
+  const pathname = usePathname();
   const [framework, setFramework] =
     React.useState<QuickstartFrameworkId>('next');
   const [setup, setSetup] = React.useState<QuickstartSetupId>('plate-ui');
+
+  if (hideOnHome && (pathname === '/' || pathname === '/cn')) {
+    return null;
+  }
 
   return (
     <Dialog>

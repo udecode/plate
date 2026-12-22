@@ -115,9 +115,10 @@ export function MobileNav({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          size="icon"
           variant="ghost"
           className={cn(
-            'extend-touch-target mr-2 h-8 w-auto touch-manipulation items-center justify-start gap-2.5 px-0 text-base hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-0 active:bg-transparent lg:hidden dark:hover:bg-transparent',
+            'extend-touch-target mr-1 size-8 touch-manipulation items-center justify-center px-0 hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-0 active:bg-transparent lg:hidden dark:hover:bg-transparent',
             className
           )}
           onFocus={() => {
@@ -127,7 +128,7 @@ export function MobileNav({
             preloadDocsSidebar(locale);
           }}
         >
-          <div className="relative flex h-8 w-4 items-center justify-center">
+          <div className="relative flex size-8 items-center justify-center">
             <div className="relative size-4">
               <span
                 className={cn(
@@ -144,9 +145,6 @@ export function MobileNav({
             </div>
             <span className="sr-only">{content.toggleMenu}</span>
           </div>
-          <span className="flex h-8 items-center text-lg leading-none font-medium">
-            {content.menu}
-          </span>
         </Button>
       </PopoverTrigger>
       {/* oxlint-disable-next-line react-doctor/no-transition-all -- [P1 local-invariant] The shared popover owns its transition properties; this caller only sets duration and backdrop behavior. */}

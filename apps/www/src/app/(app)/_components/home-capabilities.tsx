@@ -553,17 +553,19 @@ function Specimen({ id }: { id: CapabilityId }) {
         <Sheet className="inset-x-5 top-5 bottom-0 rounded-b-none border-b-0">
           <div className="mb-5 flex items-center justify-between">
             <div className="flex -space-x-1.5">
-              {['bg-sky-700', 'bg-violet-700', 'bg-foreground/40'].map(
-                (tone) => (
-                  <span
-                    key={tone}
-                    className={cn(
-                      'size-5 rounded-full border-2 border-background',
-                      tone
-                    )}
-                  />
-                )
-              )}
+              {[
+                'bg-sky-700',
+                'bg-violet-700',
+                'bg-neutral-400 dark:bg-neutral-500',
+              ].map((tone) => (
+                <span
+                  key={tone}
+                  className={cn(
+                    'size-5 rounded-full border-2 border-background',
+                    tone
+                  )}
+                />
+              ))}
             </div>
             <span className="flex items-center gap-1 text-xs text-muted-foreground">
               <LockIcon className="size-3 text-emerald-600 dark:text-emerald-400" />

@@ -54,6 +54,7 @@ export function SiteHeader() {
 
           <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2 md:flex-1 md:justify-end">
             <CopyPromptDialog
+              hideOnHome
               label="Quickstart"
               variant="outline"
               className="hidden h-8 rounded-md px-2.5 text-xs shadow-none sm:inline-flex"
