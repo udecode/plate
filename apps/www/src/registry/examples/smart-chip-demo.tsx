@@ -1,6 +1,6 @@
 'use client';
 
-import { LockIcon } from 'lucide-react';
+import { PlugIcon } from 'lucide-react';
 import type { Descendant, EditorDocumentValue } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import {
@@ -8,7 +8,6 @@ import {
   type SmartChipProviderId,
   type SmartChipResolution,
   type SmartChipResolvedData,
-  buildProjectedSmartChipSummary,
   collapseInaccessibleResolution,
   parseSmartChipUrl,
   projectSmartChipFields,
@@ -37,14 +36,14 @@ import { SmartChipRules } from '@/registry/components/editor/smart-chip-plugin';
 
 const VIEWERS = [
   {
-    hidden: new Set(['amount']),
-    id: 'Engineering',
-    providers: ['github', 'linear', 'hubspot', 'salesforce'],
-  },
-  {
     hidden: new Set(['assignee', 'ci']),
     id: 'Sales',
     providers: ['linear', 'hubspot', 'salesforce'],
+  },
+  {
+    hidden: new Set(['amount']),
+    id: 'Engineering',
+    providers: ['github', 'linear', 'hubspot', 'salesforce'],
   },
   { hidden: new Set(SMART_CHIP_ALL_FIELDS), id: 'Guest', providers: [] },
 ] as const;
@@ -64,10 +63,10 @@ const ADVANCE = {
 
 const RECORDS = {
   [DEAL]: {
-    amount: '$240,000 ARR',
+    amount: '$240k ARR',
     owner: 'Elena Morales',
     status: { label: 'Negotiation', tone: 'in_progress' },
-    title: 'Northstar Financial Renewal',
+    title: 'Meridian Renewal',
   },
   [LINEAR]: {
     assignee: { name: 'Samir Patel' },
@@ -78,7 +77,7 @@ const RECORDS = {
     amount: '$480,000 ARR',
     owner: 'Jordan Blake',
     stage: 'Negotiation',
-    status: { label: 'Commit', tone: 'in_progress' },
+    status: { label: 'Negotiation', tone: 'in_progress' },
     title: 'Northstar Payments Expansion',
     updatedAt: '6m ago',
   },
@@ -89,6 +88,20 @@ const RECORDS = {
     title: 'Webhook idempotency checks',
   },
 } as const;
+
+// Each writer receives only the viewer's projected fields, so it cannot leak a hidden one.
+const SUMMARIES: Record<string, (data: SmartChipResolvedData) => string> = {
+  [DEAL]: ({ amount, owner }) =>
+    `${owner} is negotiating the first Checkout v3 account, so closing ${amount ?? 'it'} proves the launch.`,
+  [LINEAR]: ({ assignee }) =>
+    `Security review is the last engineering gate before November 18${assignee ? `, and ${assignee.name} owns the fixes` : ''}.`,
+  [OPPORTUNITY]: ({ amount, owner, stage }) =>
+    stage === ADVANCE.payload.stage
+      ? `The expansion is signed, so ${owner} can start Northstar onboarding for November 18.`
+      : `Legal sign-off is the last step before ${owner} can close ${amount ?? 'the expansion'}.`,
+  [PR]: ({ assignee }) =>
+    `${assignee ? `${assignee.name}'s fix` : 'The fix'} has shipped, so webhooks no longer block the November 18 launch.`,
+};
 
 const CATALOG = [PR, LINEAR, DEAL, OPPORTUNITY].flatMap((url) => {
   const parsed = parseSmartChipUrl(url);
@@ -165,36 +178,47 @@ function createWorkspace(): Omit<
       ),
     viewerKey: keyOf(VIEWERS[0]),
   });
+  const canAdvance = () => store.getViewerKey().startsWith('Sales:');
 
   return {
     getAvailableActions: ({ resolution }) =>
       resolution.status === 'resolved' &&
       resolution.provider === 'salesforce' &&
       resolution.data.stage !== ADVANCE.payload.stage
-        ? [ADVANCE]
+        ? [
+            canAdvance()
+              ? ADVANCE
+              : {
+                  ...ADVANCE,
+                  disabledReason: 'Only Sales can advance this deal',
+                },
+          ]
         : [],
     onExecuteAction: async ({ action, idempotencyKey, ifMatch, url }) => {
       await wait(500);
-      const viewerKey = store.getViewerKey();
       const parsed = parseSmartChipUrl(url);
       const record = live.get(url);
-      if (!parsed || !record || !viewerKey.startsWith('Sales:')) {
-        return { status: 'forbidden' };
-      }
+      if (!parsed || !record || !canAdvance()) return { status: 'forbidden' };
       if (ifMatch !== record.etag) {
         return { currentEtag: record.etag, status: 'conflict' };
       }
       const { stage } = ADVANCE.payload;
       const etag = `v${Number(record.etag.slice(1)) + 1}`;
-      const status = { label: stage, tone: 'done' } as const;
-      live.set(url, { data: { ...record.data, stage, status }, etag });
-
+      live.set(url, {
+        data: {
+          ...record.data,
+          stage,
+          status: { label: stage, tone: 'done' },
+          updatedAt: 'Just now',
+        },
+        etag,
+      });
       return {
         action,
         auditReceipt: `psc1.${idempotencyKey.replaceAll('-', '').slice(0, 20)}`,
         etag,
         provider: parsed.provider,
-        resolution: resolve(viewerKey, url),
+        resolution: resolve(store.getViewerKey(), url),
         resourceId: parsed.resourceId,
         status: 'applied',
       };
@@ -209,7 +233,7 @@ function createWorkspace(): Omit<
         provider: resolution.provider,
         resourceId: resolution.resourceId,
         status: 'ready',
-        summary: buildProjectedSmartChipSummary(resolution),
+        summary: SUMMARIES[url](resolution.data),
       };
     },
     store,
@@ -219,6 +243,7 @@ function createWorkspace(): Omit<
 export default function SmartChipDemo() {
   const [access, setAccess] = React.useState<Access>(VIEWERS[0]);
   const [workspace] = React.useState(createWorkspace);
+  const viewerLabelId = React.useId();
 
   const viewAs = (next: Access) => {
     setAccess(next);
@@ -251,25 +276,34 @@ export default function SmartChipDemo() {
       }
     >
       <EditorRoot editor={editor}>
-        <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-col p-4">
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-col p-2 sm:p-4">
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">
             <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border px-2 py-1.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="inline-flex shrink-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
-                  <LockIcon className="size-3.5 shrink-0" />
-                  <span>{`${access.providers.length} of ${VIEWERS[0].providers.length} apps connected`}</span>
+                  <PlugIcon className="size-3.5 shrink-0" />
+                  <span>
+                    {access.providers.length} of {CATALOG.length} apps
+                    <span className="max-sm:sr-only"> connected</span>
+                  </span>
                 </span>
                 <SmartChipToolbarButton />
               </div>
               <div
-                aria-label="View as"
-                className="inline-flex shrink-0 rounded-lg bg-muted p-0.5"
+                aria-labelledby={viewerLabelId}
+                className="inline-flex shrink-0 items-center rounded-lg bg-muted p-0.5"
                 role="group"
               >
+                <span
+                  className="px-2 text-xs text-muted-foreground max-sm:sr-only"
+                  id={viewerLabelId}
+                >
+                  Viewing as
+                </span>
                 {VIEWERS.map((viewer) => (
                   <Button
                     aria-pressed={access.id === viewer.id}
-                    className="h-7 px-2.5 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs aria-pressed:hover:bg-background dark:aria-pressed:bg-input/50 dark:aria-pressed:hover:bg-input/50"
+                    className="h-7 px-2 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs aria-pressed:hover:bg-background sm:px-2.5 sm:text-sm dark:aria-pressed:bg-input/50 dark:aria-pressed:hover:bg-input/50"
                     key={viewer.id}
                     onClick={() => viewAs(viewer)}
                     size="sm"
@@ -285,7 +319,7 @@ export default function SmartChipDemo() {
             <EditorFrame className="min-h-0 flex-1">
               <EditorContainer>
                 <Editor
-                  className="pt-6 pb-16"
+                  className="pt-3 pb-8 sm:pt-5 sm:pb-12 [&_h1:first-child]:mt-0"
                   placeholder="Type @ to insert a live chip, or paste a GitHub, Linear, HubSpot, or Salesforce URL..."
                   variant="default"
                 />

@@ -1515,6 +1515,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiCheckboxBlankCircleLine',
     tabler: 'IconCircleDashed',
   },
+  CircleDot: {
+    hugeicons: 'RecordIcon',
+    lucide: 'CircleDotIcon',
+    phosphor: 'RecordIcon',
+    remixicon: 'RiRecordCircleLine',
+    tabler: 'IconCircleDot',
+  },
   Database: {
     hugeicons: 'DatabaseIcon',
     lucide: 'DatabaseIcon',

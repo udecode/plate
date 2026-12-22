@@ -5,12 +5,14 @@ import {
   BanIcon,
   CheckCheckIcon,
   CheckIcon,
+  CircleDotIcon,
   CloudIcon,
   Code2Icon,
   ExternalLinkIcon,
   Link2Icon,
   Loader2Icon,
   LockIcon,
+  MoreHorizontalIcon,
   PenLineIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
@@ -58,6 +60,12 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -423,6 +431,7 @@ export function createSmartChipStore(
 
 export type SmartChipActionOption = Readonly<{
   action: SmartChipActionType;
+  /** Replaces the button with this read-only line, so name the blocked action. */
   disabledReason?: string;
   label: string;
   payload: Readonly<Record<string, string>>;
@@ -684,7 +693,7 @@ function renderProviderIcon(parsed: ParsedSmartChipUrl | null) {
     }
     case 'linear': {
       return (
-        <PlateAiIcon className="size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+        <CircleDotIcon className="size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
       );
     }
     case 'hubspot': {
@@ -783,62 +792,41 @@ function findChipRoot(
   return editor.read.roots().find((entry) => holdsChip(entry.root))?.root;
 }
 
-function SmartChipSummarySlot({
-  onRequest,
-  state,
-}: Readonly<{ onRequest: () => void; state?: SmartChipSummaryState }>) {
-  if (state?.status === 'ready') {
-    return (
-      <span
-        className="flex gap-1.5 rounded-md border border-violet-500/20 bg-violet-500/5 p-2 leading-relaxed text-foreground"
-        data-slot="smart-chip-summary"
-        data-state="ready"
-      >
-        <PlateAiIcon className="mt-0.5 size-3 shrink-0 text-violet-600 dark:text-violet-400" />
-        <span>{state.summary}</span>
-      </span>
-    );
-  }
-
-  const loading = state?.status === 'loading';
-
-  return (
-    <span
-      className="flex flex-wrap items-center gap-2"
-      data-slot="smart-chip-summary"
-      data-state={state?.status ?? 'idle'}
-    >
-      <Button
-        disabled={loading}
-        onClick={onRequest}
-        size="xs"
-        type="button"
-        variant="outline"
-      >
-        {loading ? (
-          <Loader2Icon className="mr-1 size-3 animate-spin" />
-        ) : (
-          <PlateAiIcon className="mr-1 size-3" />
-        )}
-        AI summary
-      </Button>
-      {state?.status === 'unavailable' && (
+function renderSummaryFeedback(state: SmartChipSummaryState) {
+  switch (state.status) {
+    case 'loading': {
+      return null;
+    }
+    case 'ready': {
+      return (
+        <span className="flex gap-1.5 rounded-md border border-violet-200 bg-violet-50 p-2 leading-relaxed text-foreground dark:border-violet-500/30 dark:bg-violet-500/10">
+          <PlateAiIcon className="mt-0.5 size-3 shrink-0 text-violet-600 dark:text-violet-400" />
+          <span>{state.summary}</span>
+        </span>
+      );
+    }
+    case 'unavailable': {
+      return (
         <span className="text-muted-foreground">
           No summary at your access level.
         </span>
-      )}
-      {state?.status === 'unauthorized' && (
+      );
+    }
+    case 'unauthorized': {
+      return (
         <span className="text-amber-700 dark:text-amber-300">
           Connect {PROVIDER_LABELS[state.provider]} to summarize.
         </span>
-      )}
-      {state?.status === 'error' && (
+      );
+    }
+    default: {
+      return (
         <span className="text-rose-700 dark:text-rose-300">
           Summary failed ({state.code}).
         </span>
-      )}
-    </span>
-  );
+      );
+    }
+  }
 }
 
 function renderActionFeedback({ label, result }: SmartChipActionRun) {
@@ -858,14 +846,12 @@ function renderActionFeedback({ label, result }: SmartChipActionRun) {
           {result.auditReceipt && (
             <span
               className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 font-medium"
+              data-receipt={result.auditReceipt}
               data-slot="smart-chip-receipt"
               title={result.auditReceipt}
             >
               <ShieldCheckIcon className="size-3" />
               Verified
-              <span className="max-w-24 truncate font-mono">
-                {result.auditReceipt}
-              </span>
             </span>
           )}
         </span>
@@ -904,47 +890,77 @@ function renderActionFeedback({ label, result }: SmartChipActionRun) {
 
 function SmartChipActionSlot({
   actions,
+  onRequestSummary,
   onRun,
   run,
+  summary,
 }: Readonly<{
   actions: readonly SmartChipActionOption[];
+  onRequestSummary?: () => void;
   onRun: (option: SmartChipActionOption) => void;
   run?: SmartChipActionRun;
+  summary?: SmartChipSummaryState;
 }>) {
   const pending = run?.result.status === 'pending';
-  const reasons = actions.flatMap((option) =>
-    option.disabledReason ? [option.disabledReason] : []
+  const summarizing = summary?.status === 'loading';
+  const enabledActions = actions.filter(
+    (option) => option.disabledReason === undefined
   );
+  const disabledReasons = new Set(
+    actions.flatMap((option) => option.disabledReason ?? [])
+  );
+  const canSummarize = onRequestSummary && summary?.status !== 'ready';
 
   return (
-    <span className="flex flex-col gap-1.5">
-      {actions.length > 0 && (
-        <span className="flex flex-wrap gap-1.5">
-          {actions.map((option) => (
+    <>
+      {(actions.length > 0 || canSummarize) && (
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          {enabledActions.map((option, index) => (
             <Button
               key={`${option.action}:${option.label}`}
               data-slot="smart-chip-action"
-              disabled={pending || option.disabledReason !== undefined}
+              disabled={pending}
               onClick={() => onRun(option)}
               size="xs"
               type="button"
-              variant="secondary"
+              variant={index === 0 ? 'default' : 'secondary'}
             >
               {pending ? (
-                <Loader2Icon className="mr-1 size-3 animate-spin" />
+                <Loader2Icon className="animate-spin" />
               ) : (
-                <PenLineIcon className="mr-1 size-3" />
+                <PenLineIcon />
               )}
               {option.label}
             </Button>
           ))}
+          {canSummarize && (
+            <Button
+              disabled={summarizing}
+              onClick={onRequestSummary}
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              {summarizing ? (
+                <Loader2Icon className="animate-spin" />
+              ) : (
+                <PlateAiIcon className="size-3" />
+              )}
+              AI summary
+            </Button>
+          )}
+          {[...disabledReasons].map((reason) => (
+            <span
+              key={reason}
+              className="flex items-center gap-1 text-muted-foreground"
+              data-slot="smart-chip-action-disabled"
+            >
+              <LockIcon className="size-3 shrink-0" />
+              {reason}
+            </span>
+          ))}
         </span>
       )}
-      {reasons.map((reason) => (
-        <span key={reason} className="text-muted-foreground">
-          {reason}
-        </span>
-      ))}
       {run && (
         <span
           data-slot="smart-chip-action-result"
@@ -953,7 +969,12 @@ function SmartChipActionSlot({
           {renderActionFeedback(run)}
         </span>
       )}
-    </span>
+      {summary && !summarizing && (
+        <span data-slot="smart-chip-summary" data-state={summary.status}>
+          {renderSummaryFeedback(summary)}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -1012,7 +1033,11 @@ export function SmartChipElement(
   if (summary && summary.scope !== scope) setSummary(null);
   if (actionRun && actionRun.scope !== scope) setActionRun(null);
 
-  const [open, setOpen] = React.useState(false);
+  // Leaving the chip closes a hover preview but never a pinned popover.
+  const [openMode, setOpenMode] = React.useState<'closed' | 'hover' | 'pinned'>(
+    'closed'
+  );
+  const open = openMode !== 'closed';
   const [anchor, setAnchor] = React.useState<HTMLButtonElement | null>(null);
   const hoverTimerRef = React.useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined
@@ -1038,7 +1063,7 @@ export function SmartChipElement(
   const handlePointerEnter = () => {
     clearHoverTimer();
     hoverTimerRef.current = setTimeout(() => {
-      setOpen(true);
+      setOpenMode((mode) => (mode === 'closed' ? 'hover' : mode));
       context?.store.ensureResolved(element.url, 'card');
     }, HOVER_OPEN_DELAY);
   };
@@ -1046,7 +1071,7 @@ export function SmartChipElement(
   const handlePointerLeave = () => {
     clearHoverTimer();
     hoverTimerRef.current = setTimeout(() => {
-      setOpen(false);
+      setOpenMode((mode) => (mode === 'hover' ? 'closed' : mode));
     }, HOVER_CLOSE_DELAY);
   };
 
@@ -1072,13 +1097,7 @@ export function SmartChipElement(
       : [];
 
   const runAction = (option: SmartChipActionOption) => {
-    if (
-      !context?.onExecuteAction ||
-      resolution.status !== 'resolved' ||
-      option.disabledReason !== undefined
-    ) {
-      return;
-    }
+    if (!context?.onExecuteAction || resolution.status !== 'resolved') return;
     const { onExecuteAction, store } = context;
     const id = crypto.randomUUID();
     const settle = (result: SmartChipActionState) =>
@@ -1099,6 +1118,7 @@ export function SmartChipElement(
       (result) => {
         settle(result);
         if (result.status === 'applied' || result.status === 'conflict') {
+          setSummary(null);
           store.refresh(element.url, fullAppearance);
         }
       },
@@ -1107,7 +1127,7 @@ export function SmartChipElement(
   };
 
   const switchAppearance = (next: SmartChipAppearance) => {
-    setOpen(false);
+    setOpenMode('closed');
     const root = findChipRoot(editor, path, element);
     if (next === appearance || !canMutateAt(editor, path, root)) return;
     (root ? createEditorView(editor, { root }) : editor).update((tx) => {
@@ -1117,7 +1137,16 @@ export function SmartChipElement(
 
   const resolvedData =
     resolution.status === 'resolved' ? resolution.data : undefined;
+  const providerLabel = parsed ? PROVIDER_LABELS[parsed.provider] : undefined;
   const primaryText = resolvedData?.title ?? fallbackLabel;
+  const eyebrow =
+    resolvedData?.title || !providerLabel ? fallbackLabel : providerLabel;
+  const headerTitle =
+    !resolvedData?.title &&
+    providerLabel &&
+    primaryText.startsWith(`${providerLabel} `)
+      ? primaryText.slice(providerLabel.length + 1)
+      : primaryText;
   const fieldRows = resolvedData
     ? [
         ['Stage', resolvedData.stage],
@@ -1135,10 +1164,10 @@ export function SmartChipElement(
       <span className="flex min-w-0 flex-col gap-0.5">
         <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
           {renderProviderIcon(parsed)}
-          <span className="truncate">{fallbackLabel}</span>
+          <span className="truncate">{eyebrow}</span>
         </span>
         <span className="text-sm leading-snug font-semibold text-foreground">
-          {primaryText}
+          {headerTitle}
         </span>
       </span>
       {resolvedData?.status ? (
@@ -1165,9 +1194,9 @@ export function SmartChipElement(
         <span
           className={cn(
             'grid gap-x-3 gap-y-1.5 rounded-md bg-muted/40 p-2',
-            appearance === 'embed'
-              ? 'grid-cols-2 sm:grid-cols-4'
-              : 'grid-cols-2'
+            'grid-cols-2',
+            appearance === 'embed' &&
+              (fieldRows.length <= 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4')
           )}
           data-slot="smart-chip-fields"
         >
@@ -1208,7 +1237,7 @@ export function SmartChipElement(
               type="button"
               variant="outline"
             >
-              <LockIcon className="mr-1 size-3" />
+              <LockIcon />
               Connect {PROVIDER_LABELS[resolution.provider]}
             </Button>
           )}
@@ -1228,75 +1257,41 @@ export function SmartChipElement(
         </span>
       )}
 
-      {context?.onRequestSummary &&
-        (resolution.status === 'resolved' ||
-          resolution.status === 'unavailable') && (
-          <SmartChipSummarySlot
-            onRequest={requestSummary}
-            state={summary?.state}
-          />
-        )}
-
-      {(actions.length > 0 || actionRun) && (
-        <SmartChipActionSlot
-          actions={actions}
-          onRun={runAction}
-          run={actionRun ?? undefined}
-        />
-      )}
+      <SmartChipActionSlot
+        actions={actions}
+        onRequestSummary={
+          context?.onRequestSummary &&
+          (resolution.status === 'resolved' ||
+            resolution.status === 'unavailable')
+            ? requestSummary
+            : undefined
+        }
+        onRun={runAction}
+        run={actionRun ?? undefined}
+        summary={summary?.state}
+      />
     </>
   );
 
   const footer = (
-    <span className="flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2">
-      <span className="flex items-center gap-1">
-        {href && (
-          <Button asChild size="xs" variant="ghost">
-            <a
-              aria-label="Open link"
-              href={href}
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              <ExternalLinkIcon className="mr-1 size-3" />
-              Open
-            </a>
-          </Button>
-        )}
-        {context && (
-          <Button
-            onClick={() => context.store.refresh(element.url, fullAppearance)}
-            size="xs"
-            type="button"
-            variant="ghost"
+    <span className="flex items-center gap-1 border-t border-border pt-2">
+      {href && (
+        <Button asChild size="xs" variant="ghost">
+          <a
+            aria-label="Open link"
+            href={href}
+            rel="noopener noreferrer"
+            target="_blank"
           >
-            <RefreshCwIcon className="mr-1 size-3" />
-            Refresh
-          </Button>
-        )}
-        {!readOnly && (
-          <Button
-            onClick={() => {
-              convertSmartChipToLink(
-                editor,
-                path,
-                findChipRoot(editor, path, element)
-              );
-              setOpen(false);
-            }}
-            size="xs"
-            type="button"
-            variant="ghost"
-          >
-            <UnlinkIcon className="mr-1 size-3" />
-            Plain link
-          </Button>
-        )}
-      </span>
+            <ExternalLinkIcon />
+            Open
+          </a>
+        </Button>
+      )}
       {!readOnly && (
         <span
           aria-label="Chip appearance"
-          className="inline-flex rounded-md bg-muted p-0.5"
+          className="ms-auto inline-flex rounded-md bg-muted p-0.5"
           role="group"
         >
           {APPEARANCE_OPTIONS.map((option) => (
@@ -1317,6 +1312,56 @@ export function SmartChipElement(
             </button>
           ))}
         </span>
+      )}
+      {(context || !readOnly) && (
+        <DropdownMenu
+          modal={false}
+          onOpenChange={(menuOpen) => {
+            // The menu renders outside the popover, so reaching for it must not close the hover preview.
+            if (menuOpen) {
+              setOpenMode((mode) => (mode === 'hover' ? 'pinned' : mode));
+            }
+          }}
+        >
+          <DropdownMenuTrigger>
+            <Button
+              aria-label="More chip actions"
+              className={cn(readOnly && 'ms-auto')}
+              size="icon-xs"
+              type="button"
+              variant="ghost"
+            >
+              <MoreHorizontalIcon />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {context && (
+              <DropdownMenuItem
+                onSelect={() =>
+                  context.store.refresh(element.url, fullAppearance)
+                }
+              >
+                <RefreshCwIcon />
+                Refresh
+              </DropdownMenuItem>
+            )}
+            {!readOnly && (
+              <DropdownMenuItem
+                onSelect={() => {
+                  convertSmartChipToLink(
+                    editor,
+                    path,
+                    findChipRoot(editor, path, element)
+                  );
+                  setOpenMode('closed');
+                }}
+              >
+                <UnlinkIcon />
+                Plain link
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </span>
   );
@@ -1365,7 +1410,7 @@ export function SmartChipElement(
       aria-expanded={open}
       aria-haspopup="dialog"
       className={cn(
-        'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 align-baseline text-xs leading-tight text-foreground transition-colors hover:bg-muted in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-ring',
+        'inline-flex max-w-full cursor-pointer items-center gap-1.5 h-5.5 rounded-md border border-border bg-muted/60 px-1.5 align-baseline text-xs leading-tight text-foreground transition-colors hover:bg-muted in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-ring',
         leaf.bold === true && 'font-bold',
         leaf.italic === true && 'italic',
         hasUnderline && hasStrikethrough
@@ -1380,13 +1425,13 @@ export function SmartChipElement(
           window.open(href, '_blank', 'noopener,noreferrer');
           return;
         }
-        setOpen((prev) => {
-          const next = !prev;
-          if (next) {
-            context?.store.ensureResolved(element.url, 'card');
-          }
-          return next;
-        });
+        clearHoverTimer();
+        if (openMode === 'pinned') {
+          setOpenMode('closed');
+          return;
+        }
+        setOpenMode('pinned');
+        context?.store.ensureResolved(element.url, 'card');
       }}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
@@ -1405,7 +1450,7 @@ export function SmartChipElement(
       {resolvedData?.status && (
         <span
           className={cn(
-            'rounded px-1 py-0.5 text-xs font-semibold leading-none',
+            'shrink-0 rounded px-1 py-0.5 text-xs font-semibold leading-none whitespace-nowrap',
             statusPillClasses(resolvedData.status.tone)
           )}
           data-slot="smart-chip-status"
@@ -1428,7 +1473,7 @@ export function SmartChipElement(
 
       {resolvedData?.amount && (
         <span
-          className="rounded bg-orange-500/15 px-1 py-0.5 text-xs font-semibold text-orange-700 dark:text-orange-300"
+          className="shrink-0 rounded bg-orange-500/15 px-1 py-0.5 text-xs leading-none font-semibold whitespace-nowrap text-orange-700 dark:text-orange-300"
           data-slot="smart-chip-amount"
         >
           {resolvedData.amount}
@@ -1437,7 +1482,7 @@ export function SmartChipElement(
 
       {resolution.status === 'unauthorized' && (
         <span
-          className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-xs leading-none font-medium text-amber-700 dark:text-amber-300"
           data-slot="smart-chip-unauthorized"
         >
           <LockIcon className="size-2.5" />
@@ -1447,7 +1492,7 @@ export function SmartChipElement(
 
       {resolution.status === 'unavailable' && (
         <span
-          className="inline-flex items-center gap-0.5 rounded bg-muted px-1 py-0.5 text-xs font-medium text-muted-foreground"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-0.5 text-xs leading-none font-medium text-muted-foreground"
           data-slot="smart-chip-unavailable"
         >
           <LockIcon className="size-2.5" />
@@ -1462,20 +1507,25 @@ export function SmartChipElement(
       {...props}
       as="span"
       attributes={{ ...attributes, draggable: !readOnly && !open }}
-      className="group/selected inline-block align-baseline select-none"
+      className="group/selected inline-block max-w-full align-baseline select-none"
     >
       {mounted && IS_APPLE ? props.children : null}
       <FloatingPopover
         insideElement={anchor}
-        onOpenChange={setOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setOpenMode('closed');
+        }}
         open={open}
       >
         <FloatingPopoverAnchor element={chipBody} />
 
         <FloatingPopoverContent
           align="start"
-          className="z-50 flex w-80 flex-col gap-2.5 rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-md"
+          className="z-50 flex w-80 flex-col gap-2.5 rounded-lg border border-border bg-popover p-3 text-xs text-popover-foreground shadow-md ring-0"
           contentEditable={false}
+          onInitialFocus={(event) => {
+            if (openMode === 'hover') event.preventDefault();
+          }}
           onPointerEnter={clearHoverTimer}
           onPointerLeave={handlePointerLeave}
           side="bottom"
@@ -1530,7 +1580,7 @@ export function SmartChipToolbarButton() {
       type="button"
       variant="secondary"
     >
-      <PlateAiIcon className="mr-1 size-3.5" />
+      <PlateAiIcon />
       Convert to chip
     </Button>
   );
