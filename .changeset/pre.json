@@ -623,6 +623,7 @@
     "sync-delegated-principal-admit",
     "sync-local-storage-tree-shaking",
     "sync-remote-selection-refresh-scope",
+    "sync-websocket-token-refresh",
     "table-autocorrect-guards",
     "table-batch-unmerge-and-split-cell",
     "table-controls-close-grace",
