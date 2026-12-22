@@ -80,8 +80,10 @@ import { TurnIntoToolbarButton } from './turn-into-toolbar-button';
 
 export function FixedToolbarButtons({
   children,
+  trailing,
 }: {
   children?: React.ReactNode;
+  trailing?: React.ReactNode;
 } = {}) {
   const editor = useEditor();
   const page = React.useContext(FixedToolbarPage) ?? editor;
@@ -232,6 +234,7 @@ export function FixedToolbarButtons({
         <EditorProvider editor={page}>
           <ModeToolbarButton />
         </EditorProvider>
+        {trailing}
       </ToolbarGroup>
     </>
   );

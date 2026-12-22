@@ -563,6 +563,7 @@ export function CommentThread({
           className={cn(
             'ms-auto shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
             participants?.length && 'sm:ms-1',
+            onResolvedChange && !resolved && 'hidden sm:inline-flex',
             resolved
               ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
               : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
@@ -574,7 +575,10 @@ export function CommentThread({
         {onResolvedChange && (
           <Button
             aria-pressed={resolved}
-            className="h-7 shrink-0 gap-1 px-2 text-xs"
+            className={cn(
+              'h-7 shrink-0 gap-1 px-2 text-xs',
+              !resolved && 'ms-auto sm:ms-0'
+            )}
             size="sm"
             variant="outline"
             onClick={() => onResolvedChange(!resolved)}

@@ -232,7 +232,7 @@ export const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
 export function SettingsDialog({
   trigger,
 }: {
-  trigger?: React.ReactElement;
+  trigger?: React.ReactElement | null;
 } = {}) {
   const modelTriggerId = React.useId();
   const modelOptionsId = React.useId();
@@ -355,36 +355,17 @@ export function SettingsDialog({
   };
 
   const renderApiKeyInput = (service: string, label: string) => (
-    <div className="relative focus-within:[&>div>label]:pointer-events-none focus-within:[&>div>label]:top-0 focus-within:[&>div>label]:cursor-default focus-within:[&>div>label]:text-xs focus-within:[&>div>label]:font-medium focus-within:[&>div>label]:text-foreground">
-      <div className="flex items-center justify-between">
-        <label
-          className="absolute top-1/2 block -translate-y-1/2 cursor-text px-1 text-sm text-muted-foreground/70 transition-[top,font-size,color] has-[+input:not(:placeholder-shown)]:pointer-events-none has-[+input:not(:placeholder-shown)]:top-0 has-[+input:not(:placeholder-shown)]:cursor-default has-[+input:not(:placeholder-shown)]:text-xs has-[+input:not(:placeholder-shown)]:font-medium has-[+input:not(:placeholder-shown)]:text-foreground"
-          htmlFor={label}
-        >
-          <span className="inline-flex bg-background px-2">{label}</span>
-        </label>
-        <Button
-          asChild
-          size="icon"
-          variant="ghost"
-          className="absolute end-[28px] top-0 h-full"
-        >
-          <a
-            aria-label={`Get ${label}`}
-            className="flex items-center"
-            href="https://vercel.com/docs/ai-gateway"
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            <ExternalLinkIcon className="size-4" />
-            <span className="sr-only">Get {label}</span>
-          </a>
-        </Button>
-      </div>
+    <div className="relative focus-within:[&>label]:pointer-events-none focus-within:[&>label]:top-0 focus-within:[&>label]:cursor-default focus-within:[&>label]:text-xs focus-within:[&>label]:font-medium focus-within:[&>label]:text-foreground">
+      <label
+        className="absolute top-1/2 block -translate-y-1/2 cursor-text px-1 text-sm text-muted-foreground/70 transition-[top,font-size,color] has-[+input:not(:placeholder-shown)]:pointer-events-none has-[+input:not(:placeholder-shown)]:top-0 has-[+input:not(:placeholder-shown)]:cursor-default has-[+input:not(:placeholder-shown)]:text-xs has-[+input:not(:placeholder-shown)]:font-medium has-[+input:not(:placeholder-shown)]:text-foreground"
+        htmlFor={label}
+      >
+        <span className="inline-flex bg-background px-2">{label}</span>
+      </label>
 
       <Input
         id={label}
-        className="pe-10"
+        className="pe-16"
         value={tempKeys[service]}
         onChange={(e) => {
           setTempKeys((prev) => ({ ...prev, [service]: e.target.value }));
@@ -393,6 +374,23 @@ export function SettingsDialog({
         data-1p-ignore
         type={showKey[service] ? 'text' : 'password'}
       />
+      <Button
+        asChild
+        size="icon"
+        variant="ghost"
+        className="absolute end-[28px] top-0 h-full"
+      >
+        <a
+          aria-label={`Get ${label}`}
+          className="flex items-center"
+          href="https://vercel.com/docs/ai-gateway"
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          <ExternalLinkIcon className="size-4" />
+          <span className="sr-only">Get {label}</span>
+        </a>
+      </Button>
       <Button
         size="icon"
         variant="ghost"
@@ -416,21 +414,23 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        {trigger ?? (
-          <Button
-            aria-label="AI Settings"
-            size="icon"
-            variant="default"
-            className={cn(
-              'group fixed end-4 bottom-4 z-50 size-10 overflow-hidden',
-              'rounded-full shadow-md hover:shadow-lg print:hidden'
-            )}
-          >
-            <Settings className="size-4" />
-          </Button>
-        )}
-      </DialogTrigger>
+      {trigger !== null && (
+        <DialogTrigger asChild>
+          {trigger ?? (
+            <Button
+              aria-label="AI Settings"
+              size="icon"
+              variant="default"
+              className={cn(
+                'group fixed end-4 bottom-4 z-50 size-10 overflow-hidden',
+                'rounded-full shadow-md hover:shadow-lg print:hidden'
+              )}
+            >
+              <Settings className="size-4" />
+            </Button>
+          )}
+        </DialogTrigger>
+      )}
       <DialogContent>
         <DialogHeader>
           <DialogTitle className="text-xl">Settings</DialogTitle>

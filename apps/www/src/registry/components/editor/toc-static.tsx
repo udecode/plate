@@ -33,7 +33,17 @@ export function TocElementStatic({
   layoutIntrospector?: LayoutIntrospector | null;
 }) {
   const toc = props.editor.plugin(BaseTocPlugin);
-  const headingList = toc.read.headings();
+  const allHeadings = toc.read.headings();
+  const leadingEntry =
+    allHeadings.length >= 2 &&
+    allHeadings[0].level === 1 &&
+    allHeadings.every((item, index) => index === 0 || item.level > 1)
+      ? props.editor.read.nodes.get(allHeadings[0].key)
+      : undefined;
+  const headingList =
+    leadingEntry && leadingEntry[1].length === 1 && leadingEntry[1][0] === 0
+      ? allHeadings.slice(1)
+      : allHeadings;
   const minLevel =
     headingList.length > 0
       ? Math.min(...headingList.map((item) => item.level))

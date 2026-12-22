@@ -10,7 +10,6 @@ import { BaseLintPlugin, type LintRule } from 'platejs/lint';
 import { EditorRoot, useCreateEditor, type useEditor } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
 import { CopilotKit } from '@/registry/components/editor/copilot';
 import {
   DiscussionKit,
@@ -21,6 +20,11 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
+import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
+import {
+  FixedToolbarButtons,
+  FixedToolbarPlugin,
+} from '@/registry/components/editor/fixed-toolbar-buttons';
 import {
   FloatingDiscussionKit,
   FloatingDiscussionSlots,
@@ -29,7 +33,11 @@ import { readFloatingDiscussionItems } from '@/registry/components/editor/floati
 import { LintKit } from '@/registry/components/editor/lint';
 import { LockKit } from '@/registry/components/editor/lock';
 import { EditorKit } from '@/registry/components/editor/plugins';
-import { SettingsDialog } from '@/registry/components/editor/settings-dialog';
+import {
+  AI_SETTINGS_OPEN_EVENT,
+  SettingsDialog,
+} from '@/registry/components/editor/settings-dialog';
+import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { aiUser } from '@/registry/components/editor/use-chat';
 import {
@@ -114,6 +122,32 @@ const useHasMarginCards = (editor: RuntimeEditor, enabled: boolean) => {
 const MARGIN_CARD_TRANSITION =
   'group-data-[has-margin-cards=false]/docs-frame:transition-[padding] group-data-[has-margin-cards=false]/docs-frame:duration-300 group-data-[has-margin-cards=false]/docs-frame:ease-out group-data-[has-margin-cards=false]/docs-frame:motion-reduce:transition-none';
 
+function RichTextSettingsToolbar() {
+  return (
+    <FixedToolbar>
+      <FixedToolbarButtons
+        trailing={
+          <ToolbarButton
+            aria-label="AI Settings"
+            onClick={() =>
+              window.dispatchEvent(new Event(AI_SETTINGS_OPEN_EVENT))
+            }
+            tooltip="AI Settings"
+          >
+            <SettingsIcon />
+          </ToolbarButton>
+        }
+      />
+    </FixedToolbar>
+  );
+}
+
+const RichTextSettingsToolbarPlugin = FixedToolbarPlugin.configure({
+  slots: {
+    beforeContainer: RichTextSettingsToolbar,
+  },
+});
+
 export function RichTextEditor({
   compact = false,
   editorAriaLabel,
@@ -168,6 +202,7 @@ export function RichTextEditor({
       initialValue ?? (enableBlockLock ? richTextEditorValue : UNLOCKED_VALUE),
     plugins: [
       ...EditorKit,
+      ...(showSettings ? [RichTextSettingsToolbarPlugin] : []),
       ...CopilotKit,
       ...(floatingDiscussion ? FloatingDiscussionKit : DiscussionKit),
       ...(enableBlockLock ? LockKit : []),
@@ -230,22 +265,7 @@ export function RichTextEditor({
               ? presenceSlot({ container })
               : presenceSlot}
           </EditorFrame>
-          {showSettings ? (
-            <SettingsDialog
-              trigger={
-                floatingDiscussion && hasMarginCards ? (
-                  <Button
-                    aria-label="AI Settings"
-                    className="group fixed bottom-4 z-40 size-10 overflow-hidden rounded-full shadow-md hover:shadow-lg max-[859px]:end-4 min-[860px]:start-4 print:hidden"
-                    size="icon"
-                    variant="default"
-                  >
-                    <SettingsIcon className="size-4" />
-                  </Button>
-                ) : undefined
-              }
-            />
-          ) : null}
+          {showSettings ? <SettingsDialog trigger={null} /> : null}
         </EditorRoot>
       </UserDirectoryProvider>
     </TooltipProvider>

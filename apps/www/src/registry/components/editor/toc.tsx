@@ -79,8 +79,26 @@ type OutlineHeading = Pick<Heading, 'key' | 'level' | 'title'>;
 type HeadingOutlineEntry = Readonly<{
   foldStartIndex: number;
   id: string | null;
+  isFirstBlock: boolean;
   item: OutlineHeading;
 }>;
+
+const omitLeadingDocumentTitle = (
+  entries: readonly HeadingOutlineEntry[]
+): readonly HeadingOutlineEntry[] => {
+  if (entries.length < 2) return entries;
+
+  const first = entries[0];
+  if (
+    first.isFirstBlock &&
+    first.item.level === 1 &&
+    entries.every((entry, index) => index === 0 || entry.item.level > 1)
+  ) {
+    return entries.slice(1);
+  }
+
+  return entries;
+};
 
 const sameHeadingOutlineEntries = (
   previous: readonly HeadingOutlineEntry[],
@@ -92,6 +110,7 @@ const sameHeadingOutlineEntries = (
       (entry, index) =>
         entry.foldStartIndex === next[index]?.foldStartIndex &&
         entry.id === next[index]?.id &&
+        entry.isFirstBlock === next[index]?.isFirstBlock &&
         entry.item.key === next[index]?.item.key &&
         entry.item.level === next[index]?.item.level &&
         entry.item.title === next[index]?.item.title
@@ -125,6 +144,9 @@ const readHeadingOutlineEntries = (
     return {
       foldStartIndex: region ? region.startIndex : -1,
       id: typeof raw === 'string' && raw.length > 0 ? raw : null,
+      isFirstBlock: Boolean(
+        entry && entry[1].length === 1 && entry[1][0] === 0
+      ),
       item,
     };
   });
@@ -343,6 +365,11 @@ function TocOutlineRow(props: TocOutlineRowProps) {
             event.stopPropagation();
             editor.plugin(BaseTocPlugin).api.toggleFold(item.key);
           }}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
           size="icon-xs"
           variant="ghost"
         >
@@ -366,8 +393,17 @@ function TocOutlineRow(props: TocOutlineRowProps) {
         className={cn(
           isSidebar
             ? sidebarItemVariants({ active: props.active })
-            : 'flex h-auto min-w-0 flex-1 cursor-pointer items-baseline justify-between gap-2 rounded-sm px-1 py-1.5 text-start font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
-          hasFoldable && (isSidebar ? 'pe-6' : 'pe-7')
+            : 'flex h-auto min-w-0 flex-1 cursor-pointer items-baseline justify-between gap-2 rounded-sm px-1 py-1.5 text-start font-medium text-muted-foreground group-data-[editor-selection-mode~=text]/selected:text-foreground hover:bg-accent hover:text-foreground',
+          pageNumber !== null
+            ? hasFoldable && (isSidebar ? 'pe-6' : 'pe-7')
+            : foldable &&
+                (isSidebar
+                  ? isHoisted
+                    ? 'pe-6'
+                    : 'group-focus-within/toc-item:pe-6 group-hover/toc-item:pe-6'
+                  : isHoisted
+                    ? 'pe-7'
+                    : 'group-focus-within/toc-item:pe-7 group-hover/toc-item:pe-7')
         )}
         data-slot="toc-heading"
         onClick={(event) => {
@@ -395,7 +431,7 @@ function TocOutlineRow(props: TocOutlineRowProps) {
         {pageNumber !== null && (
           <span
             className={cn(
-              'shrink-0 font-normal text-muted-foreground tabular-nums',
+              'shrink-0 font-normal text-muted-foreground tabular-nums group-data-[editor-selection-mode~=text]/selected:text-foreground',
               isSidebar ? 'text-[11px]' : 'text-xs'
             )}
             data-slot="toc-page-number"
@@ -427,6 +463,11 @@ function TocOutlineRow(props: TocOutlineRowProps) {
             if (isHoisted) tocApi.unhoist();
             else tocApi.hoist(item.key);
           }}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
           size="icon-xs"
           variant="ghost"
         >
@@ -455,12 +496,13 @@ export function TocElement({
     equalityFn: sameHeadingOutlineEntries,
   });
 
+  const visibleEntries = omitLeadingDocumentTitle(headingEntries);
   const minLevel =
-    headingEntries.length > 0
-      ? Math.min(...headingEntries.map(({ item }) => item.level))
+    visibleEntries.length > 0
+      ? Math.min(...visibleEntries.map(({ item }) => item.level))
       : 1;
   const itemsWithOutline = buildItemsWithOutline(
-    headingEntries,
+    visibleEntries,
     foldSnapshot,
     hoistState
   );

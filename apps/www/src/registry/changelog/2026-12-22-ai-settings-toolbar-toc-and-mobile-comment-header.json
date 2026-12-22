@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-ai-settings-toolbar-toc-and-mobile-comment-header",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-ai-settings-toolbar-toc-and-mobile-comment-header.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Move AI settings into the toolbar, focus API key on open, trim ToC title and padding, and keep mobile comment titles uncut",
+  "targets": [
+    {
+      "name": "editor-ai",
+      "files": [
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-ai/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "settings-dialog",
+      "files": ["apps/www/src/registry/components/editor/settings-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "fixed-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/fixed-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toc",
+      "files": ["apps/www/src/registry/components/editor/toc.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toc-static",
+      "files": ["apps/www/src/registry/components/editor/toc-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-thread",
+      "files": ["apps/www/src/registry/components/editor/comment-thread.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-editor-ai-move-settings-into-toolbar-a0443f41",
+      "kind": "fix",
+      "summary": "Move AI settings into the toolbar, focus the API key input when Settings opens, trim ToC leading title and Web-layout padding, and keep mobile comment titles uncut",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "editor-ai",
+        "settings-dialog",
+        "fixed-toolbar-buttons",
+        "toc",
+        "toc-static",
+        "comment-thread"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-ai-settings-toolbar-toc-and-mobile-comment-header",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
