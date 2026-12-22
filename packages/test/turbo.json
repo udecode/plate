@@ -169,7 +169,12 @@
       ],
       "outputLogs": "errors-only",
       "outputs": [],
-      "passThroughEnv": ["BENCH_MEASURE", "CI", "FAST_CHECK_SEED"]
+      "passThroughEnv": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "PLATE_CLIPBOARD_LOCK_PATH"
+      ]
     },
     "test:partition:playwright": {
       "cache": true,
@@ -185,7 +190,12 @@
         "$TURBO_ROOT$/packages/test/src/playwright/clipboard.ts",
         "$TURBO_ROOT$/packages/test/tsconfig.json"
       ],
-      "env": ["BENCH_MEASURE", "CI", "FAST_CHECK_SEED"],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "PLATE_CLIPBOARD_LOCK_PATH"
+      ],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -203,7 +213,12 @@
         "test/react-*",
         "$TURBO_ROOT$/packages/test/tsconfig.json"
       ],
-      "env": ["BENCH_MEASURE", "CI", "FAST_CHECK_SEED"],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "PLATE_CLIPBOARD_LOCK_PATH"
+      ],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -233,7 +248,12 @@
         "!test/react.*",
         "!test/react-*"
       ],
-      "env": ["BENCH_MEASURE", "CI", "FAST_CHECK_SEED"],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "PLATE_CLIPBOARD_LOCK_PATH"
+      ],
       "outputLogs": "errors-only",
       "outputs": []
     },
