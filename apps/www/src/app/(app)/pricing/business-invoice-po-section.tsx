@@ -67,7 +67,7 @@ export function BusinessInvoicePoSection({
         `Belgian B2B Peppol e-invoice needed: ${showPeppolNote ? 'Yes (BE VAT)' : 'No'}`,
         'Plan: Plate Business Annual ($4,990/yr excl. VAT, 1 org unlimited devs & own apps)',
         acceptTerms
-          ? 'Terms: Standard click-through Plate Business Terms accepted (prepaid; access provisions on cleared payment; zero sales calls).'
+          ? 'Terms: Standard click-through Plate Business Terms accepted (prepaid; access provisions on cleared payment; async default).'
           : 'Terms: Pending buyer confirmation of standard Plate Business Terms (https://platejs.org/terms).',
       ].join('\n'),
     [

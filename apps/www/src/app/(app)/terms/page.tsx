@@ -42,7 +42,7 @@ const KEY_TERMS: readonly TrustSummaryItem[] = [
     text: 'Flat annual license per single legal entity, unlimited internal developers.',
   },
   {
-    text: 'Non-refundable once provisioned; keep installed code on ordinary cancel.',
+    text: 'Non-refundable once provisioned (except 14-day supported-stack guarantee); keep installed code on ordinary cancel.',
     tone: 'info',
   },
   {
@@ -144,7 +144,10 @@ const SECTIONS: readonly TrustDocumentSection[] = [
             hardening skills, and <code>plate verify</code> CI tooling.
           </li>
           <li>
-            <strong>Enterprise / OEM (Custom, async written quote):</strong>{' '}
+            <strong>
+              Enterprise / OEM (Custom, async default; optional 15-min diligence
+              call):
+            </strong>{' '}
             custom annual or OEM agreement with multi-entity scope, OEM or
             client source redistribution rights, custom DPA, and invoice
             billing.
@@ -297,10 +300,11 @@ const SECTIONS: readonly TrustDocumentSection[] = [
           acceptance and billing details), API delivery logs, and GitHub
           invitation and membership records constitute binding proof of
           delivery. Pro and Business are annual-only licenses (no monthly plan)
-          and are <strong>non-refundable once provisioned</strong>.
+          and are <strong>non-refundable once provisioned</strong>, except under
+          the two express guarantees below.
         </p>
         <p>
-          <strong>Technical non-delivery remedy:</strong> If a verified
+          <strong>Technical non-delivery remedy (7 days):</strong> If a verified
           technical fault on our side prevents entitlement provisioning or
           GitHub invitation delivery, email{' '}
           <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a> within 7
@@ -310,15 +314,43 @@ const SECTIONS: readonly TrustDocumentSection[] = [
           <strong>3 Belgian business days</strong>, we will issue a full refund.
         </p>
         <p>
-          <strong>Payment disputes and chargebacks:</strong> If you experience a
-          billing or access issue, please contact{' '}
-          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a> first so
-          we can resolve it directly. Filing an unjustified chargeback or
-          payment dispute, receiving a refund, or materially breaching these
-          Terms terminates this agreement and voids <strong>all</strong> license
-          rights retroactively (<em>ab initio</em>), including any perpetual
-          fallback rights to previously installed code, and requires immediate
-          deletion of all commercial source copies.
+          <strong>Documented supported-stack guarantee (14 days):</strong> Our
+          documented supported stack is <code>platejs@54</code>,{' '}
+          <code>React &gt;=19.2</code>, <code>Tailwind v4</code>,{' '}
+          <code>Node 22+</code>, <code>Next.js 16</code> or{' '}
+          <code>TanStack Start</code>,{' '}
+          <code>Cloudflare Workers / D1 / Durable Objects</code> or{' '}
+          <code>Vercel</code> (with a Cloudflare or Postgres sync server), and{' '}
+          <code>Expo SDK 58</code> for Space mobile or{' '}
+          <code>@plate-pro/mobile-sync</code>. If a commercial template, module,
+          or skill fails to install or run as documented on a documented
+          supported stack, email{' '}
+          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a> within{' '}
+          <strong>14 calendar days</strong> of purchase with reproduction
+          details. If we cannot resolve the defect within{' '}
+          <strong>5 Belgian business days</strong> (even if day 14 has passed),
+          we will issue a full refund and terminate the paid license (your MIT{' '}
+          <code>platejs</code> and <code>@plate/*</code> code stays unaffected).
+          Ports to undocumented custom stacks remain permitted within your
+          Organization but are not covered for refunds.
+        </p>
+        <p>
+          <strong>30-day notice-and-cure, disputes, and revocation:</strong> For
+          any curable material breach of these Terms or the Commercial License,
+          UDECODE SRL will send written notice specifying the breach and allow{' '}
+          <strong>30 calendar days</strong> to cure it before terminating paid
+          rights; curing within 30 days preserves your license and perpetual
+          fallback rights. Non-renewal, non-payment for a new term, or a
+          good-faith billing dispute raised at{' '}
+          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a> pauses
+          future updates, new downloads, plate-plus GitHub access, and{' '}
+          <code>plate verify</code> CI while resolved, and never revokes
+          perpetual fallback rights to versions already released during a fully
+          paid period. Retroactive termination (<em>ab initio</em>) and
+          mandatory deletion of all commercial source copies apply only to
+          uncured willful unauthorized redistribution or resale, fraud, or a
+          period for which you received a full refund or an uncured unjustified
+          chargeback.
         </p>
       </>
     ),

@@ -531,7 +531,7 @@ function VendorRecord() {
             <span>Custom</span>
           </h3>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Written quote by email, no sales calls
+            Async written quote · optional 15-min diligence call
           </p>
           <p className="mt-2.5 text-[13px] leading-5 text-pretty text-muted-foreground">
             Net-30 or wire terms, MSA and DPA redlines, security questionnaires,

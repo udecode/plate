@@ -114,7 +114,7 @@ export const COPY = {
     deliverables: { business: '安全证明', pro: '包含内容' },
     docs: { business: 'Business 文档', pro: 'Pro 文档' },
     earlyPreview: '早期预览',
-    enterpriseNote: '异步书面报价 · 无销售电话',
+    enterpriseNote: '异步书面报价 · 可选 15 分钟尽调沟通',
     faq: [
       {
         answer:
@@ -123,7 +123,7 @@ export const COPY = {
       },
       {
         answer:
-          'Pro（$1,490/年，折合 $124/月，不含税）与 Business（$4,990/年，折合 $416/月，不含税）均为按年授权，不设月付方案。由于模板和安全模块会直接作为源码安装到你的仓库中，按年授权用于持续支持升级技能、新模块、安全更新与 plate verify CI，正常取消后仍保留已安装代码的永久使用权。你可以在组织内自由调整或移植源码至自有技术栈，技术栈差异不构成退款理由。数字源码授权一经开通不予退款，建议先用 MIT 核心及 Space、Paper 和 Agent 在线演示完成评估。',
+          'Pro（$1,490/年，折合 $124/月，不含税）与 Business（$4,990/年，折合 $416/月，不含税）均为按年授权，不设月付方案。由于模板和安全模块会直接作为源码安装到你的仓库中，按年授权用于持续支持升级技能、新模块、安全更新与 plate verify CI，正常取消后仍保留已安装代码的永久使用权。可整改的许可违约享有 30 天书面通知与整改期，善意账单争议不会撤销已付费生产版本的永久使用权。数字源码授权一经开通原则上不予退款，但提供 14 天文档支持技术栈保障（文档支持栈：platejs@54、React >=19.2、Tailwind v4、Node 22+、Next.js 16 或 TanStack Start、Cloudflare Workers/D1/DO 或 Vercel，及 Space 移动端 Expo SDK 58）与 7 天技术未交付退款保障。',
         question: '为什么仅按年计费？不续费会怎样？',
       },
       {
@@ -133,7 +133,7 @@ export const COPY = {
       },
       {
         answer:
-          '不会。Plate 不托管客户的生产服务器，也不接触客户 PII。Pro 部署技能与 Business 安全 TypeScript 模块直接安装到你自己的 Cloudflare、Vercel 或 VPC 基础设施中。Enterprise / OEM 采购全程通过邮件异步完成书面报价，不安排销售电话。',
+          '不会。Plate 不托管客户的生产服务器，也不接触客户 PII。Pro 部署技能与 Business 安全 TypeScript 模块直接安装到你自己的 Cloudflare、Vercel 或 VPC 基础设施中。结账与 Enterprise / OEM 采购默认通过邮件异步完成（无需强制销售电话），Business 与 Enterprise 买家可按需预约 15 分钟尽调沟通。详见 /security 安全与采购说明页。',
         question: 'Plate 会托管我的生产文档吗？Enterprise 需要开销售电话吗？',
       },
       {
@@ -172,8 +172,8 @@ export const COPY = {
     terms: [
       '按年计费（不含税）',
       '1 组织，不限开发者与应用',
-      '保留已安装代码',
-      '一经开通不予退款',
+      '保留已安装代码 · 30 天整改期',
+      '14 天支持技术栈保障',
     ],
     termsPrefix: 'Pro 与 Business：',
     tiersLabel: '定价方案',
@@ -214,7 +214,7 @@ export const COPY = {
     deliverables: { business: 'Security proof', pro: "What's included" },
     docs: { business: 'Business docs', pro: 'Pro docs' },
     earlyPreview: 'Early preview',
-    enterpriseNote: 'Async written quote · no sales calls',
+    enterpriseNote: 'Async default · optional 15-min call',
     faq: PRICING_FAQ,
     faqHeading: 'Questions',
     faqPrompt: 'Still deciding? Email',
@@ -242,8 +242,8 @@ export const COPY = {
     terms: [
       'Billed annually, excl. VAT',
       '1 org, unlimited devs & apps',
-      'Keep installed code',
-      'Non-refundable once provisioned',
+      'Keep installed code · 30-day cure',
+      '14-day supported-stack guarantee',
     ],
     termsPrefix: 'Pro & Business:',
     tiersLabel: 'Pricing tiers',

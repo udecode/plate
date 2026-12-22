@@ -21,7 +21,7 @@ const checkoutChannel = PRICING_CHECKOUT_FLAGS.businessStripeHandoff
   ? 'Self-serve annual card checkout'
   : 'Email checkout';
 
-export const CHECKOUT_COPY = `${checkoutChannel} or prepaid annual invoice & Purchase Order (PO) at ${BUSINESS_PRICE} under standard click-through Terms with zero sales calls (access provisions once payment clears).`;
+export const CHECKOUT_COPY = `${checkoutChannel} or prepaid annual invoice & Purchase Order (PO) at ${BUSINESS_PRICE} under standard click-through Terms (async default, optional 15-min diligence call; access provisions once payment clears).`;
 
 export const PAGE_DESCRIPTION = `What stays in your infra vs. api.platejs.org, ${BUSINESS_CANARY_COUNT} CI checks across ${BUSINESS_MODULE_COUNT} self-hosted security packs, SOC 2 scope, and ${BUSINESS_PRICE} ${checkoutChannel.toLowerCase()} or prepaid invoice & PO.`;
 
@@ -42,7 +42,7 @@ export const POSTURE = [
     label: 'Compliance Scope',
   },
   {
-    detail: 'UDECODE SRL (BE\u00A0VAT). Prepaid PO, zero sales calls',
+    detail: 'UDECODE SRL (BE\u00A0VAT). Prepaid PO, async default',
     fact: `${BUSINESS_PRICE} Business`,
     label: 'Procurement',
   },

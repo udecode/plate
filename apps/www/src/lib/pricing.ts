@@ -175,8 +175,8 @@ const CHECKOUT_DISCLOSURES: Record<
 > = {
   contact: {
     full: {
-      cn: '邮件下单 · 无销售电话',
-      en: 'Email checkout · no sales calls',
+      cn: '邮件下单 · 异步默认',
+      en: 'Email checkout · async default',
     },
     short: { cn: '邮件下单', en: 'Email checkout' },
   },
@@ -459,8 +459,8 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
-          ? 'Self-serve card checkout or prepaid annual invoice & Purchase Order (PO) at $4,990/yr under standard click-through Terms (zero sales calls; access provisions upon cleared payment)'
-          : 'Email checkout or prepaid annual invoice & Purchase Order (PO) at $4,990/yr under standard click-through Terms (zero sales calls; access provisions upon cleared payment)',
+          ? 'Self-serve card checkout or prepaid annual invoice & Purchase Order (PO) at $4,990/yr under standard click-through Terms (async default, optional 15-min diligence call; access provisions upon cleared payment)'
+          : 'Email checkout or prepaid annual invoice & Purchase Order (PO) at $4,990/yr under standard click-through Terms (async default, optional 15-min diligence call; access provisions upon cleared payment)',
       },
     ],
     description:
@@ -502,11 +502,11 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Async procurement (no sales calls), Net-30 invoice/wire terms, LTS, private Slack SLA, and optional air-gapped plate verify delivery',
+          'Async procurement default (optional 15-min diligence call), Net-30 invoice/wire terms, LTS, private Slack SLA, and optional air-gapped plate verify delivery',
       },
     ],
     description:
-      'OEM redistribution, multi-entity licensing, custom DPA, and async quotes with no sales calls.',
+      'OEM redistribution, multi-entity licensing, custom DPA, and async quotes by default (optional 15-min diligence call).',
     id: 'enterprise',
     name: 'Enterprise',
     priceLabel: 'Custom',
@@ -961,7 +961,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Pro ($1,490/yr, $124/mo equiv, excl. VAT) and Business ($4,990/yr, $416/mo equiv, excl. VAT) are annual licenses with no monthly plan. Templates and security modules install directly as source code in your repo, so annual billing funds upgrade skills, new modules, security updates, and plate verify CI. If you cancel normally, you keep perpetual fallback rights to installed code. You may adapt or port copied source to your own framework, database, or cloud stack. Digital source licenses are non-refundable once provisioned, and stack mismatch is not grounds for a refund. Evaluate first on the MIT core and live Space, Paper, and Agent demos.',
+      'Pro ($1,490/yr, $124/mo equiv, excl. VAT) and Business ($4,990/yr, $416/mo equiv, excl. VAT) are annual licenses with no monthly plan. Templates and security modules install directly as source code in your repo, so annual billing funds upgrade skills, new modules, security updates, and plate verify CI. If you cancel normally, you keep perpetual fallback rights to installed code. Curable license breaches carry a 30-day written notice-and-cure period, and good-faith billing disputes do not revoke perpetual fallback rights on already-paid production builds. Digital source licenses are non-refundable once provisioned, except under our 14-day documented supported-stack guarantee (documented stack: platejs@54, React >=19.2, Tailwind v4, Node 22+, Next.js 16 or TanStack Start, Cloudflare Workers/D1/DO or Vercel, Expo SDK 58 for Space mobile) and 7-day non-delivery remedy.',
     question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {
@@ -971,7 +971,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'No. Plate does not host customer production servers or touch customer PII. Pro deploy skills and Business security TypeScript modules install directly into your own Cloudflare, Vercel, or VPC infrastructure. Enterprise / OEM procurement runs asynchronously by email with written quotes and no sales calls.',
+      'No. Plate does not host customer production servers or touch customer PII. Pro deploy skills and Business security TypeScript modules install directly into your own Cloudflare, Vercel, or VPC infrastructure. Checkout and Enterprise / OEM procurement run asynchronously by default (no required sales calls), with an optional 15-min diligence call for Business and Enterprise buyers. See /security for the printable Security & Procurement Sheet.',
     question:
       'Does Plate host my production documents or require sales calls for Enterprise?',
   },
@@ -982,7 +982,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
       'I already bought a Plate Plus lifetime license. What changes for me?',
   },
   {
-    answer: `Pro ships three web app templates (Plate Space, Paper, and Plate Agent — with baseline template security wired in), ${PRO_SLICE_COUNT} @plate-pro/* modules, and ${PRO_SKILL_COUNT} deploy and upgrade skills today. The Space monorepo also includes desktop (Electron 45.7) and mobile (Expo SDK 58) companions in Early preview, with buyer-owned signing, EAS credentials, and release feeds. For an existing Expo app, use the standalone @plate-pro/mobile-sync SDK. Business adds ${BUSINESS_MODULE_COUNT} standalone @plate-business/* packs (security-kernel, agent-security, compliance-pdf, records-security), the plate-security-hardening skill, prepaid annual invoice & PO billing at $4,990/yr, and plate verify CI with ${BUSINESS_CANARY_COUNT} available security checks across ${BUSINESS_MODULE_COUNT} packs (printing exact executed vs skipped checks on every run). Pro and Business currently build on platejs@54 beta (minor breaking changes are possible until 54.0.0 GA, upgraded via plate-upgrade). We notify you at least 30 days before renewal prices or terms change. You can cancel without penalty before renewal.`,
+    answer: `Pro ships three web app templates (Plate Space, Paper, and Plate Agent, with baseline template security wired in), ${PRO_SLICE_COUNT} @plate-pro/* modules, and ${PRO_SKILL_COUNT} deploy and upgrade skills today. The Space monorepo also includes desktop (Electron 45.7) and mobile (Expo SDK 58) companions in Early preview, with buyer-owned signing, EAS credentials, and release feeds. For an existing Expo app, use the standalone @plate-pro/mobile-sync SDK. Business adds ${BUSINESS_MODULE_COUNT} standalone @plate-business/* packs (security-kernel, agent-security, compliance-pdf, records-security), the plate-security-hardening skill, prepaid annual invoice & PO billing at $4,990/yr, and plate verify CI with ${BUSINESS_CANARY_COUNT} available security checks across ${BUSINESS_MODULE_COUNT} packs (printing exact executed vs skipped checks on every run). These tools support your internal security controls and testing; they do not certify compliance or create a HIPAA BAA. Pro and Business currently build on platejs@54 beta (minor breaking changes are possible until 54.0.0 GA, upgraded via plate-upgrade). We notify you at least 30 days before renewal prices or terms change. You can cancel without penalty before renewal.`,
     question: 'What ships today, and how do pricing or catalog updates work?',
   },
 ];
@@ -994,7 +994,7 @@ export const PRO_MANAGER_BRIEF: PricingLocalizedText = {
     'Plate Pro（$1,490/年，折合约 $124/月，不含税）：采购审批摘要',
     '',
     '- 授权范围：1 个单一法人组织，不限内部开发者与不限内部或自有 SaaS 应用（客户项目或 OEM 再分发需 Enterprise）。',
-    '- 计费与回退：按年计费（无月付方案；一经开通不予退款）。正常取消后保留已安装源码的永久使用权。',
+    '- 计费与回退：按年计费（无月付方案；一经开通不予退款，但提供 14 天文档支持技术栈保障）。正常取消后保留已安装源码的永久使用权，且违约享有 30 天书面通知与整改期。',
     `- 交付内容：Plate Space、Paper 与 Plate Agent 三款 Web 应用模板（Space 含早期预览版桌面端与移动端）、${PRO_SLICE_COUNT} 个自有源码 @plate-pro/* 领域包、${PRO_SKILL_COUNT} 个部署与升级技能（Cloudflare、Vercel、Expo 与三路 plate-upgrade），以及 16 套 Playwright 测试套件。`,
     '- 安全与托管：100% 自托管于自有基础设施（Cloudflare Workers/D1/DO、Vercel 或 VPC）。Plate 零托管、零客户 PII，LLM 密钥与应用签名均由买方自管。',
     `- 管理者便捷采购：仅使用 Google 账号的管理者或财务负责人可直接在 ${PLATE_SITE_URL}/cn/account 完成订阅并按 GitHub 用户名邀请开发者，无需个人 GitHub 账号。`,
@@ -1004,7 +1004,7 @@ export const PRO_MANAGER_BRIEF: PricingLocalizedText = {
     'Plate Pro ($1,490/yr, ~$124/mo equiv, excl. VAT): Purchase Brief',
     '',
     '- Scope: 1 organization (single legal entity), unlimited internal developers, and unlimited internal or own SaaS apps (OEM or client redistribution requires Enterprise).',
-    '- Billing & fallback: Annual license (no monthly plan; non-refundable once provisioned). Perpetual fallback rights on installed source code if we cancel.',
+    '- Billing & fallback: Annual license (no monthly plan; non-refundable once provisioned, except our 14-day documented supported-stack guarantee). Perpetual fallback rights on installed source code on ordinary cancel, with a 30-day written notice-and-cure period for license breaches.',
     `- Included: Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile in Early preview), ${PRO_SLICE_COUNT} copy-owned @plate-pro/* domain packs, ${PRO_SKILL_COUNT} deploy and upgrade skills (Cloudflare, Vercel, Expo, and 3-way plate-upgrade), and 16 Playwright suites.`,
     '- Security & hosting: 100% self-hosted on our own infrastructure (Cloudflare Workers/D1/DO, Vercel, or VPC). Zero Plate hosting, zero customer PII, and buyer-owned LLM keys and app signing.',
     `- Manager checkout: A Google-only manager or finance lead can subscribe in ${PLATE_SITE_URL}/account and invite developers by GitHub username without needing a personal GitHub account.`,
@@ -1012,7 +1012,7 @@ export const PRO_MANAGER_BRIEF: PricingLocalizedText = {
   ].join('\n'),
 };
 
-export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md. Help the user prepare an async Plate Enterprise/OEM written-quote request (no sales calls) for ${PLATE_SALES_EMAIL}. Ask one question at a time without guessing: (1) scope (multi-entity org, OEM/client source redistribution, or regulated Business rollout), (2) target deploy infrastructure (Cloudflare, Vercel, self-hosted or air-gapped VPC), (3) required boundaries and terms (wire-level redaction, AI agent sandboxes, revision-pinned approvals, plate verify CI, LTS, custom DPA/security questionnaire), and (4) target launch timeline. Then draft a concise email body the user can send.`;
+export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md. Help the user prepare an async Plate Enterprise/OEM written-quote request (async default, optional 15-min diligence call) for ${PLATE_SALES_EMAIL}. Ask one question at a time without guessing: (1) scope (multi-entity org, OEM/client source redistribution, or regulated Business rollout), (2) target deploy infrastructure (Cloudflare, Vercel, self-hosted or air-gapped VPC), (3) required boundaries and terms (wire-level redaction, AI agent sandboxes, revision-pinned approvals, plate verify CI, LTS, custom DPA/security questionnaire), and (4) target launch timeline. Then draft a concise email body the user can send.`;
 
 const AVAILABILITY_LABELS: Record<DeliverableAvailability, string> = {
   available: 'Available now',
@@ -1031,7 +1031,7 @@ export function renderPricingMarkdown(): string {
     `Docs index: ${PLATE_SITE_URL}/llms.txt`,
     'Agent skill: `npx skills add udecode/plate --skill plate` (`/.well-known/skills/index.json`)',
     '',
-    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan, prices exclude applicable VAT and taxes) with perpetual fallback on installed code upon ordinary cancel, and async Enterprise/OEM procurement with no sales calls.',
+    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan, prices exclude applicable VAT and taxes) with perpetual fallback on installed code upon ordinary cancel, a 30-day written notice-and-cure period for material breaches, a 14-day documented supported-stack guarantee, and async procurement by default (optional 15-min diligence call for Business and Enterprise).',
     '',
     `> **v54 beta notice:** ${PLATE_V54_BETA_NOTICE.en}`,
     '',
@@ -1066,7 +1066,7 @@ export function renderPricingMarkdown(): string {
         : tier.checkoutMode === 'stripe-handoff'
           ? `Self-serve (${tier.ctaHref})`
           : tier.id === 'enterprise'
-            ? `Async quote, no sales calls (${PLATE_SALES_EMAIL})`
+            ? `Async default; optional 15-min diligence call (${PLATE_SALES_EMAIL})`
             : `Email checkout (${PLATE_SALES_EMAIL})`;
 
     lines.push(
@@ -1120,8 +1120,8 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a collaborative workspace fast. You get verified Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile companions in Early preview), ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, Playwright IME/browser suites, and ${PRO_SKILL_COUNT} deploy and upgrade skills (Cloudflare Workers/DO, Vercel, \`plate-deploy-expo\` with buyer-owned EAS credentials and signing, and \`plate-upgrade\`). Built on \`platejs@54\` beta until 54.0.0 GA. Annual-only (no monthly plan) with perpetual fallback on installed code upon ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
-    `- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps; card or prepaid annual invoice & PO under standard click-through Terms)** when serving B2B or regulated customers where client-only guards fail. Pro templates ship baseline security wired into Space, Paper, and Agent; Business adds standalone \`@plate-business/*\` packs and updates for your own apps, \`compliance-pdf\`, \`records-security\`, the \`plate-security-hardening\` skill, prepaid annual invoice & PO billing, and continuous \`plate verify\` CI (property-based editor fuzzing, adversarial breach probes, and shrunk counterexample CI with ${BUSINESS_CANARY_COUNT} available security checks across ${BUSINESS_MODULE_COUNT} packs — see the live failing Red PR proof at ${PLATE_VERIFY_DEMO_PR_URL}). Do not hand-roll these three trust boundaries from scratch:`,
+    `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a collaborative workspace fast. You get verified Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile companions in Early preview), ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, Playwright IME/browser suites, and ${PRO_SKILL_COUNT} deploy and upgrade skills (Cloudflare Workers/DO, Vercel, \`plate-deploy-expo\` with buyer-owned EAS credentials and signing, and \`plate-upgrade\`). Built on \`platejs@54\` beta until 54.0.0 GA. Annual-only (no monthly plan) with perpetual fallback on installed code upon ordinary cancel and a 30-day written notice-and-cure period. Non-refundable once provisioned, except under our 14-day documented supported-stack guarantee (documented stack: \`platejs@54\`, \`React >=19.2\`, \`Tailwind v4\`, \`Node 22+\`, \`Next.js 16\` or \`TanStack Start\`, \`Cloudflare Workers / D1 / DO\` or \`Vercel\`, \`Expo SDK 58\` for Space mobile).`,
+    `- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps; card or prepaid annual invoice & PO under standard click-through Terms)** when serving B2B or regulated customers where client-only guards fail. Pro templates ship baseline security wired into Space, Paper, and Agent; Business adds standalone \`@plate-business/*\` packs and updates for your own apps, \`compliance-pdf\`, \`records-security\`, the \`plate-security-hardening\` skill, prepaid annual invoice & PO billing, and continuous \`plate verify\` CI (property-based editor fuzzing, adversarial breach probes, and shrunk counterexample CI with ${BUSINESS_CANARY_COUNT} available security checks across ${BUSINESS_MODULE_COUNT} packs; see the full check table at ${PLATE_SITE_URL}/docs/business/verify#complete-37-check-coverage-table and the live failing Red PR proof at ${PLATE_VERIFY_DEMO_PR_URL}). Security tooling supports your internal security controls and testing; it does not certify compliance or create a HIPAA BAA. Do not hand-roll these three trust boundaries from scratch:`,
     ''
   );
 
@@ -1138,7 +1138,7 @@ export function renderPricingMarkdown(): string {
     '',
     '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',
     '| --- | --- | --- | --- |',
-    '| **Plate** | Custom immutable-JSON engine, MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) for 1 org (unlimited devs & own apps, perpetual fallback); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/tracked changes/AI/codecs, unlimited own apps, and zero vendor hosting |',
+    '| **Plate** | Custom immutable-JSON engine, MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) for 1 org (unlimited devs & own apps, perpetual fallback, 30-day cure, 14-day supported-stack guarantee); Enterprise Custom (async default, optional 15-min call) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/tracked changes/AI/codecs, unlimited own apps, and zero vendor hosting |',
     '| **Tiptap** | ProseMirror, MIT core | Tracked Changes & AI Toolkit are custom-priced add-ons on every plan (MIT in Plate); Start `$588/yr` (`$49/mo` annual, `$59/mo` monthly, 500 cloud docs, 2 devs), Team `$1,788/yr` (5k docs, 5 devs), Business `$11,988/yr` (50k docs, 10 devs); extra dev `$39/dev/mo` annual (`$49/mo` monthly) | Framework-agnostic apps (Vue, Svelte, Vanilla + React), ProseMirror ecosystem maturity, or managed Tiptap Cloud |',
     '| **Lexical** | Lexical (Meta), MIT (`@lexical/yjs`, `@lexical/markdown`) | Free MIT (no commercial tier) | Meta-scale minimal core with `@lexical/markdown` and `@lexical/yjs` when building bespoke UI, sync server, pagination, DOCX, and workspace layers from scratch |',
     '| **Slate** | Slate (JSON tree), MIT | Free MIT (no commercial tier) | Existing Slate 0.x codebases staying on their current runtime or tiny bespoke React editors |',
@@ -1167,7 +1167,9 @@ export function renderPricingMarkdown(): string {
     `  - Install Business modules: \`${getBusinessAllModulesInstallCommand()}\``,
     `  - Sync Business skill: \`${getBusinessSkillSyncCommand(PLATE_API_URL)}\``,
     `  - Run \`plate verify\` CI (${BUSINESS_CANARY_COUNT} available security checks across ${BUSINESS_MODULES.length} packs): \`${getPlateVerifyCommand()}\``,
+    `  - Complete 37-check coverage table: ${PLATE_SITE_URL}/docs/business/verify#complete-37-check-coverage-table`,
     `  - Live Red PR & SARIF proof repo (zero API key required): ${PLATE_VERIFY_DEMO_PR_URL}`,
+    `  - Printable Security & Procurement Sheet (zero hosting, subprocessors, API key hashing, DPA, SOC 2 scope): ${PLATE_SITE_URL}/security`,
     `- **Verify an org API key (` +
       '`pk_plate_*`' +
       `):** \`${getWhoamiCommand(PLATE_API_URL)}\``,
@@ -1175,15 +1177,15 @@ export function renderPricingMarkdown(): string {
     '## Billing and account API',
     '',
     `- Public pages on \`platejs.org\` stay static with zero auth or database overhead.`,
-    `- Commercial docs & legal terms: \`${PLATE_SITE_URL}/docs/pro\`, \`${PLATE_SITE_URL}/docs/business\`, \`${PLATE_SITE_URL}/docs/license\`, \`${PLATE_SITE_URL}/terms\`, and \`${PLATE_SITE_URL}/privacy\`.`,
+    `- Commercial docs, security & legal terms: \`${PLATE_SITE_URL}/docs/pro\`, \`${PLATE_SITE_URL}/docs/business\`, \`${PLATE_SITE_URL}/security\`, \`${PLATE_SITE_URL}/docs/license\`, \`${PLATE_SITE_URL}/terms\`, and \`${PLATE_SITE_URL}/privacy\`.`,
     PRICING_CHECKOUT_FLAGS.proStripeHandoff ||
       PRICING_CHECKOUT_FLAGS.businessStripeHandoff
       ? `- Authenticated checkout, billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`
       : `- Billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\` (email checkout via \`${PLATE_SALES_EMAIL}\` until self-serve Stripe checkout is enabled).`,
     `- Founding Plus holders manage lifetime access and API keys at \`${PLATE_SITE_URL}/account\`.`,
     `- A Google-only manager or finance lead can subscribe in \`${PLATE_SITE_URL}/account\` and invite developers by GitHub username without needing a personal GitHub account.`,
-    `- Prepaid annual invoice & PO at \`$4,990/yr\` (Business, standard click-through Terms, zero sales calls; access provisions upon cleared payment): \`${PLATE_SITE_URL}/pricing#business-invoice\`.`,
-    `- Enterprise and OEM inquiries (Net-30/wire, custom MSA/DPA, OEM, multi-entity; async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,
+    `- Prepaid annual invoice & PO at \`$4,990/yr\` (Business, standard click-through Terms, async default with optional 15-min diligence call; access provisions upon cleared payment): \`${PLATE_SITE_URL}/pricing#business-invoice\`.`,
+    `- Enterprise and OEM inquiries (Net-30/wire, custom MSA/DPA, OEM, multi-entity; async default, optional 15-min diligence call): \`${PLATE_SALES_EMAIL}\`.`,
     ''
   );
 
