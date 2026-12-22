@@ -52,6 +52,11 @@ export const BUSINESS_CANARY_GROUPS = [
         id: 'table-io-quarantine-and-redacted-xlsx',
         title: 'Quarantined table imports & redacted XLSX exports',
       },
+      {
+        id: 'network-cidr-perimeter',
+        title:
+          'IPv4/IPv6 CIDR network allowlists & trusted proxy IP extraction',
+      },
     ],
     id: 'read-isolation',
   },
@@ -122,6 +127,11 @@ export const BUSINESS_CANARY_GROUPS = [
         id: 'row-automation-policy',
         title: 'Row automations & approval locks',
       },
+      {
+        id: 'session-lifecycle-governance',
+        title:
+          'Session jti revocation, actor force sign-out watermarks, idle & lifetime caps',
+      },
     ],
     id: 'approvals',
   },
@@ -156,6 +166,11 @@ export const BUSINESS_CANARY_GROUPS = [
         id: 'deep-research-egress-firewall',
         title:
           'Deep Research SSRF blocking, secret-taint DLP, spotlighting & signed audits',
+      },
+      {
+        id: 'legal-hold-retention-lock',
+        title:
+          'Legal hold purge & compaction locks, distinct-releaser SoD & evidence export',
       },
     ],
     id: 'publishing',

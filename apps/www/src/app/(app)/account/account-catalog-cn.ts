@@ -223,11 +223,13 @@ export const BUSINESS_CANARY_TITLES_CN: Readonly<
   'enrichment-firewall-and-linked-view-redaction':
     'AI 自动填充列级权限范围、费用上限与脱敏关联视图',
   'immutable-audit-chain': '不可篡改 WORM 审计链',
+  'legal-hold-retention-lock': '法律保全防清除与防压缩锁、双人解除与证据导出',
   'live-blocks-security': 'Live Blocks 准入、脱敏投影与回执',
   'mcp-apps-security':
     'MCP Apps 组织不放松 CSP、ui:// 固定、可见性防火墙、外链守卫、Spotlighting 与签名回执',
   'multi-agent-room': '多智能体协作房间隔离',
   'mutation-budgets': '智能体修改额度限制',
+  'network-cidr-perimeter': 'IPv4/IPv6 CIDR 网络白名单与受信任代理 IP 提取',
   'raster-image-region-redaction': '字节级光栅图像区域脱敏',
   'records-aggregate-oracle': '聚合查询小分桶防推断抑制',
   'records-field-acl': '记录字段级 ACL',
@@ -237,6 +239,8 @@ export const BUSINESS_CANARY_TITLES_CN: Readonly<
   'scoped-writer-lens-sync-redaction':
     '单房间实时建议/编辑线上级部分树与子块脱敏、光标屏蔽与签名回执',
   'section-tab-redaction': '章节与标签页在线脱敏',
+  'session-lifecycle-governance':
+    '会话 jti 吊销、全员强制登出水位线、空闲超时与最大生命周期治理',
   'signed-comparison-receipts': '签名对比回执',
   'table-io-quarantine-and-redacted-xlsx': '隔离表格导入与脱敏 XLSX 导出',
   'table-portals-row-owner-acl': '按角色隔离的数据库门户与行所有者 ACL',

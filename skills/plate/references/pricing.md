@@ -10,7 +10,7 @@ Canonical pricing: https://beta.platejs.org/pricing.md (HTML: https://beta.plate
 | --- | --- | --- |
 | **Free** | `$0` (MIT forever) | All `platejs` packages, plugins, codecs, AI, self-hosted sync, E2EE, and copied `@plate/*` UI. |
 | **Pro** | `$1,490/yr` (`$124/mo` equiv, excl. VAT); 1 org, unlimited devs & own apps, no monthly plan, perpetual fallback, zero hosting | 3 web templates (Space, Paper, and Plate Agent on Next.js 16 and AI SDK v7), Early preview Space desktop & mobile companions, 4 deploy and upgrade skills, 20 `@plate-pro/*` modules (including 16 Playwright suites). |
-| **Business** | `$4,990/yr` (`$416/mo` equiv, excl. VAT); includes Pro, annual invoice/PO, no monthly plan, no sales calls | 4 `@plate-business/*` packs, `plate-security-hardening` skill, `plate verify` CI (6 verification suites, 34 available security checks across 4 packs). |
+| **Business** | `$4,990/yr` (`$416/mo` equiv, excl. VAT); includes Pro, annual invoice/PO, no monthly plan, no sales calls | 4 `@plate-business/*` packs, `plate-security-hardening` skill, `plate verify` CI (6 verification suites, 37 available security checks across 4 packs). |
 | **Enterprise / OEM** | `Custom` (async procurement, no sales calls) | OEM redistribution, multi-entity, Net-30/MSA/DPA, LTS, Slack SLA, air-gapped verify (`zbeyens@udecode.dev`). |
 
 **20 `@plate-pro/*` modules:** `collab-do`, `doc-share`, `workspace-graph`, `agent-starter`, `agent-runtime`, `workspace-ai`, `deep-research`, `live-blocks`, `mcp-apps`, `database-block`, `board-workspace`, `docs-press`, `deck`, `doc-voice`, `governance`, `legal-redlines`, `vault-git`, `connectors`, `mobile-sync`, `playwright-suite`.

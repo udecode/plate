@@ -1,9 +1,9 @@
 ---
 title: Plate Business
-description: 在自有基础设施中安装 4 个独立服务端安全包，并接入提供 34 项可选安全检查的 plate verify CI。
+description: 在自有基础设施中安装 4 个独立服务端安全包，并接入提供 37 项可选安全检查的 plate verify CI。
 ---
 
-Plate Business（按年 `$4,990/年`，折合 `$416/月`，不含税，无月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容。Space、Paper 与 Agent 模板已内置基础模板安全防护；Business 另含面向自有应用的 4 个独立可组合自有源码 `@plate-business/*` 安全包与持续更新、`plate-security-hardening` 安全加固技能、`$4,990/年` 预付年度发票与采购单（PO）通道，以及运行在你自己基础设施中的 `plate verify` CI（基于属性的编辑器模糊测试、对抗性越权探针与最小反例 CI，共 34 项可选安全检查）。
+Plate Business（按年 `$4,990/年`，折合 `$416/月`，不含税，无月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容。Space、Paper 与 Agent 模板已内置基础模板安全防护；Business 另含面向自有应用的 4 个独立可组合自有源码 `@plate-business/*` 安全包与持续更新、`plate-security-hardening` 安全加固技能、`$4,990/年` 预付年度发票与采购单（PO）通道，以及运行在你自己基础设施中的 `plate verify` CI（基于属性的编辑器模糊测试、对抗性越权探针与最小反例 CI，共 37 项可选安全检查）。
 
 - **零客户 PII：** Plate 不托管生产同步房间，不接触终端用户文档。已安装的运行时源码零回调；`plate verify` 仅用 `PLATE_VERIFY_KEY` 换取本地缓存的 Ed25519 授权 JWT（支持 72 小时瞬时故障宽限期，或使用 `--offline --license-jwt` 零外网运行）。
 - **按需组合 4 个独立安全包：** 通过 `createPlateSecurity(policy, ...extensions)` 组合 `@plate-business/security-kernel`、`@plate-business/agent-security`、`@plate-business/compliance-pdf` 与可选的 `@plate-business/records-security`。
@@ -35,16 +35,16 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 
 `SyncServerOptions.projectRead` 可隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、服务端 `createSyncServerAgent` 以及合规 PDF/Markdown 导出。对于同一房间内的实时 `suggest`/`edit` 协作者，可启用 `EditorLens` 局部树与子块脱敏；外部交易对手也可使用 `kernel.createSubRoomConfig(...)` 隔离房间。
 
-## 34 项可选安全检查覆盖的四大边界
+## 37 项可选安全检查覆盖的四大边界
 
-`plate verify` CI 在 4 个安全包与 6 个套件上提供 34 项可选安全检查，并在每次运行中打印精确的执行与跳过计数（默认 `--suite auto` 跳过 `browser-editor`、`browser-ime` 与未配置的安全包）。可在 GitHub 查看[真实失败的红灯 PR #1 与 SARIF 告警](https://github.com/udecode/plate-verify-demo/pull/1)。
+`plate verify` CI 在 4 个安全包与 6 个套件上提供 37 项可选安全检查，并在每次运行中打印精确的执行与跳过计数（默认 `--suite auto` 跳过 `browser-editor`、`browser-ime` 与未配置的安全包）。可在 GitHub 查看[真实失败的红灯 PR #1 与 SARIF 告警](https://github.com/udecode/plate-verify-demo/pull/1)。
 
 - **数据脱敏与 ACL：** 线上级区块、标题章节、文档标签页、评论、数据库门户、行所有者与字段脱敏，以及聚合查询小分桶防推断抑制。
 - **AI 智能体、Live Blocks 与 MCP Apps 沙箱：** 仅建议权限、修改额度限制、工具白名单、Live Blocks 与 MCP Apps CSP 守卫、设计令牌锁、零回显 DLP 与子智能体不可提权。
 - **审批与不可篡改审计：** 修订版锁定审批、职责分离、投票法定人数、签名对比、手写审阅门禁、零存在性泄露的分享/二创分支与 WORM SHA-256 审计链。
 - **安全导入、Webhook 与合规 PDF：** 隔离的 CSV/XLSX/Airtable 导入、脱敏 Excel 工作簿、防 SSRF Webhook 与零网络 PDF/A 导出及 1 字节防篡改签名校验。
 
-### 完整 34 项可选安全检查覆盖表
+### 完整 37 项可选安全检查覆盖表
 
 | # | 检查 ID | 验证的安全边界 |
 | --- | --- | --- |
@@ -82,6 +82,9 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 | 32 | `agent-memory-firewall-taint-isolation-incognito-gdpr` | 智能体记忆污点追踪防投毒（拦截非受信工具/网页/文档写入并要求一次性人工确认）、项目与租户严格隔离及同步准入围栏、无痕模式零读写证明、写入前 `CloudSafe`/PII 脱敏以及加盐两阶段 GDPR 遗忘与签名追加写回执。 |
 | 33 | `agent-automations-firewall` | 强制服务端 Always Ask 暂停与签名一次性人工恢复令牌、不可降级组织策略、触发时创建者 ACL 与连接器范围重检、技能指令漂移锁、参数凭据拦截、仅建议服务端准入以及签名追加写审计日志。 |
 | 34 | `deep-research-egress-firewall` | 域名白名单与逐跳 SSRF/DNS 重绑定拦截、机密污点出站拦截、网页提示注入隔离、片段校验引用、仅建议服务端准入以及签名追加写审计日志。 |
+| 35 | `session-lifecycle-governance` | 单会话 `jti` 吊销、全员强制登出水位线（拦截早于水位线、缺 `iat` 与秒级时间戳授权）、空闲超时与最大生命周期上限、强制会话 ID 以及签名追加写会话回执。 |
+| 36 | `legal-hold-retention-lock` | 默认拒绝的保全管理员与智能体鉴权、生效保全期间阻断清除与压缩（同时放行未保全房间）、双人解除职责分离、禁止重复解除、取证链完整性校验以及签名追加写保全回执。 |
+| 37 | `network-cidr-perimeter` | IPv4/IPv6 CIDR 网络白名单、默认拒绝越界/缺失/畸形或带区域标识的 IP、按受信任代理跳数拦截左侧伪造 `X-Forwarded-For`，以及同步准入 `grant.meta.clientIp` 强制校验。 |
 
 ## `plate verify` CI 与 GitHub Action
 

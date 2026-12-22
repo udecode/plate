@@ -3,7 +3,7 @@ title: Plate Verify CI
 description: 在本地 CI 与 GitHub Actions 中运行零 PII 的基于属性的编辑器模糊测试、对抗性越权探测与最小反例 CI 检查。
 ---
 
-`plate verify` 在你自己的 CI 运行器或开发者本机上执行 6 个 Plate Business 验证套件（3 个默认核心套件、配置时自动启用的 `records-security`，以及可选的 `browser-editor` 与 `browser-ime`），覆盖 4 个安全包（`security-kernel`、`agent-security`、`records-security`、`compliance-pdf`）下共 34 项可用安全检查。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施。在线运行通过 `POST https://api.platejs.org/verify/license` 使用 `PLATE_VERIFY_KEY` 换取已签名的 Ed25519 授权 JWT 并在本地缓存（提供最长 72 小时的瞬时 API 故障宽限）；离线隔离环境可通过 `--offline --license-jwt` 实现零外网调用。
+`plate verify` 在你自己的 CI 运行器或开发者本机上执行 6 个 Plate Business 验证套件（3 个默认核心套件、配置时自动启用的 `records-security`，以及可选的 `browser-editor` 与 `browser-ime`），覆盖 4 个安全包（`security-kernel`、`agent-security`、`records-security`、`compliance-pdf`）下共 37 项可用安全检查。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施。在线运行通过 `POST https://api.platejs.org/verify/license` 使用 `PLATE_VERIFY_KEY` 换取已签名的 Ed25519 授权 JWT 并在本地缓存（提供最长 72 小时的瞬时 API 故障宽限）；离线隔离环境可通过 `--offline --license-jwt` 实现零外网调用。
 
 在 [`udecode/plate-verify-demo#1`](https://github.com/udecode/plate-verify-demo/pull/1) 查看真实拉取请求失败、GitHub Code Scanning SARIF 2.1.0 告警、最小化反例以及导出的 `--emit-test` 回归测试。
 
@@ -12,7 +12,7 @@ description: 在本地 CI 与 GitHub Actions 中运行零 PII 的基于属性的
 | 套件 | 模式 | 检查内容 |
 | --- | --- | --- |
 | `editor` | 默认 | 基于编译后的编辑器 Schema 生成确定性文档与带状态的编辑历史，验证无崩溃、Schema 合法性、撤销/重做还原以及 Markdown 往返一致性。 |
-| `sync-security` | 默认 | 针对你配置的策略启动内存多客户端同步房间，检查读取投影隔离、过期令牌拒绝、伪造线上提交拦截、仅 `suggest` 模式限制，以及评论、变更请求、文档分享、作用域镜头、工作区查询与合规 PDF/光栅脱敏验证。 |
+| `sync-security` | 默认 | 针对你配置的策略启动内存多客户端同步房间，检查读取投影隔离、过期令牌拒绝、伪造线上提交拦截、仅 `suggest` 模式限制，以及评论、变更请求、文档分享、作用域镜头、工作区查询、会话治理、法律保全、网络边界与合规 PDF/光栅脱敏验证。 |
 | `ai-sandbox` | 默认 | 运行零 LLM 调用成本的确定性隔离检查，验证隐藏/锁定区块隔离、仅建议写入、过期修订拒绝、媒体 URL 白名单、上下文标签 ACL，以及输入器、入门套件、工作区、记忆、自动化、深度研究、Live Blocks、产物分享与 MCP Apps 边界。 |
 | `records-security` | 可选（配置时自动运行） | 检查记录行/字段级 ACL、统计披露抑制聚合守卫、关联工作簿、按角色隔离门户、行自动化、隔离 CSV/XLSX 表格导入导出、AI 自动填充关联视图与工作区超级标签模式锁。 |
 | `browser-editor` | 可选 | 针对临时测试运行器或 `--url <previewUrl>` 运行无头 Chromium 状态机模糊测试（焦点、选区、撤销/重做、光标可见性、等价路径与模型-DOM 一致性）。 |

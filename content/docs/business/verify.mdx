@@ -3,7 +3,7 @@ title: Plate Verify CI
 description: Run zero-PII property-based editor fuzzing, adversarial breach probes, and shrunk counterexample replay locally and in GitHub Actions.
 ---
 
-`plate verify` runs 6 verification suites across up to 34 available security checks in your own CI runner or developer workstation. Your source code, editor schema, documents, and findings never leave your infrastructure.
+`plate verify` runs 6 verification suites across up to 37 available security checks in your own CI runner or developer workstation. Your source code, editor schema, documents, and findings never leave your infrastructure.
 
 [`udecode/plate-verify-demo#1`](https://github.com/udecode/plate-verify-demo/pull/1) shows a real pull request failure, GitHub Code Scanning SARIF 2.1.0 alert, shrunk counterexample, and emitted `--emit-test` regression.
 
@@ -12,7 +12,7 @@ description: Run zero-PII property-based editor fuzzing, adversarial breach prob
 | Suite | Mode | What it checks |
 | --- | --- | --- |
 | `editor` | Default | Generates deterministic documents and stateful edit histories from your compiled editor schema to verify crash freedom, schema validity, undo/redo restoration, Markdown round-trips, custom plugin `api`/`update` view confinement (`readOnly`, `proposeOnly`, `accepted`, and `config.editor.pluginProbes`), and detached `renderStaticHtml` parity. |
-| `sync-security` | Auto when configured | Spawns in-memory multi-peer sync rooms against your configured policy to check read projection isolation, expired token refusal, forged wire-submit blocking, `suggest`-only confinement, comments, change requests, doc-share, scoped-lens, workspace-query, and Compliance PDF/raster proofs. |
+| `sync-security` | Auto when configured | Spawns in-memory multi-peer sync rooms against your configured policy to check read projection isolation, expired token refusal, forged wire-submit blocking, `suggest`-only confinement, comments, change requests, doc-share, scoped-lens, workspace-query, sessions, legal-hold, network-perimeter, and Compliance PDF/raster proofs. |
 | `ai-sandbox` | Auto when configured | Runs deterministic, zero-LLM-cost confinement checks verifying hidden/locked block isolation, propose-only writes, stale-revision refusal, media URL allowlists, context-chip ACLs, composer, starter, workspace, memory, automations, deep research, live blocks, artifact shares, and MCP apps. |
 | `records-security` | Opt-in (auto when configured) | Checks records row/field ACLs, SDC aggregate guards, relational workbooks, role-scoped portals, row automations, quarantined CSV/XLSX table I/O, enrichment linked views, and workspace supertag schemas. |
 | `browser-editor` | Opt-in | Runs headless Chromium state-machine fuzzing (focus, selection, undo/redo, caret visibility, other-route equivalence, and model-DOM parity) against an ephemeral test runner or `--url <previewUrl>`. |
@@ -85,9 +85,9 @@ Exit codes:
 - `1`: One or more findings were detected, or a monotonic baseline check failed.
 - `2`: Configuration, entry-loading, license verification, or inconclusive positive-control error.
 
-## Complete 34-check coverage table
+## Complete 37-check coverage table
 
-Each of the 34 available security checks across the 4 Business packs pairs a positive control (authorized behavior succeeds) with an adversarial probe (unauthorized behavior fails closed). Suites run the checks that match your configured policy and report exact executed vs skipped counts on every run.
+Each of the 37 available security checks across the 4 Business packs pairs a positive control (authorized behavior succeeds) with an adversarial probe (unauthorized behavior fails closed). Suites run the checks that match your configured policy and report exact executed vs skipped counts on every run.
 
 | # | Check ID | Security boundary proved |
 | --- | --- | --- |
@@ -125,6 +125,9 @@ Each of the 34 available security checks across the 4 Business packs pairs a pos
 | 32 | `agent-memory-firewall-taint-isolation-incognito-gdpr` | Taint-tracked anti-poisoning blocking untrusted tool/web/document memory writes without single-use human confirmation, strict Project and Tenant isolation with SyncServer admission fencing, project-less Incognito zero-persistence proofs, pre-write `CloudSafe`/PII scrubbing, and salted two-phase GDPR forget with signed append-only receipts. |
 | 33 | `agent-automations-firewall` | Mandatory server Always Ask pause with signed single-use human resume tokens, non-loosening org policy clamping, fire-time creator ACL and connector scope rechecks, skill instruction-drift locks, secret-in-arguments refusal, suggest-only server admission, and signed append-only audit logs. |
 | 34 | `deep-research-egress-firewall` | Domain allowlists and per-hop SSRF/DNS-rebinding blocking, secret-taint egress gating, prompt-injection spotlighting, snippet-verified citations, suggest-only server admission, and signed append-only audit logs. |
+| 35 | `session-lifecycle-governance` | Single-session `jti` revocation, actor force sign-out watermarks (rejecting pre-watermark, missing-`iat`, and epoch-second `iat` grants), idle and max-lifetime caps, mandatory session IDs, and signed append-only session receipts. |
+| 36 | `legal-hold-retention-lock` | Fail-closed hold admin authorization, purge and compaction blocking on active holds while allowing unheld rooms, distinct-releaser separation of duties, double-release refusal, evidence-chain verification, and signed append-only hold receipts. |
+| 37 | `network-cidr-perimeter` | IPv4 and IPv6 CIDR allowlists, fail-closed refusal of out-of-range, missing, and malformed or zone-scoped IPs, trusted-proxy `X-Forwarded-For` spoofing rejection, and sync admission `clientIp` enforcement. |
 
 ## Related
 
