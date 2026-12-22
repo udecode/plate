@@ -268,7 +268,7 @@ const MarkdownEditorKit = [
   MarkdownPlugin.configure({
     initialState: {
       remarkPlugins: [
-        remarkGfm,
+        [remarkGfm, { tablePipeAlign: false }],
         remarkCjkFriendly,
         remarkCjkFriendlyGfmStrikethrough,
       ],

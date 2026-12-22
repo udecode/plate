@@ -246,7 +246,7 @@ function PagedGlimpse() {
       </div>
       <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-t bg-background px-3 text-[10.5px] text-muted-foreground tabular-nums">
         <span className="truncate">Page 1 of 2 · Letter</span>
-        <span className="font-mono text-foreground">DOCX ⇄</span>
+        <span className="font-medium text-foreground">Export DOCX</span>
       </div>
     </div>
   );

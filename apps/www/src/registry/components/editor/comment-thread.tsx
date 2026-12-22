@@ -57,8 +57,6 @@ export type CommentThreadProps = Omit<
   React.ComponentProps<'section'>,
   'children' | 'title'
 > & {
-  /** Rows rendered after the messages, such as an agent suggestion `<li>`. */
-  afterMessages?: React.ReactNode;
   /** Avatar background classes keyed by author name. */
   avatarTones?: Readonly<Record<string, string>>;
   /** Reply box rendered below the messages, such as `<CommentEditor>`. */
@@ -67,6 +65,8 @@ export type CommentThreadProps = Omit<
   mentionHandle?: string;
   messages: readonly CommentThreadMessage[];
   participants?: readonly string[];
+  /** Custom `<li>` renderer for special timeline entries (return nullish for default). */
+  renderMessage?: (message: CommentThreadMessage) => React.ReactNode;
   resolved?: boolean;
   title: string;
   onMessagesChange: (messages: readonly CommentThreadMessage[]) => void;
@@ -469,13 +469,13 @@ function MessageRow({
 }
 
 export function CommentThread({
-  afterMessages,
   avatarTones,
   className,
   composer,
   mentionHandle,
   messages,
   participants,
+  renderMessage,
   resolved = false,
   title,
   onMessagesChange,
@@ -599,39 +599,46 @@ export function CommentThread({
         data-slot="comment-thread-messages"
       >
         <ol ref={contentRef} className="mt-auto flex flex-col gap-1">
-          {messages.map((message, index) => (
-            <MessageRow
-              key={message.id}
-              avatarClassName={avatarTone(message.author, avatarTones)}
-              editing={editingId === message.id}
-              grouped={messages[index - 1]?.author === message.author}
-              mentioned={
-                mentionHandle ? message.text.includes(mentionHandle) : false
-              }
-              message={message}
-              onDelete={() =>
-                onMessagesChange(
-                  messages.filter((entry) => entry.id !== message.id)
-                )
-              }
-              onEdit={(editing) => setEditingId(editing ? message.id : null)}
-              onReact={(emoji) =>
-                updateMessage(message.id, (current) => ({
-                  ...current,
-                  reactions: toggleCommentReaction(current.reactions, emoji),
-                }))
-              }
-              onSave={(text) => {
-                updateMessage(message.id, (current) => ({
-                  ...current,
-                  edited: current.edited || text !== current.text,
-                  text,
-                }));
-                setEditingId(null);
-              }}
-            />
-          ))}
-          {afterMessages}
+          {messages.map((message, index) => {
+            const custom = renderMessage?.(message);
+
+            if (custom !== null && custom !== undefined) {
+              return <React.Fragment key={message.id}>{custom}</React.Fragment>;
+            }
+
+            return (
+              <MessageRow
+                key={message.id}
+                avatarClassName={avatarTone(message.author, avatarTones)}
+                editing={editingId === message.id}
+                grouped={messages[index - 1]?.author === message.author}
+                mentioned={
+                  mentionHandle ? message.text.includes(mentionHandle) : false
+                }
+                message={message}
+                onDelete={() =>
+                  onMessagesChange(
+                    messages.filter((entry) => entry.id !== message.id)
+                  )
+                }
+                onEdit={(editing) => setEditingId(editing ? message.id : null)}
+                onReact={(emoji) =>
+                  updateMessage(message.id, (current) => ({
+                    ...current,
+                    reactions: toggleCommentReaction(current.reactions, emoji),
+                  }))
+                }
+                onSave={(text) => {
+                  updateMessage(message.id, (current) => ({
+                    ...current,
+                    edited: current.edited || text !== current.text,
+                    text,
+                  }));
+                  setEditingId(null);
+                }}
+              />
+            );
+          })}
         </ol>
       </div>
       {composer && (

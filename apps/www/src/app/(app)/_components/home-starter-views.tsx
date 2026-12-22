@@ -568,9 +568,21 @@ function MsaDocument({
   );
 }
 
+const AGENT_REDLINE_MESSAGE: CommentThreadMessage = {
+  attachments: [],
+  author: 'Agent',
+  id: 'agent-redline',
+  initials: 'AI',
+  reactions: [],
+  role: 'App',
+  text: '',
+  timestamp: 'Just now',
+};
+
 export function HomeCommentView() {
-  const [messages, setMessages] =
-    React.useState<readonly CommentThreadMessage[]>(HOME_COMMENT_THREAD);
+  const [messages, setMessages] = React.useState<
+    readonly CommentThreadMessage[]
+  >(() => [...HOME_COMMENT_THREAD, AGENT_REDLINE_MESSAGE]);
   const [redline, setRedline] = React.useState<Redline>('pending');
   const [resolved, setResolved] = React.useState(false);
   const [tab, setTab] = React.useState<'clause' | 'thread'>('thread');
@@ -633,9 +645,6 @@ export function HomeCommentView() {
       />
 
       <CommentThread
-        afterMessages={
-          <RedlineMessage status={redline} onChange={setRedline} />
-        }
         avatarTones={AVATAR_TONE}
         className={cn(tab === 'clause' && 'hidden lg:flex')}
         composer={
@@ -652,6 +661,11 @@ export function HomeCommentView() {
         mentionHandle="@Maya"
         messages={messages}
         participants={['Maya Chen', 'Devon Brooks', 'Ana Ruiz']}
+        renderMessage={(message) =>
+          message.id === AGENT_REDLINE_MESSAGE.id ? (
+            <RedlineMessage status={redline} onChange={setRedline} />
+          ) : null
+        }
         resolved={resolved}
         title="8.2 Liability cap"
         onMessagesChange={setMessages}
@@ -661,12 +675,31 @@ export function HomeCommentView() {
   );
 }
 
-const INTAKE_FIELDS = [
-  ['Client', 'Halcyon Bank, N.A.'],
-  ['Matter type', 'Commercial contract'],
-  ['Lead counsel', 'Maya Chen'],
-  ['Effective date', 'Jan 15, 2027'],
-] as const;
+type IntakeFields = Readonly<{
+  client: string;
+  effectiveDate: string;
+  leadCounsel: string;
+  matterType: string;
+}>;
+
+const INITIAL_INTAKE_FIELDS: IntakeFields = {
+  client: 'Halcyon Bank, N.A.',
+  effectiveDate: 'Jan 15, 2027',
+  leadCounsel: 'Maya Chen',
+  matterType: 'Commercial contract',
+};
+
+const INTAKE_FIELD_META: ReadonlyArray<
+  Readonly<{
+    key: keyof IntakeFields;
+    label: string;
+  }>
+> = [
+  { key: 'client', label: 'Client' },
+  { key: 'matterType', label: 'Matter type' },
+  { key: 'leadCounsel', label: 'Lead counsel' },
+  { key: 'effectiveDate', label: 'Effective date' },
+];
 
 function ViewTab({
   active,
@@ -762,12 +795,12 @@ function RecordList({
   const List = ordered ? 'ol' : 'ul';
 
   return (
-    <div className="border-t pt-3">
+    <div className="border-t pt-2.5">
       <p className="flex items-center justify-between text-xs text-muted-foreground">
         {label}
         <span className="tabular-nums">{items.length}</span>
       </p>
-      <List className="mt-1.5 flex flex-col gap-1 text-[13px] leading-5">
+      <List className="mt-1 flex flex-col gap-0.5 text-[13px] leading-5">
         {items.map((item, index) => (
           <li key={`${index}-${item}`} className="flex gap-2 text-pretty">
             <span
@@ -784,8 +817,14 @@ function RecordList({
   );
 }
 
-/** The matter an app would file, read from the field's stored blocks. */
-function MatterRecord({ value }: { value: Value }) {
+/** The matter an app would file, read from the form and stored blocks. */
+function MatterRecord({
+  fields,
+  value,
+}: {
+  fields: IntakeFields;
+  value: Value;
+}) {
   const blocks = value.flatMap((block) => {
     const text = NodeApi.string(block).trim();
 
@@ -802,7 +841,7 @@ function MatterRecord({ value }: { value: Value }) {
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)] p-4 pb-6"
+      className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain px-4 py-3"
       data-slot="home-basic-record"
     >
       <div>
@@ -819,15 +858,28 @@ function MatterRecord({ value }: { value: Value }) {
             In review
           </span>
         </div>
-        <p className="mt-2 text-[15px] leading-5 font-semibold tracking-tight text-pretty [overflow-wrap:anywhere]">
+        <p className="mt-1.5 text-[15px] leading-5 font-semibold tracking-tight text-pretty [overflow-wrap:anywhere]">
           {title?.text ?? 'Untitled matter'}
         </p>
         {summary && (
-          <p className="mt-1 line-clamp-3 text-[13px] leading-5 text-pretty [overflow-wrap:anywhere] text-muted-foreground">
+          <p className="mt-1 line-clamp-2 text-[13px] leading-5 text-pretty [overflow-wrap:anywhere] text-muted-foreground">
             {summary.text}
           </p>
         )}
       </div>
+      <dl
+        className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t pt-2.5 text-xs"
+        data-slot="home-basic-record-meta"
+      >
+        {INTAKE_FIELD_META.map(({ key, label }) => (
+          <div key={key} className="min-w-0">
+            <dt className="text-xs leading-4 text-muted-foreground">{label}</dt>
+            <dd className="leading-4 font-medium text-pretty [overflow-wrap:anywhere] text-foreground">
+              {fields[key].trim() || '—'}
+            </dd>
+          </div>
+        ))}
+      </dl>
       <RecordList items={itemsOf('bulleted')} label="Key changes" />
       <RecordList items={itemsOf('numbered')} label="Next steps" ordered />
     </div>
@@ -838,8 +890,20 @@ const BASIC_CARD =
   'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background';
 
 export function HomeBasicView() {
+  const [fields, setFields] = React.useState<IntakeFields>(
+    INITIAL_INTAKE_FIELDS
+  );
   const [value, setValue] = React.useState<Value>(HOME_BASIC_VALUE);
   const [view, setView] = React.useState<BasicView>('form');
+  const fieldIdPrefix = React.useId();
+
+  const recordPayload = {
+    client: fields.client,
+    matterType: fields.matterType,
+    leadCounsel: fields.leadCounsel,
+    effectiveDate: fields.effectiveDate,
+    summary: value,
+  };
 
   return (
     <div
@@ -854,17 +918,37 @@ export function HomeBasicView() {
           <header className="flex h-10 shrink-0 items-center border-b px-3.5 sm:px-4">
             <PanelLabel>New matter</PanelLabel>
           </header>
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_92%,transparent_100%)] p-3.5 pb-6 sm:p-4 lg:overflow-hidden lg:[mask-image:none]">
-            <dl className="grid shrink-0 grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] gap-2 text-[13px] sm:grid-cols-2 sm:gap-2.5 sm:text-sm xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
-              {INTAKE_FIELDS.map(([label, fieldValue]) => (
-                <div key={label} className="min-w-0">
-                  <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="mt-1 truncate rounded-md border bg-muted/30 px-2 py-1.5 sm:px-2.5">
-                    {fieldValue}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_92%,transparent_100%)] p-3 pb-6 sm:p-4 lg:overflow-hidden lg:[mask-image:none]">
+            <div className="grid shrink-0 grid-cols-[minmax(0,0.97fr)_minmax(0,1.03fr)] gap-1.5 sm:grid-cols-2 sm:gap-2.5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
+              {INTAKE_FIELD_META.map(({ key, label }) => {
+                const inputId = `${fieldIdPrefix}-${key}`;
+
+                return (
+                  <div key={key} className="min-w-0">
+                    <label
+                      className="block text-xs text-muted-foreground"
+                      htmlFor={inputId}
+                    >
+                      {label}
+                    </label>
+                    <input
+                      className="mt-1 w-full min-w-0 rounded-md border border-input bg-background px-1.5 py-1 text-base leading-5 tracking-[-0.03em] text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 sm:px-2.5 sm:py-1.5 sm:text-sm sm:tracking-normal"
+                      id={inputId}
+                      type="text"
+                      value={fields[key]}
+                      onChange={(event) => {
+                        const nextValue = event.target.value;
+
+                        setFields((current) => ({
+                          ...current,
+                          [key]: nextValue,
+                        }));
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
             <div className="flex shrink-0 flex-col gap-1.5 lg:min-h-0 lg:flex-1 lg:shrink">
               <span className="text-xs text-muted-foreground">Summary</span>
               <LazyBasicEditor
@@ -900,10 +984,10 @@ export function HomeBasicView() {
               className="min-h-0 flex-1 overflow-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-4 py-3 font-mono text-xs leading-[1.65] whitespace-pre text-foreground/90"
               data-slot="home-basic-json"
             >
-              {JSON.stringify(value, null, 2)}
+              {JSON.stringify(recordPayload, null, 2)}
             </pre>
           ) : (
-            <MatterRecord value={value} />
+            <MatterRecord fields={fields} value={value} />
           )}
           <footer className="flex shrink-0 items-center gap-1.5 border-t bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
             <span

@@ -6,6 +6,7 @@ import {
   BoldIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  DownloadIcon,
   HighlighterIcon,
   ItalicIcon,
   PaintBucketIcon,
@@ -418,12 +419,13 @@ function PagedStatusBar({ onExportDocx }: { onExportDocx: () => void }) {
         {` · ${countLabel(words, 'word', 'words')}`}
       </span>
       <button
-        className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 font-mono text-xs text-foreground hover:bg-muted"
+        className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 text-xs font-medium text-foreground hover:bg-muted"
         title="Download as Word (.docx)"
         type="button"
         onClick={onExportDocx}
       >
-        DOCX ⇄
+        <DownloadIcon className="size-3 text-muted-foreground" />
+        Export DOCX
       </button>
     </div>
   );

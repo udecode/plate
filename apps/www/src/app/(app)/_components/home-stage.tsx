@@ -86,7 +86,7 @@ const PRO_BRIDGES: Partial<Record<HomeAppId, ProBridge>> = {
       en: {
         cta: 'Try Paper',
         prompt: 'Need multi-author redlines, dossiers, and DOCX round-trip?',
-        shortPrompt: 'Redlines, dossiers & DOCX?',
+        shortPrompt: 'Redlines & DOCX round-trip?',
       },
     },
     target: 'paper',
