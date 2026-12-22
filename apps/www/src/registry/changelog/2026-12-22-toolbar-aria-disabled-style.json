@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-toolbar-aria-disabled-style",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-toolbar-aria-disabled-style.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Dim focusable aria-disabled toolbar buttons",
+  "targets": [
+    {
+      "name": "toolbar",
+      "files": [
+        "apps/www/src/registry/bases/base/toolbar.tsx",
+        "apps/www/src/registry/bases/radix/toolbar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/toolbar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-toolbar-dim-focusable-aria-disabled-6088e92e",
+      "kind": "fix",
+      "summary": "Dim focusable aria-disabled toolbar buttons",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-toolbar-aria-disabled-style",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

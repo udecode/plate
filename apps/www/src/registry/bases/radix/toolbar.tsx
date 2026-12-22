@@ -107,7 +107,7 @@ export function ToolbarButton({
     <ToolbarPrimitive.Button
       className={cn(
         toggleVariants({ size, variant }),
-        'shrink-0 cursor-pointer',
+        'shrink-0 cursor-pointer aria-disabled:pointer-events-none aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50',
         isDropdown && 'justify-between gap-1 pe-1',
         className
       )}
@@ -177,7 +177,7 @@ export function ToolbarSplitButtonPrimary({
     <ToolbarPrimitive.Button
       className={cn(
         toggleVariants({ size, variant }),
-        'cursor-pointer rounded-e-none',
+        'cursor-pointer rounded-e-none aria-disabled:pointer-events-none aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50',
         'group-data-[pressed=true]:bg-accent group-data-[pressed=true]:text-accent-foreground',
         className
       )}
@@ -217,6 +217,7 @@ export function ToolbarSplitButtonSecondary({
         toggleVariants({ size, variant }),
         dropdownArrowVariants({ size }),
         variant === 'outline' && 'border-s-0',
+        'aria-disabled:pointer-events-none aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50',
         'group-data-[pressed=true]:bg-accent group-data-[pressed=true]:text-accent-foreground',
         className
       )}
