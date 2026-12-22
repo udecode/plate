@@ -676,12 +676,45 @@ function AccountPageContent({
   const isGoogleOrgManager = Boolean(
     account && !account.user.githubUsername && entitlement?.unlimitedOrgDevs
   );
+  const isPendingCheckoutBanner = Boolean(
+    isWaitingForCheckoutActivation && !isConfirmingCheckout
+  );
+  const githubUsername = account?.user.githubUsername ?? null;
+  const normalizedGithubUsername = githubUsername?.trim().toLowerCase() ?? null;
+  const selfSeatLicense = normalizedGithubUsername
+    ? (account?.licenses.find(
+        (lic) =>
+          lic.githubUsername.trim().toLowerCase() === normalizedGithubUsername
+      ) ?? null)
+    : null;
+  const hasSelfSeat = Boolean(selfSeatLicense);
+  const templateSeatStatus = (() => {
+    if (!entitlement) return 'needs-seat' as const;
+    if (!entitlement.unlimitedOrgDevs) {
+      return normalizedGithubUsername
+        ? ('ready' as const)
+        : ('needs-seat' as const);
+    }
+    if (normalizedGithubUsername) {
+      if (!selfSeatLicense) return 'needs-seat' as const;
+      return selfSeatLicense.invitationSentAt
+        ? ('invited-self' as const)
+        : ('pending-invite' as const);
+    }
+    if (account && account.licenses.length > 0) {
+      return account.licenses.some((lic) => Boolean(lic.invitationSentAt))
+        ? ('invited-team' as const)
+        : ('pending-invite' as const);
+    }
+    return 'needs-seat' as const;
+  })();
   const primaryAction = resolveAccountPrimaryAction({
     hasCreatedToken: Boolean(visibleCreatedToken),
     hasExistingKeys: Boolean(account && account.apiKeys.length > 0),
     hasProBlueprints: Boolean(entitlement?.hasProBlueprints),
     isConfirmingCheckout,
     isGoogleOrgManager,
+    isPendingCheckoutBanner,
     isSetupOpen,
     showBannerStepAction,
   });
@@ -765,7 +798,10 @@ function AccountPageContent({
               <CheckoutBanner
                 isConfirming={isConfirmingCheckout}
                 isPlanActive={checkoutTargetActive}
-                isPrimaryAction={primaryAction === 'banner-step'}
+                isPrimaryAction={
+                  primaryAction === 'banner-step' ||
+                  primaryAction === 'banner-refresh'
+                }
                 isRefreshing={isRefreshingCheckout}
                 isSetupOpen={isSetupVisible}
                 locale={locale}
@@ -842,8 +878,18 @@ function AccountPageContent({
                   apiKeyCount={account.apiKeys.length}
                   apiUrl={PLATE_API_URL}
                   entitlement={entitlement}
+                  githubUsername={githubUsername}
+                  isInvitingSeat={isInviting}
                   locale={locale}
+                  onAddSelfSeat={
+                    entitlement.unlimitedOrgDevs &&
+                    githubUsername &&
+                    !hasSelfSeat
+                      ? () => void inviteMember(githubUsername)
+                      : undefined
+                  }
                   onInstallCopied={() => onSetupStep('install')}
+                  seatStatus={templateSeatStatus}
                 />
               </>
             ) : isConfirmingCheckout ? (

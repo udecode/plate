@@ -153,7 +153,7 @@ export function CheckoutBanner({
               onClick={onRefresh}
               size="sm"
               type="button"
-              variant="outline"
+              variant={isPrimaryAction ? 'default' : 'outline'}
             >
               {isRefreshing ? t.checkoutRefreshing : t.checkoutRefresh}
             </Button>

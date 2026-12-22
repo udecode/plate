@@ -1,6 +1,12 @@
 'use client';
 
-import { CheckIcon, LockIcon, SearchIcon, XIcon } from 'lucide-react';
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  LockIcon,
+  SearchIcon,
+  XIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -20,6 +26,7 @@ import {
   PRO_SKILLS,
   PRO_SLICES,
 } from './account-catalog';
+import { PLATE_GITHUB_ORG } from './account-page-copy';
 import {
   getBusinessItems,
   getModuleGroups,
@@ -40,17 +47,32 @@ type CatalogTab = keyof typeof TAB_TOTALS;
 
 const CATALOG_TABS: readonly CatalogTab[] = ['modules', 'skills', 'business'];
 
+export type TemplateSeatStatus =
+  | 'invited-self'
+  | 'invited-team'
+  | 'needs-seat'
+  | 'pending-invite'
+  | 'ready';
+
 export function UnlockedCatalog({
   apiKeyCount,
   apiUrl,
   entitlement,
+  githubUsername,
+  isInvitingSeat = false,
   locale,
+  onAddSelfSeat,
   onInstallCopied,
+  seatStatus,
 }: {
   apiKeyCount: number;
   apiUrl: string;
   entitlement: CatalogEntitlement;
+  githubUsername: string | null;
   locale: AccountLocale;
+  seatStatus: TemplateSeatStatus;
+  isInvitingSeat?: boolean;
+  onAddSelfSeat?: () => void;
   onInstallCopied?: () => void;
 }) {
   const t = COPY[locale];
@@ -138,6 +160,63 @@ export function UnlockedCatalog({
         <p className="mt-0.5 text-sm text-muted-foreground">
           {t.quickInstallLead}
         </p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 pt-4 pb-3">
+        <h3 className="text-xs font-medium text-muted-foreground">
+          {t.templatesHeading}
+        </h3>
+        <div className="flex flex-wrap items-center gap-2">
+          {seatStatus === 'ready' && (
+            <Badge variant="secondary">
+              <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
+              {t.seatReady}
+            </Badge>
+          )}
+          {seatStatus === 'invited-self' && (
+            <>
+              <Badge variant="secondary">{t.inviteSent}</Badge>
+              <Button asChild size="xs" variant="outline">
+                <a
+                  href={`https://github.com/orgs/${PLATE_GITHUB_ORG}/invitation`}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  {t.acceptGitHubInvite}
+                  <ArrowUpRightIcon aria-hidden className="size-3" />
+                </a>
+              </Button>
+            </>
+          )}
+          {seatStatus === 'invited-team' && (
+            <Badge variant="secondary">{t.inviteSent}</Badge>
+          )}
+          {seatStatus === 'pending-invite' && (
+            <Badge variant="secondary">{t.invitePending}</Badge>
+          )}
+          {seatStatus === 'needs-seat' && (
+            <>
+              <Badge variant="outline">{t.needsSeat}</Badge>
+              {githubUsername && onAddSelfSeat ? (
+                <Button
+                  disabled={isInvitingSeat}
+                  onClick={onAddSelfSeat}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                >
+                  {isInvitingSeat
+                    ? t.invitingSeat
+                    : `${t.addSelf}${githubUsername}`}
+                </Button>
+              ) : (
+                <Button asChild size="xs" variant="outline">
+                  <a href="#seats">{t.inviteDeveloper}</a>
+                </Button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       <div className="px-5">

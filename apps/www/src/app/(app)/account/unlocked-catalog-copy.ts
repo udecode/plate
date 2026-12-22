@@ -30,6 +30,8 @@ export const CATALOG_TOTAL =
 
 export const COPY = {
   cn: {
+    acceptGitHubInvite: '接受 GitHub 邀请',
+    addSelf: '+ 添加 @',
     billingNote: (monthly: number, isEmailCheckout: boolean) =>
       `约 $${monthly}/月 · 按年计费，不含税${isEmailCheckout ? ` · ${getCheckoutDisclosure('contact', 'cn', 'short')}` : ''}`,
     businessDocs: 'Business 文档',
@@ -43,9 +45,14 @@ export const COPY = {
     filter: '按名称或关键词筛选',
     foundingNote:
       'Plate Plus 买家：使用购买时的 GitHub 账号登录即可恢复 Founding Plus。',
+    inviteDeveloper: '邀请开发者',
+    invitePending: '邀请待发送',
+    inviteSent: '邀请已发送',
+    invitingSeat: '邀请中...',
     keyReady: '密钥就绪',
     matchesElsewhere: '其他标签页有匹配项：',
     needsKey: '需要密钥',
+    needsSeat: '需要 GitHub 席位',
     noMatches: '没有匹配项。',
     ofLabel: '项已解锁，共',
     proDocs: 'Pro 文档',
@@ -54,6 +61,7 @@ export const COPY = {
       '使用 plate-plus GitHub 席位克隆模板。模块与技能命令会读取 .env.local 中的 PLATE_API_KEY。',
     registryCommandsHeading: '注册表模块、技能与 CI',
     requires: '依赖',
+    seatReady: '席位就绪',
     sync: '增量同步',
     tabNames: { business: 'Business', modules: '模块', skills: '技能' },
     templateKinds: {
@@ -61,6 +69,7 @@ export const COPY = {
       paper: '分页文档',
       space: '协作工作区',
     },
+    templatesHeading: 'GitHub 模板 (plate-plus)',
     upgradeBusiness: [
       'Pro 的全部内容',
       `${BUSINESS_MODULES.length} 个安全包 + plate verify CI`,
@@ -79,6 +88,8 @@ export const COPY = {
     yearUnit: '/年',
   },
   en: {
+    acceptGitHubInvite: 'Accept GitHub invite',
+    addSelf: '+ Add @',
     billingNote: (monthly: number, isEmailCheckout: boolean) =>
       `~$${monthly}/mo equiv · Annual, excl. VAT${isEmailCheckout ? ` · ${getCheckoutDisclosure('contact', 'en', 'short')}` : ''}`,
     businessDocs: 'Business docs',
@@ -92,9 +103,14 @@ export const COPY = {
     filter: 'Filter by name or keyword',
     foundingNote:
       'Plate Plus buyer? Sign in with the GitHub account you paid with to restore Founding Plus.',
+    inviteDeveloper: 'Invite a developer',
+    invitePending: 'Invite pending',
+    inviteSent: 'Invite sent',
+    invitingSeat: 'Inviting...',
     keyReady: 'Key ready',
     matchesElsewhere: 'Matches in other tabs:',
     needsKey: 'Needs a key',
+    needsSeat: 'Needs a GitHub seat',
     noMatches: 'Nothing matches that filter.',
     ofLabel: 'unlocked of',
     proDocs: 'Pro docs',
@@ -103,6 +119,7 @@ export const COPY = {
       'Clone templates with your plate-plus GitHub seat. Module commands read PLATE_API_KEY from .env.local.',
     registryCommandsHeading: 'Registry modules, skills & CI',
     requires: 'Requires',
+    seatReady: 'Seat ready',
     sync: 'Upgrade sync',
     tabNames: { business: 'Business', modules: 'Modules', skills: 'Skills' },
     templateKinds: {
@@ -110,6 +127,7 @@ export const COPY = {
       paper: 'Paginated documents',
       space: 'Collaborative workspace',
     },
+    templatesHeading: 'GitHub templates (plate-plus)',
     upgradeBusiness: [
       'Everything in Pro',
       `${BUSINESS_MODULES.length} security packs + plate verify CI`,

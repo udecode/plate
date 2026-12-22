@@ -29,6 +29,7 @@ export type SetupStep = 'install' | 'key' | 'setup';
 export type SetupProgress = Record<SetupStep, boolean>;
 
 export type AccountPrimaryAction =
+  | 'banner-refresh'
   | 'banner-step'
   | 'create-api-key'
   | 'invite-seat'
@@ -43,10 +44,12 @@ export function resolveAccountPrimaryAction(input: {
   hasProBlueprints: boolean;
   isConfirmingCheckout: boolean;
   isGoogleOrgManager: boolean;
+  isPendingCheckoutBanner: boolean;
   isSetupOpen: boolean;
   showBannerStepAction: boolean;
 }): AccountPrimaryAction {
   if (input.isConfirmingCheckout) return 'none';
+  if (input.isPendingCheckoutBanner) return 'banner-refresh';
   if (!input.hasProBlueprints) return 'upgrade-pro';
   if (input.hasCreatedToken) return 'setup-copy-env';
   if (input.showBannerStepAction) return 'banner-step';

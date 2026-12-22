@@ -96,7 +96,7 @@ export function CommandBar({
       )}
     >
       <code
-        className="min-w-0 flex-1 px-3 py-1.5 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap sm:[scrollbar-width:none] sm:overflow-x-auto sm:wrap-normal sm:whitespace-pre"
+        className="min-w-0 flex-1 px-3 py-1.5 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap"
         title={command}
       >
         {command}
@@ -143,7 +143,7 @@ export function CatalogRow({
       data-slot={slot}
       data-state={expanded ? 'open' : 'closed'}
     >
-      <div className="flex items-center gap-2 py-1.5 pr-2 pl-3">
+      <div className="flex min-h-10 items-center gap-2 py-1.5 pr-2 pl-3">
         <button
           aria-expanded={expanded}
           className="group/row flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded py-1 text-left sm:items-center"
@@ -165,7 +165,7 @@ export function CatalogRow({
             </span>
           </span>
         </button>
-        {!locked && (
+        {!locked && !expanded && (
           <CopyButton
             className="text-muted-foreground"
             collapseLabel

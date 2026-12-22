@@ -42,6 +42,14 @@ export function AccountOrgSeatsSection({
   const { entitlement } = account;
   const [capBefore, capAfter] = t.seatsCap(seatCap);
   const githubUsername = account.user.githubUsername ?? null;
+  const hasSelfSeat = Boolean(
+    githubUsername &&
+    account.licenses.some(
+      (lic) =>
+        lic.githubUsername.trim().toLowerCase() ===
+        githubUsername.trim().toLowerCase()
+    )
+  );
   const [armedLicenseId, setArmedLicenseId] = React.useState<string | null>(
     null
   );
@@ -49,21 +57,38 @@ export function AccountOrgSeatsSection({
   return (
     <section
       className={cn(
-        'rounded-xl border bg-card p-5',
+        'scroll-mt-20 rounded-xl border bg-card p-5',
         !githubUsername && entitlement.unlimitedOrgDevs && 'order-first'
       )}
       id="seats"
     >
-      <h2 className="text-base font-semibold tracking-tight">
-        {t.seatsHeading}
-      </h2>
-      <p className="mt-0.5 text-sm text-muted-foreground">
-        {(entitlement.unlimitedOrgDevs ? t.seatsLead : t.seatsLeadSolo)[0]}{' '}
-        <code className="font-mono text-xs whitespace-nowrap text-foreground">
-          {PLATE_GITHUB_ORG}
-        </code>{' '}
-        {(entitlement.unlimitedOrgDevs ? t.seatsLead : t.seatsLeadSolo)[1]}
-      </p>
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold tracking-tight">
+            {t.seatsHeading}
+          </h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {(entitlement.unlimitedOrgDevs ? t.seatsLead : t.seatsLeadSolo)[0]}{' '}
+            <code className="font-mono text-xs whitespace-nowrap text-foreground">
+              {PLATE_GITHUB_ORG}
+            </code>{' '}
+            {(entitlement.unlimitedOrgDevs ? t.seatsLead : t.seatsLeadSolo)[1]}
+          </p>
+        </div>
+        {entitlement.unlimitedOrgDevs && githubUsername && !hasSelfSeat && (
+          <Button
+            className="shrink-0"
+            disabled={isInviting}
+            onClick={() => onInviteMember(githubUsername)}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {t.addSelf}
+            {githubUsername}
+          </Button>
+        )}
+      </div>
 
       {entitlement.unlimitedOrgDevs ? (
         <>
@@ -105,20 +130,8 @@ export function AccountOrgSeatsSection({
           )}
           <ul className="mt-4 divide-y rounded-lg border">
             {account.licenses.length === 0 ? (
-              <li className="flex flex-wrap items-center justify-between gap-2 py-2 pr-2 pl-4 text-sm text-muted-foreground">
+              <li className="px-4 py-3 text-sm text-muted-foreground">
                 {t.noSeats}
-                {githubUsername && (
-                  <Button
-                    disabled={isInviting}
-                    onClick={() => onInviteMember(githubUsername)}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    {t.addSelf}
-                    {githubUsername}
-                  </Button>
-                )}
               </li>
             ) : (
               account.licenses.map((lic) => (
