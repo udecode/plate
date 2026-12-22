@@ -12,22 +12,18 @@ import { runWithTrustedInternalOrigin } from '../core/trusted-remote';
 import type { Step } from '../core/types';
 import {
   HISTORY_CAPABILITY_ID,
+  type HistoryOptions,
   HistoryRuntimePort,
   type LinearEffect,
   type LinearEntry,
   linearRecorders,
+  liveHistoryConfig,
 } from './runtime';
 
-function structural(step: Step) {
-  return (
-    step.kind === 'moveNode' ||
-    step.kind === 'spliceChildren' ||
-    step.kind === 'splitNode' ||
-    step.kind === 'joinNodes' ||
-    step.kind === 'rootOp' ||
-    !step.kind
-  );
-}
+const STRUCTURAL = new Set(
+  'moveNode spliceChildren splitNode joinNodes rootOp'.split(' ')
+);
+const structural = (step: Step) => !step.kind || STRUCTURAL.has(step.kind);
 
 type TextStep = Extract<Step, { kind: 'spliceText' }>;
 type PropsStep = Extract<Step, { kind: 'setProps' }>;
@@ -137,10 +133,10 @@ function mergeProps(previous: Step[], current: Step[]) {
   return true;
 }
 
-const defaults = { maxDepth: 100, mergeWindowMs: 500 };
+const defaults: HistoryOptions = { maxDepth: 100, mergeWindowMs: 500 };
 
 function linearHistory(
-  options: typeof defaults
+  options: HistoryOptions
 ): CapabilitySlot<unknown, HistoryReplayPortApi> {
   return {
     id: HISTORY_CAPABILITY_ID,
@@ -222,12 +218,33 @@ function linearHistory(
         ...entry.view,
         effects: entry.effects.map(({ label }) => ({ label })),
       });
+      const serializeEntry = (
+        {
+          effects: efs,
+          selectionAfter,
+          selectionBefore,
+          steps,
+          view: v,
+        }: LinearEntry,
+        invert: boolean
+      ) => ({
+        effects: efs.map(({ label }) => ({ label })),
+        ...(v.origin !== undefined && { origin: v.origin }),
+        selectionAfter,
+        selectionBefore,
+        steps: invert ? host.steps.invertSteps(steps) : steps,
+        timestamp: v.timestamp,
+        ...(v.userId !== undefined && { userId: v.userId }),
+      });
+      const getPending = () => pending;
+      const getCfg = () =>
+        liveHistoryConfig.get(host.getEditor?.() as object)?.get();
       const api: HistoryReplayPortApi = {
         canRedo: () => can(redoStack),
         canUndo: () => can(undoStack),
         clear,
         getSnapshot: () => ({
-          pending: () => pending,
+          pending: getPending,
           redos: redoStack.map(view),
           undos: undoStack.map(view),
         }),
@@ -235,10 +252,104 @@ function linearHistory(
           effects.push({ label, undo, redo });
         },
         redo: () => replay(false),
+        restore(snapshot: unknown) {
+          const snap = snapshot as { redos?: unknown; undos?: unknown } | null;
+          if (
+            !snap ||
+            typeof snap !== 'object' ||
+            !Array.isArray(snap.undos) ||
+            !Array.isArray(snap.redos)
+          ) {
+            return false;
+          }
+          const limit = Math.max(
+            0,
+            Math.floor(getCfg()?.maxDepth ?? options.maxDepth ?? 100)
+          );
+          const toEntry = (raw: unknown, invert: boolean): LinearEntry => {
+            const r = (raw && typeof raw === 'object' ? raw : {}) as Record<
+              string,
+              unknown
+            >;
+            const rawSteps = Array.isArray(r.steps)
+              ? (r.steps as Step[]).slice()
+              : [];
+            id += 1;
+            return {
+              effects: [],
+              selectionAfter:
+                (r.selectionAfter as LinearEntry['selectionAfter']) ?? null,
+              selectionBefore:
+                (r.selectionBefore as LinearEntry['selectionBefore']) ?? null,
+              steps: invert ? host.steps.invertSteps(rawSteps) : rawSteps,
+              view: {
+                id,
+                origin: typeof r.origin === 'string' ? r.origin : undefined,
+                timestamp: typeof r.timestamp === 'number' ? r.timestamp : 0,
+                userId: typeof r.userId === 'string' ? r.userId : undefined,
+              },
+            };
+          };
+          discardEffects();
+          undoStack.length = 0;
+          redoStack.length = 0;
+          if (limit > 0) {
+            undoStack.push(
+              ...snap.undos.slice(-limit).map((e) => toEntry(e, true))
+            );
+            redoStack.push(
+              ...snap.redos.slice(-limit).map((e) => toEntry(e, false))
+            );
+          }
+          const baseCopies = Object.keys(
+            host.getValue().records?.['ink-copies'] ?? {}
+          );
+          for (const [stack, isUndo] of [
+            [undoStack, true],
+            [redoStack, false],
+          ] as const) {
+            const copies = new Set(baseCopies);
+            for (let i = stack.length - 1; i >= 0; i -= 1) {
+              const steps = isUndo
+                ? host.steps.invertSteps(stack[i].steps)
+                : stack[i].steps;
+              let invalid = false;
+              for (const step of steps) {
+                if (step.kind !== 'recordOp') continue;
+                if (step.collection === 'ink-copies') {
+                  if (step.next === undefined) copies.delete(step.id);
+                  else copies.add(step.id);
+                } else if (
+                  step.collection === 'ink-marks' &&
+                  typeof (step.next as { copies?: unknown } | null)?.copies ===
+                    'string' &&
+                  (step.next as { copies: string }).copies
+                    .split(' ')
+                    .some((cid) => !copies.has(cid))
+                ) {
+                  invalid = true;
+                }
+              }
+              if (invalid) {
+                stack.splice(0, i + 1);
+                break;
+              }
+            }
+          }
+          separate = true;
+          notify();
+          return true;
+        },
         subscribe(listener) {
           listeners.add(listener);
           return () => listeners.delete(listener);
         },
+        toJSON: () => ({
+          redos: redoStack.map((e) => serializeEntry(e, false)),
+          schema: {},
+          undos: undoStack.map((e) => serializeEntry(e, true)),
+          version: 9,
+        }),
         undo: () => replay(true),
       };
       host.registerPort(HistoryReplayPort, api);
@@ -283,27 +394,43 @@ function linearHistory(
             notify();
             return;
           }
-          const { maxDepth, mergeWindowMs: delay } = options;
-          const previous = undoStack.at(-1);
+          const cfg = getCfg();
+          const maxDepth = cfg?.maxDepth ?? options.maxDepth ?? 100;
+          const delay = cfg?.newBatchDelay ?? options.mergeWindowMs ?? 500;
           const { origin, merge } = meta;
+          if (
+            (origin !== undefined && cfg?.ignoredOrigins?.includes(origin)) ||
+            (cfg?.trackedOrigins &&
+              (origin === undefined || !cfg.trackedOrigins.includes(origin)))
+          ) {
+            return;
+          }
+          const previous = undoStack.at(-1);
           const timestamp = Date.now();
           const userId = meta.userId ?? host.userId;
+          const isNormalizeMerge =
+            merge === true &&
+            typeof origin === 'string' &&
+            origin.startsWith('normalize:');
           const isolate = tags.includes('history-isolate');
+          const newBatch =
+            meta.history === 'new-batch' || tags.includes('history-push');
           const group =
             previous &&
             !separate &&
             !isolate &&
-            !tags.includes('history-push') &&
+            !newBatch &&
             merge !== false &&
-            previous.view.userId === userId &&
-            previous.view.origin === origin &&
+            (isNormalizeMerge ||
+              (previous.view.userId === userId &&
+                previous.view.origin === origin)) &&
             (merge ||
               (delay > 0 && timestamp - previous.view.timestamp <= delay)) &&
             (steps.length === 1 && steps[0].kind === 'spliceText'
               ? mergeText(previous.steps, steps[0]) ||
                 Boolean(
                   merge &&
-                  !previous.steps.some(structural) &&
+                  (isNormalizeMerge || !previous.steps.some(structural)) &&
                   previous.steps.push(...steps)
                 )
               : (!recorded.length &&
@@ -325,7 +452,10 @@ function linearHistory(
             });
           }
           separate = isolate;
-          undoStack.splice(0, undoStack.length - Math.floor(maxDepth));
+          const limit = Math.max(0, Math.floor(maxDepth));
+          if (undoStack.length > limit) {
+            undoStack.splice(0, undoStack.length - limit);
+          }
           redoStack.length = 0;
           notify();
         },

@@ -7,7 +7,7 @@ import type {
 import type { createEditorRead } from './editor-read';
 import type { CompiledPluginEntry } from './plugins';
 import type { Transaction } from './tx-types';
-import type { insertText } from './verbs/text';
+import type { insertTextRaw } from './verbs/text';
 
 export interface EditorSurface {
   readonly buildCommitSummary?: typeof import('./editor-update').buildCommitSummary;
@@ -24,7 +24,7 @@ export interface EditorSurface {
   readonly createEditorUpdate: typeof createEditorUpdate;
   readonly createPluginRuntime?: typeof import('./editor-plugins').createPluginRuntime;
   readonly createRootScope: typeof createRootScope;
-  readonly insertText: typeof insertText;
+  readonly insertText: typeof insertTextRaw;
   readonly normalizeInitialRecords?: typeof import('./editor-update').normalizeInitialRecords;
   readonly reconfigurePlugins: typeof import('./editor-plugins').reconfigurePlugins;
   readonly resolveCommitTags?: typeof import('./editor-update').resolveCommitTags;
@@ -52,6 +52,10 @@ export function defineTxExtension<K extends keyof Transaction>(
   return { name, create };
 }
 
+export const TX_BAG_FACTORIES =
+  /*#__PURE__*/
+  new WeakMap<object, ReadonlyMap<string, (tx: Transaction) => unknown>>();
+
 export function linkSurfaces(
   defaults: readonly Surface[] | undefined,
   plugins: readonly CompiledPluginEntry[],
@@ -61,6 +65,7 @@ export function linkSurfaces(
   // a primitive when the transaction installs its own properties.
   const shortcuts = {};
   const tx: object = Object.create(shortcuts);
+  const factories = new Map<string, (tx: Transaction) => unknown>();
   let editor: EditorSurface | undefined;
   let project: ProjectedTxWrapper | undefined;
   const sources = [
@@ -75,6 +80,7 @@ export function linkSurfaces(
         editor = item;
         continue;
       }
+      factories.set(item.name, item.create);
       const bind = (target: Transaction, value: unknown) => {
         Object.defineProperty(target, item.name, {
           value,
@@ -103,5 +109,6 @@ export function linkSurfaces(
       },
     });
   }
+  TX_BAG_FACTORIES.set(tx, factories);
   return { tx, editor, project, defaults };
 }

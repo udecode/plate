@@ -1,258 +1,221 @@
 import {
-  type Point,
+  type Descendant,
   type Editor as CoreEditor,
-  pathCompare,
-  type Step,
-  pathEquals,
+  isElementNode,
+  isTextNode,
   mapPath,
   type Path,
-  type Descendant,
-  isTextNode,
-  isElementNode,
+  pathCompare,
+  pathEquals,
+  type Point,
+  type Step,
 } from '../../../core';
 
-type AnchorAssociation = 'after' | 'before' | 'inward' | 'outward';
-
-interface CustomRangeAnchorState {
+type Assoc = 'after' | 'before' | 'inward' | 'outward';
+type CustomRange = {
   anchor: Point | null;
-  readonly association: AnchorAssociation;
+  readonly association: Assoc;
   readonly deletion: 'drop' | 'nearest' | 'null';
   focus: Point | null;
   released: boolean;
   readonly root?: string;
-}
-
-interface TrackedAnchorEntry {
+};
+type TrackedEntry = {
   readonly handle: {
     readonly release: () => void;
     readonly resolve: (editor?: any) => unknown;
   };
   lastKey: string;
-}
-
-interface AnchorCommitTracker {
+};
+type Tracker = {
   readonly commitMovedCache: WeakMap<object, readonly unknown[]>;
-  readonly customRanges: Set<CustomRangeAnchorState>;
-  readonly entries: Set<TrackedAnchorEntry>;
+  readonly customRanges: Set<CustomRange>;
+  readonly entries: Set<TrackedEntry>;
   stepSubInstalled: boolean;
-}
+};
 
-const ANCHOR_COMMIT_TRACKERS = new WeakMap<object, AnchorCommitTracker>();
-
-const ANCHOR_ROOT_EDITORS = new WeakMap<object, CoreEditor>();
-
-const ANCHOR_TRACKED_COMMITS = new WeakSet<object>();
-
-const ANCHOR_TRACKING_INSTALLED = new WeakSet<object>();
+const TRACKERS = new WeakMap<object, Tracker>();
+const ROOTS = new WeakMap<object, CoreEditor>();
+const TRACKED_COMMITS = new WeakSet<object>();
+const INSTALLED = new WeakSet<object>();
 
 export function compareAnchorPoints(a: Point, b: Point): number {
-  const cmp = pathCompare(a.path, b.path);
-  return cmp !== 0 ? cmp : a.offset - b.offset;
+  return pathCompare(a.path, b.path) || a.offset - b.offset;
 }
 
-function mapAnchorPointWithBias(
-  point: Point,
+function mapPtBias(
+  pt: Point,
   step: Step,
   root: string | undefined,
   bias: 'after' | 'before'
 ): Point | null {
-  if (step.kind === 'spliceText') {
-    if (step.root !== root || !pathEquals(point.path, step.path)) return point;
-    if (!Number.isSafeInteger(step.offset) || step.offset < 0) return point;
-    const remLen = step.removed.length;
-    const insLen = step.insert.length;
-    if (point.offset < step.offset) return point;
-    if (remLen === 0 && point.offset === step.offset) {
-      return bias === 'after' && insLen > 0
-        ? { offset: point.offset + insLen, path: point.path }
-        : point;
-    }
-    if (point.offset >= step.offset + remLen) {
-      const nextOffset = point.offset - remLen + insLen;
-      return nextOffset === point.offset
-        ? point
-        : { offset: nextOffset, path: point.path };
-    }
-    const nextOffset = bias === 'before' ? step.offset : step.offset + insLen;
-    return nextOffset === point.offset
-      ? point
-      : { offset: nextOffset, path: point.path };
-  }
-
-  if (
-    step.kind === 'splitNode' &&
+  const same =
+    'path' in step &&
     step.root === root &&
-    pathEquals(point.path, step.path)
-  ) {
-    if (!Number.isSafeInteger(step.position) || step.position < 0) return point;
+    Array.isArray(step.path) &&
+    pathEquals(pt.path, step.path);
+  if (step.kind === 'spliceText' && same) {
+    if (!Number.isSafeInteger(step.offset) || step.offset < 0) return pt;
+    const rem = step.removed.length;
+    const ins = step.insert.length;
+    const off = pt.offset;
+    const next =
+      off < step.offset
+        ? off
+        : !rem && off === step.offset
+          ? bias === 'after'
+            ? off + ins
+            : off
+          : off >= step.offset + rem
+            ? off - rem + ins
+            : bias === 'before'
+              ? step.offset
+              : step.offset + ins;
+    return next === off ? pt : { offset: next, path: pt.path };
+  }
+  if (step.kind === 'splitNode' && same) {
+    if (!Number.isSafeInteger(step.position) || step.position < 0) return pt;
     if (
-      bias === 'after'
-        ? point.offset >= step.position
-        : point.offset > step.position
+      bias === 'after' ? pt.offset >= step.position : pt.offset > step.position
     ) {
-      const nextPath = point.path.slice();
-      nextPath[nextPath.length - 1] += 1;
-      return { offset: point.offset - step.position, path: nextPath };
+      const p = pt.path.slice();
+      p[p.length - 1] += 1;
+      return { offset: pt.offset - step.position, path: p };
     }
-    return point;
+    return pt;
   }
-
-  if (
-    step.kind === 'joinNodes' &&
-    step.root === root &&
-    pathEquals(point.path, step.path)
-  ) {
-    if (!Number.isSafeInteger(step.position) || step.position < 0) return point;
-    const nextPath = point.path.slice();
-    nextPath[nextPath.length - 1] -= 1;
-    return { offset: point.offset + step.position, path: nextPath };
+  if (step.kind === 'joinNodes' && same) {
+    if (!Number.isSafeInteger(step.position) || step.position < 0) return pt;
+    const p = pt.path.slice();
+    p[p.length - 1] -= 1;
+    return { offset: pt.offset + step.position, path: p };
   }
-
-  const nextPath = mapPath(point.path, step, root);
-  if (!nextPath) return null;
-  if (nextPath === point.path) return point;
-  return { offset: point.offset, path: nextPath };
+  const nextPath = mapPath(pt.path, step, root);
+  return !nextPath
+    ? null
+    : nextPath === pt.path
+      ? pt
+      : { offset: pt.offset, path: nextPath };
 }
 
-function findNearestLeafPoint(
+function nearestLeaf(
   editor: CoreEditor,
   root: string | undefined,
-  hintPath: Path
+  hint: Path
 ): Point | null {
-  const leaves: Array<{ readonly len: number; readonly path: Path }> = [];
+  let last: Point | null = null;
+  let found: Point | null = null;
   const walk = (nodes: readonly Descendant[], prefix: Path) => {
-    for (let i = 0; i < nodes.length; i += 1) {
+    for (let i = 0; i < nodes.length && !found; i += 1) {
       const n = nodes[i];
       const p = [...prefix, i];
-      if (isTextNode(n)) leaves.push({ len: n.text.length, path: p });
-      else if (isElementNode(n)) walk(n.children, p);
+      if (isTextNode(n)) {
+        last = { offset: n.text.length, path: p };
+        if (pathCompare(p, hint) >= 0) found = { offset: 0, path: p };
+      } else if (isElementNode(n)) walk(n.children, p);
     }
   };
   walk(editor.read.children(root), []);
-  if (leaves.length === 0) return null;
-  for (const leaf of leaves) {
-    if (pathCompare(leaf.path, hintPath) >= 0) {
-      return { offset: 0, path: leaf.path };
-    }
-  }
-  const last = leaves.at(-1) ?? leaves[0];
-  return { offset: last.len, path: last.path };
+  return found ?? last;
 }
 
-function applyStepsToCustomRangeAnchor(
-  state: CustomRangeAnchorState,
+function applySteps(
+  st: CustomRange,
   steps: readonly Step[],
   editor: CoreEditor
 ): void {
-  if (state.released || !state.anchor || !state.focus) return;
+  if (st.released || !st.anchor || !st.focus) return;
+  const sb: 'after' | 'before' =
+    st.association === 'inward' || st.association === 'after'
+      ? 'after'
+      : 'before';
+  const eb: 'after' | 'before' =
+    st.association === 'inward' || st.association === 'before'
+      ? 'before'
+      : 'after';
   for (const step of steps) {
-    if (!state.anchor || !state.focus) break;
-    const prevAnchor = state.anchor;
-    const prevFocus = state.focus;
-    const prevCmp = compareAnchorPoints(prevAnchor, prevFocus);
-    const wasExpanded = prevCmp !== 0;
-    const backward = prevCmp > 0;
-    const isDeletingStep =
+    if (!st.anchor || !st.focus) break;
+    const prevA = st.anchor;
+    const prevF = st.focus;
+    const cmp = compareAnchorPoints(prevA, prevF);
+    const back = cmp > 0;
+    const del =
       (step.kind === 'spliceText' && step.removed.length > 0) ||
       (step.kind === 'spliceChildren' && step.removed.length > 0) ||
       step.kind === 'joinNodes';
-    const startBias: 'after' | 'before' =
-      state.association === 'inward' || state.association === 'after'
-        ? 'after'
-        : 'before';
-    const endBias: 'after' | 'before' =
-      state.association === 'inward' || state.association === 'before'
-        ? 'before'
-        : 'after';
-    const anchorBias = backward ? endBias : startBias;
-    const focusBias = backward ? startBias : endBias;
-    let nextAnchor = mapAnchorPointWithBias(
-      prevAnchor,
-      step,
-      state.root,
-      anchorBias
-    );
-    let nextFocus = mapAnchorPointWithBias(
-      prevFocus,
-      step,
-      state.root,
-      focusBias
-    );
-    if ((!nextAnchor || !nextFocus) && state.deletion === 'nearest') {
-      if (!nextAnchor) {
-        nextAnchor = findNearestLeafPoint(editor, state.root, prevAnchor.path);
-      }
-      if (!nextFocus) {
-        nextFocus = findNearestLeafPoint(editor, state.root, prevFocus.path);
-      }
+    let a = mapPtBias(prevA, step, st.root, back ? eb : sb);
+    let f = mapPtBias(prevF, step, st.root, back ? sb : eb);
+    if ((!a || !f) && st.deletion === 'nearest') {
+      a ??= nearestLeaf(editor, st.root, prevA.path);
+      f ??= nearestLeaf(editor, st.root, prevF.path);
     }
-    if (!nextAnchor || !nextFocus) {
-      state.anchor = null;
-      state.focus = null;
+    if (!a || !f) {
+      st.anchor = null;
+      st.focus = null;
       return;
     }
-    const nextCmp = compareAnchorPoints(nextAnchor, nextFocus);
+    const nc = compareAnchorPoints(a, f);
     if (
-      (state.deletion === 'drop' || state.deletion === 'null') &&
-      wasExpanded &&
-      isDeletingStep &&
-      ((!backward && nextCmp >= 0) || (backward && nextCmp <= 0))
+      st.deletion !== 'nearest' &&
+      cmp !== 0 &&
+      del &&
+      (back ? nc <= 0 : nc >= 0)
     ) {
-      state.anchor = null;
-      state.focus = null;
+      st.anchor = null;
+      st.focus = null;
       return;
     }
-    if (!backward && nextCmp > 0) {
-      nextFocus = nextAnchor;
-    } else if (backward && nextCmp < 0) {
-      nextAnchor = nextFocus;
-    }
-    state.anchor = nextAnchor;
-    state.focus = nextFocus;
+    if (!back && nc > 0) f = a;
+    else if (back && nc < 0) a = f;
+    st.anchor = a;
+    st.focus = f;
   }
 }
 
-function serializeAnchorResolvedValue(value: unknown): string {
-  if (value === null || value === undefined) return 'null';
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>;
-    if (
-      obj.anchor &&
-      typeof obj.anchor === 'object' &&
-      obj.focus &&
-      typeof obj.focus === 'object'
-    ) {
-      const a = obj.anchor as {
-        readonly offset?: number;
-        readonly path?: readonly number[];
-      };
-      const f = obj.focus as {
-        readonly offset?: number;
-        readonly path?: readonly number[];
-      };
-      if (Array.isArray(a.path) && Array.isArray(f.path)) {
-        return `R:${a.path.join('.')}:${a.offset ?? 0}-${f.path.join('.')}:${f.offset ?? 0}`;
-      }
+function keyOf(v: unknown): string {
+  if (v == null) return 'null';
+  if (typeof v === 'object') {
+    const o = v as Record<string, any>;
+    if (Array.isArray(o.anchor?.path) && Array.isArray(o.focus?.path)) {
+      return `R:${o.anchor.path.join('.')}:${o.anchor.offset ?? 0}-${o.focus.path.join('.')}:${o.focus.offset ?? 0}`;
     }
-    if (Array.isArray(obj.path) && typeof obj.offset === 'number') {
-      return `P:${(obj.path as readonly number[]).join('.')}:${obj.offset}`;
+    if (Array.isArray(o.path) && typeof o.offset === 'number') {
+      return `P:${o.path.join('.')}:${o.offset}`;
     }
   }
   try {
-    return JSON.stringify(value) ?? '';
+    return JSON.stringify(v) ?? '';
   } catch {
-    return typeof value === 'string' ||
-      typeof value === 'number' ||
-      typeof value === 'boolean' ||
-      typeof value === 'bigint' ||
-      typeof value === 'symbol'
-      ? String(value)
-      : Object.prototype.toString.call(value);
+    return '';
   }
 }
 
-function getOrCreateAnchorTracker(rootEditor: CoreEditor): AnchorCommitTracker {
-  let tracker = ANCHOR_COMMIT_TRACKERS.get(rootEditor);
+const defineSafe = (obj: object, prop: string, value: unknown) => {
+  try {
+    Object.defineProperty(obj, prop, {
+      configurable: true,
+      enumerable: true,
+      value,
+      writable: true,
+    });
+  } catch {
+    // Non-configurable handle or editor instance.
+  }
+};
+
+export function installAnchorCommitTracking<T extends CoreEditor>(
+  target: T,
+  rootEditor: CoreEditor
+): T {
+  const root = ROOTS.get(rootEditor) ?? rootEditor;
+  if (target !== root && !INSTALLED.has(root)) {
+    installAnchorCommitTracking(root, root);
+  }
+  ROOTS.set(target, root);
+  if (INSTALLED.has(target)) return target;
+  INSTALLED.add(target);
+
+  let tracker = TRACKERS.get(root);
   if (!tracker) {
     tracker = {
       commitMovedCache: new WeakMap(),
@@ -260,220 +223,140 @@ function getOrCreateAnchorTracker(rootEditor: CoreEditor): AnchorCommitTracker {
       entries: new Set(),
       stepSubInstalled: false,
     };
-    ANCHOR_COMMIT_TRACKERS.set(rootEditor, tracker);
+    TRACKERS.set(root, tracker);
   }
-  if (
-    !tracker.stepSubInstalled &&
-    typeof rootEditor.subscribeCommit === 'function'
-  ) {
+  if (!tracker.stepSubInstalled && typeof root.subscribeCommit === 'function') {
     tracker.stepSubInstalled = true;
-    rootEditor.subscribeCommit((commit) => {
+    root.subscribeCommit((commit) => {
       if (
         commit.docChanged &&
         tracker.customRanges.size > 0 &&
         commit.steps.length > 0
       ) {
-        for (const state of tracker.customRanges) {
-          applyStepsToCustomRangeAnchor(state, commit.steps, rootEditor);
+        for (const st of tracker.customRanges) {
+          applySteps(st, commit.steps, root);
         }
       }
     });
   }
-  return tracker;
-}
 
-export function installAnchorCommitTracking<T extends CoreEditor>(
-  target: T,
-  rootEditor: CoreEditor
-): T {
-  const canonicalRoot = ANCHOR_ROOT_EDITORS.get(rootEditor) ?? rootEditor;
-  if (
-    target !== canonicalRoot &&
-    !ANCHOR_TRACKING_INSTALLED.has(canonicalRoot)
-  ) {
-    installAnchorCommitTracking(canonicalRoot, canonicalRoot);
-  }
-  ANCHOR_ROOT_EDITORS.set(target, canonicalRoot);
-  if (ANCHOR_TRACKING_INSTALLED.has(target)) return target;
-  ANCHOR_TRACKING_INSTALLED.add(target);
-
-  const tracker = getOrCreateAnchorTracker(canonicalRoot);
-  const rawAnchor = (target as { readonly anchor?: (...args: any[]) => any })
+  const rawAnchor = (target as { readonly anchor?: (...a: any[]) => any })
     .anchor;
   if (typeof rawAnchor === 'function') {
-    const wrappedAnchor = (...args: any[]) => {
-      const [anchorTarget, anchorOpts] = args;
-      const assoc =
-        anchorOpts && typeof anchorOpts === 'object'
-          ? (anchorOpts as { readonly association?: unknown }).association
-          : undefined;
-      const rawDeletion =
-        anchorOpts && typeof anchorOpts === 'object'
-          ? (anchorOpts as { readonly deletion?: unknown }).deletion
-          : undefined;
-      const hasCustomAssoc =
+    defineSafe(target, 'anchor', (...args: any[]) => {
+      const [aTarget, aOpts] = args;
+      const assoc = aOpts?.association;
+      const rawDel = aOpts?.deletion;
+      const customAssoc =
         assoc === 'inward' ||
         assoc === 'outward' ||
         assoc === 'before' ||
         assoc === 'after';
-      const hasDropDeletion = rawDeletion === 'drop' || rawDeletion === 'null';
-      const isCustomRange =
-        target === canonicalRoot &&
-        anchorTarget &&
-        typeof anchorTarget === 'object' &&
-        'anchor' in anchorTarget &&
-        'focus' in anchorTarget &&
-        (hasCustomAssoc || hasDropDeletion);
+      const customDel = rawDel === 'drop' || rawDel === 'null';
       let handle: any;
-      if (isCustomRange) {
-        const rangeObj = anchorTarget as {
-          readonly anchor: Point;
-          readonly focus: Point;
-          readonly root?: string;
-        };
-        const deletion: CustomRangeAnchorState['deletion'] =
-          rawDeletion === 'drop' || rawDeletion === 'null'
-            ? rawDeletion
-            : 'nearest';
-        const resolvedAssoc: AnchorAssociation = hasCustomAssoc
-          ? assoc
-          : 'inward';
-        const state: CustomRangeAnchorState = {
+      if (
+        target === root &&
+        aTarget &&
+        typeof aTarget === 'object' &&
+        'anchor' in aTarget &&
+        'focus' in aTarget &&
+        (customAssoc || customDel)
+      ) {
+        const st: CustomRange = {
           anchor: {
-            offset: rangeObj.anchor.offset,
-            path: rangeObj.anchor.path.slice(),
+            offset: aTarget.anchor.offset,
+            path: aTarget.anchor.path.slice(),
           },
-          association: resolvedAssoc,
-          deletion,
+          association: customAssoc ? assoc : 'inward',
+          deletion: customDel ? rawDel : 'nearest',
           focus: {
-            offset: rangeObj.focus.offset,
-            path: rangeObj.focus.path.slice(),
+            offset: aTarget.focus.offset,
+            path: aTarget.focus.path.slice(),
           },
           released: false,
-          root: rangeObj.root,
+          root: aTarget.root,
         };
-        tracker.customRanges.add(state);
+        tracker.customRanges.add(st);
         handle = {
           release: () => {
-            state.released = true;
-            state.anchor = null;
-            state.focus = null;
-            tracker.customRanges.delete(state);
+            st.released = true;
+            st.anchor = null;
+            st.focus = null;
+            tracker.customRanges.delete(st);
           },
           resolve: () =>
-            state.released || !state.anchor || !state.focus
+            st.released || !st.anchor || !st.focus
               ? null
               : {
                   anchor: {
-                    offset: state.anchor.offset,
-                    path: state.anchor.path.slice(),
+                    offset: st.anchor.offset,
+                    path: st.anchor.path.slice(),
                   },
                   focus: {
-                    offset: state.focus.offset,
-                    path: state.focus.path.slice(),
+                    offset: st.focus.offset,
+                    path: st.focus.path.slice(),
                   },
                 },
         };
-      } else {
-        handle = rawAnchor.apply(target, args);
-      }
-      if (
-        handle &&
-        typeof handle === 'object' &&
-        typeof handle.resolve === 'function'
-      ) {
-        const entry: TrackedAnchorEntry = {
+      } else handle = rawAnchor.apply(target, args);
+
+      if (handle && typeof handle.resolve === 'function') {
+        const entry: TrackedEntry = {
           handle,
-          lastKey: serializeAnchorResolvedValue(handle.resolve(canonicalRoot)),
+          lastKey: keyOf(handle.resolve(root)),
         };
         tracker.entries.add(entry);
         const origRelease = handle.release;
         if (typeof origRelease === 'function') {
-          try {
-            Object.defineProperty(handle, 'release', {
-              configurable: true,
-              enumerable: true,
-              value: () => {
-                tracker.entries.delete(entry);
-                return origRelease.call(handle);
-              },
-              writable: true,
-            });
-          } catch {
-            // Non-configurable handle; entry will simply stay constant after release.
-          }
+          defineSafe(handle, 'release', () => {
+            tracker.entries.delete(entry);
+            return origRelease.call(handle);
+          });
         }
       }
       return handle;
-    };
-    try {
-      Object.defineProperty(target, 'anchor', {
-        configurable: true,
-        enumerable: true,
-        value: wrappedAnchor,
-        writable: true,
-      });
-    } catch {
-      // Ignore non-configurable editor instances.
-    }
+    });
   }
 
-  const rawSubscribeCommit = target.subscribeCommit;
-  if (typeof rawSubscribeCommit === 'function') {
-    const wrappedSubscribeCommit: CoreEditor['subscribeCommit'] = (
-      listener,
-      options
-    ) =>
-      rawSubscribeCommit.call(
+  const rawSub = target.subscribeCommit;
+  if (typeof rawSub === 'function') {
+    const wrappedSub: CoreEditor['subscribeCommit'] = (listener, options) =>
+      rawSub.call(
         target,
         (commit) => {
-          if (ANCHOR_TRACKED_COMMITS.has(commit)) {
+          if (TRACKED_COMMITS.has(commit)) {
             listener(commit);
             return;
           }
-          const changed = commit.changed as
-            | (Record<string, unknown> & { readonly anchors?: unknown })
-            | undefined;
           let moved = tracker.commitMovedCache.get(commit);
           if (!moved) {
-            const nextMoved: unknown[] = [];
+            const next: unknown[] = [];
             if (commit.docChanged && tracker.entries.size > 0) {
               for (const entry of tracker.entries) {
-                const nextKey = serializeAnchorResolvedValue(
-                  entry.handle.resolve(canonicalRoot)
-                );
-                if (nextKey !== entry.lastKey) {
-                  entry.lastKey = nextKey;
-                  nextMoved.push(entry.handle);
+                const k = keyOf(entry.handle.resolve(root));
+                if (k !== entry.lastKey) {
+                  entry.lastKey = k;
+                  next.push(entry.handle);
                 }
               }
             }
-            moved = nextMoved;
+            moved = next;
             tracker.commitMovedCache.set(commit, moved);
           }
-          const resolvedMoved = moved;
-          const nextChanged = changed
-            ? { ...changed, anchors: () => resolvedMoved }
-            : { anchors: () => resolvedMoved };
+          const resolved = moved;
           const nextCommit = {
             ...commit,
-            changed: nextChanged as unknown as typeof commit.changed,
+            changed: {
+              ...(commit.changed as Record<string, unknown> | undefined),
+              anchors: () => resolved,
+            } as unknown as typeof commit.changed,
           };
-          ANCHOR_TRACKED_COMMITS.add(nextCommit);
+          TRACKED_COMMITS.add(nextCommit);
           listener(nextCommit);
         },
         options
       );
-    try {
-      Object.defineProperty(target, 'subscribeCommit', {
-        configurable: true,
-        enumerable: true,
-        value: wrappedSubscribeCommit,
-        writable: true,
-      });
-    } catch {
-      // Ignore non-configurable editor instances.
-    }
+    defineSafe(target, 'subscribeCommit', wrappedSub);
   }
 
   return target;

@@ -7,9 +7,7 @@ import type {
   Selection,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { registerViewFactory } from '../../core/service-registry';
 import { installAnchorCommitTracking } from '../anchors/react/tracking';
-import { createEditorView as createAuthoredEditorView } from '../authored/react/view';
 import { NavigationFeedbackPlugin } from '../navigation/react/feedback';
 import { createEditor as createRootEditor } from '../root/base';
 import { editorProviders, isObj } from './dom-state';
@@ -119,7 +117,6 @@ export function createEditor(
       resolved = flattenOptions(options, {});
     }
   }
-  registerViewFactory(createAuthoredEditorView as any, 3);
   const ed = createRootEditor(resolved, initialValue, opts) as Editor;
   editorProviders.set(ed, ScopedEditorRoot);
   return installAnchorCommitTracking(ed, ed);

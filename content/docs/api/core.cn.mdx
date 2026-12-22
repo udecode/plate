@@ -490,7 +490,7 @@ editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
 
 ### `HistoryPlugin`
 
-为编辑器启用撤销和重做功能。
+提供可配置批次深度与合并窗口的线性本地撤销和重做历史。若需协作 OT 变基与异步效果重放，请安装 `CollabHistoryPlugin`（来自 `platejs/history`）或 `SyncPlugin`。
 
 ### `AffinityPlugin`
 

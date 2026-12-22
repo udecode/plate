@@ -1,13 +1,4 @@
-import {
-  assertSafeObjectKey,
-  cloneValue,
-  getOwn,
-  isSafeObjectKey,
-  pathCompare,
-  pathEquals,
-  pathIsAncestor,
-  sameValue,
-} from './clone';
+import { getOwn, isSafeObjectKey, pathEquals, sameValue } from './clone';
 import {
   getDocRootNodes,
   isMeaningfulDocStep,
@@ -59,46 +50,21 @@ import {
   type NodeSchema,
 } from './schema';
 import { formatSchema, targetResolvers } from './schema-targets';
-import {
-  gridPaths,
-  TABLE_BOUNDARY_TYPES,
-  TABLE_CELL_TYPES,
-} from './selected-cells';
-import { resolveSelectionRoot, trySelectionRoot } from './selection-root';
-import {
-  registerRichKitCompiler,
-  registerRichRuntimeHelpers,
-  type RichKitCompiler,
-} from './service-registry';
+import { mintRawPath, rawChild, type RawPath } from './scope-coords';
+import { gridPaths } from './selected-cells';
 import { allocateElementId } from './session';
 import { advanceTarget } from './step-mapping';
-import { normalizeRoot } from './step-validate';
 import { getNodeAtDoc } from './steps';
-import { getTxDraft } from './tx';
-import {
-  assertOpen,
-  createRoot,
-  deleteRoot,
-  getDefaultBlockType,
-  getNode,
-  setNodeProps,
-} from './tx-operations';
+import { getDefaultBlockType, getNode } from './tx-operations';
 import type { Transaction, TxDraft } from './tx-types';
-import { readRootSafe, visitAllRootRefs } from './tx-utils';
 import {
   type Descendant,
   type DocumentValue,
   type ElementNode,
   isElementNode,
-  isTextNode,
-  type NodeKey,
   type Path,
-  type Point,
   type Step,
 } from './types';
-import { resolveLocationPath } from './verbs/nodes';
-import { setSelection } from './verbs/selection';
-import { coalesceAdjacentLeaves, copyWithRoots } from './verbs/text';
 
 function failType(msg: string): never {
   throw new TypeError(msg);
@@ -266,7 +232,7 @@ function normalizeSchemaPropertiesList(
   return list.length ? list : undefined;
 }
 
-const richKitCompiler: RichKitCompiler = {
+export const richKitCompiler = {
   createSession: (
     seen: Map<string, CompiledPluginEntry>,
     mergedSchemaDraft: Record<string, unknown>,
@@ -673,7 +639,7 @@ function collectDirtyTargetsFromSteps(
   return dirty;
 }
 
-function validateStepsSchemaPropsRich(
+export function validateStepsSchemaPropsRich(
   steps: readonly Step[],
   afterValue: DocumentValue,
   schema: CompiledSchema,
@@ -757,7 +723,7 @@ function buildCorrectionQueue(
   return queue;
 }
 
-function runPluginCorrectionsRich(
+export function runPluginCorrectionsRich(
   runner: TxDraft,
   editor: Editor,
   corrections: readonly PluginCorrectionEntry[],
@@ -876,7 +842,7 @@ const runSafe = <T>(fn: () => T): T | undefined => {
   }
 };
 
-function forEachInjectPropRich(
+export function forEachInjectPropRich(
   kit: CompiledKit,
   node: Descendant,
   path: Path,
@@ -957,7 +923,7 @@ function forEachInjectPropRich(
   }
 }
 
-function injectPropsRich(
+export function injectPropsRich(
   spec: DOMLeafSpecHint,
   node: Descendant,
   path: Path,
@@ -1029,7 +995,7 @@ function injectPropsRich(
   return { attrs, className, style, modified };
 }
 
-function applyKitInjectsToSpecRich(
+export function applyKitInjectsToSpecRich(
   spec: DOMElementSpecHint,
   el: ElementNode,
   path: Path,
@@ -1095,9 +1061,9 @@ const syncProp = (
   else delete dst[k];
 };
 
-const getListKindRich = (
+export function getListKindRich(
   el: ElementNode
-): 'bulleted' | 'numbered' | 'task' | null => {
+): 'bulleted' | 'numbered' | 'task' | null {
   if (/^(?:bulleted|numbered|task)$/.test(String(el.listType))) {
     return el.listType as 'bulleted' | 'numbered' | 'task';
   }
@@ -1109,16 +1075,16 @@ const getListKindRich = (
       : /^(?:disc|circle|square|bulleted)$/.test(s)
         ? 'bulleted'
         : 'numbered';
-};
+}
 
 const getListDepth = (el: Descendant): number =>
   isNumber(el.indent) && el.indent >= 1 ? Math.floor(el.indent) : 1;
 
-function rebaseListRich(
+export function rebaseListRich(
   draft: TxDraft,
   sliceNodes: readonly Descendant[],
   target: Descendant | null | undefined,
-  parentPath: Path,
+  parentPath: RawPath,
   blockIdx: number,
   root: string | undefined,
   isEmptyBlock: boolean,
@@ -1131,7 +1097,7 @@ function rebaseListRich(
   const head = sliceNodes[0];
   const prev =
     !outside && blockIdx > 0 && isEmptyBlock
-      ? getNode(draft, [...parentPath, blockIdx - 1], root)
+      ? getNode(draft, rawChild(parentPath, blockIdx - 1), root)
       : null;
   const cand = isElementNode(target) && getListKindRich(target) ? target : prev;
   const headKind = isElementNode(head) ? getListKindRich(head) : null;
@@ -1228,7 +1194,7 @@ const BUILTIN_RECORD_SETS =
     '|'
   );
 
-function normalizeInitialRecordsRich(
+export function normalizeInitialRecordsRich(
   doc: DocumentValue,
   kit: CompiledKit,
   explicitSchemaConfig?: unknown,
@@ -1283,7 +1249,7 @@ function hasNamedSchemaAlias(schema: CompiledSchema, type: string): boolean {
   return alt !== type && Boolean(schema.element(alt));
 }
 
-function validateCommitSchemaStepsRich(
+export function validateCommitSchemaStepsRich(
   kit: CompiledKit,
   afterValue: DocumentValue,
   steps: readonly Step[],
@@ -1358,7 +1324,7 @@ const pickPolicy = (r: Record<string, unknown>, k: string) => {
   );
 };
 
-function applyCopyPropertyPoliciesRich(
+export function applyCopyPropertyPoliciesRich(
   d: TxDraft,
   list: readonly Descendant[]
 ): Descendant[] {
@@ -1401,7 +1367,7 @@ function applyCopyPropertyPoliciesRich(
 const toFiniteInt = (v: unknown) =>
   isNumber(v) && Number.isFinite(v) ? Math.floor(v) : null;
 
-function extractPlainTextRich(
+export function extractPlainTextRich(
   nodes: readonly Descendant[],
   isInlineLike: (n: Descendant) => boolean,
   encodeNode?: (
@@ -1485,25 +1451,26 @@ function extractPlainTextRich(
   return lines.join('\n');
 }
 
-function replaceGridSliceRich(
+export function replaceGridSliceRich(
   tx: Transaction,
   draft: TxDraft,
   targetSel: any,
   nodes: readonly Descendant[],
-  selRoot: string | undefined
+  selRoot: string | undefined,
+  coalesceInline: (list: readonly Descendant[]) => Descendant[]
 ): boolean {
   const cellPaths = gridPaths(targetSel);
   if (!cellPaths.length) return false;
   const schema = draft.activeSchema;
   for (const cellPath of cellPaths) {
-    const cell = getNode(draft, cellPath, selRoot);
+    const cell = getNode(draft, mintRawPath(cellPath), selRoot);
     if (!isElementNode(cell)) continue;
     const defChild = createDefaultChildForElement(draft, cell.type);
     const defType = isElementNode(defChild)
       ? defChild.type
       : getDefaultBlockType(draft);
     const blocks = fitNodesToParent(schema, nodes, cell.type, {
-      coalesceInline: coalesceAdjacentLeaves,
+      coalesceInline,
       createWrapper: (_t, children) => [{ children, type: defType }],
       isInline: (n) => isInline(draft, n),
       recurseAllowed: false,
@@ -1516,7 +1483,7 @@ function replaceGridSliceRich(
   return true;
 }
 
-function fillMissingContentRootsRich(
+export function fillMissingContentRootsRich(
   doc: DocumentValue | readonly Descendant[],
   schema: CompiledSchema
 ): DocumentValue | readonly Descendant[] {
@@ -1550,185 +1517,3 @@ function fillMissingContentRootsRich(
     ? { ...baseDoc, roots: { ...existingRoots, ...missingRoots } }
     : doc;
 }
-
-function clearTableCellsInSubtreeRich(
-  draft: TxDraft,
-  path: Path,
-  root?: string
-): void {
-  const { deleteText, insertNodes, removeNodes } = draft.operations;
-  const node = getNode(draft, path, root);
-  if (!isElementNode(node)) return;
-  if (!TABLE_CELL_TYPES.has(node.type)) {
-    for (let i = node.children.length - 1; i >= 0; i -= 1) {
-      clearTableCellsInSubtreeRich(draft, [...path, i], root);
-    }
-    return;
-  }
-  if (!node.children.length) return;
-  if (node.children.length > 1) {
-    removeNodes(path, 1, node.children.length - 1, root);
-  }
-  const firstPath = [...path, 0];
-  const first = getNode(draft, firstPath, root);
-  if (!first) return;
-  if (isTextNode(first)) {
-    if (first.text.length) deleteText(firstPath, 0, first.text.length, root);
-    return;
-  }
-  const isVoidOrInline = (ch: Descendant) =>
-    isTextNode(ch) ||
-    (isElementNode(ch) && draft.activeSchema.isInline(ch.type));
-  if (
-    draft.activeSchema.isVoid(first.type) ||
-    TABLE_BOUNDARY_TYPES.has(first.type) ||
-    first.type === 'ol' ||
-    first.type === 'ul' ||
-    !first.children.every(isVoidOrInline)
-  ) {
-    removeNodes(path, 0, 1, root);
-    insertNodes(
-      path,
-      0,
-      [{ children: [{ text: '' }], type: 'paragraph' }],
-      root
-    );
-    return;
-  }
-  if (
-    first.children.length === 1 &&
-    isTextNode(first.children[0]) &&
-    !first.children[0].text
-  ) {
-    return;
-  }
-  if (first.children.length) {
-    removeNodes(firstPath, 0, first.children.length, root);
-  }
-  insertNodes(firstPath, 0, [{ text: '' }], root);
-}
-
-function rootsForkRich(
-  tx: Transaction,
-  newRoot: string,
-  o: Readonly<{
-    at: Path | Descendant | NodeKey | string;
-    root?: string;
-    slot: string;
-  }>
-) {
-  const d = getTxDraft(tx);
-  assertOpen(d);
-  assertSafeObjectKey(newRoot, 'root name');
-  if (
-    newRoot === 'main' ||
-    readRootSafe(d.curValue.roots, newRoot) !== undefined
-  ) {
-    throw new Error(`Root "${newRoot}" exists`);
-  }
-  const loc = resolveLocationPath(d, o.at, normalizeRoot(o.root));
-  const oNode = loc ? getNode(d, loc.path, loc.root) : null;
-  if (!loc || !isElementNode(oNode)) {
-    throw new Error(`Invalid target for root slot "${o.slot}"`);
-  }
-  const cr = asObject(oNode.childRoots) as Record<string, string> | undefined;
-  const oldR = cr && Object.hasOwn(cr, o.slot) ? cr[o.slot] : undefined;
-  if (!isString(oldR) || !isSafeObjectKey(oldR)) {
-    throw new Error(`No root in slot "${o.slot}"`);
-  }
-  const src = readRootSafe(d.curValue.roots, oldR);
-  if (src === undefined) throw new Error(`Missing root "${oldR}"`);
-  let seen = false;
-  const shared = visitAllRootRefs(
-    d.curValue.children,
-    d.curValue.roots,
-    (ref, n, s, or) => {
-      if (ref !== oldR) return false;
-      if (seen || n !== oNode || s !== o.slot || or !== loc.root) return true;
-      seen = true;
-      return false;
-    }
-  );
-  const remap = new Map([[oldR, newRoot]]);
-  const prev = d.curSel;
-  createRoot(
-    d,
-    newRoot,
-    shared ? copyWithRoots(d, src, remap) : cloneValue(src as Descendant[])
-  );
-  setNodeProps(
-    d,
-    loc.path,
-    { childRoots: { ...cr, [o.slot]: newRoot } },
-    loc.root
-  );
-  if (!shared) deleteRoot(d, oldR);
-  const fc = (
-    d.params.editor as
-      | { __focusedContentRootCopy?: Record<string, any> | null }
-      | undefined
-  )?.__focusedContentRootCopy;
-  if (shared && fc) {
-    const cR = normalizeRoot(fc.ownerRoot);
-    const p = fc.ownerPath;
-    const sameP =
-      Array.isArray(p) &&
-      (pathIsAncestor(loc.path, p) ||
-        (!pathCompare(p, loc.path) && (!fc.slot || fc.slot === o.slot)));
-    if (!(cR === loc.root && sameP) && !(cR !== undefined && remap.has(cR))) {
-      return;
-    }
-  }
-  if (!prev || prev.kind === 'record') return;
-  const multi = prev.kind === 'multi-range';
-  const r0 = multi
-    ? trySelectionRoot(prev.ranges[0])
-    : prev.kind === 'text'
-      ? trySelectionRoot(prev)
-      : undefined;
-  const selR = normalizeRoot(prev.root ?? r0);
-  const root = selR && remap.get(selR);
-  if (!root) return;
-  const rm = (r: { anchor: Point; focus: Point }) => ({
-    anchor: { ...r.anchor, root },
-    focus: { ...r.focus, root },
-  });
-  if (multi) {
-    try {
-      if (
-        !prev.ranges.some(
-          (r) => normalizeRoot(resolveSelectionRoot(r) ?? prev.root) !== selR
-        )
-      ) {
-        setSelection(d, { ...prev, ranges: prev.ranges.map(rm), root });
-      }
-    } catch {
-      // ignore mixed-root multi-range
-    }
-  } else if (prev.kind === 'text') {
-    setSelection(d, { ...prev, ...rm(prev), root });
-  } else if (prev.kind === 'node' || prev.kind === 'grid') {
-    setSelection(d, { ...prev, root });
-  }
-}
-
-export const ensureRichKitCompiler = (): void => {
-  registerRichKitCompiler(richKitCompiler);
-  registerRichRuntimeHelpers({
-    applyCopyPropertyPolicies: applyCopyPropertyPoliciesRich,
-    applyKitInjectsToSpec: applyKitInjectsToSpecRich,
-    clearTableCellsInSubtree: clearTableCellsInSubtreeRich,
-    extractPlainText: extractPlainTextRich,
-    fillMissingContentRoots: fillMissingContentRootsRich,
-    forEachInjectProp: forEachInjectPropRich,
-    getListKind: getListKindRich,
-    injectProps: injectPropsRich,
-    normalizeInitialRecords: normalizeInitialRecordsRich,
-    rebaseList: rebaseListRich,
-    replaceGridSlice: replaceGridSliceRich,
-    rootsFork: rootsForkRich,
-    runPluginCorrections: runPluginCorrectionsRich,
-    validateCommitSchemaSteps: validateCommitSchemaStepsRich,
-    validateStepsSchemaProps: validateStepsSchemaPropsRich,
-  });
-};

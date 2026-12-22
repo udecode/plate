@@ -1,12 +1,7 @@
 import React, { useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 
 import type { Editor, Path } from '../../../core';
-import {
-  createCoreEditorView,
-  createCoreViewFromOptions,
-  reviveEditorView,
-} from '../../../core/scope';
-import { registerViewFactory } from '../../../core/service-registry';
+import { createCoreEditorView, reviveEditorView } from '../../../core/scope';
 import { peerViews } from '../../../dom/options';
 import {
   bindEditorPresentation,
@@ -131,7 +126,6 @@ export function NestedContentRootSlot({
 
 /** Mount child documents and coordinate native input across their editable roots. */
 export function nestedRoots(): PlateViewStage {
-  registerViewFactory(createCoreViewFromOptions, 1);
   return {
     view: {
       interactions: attachViewInteractions,

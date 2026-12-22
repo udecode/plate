@@ -17,6 +17,15 @@ import {
   applyTreePropertyDefaults,
   EditorSchemaValidationError,
 } from './schema';
+import {
+  mintRawPoint,
+  rawChild,
+  rawParent,
+  rawParentAndIndex,
+  type RawPath,
+  type RawPoint,
+  type RawStep,
+} from './scope-coords';
 import { explicitRootOf } from './selection-root';
 import { normalizeRoot } from './step-validate';
 import { applyStep, getNodeAtDoc, mapSelection } from './steps';
@@ -32,7 +41,6 @@ import {
   readRecordSafe,
   diffObjectPatch,
   buildSplitBlockProps,
-  parentAndIndex,
   visitRootRefs,
   visitAllRootRefs,
   isUnknownPreserveSchema,
@@ -41,7 +49,6 @@ import {
 import {
   type Descendant,
   type ElementNode,
-  type Path,
   type Point,
   type Step,
   isElementNode,
@@ -155,7 +162,7 @@ export const assertOpen = (draft: TxDraft) => {
 
 export const getNode = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   root?: string
 ): Descendant | null => getNodeAtDoc(draft.curValue, path, normalizeRoot(root));
 
@@ -167,7 +174,7 @@ export const getRootChildren = (
 
 export const childrenAt = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   root?: string
 ): readonly Descendant[] => {
   if (!path.length) return getRootChildren(draft, root);
@@ -241,18 +248,19 @@ export const matchingTextSelection = (
 
 export const findEdgeTextPoint = (
   draft: TxDraft,
-  targetPath: Path,
+  targetPath: RawPath,
   isLast: boolean,
   root?: string
-): Point | null => {
+): RawPoint | null => {
   const normRoot = normalizeRoot(root);
-  return findEdgeTextPointIn(
-    (p, r) => getNode(draft, p, r),
+  const pt = findEdgeTextPointIn(
+    (p, r) => getNodeAtDoc(draft.curValue, p, normalizeRoot(r)),
     (r) => getRootChildren(draft, r),
     targetPath,
     isLast,
     normRoot
   );
+  return pt ? mintRawPoint(pt) : null;
 };
 
 export const cloneInsertedNodes = (
@@ -278,12 +286,12 @@ export const cloneInsertedNodes = (
     };
   });
 
-export const pushStep = (draft: TxDraft, step: Step) => {
+export const pushStep = (draft: TxDraft, step: RawStep) => {
   assertOpen(draft);
   if (step.kind === 'recordOp') {
     draft.activeSchema.validateRecord?.(step.collection, step.next);
   }
-  let effectiveStep = step;
+  let effectiveStep: Step = step;
   if (draft.activeSchema.hasPropertyDefaults) {
     const list =
       step.kind === 'spliceChildren' && step.insert.length
@@ -323,18 +331,18 @@ export const pushStep = (draft: TxDraft, step: Step) => {
 
 export const pushRootStep = (
   draft: TxDraft,
-  step: Record<string, unknown>,
+  step: RawStep,
   normRoot?: string
 ) => {
   pushStep(
     draft,
-    (normRoot !== undefined ? { ...step, root: normRoot } : step) as Step
+    (normRoot !== undefined ? { ...step, root: normRoot } : step) as RawStep
   );
 };
 
 export const spliceText = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   offset: number,
   insert: string,
   root?: string
@@ -355,7 +363,7 @@ export const getRecordCollection = (
 
 export const canInsertNodesAt = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   nodes: readonly Descendant[],
   root?: string
 ): boolean => {
@@ -389,7 +397,7 @@ export const canInsertNodesAt = (
 
 export const insertNodes = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   index: number,
   nodes: readonly Descendant[],
   root?: string
@@ -412,7 +420,7 @@ export const insertNodes = (
 
 export const removeNodes = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   index: number,
   count: number,
   root?: string
@@ -460,7 +468,7 @@ export const removeNodes = (
 
 export const setNodeProps = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   props: Readonly<Record<string, unknown>>,
   root?: string
 ) => {
@@ -477,7 +485,7 @@ export const setNodeProps = (
     if (path.length === 1 && normRoot === undefined) {
       if (!draft.activeSchema.allowsElementType('root', props.type)) return;
     } else if (path.length > 1) {
-      const parentNode = getNode(draft, path.slice(0, -1), normRoot);
+      const parentNode = getNode(draft, rawParent(path), normRoot);
       if (
         parentNode &&
         isElementNode(parentNode) &&
@@ -586,14 +594,11 @@ export const deleteRoot = (draft: TxDraft, name: string) => {
   pushStep(draft, { kind: 'rootOp', op: 'delete', prev, root: name });
 };
 
-export const getValue = (draft: TxDraft) =>
-  draft.params.projectForRead
-    ? draft.params.projectForRead(draft.curValue)
-    : draft.curValue;
+export const getValue = (draft: TxDraft) => draft.curValue;
 
 export const setLeafMarks = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   marks: Readonly<Record<string, unknown>>,
   root?: string
 ) => {
@@ -641,7 +646,7 @@ export const setStoredMarks = (
 
 export const splitLeaf = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   position: number,
   root?: string
 ) => {
@@ -662,8 +667,8 @@ export const splitLeaf = (
 
 export const moveNode = (
   draft: TxDraft,
-  from: Path,
-  to: Path,
+  from: RawPath,
+  to: RawPath,
   fromRoot?: string,
   toRoot?: string
 ) => {
@@ -680,7 +685,7 @@ export const moveNode = (
 
 export const splitNode = (
   draft: TxDraft,
-  path: Path,
+  path: RawPath,
   position: number,
   props?: Readonly<Record<string, unknown>>,
   root?: string
@@ -688,13 +693,13 @@ export const splitNode = (
   const normRoot = normalizeRoot(root);
   const node = getNode(draft, path, normRoot);
   if (!node) return;
-  let targetPath = path;
+  let targetPath: RawPath = path;
   let targetPos = position;
   let targetNode: ElementNode | null = isElementNode(node) ? node : null;
   if (isTextNode(node)) {
     splitLeaf(draft, path, position, normRoot);
     if (path.length < 2) return;
-    const [blockPath, idx] = parentAndIndex(path);
+    const [blockPath, idx] = rawParentAndIndex(path);
     const blockNode = getNode(draft, blockPath, normRoot);
     targetPath = blockPath;
     targetPos = idx + 1;
@@ -710,10 +715,10 @@ export const splitNode = (
     },
     normRoot
   );
-  const rightPath: Path = [
-    ...targetPath.slice(0, -1),
-    (targetPath.at(-1) ?? 0) + 1,
-  ];
+  const rightPath = rawChild(
+    rawParent(targetPath),
+    (targetPath.at(-1) ?? 0) + 1
+  );
   if (!targetNode || targetNode.children.length > 2) {
     pruneRedundantEmptyLeaves(draft, targetPath, normRoot);
     pruneRedundantEmptyLeaves(draft, rightPath, normRoot);
@@ -722,7 +727,7 @@ export const splitNode = (
 
 export const mergeTextAt = (
   draft: TxDraft,
-  parentPath: Path,
+  parentPath: RawPath,
   rightIdx: number,
   root?: string,
   removeEmptyRight = false,
@@ -742,7 +747,7 @@ export const mergeTextAt = (
     if (removeEmptyRight && !right.text.length) {
       ops.removeNodes(parentPath, rightIdx, 1, normRoot);
     } else if (hasSameLeafMarks(left, right)) {
-      ops.joinNodes([...parentPath, rightIdx], normRoot);
+      ops.joinNodes(rawChild(parentPath, rightIdx), normRoot);
     }
   }
   return left.text.length;
@@ -771,7 +776,7 @@ export const isRedundantEmptyLeaf = (
 
 const pruneRedundantEmptyLeaves = (
   draft: TxDraft,
-  blockPath: Path,
+  blockPath: RawPath,
   root?: string
 ): void => {
   const normRoot = normalizeRoot(root);

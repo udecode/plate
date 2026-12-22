@@ -27,6 +27,7 @@ import {
 import { createCoreBranch } from '../../core/editor-branch';
 import type { CoreEditorViewScope } from '../../core/editor-types';
 import { createCoreEditorView, getEditorViewAuthored } from '../../core/scope';
+import { wrapProjectedTransaction } from '../../core/scope-projection';
 import { type EditorLens, EditorLensError } from '../../lens';
 import { isEditorLensView } from './aiPolicy.internal';
 import { canonicalJson, hashString } from './editorAgentDispatcher.internal';
@@ -113,6 +114,9 @@ export const createAIEditorView = (
           ) => projectAuthoredDocument(doc, { projection: mode }).document,
           projectionMode,
         }
+      : {}),
+    ...(scopedLens || projectionMode
+      ? { projectTransaction: wrapProjectedTransaction }
       : {}),
     rawOptions: options,
     ...(options.readOnly !== undefined ? { readOnly: options.readOnly } : {}),

@@ -21,6 +21,7 @@ export type { SchemaPropertyKey, SchemaTarget } from '../../compiler';
 export type { DecorationSource as DecorationSourceObject } from '../../core/public-types';
 export type { ListType as ListStyle } from './base';
 export type { DocxInline as DocxImportInline } from '../../core/public-types';
+export { CollabHistoryPlugin } from '../../history/rebase';
 export type {
   EditorEffectHistoryReplayContext,
   EditorEffectHistoryReplayResult,

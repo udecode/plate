@@ -2,11 +2,13 @@ import { cloneValue } from '../../core/clone';
 import { findAncestor } from '../../core/node-query';
 import { isNumber, isString, asObject } from '../../core/plugin-utils';
 import { definePlugin } from '../../core/plugins';
+import { resolveScopePath } from '../../core/scope-coords';
 import { TABLE_ROW_TYPES } from '../../core/selected-cells';
 import { normalizeRoot } from '../../core/step-validate';
+import { getNodeAtDoc } from '../../core/steps';
 import { defineTxExtension } from '../../core/surfaces';
 import { getTxDraft } from '../../core/tx';
-import { assertOpen, getNode } from '../../core/tx-operations';
+import { assertOpen } from '../../core/tx-operations';
 import type { Transaction } from '../../core/tx-types';
 import {
   type ElementNode,
@@ -127,19 +129,25 @@ export function tableCommands(tx: Transaction) {
         }
       }
       if (!candidatePath?.length) return false;
+      const rawCandidatePath = resolveScopePath(
+        tx,
+        candidatePath,
+        'node',
+        selRoot
+      );
 
       const table = findAncestor(
-        getNode.bind(null, draft),
-        candidatePath,
+        (p, r) => getNodeAtDoc(draft.curValue, p, normalizeRoot(r)),
+        rawCandidatePath,
         selRoot,
         null,
         (node) => node.type === 'table',
-        candidatePath.length
+        rawCandidatePath.length
       );
       if (!table) return false;
       let [containerNode, containerPath] = table;
-      if (candidatePath.length > containerPath.length) {
-        const maybeSectionIdx = candidatePath[containerPath.length];
+      if (rawCandidatePath.length > containerPath.length) {
+        const maybeSectionIdx = rawCandidatePath[containerPath.length];
         const maybeSection = containerNode.children[maybeSectionIdx];
         if (
           maybeSection &&
@@ -163,7 +171,7 @@ export function tableCommands(tx: Transaction) {
       }
       if (!rows.length) return false;
       const rowIdx = rowChildIndices.indexOf(
-        candidatePath[containerPath.length]
+        rawCandidatePath[containerPath.length]
       );
       const after = insert && !opts?.before;
       const explicitIdx = isNumber(explicitIndex)
@@ -193,7 +201,7 @@ export function tableCommands(tx: Transaction) {
         );
       };
       if (axis === 'column') {
-        const cellIdx = candidatePath[containerPath.length + 1];
+        const cellIdx = rawCandidatePath[containerPath.length + 1];
         const cell =
           explicitIdx === undefined && cellIdx !== undefined
             ? byRow[rowIdx]?.find((p) => p.c === cellIdx)

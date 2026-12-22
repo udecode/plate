@@ -36,7 +36,6 @@ import {
   type SessionHost,
   type Step,
   transformSpliceInterval,
-  type StateStore,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import {
@@ -46,7 +45,6 @@ import {
   isObj,
   nonEmptyString,
 } from '../core/plugin-utils';
-import { ensureFullPluginHooks } from '../core/plugins';
 import { explicitRootOf, trySelectionRoot } from '../core/selection-root';
 import {
   isDenseArrayOf,
@@ -61,7 +59,7 @@ import {
   isTrustedRemoteActive,
   runWithTrustedInternalOrigin,
 } from '../core/trusted-remote';
-import { HistoryPlugin } from './linear';
+import { PlateHistoryPlugin } from './plate-linear';
 import {
   HISTORY_CAPABILITY_ID,
   HistoryRuntimePort,
@@ -69,6 +67,7 @@ import {
   type LinearEntry,
   type LinearRecorder,
   linearRecorders,
+  liveHistoryConfig,
 } from './runtime';
 import type { HistoryJSON, HistorySnapshot } from './snapshot-types';
 
@@ -933,13 +932,13 @@ function historyCapability(
         effectHandlers,
         flushHandlers: new Set(),
         get maxDepth() {
-          const value = liveConfig
+          const value = liveHistoryConfig
             .get(host.getEditor?.() as Editor)
             ?.get('maxDepth');
           return isNonNegFinite(value) ? Math.floor(value) : defaultMaxDepth;
         },
         get mergeWindowMs() {
-          const value = liveConfig
+          const value = liveHistoryConfig
             .get(host.getEditor?.() as Editor)
             ?.get('newBatchDelay');
           return isNonNegFinite(value) ? value : defaultMergeWindow;
@@ -2232,22 +2231,6 @@ function getEditorHistoryPort(editor: unknown):
   ).getPort?.(HistoryReplayPort);
 }
 
-function historyReads(
-  getPort: () => (HistoryReplayPortApi & HistoryReplayExtensions) | undefined
-) {
-  const canRedo = (options?: Readonly<Record<string, unknown>>) =>
-    getPort()?.canRedo(options) ?? false;
-  const canUndo = (options?: Readonly<Record<string, unknown>>) =>
-    getPort()?.canUndo(options) ?? false;
-  return {
-    canRedo,
-    canUndo,
-    hasRedo: canRedo,
-    hasUndo: canUndo,
-    pending: () => getPort()?.pending?.() ?? null,
-  };
-}
-
 function upgradeEntry(entry: LinearEntry, undo: boolean): HistoryEntry {
   const { view, effects, steps, selectionAfter, selectionBefore } = entry;
   const id = nextHistoryEntryId;
@@ -2273,105 +2256,21 @@ export function registerCollabHistory(host: SessionHost) {
   linearRecorders.delete(old.instance.api);
 }
 
-interface HistoryConfig {
-  readonly maxDepth: number;
-  readonly newBatchDelay: number;
-}
-
-const liveConfig =
-  /*#__PURE__*/
-  new WeakMap<Editor, StateStore<HistoryConfig>>();
-
 /** Rebase local history across concurrent edits and replay persisted effects. */
 export const CollabHistoryPlugin =
   /*#__PURE__*/
-  (() => {
-    ensureFullPluginHooks();
-    return HistoryPlugin.extend({
-      options: HistoryPlugin.defaultOptions,
-      activate(ctx) {
-        const store = ctx.state as StateStore<HistoryConfig>;
-        liveConfig.set(ctx.editor, store);
-        const { maxDepth, mergeWindowMs, initialState } =
-          ctx.options as Required<
-            Pick<HistoryOptions, 'maxDepth' | 'mergeWindowMs'>
-          > & {
-            initialState?: Record<string, unknown>;
-          };
-        store.set({ maxDepth, newBatchDelay: mergeWindowMs, ...initialState });
-      },
-
-      initialState: {
-        ignoredOrigins: null,
-        maxDepth: 100,
-        newBatchDelay: 500,
-        trackedOrigins: null,
-      },
-      api: ({ editor }) => {
-        const getPort = () => getEditorHistoryPort(editor);
-        return {
-          ...historyReads(getPort),
-          clear: () => {
-            getPort()?.clear();
-          },
-          record: (
-            effect: unknown,
-            value: unknown,
-            options?: Readonly<Record<string, unknown>>
-          ): HistoryRecordResult =>
-            getPort()?.record?.(effect, value, options) ?? {
-              status: 'skipped',
-            },
-          recordEffect: (label: string, undo: () => void, redo: () => void) => {
-            getPort()?.recordEffect?.(label, undo, redo);
-          },
-          redo: (
-            options?: Readonly<Record<string, unknown>>
-          ): HistoryResult => {
-            const port = getPort();
-            if (!port) return { status: 'empty' };
-            if (port.redoResult) return port.redoResult(options);
-            return port.redo() ? { status: 'applied' } : { status: 'empty' };
-          },
-          register: <T = any>(
-            effect: unknown,
-            options: HistoryEffectRegistration<T>
-          ) => getPort()?.register?.(effect, options) ?? NOOP_EFFECT,
-          restore: (snapshot: HistorySnapshot): boolean =>
-            getPort()?.restore?.(snapshot) ?? false,
-          revert: (
-            target: unknown,
-            options?: Readonly<Record<string, unknown>>
-          ): HistoryResult =>
-            getPort()?.revert?.(target, options) ?? { status: 'empty' },
-          subscribeReplayOutcome: (
-            listener: (event: HistoryReplayOutcomeEvent) => void
-          ): (() => void) =>
-            getPort()?.subscribeReplayOutcome?.(listener) ?? NOOP_EFFECT,
-          undo: (
-            options?: Readonly<Record<string, unknown>>
-          ): HistoryResult => {
-            const port = getPort();
-            if (!port) return { status: 'empty' };
-            if (port.undoResult) return port.undoResult(options);
-            return port.undo() ? { status: 'applied' } : { status: 'empty' };
-          },
-        };
-      },
-      capabilities: [
-        {
-          createSessionState: (host: SessionHost) => {
-            registerCollabHistory(host);
-            return { state: null };
-          },
-          hookMask: 0,
-          id: HistoryRuntimePort.id,
+  PlateHistoryPlugin.extend({
+    capabilities: [
+      {
+        createSessionState: (host: SessionHost) => {
+          registerCollabHistory(host);
+          return { state: null };
         },
-      ],
-      read: ({ editor }) =>
-        historyReads(() => editor.getPort(HistoryReplayPort)),
-    });
-  })();
+        hookMask: 0,
+        id: HistoryRuntimePort.id,
+      },
+    ],
+  });
 
 /** Runtime history interface extending the replay port with stack inspection and listeners. */
 export type History = HistoryReplayPortApi & {

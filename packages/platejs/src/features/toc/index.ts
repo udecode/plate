@@ -16,7 +16,7 @@ import {
   type Transaction,
 } from '../../core';
 import { EDITOR_PRESENTATIONS } from '../../core/presentation-bindings';
-import { wrapProjectedTransaction } from '../../core/scope';
+import { wrapProjectedTransaction } from '../../core/scope-projection';
 import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import {
   buildFoldingRegions,

@@ -1,6 +1,5 @@
 export { setEditorViewComposing } from '../core/scope';
 export { createAuthoredCapability } from './capability/create-capability';
-export { AuthoredCollabPlugin } from './collab-bridge';
 export {
   AUTHORED_CAPABILITY_ID,
   AUTHORED_COLOR_COUNT,

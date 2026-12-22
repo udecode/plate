@@ -3,7 +3,7 @@ title: "History"
 description: "Configure local undo and redo, bind external session history, and route global shortcuts."
 ---
 
-Plate tracks linear undo and redo by default. Install `HistoryPlugin` to rebase batches across concurrent edits or replay effects such as completed uploads.
+Plate tracks linear undo and redo by default through `HistoryPlugin`. Install `CollabHistoryPlugin` (from `platejs/history`) or `SyncPlugin` to rebase batches across concurrent edits or replay async session effects such as completed uploads.
 
 Reloading opens a fresh editor with empty local stacks. Application version history and pending proposals have separate lifetimes from local session history.
 

@@ -32,16 +32,6 @@ const SPEC_LINEAGE =
   /*#__PURE__*/
   new WeakMap<object, symbol>();
 
-let defaultLifecycleHooks:
-  | ((named: boolean) => PluginLifecycleHooks)
-  | undefined;
-
-export function registerPluginLifecycleHooks(
-  factory: (named: boolean) => PluginLifecycleHooks
-): void {
-  defaultLifecycleHooks = factory;
-}
-
 export interface PluginLifecycleHooks {
   readonly checkConfig: (
     value: unknown,
@@ -167,7 +157,7 @@ function createPluginHandle<
         extension: ext,
         parent: handle as unknown as AnyPluginHandle,
       };
-      const activeHooks = hooks ?? defaultLifecycleHooks?.(false);
+      const activeHooks = hooks;
       let nextSpec: any;
       if (activeHooks) {
         nextSpec = activeHooks.extend(
@@ -263,4 +253,18 @@ export function definePlugin<
     {},
     hooks
   );
+}
+
+export function attachPluginLifecycleHooks<THandle extends AnyPluginHandle>(
+  handle: THandle,
+  hooks: PluginLifecycleHooks
+): THandle {
+  const prevMeta = HANDLE_META.get(handle) ?? {};
+  return createPluginHandle(
+    handle.spec as any,
+    getPluginLineage(handle),
+    false,
+    { ...prevMeta, parent: prevMeta.parent ?? handle },
+    hooks
+  ) as unknown as THandle;
 }

@@ -9,7 +9,6 @@ import {
   editorCommands,
   ElementApi,
   getLinkHref,
-  HistoryPlugin,
   linkUrlValidation,
   type Path,
   PathApi,
@@ -20,6 +19,7 @@ import {
   txLocate,
 } from 'platejs';
 import { isHotkey } from 'platejs/dom';
+import { CollabHistoryPlugin } from 'platejs/history';
 import {
   definePlugin,
   EditorElement,
@@ -895,7 +895,7 @@ export function SelectEditor({
   const editor = useCreateEditor(
     {
       plugins: [
-        HistoryPlugin,
+        CollabHistoryPlugin,
         SelectTagPlugin.configure({ component: TagElement }),
       ],
       initialValue: createValue(

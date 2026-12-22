@@ -15,13 +15,16 @@ import {
   type ReadView,
   type TextNode,
 } from '../core';
-import { recordProjectedNodeOrigin } from '../core/clone';
 import {
-  createCoreViewFromOptions,
-  wrapProjectedTransaction,
-  projectSelectionForLens,
-} from '../core/scope';
-import { registerViewFactory } from '../core/service-registry';
+  getProjectedCoalescedLeaves,
+  getProjectedMaskLayers,
+  type ProjectedMaskSegment,
+  recordProjectedCoalescedLeaves,
+  recordProjectedMaskSegments,
+  recordProjectedNodeOrigin,
+} from '../core/clone';
+import { wrapProjectedTransaction } from '../core/scope-projection';
+import { projectSelectionForLens } from '../core/scope-selection';
 import { StandardSurfacesPlugin } from '../core/standard-surfaces';
 import { isTrustedRemoteActive } from '../core/trusted-remote';
 import {
@@ -390,10 +393,47 @@ function pruneElementChildrenRecursive(
       isTextNode(child) &&
       hasSameTextMarks(prev, child)
     ) {
-      mergedChildren[mergedChildren.length - 1] = {
+      const merged: TextNode = {
         ...prev,
         text: prev.text + child.text,
       };
+      const prevSources = getProjectedCoalescedLeaves(prev) ?? [
+        (getProjectedNodeOrigin(prev) ?? prev) as TextNode,
+      ];
+      const curSources = getProjectedCoalescedLeaves(child) ?? [
+        (getProjectedNodeOrigin(child) ?? child) as TextNode,
+      ];
+      recordProjectedCoalescedLeaves(merged, [...prevSources, ...curSources]);
+      const prevMask = getProjectedMaskLayers(prev);
+      const curMask = getProjectedMaskLayers(child);
+      const layerCount = Math.max(prevMask?.length ?? 0, curMask?.length ?? 0);
+      if (layerCount > 0) {
+        const layerSegs: Array<readonly ProjectedMaskSegment[]> = [];
+        let prevProjOff = prev.text.length;
+        for (let i = 0; i < layerCount; i += 1) {
+          const pSegs = prevMask?.[i] ?? [];
+          let prevRawOff = prevProjOff;
+          for (const seg of pSegs) {
+            prevRawOff +=
+              seg.rawEnd - seg.rawStart - (seg.projEnd - seg.projStart);
+          }
+          const cSegs = curMask?.[i] ?? [];
+          const shifted = cSegs.map((seg) => ({
+            projEnd: seg.projEnd + prevProjOff,
+            projStart: seg.projStart + prevProjOff,
+            rawEnd: seg.rawEnd + prevRawOff,
+            rawStart: seg.rawStart + prevRawOff,
+          }));
+          layerSegs.push([...pSegs, ...shifted]);
+          prevProjOff = prevRawOff;
+        }
+        for (let i = layerSegs.length - 1; i >= 0; i -= 1) {
+          const segs = layerSegs[i];
+          if (segs?.length) recordProjectedMaskSegments(merged, segs);
+        }
+      }
+      recordProjectedNodeOrigin(merged, prev);
+      mergedChildren[mergedChildren.length - 1] = merged;
     } else {
       mergedChildren.push(child);
     }
@@ -646,31 +686,6 @@ function projectMetaWithDef(
   return cur;
 }
 
-function createLensCoreView(
-  editor: any,
-  options: Record<string, unknown> = {}
-) {
-  const rawLens = options.lens;
-  if (
-    rawLens &&
-    rawLens !== 'allow-all' &&
-    typeof rawLens === 'object' &&
-    typeof (rawLens as { readonly projectValue?: unknown }).projectValue !==
-      'function'
-  ) {
-    const built = defineLens(rawLens as LensDefinition<any>);
-    return createCoreViewFromOptions(editor, {
-      ...options,
-      lens: {
-        ...built,
-        createLensError: (msg: string, code?: string) =>
-          new EditorLensError(msg, code),
-      },
-    });
-  }
-  return createCoreViewFromOptions(editor, options);
-}
-
 /**
  * Defines a read-projection and write-confinement lens for @plate-business
  * redaction, sensitivity labels, and multi-tab policy enforcement.
@@ -678,7 +693,6 @@ function createLensCoreView(
 export function defineLens<TPrepared = undefined>(
   definition: LensDefinition<TPrepared>
 ): EditorLens {
-  registerViewFactory(createLensCoreView, 1);
   return createLens(definition);
 }
 

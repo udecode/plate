@@ -12,9 +12,10 @@ import {
 } from './editor-plugins';
 import { createMountedRead } from './editor-read';
 import { isObj, isString } from './plugin-utils';
+import { getTxScope } from './scope-coords';
 import { normalizeRoot } from './step-validate';
 import { defineSurface, defineTxExtension } from './surfaces';
-import { getTxDraft } from './tx';
+import { getTxDraft } from './tx-internal';
 import { deleteRecord, getRecordCollection, setRecord } from './tx-operations';
 import type { RecordCollectionRef, Transaction } from './tx-types';
 import { resolveCollectionKey } from './tx-utils';
@@ -25,10 +26,21 @@ import {
   type Point,
   type Selection,
 } from './types';
+import * as blocks from './verbs/blocks';
+import * as brk from './verbs/break';
+import * as delVerbs from './verbs/delete';
+import * as insert from './verbs/insert';
+import * as marks from './verbs/marks';
 import * as nodes from './verbs/nodes';
+import * as remove from './verbs/remove';
 import * as roots from './verbs/roots';
 import * as sel from './verbs/selection';
+import * as setVerbs from './verbs/set';
+import * as slice from './verbs/slice';
+import * as split from './verbs/split';
 import * as text from './verbs/text';
+import * as value from './verbs/value';
+import * as wrap from './verbs/wrap';
 
 type TxFn = (tx: Transaction, ...args: any[]) => any;
 type BoundFns<T extends Record<string, TxFn>> = {
@@ -41,7 +53,22 @@ const bindAll = <T extends Record<string, TxFn>>(
   fns: T
 ): BoundFns<T> => {
   const out: Record<string, (...args: any[]) => any> = {};
-  for (const [k, fn] of Object.entries(fns)) out[k] = fn.bind(null, tx);
+  const draft = getTxDraft(tx);
+  for (const [k, fn] of Object.entries(fns)) {
+    out[k] = (...args: any[]) => {
+      if (tx === draft.txHandle && draft.hasInterceptors) {
+        draft.activeBagFns ??= new Set();
+        const active = draft.activeBagFns;
+        active.add(fn);
+        try {
+          return fn(tx, ...args);
+        } finally {
+          active.delete(fn);
+        }
+      }
+      return fn(tx, ...args);
+    };
+  }
   return out as BoundFns<T>;
 };
 const ext = <K extends keyof Transaction>(name: K, fns: Record<string, TxFn>) =>
@@ -49,18 +76,18 @@ const ext = <K extends keyof Transaction>(name: K, fns: Record<string, TxFn>) =>
 
 const makeCommands = () => [
   ext('blocks', {
-    duplicate: nodes.blocksDuplicate,
-    insert: nodes.blocksInsert,
-    reset: nodes.blocksReset,
-    set: nodes.blocksSet,
+    duplicate: blocks.blocksDuplicate,
+    insert: blocks.blocksInsert,
+    reset: blocks.blocksReset,
+    set: blocks.blocksSet,
   }),
-  ext('break', { exit: nodes.breakExit, insert: nodes.breakInsert }),
+  ext('break', { exit: brk.breakExit, insert: brk.breakInsert }),
   ext('marks', {
-    add: text.marksAdd,
-    remove: text.marksRemove,
-    set: text.marksSet,
-    setStored: text.marksSetStored,
-    toggle: text.marksToggle,
+    add: marks.marksAdd,
+    remove: marks.marksRemove,
+    set: marks.marksSet,
+    setStored: marks.marksSetStored,
+    toggle: marks.toggleMark,
   }),
   ext('nodes', {
     above: nodes.nodesAbove,
@@ -70,19 +97,19 @@ const makeCommands = () => [
     entries: nodes.nodesEntries,
     find: nodes.nodesFind,
     get: nodes.nodesGet,
-    insert: nodes.nodesInsert,
-    merge: nodes.nodesMerge,
-    move: nodes.nodesMove,
-    remove: nodes.nodesRemove,
-    replace: nodes.nodesReplace,
-    replaceChildren: nodes.nodesReplaceChildren,
-    set: nodes.nodesSet,
+    insert: insert.nodesInsert,
+    merge: remove.nodesMerge,
+    move: remove.nodesMove,
+    remove: remove.nodesRemove,
+    replace: setVerbs.nodesReplace,
+    replaceChildren: setVerbs.nodesReplaceChildren,
+    set: setVerbs.nodesSet,
     some: nodes.nodesSome,
-    split: nodes.nodesSplit,
+    split: split.nodesSplit,
     toArray: nodes.nodesToArray,
-    unset: nodes.nodesUnset,
-    unwrap: nodes.nodesUnwrap,
-    wrap: nodes.nodesWrap,
+    unset: setVerbs.nodesUnset,
+    unwrap: wrap.nodesUnwrap,
+    wrap: wrap.nodesWrap,
   }),
   defineTxExtension('plugins', pluginsSurface),
   ext('points', {
@@ -94,9 +121,11 @@ const makeCommands = () => [
   ext('ranges', { get: nodes.rangesGet }),
   defineTxExtension('records', (tx) => {
     const draft = getTxDraft(tx);
+    const scope = getTxScope(tx);
     const del = (col: RecordCollectionRef, id: string) =>
       deleteRecord(draft, resolveCollectionKey(col), id);
     const get = (col: RecordCollectionRef, id?: string) => {
+      if (scope?.isProjected) return scope.readViewRecord(col, id);
       const c = getRecordCollection(draft, col);
       return id === undefined
         ? c
@@ -110,8 +139,8 @@ const makeCommands = () => [
       delete: del,
       drop: del,
       entries: (col: RecordCollectionRef) => {
-        const c = getRecordCollection(draft, col);
-        return c ? Object.entries(c) : [];
+        const c = get(col);
+        return isObj(c) && !Array.isArray(c) ? Object.entries(c) : [];
       },
       get,
       has: (col: RecordCollectionRef, id: string) => get(col, id) !== undefined,
@@ -160,14 +189,16 @@ const makeCommands = () => [
   }),
   defineTxExtension('selection', (tx) =>
     Object.assign(
-      () =>
-        getTxDraft(tx).curSel as
+      () => {
+        const scope = getTxScope(tx);
+        return (scope ? scope.getViewSelection() : getTxDraft(tx).curSel) as
           | (Selection & {
               readonly anchor: Point;
               readonly focus: Point;
               readonly root?: string;
             })
-          | null,
+          | null;
+      },
       bindAll(tx, {
         collapse: sel.selectionCollapse,
         move: sel.selectionMove,
@@ -179,15 +210,15 @@ const makeCommands = () => [
     )
   ),
   ext('slice', {
-    delete: text.sliceDelete,
-    get: text.sliceGet,
-    replace: text.sliceReplace,
+    delete: slice.sliceDelete,
+    get: slice.sliceGet,
+    replace: slice.sliceReplace,
   }),
   ext('text', {
-    delete: text.textDelete,
-    deleteBackward: text.textDeleteBackward,
-    deleteForward: text.textDeleteForward,
-    insert: text.textInsert,
+    delete: delVerbs.textDelete,
+    deleteBackward: delVerbs.textDeleteBackward,
+    deleteForward: delVerbs.textDeleteForward,
+    insert: text.insertText,
     string: text.textString,
   }),
   defineTxExtension('unique', (tx) => ({
@@ -223,12 +254,12 @@ const makeCommands = () => [
     },
   })),
   defineTxExtension('value', (tx) => {
-    const get = text.valueGet.bind(null, tx);
+    const get = value.valueGet.bind(null, tx);
     return Object.assign(
       get,
       bindAll(tx, {
-        repair: text.valueRepair,
-        replace: text.valueReplace,
+        repair: value.valueRepair,
+        replace: value.valueReplace,
       }),
       { get }
     );
@@ -249,7 +280,7 @@ export function inputSurfaces(
       createEditorRead,
       createEditorUpdate,
       createRootScope,
-      insertText: text.insertText,
+      insertText: text.insertTextRaw,
       reconfigurePlugins,
       ...extra,
     }),

@@ -210,9 +210,26 @@
     },
     "source-hash:partition:authored": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:sync", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/authored/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:authored-collab": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:sync",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/subpaths/authored/collab/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1496,6 +1513,7 @@
         "source-hash:partition:compiler",
         "source-hash:partition:context",
         "source-hash:partition:features-basic",
+        "source-hash:partition:history",
         "source-hash:partition:html",
         "source-hash:partition:lens",
         "source-hash:partition:non-printing",
@@ -1573,6 +1591,7 @@
         "!src/ai/workspace/**",
         "!src/approvals/**",
         "!src/authored/**",
+        "!src/subpaths/authored/collab/**",
         "!src/subpaths/authored/react/**",
         "!src/features/board/**",
         "!src/subpaths/board/react/**",
@@ -1804,7 +1823,11 @@
     },
     "source-hash:partition:sync-react": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:react", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:react",
+        "source-hash:partition:sync",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/subpaths/sync/react/**",
         "!src/**/*.spec.*",
@@ -2437,6 +2460,7 @@
         "$TURBO_ROOT$/packages/platejs/src/smart-chip/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/static/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/ai/react/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/subpaths/authored/collab/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/authored/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/board/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/code-block-codemirror/react/index.ts",
@@ -4213,6 +4237,7 @@
         "source-hash:partition:media",
         "source-hash:partition:mention",
         "source-hash:partition:reference",
+        "source-hash:partition:sync",
         "source-hash:partition:table",
         "source-hash:partition:testing",
         "source-hash:partition:toc",
@@ -4605,6 +4630,7 @@
         "source-hash:partition:ai-starter",
         "source-hash:partition:ai-workspace",
         "source-hash:partition:approvals",
+        "source-hash:partition:authored-collab",
         "source-hash:partition:authored-react",
         "source-hash:partition:board-react",
         "source-hash:partition:callout",
@@ -4738,6 +4764,7 @@
         "!src/ai/workspace/**",
         "!src/approvals/**",
         "!src/authored/**",
+        "!src/subpaths/authored/collab/**",
         "!src/subpaths/authored/react/**",
         "!src/features/board/**",
         "!src/subpaths/board/react/**",
@@ -4900,6 +4927,9 @@
         "!test/authored/**",
         "!test/authored.*",
         "!test/authored-*",
+        "!test/subpaths/authored/collab/**",
+        "!test/subpaths/authored/collab.*",
+        "!test/subpaths/authored/collab-*",
         "!test/subpaths/authored/react/**",
         "!test/subpaths/authored/react.*",
         "!test/subpaths/authored/react-*",
@@ -5505,6 +5535,7 @@
         "source-hash:partition:docx",
         "source-hash:partition:hyperscript",
         "source-hash:partition:media",
+        "source-hash:partition:sync",
         "source-hash:partition:upload",
         "source-hash:partition:workspace",
         "source-hash:test-harness"

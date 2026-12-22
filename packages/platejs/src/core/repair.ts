@@ -2,6 +2,7 @@ import { chunkedGet, getDocMainChunks } from './chunk-list';
 import { cloneValue } from './clone';
 import { mapDirtyTargetsAcrossStep } from './commit-pipeline';
 import { isString } from './plugin-utils';
+import { mintRawPath, rawChild, type RawPath } from './scope-coords';
 import { TABLE_BOUNDARY_TYPES } from './selected-cells';
 import { advanceTarget } from './step-mapping';
 import { normalizeRoot } from './step-validate';
@@ -12,6 +13,7 @@ import {
   findEdgeTextPoint,
   insertNodes,
 } from './tx-operations';
+import { setCollapsedSelection } from './tx-selection';
 import type { TxDraft } from './tx-types';
 import {
   type Descendant,
@@ -20,7 +22,6 @@ import {
   isElementNode,
   isTextNode,
 } from './types';
-import { setCollapsedSelection } from './verbs/selection';
 
 export const createDefaultChildForElement = (
   draft: TxDraft,
@@ -36,7 +37,7 @@ export const createDefaultChildForElement = (
 
 const repairEmptyElementAt = (
   draft: TxDraft,
-  parentPath: Path,
+  parentPath: RawPath,
   root?: string,
   forceSelection = false
 ): void => {
@@ -55,7 +56,7 @@ const repairEmptyElementAt = (
   const defaultChild = createDefaultChildForElement(draft, parent.type);
   insertNodes(draft, parentPath, 0, [defaultChild], normRoot);
   if (forceSelection || draft.curSel === null) {
-    const childPath: Path = [...parentPath, 0];
+    const childPath = rawChild(parentPath, 0);
     const startPt = findEdgeTextPoint(draft, childPath, false, normRoot) ?? {
       offset: 0,
       path: childPath,
@@ -93,7 +94,7 @@ export const repairEmptyElements = (draft: TxDraft): void => {
   }
   draft.pendingEmptyRepairForceSel?.clear();
   for (const [parentPath, root, forceSel] of targets.values()) {
-    repairEmptyElementAt(draft, parentPath, root, forceSel);
+    repairEmptyElementAt(draft, mintRawPath(parentPath), root, forceSel);
   }
 };
 
@@ -102,12 +103,12 @@ export const isInline = (draft: TxDraft, node: unknown): node is ElementNode =>
 
 const repairInlineBoundariesAt = (
   draft: TxDraft,
-  parentPath: Path,
+  parentPath: RawPath,
   root: string | undefined,
   recurse: boolean
 ): void => {
   const normRoot = normalizeRoot(root);
-  const repairNode = (path: Path): void => {
+  const repairNode = (path: RawPath): void => {
     const live = path.length ? getNode(draft, path, normRoot) : null;
     if (
       path.length &&
@@ -122,7 +123,7 @@ const repairInlineBoundariesAt = (
       for (let i = 0; i < initial.length; i += 1) {
         const child = initial[i];
         if (isElementNode(child) && !draft.activeSchema.isVoid(child.type)) {
-          repairNode([...path, i]);
+          repairNode(rawChild(path, i));
         }
       }
     }
@@ -187,7 +188,7 @@ export const repairInlineBoundaries = (draft: TxDraft): void => {
   for (const t of [...byKey.values()].sort(
     (a, b) => b[0].length - a[0].length
   )) {
-    repairInlineBoundariesAt(draft, ...t);
+    repairInlineBoundariesAt(draft, mintRawPath(t[0]), t[1], t[2]);
   }
 };
 
