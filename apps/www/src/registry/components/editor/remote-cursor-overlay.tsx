@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { SelectionApi } from 'platejs';
+import { RangeApi, SelectionApi } from 'platejs';
 import type { EditableSiblingProps } from 'platejs/react';
 import {
   SyncReactPlugin,
@@ -53,14 +53,19 @@ const resolveAIStatus = (
   };
 };
 
+const AI_CURSOR_COLOR = '#7C3AED';
+
 const CURSOR_PALETTE = [
-  '#7C3AED',
-  '#0891B2',
+  '#2563EB',
+  '#0E7490',
   '#DB2777',
   '#4F46E5',
-  '#059669',
-  '#D97706',
+  '#047857',
+  '#B45309',
 ] as const;
+
+const COMPACT_LABEL_MAX_WIDTH = 440;
+const COMPACT_REVEAL_MS = 2200;
 
 const LABEL_LUMINANCE_THRESHOLD = Math.sqrt(1.05 * 0.05) - 0.05;
 
@@ -80,8 +85,11 @@ const srgbToLinear = (channel: number) => {
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 };
 
-export const resolveRemoteCursorStyle = (actor: string) => {
-  const color = hashActorColor(actor);
+export const resolveRemoteCursorStyle = (
+  actor: string,
+  options?: Readonly<{ isAI?: boolean }>
+) => {
+  const color = options?.isAI ? AI_CURSOR_COLOR : hashActorColor(actor);
   const r = Number.parseInt(color.slice(1, 3), 16);
   const g = Number.parseInt(color.slice(3, 5), 16);
   const b = Number.parseInt(color.slice(5, 7), 16);
@@ -93,7 +101,7 @@ export const resolveRemoteCursorStyle = (actor: string) => {
   return {
     color,
     labelColor: luminance > LABEL_LUMINANCE_THRESHOLD ? '#000000' : '#FFFFFF',
-    selectionBackground: `rgba(${r}, ${g}, ${b}, 0.2)`,
+    selectionBackground: `rgba(${r}, ${g}, ${b}, ${options?.isAI ? 0.16 : 0.2})`,
   };
 };
 
@@ -107,8 +115,9 @@ export const CollaborationPlugin = SyncReactPlugin.map(({ api, editor }) => ({
 
       return {
         style: {
-          backgroundColor: resolveRemoteCursorStyle(cursor?.actor ?? peer)
-            .selectionBackground,
+          backgroundColor: resolveRemoteCursorStyle(cursor?.actor ?? peer, {
+            isAI: resolveAIStatus(cursor?.meta).isAI,
+          }).selectionBackground,
         },
       };
     },
@@ -153,7 +162,6 @@ function RemoteCursor({
   });
   const user = useUser(cursor?.actor);
   const clipRef = React.useRef<HTMLDivElement>(null);
-  const labelRef = React.useRef<HTMLSpanElement>(null);
   const lastMotionRef = React.useRef<{
     pendingGlide: boolean;
     posKey: string | null;
@@ -163,7 +171,11 @@ function RemoteCursor({
     posKey: null,
     selectionKey: null,
   });
-  const [labelSize, setLabelSize] = React.useState({ height: 0, width: 0 });
+  const [compactExpanded, setCompactExpanded] = React.useState(false);
+  const revealTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const prevSelectionKeyRef = React.useRef<string | null>(null);
   const name = user?.name?.trim() || cursor?.actor || peer;
   const { isAI, state: aiState, statusLabel } = resolveAIStatus(cursor?.meta);
   const isStreaming = isAI && aiState === 'writing';
@@ -173,12 +185,44 @@ function RemoteCursor({
     cursor?.selection && geometry?.visible?.focusRect
       ? geometry.clipRect
       : null;
+  const isCompact = Boolean(
+    clipRect && clipRect.width < COMPACT_LABEL_MAX_WIDTH && !isAI
+  );
+  const showLabel = !isCompact || compactExpanded;
   const selectionKey =
     clipRect && focusRect ? getSelectionKey(cursor?.selection ?? null) : null;
   const caretPosKey =
     clipRect && focusRect
       ? `${focusRect.left - clipRect.left}:${focusRect.top - clipRect.top}:${focusRect.height}`
       : null;
+
+  const scheduleCompactCollapse = React.useCallback(() => {
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    setCompactExpanded(true);
+    revealTimerRef.current = setTimeout(() => {
+      revealTimerRef.current = null;
+      setCompactExpanded(false);
+    }, COMPACT_REVEAL_MS);
+  }, []);
+
+  React.useEffect(() => {
+    const prev = prevSelectionKeyRef.current;
+    prevSelectionKeyRef.current = selectionKey;
+
+    if (!isCompact || !selectionKey || prev === null || prev === selectionKey) {
+      return undefined;
+    }
+
+    scheduleCompactCollapse();
+    return undefined;
+  }, [isCompact, scheduleCompactCollapse, selectionKey]);
+
+  React.useEffect(
+    () => () => {
+      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    },
+    []
+  );
 
   // Glide only on remote selection changes; initial paint and local scroll/resize snap in place.
   React.useLayoutEffect(() => {
@@ -229,40 +273,24 @@ function RemoteCursor({
     return () => cancelAnimationFrame(frame);
   }, [caretPosKey, selectionKey]);
 
-  React.useLayoutEffect(() => {
-    const label = labelRef.current;
-
-    if (!label) return undefined;
-
-    const measure = () => {
-      const { height, width } = label.getBoundingClientRect();
-
-      setLabelSize((current) =>
-        current.height === height && current.width === width
-          ? current
-          : { height, width }
-      );
-    };
-
-    measure();
-
-    return observeResize(label, measure);
-  }, [name, user?.avatarUrl, clipRect?.width, isAI, statusLabel]);
-
   if (!cursor || !clipRect || !focusRect) return null;
 
-  const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor);
+  const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor, {
+    isAI,
+  });
   const caretTop = focusRect.top - clipRect.top;
   const caretLeft = focusRect.left - clipRect.left;
   const caretHeight = Math.max(focusRect.height, 16);
-  const labelAbove = caretTop >= labelSize.height;
-  const labelLeft = Math.min(
-    Math.max(caretLeft, LABEL_INSET),
-    Math.max(LABEL_INSET, clipRect.width - labelSize.width - LABEL_INSET)
+  const isForwardSelection =
+    cursor.selection !== null &&
+    RangeApi.isExpanded(cursor.selection) &&
+    !RangeApi.isBackward(cursor.selection);
+  const capSize = 6;
+  const capLeft = Math.min(
+    Math.max(caretLeft - (capSize - 2) / 2, 1),
+    Math.max(1, clipRect.width - capSize - 1)
   );
-  const labelTop = labelAbove
-    ? caretTop - labelSize.height
-    : caretTop + caretHeight;
+  const capTop = Math.max(0, caretTop - capSize + 2);
 
   return (
     <div
@@ -297,49 +325,165 @@ function RemoteCursor({
           transform: `translate3d(${caretLeft}px, ${caretTop}px, 0)`,
         }}
       />
-      <span
-        ref={labelRef}
-        className={cn(
-          'absolute top-0 left-0 inline-flex items-center gap-1 truncate px-1.5 py-0.5 text-xs',
-          CURSOR_GLIDE,
-          labelAbove
-            ? 'rounded-t-sm [border-bottom-right-radius:var(--radius-sm)]'
-            : 'rounded-b-sm [border-top-right-radius:var(--radius-sm)]'
-        )}
-        data-ai-cursor={isAI ? '' : undefined}
-        data-ai-state={aiState}
-        data-remote-actor={cursor.actor}
-        data-remote-cursor-label=""
-        data-remote-peer={peer}
-        style={{
-          backgroundColor: color,
-          color: labelColor,
-          maxWidth: clipRect.width - 2 * LABEL_INSET,
-          transform: `translate3d(${labelLeft}px, ${labelTop}px, 0)`,
-        }}
-      >
-        {user?.avatarUrl ? (
-          <Avatar className="size-3.5 shrink-0">
-            <AvatarImage alt="" src={user.avatarUrl} />
-          </Avatar>
-        ) : isAI ? (
-          <PlateAiIcon
-            aria-hidden
-            className="size-3 shrink-0"
-            state={isStreaming ? 'writing' : isWorking ? 'thinking' : 'idle'}
-          />
-        ) : null}
-        <span className="truncate">{name}</span>
-        {statusLabel && (
-          <span
-            className={cn('shrink-0 opacity-85', isWorking && CURSOR_PULSE)}
-            data-remote-cursor-status=""
-          >
-            · {statusLabel}
-          </span>
-        )}
-      </span>
+      {showLabel ? (
+        <RemoteCursorLabel
+          actor={cursor.actor}
+          aiState={aiState}
+          avatarUrl={user?.avatarUrl}
+          caretHeight={caretHeight}
+          caretLeft={caretLeft}
+          caretTop={caretTop}
+          clipHeight={clipRect.height}
+          clipWidth={clipRect.width}
+          color={color}
+          isAI={isAI}
+          isStreaming={isStreaming}
+          isWorking={isWorking}
+          labelColor={labelColor}
+          name={name}
+          peer={peer}
+          preferBelow={isForwardSelection || isAI}
+          statusLabel={statusLabel}
+        />
+      ) : (
+        <button
+          aria-label={name}
+          className={cn(
+            'pointer-events-auto absolute top-0 left-0 size-1.5 rounded-full border-0 p-0 shadow-xs extend-touch-target',
+            CURSOR_GLIDE
+          )}
+          data-remote-actor={cursor.actor}
+          data-remote-cursor-cap=""
+          data-remote-peer={peer}
+          onClick={scheduleCompactCollapse}
+          style={{
+            backgroundColor: color,
+            transform: `translate3d(${capLeft}px, ${capTop}px, 0)`,
+          }}
+          title={name}
+          type="button"
+        />
+      )}
     </div>
+  );
+}
+
+function RemoteCursorLabel({
+  actor,
+  aiState,
+  avatarUrl,
+  caretHeight,
+  caretLeft,
+  caretTop,
+  clipHeight,
+  clipWidth,
+  color,
+  isAI,
+  isStreaming,
+  isWorking,
+  labelColor,
+  name,
+  peer,
+  preferBelow,
+  statusLabel,
+}: Readonly<{
+  actor: string;
+  aiState?: string;
+  avatarUrl?: string | null;
+  caretHeight: number;
+  caretLeft: number;
+  caretTop: number;
+  clipHeight: number;
+  clipWidth: number;
+  color: string;
+  isAI: boolean;
+  isStreaming: boolean;
+  isWorking: boolean;
+  labelColor: string;
+  name: string;
+  peer: string;
+  preferBelow: boolean;
+  statusLabel?: string;
+}>) {
+  const labelRef = React.useRef<HTMLSpanElement>(null);
+  const [labelSize, setLabelSize] = React.useState({ height: 0, width: 0 });
+
+  React.useLayoutEffect(() => {
+    const label = labelRef.current;
+
+    if (!label) return undefined;
+
+    const measure = () => {
+      const { height, width } = label.getBoundingClientRect();
+
+      setLabelSize((current) =>
+        current.height === height && current.width === width
+          ? current
+          : { height, width }
+      );
+    };
+
+    measure();
+
+    return observeResize(label, measure);
+  }, [name, avatarUrl, clipWidth, isAI, statusLabel]);
+
+  const canPlaceBelow = caretTop + caretHeight + labelSize.height <= clipHeight;
+  // Place labels below the focus caret on forward selections and AI cursors so
+  // the badge never covers the highlighted or preceding lines being edited.
+  const labelAbove =
+    preferBelow && canPlaceBelow ? false : caretTop >= labelSize.height;
+  const labelLeft = Math.min(
+    Math.max(caretLeft, LABEL_INSET),
+    Math.max(LABEL_INSET, clipWidth - labelSize.width - LABEL_INSET)
+  );
+  const labelTop = labelAbove
+    ? caretTop - labelSize.height
+    : caretTop + caretHeight;
+
+  return (
+    <span
+      ref={labelRef}
+      className={cn(
+        'absolute top-0 left-0 inline-flex items-center gap-1 truncate px-1.5 py-0.5 text-xs font-medium',
+        CURSOR_GLIDE,
+        labelAbove
+          ? 'rounded-t-sm [border-bottom-right-radius:var(--radius-sm)]'
+          : 'rounded-b-sm [border-top-right-radius:var(--radius-sm)]'
+      )}
+      data-ai-cursor={isAI ? '' : undefined}
+      data-ai-state={aiState}
+      data-remote-actor={actor}
+      data-remote-cursor-label=""
+      data-remote-peer={peer}
+      style={{
+        backgroundColor: color,
+        color: labelColor,
+        maxWidth: clipWidth - 2 * LABEL_INSET,
+        transform: `translate3d(${labelLeft}px, ${labelTop}px, 0)`,
+      }}
+    >
+      {avatarUrl ? (
+        <Avatar className="size-3.5 shrink-0">
+          <AvatarImage alt="" src={avatarUrl} />
+        </Avatar>
+      ) : isAI ? (
+        <PlateAiIcon
+          aria-hidden
+          className="size-3 shrink-0"
+          state={isStreaming ? 'writing' : isWorking ? 'thinking' : 'idle'}
+        />
+      ) : null}
+      <span className="truncate">{name}</span>
+      {statusLabel && (
+        <span
+          className={cn('shrink-0 opacity-90', isWorking && CURSOR_PULSE)}
+          data-remote-cursor-status=""
+        >
+          · {statusLabel}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -360,7 +504,9 @@ function RemoteOnlinePill({
   if (!isAI) return null;
 
   const name = user?.name?.trim() || cursor.actor || peer;
-  const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor);
+  const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor, {
+    isAI: true,
+  });
   const isWorking = aiState === 'thinking' || aiState === 'reading';
 
   return (

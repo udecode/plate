@@ -12,7 +12,8 @@ import * as React from 'react';
 export type ArtifactStatusTone = 'danger' | 'neutral' | 'success' | 'warning';
 
 const statusPillTone: Record<ArtifactStatusTone, string> = {
-  danger: 'border-destructive/40 bg-destructive/10 text-destructive',
+  danger:
+    'border-destructive/40 bg-destructive/10 text-red-700 dark:text-red-300',
   neutral: 'border-border bg-background text-muted-foreground',
   success: 'border-border bg-background text-muted-foreground',
   warning:
@@ -20,7 +21,8 @@ const statusPillTone: Record<ArtifactStatusTone, string> = {
 };
 
 const statusPillToneDesktop: Record<ArtifactStatusTone, string> = {
-  danger: 'md:border-destructive/40 md:bg-destructive/10 text-destructive',
+  danger:
+    'md:border-destructive/40 md:bg-destructive/10 text-red-700 dark:text-red-300',
   neutral: 'md:border-border md:bg-background text-muted-foreground',
   success: 'md:border-border md:bg-background text-muted-foreground',
   warning:
@@ -35,7 +37,7 @@ const statusDotTone: Record<ArtifactStatusTone, string> = {
 };
 
 const statusGlyphTone: Record<ArtifactStatusTone, string> = {
-  danger: 'text-destructive',
+  danger: 'text-red-700 dark:text-red-400',
   neutral: 'animate-spin text-foreground/75 motion-reduce:animate-none',
   success: 'text-emerald-700 dark:text-emerald-400',
   warning: 'text-amber-700 dark:text-amber-400',

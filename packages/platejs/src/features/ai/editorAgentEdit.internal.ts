@@ -1382,17 +1382,54 @@ const applyPreparedEditItem = (
   if (minimal === null) {
     const anchor = tx.points.start(currentPath);
     const focus = tx.points.end(currentPath);
+    const sameInlineBlock =
+      fitted.length === 1 &&
+      fitted[0].type === currentNode.type &&
+      !editor.read.schema.isVoid(currentNode) &&
+      fitted[0].children.every(
+        (child) =>
+          !ElementApi.isElement(child) || editor.read.schema.isInline(child)
+      );
     if (anchor && focus && !editor.read.schema.isVoid(currentNode)) {
       tx.slice.replace(
         ContentSlice.fromJSON({
           content: cloneValue(fitted),
-          openEnd: 0,
-          openStart: 0,
+          openEnd: sameInlineBlock ? 1 : 0,
+          openStart: sameInlineBlock ? 1 : 0,
         }),
         { at: { anchor, focus } }
       );
+      if (sameInlineBlock) {
+        const nextProps = extractCopiedBlockProps(
+          fitted[0],
+          editor.read.schema
+        );
+        const propUpdates: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(nextProps)) {
+          if (
+            !sameValue((currentNode as Record<string, unknown>)[key], value)
+          ) {
+            propUpdates[key] = value;
+          }
+        }
+        if (Object.keys(propUpdates).length > 0) {
+          tx.nodes.set(propUpdates, { at: currentPath });
+        }
+      }
     } else {
       tx.nodes.replace(cloneValue(fitted), { at: currentPath });
+    }
+    const afterEntry = tx.nodes.get(currentPath);
+    if (
+      afterEntry &&
+      ElementApi.isElement(afterEntry[0]) &&
+      typeof (afterEntry[0] as Record<string, unknown>).id !== 'string' &&
+      typeof (currentNode as Record<string, unknown>).id === 'string'
+    ) {
+      tx.nodes.set(
+        { id: (currentNode as Record<string, unknown>).id },
+        { at: currentPath }
+      );
     }
     recordAffected(edit.blockId);
   } else if (minimal) {

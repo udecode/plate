@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import { Loader2Icon, RefreshCwIcon, UnplugIcon } from 'lucide-react';
 import { createSyncServerAgent } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -29,6 +30,9 @@ import { UserDirectoryProvider } from '@/registry/components/editor/user-directo
 const ROOM = 'collaboration-demo';
 const TITLE = 'Checkout v3 Launch Notes';
 const AI_ID = 'ai-coauthor';
+const AI_LEASE_ID = 'main-coauthor';
+const AI_DRAFT_DELAY_MS = 450;
+const AI_ATTRIBUTION_HOLD_MS = 2400;
 const SCHEMA = { id: ROOM, version: 2 } as const;
 const DOC = [
   `# ${TITLE}`,
@@ -64,12 +68,17 @@ const ROLLBACK = [
 const PLUGINS = [...BasicNodesKit, ...ListKit, MarkdownPlugin, AuthoredPlugin];
 const PEERS = [
   { caret: [1, 2, 13], id: 'ada', name: 'Ada', role: 'Product' },
-  { caret: [4, 1, 22], id: 'lin', name: 'Lin', role: 'Engineering' },
+  { caret: [5, 1, 51], id: 'lin', name: 'Lin', role: 'Engineering' },
 ].map((peer) => ({ ...peer, ...resolveRemoteCursorStyle(peer.id) }));
 const DEMO_USERS = {
   [AI_ID]: { id: AI_ID, name: 'AI Co-author' },
   ada: { id: 'ada', name: 'Ada' },
   lin: { id: 'lin', name: 'Lin' },
+};
+const AI_GRANT = {
+  access: 'edit' as const,
+  actor: AI_ID,
+  decide: false,
 };
 
 const createDemoRuntime = () => {
@@ -108,7 +117,7 @@ const createDemoRuntime = () => {
   const coauthor = createSyncServerAgent(server, {
     access: 'edit',
     authorId: AI_ID,
-    editorId: 'main-coauthor',
+    editorId: AI_LEASE_ID,
     lens: 'allow-all',
     room: ROOM,
   });
@@ -126,7 +135,7 @@ const createDemoRuntime = () => {
     coauthor.dispose();
     for (const editor of editors) editor.destroy();
   };
-  return { coauthor, destroy, editors };
+  return { coauthor, destroy, editors, server };
 };
 
 type DemoRuntime = ReturnType<typeof createDemoRuntime>;
@@ -137,8 +146,13 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
   const [runtime, setRuntime] = React.useState<DemoRuntime>();
   const [aiBusy, setAiBusy] = React.useState(false);
   const [aiError, setAiError] = React.useState<string | null>(null);
+  const clearPresenceTimerRef = React.useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  const mountedRef = React.useRef(true);
 
   React.useEffect(() => {
+    mountedRef.current = true;
     const next = createDemoRuntime();
     let active = true;
     queueMicrotask(() => {
@@ -146,89 +160,101 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
     });
     return () => {
       active = false;
+      mountedRef.current = false;
+      if (clearPresenceTimerRef.current) {
+        clearTimeout(clearPresenceTimerRef.current);
+        clearPresenceTimerRef.current = null;
+      }
       next.destroy();
     };
   }, []);
 
   const askCoauthor = async () => {
-    if (!runtime) return;
-    const { coauthor: ai } = runtime;
+    if (!runtime || aiBusy) return;
+    const { coauthor: ai, server } = runtime;
+    if (clearPresenceTimerRef.current) {
+      clearTimeout(clearPresenceTimerRef.current);
+      clearPresenceTimerRef.current = null;
+    }
     setAiBusy(true);
     setAiError(null);
     try {
-      ai.setPresence({ label: 'Drafting', selection: null, state: 'writing' });
       const read = await ai.execute('editor_read', {});
       const blocks = read.ok && read.kind === 'read' ? read.blocks : [];
       const target =
         blocks.find((b) => b.id === 'collab-rollback') ?? blocks.at(-1);
-      const edit = target
-        ? await ai.execute('editor_edit', {
-            blockId: target.id,
-            expectedRevision: target.revision,
-            markdown: ROLLBACK[target.markdown.includes('1%') ? 1 : 0],
-          })
-        : null;
-      if (!edit?.ok) setAiError(edit?.reason ?? 'Could not read the doc.');
+      if (!target) {
+        setAiError('Could not read the doc.');
+        return;
+      }
+
+      const nextMarkdown = ROLLBACK[target.markdown.includes('1%') ? 1 : 0];
+      const draftEndOffset = target.markdown.replaceAll('**', '').length;
+      await server.setPresence(
+        ROOM,
+        AI_GRANT,
+        {
+          meta: { ai: true, label: 'Drafting', state: 'writing' },
+          selection: {
+            anchor: { id: target.id, offset: draftEndOffset },
+            focus: { id: target.id, offset: draftEndOffset },
+          },
+        },
+        { leaseId: AI_LEASE_ID }
+      );
+      await new Promise((resolve) => {
+        setTimeout(resolve, AI_DRAFT_DELAY_MS);
+      });
+      if (!mountedRef.current) return;
+
+      const edit = await ai.execute('editor_edit', {
+        blockId: target.id,
+        expectedRevision: target.revision,
+        markdown: nextMarkdown,
+      });
+      if (!edit.ok) {
+        setAiError(edit.reason ?? 'Could not update the rollback plan.');
+        ai.setPresence(null);
+        return;
+      }
+
+      const writtenLength = nextMarkdown.replaceAll('**', '').length;
+      await server.setPresence(
+        ROOM,
+        AI_GRANT,
+        {
+          meta: { ai: true, label: 'Updated', state: 'idle' },
+          selection: {
+            anchor: { id: target.id, offset: 0 },
+            focus: { id: target.id, offset: writtenLength },
+          },
+        },
+        { leaseId: AI_LEASE_ID }
+      );
+      clearPresenceTimerRef.current = setTimeout(() => {
+        clearPresenceTimerRef.current = null;
+        ai.setPresence(null);
+      }, AI_ATTRIBUTION_HOLD_MS);
     } finally {
-      setAiBusy(false);
-      setTimeout(() => ai.setPresence(null), 1200);
+      if (mountedRef.current) setAiBusy(false);
     }
   };
 
   return (
     <UserDirectoryProvider initialUsers={DEMO_USERS}>
       <div
-        className="mx-auto w-full max-w-5xl p-4"
+        className="mx-auto flex w-full max-w-6xl flex-col p-4 lg:h-full"
         data-collaboration-demo="local-sync-room"
         data-editor-count="2"
       >
-        <div className="overflow-hidden rounded-xl border border-border bg-background">
-          <div className="flex h-11 items-center gap-2 border-b border-border px-3">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <div className="flex shrink-0 -space-x-1.5">
-                {PEERS.map(({ color, id, labelColor, name }) => (
-                  <span
-                    aria-hidden
-                    className="flex size-6 items-center justify-center rounded-full text-[11px] font-semibold ring-2 ring-background"
-                    key={id}
-                    style={{ backgroundColor: color, color: labelColor }}
-                  >
-                    {name[0]}
-                  </span>
-                ))}
-              </div>
-              <span className="truncate text-sm font-medium">{TITLE}</span>
-              <span className="hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground before:size-1.5 before:rounded-full before:bg-emerald-500 sm:inline-flex">
-                {PEERS.length} editing
-              </span>
-            </div>
-            {aiError && (
-              <span
-                className="text-xs text-destructive"
-                data-ai-collab-status=""
-                role="alert"
-              >
-                {aiError}
-              </span>
-            )}
-            <Button
-              data-ai-collab-action="edit"
-              disabled={aiBusy || !runtime}
-              onClick={() => void askCoauthor()}
-              size="sm"
-            >
-              {aiBusy ? (
-                <Loader2Icon
-                  className="animate-spin"
-                  data-icon="inline-start"
-                />
-              ) : (
-                <PlateAiIcon data-icon="inline-start" />
-              )}
-              Ask AI co-author
-            </Button>
-          </div>
-          <div className="grid min-h-[456px] min-w-0 grid-cols-1 divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-background lg:min-h-0 lg:flex-1">
+          <RoomHeader
+            aiBusy={aiBusy}
+            aiError={aiError}
+            editors={runtime?.editors}
+            onAskCoauthor={() => void askCoauthor()}
+          />
+          <div className="grid min-w-0 grid-cols-1 divide-y divide-border lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
             {runtime?.editors.map((editor, index) => (
               <EditorRoot editor={editor} key={PEERS[index].id}>
                 <PeerPane editor={editor} peer={PEERS[index]} />
@@ -241,16 +267,114 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
   );
 }
 
+function RoomHeader({
+  aiBusy,
+  aiError,
+  editors,
+  onAskCoauthor,
+}: {
+  aiBusy: boolean;
+  aiError: string | null;
+  editors?: readonly DemoEditor[];
+  onAskCoauthor: () => void;
+}) {
+  const adaStatus = useSyncStatus(editors?.[0] ?? null);
+  const linStatus = useSyncStatus(editors?.[1] ?? null);
+  const statuses = [adaStatus, linStatus];
+  const offlineFlags = editors
+    ? statuses.map((status) => status.connection === 'offline')
+    : PEERS.map(() => false);
+  const offlineCount = offlineFlags.filter(Boolean).length;
+  const onlineCount = PEERS.length - offlineCount;
+  const statusSummary =
+    offlineCount > 0
+      ? `${onlineCount} editing · ${offlineCount} offline`
+      : aiBusy
+        ? `${onlineCount} editing · AI drafting`
+        : `${onlineCount} editing`;
+  const dotClass =
+    offlineCount === PEERS.length
+      ? 'before:bg-destructive'
+      : offlineCount > 0
+        ? 'before:bg-amber-600 dark:before:bg-amber-400'
+        : 'before:bg-emerald-600 dark:before:bg-emerald-400';
+
+  return (
+    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-1">
+          {PEERS.map(({ color, id, labelColor, name }, index) => {
+            const isOffline = offlineFlags[index];
+
+            return (
+              <span
+                aria-hidden
+                className={cn(
+                  'flex size-6 items-center justify-center rounded-full text-[11px] font-semibold transition-colors',
+                  isOffline && 'bg-muted text-foreground/80 ring-1 ring-border'
+                )}
+                data-offline={isOffline ? '' : undefined}
+                data-peer-avatar={id}
+                key={id}
+                style={
+                  isOffline
+                    ? undefined
+                    : { backgroundColor: color, color: labelColor }
+                }
+                title={isOffline ? `${name} (Offline)` : name}
+              >
+                {name[0]}
+              </span>
+            );
+          })}
+        </div>
+        <span className="truncate text-sm font-medium">{TITLE}</span>
+        <span
+          className={cn(
+            'hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground before:size-1.5 before:rounded-full sm:inline-flex',
+            dotClass
+          )}
+          data-room-status=""
+        >
+          {statusSummary}
+        </span>
+      </div>
+      {aiError && (
+        <span
+          className="text-xs text-destructive"
+          data-ai-collab-status=""
+          role="alert"
+        >
+          {aiError}
+        </span>
+      )}
+      <Button
+        data-ai-collab-action="edit"
+        disabled={aiBusy || !editors}
+        onClick={onAskCoauthor}
+        size="sm"
+      >
+        {aiBusy ? (
+          <Loader2Icon className="animate-spin" data-icon="inline-start" />
+        ) : (
+          <PlateAiIcon data-icon="inline-start" />
+        )}
+        {aiBusy ? 'Drafting…' : 'Ask AI co-author'}
+      </Button>
+    </div>
+  );
+}
+
 function PeerPane({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
   const status = useSyncStatus(editor);
   const offline = status.connection === 'offline';
 
   return (
     <section
-      className="flex h-[492px] min-w-0 flex-col overflow-hidden lg:h-[456px]"
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden lg:h-full"
       data-peer={peer.id}
     >
-      <header className="flex h-9 items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
+      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <span
             aria-hidden
@@ -269,22 +393,30 @@ function PeerPane({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
           <SyncStatusIndicator editor={editor} />
           <Button
             aria-label={`${offline ? 'Reconnect' : 'Disconnect'} ${peer.name}`}
+            className="h-6 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground sm:px-2"
             data-connection-action={offline ? 'connect' : 'disconnect'}
             onClick={() => editor.api.sync.setOnline(offline)}
-            size="icon-xs"
-            title={offline ? 'Go online' : 'Go offline'}
+            size="xs"
+            title={offline ? 'Reconnect' : 'Go offline'}
             variant="ghost"
           >
-            {offline ? <RefreshCwIcon /> : <UnplugIcon />}
+            {offline ? (
+              <RefreshCwIcon className="size-3.5" />
+            ) : (
+              <UnplugIcon className="size-3.5" />
+            )}
+            <span className="hidden sm:inline">
+              {offline ? 'Reconnect' : 'Go offline'}
+            </span>
           </Button>
         </div>
       </header>
       <SyncReview className="px-3 pt-3 empty:hidden" editor={editor} />
-      <EditorContainer>
+      <EditorContainer className="h-auto lg:min-h-0 lg:flex-1">
         <Editor
           aria-busy={status.connection === 'opening'}
           aria-label={`${peer.name} collaborative editor`}
-          className="size-full px-5 pt-4 pb-8 text-sm leading-relaxed sm:px-6 [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-4 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight"
+          className="size-full px-5 pt-4 pb-6 text-sm leading-relaxed sm:px-6 lg:pb-8 [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-4 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight"
           variant="none"
         />
       </EditorContainer>

@@ -724,6 +724,29 @@ export function createSyncCapability(
         version: state.revision,
       });
 
+      let needsPresenceSync = false;
+
+      const publishCurrentPresence = () => {
+        if (destroyed || manualOffline || !options.transport?.sendPresence) {
+          return;
+        }
+        const sel = host.getSelection();
+        const range =
+          sel && sel.kind === 'text'
+            ? {
+                anchor: sel.anchor,
+                focus: sel.focus,
+                ...(sel.root && sel.root !== 'main' ? { root: sel.root } : {}),
+              }
+            : null;
+        if (!range && !localPresenceMeta) return;
+        options.transport.sendPresence({
+          actor: state.actorId,
+          ...(localPresenceMeta ? { meta: localPresenceMeta } : {}),
+          selection: range,
+        });
+      };
+
       const flushSyncedWaiters = () => {
         if (destroyed) {
           const waiters = syncedWaiters.splice(0);
@@ -751,6 +774,10 @@ export function createSyncCapability(
           outboundIdle &&
           syncStatus.connection === 'connected'
         ) {
+          if (needsPresenceSync) {
+            needsPresenceSync = false;
+            publishCurrentPresence();
+          }
           const waiters = syncedWaiters.splice(0);
           for (const w of waiters) w.resolve();
         }
@@ -1767,6 +1794,7 @@ export function createSyncCapability(
         setOnline: (online: boolean) => {
           manualOffline = !online;
           if (!online) {
+            needsPresenceSync = true;
             clearRemoteCursors();
             options.transport?.disconnect?.();
             if (storageReady) {
@@ -2392,7 +2420,10 @@ export function createSyncCapability(
                 tStatus.connection === 'offline' ||
                 tStatus.connection === 'stopped'
               ) {
+                needsPresenceSync = true;
                 clearRemoteCursors();
+              } else if (tStatus.connection === 'connecting') {
+                needsPresenceSync = true;
               }
               if (
                 transport.getInitialSnapshot &&

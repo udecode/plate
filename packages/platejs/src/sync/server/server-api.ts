@@ -1583,6 +1583,7 @@ export function createSyncServer<TEditor = unknown>(
         readonly actor: string;
         readonly leaseId: string;
         readonly payload: PresencePayload;
+        readonly sender?: { lens: EditorLensPort | null };
       }>
     >
   >();
@@ -2181,6 +2182,11 @@ export function createSyncServer<TEditor = unknown>(
     const roomPeers = connections.get(roomName);
     if (roomPeers && roomPeers.get(peer.conn.id) === peer) {
       roomPeers.delete(peer.conn.id);
+      const activePresence = roomPresence.get(roomName);
+      if (activePresence) {
+        activePresence.delete(peer.conn.id);
+        if (activePresence.size === 0) roomPresence.delete(roomName);
+      }
       if (roomPeers.size === 0) {
         connections.delete(roomName);
         roomPresence.delete(roomName);
@@ -3241,6 +3247,22 @@ export function createSyncServer<TEditor = unknown>(
                 leaseId: peerId,
                 payload,
               };
+              const isLeave =
+                (payload as Record<string, unknown>).removed === true ||
+                (payload as Record<string, unknown>).kind === 'peer:leave';
+              let activePresence = roomPresence.get(roomName);
+              if (isLeave) {
+                if (activePresence) {
+                  activePresence.delete(peerId);
+                  if (activePresence.size === 0) roomPresence.delete(roomName);
+                }
+              } else {
+                if (!activePresence) {
+                  activePresence = new Map();
+                  roomPresence.set(roomName, activePresence);
+                }
+                activePresence.set(peerId, { ...presence, sender });
+              }
               let snapshot:
                 | ReturnType<SyncServerRoom['getRawSnapshot']>
                 | undefined;
@@ -3450,11 +3472,13 @@ export function createSyncServer<TEditor = unknown>(
               const activePresence = roomPresence.get(roomName);
               if (activePresence && activePresence.size > 0) {
                 for (const presenceEntry of activePresence.values()) {
+                  if (presenceEntry.leaseId === peerId) continue;
                   deliverPresenceToPeer(
                     roomName,
                     entry,
                     presenceEntry,
-                    () => persisted
+                    () => persisted,
+                    presenceEntry.sender
                   );
                 }
               }

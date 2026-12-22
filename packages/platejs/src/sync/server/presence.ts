@@ -122,6 +122,37 @@ export function parsePresence(json: string): PresencePayload | null {
   }
 }
 
+function resolveBlockStreamPoint(
+  block: { children?: readonly unknown[] } | undefined,
+  blockIndex: number,
+  streamOffset: number
+): { offset: number; path: Path } | null {
+  if (!block || !Array.isArray(block.children)) return null;
+  let remaining = streamOffset;
+  let lastText: { index: number; len: number } | null = null;
+  for (let i = 0; i < block.children.length; i += 1) {
+    const child = block.children[i];
+    if (isTextNode(child)) {
+      const len = child.text.length;
+      lastText = { index: i, len };
+      if (remaining <= len) {
+        return { offset: remaining, path: [blockIndex, i] };
+      }
+      remaining -= len;
+    } else {
+      if (remaining <= 1) {
+        return lastText
+          ? { offset: lastText.len, path: [blockIndex, lastText.index] }
+          : null;
+      }
+      remaining -= 1;
+    }
+  }
+  return lastText && remaining === 0
+    ? { offset: lastText.len, path: [blockIndex, lastText.index] }
+    : null;
+}
+
 export function projectPresenceSelection(
   selection: NonNullable<PresencePayload['selection']>,
   source: DocumentValue,
@@ -142,7 +173,20 @@ export function projectPresenceSelection(
         ? sourceIndex
         : targetBlocks.findIndex((node) => node.id === blockId);
     if (targetIndex === -1) return null;
-    const sourcePath = path ?? [sourceIndex, 0];
+    let sourcePath: Path;
+    let leafOffset = offset;
+    if (path) {
+      sourcePath = path;
+    } else {
+      const resolved = resolveBlockStreamPoint(
+        sourceBlocks[sourceIndex] as { children?: readonly unknown[] },
+        sourceIndex,
+        offset
+      );
+      if (!resolved) return null;
+      sourcePath = resolved.path;
+      leafOffset = resolved.offset;
+    }
     const targetPath = [targetIndex, ...sourcePath.slice(1)];
     const from = getNodeAtDoc(source, sourcePath, root);
     const to = getNodeAtDoc(target, targetPath, root);
@@ -152,11 +196,11 @@ export function projectPresenceSelection(
       !isTextNode(from) ||
       !isTextNode(to) ||
       from.text !== to.text ||
-      offset > to.text.length
+      leafOffset > to.text.length
     ) {
       return null;
     }
-    return { offset, path: targetPath, ...(root ? { root } : {}) };
+    return { offset: leafOffset, path: targetPath, ...(root ? { root } : {}) };
   }
   const anchor = projectPoint(selection.anchor);
   const focus = projectPoint(selection.focus);
