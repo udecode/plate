@@ -492,27 +492,15 @@ function isWordBoundary(text: string, start: number, end: number): boolean {
   );
 }
 
-// Maps case-folded character indices back to original UTF-16 code unit indices
-// so characters whose toLowerCase() expands length (e.g. U+0130 'İ' -> 'i\u0307') never skew offsets.
-function buildCaseFoldedWithMap(raw: string): {
-  readonly folded: string;
-  readonly origEnd: number[];
-  readonly origStart: number[];
-} {
-  let folded = '';
-  const origStart: number[] = [];
-  const origEnd: number[] = [];
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-    const lower = ch.toLowerCase();
-    for (const _ of lower) {
-      origStart.push(i);
-      origEnd.push(i + 1);
-    }
-    folded += lower;
-  }
-  return { folded, origEnd, origStart };
-}
+const toSearchLower = (text: string): string => {
+  const normalized = text.replaceAll('\u0130', 'i');
+  const lower = normalized.toLowerCase();
+  if (lower.length === text.length) return lower;
+  return Array.from(normalized, (char) => {
+    const lowerChar = char.toLowerCase();
+    return lowerChar.length === char.length ? lowerChar : char;
+  }).join('');
+};
 
 /** Finds all text matches for a query across a document node tree. */
 export function findTextMatches(
@@ -528,7 +516,7 @@ export function findTextMatches(
     assertSafeSearchRegex(query);
     compiledRegex = new RegExp(query, options.caseSensitive ? 'gu' : 'giu');
   }
-  const needle = options.caseSensitive ? query : query.toLowerCase();
+  const needle = options.caseSensitive ? query : toSearchLower(query);
   const matches: SearchMatch[] = [];
 
   const walk = (list: readonly Descendant[], prefix: Path) => {
@@ -561,10 +549,13 @@ export function findTextMatches(
               if (compiledRegex.lastIndex > node.text.length) break;
             }
           }
-        } else if (options.caseSensitive) {
+        } else {
+          const haystack = options.caseSensitive
+            ? node.text
+            : toSearchLower(node.text);
           let from = 0;
           while (matches.length < maxMatches) {
-            const idx = node.text.indexOf(needle, from);
+            const idx = haystack.indexOf(needle, from);
             if (idx === -1) break;
             const endOff = idx + needle.length;
             if (!wholeWord || isWordBoundary(node.text, idx, endOff)) {
@@ -572,26 +563,6 @@ export function findTextMatches(
                 anchor: { offset: idx, path },
                 focus: { offset: endOff, path },
                 text: node.text.slice(idx, endOff),
-              });
-            }
-            from = idx + Math.max(1, needle.length);
-          }
-        } else {
-          const { folded, origEnd, origStart } = buildCaseFoldedWithMap(
-            node.text
-          );
-          let from = 0;
-          while (matches.length < maxMatches) {
-            const idx = folded.indexOf(needle, from);
-            if (idx === -1) break;
-            const startOff = origStart[idx] ?? idx;
-            const endOff =
-              origEnd[idx + needle.length - 1] ?? startOff + query.length;
-            if (!wholeWord || isWordBoundary(node.text, startOff, endOff)) {
-              matches.push({
-                anchor: { offset: startOff, path },
-                focus: { offset: endOff, path },
-                text: node.text.slice(startOff, endOff),
               });
             }
             from = idx + Math.max(1, needle.length);

@@ -9,6 +9,16 @@ const LITERAL_PUNCTUATION = /[^\p{L}\p{M}\p{N}\s]/u;
 const HIGHLIGHT_TOKEN_RE = /[\p{L}\p{M}\p{N}]+/gu;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+const toSearchLower = (text: string): string => {
+  const normalized = text.replaceAll('\u0130', 'i');
+  const lower = normalized.toLowerCase();
+  if (lower.length === text.length) return lower;
+  return Array.from(normalized, (char) => {
+    const lowerChar = char.toLowerCase();
+    return lowerChar.length === char.length ? lowerChar : char;
+  }).join('');
+};
+
 /** Relative date range filter for workspace document search. */
 export type SearchDateRange = 'any' | 'month' | 'today' | 'week';
 
@@ -77,8 +87,8 @@ export const splitSearchHighlights = (
   if (!text) return [];
   const needle = query.trim();
   if (!needle) return [{ matched: false, text }];
-  const lowerText = text.toLowerCase();
-  const lowerNeedle = needle.toLowerCase();
+  const lowerText = toSearchLower(text);
+  const lowerNeedle = toSearchLower(needle);
   const terms =
     lowerText.includes(lowerNeedle) || LITERAL_PUNCTUATION.test(needle)
       ? [lowerNeedle]
@@ -131,7 +141,7 @@ export const buildSearchSnippet = (
   if (!content || !needle) return null;
   const normalized = content.replace(WHITESPACE_RUN, ' ').trim();
   if (!normalized) return null;
-  const index = normalized.toLowerCase().indexOf(needle.toLowerCase());
+  const index = toSearchLower(normalized).indexOf(toSearchLower(needle));
   if (index === -1) return null;
   if (normalized.length <= maxLength) return normalized;
   const half = Math.max(0, Math.floor((maxLength - needle.length) / 2));
