@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.130
+
+### Patch Changes
+
+- [`9ca43f6`](https://github.com/udecode/plate/commit/9ca43f63f5aafc65a1361fb5b9b171dbc0437c5b) by [@zbeyens](https://github.com/zbeyens) – Diff decimal percentages and currency amounts as whole numeric tokens in document comparisons.
+
 ## 54.0.0-beta.129
 
 ### Patch Changes

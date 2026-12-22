@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.130
+
+### Patch Changes
+
+- [`6bf06fd`](https://github.com/udecode/plate/commit/6bf06fd0a8a43493a94604582f39503c037b1944) by [@zbeyens](https://github.com/zbeyens) – Reuse warm Playwright pages across same-route navigations when the page exposes a reset controller.
+
 ## 54.0.0-beta.129
 
 ### Patch Changes
