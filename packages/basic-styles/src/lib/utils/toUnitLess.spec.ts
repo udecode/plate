@@ -14,4 +14,10 @@ describe('toUnitLess', () => {
   it('converts rem values using a 16px base', () => {
     expect(toUnitLess('2rem')).toBe('32');
   });
+
+  it('keeps the fractional part of decimal values', () => {
+    expect(toUnitLess('10.5px')).toBe('10.5');
+    expect(toUnitLess('1.5rem')).toBe('24');
+    expect(toUnitLess('.875rem')).toBe('14');
+  });
 });

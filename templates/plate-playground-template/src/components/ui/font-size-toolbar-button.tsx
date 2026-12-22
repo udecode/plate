@@ -65,11 +65,9 @@ export function FontSizeToolbarButton() {
 
   const handleInputChange = () => {
     const newSize = toUnitLess(inputValue);
+    const parsedSize = Number(newSize);
 
-    if (
-      Number.parseInt(newSize, 10) < 1 ||
-      Number.parseInt(newSize, 10) > 100
-    ) {
+    if (!Number.isFinite(parsedSize) || parsedSize < 1 || parsedSize > 100) {
       editor.tf.focus();
 
       return;
@@ -82,7 +80,8 @@ export function FontSizeToolbarButton() {
   };
 
   const handleFontSizeChange = (delta: number) => {
-    const newSize = Number(displayValue) + delta;
+    const newSize =
+      Math.round((Number(displayValue) + delta) * 10_000) / 10_000;
     tf.fontSize.addMark(`${newSize}px`);
     editor.tf.focus();
   };
