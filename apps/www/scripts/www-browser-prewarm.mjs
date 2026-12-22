@@ -1279,15 +1279,19 @@ export const buildSharedBrowserPrewarmSpecs = (
 
   if (projects.includes('chromium') && !tourLiveDisabled) {
     const chromiumExecutablePath = env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-    const chromiumArgs =
-      platform === 'darwin' ? ['--disable-best-effort-tasks'] : [];
+    const chromiumArgs = [
+      '--disable-background-timer-throttling',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+      ...(platform === 'darwin' ? ['--disable-best-effort-tasks'] : []),
+    ];
     specs.push({
       browserName: 'chromium',
       launchOptions: {
         ...(chromiumExecutablePath
           ? { executablePath: chromiumExecutablePath }
           : {}),
-        ...(chromiumArgs.length > 0 ? { args: chromiumArgs } : {}),
+        args: chromiumArgs,
         ignoreDefaultArgs: ['--hide-scrollbars'],
       },
       options: { scope: 'www' },

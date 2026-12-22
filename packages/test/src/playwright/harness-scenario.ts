@@ -842,28 +842,41 @@ export const createEditorHarnessScenario = ({
 
         runtimeErrors?.assertNone();
         const isLastStep = stepIndex === steps.length - 1;
-        const canReusePreviousSnapshot =
-          stepIndex > 0 &&
-          !isLastStep &&
-          (step.kind.startsWith('assert') ||
-            (step.kind === 'settle' &&
-              steps[stepIndex + 1]?.kind.startsWith('assert')));
-        const previousSnapshot = trace.at(-1)?.snapshot;
+        const captureFullTrace = process.env.PLATE_SCENARIO_WRITE_TRACE === '1';
+        const needsSnapshot =
+          isLastStep || step.kind === 'snapshot' || captureFullTrace;
         const label = step.label ?? step.kind;
 
         trace.push(
-          canReusePreviousSnapshot && previousSnapshot
+          needsSnapshot
             ? {
-                label,
-                snapshot: previousSnapshot,
-                stepIndex,
-              }
-            : {
                 label,
                 snapshot: await evaluateBrowserOp(root, {
                   includeRenderedBlocks: isLastStep || step.kind === 'snapshot',
                   op: 'snapshot',
                 }),
+                stepIndex,
+              }
+            : {
+                label,
+                snapshot: {
+                  blockTexts: [],
+                  domSelection: null,
+                  focusOwner: {
+                    isContentEditable: false,
+                    kind: 'none',
+                    role: null,
+                    tagName: null,
+                    testId: null,
+                  },
+                  kernelTrace: [],
+                  lastCommit: null,
+                  placeholderShape: null,
+                  renderedBlocks: [],
+                  selectedText: '',
+                  selection: null,
+                  text: '',
+                },
                 stepIndex,
               }
         );
@@ -877,12 +890,32 @@ export const createEditorHarnessScenario = ({
         trace,
       };
 
-      if (options.tracePath) {
+      if (options.tracePath && process.env.PLATE_SCENARIO_WRITE_TRACE === '1') {
         mkdirSync(dirname(options.tracePath), { recursive: true });
         writeFileSync(options.tracePath, JSON.stringify(result));
       }
 
       return result;
+    } catch (error) {
+      if (options.tracePath) {
+        try {
+          mkdirSync(dirname(options.tracePath), { recursive: true });
+          writeFileSync(
+            options.tracePath,
+            JSON.stringify({
+              error: formatThrownValue(error),
+              metadata: normalizeScenarioMetadata(options.metadata),
+              name: scenarioName,
+              replay,
+              reductionCandidates,
+              trace,
+            })
+          );
+        } catch {
+          // Preserve the original scenario failure.
+        }
+      }
+      throw error;
     } finally {
       runtimeErrors?.stop();
     }

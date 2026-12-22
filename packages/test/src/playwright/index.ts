@@ -237,12 +237,21 @@ export const openExample = async (
     : '[role="textbox"][data-editor="true"]';
   const readyText =
     typeof normalizedReady.text === 'string' ? normalizedReady.text : null;
+  const readyTextPattern =
+    normalizedReady.text instanceof RegExp
+      ? {
+          flags: normalizedReady.text.flags,
+          source: normalizedReady.text.source,
+        }
+      : null;
+  const readySelector = normalizedReady.selector ?? null;
   const canVerifyReadyInline =
     !surface?.frame &&
     normalizedReady.editor === 'visible' &&
     !normalizedReady.placeholder &&
-    !normalizedReady.selector &&
-    (normalizedReady.text === undefined || readyText !== null) &&
+    (normalizedReady.text === undefined ||
+      readyText !== null ||
+      readyTextPattern !== null) &&
     !normalizedReady.selection;
 
   let remountedInPage = false;
@@ -260,7 +269,9 @@ export const openExample = async (
       .evaluate(
         async ({
           checkReady,
+          expectedSelector,
           expectedText,
+          expectedTextPattern,
           handleKey,
           hasQuery,
           selector,
@@ -268,7 +279,9 @@ export const openExample = async (
           url,
         }: {
           checkReady: boolean;
+          expectedSelector: string | null;
           expectedText: string | null;
+          expectedTextPattern: { flags: string; source: string } | null;
           handleKey: string;
           hasQuery: boolean;
           selector: string;
@@ -302,6 +315,9 @@ export const openExample = async (
           if (!checkReady) {
             return { ready: false, remounted: true };
           }
+          const textRegex = expectedTextPattern
+            ? new RegExp(expectedTextPattern.source, expectedTextPattern.flags)
+            : null;
           const isReady = () => {
             const element = document.querySelector<HTMLElement>(selector);
             if (!element) return false;
@@ -318,9 +334,16 @@ export const openExample = async (
             if (!(element as Record<string, any>)[handleKey]?.selectRange) {
               return false;
             }
+            const textContent = element.textContent ?? '';
+            if (expectedText !== null && !textContent.includes(expectedText)) {
+              return false;
+            }
+            if (textRegex !== null && !textRegex.test(textContent)) {
+              return false;
+            }
             if (
-              expectedText !== null &&
-              !(element.textContent ?? '').includes(expectedText)
+              expectedSelector !== null &&
+              !document.querySelector(expectedSelector)
             ) {
               return false;
             }
@@ -364,7 +387,9 @@ export const openExample = async (
         },
         {
           checkReady: canVerifyReadyInline,
+          expectedSelector: readySelector,
           expectedText: readyText,
+          expectedTextPattern: readyTextPattern,
           handleKey: BROWSER_HANDLE_KEY,
           hasQuery: Boolean(query),
           selector: rootSelector,

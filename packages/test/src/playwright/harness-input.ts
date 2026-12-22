@@ -60,7 +60,7 @@ export const readProjectClipboardTransport = ():
 };
 
 const PASTE_TRACKER_KEY = '__editorHarnessPasteTracker';
-const PASTE_LOCK_POLL_INTERVALS = [2, 5, 10, 20, 40];
+const getPasteLockPollIntervals = () => [2, 5, 10, 20, 40];
 
 const preparePasteTracking = async (
   root: Locator,
@@ -201,20 +201,13 @@ const readPasteStatus = async (
       const after = handle?.getLastPasteVersion?.();
       const applied = typeof after === 'number' && after !== beforeVersion;
       const reached = !checkRoot || store[trackerKey]?.reached === true;
-      let cleaned = false;
 
-      if (checkRoot && reached && store[trackerKey]) {
-        const state = store[trackerKey] as { onPaste?: EventListener };
-        if (state.onPaste) {
-          element.removeEventListener('paste', state.onPaste, {
-            capture: true,
-          });
-        }
-        delete store[trackerKey];
-        cleaned = true;
-      }
-
-      return { applied, cleaned, reached };
+      return {
+        after,
+        applied,
+        hasTracker: Boolean(store[trackerKey]),
+        reached,
+      };
     },
     {
       beforeVersion: before,
@@ -278,26 +271,36 @@ const pasteThroughTransport = async ({
   const onPageError = (error: Error) => pageErrors.push(error);
 
   page.on('pageerror', onPageError);
-  let trackerCleaned = !checkReached;
+  let listenerFired = !checkReached;
 
   try {
     let appliedInLock = false;
+    let lastStatus: Awaited<ReturnType<typeof readPasteStatus>> | null = null;
 
-    const waitForApplied = () =>
-      expect
-        .poll(
-          async () => {
-            const status = await readPasteStatus(root, before, checkReached);
-            if (status.cleaned) trackerCleaned = true;
-            return status.applied && status.reached;
-          },
-          {
-            intervals: getFastPollIntervals(),
-            message: `The ${transport} paste did not apply`,
-            timeout: timeoutMs,
-          }
-        )
-        .toBe(true);
+    const waitForApplied = async () => {
+      try {
+        await expect
+          .poll(
+            async () => {
+              const status = await readPasteStatus(root, before, checkReached);
+              lastStatus = status;
+              if (status.reached) listenerFired = true;
+              return status.applied && status.reached;
+            },
+            {
+              intervals: getFastPollIntervals(),
+              message: `The ${transport} paste did not apply`,
+              timeout: timeoutMs,
+            }
+          )
+          .toBe(true);
+      } catch (error) {
+        if (error instanceof Error && lastStatus) {
+          error.message = `${error.message} (before=${String(before)}, after=${String(lastStatus.after)}, applied=${String(lastStatus.applied)}, reached=${String(lastStatus.reached)}, hasTracker=${String(lastStatus.hasTracker)})`;
+        }
+        throw error;
+      }
+    };
 
     if (transport === 'handle') {
       await insertDataThroughHandle(root, payload);
@@ -317,7 +320,7 @@ const pasteThroughTransport = async ({
           .poll(
             async () => {
               const status = await readPasteStatus(root, before, true);
-              if (status.cleaned) trackerCleaned = true;
+              if (status.reached) listenerFired = true;
               if (status.applied && status.reached) {
                 appliedInLock = true;
                 return true;
@@ -325,7 +328,7 @@ const pasteThroughTransport = async ({
               return status.reached || status.applied;
             },
             {
-              intervals: PASTE_LOCK_POLL_INTERVALS,
+              intervals: getPasteLockPollIntervals(),
               timeout: Math.min(timeoutMs, 150),
             }
           )
@@ -338,7 +341,9 @@ const pasteThroughTransport = async ({
     }
   } finally {
     page.off('pageerror', onPageError);
-    if (!trackerCleaned) {
+    // The capture paste listener uses { once: true }, so once it fires it is
+    // already detached; only remove it explicitly on unreached/failed pastes.
+    if (!listenerFired) {
       await cleanupPasteTracking(root);
     }
   }

@@ -366,6 +366,7 @@ try {
       ...process.env,
       ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
       PLATE_WWW_PREWARMED: '1',
+      PLATE_WWW_SERVER_VERIFIED: '1',
       PLAYWRIGHT_BASE_URL: managedServer.baseURL,
     });
 

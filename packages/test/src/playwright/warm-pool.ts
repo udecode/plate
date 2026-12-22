@@ -302,6 +302,74 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
 
   const origNewCdpSession = entry.context.newCDPSession.bind(entry.context);
   entry.context.newCDPSession = async (target) => {
+    if (target === entry.page && entry.cdpSession) {
+      const base = entry.cdpSession;
+      const addedListeners: Array<{
+        event: string | symbol;
+        listener: (...args: any[]) => void;
+      }> = [];
+      let detached = false;
+      const cleanupListeners = () => {
+        if (detached) return;
+        detached = true;
+        entry.openedCdpSessions.delete(proxy);
+        if (typeof (base as { off?: unknown }).off === 'function') {
+          for (const { event, listener } of addedListeners.splice(0)) {
+            (base as unknown as EmitterLike).off(
+              event,
+              listener as ListenerCallback
+            );
+          }
+        } else {
+          addedListeners.length = 0;
+        }
+      };
+      const proxy = new Proxy(base, {
+        get(targetSession, prop, receiver) {
+          if (prop === 'send') {
+            return (...args: Parameters<CDPSession['send']>) => {
+              if (
+                typeof args[0] === 'string' &&
+                !args[0].startsWith('Input.')
+              ) {
+                entry.tainted = true;
+              }
+              return Reflect.apply(targetSession.send, targetSession, args);
+            };
+          }
+          if (prop === 'detach') {
+            return async () => {
+              cleanupListeners();
+            };
+          }
+          if (
+            prop === 'on' ||
+            prop === 'addListener' ||
+            prop === 'once' ||
+            prop === 'prependListener'
+          ) {
+            return (
+              event: string | symbol,
+              listener: (...args: any[]) => void
+            ) => {
+              addedListeners.push({ event, listener });
+              const fn = Reflect.get(targetSession, prop, receiver) as (
+                ev: string | symbol,
+                cb: (...args: any[]) => void
+              ) => unknown;
+              return fn.call(targetSession, event, listener);
+            };
+          }
+          const value = Reflect.get(targetSession, prop, receiver);
+          return typeof value === 'function'
+            ? value.bind(targetSession)
+            : value;
+        },
+      });
+      entry.openedCdpSessions.add(proxy);
+      return proxy;
+    }
+
     const session = await origNewCdpSession(target);
     entry.openedCdpSessions.add(session);
     const origSend = session.send;

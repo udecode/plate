@@ -14,7 +14,7 @@ const ShadowDOM = () => {
       (container.current ?? failInvariant('Expected value to be defined'))
         .shadowRoot
     ) {
-      return;
+      return undefined;
     }
 
     // Create a shadow DOM
@@ -34,7 +34,11 @@ const ShadowDOM = () => {
     // Render the editor within the nested shadow DOM
     const root = createRoot(reactRoot);
     root.render(<ShadowEditor />);
-  });
+
+    return () => {
+      queueMicrotask(() => root.unmount());
+    };
+  }, []);
 
   return <div data-cy="outer-shadow-root" ref={container} />;
 };

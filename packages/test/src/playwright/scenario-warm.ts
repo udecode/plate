@@ -15,7 +15,7 @@ const requirePositiveIterationCount = (value: number) => {
 const createWarmTimingWaitStep = (label: string): BrowserScenarioStep => ({
   kind: 'settle',
   label,
-  timeoutMs: 25,
+  timeoutMs: 0,
 });
 
 const createToolbarMarkClickStep = (

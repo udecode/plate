@@ -386,7 +386,7 @@ export const steps = [
     reads: ['packages/platejs/dist'],
     holds: ['packages/test/dist', 'apps/plite/.next', 'apps/plite/out'],
     private: true,
-    run: `pnpm --filter plite test:plite-browser:shard ${shard.name}`,
+    run: `node apps/plite/scripts/run-plite-browser.mjs shard ${shard.name}`,
     optIn: '--browser',
     affected: shardAffected(shard),
     key: [],
@@ -395,7 +395,7 @@ export const steps = [
     {
       name: 'www-tokens-browser',
       cores: 8,
-      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
+      run: 'node apps/www/scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
       files: [
         'apps/www/src/app/globals.css',
         'apps/www/src/registry/registry-styles.ts',
