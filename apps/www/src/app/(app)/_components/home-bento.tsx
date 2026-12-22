@@ -3,6 +3,7 @@
 /* oxlint-disable react-doctor/no-tiny-text -- The glimpse tiles are aria-hidden miniatures of the full editors. Each opens the readable, full-size view. */
 
 import {
+  ArrowLeftRightIcon,
   ArrowUpIcon,
   ArrowUpRightIcon,
   BoldIcon,
@@ -10,11 +11,13 @@ import {
   GlobeIcon,
   ItalicIcon,
   LinkIcon,
+  ListChecksIcon,
   ListIcon,
   MonitorIcon,
   PaperclipIcon,
   QuoteIcon,
   Redo2Icon,
+  RocketIcon,
   SmartphoneIcon,
   UnderlineIcon,
   Undo2Icon,
@@ -24,6 +27,7 @@ import * as React from 'react';
 
 import type { TemplateAppId } from '@/lib/template-demos';
 import { cn } from '@/lib/utils';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   HOME_BENTO_HEIGHT,
@@ -31,6 +35,7 @@ import {
   HOME_STAGE_BODY_HEIGHT,
   HOME_STARTERS,
   type HomeApp,
+  HomeAppIcon,
   type HomeAppId,
   HomeAppMark,
   HomeDocsPresenceStack,
@@ -44,7 +49,6 @@ import {
   HOME_PROMPT,
   type HomeReaction,
 } from './home-content';
-import { TemplateScreenshot } from './template-screenshot';
 
 const LEGAL_SERIF =
   'font-[Iowan_Old_Style,Palatino_Linotype,Palatino,Georgia,serif]';
@@ -158,7 +162,10 @@ function GlimpseTile({
       data-tile={app.id}
     >
       <TileHeader app={app} locale={locale} />
-      <div aria-hidden className="relative min-h-0 flex-1 overflow-hidden">
+      <div
+        aria-hidden
+        className="relative min-h-0 flex-1 overflow-hidden lg:[container-type:size]"
+      >
         {children}
       </div>
       <button
@@ -404,8 +411,8 @@ function CommentGlimpse() {
   const [, first, second] = HOME_COMMENT_THREAD;
 
   return (
-    <div className="flex h-full flex-col gap-1.5 bg-muted/40 p-2.5 lg:[container-type:size] dark:bg-muted/15">
-      <div className="flex items-start gap-2 rounded-lg border bg-background p-2">
+    <div className="flex h-full flex-col gap-1.5 bg-muted/40 p-2.5 dark:bg-muted/15 lg:[@container(max-height:128px)]:gap-1 lg:[@container(max-height:128px)]:p-2">
+      <div className="flex items-start gap-2 rounded-lg border bg-background p-2 lg:[@container(max-height:128px)]:flex-1 lg:[@container(max-height:128px)]:py-1.5">
         <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-violet-600 text-[9px] font-semibold text-white">
           {first.initials}
         </span>
@@ -420,17 +427,17 @@ function CommentGlimpse() {
             </span>
           </p>
           <p className="truncate">
-            <span className="rounded-sm bg-sky-500/15 px-0.5 font-medium text-sky-700 dark:text-sky-300">
+            <span className="rounded-sm bg-sky-500/15 px-0.5 font-medium text-sky-700 lg:max-xl:hidden dark:text-sky-300">
               @Devon
             </span>{' '}
-            the 2x super-cap needs CFO sign-off.
+            2x cap needs CFO.
           </p>
-          <span className="mt-1 flex">
+          <span className="mt-1 flex lg:[@container(max-height:128px)]:hidden">
             <GlimpseReactions reactions={first.reactions} />
           </span>
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 items-start gap-2 overflow-hidden rounded-lg border bg-background p-2 lg:[@container(max-height:112px)]:hidden">
+      <div className="flex min-h-0 flex-1 items-start gap-2 overflow-hidden rounded-lg border bg-background p-2 lg:[@container(max-height:128px)]:py-1.5">
         <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-sky-600 text-[9px] font-semibold text-white">
           {second.initials}
         </span>
@@ -444,7 +451,9 @@ function CommentGlimpse() {
               · {second.timestamp}
             </span>
           </p>
-          <p className="truncate">{second.text}</p>
+          <p className="truncate">
+            <span className="lg:max-xl:hidden">Model attached, </span>1.4x max.
+          </p>
         </div>
       </div>
     </div>
@@ -524,36 +533,192 @@ function BasicGlimpse() {
   );
 }
 
-/**
- * Anchors every Pro preview cleanly from the document top with uniform zoom so
- * titles stay readable and never start mid-element on mobile or desktop.
- */
-const PRO_CROP: Record<
-  TemplateAppId,
-  { translateX: number; translateY: number; widthPct: number }
-> = {
-  agent: { translateX: -37.6, translateY: -6.8, widthPct: 160 },
-  paper: { translateX: -25.5, translateY: -22, widthPct: 139 },
-  space: { translateX: -20.4, translateY: 0, widthPct: 126 },
-};
+const SPACE_PAGES = [
+  { Icon: RocketIcon, label: 'Q4 Launch' },
+  { Icon: FileTextIcon, label: 'Specs' },
+  { Icon: ListChecksIcon, label: 'Tasks' },
+] as const;
 
-function ProShot({ id }: { id: TemplateAppId }) {
-  const crop = PRO_CROP[id];
+const SPACE_TASKS = [
+  { done: true, label: 'DPA signed' },
+  { done: false, label: 'Pen test' },
+] as const;
 
+function SpaceGlimpse() {
   return (
-    <div className="relative size-full overflow-hidden [mask-image:linear-gradient(to_bottom,black_68%,transparent_98%)]">
-      <TemplateScreenshot
-        app={id}
-        className="absolute top-0 left-0 max-w-none"
-        sizes="(min-width: 1024px) 640px, 100vw"
-        style={{
-          transform: `translate(${crop.translateX}%, ${crop.translateY}%)`,
-          width: `${crop.widthPct}%`,
-        }}
-      />
+    <div className="grid h-full grid-cols-[5.5rem_minmax(0,1fr)]">
+      <div className="flex flex-col gap-0.5 border-r bg-muted/40 px-1 py-1.5 text-[10.5px] leading-none whitespace-nowrap text-muted-foreground dark:bg-muted/15">
+        <span className="flex h-5 items-center gap-1 px-1 font-semibold text-foreground">
+          <span className="flex size-3 shrink-0 items-center justify-center rounded-[3px] bg-foreground text-[8px] text-background">
+            H
+          </span>
+          Halcyon
+        </span>
+        {SPACE_PAGES.map(({ Icon, label }, index) => (
+          <span
+            key={label}
+            className={cn(
+              'flex h-5 items-center gap-1 rounded-[5px] px-1',
+              index === 0 &&
+                'bg-background font-medium text-foreground shadow-xs ring-1 ring-border'
+            )}
+          >
+            <Icon className="size-3 shrink-0" />
+            {label}
+          </span>
+        ))}
+      </div>
+      <div className="min-w-0 p-2">
+        <p className="text-sm leading-5 font-semibold tracking-tight">
+          Q4 Launch
+        </p>
+        <div className="mt-1 flex items-center gap-1.5 text-[10px] leading-none font-medium whitespace-nowrap">
+          <span className="inline-flex h-4 items-center rounded-[5px] bg-amber-500/15 px-1.5 text-amber-800 dark:text-amber-300">
+            In review
+          </span>
+          <span className="inline-flex items-center gap-1 text-muted-foreground sm:max-md:hidden lg:max-xl:hidden">
+            <span className="size-1.5 rounded-full bg-emerald-500" />3 synced
+          </span>
+        </div>
+        <p className="mt-1.5 rounded-md border bg-muted/40 px-2 py-1 text-[10.5px] leading-[1.45] text-muted-foreground dark:bg-muted/20">
+          <PlateAiIcon className="mr-1 inline size-2.5 align-[-1px] text-foreground" />
+          <span className="font-medium text-foreground">
+            7 of 9 tasks done.
+          </span>{' '}
+          <span className="lg:max-xl:hidden">Pen test is next.</span>
+        </p>
+        <ul className="mt-2 space-y-1.5 text-[10.5px] leading-none sm:max-lg:hidden lg:[@container(max-height:140px)]:hidden">
+          {SPACE_TASKS.map(({ done, label }) => (
+            <li key={label} className="flex items-center gap-1.5">
+              <span
+                className={cn(
+                  'flex size-3 shrink-0 items-center justify-center rounded-[3px] border text-[8px]',
+                  done && 'border-foreground bg-foreground text-background'
+                )}
+              >
+                {done && '✓'}
+              </span>
+              <span
+                className={cn(done && 'text-muted-foreground line-through')}
+              >
+                {label}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }
+
+function PaperGlimpse() {
+  return (
+    <div className="flex h-full flex-col bg-muted/50 dark:bg-muted/20">
+      <div className="min-h-0 flex-1 overflow-hidden px-3.5 pt-2.5">
+        <div
+          className={cn(
+            'h-full overflow-hidden rounded-t-[3px] border border-b-0 bg-background px-4 pt-2 text-[11.5px] leading-[1.5] shadow-sm',
+            LEGAL_SERIF
+          )}
+        >
+          <p className="text-[9.5px] leading-4 font-semibold tracking-[0.12em] uppercase lg:max-xl:hidden">
+            8. Liability
+          </p>
+          <p className="relative text-pretty">
+            <span className="absolute inset-y-0.5 -left-2.5 w-0.5 rounded-full bg-red-600/70" />
+            <strong className="font-semibold">8.2 Cap.</strong> Total liability
+            will not exceed{' '}
+            <span className="text-red-700 line-through decoration-red-600/70 dark:text-red-400">
+              $250k
+            </span>{' '}
+            <span className="whitespace-nowrap text-emerald-700 underline decoration-emerald-600/60 underline-offset-2 dark:text-emerald-400">
+              12 mo fees
+            </span>
+            .
+          </p>
+          <p className="mt-1.5 text-pretty sm:max-lg:hidden lg:[@container(max-height:140px)]:hidden">
+            <strong className="font-semibold">8.3 Carve-out.</strong> Section 9
+            breach is uncapped.
+          </p>
+        </div>
+      </div>
+      <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-t bg-background px-3 text-[10.5px] text-muted-foreground tabular-nums">
+        <span className="truncate">§8.2 · 1 redline</span>
+        <span className="flex shrink-0 items-center gap-1 font-medium text-foreground">
+          <ArrowLeftRightIcon className="size-2.5" />
+          DOCX
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const AGENT_TIERS = [
+  { price: '$1,200', seats: 100 },
+  { price: '$6,000', seats: 500 },
+] as const;
+
+function AgentGlimpse() {
+  return (
+    <div className="flex h-full flex-col gap-1.5 bg-muted/40 p-2 dark:bg-muted/15">
+      <div className="flex h-5 shrink-0 items-center gap-1.5">
+        <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
+          <HomeAppIcon className="size-3" id="agent" strokeWidth={2.25} />
+        </span>
+        <span className="min-w-0 truncate text-[11px] font-medium">
+          Model 200 seats
+        </span>
+        <span className="ml-auto inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full border bg-background px-1.5 text-[10px] leading-none font-medium text-muted-foreground">
+          <span className="size-1.5 rounded-full bg-emerald-500" />
+          <span>
+            MCP
+            <span className="sm:max-md:hidden lg:max-xl:hidden">
+              {' '}
+              · pricing
+            </span>
+          </span>
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col justify-between rounded-lg border bg-background px-2.5 py-2 shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-[11px] leading-4 font-semibold">
+            Seat calculator
+          </span>
+          <span className="shrink-0 rounded-[5px] bg-muted px-1.5 text-[10px] leading-4 font-medium tabular-nums lg:max-xl:hidden">
+            200 seats
+          </span>
+        </div>
+        <div className="relative h-1 rounded-full bg-muted">
+          <span className="absolute inset-y-0 left-0 w-2/5 rounded-full bg-foreground" />
+          <span className="absolute top-1/2 left-2/5 size-2.5 -translate-1/2 rounded-full border-2 border-foreground bg-background" />
+        </div>
+        <div className="hidden space-y-1 border-y py-1.5 text-[10px] leading-4 text-muted-foreground tabular-nums lg:[@container(min-height:170px)]:block">
+          {AGENT_TIERS.map(({ price, seats }) => (
+            <div key={seats} className="flex justify-between">
+              <span>{seats} seats</span>
+              <span>{price}/mo</span>
+            </div>
+          ))}
+        </div>
+        <div className="flex items-baseline justify-between gap-2 text-[10px] leading-4 text-muted-foreground tabular-nums">
+          <span className="truncate">$12 per seat</span>
+          <span className="shrink-0">
+            <span className="text-[15px] font-semibold tracking-tight text-foreground">
+              $2,400
+            </span>
+            /mo
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const PRO_GLIMPSES: Record<TemplateAppId, React.ReactNode> = {
+  agent: <AgentGlimpse />,
+  paper: <PaperGlimpse />,
+  space: <SpaceGlimpse />,
+};
 
 export function HomeBento({
   expanded,
@@ -665,7 +830,7 @@ export function HomeBento({
               locale={locale}
               onOpen={onOpen}
             >
-              <ProShot id={app.id} />
+              {PRO_GLIMPSES[app.id]}
             </GlimpseTile>
           ))}
           <GlimpseTile

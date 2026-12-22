@@ -19,6 +19,9 @@ const TABLIST_LABEL = { cn: '首页演示', en: 'Homepage demos' } as const;
 
 const FREE_APPS: readonly HomeApp[] = [HOME_OVERVIEW, ...HOME_STARTERS];
 
+/** Width in px of the 1.5rem edge fade on an overflowing strip. */
+const EDGE_FADE = 24;
+
 function DockButton({
   active,
   app,
@@ -38,7 +41,7 @@ function DockButton({
       aria-label={label}
       aria-selected={active}
       className={cn(
-        'group/dock relative flex h-9 w-full min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:h-auto md:w-[4.125rem] md:shrink-0 md:snap-start md:px-1 md:pt-2 md:pb-2.5 lg:w-[4.75rem] lg:px-1.5',
+        'group/dock relative flex min-h-11 w-16 shrink-0 cursor-pointer snap-start flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:w-[4.125rem] md:pt-2 md:pb-2.5 lg:w-[4.75rem] lg:px-1.5',
         active
           ? 'bg-muted text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted'
@@ -58,7 +61,7 @@ function DockButton({
       </span>
       <span
         className={cn(
-          'hidden max-w-full truncate text-xs leading-none font-medium tracking-tight md:block md:overflow-visible md:whitespace-nowrap',
+          'text-[11px] leading-none font-medium tracking-tight whitespace-nowrap md:text-xs',
           pro && !active && 'text-foreground/85'
         )}
       >
@@ -76,9 +79,9 @@ function DockButton({
 }
 
 /**
- * One row of icon-only tabs on mobile and a floating pill with labels from md
- * up. Floats only over the overview; an open app keeps it in flow below the
- * stage frame so it never covers editor chrome, composers, or the Pro bridge.
+ * A pill of labelled tabs that scrolls sideways when it runs out of width.
+ * Floats only over the overview; an open app keeps it in flow below the stage
+ * frame so it never covers editor chrome, composers, or the Pro bridge.
  */
 export function HomeDock({
   active,
@@ -131,6 +134,29 @@ export function HomeDock({
     };
   }, []);
 
+  React.useEffect(() => {
+    const list = listRef.current;
+    const tab = list?.querySelector(`[data-app="${active}"]`);
+
+    if (!list || !tab) return;
+
+    const strip = list.getBoundingClientRect();
+    const pill = tab.getBoundingClientRect();
+
+    if (
+      pill.left >= strip.left + EDGE_FADE &&
+      pill.right <= strip.right - EDGE_FADE
+    ) {
+      return;
+    }
+
+    // scrollIntoView would also scroll the page to the dock. Centering keeps
+    // the tab clear of the fade wherever the strip snaps.
+    list.scrollBy({
+      left: pill.left + pill.width / 2 - (strip.left + strip.width / 2),
+    });
+  }, [active]);
+
   const maskClass =
     fade.start && fade.end
       ? '[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]'
@@ -149,12 +175,12 @@ export function HomeDock({
       )}
       data-slot="home-dock"
     >
-      <div className="pointer-events-auto w-full max-w-full overflow-hidden rounded-[18px] border bg-background shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] md:w-auto dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
+      <div className="pointer-events-auto max-w-full overflow-hidden rounded-[18px] border bg-background shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
         <div
           ref={listRef}
           aria-label={TABLIST_LABEL[locale]}
           className={cn(
-            'no-scrollbar grid grid-cols-[repeat(7,minmax(0,1fr))_auto_repeat(3,minmax(0,1fr))] items-center gap-0.5 overflow-x-auto p-1 md:flex md:flex-nowrap md:snap-x md:snap-mandatory md:items-center md:gap-0.5 md:p-1 lg:gap-1 lg:p-1.5',
+            'no-scrollbar flex snap-x snap-mandatory flex-nowrap items-center gap-0.5 overflow-x-auto scroll-smooth scroll-px-1 p-1 motion-reduce:scroll-auto lg:gap-1 lg:p-1.5',
             maskClass
           )}
           role="tablist"
