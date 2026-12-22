@@ -31,22 +31,22 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { ExitBreakKit } from '@/registry/components/editor/exit-break';
-import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
-import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
+import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-buttons';
 import { EditorKit } from '@/registry/components/editor/plugins';
 
 import { codeBlockDiagramValue } from './values/code-block-diagram-value';
-import {
-  codeBlockPreviewValue,
-  hugeCodeBlockValue,
-} from './values/huge-code-block-value';
+
+// The demo bar is the only fixed bar; selection formatting stays on the floating toolbar.
+export const nativePlugins = EditorKit.filter(
+  (plugin) => plugin.name !== FixedToolbarPlugin.name
+);
 
 const diagramCodeBlockPlugin = createCodeBlockPlugin(
   withDiagrams(CodeBlockElement, {
     renderers: [mermaidRenderer, graphvizRenderer, flowchartRenderer],
   })
 );
-const diagramPlugins = EditorKit.map((plugin) =>
+export const diagramPlugins = nativePlugins.map((plugin) =>
   plugin.name === CodeBlockPlugin.name ? diagramCodeBlockPlugin : plugin
 );
 
@@ -58,7 +58,7 @@ export function CodeBlockDiagramTab() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorFrame className="h-[650px]">
+      <EditorFrame className="h-[650px] in-data-[block-preview]:h-auto in-data-[block-preview]:min-h-0 in-data-[block-preview]:flex-1">
         <EditorContainer>
           <Editor />
         </EditorContainer>
@@ -67,7 +67,7 @@ export function CodeBlockDiagramTab() {
   );
 }
 
-const codeMirrorPlugins = [
+export const codeMirrorPlugins = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
   createCodeBlockPlugin(CodeBlockCodeMirrorElement, {
@@ -76,44 +76,6 @@ const codeMirrorPlugins = [
   ...ExitBreakKit,
   TrailingBlockPlugin,
 ];
-
-export function CodeBlockCodeMirrorTab() {
-  const editor = useCreateEditor({
-    plugins: codeMirrorPlugins,
-    initialValue: hugeCodeBlockValue,
-  });
-
-  return (
-    <EditorRoot editor={editor}>
-      <EditorFrame className="h-[650px]">
-        <FixedToolbar className="justify-end">
-          <ModeToolbarButton />
-        </FixedToolbar>
-        <EditorContainer>
-          <Editor />
-        </EditorContainer>
-      </EditorFrame>
-    </EditorRoot>
-  );
-}
-
-export function CodeBlockHugeTab({ id }: { id?: string }) {
-  const editor = useCreateEditor({
-    plugins: EditorKit,
-    initialValue:
-      id === 'code-block-preview' ? codeBlockPreviewValue : hugeCodeBlockValue,
-  });
-
-  return (
-    <EditorRoot editor={editor}>
-      <EditorFrame className="h-[650px]">
-        <EditorContainer>
-          <Editor />
-        </EditorContainer>
-      </EditorFrame>
-    </EditorRoot>
-  );
-}
 
 const NativeCode = React.createContext(false);
 
@@ -176,13 +138,17 @@ export function CodeBlockViewsTab() {
     <EditorRoot editor={editor}>
       <div className="grid gap-6 p-4 md:grid-cols-2">
         <section aria-label="CodeMirror view" className="space-y-2">
-          <p>CodeMirror</p>
+          <p className="text-xs font-medium text-muted-foreground">
+            CodeMirror
+          </p>
           <EditorContainer className="h-auto">
             <Editor id="code-codemirror-view" variant="none" />
           </EditorContainer>
         </section>
         <section aria-label="Native view" className="space-y-2">
-          <p>Native Plate</p>
+          <p className="text-xs font-medium text-muted-foreground">
+            Native Plate
+          </p>
           <NativeCode.Provider value>
             <EditorContainer className="h-auto">
               <Editor id="code-native-view" variant="none" />

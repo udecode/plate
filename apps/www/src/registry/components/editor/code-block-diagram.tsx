@@ -2,9 +2,13 @@
 
 import { cn } from 'cn';
 import {
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  Code2Icon,
+  Columns2Icon,
   DownloadIcon,
+  EyeIcon,
   GitBranchIcon,
 } from 'lucide-react';
 import { type Editor, ElementApi, NodeApi } from 'platejs';
@@ -359,6 +363,66 @@ export function withDiagrams(
           languageOptions: outerOptions
             ? [...outerOptions, ...languageOptions]
             : languageOptions,
+          overflowMenu: renderer
+            ? (close) => (
+                <>
+                  {props.addon?.overflowMenu?.(close)}
+                  <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                    View
+                  </div>
+                  {diagramViews.map((option) => {
+                    const active = view === option.value;
+
+                    return (
+                      <button
+                        key={option.value}
+                        aria-checked={active}
+                        className={cn(
+                          'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs text-foreground transition-colors hover:bg-accent',
+                          active && 'bg-accent text-accent-foreground'
+                        )}
+                        role="menuitemradio"
+                        type="button"
+                        onClick={() => {
+                          setPickedView(option.value);
+                          close();
+                        }}
+                      >
+                        {option.value === 'code' ? (
+                          <Code2Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                        ) : option.value === 'preview' ? (
+                          <EyeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        ) : (
+                          <Columns2Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                        )}
+                        <span>{option.label}</span>
+                        {active && (
+                          <CheckIcon className="ms-auto size-3.5 shrink-0 text-muted-foreground" />
+                        )}
+                      </button>
+                    );
+                  })}
+                  <hr className="my-1 border-0 border-t border-border/60" />
+                  {exportUrl && (
+                    <button
+                      className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs text-foreground transition-colors hover:bg-accent"
+                      role="menuitem"
+                      type="button"
+                      onClick={(event) => {
+                        exportDiagramPng(
+                          event.currentTarget.ownerDocument,
+                          exportUrl
+                        );
+                        close();
+                      }}
+                    >
+                      <DownloadIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span>Export PNG</span>
+                    </button>
+                  )}
+                </>
+              )
+            : props.addon?.overflowMenu,
           toolbar: renderer ? (
             <>
               {props.addon?.toolbar}
@@ -391,10 +455,8 @@ export function withDiagrams(
                     source, so the picture area stays mounted and only hides. */}
                 <div
                   className={cn(
-                    'px-4 pb-4',
-                    hideSource
-                      ? 'pt-9 group-data-[code-block-header]/code-block:pt-4'
-                      : 'border-t border-border/60 pt-4'
+                    'p-4',
+                    !hideSource && 'border-t border-border/60'
                   )}
                   contentEditable={false}
                   hidden={!showPreview}
@@ -487,14 +549,14 @@ function DiagramPreview({
       {pictureUrl && (
         <div
           className={cn(
-            'mx-auto flex w-fit max-w-full justify-center rounded-sm bg-white p-4 ring-1 ring-border/60 dark:bg-zinc-100',
+            'mx-auto flex w-fit max-w-full justify-start overflow-x-auto rounded-sm bg-white p-4 ring-1 ring-border/60 sm:justify-center dark:bg-zinc-100',
             onEditSource && 'transition-colors hover:ring-ring/50'
           )}
         >
           {onEditSource ? (
             <button
               aria-label={`Edit ${renderer.label} source`}
-              className="flex max-w-full cursor-pointer justify-center transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="flex shrink-0 cursor-pointer justify-center transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:max-w-full"
               onClick={onEditSource}
               onMouseDown={(event) => event.preventDefault()}
               title="Click to edit source"
@@ -503,7 +565,7 @@ function DiagramPreview({
               {/* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] toDataUrl turns every rendered SVG into a data URL; optimization and remote loading do not apply. */}
               <img
                 alt={renderer.label}
-                className="max-h-96 max-w-full"
+                className="max-h-96 max-w-none shrink-0 sm:max-w-full"
                 draggable={false}
                 src={pictureUrl}
               />
@@ -512,7 +574,7 @@ function DiagramPreview({
             // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] toDataUrl turns every rendered SVG into a data URL; optimization and remote loading do not apply.
             <img
               alt={renderer.label}
-              className="max-h-96 max-w-full"
+              className="max-h-96 max-w-none shrink-0 sm:max-w-full"
               draggable={false}
               src={pictureUrl}
             />
@@ -666,6 +728,53 @@ function DiagramViewToggle({
   );
 }
 
+function exportDiagramPng(ownerDocument: Document, url: string) {
+  const image = ownerDocument.createElement('img');
+
+  image.addEventListener(
+    'load',
+    () => {
+      const { naturalHeight, naturalWidth } = image;
+
+      if (naturalWidth <= 0 || naturalHeight <= 0) return;
+
+      // A canvas past the browser's size limit exports as `data:,`. These
+      // bounds sit within every engine's, iOS Safari's 16,777,216 px included.
+      const scale = Math.min(
+        1,
+        16_384 / Math.max(naturalWidth, naturalHeight),
+        Math.sqrt(16_777_216 / (naturalWidth * naturalHeight))
+      );
+      const canvas = ownerDocument.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(naturalWidth * scale));
+      canvas.height = Math.max(1, Math.floor(naturalHeight * scale));
+
+      const context = canvas.getContext('2d');
+
+      if (!context) return;
+
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      let pngUrl: string;
+
+      try {
+        pngUrl = canvas.toDataURL('image/png');
+      } catch {
+        return;
+      }
+
+      const link = ownerDocument.createElement('a');
+      link.href = pngUrl;
+      link.download = 'diagram.png';
+      link.click();
+    },
+    { once: true }
+  );
+  image.src = url;
+}
+
 function DiagramExportButton({ url }: { url: string }) {
   return (
     <Button
@@ -673,51 +782,7 @@ function DiagramExportButton({ url }: { url: string }) {
       variant="ghost"
       className="size-6 text-muted-foreground"
       onClick={(event) => {
-        const { ownerDocument } = event.currentTarget;
-        const image = ownerDocument.createElement('img');
-
-        image.addEventListener(
-          'load',
-          () => {
-            const { naturalHeight, naturalWidth } = image;
-
-            if (naturalWidth <= 0 || naturalHeight <= 0) return;
-
-            // A canvas past the browser's size limit exports as `data:,`. These
-            // bounds sit within every engine's, iOS Safari's 16,777,216 px included.
-            const scale = Math.min(
-              1,
-              16_384 / Math.max(naturalWidth, naturalHeight),
-              Math.sqrt(16_777_216 / (naturalWidth * naturalHeight))
-            );
-            const canvas = ownerDocument.createElement('canvas');
-            canvas.width = Math.max(1, Math.floor(naturalWidth * scale));
-            canvas.height = Math.max(1, Math.floor(naturalHeight * scale));
-
-            const context = canvas.getContext('2d');
-
-            if (!context) return;
-
-            context.fillStyle = '#ffffff';
-            context.fillRect(0, 0, canvas.width, canvas.height);
-            context.drawImage(image, 0, 0, canvas.width, canvas.height);
-
-            let pngUrl: string;
-
-            try {
-              pngUrl = canvas.toDataURL('image/png');
-            } catch {
-              return;
-            }
-
-            const link = ownerDocument.createElement('a');
-            link.href = pngUrl;
-            link.download = 'diagram.png';
-            link.click();
-          },
-          { once: true }
-        );
-        image.src = url;
+        exportDiagramPng(event.currentTarget.ownerDocument, url);
       }}
       onMouseDown={(event) => event.preventDefault()}
       title="Export PNG"

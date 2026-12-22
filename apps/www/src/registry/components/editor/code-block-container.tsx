@@ -6,8 +6,10 @@ import {
   BracesIcon,
   Check,
   CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   FileTextIcon,
+  MoreHorizontalIcon,
   TriangleAlertIcon,
   WrapTextIcon,
 } from 'lucide-react';
@@ -54,6 +56,7 @@ import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 /** What a wrapper such as `withDiagrams` adds to either code-block variant. */
 export type CodeBlockAddon = Readonly<{
   languageOptions?: readonly CodeBlockLanguageOption[];
+  overflowMenu?: (close: () => void) => React.ReactNode;
   toolbar?: React.ReactNode;
   wrapSource?: (source: React.ReactNode) => React.ReactNode;
 }>;
@@ -140,6 +143,14 @@ function CodeBlockContainerBody({
     [addedOptions, languageOptions]
   );
   const title = getCodeBlockTitle(element.meta);
+  const compactTitle = React.useMemo(() => {
+    if (!title) return undefined;
+    const trimmed = title.replace(/\/+$/u, '');
+    const slash = trimmed.lastIndexOf('/');
+    return slash !== -1 && slash < trimmed.length - 1
+      ? trimmed.slice(slash + 1)
+      : title;
+  }, [title]);
   const [editingTitle, setEditingTitle] = React.useState(false);
   const [titleDraft, setTitleDraft] = React.useState('');
   const titleInputRef = React.useRef<HTMLInputElement>(null);
@@ -153,7 +164,9 @@ function CodeBlockContainerBody({
   }
 
   const isEditingTitle = canEdit && editingTitle;
-  const showHeader = Boolean(title) || isEditingTitle;
+  const hasFormatControl =
+    canEdit && element.language === 'json' && element.children.length === 1;
+  const hasOverflowActions = Boolean(addon?.overflowMenu);
 
   React.useEffect(() => {
     if (isEditingTitle) {
@@ -207,38 +220,32 @@ function CodeBlockContainerBody({
 
   const controls = (
     <>
-      {addon?.toolbar}
+      {addon?.toolbar && (
+        <div className="hidden items-center gap-0.5 @[540px]/code-block:flex">
+          {addon.toolbar}
+        </div>
+      )}
 
-      {canEdit &&
-        element.language === 'json' &&
-        element.children.length === 1 && (
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-6 text-xs pointer-coarse:size-9"
-            onClick={() => formatJsonCodeBlock(editor, element)}
-            title="Format code"
-          >
-            <BracesIcon className="!size-3.5 text-muted-foreground" />
-          </Button>
-        )}
-
-      {canEdit && !showHeader && (
+      {hasFormatControl && (
         <Button
-          ref={addTitleButtonRef}
-          size="icon"
+          size="sm"
           variant="ghost"
-          className="size-6 text-muted-foreground pointer-coarse:size-9"
-          aria-label="Add filename"
-          onClick={startEditingTitle}
-          title="Add filename"
+          className="h-6 gap-1 px-2 text-xs font-medium text-foreground/85 hover:bg-accent hover:text-foreground has-[>svg]:px-2 pointer-coarse:h-9"
+          onClick={() => formatJsonCodeBlock(editor, element)}
+          title="Format code"
         >
-          <FileTextIcon className="!size-3.5" />
+          <BracesIcon className="!size-3.5 shrink-0" />
+          <span className="@max-[320px]/code-block:hidden">Format</span>
         </Button>
       )}
 
       {onLineWrapChange && (
         <CodeBlockWrapButton
+          className={
+            hasOverflowActions
+              ? 'hidden @[540px]/code-block:inline-flex'
+              : undefined
+          }
           lineWrap={lineWrap}
           onLineWrapChange={onLineWrapChange}
         />
@@ -253,6 +260,14 @@ function CodeBlockContainerBody({
       />
 
       <CodeBlockCopyButton editor={editor} element={element} />
+
+      {hasOverflowActions && (
+        <CodeBlockOverflowMenu
+          lineWrap={lineWrap}
+          onLineWrapChange={onLineWrapChange}
+          overflowMenu={addon?.overflowMenu}
+        />
+      )}
     </>
   );
 
@@ -267,17 +282,15 @@ function CodeBlockContainerBody({
     >
       <div
         className="group/code-block @container/code-block relative max-w-full min-w-0 overflow-hidden rounded-md bg-muted/50 @max-[260px]/code-block:[&_.cm-content]:p-2.5! @max-[260px]/code-block:[&_pre]:p-2.5!"
-        data-code-block-header={showHeader ? '' : undefined}
+        data-code-block-header=""
       >
         <div
           className={cn(
-            'select-none',
-            showHeader
-              ? 'relative z-20 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/60 px-1.5 py-1.5 @[160px]/code-block:px-2 @[260px]/code-block:flex-nowrap @[260px]/code-block:px-4'
-              : 'flex max-w-full min-w-0 flex-wrap items-center justify-end border-b border-border/60 p-1 print:hidden @[260px]/code-block:absolute @[260px]/code-block:end-2 @[260px]/code-block:top-1.5 @[260px]/code-block:z-20 @[260px]/code-block:flex-nowrap @[260px]/code-block:border-b-0 @[260px]/code-block:p-0 pointer-coarse:static pointer-coarse:border-b pointer-coarse:p-1'
+            'relative z-20 flex min-h-9 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/60 px-3 py-1.5 select-none @[260px]/code-block:flex-nowrap @[260px]/code-block:px-4',
+            !title && 'print:hidden'
           )}
           contentEditable={false}
-          data-slot={showHeader ? 'code-block-header' : undefined}
+          data-slot="code-block-header"
         >
           {isEditingTitle ? (
             <input
@@ -318,17 +331,49 @@ function CodeBlockContainerBody({
                 aria-label={`Edit filename ${title}`}
                 className="flex max-w-full min-w-0 basis-full cursor-text items-center rounded-sm px-0.5 text-left font-mono text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring @[160px]/code-block:-ms-1 @[160px]/code-block:px-1 @[260px]/code-block:basis-auto pointer-coarse:h-9"
                 data-slot="code-block-title"
-                title="Edit filename"
+                title={title}
                 type="button"
                 onClick={startEditingTitle}
               >
-                <MiddleTruncate>{title}</MiddleTruncate>
+                <span
+                  aria-hidden="true"
+                  className="truncate @[480px]/code-block:hidden"
+                >
+                  {compactTitle}
+                </span>
+                <span className="hidden min-w-0 @[480px]/code-block:inline-flex">
+                  <MiddleTruncate title="">{title}</MiddleTruncate>
+                </span>
               </button>
             ) : (
-              <MiddleTruncate className="basis-full font-mono text-xs text-muted-foreground @[260px]/code-block:basis-auto">
-                {title}
-              </MiddleTruncate>
+              <span className="flex max-w-full min-w-0 basis-full items-center font-mono text-xs text-muted-foreground @[260px]/code-block:basis-auto">
+                <span
+                  aria-hidden="true"
+                  className="truncate @[480px]/code-block:hidden"
+                  title={undefined}
+                >
+                  {compactTitle}
+                </span>
+                <span className="hidden min-w-0 @[480px]/code-block:inline-flex">
+                  <MiddleTruncate>{title}</MiddleTruncate>
+                </span>
+              </span>
             )
+          ) : canEdit ? (
+            <Button
+              ref={addTitleButtonRef}
+              size="sm"
+              variant="ghost"
+              className="-ms-1.5 h-6 min-w-0 shrink gap-1.5 rounded-sm px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground has-[>svg]:px-1.5 pointer-coarse:h-9"
+              aria-label="Add filename"
+              onClick={startEditingTitle}
+              title="Add filename"
+            >
+              <FileTextIcon className="!size-3.5 shrink-0" />
+              <span className="truncate @max-[260px]/code-block:hidden">
+                Add filename
+              </span>
+            </Button>
           ) : null}
           <div className="ms-auto flex max-w-full min-w-0 flex-wrap items-center justify-end @[160px]/code-block:gap-0.5 @[260px]/code-block:shrink-0 @[260px]/code-block:flex-nowrap print:hidden pointer-coarse:gap-1">
             {controls}
@@ -439,9 +484,11 @@ export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
 }
 
 function CodeBlockWrapButton({
+  className,
   lineWrap,
   onLineWrapChange,
 }: {
+  className?: string;
   lineWrap: boolean;
   onLineWrapChange: (wrapped: boolean) => void;
 }) {
@@ -453,7 +500,8 @@ function CodeBlockWrapButton({
       variant="ghost"
       className={cn(
         'size-6 text-muted-foreground pointer-coarse:size-9',
-        lineWrap && 'bg-accent text-accent-foreground'
+        lineWrap && 'bg-accent text-accent-foreground',
+        className
       )}
       aria-label={label}
       aria-pressed={lineWrap}
@@ -462,6 +510,60 @@ function CodeBlockWrapButton({
     >
       <WrapTextIcon className="!size-3.5" />
     </Button>
+  );
+}
+
+function CodeBlockOverflowMenu({
+  lineWrap,
+  onLineWrapChange,
+  overflowMenu,
+}: {
+  lineWrap: boolean;
+  onLineWrapChange?: (wrapped: boolean) => void;
+  overflowMenu?: (close: () => void) => React.ReactNode;
+}) {
+  const [open, setOpen] = React.useState(false);
+
+  return (
+    <FloatingPopover open={open} onOpenChange={setOpen}>
+      <FloatingPopoverTrigger>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-6 text-muted-foreground @[540px]/code-block:hidden pointer-coarse:size-9"
+          aria-label="More code block actions"
+          title="More actions"
+        >
+          <MoreHorizontalIcon className="!size-3.5" />
+        </Button>
+      </FloatingPopoverTrigger>
+      <FloatingPopoverContent align="end" className="w-44 p-1">
+        <div className="flex flex-col gap-0.5" role="menu">
+          {overflowMenu?.(() => setOpen(false))}
+          {onLineWrapChange && (
+            <button
+              className={cn(
+                'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs text-foreground transition-colors hover:bg-accent',
+                lineWrap && 'bg-accent text-accent-foreground'
+              )}
+              role="menuitemcheckbox"
+              aria-checked={lineWrap}
+              type="button"
+              onClick={() => {
+                onLineWrapChange(!lineWrap);
+                setOpen(false);
+              }}
+            >
+              <WrapTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span>Wrap lines</span>
+              {lineWrap && (
+                <Check className="ms-auto size-3.5 shrink-0 text-muted-foreground" />
+              )}
+            </button>
+          )}
+        </div>
+      </FloatingPopoverContent>
+    </FloatingPopover>
   );
 }
 
@@ -498,7 +600,7 @@ function CodeBlockCopyButton({
 
 // Below 160px the language takes its own row so the icon buttons stay on one row instead of staircasing.
 const LANGUAGE_TRIGGER_CLASS =
-  'h-6 max-w-full min-w-0 shrink justify-between gap-1 px-1.5 text-xs text-muted-foreground select-none @[260px]/code-block:px-2 @max-[160px]/code-block:order-first @max-[160px]/code-block:basis-full pointer-coarse:h-9 pointer-coarse:px-2.5';
+  'h-6 max-w-full min-w-0 shrink justify-between gap-1 px-2 text-xs text-muted-foreground select-none has-[>svg]:px-2 @max-[160px]/code-block:order-first @max-[160px]/code-block:basis-full pointer-coarse:h-9';
 
 function CodeBlockCombobox({
   canEdit,
@@ -516,11 +618,13 @@ function CodeBlockCombobox({
   const [open, setOpen] = React.useState(false);
   const [searchValue, setSearchValue] = React.useState('');
   const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
   const restoreFocusRef = React.useRef(false);
   const listId = React.useId();
   const value =
     (typeof element.language === 'string' ? element.language : undefined) ||
     'plaintext';
+  const activeValue = findCodeBlockLanguage(value, languageOptions)?.value;
 
   React.useLayoutEffect(() => {
     if (!open && restoreFocusRef.current) {
@@ -528,6 +632,17 @@ function CodeBlockCombobox({
       triggerRef.current?.focus();
     }
   }, [open]);
+
+  React.useEffect(() => {
+    if (!open || !activeValue) return undefined;
+    const frame = requestAnimationFrame(() => {
+      listRef.current
+        ?.querySelector<HTMLElement>('[data-active-language="true"]')
+        ?.scrollIntoView({ block: 'center' });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [activeValue, open]);
 
   if (!canEdit) {
     if (!showLanguageLabel) return null;
@@ -558,11 +673,11 @@ function CodeBlockCombobox({
         role="combobox"
       >
         <span className="truncate">{label}</span>
+        <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
       </Button>
     );
   }
 
-  const activeValue = findCodeBlockLanguage(value, languageOptions)?.value;
   const items = languageOptions.filter((language) =>
     matchesCodeBlockLanguageQuery(language, searchValue)
   );
@@ -585,10 +700,12 @@ function CodeBlockCombobox({
           role="combobox"
         >
           <span className="truncate">{label}</span>
+          <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
         </Button>
       </FloatingPopoverTrigger>
       <FloatingPopoverContent className="w-[200px] p-0" id={listId}>
         <Command
+          defaultValue={activeValue}
           filter={false}
           query={searchValue}
           onQueryChange={setSearchValue}
@@ -609,12 +726,15 @@ function CodeBlockCombobox({
           />
           <CommandEmpty>No language found.</CommandEmpty>
 
-          <CommandList className="max-h-[344px] overflow-y-auto">
+          <CommandList ref={listRef} className="max-h-[344px] overflow-y-auto">
             <CommandGroup>
               {items.map((language) => (
                 <CommandItem
                   key={language.value}
                   className="cursor-pointer"
+                  data-active-language={
+                    activeValue === language.value ? 'true' : undefined
+                  }
                   label={language.label}
                   value={language.value}
                   onSelect={() => {

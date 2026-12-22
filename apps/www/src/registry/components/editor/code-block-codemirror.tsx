@@ -163,16 +163,17 @@ const codeMirrorBaseExtensions = [
     '&.cm-focused': { outline: 'none' },
     '.cm-content': {
       caretColor: 'currentColor',
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+      fontFamily:
+        'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
       fontFeatureSettings: '"liga" 0, "calt" 0',
       fontSize: '0.875rem',
       fontVariantLigatures: 'none',
       lineHeight: 'normal',
-      padding: '2.25rem 1rem 1rem 1rem',
+      padding: '1rem',
     },
-    '[data-code-block-header] & .cm-content': { padding: '1rem' },
+    '.cm-line': { padding: '0' },
     '.cm-scroller': {
-      maxHeight: 'min(70vh, 48rem)',
+      maxHeight: 'min(80vh, 48rem)',
       overflow: 'auto',
     },
     '[data-code-block-model-selection]': {
@@ -252,7 +253,7 @@ export function CodeBlockCodeMirrorElement({
           fallback: (children) => (
             <pre
               className={cn(
-                'px-4 pt-9 pb-4 font-mono text-sm leading-[normal] [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
+                'p-4 font-mono text-sm leading-[normal] [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] [tab-size:2] print:break-inside-avoid',
                 lineWrap
                   ? 'whitespace-pre-wrap wrap-break-word'
                   : 'overflow-x-auto'
