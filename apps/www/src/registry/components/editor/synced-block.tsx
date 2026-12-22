@@ -1,18 +1,19 @@
 'use client';
 
 import {
+  BanIcon,
   CheckCheckIcon,
   CheckIcon,
+  CircleDotIcon,
   CircleIcon,
   CopyIcon,
-  ExternalLinkIcon,
   Link2Icon,
   ListTodoIcon,
   LockIcon,
   LockOpenIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   RefreshCwIcon,
-  SquareSplitHorizontalIcon,
   UnlinkIcon,
   UsersIcon,
   XIcon,
@@ -56,12 +57,22 @@ import {
   parseTransclusionRootKey,
   readTransclusionPortal,
   toTransclusionRootKey,
-  type TransclusionScope,
 } from 'platejs/workspace';
 import { useWorkspaceTransclusion } from 'platejs/workspace/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
@@ -95,8 +106,11 @@ export type SyncedBlockWorkspaceEntry = Readonly<{
 export type SyncedBlockWorkspaceContextValue = Readonly<{
   activeActor: string;
   activeDocumentId?: string;
+  activeSyncedId?: string | null;
   canManageQuorum?: boolean;
   entries: ReadonlyMap<string, SyncedBlockWorkspaceEntry>;
+  flashingSyncedIds?: ReadonlySet<string>;
+  onActiveSyncedIdChange?: (syncedId: string | null) => void;
   onNavigateHost?: (documentId: string) => void;
   onPublishRoot: (
     syncedId: string,
@@ -155,29 +169,90 @@ export function SyncedBlockWorkspaceProvider({
   onVoteMutate,
   workspace,
 }: SyncedBlockWorkspaceProviderProps) {
+  const [activeSyncedId, setActiveSyncedId] = React.useState<string | null>(
+    null
+  );
+  const [flashingSyncedIds, setFlashingSyncedIds] = React.useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const flashTimersRef = React.useRef<
+    Map<string, ReturnType<typeof setTimeout>>
+  >(new Map());
+
+  React.useEffect(
+    () => () => {
+      for (const timer of flashTimersRef.current.values()) {
+        clearTimeout(timer);
+      }
+      flashTimersRef.current.clear();
+    },
+    []
+  );
+
+  const triggerFlash = React.useCallback((syncedId: string) => {
+    setFlashingSyncedIds((current) => {
+      if (current.has(syncedId)) return current;
+      const next = new Set(current);
+      next.add(syncedId);
+      return next;
+    });
+
+    const existingTimer = flashTimersRef.current.get(syncedId);
+    if (existingTimer) clearTimeout(existingTimer);
+    const timer = setTimeout(() => {
+      flashTimersRef.current.delete(syncedId);
+      setFlashingSyncedIds((current) => {
+        if (!current.has(syncedId)) return current;
+        const next = new Set(current);
+        next.delete(syncedId);
+        return next;
+      });
+    }, 900);
+    flashTimersRef.current.set(syncedId, timer);
+  }, []);
+
   const value = React.useMemo<SyncedBlockWorkspaceContextValue>(
     () => ({
       activeActor,
       activeDocumentId,
+      activeSyncedId,
       canManageQuorum,
       entries,
+      flashingSyncedIds,
+      onActiveSyncedIdChange: setActiveSyncedId,
       onNavigateHost,
-      onPublishRoot,
-      onStatusTrackerMutate,
+      onPublishRoot: (syncedId, content, sourceDocId) => {
+        triggerFlash(syncedId);
+        onPublishRoot(syncedId, content, sourceDocId);
+      },
+      onStatusTrackerMutate: onStatusTrackerMutate
+        ? (syncedId, mutation) => {
+            triggerFlash(syncedId);
+            onStatusTrackerMutate(syncedId, mutation);
+          }
+        : undefined,
       onUnsyncAll,
-      onVoteMutate,
+      onVoteMutate: onVoteMutate
+        ? (syncedId, mutation) => {
+            triggerFlash(syncedId);
+            onVoteMutate(syncedId, mutation);
+          }
+        : undefined,
       workspace,
     }),
     [
       activeActor,
       activeDocumentId,
+      activeSyncedId,
       canManageQuorum,
       entries,
+      flashingSyncedIds,
       onNavigateHost,
       onPublishRoot,
       onStatusTrackerMutate,
       onUnsyncAll,
       onVoteMutate,
+      triggerFlash,
       workspace,
     ]
   );
@@ -239,20 +314,22 @@ const STATUS_STYLE: Record<
   { badge: string; label: string }
 > = {
   blocked: {
-    badge: 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300',
+    badge:
+      'bg-red-500/12 text-red-700 hover:bg-red-500/20 dark:text-red-300 dark:hover:bg-red-500/25',
     label: 'Blocked',
   },
   completed: {
     badge:
-      'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+      'bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/25',
     label: 'Completed',
   },
   in_progress: {
-    badge: 'border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+    badge:
+      'bg-sky-500/12 text-sky-700 hover:bg-sky-500/20 dark:text-sky-300 dark:hover:bg-sky-500/25',
     label: 'In progress',
   },
   not_started: {
-    badge: 'border-border bg-muted text-muted-foreground',
+    badge: 'bg-muted text-muted-foreground hover:bg-muted/80',
     label: 'Not started',
   },
 };
@@ -319,31 +396,35 @@ function VotingTableCard({
     <div
       {...surfaceProps}
       ref={attachSurface}
-      className="rounded-md border border-border bg-card p-3 text-sm"
+      className="rounded-lg border border-input bg-card p-2.5 text-sm transition-colors duration-200 group-data-[synced-active=true]/synced-block:border-sky-500/60 group-data-[synced-flash=true]/synced-block:bg-sky-500/[0.04] motion-reduce:transition-none sm:p-3"
       data-slot="synced-voting-table"
     >
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <CheckCheckIcon className="size-4 text-foreground" />
-          <span className="font-semibold text-foreground">{data.title}</span>
-          <span className="rounded-full border border-border bg-muted px-2 py-1 text-xs text-muted-foreground">
-            {data.voteMode === 'single'
-              ? '1 vote / person'
-              : `Up to ${data.maxVotesPerActor} votes`}
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <CheckCheckIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate font-semibold text-foreground">
+            {data.title}
           </span>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex shrink-0 items-center gap-1.5 text-xs">
           <span
-            className={cn(
-              'rounded-full border px-2 py-1 font-medium',
+            aria-label={
               summary.quorumReached
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'border-border bg-muted text-muted-foreground'
+                ? `${summary.uniqueVoters.length} of ${summary.quorum} voted, quorum met`
+                : `${summary.uniqueVoters.length} of ${summary.quorum} voted`
+            }
+            className={cn(
+              'rounded-full px-2 py-0.5 font-medium whitespace-nowrap tabular-nums',
+              summary.quorumReached
+                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                : 'bg-muted text-foreground'
             )}
             data-slot="voting-quorum-badge"
           >
             {summary.uniqueVoters.length} / {summary.quorum} voted
-            {summary.quorumReached ? ' · Quorum met' : ''}
+            {summary.quorumReached && (
+              <span className="hidden sm:inline"> · Quorum met</span>
+            )}
           </span>
           {canManageQuorum && (
             <Button
@@ -376,10 +457,10 @@ function VotingTableCard({
         </div>
       </div>
 
-      <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+      <div className="mb-2.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
         <div
           className={cn(
-            'h-full w-full origin-left transition-transform duration-200 ease-out motion-reduce:transition-none',
+            'h-full w-full origin-left transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
             summary.quorumReached ? 'bg-emerald-500' : 'bg-primary'
           )}
           style={{ transform: `scaleX(${quorumPct / 100})` }}
@@ -387,13 +468,14 @@ function VotingTableCard({
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left text-xs">
+        <table className="w-full table-fixed border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-border text-muted-foreground">
               <th className="py-1.5 pr-2 font-medium">Option</th>
-              <th className="py-1.5 pr-2 font-medium">Owner</th>
-              <th className="py-1.5 pr-2 font-medium">Voters</th>
-              <th className="py-1.5 text-right font-medium">Vote</th>
+              <th className="hidden w-28 py-1.5 pr-2 font-medium sm:table-cell">
+                Voters
+              </th>
+              <th className="w-24 py-1.5 text-right font-medium">Vote</th>
             </tr>
           </thead>
           <tbody>
@@ -402,26 +484,40 @@ function VotingTableCard({
                 (o) => o.id === option.id
               );
               const voters = optionSummary?.voters ?? [];
+              const voteCount = optionSummary?.count ?? 0;
               const hasVoted = option.votes[activeActor] === 1;
-              const isLeading = summary.leadingOptionIds.includes(option.id);
+              const isLeading =
+                summary.leadingOptionIds.length === 1 &&
+                summary.leadingOptionIds[0] === option.id;
 
               return (
                 <tr
                   className="border-b border-border/60 last:border-b-0"
                   key={option.id}
                 >
-                  <td className="py-2 pr-2 font-medium text-foreground">
-                    <span>{option.label}</span>
-                    {isLeading && (
-                      <span className="ml-1.5 rounded bg-primary/15 px-1.5 py-1 text-xs font-medium text-foreground">
-                        Leading
-                      </span>
+                  <td className="py-1.5 pr-2 font-medium text-foreground sm:py-2">
+                    <div className="flex min-h-5 flex-wrap items-center gap-1.5">
+                      <span>{option.label}</span>
+                      {isLeading && (
+                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs leading-none font-medium text-foreground">
+                          Leading
+                        </span>
+                      )}
+                    </div>
+                    {voters.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1 sm:hidden">
+                        {voters.map((voter) => (
+                          <span
+                            className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-normal text-foreground"
+                            key={voter}
+                          >
+                            {voter}
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </td>
-                  <td className="py-2 pr-2 text-muted-foreground">
-                    {option.owner ?? 'Team'}
-                  </td>
-                  <td className="py-2 pr-2 text-muted-foreground">
+                  <td className="hidden py-2 pr-2 text-muted-foreground sm:table-cell">
                     {voters.length > 0 ? (
                       <span
                         className="inline-flex flex-wrap gap-1"
@@ -429,7 +525,7 @@ function VotingTableCard({
                       >
                         {voters.map((voter) => (
                           <span
-                            className="rounded-full bg-muted px-1.5 py-1 text-xs text-foreground"
+                            className="rounded-full bg-muted px-1.5 py-0.5 text-xs text-foreground"
                             key={voter}
                           >
                             {voter}
@@ -442,14 +538,14 @@ function VotingTableCard({
                       </span>
                     )}
                   </td>
-                  <td className="py-2 text-right">
+                  <td className="py-1.5 text-right sm:py-2">
                     <Button
                       aria-label={`Vote for ${option.label}`}
                       aria-pressed={hasVoted}
                       className={cn(
-                        'h-6 gap-1 px-2 text-xs',
+                        'h-7 min-w-[5.25rem] justify-center gap-1 px-2.5 text-xs whitespace-nowrap tabular-nums transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]',
                         hasVoted &&
-                          'border-primary/50 bg-primary/15 text-foreground'
+                          'border-transparent bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground'
                       )}
                       disabled={data.closed}
                       onClick={() =>
@@ -461,10 +557,14 @@ function VotingTableCard({
                       }
                       size="xs"
                       type="button"
-                      variant="outline"
+                      variant={hasVoted ? 'default' : 'outline'}
                     >
-                      <CheckIcon className="size-3" />
-                      <span>{optionSummary?.count ?? 0}</span>
+                      {hasVoted && <CheckIcon className="size-3" />}
+                      <span>
+                        {hasVoted
+                          ? `Voted · ${voteCount}`
+                          : `Vote · ${voteCount}`}
+                      </span>
                     </Button>
                   </td>
                 </tr>
@@ -475,10 +575,10 @@ function VotingTableCard({
       </div>
 
       {!data.closed && (
-        <div className="mt-2.5 flex items-center gap-1.5">
+        <div className="mt-2 flex items-center gap-1.5 sm:mt-2.5">
           <input
             aria-label="New voting option"
-            className="h-7 flex-1 rounded-md border border-input bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-ring focus:outline-none"
+            className="h-7 flex-1 rounded-md border border-input bg-background px-2 text-base text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-ring focus:outline-none md:text-xs"
             onChange={(event) => setNewLabel(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
@@ -549,30 +649,32 @@ function StatusTrackerCard({
     <div
       {...surfaceProps}
       ref={attachSurface}
-      className="rounded-md border border-border bg-card p-3 text-sm"
+      className="rounded-lg border border-input bg-card p-3 text-sm transition-colors duration-200 group-data-[synced-active=true]/synced-block:border-sky-500/60 group-data-[synced-flash=true]/synced-block:bg-sky-500/[0.04] motion-reduce:transition-none"
       data-slot="synced-status-tracker"
     >
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ListTodoIcon className="size-4 text-foreground" />
-          <span className="font-semibold text-foreground">{data.title}</span>
+      <div className="mb-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <ListTodoIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate font-semibold text-foreground">
+            {data.title}
+          </span>
         </div>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex min-h-5 shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
           <span data-slot="tracker-progress-badge">
             {summary.completedCount}/{summary.totalItems} done (
             {summary.completionPercent}%)
           </span>
           {summary.blockedCount > 0 && (
-            <span className="rounded-full border border-red-500/40 bg-red-500/10 px-2 py-1 text-xs text-red-700 dark:text-red-300">
+            <span className="rounded-full bg-red-500/12 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-300">
               {summary.blockedCount} blocked
             </span>
           )}
         </div>
       </div>
 
-      <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+      <div className="mb-2.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
         <div
-          className="h-full w-full origin-left bg-emerald-500 transition-transform duration-200 ease-out motion-reduce:transition-none"
+          className="h-full w-full origin-left bg-emerald-500 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
           style={{ transform: `scaleX(${summary.completionPercent / 100})` }}
         />
       </div>
@@ -595,7 +697,7 @@ function StatusTrackerCard({
                   className="border-b border-border/60 last:border-b-0"
                   key={item.id}
                 >
-                  <td className="py-2 pr-2 font-medium text-foreground">
+                  <td className="py-1.5 pr-2 font-medium text-foreground sm:py-2">
                     {item.title}
                   </td>
                   <td className="py-2 pr-2 text-muted-foreground">
@@ -604,7 +706,7 @@ function StatusTrackerCard({
                   <td className="py-2 pr-2">
                     <button
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs font-medium transition-opacity hover:opacity-80',
+                        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-colors',
                         style.badge
                       )}
                       onClick={() =>
@@ -615,13 +717,17 @@ function StatusTrackerCard({
                     >
                       {item.status === 'completed' ? (
                         <CheckIcon className="size-3" />
+                      ) : item.status === 'blocked' ? (
+                        <BanIcon className="size-3" />
+                      ) : item.status === 'in_progress' ? (
+                        <CircleDotIcon className="size-3" />
                       ) : (
                         <CircleIcon className="size-3" />
                       )}
                       {style.label}
                     </button>
                   </td>
-                  <td className="py-2 text-right text-muted-foreground">
+                  <td className="py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">
                     {item.dueDate ?? '—'}
                   </td>
                 </tr>
@@ -634,7 +740,7 @@ function StatusTrackerCard({
       <div className="mt-2.5 flex items-center gap-1.5">
         <input
           aria-label="New status tracker item"
-          className="h-7 flex-1 rounded-md border border-input bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-ring focus:outline-none"
+          className="h-7 flex-1 rounded-md border border-input bg-background px-2 text-base text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-ring focus:outline-none md:text-xs"
           onChange={(event) => setNewTitle(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
@@ -747,10 +853,14 @@ export function SyncedComponentStateElement(
   );
 }
 
-const TRANSCLUSION_SCOPE_LABELS: Record<TransclusionScope, string> = {
-  block: 'Block',
-  document: 'Document',
-  section: 'Section',
+const findScrollParent = (el: HTMLElement | null): HTMLElement | null => {
+  let current = el?.parentElement ?? null;
+  while (current) {
+    const { overflowY } = getComputedStyle(current);
+    if (overflowY === 'auto' || overflowY === 'scroll') return current;
+    current = current.parentElement;
+  }
+  return null;
 };
 
 export function SyncedBlockElement(
@@ -773,6 +883,9 @@ export function SyncedBlockElement(
   const [copying, setCopying] = React.useState(false);
   const [hostsOpen, setHostsOpen] = React.useState(false);
   const [accessOpen, setAccessOpen] = React.useState(false);
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const [localActive, setLocalActive] = React.useState(false);
+  const [flipBelow, setFlipBelow] = React.useState(false);
 
   const bodyKey = props.element.childRoots?.body;
   const nextVisitedRoots = React.useMemo(
@@ -784,10 +897,7 @@ export function SyncedBlockElement(
   const portal = readTransclusionPortal(props.element, activeDocumentId);
   const syncedId = portal?.id ?? null;
   const entry = syncedId ? workspace?.entries.get(syncedId) : undefined;
-  const docUrl = portal?.docUrl;
   const originDocId = portal?.originDocId;
-  const effectiveRole = portal?.role;
-  const transclusionScope = portal?.scope;
   const isExternalOrigin = Boolean(
     originDocId && originDocId !== activeDocumentId
   );
@@ -859,31 +969,53 @@ export function SyncedBlockElement(
             : {}),
         })
       : existingHosts;
-  const otherHostCount = Math.max(0, hosts.length - 1);
-  const showToolbar = copying || hostsOpen || accessOpen;
+  const showToolbar = copying || hostsOpen || accessOpen || moreOpen;
+  const isPeerSyncedActive = Boolean(
+    syncedId && workspace?.activeSyncedId === syncedId
+  );
+  const isSyncedActive = localActive || showToolbar || isPeerSyncedActive;
+  const isFlashing = Boolean(
+    syncedId && workspace?.flashingSyncedIds?.has(syncedId)
+  );
+
+  const activateSync = (target: HTMLElement) => {
+    setLocalActive(true);
+    if (typeof window !== 'undefined') {
+      const scrollParent = findScrollParent(target);
+      const topEdge = scrollParent
+        ? scrollParent.getBoundingClientRect().top
+        : 0;
+      setFlipBelow(target.getBoundingClientRect().top - topEdge < 36);
+    }
+    if (syncedId) workspace?.onActiveSyncedIdChange?.(syncedId);
+  };
+
+  const deactivateSync = () => {
+    setLocalActive(false);
+    if (syncedId && workspace?.activeSyncedId === syncedId) {
+      workspace.onActiveSyncedIdChange?.(null);
+    }
+  };
+
   const { attach: attachChromeSurface, surfaceProps: chromeSurfaceProps } =
     useForeignSurface({
       at: props.element,
       exitOnEscape:
-        status === 'ready' && (hostsOpen || accessOpen)
+        status === 'ready' && (hostsOpen || accessOpen || moreOpen)
           ? 'block'
           : readOnly
             ? false
             : 'block',
       onExit: () => {
-        if (hostsOpen || accessOpen) {
+        if (hostsOpen || accessOpen || moreOpen) {
           setHostsOpen(false);
           setAccessOpen(false);
+          setMoreOpen(false);
           return true;
         }
         return false;
       },
-      onFocusChange: (focused) => {
-        if (!focused) {
-          setHostsOpen(false);
-          setAccessOpen(false);
-        }
-      },
+      onFocusChange: () => {},
       undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
     });
 
@@ -907,33 +1039,85 @@ export function SyncedBlockElement(
 
   const handleUnsync = () => {
     if (!path || proposing) return;
+    setMoreOpen(false);
     unsyncSyncedBlockPortal(editor, path);
   };
 
   const handleUnsyncAll = () => {
     if (!syncedId || proposing || editor.read.view.isReadOnly()) return;
+    setMoreOpen(false);
     workspace?.onUnsyncAll(syncedId);
     if (path) {
       unsyncSyncedBlockPortal(editor, path);
     }
   };
 
+  const pageCountLabel =
+    hosts.length > 1 ? `Synced in ${hosts.length} pages` : 'Synced block';
+
   return (
     <EditorElement
       {...props}
       attributes={{
         ...props.attributes,
+        'data-synced-active': isSyncedActive ? 'true' : undefined,
         'data-synced-block-id': syncedId ?? undefined,
         'data-synced-block-status': status,
+        'data-synced-flash': isFlashing ? 'true' : undefined,
+        onBlurCapture: (event: React.FocusEvent<HTMLDivElement>) => {
+          props.attributes?.onBlurCapture?.(event);
+          if (
+            !(event.relatedTarget instanceof Node) ||
+            !event.currentTarget.contains(event.relatedTarget)
+          ) {
+            deactivateSync();
+          }
+        },
+        onFocusCapture: (event: React.FocusEvent<HTMLDivElement>) => {
+          props.attributes?.onFocusCapture?.(event);
+          activateSync(event.currentTarget);
+        },
+        onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
+          props.attributes?.onPointerDown?.(event);
+          activateSync(event.currentTarget);
+        },
+        onPointerEnter: (event: React.PointerEvent<HTMLDivElement>) => {
+          props.attributes?.onPointerEnter?.(event);
+          if (event.pointerType === 'mouse') {
+            activateSync(event.currentTarget);
+          }
+        },
+        onPointerLeave: (event: React.PointerEvent<HTMLDivElement>) => {
+          props.attributes?.onPointerLeave?.(event);
+          if (
+            event.pointerType === 'mouse' &&
+            !event.currentTarget.contains(document.activeElement)
+          ) {
+            deactivateSync();
+          }
+        },
       }}
       className={cn(
-        'mt-4 mb-3',
+        'mt-2 mb-1.5 sm:mb-2 [&_[contenteditable]]:outline-none',
+        isStructured ? 'sm:mt-8' : 'sm:mt-10',
         status === 'ready' && [
-          'group/synced-block relative rounded-md border-2 transition-colors',
-          isStructured ? 'p-1.5' : 'px-2.5 py-1.5',
-          hostsOpen || accessOpen
-            ? 'border-destructive/75 bg-destructive/[0.02]'
-            : 'border-amber-800/70 focus-within:border-destructive/75 hover:border-destructive/75 data-[editor-selected=true]:border-destructive/75 data-[editor-selected=true]:bg-destructive/[0.02] dark:border-amber-400/50',
+          'group/synced-block relative rounded-lg transition-[border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+          isStructured
+            ? [
+                isSyncedActive
+                  ? 'ring-2 ring-sky-500/35'
+                  : isFlashing
+                    ? 'ring-2 ring-sky-500/50'
+                    : '',
+              ]
+            : [
+                '-mx-2.5 px-2.5 py-1.5 ring-1',
+                isSyncedActive
+                  ? 'bg-sky-500/[0.03] ring-2 ring-sky-500/45'
+                  : isFlashing
+                    ? 'bg-sky-500/[0.06] ring-2 ring-sky-500/50'
+                    : 'ring-transparent hover:bg-muted/25 hover:ring-input',
+              ],
         ]
       )}
       data-slot="synced-block"
@@ -977,116 +1161,108 @@ export function SyncedBlockElement(
             ref={attachChromeSurface}
             aria-label="Synced block actions"
             className={cn(
-              'z-20 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] select-none motion-reduce:transition-none sm:absolute sm:top-1.5 sm:right-1.5 sm:max-w-[calc(100%-0.75rem)]',
-              showToolbar
-                ? 'pointer-events-auto opacity-100 max-sm:mb-1.5 max-sm:block'
-                : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/synced-block:pointer-events-auto group-hover/synced-block:opacity-100 max-sm:mb-1.5 max-sm:hidden max-sm:group-focus-within/synced-block:pointer-events-auto max-sm:group-focus-within/synced-block:block max-sm:group-focus-within/synced-block:opacity-100 max-sm:group-data-[editor-selected=true]/synced-block:pointer-events-auto max-sm:group-data-[editor-selected=true]/synced-block:block max-sm:group-data-[editor-selected=true]/synced-block:opacity-100 [@media(hover:none),(pointer:coarse)]:group-focus-within/synced-block:pointer-events-auto [@media(hover:none),(pointer:coarse)]:group-focus-within/synced-block:opacity-100 [@media(hover:none),(pointer:coarse)]:group-data-[editor-selected=true]/synced-block:pointer-events-auto [@media(hover:none),(pointer:coarse)]:group-data-[editor-selected=true]/synced-block:opacity-100'
+              'absolute z-20 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] select-none motion-reduce:transition-none',
+              isStructured ? 'right-0' : 'right-2.5',
+              flipBelow
+                ? 'top-full mt-1 before:absolute before:inset-x-0 before:bottom-full before:h-2'
+                : 'bottom-full mb-1 after:absolute after:inset-x-0 after:top-full after:h-2',
+              showToolbar || (localActive && (!syncedId || isPeerSyncedActive))
+                ? 'pointer-events-auto opacity-100'
+                : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-focus-within/synced-block:pointer-events-auto group-focus-within/synced-block:opacity-100 group-hover/synced-block:pointer-events-auto group-hover/synced-block:opacity-100 group-data-[editor-selected=true]/synced-block:pointer-events-auto group-data-[editor-selected=true]/synced-block:opacity-100'
             )}
+            data-placement={flipBelow ? 'bottom' : 'top'}
             role="toolbar"
           >
-            <div className="inline-flex max-w-full flex-wrap items-center justify-between gap-1 rounded-sm border border-border/80 bg-popover/95 px-1.5 py-0.5 text-xs text-muted-foreground shadow-xs backdrop-blur-xs max-sm:flex">
-              <div className="flex min-w-0 flex-wrap items-center gap-1">
-                <RefreshCwIcon
-                  aria-hidden="true"
-                  className="mr-0.5 size-3 shrink-0 text-destructive"
-                />
-                {transclusionScope && (
-                  <span
-                    className="inline-flex shrink-0 items-center rounded-full border border-border bg-muted/70 px-1.5 py-0.5 text-xs font-medium text-foreground"
-                    data-slot="synced-scope-badge"
-                  >
-                    {TRANSCLUSION_SCOPE_LABELS[transclusionScope]}
-                  </span>
-                )}
-                {effectiveRole === 'source' ? (
-                  <span
-                    className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive"
-                    data-slot="synced-role-badge"
-                  >
-                    Source
-                  </span>
-                ) : originDocId ? (
-                  <button
-                    className="extend-touch-target inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:max-w-44"
-                    data-slot="synced-transclusion-origin"
-                    onClick={() => workspace?.onNavigateHost?.(originDocId)}
-                    onPointerDown={(event) => event.preventDefault()}
-                    title={`Open source document (${docUrl})`}
+            <div className="inline-flex h-6 flex-nowrap items-center gap-0.5 rounded-md border border-border bg-popover/95 px-1 text-xs whitespace-nowrap text-muted-foreground shadow-sm backdrop-blur-xs sm:h-7">
+              <Popover
+                onOpenChange={(nextOpen) => {
+                  setHostsOpen(nextOpen);
+                  if (nextOpen) {
+                    setAccessOpen(false);
+                    setMoreOpen(false);
+                    if (syncedId) workspace?.onActiveSyncedIdChange?.(syncedId);
+                  }
+                }}
+                open={hostsOpen}
+              >
+                <PopoverTrigger asChild>
+                  <Button
+                    aria-label={pageCountLabel}
+                    className="h-5 gap-1 px-1.5 py-0 text-xs whitespace-nowrap text-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground sm:h-6"
+                    size="xs"
                     type="button"
+                    variant="ghost"
                   >
-                    <span className="truncate">From {sourceDocTitle}</span>
-                    <ExternalLinkIcon
+                    <RefreshCwIcon
                       aria-hidden="true"
-                      className="size-2.5 shrink-0"
+                      className="size-3 shrink-0 text-sky-600 dark:text-sky-400"
                     />
-                  </button>
-                ) : null}
-                {hosts.length > 0 && (
-                  <div className="relative">
-                    <Button
-                      className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
-                      onClick={() => {
-                        setHostsOpen((prev) => !prev);
-                        setAccessOpen(false);
-                      }}
-                      onPointerDown={(event) => event.preventDefault()}
-                      size="xs"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <Link2Icon className="size-3" />
-                      <span className="tabular-nums">
-                        {otherHostCount > 0
-                          ? `Editing in ${otherHostCount} other ${otherHostCount === 1 ? 'page' : 'pages'}`
-                          : 'Synced block'}
+                    {hosts.length > 1 && (
+                      <span className="tabular-nums sm:hidden">
+                        {hosts.length}
                       </span>
-                    </Button>
-                    {hostsOpen && (
-                      <div
-                        className="absolute top-full left-0 z-30 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-md sm:right-0 sm:left-auto"
-                        data-slot="synced-hosts-popover"
-                      >
-                        <div className="px-1.5 pt-0.5 pb-1.5 font-medium text-muted-foreground tabular-nums">
-                          Active hosts ({hosts.length})
-                        </div>
-                        <ul className="space-y-1">
-                          {hosts.map((host) => (
-                            <li
-                              className="flex min-w-0 items-center justify-between gap-2 rounded-sm px-1.5 py-1 hover:bg-muted"
-                              key={host.documentId}
-                            >
-                              <button
-                                className="min-w-0 truncate text-left font-medium text-foreground"
-                                onClick={() => {
-                                  workspace?.onNavigateHost?.(host.documentId);
-                                  setHostsOpen(false);
-                                }}
-                                type="button"
-                              >
-                                {host.title}
-                              </button>
-                              {host.isOriginal && (
-                                <span className="shrink-0 rounded-sm bg-destructive/10 px-1 py-0.5 text-xs font-medium tracking-wide text-destructive">
-                                  ORIGINAL
-                                </span>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
                     )}
+                    <span className="hidden tabular-nums sm:inline">
+                      {pageCountLabel}
+                    </span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  className="w-56 p-1.5 text-xs"
+                  data-slot="synced-hosts-popover"
+                  sideOffset={6}
+                >
+                  <div className="px-1.5 pt-0.5 pb-1.5 font-medium text-muted-foreground tabular-nums">
+                    Active hosts ({hosts.length})
                   </div>
-                )}
+                  {hosts.length > 0 ? (
+                    <ul className="space-y-1">
+                      {hosts.map((host) => (
+                        <li
+                          className="flex min-w-0 items-center justify-between gap-2 rounded-sm px-1.5 py-1 hover:bg-muted"
+                          key={host.documentId}
+                        >
+                          <button
+                            className="min-w-0 truncate text-left font-medium text-foreground"
+                            onClick={() => {
+                              workspace?.onNavigateHost?.(host.documentId);
+                              setHostsOpen(false);
+                            }}
+                            type="button"
+                          >
+                            {host.title}
+                          </button>
+                          {host.isOriginal && (
+                            <span className="shrink-0 rounded-full bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-sky-700 dark:text-sky-300">
+                              ORIGINAL
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="px-1.5 py-1 text-muted-foreground">
+                      Only on this page.
+                    </p>
+                  )}
+                </PopoverContent>
+              </Popover>
 
-                {entry?.allowedActors && (
-                  <div className="relative">
+              {entry?.allowedActors && (
+                <Popover
+                  onOpenChange={(nextOpen) => {
+                    setAccessOpen(nextOpen);
+                    if (nextOpen) {
+                      setHostsOpen(false);
+                      setMoreOpen(false);
+                    }
+                  }}
+                  open={accessOpen}
+                >
+                  <PopoverTrigger asChild>
                     <Button
-                      className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
-                      onClick={() => {
-                        setAccessOpen((prev) => !prev);
-                        setHostsOpen(false);
-                      }}
-                      onPointerDown={(event) => event.preventDefault()}
+                      className="h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
                       size="xs"
                       type="button"
                       variant="ghost"
@@ -1096,77 +1272,91 @@ export function SyncedBlockElement(
                         Access ({entry.allowedActors.length})
                       </span>
                     </Button>
-                    {accessOpen && (
-                      <div
-                        className="absolute top-full left-0 z-30 mt-1 w-48 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-2 text-xs text-popover-foreground shadow-md sm:right-0 sm:left-auto"
-                        data-slot="synced-access-popover"
-                      >
-                        <div className="mb-1 font-medium text-muted-foreground">
-                          Authorized viewers
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {entry.allowedActors.map((actor) => (
-                            <span
-                              className="rounded-full border border-border bg-muted px-2 py-1 text-xs text-foreground"
-                              key={actor}
-                            >
-                              {actor}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    className="w-48 p-2 text-xs"
+                    data-slot="synced-access-popover"
+                    sideOffset={6}
+                  >
+                    <div className="mb-1 font-medium text-muted-foreground">
+                      Authorized viewers
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {entry.allowedActors.map((actor) => (
+                        <span
+                          className="rounded-full bg-muted px-2 py-0.5 text-xs text-foreground"
+                          key={actor}
+                        >
+                          {actor}
+                        </span>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )}
 
-              <div className="flex shrink-0 items-center gap-0.5">
-                <Button
-                  aria-busy={copying || undefined}
-                  className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
-                  disabled={copying}
-                  onClick={handleCopyAndSync}
-                  onPointerDown={(event) => event.preventDefault()}
-                  size="xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  <CopyIcon className="size-3" />
-                  Copy
-                </Button>
+              <Button
+                aria-busy={copying || undefined}
+                aria-label="Copy synced block"
+                className="h-5 gap-1 px-1.5 py-0 text-xs whitespace-nowrap sm:h-6"
+                disabled={copying}
+                onClick={handleCopyAndSync}
+                onPointerDown={(event) => event.preventDefault()}
+                size="xs"
+                type="button"
+                variant="ghost"
+              >
+                <CopyIcon className="size-3" />
+                <span className="hidden sm:inline">Copy</span>
+              </Button>
 
-                <Button
-                  className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
-                  disabled={proposing}
-                  onClick={handleUnsync}
-                  onPointerDown={(event) => event.preventDefault()}
-                  size="xs"
-                  title={
-                    proposing
-                      ? 'Unsync is unavailable in suggesting mode'
-                      : 'Convert this portal into local editable blocks'
+              <DropdownMenu
+                onOpenChange={(nextOpen) => {
+                  setMoreOpen(nextOpen);
+                  if (nextOpen) {
+                    setHostsOpen(false);
+                    setAccessOpen(false);
+                    if (syncedId) workspace?.onActiveSyncedIdChange?.(syncedId);
                   }
-                  type="button"
-                  variant="ghost"
-                >
-                  <UnlinkIcon className="size-3" />
-                  Unsync
-                </Button>
-
-                {workspace && syncedId && (
+                }}
+                open={moreOpen}
+              >
+                <DropdownMenuTrigger asChild>
                   <Button
-                    className="extend-touch-target h-6 px-1.5 py-0 text-xs whitespace-nowrap text-destructive hover:text-destructive"
-                    disabled={proposing}
-                    onClick={handleUnsyncAll}
-                    onPointerDown={(event) => event.preventDefault()}
+                    aria-label="More synced block actions"
+                    className="size-5 p-0 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground sm:size-6"
                     size="xs"
                     type="button"
                     variant="ghost"
                   >
-                    Unsync all
+                    <MoreHorizontalIcon className="size-3.5" />
                   </Button>
-                )}
-              </div>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-40 text-xs"
+                  sideOffset={6}
+                >
+                  <DropdownMenuItem
+                    disabled={proposing}
+                    onSelect={handleUnsync}
+                  >
+                    <UnlinkIcon className="size-3.5 text-muted-foreground" />
+                    Unsync
+                  </DropdownMenuItem>
+                  {workspace && syncedId && (
+                    <DropdownMenuItem
+                      disabled={proposing}
+                      onSelect={handleUnsyncAll}
+                      variant="destructive"
+                    >
+                      <UnlinkIcon className="size-3.5" />
+                      Unsync all
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
 
@@ -1192,7 +1382,6 @@ export function SyncedBlockElement(
 
 export function SyncedBlockToolbarButton() {
   const editor = useEditor();
-  const [open, setOpen] = React.useState(false);
 
   const insertPortal = () => {
     const id = `portal-${Date.now().toString(36)}`;
@@ -1209,7 +1398,6 @@ export function SyncedBlockToolbarButton() {
       ],
       syncedId: id,
     });
-    setOpen(false);
   };
 
   const insertVotingTable = () => {
@@ -1229,7 +1417,6 @@ export function SyncedBlockToolbarButton() {
       ) as unknown as Value,
       syncedId: id,
     });
-    setOpen(false);
   };
 
   const insertStatusTracker = () => {
@@ -1253,57 +1440,41 @@ export function SyncedBlockToolbarButton() {
       ) as unknown as Value,
       syncedId: id,
     });
-    setOpen(false);
   };
 
   return (
-    <div className="relative inline-flex" data-slot="synced-block-toolbar">
-      <Button
-        aria-expanded={open}
-        className="h-8 gap-1.5 px-2.5 text-xs"
-        onClick={() => setOpen((prev) => !prev)}
-        onPointerDown={(event) => event.preventDefault()}
-        size="sm"
-        type="button"
-        variant="ghost"
-      >
-        <SquareSplitHorizontalIcon className="size-3.5" />
-        Synced block
-      </Button>
-      {open && (
-        <div className="absolute top-9 left-0 z-30 flex w-48 flex-col gap-0.5 rounded-md border border-border bg-popover p-1 text-xs shadow-md">
+    <div className="inline-flex" data-slot="synced-block-toolbar">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
           <Button
-            className="h-7 justify-start gap-2 px-2 text-xs"
-            onClick={insertPortal}
+            className="h-7 gap-1 px-2 text-xs data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
             size="xs"
             type="button"
             variant="ghost"
           >
-            <RefreshCwIcon className="size-3.5 text-destructive" />
-            Synced portal
+            <PlusIcon className="size-3.5 text-muted-foreground" />
+            Insert
           </Button>
-          <Button
-            className="h-7 justify-start gap-2 px-2 text-xs"
-            onClick={insertVotingTable}
-            size="xs"
-            type="button"
-            variant="ghost"
-          >
-            <CheckCheckIcon className="size-3.5 text-foreground" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="w-44 text-xs"
+          sideOffset={6}
+        >
+          <DropdownMenuItem onSelect={insertPortal}>
+            <RefreshCwIcon className="size-3.5 text-muted-foreground" />
+            Synced text
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={insertVotingTable}>
+            <CheckCheckIcon className="size-3.5 text-muted-foreground" />
             Voting table
-          </Button>
-          <Button
-            className="h-7 justify-start gap-2 px-2 text-xs"
-            onClick={insertStatusTracker}
-            size="xs"
-            type="button"
-            variant="ghost"
-          >
-            <ListTodoIcon className="size-3.5 text-emerald-600" />
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={insertStatusTracker}>
+            <ListTodoIcon className="size-3.5 text-muted-foreground" />
             Status tracker
-          </Button>
-        </div>
-      )}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
@@ -1366,6 +1537,9 @@ export function useWorkspaceSyncedTransclusion(
     const unsubDelta = workspace.subscribeDeltas(() => {
       setScanVersion((v) => v + 1);
     });
+    for (const summary of workspace.list()) {
+      controller.syncDoc(summary.id);
+    }
     return () => {
       unsubCommit();
       unsubDelta();
@@ -1476,18 +1650,15 @@ const MATCH_KIND_BADGE: Record<
   { className: string; label: string }
 > = {
   alias: {
-    className:
-      'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+    className: 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
     label: 'Alias',
   },
   exact: {
-    className:
-      'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    className: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
     label: 'Exact',
   },
   semantic: {
-    className:
-      'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+    className: 'bg-violet-500/12 text-violet-700 dark:text-violet-300',
     label: 'Semantic',
   },
 };
@@ -1606,7 +1777,7 @@ export function UnlinkedMentionsDrawer({
                         </button>
                         <span
                           className={cn(
-                            'shrink-0 rounded-full border px-1.5 py-0.5 text-xs font-medium',
+                            'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
                             badge.className
                           )}
                         >

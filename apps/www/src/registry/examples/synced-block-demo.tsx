@@ -28,7 +28,6 @@ import {
   SyncedBlockKit,
   SyncedBlockToolbarButton,
   SyncedBlockWorkspaceProvider,
-  UnlinkedMentionsDrawer,
   useWorkspaceSyncedTransclusion,
   WorkspaceDocLinkElement,
 } from '@/registry/components/editor/synced-block';
@@ -42,7 +41,6 @@ const requireDocId = (raw: string): DocId => {
 
 const DOC_LAUNCH = requireDocId('q4-launch-plan');
 const DOC_BRIEF = requireDocId('executive-brief');
-const DOC_SECURITY = requireDocId('security-policy');
 
 const DEMO_PLUGINS = [
   ...BasicNodesKit,
@@ -56,8 +54,8 @@ const DEMO_PLUGINS = [
 const SHARED_BLOCKS: ReadonlyArray<
   readonly [id: string, scope: SyncedTransclusionScope]
 > = [
-  ['launch-gate', 'section'],
   ['launch-vote', 'block'],
+  ['launch-gate', 'section'],
   ['launch-tracker', 'block'],
 ];
 
@@ -155,8 +153,8 @@ const createDemoWorkspace = () => {
       aliases: ['v4.0 Launch Plan'],
       id: DOC_LAUNCH,
       initialValue: buildDocValue(
-        'Engineering · v4.0 release. ',
-        'Ships the sync engine, usage pricing, and tenant SSO per our zero-trust encryption controls.',
+        'Engineering · v4.0. ',
+        'Vote, gate, and milestones stay live across both docs.',
         'source'
       ),
       keywords: ['release', 'pricing', 'milestones'],
@@ -167,33 +165,13 @@ const createDemoWorkspace = () => {
       aliases: ['Leadership Review'],
       id: DOC_BRIEF,
       initialValue: buildDocValue(
-        'Leadership review · Dec 3. ',
-        'Track Q4 Launch Plan readiness before approving the production ship window.',
+        'Leadership · Dec 3. ',
+        'Live mirror of Q4 Launch Plan readiness for sign-off.',
         'embed'
       ),
       keywords: ['leadership', 'approval', 'sign-off'],
       summary: 'Executive sign-off brief tracking release readiness.',
       title: 'Executive Brief',
-    },
-    {
-      aliases: ['Tenant Security Standard'],
-      id: DOC_SECURITY,
-      initialValue: {
-        children: [
-          {
-            children: [
-              {
-                text: 'All production workspaces enforce tenant SSO, zero-trust encryption controls, and audit logging.',
-              },
-            ],
-            id: 'sec-p1',
-            type: 'paragraph',
-          },
-        ],
-      },
-      keywords: ['encryption', 'sso', 'zero-trust', 'audit'],
-      summary: 'Zero-trust encryption controls, tenant SSO, and audit policy.',
-      title: 'Security Policy',
     },
   ];
   for (const doc of seedDocs) {
@@ -234,33 +212,14 @@ export default function SyncedBlockDemo() {
         onUnsyncAll={state.unsyncAll}
         workspace={workspace}
       >
-        <div className="flex h-full min-h-0 w-full flex-col gap-3 p-3 md:p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">
-                Launch Workspace
-              </span>
-              <span aria-hidden="true">·</span>
-              <span data-slot="workspace-backlink-count">
-                {state.backlinkCount}{' '}
-                {state.backlinkCount === 1 ? 'backlink' : 'backlinks'}
-              </span>
-            </div>
-            <UnlinkedMentionsDrawer
-              backlinkCount={state.backlinkCount}
-              mentions={state.mentions}
-              onConvert={state.convertMention}
-              onDismiss={state.dismissMention}
-              onNavigateDoc={setFocusedDoc}
-            />
-          </div>
-          <div className="grid min-h-0 w-full flex-1 grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="flex h-full min-h-0 w-full flex-col p-2.5 md:p-4">
+          <div className="grid min-h-0 w-full flex-1 grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3">
             {VISIBLE_DOCS.map(({ id, title }) => {
               const editor = workspace.doc(id).editor();
               if (!editor) return null;
               return (
                 <section
-                  className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xs transition-shadow data-active:border-primary/60 data-active:ring-2 data-active:ring-primary/15"
+                  className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-input bg-background shadow-2xs transition-colors data-active:border-foreground/25"
                   data-active={focusedDoc === id || undefined}
                   data-slot={`synced-doc-pane-${id}`}
                   key={id}
@@ -272,7 +231,7 @@ export default function SyncedBlockDemo() {
                         <span className="truncate text-sm font-semibold">
                           {title}
                         </span>
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                           <span className="size-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse" />
                           Live
                         </span>
@@ -281,7 +240,10 @@ export default function SyncedBlockDemo() {
                     </Toolbar>
                     <EditorContainer className="min-h-0 flex-1 overflow-y-auto">
                       <EditorFrame>
-                        <Editor className="px-5 pt-4 pb-6" variant="none" />
+                        <Editor
+                          className="px-3.5 pt-2 pb-4 text-sm sm:px-5 sm:pt-3 sm:pb-5 sm:text-base"
+                          variant="none"
+                        />
                       </EditorFrame>
                     </EditorContainer>
                   </EditorRoot>
