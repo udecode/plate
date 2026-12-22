@@ -38,6 +38,10 @@ export function getEditorName(id: EditorId) {
 }
 
 const CN_LABELS: Record<string, string> = {
+  '$0 AGPL-3.0': '$0 AGPL-3.0',
+  '$0 GPL-2.0+': '$0 GPL-2.0+',
+  '$0 MIT core': '$0 MIT 核心',
+  '$0 MPL-2.0': '$0 MPL-2.0',
   '$49/mo ann': '年付 $49/月',
   '1 app / license': '限 1 个应用',
   '3rd-party': '第三方',

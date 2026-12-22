@@ -1,5 +1,6 @@
 'use client';
 
+import { ArrowLeftIcon } from 'lucide-react';
 import type { Route } from 'next';
 import Link, { type LinkProps } from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -82,7 +83,10 @@ export function MobileNav({
   const renderNavLink = (
     item: SidebarNavItem,
     key: React.Key,
-    { className: innerClassName }: { className?: string } = {}
+    {
+      active = false,
+      className: innerClassName,
+    }: { active?: boolean; className?: string } = {}
   ) => {
     if (item.disabled || !item.href) return null;
 
@@ -92,6 +96,7 @@ export function MobileNav({
     return (
       <MobileLink
         key={key}
+        aria-current={active ? 'page' : undefined}
         className={innerClassName}
         onOpenChange={setOpen}
         href={href}
@@ -146,25 +151,31 @@ export function MobileNav({
       </PopoverTrigger>
       {/* oxlint-disable-next-line react-doctor/no-transition-all -- [P1 local-invariant] The shared popover owns its transition properties; this caller only sets duration and backdrop behavior. */}
       <PopoverContent
-        className="no-scrollbar h-(--radix-popper-available-height) w-(--radix-popper-available-width) overflow-y-auto overscroll-contain rounded-none border-none bg-background/90 p-0 shadow-none backdrop-blur duration-100"
+        className="no-scrollbar h-(--radix-popper-available-height) w-(--radix-popper-available-width) overflow-y-auto overscroll-contain rounded-none border-none bg-background/95 p-0 shadow-none backdrop-blur duration-100"
         align="start"
         alignOffset={-16}
         side="bottom"
         sideOffset={12}
       >
-        <div className="flex flex-col gap-12 overflow-auto p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
-          <div className="flex flex-col gap-4">
-            <div className="text-sm font-medium text-muted-foreground">
+        <div className="flex flex-col gap-5 overflow-auto p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
+          <div className="flex flex-col gap-2.5">
+            <div className="px-2 font-mono text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
               {content.menu}
             </div>
-            <div className="flex flex-col gap-3">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1">
               {items.map((item, index) =>
-                renderNavLink(item, item.href ?? item.title ?? index)
+                renderNavLink(item, item.href ?? item.title ?? index, {
+                  className:
+                    'inline-flex min-h-9 items-center rounded-md px-2 text-base font-medium text-foreground hover:bg-accent',
+                })
               )}
             </div>
           </div>
-          <div className="flex flex-col gap-3" data-slot="mobile-nav-language">
-            <div className="text-sm font-medium text-muted-foreground">
+          <div
+            className="flex items-center justify-between gap-3 border-y border-border/60 px-2 py-3"
+            data-slot="mobile-nav-language"
+          >
+            <div className="font-mono text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
               {content.language}
             </div>
             <div className="flex items-center gap-2">
@@ -180,7 +191,7 @@ export function MobileNav({
                   <Button
                     key={option.id}
                     aria-pressed={active}
-                    className="h-9 px-3.5 text-sm shadow-none"
+                    className="h-8 px-3 text-xs shadow-none"
                     size="sm"
                     type="button"
                     variant={active ? 'secondary' : 'outline'}
@@ -199,8 +210,28 @@ export function MobileNav({
               })}
             </div>
           </div>
-          <div className="flex flex-col gap-8">
-            {showLaneSwitcher ? (
+          <div className="flex flex-col gap-5">
+            {docsView.backLink ? (
+              <div className="flex flex-col gap-2">
+                <MobileLink
+                  className="inline-flex min-h-8 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  href={hrefWithLocale(docsView.backLink.href, locale)}
+                  onOpenChange={setOpen}
+                >
+                  <ArrowLeftIcon className="size-3.5" />
+                  <span>
+                    {locale === 'cn'
+                      ? docsView.backLink.titleCn
+                      : docsView.backLink.title}
+                  </span>
+                </MobileLink>
+                {docsView.nested?.title ? (
+                  <div className="px-2 font-mono text-xs font-semibold tracking-[0.06em] text-foreground uppercase">
+                    {docsView.nested.title}
+                  </div>
+                ) : null}
+              </div>
+            ) : showLaneSwitcher ? (
               <DocsLaneSwitcher
                 lane={docsView.lane}
                 locale={locale}
@@ -209,25 +240,43 @@ export function MobileNav({
               />
             ) : null}
             {navTree.map((section, sectionIndex) => (
-              <div key={sectionIndex} className="flex flex-col gap-4">
-                <div className="text-sm font-medium text-muted-foreground">
+              <div key={sectionIndex} className="flex flex-col gap-1.5">
+                <div className="px-2 font-mono text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
                   {getLocalizedNavTitle(section, locale)}
                 </div>
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-0.5">
                   {section.items?.map((item) => {
                     const shouldFlatten =
                       !item.title || FLATTEN_SECTIONS.has(item.title);
                     const showChildren =
                       !shouldFlatten &&
                       (!item.href || isDocsNavItemExpanded(item, pathname));
+                    const isItemActive = Boolean(
+                      item.href &&
+                      normalizeDocsHref(item.href) === normalizedPathname
+                    );
 
                     if (shouldFlatten && item.items?.length) {
-                      return item.items.map((nestedItem) =>
-                        renderNavLink(
+                      return item.items.map((nestedItem) => {
+                        const isNestedActive = Boolean(
+                          nestedItem.href &&
+                          normalizeDocsHref(nestedItem.href) ===
+                            normalizedPathname
+                        );
+
+                        return renderNavLink(
                           nestedItem,
-                          `${section.title}:${nestedItem.href ?? nestedItem.title}`
-                        )
-                      );
+                          `${section.title}:${nestedItem.href ?? nestedItem.title}`,
+                          {
+                            active: isNestedActive,
+                            className: cn(
+                              'inline-flex min-h-9 items-center rounded-md px-2 text-sm font-normal text-muted-foreground hover:text-foreground',
+                              isNestedActive &&
+                                'bg-accent font-medium text-foreground'
+                            ),
+                          }
+                        );
+                      });
                     }
 
                     return (
@@ -235,24 +284,41 @@ export function MobileNav({
                         key={`${section.title}:${item.href ?? item.title}`}
                       >
                         {item.href ? (
-                          renderNavLink(item, item.href)
+                          renderNavLink(item, item.href, {
+                            active: isItemActive,
+                            className: cn(
+                              'inline-flex min-h-9 items-center rounded-md px-2 text-sm font-normal text-muted-foreground hover:text-foreground',
+                              isItemActive &&
+                                'bg-accent font-medium text-foreground'
+                            ),
+                          })
                         ) : (
-                          <div className="text-lg font-medium">
+                          <div className="px-2 py-1 text-xs font-medium text-foreground/80">
                             {getLocalizedNavTitle(item, locale)}
                           </div>
                         )}
                         {showChildren && item.items?.length ? (
-                          <div className="ml-4 flex flex-col gap-2">
-                            {item.items.map((nestedItem) =>
-                              renderNavLink(
+                          <div className="ml-3 flex flex-col gap-0.5 border-l border-border/60 pl-2">
+                            {item.items.map((nestedItem) => {
+                              const isNestedActive = Boolean(
+                                nestedItem.href &&
+                                normalizeDocsHref(nestedItem.href) ===
+                                  normalizedPathname
+                              );
+
+                              return renderNavLink(
                                 nestedItem,
                                 nestedItem.href ?? nestedItem.title ?? 'item',
                                 {
-                                  className:
-                                    'font-normal text-lg text-muted-foreground',
+                                  active: isNestedActive,
+                                  className: cn(
+                                    'inline-flex min-h-9 items-center rounded-md px-2 text-sm font-normal text-muted-foreground hover:text-foreground',
+                                    isNestedActive &&
+                                      'bg-accent font-medium text-foreground'
+                                  ),
                                 }
-                              )
-                            )}
+                              );
+                            })}
                           </div>
                         ) : null}
                       </React.Fragment>

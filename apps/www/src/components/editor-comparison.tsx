@@ -12,6 +12,11 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
   EDITOR_COMPARISON_FILTERS,
   EDITOR_COMPARISON_GROUPS,
   EDITOR_COMPARISON_TONES,
@@ -90,20 +95,38 @@ function StatusPill({
   }
 
   const Icon = TONE_ICON[value.tone];
-
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs leading-4 font-medium whitespace-nowrap',
-        TONE_PILL[value.tone],
-        note &&
-          'cursor-help underline decoration-current/40 decoration-dotted underline-offset-2'
-      )}
-      title={note}
-    >
+  const pillClassName = cn(
+    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs leading-4 font-medium whitespace-nowrap',
+    TONE_PILL[value.tone],
+    note &&
+      'cursor-pointer underline decoration-current/40 decoration-dotted underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+  );
+  const pillContent = (
+    <>
       <Icon aria-hidden className="size-3 shrink-0" strokeWidth={2.5} />
       {localizeEditorComparisonLabel(value.label, locale)}
-    </span>
+    </>
+  );
+
+  if (!note) {
+    return <span className={pillClassName}>{pillContent}</span>;
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button className={pillClassName} title={note} type="button">
+          {pillContent}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="center"
+        className="w-64 p-3 text-left text-xs leading-relaxed text-foreground"
+        sideOffset={6}
+      >
+        {note}
+      </PopoverContent>
+    </Popover>
   );
 }
 

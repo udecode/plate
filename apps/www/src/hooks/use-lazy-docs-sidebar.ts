@@ -8,9 +8,25 @@ type DocsLocale = 'cn' | 'en';
 
 const sidebarCache = new Map<DocsLocale, DocsSidebar>();
 const sidebarPromises = new Map<DocsLocale, Promise<DocsSidebar>>();
+const sidebarListeners = new Set<() => void>();
+
+function notifySidebarListeners() {
+  for (const listener of sidebarListeners) {
+    listener();
+  }
+}
 
 function normalizeLocale(locale: string): DocsLocale {
   return locale === 'cn' ? 'cn' : 'en';
+}
+
+export function seedDocsSidebar(locale: string, sidebar: DocsSidebar) {
+  const normalizedLocale = normalizeLocale(locale);
+  if (sidebarCache.get(normalizedLocale) === sidebar) return;
+
+  sidebarCache.set(normalizedLocale, sidebar);
+  sidebarPromises.delete(normalizedLocale);
+  notifySidebarListeners();
 }
 
 function loadSidebar(locale: string) {
@@ -38,6 +54,7 @@ function loadSidebar(locale: string) {
     .then((sidebar) => {
       sidebarCache.set(normalizedLocale, sidebar);
       sidebarPromises.delete(normalizedLocale);
+      notifySidebarListeners();
 
       return sidebar;
     })
@@ -62,7 +79,21 @@ export function useLazyDocsSidebar(locale: string, enabled: boolean) {
   );
 
   React.useEffect(() => {
-    if (!enabled) return undefined;
+    const syncFromCache = () => {
+      const cached = sidebarCache.get(normalizedLocale);
+      if (cached) {
+        setSidebar((prev) => (prev === cached ? prev : cached));
+      }
+    };
+
+    syncFromCache();
+    sidebarListeners.add(syncFromCache);
+
+    if (!enabled) {
+      return () => {
+        sidebarListeners.delete(syncFromCache);
+      };
+    }
 
     let mounted = true;
 
@@ -80,6 +111,7 @@ export function useLazyDocsSidebar(locale: string, enabled: boolean) {
 
     return () => {
       mounted = false;
+      sidebarListeners.delete(syncFromCache);
     };
   }, [enabled, normalizedLocale]);
 

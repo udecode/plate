@@ -19,6 +19,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
+import { seedDocsSidebar } from '@/hooks/use-lazy-docs-sidebar';
 import { useLocale } from '@/hooks/useLocale';
 import {
   getLocalizedNavTitle,
@@ -115,6 +116,10 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
       ...view.sections.slice(agentsIndex + 1),
     ];
   }, [isAgentsPage, view.sections]);
+
+  React.useEffect(() => {
+    seedDocsSidebar(locale, sidebar);
+  }, [locale, sidebar]);
 
   React.useLayoutEffect(() => {
     restoreDocsNavScroll(DOCS_NAV_SCROLL_KEY);

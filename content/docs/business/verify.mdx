@@ -1,11 +1,11 @@
 ---
 title: Plate Verify CI
-description: Run zero-PII property-based editor fuzzing, adversarial breach probes, and shrunk counterexample CI in local CI and GitHub Actions.
+description: Run zero-PII property-based editor fuzzing, adversarial breach probes, and shrunk counterexample replay locally and in GitHub Actions.
 ---
 
-`plate verify` runs 6 Plate Business verification suites (`editor` by default, `sync-security`, `ai-sandbox`, and `records-security` auto-enabled when configured, and opt-in `browser-editor` and `browser-ime`) inside your own CI runner or developer workstation, covering up to 34 available security checks across 4 packs (`security-kernel`, `agent-security`, `records-security`, `compliance-pdf`). Your source code, editor schema, documents, and findings never leave your infrastructure. Active runs exchange `PLATE_VERIFY_KEY` at `POST https://api.platejs.org/verify/license` for a signed Ed25519 license JWT cached locally (up to 72 hours of transient API outage grace), or run air-gapped with `--offline --license-jwt`.
+`plate verify` runs 6 verification suites across up to 34 available security checks in your own CI runner or developer workstation. Your source code, editor schema, documents, and findings never leave your infrastructure.
 
-See a real pull request failure, GitHub Code Scanning SARIF 2.1.0 alert, shrunk counterexample, and emitted `--emit-test` regression in [`udecode/plate-verify-demo#1`](https://github.com/udecode/plate-verify-demo/pull/1).
+[`udecode/plate-verify-demo#1`](https://github.com/udecode/plate-verify-demo/pull/1) shows a real pull request failure, GitHub Code Scanning SARIF 2.1.0 alert, shrunk counterexample, and emitted `--emit-test` regression.
 
 ## What it checks
 
@@ -20,7 +20,7 @@ See a real pull request failure, GitHub Code Scanning SARIF 2.1.0 alert, shrunk 
 
 - **Auto suite selection (`--suite auto`) and honest counts:** `--suite auto` runs `editor` plus every configured headless security suite (`--suite auto,browser-editor,browser-ime` adds Chromium). Every text, GitHub Summary, and JSON report prints exact executed and skipped suite counts plus per-suite probe names. `--config` auto-discovers `plate-verify.config.{ts,mts,mjs,js}`.
 - **Monotonic baselines and shrunk counterexamples:** Tracks legacy findings with `--baseline` while prioritizing net-new regressions ahead of collapsed baselined items and printing `--update-baseline` hints when resolved. Shrinks new failures for `--replay`, emits tests via `--emit-test` (or `--replay --emit-test`), adds PR annotations, and writes SARIF 2.1.0.
-- **Outage-resilient bundle & license cache:** Online CLI and `udecode/plate-verify-action@v1` runs cache both the Ed25519-verified bundle and signed license JWT locally (`--cache-dir`, `cache-dir`, or `$XDG_CACHE_HOME/plate-verify`) with up to 72h grace on transient `5xx` or network blips. `401`/`403` revocation fails closed (`exit 2`); air-gapped VPCs use `--offline --license-jwt`.
+- **Outage-resilient bundle & license cache:** Active runs exchange `PLATE_VERIFY_KEY` at `POST https://api.platejs.org/verify/license` and cache the Ed25519-verified bundle and signed license JWT locally (`--cache-dir`, `cache-dir`, or `$XDG_CACHE_HOME/plate-verify`) with up to 72h grace on transient `5xx` or network blips. `401`/`403` revocation fails closed (`exit 2`); air-gapped VPCs use `--offline --license-jwt`.
 - **Honest scope limits:** `browser-editor` verifies Chromium headless editor state-machine oracles only, and `browser-ime` verifies Chromium Blink CDP IME and clipboard behavior only (no Android Gboard, iOS UIKit, WebKit, or Gecko coverage). Security checks verify policies wired into `plate-verify.config.ts` and cannot catch external routes that bypass the kernel.
 
 ## Quickstart

@@ -625,10 +625,18 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       cn: '500 / 5k / 50k 云文档，2 / 5 / 10 名开发者；额外席位年付 $39/人/月（月付 $49/月）',
       en: '500 / 5k / 50k cloud docs, 2 / 5 / 10 devs; extra dev $39/dev/mo annual ($49/mo monthly)',
     }),
-    paidEntry: cell('paid', '$49/mo ann', {
-      cn: 'Start 年付 $49/月（$588/年，月付 $59），Team $1,788/年（5k 文档），Business $11,988/年（50k 文档）；Tracked Changes 与 AI Toolkit 均需单独议价',
-      en: 'Start $49/mo annual ($588/yr, $59/mo monthly), Team $1,788/yr (5k docs), Business $11,988/yr (50k docs); Tracked Changes and AI Toolkit are custom-priced add-ons on every plan',
-    }),
+    paidEntry: {
+      label: '$0 MIT core',
+      note: {
+        cn: 'MIT 开源核心免费；Start 年付 $49/月（$588/年，月付 $59），Team $1,788/年（5k 文档），Business $11,988/年（50k 文档）；Tracked Changes 与 AI Toolkit 均需单独议价',
+        en: 'MIT core is free; Start $49/mo annual ($588/yr, $59/mo monthly), Team $1,788/yr (5k docs), Business $11,988/yr (50k docs); Tracked Changes and AI Toolkit are custom-priced add-ons on every plan',
+      },
+      subline: {
+        cn: '付费方案折合每月 $49 起',
+        en: 'Paid from $49/mo equiv',
+      },
+      tone: 'yes',
+    },
   },
   {
     editor: 'blocknote',
@@ -641,10 +649,18 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       cn: 'XL 商业授权每份限 1 个应用（Plate Pro $1,490/年覆盖不限自有应用）',
       en: 'Commercial XL license is limited to 1 application (vs unlimited own apps in Plate Pro at $1,490/yr)',
     }),
-    paidEntry: cell('paid', '$195/mo', {
-      cn: 'Business 年付 $195/月（$2,340/年，月付 $390），限 1 个应用；XL 覆盖 AI、多栏与 PDF/DOCX/ODT/Email 导出',
-      en: 'Business $195/mo annual ($2,340/yr, $390/mo monthly) for 1 app; XL covers AI, multi-column, and PDF/DOCX/ODT/Email export',
-    }),
+    paidEntry: {
+      label: '$0 MPL-2.0',
+      note: {
+        cn: '核心包为免费 MPL-2.0；XL 商业授权 Business 年付 $195/月（$2,340/年，月付 $390），限 1 个应用，覆盖 AI、多栏与 PDF/DOCX/ODT/Email 导出',
+        en: 'Core is free under MPL-2.0; XL Business $195/mo annual ($2,340/yr, $390/mo monthly) for 1 app covers AI, multi-column, and PDF/DOCX/ODT/Email export',
+      },
+      subline: {
+        cn: 'XL 商业版 $195/月起',
+        en: 'XL from $195/mo',
+      },
+      tone: 'partial',
+    },
   },
   {
     editor: 'lexical',
@@ -671,10 +687,18 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       cn: '免费 1k 次加载/月，超额 $40/1k；Essential 5k，Professional 20k',
       en: 'Free 1k loads/mo, $40/1k over; Essential 5k, Professional 20k',
     }),
-    paidEntry: cell('paid', '$79/mo', {
-      cn: 'Essential 年付 $79/月，Professional 年付 $145/月',
-      en: 'Essential $79/mo annual, Professional $145/mo annual',
-    }),
+    paidEntry: {
+      label: '$0 GPL-2.0+',
+      note: {
+        cn: 'GPL-2.0+ 开源免费，云端免费 1k 次加载/月；闭源商用 Essential 年付 $79/月，Professional 年付 $145/月',
+        en: 'Free under GPL-2.0+ or 1k cloud loads/mo; commercial Essential $79/mo annual, Professional $145/mo annual',
+      },
+      subline: {
+        cn: '付费方案 $79/月起',
+        en: 'Paid from $79/mo',
+      },
+      tone: 'paid',
+    },
   },
   {
     editor: 'ckeditor',
@@ -687,10 +711,18 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       cn: '免费 1k 次加载带水印，超额 $60/1k；Essential 5k，Professional 20k',
       en: 'Free 1k loads with watermark, $60/1k over; Essential 5k, Professional 20k',
     }),
-    paidEntry: cell('paid', '$160/mo', {
-      cn: 'Essential $160/月 (年付 $144)，Professional $319/月；协作 $299/月，AI $160 至 $560/月',
-      en: 'Essential $160/mo ($144 annual), Professional $319/mo; Collaboration $299/mo, AI $160 to $560/mo',
-    }),
+    paidEntry: {
+      label: '$0 GPL-2.0+',
+      note: {
+        cn: 'GPL-2.0+ 开源免费，免费 1k 次加载带水印；Essential $160/月 (年付 $144)，Professional $319/月；协作 $299/月，AI $160 至 $560/月',
+        en: 'Free under GPL-2.0+ or 1k watermarked loads/mo; Essential $160/mo ($144 annual), Professional $319/mo; Collaboration $299/mo, AI $160 to $560/mo',
+      },
+      subline: {
+        cn: '付费方案 $160/月起',
+        en: 'Paid from $160/mo',
+      },
+      tone: 'paid',
+    },
   },
   {
     editor: 'quill',
@@ -710,10 +742,18 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       cn: '不限文档与用户，限 1 个授权产品',
       en: 'Unlimited docs and users; 1 licensed product',
     }),
-    paidEntry: cell('paid', '$500/mo', {
-      cn: 'Business $500/月（$6,000/年），不限文档与用户（1 个授权产品），替代 AGPL-3.0',
-      en: 'Business $500/mo ($6,000/yr), unlimited docs and users (1 licensed product), replaces AGPL-3.0',
-    }),
+    paidEntry: {
+      label: '$0 AGPL-3.0',
+      note: {
+        cn: 'AGPL-3.0 开源免费；商业 Business $500/月（$6,000/年），不限文档与用户（1 个授权产品），替代 AGPL-3.0',
+        en: 'Free under AGPL-3.0; commercial Business $500/mo ($6,000/yr), unlimited docs and users (1 licensed product)',
+      },
+      subline: {
+        cn: '付费方案 $500/月起',
+        en: 'Paid from $500/mo',
+      },
+      tone: 'paid',
+    },
   },
 ];
 
