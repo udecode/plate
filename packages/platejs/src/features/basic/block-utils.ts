@@ -7,7 +7,6 @@ import {
   pathEquals,
   type Transaction,
 } from '../../core';
-import { nodesBlocks } from '../../core/verbs/nodes';
 
 export type BlockEntry = readonly [ElementNode, Path];
 
@@ -51,7 +50,7 @@ export function selectedBlocks(
   const targets = at ? [at] : sel?.kind === 'node' ? sel.paths : [sel];
   const entries = new Map<string, BlockEntry>();
   for (const target of targets) {
-    for (const entry of nodesBlocks(tx, { at: target, mode: 'lowest', root })) {
+    for (const entry of tx.nodes.blocks({ at: target, mode: 'lowest', root })) {
       entries.set(entry[1].join(','), entry);
     }
   }

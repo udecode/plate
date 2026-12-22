@@ -411,9 +411,7 @@ export function attachInputController(
       clearEditableSel();
       return;
     }
-    const sel =
-      override ??
-      (current?.kind === 'text' && inRoot(current) ? current : null);
+    const sel = override ?? selection();
     if (!sel || (!force && !readOnly && getActiveElement(doc) !== editable)) {
       return;
     }
@@ -833,7 +831,7 @@ export function attachInputController(
     let marks =
       typing || text === '\n'
         ? (EDITOR_INTERNALS.get(
-            EDITOR_INTERNALS.get(editor)?.parentEditor ?? editor
+            unwrapParentEditor(editor)
           )?.getStoredMarks?.() ?? null)
         : null;
     const initialMarks = marks;
@@ -1007,49 +1005,72 @@ export function attachInputController(
     return Boolean(committed);
   };
 
+  const runInputSurface = (
+    at: TextSelection,
+    origin: string,
+    merge: boolean | undefined,
+    text: string | null,
+    force = false
+  ): boolean | null => {
+    const { inputRules, surfaces } = editor.kit;
+    if (!surfaces.editor || !isCollapsedSelection(at)) return null;
+    const isBreak = text === null;
+    const u = editor.update;
+    if (
+      !(isBreak ? u.break?.insert : u.text?.insert) ||
+      !inputRules.some(({ target, trigger }) =>
+        isBreak
+          ? target === 'insertBreak'
+          : target === 'insertText' &&
+            (force ||
+              trigger === undefined ||
+              trigger instanceof RegExp ||
+              (typeof trigger === 'string'
+                ? trigger === text
+                : trigger.includes(text)))
+      )
+    ) {
+      return null;
+    }
+    const committed = editor.tx(
+      (tx) => {
+        const cur = selection();
+        if (
+          force ||
+          !cur ||
+          !isCollapsedSelection(cur) ||
+          comparePoints(at.focus, cur.focus)
+        ) {
+          tx.setSelection(at);
+        }
+        if (isBreak) u.break.insert({ root });
+        else u.text.insert(text);
+      },
+      semOpts(origin, merge)
+    );
+    sync();
+    return Boolean(committed);
+  };
+
   const insert = (
     sel: TextSelection,
     text: string,
     origin = 'input:insertText'
   ) => {
     const composing = origin === 'input:compositionEnd';
-    const { inputRules, surfaces } = editor.kit;
-    let at = sel;
-    if (inputRules.length && isCollapsedSelection(sel)) {
-      const pt = composing
+    const pt =
+      composing && editor.kit.inputRules.length && isCollapsedSelection(sel)
         ? feats().compositionPoint?.(editor, sel.focus, text, root)
         : null;
-      if (pt) at = range(pt);
-      if (
-        surfaces.editor &&
-        editor.update.text?.insert &&
-        inputRules.some(
-          ({ target, trigger }) =>
-            target === 'insertText' &&
-            (composing ||
-              trigger === undefined ||
-              trigger instanceof RegExp ||
-              (typeof trigger === 'string'
-                ? trigger === text
-                : trigger.includes(text)))
-        )
-      ) {
-        const committed = editor.tx(
-          (tx) => {
-            if (
-              composing ||
-              comparePoints(sel.focus, selection()?.focus ?? sel.focus)
-            ) {
-              tx.setSelection(at);
-            }
-            editor.update.text.insert(text);
-          },
-          semOpts(origin, composing ? compositionReplaced : undefined)
-        );
-        sync();
-        return Boolean(committed);
-      }
-    }
+    const at = pt ? range(pt) : sel;
+    const handled = runInputSurface(
+      at,
+      origin,
+      composing ? compositionReplaced : undefined,
+      text,
+      composing
+    );
+    if (handled !== null) return handled;
     return command('insertText', { text }, origin, (value) =>
       edit(
         at,
@@ -1357,8 +1378,13 @@ export function attachInputController(
 
   const insertBreak = (sel: TextSelection, soft: boolean, ev: Event) => {
     prevent(ev);
-    if (!soft && applyRules(sel.focus, 'break', '\n')) return;
     const origin = soft ? 'input:insertLineBreak' : 'input:insertParagraph';
+    if (!soft) {
+      if (!locked(sel) && runInputSurface(sel, origin, false, null) !== null) {
+        return;
+      }
+      if (applyRules(sel.focus, 'break', '\n')) return;
+    }
     command(soft ? 'insertSoftBreak' : 'insertBreak', {}, origin, () =>
       edit(sel, '\n', origin)
     );
@@ -1985,16 +2011,11 @@ export function attachInputController(
       return;
     }
     desktopDrag.clear();
+    const activeHit = ev.type !== 'pointercancel' && hit;
     pointerFocus =
-      ev.type !== 'pointercancel' &&
-      touch &&
-      hit &&
-      pointerFocus === 'touch-down'
-        ? 'ready'
-        : 'none';
+      activeHit && touch && pointerFocus === 'touch-down' ? 'ready' : 'none';
     if (
-      ev.type !== 'pointercancel' &&
-      hit &&
+      activeHit &&
       ev.isTrusted &&
       !ev.defaultPrevented &&
       !projectedSelection() &&
