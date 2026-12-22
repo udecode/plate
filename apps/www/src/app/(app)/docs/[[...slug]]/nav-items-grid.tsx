@@ -96,35 +96,62 @@ const flattenItems = (items: SidebarNavItem[]): SidebarNavItem[] => {
   return result;
 };
 
-const filterItems = (
-  items: SidebarNavItem[],
-  filter: string
-): SidebarNavItem[] =>
-  items.reduce<SidebarNavItem[]>((acc, item) => {
-    const description = getResolvedDescription(item);
-    const itemMatches =
-      item.title?.toLowerCase().includes(filter) ||
-      item.titleCn?.toLowerCase().includes(filter) ||
-      description?.toLowerCase().includes(filter);
+const ASCII_ALNUM_RE = /[a-z0-9]/u;
 
-    const filteredNestedItems = item.items
-      ? itemMatches
-        ? item.items
-        : filterItems(item.items, filter)
-      : undefined;
+function matchesWordStart(text: string, token: string): boolean {
+  if (!text || !token) return false;
 
-    if (
-      itemMatches ||
-      (filteredNestedItems && filteredNestedItems.length > 0)
-    ) {
-      acc.push({
-        ...item,
-        ...(filteredNestedItems && { items: filteredNestedItems }),
-      });
+  if (!ASCII_ALNUM_RE.test(token[0] ?? '')) {
+    return text.includes(token);
+  }
+
+  let index = text.indexOf(token);
+
+  while (index !== -1) {
+    if (index === 0 || !ASCII_ALNUM_RE.test(text[index - 1] ?? '')) {
+      return true;
     }
 
-    return acc;
-  }, []);
+    index = text.indexOf(token, index + 1);
+  }
+
+  return false;
+}
+
+function scoreNavItem(
+  item: SidebarNavItem,
+  query: string,
+  tokens: string[]
+): number | null {
+  const title = item.title?.toLowerCase() ?? '';
+  const titleCn = item.titleCn?.toLowerCase() ?? '';
+  const description = getResolvedDescription(item)?.toLowerCase() ?? '';
+
+  if (title === query || titleCn === query) return 0;
+  if (title.startsWith(query) || titleCn.startsWith(query)) return 1;
+
+  if (
+    tokens.every(
+      (token) =>
+        matchesWordStart(title, token) || matchesWordStart(titleCn, token)
+    )
+  ) {
+    return 2;
+  }
+
+  if (
+    tokens.every(
+      (token) =>
+        matchesWordStart(title, token) ||
+        matchesWordStart(titleCn, token) ||
+        matchesWordStart(description, token)
+    )
+  ) {
+    return 3;
+  }
+
+  return null;
+}
 
 export function NavItemCard({
   category,
@@ -219,12 +246,47 @@ export function NavItemsGrid({
   const sections = useMemo(() => {
     const normalizedQuery = query.toLowerCase();
 
+    if (!normalizedQuery) {
+      return items
+        .map((group) => ({
+          cards: flattenItems(group.items ?? []),
+          group,
+        }))
+        .filter((section) => section.cards.length > 0);
+    }
+
+    const tokens = normalizedQuery.split(/\s+/u);
+
     return items
-      .map((group) => ({
-        cards: flattenItems(filterItems(group.items ?? [], normalizedQuery)),
-        group,
-      }))
-      .filter((section) => section.cards.length > 0);
+      .map((group, sectionIndex) => {
+        const rankedCards = flattenItems(group.items ?? [])
+          .map((card, cardIndex) => ({
+            card,
+            cardIndex,
+            rank: scoreNavItem(card, normalizedQuery, tokens),
+          }))
+          .filter(
+            (
+              entry
+            ): entry is {
+              card: SidebarNavItem;
+              cardIndex: number;
+              rank: number;
+            } => entry.rank !== null
+          )
+          .sort((a, b) => a.rank - b.rank || a.cardIndex - b.cardIndex);
+
+        return {
+          bestRank: rankedCards[0]?.rank ?? Number.POSITIVE_INFINITY,
+          cards: rankedCards.map((entry) => entry.card),
+          group,
+          sectionIndex,
+        };
+      })
+      .filter((section) => section.cards.length > 0)
+      .sort(
+        (a, b) => a.bestRank - b.bestRank || a.sectionIndex - b.sectionIndex
+      );
   }, [items, query]);
   const shownCount = sections.reduce(
     (count, section) => count + section.cards.length,

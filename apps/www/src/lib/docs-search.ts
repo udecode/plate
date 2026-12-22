@@ -29,6 +29,41 @@ const JSX_TAG_REGEX =
 const JSX_COMMENT_REGEX = /\{\/\*[\s\S]*?\*\/\}/g;
 const EXCESS_NEWLINES_REGEX = /\n{3,}/g;
 const INLINE_JSX_TAG_REGEX = /<\/?[A-Z][A-Za-z0-9._-]*(?:\s+[^>]*)?\/?>/g;
+const MARKDOWN_TABLE_ROW_REGEX = /^\s*\|(.+)\|\s*$/;
+const MARKDOWN_TABLE_SEPARATOR_REGEX =
+  /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
+
+function parseMarkdownTableCells(line: string): string[] | null {
+  const match = MARKDOWN_TABLE_ROW_REGEX.exec(line);
+  if (!match) return null;
+
+  const cells: string[] = [];
+  let current = '';
+
+  for (let i = 0; i < match[1].length; i += 1) {
+    const ch = match[1][i];
+
+    if (ch === '\\' && match[1][i + 1] === '|') {
+      current += '|';
+      i += 1;
+      continue;
+    }
+
+    if (ch === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+
+    current += ch;
+  }
+
+  cells.push(current.trim());
+
+  const nonEmpty = cells.filter(Boolean);
+
+  return nonEmpty.length > 0 ? nonEmpty : null;
+}
 
 export function sanitizeMdxForSearch(markdown: string): string {
   const lines = markdown.split(MARKDOWN_LINE_BREAK_REGEX);
@@ -67,9 +102,23 @@ export function sanitizeMdxForSearch(markdown: string): string {
       continue;
     }
 
-    output.push(
-      line.replace(JSX_COMMENT_REGEX, '').replace(JSX_TAG_REGEX, ' ').trimEnd()
-    );
+    const cleanedLine = line
+      .replace(JSX_COMMENT_REGEX, '')
+      .replace(JSX_TAG_REGEX, ' ')
+      .trimEnd();
+
+    if (MARKDOWN_TABLE_SEPARATOR_REGEX.test(cleanedLine)) {
+      continue;
+    }
+
+    const tableCells = parseMarkdownTableCells(cleanedLine);
+
+    if (tableCells) {
+      output.push(`- ${tableCells.join(' · ')}`);
+      continue;
+    }
+
+    output.push(cleanedLine);
   }
 
   return output.join('\n').replace(EXCESS_NEWLINES_REGEX, '\n\n').trim();

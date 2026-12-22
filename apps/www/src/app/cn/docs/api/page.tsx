@@ -2,28 +2,19 @@ import React, { Suspense } from 'react';
 
 import type { Metadata } from 'next';
 
+import { createDocsIndexMetadata } from '@/app/(app)/docs/[[...slug]]/doc-page';
 import { NavItemsGrid } from '@/app/(app)/docs/[[...slug]]/nav-items-grid';
 import {
   getDocsCategoryGroupsWithDescriptions,
   getDocsRootLinks,
 } from '@/lib/docs-page-tree';
-import { createOgImageUrl } from '@/lib/og-signature';
 
-const title = 'API';
-const description = '浏览所有 Plate API。';
-const ogImage = createOgImageUrl(title, description);
-
-export const metadata: Metadata = {
-  description,
-  openGraph: {
-    images: [{ url: ogImage }],
-  },
-  title,
-  twitter: {
-    card: 'summary_large_image',
-    images: [{ url: ogImage }],
-  },
-};
+export const metadata: Metadata = createDocsIndexMetadata({
+  description: '浏览所有 Plate API。',
+  locale: 'cn',
+  path: '/docs/api',
+  title: 'API',
+});
 
 export default function CNApiPage() {
   return (

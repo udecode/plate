@@ -313,7 +313,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'agent-trace-drawer',
     type: 'registry:component',
     description:
-      'Collapsible inline trace drawer subscribing to live synced-room agent-trace broadcasts with actor filters and block jump.',
+      'Inspect live synced agent traces with actor filters and block jump links.',
     title: 'Agent Trace Drawer',
     meta: {
       docs: [{ route: '/docs/sync', title: 'Sync' }],
@@ -730,7 +730,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'procedure-runner',
     type: 'registry:component',
     description:
-      'Isolated read-only procedure runner over frozen Plate templates with Stop-Step gating, inline diagnostic fields, clickable workflow callouts, and an append-only audit trail.',
+      'Run read-only procedure templates with stop steps, fields, and audit logs.',
     title: 'Procedure Runner',
     meta: {
       docs: [{ route: '/docs/callout' }],
@@ -1573,7 +1573,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'command-bar',
     type: 'registry:component',
     description:
-      'A Raycast-style Cmd+K / Cmd+Shift+K command palette with inline typed argument forms and context attachment.',
+      'Open a Cmd+K command palette with inline argument forms and context chips.',
     title: 'Command Bar',
     meta: {
       docs: [
@@ -1610,7 +1610,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'suggestion-review-bar',
     type: 'registry:component',
     description:
-      'Keyboard multi-hunk review bar over pending authored suggestions with Prev/Next stepping, Accept/Reject and advance, author filter, and bulk actions.',
+      'Review pending suggestions by keyboard with accept, reject, and filters.',
     title: 'Suggestion Review Bar',
     meta: {
       docs: [{ route: '/docs/suggestion' }],
@@ -1687,7 +1687,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'records',
     type: 'registry:component',
     description:
-      'Calculated ledger tables with exact-decimal formulas, cross-sheet workbook references (XLOOKUP, INDEX/MATCH, PMT), relational two-way links and rollups, and Obsidian-Bases live query views (table, board, cards, list, timeline, calendar, gallery, pivot, chart) over workspace frontmatter and inline ledgers.',
+      'Build ledger tables with exact-decimal formulas and cross-sheet refs.',
     title: 'Records & Ledger',
     meta: {
       docs: [{ route: '/docs/table' }],

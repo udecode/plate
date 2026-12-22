@@ -14,6 +14,7 @@ import { Callout } from '@/components/callout';
 import { ComponentInstallation } from '@/components/component-installation';
 import { mdxComponents } from '@/components/mdx-components';
 import { MdxProvider } from '@/components/mdx-provider';
+import { siteConfig } from '@/config/site';
 import { absoluteUrl } from '@/lib/absoluteUrl';
 import { getDocsSidebar, getPagerForDoc } from '@/lib/docs-page-tree';
 import { selectDocsSidebar } from '@/lib/docs-sidebar';
@@ -156,6 +157,7 @@ export async function generateDocMetadata(
   }
 
   const ogImage = createOgImageUrl(title, description ?? '');
+  const formattedTitle = `${title} - ${nestedRootTitle ?? siteConfig.name}`;
 
   return {
     alternates: {
@@ -173,13 +175,11 @@ export async function generateDocMetadata(
           url: ogImage,
         },
       ],
-      title,
+      title: formattedTitle,
       type: 'article',
       url: absoluteUrl(slug),
     },
-    title: nestedRootTitle
-      ? { absolute: `${title} - ${nestedRootTitle}` }
-      : title,
+    title: nestedRootTitle ? { absolute: formattedTitle } : title,
     twitter: {
       card: 'summary_large_image',
       creator: '@udecode',
@@ -189,7 +189,50 @@ export async function generateDocMetadata(
           url: ogImage,
         },
       ],
-      title,
+      title: formattedTitle,
+    },
+  };
+}
+
+export function createDocsIndexMetadata({
+  description,
+  locale = 'en',
+  path,
+  title,
+}: {
+  description: string;
+  locale?: DocsLocale;
+  path: string;
+  title: string;
+}): Metadata {
+  const enPath = normalizeDocsHref(path);
+  const slug = localizeDocsUrl(enPath, locale);
+  const ogImage = createOgImageUrl(title, description);
+  const formattedTitle = `${title} - ${siteConfig.name}`;
+
+  return {
+    alternates: {
+      canonical: slug,
+      languages: {
+        en: enPath,
+        'zh-CN': localizeDocsUrl(enPath, 'cn'),
+      },
+    },
+    description,
+    openGraph: {
+      description,
+      images: [{ url: ogImage }],
+      title: formattedTitle,
+      type: 'website',
+      url: absoluteUrl(slug),
+    },
+    title,
+    twitter: {
+      card: 'summary_large_image',
+      creator: '@udecode',
+      description,
+      images: [{ url: ogImage }],
+      title: formattedTitle,
     },
   };
 }
