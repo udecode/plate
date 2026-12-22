@@ -41,6 +41,12 @@ export type SpaceInkProgramCard = Readonly<
   )
 >;
 
+export interface ProgramTarget {
+  blockId: string;
+  id: string;
+  text: string;
+}
+
 export const HANDWRITING_FONT = "'Bradley Hand', 'Caveat', cursive";
 export const SPACEINK_POCKET_TYPE = 'spaceinkPocket' as const;
 export const PEN_COLOR = '#c2410c';
@@ -51,7 +57,7 @@ export const PROGRAM_HIGHLIGHTERS = {
 } as const;
 
 export const TYPOGRAPHY_PRESETS = {
-  compact: [450, "'Inter',sans-serif", 'Compact', 1.68, 15],
+  compact: [450, 'var(--font-sans), sans-serif', 'Compact', 1.68, 15],
   editorial: [520, "'Iowan Old Style',Georgia,serif", 'Editorial', 1.82, 17.5],
   reader: [700, "'Iowan Old Style',Georgia,serif", 'Reader', 1.9, 21],
 } as const;
@@ -65,14 +71,14 @@ const BOUNDS = {
 const CITES = {
   'jackson-2001': [
     'spaceink-p1',
-    '(Jackson, 2001)',
+    '(Jackson, 2001).',
     'Marginalia: Readers Writing in Books',
     'H. J. Jackson · Yale Univ. Press, 2001',
     'Readers treated margins as a live workspace for indexing and debating claims.',
   ],
   'romat-2019': [
     'spaceink-p2',
-    '(Romat et al., UIST 2019)',
+    '(Romat et al., UIST 2019),',
     'SpaceInk: Making Space for In-Context Annotations',
     'H. Romat, N. Henry Riche, K. Hinckley et al. · UIST 2019',
     'Inline whitespace pockets let readers sketch in context while prose stays editable.',
@@ -87,16 +93,34 @@ const CLAIMS = {
     'Digital tools like Hypothes.is anchor notes inside detached sidebars.',
     'jackson-2001',
     'Jackson (2001)',
+    'book margins were never empty space',
   ],
   p2: [
     'claim-pockets',
     'SUPPORTED · HIGH',
-    'UIST 2019 studies found inline pockets cut gaze-switching vs sidebars.',
-    'Narrow columns and phones still need inline rows or a margin rail.',
+    'Romat et al. (UIST 2019) reflow text to open inline space between lines.',
+    'Tall pockets push later lines down, so clean reading moves them to a rail.',
     'romat-2019',
     'Romat et al. (2019)',
+    'When a page opens soft pockets directly between lines',
   ],
 } as const;
+
+export const PROGRAM_TARGETS: Record<
+  SpaceInkProgramCard['kind'],
+  readonly ProgramTarget[]
+> = {
+  citation: Object.entries(CITES).map(([id, [blockId, text]]) => ({
+    blockId,
+    id,
+    text,
+  })),
+  claim: Object.entries(CLAIMS).map(([slot, claim]) => ({
+    blockId: `spaceink-${slot}`,
+    id: claim[0],
+    text: claim[6],
+  })),
+};
 
 const note = (
   id: string,
@@ -104,27 +128,46 @@ const note = (
   color: string,
   minMarginWidth: number,
   shortLabel: boolean,
+  excerpt: string,
   text: string
-) => ({ anchorBlockId, color, id, minMarginWidth, shortLabel, text });
+) => ({ anchorBlockId, color, excerpt, id, minMarginWidth, shortLabel, text });
 
 export const INITIAL_MARGIN_NOTES = [
-  note('note-short-nb', 'spaceink-p1', '#c2410c', 56, true, 'Key'),
+  note(
+    'note-short-nb',
+    'spaceink-p1',
+    '#c2410c',
+    56,
+    true,
+    'margins were never empty space',
+    'Key'
+  ),
   note(
     'note-gloss',
     'spaceink-p2',
     '#1d4ed8',
     172,
     false,
-    'Medieval glosses wrapped the main text on all four sides.'
+    'living paper',
+    'Prose parts around ink instead of hiding notes in a sidebar.'
   ),
-  note('note-short-q', 'spaceink-p3', '#7c3aed', 56, true, '?'),
+  note(
+    'note-short-q',
+    'spaceink-p3',
+    '#7c3aed',
+    56,
+    true,
+    'refuses to move',
+    '?'
+  ),
   note(
     'note-adapt',
     'spaceink-p4',
     '#047857',
     176,
     false,
-    'Longer notes step inline as margins narrow while short cues stay marginal.'
+    'read straight through',
+    'Clean reading parks sketches and notes in the rail without losing your place.'
   ),
 ] as const;
 
@@ -147,7 +190,7 @@ export const computeMarginStage = (
       : 'crossing-pill'
     : px >= n.minMarginWidth
       ? 'bare-margin'
-      : px >= 104
+      : px >= 120
         ? 'crossing-pill'
         : 'allocated-row';
 
@@ -176,7 +219,7 @@ export function computePocketAutoGrow(
 const wave = (len: number, y: number, amp: number, p: number) =>
   Array.from({ length: len }, (_, i) => {
     const t = i / (len - 1);
-    return [0.01 + t * 0.98, y + Math.sin(t * 5) * amp, p] as const;
+    return [t, y + Math.sin(t * 5) * amp, p] as const;
   });
 
 const pk = (
@@ -229,16 +272,16 @@ export const createInitialSpaceInkValue = (): Value => [
   ),
   para(
     'spaceink-p1',
-    'For five centuries, book margins were never empty space (Jackson, 2001). Renaissance scholars treated the white border as a live second voice: questioning claims and sketching diagrams beside prose. ',
+    'For five centuries, book margins were never empty space (Jackson, 2001). Renaissance scholars treated the white border as a live second voice: questioning claims and sketching diagrams beside prose.',
     pk(
       'pocket-wrapped',
       'wrapped',
       'Wrapped sketch',
       176,
       112,
-      '#1d4ed8:18,28 62,26 64,58 17,60 18,28;#c2410c:70,42 104,42 96,35 104,42 96,49;#047857:24,82 76,76 140,80'
+      '#1d4ed8:16,20 68,19 69,70 15,71 16,20;#1d4ed8:25,34 59,34;#1d4ed8:25,46 55,46;#1d4ed8:25,58 47,58;#c2410c:76,44 91,43 106,44;#c2410c:99,37 106,44 98,50;#047857:118,34 136,31 154,35;#047857:118,47 139,45 156,48;#047857:118,60 134,58 148,61'
     ),
-    'Digital text broke that bargain. Whenever you write beside a sentence on screen, the paragraph stays rigid and forces thought into a detached sidebar.'
+    ' Digital text broke that bargain. Whenever you write beside a sentence on screen, the paragraph stays rigid and forces thought into a detached sidebar.'
   ),
   para(
     'spaceink-p2',
@@ -247,24 +290,24 @@ export const createInitialSpaceInkValue = (): Value => [
       'pocket-lines',
       'between-lines',
       'Between lines',
-      460,
-      76,
-      '#c2410c:22,42 52,24 84,40 124,26 156,38;#047857:210,26 264,24 294,38 232,44 210,26'
+      340,
+      80,
+      '#1d4ed8:24,14 128,14;#1d4ed8:24,46 128,46;#c2410c:76,19 76,41;#c2410c:70,24 76,18 82,24;#c2410c:70,36 76,42 82,36;#c2410c:144,30 162,29 178,30;#c2410c:172,24 178,30 172,36;#047857:194,15 316,14 316,46 193,47 194,15;#047857:208,31 226,23 244,35 262,25 280,34 300,28'
     ),
-    ' Type anywhere here and watch the pocket and lines reflow together. Draw near any pocket edge and whitespace expands to meet your pen.'
+    'Type anywhere here and watch the pocket and lines reflow together. Draw near any pocket edge and whitespace expands to meet your pen.'
   ),
   para(
     'spaceink-p3',
-    'Even a quick word-level interruption sits right between words',
+    'A quick note sits',
     pk(
       'pocket-words',
       'between-words',
       'Between words',
       112,
       36,
-      '#7c3aed:14,20 34,12 58,22 92,16'
+      '#7c3aed:24,26 25,11 39,25 40,10;#7c3aed:52,10 51,26;#7c3aed:52,11 63,11 65,15 61,18 52,18 65,19 67,23 62,26 51,26;#7c3aed:79,10 78,20;#7c3aed:78,25 79,26'
     ),
-    'without breaking the sentence. A page that refuses to move turns annotation into filing; one that parts cleanly turns reading into dialogue.'
+    'right between words without breaking the sentence. A page that refuses to move turns annotation into filing; one that parts cleanly turns reading into dialogue.'
   ),
   para(
     'spaceink-p4',
@@ -284,6 +327,10 @@ export const classifyProgramHighlight = (
 const RE_P1 =
   /jackson|marginalia|five centuries|renaissance|margins were never|broke that bargain|sidebar/i;
 const RE_P2 = /romat|uist|spaceink|pocket|living paper|reflow|whitespace/i;
+
+export const programCardKey = (
+  c: Pick<SpaceInkProgramCard, 'blockId' | 'id' | 'kind'>
+) => `${c.blockId}:${c.kind}:${c.id}`;
 
 export function resolveSpaceInkProgramCards(
   marks: readonly InkMark[],
@@ -339,7 +386,7 @@ export function resolveSpaceInkProgramCards(
         verdict: k?.[1] ?? 'NUANCED · MEDIUM',
       };
     }
-    const key = `${copy.block}:${kind}:${card.id}`;
+    const key = programCardKey(card);
     const prev = map.get(key);
     map.set(
       key,
@@ -380,14 +427,17 @@ const addMark = (
   samples: ReturnType<typeof wave>,
   history?: 'skip'
 ) => {
+  const ids: string[] = [];
   for (const [i, range] of lineRangesOf(ed, blockId, text).entries()) {
-    ed.plugin(InkPlugin).api.addAnchoredMark({
+    const id = ed.plugin(InkPlugin).api.addAnchoredMark({
       brush,
       history: history ?? (i > 0 ? 'merge' : undefined),
       samples,
       target: { blockId, kind: 'range', ...range },
     });
+    if (id) ids.push(id);
   }
+  return ids;
 };
 
 const SEED_MARKS = [
@@ -405,9 +455,10 @@ const SEED_MARKS = [
   ],
 ] as const;
 
-export const seedSpaceInkMarks = (ed: Editor): boolean => {
+const seededMarkIds = new WeakMap<Editor, readonly string[]>();
+
+const paintSeedMarks = (ed: Editor): boolean => {
   const ink = ed.plugin(InkPlugin);
-  if (ink.read.marks().length > 0) return true;
   const [b0, t0] = SEED_MARKS[0];
   if (
     !ink.api.measureAnchor({ blockId: b0, kind: 'text', text: t0 })
@@ -415,24 +466,63 @@ export const seedSpaceInkMarks = (ed: Editor): boolean => {
   ) {
     return false;
   }
+  const ids: string[] = [];
   for (const [blockId, text, brush, [len, y, amp, p]] of SEED_MARKS) {
-    addMark(ed, blockId, text, brush, wave(len, y, amp, p), 'skip');
+    ids.push(
+      ...addMark(ed, blockId, text, brush, wave(len, y, amp, p), 'skip')
+    );
   }
+  seededMarkIds.set(ed, ids);
   return true;
 };
 
-export const highlightCitationSource = (ed: Editor, sourceId: string) => {
-  if (!(sourceId in CITES)) return;
-  const [blockId, text] = CITES[sourceId as keyof typeof CITES];
-  const { color, opacity, size } = PROGRAM_HIGHLIGHTERS.citation;
+export const seedSpaceInkMarks = (ed: Editor): boolean => {
+  if (ed.plugin(InkPlugin).read.marks().length > 0) return true;
+  return paintSeedMarks(ed);
+};
+
+export const reseedSpaceInkMarks = (ed: Editor): boolean => {
+  const prev = seededMarkIds.get(ed);
+  if (!prev || prev.length === 0) return false;
+  const ink = ed.plugin(InkPlugin);
+  const live = new Set(ink.read.marks().map((m) => m.id));
+  const stale = prev.filter((id) => live.has(id));
+  if (stale.length === 0) return false;
+  const [b0, t0] = SEED_MARKS[0];
+  if (
+    !ink.api.measureAnchor({ blockId: b0, kind: 'text', text: t0 })
+      ?.segmentBoxes.length
+  ) {
+    return false;
+  }
+  ed.update({ history: 'skip' }, (tx) => {
+    tx.plugin(InkPlugin).remove(stale);
+  });
+  return paintSeedMarks(ed);
+};
+
+const highlightTarget = (
+  ed: Editor,
+  kind: SpaceInkProgramCard['kind'],
+  id: string
+) => {
+  const target = PROGRAM_TARGETS[kind].find((t) => t.id === id);
+  if (!target) return;
+  const { color, opacity, size } = PROGRAM_HIGHLIGHTERS[kind];
   addMark(
     ed,
-    blockId,
-    text,
+    target.blockId,
+    target.text,
     { color, opacity, size },
     wave(18, 0.52, 0.02, 0.5)
   );
 };
+
+export const highlightCitationSource = (ed: Editor, sourceId: string) =>
+  highlightTarget(ed, 'citation', sourceId);
+
+export const highlightClaimTarget = (ed: Editor, claimId: string) =>
+  highlightTarget(ed, 'claim', claimId);
 
 export const collectSpaceInkPockets = (value: Value | DocumentValue) => {
   const out: SpaceInkPocketElementNode[] = [];
@@ -462,23 +552,102 @@ export const removeSpaceInkPocket = (ed: Editor, pocketId: string) => {
 
 let nextPocketSeq = 1;
 
-export function insertSpaceInkPocket(ed: Editor, layout: PocketLayout) {
+export const proseBlockNearest = (ed: Editor, clientY: number) => {
+  let nearest: string | undefined;
+  let nearestGap = Infinity;
+  for (const block of ed.read.children()) {
+    if (
+      !ElementApi.isElement(block) ||
+      block.type !== 'paragraph' ||
+      typeof block.id !== 'string' ||
+      block.id === 'spaceink-meta'
+    ) {
+      continue;
+    }
+    const rect = ed
+      .plugin(InkPlugin)
+      .api.measureAnchor({ blockId: block.id, kind: 'block' })
+      ?.geometry.viewportRect;
+    if (!rect) continue;
+    const gap = Math.max(
+      0,
+      rect.top - clientY,
+      clientY - rect.top - rect.height
+    );
+    if (gap < nearestGap) {
+      nearest = block.id;
+      nearestGap = gap;
+    }
+  }
+  return nearest;
+};
+
+// The break after a sentence, past its space so the next line has no indent.
+const partingPoint = (ed: Editor, blockId: string) => {
+  const entry = ed.read.nodes.byId(blockId);
+  if (!entry || !ElementApi.isElement(entry.node)) return null;
+  const index = entry.node.children.findLastIndex((c) => TextApi.isText(c));
+  const leaf = entry.node.children[index];
+  if (!TextApi.isText(leaf)) return null;
+  const stop = leaf.text.search(/[.?!] \S/);
+  return {
+    offset: stop === -1 ? leaf.text.length : stop + 2,
+    path: [...entry.path, index],
+  };
+};
+
+const coldBlockFor = (ed: Editor, layout: PocketLayout, preferred: string) => {
+  if (layout !== 'between-lines') return preferred;
+  const entry = ed.read.nodes.byId(preferred);
+  const hasWrap =
+    entry &&
+    ElementApi.isElement(entry.node) &&
+    entry.node.children.some(
+      (c) => isSpaceInkPocket(c) && c.layout === 'wrapped'
+    );
+  if (!hasWrap) return preferred;
+  const blocks = ed.read.children();
+  const idx = blocks.findIndex(
+    (b) => ElementApi.isElement(b) && b.id === preferred
+  );
+  const next = blocks
+    .slice(Math.max(0, idx + 1))
+    .find(
+      (b): b is ElementNode =>
+        ElementApi.isElement(b) &&
+        b.type === 'paragraph' &&
+        typeof b.id === 'string' &&
+        !b.children.some((c) => isSpaceInkPocket(c) && c.layout === 'wrapped')
+    );
+  return typeof next?.id === 'string' ? next.id : preferred;
+};
+
+export function insertSpaceInkPocket(
+  ed: Editor,
+  layout: PocketLayout,
+  coldBlockId = 'spaceink-p1'
+) {
   const b = BOUNDS[layout];
   const id = `pocket-user-${nextPocketSeq}`;
   nextPocketSeq += 1;
   const node = pk(id, layout, b[4], b[0], b[1]);
-  const sel = ed.read.selection();
+  const hasSelection = ed.read.selection() !== null;
   const blocks = ed.read.children();
+  const last = blocks.length - 1;
+  const lastBlock = blocks[last];
+  const targetBlock = coldBlockFor(ed, layout, coldBlockId);
   ed.update((tx) => {
-    if (sel) {
+    if (hasSelection) {
       tx.nodes.insert(node);
-    } else {
-      const idx = Math.max(0, blocks.length - 1);
-      const blk = blocks[idx];
-      tx.nodes.insert(node, {
-        at: [idx, ElementApi.isElement(blk) ? blk.children.length : 0],
-      });
+      return;
     }
+    tx.nodes.insert(node, {
+      at: partingPoint(ed, targetBlock) ?? [
+        last,
+        ElementApi.isElement(lastBlock) ? lastBlock.children.length : 0,
+      ],
+    });
+    tx.selection.set(null);
   });
   return id;
 }
