@@ -1,16 +1,25 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   ChevronDownIcon,
   DownloadIcon,
   FileTextIcon,
+  MoreHorizontalIcon,
   PrinterIcon,
   RefreshCwIcon,
   ScrollTextIcon,
 } from 'lucide-react';
-import { DEFAULT_WATERMARK_CONFIG } from 'platejs/pagination';
+import { ImagePlugin } from 'platejs/media';
+import { DEFAULT_WATERMARK_CONFIG, type PagePreset } from 'platejs/pagination';
 import { PaginationPlugin, usePageLayout } from 'platejs/pagination/react';
-import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
+import {
+  EditorRoot,
+  IndentPlugin,
+  toReactPlugin,
+  useCreateEditor,
+  useEditor,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -18,13 +27,25 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { FieldKit } from '@/registry/components/editor/field';
 import { FootnoteKit } from '@/registry/components/editor/footnote';
+import { ImageElement } from '@/registry/components/editor/media-image';
 import {
   PageChromeContent,
   PageChromeKit,
@@ -33,16 +54,233 @@ import {
   usePageChrome,
 } from '@/registry/components/editor/page-chrome';
 import { refreshPageChrome } from '@/registry/components/editor/page-chrome-plugin';
+import { PageRuler } from '@/registry/components/editor/page-ruler';
 import { TableKit } from '@/registry/components/editor/table';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { pageChromeValue } from './values/page-chrome-value';
 
-function ContractToolbar({ switcher }: { switcher?: React.ReactNode }) {
+export type PaginationZoomSetting = 'fit' | number;
+
+export const PAGINATION_ZOOM_OPTIONS = [
+  0.5, 0.75, 0.9, 1, 1.25, 1.5, 2,
+] as const;
+
+export const PAGE_COUNT_PILL_CLASS =
+  'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border bg-background px-2.5 text-xs font-medium text-muted-foreground tabular-nums [&>svg]:size-3.5';
+
+export function resolvePageZoomStyles({
+  canvasWidth,
+  contentHeight,
+  isPaged,
+  pageWidth,
+  zoomSetting,
+}: {
+  canvasWidth: number;
+  contentHeight: number;
+  isPaged: boolean;
+  pageWidth: number;
+  zoomSetting: PaginationZoomSetting;
+}) {
+  const width = pageWidth > 0 ? pageWidth : 816;
+  const fitZoom =
+    isPaged && canvasWidth > 0 && canvasWidth < width + 16
+      ? Math.min(1, Math.max(0.2, (canvasWidth - 16) / width))
+      : 1;
+  const rawZoom = zoomSetting === 'fit' ? fitZoom : zoomSetting;
+  const zoom = isPaged
+    ? Math.min(2, Math.max(0.2, Number.isFinite(rawZoom) ? rawZoom : 1))
+    : 1;
+
+  if (!isPaged || Math.abs(zoom - 1) <= 1e-4) {
+    return {
+      fitZoom,
+      isFitted: zoomSetting === 'fit' && fitZoom < 0.999,
+      unscaledWidth: width,
+      zoom: 1,
+    };
+  }
+
+  const fitsViewport = zoomSetting === 'fit' || zoom <= fitZoom + 1e-4;
+  const minWidth = fitsViewport ? width + Math.floor(16 / zoom) : width + 64;
+  const unscaledWidth =
+    canvasWidth > 0
+      ? Math.max(
+          fitsViewport ? width : minWidth,
+          Math.floor((canvasWidth - (fitsViewport ? 0.5 : 0)) / zoom)
+        )
+      : width;
+  const rawScaled = unscaledWidth * zoom;
+  const scaledWidth =
+    canvasWidth > 0 && fitsViewport && rawScaled <= canvasWidth + 1
+      ? Math.min(canvasWidth, Math.floor(rawScaled))
+      : Math.ceil(rawScaled);
+
+  return {
+    contentStyle: {
+      left: 0,
+      position: 'absolute' as const,
+      top: 0,
+      transform: `scale(${zoom})`,
+      transformOrigin: 'top left',
+      width: `${unscaledWidth}px`,
+    },
+    fitZoom,
+    isFitted: zoomSetting === 'fit' && fitZoom < 0.999,
+    sizerStyle: {
+      height:
+        contentHeight > 0 ? `${Math.ceil(contentHeight * zoom)}px` : undefined,
+      width: `max(100%, ${scaledWidth}px)`,
+    },
+    unscaledWidth,
+    zoom,
+  };
+}
+
+export function formatZoomLabel(
+  zoomSetting: PaginationZoomSetting,
+  fitZoom: number
+) {
+  if (zoomSetting === 'fit') {
+    const pct = Math.round(fitZoom * 100);
+    return fitZoom < 0.999 ? `Fit (${pct}%)` : '100%';
+  }
+  return `${Math.round(zoomSetting * 100)}%`;
+}
+
+export function PaperPresetSelect({
+  className,
+  onChange,
+  value,
+}: {
+  className?: string;
+  onChange: (preset: PagePreset) => void;
+  value: PagePreset;
+}) {
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => {
+        if (next === 'a4' || next === 'letter') onChange(next);
+      }}
+    >
+      <SelectTrigger
+        aria-label="Paper preset"
+        className={className ?? 'w-24 text-xs'}
+        size="sm"
+      >
+        <SelectValue>{value === 'a4' ? 'A4' : 'Letter'}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="letter">Letter</SelectItem>
+        <SelectItem value="a4">A4</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function PageZoomSelect({
+  className,
+  fitZoom,
+  onChange,
+  value,
+}: {
+  className?: string;
+  fitZoom: number;
+  onChange: (zoom: PaginationZoomSetting) => void;
+  value: PaginationZoomSetting;
+}) {
+  const fitPct = Math.round(fitZoom * 100);
+  const label = formatZoomLabel(value, fitZoom);
+
+  return (
+    <Select
+      value={String(value)}
+      onValueChange={(next) => {
+        if (next === 'fit') {
+          onChange('fit');
+          return;
+        }
+        const parsed = Number(next);
+        if (Number.isFinite(parsed)) onChange(parsed);
+      }}
+    >
+      <SelectTrigger
+        aria-label="Zoom"
+        className={className ?? 'gap-1.5 px-2.5 text-xs tabular-nums'}
+        size="sm"
+      >
+        <SelectValue>{label}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="fit">
+          {fitZoom < 0.999 ? `Fit (${fitPct}%)` : 'Fit to page'}
+        </SelectItem>
+        {PAGINATION_ZOOM_OPTIONS.map((option) => (
+          <SelectItem key={option} value={String(option)}>
+            {`${Math.round(option * 100)}%`}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
   const editor = useEditor();
   const { setActive } = usePageChrome();
   const layout = usePageLayout();
   const paged = layout !== null;
-  const page = () => editor.plugin(PaginationPlugin).api.getPage();
+  const pagination = editor.plugin(PaginationPlugin).api;
+  const page = () => pagination.getPage();
+  const [zoomSetting, setZoomSetting] =
+    React.useState<PaginationZoomSetting>('fit');
+  const canvasRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const [size, setSize] = React.useState({ height: 0, width: 0 });
+
+  const firstPageWidth =
+    layout?.pages[0]?.width || (layout?.settings.preset === 'a4' ? 794 : 816);
+  const maxPageWidth =
+    layout?.pages.reduce((max, item) => Math.max(max, item.width), 0) ||
+    firstPageWidth;
+  const isManualZoom = zoomSetting !== 'fit';
+
+  const {
+    contentStyle,
+    fitZoom,
+    sizerStyle,
+    zoom: effectiveZoom,
+  } = resolvePageZoomStyles({
+    canvasWidth: size.width,
+    contentHeight: size.height,
+    isPaged: paged,
+    pageWidth: isManualZoom ? maxPageWidth : firstPageWidth,
+    zoomSetting,
+  });
+
+  React.useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    const content = contentRef.current;
+    if (!canvas) return undefined;
+    const update = () => {
+      const next = {
+        height: content?.offsetHeight ?? 0,
+        width: canvas.clientWidth,
+      };
+      setSize((prev) =>
+        prev.width === next.width && prev.height === next.height ? prev : next
+      );
+    };
+    const targets = content ? [canvas, content] : [canvas];
+    const stopResize = observeResize(targets, update);
+    update();
+    return stopResize;
+  }, [layout?.pageCount]);
+
+  const setPreset = (preset: PagePreset) => {
+    pagination.setPage({ ...page(), preset });
+  };
 
   const downloadWord = async () => {
     refreshPageChrome(editor, page());
@@ -59,61 +297,165 @@ function ContractToolbar({ switcher }: { switcher?: React.ReactNode }) {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
 
+  const preset = layout?.settings.preset ?? 'letter';
+
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-background px-3 py-2 print:hidden">
-      {switcher ?? (
-        <span className="min-w-0 truncate text-sm font-medium">
-          Acme × Northwind MSA
-        </span>
-      )}
-      <output className="hidden shrink-0 rounded-full border px-2 py-0.5 text-xs text-muted-foreground tabular-nums sm:inline">
-        {paged ? `${layout.pageCount} pages` : 'Pageless'}
-      </output>
-      <div className="flex flex-wrap items-center gap-1 sm:ms-auto">
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            setActive(null);
-            editor.plugin(PaginationPlugin).api.toggle();
-          }}
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          {paged ? <ScrollTextIcon /> : <FileTextIcon />}
-          {paged ? 'Pageless' : 'Paged'}
-        </Button>
-        <PageSetupPopover />
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => refreshPageChrome(editor, page())}
-        >
-          <RefreshCwIcon />
-          Refresh captions
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="outline">
-              <PrinterIcon />
-              Print / Export
-              <ChevronDownIcon />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => window.print()}>
-              <PrinterIcon />
-              Print
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void downloadWord()}>
-              <DownloadIcon />
-              Word document (.docx)
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+    <>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-background px-3 py-2 print:hidden">
+        {switcher ?? (
+          <span className="min-w-0 truncate text-sm font-medium">
+            Acme × Northwind MSA
+          </span>
+        )}
+        <output className={cn(PAGE_COUNT_PILL_CLASS, 'ms-auto sm:ms-0')}>
+          {paged ? <FileTextIcon /> : <ScrollTextIcon />}
+          {paged ? `${layout.pageCount} pages` : 'Pageless'}
+        </output>
+        <div aria-hidden="true" className="-my-0.75 h-0 basis-full sm:hidden" />
+        {paged && (
+          <>
+            <div className="hidden sm:block">
+              <PaperPresetSelect value={preset} onChange={setPreset} />
+            </div>
+            <PageZoomSelect
+              className="gap-1 px-2 text-xs tabular-nums sm:gap-1.5 sm:px-2.5"
+              fitZoom={fitZoom}
+              value={zoomSetting}
+              onChange={setZoomSetting}
+            />
+          </>
+        )}
+
+        <div className="flex flex-1 items-center gap-1.5 sm:ms-auto sm:flex-none">
+          <PageSetupPopover className="px-2.5 text-xs" variant="outline" />
+          <div className="hidden sm:block">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button className="text-xs" size="sm" variant="outline">
+                  <PrinterIcon />
+                  Print / Export
+                  <ChevronDownIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => window.print()}>
+                  <PrinterIcon />
+                  Print
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void downloadWord()}>
+                  <DownloadIcon />
+                  Word document (.docx)
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => refreshPageChrome(editor, page())}
+                >
+                  <RefreshCwIcon />
+                  Refresh captions
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <div className="sm:hidden">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  aria-label="Page options"
+                  size="icon-sm"
+                  variant="outline"
+                >
+                  <MoreHorizontalIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                {paged && (
+                  <>
+                    <DropdownMenuLabel>Paper size</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={preset}
+                      onValueChange={(next) => {
+                        if (next === 'a4' || next === 'letter') {
+                          setPreset(next);
+                        }
+                      }}
+                    >
+                      <DropdownMenuRadioItem value="letter">
+                        Letter
+                      </DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="a4">
+                        A4
+                      </DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                <DropdownMenuItem onSelect={() => window.print()}>
+                  <PrinterIcon />
+                  Print
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void downloadWord()}>
+                  <DownloadIcon />
+                  Word document (.docx)
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => refreshPageChrome(editor, page())}
+                >
+                  <RefreshCwIcon />
+                  Refresh captions
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          <Button
+            className="ms-auto rounded-full px-3 text-xs sm:ms-0"
+            data-editor-keep-selection-visible=""
+            size="sm"
+            onClick={() => {
+              setActive(null);
+              pagination.toggle();
+            }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {paged ? <ScrollTextIcon /> : <FileTextIcon />}
+            {paged ? 'Pageless' : 'Paged'}
+          </Button>
+        </div>
       </div>
-    </div>
+
+      <PageRuler scrollContainerRef={canvasRef} zoom={effectiveZoom} />
+      <EditorContainer
+        className={
+          paged
+            ? 'min-h-0 flex-1 overflow-x-auto bg-muted/50 py-6 dark:bg-muted/20'
+            : 'min-h-0 flex-1 overflow-x-auto bg-background py-6'
+        }
+        ref={canvasRef}
+      >
+        <div
+          className="relative print:static! print:h-auto! print:w-full!"
+          style={isManualZoom ? sizerStyle : undefined}
+        >
+          <div
+            className="print:static! print:w-full! print:transform-none!"
+            data-page-zoom={String(effectiveZoom)}
+            ref={contentRef}
+            style={isManualZoom ? contentStyle : undefined}
+          >
+            <Editor
+              aria-label="Master services agreement"
+              className="[&_h1]:mt-0"
+            />
+          </div>
+        </div>
+      </EditorContainer>
+    </>
   );
 }
+
+const PageChromeContentWithZoom = (
+  props: React.ComponentProps<typeof PageChromeContent>
+) => <PageChromeContent {...props} />;
 
 export function PageChromePanel({ switcher }: { switcher?: React.ReactNode }) {
   const editor = useCreateEditor({
@@ -121,9 +463,11 @@ export function PageChromePanel({ switcher }: { switcher?: React.ReactNode }) {
     plugins: [
       ...BasicBlocksKit,
       ...BasicMarksKit,
+      IndentPlugin,
       ...TableKit,
       ...FieldKit,
       ...FootnoteKit,
+      toReactPlugin(ImagePlugin).configure({ component: ImageElement }),
       ...PageChromeKit,
       PaginationPlugin.configure({
         initialState: {
@@ -136,7 +480,7 @@ export function PageChromePanel({ switcher }: { switcher?: React.ReactNode }) {
           },
           pageGap: 24,
         },
-        slots: { wrapContent: PageChromeContent },
+        slots: { wrapContent: PageChromeContentWithZoom },
       }),
     ],
   });
@@ -152,13 +496,7 @@ export function PageChromePanel({ switcher }: { switcher?: React.ReactNode }) {
           },
         }}
       >
-        <ContractToolbar switcher={switcher} />
-        <EditorContainer className="min-h-0 flex-1 overflow-x-auto bg-muted/50 py-6 dark:bg-muted/20">
-          <Editor
-            aria-label="Master services agreement"
-            className="[&_h1]:mt-0"
-          />
-        </EditorContainer>
+        <ContractWorkspace switcher={switcher} />
       </PageChromeWorkspace>
     </EditorRoot>
   );

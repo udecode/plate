@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="120" viewBox="0 0 640 120" fill="none">
+  <rect x="0.5" y="0.5" width="639" height="119" rx="10" fill="none" stroke="#E4E4E7"/>
+  <rect x="18" y="16" width="196" height="88" rx="8" fill="#FFFFFF" stroke="#D4D4D8"/>
+  <circle cx="36" cy="36" r="4.5" fill="#16A34A"/>
+  <text x="48" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#15803D">PRIMARY</text>
+  <text x="32" y="65" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="600" fill="#09090B">eu-central-1</text>
+  <text x="32" y="87" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="12" fill="#71717A">Frankfurt · Active traffic</text>
+
+  <rect x="426" y="16" width="196" height="88" rx="8" fill="#FFFFFF" stroke="#D4D4D8"/>
+  <circle cx="444" cy="36" r="4.5" fill="#D97706"/>
+  <text x="456" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#B45309">WARM STANDBY</text>
+  <text x="440" y="65" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="600" fill="#09090B">eu-west-1</text>
+  <text x="440" y="87" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="12" fill="#71717A">Dublin · Ready replica</text>
+
+  <text x="320" y="36" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="11.5" font-weight="500" fill="#3F3F46">Health checks every 10 s</text>
+  <line x1="230" y1="48" x2="410" y2="48" stroke="#18181B" stroke-width="1.5"/>
+  <path d="M236 43L227 48L236 53" stroke="#18181B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M404 43L413 48L404 53" stroke="#18181B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <line x1="226" y1="74" x2="410" y2="74" stroke="#52525B" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <path d="M404 69L413 74L404 79" stroke="#52525B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="320" y="93" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="11.5" font-weight="500" fill="#52525B">DNS failover &lt; 60 s</text>
+</svg>

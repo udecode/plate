@@ -89,6 +89,8 @@ type MeasuredClipRect = Readonly<{
 type MeasuredBookmarkIndicator = Readonly<{
   bottom: number;
   href: string;
+  iconScale: number;
+  indicatorTop: number;
   key: string;
   left: number;
   popoverAbove: boolean;
@@ -145,6 +147,8 @@ const sameMeasuredIndicators = (
         item.text === next[index]?.text &&
         item.popoverAbove === next[index]?.popoverAbove &&
         Math.abs(item.top - (next[index]?.top ?? 0)) < 0.5 &&
+        Math.abs(item.indicatorTop - (next[index]?.indicatorTop ?? 0)) < 0.5 &&
+        Math.abs(item.iconScale - (next[index]?.iconScale ?? 1)) < 0.02 &&
         Math.abs(item.bottom - (next[index]?.bottom ?? 0)) < 0.5 &&
         Math.abs(item.left - (next[index]?.left ?? 0)) < 0.5
     ));
@@ -527,11 +531,27 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
         const top = (blockRect.top - overlayRect.top) / overlayScale.scaleY;
         const bottom =
           (blockRect.bottom - overlayRect.top) / overlayScale.scaleY;
+        const blockHeight = Math.max(0, bottom - top);
+        const relativeScaleX =
+          overlayScale.scaleX > 0
+            ? editableScale.scaleX / overlayScale.scaleX
+            : 1;
+        const relativeScaleY =
+          overlayScale.scaleY > 0
+            ? editableScale.scaleY / overlayScale.scaleY
+            : 1;
+        const iconScale = Math.max(0.55, Math.min(1, relativeScaleY));
+        const firstLineHeight = Math.min(blockHeight, 26 * relativeScaleY);
+        const indicatorTop =
+          relativeScaleY < 0.99
+            ? top + firstLineHeight / 2 - INDICATOR_SIZE_PX / 2
+            : top + INDICATOR_TOP_OFFSET_PX;
         const blockLeft =
           (blockRect.left - overlayRect.left) / overlayScale.scaleX;
         const minLeft =
           (editableRect.left - overlayRect.left) / overlayScale.scaleX + 2;
-        const left = Math.max(minLeft, blockLeft - 22);
+        const marginGap = 22 * Math.max(0.65, Math.min(1, relativeScaleX));
+        const left = Math.max(minLeft, blockLeft - marginGap);
         const popoverAbove = visibleViewport
           ? popoverViewportBottom -
               (blockRect.bottom + POPOVER_GAP_PX * overlayScale.scaleY) <
@@ -545,6 +565,8 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
         indicators.push({
           bottom,
           href: item.href,
+          iconScale,
+          indicatorTop,
           key: item.key,
           left,
           popoverAbove,
@@ -729,8 +751,8 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
     const isOpen = activeItem?.slug.toLowerCase() === item.slug.toLowerCase();
     const left = activeClip ? item.left - activeClip.left : item.left;
     const top = activeClip
-      ? item.top + INDICATOR_TOP_OFFSET_PX - activeClip.top
-      : item.top + INDICATOR_TOP_OFFSET_PX;
+      ? item.indicatorTop - activeClip.top
+      : item.indicatorTop;
 
     return (
       <button
@@ -758,7 +780,16 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
           event.preventDefault();
         }}
       >
-        <BookmarkIcon className="size-3.5 fill-current" />
+        <span
+          className="inline-flex items-center justify-center"
+          style={
+            item.iconScale < 0.99
+              ? { transform: `scale(${item.iconScale})` }
+              : undefined
+          }
+        >
+          <BookmarkIcon className="size-3.5 fill-current" />
+        </span>
       </button>
     );
   };

@@ -32,7 +32,7 @@ const caption = (captionKind: string, bookmark: string, value: string) => ({
   children: [text(value)],
   type: 'inlineCaption',
 });
-const table = (rows: string[][]) => ({
+const table = (rows: string[][], props: object = {}) => ({
   children: rows.map((cells, index) => ({
     children: cells.map((cell) => ({
       children: [p(text(cell))],
@@ -42,6 +42,7 @@ const table = (rows: string[][]) => ({
     type: 'tableRow',
   })),
   type: 'table',
+  ...props,
 });
 const clause = (lead: string, body: string) =>
   p(text(`${lead} `, { bold: true }), text(body));
@@ -64,7 +65,7 @@ export const pageChromeValue = {
     h('1. Platform architecture', { bookmark: 'sec_arch', keepWithNext: true }),
     p(
       text(
-        'Acme runs Northwind in two active regions. Traffic fails over as in '
+        'Acme runs Northwind from a primary region with a warm standby. Traffic fails over as in '
       ),
       ref('fig_failover'),
       text(', and every outage is credited under '),
@@ -72,12 +73,15 @@ export const pageChromeValue = {
       text('.')
     ),
     {
-      children: [
-        p(text('eu-central-1 (primary) ⇄ eu-west-1 (warm standby)')),
-        p(text('Health checks every 10 s · DNS failover under 60 s')),
-      ],
+      alt: 'Multi-region failover topology: eu-central-1 primary to eu-west-1 warm standby with 10 second health checks and DNS failover under 60 seconds',
+      children: [text('')],
       keepWithNext: true,
-      type: 'blockquote',
+      naturalHeight: 120,
+      naturalWidth: 640,
+      textAlign: 'center',
+      type: 'image',
+      url: '/images/pagination-failover-topology.svg',
+      width: '100%',
     },
     caption('figure', 'fig_failover', 'Multi-region failover topology'),
     p(
@@ -96,13 +100,16 @@ export const pageChromeValue = {
       bookmark: 'sec_sla',
       keepWithNext: true,
     }),
-    table([
-      ['Monthly availability', 'Service credit', 'P1 response'],
-      ['99.95% or higher', 'None', '15 minutes'],
-      ['99.90% to 99.95%', '10% of monthly fee', '15 minutes'],
-      ['99.50% to 99.90%', '25% of monthly fee', '30 minutes'],
-      ['Below 99.50%', '50% of monthly fee + exit right', '30 minutes'],
-    ]),
+    table(
+      [
+        ['Monthly availability', 'Service credit', 'P1 response'],
+        ['99.95% or higher', 'None', '15 minutes'],
+        ['99.90% to 99.95%', '10% of monthly fee', '15 minutes'],
+        ['99.50% to 99.90%', '25% of monthly fee', '30 minutes'],
+        ['Below 99.50%', '50% of monthly fee + exit right', '30 minutes'],
+      ],
+      { stickyHeader: true }
+    ),
     caption('table', 'tbl_sla', 'SLA service-level credits'),
     clause(
       '2.1 Exclusions.',

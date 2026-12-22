@@ -1294,7 +1294,13 @@ function Row({
 }
 
 /** Paged/Pageless, paper, headers, watermark, line numbers and refresh. */
-export function PageSetupPopover({ className }: { className?: string }) {
+export function PageSetupPopover({
+  className,
+  variant = 'ghost',
+}: {
+  className?: string;
+  variant?: React.ComponentProps<typeof Button>['variant'];
+}) {
   const editor = useEditor();
   const { chrome, setActive, setChrome, setPageNumbersOpen } = usePageChrome();
   const page = usePageSettings();
@@ -1308,7 +1314,7 @@ export function PageSetupPopover({ className }: { className?: string }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button className={className} size="sm" variant="ghost">
+        <Button className={className} size="sm" variant={variant}>
           <SlidersHorizontalIcon />
           Page setup
         </Button>
@@ -1438,13 +1444,13 @@ export function PageSetupPopover({ className }: { className?: string }) {
             </Row>
             <Row label="Page numbers">
               <Button
-                className="h-7 px-2 text-xs"
+                className="w-28"
                 size="sm"
                 type="button"
                 variant="outline"
                 onClick={() => setPageNumbersOpen(true)}
               >
-                <ListOrderedIcon className="size-3.5" />
+                <ListOrderedIcon />
                 Configure
               </Button>
             </Row>
@@ -1489,10 +1495,10 @@ export function PageSetupPopover({ className }: { className?: string }) {
           />
         </Row>
         {chrome.watermark.enabled && (
-          <div className="flex gap-2">
+          <div className="space-y-2.5">
             <Input
               aria-label="Watermark text"
-              className="h-8 text-base sm:text-xs pointer-coarse:text-base"
+              className="h-8 w-full text-base sm:text-xs pointer-coarse:text-base"
               maxLength={60}
               value={chrome.watermark.text}
               onChange={(e) =>
@@ -1501,34 +1507,36 @@ export function PageSetupPopover({ className }: { className?: string }) {
                 })
               }
             />
-            <Select
-              value={chrome.watermark.layout}
-              onValueChange={(value) => {
-                if (!value) return;
-                const layout = (['diagonal', 'tiled', 'banner'] as const).find(
-                  (l): l is WatermarkLayout => l === value
-                );
-                if (layout) {
-                  setChrome({ watermark: { ...chrome.watermark, layout } });
-                }
-              }}
-            >
-              <SelectTrigger
-                aria-label="Watermark layout"
-                className="w-28"
-                size="sm"
+            <Row label="Layout">
+              <Select
+                value={chrome.watermark.layout}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  const layout = (
+                    ['diagonal', 'tiled', 'banner'] as const
+                  ).find((l): l is WatermarkLayout => l === value);
+                  if (layout) {
+                    setChrome({ watermark: { ...chrome.watermark, layout } });
+                  }
+                }}
               >
-                <SelectValue>
-                  {chrome.watermark.layout.charAt(0).toUpperCase() +
-                    chrome.watermark.layout.slice(1)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="diagonal">Diagonal</SelectItem>
-                <SelectItem value="tiled">Tiled</SelectItem>
-                <SelectItem value="banner">Banner</SelectItem>
-              </SelectContent>
-            </Select>
+                <SelectTrigger
+                  aria-label="Watermark layout"
+                  className="w-28"
+                  size="sm"
+                >
+                  <SelectValue>
+                    {chrome.watermark.layout.charAt(0).toUpperCase() +
+                      chrome.watermark.layout.slice(1)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="diagonal">Diagonal</SelectItem>
+                  <SelectItem value="tiled">Tiled</SelectItem>
+                  <SelectItem value="banner">Banner</SelectItem>
+                </SelectContent>
+              </Select>
+            </Row>
           </div>
         )}
         <Separator />
@@ -1668,7 +1676,7 @@ export function InlineCaptionElement(
         'data-slot': 'inline-caption',
         id: bookmark,
       }}
-      className="mx-auto my-3 max-w-prose text-center text-sm text-muted-foreground"
+      className="group/caption my-3 text-center text-sm text-muted-foreground"
     >
       <span
         {...badgeSurfaceProps}
@@ -1680,7 +1688,7 @@ export function InlineCaptionElement(
         </span>
         {explicit && (
           <span
-            className="inline-flex items-center gap-0.5 rounded border px-1 font-mono text-[10px]"
+            className="hidden items-center gap-0.5 rounded border px-1 font-mono text-[10px] group-hover/caption:inline-flex group-data-[editor-selected=true]/caption:inline-flex"
             title="Bookmark"
           >
             <HashIcon className="size-2.5" />
@@ -1843,7 +1851,7 @@ export function TableOfCaptionsElement(
             {entries.map((entry) => (
               <li key={entry.bookmark}>
                 <button
-                  className="flex w-full items-baseline gap-2 rounded px-1 py-0.5 text-start hover:bg-muted"
+                  className="-mx-1 flex w-[calc(100%+0.5rem)] items-baseline gap-2 rounded px-1 py-0.5 text-start hover:bg-muted"
                   type="button"
                   onClick={() =>
                     document

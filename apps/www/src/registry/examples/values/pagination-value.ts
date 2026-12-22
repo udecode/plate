@@ -57,7 +57,7 @@ export const proposalValue: Value = [
   {
     children: [
       paragraph(
-        'Reviewing on screen? Toggle Pageless for continuous drafting, or switch the paper to A4 for the London office copy.'
+        'Draft continuously in Pageless mode, or review in Paged mode on Letter or A4 before printing the London office copy.'
       ),
     ],
     icon: '📌',
@@ -95,6 +95,7 @@ export const proposalValue: Value = [
     'Each deliverable closes only after Alder & Finch signs off on its acceptance test.'
   ),
   {
+    stickyHeader: true,
     children: [
       row(['Deliverable', 'Target & Acceptance Criteria'], true),
       ...[

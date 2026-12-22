@@ -193,7 +193,7 @@ export function InlineCaptionStatic(
         'data-slot': 'inline-caption',
         id: bookmark,
       }}
-      className="mx-auto my-2 max-w-prose text-center text-sm text-muted-foreground"
+      className="my-2 text-center text-sm text-muted-foreground"
     >
       <span className="font-semibold text-foreground">
         {INLINE_CAPTION_LABELS[kind]} {number}:{' '}

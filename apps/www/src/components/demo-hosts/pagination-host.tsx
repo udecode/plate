@@ -1,6 +1,12 @@
 'use client';
 
-import { FileTextIcon, PrinterIcon, ScrollTextIcon } from 'lucide-react';
+import { cn } from 'cn';
+import {
+  FileTextIcon,
+  MoreHorizontalIcon,
+  PrinterIcon,
+  ScrollTextIcon,
+} from 'lucide-react';
 import { createEditor } from 'platejs';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { PagePreset } from 'platejs/pagination';
@@ -14,9 +20,15 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import { CalloutKit } from '@/registry/components/editor/callout';
@@ -28,12 +40,20 @@ import { ListKit } from '@/registry/components/editor/list';
 import { PageRuler } from '@/registry/components/editor/page-ruler';
 import { TableKit } from '@/registry/components/editor/table';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-import { PageChromePanel } from '@/registry/examples/pagination-demo';
+import {
+  PAGE_COUNT_PILL_CLASS,
+  PageChromePanel,
+  PageZoomSelect,
+  type PaginationZoomSetting,
+  PaperPresetSelect,
+  resolvePageZoomStyles,
+} from '@/registry/examples/pagination-demo';
 import {
   createProposalComments,
   proposalUsers,
   proposalValue,
 } from '@/registry/examples/values/pagination-value';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 type PaginationTab = 'chrome' | 'pages';
 
@@ -63,68 +83,13 @@ const proposal = createEditor({
 const initialValue = proposal.read.value();
 const initialComments = createProposalComments(proposal);
 
-const pill =
-  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border bg-background px-2.5 text-xs font-medium text-muted-foreground tabular-nums [&>svg]:size-3.5';
-
-const ZOOM_OPTIONS = [0.5, 0.75, 0.9, 1, 1.25, 1.5, 2] as const;
-
-function resolveZoomStyles(
-  canvasWidth: number,
-  contentHeight: number,
-  isPaged: boolean,
-  pageWidth: number,
-  rawZoom: number
-) {
-  const userZoom = Number.isFinite(rawZoom)
-    ? Math.min(2, Math.max(0.5, rawZoom))
-    : 1;
-  const width = pageWidth > 0 ? pageWidth : 816;
-  const fitZoom =
-    isPaged && canvasWidth > 0 && canvasWidth < width + 16
-      ? Math.min(1, Math.max(0.2, (canvasWidth - 16) / width))
-      : 1;
-  const zoom = Math.min(2, Math.max(0.2, fitZoom * userZoom));
-  if (!isPaged || Math.abs(zoom - 1) <= 1e-4) {
-    return { unscaledWidth: width, zoom: 1 };
-  }
-  const minWidth = fitZoom < 1 ? width + Math.floor(16 / zoom) : width + 64;
-  const unscaledWidth =
-    canvasWidth > 0
-      ? Math.max(
-          userZoom <= 1 ? width : minWidth,
-          Math.floor((canvasWidth - (userZoom <= 1 ? 0.5 : 0)) / zoom)
-        )
-      : width;
-  const rawScaled = unscaledWidth * zoom;
-  const scaledWidth =
-    canvasWidth > 0 && userZoom <= 1 && rawScaled <= canvasWidth + 1
-      ? Math.min(canvasWidth, Math.floor(rawScaled))
-      : Math.ceil(rawScaled);
-  return {
-    contentStyle: {
-      left: 0,
-      position: 'absolute' as const,
-      top: 0,
-      transform: `scale(${zoom})`,
-      transformOrigin: 'top left',
-      width: `${unscaledWidth}px`,
-    },
-    sizerStyle: {
-      height:
-        contentHeight > 0 ? `${Math.ceil(contentHeight * zoom)}px` : undefined,
-      width: `max(100%, ${scaledWidth}px)`,
-    },
-    unscaledWidth,
-    zoom,
-  };
-}
-
 function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
   const editor = useEditor();
   const layout = usePageLayout();
   const paged = layout !== null;
   const pagination = editor.plugin(PaginationPlugin).api;
-  const [zoom, setZoom] = React.useState(1);
+  const [zoomSetting, setZoomSetting] =
+    React.useState<PaginationZoomSetting>('fit');
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const [size, setSize] = React.useState({ height: 0, width: 0 });
@@ -133,10 +98,16 @@ function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
     (layout?.settings.preset === 'a4' ? 794 : 816);
   const {
     contentStyle,
+    fitZoom,
     sizerStyle,
-    unscaledWidth,
     zoom: effectiveZoom,
-  } = resolveZoomStyles(size.width, size.height, paged, pageWidth, zoom);
+  } = resolvePageZoomStyles({
+    canvasWidth: size.width,
+    contentHeight: size.height,
+    isPaged: paged,
+    pageWidth,
+    zoomSetting,
+  });
 
   React.useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -151,65 +122,101 @@ function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
         prev.width === next.width && prev.height === next.height ? prev : next
       );
     };
-    const observer = new ResizeObserver(update);
-    observer.observe(canvas);
-    if (content) observer.observe(content);
+    const targets = content ? [canvas, content] : [canvas];
+    const stopResize = observeResize(targets, update);
     update();
-    return () => observer.disconnect();
-  }, [layout?.pageCount, unscaledWidth]);
+    return stopResize;
+  }, [layout?.pageCount]);
+
+  const setPreset = (preset: PagePreset) => {
+    if (!layout) return;
+    pagination.setPage({
+      margins: layout.settings.margins,
+      preset,
+    });
+  };
+
+  const preset = layout?.settings.preset ?? 'letter';
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-background px-3 py-2 print:hidden">
         {switcher}
-        <output className={pill} data-testid="pagination-page-count">
+        <output
+          className={cn(PAGE_COUNT_PILL_CLASS, 'ms-auto sm:ms-0')}
+          data-testid="pagination-page-count"
+        >
           {paged ? <FileTextIcon /> : <ScrollTextIcon />}
           {paged ? `${layout.pageCount} pages` : 'Pageless'}
         </output>
+        <div aria-hidden="true" className="-my-0.75 h-0 basis-full sm:hidden" />
         {paged && (
           <>
-            <NativeSelect
-              aria-label="Paper preset"
-              className="w-24"
-              size="sm"
-              value={layout.settings.preset}
-              onChange={(e) =>
-                pagination.setPage({
-                  margins: layout.settings.margins,
-                  preset: e.target.value as PagePreset,
-                })
-              }
-            >
-              <NativeSelectOption value="letter">Letter</NativeSelectOption>
-              <NativeSelectOption value="a4">A4</NativeSelectOption>
-            </NativeSelect>
-            <NativeSelect
-              aria-label="Zoom"
-              className="w-22"
-              size="sm"
-              value={String(zoom)}
-              onChange={(e) => setZoom(Number(e.target.value))}
-            >
-              {ZOOM_OPTIONS.map((option) => (
-                <NativeSelectOption key={option} value={String(option)}>
-                  {`${Math.round(option * 100)}%`}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            <div className="hidden sm:block">
+              <PaperPresetSelect value={preset} onChange={setPreset} />
+            </div>
+            <PageZoomSelect
+              className="gap-1 px-2 text-xs tabular-nums sm:gap-1.5 sm:px-2.5"
+              fitZoom={fitZoom}
+              value={zoomSetting}
+              onChange={setZoomSetting}
+            />
           </>
         )}
-        <div className="flex flex-wrap items-center gap-1.5 sm:ms-auto">
+
+        <div className="flex flex-1 items-center gap-1.5 sm:ms-auto sm:flex-none">
           <Button
-            className="text-muted-foreground"
+            className="hidden text-xs sm:inline-flex"
             size="sm"
-            variant="ghost"
+            variant="outline"
             onClick={() => window.print()}
             onMouseDown={(e) => e.preventDefault()}
           >
             <PrinterIcon /> Print
           </Button>
+          <div className="sm:hidden">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  aria-label="Page options"
+                  size="icon-sm"
+                  variant="outline"
+                >
+                  <MoreHorizontalIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                {paged && (
+                  <>
+                    <DropdownMenuLabel>Paper size</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={preset}
+                      onValueChange={(next) => {
+                        if (next === 'a4' || next === 'letter') {
+                          setPreset(next);
+                        }
+                      }}
+                    >
+                      <DropdownMenuRadioItem value="letter">
+                        Letter
+                      </DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="a4">
+                        A4
+                      </DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                <DropdownMenuItem onSelect={() => window.print()}>
+                  <PrinterIcon />
+                  Print
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
           <Button
-            className="rounded-full px-3.5"
+            className="ms-auto rounded-full px-3 text-xs sm:ms-0"
             data-editor-keep-selection-visible=""
             data-testid="pagination-toggle"
             size="sm"
@@ -217,7 +224,7 @@ function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
             onMouseDown={(e) => e.preventDefault()}
           >
             {paged ? <ScrollTextIcon /> : <FileTextIcon />}
-            {paged ? 'Switch to Pageless' : 'Switch to Paged'}
+            {paged ? 'Pageless' : 'Paged'}
           </Button>
         </div>
       </div>
@@ -308,14 +315,14 @@ export default function PaginationHost({
   const switcher = (
     <div
       aria-label="Pagination demos"
-      className="flex flex-wrap items-center gap-0.5 rounded-full border bg-muted/40 p-0.5"
+      className="flex shrink-0 items-center gap-0.5 rounded-full border bg-muted/40 p-0.5"
       role="tablist"
     >
       {TABS.map((tab) => (
         <Button
           key={tab.id}
           aria-selected={activeTab === tab.id}
-          className="h-6 rounded-full px-2.5 text-xs"
+          className="h-7 rounded-full px-2.5 text-xs"
           role="tab"
           size="xs"
           type="button"

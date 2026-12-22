@@ -3,9 +3,9 @@ export const DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH = 900;
 export const DISCUSSION_MARGIN_RESERVE_MIN_PX = 284;
 export const DISCUSSION_BLOCK_ANCHOR_MAX_EXPAND_PX = 320;
 export const DISCUSSION_BLOCK_CLASS =
-  'block w-full sm:flex sm:flex-row sm:justify-between sm:@max-[36rem]:block';
+  'block w-full sm:flex sm:flex-row sm:justify-between sm:@max-[36rem]:block in-data-[editor-paged=true]:flex! in-data-[editor-paged=true]:flex-row in-data-[editor-paged=true]:justify-between';
 export const DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS =
-  'relative mb-12 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px sm:@max-[36rem]:pointer-coarse:mb-12';
+  'relative mb-12 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px sm:@max-[36rem]:pointer-coarse:mb-12 in-data-[editor-paged=true]:start-0! in-data-[editor-paged=true]:mb-0! in-data-[editor-paged=true]:block! in-data-[editor-paged=true]:size-0!';
 
 const ENCLOSING_BLOCK_SELECTOR =
   '[data-editor-node="element"]:not([data-editor-inline])';
