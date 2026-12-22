@@ -586,9 +586,26 @@ const WS_CONNECTING = 0;
 const WS_OPEN = 1;
 const DEFAULT_RECONNECT_DELAY_MS = 500;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 15_000;
+const PROACTIVE_REFRESH_LEAD_MS = 15_000;
+const MAX_TIMEOUT_MS = 0x7f_ff_ff_ff;
 const DEFAULT_SYNC_WEBSOCKET_PROTOCOL = 'editor-sync.v4';
 const VALID_WS_PROTOCOL_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const AUTH_STOP_CLOSE_CODES = new Set([4001, 4003, 4401, 4403]);
+
+function resolveValidExpiresAt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+}
+
+function pickEarlierExpiresAt(
+  a: number | undefined,
+  b: number | undefined
+): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.min(a, b);
+}
 
 function createTransportSeqOffset(): number {
   const cryptoObj = globalThis.crypto as
@@ -705,17 +722,27 @@ export function webSocketTransport(
   let manualClose = false;
   let reconnectAttempt = 0;
   let reconnectTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  let refreshTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
   let connectGeneration = 0;
   let connectingInFlight = false;
+  let refreshInFlight = false;
+  let lastProactiveRefreshAt = 0;
+  let authRetryPending = false;
+  let rejectedAuthToken: string | undefined;
   let welcomed = false;
   let awaitingCatchupBatch = false;
   let awaitingInitialSnapshot = false;
   let lastKnownRevision: number | null = null;
   let activeToken: string | undefined;
+  let activeExpiresAt: number | undefined;
   let welcomeActor: string | undefined;
   let welcomeDelegatedActors: readonly unknown[] | undefined;
   let welcomeProjectionToken: string | undefined;
   let pendingPresence: Readonly<Record<string, unknown>> | null = null;
+
+  const tokenGetter =
+    options.getToken ??
+    (typeof options.token === 'function' ? options.token : undefined);
 
   const baseDelay = Math.max(
     50,
@@ -744,11 +771,60 @@ export function webSocketTransport(
     }
   };
 
+  const clearRefreshTimer = () => {
+    if (refreshTimer !== null) {
+      globalThis.clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+  };
+
   const rejectQueue = (reason: string) => {
     if (queue.length === 0) return;
     const pending = queue.splice(0);
     for (const item of pending) {
       item.reject(new Error(reason));
+    }
+  };
+
+  const stopTransport = (
+    reason: SyncStoppedReason,
+    message: string,
+    stalled = false
+  ) => {
+    connectGeneration += 1;
+    clearReconnectTimer();
+    clearRefreshTimer();
+    connectingInFlight = false;
+    refreshInFlight = false;
+    authRetryPending = false;
+    rejectedAuthToken = undefined;
+    rejectQueue(message);
+    setStatus({
+      connection: 'stopped',
+      stalled,
+      stoppedReason: reason,
+    });
+  };
+
+  const detachAndCloseSocket = (
+    target: WebSocketLike | null,
+    code: number,
+    reason: string
+  ) => {
+    if (socket === target) {
+      socket = null;
+      welcomed = false;
+      awaitingCatchupBatch = false;
+      awaitingInitialSnapshot = false;
+      detachSocketListeners?.();
+      detachSocketListeners = null;
+    }
+    if (target) {
+      try {
+        target.close(code, reason);
+      } catch {
+        // Ignore close errors on already-closing sockets.
+      }
     }
   };
 
@@ -967,9 +1043,148 @@ export function webSocketTransport(
     reconnectTimer = globalThis.setTimeout(() => {
       reconnectTimer = null;
       if (!manualClose) {
-        connect();
+        startConnect({ authRecovery: authRetryPending });
       }
     }, delay);
+  };
+
+  const scheduleProactiveRefresh = (expiresAt: number | undefined) => {
+    clearRefreshTimer();
+    if (!tokenGetter || manualClose || !welcomed || expiresAt === undefined) {
+      return;
+    }
+    const now = Date.now();
+    const remaining = expiresAt - now;
+    if (remaining <= 0) {
+      return;
+    }
+    if (
+      lastProactiveRefreshAt > 0 &&
+      now - lastProactiveRefreshAt < PROACTIVE_REFRESH_LEAD_MS &&
+      remaining <= PROACTIVE_REFRESH_LEAD_MS
+    ) {
+      return;
+    }
+    const leadMs = Math.min(
+      PROACTIVE_REFRESH_LEAD_MS,
+      Math.floor(remaining / 4)
+    );
+    const delay = Math.max(1, remaining - leadMs);
+    const isFinalWake = delay <= MAX_TIMEOUT_MS;
+    refreshTimer = globalThis.setTimeout(
+      () => {
+        refreshTimer = null;
+        if (
+          manualClose ||
+          !welcomed ||
+          !socket ||
+          socket.readyState !== WS_OPEN
+        ) {
+          return;
+        }
+        if (!isFinalWake) {
+          scheduleProactiveRefresh(activeExpiresAt);
+          return;
+        }
+        runProactiveRefresh();
+      },
+      Math.min(delay, MAX_TIMEOUT_MS)
+    );
+  };
+
+  const invokeTokenGetter = async (
+    getter: () => Promise<SyncTokenResult | string> | SyncTokenResult | string
+  ): Promise<SyncTokenResult | string> => getter();
+
+  const runProactiveRefresh = () => {
+    if (
+      !tokenGetter ||
+      manualClose ||
+      refreshInFlight ||
+      connectingInFlight ||
+      !socket ||
+      socket.readyState !== WS_OPEN ||
+      !welcomed ||
+      status.connection === 'stopped'
+    ) {
+      return;
+    }
+    const generation = connectGeneration;
+    const targetSocket = socket;
+    refreshInFlight = true;
+    invokeTokenGetter(tokenGetter)
+      .then((result) => {
+        if (
+          generation !== connectGeneration ||
+          manualClose ||
+          socket !== targetSocket ||
+          !welcomed ||
+          status.connection === 'stopped'
+        ) {
+          return;
+        }
+        refreshInFlight = false;
+        if (typeof result === 'object' && 'stop' in result) {
+          detachAndCloseSocket(socket, 1000, 'auth-stopped');
+          settlePendingReceiptsAsDisconnected('disconnected');
+          stopTransport(result.stop, `Sync stopped (${result.stop})`);
+          return;
+        }
+        if (typeof result === 'object' && 'retryAfterMs' in result) {
+          const retryDelay = Math.max(50, result.retryAfterMs);
+          if (
+            !manualClose &&
+            socket === targetSocket &&
+            socket.readyState === WS_OPEN &&
+            welcomed &&
+            (activeExpiresAt === undefined ||
+              Date.now() + retryDelay < activeExpiresAt)
+          ) {
+            clearRefreshTimer();
+            refreshTimer = globalThis.setTimeout(
+              () => {
+                refreshTimer = null;
+                runProactiveRefresh();
+              },
+              Math.min(retryDelay, MAX_TIMEOUT_MS)
+            );
+          }
+          return;
+        }
+        const nextToken = typeof result === 'string' ? result : result.token;
+        const nextExpiresAt =
+          typeof result === 'string'
+            ? undefined
+            : resolveValidExpiresAt(result.expiresAt);
+        if (
+          nextToken === activeToken &&
+          (nextExpiresAt === undefined ||
+            (activeExpiresAt !== undefined && nextExpiresAt <= activeExpiresAt))
+        ) {
+          return;
+        }
+        lastProactiveRefreshAt = Date.now();
+        const nextGeneration = connectGeneration + 1;
+        connectGeneration = nextGeneration;
+        detachAndCloseSocket(socket, 1000, 'token-refresh');
+        settlePendingReceiptsAsDisconnected('disconnected');
+        setStatus({
+          connection: 'connecting',
+          stalled: false,
+          stoppedReason: undefined,
+        });
+        openSocket(options.url, nextGeneration, nextToken, nextExpiresAt);
+      })
+      .catch(() => {
+        if (
+          generation !== connectGeneration ||
+          manualClose ||
+          socket !== targetSocket
+        ) {
+          return;
+        }
+        refreshInFlight = false;
+      });
   };
 
   const resolveWsConstructor = (): WebSocketConstructorLike | null => {
@@ -983,19 +1198,21 @@ export function webSocketTransport(
   const openSocket = (
     resolvedUrl: string,
     generation: number,
-    token?: string
+    token?: string,
+    expiresAt?: number
   ) => {
     if (manualClose || generation !== connectGeneration) return;
     connectingInFlight = false;
     activeToken = token;
+    activeExpiresAt = expiresAt;
+    clearRefreshTimer();
     const WsCtor = resolveWsConstructor();
     if (!WsCtor) {
-      rejectQueue('WebSocket is not available in this runtime');
-      setStatus({
-        connection: 'stopped',
-        stalled: true,
-        stoppedReason: 'open-failed',
-      });
+      stopTransport(
+        'open-failed',
+        'WebSocket is not available in this runtime',
+        true
+      );
       return;
     }
 
@@ -1008,14 +1225,11 @@ export function webSocketTransport(
           ? new WsCtor(resolvedUrl, protocols)
           : new WsCtor(resolvedUrl);
     } catch (error) {
-      rejectQueue(
-        error instanceof Error ? error.message : 'Failed to open WebSocket'
+      stopTransport(
+        'open-failed',
+        error instanceof Error ? error.message : 'Failed to open WebSocket',
+        true
       );
-      setStatus({
-        connection: 'stopped',
-        stalled: true,
-        stoppedReason: 'open-failed',
-      });
       return;
     }
 
@@ -1046,12 +1260,15 @@ export function webSocketTransport(
       welcomed = true;
       awaitingCatchupBatch = false;
       awaitingInitialSnapshot = false;
+      authRetryPending = false;
+      rejectedAuthToken = undefined;
       setStatus({
         connection: 'connected',
         stalled: false,
         stoppedReason: undefined,
         ...(lastKnownRevision !== null ? { version: lastKnownRevision } : {}),
       });
+      scheduleProactiveRefresh(activeExpiresAt);
       flushQueue(ws);
     };
 
@@ -1108,15 +1325,20 @@ export function webSocketTransport(
       const msg = parsed as Record<string, unknown>;
 
       if (msg.type === 'error') {
+        clearRefreshTimer();
         settlePendingReceiptsAsDisconnected('disconnected');
-        rejectQueue(
+        if (msg.reason === 'unauthorized' && tokenGetter && !authRetryPending) {
+          detachAndCloseSocket(ws, 1000, 'auth-refresh');
+          authRetryPending = true;
+          rejectedAuthToken = activeToken;
+          startConnect({ authRecovery: true });
+          return;
+        }
+        detachAndCloseSocket(ws, 1000, 'server-error');
+        stopTransport(
+          msg.reason === 'unauthorized' ? 'auth' : 'error',
           typeof msg.message === 'string' ? msg.message : 'Sync server error'
         );
-        setStatus({
-          connection: 'stopped',
-          stalled: false,
-          stoppedReason: msg.reason === 'unauthorized' ? 'auth' : 'error',
-        });
         return;
       }
 
@@ -1125,6 +1347,13 @@ export function webSocketTransport(
           msg.grant && typeof msg.grant === 'object'
             ? (msg.grant as Record<string, unknown>)
             : null;
+        const grantExpiresAt = resolveValidExpiresAt(grant?.expiresAt);
+        if (grantExpiresAt !== undefined) {
+          activeExpiresAt = pickEarlierExpiresAt(
+            activeExpiresAt,
+            grantExpiresAt
+          );
+        }
         const access = isValidAccess(msg.access)
           ? msg.access
           : isValidAccess(grant?.access)
@@ -1216,6 +1445,13 @@ export function webSocketTransport(
               : {}),
             delegatedActors: welcomeDelegatedActors,
           });
+          const grantExpiresAt = resolveValidExpiresAt(grant.expiresAt);
+          if (grantExpiresAt !== undefined) {
+            activeExpiresAt = grantExpiresAt;
+            if (welcomed) {
+              scheduleProactiveRefresh(activeExpiresAt);
+            }
+          }
         }
         if (typeof msg.projectionToken === 'string') {
           welcomeProjectionToken = msg.projectionToken;
@@ -1418,11 +1654,15 @@ export function webSocketTransport(
 
     const handleClose = (event: unknown) => {
       if (socket !== ws) return;
+      connectGeneration += 1;
+      connectingInFlight = false;
       detachSocketListeners?.();
       detachSocketListeners = null;
       socket = null;
       welcomed = false;
       awaitingCatchupBatch = false;
+      refreshInFlight = false;
+      clearRefreshTimer();
       const closeCode =
         typeof event === 'object' &&
         event !== null &&
@@ -1443,12 +1683,13 @@ export function webSocketTransport(
         return;
       }
       if (closeCode !== undefined && AUTH_STOP_CLOSE_CODES.has(closeCode)) {
-        rejectQueue(`Sync stopped (auth: ${closeCode})`);
-        setStatus({
-          connection: 'stopped',
-          stalled: false,
-          stoppedReason: 'auth',
-        });
+        if (tokenGetter && !authRetryPending) {
+          authRetryPending = true;
+          rejectedAuthToken = activeToken;
+          startConnect({ authRecovery: true });
+          return;
+        }
+        stopTransport('auth', `Sync stopped (auth: ${closeCode})`);
         return;
       }
       rejectQueue(
@@ -1479,9 +1720,11 @@ export function webSocketTransport(
     }
   };
 
-  const connect = () => {
+  const startConnect = (connectOptions?: {
+    readonly authRecovery?: boolean;
+  }) => {
+    const isAuthRecovery = connectOptions?.authRecovery === true;
     manualClose = false;
-    clearReconnectTimer();
     if (
       connectingInFlight ||
       (socket &&
@@ -1489,9 +1732,20 @@ export function webSocketTransport(
     ) {
       return;
     }
+    if (socket) {
+      detachAndCloseSocket(socket, 1000, 'reconnect');
+    }
+    clearReconnectTimer();
+    clearRefreshTimer();
+    if (!isAuthRecovery) {
+      authRetryPending = false;
+      rejectedAuthToken = undefined;
+      lastProactiveRefreshAt = 0;
+    }
     const generation = connectGeneration + 1;
     connectGeneration = generation;
     connectingInFlight = true;
+    refreshInFlight = false;
     setStatus({
       connection: 'connecting',
       stalled: false,
@@ -1502,82 +1756,90 @@ export function webSocketTransport(
       openSocket(options.url, generation, options.token);
       return;
     }
-    const tokenGetter =
-      options.getToken ??
-      (typeof options.token === 'function' ? options.token : undefined);
     if (!tokenGetter) {
       openSocket(options.url, generation);
       return;
     }
 
-    Promise.resolve(tokenGetter())
+    invokeTokenGetter(tokenGetter)
       .then((result) => {
         if (generation !== connectGeneration || manualClose) return;
         if (typeof result === 'string') {
+          if (
+            authRetryPending &&
+            rejectedAuthToken !== undefined &&
+            result === rejectedAuthToken
+          ) {
+            stopTransport('auth', 'Sync stopped (auth)');
+            return;
+          }
           openSocket(options.url, generation, result);
           return;
         }
         if ('stop' in result) {
-          connectingInFlight = false;
-          rejectQueue(`Sync stopped (${result.stop})`);
-          setStatus({
-            connection: 'stopped',
-            stalled: false,
-            stoppedReason: result.stop,
-          });
+          stopTransport(result.stop, `Sync stopped (${result.stop})`);
           return;
         }
         if ('retryAfterMs' in result) {
           connectingInFlight = false;
-          setStatus({
-            connection: 'offline',
-            stalled: true,
-          });
           const retryDelay = Math.max(50, result.retryAfterMs);
           if (!manualClose && reconnectTimer === null) {
             reconnectTimer = globalThis.setTimeout(() => {
               reconnectTimer = null;
-              if (!manualClose) connect();
+              if (!manualClose) {
+                startConnect({ authRecovery: isAuthRecovery });
+              }
             }, retryDelay);
           }
+          setStatus({
+            connection: 'offline',
+            stalled: true,
+          });
           return;
         }
-        openSocket(options.url, generation, result.token);
+        if (
+          authRetryPending &&
+          rejectedAuthToken !== undefined &&
+          result.token === rejectedAuthToken
+        ) {
+          stopTransport('auth', 'Sync stopped (auth)');
+          return;
+        }
+        openSocket(
+          options.url,
+          generation,
+          result.token,
+          resolveValidExpiresAt(result.expiresAt)
+        );
       })
       .catch((error: unknown) => {
         if (generation !== connectGeneration || manualClose) return;
-        connectingInFlight = false;
-        rejectQueue(
+        stopTransport(
+          'auth',
           error instanceof Error
             ? error.message
-            : 'Failed to resolve sync token'
+            : 'Failed to resolve sync token',
+          true
         );
-        setStatus({
-          connection: 'stopped',
-          stalled: true,
-          stoppedReason: 'auth',
-        });
       });
+  };
+
+  const connect = () => {
+    startConnect();
   };
 
   const disconnect = () => {
     manualClose = true;
     connectingInFlight = false;
-    welcomed = false;
-    awaitingCatchupBatch = false;
+    refreshInFlight = false;
+    lastProactiveRefreshAt = 0;
+    authRetryPending = false;
+    rejectedAuthToken = undefined;
+    activeExpiresAt = undefined;
     connectGeneration += 1;
     clearReconnectTimer();
-    const active = socket;
-    socket = null;
-    detachSocketListeners?.();
-    detachSocketListeners = null;
-    if (active) {
-      try {
-        active.close(1000, 'disconnect');
-      } catch {
-        // Ignore close errors on already-closing sockets.
-      }
-    }
+    clearRefreshTimer();
+    detachAndCloseSocket(socket, 1000, 'disconnect');
     settlePendingReceiptsAsDisconnected('disconnected');
     rejectQueue('WebSocket transport disconnected');
     setStatus({
@@ -1638,7 +1900,7 @@ export function webSocketTransport(
       return new Promise((resolve, reject) => {
         queue.push({ env, reject, resolve });
         setStatus({ unsent: queue.length });
-        if (status.connection === 'offline') {
+        if (status.connection === 'offline' && reconnectTimer === null) {
           connect();
         }
       });
