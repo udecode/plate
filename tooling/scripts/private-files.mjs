@@ -3,6 +3,7 @@
 // directory .git-private. These readers see both repositories; package tasks
 // import them, so the lifecycle CLI, git-private.mjs, stays out of their
 // cache keys.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import {
   constants,
@@ -32,15 +33,25 @@ export const MATERIALIZED_PRIVATE_APP_RE =
 // git check-ignore dies on literal pathspec magic, so no call inherits
 // GIT_LITERAL_PATHSPECS.
 const { GIT_LITERAL_PATHSPECS: _literal, ...inherited } = process.env;
+const runEnvStore = new AsyncLocalStorage();
+export const withRunEnv = (extraEnv, fn) =>
+  extraEnv ? runEnvStore.run(extraEnv, fn) : fn();
 export { inherited };
-export const run = (cwd, args, { env, input } = {}) =>
-  spawnSync('git', args, {
+export const run = (cwd, args, { env, input } = {}) => {
+  const scopedEnv = runEnvStore.getStore();
+  let merged = inherited;
+  if (scopedEnv || env) {
+    merged = { ...inherited, ...scopedEnv, ...env };
+    delete merged.GIT_LITERAL_PATHSPECS;
+  }
+  return spawnSync('git', args, {
     cwd,
     encoding: 'utf-8',
-    env: { ...inherited, ...env },
+    env: merged,
     input,
     maxBuffer: 1024 * 1024 * 256,
   });
+};
 export const must = (cwd, args, options) => {
   const result = run(cwd, args, options);
   if (result.status !== 0) {

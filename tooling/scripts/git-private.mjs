@@ -45,6 +45,7 @@ import {
   publicObjects,
   run,
   UPSTREAM,
+  withRunEnv,
 } from './private-files.mjs';
 
 export { problems, unsaved };
@@ -678,13 +679,8 @@ const USAGE = `Usage: node tooling/scripts/git-private.mjs <command>
             (names files to scan only those)
   <git>     any other git command, run against ${PRIVATE_DIR}`;
 
-const main = async (argv) => {
-  const [command, ...rest] = argv;
-  if (!command || command === '--help') {
-    console.info(USAGE);
-    return command ? 0 : 1;
-  }
-  const root = checkoutRoot();
+const runSyncCommand = (command, rest, { cwd, env, io }) => {
+  const root = checkoutRoot(cwd);
   if (
     [
       'attach',
@@ -697,22 +693,13 @@ const main = async (argv) => {
     ].includes(command) &&
     rest.length > 0
   ) {
-    console.error(
+    io.error(
       `[git-private] ${command} takes no arguments and works on the checkout it runs in, ${root}; run it from inside the checkout you mean`
     );
     return 1;
   }
-  const sessionRoot = async () => {
-    if (!rest.includes('--hook')) return root;
-    const checkoutPath = path.join(root, '.agents', 'pstack', 'checkout.mjs');
-    if (!existsSync(checkoutPath)) return root;
-    const { hookPayload, sessionCheckout } = await import(
-      pathToFileURL(checkoutPath).href
-    );
-    return sessionCheckout(hookPayload().cwd).root;
-  };
   const report = (note) => {
-    if (note) console.info(`[git-private] ${note}`);
+    if (note) io.info(`[git-private] ${note}`);
     return 0;
   };
   switch (command) {
@@ -723,12 +710,11 @@ const main = async (argv) => {
     }
     case 'start': {
       const at = rest.indexOf('--remote');
-      const session = await sessionRoot();
-      report(start(session, at === -1 ? undefined : { remote: rest[at + 1] }));
-      const work = privateStatus(session);
+      report(start(root, at === -1 ? undefined : { remote: rest[at + 1] }));
+      const work = privateStatus(root);
       if (work.length > 0) {
-        console.info(
-          `[git-private] udecode/plate-private's changes in ${session}:\n${work.join('\n')}`
+        io.info(
+          `[git-private] udecode/plate-private's changes in ${root}:\n${work.join('\n')}`
         );
       }
       return 0;
@@ -751,14 +737,14 @@ const main = async (argv) => {
       return report(`restored ${restore(root)} files`);
     }
     case 'autosave': {
-      const saved = autosave(await sessionRoot());
+      const saved = autosave(root);
       return report(
         saved && `saved ${saved.files.length} files to ${saved.ref}`
       );
     }
     case 'status': {
       const lines = status(root);
-      if (lines) console.info(lines);
+      if (lines) io.info(lines);
       return 0;
     }
     case 'hook': {
@@ -767,46 +753,31 @@ const main = async (argv) => {
         const result = hook(root, hookName, rest.slice(1));
         if (result && typeof result === 'object' && result.blocking) {
           for (const line of result.errors) {
-            console.error(`[git-private] ${line}`);
+            io.error(`[git-private] ${line}`);
           }
           return result.errors.length > 0 ? 1 : 0;
         }
         return report(result);
       } catch (error) {
         if (BLOCKING_HOOKS.has(hookName)) {
-          console.error(`[git-private] ${error.message}`);
+          io.error(`[git-private] ${error.message}`);
           return 1;
         }
         return report(error.message);
       }
     }
-    case 'check':
-    case 'imports': {
-      const found =
-        command === 'check'
-          ? problems(root)
-          : await crossingImports(
-              root,
-              rest.length > 0 ? new Set(rest) : undefined
-            );
-      for (const line of found) console.error(line);
-      if (command === 'imports' && found.length > 0) {
-        console.error(
-          '[git-private] Invariant: public files never import plate-private files or unit test runners.'
-        );
-        console.error(
-          '[git-private] Fix: remove the private/test-runner import from public source, or move the importing file under a .gitprivate path and rerun node tooling/scripts/git-private.mjs imports.'
-        );
-      }
+    case 'check': {
+      const found = problems(root);
+      for (const line of found) io.error(line);
       return found.length > 0 ? 1 : 0;
     }
     default: {
       if (!isSplit(root)) {
-        console.error(`[git-private] ${root} has no ${PRIVATE_DIR}`);
+        io.error(`[git-private] ${root} has no ${PRIVATE_DIR}`);
         return 1;
       }
       if (command === 'clean') {
-        console.error(
+        io.error(
           `[git-private] git clean through ${PRIVATE_DIR} deletes every public file, which plate-private does not track`
         );
         return 1;
@@ -815,11 +786,12 @@ const main = async (argv) => {
         command === 'add' &&
         rest.some((arg) => ['-A', '--all', '.'].includes(arg))
       ) {
-        console.error(
+        io.error(
           `[git-private] git add of the whole tree through ${PRIVATE_DIR} stages every public file; name the private files to add`
         );
         return 1;
       }
+      const passthroughEnv = env ? { ...inherited, ...env } : inherited;
       const result = spawnSync(
         'git',
         [
@@ -828,11 +800,119 @@ const main = async (argv) => {
           command,
           ...rest,
         ],
-        { stdio: 'inherit' }
+        io.capture
+          ? { encoding: 'utf-8', env: passthroughEnv }
+          : { env: passthroughEnv, stdio: 'inherit' }
       );
+      if (io.capture) {
+        if (result.stdout) io.writeStdout(result.stdout);
+        if (result.stderr) io.writeStderr(result.stderr);
+      }
       return result.status ?? 1;
     }
   }
+};
+
+export const runGitPrivateSync = (
+  argv,
+  { cwd = process.cwd(), env = null } = {}
+) => {
+  const [command, ...rest] = argv;
+  if (command === 'imports' || rest.includes('--hook')) {
+    throw new Error(
+      `runGitPrivateSync does not support async command ${command}`
+    );
+  }
+  let stdout = '';
+  let stderr = '';
+  const io = {
+    capture: true,
+    error: (line) => {
+      stderr += `${line}\n`;
+    },
+    info: (line) => {
+      stdout += `${line}\n`;
+    },
+    writeStderr: (chunk) => {
+      stderr += chunk;
+    },
+    writeStdout: (chunk) => {
+      stdout += chunk;
+    },
+  };
+  if (!command || command === '--help') {
+    io.info(USAGE);
+    return { status: command ? 0 : 1, stderr, stdout };
+  }
+  try {
+    const statusCode = withRunEnv(env, () =>
+      runSyncCommand(command, rest, { cwd, env, io })
+    );
+    return { status: statusCode, stderr, stdout };
+  } catch (error) {
+    stderr += `${error?.stack ?? error?.message ?? String(error)}\n`;
+    return { status: 1, stderr, stdout };
+  }
+};
+
+const main = async (argv) => {
+  const [command, ...rest] = argv;
+  if (!command || command === '--help') {
+    console.info(USAGE);
+    return command ? 0 : 1;
+  }
+  const io = {
+    capture: false,
+    error: (line) => console.error(line),
+    info: (line) => console.info(line),
+  };
+  if (command !== 'imports' && !rest.includes('--hook')) {
+    return runSyncCommand(command, rest, { cwd: process.cwd(), env: null, io });
+  }
+  const root = checkoutRoot();
+  const sessionRoot = async () => {
+    if (!rest.includes('--hook')) return root;
+    const checkoutPath = path.join(root, '.agents', 'pstack', 'checkout.mjs');
+    if (!existsSync(checkoutPath)) return root;
+    const { hookPayload, sessionCheckout } = await import(
+      pathToFileURL(checkoutPath).href
+    );
+    return sessionCheckout(hookPayload().cwd).root;
+  };
+  const report = (note) => {
+    if (note) console.info(`[git-private] ${note}`);
+    return 0;
+  };
+  if (command === 'start') {
+    const at = rest.indexOf('--remote');
+    const session = await sessionRoot();
+    report(start(session, at === -1 ? undefined : { remote: rest[at + 1] }));
+    const work = privateStatus(session);
+    if (work.length > 0) {
+      console.info(
+        `[git-private] udecode/plate-private's changes in ${session}:\n${work.join('\n')}`
+      );
+    }
+    return 0;
+  }
+  if (command === 'autosave') {
+    const saved = autosave(await sessionRoot());
+    return report(saved && `saved ${saved.files.length} files to ${saved.ref}`);
+  }
+  const found = await crossingImports(
+    root,
+    rest.length > 0 ? new Set(rest) : undefined
+  );
+  for (const line of found) console.error(line);
+  if (found.length > 0) {
+    console.error(
+      '[git-private] Invariant: public files never import plate-private files or unit test runners.'
+    );
+    console.error(
+      '[git-private] Fix: remove the private/test-runner import from public source, or move the importing file under a .gitprivate path and rerun node tooling/scripts/git-private.mjs imports.'
+    );
+  }
+  return found.length > 0 ? 1 : 0;
 };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
