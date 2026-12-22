@@ -494,7 +494,7 @@ export function ToolbarGroup({
     <div
       className={cn(
         'group/toolbar-group',
-        'relative hidden shrink-0 has-[button]:flex',
+        'relative hidden shrink-0 items-center has-[button]:flex',
         className
       )}
     >
@@ -545,7 +545,7 @@ export function ToolbarGroup({
 
       <div
         className={cn(
-          'mx-1.5 h-6 w-px bg-border group-last/toolbar-group:hidden!',
+          'mx-1.5 h-5 w-px bg-border group-last/toolbar-group:hidden!',
           overflow?.lastVisibleGroupId === groupId && 'hidden'
         )}
         aria-hidden="true"
