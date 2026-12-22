@@ -221,7 +221,7 @@ function MagicPaperOverlay() {
 
         const box = boxes[`${action.kind}:${action.blockId}`];
         if (!box) return null;
-        const tagTop = Math.max(4, box.top - 12);
+        const tagTop = Math.max(2, box.top - 16);
         const tagRight = Math.max(8, layerWidth - (box.left + box.width));
 
         if (action.kind === 'to-table') {
@@ -368,6 +368,7 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
   const [statusPill, setStatusPill] = React.useState<string | null>(null);
   const [running, setRunning] = React.useState(false);
   const [hasRun, setHasRun] = React.useState(false);
+  const seededRef = React.useRef(false);
   const timers = React.useRef<number[]>([]);
 
   React.useEffect(
@@ -378,24 +379,57 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
   );
 
   React.useEffect(() => {
-    const ink = editor.plugin(InkPlugin).api;
-    ink.setTool(TOOLS.magic);
-    ink.setFingerDraws(true);
-    ink.setDigitizedMode('hide');
+    const ink = editor.plugin(InkPlugin);
+    ink.api.setTool(TOOLS.magic);
+    ink.api.setFingerDraws(true);
+    ink.api.setDigitizedMode('hide');
+
+    if (seededRef.current || ink.read.marks().length > 0) return undefined;
+
+    let raf = 0;
+    let attempts = 0;
+    const trySeed = () => {
+      if (seededRef.current || ink.read.marks().length > 0) return;
+      const ready = M.INITIAL_MAGIC_INK_SEEDS.every((seed) => {
+        const hit = ink.api.measureAnchor(seed.target);
+        return Boolean(hit && hit.box.width >= 20 && hit.box.height >= 12);
+      });
+      if (!ready) {
+        if (attempts < 20) {
+          attempts += 1;
+          raf = window.requestAnimationFrame(trySeed);
+        }
+        return;
+      }
+      seededRef.current = true;
+      const now = Date.now();
+      for (const [idx, seed] of M.INITIAL_MAGIC_INK_SEEDS.entries()) {
+        const base = {
+          at: now + idx * 20,
+          brush: seed.brush,
+          history: 'skip' as const,
+          samples: seed.samples,
+        };
+        if (seed.target.kind === 'block') {
+          ink.api.addAnchoredMark({ ...base, target: seed.target });
+        } else {
+          ink.api.addAnchoredMark({ ...base, target: seed.target });
+        }
+      }
+    };
+
+    raf = window.requestAnimationFrame(trySeed);
+    return () => window.cancelAnimationFrame(raf);
   }, [editor]);
 
-  const { actions, markCount } = useEditorSelector(
+  const actions = useEditorSelector(
     editor,
-    (ed) => ({
-      actions: M.classifyMagicMarks(ed, { replacements, structures }),
-      markCount: ed.plugin(BaseInkPlugin).read.shownMarks().length,
-    }),
+    (ed) => M.classifyMagicMarks(ed, { replacements, structures }),
     {
       equalityFn: (a, b) =>
-        a.markCount === b.markCount &&
-        a.actions.length === b.actions.length &&
-        a.actions.every((x, i) => {
-          const y = b.actions[i];
+        a.length === b.length &&
+        a.every((x, i) => {
+          const y = b[i];
           if (
             x.kind !== y.kind ||
             x.blockId !== y.blockId ||
@@ -533,7 +567,7 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
               <Editor
                 aria-label="Magic Ink document"
                 className={cn(
-                  'mx-auto max-w-2xl px-5 pt-5 pb-28 text-[16px] leading-[1.82] outline-none sm:px-9 sm:pt-7 sm:pb-32 [&_.editor-paragraph]:mb-4 [&_[role="listitem"]]:mb-1.5 [&_h2]:mt-1 [&_h2]:mb-4 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_table]:my-3 [&_td_.editor-paragraph]:mb-0 [&_th_.editor-paragraph]:mb-0 [&_tr:first-child>*]:bg-stone-100/75 dark:[&_tr:first-child>*]:bg-zinc-800/70',
+                  'mx-auto max-w-2xl px-5 pt-4 pb-24 text-[15px] leading-[1.68] outline-none sm:px-9 sm:pt-7 sm:pb-32 sm:text-[16px] sm:leading-[1.82] [&_.editor-paragraph]:mb-3 sm:[&_.editor-paragraph]:mb-4 [&_[role="listitem"]]:mb-1.5 [&_h2]:mt-0.5 [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:tracking-tight sm:[&_h2]:mt-1 sm:[&_h2]:mb-4 sm:[&_h2]:text-2xl [&_table]:my-3 [&_td_.editor-paragraph]:mb-0 [&_th_.editor-paragraph]:mb-0 [&_tr:first-child>*]:bg-stone-100/75 dark:[&_tr:first-child>*]:bg-zinc-800/70',
                   mode !== 'edit' && 'select-none'
                 )}
                 variant="none"
@@ -556,12 +590,13 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
               </div>
             )}
 
-            {markCount === 0 && !hasRun && !statusPill && (
+            {!statusPill && (
               <p
-                className="text-center text-xs text-muted-foreground/85 select-none"
+                className="rounded-full bg-[#FAF9F6]/95 px-2.5 py-0.5 text-center text-xs text-stone-600 select-none dark:bg-zinc-950/95 dark:text-zinc-400"
                 data-slot="magic-whisper"
               >
-                Strike a word · draw # for table · circle · scribble
+                Strike a word to rewrite · # for table · circle for bullets ·
+                scribble to delete
               </p>
             )}
 

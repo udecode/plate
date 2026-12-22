@@ -95,6 +95,129 @@ export const createInitialMagicInkValue = (): Value => [
   },
 ];
 
+export type SeedStrokeSpec = Readonly<{
+  brush: InkBrush;
+  samples: ReadonlyArray<readonly [u: number, v: number, pressure: number]>;
+  target:
+    | Readonly<{ blockId: string; kind: 'block' }>
+    | Readonly<{ blockId: string; kind: 'text'; text: string }>;
+}>;
+
+const lineSamples = (
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  wobbleX: number,
+  wobbleY: number,
+  steps = 8
+): ReadonlyArray<readonly [number, number, number]> =>
+  Array.from({ length: steps + 1 }, (_, i) => {
+    const t = i / steps;
+    const w = Math.sin(t * Math.PI);
+    return [
+      x0 + (x1 - x0) * t + wobbleX * w,
+      y0 + (y1 - y0) * t + wobbleY * w,
+      0.56 + 0.08 * w,
+    ] as const;
+  });
+
+const loopSamples = (): ReadonlyArray<readonly [number, number, number]> => {
+  // Smooth rounded-rectangle enclosure in normalized block coords (wraps outside text bounds,
+  // starts/ends along the bottom straight edge so there are no pinched corners or hairline joins).
+  const left = -0.025;
+  const right = 1.025;
+  const top = -0.18;
+  const bottom = 1.18;
+  const rx = 0.055;
+  const ry = 0.42;
+  const pts: Array<readonly [number, number, number]> = [];
+  const pushArc = (
+    cx: number,
+    cy: number,
+    a0: number,
+    a1: number,
+    steps: number
+  ) => {
+    for (let i = 0; i <= steps; i += 1) {
+      const a = a0 + ((a1 - a0) * i) / steps;
+      pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry, 0.58]);
+    }
+  };
+  const pushSeg = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    steps: number
+  ) => {
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps;
+      pts.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0.58]);
+    }
+  };
+
+  pts.push([0.5, bottom, 0.58]);
+  pushSeg(0.5, bottom, left + rx, bottom, 10);
+  pushArc(left + rx, bottom - ry, Math.PI / 2, Math.PI, 10);
+  pushSeg(left, bottom - ry, left, top + ry, 4);
+  pushArc(left + rx, top + ry, Math.PI, (Math.PI * 3) / 2, 10);
+  pushSeg(left + rx, top, right - rx, top, 18);
+  pushArc(right - rx, top + ry, -Math.PI / 2, 0, 10);
+  pushSeg(right, top + ry, right, bottom - ry, 4);
+  pushArc(right - rx, bottom - ry, 0, Math.PI / 2, 10);
+  pushSeg(right - rx, bottom, 0.48, bottom, 10);
+  return pts;
+};
+
+export const INITIAL_MAGIC_INK_SEEDS: readonly SeedStrokeSpec[] = [
+  {
+    brush: PASSIVE_INK_BRUSH,
+    samples: lineSamples(0, 0.96, 1, 0.94, 0, 0.04, 6),
+    target: { blockId: 'spec-intro', kind: 'text', text: 'May 12' },
+  },
+  {
+    brush: MAGIC_INK_BRUSH,
+    samples: lineSamples(0.06, 0.34, 0.32, 0.31, 0, -0.015),
+    target: { blockId: 'spec-pricing', kind: 'block' },
+  },
+  {
+    brush: MAGIC_INK_BRUSH,
+    samples: lineSamples(0.05, 0.72, 0.31, 0.69, 0, 0.015),
+    target: { blockId: 'spec-pricing', kind: 'block' },
+  },
+  {
+    brush: MAGIC_INK_BRUSH,
+    samples: lineSamples(0.15, -0.06, 0.135, 1.06, 0, 0),
+    target: { blockId: 'spec-pricing', kind: 'block' },
+  },
+  {
+    brush: MAGIC_INK_BRUSH,
+    samples: lineSamples(0.25, -0.06, 0.235, 1.06, 0, 0),
+    target: { blockId: 'spec-pricing', kind: 'block' },
+  },
+  {
+    brush: MAGIC_INK_BRUSH,
+    samples: [
+      [0.03, 0.26, 0.55],
+      [0.28, 0.24, 0.62],
+      [0.54, 0.3, 0.6],
+      [0.3, 0.44, 0.58],
+      [0.06, 0.52, 0.62],
+      [0.34, 0.56, 0.6],
+      [0.6, 0.64, 0.62],
+      [0.36, 0.76, 0.58],
+      [0.12, 0.84, 0.55],
+    ],
+    target: { blockId: 'spec-filler', kind: 'block' },
+  },
+  {
+    brush: MAGIC_INK_BRUSH,
+    samples: loopSamples(),
+    target: { blockId: 'spec-rollout', kind: 'block' },
+  },
+];
+
 const escapeRegExp = (s: string) =>
   s.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);

@@ -369,7 +369,7 @@ function BlocksGalleryContent({
         <nav
           ref={navRef}
           aria-label={copy.tabs}
-          className="sticky top-(--header-height) z-20 -mx-4 flex min-w-0 flex-col border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6 md:mx-0 md:flex-row md:items-center md:gap-3 md:px-0"
+          className="sticky top-(--header-height) z-20 -mx-4 flex min-w-0 flex-col border-b bg-background px-4 sm:-mx-6 sm:px-6 md:mx-0 md:flex-row md:items-center md:gap-3 md:px-0"
         >
           <div
             ref={railRef}
