@@ -326,7 +326,7 @@ function CreateClientInner({
             ref={switcherRef}
             aria-label="Editor"
             className={cn(
-              'no-scrollbar relative z-20 flex shrink-0 scroll-px-6 items-center gap-0.5 overflow-x-auto border-b bg-background p-1.5 md:hidden',
+              'no-scrollbar relative z-20 flex shrink-0 scroll-px-6 items-center gap-0.5 overflow-x-auto border-b bg-background p-1.5 pointer-coarse:py-0.5 md:hidden',
               switcherMaskClass
             )}
             data-slot="starter-strip"
@@ -339,18 +339,22 @@ function CreateClientInner({
                 <button
                   key={item.name}
                   aria-pressed={active}
-                  className={cn(
-                    // All six fit a 390px phone, and narrower ones scroll and fade.
-                    'h-8 shrink-0 grow cursor-pointer rounded-full px-2 text-xs font-medium transition-colors outline-none pointer-coarse:min-h-11 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-                    active
-                      ? 'bg-secondary text-foreground ring-1 ring-foreground/20'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                  )}
+                  className="group flex h-8 shrink-0 grow cursor-pointer items-center justify-center rounded-md text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:min-h-11"
                   data-active={active}
                   onClick={() => pick({ editor: item.name })}
                   type="button"
                 >
-                  {item.shortTitle}
+                  <span
+                    className={cn(
+                      // All six fit a 390px phone, and narrower ones scroll and fade.
+                      'inline-flex h-8 w-full items-center justify-center rounded-md px-2 transition-colors',
+                      active
+                        ? 'bg-secondary text-foreground ring-1 ring-foreground/20'
+                        : 'text-muted-foreground group-hover:bg-muted group-hover:text-foreground'
+                    )}
+                  >
+                    {item.shortTitle}
+                  </span>
                 </button>
               );
             })}

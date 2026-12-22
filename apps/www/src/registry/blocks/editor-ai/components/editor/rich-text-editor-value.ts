@@ -10,7 +10,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       id: 'fill.0',
       children: [
         {
-          text: 'Welcome to the Plate Playground!',
+          text: 'Q4 API Launch Brief',
         },
       ],
     },
@@ -19,20 +19,20 @@ export const richTextEditorValue: EditorDocumentValue = {
       id: 'fill.1',
       children: [
         {
-          text: 'Experience a modern rich-text editor built with ',
+          text: 'Rollout plan for the ',
         },
         {
           type: 'link',
-          url: 'https://reactjs.org',
+          url: '/docs/ai',
           id: 'fill.2',
           children: [
             {
-              text: 'React',
+              text: 'v2 webhooks API',
             },
           ],
         },
         {
-          text: ". This playground showcases just a part of Plate's capabilities. ",
+          text: '. Review tracked edits and comments, or check the ',
         },
         {
           type: 'link',
@@ -40,12 +40,12 @@ export const richTextEditorValue: EditorDocumentValue = {
           id: 'fill.3',
           children: [
             {
-              text: 'Explore the documentation',
+              text: 'integration guide',
             },
           ],
         },
         {
-          text: ' to discover more.',
+          text: ' before cutover.',
         },
       ],
     },
@@ -55,7 +55,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       id: 'fill.4',
       children: [
         {
-          text: 'Collaborative Editing',
+          text: 'Rollout & Review',
         },
       ],
     },
@@ -64,61 +64,61 @@ export const richTextEditorValue: EditorDocumentValue = {
       id: 'fill.5',
       children: [
         {
-          text: 'Review and refine content seamlessly. Use ',
+          text: 'Ship webhooks to staging first, enable ',
         },
         {
           type: 'link',
           url: '/docs/suggestion',
-          id: 'lqrz0t5znena.0',
           authored: [
             {
               at: 1_789_665_010_655,
               author: 'user',
-              change: 'f4806c71-18e2-4960-849a-ed5082faa286',
+              change: 'authored_user_89459d3accc0',
               kind: 'insert',
             },
           ],
           children: [
             {
+              text: 'batch retries',
               authored: [
                 {
-                  at: 1_789_665_010_655,
+                  at: 1_789_665_010_656,
                   author: 'user',
-                  change: 'f4806c71-18e2-4960-849a-ed5082faa286',
+                  change: 'authored_user_89459d3accc0',
                   kind: 'insert',
                 },
               ],
-              text: 'suggestions',
             },
           ],
+          id: '9833efa6-5662-4d55-8736-aa78ee49e1a9.0',
         },
         {
           authored: [
             {
-              at: 1_789_665_010_655,
+              at: 1_789_665_010_657,
               author: 'user',
-              change: 'f4806c71-18e2-4960-849a-ed5082faa286',
+              change: 'authored_user_89459d3accc0',
               kind: 'insert',
             },
           ],
-          text: ' like this added text',
+          text: ' with exponential backoff',
         },
         {
-          text: ' or to ',
+          text: ' and deprecate ',
         },
         {
+          text: 'polling endpoints',
           authored: [
             {
               at: 1_789_665_010_637,
               author: 'ai',
-              change: '8018c3eb-6289-48aa-8c7e-0fe0102adabe',
+              change: 'authored_ai_1bbe739ab75a',
               kind: 'delete',
             },
           ],
-          text: 'mark text for removal',
         },
         {
-          text: '. Discuss changes using ',
+          text: '. Flag breaking changes in ',
         },
         {
           type: 'link',
@@ -126,26 +126,26 @@ export const richTextEditorValue: EditorDocumentValue = {
           id: 'fill.6',
           children: [
             {
-              text: 'comments',
+              text: 'release notes',
             },
           ],
         },
         {
-          text: ' on many text segments. You can even have ',
+          text: ' and migration guides before GA. Keep ',
         },
         {
           authored: [
             {
               at: 1_789_665_010_644,
               author: 'user',
-              change: 'f7c3addd-a09c-4fb8-bbfa-ecdac71de758',
+              change: 'authored_user_1d2582ae82d0',
               kind: 'insert',
             },
           ],
-          text: 'overlapping ',
+          text: 'HMAC-signed ',
         },
         {
-          text: 'annotations!',
+          text: 'payloads enabled by default.',
         },
       ],
     },
@@ -155,7 +155,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       id: 'fill.7',
       children: [
         {
-          text: 'AI-Powered Editing',
+          text: 'AI Drafting Checklist',
         },
       ],
     },
@@ -164,7 +164,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       id: 'fill.8',
       children: [
         {
-          text: 'Boost your productivity with integrated ',
+          text: 'Draft or tighten release copy with inline ',
         },
         {
           type: 'link',
@@ -172,7 +172,7 @@ export const richTextEditorValue: EditorDocumentValue = {
           id: 'fill.9',
           children: [
             {
-              text: 'AI SDK',
+              text: 'AI commands',
             },
           ],
         },
@@ -191,7 +191,7 @@ export const richTextEditorValue: EditorDocumentValue = {
           text: 'Space',
         },
         {
-          text: ' in an empty line to:',
+          text: ' on an empty line to:',
         },
       ],
     },
@@ -202,7 +202,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       id: 'fill.10',
       children: [
         {
-          text: 'Generate content (continue writing, summarize, explain)',
+          text: 'Summarize changelog diffs into customer migration notes',
         },
       ],
     },
@@ -213,7 +213,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       id: 'fill.11',
       children: [
         {
-          text: 'Edit existing text (improve, fix grammar, change tone)',
+          text: 'Rewrite dense specs or refine tone without leaving the doc',
         },
       ],
     },
@@ -612,6 +612,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'kits.row1.cell0.p',
                   children: [
                     {
+                      text: '',
+                    },
+                    {
                       type: 'link',
                       url: '/docs/ai',
                       id: 'kits.ai.link',
@@ -620,6 +623,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                           text: 'AI Assistance',
                         },
                       ],
+                    },
+                    {
+                      text: '',
                     },
                   ],
                 },
@@ -692,6 +698,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'kits.row2.cell0.p',
                   children: [
                     {
+                      text: '',
+                    },
+                    {
                       type: 'link',
                       url: '/docs/comment',
                       id: 'kits.discussion.link',
@@ -700,6 +709,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                           text: 'Comments & Suggestions',
                         },
                       ],
+                    },
+                    {
+                      text: '',
                     },
                   ],
                 },
@@ -751,6 +763,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'kits.row3.cell0.p',
                   children: [
                     {
+                      text: '',
+                    },
+                    {
                       type: 'link',
                       url: '/docs/lock',
                       id: 'kits.lock.link',
@@ -759,6 +774,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                           text: 'Block Locking',
                         },
                       ],
+                    },
+                    {
+                      text: '',
                     },
                   ],
                 },
@@ -810,6 +828,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'kits.row4.cell0.p',
                   children: [
                     {
+                      text: '',
+                    },
+                    {
                       type: 'link',
                       url: '/docs/markdown',
                       id: 'kits.formats.link',
@@ -818,6 +839,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                           text: 'DOCX & Markdown',
                         },
                       ],
+                    },
+                    {
+                      text: '',
                     },
                   ],
                 },
@@ -872,6 +896,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'kits.row5.cell0.p',
                   children: [
                     {
+                      text: '',
+                    },
+                    {
                       type: 'link',
                       url: '/docs/sync',
                       id: 'kits.sync.link',
@@ -880,6 +907,9 @@ export const richTextEditorValue: EditorDocumentValue = {
                           text: 'Real-time Sync',
                         },
                       ],
+                    },
+                    {
+                      text: '',
                     },
                   ],
                 },
@@ -1034,7 +1064,7 @@ export const richTextEditorComments: SavedComments = {
     {
       id: 'discussion1',
       createdAt: '2026-09-14T18:18:51.315Z',
-      excerpt: 'comments',
+      excerpt: 'release notes',
       userId: 'user',
       target: {
         type: 'range',
@@ -1048,7 +1078,7 @@ export const richTextEditorComments: SavedComments = {
             {
               children: [
                 {
-                  text: 'Comments anchor directly to document text ranges and stay synced across edits.',
+                  text: 'Link the v1-to-v2 payload diff here so integrators can verify breaking fields before cutover.',
                 },
               ],
               type: 'paragraph',
@@ -1063,7 +1093,7 @@ export const richTextEditorComments: SavedComments = {
             {
               children: [
                 {
-                  text: 'Connect UserDirectoryProvider to your auth layer to map real user profiles and avatars.',
+                  text: 'Added the field mapping summary and flagged the renamed signature header for the migration guide.',
                 },
               ],
               type: 'paragraph',
@@ -1076,10 +1106,10 @@ export const richTextEditorComments: SavedComments = {
     {
       id: 'discussion2',
       createdAt: '2026-09-14T18:23:51.315Z',
-      excerpt: 'overlapping',
+      excerpt: 'HMAC-signed',
       userId: 'ai',
       target: {
-        id: 'f7c3addd-a09c-4fb8-bbfa-ecdac71de758',
+        id: 'authored_user_1d2582ae82d0',
         type: 'change',
       },
       messages: [
@@ -1091,7 +1121,7 @@ export const richTextEditorComments: SavedComments = {
             {
               children: [
                 {
-                  text: 'Tracked suggestions and inline comments can overlap on the same text span.',
+                  text: 'Enforce HMAC-SHA256 webhook signatures across staging and production endpoints by default.',
                 },
               ],
               type: 'paragraph',
@@ -1106,7 +1136,7 @@ export const richTextEditorComments: SavedComments = {
             {
               children: [
                 {
-                  text: 'Accept or reject changes inline without losing discussion history.',
+                  text: 'Agreed. Keep signature verification required and document the 5-minute replay window.',
                 },
               ],
               type: 'paragraph',
@@ -1121,17 +1151,17 @@ export const richTextEditorComments: SavedComments = {
     discussion1: {
       end: {
         elementId: 'fill.5',
-        offset: 156,
+        offset: 170,
       },
       quote: {
-        exact: 'comments on many text segments',
-        prefix: ' removal. Discuss changes using ',
-        suffix: '. You can even have overlapping ',
+        exact: 'release notes and migration guides',
+        prefix: 'oints. Flag breaking changes in ',
+        suffix: ' before GA. Keep HMAC-signed pay',
       },
-      revision: '16o2rvpmaf9jf',
+      revision: 'doc:6d4b992f3b8779f9',
       start: {
         elementId: 'fill.5',
-        offset: 126,
+        offset: 136,
       },
     },
   },

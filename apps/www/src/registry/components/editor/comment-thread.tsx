@@ -541,7 +541,7 @@ export function CommentThread({
         <MessageSquareIcon className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate text-sm font-semibold">{title}</span>
         <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums sm:inline">
-          {messages.length} {messages.length === 1 ? 'reply' : 'replies'}
+          {messages.length} {messages.length === 1 ? 'comment' : 'comments'}
         </span>
         {participants && participants.length > 0 && (
           <span aria-hidden className="ms-auto hidden -space-x-1 sm:flex">

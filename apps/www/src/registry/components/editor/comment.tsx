@@ -42,6 +42,7 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { BaseLinkKit } from '@/registry/components/editor/link-static';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   CommentComposer,
@@ -59,7 +60,12 @@ import {
   useHasReplyDraft,
 } from './comment-composer';
 import { EditorView } from './editor';
-import { getUserInitials, useUser, useUserDirectory } from './user-directory';
+import {
+  getUserInitials,
+  isAIAuthorId,
+  useUser,
+  useUserDirectory,
+} from './user-directory';
 
 export {
   CommentComposer,
@@ -623,12 +629,20 @@ function CommentMessageRow({
         actionsClassName="editor-comment-actions -my-1.5 -me-1.5 gap-0.5 md:my-0 md:-me-1.5 md:gap-0 pointer-coarse:-my-1.5 pointer-coarse:-me-1.5 pointer-coarse:gap-0.5"
         authorName={user?.name ?? 'Unknown'}
         avatar={
-          <Avatar className="size-5 shrink-0">
-            <AvatarImage alt={user?.name} src={user?.avatarUrl} />
-            <AvatarFallback className="text-xs font-medium">
-              {getUserInitials(user?.name).slice(0, 1)}
-            </AvatarFallback>
-          </Avatar>
+          isAIAuthorId(message.userId) && !user?.avatarUrl ? (
+            <PlateAiIcon
+              blink
+              className="size-5 shrink-0 text-foreground"
+              state="idle"
+            />
+          ) : (
+            <Avatar className="size-5 shrink-0">
+              <AvatarImage alt={user?.name} src={user?.avatarUrl} />
+              <AvatarFallback className="text-xs font-medium">
+                {getUserInitials(user?.name).slice(0, 1)}
+              </AvatarFallback>
+            </Avatar>
+          )
         }
         meta={
           <>

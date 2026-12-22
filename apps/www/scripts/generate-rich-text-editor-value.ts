@@ -39,14 +39,15 @@ const bob = withFixedNow(1_789_665_010_637, () => {
     userId: 'ai',
   });
   current.update((tx) => {
-    const offset = 'Review and refine content seamlessly. Use  or to '.length;
+    const offset = 'Ship webhooks to staging first, enable  and deprecate '
+      .length;
 
     tx.authored.propose();
     tx.text.delete({
       at: {
         anchor: { offset, path: [3, 0] },
         focus: {
-          offset: offset + 'mark text for removal'.length,
+          offset: offset + 'polling endpoints'.length,
           path: [3, 0],
         },
       },
@@ -63,10 +64,10 @@ const charlie = withFixedNow(1_789_665_010_644, () => {
   });
   current.update((tx) => {
     overlapChangeId = tx.authored.propose();
-    tx.text.insert('overlapping ', {
+    tx.text.insert('HMAC-signed ', {
       at: {
-        offset: ' on many text segments. You can even have '.length,
-        // Bob's deleted text stays in the document as its own node.
+        offset: ' and migration guides before GA. Keep '.length,
+        // AI's deleted text stays in the document as its own node.
         path: [3, 4],
       },
     });
@@ -85,16 +86,16 @@ const editor = withFixedNow(1_789_665_010_655, () => {
       {
         type: 'link',
         url: '/docs/suggestion',
-        children: [{ text: 'suggestions' }],
+        children: [{ text: 'batch retries' }],
       },
       {
         at: {
-          offset: 'Review and refine content seamlessly. Use '.length,
+          offset: 'Ship webhooks to staging first, enable '.length,
           path: [3, 0],
         },
       }
     );
-    tx.text.insert(' like this added text', {
+    tx.text.insert(' with exponential backoff', {
       at: { offset: 0, path: [3, 2] },
     });
   });
@@ -115,7 +116,7 @@ const threads = richTextEditorComments.threads.map((thread) => {
 
 const discussion1 = encodeCommentAnchor(editor, {
   anchor: { path: [3, 6, 0], offset: 0 },
-  focus: { path: [3, 7], offset: ' on many text segments'.length },
+  focus: { path: [3, 7], offset: ' and migration guides'.length },
 });
 if (!discussion1) {
   throw new Error('Failed to encode rich text editor discussion1 anchor');

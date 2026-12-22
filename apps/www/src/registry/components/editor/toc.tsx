@@ -367,14 +367,7 @@ function TocOutlineRow(props: TocOutlineRowProps) {
           isSidebar
             ? sidebarItemVariants({ active: props.active })
             : 'flex h-auto min-w-0 flex-1 cursor-pointer items-baseline justify-between gap-2 rounded-sm px-1 py-1.5 text-start font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
-          foldable &&
-            (isSidebar
-              ? isHoisted
-                ? 'pe-6'
-                : 'group-focus-within/toc-item:pe-6 group-hover/toc-item:pe-6'
-              : isHoisted
-                ? 'pe-7'
-                : 'group-focus-within/toc-item:pe-7 group-hover/toc-item:pe-7')
+          hasFoldable && (isSidebar ? 'pe-6' : 'pe-7')
         )}
         data-slot="toc-heading"
         onClick={(event) => {
