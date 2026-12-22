@@ -179,11 +179,12 @@ const sweepStore = (directory, currentStore, keepFiles) => {
 const isStringArray = (value) =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 
-const isSpecifierPair = (value) =>
+const isSpecifierEntry = (value) =>
   Array.isArray(value) &&
-  value.length === 2 &&
+  value.length === 3 &&
   isStringArray(value[0]) &&
-  isStringArray(value[1]);
+  isStringArray(value[1]) &&
+  isStringArray(value[2]);
 
 // A missing or corrupt store file reads as empty, so the scan works it out again.
 const readRecord = (file) => {
@@ -356,10 +357,13 @@ export const openStoredGraph = (
     const entry =
       usedSpecifiers.get(key) ??
       (Object.hasOwn(storedSpecifiers, key) ? storedSpecifiers[key] : null);
-    return isSpecifierPair(entry) ? entry : undefined;
+    return isSpecifierEntry(entry) ? entry : undefined;
   };
+  const parsedEntries = new Map();
   const entryOf = (filename) => {
-    if (!parsesAsModule(filename)) return [[], []];
+    const cached = parsedEntries.get(filename);
+    if (cached) return cached;
+    if (!parsesAsModule(filename)) return [[], [], []];
     const stat = fs.statSync(filename, { bigint: true });
     const stamp = stampOf(stat);
     const fileKey = toRelative(filename) ?? filename;
@@ -373,10 +377,11 @@ export const openStoredGraph = (
       key = sha1(bytes);
       entry = knownSpecifiers(key);
       if (!entry) {
-        const { specifiers, valueSpecifiers } = parseSource(filename, () =>
-          bytes.toString('utf-8')
+        const { effects, specifiers, valueSpecifiers } = parseSource(
+          filename,
+          () => bytes.toString('utf-8')
         );
-        entry = [specifiers, valueSpecifiers];
+        entry = [specifiers, valueSpecifiers, effects];
         parsed = true;
       }
       restamped = true;
@@ -385,10 +390,12 @@ export const openStoredGraph = (
     if (stat.ctimeNs < settled && stat.mtimeNs < settled) {
       files.set(fileKey, [stamp, key]);
     }
+    parsedEntries.set(filename, entry);
     return entry;
   };
   const specifiersOf = (filename) => entryOf(filename)[0];
   const valueSpecifiersOf = (filename) => entryOf(filename)[1];
+  const effectsOf = (filename) => entryOf(filename)[2];
 
   const texts = new Map();
   const realDirectories = new Map();
@@ -708,6 +715,7 @@ export const openStoredGraph = (
   };
 
   return {
+    moduleEffects: effectsOf,
     moduleSpecifiers: specifiersOf,
     resolveImport: resolve,
     save,

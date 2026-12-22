@@ -6,11 +6,13 @@ import { globSync } from 'tinyglobby';
 
 import { entrypointDags } from '../entrypoints/entrypoint-dag.mjs';
 import { testModuleEffects } from '../entrypoints/test-module-effects.mjs';
+import { commonDir } from './check-steps.mjs';
 import {
   evictsModules,
   moduleEffects,
   passesRegistry,
   runtimeClosure,
+  storedGraph,
   tsconfigChain,
 } from './import-graph.mjs';
 
@@ -182,8 +184,13 @@ const readTraceDir = (traceDir) => {
   return { loaded, processes, silent };
 };
 
-export const effectProblems = (file, effects, hash) => {
-  const uses = moduleEffects(path.join(repoRoot, file));
+export const effectProblems = (
+  file,
+  effects,
+  hash,
+  effectsOf = moduleEffects
+) => {
+  const uses = effectsOf(path.join(repoRoot, file));
 
   if (uses.includes(evictsModules)) {
     return [`${file} ${evictsModules}, which hides what it loads`];
@@ -215,8 +222,16 @@ export const effectProblems = (file, effects, hash) => {
 // The trace misses a module Vitest loads natively, one that evicts itself and
 // one only a declared `runs` entry reaches, so the scan also reads what the
 // loaded modules import and what their entries run.
-const scannedModules = (files, effects) => {
-  const closure = runtimeClosure(files);
+const scannedModules = (files, effects, graph) => {
+  const closure = runtimeClosure(
+    files,
+    graph
+      ? {
+          resolveImport: graph.resolveImport,
+          valueSpecifiers: graph.valueSpecifiers,
+        }
+      : undefined
+  );
   const runs = closure
     .flatMap((filename) => {
       const entry = effects[repoPath(filename)];
@@ -228,10 +243,10 @@ const scannedModules = (files, effects) => {
 
   return runs.length === 0
     ? closure
-    : scannedModules([...closure, ...runs], effects);
+    : scannedModules([...closure, ...runs], effects, graph);
 };
 
-export const traceProblems = ({ effects, hash, runs, testFiles }) => {
+export const traceProblems = ({ effects, graph, hash, runs, testFiles }) => {
   const problems = [];
   const loaded = new Set();
 
@@ -288,12 +303,24 @@ export const traceProblems = ({ effects, hash, runs, testFiles }) => {
   const scripts = [...loaded]
     .filter((file) => scriptPattern.test(file))
     .map((file) => path.join(repoRoot, file));
+  const common = !graph && scripts.length >= 40 ? commonDir(repoRoot) : null;
+  const ownedGraph = common
+    ? storedGraph(path.join(common, 'plate-imports'), repoRoot, {
+        scope: 'load-trace',
+      })
+    : null;
+  const activeGraph = graph ?? ownedGraph;
+  const effectsOf = activeGraph?.moduleEffects ?? moduleEffects;
 
-  for (const file of scannedModules(scripts, effects)
-    .map(repoPath)
-    .filter(Boolean)
-    .sort()) {
-    problems.push(...effectProblems(file, effects, hash));
+  try {
+    for (const file of scannedModules(scripts, effects, activeGraph)
+      .map(repoPath)
+      .filter(Boolean)
+      .sort()) {
+      problems.push(...effectProblems(file, effects, hash, effectsOf));
+    }
+  } finally {
+    ownedGraph?.save();
   }
 
   return problems;
@@ -309,7 +336,7 @@ export const tracedEnv = (traceDir) => ({
 
 // Turbo saves only passing runs, so a pass whose loads escape the hash must
 // fail before Turbo can replay it for a change the hash cannot see.
-export const runTraced = ({ taskId, testFiles }, runTests) => {
+export const runTraced = ({ graph, taskId, testFiles }, runTests) => {
   const traceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plate-load-trace-'));
   const runs = [];
   const traceEnv = (command, configFile) => {
@@ -330,6 +357,7 @@ export const runTraced = ({ taskId, testFiles }, runTests) => {
       ? [missingTask]
       : traceProblems({
           effects: testModuleEffects,
+          graph,
           hash: taskHash(taskId),
           runs,
           testFiles,

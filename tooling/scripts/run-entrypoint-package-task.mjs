@@ -1,17 +1,23 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { vitestSuiteOf, vitestSuites } from '../config/test-suites.mjs';
 import { entrypointDags } from '../entrypoints/entrypoint-dag.mjs';
 import { repoRoot } from '../entrypoints/entrypoint-turbo.mjs';
+import { commonDir } from './check-steps.mjs';
 
-// Bun gives a module its test globals when it transpiles it, and reuses a
-// transpile a plain `bun` run cached for a file over 4 KB, so a test helper a
-// script imported first throws `describe is not defined` under `bun test`.
-process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = '0';
+const bunTestTranspilerCacheDir = () => {
+  const explicit = process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
+  if (explicit !== undefined && explicit !== '') return explicit;
+  const base =
+    commonDir(repoRoot) ?? path.join(repoRoot, 'node_modules/.cache');
+  const dir = path.join(base, 'plate-bun-test-transpiler');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
 
 const [packageName, taskName, ...taskArguments] = process.argv.slice(2);
 const definition = entrypointDags[packageName];
@@ -25,10 +31,10 @@ if (!definition || taskName !== 'test') {
 
 const packageRoot = path.join(repoRoot, definition.packageRoot);
 const turboExecutable = path.join(repoRoot, 'node_modules/.bin/turbo');
-const run = (executable, args, cwd = packageRoot) => {
+const run = (executable, args, cwd = packageRoot, extraEnv = null) => {
   const result = spawnSync(executable, args, {
     cwd,
-    env: process.env,
+    env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
     stdio: 'inherit',
   });
 
@@ -40,8 +46,12 @@ const run = (executable, args, cwd = packageRoot) => {
 const TEST_FILE = /[._](?:spec|test)\.[cm]?[jt]sx?$/;
 
 const runFocused = () => {
+  const bunEnv = {
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: bunTestTranspilerCacheDir(),
+  };
+
   if (packageName === 'platejs') {
-    return run('bun', ['test', ...taskArguments]);
+    return run('bun', ['test', ...taskArguments], packageRoot, bunEnv);
   }
 
   const runners = new Map();
@@ -92,15 +102,20 @@ const runFocused = () => {
         ...suite.args,
         ...taskArguments,
       ])
-    : run('bun', [
-        'test',
-        '--preload',
-        '../../config/plite-source-test-setup.ts',
-        ...(vitestSuites[packageName] ?? []).flatMap(({ folder }) =>
-          folder ? [`--path-ignore-patterns=${folder}**`] : []
-        ),
-        ...taskArguments,
-      ]);
+    : run(
+        'bun',
+        [
+          'test',
+          '--preload',
+          '../../config/plite-source-test-setup.ts',
+          ...(vitestSuites[packageName] ?? []).flatMap(({ folder }) =>
+            folder ? [`--path-ignore-patterns=${folder}**`] : []
+          ),
+          ...taskArguments,
+        ],
+        packageRoot,
+        bunEnv
+      );
 };
 
 const assertDependencyCache = () => {

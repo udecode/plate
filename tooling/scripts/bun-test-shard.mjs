@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-export const BUN_INTRA_FILE_SHARD_MIN_MS = 7000;
-export const BUN_INTRA_FILE_SHARD_TARGET_MS = 4000;
+export const BUN_INTRA_FILE_SHARD_MIN_MS = 8500;
+export const BUN_INTRA_FILE_SHARD_TARGET_MS = 2000;
 export const BUN_INTRA_FILE_SHARD_MIN_TESTS = 16;
 export const BUN_INTRA_FILE_SHARD_FALLBACK_TESTS = 80;
 export const BUN_INTRA_FILE_SHARD_MAX = 6;

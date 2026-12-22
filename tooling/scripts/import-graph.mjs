@@ -546,9 +546,15 @@ const compilerOptions = (directory) => {
   return compilerOptionsByConfig.get(configPath);
 };
 
+const tsconfigChainByDirectory = new Map();
+
 // Bun and Vite compile each file with its nearest tsconfig.json and the files
 // that one extends.
 export const tsconfigChain = (filename) => {
+  const directory = path.dirname(filename);
+  const cached = tsconfigChainByDirectory.get(directory);
+  if (cached) return cached;
+
   const ts = loadTypeScript();
   const chain = [];
   const visitConfig = (configPath) => {
@@ -573,7 +579,8 @@ export const tsconfigChain = (filename) => {
     }
   };
 
-  visitConfig(ts.findConfigFile(path.dirname(filename), ts.sys.fileExists));
+  visitConfig(ts.findConfigFile(directory, ts.sys.fileExists));
+  tsconfigChainByDirectory.set(directory, chain);
 
   return chain;
 };
@@ -694,12 +701,13 @@ export const importClosure = (
 };
 
 // The modules that loading `files` runs, leaving out type-only imports.
-export const runtimeClosure = (files) =>
-  importClosure(
-    files,
-    () => true,
-    (filename) => parseModule(filename).valueSpecifiers
-  );
+export const runtimeClosure = (
+  files,
+  {
+    resolveImport: resolve = resolveImport,
+    valueSpecifiers = (filename) => parseModule(filename).valueSpecifiers,
+  } = {}
+) => importClosure(files, () => true, valueSpecifiers, resolve);
 
 export const createMockModuleDetector = ({
   moduleSpecifiers: specifiersOf = moduleSpecifiers,

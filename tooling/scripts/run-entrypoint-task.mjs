@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 
@@ -31,10 +37,22 @@ import {
   vitestShardFileWeight,
 } from './platejs-test-shards.mjs';
 
+const repoBun = path.join(repoRoot, 'node_modules/.bin/bun');
+const bunBin = existsSync(repoBun) ? repoBun : 'bun';
+
 // Bun gives a module its test globals when it transpiles it, and reuses a
-// transpile a plain `bun` run cached for a file over 4 KB, so a test helper a
-// script imported first throws `describe is not defined` under `bun test`.
-process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = '0';
+// transpile a plain `bun` run cached for a file over 4 KB. Keeping a cache
+// directory used only by `bun test` avoids plain-vs-test cache poisoning
+// while preserving warm transpiles across test runs.
+const bunTestTranspilerCacheDir = (() => {
+  const explicit = process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
+  if (explicit !== undefined && explicit !== '') return explicit;
+  const base =
+    commonDir(repoRoot) ?? path.join(repoRoot, 'node_modules/.cache');
+  const dir = path.join(base, 'plate-bun-test-transpiler');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+})();
 
 const [command, packageName, partitionList = '', ...onlyFiles] =
   process.argv.slice(2);
@@ -124,7 +142,12 @@ const runProcessAsync = (
     });
   });
 
-const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
+const runTests = async (
+  runtimeTestFiles,
+  partitionOf,
+  traceEnv,
+  graph = null
+) => {
   const files = relativePackageFiles(runtimeTestFiles);
 
   if (files.length === 0) return 0;
@@ -283,16 +306,17 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
   };
 
   const queueShardedBunFile = ({ absFile, file, recordedMs, shardCount }) => {
-    const perShardMs = recordedMs / shardCount;
+    const priorityMs = recordedMs + recordedMs / shardCount;
     for (let shardIndex = 0; shardIndex < shardCount; shardIndex += 1) {
       const shardEnv = {
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: bunTestTranspilerCacheDir,
         PLATE_BUN_TEST_SHARD: `${shardIndex}/${shardCount}`,
         PLATE_BUN_TEST_SHARD_FILE: absFile,
       };
       if (packageName === 'platejs') {
         queueBatch(
           path.join(repoRoot, 'bunfig.toml'),
-          'bun',
+          bunBin,
           [
             `--config=${path.join(repoRoot, 'bunfig.toml')}`,
             `--cwd=${repoRoot}`,
@@ -304,12 +328,12 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
             `./${path.join(definition.packageRoot, file)}`,
           ],
           repoRoot,
-          { env: shardEnv, estimatedMs: perShardMs, slots: 1 }
+          { env: shardEnv, estimatedMs: priorityMs, slots: 1 }
         );
       } else {
         queueBatch(
           path.join(packageRoot, 'bunfig.toml'),
-          'bun',
+          bunBin,
           [
             'test',
             '--preload',
@@ -320,13 +344,16 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
             `./${file}`,
           ],
           packageRoot,
-          { env: shardEnv, estimatedMs: perShardMs, slots: 1 }
+          { env: shardEnv, estimatedMs: priorityMs, slots: 1 }
         );
       }
     }
   };
 
-  const queueBunTestBatch = (testFiles, { isolated = false } = {}) => {
+  const queueBunTestBatch = (
+    testFiles,
+    { isolated = false, maxWorkersOverride = null } = {}
+  ) => {
     const batchMs = recordedBatchMs(testFiles);
     const maxFileMs = testFiles.reduce(
       (max, filename) =>
@@ -336,16 +363,29 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
         ),
       0
     );
-    const workers = bunParallelWorkers(testFiles.length, {
+    const baseWorkers = bunParallelWorkers(testFiles.length, {
       batchMs,
       isolated,
     });
+    const workers =
+      maxWorkersOverride === null
+        ? baseWorkers
+        : Math.max(1, Math.min(baseWorkers, maxWorkersOverride));
     const parallelArgs =
-      workers > 1 ? [`--parallel=${workers}`, '--parallel-delay=0'] : [];
+      workers > 1
+        ? [
+            `--parallel=${workers}`,
+            '--parallel-delay=0',
+            isolated ? '--isolate=modules' : '--no-isolate',
+          ]
+        : [];
     // Multi-file batches also pay per-file startup and tail latency from their
     // slowest unsharded file; scheduling them ahead of smaller single-file
     // shards avoids a late tail once single-slot shards drain.
     const batchMeta = {
+      env: {
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: bunTestTranspilerCacheDir,
+      },
       estimatedMs:
         Math.max(maxFileMs, batchMs / Math.max(1, workers)) +
         testFiles.length * 150,
@@ -355,7 +395,7 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
     if (packageName === 'platejs') {
       queueBatch(
         path.join(repoRoot, 'bunfig.toml'),
-        'bun',
+        bunBin,
         [
           `--config=${path.join(repoRoot, 'bunfig.toml')}`,
           `--cwd=${repoRoot}`,
@@ -377,7 +417,7 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
     // Bun reads bunfig.toml from its cwd.
     queueBatch(
       path.join(packageRoot, 'bunfig.toml'),
-      'bun',
+      bunBin,
       [
         'test',
         ...parallelArgs,
@@ -413,34 +453,42 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
     });
 
   const queueBunTests = (testFiles) => {
-    const common = commonDir(repoRoot);
-    let detectsMockModule = usesMockModule;
-    let graph = null;
-    if (common && testFiles.length > 0) {
-      graph = storedGraph(path.join(common, 'plate-imports'), repoRoot, {
-        scope: 'mock-module',
-      });
-      detectsMockModule = createMockModuleDetector(graph);
+    if (testFiles.length <= 1) {
+      for (const filename of testFiles) queueBunTestBatch([filename]);
+      return;
     }
+    const detectsMockModule = graph
+      ? createMockModuleDetector(graph)
+      : usesMockModule;
     const isolatedFiles = orderByWeight(
       testFiles.filter((filename) =>
         detectsMockModule(path.join(packageRoot, filename))
       )
     );
-    graph?.save();
     const sharedFiles = orderByWeight(
       testFiles.filter((filename) => !isolatedFiles.includes(filename))
     );
 
     if (sharedFiles.length > 0) {
+      const poolCapacity = shardPoolCapacity();
       const { sharded, unsharded } = planBunTestShards(sharedFiles, {
-        maxShards: shardPoolCapacity(),
+        maxShards: poolCapacity,
         recordedMsOf: (filename) =>
           recordedTimes[path.join(definition.packageRoot, filename)] ?? 0,
         resolveFile: (filename) => path.join(packageRoot, filename),
       });
+      const totalShards = sharded.reduce(
+        (sum, entry) => sum + entry.shardCount,
+        0
+      );
       for (const entry of sharded) queueShardedBunFile(entry);
-      if (unsharded.length > 0) queueBunTestBatch(unsharded);
+      if (unsharded.length > 0) {
+        const maxWorkersOverride =
+          totalShards > 0 && poolCapacity > totalShards
+            ? Math.max(1, poolCapacity - totalShards)
+            : null;
+        queueBunTestBatch(unsharded, { maxWorkersOverride });
+      }
     }
 
     if (
@@ -574,7 +622,15 @@ const runTestTask = async () => {
   }
 
   const testFiles = [...partitionOf.keys()];
-  const run = (traceEnv) => runTests(testFiles, partitionOf, traceEnv);
+  const common = commonDir(repoRoot);
+  const sharedGraph =
+    common && testFiles.length > 1
+      ? storedGraph(path.join(common, 'plate-imports'), repoRoot, {
+          scope: 'load-trace',
+        })
+      : null;
+  const run = (traceEnv) =>
+    runTests(testFiles, partitionOf, traceEnv, sharedGraph);
   // Turbo only caches whole-partition runs without file filters or shards.
   const turboTaskId =
     onlyFiles.length === 0 &&
@@ -583,9 +639,16 @@ const runTestTask = async () => {
       ? `${packageName}#test:partition:${partitionNames[0]}`
       : null;
 
-  return turboTaskId
-    ? await runTraced({ taskId: turboTaskId, testFiles }, run)
-    : await run(() => process.env);
+  try {
+    return turboTaskId
+      ? await runTraced(
+          { graph: sharedGraph, taskId: turboTaskId, testFiles },
+          run
+        )
+      : await run(() => process.env);
+  } finally {
+    sharedGraph?.save();
+  }
 };
 
 process.exit(await runTestTask());
