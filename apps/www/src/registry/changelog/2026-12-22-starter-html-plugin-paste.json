@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-starter-html-plugin-paste",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-starter-html-plugin-paste.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Install HtmlPlugin in MIT starters to preserve rich HTML paste",
+  "targets": [
+    {
+      "name": "editor-basic",
+      "files": [
+        "apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-basic/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-comment",
+      "files": [
+        "apps/www/src/registry/blocks/editor-comment/components/editor/comment-editor.tsx",
+        "apps/www/src/registry/blocks/editor-comment/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-markdown",
+      "files": [
+        "apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx",
+        "apps/www/src/registry/blocks/editor-markdown/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-paged",
+      "files": [
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx",
+        "apps/www/src/registry/blocks/editor-paged/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-editor-basic-install-htmlplugin-mit-starters-5cb70e0b",
+      "kind": "fix",
+      "summary": "Install HtmlPlugin in MIT starters to preserve rich HTML paste",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "editor-basic",
+        "editor-comment",
+        "editor-markdown",
+        "editor-paged"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-starter-html-plugin-paste",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

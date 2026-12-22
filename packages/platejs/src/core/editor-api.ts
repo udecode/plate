@@ -13,6 +13,7 @@ import {
   isSetContentRoot,
 } from './editor-read';
 import type {
+  Editor,
   EditorApi,
   EditorRead,
   RootScope,
@@ -41,6 +42,7 @@ import {
   editorHtmlTransfers,
   embeddedFragment,
   encodeEditorFragment,
+  isPlainTextPaste,
   parseFragment,
   readFragmentData,
   reportTransferError,
@@ -52,6 +54,7 @@ import { optRoot } from './tx-utils';
 import type {
   Commit,
   Descendant,
+  ElementNode,
   HistoryResult,
   Path,
   Selection,
@@ -61,23 +64,114 @@ import { isElementNode, isTextNode } from './types';
 // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard HTML attribute wire format compatibility; expires 2027-03-15; approved zbeyens
 const CLIPBOARD_SLICE_ATTR = 'data-plate-slice';
 
+type PlainTextNodeEncoder = (
+  node: ElementNode,
+  parent: ElementNode | null,
+  path: readonly number[]
+) => string | undefined;
+
+const defineFormatsIdentity = <T>(formats: T): T => formats;
+
+const resolvePlainTextNodeEncoder = (
+  ed: Editor,
+  sliceNodes: readonly Descendant[],
+  activeRoot: string
+): PlainTextNodeEncoder | undefined => {
+  let encoders: Map<string, (ctx: Record<string, unknown>) => unknown> | null =
+    null;
+  for (const entry of ed.kit.pluginsOrdered) {
+    const spec = entry.handle.spec as {
+      readonly formats?: unknown;
+      readonly node?: { readonly type?: string };
+    };
+    const raw =
+      (entry.options as { readonly formats?: unknown } | undefined)?.formats ??
+      spec.formats;
+    if (!raw) continue;
+    const nodeType = entry.elementType ?? spec.node?.type ?? entry.key;
+    let resolved: unknown;
+    try {
+      resolved = isFunction(raw)
+        ? raw({
+            defineFormats: defineFormatsIdentity,
+            editor: ed,
+            name: entry.key,
+            schema: { key: entry.key, type: nodeType },
+          })
+        : raw;
+    } catch {
+      continue;
+    }
+    const encode = isObj(resolved)
+      ? (resolved as { readonly plainText?: { readonly encode?: unknown } })
+          .plainText?.encode
+      : undefined;
+    if (isFunction(encode) && nodeType && !encoders?.has(nodeType)) {
+      (encoders ??= new Map()).set(
+        nodeType,
+        encode as (ctx: Record<string, unknown>) => unknown
+      );
+    }
+  }
+  if (!encoders) return undefined;
+  const map = encoders;
+  const copyDoc = { children: sliceNodes };
+  return (node, parent, path) => {
+    const encode = map.get(node.type);
+    if (!encode) return undefined;
+    try {
+      const out = encode({
+        document: copyDoc,
+        editor: ed,
+        node,
+        parent,
+        path,
+        root: activeRoot,
+      });
+      return isString(out) ? out : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+};
+
 const extractPlainText = (
   nodes: readonly Descendant[],
-  isInlineLike: (n: Descendant) => boolean
+  isInlineLike: (n: Descendant) => boolean,
+  encodeNode?: PlainTextNodeEncoder,
+  parent: ElementNode | null = null,
+  parentPath: readonly number[] = []
 ): string => {
-  const rich = getRichRuntimeHelpers()?.extractPlainText;
-  if (rich) return rich(nodes, isInlineLike);
+  if (!parent && !parentPath.length) {
+    const rich = getRichRuntimeHelpers()?.extractPlainText;
+    if (rich) return rich(nodes, isInlineLike, encodeNode);
+  }
   const lines: string[] = [];
   let buf = '';
-  for (const n of nodes) {
-    if (isInlineLike(n)) buf += collectNodeText(n);
-    else {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    const path = [...parentPath, i];
+    const encoded = isElementNode(n)
+      ? encodeNode?.(n, parent, path)
+      : undefined;
+    if (isInlineLike(n)) {
+      buf +=
+        encoded !== undefined
+          ? encoded
+          : encodeNode && isElementNode(n)
+            ? extractPlainText(n.children, isInlineLike, encodeNode, n, path)
+            : collectNodeText(n);
+    } else {
       if (buf) {
         lines.push(buf);
         buf = '';
       }
       if (isElementNode(n)) {
-        lines.push(extractPlainText(n.children, isInlineLike));
+        lines.push(
+          encoded !== undefined
+            ? encoded
+            : extractPlainText(n.children, isInlineLike, encodeNode, n, path)
+        );
       }
     }
   }
@@ -417,7 +511,8 @@ export function createEditorApi(
           (n) =>
             isTextNode(n) ||
             (isElementNode(n) &&
-              (schema.isInline(n.type) || n.type === 'a' || n.type === 'link'))
+              (schema.isInline(n.type) || n.type === 'a' || n.type === 'link')),
+          resolvePlainTextNodeEncoder(ed, sliceNodes, scopedRoot ?? 'main')
         )
     );
     if (baseHtml !== null) {
@@ -565,12 +660,19 @@ export function createEditorApi(
       const paste = (dt: typeof incoming): boolean =>
         rt.runWithCommandMiddleware('insertData', dt, () => {
           const ed = rt.getEditor();
-          const pluginSlice =
-            getTransferFormatsService()?.decode(ed, dt) ?? null;
-          if (pluginSlice) return applySlice(pluginSlice);
-          const parsed = readSlice(dt);
-          if (parsed.kind === 'slice') return applySlice(parsed.slice);
+          const plainOnly = isPlainTextPaste(dt);
+          if (!plainOnly) {
+            const pluginSlice =
+              getTransferFormatsService()?.decode(ed, dt) ?? null;
+            if (pluginSlice) return applySlice(pluginSlice);
+          }
           const rawPlain = dt.getData?.('text/plain') ?? '';
+          const parsed = plainOnly
+            ? rawPlain
+              ? ({ kind: 'text' as const, text: rawPlain } as const)
+              : ({ kind: 'empty' as const } as const)
+            : readSlice(dt);
+          if (parsed.kind === 'slice') return applySlice(parsed.slice);
           const htmlKind =
             parsed.kind === 'html'
               ? clipboardHtmlKind(
@@ -579,9 +681,10 @@ export function createEditorApi(
                   ed.kit.inputRules.length > 0
                 )
               : 'plain';
-          const ir = ed.kit.inputRules.length
-            ? getInputRulesService()
-            : undefined;
+          const ir =
+            !plainOnly && ed.kit.inputRules.length
+              ? getInputRulesService()
+              : undefined;
           if (rawPlain && ir && htmlKind !== 'rich') {
             const sel = read.selection();
             const pt =
@@ -654,9 +757,12 @@ export function createEditorApi(
                 ? parsed.markdown
                 : rawPlain;
           if (
-            parsed.kind === 'markdown' ||
-            (text &&
-              /!\[[^\]]*\]\([^)\s]+\)|(?:^|\n)(?:#{1,6}\s+\S|```)/.test(text))
+            !plainOnly &&
+            (parsed.kind === 'markdown' ||
+              (text &&
+                /!\[[^\]]*\]\([^)\s]+\)|(?:^|\n)(?:#{1,6}\s+\S|```)/.test(
+                  text
+                )))
           ) {
             const handled = applyRich(parseMdPaste(text) ?? []);
             if (handled !== undefined) return handled;

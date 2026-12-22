@@ -62,6 +62,18 @@ export const encodeEditorFragment = (payload: unknown): string =>
     ? globalThis.btoa(encodeURIComponent(JSON.stringify(payload)))
     : '';
 
+const plainTextPastes =
+  /*#__PURE__*/
+  new WeakSet<object>();
+
+export function markPlainTextPaste(data: object): void {
+  plainTextPastes.add(data);
+}
+
+export function isPlainTextPaste(data: unknown): boolean {
+  return typeof data === 'object' && data !== null && plainTextPastes.has(data);
+}
+
 export const editorHtmlTransfers =
   /*#__PURE__*/
   new WeakMap<

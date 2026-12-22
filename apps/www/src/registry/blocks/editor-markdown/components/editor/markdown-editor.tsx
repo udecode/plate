@@ -22,6 +22,7 @@ import {
 import {
   BoldRules,
   CodeRules,
+  HtmlPlugin,
   ItalicRules,
   MarkComboRules,
   StrikethroughRules,
@@ -261,6 +262,7 @@ const MarkdownEditorKit = [
   }),
   ...ExitBreakKit,
   ...SlashKit,
+  HtmlPlugin,
   TrailingBlockPlugin,
   definePlugin('markdownFloatingToolbar', {
     slots: { caret: MarkdownFloatingToolbar },

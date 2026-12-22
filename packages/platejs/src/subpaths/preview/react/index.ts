@@ -22,6 +22,10 @@ import {
   type Point,
 } from '../../../core';
 import { readDOMSelectionRange } from '../../../dom';
+import {
+  attachFragmentMetadataToHtml,
+  encodeEditorFragment,
+} from '../../../dom/html-clipboard';
 import { writeDataTransferFragment } from '../../../dom/html-clipboard-write';
 import { assignRef } from '../../../react/plate-view-shared';
 import { EditorStatic } from '../../../static';
@@ -274,6 +278,23 @@ export function EditorPreview<T = unknown>({
           const val = clipboardData.getData(mime);
           if (val.includes('\uFEFF')) {
             clipboardData.setData(mime, val.replace(/\uFEFF/g, ''));
+          }
+        }
+        const html = clipboardData.getData('text/html');
+        if (html && !html.includes('data-editor-fragment=')) {
+          const encoded =
+            clipboardData.getData('application/x-editor-fragment') ||
+            encodeEditorFragment({ slice: payload, version: 1 });
+          if (encoded) {
+            clipboardData.setData(
+              'text/html',
+              attachFragmentMetadataToHtml(
+                html,
+                encoded,
+                'x-editor-fragment',
+                false
+              )
+            );
           }
         }
         // native-override: write sanitized editor fragment without zero-width markers instead of raw preview DOM HTML

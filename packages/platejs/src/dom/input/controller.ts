@@ -27,8 +27,13 @@ import { explicitRootOf } from '../../core/selection-root';
 import { mapPoint } from '../../core/step-mapping';
 import { normalizeRoot } from '../../core/step-validate';
 import { invertSteps } from '../../core/steps';
+import {
+  isPlainTextPaste,
+  markPlainTextPaste,
+} from '../../core/transfer-formats';
 import { isComposingKeyEvent } from '../composing-key';
 import { runEditableKeyDownHandler } from '../editable-keydown.internal';
+import { isHotkey } from '../hotkeys';
 import {
   beginComposition,
   clearStaleComposition,
@@ -1574,6 +1579,12 @@ export function attachInputController(
     }
   };
 
+  let plainPasteShortcut = false;
+  const takePlainPasteShortcut = () => {
+    const active = plainPasteShortcut;
+    plainPasteShortcut = false;
+    return active;
+  };
   const inputContext: TransferMount = {
     commitCollapsedSelection: setCaret,
     compLease: lease,
@@ -1601,12 +1612,14 @@ export function attachInputController(
     },
     slotView,
     syncSelectionToDOM: sync,
+    takePlainPasteShortcut,
   };
 
   const keydown = (raw: Event) => {
     const event = raw as KeyboardEvent;
     const { altKey, ctrlKey, isTrusted, key, metaKey, shiftKey } = event;
     const foreign = isForeignEvent(event);
+    plainPasteShortcut = !foreign && isHotkey('mod+opt?+shift+v', event);
     const isNavKey = /^(Arrow|Home|End)/.test(key);
     if (!foreign) {
       // oxlint-disable-next-line typescript/no-deprecated -- keyCode 229 is the cross-browser IME sentinel.
@@ -1853,12 +1866,16 @@ export function attachInputController(
     if (event.defaultPrevented || isForeignEvent(event)) return;
     const data = (event as ClipboardEvent).clipboardData;
     if (!data) return;
+    if (takePlainPasteShortcut()) markPlainTextPaste(data);
     prevent(event);
     if (readOnly) return;
     const clipboard = editor.api.dom?.clipboard;
     const sel = activeSel();
     const text = data.getData('text/plain');
-    const upload = data.files?.length && feats().getUploadSubmitFn?.(editor);
+    const upload =
+      !isPlainTextPaste(data) &&
+      data.files?.length &&
+      feats().getUploadSubmitFn?.(editor);
     const inserted = Boolean(
       upload
         ? upload(data.files, { replaceEmpty: true })

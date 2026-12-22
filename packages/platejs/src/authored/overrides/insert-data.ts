@@ -8,6 +8,7 @@ import {
   pathEquals,
   type Point,
 } from '../../core';
+import { isPlainTextPaste } from '../../core/transfer-formats';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 import type { AuthoredApi } from '../contracts';
 import {
@@ -233,7 +234,12 @@ export function createInsertDataMiddleware(
         | undefined;
       const html =
         typeof dt?.getData === 'function' ? dt.getData('text/html') : '';
-      if (isSuggestingNow() && html && html.includes('data-editor-fragment=')) {
+      if (
+        !isPlainTextPaste(dt) &&
+        isSuggestingNow() &&
+        html &&
+        html.includes('data-editor-fragment=')
+      ) {
         const decoded = decodeEditorFragmentHtml(html);
         if (decoded) {
           const handled =

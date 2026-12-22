@@ -67,6 +67,7 @@ export interface TransferMount {
     fNode: Node | null,
     fOff: number
   ) => void;
+  readonly takePlainPasteShortcut: () => boolean;
   edit: (sel: TextSelection, text: string, origin: string) => boolean;
   range: (a: Point, b?: Point) => TextSelection;
 }

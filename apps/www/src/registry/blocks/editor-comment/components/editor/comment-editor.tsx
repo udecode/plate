@@ -18,6 +18,7 @@ import {
 import {
   BoldRules,
   CodeRules,
+  HtmlPlugin,
   ItalicRules,
   NodeApi,
   StrikethroughRules,
@@ -143,6 +144,7 @@ const CommentEditorKit = [
     slots: { afterEditable: CommentMentionCombobox },
   }),
   ...EmojiKit,
+  HtmlPlugin,
 ] as const;
 
 function MentionTriggerButton() {

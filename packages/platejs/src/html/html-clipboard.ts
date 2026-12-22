@@ -15,6 +15,8 @@ import {
   CLIPBOARD_FRAGMENT_MIME,
   CLIPBOARD_SLICE_MIME,
   embeddedFragment,
+  isPlainTextPaste,
+  markPlainTextPaste,
   parseFragment,
   readFragmentData,
   reportTransferError,
@@ -726,7 +728,8 @@ export function createInputClipboardController(
   const commitPlainTextPaste = (
     rawText: string,
     overrideSel?: TextSelection | null,
-    overridePt?: Point | null
+    overridePt?: Point | null,
+    skipInputRules = false
   ) => {
     const normalized = rawText.replace(/\r\n?/g, '\n');
     if (!normalized) return;
@@ -755,7 +758,7 @@ export function createInputClipboardController(
       commitMultilinePlainTextPasteRich(ctx, lines, activeSel, isRange, basePt);
       return;
     }
-    if (ctx.runInputRules(targetPt, 'paste', normalized)) {
+    if (!skipInputRules && ctx.runInputRules(targetPt, 'paste', normalized)) {
       ctx.maybeScrollForSoftKeyboard();
       return;
     }
@@ -790,6 +793,13 @@ export function createInputClipboardController(
       // native-override: editor handles clipboard paste through its model pipeline instead of native DOM paste
       if (!alreadyPrevented) event.preventDefault();
     };
+    if (isPlainTextPaste(data)) {
+      prevent();
+      if (!text) return;
+      commitPlainTextPaste(text, undefined, undefined, true);
+      ctx.getOnPasteResult()?.({ diagnostics: [], inserted: true });
+      return;
+    }
     const activeSel = getActiveSelection();
     const targetPt = activeSel ? activeSel.anchor : getActiveTextPoint();
     const builtIn = decodeBuiltInClipboardSlice(data, html);
@@ -873,11 +883,12 @@ export function createInputClipboardController(
     const html = data.getData('text/html') ?? '';
     const text = data.getData('text/plain') ?? '';
     if (
-      (editor.kit.inputRules.some((r) => r.target === 'insertData') &&
+      !isPlainTextPaste(data) &&
+      ((editor.kit.inputRules.some((r) => r.target === 'insertData') &&
         inputFeatures(editor).extractSingleUrlMatchingHtml?.(doc, html, text) &&
         !readFragmentData((t) => data.getData(t))) ||
-      (editor.kit.pluginsByKey.has('upload') &&
-        /<img\b[^>]*\bsrc\s*=\s*["']?(?:data:image\/|blob:)/i.test(html))
+        (editor.kit.pluginsByKey.has('upload') &&
+          /<img\b[^>]*\bsrc\s*=\s*["']?(?:data:image\/|blob:)/i.test(html)))
     ) {
       // native-override: run transfer rules and local image uploads in the paste transaction
       if (!native) event.preventDefault();
@@ -903,6 +914,8 @@ export function createInputClipboardController(
     if (blockReadOnly(event)) return;
     const data = event.clipboardData;
     if (!data) return;
+    const plainOnly = ctx.takePlainPasteShortcut() || isPlainTextPaste(data);
+    if (plainOnly) markPlainTextPaste(data);
     const anchor = getDomSel()?.anchorNode;
     if (
       !event.isTrusted ||
@@ -917,6 +930,7 @@ export function createInputClipboardController(
       return;
     }
     const snapshot = new doc.defaultView.DataTransfer();
+    if (plainOnly) markPlainTextPaste(snapshot);
     for (const type of data.types) {
       if (type !== 'Files') snapshot.setData(type, data.getData(type));
     }

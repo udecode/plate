@@ -14,7 +14,11 @@ import {
   StrikethroughIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { type EditorDocumentValue, TrailingBlockPlugin } from 'platejs';
+import {
+  type EditorDocumentValue,
+  HtmlPlugin,
+  TrailingBlockPlugin,
+} from 'platejs';
 import type { PagePreset } from 'platejs/pagination';
 import {
   normalizePageMargins,
@@ -173,6 +177,7 @@ const PagedEditorKit = [
   ...FieldKit,
   ...PageChromeKit,
   ...ExitBreakKit,
+  HtmlPlugin,
   TrailingBlockPlugin,
   PaginationPlugin.configure({
     initialState: {

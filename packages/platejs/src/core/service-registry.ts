@@ -76,7 +76,12 @@ export interface RichRuntimeHelpers {
   ) => void;
   readonly extractPlainText: (
     nodes: readonly any[],
-    isInlineLike: (n: any) => boolean
+    isInlineLike: (n: any) => boolean,
+    encodeNode?: (
+      node: any,
+      parent: any,
+      path: readonly number[]
+    ) => string | undefined
   ) => string;
   readonly fillMissingContentRoots: (doc: any, schema: any) => any;
   readonly forEachInjectProp: (...args: any[]) => void;

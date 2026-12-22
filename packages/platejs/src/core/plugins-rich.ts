@@ -1402,7 +1402,14 @@ const toFiniteInt = (v: unknown) =>
 
 function extractPlainTextRich(
   nodes: readonly Descendant[],
-  isInlineLike: (n: Descendant) => boolean
+  isInlineLike: (n: Descendant) => boolean,
+  encodeNode?: (
+    node: ElementNode,
+    parent: ElementNode | null,
+    path: readonly number[]
+  ) => string | undefined,
+  parent: ElementNode | null = null,
+  parentPath: readonly number[] = []
 ): string {
   const lines: string[] = [];
   const counts = new Map<number, number>();
@@ -1413,14 +1420,33 @@ function extractPlainTextRich(
       buf = '';
     }
   };
-  for (const n of nodes) {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    const path = [...parentPath, i];
+    const encoded = isElementNode(n)
+      ? encodeNode?.(n, parent, path)
+      : undefined;
     if (isInlineLike(n)) {
-      buf += collectNodeText(n);
+      buf +=
+        encoded !== undefined
+          ? encoded
+          : encodeNode && isElementNode(n)
+            ? extractPlainTextRich(
+                n.children,
+                isInlineLike,
+                encodeNode,
+                n,
+                path
+              )
+            : collectNodeText(n);
       continue;
     }
     flush();
     if (!isElementNode(n)) continue;
-    let body = extractPlainTextRich(n.children, isInlineLike);
+    let body =
+      encoded !== undefined
+        ? encoded
+        : extractPlainTextRich(n.children, isInlineLike, encodeNode, n, path);
     if (/^(?:image|file|video|audio|mediaEmbed)$/.test(n.type)) {
       const label = body.trim() || (asString(n.alt ?? n.name) ?? '');
       const url = asString(n.sourceUrl ?? n.url) ?? '';
