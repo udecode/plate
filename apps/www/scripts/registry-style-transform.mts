@@ -236,19 +236,42 @@ export function getCommonRegistryStyleMarkers(styleMaps: RegistryStyleMaps) {
   return common;
 }
 
+let cachedStyleMaps: {
+  maps: RegistryStyleMaps;
+  signature: string;
+} | null = null;
+
 export async function loadRegistryStyleMaps(): Promise<RegistryStyleMaps> {
-  const entries = await Promise.all(
+  const fileStats = await Promise.all(
     PLATE_REGISTRY_STYLE_NAMES.map(async (style) => {
-      const css = await fs.readFile(
-        path.join(REGISTRY_STYLE_ROOT, `style-${style}.css`),
-        'utf-8'
-      );
+      const filePath = path.join(REGISTRY_STYLE_ROOT, `style-${style}.css`);
+      const stat = await fs.stat(filePath);
+
+      return {
+        filePath,
+        sig: `${style}:${stat.mtimeMs}:${stat.size}`,
+        style,
+      };
+    })
+  );
+  const signature = fileStats.map((entry) => entry.sig).join('|');
+
+  if (cachedStyleMaps?.signature === signature) {
+    return cachedStyleMaps.maps;
+  }
+
+  const entries = await Promise.all(
+    fileStats.map(async ({ filePath, style }) => {
+      const css = await fs.readFile(filePath, 'utf-8');
 
       return [style, createStyleMap(css)] as const;
     })
   );
+  const maps = Object.fromEntries(entries) as RegistryStyleMaps;
 
-  return Object.fromEntries(entries) as RegistryStyleMaps;
+  cachedStyleMaps = { maps, signature };
+
+  return maps;
 }
 
 export async function transformRegistryStyleSource({

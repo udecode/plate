@@ -111,10 +111,30 @@ function parseProgram(source: string, filePath: string) {
   }
 }
 
+const EMPTY_LUCIDE_USES: LucideUses = {
+  elements: [],
+  importRanges: [],
+  imports: [],
+  otherNames: new Set(),
+  strays: [],
+};
+
+const MAX_LUCIDE_USES_CACHE = 512;
+const lucideUsesCache = new Map<string, LucideUses>();
+
 export function collectLucideUses(
   source: string,
   filePath: string
 ): LucideUses {
+  if (!source.includes(LUCIDE_PACKAGE)) {
+    return EMPTY_LUCIDE_USES;
+  }
+
+  const cacheKey = `${filePath}\0${source}`;
+  const cached = lucideUsesCache.get(cacheKey);
+
+  if (cached) return cached;
+
   const program = parseProgram(source, filePath);
   const uses: LucideUses = {
     importRanges: [],
@@ -286,6 +306,11 @@ export function collectLucideUses(
   };
 
   visit(program, null, '');
+
+  if (lucideUsesCache.size >= MAX_LUCIDE_USES_CACHE) {
+    lucideUsesCache.clear();
+  }
+  lucideUsesCache.set(cacheKey, uses);
 
   return uses;
 }

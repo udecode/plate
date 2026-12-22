@@ -673,20 +673,24 @@ function scanLeadingEsmImports(
   return [...imports.values()];
 }
 
-export function parseModuleImportsWithBabel(
+function parseModuleProgram(source: string, filePath: string): AstNode {
+  return parse(source, {
+    plugins: /\.[cm]?ts$/i.test(filePath)
+      ? ['typescript']
+      : ['jsx', 'typescript'],
+    sourceFilename: filePath,
+    sourceType: 'unambiguous',
+  }).program as unknown as AstNode;
+}
+
+function extractModuleImportsFromProgram(
+  program: AstNode,
   source: string,
   {
     filePath = '<source>',
     runtimeOnly = false,
   }: { filePath?: string; runtimeOnly?: boolean } = {}
 ): ModuleImport[] {
-  const { program } = parse(source, {
-    plugins: /\.[cm]?ts$/i.test(filePath)
-      ? ['typescript']
-      : ['jsx', 'typescript'],
-    sourceFilename: filePath,
-    sourceType: 'unambiguous',
-  });
   const imports = new Map<string, ModuleImport>();
   const mayUseRequire = /\brequire\b/u.test(source);
   const mayHaveNestedImport = mayUseRequire || /\bimport\s*\(/u.test(source);
@@ -712,7 +716,7 @@ export function parseModuleImportsWithBabel(
   };
 
   if (!mayHaveNestedImport) {
-    for (const statement of program.body as unknown as AstNode[]) {
+    for (const statement of program.body as AstNode[]) {
       if (
         (statement.type === 'ImportDeclaration' ||
           statement.type === 'ExportAllDeclaration' ||
@@ -831,6 +835,38 @@ export function parseModuleImportsWithBabel(
   visit(program, false);
 
   return [...imports.values()];
+}
+
+export function parseModuleImportsWithBabel(
+  source: string,
+  {
+    filePath = '<source>',
+    runtimeOnly = false,
+  }: { filePath?: string; runtimeOnly?: boolean } = {}
+): ModuleImport[] {
+  return extractModuleImportsFromProgram(
+    parseModuleProgram(source, filePath),
+    source,
+    { filePath, runtimeOnly }
+  );
+}
+
+export function parseModuleImportsPairWithBabel(
+  source: string,
+  { filePath = '<source>' }: { filePath?: string } = {}
+): { all: ModuleImport[]; runtimeOnly: ModuleImport[] } {
+  const program = parseModuleProgram(source, filePath);
+
+  return {
+    all: extractModuleImportsFromProgram(program, source, {
+      filePath,
+      runtimeOnly: false,
+    }),
+    runtimeOnly: extractModuleImportsFromProgram(program, source, {
+      filePath,
+      runtimeOnly: true,
+    }),
+  };
 }
 
 export function parseModuleImports(

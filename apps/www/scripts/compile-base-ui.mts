@@ -40,6 +40,62 @@ const UI_SDK_FLOATING_POPUP_MARKERS = [
 const UI_SDK_SELECT_RELATIVE_PATTERN =
   /\brelative (?=max-h-\(--available-height\))/g;
 
+const STYLE_MARKER_PATTERN = /\bcn-[\w-]+\b/g;
+
+function hasMappedStyleMarker(
+  source: string,
+  styleMap: Record<string, string>
+) {
+  STYLE_MARKER_PATTERN.lastIndex = 0;
+  let match = STYLE_MARKER_PATTERN.exec(source);
+
+  while (match !== null) {
+    if (Object.hasOwn(styleMap, match[0])) return true;
+    match = STYLE_MARKER_PATTERN.exec(source);
+  }
+
+  return false;
+}
+
+const baseUiSourceCache = new Map<
+  PlateRegistryBase,
+  { files: Array<{ fileName: string; source: string }>; signature: string }
+>();
+
+async function loadBaseUiSources(base: PlateRegistryBase, uiDir: string) {
+  const dirEntries = await fs.readdir(uiDir);
+  const entries = dirEntries.filter((name) => name.endsWith('.tsx')).sort();
+  const stats = await Promise.all(
+    entries.map(async (fileName) => {
+      const filePath = path.join(uiDir, fileName);
+      const stat = await fs.stat(filePath);
+
+      return {
+        fileName,
+        filePath,
+        sig: `${fileName}:${stat.mtimeMs}:${stat.size}`,
+      };
+    })
+  );
+  const signature = stats.map((entry) => entry.sig).join('|');
+  const cached = baseUiSourceCache.get(base);
+
+  if (cached?.signature === signature) {
+    return cached.files;
+  }
+
+  const files = await Promise.all(
+    stats.map(async ({ fileName, filePath }) => ({
+      fileName,
+      source: await fs.readFile(filePath, 'utf-8'),
+    }))
+  );
+
+  baseUiSourceCache.set(base, { files, signature });
+
+  return files;
+}
+
 // Strip unmapped/install-only `cn-*` markers (like empty Nova hooks or
 // `cn-font-heading`) from string literals after `transformStyle` expands all
 // mapped markers.
@@ -113,13 +169,11 @@ export async function compileBaseUi(
         }
       : baseStyleMap;
 
-  const dirEntries = await fs.readdir(uiDir);
-  const entries = dirEntries.filter((name) => name.endsWith('.tsx')).sort();
+  const files = await loadBaseUiSources(base, uiDir);
 
   const compiled: Record<string, string> = {};
 
-  for (const fileName of entries) {
-    const source = await fs.readFile(path.join(uiDir, fileName), 'utf-8');
+  for (const { fileName, source } of files) {
     let styled =
       base === 'ui-sdk' && fileName === 'select.tsx'
         ? source.replaceAll(UI_SDK_SELECT_RELATIVE_PATTERN, '')
@@ -127,6 +181,8 @@ export async function compileBaseUi(
 
     // Upstream deduplicates a marker within one pass; loop until fixed point.
     for (let pass = 0; pass < 8; pass += 1) {
+      if (!hasMappedStyleMarker(styled, styleMap)) break;
+
       const next = await transformStyle(styled, { styleMap });
 
       if (next === styled) break;
