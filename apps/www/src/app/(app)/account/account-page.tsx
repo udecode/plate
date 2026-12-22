@@ -20,6 +20,7 @@ import { hrefWithLocale } from '@/lib/withLocale';
 
 import { AccountApiKeysSection } from './account-api-keys-section';
 import {
+  AccountActivatingCard,
   AccountErrorCard,
   AccountSignedOutCard,
   CheckoutBanner,
@@ -845,6 +846,8 @@ function AccountPageContent({
                   onInstallCopied={() => onSetupStep('install')}
                 />
               </>
+            ) : isConfirmingCheckout ? (
+              <AccountActivatingCard locale={locale} />
             ) : (
               <UpgradeCard
                 isPrimaryAction={primaryAction === 'upgrade-pro'}

@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import type { AuthProviders } from '@/lib/account-session';
+import { PLATE_SALES_EMAIL } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 import type { AccountLocale } from './account-catalog';
@@ -130,9 +131,20 @@ export function CheckoutBanner({
                 : t.checkoutPendingTitle}
             </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {isConfirming
-                ? t.checkoutConfirmingDetail
-                : t.checkoutPendingDetail}
+              {isConfirming ? (
+                t.checkoutConfirmingDetail
+              ) : (
+                <>
+                  {t.checkoutPendingDetail} {t.activatingSupport}{' '}
+                  <a
+                    className="underline underline-offset-4 hover:text-foreground"
+                    href={`mailto:${PLATE_SALES_EMAIL}`}
+                  >
+                    {PLATE_SALES_EMAIL}
+                  </a>
+                  .
+                </>
+              )}
             </p>
           </div>
           {!isConfirming && onRefresh && (
@@ -237,6 +249,40 @@ export function CheckoutBanner({
         <XIcon />
       </Button>
     </div>
+  );
+}
+
+export function AccountActivatingCard({ locale }: { locale: AccountLocale }) {
+  const t = COPY[locale];
+
+  return (
+    <section
+      className="rounded-xl border bg-card p-6"
+      data-slot="account-activating-card"
+      role="status"
+    >
+      <div className="flex items-start gap-3">
+        <LoaderCircleIcon className="mt-0.5 size-5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
+        <div className="min-w-0 space-y-1.5">
+          <h2 className="text-base font-semibold tracking-tight">
+            {t.activatingHeading}
+          </h2>
+          <p className="text-sm text-pretty text-muted-foreground">
+            {t.activatingDetail}
+          </p>
+          <p className="pt-1 text-xs text-muted-foreground">
+            {t.activatingSupport}{' '}
+            <a
+              className="underline underline-offset-4 hover:text-foreground"
+              href={`mailto:${PLATE_SALES_EMAIL}`}
+            >
+              {PLATE_SALES_EMAIL}
+            </a>
+            .
+          </p>
+        </div>
+      </div>
+    </section>
   );
 }
 

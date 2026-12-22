@@ -96,7 +96,7 @@ export function CommandBar({
       )}
     >
       <code
-        className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto px-3 py-1.5 font-mono text-xs whitespace-pre"
+        className="min-w-0 flex-1 px-3 py-1.5 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap sm:[scrollbar-width:none] sm:overflow-x-auto sm:wrap-normal sm:whitespace-pre"
         title={command}
       >
         {command}
@@ -104,6 +104,7 @@ export function CommandBar({
       <div className="flex shrink-0 items-center self-stretch border-l px-1">
         <CopyButton
           className="text-muted-foreground"
+          collapseLabel
           copiedLabel={copiedLabel}
           label={copyLabel}
           onCopied={onCopied}

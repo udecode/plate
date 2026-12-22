@@ -115,7 +115,7 @@ export function AccountApiKeysSection({
           >
             <SelectTrigger
               aria-label={t.keyScopeLabel}
-              className="w-full min-w-0 shrink-0 sm:w-44"
+              className="w-full min-w-0 shrink-0 sm:w-52"
             >
               <SelectValue>
                 {keyScopePreset === 'skills:read,verify:run'

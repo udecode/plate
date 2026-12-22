@@ -94,7 +94,7 @@ export function SetupPanel({
         <SetupItem title=".env.local">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <code
-              className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap"
+              className="min-w-0 flex-1 rounded-md border bg-background px-3 py-1.5 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap sm:[scrollbar-width:none] sm:overflow-x-auto sm:wrap-normal sm:whitespace-nowrap"
               title={envLine}
             >
               PLATE_API_KEY=<span>{envValue}</span>
@@ -146,7 +146,7 @@ export function SetupPanel({
         <SetupItem title={t.verifyAccess}>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <code
-              className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap"
+              className="min-w-0 flex-1 rounded-md border bg-background px-3 py-1.5 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap sm:[scrollbar-width:none] sm:overflow-x-auto sm:wrap-normal sm:whitespace-nowrap"
               title={whoamiCommand}
             >
               {whoamiCommand}

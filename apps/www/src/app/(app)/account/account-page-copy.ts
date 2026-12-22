@@ -72,6 +72,10 @@ export const PLAN_LABELS: Record<PlanTier, string> = {
 
 export const COPY = {
   cn: {
+    activatingDetail:
+      '付款确认完成后，你的 API 密钥、组织 GitHub 席位与快速安装目录将自动在此解锁。',
+    activatingHeading: '正在激活你的方案',
+    activatingSupport: '超过一分钟仍未激活？请发邮件至',
     active: '已启用',
     addBusiness: '添加安全与 CI →',
     addSelf: '+ 添加 @',
@@ -154,6 +158,7 @@ export const COPY = {
     ],
     seatsHeading: '组织 GitHub 席位 (plate-plus)',
     seatsLead: ['邀请开发者加入私有', 'GitHub 组织。'],
+    seatsLeadSolo: ['私有', 'GitHub 组织的访问权限。'],
     seatsTile: '组织 GitHub 席位',
     setupGuide: '配置指南',
     setupHeading: '注册表配置',
@@ -190,6 +195,10 @@ export const COPY = {
     viewPricing: '查看定价',
   },
   en: {
+    activatingDetail:
+      'Your API keys, org GitHub seats, and quick-install catalog will unlock here automatically as soon as payment finishes confirming.',
+    activatingHeading: 'Activating your plan',
+    activatingSupport: 'Taking longer than a minute? Email',
     active: 'Active',
     addBusiness: 'Add security & CI →',
     addSelf: '+ Add @',
@@ -275,6 +284,7 @@ export const COPY = {
     ],
     seatsHeading: 'Org GitHub seats (plate-plus)',
     seatsLead: ['Invite developers to the private', 'GitHub org.'],
+    seatsLeadSolo: ['GitHub access to the private', 'org.'],
     seatsTile: 'Org GitHub seats',
     setupGuide: 'Setup guide',
     setupHeading: 'Registry setup',

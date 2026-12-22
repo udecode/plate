@@ -58,11 +58,11 @@ export function AccountOrgSeatsSection({
         {t.seatsHeading}
       </h2>
       <p className="mt-0.5 text-sm text-muted-foreground">
-        {t.seatsLead[0]}{' '}
+        {(entitlement.unlimitedOrgDevs ? t.seatsLead : t.seatsLeadSolo)[0]}{' '}
         <code className="font-mono text-xs whitespace-nowrap text-foreground">
           {PLATE_GITHUB_ORG}
         </code>{' '}
-        {t.seatsLead[1]}
+        {(entitlement.unlimitedOrgDevs ? t.seatsLead : t.seatsLeadSolo)[1]}
       </p>
 
       {entitlement.unlimitedOrgDevs ? (

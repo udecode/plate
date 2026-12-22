@@ -229,7 +229,11 @@ export function AccountProfileSection({
               !entitlement.unlimitedOrgDevs && 'text-muted-foreground'
             )}
           >
-            {isSoloPlan ? t.soloDev : `${seatActive} / ${seatCap}`}
+            {isSoloPlan
+              ? t.soloDev
+              : entitlement.unlimitedOrgDevs
+                ? `${seatActive} / ${seatCap}`
+                : '0'}
           </span>
         </Tile>
       </div>
