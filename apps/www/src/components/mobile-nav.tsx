@@ -18,6 +18,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { getAccountNavLabel, useAccountSession } from '@/lib/account-session';
 import {
   getLocalizedNavTitle,
+  getVisibleNavLabels,
   isAbsoluteHref,
   normalizeDocsHref,
 } from '@/lib/docs-nav-helpers';
@@ -43,10 +44,14 @@ const i18n = {
   },
 };
 
-function NavLabel({ label }: { label: SidebarNavItem['label'] }) {
-  if (!label) return null;
-
-  const values = (Array.isArray(label) ? label : [label]).filter(Boolean);
+function NavLabel({
+  label,
+  title,
+}: {
+  label: SidebarNavItem['label'];
+  title?: string;
+}) {
+  const values = getVisibleNavLabels(label, title);
 
   if (values.length === 0) return null;
 
@@ -93,6 +98,11 @@ export function MobileNav({
     const href = hrefWithLocale(item.href, locale);
     const external = item.external || isAbsoluteHref(href);
 
+    const labelTitle =
+      item.href === '/account'
+        ? getAccountNavLabel(locale, authenticated)
+        : getLocalizedNavTitle(item, locale);
+
     return (
       <MobileLink
         key={key}
@@ -103,10 +113,8 @@ export function MobileNav({
         rel={external ? 'noreferrer' : undefined}
         target={external ? '_blank' : undefined}
       >
-        {item.href === '/account'
-          ? getAccountNavLabel(locale, authenticated)
-          : getLocalizedNavTitle(item, locale)}
-        <NavLabel label={item.label} />
+        {labelTitle}
+        <NavLabel label={item.label} title={labelTitle} />
       </MobileLink>
     );
   };

@@ -81,6 +81,26 @@ export function getLocalizedNavTitle(
   return locale === 'cn' && item.titleCn ? item.titleCn : item.title;
 }
 
+export function getVisibleNavLabels(
+  label: SidebarNavItem['label'],
+  title?: string
+): string[] {
+  if (!label) return [];
+
+  const values = (Array.isArray(label) ? label : [label]).filter(Boolean);
+  const normalizedTitle = title?.trim().toLowerCase() ?? '';
+
+  return values.filter((value) => {
+    const normalizedLabel = value.trim().toLowerCase();
+
+    return (
+      normalizedLabel.length > 0 &&
+      normalizedTitle !== normalizedLabel &&
+      !normalizedTitle.endsWith(` ${normalizedLabel}`)
+    );
+  });
+}
+
 export function isDocsCategory(value: string): value is DocsCategory {
   return (
     value === 'api' ||

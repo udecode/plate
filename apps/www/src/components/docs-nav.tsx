@@ -23,6 +23,7 @@ import { seedDocsSidebar } from '@/hooks/use-lazy-docs-sidebar';
 import { useLocale } from '@/hooks/useLocale';
 import {
   getLocalizedNavTitle,
+  getVisibleNavLabels,
   normalizeDocsHref,
 } from '@/lib/docs-nav-helpers';
 import {
@@ -64,12 +65,6 @@ const AGENTS_EXPORTS_SECTION: SidebarNavItem = {
 };
 
 const LOCALIZED_BUNDLE_HREF_REGEX = /^\/llms-(?:agents|pro)\.txt$/;
-
-function getLabels(label: SidebarNavItem['label']) {
-  if (!label) return [];
-
-  return (Array.isArray(label) ? label : [label]).filter(Boolean);
-}
 
 function isExactPathMatch(href: string | undefined, pathname: string) {
   if (!href) return false;
@@ -298,7 +293,7 @@ function DocsNavItem({
 }) {
   const locale = useLocale();
   const title = getLocalizedNavTitle(item, locale);
-  const labels = getLabels(item.label);
+  const labels = getVisibleNavLabels(item.label, title);
 
   if (item.disabled || !item.href) {
     return (
@@ -351,11 +346,9 @@ function DocsNavItem({
           expanded={expanded}
           experimental={item.experimental}
           labels={labels}
+          opensRoot={opensRoot}
           title={title}
         />
-        {opensRoot ? (
-          <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        ) : null}
       </Link>
     </SidebarMenuButton>
   );
@@ -365,12 +358,14 @@ function DocsNavItemContent({
   expanded,
   experimental,
   labels,
+  opensRoot = false,
   title,
 }: {
   experimental?: true;
   title?: string;
   labels: string[];
   expanded?: boolean;
+  opensRoot?: boolean;
 }) {
   return (
     <>
@@ -379,7 +374,7 @@ function DocsNavItemContent({
 
       {experimental ? <ExperimentalBadge compact /> : null}
 
-      {labels.length > 0 || expanded !== undefined ? (
+      {labels.length > 0 || expanded !== undefined || opensRoot ? (
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {labels.map((value) => (
             <LabelPill key={value} label={value} />
@@ -393,6 +388,12 @@ function DocsNavItemContent({
               )}
             />
           )}
+          {opensRoot ? (
+            <ArrowRightIcon
+              aria-hidden
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+          ) : null}
         </span>
       ) : null}
     </>

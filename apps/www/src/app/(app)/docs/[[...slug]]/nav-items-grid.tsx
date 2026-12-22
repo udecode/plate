@@ -161,7 +161,8 @@ export function NavItemCard({
   item: SidebarNavItem;
 }) {
   const locale = useLocale();
-  const Icon = getDocIcon(item, category) ?? FileTextIcon;
+  const showIcon = category !== 'api';
+  const Icon = showIcon ? (getDocIcon(item, category) ?? FileTextIcon) : null;
   const title = getLocalizedNavTitle(item, locale);
   const description = getResolvedDescription(item);
 
@@ -175,11 +176,23 @@ export function NavItemCard({
       )}
     >
       <Card className="h-full min-w-0 border-border/70 bg-card/60 p-0 shadow-none transition-colors hover:border-foreground/20 hover:bg-muted/40">
-        <CardContent className="flex min-w-0 items-start gap-3 p-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background">
-            {createElement(Icon, { className: 'size-5 text-foreground/80' })}
-          </div>
-          <div className="min-w-0 flex-1 space-y-0.5">
+        <CardContent
+          className={cn(
+            'flex min-w-0 items-start',
+            showIcon ? 'gap-3 p-3' : 'px-4 py-3.5'
+          )}
+        >
+          {Icon ? (
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background">
+              {createElement(Icon, { className: 'size-5 text-foreground/80' })}
+            </div>
+          ) : null}
+          <div
+            className={cn(
+              'min-w-0 flex-1',
+              showIcon ? 'space-y-0.5' : 'space-y-1'
+            )}
+          >
             <CardTitle className="truncate font-medium text-sm">
               {title}
             </CardTitle>
