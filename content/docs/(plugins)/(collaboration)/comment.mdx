@@ -112,7 +112,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 ### Overlaps and history
 
-Click "up to 24 hours" to open both conversations. Edit the highlighted text, then undo and redo. Use **All comments** to find published conversations after their quoted text disappears.
+Click "up to 24 hours" to open both conversations. Edit the highlighted text, then undo and redo. Use the toolbar comments counter (such as **7 open**) to open **All comments** and find published conversations after their quoted text disappears.
 
 <ComponentPreview name="comment-demo" defaultTab="overlap" height="360px" caption="Edit text inside and around overlapping comment ranges to see anchors expand, contract, and survive undo." />
 
@@ -122,7 +122,7 @@ Drag a commented phrase, or cut it and paste it right away in the same editor, a
 
 ### Save, reload, and retry
 
-Save a snapshot, change the document or add a comment, then reload. The fresh editor loads the saved document and its anchors with the threads in the example's in-memory table, and starts an empty local undo stack. A thread created after the snapshot has no saved anchor, so it loads as unavailable. Open **All comments** to review resolved or unavailable conversations.
+Save a snapshot, change the document or add a comment, then reload. The fresh editor loads the saved document and its anchors with the threads in the example's in-memory table, and starts an empty local undo stack. A thread created after the snapshot has no saved anchor, so it loads as unavailable. Open the toolbar comments counter (**All comments**) to review resolved or unavailable conversations.
 
 After saving, choose **Preview saved** to open the saved document with current conversations and that revision's targets. Threads created after the snapshot remain in the panel with unavailable targets.
 
@@ -132,7 +132,7 @@ Await the Comments mutation in `CommentComposer`'s `onSubmit` and treat only `st
 
 ### Read-only and static
 
-Open **All comments** or select text and click **Comment** in **Comment-only** mode to read, navigate, create threads, and reply. Document read-only prevents text edits and keeps comment creation out of document undo history. Conversation actions still record the editor's `userId`, and `mutate` still authorizes them. Switch to **Static snapshot** to paint the same initial anchors without thread controls.
+Open the toolbar comments counter (**All comments**) or select text and click **Comment** in **Comment-only** mode to read, navigate, create threads, and reply. Document read-only prevents text edits and keeps comment creation out of document undo history. Conversation actions still record the editor's `userId`, and `mutate` still authorizes them. Switch to **Static snapshot** to paint the same initial anchors without thread controls.
 
 <ComponentPreview name="comment-demo" defaultTab="review" height="720px" caption="Inspect and reply to comments in a read-only document without modifying the underlying text." />
 
@@ -229,25 +229,24 @@ In this example, `repository` is your application's storage adapter. It checks t
 
 `anchors()` returns `CommentAnchors`, a record of `CommentAnchor` values keyed by thread ID. It includes live threads, creates still waiting on `mutate`, unresolved anchors awaiting content, and orphans. Threads on a suggestion have no entry; their thread row keeps the change ID and member metadata instead. When a live thread's text is deleted, `anchors()` preserves its last valid anchor so reloading or hydrating does not drop it.
 
-An anchor in a named root, such as a board note, carries `root`. A page anchor omits `root`:
+An anchor in a named root, such as a board note, carries `root`. A page anchor omits `root`, as in this `editor.plugin(CommentsPlugin).api.anchors()` result:
 
-```ts
-editor.plugin(CommentsPlugin).api.anchors();
-// {
-//   t1: {
-//     start: { elementId: "p0", offset: 0 },
-//     end: { elementId: "p0", offset: 5 },
-//     quote: { exact: "Alpha", suffix: " Beta" },
-//     revision: "rev_...",
-//   },
-//   t2: {
-//     root: "board:demo",
-//     start: { elementId: "n0", offset: 0 },
-//     end: { elementId: "n0", offset: 4 },
-//     quote: { exact: "Note" },
-//     revision: "rev_...",
-//   },
-// }
+```json
+{
+  "t1": {
+    "start": { "elementId": "p0", "offset": 0 },
+    "end": { "elementId": "p0", "offset": 5 },
+    "quote": { "exact": "Alpha", "suffix": " Beta" },
+    "revision": "rev_..."
+  },
+  "t2": {
+    "root": "board:demo",
+    "start": { "elementId": "n0", "offset": 0 },
+    "end": { "elementId": "n0", "offset": 4 },
+    "quote": { "exact": "Note" },
+    "revision": "rev_..."
+  }
+}
 ```
 
 To load, create a fresh editor from `revision.document` with the same content plugins, and pass `{ threads, anchors: revision.commentAnchors }` as `initialComments`, with `threads` read from your table. The pair has the type `SavedComments`.
@@ -421,21 +420,19 @@ comments.applyRemote({
 
 #### Built-in CRDT sync
 
-To store and replicate threads, messages, resolution state, app metadata, and quote-verified anchors directly in the synced document instead of wiring external tables and `applyRemote`, opt into `storage: 'crdt'` on both the client editor and the `SyncServer` host editor:
+Configure `CommentsPlugin` on the client editor and `BaseCommentsPlugin` on the `SyncServer` host editor with the same `storage: "crdt"` option:
 
 ```tsx
 import { BaseCommentsPlugin } from "platejs/comments";
 import { CommentsPlugin } from "platejs/comments/react";
 
-// Client editor
-CommentsPlugin.configure({
+const clientComments = CommentsPlugin.configure({
   initialState: {
     storage: "crdt",
   },
 });
 
-// SyncServer host editor (matches the client schema)
-BaseCommentsPlugin.configure({
+const serverComments = BaseCommentsPlugin.configure({
   initialState: {
     storage: "crdt",
   },

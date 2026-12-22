@@ -301,7 +301,7 @@ function AIDemoWorkspace({
           browserWebMCP={
             browserWebMCPEnabled ? { allow: allowWebMCPDemoTool } : false
           }
-          className="w-88 max-w-full shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-50 max-md:shadow-lg"
+          className="w-88 max-w-full shrink-0 border-s max-md:absolute max-md:inset-0 max-md:z-50 max-md:w-full max-md:border-s-0 max-md:shadow-lg"
           initialMessages={AI_DEMO_INITIAL_MESSAGES}
           onAccessChange={onAccessChange}
           onClose={() => onChatOpenChange(false)}

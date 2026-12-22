@@ -354,7 +354,7 @@ export function AgentMessage({
             return part.text.trim() ? (
               <Bubble
                 key={key}
-                className="group/cite-source"
+                className="group/cite-source sm:pe-7 pointer-coarse:pe-0"
                 data-cite-kind="assistant"
                 data-cite-source={message.id}
                 variant="ghost"
@@ -371,7 +371,7 @@ export function AgentMessage({
                 </BubbleContent>
                 {!streaming && (
                   <PromptCiteReplyButton
-                    className="absolute top-0 right-1 -translate-y-1/2 rounded-full border bg-background shadow-xs"
+                    className="max-sm:self-start sm:absolute sm:top-0 sm:right-0 pointer-coarse:static pointer-coarse:self-start"
                     data-slot="agent-chat-cite-reply"
                     onCite={onCite}
                     sourceId={message.id}

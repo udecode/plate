@@ -544,16 +544,6 @@ export const examples: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'examples/installation-next-04-value-demo.tsx',
-        type: 'registry:example',
-      },
-    ],
-    name: 'installation-next-demo',
-    type: 'registry:example',
-  },
-  {
-    files: [
       { path: 'examples/tabbable-demo.tsx', type: 'registry:example' },
       {
         path: 'examples/values/tabbable-value.tsx',

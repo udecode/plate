@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-ai-toolbar-focus-and-mobile-chat",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-ai-toolbar-focus-and-mobile-chat.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Focus editor before opening Ask AI and fix mobile AgentChat cite button and drawer width",
+  "targets": [
+    {
+      "name": "ai-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-chat-context.ts",
+        "apps/www/src/registry/components/editor/agent-chat-ink.ts",
+        "apps/www/src/registry/components/editor/agent-chat-message.tsx",
+        "apps/www/src/registry/components/editor/agent-chat.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-demo",
+      "files": [
+        "apps/www/src/registry/examples/ai-demo.tsx",
+        "apps/www/src/registry/examples/values/ai-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-ai-toolbar-focus-editor-before-opening-79f54598",
+      "kind": "fix",
+      "summary": "Focus editor before opening Ask AI and fix mobile AgentChat cite button and drawer width",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-toolbar-button", "agent-chat", "ai-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-ai-toolbar-focus-and-mobile-chat",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

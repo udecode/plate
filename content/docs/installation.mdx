@@ -5,10 +5,15 @@ description: Install Plate with copied Plate UI or headless packages in Next.js,
 
 Install Plate UI when you want copied editor components and feature kits, or install `platejs` directly when you own the markup. Upgrading from Plate v53? Follow [Upgrade to v54](/docs/migration-v54).
 
-<ComponentPreview
-  name="installation-next-demo"
-  caption="Try headings, blockquote, bold, italic, and underline in the starter Plate editor."
-/>
+## Quickstart with Plate UI
+
+Add the starter editor to a shadcn/ui app (Next.js, Vite, TanStack Start, or React Router):
+
+```bash
+npx shadcn@latest add @plate/editor-markdown
+```
+
+`@plate/editor-markdown` installs `MarkdownEditor` in `components/editor/markdown-editor.tsx` (and an `/editor` route in Next.js App Router). For `@plate` registry setup in `components.json`, style presets, and feature kits, see [Plate UI](/docs/installation/plate-ui).
 
 ## Requirements
 
@@ -18,17 +23,9 @@ Install Plate UI when you want copied editor components and feature kits, or ins
 | Copied Plate UI source | Enable React Compiler in the app that owns copied components. The shadcn CLI copies files and installs packages; it does not configure your bundler. Follow the [React Compiler installation guide](https://react.dev/learn/react-compiler/installation). |
 | Published Plate packages | No consumer Compiler step is needed for imported package code. Plate publishes compiled React 19 packages. |
 
-## Quickstart with Plate UI
+## Compose from individual kits
 
-Create a new project or add the starter editor to an existing shadcn/ui app (Next.js, Vite, TanStack Start, or React Router):
-
-```bash
-npx shadcn@latest add @plate/editor-markdown
-```
-
-For registry configuration, style presets, and feature kits, see [Plate UI](/docs/installation/plate-ui). `@plate/editor-markdown` installs `MarkdownEditor` in `components/editor/markdown-editor.tsx` (and an `/editor` route in Next.js App Router).
-
-To compose a minimal custom editor from individual kits instead, install `@plate/editor-basic` (or `@plate/basic-blocks @plate/basic-marks @plate/editor`) and render inside a client component (`'use client'` in Next.js App Router):
+To compose a minimal custom editor instead of installing the full starter, add `@plate/editor-basic` (or `@plate/basic-blocks @plate/basic-marks @plate/editor`) and render inside a client component (`'use client'` in Next.js App Router):
 
 ```tsx title="components/my-editor.tsx"
 'use client';

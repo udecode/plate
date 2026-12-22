@@ -141,6 +141,7 @@ export function AIToolbarButton({
       onClick={() => {
         if (readOnly || (guard && !guard('ai'))) return;
 
+        editor.api.dom.focus({ preventScroll: true });
         ai.api.show();
       }}
     >

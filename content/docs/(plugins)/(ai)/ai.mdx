@@ -48,10 +48,7 @@ import { createEditor } from 'platejs/react';
 import { AIKit } from '@/components/editor/ai';
 
 const editor = createEditor({
-  plugins: [
-    // ...otherPlugins,
-    ...AIKit,
-  ],
+  plugins: [...otherPlugins, ...AIKit],
 });
 ```
 
@@ -342,15 +339,15 @@ if (readResult.ok && readResult.kind === 'read' && readResult.blocks[0]) {
   });
 }
 
-// Browser WebMCP registrations are always confined to 'suggest' regardless of agent access:
 const unregister = registerEditorTools(agent, {
   allow: (call) => call.readOnly || window.confirm(`Allow ${call.name}?`),
 });
 
-// Clean up on teardown:
 unregister();
 agent.dispose();
 ```
+
+Browser WebMCP registrations stay confined to `'suggest'` regardless of agent `access`. Call `unregister()` and `agent.dispose()` on teardown.
 
 ### Server-side sync agents
 
@@ -989,4 +986,4 @@ npx shadcn@latest add @plate/ai @plate/ai-menu
 
 <TemplateSpotlight id="ai" />
 
-Plate Pro ships [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for docked workspace companion AI chat, Page-as-Instructions, Workspace Skills, scheduled AI tasks, scheduled AI Block refreshes, `createSpacePageAiActions` for `<PageAiMenu>`, and a generic Space-ready Worker client, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) with a Streamable HTTP MCP agent room endpoint, [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for multi-source `@` context expansion, and the `Plate Space` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`@plate-business/agent-security`](/docs/business/agent-security) for server-enforced propose-only agent sandboxes, mutation budgets, context-chip ACLs, and agent trace redaction, plus `plate verify --suite ai-sandbox` CI. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for docked workspace companion AI chat, Page-as-Instructions, Workspace Skills, multi-source `@` context expansion, scheduled AI tasks, scheduled AI Block refreshes, `createSpacePageAiActions` for `<PageAiMenu>`, and a generic Space-ready Worker client, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) with a Streamable HTTP MCP agent room endpoint, and the `Plate Space` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`@plate-business/agent-security`](/docs/business/agent-security) for server-enforced propose-only agent sandboxes, mutation budgets, context-chip ACLs, and agent trace redaction, plus `plate verify --suite ai-sandbox` CI. See [Pricing](/pricing).
