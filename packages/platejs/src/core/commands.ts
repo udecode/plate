@@ -299,9 +299,23 @@ export const Delete: Command<DeleteInput | undefined> =
   /*#__PURE__*/
   boolCmd('delete', (tx, i) => {
     if (!i || i.at === undefined) {
-      (i?.direction === 'forward' || i?.reverse === false
-        ? textDeleteForward
-        : textDeleteBackward)(tx, i as any);
+      const sel =
+        i?.direction === undefined && i?.reverse === undefined
+          ? tx.selection()
+          : null;
+      if (sel?.kind === 'text' && isRangeExpanded(sel.anchor, sel.focus)) {
+        textDelete(
+          tx,
+          i as Record<string, unknown> | undefined,
+          undefined,
+          undefined,
+          i?.root
+        );
+      } else {
+        (i?.direction === 'forward' || i?.reverse === false
+          ? textDeleteForward
+          : textDeleteBackward)(tx, i as any);
+      }
     } else if (
       Array.isArray(i.at) &&
       (i.offset !== undefined || i.length !== undefined)
