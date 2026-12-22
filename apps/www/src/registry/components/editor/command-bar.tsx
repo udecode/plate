@@ -103,6 +103,22 @@ const matchesKeyBinding = (event: KeyboardEvent, shortcut: string) => {
 const EMPTY_BAR_COMMANDS: readonly CommandBarAction[] = [];
 const EMPTY_BAR_ITEMS: readonly MentionSourceItem[] = [];
 
+const groupCommandBarActions = <T extends { group?: string }>(
+  commands: readonly T[]
+) => {
+  const map = new Map<string, T[]>();
+
+  for (const command of commands) {
+    const group = command.group ?? 'Commands';
+    const list = map.get(group) ?? [];
+
+    list.push(command);
+    map.set(group, list);
+  }
+
+  return Array.from(map.entries());
+};
+
 /**
  * Raycast-style standalone command palette (`Cmd+K` by default, bubble-phase
  * honoring `event.defaultPrevented` so editor shortcuts such as Link's `mod+k`
@@ -188,19 +204,10 @@ export function CommandBar({
     };
   }, [shortcut]);
 
-  const groupedCommands = React.useMemo(() => {
-    const map = new Map<string, CommandBarAction[]>();
-
-    for (const command of commands) {
-      const group = command.group ?? 'Commands';
-      const list = map.get(group) ?? [];
-
-      list.push(command);
-      map.set(group, list);
-    }
-
-    return Array.from(map.entries());
-  }, [commands]);
+  const groupedCommands = React.useMemo(
+    () => groupCommandBarActions(commands),
+    [commands]
+  );
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -428,6 +435,28 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
     return getAvailableSlashGroups(editor, appItems);
   }, [editor, open, slashPlugin]);
 
+  const mergedGroups = React.useMemo(() => {
+    const extraByGroup = new Map(groupCommandBarActions(extraCommands));
+    const result: Array<{
+      extra: readonly EditorCommandBarAction[];
+      group: string;
+      slash: readonly SlashMenuItem[];
+    }> = [];
+
+    for (const { group, items } of slashGroups) {
+      const matchingExtra = extraByGroup.get(group) ?? [];
+
+      extraByGroup.delete(group);
+      result.push({ extra: matchingExtra, group, slash: items });
+    }
+
+    for (const [group, items] of extraByGroup) {
+      result.push({ extra: items, group, slash: [] });
+    }
+
+    return result;
+  }, [extraCommands, slashGroups]);
+
   const restoreAnchorSelection = () => {
     const range = request?.anchor?.resolve(editor);
 
@@ -556,11 +585,11 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
               <CommandInput placeholder="Run an editor command…" />
               <CommandEmpty>No commands available.</CommandEmpty>
               <CommandList>
-                {slashGroups.map(({ group, items }) => (
+                {mergedGroups.map(({ extra, group, slash }) => (
                   <CommandGroup key={group} heading={group}>
-                    {items.map((item) => (
+                    {slash.map((item) => (
                       <CommandItem
-                        key={item.label}
+                        key={`slash:${item.label}`}
                         keywords={[
                           group,
                           ...(item.description ? [item.description] : []),
@@ -587,7 +616,11 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
                           item.onClick?.(editor);
                         }}
                       >
-                        <span className="shrink-0 text-muted-foreground">
+                        <span
+                          aria-hidden="true"
+                          className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background text-muted-foreground shadow-2xs dark:bg-background/60 [&_svg:not([class*='size-'])]:size-3.5"
+                          data-slot="command-item-icon"
+                        >
                           {item.icon}
                         </span>
                         <div className="min-w-0 flex-1">
@@ -620,45 +653,69 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
                         ) : null}
                       </CommandItem>
                     ))}
+                    {extra.map((command) => {
+                      const icon = renderCommandIcon(command.icon);
+
+                      return (
+                        <CommandItem
+                          key={`command:${command.id}`}
+                          keywords={[
+                            group,
+                            command.id,
+                            ...(command.description
+                              ? [command.description]
+                              : []),
+                            ...(command.keywords ?? []),
+                          ]}
+                          label={command.label}
+                          value={`${command.label} ${command.id}`}
+                          onSelect={() => {
+                            if (command.arguments?.length) {
+                              setPendingCustom(command);
+
+                              return;
+                            }
+                            restoreAnchorSelection();
+                            closeDialog();
+                            command.onRun({});
+                          }}
+                        >
+                          {icon != null && icon !== false ? (
+                            <span
+                              aria-hidden="true"
+                              className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background text-muted-foreground shadow-2xs dark:bg-background/60 [&_svg:not([class*='size-'])]:size-3.5"
+                              data-slot="command-item-icon"
+                            >
+                              {icon}
+                            </span>
+                          ) : null}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate">{command.label}</span>
+                              {command.arguments?.length ? (
+                                <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
+                                  {command.arguments
+                                    .map((arg) => arg.name)
+                                    .join(' · ')}
+                                </span>
+                              ) : null}
+                            </div>
+                            {command.description ? (
+                              <div className="truncate text-xs text-muted-foreground">
+                                {command.description}
+                              </div>
+                            ) : null}
+                          </div>
+                          {command.shortcut ? (
+                            <CommandShortcut>
+                              {command.shortcut}
+                            </CommandShortcut>
+                          ) : null}
+                        </CommandItem>
+                      );
+                    })}
                   </CommandGroup>
                 ))}
-
-                {extraCommands.length > 0 ? (
-                  <CommandGroup heading="Actions">
-                    {extraCommands.map((command) => (
-                      <CommandItem
-                        key={command.id}
-                        keywords={[
-                          command.id,
-                          ...(command.description ? [command.description] : []),
-                          ...(command.keywords ?? []),
-                        ]}
-                        label={command.label}
-                        value={`${command.label} ${command.id}`}
-                        onSelect={() => {
-                          if (command.arguments?.length) {
-                            setPendingCustom(command);
-
-                            return;
-                          }
-                          restoreAnchorSelection();
-                          closeDialog();
-                          command.onRun({});
-                        }}
-                      >
-                        {command.icon ? (
-                          <span className="shrink-0 text-muted-foreground">
-                            {renderCommandIcon(command.icon)}
-                          </span>
-                        ) : null}
-                        <span className="truncate">{command.label}</span>
-                        {command.shortcut ? (
-                          <CommandShortcut>{command.shortcut}</CommandShortcut>
-                        ) : null}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                ) : null}
               </CommandList>
             </Command>
           )}

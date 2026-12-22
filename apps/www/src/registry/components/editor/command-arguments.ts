@@ -46,6 +46,7 @@ export function matchParameterizedCommand<T extends ParameterizedCommandLike>(
   if (!leadingTrimmed || !/\s/.test(leadingTrimmed)) return null;
 
   const lower = leadingTrimmed.toLowerCase();
+  const normalizedQuery = normalizeToken(leadingTrimmed);
   let best: { command: T; inlineArg: string; length: number } | null = null;
 
   for (const command of commands) {
@@ -55,12 +56,18 @@ export function matchParameterizedCommand<T extends ParameterizedCommandLike>(
       command.name,
       command.label,
       ...(command.keywords ?? []),
-    ].filter((value): value is string => Boolean(value?.trim()));
+    ]
+      .filter((value): value is string => Boolean(value?.trim()))
+      .map(normalizeToken)
+      .filter(Boolean);
 
-    for (const rawCandidate of candidates) {
-      const candidate = normalizeToken(rawCandidate);
+    // An exact or prefix match on the command's own label/name/keyword is not
+    // an inline argument (for example `translate text` on `Translate text`).
+    if (candidates.some((candidate) => candidate.startsWith(normalizedQuery))) {
+      continue;
+    }
 
-      if (!candidate) continue;
+    for (const candidate of candidates) {
       if (
         lower.startsWith(candidate) &&
         leadingTrimmed.length > candidate.length &&

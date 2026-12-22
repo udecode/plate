@@ -1726,9 +1726,14 @@ function PromptCommandOptions({
                   ? () => {
                       if (!match) return;
                       const { range } = match;
+                      const resolvedInlineArg =
+                        inlineArg ||
+                        (matchParameterizedCommand(query, [command])
+                          ?.inlineArg ??
+                          '');
 
                       dismiss();
-                      onOpenParameterized(command, range, inlineArg);
+                      onOpenParameterized(command, range, resolvedInlineArg);
                     }
                   : undefined
               }

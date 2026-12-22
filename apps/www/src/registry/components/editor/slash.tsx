@@ -561,7 +561,12 @@ const headingItem = (
     {
       icon: HEADING_ICONS[level],
       isAvailable: (editor) => hasHeadingLevel(editor, level),
-      keywords: [...keywords, `h${level}`, '#'.repeat(level)],
+      keywords: [
+        ...keywords,
+        `h${level}`,
+        `heading${level}`,
+        '#'.repeat(level),
+      ],
       label: `Heading ${level}`,
       shortcut: '#'.repeat(level),
       onSelect: (editor, tx) => upsertHeading(editor, tx, level),
@@ -604,7 +609,13 @@ const turnIntoToggleHeadingItem = (level: SlashHeadingLevel): Item =>
       isAvailable: (editor) =>
         hasToggleHeading(editor, level) &&
         summaryLevelAtSelection(editor) !== level,
-      keywords: ['convert', `turn toggle h${level}`, 'turn toggle heading'],
+      keywords: [
+        'convert',
+        `turn toggle h${level}`,
+        `turnh${level}`,
+        `turnth${level}`,
+        'turn toggle heading',
+      ],
       label: `${TURN_INTO_PREFIX}Toggle heading ${level}`,
       onSelect: (editor, tx) =>
         applyToggleHeading(editor, tx, level, 'turn-into'),
@@ -667,7 +678,14 @@ const turnIntoColumnsItem = (columns: 2 | 3): Item =>
       isAvailable: (editor) =>
         editor.plugin(BaseColumnGroupPlugin).installed &&
         !editor.read.nodes.above({ type: BaseColumnItemPlugin }),
-      keywords: ['convert', `turn ${columns} col`, `turn ${columns} columns`],
+      keywords: [
+        'convert',
+        `turn ${columns} col`,
+        `turn ${columns} columns`,
+        `turn${columns}col`,
+        `turn${columns}columns`,
+        'turncol',
+      ],
       label: `${TURN_INTO_PREFIX}${columns} columns`,
       onSelect: (_editor, tx) =>
         tx.plugin(BaseColumnGroupPlugin).toggle({ columns }),
@@ -1415,70 +1433,96 @@ const groups: Group[] = [
         format: 'text',
         icon: <TypeIcon />,
         isInstalled: (editor) => editor.plugin(BaseParagraphPlugin).installed,
-        keywords: ['turn text', 'turn paragraph', 'turn p'],
+        keywords: [
+          'turn text',
+          'turn paragraph',
+          'turn p',
+          'turntext',
+          'turnp',
+        ],
         target: 'Text',
       }),
       turnIntoLeafItem({
         format: 'heading-1',
         icon: <Heading1Icon />,
         isInstalled: (editor) => hasHeadingLevel(editor, 1),
-        keywords: ['turn h1', 'turn title'],
+        keywords: ['turn h1', 'turnh1', 'turn title'],
         target: 'Heading 1',
       }),
       turnIntoLeafItem({
         format: 'heading-2',
         icon: <Heading2Icon />,
         isInstalled: (editor) => hasHeadingLevel(editor, 2),
-        keywords: ['turn h2', 'turn subtitle'],
+        keywords: ['turn h2', 'turnh2', 'turn subtitle'],
         target: 'Heading 2',
       }),
       turnIntoLeafItem({
         format: 'heading-3',
         icon: <Heading3Icon />,
         isInstalled: (editor) => hasHeadingLevel(editor, 3),
-        keywords: ['turn h3', 'turn subtitle'],
+        keywords: ['turn h3', 'turnh3', 'turn subtitle'],
         target: 'Heading 3',
       }),
       turnIntoLeafItem({
         format: 'heading-4',
         icon: <Heading4Icon />,
         isInstalled: (editor) => hasHeadingLevel(editor, 4),
-        keywords: ['turn h4', 'turn subheading'],
+        keywords: ['turn h4', 'turnh4', 'turn subheading'],
         target: 'Heading 4',
       }),
       turnIntoLeafItem({
         format: 'heading-5',
         icon: <Heading5Icon />,
         isInstalled: (editor) => hasHeadingLevel(editor, 5),
-        keywords: ['turn h5', 'turn subheading'],
+        keywords: ['turn h5', 'turnh5', 'turn subheading'],
         target: 'Heading 5',
       }),
       turnIntoLeafItem({
         format: 'heading-6',
         icon: <Heading6Icon />,
         isInstalled: (editor) => hasHeadingLevel(editor, 6),
-        keywords: ['turn h6', 'turn subheading'],
+        keywords: ['turn h6', 'turnh6', 'turn subheading'],
         target: 'Heading 6',
       }),
       turnIntoLeafItem({
         format: 'bulleted',
         icon: <ListIcon className="[&:dir(rtl)]:-scale-x-100" />,
         isInstalled: (editor) => editor.plugin(BaseListPlugin).installed,
-        keywords: ['turn bullet', 'turn ul', 'turn unordered'],
+        keywords: [
+          'turn bullet',
+          'turnbullet',
+          'turn ul',
+          'turnul',
+          'turn unordered',
+        ],
         target: 'Bulleted list',
       }),
       turnIntoLeafItem({
         format: 'numbered',
         icon: <ListOrdered />,
         isInstalled: (editor) => editor.plugin(BaseListPlugin).installed,
-        keywords: ['turn numbered', 'turn ol', 'turn ordered'],
+        keywords: [
+          'turn numbered',
+          'turnnumber',
+          'turnnumbered',
+          'turn ol',
+          'turnol',
+          'turn ordered',
+        ],
         target: 'Numbered list',
       }),
       turnIntoLeafItem({
         format: 'task',
         icon: <Square />,
         isInstalled: (editor) => editor.plugin(BaseListPlugin).installed,
-        keywords: ['turn todo', 'turn checklist', 'turn task'],
+        keywords: [
+          'turn todo',
+          'turntodo',
+          'turn checklist',
+          'turncheck',
+          'turn task',
+          'turntask',
+        ],
         target: 'To-do list',
       }),
       withProbe(
@@ -1487,7 +1531,13 @@ const groups: Group[] = [
           isAvailable: (editor) =>
             editor.plugin(BaseDetailsPlugin).installed &&
             !editor.read.nodes.above({ type: BaseDetailsPlugin }),
-          keywords: ['convert', 'turn toggle', 'turn collapsible'],
+          keywords: [
+            'convert',
+            'turn toggle',
+            'turntoggle',
+            'turndetails',
+            'turn collapsible',
+          ],
           label: `${TURN_INTO_PREFIX}Details`,
           onSelect: (_editor, tx) => tx.plugin(BaseDetailsPlugin).toggle(),
         },
@@ -1506,7 +1556,13 @@ const groups: Group[] = [
           isAvailable: (editor) =>
             editor.plugin(BaseCodeBlockPlugin).installed &&
             !editor.read.nodes.some({ type: BaseCodeBlockPlugin }),
-          keywords: ['convert', 'turn code', 'turn codeblock'],
+          keywords: [
+            'convert',
+            'turn code',
+            'turncode',
+            'turn codeblock',
+            'turncodeblock',
+          ],
           label: `${TURN_INTO_PREFIX}Code block`,
           onSelect: (_editor, tx) => {
             tx.plugin(BaseCodeBlockPlugin).toggle();
@@ -1523,7 +1579,13 @@ const groups: Group[] = [
           isAvailable: (editor) =>
             editor.plugin(BaseBlockquotePlugin).installed &&
             !editor.read.nodes.above({ type: BaseBlockquotePlugin }),
-          keywords: ['convert', 'turn quote', 'turn blockquote'],
+          keywords: [
+            'convert',
+            'turn quote',
+            'turnquote',
+            'turn blockquote',
+            'turnblockquote',
+          ],
           label: `${TURN_INTO_PREFIX}Blockquote`,
           onSelect: (editor, tx) => {
             const toggled = tx.plugin(BaseBlockquotePlugin).toggle();
@@ -1546,7 +1608,7 @@ const groups: Group[] = [
           isAvailable: (editor) =>
             editor.plugin(BaseCalloutPlugin).installed &&
             !editor.read.nodes.above({ type: BaseCalloutPlugin }),
-          keywords: ['convert', 'turn callout', 'turn note'],
+          keywords: ['convert', 'turn callout', 'turncallout', 'turn note'],
           label: `${TURN_INTO_PREFIX}Callout`,
           onSelect: (_editor, tx) => tx.plugin(BaseCalloutPlugin).toggle(),
         },
@@ -2751,9 +2813,13 @@ function SlashComboboxContentView({
                   if (hasArgs) {
                     if (!match) return;
                     const { range } = match;
+                    const resolvedInlineArg =
+                      inlineArg ||
+                      (matchParameterizedCommand(query, [item])?.inlineArg ??
+                        '');
 
                     dismiss();
-                    onOpenParameterized(item, range, inlineArg);
+                    onOpenParameterized(item, range, resolvedInlineArg);
                   } else if (usesImageFallback) {
                     const queryRange = match?.range ?? null;
 

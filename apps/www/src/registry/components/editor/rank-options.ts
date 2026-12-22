@@ -115,16 +115,28 @@ const matchBand = (
   }
   if (keywordWords.some((words) => matchesWords(words, queryWords))) return 3;
 
-  return group !== undefined && matchesWords(toWords(group), queryWords)
-    ? 3
-    : null;
+  const groupWords = group !== undefined ? toWords(group) : [];
+
+  if (groupWords.length > 0 && matchesWords(groupWords, queryWords)) return 3;
+  if (queryWords.length > 1) {
+    const combinedWords = [
+      ...labelWords,
+      ...keywordWords.flat(),
+      ...groupWords,
+    ];
+
+    if (matchesWords(combinedWords, queryWords)) return 4;
+  }
+
+  return null;
 };
 
 /**
  * The options `query` keeps, best match first: the label or a keyword equals
  * the query, then the label starts with it, then a later word of the label
- * does, then a keyword or the group does. Equal matches keep the given order,
- * and a blank query keeps every option.
+ * does, then a keyword or the group does, then words combined across the label,
+ * keywords, and group. Equal matches keep the given order, and a blank query
+ * keeps every option.
  */
 export const rankOptions = <T extends RankedOption>(
   options: readonly T[],
