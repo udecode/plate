@@ -1,5 +1,11 @@
 # @platejs/find-replace
 
+## 53.6.2
+
+### Patch Changes
+
+- [#5536](https://github.com/udecode/plate/pull/5536) by [@zbeyens](https://github.com/zbeyens) – Fix search highlights shifting when text contains a character whose lowercase form is longer, such as `İ`.
+
 ## 53.0.0
 
 ## 52.3.10
