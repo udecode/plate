@@ -611,6 +611,7 @@
     "redaction-ai-document-filter",
     "restore-blind-relay-sqlite-migrations",
     "restore-editor-tab-and-widget-keys",
+    "search-unicode-case-folding",
     "slice-replace-node-selection-container",
     "sources-reference-plugin",
     "sqlite-legacy-v4-entries",
