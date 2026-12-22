@@ -46,7 +46,6 @@ import { UserDirectoryProvider } from '@/registry/components/editor/user-directo
 
 import {
   commentUsers,
-  createBaselineCommentRevision,
   createCommentSnapshot,
   createMemoryCommentStore,
 } from './values/comment-value';
@@ -254,7 +253,6 @@ type SnapshotPreview = {
 };
 
 const persistenceInitial = createCommentSnapshot();
-const persistenceBaseline = createBaselineCommentRevision();
 
 function SavedVersionPreview({
   onExit,
@@ -307,7 +305,8 @@ function SavedVersionPreview({
 
 export function CommentPersistenceTab() {
   const [saved, setSaved] = React.useState<Revision>(() => ({
-    ...persistenceBaseline,
+    commentAnchors: persistenceInitial.comments.anchors,
+    document: persistenceInitial.document,
     version: 1,
   }));
   const [loaded, setLoaded] = React.useState<Revision>(() => ({
@@ -319,7 +318,7 @@ export function CommentPersistenceTab() {
   const [status, setStatus] = React.useState<{
     kind: 'dirty' | 'reloaded' | 'saved';
     version: number;
-  }>({ kind: 'dirty', version: 1 });
+  }>({ kind: 'saved', version: 1 });
   const [store] = React.useState(() =>
     createMemoryCommentStore(persistenceInitial.comments.threads)
   );
@@ -341,7 +340,7 @@ export function CommentPersistenceTab() {
 
   const actions = [
     {
-      disabled: preview !== null || status.kind !== 'dirty',
+      disabled: preview !== null,
       label: 'Save snapshot',
       onSelect: () => {
         const version = saved.version + 1;
@@ -387,14 +386,14 @@ export function CommentPersistenceTab() {
   const statusLabel =
     status.kind === 'dirty'
       ? `Unsaved edits · v${status.version}`
-      : `${status.kind === 'saved' ? 'Saved' : 'Reloaded'} v${status.version}`;
+      : `${status.kind === 'saved' ? 'Saved' : 'Reloaded'} · v${status.version}`;
   const persistenceStatus = (
     <span
       aria-live="polite"
       className={cn(
         'inline-flex shrink-0 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
         status.kind !== 'dirty'
-          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+          ? 'bg-muted text-muted-foreground'
           : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
       )}
     >

@@ -213,7 +213,7 @@ export function DocContent({
             {hasToc || hasRelatedLinks || copyPage ? (
               <div
                 className={cn(
-                  'flex items-center gap-2',
+                  'flex flex-wrap items-center gap-2',
                   !hasRelatedLinks &&
                     (hasToc ? 'min-[1400px]:hidden' : 'sm:hidden')
                 )}
@@ -221,13 +221,13 @@ export function DocContent({
               >
                 {hasToc ? (
                   <DocsTableOfContents
-                    className="shrink-0 min-[1400px]:hidden"
+                    className="shrink-0 max-sm:order-1 min-[1400px]:hidden"
                     toc={toc ?? []}
                     variant="dropdown"
                   />
                 ) : null}
                 {hasRelatedLinks ? (
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5 max-sm:no-scrollbar max-sm:overflow-x-auto max-sm:mask-r-from-[calc(100%-1rem)] max-sm:py-1 sm:flex-wrap">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 max-sm:order-3 max-sm:basis-full">
                     {doc?.links?.doc && (
                       <Link
                         className={cn(
@@ -276,7 +276,7 @@ export function DocContent({
                   </div>
                 ) : null}
                 {copyPage ? (
-                  <div className="ml-auto shrink-0 first:ml-0 sm:hidden">
+                  <div className="ml-auto shrink-0 first:ml-0 max-sm:order-2 sm:hidden">
                     {copyPage}
                   </div>
                 ) : null}

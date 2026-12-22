@@ -266,19 +266,6 @@ export const createCommentSnapshot = () => {
   return { comments, document };
 };
 
-export const createBaselineCommentRevision = () => {
-  const { anchors, document } = buildAnchoredDocument(
-    [...commentValue.slice(0, 6), commentValue[7], commentValue[8]],
-    {
-      'ledger-timing': commentRanges['ledger-timing'],
-      'reconcile-owner': commentRanges['reconcile-owner'],
-      renewal: commentRanges.renewal,
-      'review-date': textRange([7, 0, 0], reviewText, 'Friday, September 25'),
-    }
-  );
-  return { commentAnchors: anchors, document };
-};
-
 const overlapParagraph =
   'Failed deliveries retry with exponential backoff for up to 24 hours, then move to the dead-letter queue for manual replay.';
 const signatureParagraph =
