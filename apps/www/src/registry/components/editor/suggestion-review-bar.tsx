@@ -1232,7 +1232,7 @@ function SuggestionReviewBarContent({
     '@container/bar flex min-h-10 min-w-0 items-center gap-x-1 gap-y-1.5 border-b border-border bg-background text-xs md:gap-x-1.5 @[34rem]/bar:gap-x-2 print:hidden',
     compact
       ? 'flex-nowrap py-1'
-      : 'flex-wrap py-1 md:py-1.5 pointer-coarse:py-1.5',
+      : 'flex-wrap py-1 md:min-h-11 md:py-1.5 pointer-coarse:py-1.5',
     align === 'editor'
       ? 'px-3 @[40rem]/bar:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] @[40rem]/bar:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-3'
       : 'px-1.5 md:px-2 @[34rem]/bar:px-3',
@@ -1433,7 +1433,7 @@ function SuggestionReviewBarContent({
             authors={authors}
             label={authorFilterLabel}
             onValueChange={handleAuthorFilterChange}
-            triggerClassName="hidden h-10 min-h-10 max-w-full min-w-0 text-xs data-[size=sm]:h-10 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-7 md:min-h-0 md:data-[size=sm]:h-7 @[52rem]/bar:inline-flex pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:data-[size=sm]:h-10"
+            triggerClassName="hidden h-10 min-h-10 max-w-full min-w-0 text-xs data-[size=sm]:h-10 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-6 md:min-h-0 md:py-0 md:data-[size=sm]:h-6 @[52rem]/bar:inline-flex pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:py-2 pointer-coarse:data-[size=sm]:h-10"
             value={authorFilterValue}
           />
         )}
