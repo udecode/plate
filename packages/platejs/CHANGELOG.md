@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.132
+
+### Patch Changes
+
+- [`0868af5`](https://github.com/udecode/plate/commit/0868af577028e3c23a974dc02ce58aee3c5a379b) by [@zbeyens](https://github.com/zbeyens) – Cancel pending projected footnote focus guards when exiting a footnote band or starting a new pointer press
+
 ## 54.0.0-beta.131
 
 ### Patch Changes
