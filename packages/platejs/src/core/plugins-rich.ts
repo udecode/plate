@@ -928,6 +928,7 @@ function forEachInjectPropRich(
       ...(entry.options && { options: entry.options }),
       path,
       props: baseProps,
+      schema: kit.schema,
     };
     const queryFn = cfgObj?.query;
     if (typeof queryFn === 'function' && !runSafe(() => queryFn(ctx))) {

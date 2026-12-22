@@ -1,4 +1,5 @@
 import {
+  type CompiledSchema,
   definePlugin as _defineCorePlugin,
   type Editor,
   type ElementNode,
@@ -74,11 +75,15 @@ export const BaseIndentPlugin =
     },
     nodeProps: {
       transformProps: ({
+        editor,
         element,
         options,
+        schema,
       }: {
+        readonly editor?: Editor;
         readonly element?: ElementNode;
         readonly options?: Record<string, unknown>;
+        readonly schema?: CompiledSchema;
       }) => {
         if (!element) return undefined;
         const { offset, unit } = resolveIndentOptions(options);
@@ -110,6 +115,10 @@ export const BaseIndentPlugin =
         ) {
           return undefined;
         }
+        const activeSchema = editor?.kit?.schema ?? schema;
+        const hasBlockChild = element.children.some(
+          (child) => isElementNode(child) && !activeSchema?.isInline(child.type)
+        );
         const startPx =
           indentStart !== undefined
             ? `${indentStart}${unit}`
@@ -128,7 +137,8 @@ export const BaseIndentPlugin =
               ? { marginInlineEnd: `${indentEnd}${unit}` }
               : {}),
             ...(firstLineIndent !== undefined &&
-            !element.children.some(isElementNode)
+            !activeSchema?.isInline(element.type) &&
+            !hasBlockChild
               ? { textIndent: `${firstLineIndent}${unit}` }
               : {}),
           },
