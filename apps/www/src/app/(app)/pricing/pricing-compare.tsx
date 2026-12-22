@@ -1,0 +1,221 @@
+'use client';
+
+import { ArrowRightIcon, CheckIcon, MinusIcon } from 'lucide-react';
+import Link from 'next/link';
+
+import {
+  PRICING_MATRIX_GROUPS,
+  PRICING_TIERS,
+  type PricingAttributionSource,
+  type PricingMatrixCell,
+  type PricingTierId,
+} from '@/lib/pricing';
+import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
+
+import { formatPrice, TierSwitcher } from './pricing-controls';
+import { COPY } from './pricing-copy';
+import { type PricingLocale, TierCta } from './pricing-cta';
+
+function MatrixCell({
+  cell,
+  locale,
+}: {
+  cell: PricingMatrixCell;
+  locale: PricingLocale;
+}) {
+  const t = COPY[locale];
+
+  if (cell.tone === 'no') {
+    return (
+      <span
+        className="inline-flex align-middle text-muted-foreground/45"
+        title={t.legend.no}
+      >
+        <MinusIcon aria-hidden className="size-3.5" />
+        <span className="sr-only">{t.legend.no}</span>
+      </span>
+    );
+  }
+
+  const label = cell.label?.[locale];
+
+  if (cell.tone === 'yes' && (!label || label === t.legend.yes)) {
+    return (
+      <span className="inline-flex align-middle" title={t.legend.yes}>
+        <CheckIcon aria-hidden className="size-4" strokeWidth={2.25} />
+        <span className="sr-only">{t.legend.yes}</span>
+      </span>
+    );
+  }
+
+  return (
+    <span className="text-xs whitespace-nowrap tabular-nums">{label}</span>
+  );
+}
+
+export function ComparePlans({
+  from,
+  locale,
+  onTierChange,
+  tierId,
+}: {
+  locale: PricingLocale;
+  tierId: PricingTierId;
+  onTierChange: (value: PricingTierId) => void;
+  from?: PricingAttributionSource;
+}) {
+  const t = COPY[locale];
+  const cellClass = (id: PricingTierId) =>
+    cn(
+      'px-2 text-center md:table-cell',
+      id === tierId ? 'table-cell' : 'hidden',
+      id === 'pro' && 'bg-muted/50 dark:bg-muted/35'
+    );
+
+  return (
+    <section aria-labelledby="compare-heading" className="mt-16 md:mt-20">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
+        <div>
+          <h2
+            className="scroll-mt-20 text-2xl font-semibold tracking-tight"
+            id="compare-heading"
+          >
+            {t.compare.heading}
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t.compare.subtitle}
+          </p>
+        </div>
+        <Link
+          className="inline-flex items-center gap-1 self-start rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:self-auto"
+          data-slot="compare-editors-link"
+          href={hrefWithLocale('/docs/comparison', locale)}
+        >
+          {t.compare.link}
+          <ArrowRightIcon aria-hidden className="size-3.5" />
+        </Link>
+      </div>
+      <TierSwitcher
+        className="mt-4"
+        label={t.switcher}
+        value={tierId}
+        onChange={onTierChange}
+      />
+      <div className="mt-5 overflow-hidden rounded-xl border bg-card">
+        <table className="w-full border-collapse text-left text-sm md:table-fixed">
+          <thead>
+            <tr className="border-b">
+              <th
+                className="px-4 py-4 align-bottom text-xs font-medium text-muted-foreground md:w-[28%] md:px-5"
+                scope="col"
+              >
+                {t.capability}
+              </th>
+              {PRICING_TIERS.map((tier) => {
+                const price = formatPrice(tier, t);
+
+                return (
+                  <th
+                    key={tier.id}
+                    className={cn(
+                      cellClass(tier.id),
+                      'py-4',
+                      tier.id === 'pro' &&
+                        'md:shadow-[inset_0_2px_0_var(--foreground)]'
+                    )}
+                    scope="col"
+                  >
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span className="text-sm font-semibold">{tier.name}</span>
+                      <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                        {price.primary}
+                        {price.unit}
+                      </span>
+                    </div>
+                    <TierCta
+                      className="mt-3 hidden h-7 px-2.5 text-xs md:inline-flex"
+                      from={from}
+                      locale={locale}
+                      size="sm"
+                      tierId={tier.id}
+                      variant={tier.id === 'pro' ? 'default' : 'outline'}
+                    />
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          {PRICING_MATRIX_GROUPS.map((group) => (
+            <tbody key={group.id}>
+              <tr className="border-b">
+                <th
+                  className="px-4 pt-6 pb-2.5 text-xs font-semibold md:px-5"
+                  scope="rowgroup"
+                >
+                  {group.label[locale]}
+                </th>
+                {PRICING_TIERS.map((tier) => (
+                  <td
+                    key={tier.id}
+                    aria-hidden
+                    className={cellClass(tier.id)}
+                  />
+                ))}
+              </tr>
+              {group.rows.map((row) => (
+                <tr
+                  key={row.id}
+                  className="border-b border-border/60 last:border-border"
+                >
+                  <th
+                    className="px-4 py-3 text-[13px] leading-snug font-normal md:px-5"
+                    scope="row"
+                  >
+                    {row.label[locale]}
+                  </th>
+                  {PRICING_TIERS.map((tier) => (
+                    <td
+                      key={tier.id}
+                      className={cn(
+                        cellClass(tier.id),
+                        'py-3',
+                        tier.id === 'pro'
+                          ? 'font-medium'
+                          : 'md:text-muted-foreground'
+                      )}
+                    >
+                      <MatrixCell cell={row.cells[tier.id]} locale={locale} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          ))}
+          <tfoot>
+            <tr>
+              <th
+                className="px-4 py-4 text-xs font-medium text-muted-foreground md:px-5"
+                scope="row"
+              >
+                {t.choosePlan}
+              </th>
+              {PRICING_TIERS.map((tier) => (
+                <td key={tier.id} className={cn(cellClass(tier.id), 'py-4')}>
+                  <TierCta
+                    className="h-7 px-2.5 text-xs"
+                    from={from}
+                    locale={locale}
+                    size="sm"
+                    tierId={tier.id}
+                    variant={tier.id === 'pro' ? 'default' : 'outline'}
+                  />
+                </td>
+              ))}
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,140 @@
+'use client';
+
+import { ArrowRightIcon } from 'lucide-react';
+import Link from 'next/link';
+
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion';
+import {
+  PLATE_SALES_EMAIL,
+  type PricingAttributionSource,
+} from '@/lib/pricing';
+import { hrefWithLocale } from '@/lib/withLocale';
+
+import { COPY } from './pricing-copy';
+import { formatAnnualPrice, type PricingLocale, TierCta } from './pricing-cta';
+
+const FOUNDING_FAQ_INDEX = 4;
+
+export function PricingFaqSection({ locale }: { locale: PricingLocale }) {
+  const t = COPY[locale];
+
+  return (
+    <section
+      aria-labelledby="faq-heading"
+      className="mt-16 grid gap-8 md:mt-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,2.15fr)] lg:gap-12"
+    >
+      <div>
+        <h2 className="text-2xl font-semibold tracking-tight" id="faq-heading">
+          {t.faqHeading}
+        </h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          {t.faqPrompt}{' '}
+          <a
+            className="font-medium text-foreground underline underline-offset-4"
+            href={`mailto:${PLATE_SALES_EMAIL}`}
+          >
+            {PLATE_SALES_EMAIL}
+          </a>
+        </p>
+        <nav
+          aria-label="Trust and legal documentation"
+          className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-xs sm:gap-y-2"
+        >
+          {t.trustLinks.map((link) => (
+            <Link
+              key={link.href}
+              className="inline-flex min-h-8 items-center gap-1 font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline sm:min-h-0"
+              href={link.href}
+            >
+              {link.label}
+              <ArrowRightIcon aria-hidden className="size-3" />
+            </Link>
+          ))}
+        </nav>
+      </div>
+      <Accordion
+        className="rounded-xl border bg-card px-5"
+        collapsible
+        type="single"
+      >
+        {t.faq.map((item, index) => (
+          <AccordionItem key={item.question} value={item.question}>
+            <AccordionTrigger className="text-[15px] hover:no-underline">
+              {item.question}
+            </AccordionTrigger>
+            <AccordionContent className="leading-relaxed text-muted-foreground">
+              {item.answer}
+              {index === FOUNDING_FAQ_INDEX && (
+                <Link
+                  className="mt-2 flex w-fit items-center gap-1 font-medium text-foreground underline underline-offset-4"
+                  href={hrefWithLocale('/account', locale)}
+                >
+                  {t.foundingAction}
+                  <ArrowRightIcon aria-hidden className="size-3.5" />
+                </Link>
+              )}
+            </AccordionContent>
+          </AccordionItem>
+        ))}
+      </Accordion>
+    </section>
+  );
+}
+
+export function PricingClosingCta({
+  from,
+  locale,
+}: {
+  locale: PricingLocale;
+  from?: PricingAttributionSource;
+}) {
+  const t = COPY[locale].closing;
+
+  // The nested `dark` scope keeps this slab dark in both themes, so every
+  // button variant resolves its own on-dark tokens.
+  return (
+    <section
+      aria-labelledby="closing-heading"
+      className="dark mt-16 flex flex-col gap-6 rounded-xl border bg-card px-6 py-10 text-card-foreground md:mt-20 md:flex-row md:items-center md:justify-between md:px-10"
+    >
+      <div className="max-w-md">
+        <h2
+          className="text-2xl font-semibold tracking-tight text-balance"
+          id="closing-heading"
+        >
+          {t.title}
+        </h2>
+        <p className="mt-2 text-sm text-pretty text-muted-foreground">
+          {t.subtitle}
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap lg:flex-nowrap">
+        <TierCta
+          from={from}
+          locale={locale}
+          suffix={` ${formatAnnualPrice('pro', locale)}`}
+          tierId="pro"
+          variant="default"
+        />
+        <TierCta
+          from={from}
+          locale={locale}
+          suffix={` ${formatAnnualPrice('business', locale)}`}
+          tierId="business"
+        />
+        <TierCta
+          className="text-muted-foreground"
+          from={from}
+          locale={locale}
+          tierId="enterprise"
+          variant="ghost"
+        />
+      </div>
+    </section>
+  );
+}

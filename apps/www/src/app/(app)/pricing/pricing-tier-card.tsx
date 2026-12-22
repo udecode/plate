@@ -1,0 +1,177 @@
+'use client';
+
+import {
+  ArrowDownIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  CopyIcon,
+} from 'lucide-react';
+import Link from 'next/link';
+
+import { LabelPill } from '@/components/label-pill';
+import { Badge } from '@/components/ui/badge';
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import {
+  ENTERPRISE_AGENT_INTAKE_PROMPT,
+  type PricingAttributionSource,
+  type PricingTier,
+} from '@/lib/pricing';
+import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
+
+import { formatPrice } from './pricing-controls';
+import { CN_TIERS, COPY, type TierCopy } from './pricing-copy';
+import { type PricingLocale, TierCta } from './pricing-cta';
+
+const FOOTER_LINK =
+  'inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground underline-offset-4 transition-colors outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
+
+function TierCardFooter({
+  locale,
+  tier,
+}: {
+  locale: PricingLocale;
+  tier: PricingTier;
+}) {
+  const t = COPY[locale];
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+
+  if (tier.id === 'pro' || tier.id === 'business') {
+    return (
+      <>
+        <Link
+          className={FOOTER_LINK}
+          data-tier-docs-link={tier.id}
+          href={hrefWithLocale(`/docs/${tier.id}`, locale)}
+        >
+          {t.docs[tier.id]}
+          <ArrowRightIcon aria-hidden className="size-3" />
+        </Link>
+        <a
+          className={FOOTER_LINK}
+          data-deliverables-link={tier.id}
+          href={`#${tier.id}-deliverables`}
+        >
+          {t.deliverables[tier.id]}
+          <ArrowDownIcon aria-hidden className="size-3" />
+        </a>
+      </>
+    );
+  }
+
+  if (tier.id === 'enterprise') {
+    return (
+      <button
+        className={FOOTER_LINK}
+        type="button"
+        onClick={() => copyToClipboard(ENTERPRISE_AGENT_INTAKE_PROMPT)}
+      >
+        {isCopied ? (
+          <CheckIcon aria-hidden className="size-3" />
+        ) : (
+          <CopyIcon aria-hidden className="size-3" />
+        )}
+        {isCopied ? t.copyIntakeCopied : t.copyIntake}
+      </button>
+    );
+  }
+
+  return (
+    <Link className={FOOTER_LINK} href="/create">
+      {t.openBuilder}
+      <ArrowRightIcon aria-hidden className="size-3" />
+    </Link>
+  );
+}
+
+export function TierCard({
+  from,
+  locale,
+  selected,
+  tier,
+}: {
+  locale: PricingLocale;
+  selected: boolean;
+  tier: PricingTier;
+  from?: PricingAttributionSource;
+}) {
+  const t = COPY[locale];
+  const copy: TierCopy = locale === 'cn' ? CN_TIERS[tier.id] : tier;
+  const price = formatPrice(tier, t);
+  const isPro = tier.id === 'pro';
+  const highlights = copy.cardPreviewHighlight
+    ? [...copy.cardHighlights, copy.cardPreviewHighlight]
+    : copy.cardHighlights;
+
+  return (
+    <div
+      className={cn(
+        'relative row-span-6 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-0 bg-card p-5 md:grid',
+        selected ? 'grid' : 'hidden',
+        isPro &&
+          'bg-linear-to-b from-muted/50 to-muted/50 before:absolute before:inset-x-5 before:top-0 before:h-0.5 before:bg-foreground min-[75rem]:before:inset-x-0 dark:from-muted/35 dark:to-muted/35'
+      )}
+      data-pricing-tier={tier.id}
+    >
+      <div className="flex h-6 items-center justify-between gap-2">
+        <h2 className="text-base font-semibold tracking-tight">{tier.name}</h2>
+        {copy.badge && (
+          <Badge
+            className={cn(!isPro && 'text-muted-foreground')}
+            variant={isPro ? 'default' : 'outline'}
+          >
+            {copy.badge}
+          </Badge>
+        )}
+      </div>
+      <p className="mt-2 text-sm leading-5 text-pretty text-muted-foreground">
+        {copy.cardDescription}
+      </p>
+      <div className="mt-5 tabular-nums">
+        <p className="flex items-baseline gap-1">
+          <span className="text-3xl font-semibold tracking-tight">
+            {price.primary}
+          </span>
+          <span className="text-sm text-muted-foreground">{price.unit}</span>
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">{price.note}</p>
+      </div>
+      <div className="mt-5">
+        <TierCta
+          className="w-full"
+          from={from}
+          locale={locale}
+          tierId={tier.id}
+          variant={isPro ? 'default' : 'outline'}
+        />
+      </div>
+      <div className="mt-6 border-t pt-4">
+        <p className="text-xs font-medium text-muted-foreground">
+          {copy.cardHighlightsIntro}
+        </p>
+        <ul className="mt-3 flex flex-col gap-2 text-[13px] tabular-nums">
+          {highlights.map((highlight) => (
+            <li key={highlight} className="flex items-center gap-2 leading-5">
+              <CheckIcon
+                aria-hidden
+                className={cn(
+                  'size-3.5 shrink-0',
+                  isPro ? 'text-foreground' : 'text-muted-foreground'
+                )}
+              />
+              <span className="inline-flex min-w-0 items-center gap-1.5 min-[75rem]:whitespace-nowrap">
+                {highlight}
+                {highlight === copy.cardPreviewHighlight && (
+                  <LabelPill label={t.earlyPreview} />
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="mt-5 flex items-center justify-between gap-3 border-t pt-3.5">
+        <TierCardFooter locale={locale} tier={tier} />
+      </div>
+    </div>
+  );
+}

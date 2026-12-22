@@ -1,0 +1,216 @@
+'use client';
+
+import { CheckIcon, ChevronRightIcon, CopyIcon, LockIcon } from 'lucide-react';
+import Link from 'next/link';
+
+import { Button } from '@/components/ui/button';
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
+
+import type { AccountLocale } from './account-catalog';
+import { type CatalogItem, COPY } from './unlocked-catalog-copy';
+
+export function CopyButton({
+  className,
+  collapseLabel = false,
+  copiedLabel,
+  label,
+  onCopied,
+  size = 'sm',
+  text,
+  variant = 'outline',
+}: {
+  copiedLabel: string;
+  label: string;
+  text: string;
+  className?: string;
+  /** Shows only the icon below `sm`; the label stays readable to assistive tech. */
+  collapseLabel?: boolean;
+  onCopied?: () => void;
+  size?: 'sm' | 'xs';
+  variant?: 'default' | 'ghost' | 'outline';
+}) {
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+
+  return (
+    <Button
+      className={cn('shrink-0', className)}
+      onClick={(event) => {
+        event.stopPropagation();
+        copyToClipboard(text);
+        onCopied?.();
+      }}
+      size={size}
+      type="button"
+      variant={variant}
+    >
+      {isCopied ? (
+        <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
+      ) : (
+        <CopyIcon />
+      )}
+      <span className={cn(collapseLabel && 'max-sm:sr-only')}>
+        {isCopied ? copiedLabel : label}
+      </span>
+    </Button>
+  );
+}
+
+export function CommandBar({
+  className,
+  command,
+  copiedLabel,
+  copyLabel,
+  onCopied,
+}: {
+  command: string;
+  copiedLabel: string;
+  copyLabel: string;
+  className?: string;
+  onCopied?: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        'flex min-w-0 items-center rounded-md border bg-muted/40',
+        className
+      )}
+    >
+      <code
+        className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto px-3 py-1.5 font-mono text-xs break-all whitespace-normal sm:break-normal sm:whitespace-pre"
+        title={command}
+      >
+        {command}
+      </code>
+      <div className="flex shrink-0 items-center self-stretch border-l px-1">
+        <CopyButton
+          className="text-muted-foreground"
+          copiedLabel={copiedLabel}
+          label={copyLabel}
+          onCopied={onCopied}
+          size="xs"
+          text={command}
+          variant="ghost"
+        />
+      </div>
+    </div>
+  );
+}
+
+export function CatalogRow({
+  expanded,
+  item,
+  locale,
+  locked,
+  onCopied,
+  onToggle,
+  slot,
+}: {
+  expanded: boolean;
+  item: CatalogItem;
+  locale: AccountLocale;
+  locked: boolean;
+  onToggle: () => void;
+  onCopied?: () => void;
+  slot?: string;
+}) {
+  const t = COPY[locale];
+  const LeadingIcon = locked ? LockIcon : ChevronRightIcon;
+
+  return (
+    <div
+      className="border-t first:border-t-0"
+      data-slot={slot}
+      data-state={expanded ? 'open' : 'closed'}
+    >
+      <div className="flex items-center gap-2 py-1.5 pr-2 pl-3">
+        <button
+          aria-expanded={expanded}
+          className="group/row flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded py-1 text-left sm:items-center"
+          onClick={onToggle}
+          type="button"
+        >
+          <LeadingIcon
+            className={cn(
+              'mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform group-hover/row:text-foreground sm:mt-0',
+              expanded && !locked && 'rotate-90'
+            )}
+          />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-4">
+            <code className="font-mono text-[13px] leading-snug wrap-anywhere sm:w-68 sm:shrink-0 sm:truncate">
+              {item.label}
+            </code>
+            <span className="min-w-0 truncate text-xs text-muted-foreground sm:flex-1 sm:text-sm">
+              {item.summary}
+            </span>
+          </span>
+        </button>
+        {!locked && (
+          <CopyButton
+            className="text-muted-foreground"
+            collapseLabel
+            copiedLabel={t.copied}
+            label={t.copy}
+            onCopied={onCopied}
+            size="xs"
+            text={item.command}
+            variant="ghost"
+          />
+        )}
+      </div>
+      {expanded && (
+        <div className="space-y-2 pr-3 pb-3 pl-8.5 text-xs">
+          <p className="max-w-3xl leading-relaxed text-muted-foreground">
+            {item.description}
+          </p>
+          {!locked && (
+            <>
+              <CommandBar
+                command={item.command}
+                copiedLabel={t.copied}
+                copyLabel={t.copy}
+                onCopied={onCopied}
+              />
+              {item.syncCommand && (
+                <CommandBar
+                  command={item.syncCommand}
+                  copiedLabel={t.copied}
+                  copyLabel={t.sync}
+                  onCopied={onCopied}
+                />
+              )}
+            </>
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+            {item.deps && item.deps.length > 0 && (
+              <span>
+                {t.requires}{' '}
+                {item.deps.map((dep) => (
+                  <code key={dep} className="mr-1 font-mono text-foreground">
+                    {dep}
+                  </code>
+                ))}
+              </span>
+            )}
+            {item.docHref && (
+              <Link
+                className="font-medium text-foreground hover:underline"
+                href={hrefWithLocale(item.docHref, locale)}
+              >
+                {t.docs} →
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function matches(item: CatalogItem, query: string) {
+  if (!query) return true;
+  return [item.label, item.summary, item.description].some((value) =>
+    value.toLowerCase().includes(query)
+  );
+}

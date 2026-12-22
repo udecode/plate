@@ -17,17 +17,14 @@ import {
 } from '@/lib/account-session';
 import { hrefWithLocale } from '@/lib/withLocale';
 
+import { AccountApiKeysSection } from './account-api-keys-section';
 import {
   AccountErrorCard,
   AccountSignedOutCard,
   CheckoutBanner,
 } from './account-auth-views';
 import type { AccountLocale } from './account-catalog';
-import {
-  AccountApiKeysSection,
-  AccountOrgSeatsSection,
-  AccountProfileSection,
-} from './account-management-sections';
+import { AccountOrgSeatsSection } from './account-org-seats-section';
 import {
   type AccountState,
   type ApiKey,
@@ -37,7 +34,9 @@ import {
   type SetupProgress,
   type SetupStep,
 } from './account-page-copy';
-import { UnlockedCatalog, UpgradeCard } from './unlocked-catalog';
+import { AccountProfileSection } from './account-profile-section';
+import { UnlockedCatalog } from './unlocked-catalog';
+import { UpgradeCard } from './upgrade-card';
 
 export function AccountPageClient({
   locale = 'en',

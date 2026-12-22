@@ -271,7 +271,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 1490,
     badge: 'Popular',
-    cardDescription: `Three web app templates, ${PRO_SLICE_COUNT} source packs, and deploy & upgrade skills.`,
+    cardDescription: `Three web app templates, ${PRO_SLICE_COUNT} source packs, and deploy skills.`,
     cardHighlights: [
       'Space, Paper & Agent (web)',
       `${PRO_SLICE_COUNT} @plate-pro/* domain packs`,
@@ -332,10 +332,10 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     annualPriceUsd: 4990,
     badge: 'Zero PII',
     cardDescription:
-      'Standalone security packs, Compliance PDF, and breach-probe CI on your infra.',
+      'Security packs, Compliance PDF, and breach-probe CI on your infra.',
     cardHighlights: [
-      `${BUSINESS_MODULE_COUNT} standalone @plate-business/* packs`,
-      'Continuous plate verify CI & SARIF',
+      `${BUSINESS_MODULE_COUNT} @plate-business/* packs`,
+      'plate verify CI & SARIF alerts',
       'Zero-network Compliance PDF',
       'Prepaid annual invoice & PO',
       'Hardening skill & security updates',
@@ -401,7 +401,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardHighlights: [
       'OEM & client redistribution',
       'Multi-entity org scope',
-      'Custom MSA, DPA & questionnaires',
+      'MSA, DPA & questionnaires',
       'Net-30 / wire, LTS & SLA',
       'Optional air-gapped CI',
     ],

@@ -1,0 +1,73 @@
+export const COPY = {
+  cn: {
+    acceptTerms:
+      '我同意标准 Plate Business 年度商业许可条款（$4,990/年预付，无销售电话；款项到账清算后立即开通 plate-plus 与 pk_plate_* 权限）。',
+    billingEmail: '账单接收邮箱',
+    billingEmailPlaceholder: 'ap@company.com',
+    companyLegalName: '公司法定全称',
+    companyLegalNamePlaceholder: 'Acme Inc.',
+    copied: '已复制 PO 申请单',
+    copyButton: '复制申请内容',
+    description: '填写采购单号（PO）与税号，即可申请发票，无需销售电话。',
+    emailSubmit: '生成邮件发送发票 / PO 申请',
+    facts: [
+      { label: '计费', value: '预付年付，不含税' },
+      { label: '条款', value: '标准点击条款' },
+      { label: '开通', value: '款项清算到账后' },
+      { label: 'Net-30、MSA/DPA、OEM', value: 'Enterprise' },
+    ],
+    heading: 'Business 预付年度发票与采购单（PO）',
+    mailtoOpened: (po: string, email: string) =>
+      `已尝试打开邮件草稿（PO ${po} → ${email}）。如果浏览器未自动唤起邮件客户端，请点击下方「复制申请内容」并发送至 ${email}。`,
+    peppolNote:
+      '检测到比利时企业 VAT 税号：UDECODE SRL 支持比利时 B2B 结构化电子发票（Peppol）。',
+    poNumber: '采购单号（PO）',
+    poNumberPlaceholder: 'PO-2026-04990',
+    submitApi: '提交预付发票与 PO 申请',
+    submitting: '正在提交…',
+    successPrefix: '已登记预付发票申请（参考编号：',
+    successSuffix:
+      '）。权限将在发票款项清算（invoice.paid）后开通，未付款发票不会提前授予访问权限。',
+    termsLink: '查看标准条款与许可',
+    validationError:
+      '请完整填写公司法定全称、有效账单邮箱、PO 单号并勾选同意标准条款。',
+    vatId: 'VAT / 税号（可选）',
+    vatIdPlaceholder: '例如 BE0123.456.789 或 DE123456789',
+  },
+  en: {
+    acceptTerms:
+      'I accept the standard Plate Business Annual Terms ($4,990/yr prepaid, zero sales calls; plate-plus and pk_plate_* access provisions only after payment clears).',
+    billingEmail: 'Billing / AP email',
+    billingEmailPlaceholder: 'ap@company.com',
+    companyLegalName: 'Company legal name',
+    companyLegalNamePlaceholder: 'Acme Corp',
+    copied: 'Copied PO request',
+    copyButton: 'Copy request',
+    description:
+      'Send your PO number and VAT ID to get an invoice. No sales calls or redlines.',
+    emailSubmit: 'Open pre-filled Invoice & PO email',
+    facts: [
+      { label: 'Billing', value: 'Prepaid annually, excl. VAT' },
+      { label: 'Terms', value: 'Standard click-through' },
+      { label: 'Access', value: 'Once payment clears' },
+      { label: 'Net-30, MSA/DPA, OEM', value: 'Enterprise' },
+    ],
+    heading: 'Prepaid annual invoice & Purchase Order (PO)',
+    mailtoOpened: (po: string, email: string) =>
+      `Opened email draft for PO ${po} to ${email}. Using webmail with no local mail app? Click "Copy request" below and send it to ${email}.`,
+    peppolNote:
+      'Belgian VAT detected: UDECODE SRL issues domestic Belgian B2B invoices in Peppol structured e-invoicing format.',
+    poNumber: 'Purchase Order (PO) number',
+    poNumberPlaceholder: 'PO-2026-04990',
+    submitApi: 'Request prepaid invoice ($4,990/yr)',
+    submitting: 'Submitting…',
+    successPrefix: 'Prepaid invoice request recorded (ref ',
+    successSuffix:
+      '). Access activates only once invoice payment clears (invoice.paid); unpaid invoices never provision access early.',
+    termsLink: 'Standard Terms & License',
+    validationError:
+      'Enter company legal name, a valid billing email, PO number, and accept the standard Terms.',
+    vatId: 'VAT / Tax ID (optional)',
+    vatIdPlaceholder: 'e.g. BE0123.456.789 or DE123456789',
+  },
+} as const;

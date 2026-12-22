@@ -4,7 +4,12 @@ import type {
   PlanTier,
 } from '@/lib/account-session';
 
-import type { AccountLocale } from './account-catalog';
+import {
+  type AccountLocale,
+  BUSINESS_MODULES,
+  PRO_SLICES,
+  PRO_TEMPLATES,
+} from './account-catalog';
 
 export type ApiKey = AccountResponse['apiKeys'][number];
 
@@ -107,13 +112,21 @@ export const COPY = {
     seatsHeading: '组织 GitHub 席位 (plate-plus)',
     seatsLead: ['邀请开发者加入私有', 'GitHub 组织。'],
     seatsTile: '组织 GitHub 席位',
+    signInCues: {
+      keys: ['API 密钥', '全组织可用'],
+      packs: [
+        `${PRO_TEMPLATES.length} 个模板`,
+        `${PRO_SLICES.length + BUSINESS_MODULES.length} 个模块`,
+      ],
+      seats: ['GitHub 席位', '面向整个团队'],
+    },
     signInFounding: 'Founding Plus：请使用购买时的 GitHub 账号。',
     signInHeading: '登录 Plate',
     signInLead: '管理方案、API 密钥与组织 GitHub 席位。',
     signInManagers: '管理者：使用 Google 即可付款、签发密钥并邀请开发者。',
     signOut: '退出登录',
     signingOut: '正在退出...',
-    soloDev: '1 个开发者席位',
+    soloDev: '1 位开发者',
     soloNote:
       'Founding Plus Personal 包含 1 个开发者席位（你关联的 GitHub 账号）。升级至 Pro 即可不限组织开发者。',
     steps: { install: '安装', key: '创建密钥', setup: '复制配置' },
@@ -195,6 +208,14 @@ export const COPY = {
     seatsHeading: 'Org GitHub seats (plate-plus)',
     seatsLead: ['Invite developers to the private', 'GitHub org.'],
     seatsTile: 'Org GitHub seats',
+    signInCues: {
+      keys: ['API keys', 'Org-wide'],
+      packs: [
+        `${PRO_TEMPLATES.length} templates`,
+        `${PRO_SLICES.length + BUSINESS_MODULES.length} source packs`,
+      ],
+      seats: ['GitHub seats', 'For your team'],
+    },
     signInFounding:
       'Founding Plus buyers should sign in with the GitHub account they paid with.',
     signInHeading: 'Sign in to Plate',
@@ -203,7 +224,7 @@ export const COPY = {
       'Managers can use Google alone to pay, mint keys, and invite developers.',
     signOut: 'Sign out',
     signingOut: 'Signing out...',
-    soloDev: '1 developer seat',
+    soloDev: '1 developer',
     soloNote:
       'Founding Plus Personal covers 1 developer seat using your linked GitHub account. Upgrade to Pro for unlimited org developers.',
     steps: { install: 'Install', key: 'Create key', setup: 'Copy setup' },
