@@ -103,15 +103,9 @@ function getHandlers(
   return byEvent;
 }
 
-export type DragBridge = (
-  kind: 0 | 1 | 2,
-  event: React.DragEvent<HTMLDivElement>
-) => void;
-
 export type ContentBindings = {
   controller: EditorControllerStore | null;
   controllerEntry: EditorControllerEntry | null;
-  dragBridgeRef: RefObject<DragBridge | null>;
   editor: Editor | null;
   el: HTMLDivElement;
   getWidgetOwner?: (target?: EventTarget | null) => Editor | undefined;
@@ -151,7 +145,6 @@ export function bindContentEvents(
   const {
     controller,
     controllerEntry,
-    dragBridgeRef,
     editor,
     el,
     getWidgetOwner,
@@ -169,7 +162,6 @@ export function bindContentEvents(
   };
   const deferredStop = new WeakSet<Event>();
   const prevBeforeEd = new WeakSet<Event>();
-  const prevByEd = new WeakSet<Event>();
   const toSynth = <T extends Event>(ev: T, flags = 0) => {
     let stopped = false;
     let prevented = false;
@@ -277,28 +269,31 @@ export function bindContentEvents(
       if (isOwned(ev.target)) dispatchOn(name, ev);
     };
 
-  dragBridgeRef.current = (kind, event) => {
-    if (kind > 0 && !isOwned(event.target)) return;
-    const ev = event.nativeEvent;
-    let propPrev = false;
-    const arg =
-      kind === 1
-        ? proxyEvent(event, {
-            preventDefault() {
-              propPrev = true;
-              // native-override: forward synthetic preventDefault call from EditorContent onDragOver prop to underlying drag event
-              event.preventDefault();
-            },
-          })
-        : event;
-    h()[DRAG_PROPS[kind]]?.(arg, { editor });
-    if (propPrev) return;
-    if (kind === 1 && prevByEd.has(ev)) {
-      dispatchOn('dragOver', ev, toSynth(ev, 2));
-    } else if (!event.isDefaultPrevented() && !isDefPrev(ev)) {
-      dispatchOn(DRAG_EVENTS[kind], ev, event as unknown as Event);
-    }
-  };
+  const onDrag =
+    (kind: 0 | 1 | 2): EventListener =>
+    (ev) => {
+      if (kind > 0 && !isOwned(ev.target)) return;
+      const byEd = kind === 1 && !prevBeforeEd.has(ev) && isDefPrev(ev);
+      const synth = toSynth(ev, byEd ? 2 : 0);
+      let propPrev = false;
+      const arg =
+        kind === 1
+          ? proxyEvent(synth, {
+              preventDefault() {
+                propPrev = true;
+                // native-override: forward synthetic preventDefault call from EditorContent onDragOver prop to underlying drag event
+                synth.preventDefault();
+              },
+            })
+          : synth;
+      h()[DRAG_PROPS[kind]]?.(arg as any, { editor });
+      if (propPrev) return;
+      if (byEd) {
+        dispatchOn('dragOver', ev, toSynth(ev, 2));
+      } else if (!synth.isDefaultPrevented() && !isDefPrev(ev)) {
+        dispatchOn(DRAG_EVENTS[kind], ev, synth);
+      }
+    };
 
   const unregKd = registerEditableKeyDownHandler(el, (ev, composing) => {
     if (!isOwned(ev.target)) return;
@@ -454,10 +449,9 @@ export function bindContentEvents(
       stop();
     }
   });
-  on(
-    'dragover',
-    (ev) => !prevBeforeEd.has(ev) && isDefPrev(ev) && prevByEd.add(ev)
-  );
+  on('dragleave', onDrag(0));
+  on('dragover', onDrag(1));
+  on('drop', onDrag(2));
   on('click', (ev) => {
     if (isOwned(ev.target) && !dispatchOn('click', ev)) pointer?.onClick(ev);
   });
@@ -497,7 +491,6 @@ export function bindContentEvents(
   return () => {
     pointer?.destroy();
     unbindCtrl?.();
-    dragBridgeRef.current = null;
     unregKd();
     unsubMove?.();
     if (moveOn) el.removeEventListener('mousemove', onMove);

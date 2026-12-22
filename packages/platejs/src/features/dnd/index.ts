@@ -904,7 +904,7 @@ export const DndPlugin = definePlugin({
         if (keys.length === 0) return [];
         const selectedEntries = ed.read.selection.nodes();
         const sameBlockSelection =
-          Boolean(ed.read.selection.nodeMode()) &&
+          ed.read.selection.nodeMode() === 'block' &&
           selectedEntries.length === keys.length &&
           keys.every((key) =>
             selectedEntries.some(([node]) => ed.key(node) === key)

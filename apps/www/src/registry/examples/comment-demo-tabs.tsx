@@ -13,6 +13,7 @@ import type {
   SavedComments,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { PointerPlugin } from 'platejs/dnd';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -57,6 +58,7 @@ const DIVIDER = (
 );
 
 export const commentDocumentKits = [
+  PointerPlugin,
   ...BasicBlocksKit,
   ...BasicMarksKit,
   ...ListKit,

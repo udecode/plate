@@ -31,7 +31,7 @@ import {
 import { FollowCaretContext, useEditorKit } from '../../react/context';
 import { contentChromeAdapter } from '../../react/editable-chrome';
 import type { EditableHistoryReplayEvent } from '../history/react/hooks';
-import { bindContentEvents, type DragBridge } from './content-events';
+import { bindContentEvents } from './content-events';
 import {
   EditorControllerContext,
   EditorControllerRootContext,
@@ -187,7 +187,6 @@ function EditorContentSurface({
   const ctxRo = useContext(EditorReadOnlyContext);
   const localElRef = useRef<HTMLDivElement | null>(null);
   const elRef = area?.mountedElRef ?? localElRef;
-  const dragRef = useRef<DragBridge | null>(null);
   const [mountSeq, setMountSeq] = useState(0);
   const ro = Boolean(disabled || (readOnly ?? meta?.readOnly ?? ctxRo));
   const isPrimary = meta?.isPrimary ?? rootCtx?.primary ?? true;
@@ -279,7 +278,6 @@ function EditorContentSurface({
       bindContentEvents({
         controller: ctrl,
         controllerEntry: ctrlEntry,
-        dragBridgeRef: dragRef,
         editor,
         el,
         getWidgetOwner,
@@ -456,16 +454,6 @@ function EditorContentSurface({
         readonly threshold?: number;
       })
     : undefined;
-  const dragHandlers = useMemo(
-    () => ({
-      onDragLeave: (ev: React.DragEvent<HTMLDivElement>) =>
-        dragRef.current?.(0, ev),
-      onDragOver: (ev: React.DragEvent<HTMLDivElement>) =>
-        dragRef.current?.(1, ev),
-      onDrop: (ev: React.DragEvent<HTMLDivElement>) => dragRef.current?.(2, ev),
-    }),
-    []
-  );
   const registry = runtime?.registry;
   const contentStages = useMemo(
     () => (registry ? [registry, ...(stages ?? [])] : stages),
@@ -477,7 +465,6 @@ function EditorContentSurface({
     { value: ro },
     createElement(PlateView, {
       ...viewProps,
-      ...dragHandlers,
       attributes: mergedAttrs,
       decorations: decorations ?? rootCtx?.decorations,
       disableDefaultStyles,
