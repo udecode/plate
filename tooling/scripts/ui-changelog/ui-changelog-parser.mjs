@@ -1,9 +1,17 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 
-import { parseExpression } from '@babel/parser';
+const require = createRequire(import.meta.url);
+let parseExpressionFn;
+const getParseExpression = () => {
+  if (!parseExpressionFn) {
+    ({ parseExpression: parseExpressionFn } = require('@babel/parser'));
+  }
+  return parseExpressionFn;
+};
 
 export const DEFAULT_SOURCE = 'apps/www/src/registry/changelog/entries';
 export const DEFAULT_OUT_DIR = 'apps/www/src/registry/changelog';
@@ -314,7 +322,7 @@ const parseFrontmatterValue = (value, filePath, key) => {
       return JSON.parse(trimmed);
     } catch {
       try {
-        return frontmatterExpressionToValue(parseExpression(trimmed));
+        return frontmatterExpressionToValue(getParseExpression()(trimmed));
       } catch (error) {
         throw new Error(
           `Invalid frontmatter value for ${key} in ${filePath}: ${error.message}`,

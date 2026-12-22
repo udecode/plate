@@ -4,8 +4,8 @@
   "private": true,
   "description": "Plate documentation website",
   "scripts": {
-    "api-reference": "node --experimental-strip-types scripts/build-api-reference.mts",
-    "api-reference:check": "pnpm api-reference --check",
+    "api-reference": "../../node_modules/.bin/bun scripts/build-api-reference.mts",
+    "api-reference:check": "../../node_modules/.bin/bun scripts/build-api-reference.mts --check",
     "component-props": "node --experimental-strip-types scripts/build-component-props.mts",
     "component-props:check": "pnpm component-props --check",
     "spec-evidence": "node --experimental-strip-types scripts/build-spec-evidence.mts",
@@ -45,7 +45,7 @@
     "test:create-install": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/registry-create-install-e2e.mts",
     "check:registry-source": "../../node_modules/.bin/bun scripts/check-registry-source.mts --skip-docs",
     "typecheck": "pnpm editor:check && pnpm typecheck:registry && pnpm typecheck:docs && pnpm typecheck:tsc",
-    "typecheck:docs": "pnpm build:source && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-source-parity.mts && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-color-reads.mts",
+    "typecheck:docs": "../../node_modules/.bin/bun scripts/check-docs-source-parity.mts --ensure-source --with-color-reads",
     "typecheck:registry": "pnpm build:changelog && node scripts/ensure-registry.mjs && pnpm check:registry-source",
     "typecheck:tsc": "node scripts/ensure-typecheck-inputs.mjs && node scripts/sync-next-types.mjs && ../../node_modules/.bin/bun check --no-script -i -p tsconfig.typecheck.json --threads=4 --no-pretty",
     "typecheck:watch": "pnpm build:manifests && pnpm build:source && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json --watch"

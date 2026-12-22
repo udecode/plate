@@ -6,8 +6,8 @@ export const steps = [
     name: 'api-reference',
     cores: 2,
     reads: ['packages/platejs/dist'],
-    run: 'pnpm --filter www api-reference:check',
-    write: 'pnpm --filter www api-reference',
+    run: './node_modules/.bin/bun apps/www/scripts/build-api-reference.mts --check',
+    write: './node_modules/.bin/bun apps/www/scripts/build-api-reference.mts',
     invariant:
       'Every new public platejs export carries JSDoc against api-reference-baseline.json and the API reference manifest builds cleanly.',
     affected: (files) =>
@@ -69,7 +69,9 @@ export const steps = [
     land: true,
     cores: 2,
     holds: ['apps/www/.source'],
-    run: 'pnpm --filter www typecheck:docs',
+    run: './node_modules/.bin/bun --cwd apps/www scripts/check-docs-source-parity.mts --ensure-source --with-color-reads',
+    readsRun:
+      'pnpm --filter www exec tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-source-parity.mts --ensure-source --with-color-reads',
     fix: 'Fix docs parity, broken links, or doc color reads and rerun pnpm --filter www typecheck:docs',
     invariant:
       'www docs source parity, links, package specifiers, and doc color reads match tracked sources.',
@@ -82,6 +84,7 @@ export const steps = [
         'apps/www/scripts/check-docs-color-reads.mts',
         'apps/www/scripts/check-docs-source-parity.mts',
         'apps/www/scripts/css-reads.mts',
+        'apps/www/scripts/prepare-www-build.mjs',
         'apps/www/scripts/registry-cache.mjs',
         'apps/www/scripts/tsconfig.scripts.json',
         'apps/www/source.config.ts',

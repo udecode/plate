@@ -1,10 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import { parse } from '@babel/parser';
 
 import {
   DEFAULT_OUT_DIR,
@@ -18,14 +17,31 @@ import {
   unique,
 } from './ui-changelog-parser.mjs';
 
-const OXFMT_CONFIG_PATH = fileURLToPath(
-  new URL('../../../oxfmt.config.ts', import.meta.url)
-);
+const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+const OXFMT_CONFIG_PATH = path.join(REPO_ROOT, 'oxfmt.config.ts');
 
 const REGISTRY_CHANGELOG_PUBLIC_PATH = '/registry/changelog';
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts']);
 const SPEC_OR_TEST_FILE_PATTERN = /[./](?:spec|test)\.[cm]?[tj]sx?$/;
 const SKIPPED_AST_KEYS = new Set(['end', 'extra', 'loc', 'start']);
+const DEFINITION_NAME_PATTERN = /\bname:\s*['"]([^'"]+)['"]/gu;
+const VARIANT_PATH_PATTERN = /(?:^|\/)bases\/[^/]+\/(.+)$/u;
+
+const require = createRequire(import.meta.url);
+let babelParse;
+const getBabelParse = () => {
+  if (!babelParse) {
+    ({ parse: babelParse } = require('@babel/parser'));
+  }
+  return babelParse;
+};
+
+export const resolveBunBin = () => {
+  const nativeBun = path.join(REPO_ROOT, 'node_modules/bun/bin/bun.exe');
+  if (fs.existsSync(nativeBun)) return nativeBun;
+  const localBun = path.join(REPO_ROOT, 'node_modules/.bin/bun');
+  return fs.existsSync(localBun) ? localBun : 'bun';
+};
 
 export const AGGREGATE_ARTIFACT_NAMES = new Set([
   'components.json',
@@ -43,13 +59,9 @@ const getObjectProperty = (node, name) =>
         (property.key.type === 'StringLiteral' && property.key.value === name))
   );
 
-const extractRegistryItemFiles = (content) => {
-  const cached = registryItemFilesCache.get(content);
-
-  if (cached) return cached;
-
+const extractRegistryItemFilesBabel = (content) => {
   const items = new Map();
-  const ast = parse(content, {
+  const ast = getBabelParse()(content, {
     plugins: ['typescript', 'jsx'],
     sourceType: 'module',
   });
@@ -92,20 +104,350 @@ const extractRegistryItemFiles = (content) => {
   };
 
   visit(ast.program);
-  registryItemFilesCache.set(content, items);
+  return items;
+};
+
+const isIdentChar = (code) =>
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  (code >= 48 && code <= 57) ||
+  code === 95 ||
+  code === 36;
+
+const skipWhitespaceAndComments = (text, index) => {
+  const len = text.length;
+  let i = index;
+  while (i < len) {
+    const ch = text.charCodeAt(i);
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+      i += 1;
+      continue;
+    }
+    if (ch === 47 && text.charCodeAt(i + 1) === 47) {
+      i += 2;
+      while (i < len && text.charCodeAt(i) !== 10) i += 1;
+      continue;
+    }
+    if (ch === 47 && text.charCodeAt(i + 1) === 42) {
+      const end = text.indexOf('*/', i + 2);
+      if (end === -1) return len;
+      i = end + 2;
+      continue;
+    }
+    break;
+  }
+  return i;
+};
+
+const readStringLiteral = (text, start) => {
+  const quote = text.charCodeAt(start);
+  if (quote !== 34 && quote !== 39) return null;
+  let value = '';
+  let i = start + 1;
+  const len = text.length;
+  while (i < len) {
+    const ch = text.charCodeAt(i);
+    if (ch === quote) return { end: i + 1, value };
+    if (ch === 92) {
+      const next = text[i + 1];
+      if (next === undefined) return null;
+      if (next === 'n') value += '\n';
+      else if (next === 'r') value += '\r';
+      else if (next === 't') value += '\t';
+      else if (next === '\\' || next === "'" || next === '"') value += next;
+      else return null;
+      i += 2;
+      continue;
+    }
+    value += text[i];
+    i += 1;
+  }
+  return null;
+};
+
+const skipNoSubTemplate = (text, start) => {
+  let i = start + 1;
+  const len = text.length;
+  while (i < len) {
+    const ch = text.charCodeAt(i);
+    if (ch === 96) return i + 1;
+    if (ch === 92) {
+      i += 2;
+      continue;
+    }
+    if (ch === 36 && text.charCodeAt(i + 1) === 123) return -1;
+    i += 1;
+  }
+  return -1;
+};
+
+const findMatchingBracket = (text, openIndex, openChar, closeChar) => {
+  let depth = 0;
+  let i = openIndex;
+  const len = text.length;
+  while (i < len) {
+    const ch = text.charCodeAt(i);
+    if (ch === 47 && text.charCodeAt(i + 1) === 47) {
+      i += 2;
+      while (i < len && text.charCodeAt(i) !== 10) i += 1;
+      continue;
+    }
+    if (ch === 47 && text.charCodeAt(i + 1) === 42) {
+      const end = text.indexOf('*/', i + 2);
+      if (end === -1) return -1;
+      i = end + 2;
+      continue;
+    }
+    if (ch === 34 || ch === 39) {
+      const str = readStringLiteral(text, i);
+      if (!str) return -1;
+      i = str.end;
+      continue;
+    }
+    if (ch === 96) {
+      const next = skipNoSubTemplate(text, i);
+      if (next === -1) return -1;
+      i = next;
+      continue;
+    }
+    if (ch === openChar) depth += 1;
+    else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+    i += 1;
+  }
+  return -1;
+};
+
+const parseTopLevelObjectProperties = (text, openBrace, closeBrace) => {
+  const props = new Map();
+  let i = skipWhitespaceAndComments(text, openBrace + 1);
+  while (i < closeBrace) {
+    const ch = text.charCodeAt(i);
+    if (ch === 44) {
+      i = skipWhitespaceAndComments(text, i + 1);
+      continue;
+    }
+    if (ch === 46 && text.startsWith('...', i)) {
+      // Spread property: skip to next top-level comma or end.
+      i = skipToNextCommaOrEnd(text, i + 3, closeBrace);
+      if (i === -1) return null;
+      continue;
+    }
+    let key;
+    if (ch === 34 || ch === 39) {
+      const str = readStringLiteral(text, i);
+      if (!str) return null;
+      key = str.value;
+      i = str.end;
+    } else if (isIdentChar(ch)) {
+      const start = i;
+      while (i < closeBrace && isIdentChar(text.charCodeAt(i))) i += 1;
+      key = text.slice(start, i);
+    } else {
+      return null;
+    }
+    i = skipWhitespaceAndComments(text, i);
+    if (text.charCodeAt(i) !== 58) {
+      // Shorthand property or method: skip to next comma.
+      i = skipToNextCommaOrEnd(text, i, closeBrace);
+      if (i === -1) return null;
+      continue;
+    }
+    const valueStart = skipWhitespaceAndComments(text, i + 1);
+    const valueEnd = skipToNextCommaOrEnd(text, valueStart, closeBrace);
+    if (valueEnd === -1) return null;
+    if (!props.has(key)) {
+      props.set(key, { end: valueEnd, start: valueStart });
+    }
+    i =
+      valueEnd < closeBrace && text.charCodeAt(valueEnd) === 44
+        ? skipWhitespaceAndComments(text, valueEnd + 1)
+        : valueEnd;
+  }
+  return props;
+};
+
+const skipToNextCommaOrEnd = (text, start, limit) => {
+  let i = start;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let parenDepth = 0;
+  while (i < limit) {
+    const ch = text.charCodeAt(i);
+    if (ch === 47 && text.charCodeAt(i + 1) === 47) {
+      i += 2;
+      while (i < limit && text.charCodeAt(i) !== 10) i += 1;
+      continue;
+    }
+    if (ch === 47 && text.charCodeAt(i + 1) === 42) {
+      const end = text.indexOf('*/', i + 2);
+      if (end === -1 || end >= limit) return -1;
+      i = end + 2;
+      continue;
+    }
+    if (ch === 34 || ch === 39) {
+      const str = readStringLiteral(text, i);
+      if (!str || str.end > limit) return -1;
+      i = str.end;
+      continue;
+    }
+    if (ch === 96) {
+      const next = skipNoSubTemplate(text, i);
+      if (next === -1 || next > limit) return -1;
+      i = next;
+      continue;
+    }
+    if (ch === 123) braceDepth += 1;
+    else if (ch === 125) braceDepth -= 1;
+    else if (ch === 91) bracketDepth += 1;
+    else if (ch === 93) bracketDepth -= 1;
+    else if (ch === 40) parenDepth += 1;
+    else if (ch === 41) parenDepth -= 1;
+    else if (
+      ch === 44 &&
+      braceDepth === 0 &&
+      bracketDepth === 0 &&
+      parenDepth === 0
+    ) {
+      return i;
+    }
+    if (braceDepth < 0 || bracketDepth < 0 || parenDepth < 0) return -1;
+    i += 1;
+  }
+  return braceDepth === 0 && bracketDepth === 0 && parenDepth === 0
+    ? limit
+    : -1;
+};
+
+const parseFilesArray = (text, openBracket, closeBracket) => {
+  const files = [];
+  let i = skipWhitespaceAndComments(text, openBracket + 1);
+  while (i < closeBracket) {
+    const ch = text.charCodeAt(i);
+    if (ch === 44) {
+      i = skipWhitespaceAndComments(text, i + 1);
+      continue;
+    }
+    if (ch === 123) {
+      const closeObj = findMatchingBracket(text, i, 123, 125);
+      if (closeObj === -1 || closeObj >= closeBracket) return null;
+      const objProps = parseTopLevelObjectProperties(text, i, closeObj);
+      if (!objProps) return null;
+      const pathRange = objProps.get('path');
+      if (pathRange) {
+        const pathStr = readStringLiteral(text, pathRange.start);
+        if (!pathStr) return null;
+        let targetVal = null;
+        const targetRange = objProps.get('target');
+        if (targetRange) {
+          const targetStr = readStringLiteral(text, targetRange.start);
+          if (targetStr) targetVal = targetStr.value;
+        }
+        files.push({ path: pathStr.value, target: targetVal });
+      }
+      i = skipWhitespaceAndComments(text, closeObj + 1);
+      continue;
+    }
+    return null;
+  }
+  return files;
+};
+
+export const extractRegistryItemFilesFast = (content) => {
+  if (!content.includes('files')) return new Map();
+  const items = new Map();
+  let i = 0;
+  const len = content.length;
+
+  while (i < len) {
+    const ch = content.charCodeAt(i);
+    if (ch === 47 && content.charCodeAt(i + 1) === 47) {
+      i += 2;
+      while (i < len && content.charCodeAt(i) !== 10) i += 1;
+      continue;
+    }
+    if (ch === 47 && content.charCodeAt(i + 1) === 42) {
+      const end = content.indexOf('*/', i + 2);
+      if (end === -1) return null;
+      i = end + 2;
+      continue;
+    }
+    if (ch === 34 || ch === 39) {
+      const str = readStringLiteral(content, i);
+      if (!str) return null;
+      i = str.end;
+      continue;
+    }
+    if (ch === 96) {
+      const next = skipNoSubTemplate(content, i);
+      if (next === -1) return null;
+      i = next;
+      continue;
+    }
+    if (ch === 123) {
+      const closeBrace = findMatchingBracket(content, i, 123, 125);
+      if (closeBrace === -1) return null;
+      const filesIdx = content.indexOf('files', i);
+      const nameIdx = content.indexOf('name', i);
+      if (
+        filesIdx !== -1 &&
+        filesIdx < closeBrace &&
+        nameIdx !== -1 &&
+        nameIdx < closeBrace
+      ) {
+        const props = parseTopLevelObjectProperties(content, i, closeBrace);
+        if (!props) return null;
+        const nameRange = props.get('name');
+        const filesRange = props.get('files');
+        if (nameRange && filesRange) {
+          const nameStr = readStringLiteral(content, nameRange.start);
+          if (nameStr && content.charCodeAt(filesRange.start) === 91) {
+            const closeArr = findMatchingBracket(
+              content,
+              filesRange.start,
+              91,
+              93
+            );
+            if (closeArr === -1 || closeArr > filesRange.end) return null;
+            const parsedFiles = parseFilesArray(
+              content,
+              filesRange.start,
+              closeArr
+            );
+            if (!parsedFiles) return null;
+            items.set(nameStr.value, parsedFiles);
+            i = closeBrace + 1;
+            continue;
+          }
+        }
+      }
+    }
+    i += 1;
+  }
 
   return items;
 };
 
-const getProviderVariantPattern = ({ path: filePath, target }) => {
+export const extractRegistryItemFiles = (content) => {
+  const cached = registryItemFilesCache.get(content);
+  if (cached) return cached;
+
+  const items =
+    extractRegistryItemFilesFast(content) ??
+    extractRegistryItemFilesBabel(content);
+  registryItemFilesCache.set(content, items);
+  return items;
+};
+
+const getProviderVariantSuffix = ({ path: filePath, target }) => {
   if (!target) return null;
   const variantPath = filePath
     .replaceAll('\\', '/')
     .match(/^bases\/[^/]+\/(.+)$/)?.[1];
 
-  return variantPath && target.endsWith(`/${variantPath}`)
-    ? new RegExp(`(?:^|/)bases/[^/]+/${escapeRegExp(variantPath)}$`)
-    : null;
+  return variantPath && target.endsWith(`/${variantPath}`) ? variantPath : null;
 };
 
 const readVendoredShadcnFiles = (registryRoot) => {
@@ -120,6 +462,100 @@ const readVendoredShadcnFiles = (registryRoot) => {
   );
 };
 
+const registryHintIndexCache = new WeakMap();
+
+const getRegistryHintIndex = (
+  registryDefinitions,
+  registryFiles,
+  registryRoot
+) => {
+  let byFiles = registryHintIndexCache.get(registryDefinitions);
+  if (!byFiles) {
+    byFiles = new WeakMap();
+    registryHintIndexCache.set(registryDefinitions, byFiles);
+  }
+  let byRoot = byFiles.get(registryFiles);
+  if (!byRoot) {
+    byRoot = new Map();
+    byFiles.set(registryFiles, byRoot);
+  }
+  const existing = byRoot.get(registryRoot);
+  if (existing) return existing;
+
+  const registryFileSet = new Set(registryFiles);
+  const filesByStem = new Map();
+  const filesByVariantSuffix = new Map();
+  for (const filePath of registryFiles) {
+    const ext = path.extname(filePath);
+    if (SOURCE_EXTENSIONS.has(ext)) {
+      const stem = path.basename(filePath, ext);
+      let list = filesByStem.get(stem);
+      if (!list) {
+        list = [];
+        filesByStem.set(stem, list);
+      }
+      list.push(filePath);
+    }
+    const normalized = filePath.replaceAll('\\', '/');
+    const variantMatch = VARIANT_PATH_PATTERN.exec(normalized);
+    if (variantMatch) {
+      const suffix = variantMatch[1];
+      let list = filesByVariantSuffix.get(suffix);
+      if (!list) {
+        list = [];
+        filesByVariantSuffix.set(suffix, list);
+      }
+      list.push(filePath);
+    }
+  }
+
+  const explicitByItem = new Map();
+  const filelessItems = new Set();
+  const definitionFilesByName = new Map();
+
+  for (const { content, path: defPath } of registryDefinitions) {
+    const itemFiles = extractRegistryItemFiles(content);
+    for (const [name, files] of itemFiles) {
+      if (files.length === 0) {
+        filelessItems.add(name);
+      } else {
+        let list = explicitByItem.get(name);
+        if (!list) {
+          list = [];
+          explicitByItem.set(name, list);
+        }
+        list.push(...files);
+      }
+    }
+
+    const relDefPath = relativePath(defPath);
+    const seenInFile = new Set();
+    for (const match of content.matchAll(DEFINITION_NAME_PATTERN)) {
+      const name = match[1];
+      if (seenInFile.has(name)) continue;
+      seenInFile.add(name);
+      let list = definitionFilesByName.get(name);
+      if (!list) {
+        list = [];
+        definitionFilesByName.set(name, list);
+      }
+      list.push(relDefPath);
+    }
+  }
+  for (const list of definitionFilesByName.values()) list.sort();
+
+  const index = {
+    definitionFilesByName,
+    explicitByItem,
+    filelessItems,
+    filesByStem,
+    filesByVariantSuffix,
+    registryFileSet,
+  };
+  byRoot.set(registryRoot, index);
+  return index;
+};
+
 export function inferRegistryHints(
   itemName,
   {
@@ -129,41 +565,29 @@ export function inferRegistryHints(
     vendoredShadcnFiles = readVendoredShadcnFiles(registryRoot),
   } = {}
 ) {
-  const escapedName = escapeRegExp(itemName);
-  const exactFilePattern = new RegExp(
-    `(?:^|/)${escapedName}\\.(?:ts|tsx|mts)$`
+  const index = getRegistryHintIndex(
+    registryDefinitions,
+    registryFiles,
+    registryRoot
   );
-  const namePattern = new RegExp(`name:\\s*['"]${escapedName}['"]`);
-  const explicitItemFiles = [];
-  let fileless = false;
+  const explicitItemFiles = index.explicitByItem.get(itemName) ?? [];
+  const fileless = index.filelessItems.has(itemName);
+  const explicitFiles = [];
+  const providerVariantFiles = [];
 
-  for (const { content } of registryDefinitions) {
-    const itemFiles = extractRegistryItemFiles(content);
-
-    if (!itemFiles.has(itemName)) continue;
-    const files = itemFiles.get(itemName) ?? [];
-
-    if (files.length === 0) fileless = true;
-    else explicitItemFiles.push(...files);
+  for (const itemFile of explicitItemFiles) {
+    const joined = path.join(registryRoot, itemFile.path);
+    if (index.registryFileSet.has(joined)) explicitFiles.push(joined);
+    const suffix = getProviderVariantSuffix(itemFile);
+    if (suffix) {
+      const matched = index.filesByVariantSuffix.get(suffix);
+      if (matched) providerVariantFiles.push(...matched);
+    }
   }
 
-  const registryFileSet = new Set(registryFiles);
-  const explicitFiles = explicitItemFiles
-    .map(({ path: filePath }) => path.join(registryRoot, filePath))
-    .filter((filePath) => registryFileSet.has(filePath));
-  const providerVariantPatterns = explicitItemFiles
-    .map(getProviderVariantPattern)
-    .filter(Boolean);
-  const providerVariantFiles =
-    providerVariantPatterns.length > 0
-      ? registryFiles.filter((filePath) =>
-          providerVariantPatterns.some((pattern) =>
-            pattern.test(filePath.replaceAll('\\', '/'))
-          )
-        )
-      : [];
+  const exactFiles = index.filesByStem.get(itemName) ?? [];
   const files = unique([
-    ...registryFiles.filter((filePath) => exactFilePattern.test(filePath)),
+    ...exactFiles,
     ...explicitFiles,
     ...providerVariantFiles,
   ])
@@ -172,10 +596,18 @@ export function inferRegistryHints(
     .filter((filePath) => !vendoredShadcnFiles.has(filePath))
     .map((filePath) => relativePath(filePath))
     .sort();
-  const definitionFiles = registryDefinitions
-    .filter(({ content }) => namePattern.test(content))
-    .map(({ path: filePath }) => relativePath(filePath))
-    .sort();
+
+  let definitionFiles = index.definitionFilesByName.get(itemName);
+  if (!definitionFiles) {
+    // Fallback for non-identifier item names containing quotes or regex chars.
+    const namePattern = new RegExp(
+      `name:\\s*['"]${escapeRegExp(itemName)}['"]`
+    );
+    definitionFiles = registryDefinitions
+      .filter(({ content }) => namePattern.test(content))
+      .map(({ path: filePath }) => relativePath(filePath))
+      .sort();
+  }
 
   return { definitionFiles, fileless, files };
 }
@@ -422,10 +854,8 @@ export function writeRegistryChangelogEvents(
 
   if (format && outputs.length > 0) {
     execFileSync(
-      'pnpm',
+      resolveBunBin(),
       [
-        'exec',
-        'bun',
         'fmt',
         '--no-script',
         '-c',
@@ -445,54 +875,104 @@ export function checkRegistryChangelogArtifacts(
   outDir,
   { format = true, ignoreNames = new Set() } = {}
 ) {
-  const tempOutDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), 'registry-changelog-check-')
+  const expectedByName = new Map();
+  for (const output of outputs) {
+    const name = path.basename(output.targetPath);
+    if (!ignoreNames.has(name)) expectedByName.set(name, output);
+  }
+  const expectedNames = [...expectedByName.keys()].sort((a, b) =>
+    a.localeCompare(b)
+  );
+  const actualNames = getJsonFileNames(outDir).filter(
+    (name) => !ignoreNames.has(name)
   );
 
-  try {
-    const expectedOutputs = outputs.map((output) => ({
-      ...output,
-      targetPath: path.join(tempOutDir, path.basename(output.targetPath)),
-    }));
-    const failures = [];
+  const failures = [];
+  const formatCandidates = [];
 
-    writeRegistryChangelogEvents(expectedOutputs, {
-      format,
-      pruneOutDir: tempOutDir,
-    });
+  for (const name of expectedNames) {
+    const output = expectedByName.get(name);
+    const actualPath = path.join(outDir, name);
 
-    const expectedNames = getJsonFileNames(tempOutDir).filter(
-      (name) => !ignoreNames.has(name)
-    );
-    const expectedNameSet = new Set(expectedNames);
-    const actualNames = getJsonFileNames(outDir).filter(
-      (name) => !ignoreNames.has(name)
-    );
+    if (!fs.existsSync(actualPath)) {
+      failures.push(`Missing ${relativePath(actualPath)}`);
+      continue;
+    }
 
-    for (const name of expectedNames) {
-      const actualPath = path.join(outDir, name);
-      const expectedPath = path.join(tempOutDir, name);
-
-      if (!fs.existsSync(actualPath)) {
-        failures.push(`Missing ${relativePath(actualPath)}`);
-        continue;
-      }
-      if (
-        fs.readFileSync(actualPath, 'utf-8') !==
-        fs.readFileSync(expectedPath, 'utf-8')
-      ) {
+    const actualRaw = fs.readFileSync(actualPath, 'utf-8');
+    if (!format) {
+      const expectedRaw = `${JSON.stringify(output.entry, null, 2)}\n`;
+      if (actualRaw !== expectedRaw) {
         failures.push(`Out of date ${relativePath(actualPath)}`);
       }
+      continue;
     }
 
-    for (const name of actualNames) {
-      if (!expectedNameSet.has(name)) {
-        failures.push(`Stale ${relativePath(path.join(outDir, name))}`);
+    let structurallyEqual = false;
+    try {
+      structurallyEqual =
+        JSON.stringify(JSON.parse(actualRaw)) === JSON.stringify(output.entry);
+    } catch {
+      structurallyEqual = false;
+    }
+
+    if (!structurallyEqual) {
+      failures.push(`Out of date ${relativePath(actualPath)}`);
+      continue;
+    }
+
+    formatCandidates.push({ actualPath, actualRaw, name, output });
+  }
+
+  if (format && formatCandidates.length > 0) {
+    const fmtCheck = spawnSync(
+      resolveBunBin(),
+      [
+        'fmt',
+        '--no-script',
+        '-c',
+        OXFMT_CONFIG_PATH,
+        '--check',
+        ...formatCandidates.map((item) => item.actualPath),
+      ],
+      { stdio: 'ignore' }
+    );
+
+    if (fmtCheck.status !== 0) {
+      // Formatting drift found: format only structurally matching candidates in
+      // a temp directory so exact `Out of date <path>` diagnostics stay identical.
+      const tempOutDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'registry-changelog-check-')
+      );
+      try {
+        const tempOutputs = formatCandidates.map((item) => ({
+          entry: item.output.entry,
+          targetPath: path.join(tempOutDir, item.name),
+        }));
+        writeRegistryChangelogEvents(tempOutputs, {
+          format: true,
+          pruneOutDir: tempOutDir,
+        });
+        for (const item of formatCandidates) {
+          const expectedFormatted = fs.readFileSync(
+            path.join(tempOutDir, item.name),
+            'utf-8'
+          );
+          if (item.actualRaw !== expectedFormatted) {
+            failures.push(`Out of date ${relativePath(item.actualPath)}`);
+          }
+        }
+      } finally {
+        fs.rmSync(tempOutDir, { force: true, recursive: true });
       }
     }
-
-    return failures;
-  } finally {
-    fs.rmSync(tempOutDir, { force: true, recursive: true });
   }
+
+  for (const name of actualNames) {
+    if (!expectedByName.has(name)) {
+      failures.push(`Stale ${relativePath(path.join(outDir, name))}`);
+    }
+  }
+
+  return failures;
 }

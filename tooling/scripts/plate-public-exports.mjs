@@ -14,17 +14,25 @@ const SUBPATH_SOURCE_MAP = JSON.parse(
 );
 
 // TypeScript 7 exposes its parser only under `typescript/unstable/*`, so this
-// helper uses the pinned TypeScript 6 compiler API.
+// helper lazy-loads the pinned TypeScript 6 compiler API only for non-barrel files.
 const require = createRequire(import.meta.url);
-const ts = require('@typescript/typescript6');
+let tsModule;
+const getTs = () => {
+  if (!tsModule) tsModule = require('@typescript/typescript6');
+  return tsModule;
+};
 
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.js', '.jsx'];
 const DECLARATION_EXTENSIONS = ['.d.ts', '.d.mts', '.d.cts'];
 const BUILT_EXT_PATTERN = /\.(?:d\.[cm]?ts|[cm]?js|[cm]?ts|tsx|jsx)$/u;
 
-const hasModifier = (node, kind) =>
-  ts.canHaveModifiers(node) &&
-  Boolean(ts.getModifiers(node)?.some((modifier) => modifier.kind === kind));
+const hasModifier = (node, kind) => {
+  const ts = getTs();
+  return (
+    ts.canHaveModifiers(node) &&
+    Boolean(ts.getModifiers(node)?.some((modifier) => modifier.kind === kind))
+  );
+};
 
 const hasJsDocComment = (comment) => {
   if (typeof comment === 'string') return comment.trim().length > 0;
@@ -42,6 +50,7 @@ const hasJsDocSummary = (node) =>
   Boolean(node?.jsDoc?.some((doc) => hasJsDocComment(doc.comment)));
 
 const collectBindingEntries = (name, inheritedDoc, out) => {
+  const ts = getTs();
   if (ts.isIdentifier(name)) {
     out.push({ documented: inheritedDoc, name: name.text });
   } else if (
@@ -61,6 +70,7 @@ const collectBindingEntries = (name, inheritedDoc, out) => {
 };
 
 const declarationSignature = (stmt, text, decl) => {
+  const ts = getTs();
   if (
     ts.isInterfaceDeclaration(stmt) ||
     ts.isTypeAliasDeclaration(stmt) ||
@@ -91,11 +101,89 @@ const addRecord = (map, name, sig, documented) => {
   map.set(name, entry);
 };
 
-const summarizeFile = (file, text, astCache) => {
+const STRIP_COMMENTS_RE = /\/\/[^\n]*|\/\*[\s\S]*?\*\//gu;
+const BARREL_DIRECTIVE_RE = /^['"](?:use client|use server)['"]\s*;?\s*/u;
+const BARREL_EXPORT_RE =
+  /^export\s+(?:(type)\s+)?(?:\*\s+(?:as\s+([A-Za-z_$][\w$]*)\s+)?|\{([^}]*)\}\s*)from\s*['"]([^'"]+)['"]\s*;?\s*/u;
+const BARREL_SPECIFIER_RE =
+  /^(?:type\s+)?([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/u;
+
+const trySummarizeBarrel = (text) => {
+  // Bail when any JSDoc comment is present so namespace exports preserve JSDoc checks.
+  if (text.includes('/**')) return null;
+
+  let rest = text.replace(STRIP_COMMENTS_RE, '').trim();
+  const directExports = new Map();
+  const namedReExports = [];
+  const starReExports = [];
+
+  while (rest.length > 0) {
+    const directive = BARREL_DIRECTIVE_RE.exec(rest);
+    if (directive) {
+      rest = rest.slice(directive[0].length).trimStart();
+      continue;
+    }
+
+    const match = BARREL_EXPORT_RE.exec(rest);
+    if (!match) return null;
+
+    const namespaceName = match[2];
+    const namedList = match[3];
+    const fromSpec = match[4];
+    if (namespaceName) {
+      addRecord(directExports, namespaceName, '', false);
+    } else if (namedList !== undefined) {
+      const parts = namedList
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      for (const part of parts) {
+        const specMatch = BARREL_SPECIFIER_RE.exec(part);
+        if (!specMatch) return null;
+        const origName = specMatch[1];
+        const exportedName = specMatch[2] ?? origName;
+        namedReExports.push({
+          documented: false,
+          exportedName,
+          fromSpec,
+          origName,
+        });
+      }
+    } else {
+      starReExports.push(fromSpec);
+    }
+
+    rest = rest.slice(match[0].length).trimStart();
+  }
+
+  return {
+    directExports,
+    imports: new Map(),
+    locals: new Map(),
+    namedReExports,
+    starReExports,
+  };
+};
+
+const summarizeFile = (
+  file,
+  text,
+  astCache,
+  { disableFastBarrel = false } = {}
+) => {
   const cacheKey = `${file}\0${text}`;
   const cached = astCache?.get(cacheKey);
   if (cached) return cached;
 
+  if (!disableFastBarrel) {
+    const fastBarrel = trySummarizeBarrel(text);
+    if (fastBarrel) {
+      astCache?.set(cacheKey, fastBarrel);
+      return fastBarrel;
+    }
+  }
+
+  const ts = getTs();
   const sourceFile = ts.createSourceFile(
     file,
     text,
@@ -322,6 +410,7 @@ const resolveEntrypointSource = (
  */
 export function collectPackagePublicExports({
   astCache,
+  disableFastBarrel = false,
   packageDirectories,
   read,
   targetPackages = ['platejs'],
@@ -481,7 +570,7 @@ export function collectPackagePublicExports({
       return exportsMap;
     }
 
-    const summary = summarizeFile(file, text, astCache);
+    const summary = summarizeFile(file, text, astCache, { disableFastBarrel });
     const mergeRecord = (targetMap, name, record, extraDoc = false) => {
       const entry = targetMap.get(name) ?? { documented: false, sigs: [] };
       if (record) {
@@ -584,17 +673,22 @@ export function collectPackagePublicExports({
   };
 }
 
-export function collectWorkspacePlateExports(repoRoot) {
+export function collectWorkspacePlateExportsWithMeta(
+  repoRoot,
+  { disableFastBarrel = false } = {}
+) {
   const packagesDir = path.join(repoRoot, 'packages');
   const packageDirectories = readdirSync(packagesDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name);
   const cache = new Map();
+  const readFiles = [];
   const read = (relPath) => {
     if (cache.has(relPath)) return cache.get(relPath);
     try {
       const content = readFileSync(path.join(repoRoot, relPath), 'utf-8');
       cache.set(relPath, content);
+      readFiles.push(relPath);
       return content;
     } catch {
       cache.set(relPath, null);
@@ -602,9 +696,28 @@ export function collectWorkspacePlateExports(repoRoot) {
     }
   };
 
-  return collectPackagePublicExports({
-    packageDirectories,
-    read,
-    targetPackages: ['platejs'],
-  });
+  return {
+    ...collectPackagePublicExports({
+      disableFastBarrel,
+      packageDirectories,
+      read,
+      targetPackages: ['platejs'],
+    }),
+    readFiles: readFiles.sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+export function collectWorkspacePlateExports(repoRoot) {
+  const {
+    documentationByEntrypoint,
+    exportsByEntrypoint,
+    packages,
+    signaturesByEntrypoint,
+  } = collectWorkspacePlateExportsWithMeta(repoRoot);
+  return {
+    documentationByEntrypoint,
+    exportsByEntrypoint,
+    packages,
+    signaturesByEntrypoint,
+  };
 }

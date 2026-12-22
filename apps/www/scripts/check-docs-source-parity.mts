@@ -1,8 +1,19 @@
-import { promises as fs } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  promises as fs,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import ts from '@typescript/typescript6';
-import { getTableOfContents } from 'fumadocs-core/content/toc';
+import type * as TS from '@typescript/typescript6';
 import matter from 'gray-matter';
 
 import { apiItemAnchor, apiListAnchor } from '@/lib/docs-anchors';
@@ -22,8 +33,54 @@ import { createPlateRegistry } from '@/registry/registry';
 import type { SidebarNavItem } from '@/types/nav';
 
 import { registryTagAsText } from '../../../tooling/scripts/build-package-docs.mjs';
-import { collectWorkspacePlateExports } from '../../../tooling/scripts/plate-public-exports.mjs';
+import { collectWorkspacePlateExportsWithMeta } from '../../../tooling/scripts/plate-public-exports.mjs';
 import docsRedirects from '../docs-redirects.json';
+import { checkDocsColorReads } from './check-docs-color-reads.mts';
+import {
+  computeDocsSourceInputHash,
+  isDocsSourceFresh,
+  resolveWwwCacheDir,
+  writeDocsSourceStamp,
+} from './prepare-www-build.mjs';
+
+let tsModule: typeof TS | undefined;
+async function getTs() {
+  if (!tsModule) {
+    const mod = await import('@typescript/typescript6');
+    tsModule = mod.default;
+  }
+  return tsModule;
+}
+
+let tocModule:
+  | typeof import('fumadocs-core/content/toc').getTableOfContents
+  | undefined;
+async function getRemarkTableOfContents(content: string) {
+  if (!tocModule) {
+    const mod = await import('fumadocs-core/content/toc');
+    tocModule = mod.getTableOfContents;
+  }
+  return tocModule(content);
+}
+
+type SluggerCtor = new () => { slug: (value: string) => string };
+let sluggerCtor: SluggerCtor | undefined;
+async function getSluggerCtor(): Promise<SluggerCtor> {
+  if (!sluggerCtor) {
+    const wwwRequire = createRequire(import.meta.url);
+    const fumadocsRequire = createRequire(
+      wwwRequire.resolve('fumadocs-core/package.json')
+    );
+    const sluggerPath = fumadocsRequire.resolve('github-slugger');
+    const mod = await import(pathToFileURL(sluggerPath).href);
+    sluggerCtor = mod.default as SluggerCtor;
+  }
+  return sluggerCtor;
+}
+
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const APP_ROOT = path.resolve(path.dirname(SCRIPT_PATH), '..');
+const REPO_ROOT = path.resolve(APP_ROOT, '../..');
 
 const DOCS_HREF_REGEX = /^\/docs(?:\/|$)/;
 const CN_DOCS_PREFIX_REGEX = /^\/cn(?=\/docs)/;
@@ -31,7 +88,6 @@ const CJK_REGEX = /\p{Script=Han}/u;
 const HASH_OR_QUERY_REGEX = /[#?].*$/;
 const META_PAGE_HREF_REGEX = /\]\(([^)]+)\)$/;
 const TRAILING_SLASH_REGEX = /\/$/;
-const REPO_ROOT = path.resolve(process.cwd(), '../..');
 const WORKFLOW_DOCS_PROBE_FILES = [
   path.join(REPO_ROOT, '.github/workflows/deploy.yml'),
   path.join(REPO_ROOT, '.github/workflows/preview.yml'),
@@ -41,9 +97,65 @@ const CONTENT_DIR = path.join(REPO_ROOT, 'content/docs');
 const META_FILE = path.join(CONTENT_DIR, 'meta.json');
 const PRO_META_FILE = path.join(CONTENT_DIR, 'pro/meta.json');
 const SOURCE_FILES = [
-  path.join(process.cwd(), '.source/index.ts'),
-  path.join(process.cwd(), '.source/server.ts'),
+  path.join(APP_ROOT, '.source/index.ts'),
+  path.join(APP_ROOT, '.source/server.ts'),
 ];
+const PLATE_EXPORTS_CACHE_SCHEMA_VERSION = 1;
+const HEADING_ID_REGEX = /\s*\[#([^\]]+?)\]\s*$/u;
+const ATX_HEADING_REGEX =
+  /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*(?:#+[ \t]*)?$/u;
+const SETEXT_UNDERLINE_REGEX = /^ {0,3}(?:={2,}|-{2,})[ \t]*$/u;
+const FENCE_LINE_REGEX = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/u;
+
+const fileSourceCache = new Map<string, string>();
+const parsedMatterCache = new Map<string, matter.GrayMatterFile<string>>();
+
+async function readCachedFile(filePath: string): Promise<string> {
+  const cached = fileSourceCache.get(filePath);
+  if (cached !== undefined) return cached;
+  const content = await fs.readFile(filePath, 'utf-8');
+  fileSourceCache.set(filePath, content);
+  return content;
+}
+
+function parseMatterCached(filePath: string, source: string) {
+  const cached = parsedMatterCache.get(filePath);
+  if (cached) return cached;
+  const parsed = matter(source);
+  parsedMatterCache.set(filePath, parsed);
+  return parsed;
+}
+
+function resolveFumadocsBin() {
+  const appBin = path.join(APP_ROOT, 'node_modules/.bin/fumadocs-mdx');
+  if (existsSync(appBin)) return appBin;
+  const rootBin = path.join(REPO_ROOT, 'node_modules/.bin/fumadocs-mdx');
+  if (existsSync(rootBin)) return rootBin;
+  return 'fumadocs-mdx';
+}
+
+function ensureDocsSource() {
+  const cacheDir = resolveWwwCacheDir(APP_ROOT);
+  const inputHash = computeDocsSourceInputHash(APP_ROOT, {
+    asyncDocs: false,
+    codeHighlight: process.env.PLATE_WWW_CODE_HIGHLIGHT === '1',
+    disableCodeHighlight: process.env.PLATE_WWW_DISABLE_CODE_HIGHLIGHT === '1',
+    dynamicDocs: false,
+  });
+  if (isDocsSourceFresh(APP_ROOT, '.source', inputHash, cacheDir)) {
+    return;
+  }
+  execFileSync(resolveFumadocsBin(), ['source.config.ts', '.source'], {
+    cwd: APP_ROOT,
+    env: {
+      ...process.env,
+      PLATE_WWW_ASYNC_DOCS: '0',
+      PLATE_WWW_DYNAMIC_DOCS: '0',
+    },
+    stdio: 'inherit',
+  });
+  writeDocsSourceStamp(cacheDir, '.source', inputHash);
+}
 const SOURCE_INFO_PATH_REGEX = /info: {"path":"([^"]+)"/g;
 const SOURCE_SERVER_DOC_PATH_REGEX = /"([^"]+\.mdx)":\s*__fd_glob_\d+/g;
 const PACKAGE_INSTALL_COMMAND_REGEX =
@@ -132,23 +244,6 @@ function collectMetaPageHrefs(pages: string[] = []) {
   return hrefs;
 }
 
-async function countCnMdxFiles(dir: string): Promise<number> {
-  const entries = await fs.readdir(dir, { withFileTypes: true });
-  let count = 0;
-
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry.name);
-
-    if (entry.isDirectory()) {
-      count += await countCnMdxFiles(fullPath);
-    } else if (entry.name.endsWith('.cn.mdx')) {
-      count += 1;
-    }
-  }
-
-  return count;
-}
-
 async function getMdxFiles(dir: string): Promise<string[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
   const files: string[] = [];
@@ -166,11 +261,22 @@ async function getMdxFiles(dir: string): Promise<string[]> {
   return files;
 }
 
+let cachedContentMdxFiles: string[] | undefined;
+
+async function getContentMdxFiles(): Promise<string[]> {
+  if (!cachedContentMdxFiles) {
+    cachedContentMdxFiles = await getMdxFiles(CONTENT_DIR);
+    await Promise.all(
+      cachedContentMdxFiles.map((file) => readCachedFile(file))
+    );
+  }
+  return cachedContentMdxFiles;
+}
+
 async function getPackageSpecifiers(packageName: 'platejs') {
   const manifest = JSON.parse(
-    await fs.readFile(
-      path.join(process.cwd(), `../../packages/${packageName}/package.json`),
-      'utf-8'
+    await readCachedFile(
+      path.join(REPO_ROOT, `packages/${packageName}/package.json`)
     )
   ) as { exports: Record<string, unknown> };
 
@@ -187,8 +293,8 @@ async function checkPackageDocs() {
   ]);
   const errors: string[] = [];
 
-  for (const filePath of await getMdxFiles(CONTENT_DIR)) {
-    const source = await fs.readFile(filePath, 'utf-8');
+  for (const filePath of await getContentMdxFiles()) {
+    const source = await readCachedFile(filePath);
     const relativePath = path.relative(CONTENT_DIR, filePath);
     const lines = source.split('\n');
 
@@ -276,11 +382,195 @@ function getJsxStringAttributes(attributes: string) {
   );
 }
 
-function getDocsAnchors(source: string) {
-  const { content } = matter(source);
-  const anchors = new Set(
-    getTableOfContents(content).map((item) => item.url.slice(1))
-  );
+function flattenSimpleInlineMarkdown(raw: string): string | null {
+  if (
+    raw.includes('<') ||
+    raw.includes('{') ||
+    raw.includes('\\') ||
+    raw.includes('![') ||
+    raw.includes('][') ||
+    raw.includes('&')
+  ) {
+    return null;
+  }
+
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '`') {
+      let ticks = 1;
+      while (raw[i + ticks] === '`') ticks += 1;
+      const delim = '`'.repeat(ticks);
+      const close = raw.indexOf(delim, i + ticks);
+      if (close === -1) return null;
+      let code = raw.slice(i + ticks, close);
+      if (
+        code.length >= 2 &&
+        code.startsWith(' ') &&
+        code.endsWith(' ') &&
+        code.trim().length > 0
+      ) {
+        code = code.slice(1, -1);
+      }
+      out += code;
+      i = close + ticks;
+      continue;
+    }
+    if (ch === '[') {
+      const closeBracket = raw.indexOf(']', i + 1);
+      if (closeBracket !== -1 && raw[closeBracket + 1] === '(') {
+        const closeParen = raw.indexOf(')', closeBracket + 2);
+        if (closeParen === -1) return null;
+        const inner = flattenSimpleInlineMarkdown(
+          raw.slice(i + 1, closeBracket)
+        );
+        if (inner === null) return null;
+        out += inner;
+        i = closeParen + 1;
+        continue;
+      }
+    }
+    if (
+      (ch === '*' && raw[i + 1] === '*') ||
+      (ch === '_' && raw[i + 1] === '_') ||
+      (ch === '~' && raw[i + 1] === '~')
+    ) {
+      const delim = ch + ch;
+      const close = raw.indexOf(delim, i + 2);
+      if (close !== -1) {
+        const inner = flattenSimpleInlineMarkdown(raw.slice(i + 2, close));
+        if (inner === null) return null;
+        out += inner;
+        i = close + 2;
+        continue;
+      }
+    }
+    if (ch === '*' || ch === '_') {
+      const close = raw.indexOf(ch, i + 1);
+      if (close !== -1) {
+        // Underscores inside identifiers (foo_bar_baz) are literal in GFM.
+        if (
+          ch === '_' &&
+          i > 0 &&
+          /\w/u.test(raw[i - 1]) &&
+          close + 1 < raw.length &&
+          /\w/u.test(raw[close + 1])
+        ) {
+          out += ch;
+          i += 1;
+          continue;
+        }
+        const inner = flattenSimpleInlineMarkdown(raw.slice(i + 1, close));
+        if (inner === null) return null;
+        out += inner;
+        i = close + 1;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
+export async function extractHeadingAnchorsFast(
+  content: string
+): Promise<Set<string> | null> {
+  const GithubSlugger = await getSluggerCtor();
+  const slugger = new GithubSlugger();
+  const anchors = new Set<string>();
+  const lines = content.split(/\r?\n/u);
+  let activeFence: { char: string; len: number } | null = null;
+  let prevNonEmptyPlainText = false;
+  let inHtmlBlock = false;
+
+  for (const line of lines) {
+    const fenceMatch = FENCE_LINE_REGEX.exec(line);
+    if (activeFence) {
+      if (
+        fenceMatch &&
+        fenceMatch[1].startsWith(activeFence.char) &&
+        fenceMatch[1].length >= activeFence.len &&
+        fenceMatch[2].trim() === ''
+      ) {
+        activeFence = null;
+      }
+      prevNonEmptyPlainText = false;
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (trimmed.length === 0) {
+      inHtmlBlock = false;
+      prevNonEmptyPlainText = false;
+      continue;
+    }
+
+    if (inHtmlBlock) {
+      prevNonEmptyPlainText = false;
+      continue;
+    }
+
+    if (fenceMatch) {
+      activeFence = {
+        char: fenceMatch[1][0],
+        len: fenceMatch[1].length,
+      };
+      prevNonEmptyPlainText = false;
+      continue;
+    }
+
+    if (/^ {0,3}<(?:[A-Za-z/!?])/u.test(line)) {
+      inHtmlBlock = true;
+      prevNonEmptyPlainText = false;
+      continue;
+    }
+
+    if (prevNonEmptyPlainText && SETEXT_UNDERLINE_REGEX.test(line)) {
+      return null;
+    }
+
+    const headingMatch = ATX_HEADING_REGEX.exec(line);
+    if (headingMatch) {
+      const rawText = (headingMatch[2] ?? '').trim();
+      const customIdMatch = HEADING_ID_REGEX.exec(rawText);
+      if (customIdMatch?.[1]) {
+        const customId = customIdMatch[1];
+        anchors.add(customId);
+        slugger.slug(customId);
+      } else {
+        const flattened = flattenSimpleInlineMarkdown(rawText);
+        if (flattened === null) return null;
+        anchors.add(slugger.slug(flattened));
+      }
+      prevNonEmptyPlainText = false;
+      continue;
+    }
+
+    prevNonEmptyPlainText =
+      !trimmed.startsWith('>') &&
+      !trimmed.startsWith('<') &&
+      !trimmed.startsWith('|') &&
+      !/^[-*+]\s/u.test(trimmed) &&
+      !/^\d+\.\s/u.test(trimmed) &&
+      !SETEXT_UNDERLINE_REGEX.test(line);
+  }
+
+  return anchors;
+}
+
+async function getDocsAnchors(filePath: string, source: string) {
+  const { content } = parseMatterCached(filePath, source);
+  const fastAnchors = await extractHeadingAnchorsFast(content);
+  let anchors: Set<string>;
+  if (fastAnchors) {
+    anchors = fastAnchors;
+  } else {
+    const toc = await getRemarkTableOfContents(content);
+    anchors = new Set(toc.map((item) => item.url.slice(1)));
+  }
   const apiNames: string[] = [];
   const listTypes: string[] = [];
   const markup = withoutCodeFences(content.split('\n')).join('\n');
@@ -336,20 +626,22 @@ async function checkDocsAnchors(sourcePaths: string[]) {
   );
   const sources = new Map(
     await Promise.all(
-      sourcePaths.map(
-        async (sourcePath) =>
-          [
-            sourcePath,
-            await fs.readFile(path.join(CONTENT_DIR, sourcePath), 'utf-8'),
-          ] as const
-      )
+      sourcePaths.map(async (sourcePath) => {
+        const absPath = path.join(CONTENT_DIR, sourcePath);
+        return [sourcePath, await readCachedFile(absPath)] as const;
+      })
     )
   );
   const anchorsBySourcePath = new Map(
-    [...sources].map(([sourcePath, source]) => [
-      sourcePath,
-      getDocsAnchors(source),
-    ])
+    await Promise.all(
+      [...sources].map(
+        async ([sourcePath, source]) =>
+          [
+            sourcePath,
+            await getDocsAnchors(path.join(CONTENT_DIR, sourcePath), source),
+          ] as const
+      )
+    )
   );
   const appOnlyAnchorsByRoute = new Map<string, Set<string>>();
   for (const [route, category] of [
@@ -528,8 +820,9 @@ function getSourceRoutes(sourcePaths: string[]) {
 }
 
 async function getFrontmatterTitle(filePath: string) {
-  const source = await fs.readFile(path.join(CONTENT_DIR, filePath), 'utf-8');
-  const { data } = matter(source);
+  const absPath = path.join(CONTENT_DIR, filePath);
+  const source = await readCachedFile(absPath);
+  const { data } = parseMatterCached(absPath, source);
   return data.title;
 }
 
@@ -579,7 +872,7 @@ async function checkCnAppOnlyDocsRoutes() {
       route === '/docs'
         ? 'page.tsx'
         : `${route.replace('/docs/', '')}/page.tsx`;
-    const pagePath = path.join(process.cwd(), 'src/app/cn/docs', routePath);
+    const pagePath = path.join(APP_ROOT, 'src/app/cn/docs', routePath);
 
     try {
       await fs.stat(pagePath);
@@ -593,16 +886,15 @@ async function checkChineseRoutes(sourceRoutes: {
   cn: Set<string>;
   en: Set<string>;
 }) {
-  const cnMdxCount = await countCnMdxFiles(CONTENT_DIR);
+  const mdxFiles = await getContentMdxFiles();
+  const cnFiles = mdxFiles.filter((file) => file.endsWith('.cn.mdx'));
 
-  assert(cnMdxCount > 0, 'Expected translated .cn.mdx docs to exist');
+  assert(cnFiles.length > 0, 'Expected translated .cn.mdx docs to exist');
 
   const untranslated: string[] = [];
 
-  for (const file of await getMdxFiles(CONTENT_DIR)) {
-    if (!file.endsWith('.cn.mdx')) continue;
-
-    const source = await fs.readFile(file, 'utf-8');
+  for (const file of cnFiles) {
+    const source = await readCachedFile(file);
     const prose = source
       .split(/^\s*(?:```|~~~).*$/m)
       .filter((_, index) => index % 2 === 0)
@@ -758,7 +1050,7 @@ async function checkPlateDocsHouseStyle(
   let previewsWithCaption = 0;
   let fenceCommentFiles = 0;
 
-  for (const file of await getMdxFiles(CONTENT_DIR)) {
+  for (const file of await getContentMdxFiles()) {
     if (file.endsWith('.cn.mdx')) continue;
 
     const rel = path.relative(CONTENT_DIR, file);
@@ -784,8 +1076,8 @@ async function checkPlateDocsHouseStyle(
       );
     }
 
-    const raw = await fs.readFile(file, 'utf-8');
-    const parsed = matter(raw);
+    const raw = await readCachedFile(file);
+    const parsed = parseMatterCached(file, raw);
     const body = parsed.content;
     const bodyNoFences = body.replace(/```[\s\S]*?```/g, '');
     const title =
@@ -960,17 +1252,268 @@ async function checkPlateDocsHouseStyle(
   }
 }
 
-const SKILLS_PLATE_DIR = path.join(process.cwd(), '../../skills/plate');
-const CLI_CODEMOD_DIR = path.join(
-  process.cwd(),
-  '../../packages/cli/src/codemod'
-);
+const SKILLS_PLATE_DIR = path.join(REPO_ROOT, 'skills/plate');
+const CLI_CODEMOD_DIR = path.join(REPO_ROOT, 'packages/cli/src/codemod');
 const PLATE_REGISTRY_ITEM_REGEX = /@plate\/([a-z0-9][a-z0-9-]*)/gu;
 const FENCE_OPEN_REGEX = /^\s*(`{3,}|~{3,})([^\n]*)$/;
 const CODE_LANG_REGEX = /^(?:tsx?|jsx?|typescript|javascript)(?:\s|$)/;
 const REMOVED_REGISTRY_KIT_PREFIX = '@/components/editor/plugins/';
 const LEGACY_UDECODE_PLATE_REGEX = /^@udecode\/plate(?:\/|-|$)/;
 const ARCHIVE_DOC_PREFIX_REGEX = /^(?:changelog|releases|migration)\//;
+
+export type FenceImportSpec = {
+  defaultName: string | null;
+  kind: 'export' | 'import';
+  namedBindings: string[];
+  specifier: string;
+};
+
+const FENCE_COMMENT_OR_STRING_RE =
+  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/gu;
+const FENCE_IMPORT_RE =
+  /(?:^|[;\n])\s*import\s+(?:type\s+)?([\s\S]*?)\s+from\s*(['"])([^'"]+)\2/gu;
+const FENCE_SIDE_EFFECT_IMPORT_RE = /(?:^|[;\n])\s*import\s*(['"])([^'"]+)\1/gu;
+const FENCE_EXPORT_FROM_RE =
+  /(?:^|[;\n])\s*export\s+(?:type\s+)?(\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[\s\S]*?\})\s*from\s*(['"])([^'"]+)\2/gu;
+const IDENT_RE = /^[A-Za-z_$][\w$]*$/u;
+const BINDING_RE =
+  /^(?:type\s+)?([A-Za-z_$][\w$]*)(?:\s+as\s+[A-Za-z_$][\w$]*)?$/u;
+
+export function extractFenceImportsFast(
+  code: string
+): FenceImportSpec[] | null {
+  if (
+    !code.includes('platejs') &&
+    !code.includes(REMOVED_REGISTRY_KIT_PREFIX) &&
+    !code.includes('@udecode/plate')
+  ) {
+    return [];
+  }
+  if (code.includes('`')) return null;
+
+  // Strip comments while keeping quoted string literals intact.
+  const stripped = code.replace(FENCE_COMMENT_OR_STRING_RE, (token) =>
+    token.startsWith('/') ? ' ' : token
+  );
+
+  // Bail on string literals containing import/export keywords that could fool regex matching.
+  const results: FenceImportSpec[] = [];
+
+  for (const match of stripped.matchAll(FENCE_IMPORT_RE)) {
+    const clause = match[1].trim();
+    const specifier = match[3];
+    if (clause.includes('\nimport ') || clause.includes(';')) return null;
+    let defaultName: string | null = null;
+    const namedBindings: string[] = [];
+
+    if (clause.startsWith('*')) {
+      if (!/^\*\s+as\s+[A-Za-z_$][\w$]*$/u.test(clause)) return null;
+    } else if (clause.startsWith('{') && clause.endsWith('}')) {
+      const inner = clause.slice(1, -1);
+      for (const rawPart of inner.split(',')) {
+        const part = rawPart.trim();
+        if (!part) continue;
+        const m = BINDING_RE.exec(part);
+        if (!m) return null;
+        namedBindings.push(m[1]);
+      }
+    } else if (clause.includes('{')) {
+      const commaIdx = clause.indexOf(',');
+      if (commaIdx === -1) return null;
+      const defPart = clause.slice(0, commaIdx).trim();
+      const restPart = clause.slice(commaIdx + 1).trim();
+      if (!IDENT_RE.test(defPart)) return null;
+      defaultName = defPart;
+      if (restPart.startsWith('{') && restPart.endsWith('}')) {
+        for (const rawPart of restPart.slice(1, -1).split(',')) {
+          const part = rawPart.trim();
+          if (!part) continue;
+          const m = BINDING_RE.exec(part);
+          if (!m) return null;
+          namedBindings.push(m[1]);
+        }
+      } else if (!/^\*\s+as\s+[A-Za-z_$][\w$]*$/u.test(restPart)) {
+        return null;
+      }
+    } else if (IDENT_RE.test(clause)) {
+      defaultName = clause;
+    } else {
+      return null;
+    }
+
+    results.push({ defaultName, kind: 'import', namedBindings, specifier });
+  }
+
+  for (const match of stripped.matchAll(FENCE_SIDE_EFFECT_IMPORT_RE)) {
+    results.push({
+      defaultName: null,
+      kind: 'import',
+      namedBindings: [],
+      specifier: match[2],
+    });
+  }
+
+  for (const match of stripped.matchAll(FENCE_EXPORT_FROM_RE)) {
+    const clause = match[1].trim();
+    const specifier = match[3];
+    const namedBindings: string[] = [];
+    if (clause.startsWith('{') && clause.endsWith('}')) {
+      for (const rawPart of clause.slice(1, -1).split(',')) {
+        const part = rawPart.trim();
+        if (!part) continue;
+        const m = BINDING_RE.exec(part);
+        if (!m) return null;
+        namedBindings.push(m[1]);
+      }
+    }
+    results.push({
+      defaultName: null,
+      kind: 'export',
+      namedBindings,
+      specifier,
+    });
+  }
+
+  return results;
+}
+
+async function extractFenceImportsTs(code: string): Promise<FenceImportSpec[]> {
+  const ts = await getTs();
+  const sf = ts.createSourceFile(
+    'snippet.tsx',
+    code,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TSX
+  );
+  const results: FenceImportSpec[] = [];
+
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) && !ts.isExportDeclaration(stmt)) {
+      continue;
+    }
+    if (!stmt.moduleSpecifier || !ts.isStringLiteral(stmt.moduleSpecifier)) {
+      continue;
+    }
+    const specifier = stmt.moduleSpecifier.text;
+    if (ts.isImportDeclaration(stmt)) {
+      const defaultName = stmt.importClause?.name?.text ?? null;
+      const namedBindings: string[] = [];
+      const bindings = stmt.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const element of bindings.elements) {
+          namedBindings.push((element.propertyName ?? element.name).text);
+        }
+      }
+      results.push({ defaultName, kind: 'import', namedBindings, specifier });
+    } else {
+      const namedBindings: string[] = [];
+      if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+        for (const element of stmt.exportClause.elements) {
+          namedBindings.push((element.propertyName ?? element.name).text);
+        }
+      }
+      results.push({
+        defaultName: null,
+        kind: 'export',
+        namedBindings,
+        specifier,
+      });
+    }
+  }
+
+  return results;
+}
+
+function loadCachedWorkspacePlateExports(repoRoot: string) {
+  const cachePath = path.join(
+    resolveWwwCacheDir(APP_ROOT),
+    'plate-public-exports.json'
+  );
+  const anchorFiles = [
+    'tooling/scripts/plate-public-exports.mjs',
+    'packages/platejs/package.json',
+    'packages/platejs/scripts/subpath-source-map.json',
+  ];
+
+  const statEntry = (relPath: string) => {
+    try {
+      const st = statSync(path.join(repoRoot, relPath));
+      return `${st.size}:${st.mtimeMs}`;
+    } catch {
+      return null;
+    }
+  };
+
+  if (existsSync(cachePath)) {
+    try {
+      const stamp = JSON.parse(readFileSync(cachePath, 'utf-8')) as {
+        exportsByEntrypoint?: Record<string, string[]>;
+        schemaVersion?: number;
+        stats?: Record<string, string>;
+      };
+      if (
+        stamp.schemaVersion === PLATE_EXPORTS_CACHE_SCHEMA_VERSION &&
+        stamp.stats &&
+        stamp.exportsByEntrypoint
+      ) {
+        let fresh = true;
+        for (const relPath of anchorFiles) {
+          if (statEntry(relPath) !== stamp.stats[relPath]) {
+            fresh = false;
+            break;
+          }
+        }
+        if (fresh) {
+          for (const [relPath, expectedStat] of Object.entries(stamp.stats)) {
+            if (statEntry(relPath) !== expectedStat) {
+              fresh = false;
+              break;
+            }
+          }
+        }
+        if (fresh) {
+          return new Map(
+            Object.entries(stamp.exportsByEntrypoint).map(([spec, names]) => [
+              spec,
+              new Set(names),
+            ])
+          );
+        }
+      }
+    } catch {
+      // Rebuild on malformed cache.
+    }
+  }
+
+  const { exportsByEntrypoint, readFiles } =
+    collectWorkspacePlateExportsWithMeta(repoRoot);
+  const stats: Record<string, string> = {};
+  for (const relPath of new Set([...anchorFiles, ...readFiles])) {
+    const value = statEntry(relPath);
+    if (value !== null) stats[relPath] = value;
+  }
+
+  try {
+    mkdirSync(path.dirname(cachePath), { recursive: true });
+    const tempPath = `${cachePath}.${process.pid}.tmp`;
+    writeFileSync(
+      tempPath,
+      `${JSON.stringify({
+        exportsByEntrypoint: Object.fromEntries(
+          [...exportsByEntrypoint].map(([spec, names]) => [spec, [...names]])
+        ),
+        schemaVersion: PLATE_EXPORTS_CACHE_SCHEMA_VERSION,
+        stats,
+      })}\n`
+    );
+    renameSync(tempPath, cachePath);
+  } catch {
+    // Cache writes are best-effort.
+  }
+
+  return exportsByEntrypoint;
+}
 
 function extractCodeFences(markdown: string) {
   const fences: Array<{ code: string; meta: string }> = [];
@@ -1024,46 +1567,39 @@ async function collectMarkdownFiles(dir: string, out: string[] = []) {
   return out;
 }
 
-async function checkPlateDocCodeImports() {
-  const repoRoot = path.resolve(process.cwd(), '../..');
-  const { exportsByEntrypoint: symbolsByEntrypoint } =
-    collectWorkspacePlateExports(repoRoot);
+let cachedSkillMdFiles: string[] | undefined;
 
-  const allDocFiles = await collectMarkdownFiles(CONTENT_DIR);
+async function getSkillMdFiles(): Promise<string[]> {
+  if (!cachedSkillMdFiles) {
+    cachedSkillMdFiles = await collectMarkdownFiles(SKILLS_PLATE_DIR);
+    await Promise.all(cachedSkillMdFiles.map((file) => readCachedFile(file)));
+  }
+  return cachedSkillMdFiles;
+}
+
+async function checkPlateDocCodeImports() {
+  const symbolsByEntrypoint = loadCachedWorkspacePlateExports(REPO_ROOT);
+
+  const allDocFiles = await getContentMdxFiles();
   const docFiles = allDocFiles.filter((fullPath) => {
     const rel = path.relative(CONTENT_DIR, fullPath).replaceAll('\\', '/');
     return !ARCHIVE_DOC_PREFIX_REGEX.test(rel);
   });
-  const skillFiles = await collectMarkdownFiles(SKILLS_PLATE_DIR);
+  const skillFiles = await getSkillMdFiles();
   const findings: string[] = [];
 
   for (const fullPath of [...docFiles, ...skillFiles]) {
-    const rel = path.relative(repoRoot, fullPath).replaceAll('\\', '/');
-    const source = await fs.readFile(fullPath, 'utf-8');
+    const rel = path.relative(REPO_ROOT, fullPath).replaceAll('\\', '/');
+    const source = await readCachedFile(fullPath);
 
     for (const { code, meta } of extractCodeFences(source)) {
       if (/\bdont\b/.test(meta)) continue;
 
-      const sf = ts.createSourceFile(
-        'snippet.tsx',
-        code,
-        ts.ScriptTarget.Latest,
-        false,
-        ts.ScriptKind.TSX
-      );
+      const specs =
+        extractFenceImportsFast(code) ?? (await extractFenceImportsTs(code));
 
-      for (const stmt of sf.statements) {
-        if (!ts.isImportDeclaration(stmt) && !ts.isExportDeclaration(stmt)) {
-          continue;
-        }
-        if (
-          !stmt.moduleSpecifier ||
-          !ts.isStringLiteral(stmt.moduleSpecifier)
-        ) {
-          continue;
-        }
-
-        const specifier = stmt.moduleSpecifier.text;
+      for (const stmt of specs) {
+        const { specifier } = stmt;
 
         if (specifier.startsWith(REMOVED_REGISTRY_KIT_PREFIX)) {
           findings.push(
@@ -1092,36 +1628,21 @@ async function checkPlateDocCodeImports() {
           continue;
         }
 
-        if (ts.isImportDeclaration(stmt)) {
-          if (stmt.importClause?.name && !exportedSymbols.has('default')) {
-            findings.push(
-              `${rel}: "${specifier}" has no default export ("${stmt.importClause.name.text}")`
-            );
-          }
-
-          const bindings = stmt.importClause?.namedBindings;
-          if (bindings && ts.isNamedImports(bindings)) {
-            for (const element of bindings.elements) {
-              const importedName = (element.propertyName ?? element.name).text;
-              if (!exportedSymbols.has(importedName)) {
-                findings.push(
-                  `${rel}: "${importedName}" is not exported from "${specifier}"`
-                );
-              }
-            }
-          }
-        } else if (
-          ts.isExportDeclaration(stmt) &&
-          stmt.exportClause &&
-          ts.isNamedExports(stmt.exportClause)
+        if (
+          stmt.kind === 'import' &&
+          stmt.defaultName &&
+          !exportedSymbols.has('default')
         ) {
-          for (const element of stmt.exportClause.elements) {
-            const exportedName = (element.propertyName ?? element.name).text;
-            if (!exportedSymbols.has(exportedName)) {
-              findings.push(
-                `${rel}: "${exportedName}" is not exported from "${specifier}"`
-              );
-            }
+          findings.push(
+            `${rel}: "${specifier}" has no default export ("${stmt.defaultName}")`
+          );
+        }
+
+        for (const importedName of stmt.namedBindings) {
+          if (!exportedSymbols.has(importedName)) {
+            findings.push(
+              `${rel}: "${importedName}" is not exported from "${specifier}"`
+            );
           }
         }
       }
@@ -1154,18 +1675,18 @@ async function collectSourceFiles(
 
 async function checkPlateRegistryRefs() {
   const knownItems = new Set(registry.items.map((item) => item.name));
-  const allDocFiles = await collectMarkdownFiles(CONTENT_DIR);
+  const allDocFiles = await getContentMdxFiles();
   const enDocFiles = allDocFiles.filter((fullPath) => {
     const rel = path.relative(CONTENT_DIR, fullPath).replaceAll('\\', '/');
     return !rel.endsWith('.cn.mdx') && !ARCHIVE_DOC_PREFIX_REGEX.test(rel);
   });
-  const skillFiles = await collectMarkdownFiles(SKILLS_PLATE_DIR);
+  const skillFiles = await getSkillMdFiles();
   const cliCodemodFiles = await collectSourceFiles(CLI_CODEMOD_DIR, ['.ts']);
   const findings: string[] = [];
 
   for (const fullPath of [...enDocFiles, ...skillFiles, ...cliCodemodFiles]) {
     const rel = path.relative(REPO_ROOT, fullPath).replaceAll('\\', '/');
-    const source = await fs.readFile(fullPath, 'utf-8');
+    const source = await readCachedFile(fullPath);
 
     for (const [lineIndex, line] of source.split('\n').entries()) {
       for (const match of line.matchAll(PLATE_REGISTRY_ITEM_REGEX)) {
@@ -1193,7 +1714,7 @@ async function checkWorkflowDocsProbes(sourceUrls: Set<string>) {
 
   for (const fullPath of WORKFLOW_DOCS_PROBE_FILES) {
     const rel = path.relative(REPO_ROOT, fullPath).replaceAll('\\', '/');
-    const source = await fs.readFile(fullPath, 'utf-8');
+    const source = await readCachedFile(fullPath);
 
     for (const [lineIndex, line] of source.split('\n').entries()) {
       for (const match of line.matchAll(WORKFLOW_DOCS_PROBE_REGEX)) {
@@ -1230,7 +1751,7 @@ async function checkSkillByteBudgets() {
   let totalBytes = 0;
 
   const entryPath = path.join(SKILLS_PLATE_DIR, 'SKILL.md');
-  const entrySource = await fs.readFile(entryPath, 'utf-8');
+  const entrySource = await readCachedFile(entryPath);
   const entryBytes = Buffer.byteLength(entrySource, 'utf-8');
   totalBytes += entryBytes;
 
@@ -1248,7 +1769,7 @@ async function checkSkillByteBudgets() {
 
   for (const entry of refEntries) {
     const refPath = path.join(refsDir, entry.name);
-    const refSource = await fs.readFile(refPath, 'utf-8');
+    const refSource = await readCachedFile(refPath);
     const refBytes = Buffer.byteLength(refSource, 'utf-8');
     totalBytes += refBytes;
 
@@ -1273,34 +1794,61 @@ async function checkSkillByteBudgets() {
   );
 }
 
-try {
-  const sourcePaths = [...new Set(await getGeneratedSourcePaths())];
-  const sourceRoutes = getSourceRoutes(sourcePaths);
-  const docsMeta = await readDocsMeta();
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      realpathSync(path.resolve(process.argv[1])) === realpathSync(SCRIPT_PATH)
+    );
+  } catch {
+    return path.resolve(process.argv[1]) === SCRIPT_PATH;
+  }
+};
 
-  checkDocsMetaOverlay(docsMeta);
-  checkNavRoutes(docsMeta, sourceRoutes.en);
-  await checkWorkflowDocsProbes(sourceRoutes.en);
-  await checkCnAppOnlyDocsRoutes();
-  await checkChineseRoutes(sourceRoutes);
-  checkChineseFallbackDocRoutes(sourceRoutes);
-  checkChinesePagerHrefLookup();
-  await checkPackageDocs();
-  await checkDocsAnchors(sourcePaths);
-  await checkPlateDocsHouseStyle(docsMeta, sourceRoutes.en);
-  await checkPlateDocCodeImports();
-  await checkPlateRegistryRefs();
-  await checkSkillByteBudgets();
-  console.info('Docs source parity check passed.');
-} catch (error) {
-  console.error(
-    `Docs source parity check failed: ${error instanceof Error ? error.message : String(error)}`
-  );
-  console.error(
-    'Invariant: EN/CN docs routes, navigation meta, anchors, house style, and platejs/* code-fence imports must match live workspace source.'
-  );
-  console.error(
-    'Fix: repair the flagged docs file or manifest (run `pnpm --filter www api-reference` if exports changed) and rerun `pnpm --filter www typecheck`.'
-  );
-  process.exit(1);
+if (isMain()) {
+  try {
+    if (process.argv.includes('--ensure-source')) {
+      ensureDocsSource();
+    }
+
+    const sourcePaths = [...new Set(await getGeneratedSourcePaths())];
+    const sourceRoutes = getSourceRoutes(sourcePaths);
+    const docsMeta = await readDocsMeta();
+
+    checkDocsMetaOverlay(docsMeta);
+    checkNavRoutes(docsMeta, sourceRoutes.en);
+    await checkWorkflowDocsProbes(sourceRoutes.en);
+    await checkCnAppOnlyDocsRoutes();
+    await checkChineseRoutes(sourceRoutes);
+    checkChineseFallbackDocRoutes(sourceRoutes);
+    checkChinesePagerHrefLookup();
+    await checkPackageDocs();
+    await checkDocsAnchors(sourcePaths);
+    await checkPlateDocsHouseStyle(docsMeta, sourceRoutes.en);
+    await checkPlateDocCodeImports();
+    await checkPlateRegistryRefs();
+    await checkSkillByteBudgets();
+
+    if (process.argv.includes('--with-color-reads')) {
+      const docsByRelPath = new Map<string, string>();
+      for (const [absPath, content] of fileSourceCache) {
+        const rel = path.relative(REPO_ROOT, absPath).replaceAll('\\', '/');
+        docsByRelPath.set(rel, content);
+      }
+      await checkDocsColorReads({ docsByRelPath, repoRoot: REPO_ROOT });
+    }
+
+    console.info('Docs source parity check passed.');
+  } catch (error) {
+    console.error(
+      `Docs source parity check failed: ${error instanceof Error ? error.message : String(error)}`
+    );
+    console.error(
+      'Invariant: EN/CN docs routes, navigation meta, anchors, house style, and platejs/* code-fence imports must match live workspace source.'
+    );
+    console.error(
+      'Fix: repair the flagged docs file or manifest (run `pnpm --filter www api-reference` if exports changed) and rerun `pnpm --filter www typecheck`.'
+    );
+    process.exit(1);
+  }
 }

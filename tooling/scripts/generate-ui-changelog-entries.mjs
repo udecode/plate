@@ -10,6 +10,7 @@ import {
   checkRegistryChangelogArtifacts,
   inferRegistryHints,
   materializeRegistryChangelogAggregatesFromDir,
+  resolveBunBin,
   writeRegistryChangelogAggregates,
   writeRegistryChangelogEvents,
 } from './ui-changelog/ui-changelog-artifacts.mjs';
@@ -228,17 +229,8 @@ function main() {
     // The scaffold's JSON frontmatter is not the repository format, so lint
     // would fail on every new entry.
     execFileSync(
-      'pnpm',
-      [
-        'exec',
-        'bun',
-        'fmt',
-        '--no-script',
-        '-c',
-        OXFMT_CONFIG_PATH,
-        '--write',
-        targetPath,
-      ],
+      resolveBunBin(),
+      ['fmt', '--no-script', '-c', OXFMT_CONFIG_PATH, '--write', targetPath],
       {
         stdio: 'ignore',
       }

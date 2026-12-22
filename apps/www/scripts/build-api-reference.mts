@@ -3,16 +3,12 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
-  rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -65,6 +61,56 @@ export const API_REFERENCE_CACHE_SCHEMA_VERSION = 1;
 
 const sha256Buffer = (value: Buffer | string) =>
   createHash('sha256').update(value).digest('hex');
+
+const globToRegExp = (pattern: string) => {
+  const normalized = pattern.replace(/^\.\//u, '').replace(/\/+$/u, '');
+  let source = '^';
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i];
+    if (ch === '*') {
+      if (normalized[i + 1] === '*') {
+        if (normalized[i + 2] === '/') {
+          source += '(?:.*/)?';
+          i += 2;
+        } else {
+          source += '.*';
+          i += 1;
+        }
+      } else {
+        source += '[^/]*';
+      }
+    } else if (ch === '?') {
+      source += '[^/]';
+    } else if ('\\^$+?.()|[]{}'.includes(ch)) {
+      source += `\\${ch}`;
+    } else {
+      source += ch;
+    }
+  }
+  const hasGlob = /[*?]/u.test(normalized);
+  source += hasGlob ? '$' : '(?:/.*)?$';
+  return new RegExp(source, 'u');
+};
+
+export const isIncludedByPackageFiles = (
+  relPath: string,
+  filesPatterns: readonly string[] | undefined
+) => {
+  const normalized = relPath.replaceAll('\\', '/').replace(/^\.\//u, '');
+  if (normalized === 'package.json') return true;
+  if (!Array.isArray(filesPatterns)) return true;
+
+  let included = false;
+  for (const rawPattern of filesPatterns) {
+    if (typeof rawPattern !== 'string' || rawPattern.trim() === '') continue;
+    const negated = rawPattern.startsWith('!');
+    const pattern = negated ? rawPattern.slice(1) : rawPattern;
+    if (globToRegExp(pattern).test(normalized)) {
+      included = !negated;
+    }
+  }
+  return included;
+};
 
 const walkDistFiles = (dir: string, rel = ''): string[] => {
   if (!existsSync(dir)) return [];
@@ -179,33 +225,69 @@ const symbolKind = (symbol: TS.Symbol) => {
   return 'symbol';
 };
 
-const findSource = (sourceFile: TS.SourceFile, declaration: TS.Declaration) => {
-  const prefix = sourceFile.text.slice(0, declaration.getStart(sourceFile));
-  const matches = Array.from(prefix.matchAll(/#region ([^\n]+\.d\.ts)/g));
-  const declarationSource = matches.at(-1)?.[1];
+const regionIndexCache = new WeakMap<
+  TS.SourceFile,
+  Array<{ offset: number; source: string }>
+>();
+const resolvedSourceCache = new Map<string, string>();
 
+const getRegionIndex = (sourceFile: TS.SourceFile) => {
+  let regions = regionIndexCache.get(sourceFile);
+  if (regions) return regions;
+
+  regions = [];
+  for (const match of sourceFile.text.matchAll(/#region ([^\n]+\.d\.ts)/g)) {
+    regions.push({ offset: match.index ?? 0, source: match[1] });
+  }
+  regionIndexCache.set(sourceFile, regions);
+  return regions;
+};
+
+export const findRegionSourceAtOffset = (
+  regions: ReadonlyArray<{ offset: number; source: string }>,
+  start: number
+) => {
+  if (regions.length === 0) return null;
+
+  let lo = 0;
+  let hi = regions.length - 1;
+  let matchedIndex = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (regions[mid].offset < start) {
+      matchedIndex = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return matchedIndex === -1 ? null : regions[matchedIndex].source;
+};
+
+const findSource = (sourceFile: TS.SourceFile, declaration: TS.Declaration) => {
+  const declarationSource = findRegionSourceAtOffset(
+    getRegionIndex(sourceFile),
+    declaration.getStart(sourceFile)
+  );
   if (!declarationSource) return null;
+  const cached = resolvedSourceCache.get(declarationSource);
+  if (cached !== undefined) return cached;
 
   const sourceStem = declarationSource.replace(declarationSuffixPattern, '');
   const candidates = [`${sourceStem}.ts`, `${sourceStem}.tsx`];
-
+  let resolved = relative(
+    repoRoot,
+    join(packageDirectory, candidates[0])
+  ).replaceAll('\\', '/');
   for (const candidate of candidates) {
-    try {
-      readFileSync(join(packageDirectory, candidate));
-
-      return relative(repoRoot, join(packageDirectory, candidate)).replaceAll(
-        '\\',
-        '/'
-      );
-    } catch {
-      // Skip malformed source links while scanning API references.
+    const candidatePath = join(packageDirectory, candidate);
+    if (existsSync(candidatePath)) {
+      resolved = relative(repoRoot, candidatePath).replaceAll('\\', '/');
+      break;
     }
   }
-
-  return relative(repoRoot, join(packageDirectory, candidates[0])).replaceAll(
-    '\\',
-    '/'
-  );
+  resolvedSourceCache.set(declarationSource, resolved);
+  return resolved;
 };
 
 const resolveSymbol = (checker: TS.TypeChecker, symbol: TS.Symbol) =>
@@ -221,6 +303,9 @@ const formatDeclaration = (
   publicExports: Map<TS.Symbol, PublicTypeExport[]>
 ) => {
   const sourceFile = declaration.getSourceFile();
+  const rawText = declaration.getText(sourceFile);
+  if (!rawText.includes('plitejs')) return rawText;
+
   const start = declaration.getStart(sourceFile);
   const replacements: Array<{ end: number; start: number; text: string }> = [];
 
@@ -281,20 +366,19 @@ const formatDeclaration = (
         text.slice(0, replacement.start) +
         replacement.text +
         text.slice(replacement.end),
-      declaration.getText(sourceFile)
+      rawText
     );
 };
 
-const extractEntrypoint = async (
+const extractEntrypoint = (
   packageRoot: string,
   entrypoint: string,
   declarationRelativePath: string,
-  runtimeRelativePath: string,
+  runtimeNames: Set<string>,
   program: TS.Program,
   publicExports: Map<TS.Symbol, PublicTypeExport[]>
 ) => {
   const declarationPath = join(packageRoot, declarationRelativePath);
-  const runtimePath = join(packageRoot, runtimeRelativePath);
   const checker = program.getTypeChecker();
   const sourceFile = program.getSourceFile(declarationPath);
 
@@ -310,10 +394,6 @@ const extractEntrypoint = async (
     );
   }
 
-  const runtimeModule = (await import(
-    `${pathToFileURL(runtimePath).href}?api-reference=${Date.now()}`
-  )) as Record<string, unknown>;
-  const runtimeNames = new Set(Object.keys(runtimeModule));
   const exportedSymbols = checker
     .getExportsOfModule(moduleSymbol)
     .sort((left, right) => left.name.localeCompare(right.name));
@@ -362,19 +442,45 @@ const extractEntrypoint = async (
                 formatDeclaration(fnDecl, checker, publicExports)
               )
               .join('\n')
-          : declaration && declarationSourceFile
+          : declaration
             ? formatDeclaration(declaration, checker, publicExports)
             : checker.typeToString(
                 checker.getTypeOfSymbolAtLocation(exportedSymbol, sourceFile),
                 sourceFile,
                 ts.TypeFormatFlags.NoTruncation
               ),
-      source:
-        declaration && declarationSourceFile
-          ? findSource(declarationSourceFile, declaration)
-          : null,
+      source: declaration
+        ? findSource(declaration.getSourceFile(), declaration)
+        : null,
       typeParameters,
     };
+  });
+};
+
+const runBaselineEnforcement = (
+  symbols: Record<string, SymbolFact>,
+  args: Set<string>
+) => {
+  process.exitCode = enforceBaseline({
+    file: baselineFile,
+    found: {
+      [undocumentedRule]: {},
+      ...groupFindings(
+        Object.values(symbols)
+          .filter((fact) => !fact.documentation.trim())
+          .map((fact) => ({
+            file: fact.entrypoint,
+            identity: fact.name,
+            rule: undocumentedRule,
+          }))
+      ),
+    },
+    lowerCommand: 'pnpm --filter www api-reference',
+    mode:
+      (['check', 'init'] as const).find((mode) => args.has(`--${mode}`)) ??
+      'lower',
+    newFindingsHelp: `Each public ${packageName} export needs a doc comment that says what it is for. Write it on the declaration in the package source.`,
+    rules: [undocumentedRule],
   });
 };
 
@@ -401,115 +507,127 @@ const main = async (argv = process.argv.slice(2)) => {
   }
 
   const inputSha256 = computeApiReferenceManifestInputHash();
-  if (manifestOnly && !force && readFreshApiReferenceCache({ inputSha256 })) {
-    return;
+  if (!force && readFreshApiReferenceCache({ inputSha256 })) {
+    if (manifestOnly) return;
+    if (args.has('--check')) {
+      const cachedManifest = JSON.parse(readFileSync(outputPath, 'utf-8')) as {
+        packages?: Record<string, { symbols?: Record<string, SymbolFact> }>;
+      };
+      const cachedSymbols = cachedManifest.packages?.[packageName]?.symbols;
+      if (cachedSymbols) {
+        runBaselineEnforcement(cachedSymbols, args);
+        return;
+      }
+    }
   }
 
   await ensureTs();
 
-  const tempRoot = mkdtempSync(join(tmpdir(), 'plate-api-reference-'));
+  const packageJson = JSON.parse(
+    readFileSync(join(packageDirectory, 'package.json'), 'utf-8')
+  ) as {
+    exports: Record<
+      string,
+      string | { default?: string; import?: string; types?: string }
+    >;
+    files?: string[];
+  };
+  const entrypoints = Object.entries(packageJson.exports).flatMap(
+    ([entrypoint, target]) => {
+      if (typeof target === 'string' || !target.types) return [];
+
+      const runtime = target.import ?? target.default;
+
+      if (!runtime) {
+        throw new Error(
+          `${specifier(entrypoint)} has packed types but no runtime output.`
+        );
+      }
+
+      if (
+        !isIncludedByPackageFiles(target.types, packageJson.files) ||
+        !existsSync(join(packageDirectory, target.types))
+      ) {
+        throw new Error(`Missing packed declaration ${target.types}.`);
+      }
+
+      if (
+        !isIncludedByPackageFiles(runtime, packageJson.files) ||
+        !existsSync(join(packageDirectory, runtime))
+      ) {
+        throw new Error(
+          `${specifier(entrypoint)} has packed types but no runtime output.`
+        );
+      }
+
+      return [{ declaration: target.types, entrypoint, runtime }];
+    }
+  );
+
+  const runTag = Date.now();
+  const runtimeImportsPromise = Promise.all(
+    entrypoints.map(async (entry) => {
+      const runtimePath = join(packageDirectory, entry.runtime);
+      const runtimeModule = (await import(
+        `${pathToFileURL(runtimePath).href}?api-reference=${runTag}`
+      )) as Record<string, unknown>;
+      return [entry.entrypoint, new Set(Object.keys(runtimeModule))] as const;
+    })
+  );
+
+  const program = ts.createProgram(
+    entrypoints.map((entry) => join(packageDirectory, entry.declaration)),
+    {
+      allowJs: false,
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      noEmit: true,
+      skipLibCheck: true,
+      target: ts.ScriptTarget.ESNext,
+    }
+  );
+  const checker = program.getTypeChecker();
+  const publicExports = new Map<TS.Symbol, PublicTypeExport[]>();
+
+  for (const entry of entrypoints) {
+    const sourceFile = program.getSourceFile(
+      join(packageDirectory, entry.declaration)
+    );
+    const moduleSymbol = sourceFile && checker.getSymbolAtLocation(sourceFile);
+
+    if (!moduleSymbol) continue;
+
+    for (const exported of checker.getExportsOfModule(moduleSymbol)) {
+      const symbol = resolveSymbol(checker, exported);
+      const entries = publicExports.get(symbol) ?? [];
+      entries.push({
+        entrypoint: specifier(entry.entrypoint),
+        name: exported.name,
+      });
+      publicExports.set(symbol, entries);
+    }
+  }
+
+  const runtimeNamesByEntrypoint = new Map(await runtimeImportsPromise);
   const symbols: Record<string, SymbolFact> = {};
 
-  try {
-    const packOutput = execFileSync(
-      'pnpm',
-      ['pack', '--pack-destination', tempRoot, '--json'],
-      {
-        cwd: packageDirectory,
-        encoding: 'utf-8',
-        env: { ...process.env, PLATE_SKIP_PACKAGE_DOCS: '1' },
-      }
+  for (const entry of entrypoints) {
+    const facts = extractEntrypoint(
+      packageDirectory,
+      entry.entrypoint,
+      entry.declaration,
+      runtimeNamesByEntrypoint.get(entry.entrypoint) ?? new Set(),
+      program,
+      publicExports
     );
-    // pnpm prints the prepack banner to stdout ahead of the JSON.
-    const packResult = JSON.parse(
-      packOutput.slice(packOutput.search(/^\{/m))
-    ) as {
-      filename: string;
-    };
-    execFileSync('tar', ['-xzf', packResult.filename, '-C', tempRoot]);
 
-    const packageRoot = join(tempRoot, 'package');
-    symlinkSync(
-      join(packageDirectory, 'node_modules'),
-      join(packageRoot, 'node_modules')
-    );
-    const packageJson = JSON.parse(
-      readFileSync(join(packageRoot, 'package.json'), 'utf-8')
-    ) as {
-      exports: Record<
-        string,
-        string | { default?: string; import?: string; types?: string }
-      >;
-    };
-    const entrypoints = Object.entries(packageJson.exports).flatMap(
-      ([entrypoint, target]) => {
-        if (typeof target === 'string' || !target.types) return [];
+    for (const fact of facts) {
+      const id = `${fact.entrypoint}:${fact.name}`;
 
-        const runtime = target.import ?? target.default;
+      if (symbols[id]) throw new Error(`Duplicate API fact ${id}.`);
 
-        if (!runtime) {
-          throw new Error(
-            `${specifier(entrypoint)} has packed types but no runtime output.`
-          );
-        }
-
-        return [{ declaration: target.types, entrypoint, runtime }];
-      }
-    );
-    const program = ts.createProgram(
-      entrypoints.map((entry) => join(packageRoot, entry.declaration)),
-      {
-        allowJs: false,
-        module: ts.ModuleKind.NodeNext,
-        moduleResolution: ts.ModuleResolutionKind.NodeNext,
-        noEmit: true,
-        skipLibCheck: true,
-        target: ts.ScriptTarget.ESNext,
-      }
-    );
-    const checker = program.getTypeChecker();
-    const publicExports = new Map<TS.Symbol, PublicTypeExport[]>();
-
-    for (const entry of entrypoints) {
-      const sourceFile = program.getSourceFile(
-        join(packageRoot, entry.declaration)
-      );
-      const moduleSymbol =
-        sourceFile && checker.getSymbolAtLocation(sourceFile);
-
-      if (!moduleSymbol) continue;
-
-      for (const exported of checker.getExportsOfModule(moduleSymbol)) {
-        const symbol = resolveSymbol(checker, exported);
-        const entries = publicExports.get(symbol) ?? [];
-        entries.push({
-          entrypoint: specifier(entry.entrypoint),
-          name: exported.name,
-        });
-        publicExports.set(symbol, entries);
-      }
+      symbols[id] = fact;
     }
-
-    for (const entry of entrypoints) {
-      const facts = await extractEntrypoint(
-        packageRoot,
-        entry.entrypoint,
-        entry.declaration,
-        entry.runtime,
-        program,
-        publicExports
-      );
-
-      for (const fact of facts) {
-        const id = `${fact.entrypoint}:${fact.name}`;
-
-        if (symbols[id]) throw new Error(`Duplicate API fact ${id}.`);
-
-        symbols[id] = fact;
-      }
-    }
-  } finally {
-    rmSync(tempRoot, { force: true, recursive: true });
   }
 
   const manifest = `${JSON.stringify(
@@ -547,27 +665,7 @@ const main = async (argv = process.argv.slice(2)) => {
 
   if (manifestOnly) return;
 
-  process.exitCode = enforceBaseline({
-    file: baselineFile,
-    found: {
-      [undocumentedRule]: {},
-      ...groupFindings(
-        Object.values(symbols)
-          .filter((fact) => !fact.documentation.trim())
-          .map((fact) => ({
-            file: fact.entrypoint,
-            identity: fact.name,
-            rule: undocumentedRule,
-          }))
-      ),
-    },
-    lowerCommand: 'pnpm --filter www api-reference',
-    mode:
-      (['check', 'init'] as const).find((mode) => args.has(`--${mode}`)) ??
-      'lower',
-    newFindingsHelp: `Each public ${packageName} export needs a doc comment that says what it is for. Write it on the declaration in the package source.`,
-    rules: [undocumentedRule],
-  });
+  runBaselineEnforcement(symbols, args);
 };
 
 const isMain = () => {
