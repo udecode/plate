@@ -41,6 +41,7 @@ import {
   ARTIFACT_PLUGINS,
   ArtifactDocPane,
   isLiveSyncPlugin,
+  scrollProposedChangeIntoView,
 } from './artifact-doc-pane';
 import {
   type ArtifactHostChrome,
@@ -235,6 +236,9 @@ function AgentArtifactWorkspaceView({
   const paneScrollTopRef = React.useRef<Record<string, number>>({});
   const composerRef = React.useRef<HTMLDivElement>(null);
   const importInputRef = React.useRef<HTMLInputElement>(null);
+  const cancelPendingStarterRef = React.useRef<(() => void) | null>(null);
+
+  React.useEffect(() => () => cancelPendingStarterRef.current?.(), []);
 
   const turns = useArtifactTurnController({
     agentId,
@@ -309,10 +313,72 @@ function AgentArtifactWorkspaceView({
   };
 
   const selectTab = (tabId: string) => {
+    cancelPendingStarterRef.current?.();
+    cancelPendingStarterRef.current = null;
     if (tabId !== store.getSnapshot().activeTabId) {
       turns.stopTurn('switched');
     }
     store.selectTab(tabId);
+  };
+
+  const handleSelectStarter = (
+    prompt: string,
+    blockId?: string,
+    artifactId?: string
+  ) => {
+    if (derived.streaming) return;
+    cancelPendingStarterRef.current?.();
+    cancelPendingStarterRef.current = null;
+
+    if (!artifactId) {
+      void turns.submitTurn(prompt, undefined, blockId);
+      return;
+    }
+
+    const switching = artifactId !== store.getSnapshot().activeTabId;
+    if (switching) {
+      selectTab(artifactId);
+    }
+    if (store.getSnapshot().paneMode !== 'edit') {
+      changePaneMode('edit');
+    } else if (store.getDerived().activePreview !== null) {
+      store.clearPreview();
+    }
+
+    const isTargetMounted = () => {
+      const snap = store.getSnapshot();
+      return (
+        snap.activeDocId === artifactId &&
+        !store.getDerived().activeModality &&
+        Boolean(snap.activeEditor)
+      );
+    };
+
+    if (!switching || isTargetMounted()) {
+      void turns.submitTurn(prompt, undefined, blockId);
+      return;
+    }
+
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      unsub();
+      if (cancelPendingStarterRef.current === cleanup) {
+        cancelPendingStarterRef.current = null;
+      }
+    };
+    const submitWhenReady = () => {
+      cleanup();
+      void turns.submitTurn(prompt, undefined, blockId);
+    };
+    const unsub = store.subscribe(() => {
+      if (isTargetMounted()) submitWhenReady();
+    });
+    timer = setTimeout(submitWhenReady, 250);
+    cancelPendingStarterRef.current = cleanup;
   };
 
   const appendPrompt = (text: string) => {
@@ -390,6 +456,7 @@ function AgentArtifactWorkspaceView({
       store.clearPreview();
     }
     const focusReviewBar = () => {
+      scrollProposedChangeIntoView(artifactPaneRef.current);
       const bar = artifactPaneRef.current?.querySelector<HTMLElement>(
         '[data-slot="suggestion-review-bar"]'
       );
@@ -563,11 +630,7 @@ function AgentArtifactWorkspaceView({
       onOpenArtifact={reviewTurnInArtifact}
       onRetryTurn={turns.retryTurn}
       onReviewTurn={reviewTurnInArtifact}
-      onSelectStarter={(prompt, blockId) => {
-        if (!derived.streaming) {
-          void turns.submitTurn(prompt, undefined, blockId);
-        }
-      }}
+      onSelectStarter={handleSelectStarter}
       onSend={() => {
         if (onComposerSubmit) onComposerSubmit(api);
         else void turns.submitTurn();

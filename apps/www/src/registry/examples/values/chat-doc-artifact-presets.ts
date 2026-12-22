@@ -28,7 +28,7 @@ const GOALS_TEXT =
 const RISK_TEXT =
   'Biggest risk: large tables (50k+ rows) still take 40 seconds to hydrate on first open, which pilot admins flagged in three of the last five calls.';
 const WAVE_3_TEXT =
-  'Wave 3 · Dec 12: remaining pilots plus self-serve Business teams if p95 hydrate time stays under 4 seconds.';
+  'Wave 3 · Dec 12: remaining pilots plus self-serve Pro and Enterprise teams if p95 hydrate time stays under 4 seconds.';
 
 const CODE_SOURCE = [
   'export const syncRateLimit = {',
@@ -54,7 +54,7 @@ export const CHAT_DOC_ARTIFACTS: readonly AgentWorkspaceArtifact[] = [
         heading('spec-title', 2, 'Q4 Launch Spec'),
         paragraph(
           'spec-summary',
-          'Workspace Sync ships to every Business team in Q4, replacing the nightly export job with live two-way sync for docs and tables.'
+          'Workspace Sync ships to every Pro and Enterprise team in Q4, replacing the nightly export job with live two-way sync for docs and tables.'
         ),
         heading('spec-goals-heading', 3, 'Launch goals'),
         paragraph('spec-goals', GOALS_TEXT),
@@ -230,7 +230,7 @@ const REWRITES: Readonly<
   'plan-wave-3': {
     reply: 'Added a hold condition and a fallback, as Maya asked.',
     rewrite:
-      'Wave 3 · Dec 12: remaining pilots and self-serve Business teams, only if p95 hydrate time holds under 4 seconds for five straight days. Otherwise we hold Wave 3 and ship lazy hydration first.',
+      'Wave 3 · Dec 12: remaining pilots and self-serve Pro and Enterprise teams, only if p95 hydrate time holds under 4 seconds for five straight days. Otherwise we hold Wave 3 and ship lazy hydration first.',
   },
   'rl-code': {
     reply: 'Raised the ceiling for the bulk importer. Burst stays at 20.',
@@ -244,7 +244,7 @@ const REWRITES: Readonly<
   'spec-summary': {
     reply: 'Led with the change customers will feel.',
     rewrite:
-      'Workspace Sync replaces the nightly export with live two-way sync for docs and tables, shipping to every Business team in Q4.',
+      'Workspace Sync replaces the nightly export with live two-way sync for docs and tables, shipping to every Pro and Enterprise team in Q4.',
   },
 };
 

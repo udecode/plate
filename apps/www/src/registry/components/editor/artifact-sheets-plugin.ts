@@ -114,24 +114,12 @@ export function createInitialSheetDocument(): Value {
           ),
           type: 'tableRow',
         },
+        ledgerRow('Starter', '42', '15.00', '=qty * rate', '=line_total * 12'),
+        ledgerRow('Pro', '25', '39.00', '=qty * rate', '=line_total * 12'),
         ledgerRow(
-          'Team Seat',
-          '42',
-          '18.00',
-          '=qty * rate',
-          '=line_total * 12'
-        ),
-        ledgerRow(
-          'Growth Seat',
-          '25',
-          '29.00',
-          '=qty * rate',
-          '=line_total * 12'
-        ),
-        ledgerRow(
-          'Business Seat',
+          'Enterprise',
           '12',
-          '59.00',
+          '89.00',
           '=qty * rate',
           '=line_total * 12'
         ),
@@ -224,10 +212,10 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
     {
       cells: {
         aiSummary:
-          'Wave 1 dogfood pilot: 35 seats at $29 ($1,015/mo), low risk on live sync.',
+          'Wave 1 dogfood pilot: 35 Pro seats at $39 ($1,365/mo), low risk on live sync.',
         brief: ['northwind-rollout-plan.pdf', 'sso-config-spec.md'],
         owner: ['priya'],
-        rate: 29,
+        rate: 39,
         seats: 35,
         status: ['done'],
         targetDate: '2026-11-14',
@@ -241,7 +229,7 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
       cells: {
         brief: ['acme-legal-worm-audit.pdf'],
         owner: ['maya'],
-        rate: 59,
+        rate: 89,
         seats: 18,
         status: ['blocked'],
         targetDate: '2026-12-05',
@@ -255,7 +243,7 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
       cells: {
         brief: ['studio-kite-design-brief.pdf'],
         owner: ['samir'],
-        rate: 18,
+        rate: 15,
         seats: 12,
         status: ['in-progress'],
         targetDate: '2026-12-12',
@@ -269,7 +257,7 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
       cells: {
         brief: ['horizon-ops-capacity-model.xlsx', 'hydration-gate-spec.md'],
         owner: ['elena'],
-        rate: 59,
+        rate: 89,
         seats: 50,
         status: ['not-started'],
         targetDate: '2027-01-16',

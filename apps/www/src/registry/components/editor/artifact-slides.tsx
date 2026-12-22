@@ -62,11 +62,11 @@ export const INITIAL_AGENT_SLIDES: readonly AgentSlide[] = [
         h('s1-h', 'Q4 Workspace Sync Launch'),
         p(
           's1-p1',
-          'Replacing nightly batch exports with two-way real-time workspace sync for every Business team.'
+          'Replacing nightly batch exports with two-way real-time workspace sync for every Pro and Enterprise team.'
         ),
         p(
           's1-p2',
-          'Target ship date: December 12 · 42 pilot accounts · <4s p95 hydration on 50k+ row workspaces.'
+          'Q4 GA target · 42 pilot accounts · <4s p95 hydration on 50k+ row workspaces.'
         ),
       ],
     },
@@ -101,11 +101,11 @@ export const INITIAL_AGENT_SLIDES: readonly AgentSlide[] = [
         h('s3-h', 'Pricing & Rollout Guardrails'),
         p(
           's3-p1',
-          'Team: $18/seat annual · Growth: $29/seat · Business: $59/seat with Managed Policy & WORM audit.'
+          'Starter: $15/seat · Pro: $39/seat · Enterprise: $89/seat (20% off annual) with Managed Policy & WORM audit.'
         ),
         p(
           's3-p2',
-          'Wave 3 unlocks self-serve Business teams only after five consecutive days under 4s p95 hydration.'
+          'Wave 3 unlocks self-serve Pro and Enterprise teams only after five consecutive days under 4s p95 hydration.'
         ),
       ],
     },

@@ -39,6 +39,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { AgentArtifactWorkspaceStatic } from './agent-artifact-workspace-static';
 import { cancelDetachedPreviewMedia } from './agent-workspace-shell';
@@ -541,16 +542,47 @@ function AuthoredTurnReconciler({
   return null;
 }
 
+export function scrollProposedChangeIntoView(
+  pane: HTMLElement | null
+): boolean {
+  if (!pane) return false;
+  const container = pane.querySelector<HTMLElement>(
+    '[data-slot="editor-container"]'
+  );
+  const diffEl = (container ?? pane).querySelector<HTMLElement>(
+    '[data-editor-authored-kind]'
+  );
+  if (!diffEl) return false;
+  const diffRect = diffEl.getBoundingClientRect();
+  if (diffRect.height <= 0) return false;
+  if (container && container.scrollHeight > container.clientHeight) {
+    const containerRect = container.getBoundingClientRect();
+    const topInContainer =
+      diffRect.top - containerRect.top + container.scrollTop;
+    const targetTop = Math.max(
+      0,
+      topInContainer -
+        Math.max(24, (containerRect.height - diffRect.height) / 3)
+    );
+    container.scrollTop = targetTop;
+    return true;
+  }
+  diffEl.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  return true;
+}
+
 function DocCanvasBody({
   designClassName,
   hasLiveSync,
   layout,
+  paneRef,
   streaming = false,
   title,
 }: Readonly<{
   designClassName: string;
   hasLiveSync: boolean;
   layout: AgentWorkspaceLayout;
+  paneRef: React.RefObject<HTMLElement | null>;
   streaming?: boolean;
   title: string;
 }>) {
@@ -558,6 +590,61 @@ function DocCanvasBody({
     (current) => !isBlankArtifactDocument(current.read.value()),
     { dependsOn: 'document' }
   );
+  const firstPendingChangeId = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+      if (!authored.installed) return null;
+      return authored.read.changes().items[0]?.id ?? null;
+    },
+    { dependsOn: 'document' }
+  );
+  const lastScrolledChangeIdRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (!firstPendingChangeId) {
+      lastScrolledChangeIdRef.current = null;
+      return undefined;
+    }
+    if (streaming || lastScrolledChangeIdRef.current === firstPendingChangeId) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let stopResize: (() => void) | null = null;
+    let frameId: number | null = null;
+
+    const tryScroll = (): boolean => {
+      if (cancelled) return true;
+      if (scrollProposedChangeIntoView(paneRef.current)) {
+        lastScrolledChangeIdRef.current = firstPendingChangeId;
+        stopResize?.();
+        stopResize = null;
+        return true;
+      }
+      return false;
+    };
+
+    const run = () => {
+      if (tryScroll() || !paneRef.current) return;
+      stopResize = observeResize(paneRef.current, () => {
+        tryScroll();
+      });
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      frameId = requestAnimationFrame(run);
+    } else {
+      run();
+    }
+
+    return () => {
+      cancelled = true;
+      if (frameId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(frameId);
+      }
+      stopResize?.();
+    };
+  }, [firstPendingChangeId, paneRef, streaming]);
 
   return (
     <>
@@ -831,6 +918,7 @@ export function ArtifactDocPane({
                   designClassName={getArtifactDesignClasses(designRecord)}
                   hasLiveSync={hasLiveSync}
                   layout={state.layout}
+                  paneRef={paneRef}
                   streaming={derived.streaming}
                   title={active.title}
                 />
