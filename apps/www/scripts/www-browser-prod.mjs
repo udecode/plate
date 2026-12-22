@@ -32,6 +32,9 @@ export const WWW_BROWSER_PROD_BUILD_PATHS = [
   'app/(app)/page.tsx',
   'app/(app)/blocks/page.tsx',
   'app/(app)/pricing/page.tsx',
+  'app/(app)/privacy/page.tsx',
+  'app/(app)/security/page.tsx',
+  'app/(app)/terms/page.tsx',
   'app/(app)/account/page.tsx',
   'app/(app)/create/page.tsx',
   'app/(blocks)/blocks/[name]/page.tsx',
@@ -46,6 +49,10 @@ export const WWW_BROWSER_PROD_BUILD_PATHS = [
   'app/dev/node-selection-container/page.tsx',
   'app/dev/ink-qa/page.tsx',
   'app/dev/clipboard-upload-proof/page.tsx',
+  'app/api/ai/command/route.ts',
+  'app/api/ai/copilot/route.ts',
+  'app/api/create/theme/route.ts',
+  'app/api/files/route.ts',
   'app/api/plite/ready/route.ts',
   'app/api/registry-source/[name]/route.ts',
   'app/api/docs-sidebar/route.ts',
@@ -70,6 +77,9 @@ const EXACT_COVERED_ROUTES = new Set([
   '/docs/plugins',
   '/docs/releases',
   '/pricing',
+  '/privacy',
+  '/security',
+  '/terms',
 ]);
 
 const EXCLUDED_BLOCK_ROUTES = new Set([
