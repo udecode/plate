@@ -120,6 +120,8 @@ const SUPPRESSION_BLOCK = /^(?:\/|\*)*\s*@(ts-expect-error|ts-ignore)/u;
 
 const NOCHECK_PRAGMA = /^\/\/\/?\s*@(ts-nocheck)(?:[^\S\r\n]|:|$)/iu;
 
+const TS_SUPPRESSION_FAST_RE = /@ts-/iu;
+
 const LAST_LINE = /[^\n\r\u2028\u2029]*$/u;
 
 const directiveAt = (pattern, text, start) => {
@@ -149,7 +151,7 @@ export const noTsSuppression = {
   create(context) {
     return {
       Program(node) {
-        if (!context.sourceCode.text.includes('@ts-')) return;
+        if (!TS_SUPPRESSION_FAST_RE.test(context.sourceCode.text)) return;
         const firstToken = node.body[0]?.range[0] ?? Number.POSITIVE_INFINITY;
         for (const comment of context.sourceCode.getAllComments()) {
           const found = suppressionIn(comment, comment.range[1] <= firstToken);
