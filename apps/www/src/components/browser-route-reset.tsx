@@ -1,8 +1,10 @@
 'use client';
 
 import * as React from 'react';
+import { toast } from 'sonner';
 
 type RouteResetController = {
+  dismissToasts: () => void;
   exampleId: string;
   isMounted: () => boolean;
   mount: (options?: { url?: string }) => Promise<void>;
@@ -30,6 +32,9 @@ export function BrowserRouteResetBoundary({
 
   React.useEffect(() => {
     const controller: RouteResetController = {
+      dismissToasts: () => {
+        toast.dismiss();
+      },
       get exampleId() {
         return currentRouteKey();
       },
@@ -43,6 +48,12 @@ export function BrowserRouteResetBoundary({
       unmount: async () => {
         mountedRef.current = false;
         setState((prev) => ({ ...prev, mounted: false }));
+        toast.dismiss();
+        for (const style of document.querySelectorAll(
+          'style[data-browser-test-style]'
+        )) {
+          style.remove();
+        }
         document.documentElement.classList.remove('dark', 'light');
         document.documentElement.removeAttribute('dir');
         document.documentElement.style.colorScheme = '';

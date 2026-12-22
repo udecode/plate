@@ -286,11 +286,11 @@ export const steps = [
     },
     {
       name: 'www-clipboard-browser',
-      cores: 4,
+      cores: 8,
       private: true,
-      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --workers=4 ${WWW_CLIPBOARD_SPECS.join(' ')}`,
+      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_CLIPBOARD_SPECS.join(' ')}`,
       scopedRun:
-        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --workers=4',
+        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8',
       fix: 'Fix the failing clipboard, upload paste, link URL policy, or non-printing copy/paste UI behavior and rerun pnpm check www-clipboard-browser',
       invariant:
         'Clipboard-sensitive Plate UI assembly specs stay green in parallel in real Chromium with cross-worker OS clipboard locking.',
