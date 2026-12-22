@@ -265,10 +265,17 @@ export class ViewSelectionClaims {
       this.cancel = null;
       if (this.g !== g || this.dead) return;
       g.set = true;
+      const shown = this.read();
+      const unjudged =
+        isPts(shown) &&
+        this.el.contains(shown.anchor[0]) &&
+        !eqRec(shown, readRec(treeOf(this.el))) &&
+        !eq(shown, g.start);
       if (
-        this.obs &&
-        (this.obs.pts !== 'unread' || !eq(this.read(), g.start))
+        (this.obs && (this.obs.pts !== 'unread' || !eq(shown, g.start))) ||
+        unjudged
       ) {
+        if (!this.obs && unjudged) this.obs = mkObs(shown, g.r);
         return;
       }
       this.g = null;

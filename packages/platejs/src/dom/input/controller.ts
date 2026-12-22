@@ -532,7 +532,13 @@ export function attachInputController(
       commitSelection(null);
     }
     const kind = curSel()?.kind;
-    if (kind === 'grid' && next && isCollapsedSelection(next)) sync();
+    if (
+      (kind === 'grid' || (kind === 'node' && !isPointerPressed())) &&
+      next &&
+      isCollapsedSelection(next)
+    ) {
+      sync();
+    }
     if (!next || kind === 'node' || kind === 'grid') return;
     const applyNext = () => {
       if (
@@ -1992,9 +1998,25 @@ export function attachInputController(
       ev.isTrusted &&
       !ev.defaultPrevented &&
       !projectedSelection() &&
-      !feats().mountPointer
+      !feats().mountPointer &&
+      curSel()?.kind !== 'node'
     ) {
       importSelection();
+      const s = selection();
+      if (
+        s &&
+        isCollapsedSelection(s) &&
+        voidAt(s.focus) &&
+        isInline(atNode(parentOf(s.focus.path))) &&
+        !(t.nodeType === 3 ? t.parentElement : (t as Element))?.closest?.(
+          '[data-editor-void]'
+        )
+      ) {
+        const after = adjacent(s.focus, true);
+        if (after?.path[0] === s.focus.path[0]) {
+          commitSelection(range(after), true);
+        }
+      }
     }
   };
   const native: Listener[] = [
