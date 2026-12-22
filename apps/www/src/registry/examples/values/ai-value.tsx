@@ -16,6 +16,7 @@ export const aiValue: Value = (
       It replaces nightly CSV exports with live two-way sync between Meridian
       and Salesforce.
     </hp>
+    <hp>{AI_VALUE_RESULTS}</hp>
     <hcallout variant="warning">
       <hp>
         <htext bold>Open risk:</htext> Salesforce caps API calls per org, so
@@ -23,7 +24,6 @@ export const aiValue: Value = (
         land in late October.
       </hp>
     </hcallout>
-    <hp>{AI_VALUE_RESULTS}</hp>
     <hheading level={3}>Milestones</hheading>
     <htable>
       <htr>

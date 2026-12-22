@@ -15,7 +15,6 @@ import {
   CommentDemoShell,
   CommentPersistenceTab,
   DEMO_COLUMN,
-  formatCommentCounts,
   useCommentDemoEditor,
 } from './comment-demo-tabs';
 import {
@@ -47,14 +46,6 @@ const reviewStaticEditor = createEditor({
     }),
   ],
 });
-const reviewOpen = basicSnapshot.comments.threads.filter(
-  (t) => t.resolution === null
-).length;
-const reviewStaticCounts = formatCommentCounts(
-  reviewOpen,
-  0,
-  basicSnapshot.comments.threads.length - reviewOpen
-);
 
 function CommentDocTab({
   ariaLabel,
@@ -104,10 +95,7 @@ function CommentReviewTab() {
               </div>
             ) : undefined
           }
-          commentDisabled={view === 'static'}
           compactMobileCounts
-          countsShortText={view === 'static' ? `${reviewOpen} open` : undefined}
-          countsText={view === 'static' ? reviewStaticCounts : undefined}
           editorSlot={
             view === 'static' ? (
               <EditorStatic
@@ -121,6 +109,8 @@ function CommentReviewTab() {
               />
             ) : undefined
           }
+          hideCommentButton={view === 'static'}
+          hideCounts={view === 'static'}
           readOnly
           toolbar={
             <div
@@ -128,28 +118,38 @@ function CommentReviewTab() {
               className="flex h-7 items-center gap-0.5 rounded-md border bg-muted/40 p-0.5"
               role="group"
             >
-              {(
-                [
-                  ['comment-only', 'Comment-only'],
-                  ['static', 'Static snapshot'],
-                ] as const
-              ).map(([id, label]) => (
-                <Button
-                  key={id}
-                  aria-pressed={view === id}
-                  className="h-full px-2 text-xs"
-                  size="sm"
-                  type="button"
-                  variant={view === id ? 'secondary' : 'ghost'}
-                  onClick={() => setView(id)}
-                >
-                  {label}
-                </Button>
-              ))}
+              <Button
+                aria-pressed={view === 'comment-only'}
+                className="h-full px-2 text-xs"
+                size="sm"
+                type="button"
+                variant={view === 'comment-only' ? 'secondary' : 'ghost'}
+                onClick={() => setView('comment-only')}
+              >
+                Comment-only
+              </Button>
+              <Button
+                aria-label="Static snapshot"
+                aria-pressed={view === 'static'}
+                className="h-full px-2 text-xs"
+                size="sm"
+                type="button"
+                variant={view === 'static' ? 'secondary' : 'ghost'}
+                onClick={() => setView('static')}
+              >
+                <span>
+                  Static<span className="hidden sm:inline"> snapshot</span>
+                </span>
+              </Button>
             </div>
           }
           toolbarEnd={
-            <span className="hidden shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground sm:inline-flex">
+            <span
+              className={cn(
+                'shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground',
+                view === 'static' ? 'inline-flex' : 'hidden sm:inline-flex'
+              )}
+            >
               {view === 'comment-only' ? 'Text locked' : 'Static HTML'}
             </span>
           }

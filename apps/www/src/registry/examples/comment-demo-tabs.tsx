@@ -42,7 +42,7 @@ import {
 } from '@/registry/components/editor/history-toolbar-button';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
-import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
+import { Toolbar } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import {
@@ -52,7 +52,7 @@ import {
 } from './values/comment-value';
 
 export const DEMO_COLUMN =
-  'px-4 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]';
+  'px-3 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]';
 const DIVIDER = (
   <div aria-hidden className="mx-1.5 h-4 w-px shrink-0 bg-border" />
 );
@@ -166,12 +166,11 @@ function CommentCountsTrigger({
 export function CommentDemoShell({
   'aria-label': ariaLabel,
   banner,
-  commentDisabled,
   compactMobileCounts,
-  countsShortText,
-  countsText,
   countsVersion,
   editorSlot,
+  hideCommentButton,
+  hideCounts,
   readOnly,
   showHistory = !readOnly,
   toolbar,
@@ -179,32 +178,29 @@ export function CommentDemoShell({
 }: {
   'aria-label': string;
   banner?: React.ReactNode;
-  commentDisabled?: boolean;
   compactMobileCounts?: boolean;
-  countsShortText?: string;
-  countsText?: string;
   countsVersion?: number;
   editorSlot?: React.ReactNode;
+  hideCommentButton?: boolean;
+  hideCounts?: boolean;
   readOnly?: boolean;
   showHistory?: boolean;
   toolbar?: React.ReactNode;
   toolbarEnd?: React.ReactNode;
 }) {
-  const CommentButton = commentDisabled ? ToolbarButton : CommentToolbarButton;
-
   return (
     <EditorFrame className="min-h-[560px] in-data-[block-preview]:min-h-0">
       <EditorContainer>
         <Toolbar className="flex-wrap gap-1 border-b px-3 py-1">
-          <CommentButton
-            aria-label={commentDisabled ? 'Comment' : undefined}
-            className="h-7 gap-1.5 px-2 text-xs"
-            disabled={commentDisabled}
-          >
-            <MessageSquareTextIcon className="size-3.5" />
-            <span className="hidden sm:inline">Comment</span>
-          </CommentButton>
-          {DIVIDER}
+          {!hideCommentButton && (
+            <>
+              <CommentToolbarButton className="h-7 w-7 gap-1.5 px-0 text-xs sm:w-auto sm:px-2">
+                <MessageSquareTextIcon className="size-3.5" />
+                <span className="hidden sm:inline">Comment</span>
+              </CommentToolbarButton>
+              {DIVIDER}
+            </>
+          )}
           {showHistory && (
             <>
               <UndoToolbarButton aria-label="Undo" />
@@ -215,22 +211,7 @@ export function CommentDemoShell({
           {toolbar}
           <div className="ms-auto flex items-center gap-2">
             {toolbarEnd}
-            {countsText ? (
-              <span
-                aria-disabled="true"
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border/50 bg-muted/40 px-2 text-xs font-medium text-muted-foreground tabular-nums"
-              >
-                <MessagesSquareIcon className="size-3.5" />
-                {compactMobileCounts && countsShortText ? (
-                  <>
-                    <span className="sm:hidden">{countsShortText}</span>
-                    <span className="hidden sm:inline">{countsText}</span>
-                  </>
-                ) : (
-                  <span>{countsText}</span>
-                )}
-              </span>
-            ) : (
+            {!hideCounts && (
               <CommentCountsTrigger
                 compactMobile={compactMobileCounts}
                 version={countsVersion}

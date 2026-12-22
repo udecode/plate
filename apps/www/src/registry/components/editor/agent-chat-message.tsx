@@ -373,6 +373,7 @@ export function AgentMessage({
                   <PromptCiteReplyButton
                     className="max-sm:self-start sm:absolute sm:top-0 sm:right-0 pointer-coarse:static pointer-coarse:self-start"
                     data-slot="agent-chat-cite-reply"
+                    mobileLabel="Cite"
                     onCite={onCite}
                     sourceId={message.id}
                     text={part.text}

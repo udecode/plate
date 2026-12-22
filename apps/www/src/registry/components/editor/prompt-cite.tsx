@@ -705,6 +705,7 @@ export function PromptCiteSelectionPopover({
 export function PromptCiteReplyButton({
   className,
   label,
+  mobileLabel,
   source = 'assistant',
   sourceId,
   text,
@@ -712,6 +713,7 @@ export function PromptCiteReplyButton({
   ...props
 }: Omit<React.ComponentProps<typeof Button>, 'onClick'> & {
   label?: string;
+  mobileLabel?: string;
   source?: PromptCiteSource;
   sourceId: string;
   text: string;
@@ -722,6 +724,8 @@ export function PromptCiteReplyButton({
       aria-label="Cite reply"
       className={cn(
         'extend-touch-target size-6 text-muted-foreground opacity-0 transition-opacity group-focus-within/cite-source:opacity-100 group-hover/cite-source:opacity-100 hover:text-foreground focus-visible:opacity-100 motion-reduce:transition-none max-sm:size-7 max-sm:opacity-100 pointer-coarse:opacity-100',
+        mobileLabel &&
+          'max-sm:h-7 max-sm:w-auto max-sm:gap-1.5 max-sm:rounded-md max-sm:bg-muted/60 max-sm:px-2 max-sm:text-foreground/75 pointer-coarse:h-7 pointer-coarse:w-auto pointer-coarse:gap-1.5 pointer-coarse:rounded-md pointer-coarse:bg-muted/60 pointer-coarse:px-2 pointer-coarse:text-foreground/75',
         className
       )}
       data-slot="prompt-cite-reply"
@@ -744,6 +748,11 @@ export function PromptCiteReplyButton({
       }}
     >
       <QuoteIcon className="size-3 max-sm:size-3.5" />
+      {mobileLabel && (
+        <span className="hidden text-xs font-medium max-sm:inline pointer-coarse:inline">
+          {mobileLabel}
+        </span>
+      )}
     </Button>
   );
 }
