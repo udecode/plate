@@ -4309,8 +4309,13 @@ function MobileRightBlockHandle({
       const blockRect = blockEl.getBoundingClientRect();
       const editableRect = editable.getBoundingClientRect();
       const win = blockEl.ownerDocument.defaultView;
-      const isRtl =
-        (win?.getComputedStyle(editable).direction ?? 'ltr') === 'rtl';
+      const computedStyle = win?.getComputedStyle(editable);
+      const isRtl = (computedStyle?.direction ?? 'ltr') === 'rtl';
+      const rawRailInset = Number.parseFloat(
+        computedStyle?.getPropertyValue('--editor-mobile-right-inset') || '0'
+      );
+      const railInset =
+        Number.isFinite(rawRailInset) && rawRailInset > 0 ? rawRailInset : 0;
       const gutterTop = readDndGutterTop(editor, element, blockEl) ?? 0;
 
       if (offsetParent) {
@@ -4329,8 +4334,8 @@ function MobileRightBlockHandle({
             ? parentRect.height / offsetParent.offsetHeight
             : 1;
         const trailingClientX = isRtl
-          ? editableRect.left + 2
-          : editableRect.right - MOBILE_HANDLE_WIDTH_PX - 2;
+          ? editableRect.left + 2 + railInset
+          : editableRect.right - MOBILE_HANDLE_WIDTH_PX - 2 - railInset;
         const left =
           (trailingClientX - parentRect.left) / (scaleX || 1) +
           scrollLeft -
@@ -4345,8 +4350,8 @@ function MobileRightBlockHandle({
         containerEl.style.top = `${top}px`;
       } else {
         containerEl.style.left = isRtl
-          ? `${editableRect.left + 2}px`
-          : `${editableRect.right - MOBILE_HANDLE_WIDTH_PX - 2}px`;
+          ? `${editableRect.left + 2 + railInset}px`
+          : `${editableRect.right - MOBILE_HANDLE_WIDTH_PX - 2 - railInset}px`;
         containerEl.style.top = `${blockRect.top + Math.max(0, Math.round(gutterTop) - 4)}px`;
       }
 
