@@ -1,19 +1,11 @@
 'use client';
 
-import {
-  ArrowRightIcon,
-  ArrowUpRightIcon,
-  CheckIcon,
-  XIcon,
-} from 'lucide-react';
+import { ArrowRightIcon, CheckIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 import type * as React from 'react';
 
 import { BUSINESS_MODULES } from '@/app/(app)/account/account-catalog';
-import {
-  PLATE_VERIFY_DEMO_PR_URL,
-  type PricingAttributionSource,
-} from '@/lib/pricing';
+import type { PricingAttributionSource } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -134,15 +126,6 @@ export function BusinessDeliverables({
           <PackChips items={BUSINESS_MODULES} locale={locale} />
         </div>
         <div className="flex flex-col gap-x-6 gap-y-1 border-t bg-muted/30 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center md:px-5">
-          <a
-            className={cn(QUIET_LINK, 'min-h-9 text-xs sm:min-h-0')}
-            href={PLATE_VERIFY_DEMO_PR_URL}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {t.liveProofLink}
-            <ArrowUpRightIcon aria-hidden className="size-3" />
-          </a>
           <Link
             className={cn(QUIET_LINK, 'min-h-9 text-xs sm:min-h-0')}
             href="/security"

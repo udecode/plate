@@ -50,7 +50,7 @@ function MatrixCell({
   }
 
   return (
-    <span className="text-xs whitespace-nowrap tabular-nums">{label}</span>
+    <span className="text-xs tabular-nums md:whitespace-nowrap">{label}</span>
   );
 }
 
@@ -103,11 +103,11 @@ export function ComparePlans({
         onChange={onTierChange}
       />
       <div className="mt-5 overflow-hidden rounded-xl border bg-card">
-        <table className="w-full border-collapse text-left text-sm md:table-fixed">
+        <table className="w-full table-fixed border-collapse text-left text-sm">
           <thead>
             <tr className="border-b">
               <th
-                className="px-4 py-4 align-bottom text-xs font-medium text-muted-foreground md:w-[28%] md:px-5"
+                className="w-[60%] px-4 py-4 align-bottom text-xs font-medium text-muted-foreground md:w-[28%] md:px-5"
                 scope="col"
               >
                 {t.capability}
@@ -120,7 +120,7 @@ export function ComparePlans({
                     key={tier.id}
                     className={cn(
                       cellClass(tier.id),
-                      'py-4',
+                      'w-[40%] py-4 md:w-auto',
                       tier.id === 'pro' &&
                         'md:shadow-[inset_0_2px_0_var(--foreground)]'
                     )}
@@ -193,7 +193,7 @@ export function ComparePlans({
             </tbody>
           ))}
           <tfoot>
-            <tr>
+            <tr className="hidden md:table-row">
               <th
                 className="px-4 py-4 text-xs font-medium text-muted-foreground md:px-5"
                 scope="row"
@@ -212,6 +212,18 @@ export function ComparePlans({
                   />
                 </td>
               ))}
+            </tr>
+            <tr className="md:hidden">
+              <td className="p-4" colSpan={2}>
+                <TierCta
+                  className="w-full"
+                  from={from}
+                  locale={locale}
+                  size="sm"
+                  tierId={tierId}
+                  variant={tierId === 'pro' ? 'default' : 'outline'}
+                />
+              </td>
             </tr>
           </tfoot>
         </table>

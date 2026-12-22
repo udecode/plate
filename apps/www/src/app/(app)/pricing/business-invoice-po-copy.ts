@@ -1,7 +1,7 @@
 export const COPY = {
   cn: {
     acceptTerms:
-      '我同意标准 Plate Business 年度商业许可条款（$4,990/年预付，无销售电话；款项到账清算后立即开通 plate-plus 与 pk_plate_* 权限）。',
+      '我同意标准 Plate Business 年度商业许可条款（$4,990/年预付，无销售电话；款项到账清算后才开通私有仓库与 API 密钥权限）。',
     billingEmail: '账单接收邮箱',
     billingEmailPlaceholder: 'ap@company.com',
     companyLegalName: '公司法定全称',
@@ -32,11 +32,11 @@ export const COPY = {
     validationError:
       '请完整填写公司法定全称、有效账单邮箱、PO 单号并勾选同意标准条款。',
     vatId: 'VAT / 税号（可选）',
-    vatIdPlaceholder: '例如 BE0123.456.789 或 DE123456789',
+    vatIdPlaceholder: '例如 BE0123456789',
   },
   en: {
     acceptTerms:
-      'I accept the standard Plate Business Annual Terms ($4,990/yr prepaid, zero sales calls; plate-plus and pk_plate_* access provisions only after payment clears).',
+      'I accept the standard Plate Business Annual Terms ($4,990/yr prepaid, zero sales calls; private repo and API key access starts only after payment clears).',
     billingEmail: 'Billing / AP email',
     billingEmailPlaceholder: 'ap@company.com',
     companyLegalName: 'Company legal name',
@@ -68,6 +68,6 @@ export const COPY = {
     validationError:
       'Enter company legal name, a valid billing email, PO number, and accept the standard Terms.',
     vatId: 'VAT / Tax ID (optional)',
-    vatIdPlaceholder: 'e.g. BE0123.456.789 or DE123456789',
+    vatIdPlaceholder: 'BE0123456789',
   },
 } as const;

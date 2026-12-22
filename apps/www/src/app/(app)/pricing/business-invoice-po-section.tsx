@@ -175,6 +175,7 @@ export function BusinessInvoicePoSection({
               {t.companyLegalName}
             </Label>
             <Input
+              className="scroll-mt-24"
               id="po-company-name"
               placeholder={t.companyLegalNamePlaceholder}
               required
@@ -190,6 +191,7 @@ export function BusinessInvoicePoSection({
               {t.billingEmail}
             </Label>
             <Input
+              className="scroll-mt-24"
               id="po-billing-email"
               placeholder={t.billingEmailPlaceholder}
               required
@@ -206,6 +208,7 @@ export function BusinessInvoicePoSection({
               {t.poNumber}
             </Label>
             <Input
+              className="scroll-mt-24"
               id="po-number"
               placeholder={t.poNumberPlaceholder}
               required
@@ -221,6 +224,7 @@ export function BusinessInvoicePoSection({
               {t.vatId}
             </Label>
             <Input
+              className="scroll-mt-24"
               id="po-vat-id"
               placeholder={t.vatIdPlaceholder}
               value={vatId}
@@ -240,7 +244,7 @@ export function BusinessInvoicePoSection({
           <div className="relative flex items-start gap-2.5 sm:col-span-2">
             <Checkbox
               checked={acceptTerms}
-              className="mt-0.5"
+              className="mt-0.5 scroll-mt-24"
               id="po-accept-terms"
               onCheckedChange={(checked) => {
                 clearFeedback();
@@ -286,7 +290,11 @@ export function BusinessInvoicePoSection({
         </div>
 
         <div className="mt-auto flex flex-wrap items-center gap-2 border-t px-5 py-4 md:px-6">
-          <Button disabled={submitting} type="submit">
+          <Button
+            className="w-full sm:w-auto"
+            disabled={submitting}
+            type="submit"
+          >
             {submitting
               ? t.submitting
               : stripeLive
@@ -295,6 +303,7 @@ export function BusinessInvoicePoSection({
             <ArrowUpRightIcon aria-hidden className="size-3.5" />
           </Button>
           <Button
+            className="w-full sm:w-auto"
             type="button"
             variant="outline"
             onClick={() => copyToClipboard(formattedBody)}

@@ -1,6 +1,11 @@
 'use client';
 
-import { ArrowRightIcon, ArrowUpRightIcon, CheckIcon } from 'lucide-react';
+import {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 
 import { TemplateScreenshot } from '@/app/(app)/_components/template-screenshot';
@@ -142,9 +147,13 @@ export function ProDeliverables({
                   items={packs}
                   locale={locale}
                 />
-                <details className="mt-2 md:hidden">
-                  <summary className="cursor-pointer py-1 text-xs font-medium text-foreground select-none">
+                <details className="group mt-2 md:hidden">
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-xs font-medium text-foreground select-none [&::-webkit-details-marker]:hidden">
                     {t.showPacks}
+                    <ChevronDownIcon
+                      aria-hidden
+                      className="size-3.5 text-muted-foreground transition-transform duration-200 group-open:rotate-180"
+                    />
                   </summary>
                   <PackChips className="mt-2" items={packs} locale={locale} />
                 </details>
