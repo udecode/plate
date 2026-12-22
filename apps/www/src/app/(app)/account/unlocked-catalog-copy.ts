@@ -45,8 +45,11 @@ export const BUSINESS_CTA_LABEL: Record<AccountLocale, string> = {
 
 export const COPY = {
   cn: {
+    billingNote: (monthly: number, isEmailCheckout: boolean) =>
+      `约 $${monthly}/月 · 按年计费，不含税${isEmailCheckout ? ' · 邮件下单' : ''}`,
     businessDocs: 'Business 文档',
-    businessLocked: `升级至 Business 以解锁 ${BUSINESS_MODULES.length} 个安全模块、${BUSINESS_CANARY_COUNT} 项必败安全金丝雀与 plate verify CI。`,
+    businessLocked: `升级至 Business 以解锁 ${BUSINESS_MODULES.length} 个安全包、${BUSINESS_CANARY_COUNT} 项可用安全检查与 plate verify CI。`,
+    ciVerified: 'CI 验证',
     clearFilter: '清除筛选',
     compare: '比较方案',
     copied: '已复制',
@@ -61,7 +64,7 @@ export const COPY = {
     needsKey: '需要密钥',
     noMatches: '没有匹配项。',
     ofLabel: '项已解锁，共',
-    popular: '热门',
+    popular: '推荐',
     proDocs: 'Pro 文档',
     quickInstall: '快速安装',
     quickInstallLead:
@@ -77,24 +80,27 @@ export const COPY = {
     },
     upgradeBusiness: [
       'Pro 的全部内容',
-      `${BUSINESS_MODULES.length} 个安全模块 + plate verify CI`,
-      `${BUSINESS_CANARY_COUNT} 项必败金丝雀，零 PII 离开你的环境`,
+      `${BUSINESS_MODULES.length} 个安全包 + plate verify CI`,
+      `${BUSINESS_CANARY_COUNT} 项可用安全检查，在自有 CI 中运行`,
     ],
     upgradeHeading: '解锁组织密钥、模板与模块',
     upgradeLead:
       '选择方案后，即可在此签发 API 密钥并邀请开发者加入 plate-plus。',
     upgradePro: [
-      `${PRO_TEMPLATES.length} 个旗舰模板：Space、Paper、Agent`,
+      `${PRO_TEMPLATES.length} 个 Web 应用模板：Space、Paper、Agent`,
       `${PRO_SLICES.length} 个 @plate-pro 模块 + ${PRO_SKILLS.length} 项部署技能`,
       '组织 API 密钥，不限开发者人数',
     ],
     verifyDescription: `在你的 CI 中运行基于属性的编辑器模糊测试、对抗性安全探测与 ${BUSINESS_CANARY_COUNT} 项可用安全检查，零客户 PII 离开你的环境。`,
     verifyTitle: 'plate verify CI 运行器',
-    zeroPii: '零 PII',
+    yearUnit: '/年',
   },
   en: {
+    billingNote: (monthly: number, isEmailCheckout: boolean) =>
+      `~$${monthly}/mo equiv · Annual, excl. VAT${isEmailCheckout ? ' · Email checkout' : ''}`,
     businessDocs: 'Business docs',
-    businessLocked: `Upgrade to Business to unlock ${BUSINESS_MODULES.length} security modules, ${BUSINESS_CANARY_COUNT} must-fail canaries, and plate verify CI.`,
+    businessLocked: `Upgrade to Business to unlock ${BUSINESS_MODULES.length} security packs, ${BUSINESS_CANARY_COUNT} available security checks, and plate verify CI.`,
+    ciVerified: 'CI verified',
     clearFilter: 'Clear filter',
     compare: 'Compare plans',
     copied: 'Copied',
@@ -125,19 +131,19 @@ export const COPY = {
     },
     upgradeBusiness: [
       'Everything in Pro',
-      `${BUSINESS_MODULES.length} security modules + plate verify CI`,
-      `${BUSINESS_CANARY_COUNT} must-fail canaries; zero PII leaves your infra`,
+      `${BUSINESS_MODULES.length} security packs + plate verify CI`,
+      `${BUSINESS_CANARY_COUNT} available security checks in your own CI`,
     ],
     upgradeHeading: 'Unlock org keys, templates, and modules',
     upgradeLead:
       'Pick a plan to issue API keys here and invite your developers to plate-plus.',
     upgradePro: [
-      `${PRO_TEMPLATES.length} flagship templates: Space, Paper, Agent`,
+      `${PRO_TEMPLATES.length} web app templates: Space, Paper, Agent`,
       `${PRO_SLICES.length} @plate-pro/* modules + ${PRO_SKILLS.length} deploy & upgrade skills`,
       'Org API keys, unlimited developers',
     ],
     verifyDescription: `Run property-based editor fuzzing, adversarial breach probes, and up to ${BUSINESS_CANARY_COUNT} available security checks in your own CI with zero customer PII leaving your infrastructure.`,
     verifyTitle: 'plate verify CI runner',
-    zeroPii: 'Zero PII',
+    yearUnit: '/yr',
   },
 } as const;

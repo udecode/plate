@@ -35,8 +35,13 @@ export function formatPrice(tier: PricingTier, t: PricingCopy) {
     return { note: t.freeNote, primary: '$0', unit: '' };
   }
 
+  const monthlyNote = t.monthly(Math.round(tier.annualPriceUsd / 12));
+
   return {
-    note: t.monthly(Math.round(tier.annualPriceUsd / 12)),
+    note:
+      tier.checkoutMode === 'contact'
+        ? `${monthlyNote} · ${t.emailCheckout}`
+        : monthlyNote,
     primary: `$${tier.annualPriceUsd.toLocaleString('en-US')}`,
     unit: t.yearUnit,
   };

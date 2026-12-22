@@ -10,7 +10,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { type AccountResponse, PLATE_API_URL } from '@/lib/account-session';
-import { getTierCheckoutHref } from '@/lib/pricing';
+import { getTierCheckoutHref, PRICING_CHECKOUT_FLAGS } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -57,6 +57,10 @@ export function AccountProfileSection({
     : null;
   const showProUpgrade = Boolean(
     entitlement.isFoundingPlus && !entitlement.unlimitedOrgDevs
+  );
+  const showEmailUpgradeNote = Boolean(
+    (showProUpgrade && !PRICING_CHECKOUT_FLAGS.proStripeHandoff) ||
+    (businessLoyaltyHref && !PRICING_CHECKOUT_FLAGS.businessStripeHandoff)
   );
   const showBilling = Boolean(
     account.hasStripeCustomer && account.stripeEnabled
@@ -171,6 +175,12 @@ export function AccountProfileSection({
           </span>
         </Button>
       </div>
+
+      {showEmailUpgradeNote && (
+        <p className="-mt-2 px-5 pb-4 text-xs text-muted-foreground lg:text-right">
+          {t.emailCheckoutNote}
+        </p>
+      )}
 
       {(linkError || signOutError) && (
         <p className="px-5 pb-4 text-xs text-destructive" role="alert">

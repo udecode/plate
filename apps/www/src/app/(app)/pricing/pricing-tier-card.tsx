@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import { formatPrice } from './pricing-controls';
-import { CN_TIERS, COPY, type TierCopy } from './pricing-copy';
+import { COPY, getTierCopy } from './pricing-copy';
 import { type PricingLocale, TierCta } from './pricing-cta';
 
 const FOOTER_LINK =
@@ -77,7 +77,7 @@ function TierCardFooter({
   }
 
   return (
-    <Link className={FOOTER_LINK} href="/create">
+    <Link className={FOOTER_LINK} href={hrefWithLocale('/create', locale)}>
       {t.openBuilder}
       <ArrowRightIcon aria-hidden className="size-3" />
     </Link>
@@ -96,7 +96,7 @@ export function TierCard({
   from?: PricingAttributionSource;
 }) {
   const t = COPY[locale];
-  const copy: TierCopy = locale === 'cn' ? CN_TIERS[tier.id] : tier;
+  const copy = getTierCopy(tier, locale);
   const price = formatPrice(tier, t);
   const isPro = tier.id === 'pro';
   const highlights = copy.cardPreviewHighlight

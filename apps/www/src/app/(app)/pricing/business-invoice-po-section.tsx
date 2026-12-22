@@ -19,6 +19,7 @@ import {
   PLATE_SALES_EMAIL,
   PRICING_CHECKOUT_FLAGS,
 } from '@/lib/pricing';
+import { hrefWithLocale } from '@/lib/withLocale';
 
 import { COPY } from './business-invoice-po-copy';
 import { formatAnnualPrice, type PricingLocale } from './pricing-cta';
@@ -57,7 +58,7 @@ export function BusinessInvoicePoSection({
   const formattedBody = React.useMemo(
     () =>
       [
-        'Plate Business — Prepaid Annual Invoice & PO Request ($4,990/yr)',
+        'Plate Business - Prepaid Annual Invoice & PO Request ($4,990/yr)',
         '',
         `Company legal name: ${companyLegalName.trim() || '[Company legal name]'}`,
         `Billing email: ${billingEmail.trim() || '[ap@company.com]'}`,
@@ -80,7 +81,7 @@ export function BusinessInvoicePoSection({
   );
 
   const mailtoHref = React.useMemo(() => {
-    const subject = `Plate Business Prepaid Annual Invoice ($4,990/yr)${poNumber.trim() ? ` — PO ${poNumber.trim()}` : ''}`;
+    const subject = `Plate Business Prepaid Annual Invoice ($4,990/yr)${poNumber.trim() ? ` - PO ${poNumber.trim()}` : ''}`;
     return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(formattedBody)}`;
   }, [formattedBody, poNumber]);
 
@@ -317,7 +318,7 @@ export function BusinessInvoicePoSection({
           </Button>
           <Link
             className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 max-sm:py-2 sm:ml-auto"
-            href="/docs/license"
+            href={hrefWithLocale('/docs/license', locale)}
           >
             {t.termsLink}
             <ArrowRightIcon aria-hidden className="size-3" />

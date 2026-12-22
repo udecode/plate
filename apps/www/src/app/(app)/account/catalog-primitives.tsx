@@ -96,7 +96,7 @@ export function CommandBar({
       )}
     >
       <code
-        className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto px-3 py-1.5 font-mono text-xs break-all whitespace-normal sm:break-normal sm:whitespace-pre"
+        className="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto px-3 py-1.5 font-mono text-xs whitespace-pre"
         title={command}
       >
         {command}
@@ -205,7 +205,10 @@ export function CatalogRow({
               <span>
                 {t.requires}{' '}
                 {item.deps.map((dep) => (
-                  <code key={dep} className="mr-1 font-mono text-foreground">
+                  <code
+                    key={dep}
+                    className="mr-1 inline-block font-mono text-foreground"
+                  >
                     {dep}
                   </code>
                 ))}

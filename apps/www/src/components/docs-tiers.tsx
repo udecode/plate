@@ -35,7 +35,12 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
       <div className="flex min-w-0 flex-1 flex-col justify-center p-5 sm:p-6">
         <div className="flex items-center gap-2 text-sm font-medium">
           {name}
-          <Badge variant="secondary">{badge}</Badge>
+          <Badge
+            className={cn(tier !== 'pro' && 'text-muted-foreground')}
+            variant={tier === 'pro' ? 'default' : 'outline'}
+          >
+            {badge}
+          </Badge>
         </div>
         <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-2 tabular-nums">
           <p className="text-3xl leading-none font-semibold tracking-tight">
@@ -45,7 +50,7 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
             </span>
           </p>
           <p className="text-sm text-muted-foreground">
-            ~${monthly}/mo equiv. · Annual only, excl. VAT
+            ~${monthly}/mo equiv · Annual only, excl. VAT
           </p>
         </div>
         <p className="mt-3 text-sm leading-relaxed text-pretty text-muted-foreground">

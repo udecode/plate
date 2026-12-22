@@ -453,7 +453,7 @@ export function replaceMdxPrimitives(
       }
       const { checkout, monthly, name, price } = getDocsTier(tier);
       return [
-        `**${name}** ${price} (~$${monthly}/mo equiv., no monthly plan, excl. VAT). ${checkout}.`,
+        `**${name}** ${price} (~$${monthly}/mo equiv, no monthly plan, excl. VAT). ${checkout}.`,
         DOCS_TIER_SCOPE,
         DOCS_TIER_ACTIONS[tier]
           .map(({ href, label }) => `[${label}](${href})`)

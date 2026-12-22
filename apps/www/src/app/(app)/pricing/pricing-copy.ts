@@ -29,7 +29,7 @@ export const CN_TIERS: Record<PricingTierId, TierCopy> = {
       '零网络合规 PDF 导出',
       '预付年付发票与 PO',
       '安全加固技能与持续更新',
-      `${BUSINESS_CANARY_COUNT} 项可选防泄漏检查`,
+      `${BUSINESS_CANARY_COUNT} 项可用安全检查`,
     ],
     cardHighlightsIntro: '包含 Pro 全部内容，外加：',
   },
@@ -70,6 +70,23 @@ export const CN_TIERS: Record<PricingTierId, TierCopy> = {
   },
 };
 
+export function getTierCopy(
+  tier: PricingTier,
+  locale: PricingLocale
+): TierCopy {
+  if (locale === 'cn') return CN_TIERS[tier.id];
+  if (tier.id !== 'business') return tier;
+
+  return {
+    ...tier,
+    cardHighlights: tier.cardHighlights.map((highlight) =>
+      highlight === `${BUSINESS_CANARY_COUNT} available breach checks`
+        ? `${BUSINESS_CANARY_COUNT} available security checks`
+        : highlight
+    ),
+  };
+}
+
 export const COPY = {
   cn: {
     askAi: '问问你的 AI：买还是自研',
@@ -106,6 +123,7 @@ export const COPY = {
     deliverables: { business: '安全证明', pro: '包含内容' },
     docs: { business: 'Business 文档', pro: 'Pro 文档' },
     earlyPreview: '早期预览',
+    emailCheckout: '邮件下单',
     enterpriseNote: '异步书面报价 · 无销售电话',
     faq: [
       {
@@ -206,6 +224,7 @@ export const COPY = {
     deliverables: { business: 'Security proof', pro: "What's included" },
     docs: { business: 'Business docs', pro: 'Pro docs' },
     earlyPreview: 'Early preview',
+    emailCheckout: 'Email checkout',
     enterpriseNote: 'Async written quote · no sales calls',
     faq: PRICING_FAQ,
     faqHeading: 'Questions',

@@ -1,9 +1,13 @@
-import { ArrowRightIcon, CheckIcon } from 'lucide-react';
+import { ArrowUpRightIcon, CheckIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { getTierCheckoutHref } from '@/lib/pricing';
+import {
+  getDocsTier,
+  getTierCheckoutHref,
+  PRICING_CHECKOUT_FLAGS,
+} from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -21,19 +25,21 @@ export function UpgradeCard({ locale }: { locale: AccountLocale }) {
       bullets: t.upgradePro,
       cta: PRO_CTA_LABEL[locale],
       href: getTierCheckoutHref('pro'),
+      isEmailCheckout: !PRICING_CHECKOUT_FLAGS.proStripeHandoff,
       name: 'Pro',
       pill: t.popular,
-      price: '$1,490',
       primary: true,
+      tier: getDocsTier('pro'),
     },
     {
       bullets: t.upgradeBusiness,
       cta: BUSINESS_CTA_LABEL[locale],
       href: getTierCheckoutHref('business'),
+      isEmailCheckout: !PRICING_CHECKOUT_FLAGS.businessStripeHandoff,
       name: 'Business',
-      pill: t.zeroPii,
-      price: '$4,990',
+      pill: t.ciVerified,
       primary: false,
+      tier: getDocsTier('business'),
     },
   ];
 
@@ -61,15 +67,21 @@ export function UpgradeCard({ locale }: { locale: AccountLocale }) {
           >
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold">{plan.name}</h3>
-              <Badge variant={plan.primary ? 'default' : 'secondary'}>
+              <Badge
+                className={cn(!plan.primary && 'text-muted-foreground')}
+                variant={plan.primary ? 'default' : 'outline'}
+              >
                 {plan.pill}
               </Badge>
             </div>
             <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
-              {plan.price}
+              {plan.tier.price.split('/')[0]}
               <span className="text-sm font-normal tracking-normal text-muted-foreground">
-                /yr
+                {t.yearUnit}
               </span>
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+              {t.billingNote(plan.tier.monthly, plan.isEmailCheckout)}
             </p>
             <ul className="mt-3 flex-1 space-y-1.5 text-sm">
               {plan.bullets.map((bullet) => (
@@ -86,7 +98,7 @@ export function UpgradeCard({ locale }: { locale: AccountLocale }) {
             >
               <a href={plan.href}>
                 {plan.cta}
-                <ArrowRightIcon />
+                <ArrowUpRightIcon aria-hidden className="size-3.5" />
               </a>
             </Button>
           </div>
