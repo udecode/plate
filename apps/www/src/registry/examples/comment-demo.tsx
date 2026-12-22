@@ -91,7 +91,22 @@ function CommentReviewTab() {
       <EditorRoot editor={editor} readOnly>
         <CommentDemoShell
           aria-label="Read-only comments document"
+          banner={
+            view === 'static' ? (
+              <div
+                className={cn(
+                  DEMO_COLUMN,
+                  'border-b bg-muted/30 py-2 text-xs text-muted-foreground'
+                )}
+              >
+                Static HTML snapshot: highlights are read-only with no
+                interactive thread controls.
+              </div>
+            ) : undefined
+          }
           commentDisabled={view === 'static'}
+          compactMobileCounts
+          countsShortText={view === 'static' ? `${reviewOpen} open` : undefined}
           countsText={view === 'static' ? reviewStaticCounts : undefined}
           editorSlot={
             view === 'static' ? (

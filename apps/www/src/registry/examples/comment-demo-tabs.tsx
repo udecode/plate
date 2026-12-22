@@ -168,6 +168,7 @@ export function CommentDemoShell({
   banner,
   commentDisabled,
   compactMobileCounts,
+  countsShortText,
   countsText,
   countsVersion,
   editorSlot,
@@ -180,6 +181,7 @@ export function CommentDemoShell({
   banner?: React.ReactNode;
   commentDisabled?: boolean;
   compactMobileCounts?: boolean;
+  countsShortText?: string;
   countsText?: string;
   countsVersion?: number;
   editorSlot?: React.ReactNode;
@@ -219,7 +221,14 @@ export function CommentDemoShell({
                 className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border/50 bg-muted/40 px-2 text-xs font-medium text-muted-foreground tabular-nums"
               >
                 <MessagesSquareIcon className="size-3.5" />
-                <span>{countsText}</span>
+                {compactMobileCounts && countsShortText ? (
+                  <>
+                    <span className="sm:hidden">{countsShortText}</span>
+                    <span className="hidden sm:inline">{countsText}</span>
+                  </>
+                ) : (
+                  <span>{countsText}</span>
+                )}
               </span>
             ) : (
               <CommentCountsTrigger
