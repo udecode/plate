@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 export const INTRA_FILE_SHARD_MIN_MS = 12_000;
 export const INTRA_FILE_SHARD_COUNT = 4;
 export const INTRA_FILE_SHARD_MIN_TESTS_PER_SHARD = 4;
+export const MAX_BATCH_FILE_MS = 6000;
+export const MAX_BATCH_MS = 10_000;
 
 const NODE_TEST_IMPORT_RE = /from ['"]node:test['"]/u;
 const UNSHARDABLE_NODE_TEST_HOOKS_RE =
@@ -22,26 +24,27 @@ export const canBatchNodeTest = (source) =>
   !UNSHARDABLE_NODE_TEST_HOOKS_RE.test(source) &&
   !UNSAFE_BATCH_RE.test(source);
 
-const packBatches = (entries, maxPerBatch) => {
+const packBatches = (entries, maxPerBatch, maxBatchMs = MAX_BATCH_MS) => {
   if (entries.length === 0) return [];
   const sorted = [...entries].sort(
     (left, right) =>
       right.recordedMs - left.recordedMs || left.file.localeCompare(right.file)
   );
-  const binCount = Math.ceil(sorted.length / maxPerBatch);
-  const bins = Array.from({ length: binCount }, () => ({
-    estimatedMs: 0,
-    files: [],
-  }));
+  const bins = [];
   for (const entry of sorted) {
     let target = null;
     for (const bin of bins) {
       if (
         bin.files.length < maxPerBatch &&
+        bin.estimatedMs + entry.recordedMs <= maxBatchMs &&
         (!target || bin.estimatedMs < target.estimatedMs)
       ) {
         target = bin;
       }
+    }
+    if (!target) {
+      target = { estimatedMs: 0, files: [] };
+      bins.push(target);
     }
     target.files.push(entry.file);
     target.estimatedMs += entry.recordedMs;
@@ -87,7 +90,7 @@ export const selectIntraFileShardCount = ({
   if (!NODE_TEST_IMPORT_RE.test(source)) return 1;
   if (UNSHARDABLE_NODE_TEST_HOOKS_RE.test(source)) return 1;
   const topLevelCalls = source.match(TOP_LEVEL_NODE_TEST_CALL_RE)?.length ?? 0;
-  if (topLevelCalls < INTRA_FILE_SHARD_MIN_TESTS_PER_SHARD * 4) return 1;
+  if (topLevelCalls < INTRA_FILE_SHARD_MIN_TESTS_PER_SHARD * 2) return 1;
 
   const byTime = Math.max(2, Math.ceil(recordedMs / INTRA_FILE_SHARD_MIN_MS));
   const byTests = Math.floor(
@@ -127,7 +130,12 @@ export const planSlowNodeJobs = ({
       source,
     });
     const isolationNone = canDisableNodeIsolation(source);
-    if (saturated && shardCount === 1 && canBatchNodeTest(source)) {
+    if (
+      saturated &&
+      shardCount === 1 &&
+      recordedMs < MAX_BATCH_FILE_MS &&
+      canBatchNodeTest(source)
+    ) {
       const target = CHECK_MODULE_IMPORT_RE.test(source)
         ? checkBatch
         : generalBatch;
