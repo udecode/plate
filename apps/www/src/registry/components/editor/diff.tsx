@@ -232,21 +232,45 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-dotted',
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-editor-insert',
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline-offset-4',
-  // Outlines instead of rings or borders: no layout shift, and they leave the
-  // active hunk's ring (box-shadow) intact on empty and void blocks.
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:px-1.5',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-editor-insert',
+  // Inserted/deleted text blocks match the active-hunk band geometry
+  // (-10px left, +6px right, rounded-md) so text stays on the shared left edge.
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:rounded-md',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:-ml-[10px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:-mr-[6px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:border-l-2',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:border-l-editor-insert/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:bg-editor-insert/8',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:pl-[8px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:pr-[6px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=insert]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=insert]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=insert]]:outline-editor-insert',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-transparent',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:px-1.5',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:ml-0!',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:mr-0!',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:border-l-0!',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:px-0!',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:bg-editor-insert/22!',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]_a[data-editor-node=element][data-editor-authored-kind~=insert]]:bg-transparent!',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-md',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:-ml-[10px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:-mr-[6px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:border-l-2',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:border-l-editor-delete/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:bg-editor-delete/8',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:pl-[8px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:pr-[6px]',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:opacity-70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-editor-delete',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=delete]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=delete]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=delete]]:outline-editor-delete',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-transparent',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:ml-0!',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:mr-0!',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:border-l-0!',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:px-0!',
+  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:bg-editor-delete/22!',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]_a[data-editor-node=element][data-editor-authored-kind~=delete]]:bg-transparent!',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-dotted',
@@ -4805,10 +4829,14 @@ type DocumentDiffProps = (
     /** Initial `Changes only` mode when uncontrolled. Defaults to `false`. */
     defaultCollapseUnchanged?: boolean;
     defaultView?: 'split' | 'unified';
+    /** Keeps narrow headers to one row by hiding the disabled Split toggle and redundant change count when paged. */
+    compactHeader?: boolean;
     /** Optional action controls rendered in the diff header beside view toggles. */
     headerActions?: React.ReactNode;
     /** Optional comparison context rendered before the change count in the diff header. */
     headerPrefix?: React.ReactNode;
+    /** Hides the `1 / 1` change pager when there is one change. Defaults to `false`. */
+    hideSingleHunkNav?: boolean;
     /** Initial scroll offset restored on the diff body once content mounts. */
     initialScrollTop?: number;
     /** Called when the user clicks Back to Edit from a comparison error state. */
@@ -4871,11 +4899,13 @@ export function DocumentDiff({
   collapseUnchanged,
   comparison: providedComparison,
   contentClassName,
+  compactHeader = false,
   contextBlocks = 1,
   defaultCollapseUnchanged = false,
   defaultView = 'unified',
   headerActions,
   headerPrefix,
+  hideSingleHunkNav = false,
   identity,
   initialScrollTop,
   onBackToEdit,
@@ -5758,42 +5788,57 @@ export function DocumentDiff({
         data-slot="document-diff-header"
       >
         {headerPrefix}
-        <span aria-live="polite" className="text-xs text-muted-foreground">
-          {result?.error
-            ? 'Comparison failed'
-            : comparison
-              ? visibleChangeCount === 0
-                ? 'No changes'
-                : `${visibleChangeCount} ${visibleChangeCount === 1 ? 'change' : 'changes'}`
-              : 'Comparing…'}
-        </span>
+        {!(
+          compactHeader &&
+          hunks &&
+          !(hideSingleHunkNav && hunks.count === 1)
+        ) && (
+          <span aria-live="polite" className="text-xs text-muted-foreground">
+            {result?.error
+              ? 'Comparison failed'
+              : comparison
+                ? visibleChangeCount === 0
+                  ? 'No changes'
+                  : `${visibleChangeCount} ${visibleChangeCount === 1 ? 'change' : 'changes'}`
+                : 'Comparing…'}
+          </span>
+        )}
         {committedEditor && visibleChangeCount > 0 && (
-          <div className="order-last flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto">
-            <div
-              aria-label="Diff view mode"
-              className="inline-flex h-7 items-center gap-0.5 rounded-md bg-muted p-0.5"
-              data-slot="document-diff-view-toggle"
-              role="group"
-            >
-              {(['unified', 'split'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  aria-pressed={effectiveView === mode}
-                  className="inline-flex h-6 shrink-0 items-center rounded-sm px-2 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
-                  data-state={effectiveView === mode ? 'on' : 'off'}
-                  disabled={mode === 'split' && isNarrow}
-                  onClick={() => changeView(mode)}
-                  title={
-                    mode === 'split' && isNarrow
-                      ? 'Widen pane to use Split view'
-                      : undefined
-                  }
-                  type="button"
-                >
-                  {mode === 'unified' ? 'Unified' : 'Split'}
-                </button>
-              ))}
-            </div>
+          <div
+            className={cn(
+              'flex flex-wrap items-center gap-2',
+              compactHeader && isNarrow
+                ? 'ml-auto'
+                : 'order-last w-full sm:order-none sm:w-auto'
+            )}
+          >
+            {!(compactHeader && isNarrow) && (
+              <div
+                aria-label="Diff view mode"
+                className="inline-flex h-7 items-center gap-0.5 rounded-md bg-muted p-0.5"
+                data-slot="document-diff-view-toggle"
+                role="group"
+              >
+                {(['unified', 'split'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    aria-pressed={effectiveView === mode}
+                    className="inline-flex h-6 shrink-0 items-center rounded-sm px-2 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
+                    data-state={effectiveView === mode ? 'on' : 'off'}
+                    disabled={mode === 'split' && isNarrow}
+                    onClick={() => changeView(mode)}
+                    title={
+                      mode === 'split' && isNarrow
+                        ? 'Widen pane to use Split view'
+                        : undefined
+                    }
+                    type="button"
+                  >
+                    {mode === 'unified' ? 'Unified' : 'Split'}
+                  </button>
+                ))}
+              </div>
+            )}
             {comparison &&
               comparison.changes.length > 0 &&
               foldRuns.length > 0 && (
@@ -5810,7 +5855,7 @@ export function DocumentDiff({
                   Changes only
                 </Button>
               )}
-            {hunks && (
+            {hunks && !(hideSingleHunkNav && hunks.count === 1) && (
               <div className="inline-flex h-7 items-center rounded-md border bg-background">
                 <Button
                   aria-label="Previous inline change"

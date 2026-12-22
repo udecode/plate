@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-branch-review-inbox-single-shell-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-branch-review-inbox-single-shell-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Unify Branch Review Inbox into one shell with prerequisite gating, stacked mobile layout, and cleaner DocumentDiff redlines",
+  "targets": [
+    {
+      "name": "workspace-branch-inbox",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-branch-inbox-static.tsx",
+        "apps/www/src/registry/components/editor/workspace-branch-inbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "branch-review-inbox-demo",
+      "files": [
+        "apps/www/src/registry/examples/branch-review-inbox-demo.tsx",
+        "apps/www/src/registry/examples/values/branch-review-inbox-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-workspace-branch-inbox-unify-review-into-one-53c93ac4",
+      "kind": "fix",
+      "summary": "Unify Branch Review Inbox into one shell with prerequisite gating, stacked mobile layout, and cleaner DocumentDiff redlines",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-branch-inbox", "diff", "branch-review-inbox-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-branch-review-inbox-single-shell-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

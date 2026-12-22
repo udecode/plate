@@ -11,7 +11,6 @@ import {
   FileText,
   GitBranch,
   Layers,
-  ListChecks,
   Lock,
   MessageSquareText,
   Pencil,
@@ -88,6 +87,7 @@ import {
   useMultiBuffer,
 } from 'platejs/workspace/react';
 import * as React from 'react';
+import { flushSync } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { DocumentDiff } from '@/registry/components/editor/diff';
@@ -138,7 +138,7 @@ export type RebaseApprovedResult =
 export type BranchInboxViewMode = 'diff' | 'multibuffer';
 
 export type BranchInboxDecisionDisposition =
-  | 'accepted'
+  | 'approved'
   | 'merged'
   | 'pending'
   | 'rejected';
@@ -146,7 +146,6 @@ export type BranchInboxDecisionDisposition =
 export type BranchInboxDecisionDrift = 'branch-head' | 'live-base' | null;
 
 export interface BranchInboxDecisionEvidenceContext {
-  readonly blockedFiles: readonly BranchInboxFileEntry[];
   readonly comments: readonly BranchReviewComment[];
   readonly decision: BranchInboxDecision;
   readonly disposition: BranchInboxDecisionDisposition;
@@ -160,22 +159,27 @@ export interface BranchInboxDecisionEvidenceContext {
   ) => void;
   readonly snapshotsById: ReadonlyMap<string, BranchInboxDocSnapshot>;
   readonly statusesById: ReadonlyMap<string, BranchInboxDecisionDisposition>;
+  /** Prerequisites from `dependsOn` that are neither approved nor merged yet. */
+  readonly waitingOn: readonly BranchInboxDecision[];
 }
 
 export interface BranchInboxDecision {
   readonly agent: string;
+  /** Decision ids that must be approved or merged before this one can be. */
+  readonly dependsOn?: readonly string[];
   readonly docIds: readonly string[];
   readonly editable?: boolean;
   readonly evidenceIcon?: React.ReactNode;
   readonly evidenceLabel: string;
   readonly human: string;
   readonly id: string;
-  readonly primaryPath: string;
   readonly rank: number;
   readonly rankingReason: string;
   readonly renderEvidence: (
     context: BranchInboxDecisionEvidenceContext
   ) => React.ReactNode;
+  /** Title for the compact switcher on small screens. Defaults to `title`. */
+  readonly shortTitle?: string;
   readonly title: string;
 }
 
@@ -186,7 +190,7 @@ export interface WorkspaceBranchInboxProps {
   branchTitle?: string;
   className?: string;
   currentUserId?: string;
-  /** Optional ranked agent decision queue unified with the branch file state machine. */
+  /** Ranked agent decisions. Adds a Decisions mode beside the branch files. */
   decisions?: readonly BranchInboxDecision[];
   defaultComments?: readonly BranchReviewComment[];
   defaultPanel?: InboxPanel | null;
@@ -199,6 +203,8 @@ export interface WorkspaceBranchInboxProps {
   /** Docs the find/replace panel scans. Defaults to every branch head. */
   refactorDocs?: readonly WorkspaceRefactorDocInput[];
   snapshots: readonly BranchInboxDocSnapshot[];
+  /** Called whenever the selected decision changes. */
+  onActiveDecisionChange?: (decisionId: string) => void;
   onCommentsChange?: (comments: readonly BranchReviewComment[]) => void;
   /** Called with updated branch heads after MultiBuffer edits, workspace undo/redo, or staged refactors. */
   onEditDocs?: (updates: Readonly<Record<string, EditorDocumentValue>>) => void;
@@ -212,7 +218,7 @@ export interface WorkspaceBranchInboxProps {
   onRefreshDecision?: (decision: BranchInboxDecision) => void;
   onStageRefactor?: (plan: WorkspaceRefactorPlan) => void;
   /** Optional host action beside the decision revision badge (e.g. simulating a live edit). */
-  onTriggerDecisionDrift?: (decisionId: string) => string | null | undefined;
+  onTriggerDecisionDrift?: (decisionId: string) => void;
 }
 
 export interface CreateBranchInboxMultiBufferOptions {
@@ -256,6 +262,7 @@ export interface BranchInboxMultiBuffer {
   readonly workspace: Workspace;
 }
 
+type InboxMode = 'decisions' | 'files';
 type InboxPanel = 'comments' | 'refactor';
 type InboxFilter = 'all' | 'blocked' | 'comments' | 'pending';
 type BlockDiffStatus = 'added' | 'locked' | 'modified';
@@ -271,6 +278,7 @@ interface ExcerptHeaderSnapshot {
   readonly hasRequestChange: boolean;
   readonly isSelected: boolean;
   readonly totalBlocks: number;
+  readonly waitingOnLabel: string | null;
 }
 
 const BRANCH_INBOX_SYNC_ORIGIN = 'branch-inbox-sync';
@@ -546,7 +554,9 @@ export async function executeSelectiveBranchMerge({
       }
     }
 
+    const txid = `branch-inbox-merge-${crypto.randomUUID()}`;
     const result = cohort.merge({
+      txid,
       validate: (staged) => {
         const stagedDiff = staged.diff();
         const touched = [
@@ -592,12 +602,27 @@ export async function executeSelectiveBranchMerge({
     });
 
     if (result.status === 'merged') {
+      // The merge rewrites a doc by removing every block, which LockPlugin
+      // vetoes without failing the merge. `validate` proved the locked blocks
+      // are unchanged, so replace those docs in place, in the same transaction.
+      const landed = result.modified.filter((docId) => {
+        const head = heads.get(docId);
+        const live = workspace.doc(docId).editor();
+        if (!head || !live) return false;
+        const isLive = () =>
+          digestBranchDocument(live.read.value()) ===
+          digestBranchDocument(head);
+        if (!isLive()) {
+          live.tx((tx) => tx.value.replace(head), {
+            merge: false,
+            origin: 'workspace:branch-merge',
+            txid,
+          });
+        }
+        return isLive();
+      });
       return {
-        mergedDocIds: [
-          ...result.created,
-          ...result.deleted,
-          ...result.modified,
-        ],
+        mergedDocIds: [...result.created, ...result.deleted, ...landed],
         status: 'merged',
       };
     }
@@ -1428,6 +1453,11 @@ const flattenTree = (
 
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
+const focusFileButton = (rail: HTMLElement | null, docId: string) =>
+  rail
+    ?.querySelector<HTMLButtonElement>(`[data-doc-id="${CSS.escape(docId)}"]`)
+    ?.focus();
+
 const dispositionBadge = (
   file: BranchInboxFileEntry,
   hasRequestChange: boolean
@@ -1467,6 +1497,7 @@ interface ExcerptHeaderStore {
   ) => void;
   readonly onExpand: (excerptId: string) => void;
   readonly onInspectDiff: (docId: string) => void;
+  readonly onMount: (docId: string) => void;
   readonly publish: (
     entries: ReadonlyMap<string, ExcerptHeaderSnapshot>,
     handlers: Readonly<{
@@ -1476,6 +1507,7 @@ interface ExcerptHeaderStore {
       ) => void;
       onExpand: (excerptId: string) => void;
       onInspectDiff: (docId: string) => void;
+      onMount: (docId: string) => void;
     }>
   ) => void;
   readonly subscribe: (listener: () => void) => () => void;
@@ -1490,6 +1522,7 @@ const createExcerptHeaderStore = (): ExcerptHeaderStore => {
     ) => {},
     onExpand: (_excerptId: string) => {},
     onInspectDiff: (_docId: string) => {},
+    onMount: (_docId: string) => {},
   };
   const listeners = new Set<() => void>();
 
@@ -1498,6 +1531,7 @@ const createExcerptHeaderStore = (): ExcerptHeaderStore => {
     onDecide: (docId, disposition) => handlers.onDecide(docId, disposition),
     onExpand: (excerptId) => handlers.onExpand(excerptId),
     onInspectDiff: (docId) => handlers.onInspectDiff(docId),
+    onMount: (docId) => handlers.onMount(docId),
     publish: (nextEntries, nextHandlers) => {
       entries = nextEntries;
       handlers = nextHandlers;
@@ -1545,9 +1579,14 @@ function ExcerptHeaderWidget({
     () => store.get(docId),
     () => store.get(docId)
   );
+  const mounted = header !== undefined;
+  React.useEffect(() => {
+    if (mounted) store.onMount(docId);
+  }, [docId, mounted, store]);
   if (!header) return null;
 
-  const { file, hasRequestChange, isSelected, totalBlocks } = header;
+  const { file, hasRequestChange, isSelected, totalBlocks, waitingOnLabel } =
+    header;
   const badge = dispositionBadge(file, hasRequestChange);
   const canExpand =
     excerpt.range.kind === 'blocks' && excerpt.blockCount < totalBlocks;
@@ -1581,6 +1620,11 @@ function ExcerptHeaderWidget({
           Read-only
         </span>
       )}
+      {waitingOnLabel && file.disposition === 'pending' && (
+        <span className="inline-flex items-center rounded-full bg-muted px-2 py-px font-medium text-muted-foreground">
+          {waitingOnLabel}
+        </span>
+      )}
       {badge && (
         <span
           className={cn(
@@ -1603,21 +1647,15 @@ function ExcerptHeaderWidget({
             Full doc
           </Button>
         )}
-        <Button
-          aria-label={`Inspect diff for ${file.path}`}
-          onClick={() => store.onInspectDiff(file.docId)}
-          size="xs"
-          variant="ghost"
-        >
-          <Columns2 />
-          Diff
-        </Button>
         {file.disposition !== 'blocked' && (
           <Button
             aria-label={
               file.disposition === 'approved'
                 ? `Unapprove ${file.path}`
                 : `Approve ${file.path}`
+            }
+            disabled={
+              Boolean(waitingOnLabel) && file.disposition !== 'approved'
             }
             onClick={() =>
               store.onDecide(
@@ -1626,6 +1664,11 @@ function ExcerptHeaderWidget({
               )
             }
             size="xs"
+            title={
+              waitingOnLabel && file.disposition !== 'approved'
+                ? `Approve ${waitingOnLabel.replace(/^After /u, '')} first`
+                : undefined
+            }
             variant={file.disposition === 'approved' ? 'secondary' : 'outline'}
           >
             <Check />
@@ -1643,6 +1686,7 @@ function FolderBranch({
   node,
   requestChangeDocIds,
   selectedDocId,
+  waitingOnLabelByDocId,
   onKeyDown,
   onSelect,
   onToggle,
@@ -1652,6 +1696,7 @@ function FolderBranch({
   node: BranchFolderNode;
   requestChangeDocIds: ReadonlySet<string>;
   selectedDocId: string | null;
+  waitingOnLabelByDocId?: ReadonlyMap<string, string>;
   onKeyDown: (event: React.KeyboardEvent) => void;
   onSelect: (docId: string) => void;
   onToggle: (path: string) => void;
@@ -1690,6 +1735,7 @@ function FolderBranch({
                   onToggle={onToggle}
                   requestChangeDocIds={requestChangeDocIds}
                   selectedDocId={selectedDocId}
+                  waitingOnLabelByDocId={waitingOnLabelByDocId}
                 />
               </ul>
             )}
@@ -1701,11 +1747,15 @@ function FolderBranch({
           file,
           requestChangeDocIds.has(file.docId)
         );
+        const waitingOnLabel =
+          file.disposition === 'pending'
+            ? waitingOnLabelByDocId?.get(file.docId)
+            : undefined;
         return (
           <li key={file.docId}>
             <button
               aria-current={file.docId === selectedDocId || undefined}
-              className="flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-sm hover:bg-accent aria-current:bg-accent aria-current:font-medium"
+              className="flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-xs hover:bg-accent aria-current:bg-accent aria-current:font-medium"
               data-doc-id={file.docId}
               data-slot="branch-inbox-file"
               data-state={file.disposition}
@@ -1716,16 +1766,23 @@ function FolderBranch({
             >
               <KindMark kind={file.changeKind} />
               <MiddleTruncate>{fileName(file.path)}</MiddleTruncate>
-              {badge && (
+              {badge ? (
                 <span
                   className={cn(
-                    'ml-auto shrink-0 rounded-full px-1.5 py-px text-xs font-medium',
+                    'ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-xs font-medium',
                     badge.className
                   )}
                 >
+                  {file.disposition === 'blocked' && (
+                    <Lock className="size-2.5 shrink-0" />
+                  )}
                   {badge.label}
                 </span>
-              )}
+              ) : waitingOnLabel ? (
+                <span className="ml-auto inline-flex shrink-0 items-center rounded-full bg-muted px-1.5 py-px text-xs text-muted-foreground">
+                  {waitingOnLabel}
+                </span>
+              ) : null}
             </button>
           </li>
         );
@@ -1886,12 +1943,14 @@ function RefactorPanel({
 }
 
 function CommentsPanel({
+  className,
   comments,
   currentUserId,
   focusDoc,
   onChange,
   onSelectDoc,
 }: {
+  className?: string;
   comments: readonly BranchReviewComment[];
   currentUserId: string;
   focusDoc: BranchInboxFileEntry | null;
@@ -1938,14 +1997,21 @@ function CommentsPanel({
   return (
     <section
       aria-label="Branch comments"
-      className="flex flex-col gap-2 border-b border-border bg-muted/30 px-3 py-2.5 text-sm"
+      className={cn(
+        'flex flex-col gap-2 border-b border-border bg-muted/30 px-3 py-2.5 text-sm',
+        className
+      )}
       data-slot="branch-inbox-comments"
     >
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2 text-xs whitespace-nowrap text-muted-foreground">
         <span className="font-medium text-foreground">
           {triage.openCount} open
         </span>
-        <span>· {triage.requestChangeCount} change requests</span>
+        {triage.requestChangeCount > 0 && (
+          <span>
+            · {countLabel(triage.requestChangeCount, 'change request')}
+          </span>
+        )}
         <ToggleChip
           checked={showResolved}
           label="Show resolved"
@@ -2157,10 +2223,15 @@ function BranchMultiBufferSurface({
             aria-label="Branch live excerpts"
             stages={editorViewStages}
             className={cn(
-              'min-h-full w-full text-sm leading-relaxed outline-none',
-              '[&_[data-branch-diff=added]]:rounded-r-xs [&_[data-branch-diff=added]]:border-l-2 [&_[data-branch-diff=added]]:border-l-emerald-500/70 [&_[data-branch-diff=added]]:bg-emerald-500/6 [&_[data-branch-diff=added]]:pl-2.5',
-              '[&_[data-branch-diff=modified]]:rounded-r-xs [&_[data-branch-diff=modified]]:border-l-2 [&_[data-branch-diff=modified]]:border-l-amber-500/70 [&_[data-branch-diff=modified]]:bg-amber-500/6 [&_[data-branch-diff=modified]]:pl-2.5',
-              '[&_[data-branch-diff=locked]]:rounded-r-xs [&_[data-branch-diff=locked]]:border-l-2 [&_[data-branch-diff=locked]]:border-l-muted-foreground/40 [&_[data-branch-diff=locked]]:bg-muted/40 [&_[data-branch-diff=locked]]:pl-2.5 [&_[data-branch-diff=locked]]:text-muted-foreground'
+              'min-h-full w-full space-y-1.5 text-sm leading-relaxed outline-none',
+              '[&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:rounded-r-xs! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:border-l-2! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:border-l-transparent [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:pl-2.5! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:pr-2!',
+              '[&_[data-locked=true]]:mx-0! [&_[data-locked=true]]:bg-muted/50! [&_[data-locked=true]]:text-muted-foreground',
+              '[&_[data-branch-diff=added]:not(:has([data-multibuffer-slot=header]))]:rounded-r-xs! [&_[data-branch-diff=added]:not(:has([data-multibuffer-slot=header]))]:border-l-emerald-500/70! [&_[data-branch-diff=added]:not(:has([data-multibuffer-slot=header]))]:bg-emerald-500/6',
+              '[&_[data-branch-diff=added]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:border-l-emerald-500/70! [&_[data-branch-diff=added]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:bg-emerald-500/6',
+              '[&_[data-branch-diff=modified]:not(:has([data-multibuffer-slot=header]))]:rounded-r-xs! [&_[data-branch-diff=modified]:not(:has([data-multibuffer-slot=header]))]:border-l-foreground/60! [&_[data-branch-diff=modified]:not(:has([data-multibuffer-slot=header]))]:bg-foreground/[0.03]',
+              '[&_[data-branch-diff=modified]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:border-l-foreground/60! [&_[data-branch-diff=modified]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:bg-foreground/[0.03]',
+              '[&_[data-branch-diff=locked]:not(:has([data-multibuffer-slot=header]))]:rounded-r-xs! [&_[data-branch-diff=locked]:not(:has([data-multibuffer-slot=header]))]:border-l-muted-foreground/45! [&_[data-branch-diff=locked]:not(:has([data-multibuffer-slot=header]))]:bg-muted/50! [&_[data-branch-diff=locked]:not(:has([data-multibuffer-slot=header]))]:text-muted-foreground',
+              '[&_[data-branch-diff=locked]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:border-l-muted-foreground/45! [&_[data-branch-diff=locked]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:bg-muted/50! [&_[data-branch-diff=locked]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:text-muted-foreground'
             )}
           />
         </EditorRoot>
@@ -2170,6 +2241,7 @@ function BranchMultiBufferSurface({
 }
 
 type DecisionFilter = 'all' | 'decided' | 'needs-you';
+type ReviewDisposition = Exclude<BranchFileDisposition, 'blocked'>;
 
 interface DecisionPin {
   readonly headDigest: string;
@@ -2178,11 +2250,8 @@ interface DecisionPin {
 
 interface DecisionHistoryEntry {
   readonly decisionId: string;
-  readonly nextStatus: 'accepted' | 'pending' | 'rejected';
   readonly pinKey: string;
-  readonly previousDispositions: Readonly<
-    Record<string, Exclude<BranchFileDisposition, 'blocked'>>
-  >;
+  readonly previousDispositions: Readonly<Record<string, ReviewDisposition>>;
 }
 
 interface ComputedDecisionItem {
@@ -2194,6 +2263,8 @@ interface ComputedDecisionItem {
     readonly activeDocCount: number;
     readonly parentChanged: boolean;
   };
+  /** Prerequisites that are neither approved nor merged yet. */
+  readonly waitingOn: readonly BranchInboxDecision[];
 }
 
 const EMPTY_DECISIONS: readonly BranchInboxDecision[] = [];
@@ -2247,11 +2318,23 @@ const createInitialDecisionPins = (
   return pins;
 };
 
-const isDecisionNeedsYou = (item: ComputedDecisionItem) =>
-  item.disposition === 'pending';
+const RANK_LIST = new Intl.ListFormat('en', { type: 'conjunction' });
 
-const isDecisionDecided = (item: ComputedDecisionItem) =>
-  item.disposition !== 'pending';
+const formatRanks = (decisions: readonly BranchInboxDecision[]) =>
+  RANK_LIST.format(decisions.map((decision) => `#${decision.rank}`));
+
+const countLabel = (count: number, noun: string) =>
+  `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+const summarizeDecisions = (items: readonly ComputedDecisionItem[]) =>
+  (['pending', 'approved', 'rejected', 'merged'] as const)
+    .flatMap((disposition) => {
+      const count = items.filter(
+        (item) => item.disposition === disposition
+      ).length;
+      return count > 0 ? [`${count} ${disposition}`] : [];
+    })
+    .join(' · ');
 
 const shortRevisionHash = (value: string) => {
   const segment = value.split(':')[1] ?? value;
@@ -2260,30 +2343,38 @@ const shortRevisionHash = (value: string) => {
 
 const DECISION_BADGE: Record<
   BranchInboxDecisionDisposition | 'stale',
-  Readonly<{ className: string; label: string }>
+  Readonly<{ className: string; dot: string; label: string }>
 > = {
-  accepted: {
-    className: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
-    label: 'Accepted',
+  approved: {
+    className: 'lg:bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
+    dot: 'bg-emerald-500',
+    label: 'Approved',
   },
   merged: {
-    className: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
+    className: 'lg:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
+    dot: 'bg-emerald-700 dark:bg-emerald-300',
     label: 'Merged',
   },
-  pending: { className: 'bg-primary/10 text-primary', label: 'Pending' },
+  pending: {
+    className: 'lg:bg-primary/10 text-primary',
+    dot: 'bg-muted-foreground/40',
+    label: 'Pending',
+  },
   rejected: {
-    className: 'bg-muted text-muted-foreground line-through',
+    className: 'lg:bg-muted text-muted-foreground line-through',
+    dot: 'bg-destructive',
     label: 'Rejected',
   },
   stale: {
-    className: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+    className: 'lg:bg-amber-500/15 text-amber-800 dark:text-amber-300',
+    dot: 'bg-amber-500',
     label: 'Stale',
   },
 };
 
 const applyDocDispositions = (
   files: readonly BranchInboxFileEntry[],
-  updates: Readonly<Record<string, Exclude<BranchFileDisposition, 'blocked'>>>,
+  updates: Readonly<Record<string, ReviewDisposition>>,
   pinChecked = false
 ): readonly BranchInboxFileEntry[] => {
   let next = files;
@@ -2304,10 +2395,11 @@ const applyDocDispositions = (
 
 const toDocDispositionMap = (
   docIds: readonly string[],
-  disposition: Exclude<BranchFileDisposition, 'blocked'>
-): Record<string, Exclude<BranchFileDisposition, 'blocked'>> =>
+  disposition: ReviewDisposition
+): Record<string, ReviewDisposition> =>
   Object.fromEntries(docIds.map((id) => [id, disposition]));
 
+/** A status dot in the compact switcher, a labelled badge in the full queue. */
 function DecisionStatusBadge({
   disposition,
   isStale,
@@ -2320,14 +2412,40 @@ function DecisionStatusBadge({
   return (
     <span
       className={cn(
-        'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
+        'ml-auto shrink-0 rounded-full text-xs font-medium lg:px-1.5 lg:py-0.5',
         badge.className
       )}
       data-slot="decision-status-badge"
       data-state={state}
     >
-      {badge.label}
+      <span
+        aria-hidden
+        className={cn('block size-2 rounded-full lg:hidden', badge.dot)}
+      />
+      <span className="max-lg:sr-only">{badge.label}</span>
     </span>
+  );
+}
+
+function ReviewerNote({ comment }: { comment: BranchReviewComment }) {
+  const requestsChange = comment.decision === 'request-change';
+  return (
+    <p
+      className={cn(
+        'flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs',
+        requestsChange
+          ? 'border-amber-500/30 bg-amber-500/8 text-amber-800 dark:text-amber-300'
+          : 'border-border bg-muted/40 text-muted-foreground'
+      )}
+      data-slot="decision-reviewer-note"
+    >
+      <MessageSquareText className="mt-px size-3.5 shrink-0" />
+      <span className="min-w-0">
+        <span className="font-medium text-foreground">{comment.authorId}</span>
+        {requestsChange ? ' requested changes: ' : ': '}
+        {comment.body}
+      </span>
+    </p>
   );
 }
 
@@ -2339,21 +2457,43 @@ export interface BranchDecisionMetricRow {
   readonly source: string;
 }
 
-const EMPTY_FILES: readonly BranchInboxFileEntry[] = [];
-
 export function BranchDecisionTableEvidence({
-  blockedFiles = EMPTY_FILES,
   comments = EMPTY_COMMENTS,
   rows,
 }: {
-  blockedFiles?: readonly BranchInboxFileEntry[];
   comments?: readonly BranchReviewComment[];
   rows: readonly BranchDecisionMetricRow[];
 }) {
   return (
-    <div className="flex flex-col gap-3" data-slot="decision-evidence-table">
-      <div className="overflow-x-auto rounded-lg border border-border">
-        <table className="w-full min-w-[320px] border-collapse text-left text-xs">
+    <div className="flex flex-col gap-2.5" data-slot="decision-evidence-table">
+      <ul className="divide-y divide-border rounded-lg border border-border text-xs sm:hidden">
+        {rows.map((row) => (
+          <li className="flex flex-col gap-0.5 px-3 py-2" key={row.field}>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="font-medium text-foreground">{row.field}</span>
+              <span className="truncate text-muted-foreground">
+                {row.source}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 font-mono tabular-nums">
+              <span>
+                <span className="text-muted-foreground line-through">
+                  {row.before}
+                </span>
+                <span className="text-muted-foreground"> → </span>
+                <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                  {row.after}
+                </span>
+              </span>
+              <span className="ml-auto font-medium text-foreground">
+                {row.delta}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-hidden rounded-lg border border-border sm:block">
+        <table className="w-full border-collapse text-left text-xs">
           <thead className="border-b border-border bg-muted/50 text-muted-foreground">
             <tr>
               <th className="px-3 py-2 font-medium">Metric</th>
@@ -2385,89 +2525,106 @@ export function BranchDecisionTableEvidence({
           </tbody>
         </table>
       </div>
-      {(comments.length > 0 || blockedFiles.length > 0) && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {comments.map((comment) => (
-            <span
-              className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/8 px-2 py-1 text-amber-800 dark:text-amber-300"
-              key={comment.id}
-            >
-              {comment.authorId} requested: {comment.body}
-            </span>
-          ))}
-          {blockedFiles.map((file) => (
-            <span
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-1"
-              key={file.docId}
-            >
-              <Lock className="size-3 shrink-0" />
-              {file.path} fenced out
-            </span>
-          ))}
-        </div>
-      )}
+      {comments.map((comment) => (
+        <ReviewerNote comment={comment} key={comment.id} />
+      ))}
     </div>
   );
 }
 
+/** Redline of every document a decision changes, one document at a time. */
 export function BranchDecisionRedlineEvidence({
-  after,
-  before,
+  comments = EMPTY_COMMENTS,
+  docs,
   lockedBlockIds,
-  note,
   plugins,
 }: {
-  after: EditorDocumentValue;
-  before: EditorDocumentValue;
+  comments?: readonly BranchReviewComment[];
+  docs: readonly BranchInboxDocSnapshot[];
   lockedBlockIds?: readonly string[];
-  note?: BranchReviewComment;
   plugins?: readonly PluginReference[];
 }) {
-  const integrity = inspectLockedBlockIntegrity(before, after, lockedBlockIds);
-  const lockedLabel = lockedBlockIds?.join(', ');
+  const [openDocId, setOpenDocId] = React.useState<string | null>(null);
+  const doc = docs.find((entry) => entry.docId === openDocId) ?? docs[0];
+  if (!doc) return null;
+
+  const before = doc.before ?? EMPTY_DOC;
+  const after = doc.after ?? EMPTY_DOC;
+  const lockIntact = inspectLockedBlockIntegrity(
+    before,
+    after,
+    lockedBlockIds
+  ).ok;
 
   return (
     <div
       className="flex flex-col gap-2.5"
       data-slot="decision-evidence-redline"
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span
-          className={cn(
-            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium',
-            integrity.ok
-              ? 'border-emerald-500/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-400'
-              : 'border-destructive/30 bg-destructive/10 text-destructive'
-          )}
-        >
-          <Lock className="size-3 shrink-0" />
-          {integrity.ok
-            ? `Locked clause intact${lockedLabel ? ` (${lockedLabel})` : ''}`
-            : 'Locked clause changed'}
-        </span>
-        {note && (
-          <span className="text-muted-foreground">
-            {note.authorId}: {note.body}
-          </span>
-        )}
-      </div>
       <div className="overflow-hidden rounded-lg border border-border bg-background">
         <DocumentDiff
           after={after}
           afterLabel="Proposed"
           before={before}
           beforeLabel="Live"
-          className="max-h-[260px] overflow-y-auto p-3"
+          compactHeader
+          headerPrefix={
+            docs.length > 1 ? (
+              <div
+                aria-label="Changed document"
+                className="flex items-center gap-0.5"
+                role="group"
+              >
+                {docs.map((entry) => (
+                  <button
+                    aria-pressed={entry.docId === doc.docId}
+                    className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-foreground"
+                    key={entry.docId}
+                    onClick={() => setOpenDocId(entry.docId)}
+                    type="button"
+                  >
+                    {fileName(entry.path)}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="text-xs font-medium">{fileName(doc.path)}</span>
+            )
+          }
+          hideSingleHunkNav
           key={`${digestBranchDocument(before)}:${digestBranchDocument(after)}`}
           plugins={plugins}
+          scrollOnMount={false}
+          unifiedContentClassName="px-4 py-3 text-sm [&_[data-locked=true]]:-ml-[10px]! [&_[data-locked=true]]:-mr-[6px]! [&_[data-locked=true]]:mt-1.5 [&_[data-locked=true]]:rounded-md! [&_[data-locked=true]]:border-l-2 [&_[data-locked=true]]:border-l-muted-foreground/45 [&_[data-locked=true]]:bg-muted/50! [&_[data-locked=true]]:pl-[8px]! [&_[data-locked=true]]:pr-[6px]! [&_[data-locked=true]]:text-muted-foreground"
+          variant="frameless"
         />
       </div>
+      {lockedBlockIds && (
+        <p
+          className={cn(
+            'flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium',
+            lockIntact
+              ? 'border-emerald-500/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-400'
+              : 'border-destructive/30 bg-destructive/10 text-destructive'
+          )}
+        >
+          <Lock className="mt-px size-3.5 shrink-0" />
+          {lockIntact
+            ? `Locked clause intact (${lockedBlockIds.join(', ')})`
+            : 'Locked clause changed'}
+        </p>
+      )}
+      {comments.map((comment) => (
+        <ReviewerNote comment={comment} key={comment.id} />
+      ))}
     </div>
   );
 }
 
 export interface BranchDecisionRolloutStep {
   readonly detail: string;
+  /** Marks the step as settled, so its number becomes a check. */
+  readonly done?: boolean;
   readonly label: string;
   readonly state: string;
 }
@@ -2496,6 +2653,7 @@ export function BranchDecisionRolloutEvidence({
 }) {
   const [draft, setDraft] = React.useState(noteText);
   const [seenNote, setSeenNote] = React.useState(noteText);
+  const draftId = React.useId();
   if (seenNote !== noteText) {
     setSeenNote(noteText);
     setDraft(noteText);
@@ -2503,91 +2661,454 @@ export function BranchDecisionRolloutEvidence({
 
   return (
     <div
-      className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3"
+      className="flex flex-col gap-3 text-xs"
       data-slot="decision-evidence-rollout"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold tracking-tight text-foreground">
-          Review the plan
-        </span>
-        <span className="rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground">
-          {steps.length} steps
+      <div className="flex items-baseline justify-between gap-2">
+        <h4 className="font-medium text-foreground">Review the plan</h4>
+        <span className="text-muted-foreground">
+          {countLabel(steps.length, 'step')}
         </span>
       </div>
-      <ol className="flex flex-col gap-2">
+      <ol className="divide-y divide-border rounded-lg border border-border">
         {steps.map((step, index) => (
-          <li
-            className="flex items-start gap-2.5 rounded-md border border-border bg-background px-2.5 py-2 text-xs"
-            key={step.detail}
-          >
-            <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs font-semibold text-foreground">
-              {index + 1}
+          <li className="flex items-start gap-2.5 px-3 py-2.5" key={step.label}>
+            <span
+              className={cn(
+                'inline-flex size-5 shrink-0 items-center justify-center rounded-full font-mono font-medium',
+                step.done
+                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
+                  : 'bg-muted text-foreground'
+              )}
+            >
+              {step.done ? <Check className="size-3" /> : index + 1}
             </span>
             <div className="min-w-0 flex-1">
               <div className="font-medium text-foreground">{step.label}</div>
-              <div className="text-xs text-muted-foreground">{step.detail}</div>
+              <div className="text-muted-foreground">{step.detail}</div>
             </div>
-            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+            <span
+              className={cn(
+                'shrink-0 rounded-full px-2 py-0.5 font-medium',
+                step.done
+                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
+                  : 'bg-muted text-muted-foreground'
+              )}
+              data-slot="decision-rollout-state"
+            >
               {step.state}
             </span>
           </li>
         ))}
       </ol>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <dl className="grid grid-cols-1 divide-y divide-border rounded-lg border border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         {metrics.map((metric) => (
           <div
-            className="rounded-md border border-border bg-background px-2.5 py-2"
+            className="flex items-baseline justify-between gap-2 px-3 py-2 sm:block"
             key={metric.label}
           >
-            <div className="text-xs text-muted-foreground">{metric.label}</div>
-            <div className="text-xs font-medium text-foreground tabular-nums">
+            <dt className="text-muted-foreground">{metric.label}</dt>
+            <dd className="font-medium text-foreground tabular-nums">
               {metric.value}
-            </div>
+            </dd>
           </div>
         ))}
+      </dl>
+      <div className="rounded-lg border border-border">
+        <label
+          className="block border-b border-border bg-muted/20 px-3 py-2 font-medium text-foreground"
+          htmlFor={editOpen ? draftId : undefined}
+        >
+          {draftLabel}
+        </label>
+        {editOpen ? (
+          <div className="flex flex-col gap-2 p-3">
+            <textarea
+              autoFocus
+              className="min-h-20 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              id={draftId}
+              onChange={(event) => setDraft(event.target.value)}
+              value={draft}
+            />
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
+                onClick={() => {
+                  setDraft(noteText);
+                  onCancelEdit();
+                }}
+                size="xs"
+                variant="ghost"
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={!draft.trim()}
+                onClick={() => onSaveDraft(draft.trim())}
+                size="xs"
+                variant="secondary"
+              >
+                Save draft
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <p className="px-3 py-2.5 text-sm text-pretty text-foreground">
+            {noteText}
+          </p>
+        )}
       </div>
-      {editOpen ? (
-        <div className="flex flex-col gap-2 rounded-md border border-primary/30 bg-background p-2.5">
-          <label
-            className="text-xs font-medium text-foreground"
-            htmlFor="rollout-note-editor"
+    </div>
+  );
+}
+
+function DecisionQueue({
+  activeId,
+  filter,
+  items,
+  onFilterChange,
+  onSelect,
+}: {
+  activeId: string;
+  filter: DecisionFilter;
+  items: readonly ComputedDecisionItem[];
+  onFilterChange: (filter: DecisionFilter) => void;
+  onSelect: (decisionId: string) => void;
+}) {
+  const pending = items.filter((item) => item.disposition === 'pending');
+  const decided = items.filter((item) => item.disposition !== 'pending');
+  const visible =
+    filter === 'needs-you' ? pending : filter === 'decided' ? decided : items;
+
+  return (
+    <nav
+      aria-label="Agent decisions"
+      className="flex shrink-0 flex-col border-b border-border bg-muted/20 lg:w-80 lg:border-r lg:border-b-0"
+    >
+      <div
+        aria-label="Decision queue filter"
+        className={cn(
+          'flex shrink-0 items-center gap-0.5 border-b border-border p-2',
+          filter === 'all' && 'max-lg:hidden'
+        )}
+        role="tablist"
+      >
+        {(
+          [
+            ['all', `All (${items.length})`],
+            ['needs-you', `Needs you (${pending.length})`],
+            ['decided', `Decided (${decided.length})`],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            aria-selected={filter === value}
+            className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground aria-selected:bg-accent aria-selected:font-medium aria-selected:text-foreground"
+            key={value}
+            onClick={() => onFilterChange(value)}
+            role="tab"
+            type="button"
           >
-            {draftLabel}
-          </label>
-          <textarea
-            className="min-h-16 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            id="rollout-note-editor"
-            onChange={(event) => setDraft(event.target.value)}
-            value={draft}
-          />
-          <div className="flex items-center justify-end gap-1.5">
-            <Button
-              onClick={() => {
-                setDraft(noteText);
-                onCancelEdit();
-              }}
-              size="xs"
-              variant="ghost"
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <ul
+        aria-label="Ranked agent decisions"
+        className="flex overflow-x-auto lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-y-auto"
+        data-slot="decision-queue"
+      >
+        {visible.map(({ decision, disposition, drift, waitingOn }) => (
+          <li
+            className="min-w-28 flex-1 border-border max-lg:border-r max-lg:last:border-r-0 lg:flex-none lg:border-b"
+            key={decision.id}
+          >
+            <button
+              aria-current={decision.id === activeId ? 'true' : undefined}
+              className="flex h-full w-full flex-col gap-1 px-3 py-2 text-left hover:bg-accent/50 aria-current:bg-background aria-current:shadow-[inset_0_-2px_0_var(--primary)] lg:gap-1.5 lg:py-3 lg:aria-current:shadow-[inset_2px_0_0_var(--primary)]"
+              data-decision-id={decision.id}
+              data-slot="decision-queue-item"
+              data-state={drift ? 'stale' : disposition}
+              onClick={() => onSelect(decision.id)}
+              type="button"
             >
-              Cancel
-            </Button>
-            <Button
-              disabled={!draft.trim()}
-              onClick={() => onSaveDraft(draft.trim())}
-              size="xs"
+              <span className="flex w-full items-center gap-1.5 lg:items-start">
+                <span className="font-mono text-xs text-muted-foreground lg:mt-0.5">
+                  #{decision.rank}
+                </span>
+                <span className="hidden min-w-0 flex-1 text-sm font-medium tracking-tight text-foreground lg:line-clamp-2">
+                  {decision.title}
+                </span>
+                <DecisionStatusBadge
+                  disposition={disposition}
+                  isStale={drift !== null}
+                />
+              </span>
+              <span className="w-full truncate text-xs font-medium text-foreground lg:hidden">
+                {decision.shortTitle ?? decision.title}
+              </span>
+              <span
+                className="hidden text-xs text-muted-foreground lg:block"
+                data-slot="decision-ranking-reason"
+              >
+                {decision.rankingReason}
+              </span>
+              <span className="hidden w-full items-center gap-2 text-xs text-muted-foreground lg:flex">
+                <span
+                  className="text-foreground"
+                  data-slot="decision-attribution"
+                >
+                  {decision.agent} via {decision.human}
+                </span>
+                <span className="ml-auto inline-flex items-center gap-1">
+                  {waitingOn.length > 0 ? (
+                    <span className="rounded-full bg-muted px-1.5 py-px text-muted-foreground">
+                      After {formatRanks(waitingOn)}
+                    </span>
+                  ) : (
+                    <>
+                      {decision.evidenceIcon}
+                      {decision.evidenceLabel}
+                    </>
+                  )}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+        {visible.length === 0 && (
+          <li className="px-3 py-6 text-center text-xs text-muted-foreground max-lg:flex-1">
+            No decisions in this filter.
+          </li>
+        )}
+      </ul>
+
+      <p
+        aria-live="polite"
+        className="flex h-[53px] shrink-0 items-center border-t border-border px-3 text-xs text-muted-foreground tabular-nums max-lg:sr-only"
+        data-slot="decision-counts"
+      >
+        {summarizeDecisions(items)}
+      </p>
+    </nav>
+  );
+}
+
+function DecisionStage({
+  children,
+  docs,
+  editOpen,
+  item,
+  onDecide,
+  onEditToggle,
+  onInspectDoc,
+  onRefresh,
+  onSelectDecision,
+  onTriggerDrift,
+}: {
+  children: React.ReactNode;
+  docs: ReadonlyArray<
+    Readonly<{ docId: string; inBranch: boolean; path: string }>
+  >;
+  editOpen: boolean;
+  item: ComputedDecisionItem;
+  onDecide: (disposition: ReviewDisposition) => void;
+  onEditToggle: () => void;
+  onInspectDoc: (docId: string) => void;
+  onRefresh: () => void;
+  onSelectDecision: (decisionId: string) => void;
+  onTriggerDrift?: () => void;
+}) {
+  const { decision, disposition, drift, revision, waitingOn } = item;
+  const merged = disposition === 'merged';
+  const [nextPrerequisite] = waitingOn;
+
+  return (
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      data-decision-id={decision.id}
+      data-slot="decision-stage"
+    >
+      <div
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4"
+        key={decision.id}
+      >
+        <div className="flex flex-col gap-x-3 gap-y-1.5 lg:flex-row lg:items-center">
+          <h3 className="min-w-0 flex-1 text-sm font-semibold text-foreground sm:text-base">
+            <span className="mr-2 font-mono text-xs font-normal text-muted-foreground">
+              #{decision.rank}
+            </span>
+            {decision.title}
+          </h3>
+          <div className="flex items-center gap-1.5 text-xs">
+            <span
+              className="min-w-0 truncate text-muted-foreground lg:hidden"
+              data-slot="decision-stage-attribution"
             >
-              Save draft
-            </Button>
+              {decision.agent} via {decision.human}
+            </span>
+            <span
+              className={cn(
+                'shrink-0 max-lg:ml-auto',
+                drift
+                  ? 'rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300'
+                  : merged
+                    ? 'rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-400'
+                    : 'font-mono text-muted-foreground'
+              )}
+              data-slot="decision-revision-badge"
+              data-stale={drift ? 'true' : 'false'}
+            >
+              {drift
+                ? 'Stale revision'
+                : merged
+                  ? 'Merged'
+                  : `rev ${shortRevisionHash(revision.headDigest)}`}
+            </span>
+            {onTriggerDrift && !merged && (
+              <Button
+                aria-label={`Simulate live edit on ${decision.title}`}
+                className="text-muted-foreground"
+                data-slot="decision-trigger-drift"
+                onClick={onTriggerDrift}
+                size="xs"
+                variant="ghost"
+              >
+                <RefreshCw />
+                Simulate live edit
+              </Button>
+            )}
           </div>
         </div>
-      ) : (
-        <div className="rounded-md border border-border bg-background px-2.5 py-2 text-xs">
-          <div className="mb-0.5 text-xs font-medium text-muted-foreground">
-            Release note copy
+
+        {drift && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+            data-slot="decision-drift-banner"
+            role="alert"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <TriangleAlert className="size-4 shrink-0" />
+              <span>
+                {drift === 'live-base'
+                  ? 'The live document changed since this decision opened. Refresh the diff before approving.'
+                  : 'The branch draft changed since this decision opened. Refresh the diff before approving.'}
+              </span>
+            </div>
+            <Button
+              data-slot="decision-refresh-revision"
+              onClick={onRefresh}
+              size="xs"
+              variant="outline"
+            >
+              <RefreshCw />
+              Refresh diff
+            </Button>
           </div>
-          <p className="text-foreground">{noteText}</p>
+        )}
+
+        {children}
+      </div>
+
+      {nextPrerequisite && disposition === 'pending' && (
+        <div
+          className="flex shrink-0 items-center gap-2 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:px-4"
+          data-slot="decision-prerequisites"
+        >
+          <span className="min-w-0 flex-1">
+            Approve {formatRanks(waitingOn)} before approving this decision.
+          </span>
         </div>
       )}
+
+      <footer
+        className="flex shrink-0 flex-col gap-2 border-t border-border bg-muted/20 px-3 py-2.5 sm:flex-row sm:items-center sm:px-4"
+        data-slot="decision-footer"
+      >
+        <div
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground"
+          data-slot="decision-docs"
+        >
+          <FileText className="size-3.5 shrink-0" />
+          {docs.map((doc, index) => (
+            <React.Fragment key={doc.docId}>
+              {index > 0 && <span aria-hidden>·</span>}
+              {doc.inBranch ? (
+                <button
+                  className="underline decoration-border underline-offset-3 hover:text-foreground hover:decoration-current"
+                  onClick={() => onInspectDoc(doc.docId)}
+                  title="Open in Branch files"
+                  type="button"
+                >
+                  {doc.path}
+                </button>
+              ) : (
+                <span>{doc.path}</span>
+              )}
+            </React.Fragment>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1.5 max-sm:*:flex-1">
+          {decision.editable && !merged && (
+            <Button
+              aria-pressed={editOpen}
+              data-slot="decision-edit-plan"
+              onClick={onEditToggle}
+              size="sm"
+              variant="outline"
+            >
+              <Pencil />
+              Edit
+            </Button>
+          )}
+          <Button
+            aria-pressed={disposition === 'rejected'}
+            data-slot="decision-reject"
+            disabled={merged}
+            onClick={() =>
+              onDecide(disposition === 'rejected' ? 'pending' : 'rejected')
+            }
+            size="sm"
+            variant={disposition === 'rejected' ? 'secondary' : 'outline'}
+          >
+            <X />
+            {disposition === 'rejected' ? 'Rejected' : 'Reject'}
+          </Button>
+          {nextPrerequisite && disposition === 'pending' ? (
+            <Button
+              data-slot="decision-review-prerequisite"
+              onClick={() => onSelectDecision(nextPrerequisite.id)}
+              size="sm"
+              variant="default"
+            >
+              Review #{nextPrerequisite.rank}
+            </Button>
+          ) : (
+            <Button
+              aria-pressed={disposition === 'approved'}
+              data-slot="decision-approve"
+              data-stale={drift ? 'true' : 'false'}
+              disabled={drift !== null || merged || waitingOn.length > 0}
+              onClick={() =>
+                onDecide(disposition === 'approved' ? 'pending' : 'approved')
+              }
+              size="sm"
+              variant={
+                disposition === 'pending' && !drift && waitingOn.length === 0
+                  ? 'default'
+                  : 'secondary'
+              }
+            >
+              <Check />
+              {merged
+                ? 'Merged'
+                : disposition === 'approved'
+                  ? 'Approved'
+                  : 'Approve'}
+            </Button>
+          )}
+        </div>
+      </footer>
     </div>
   );
 }
@@ -2607,6 +3128,7 @@ export function WorkspaceBranchInbox({
   policy = EMPTY_POLICY,
   refactorDocs,
   snapshots,
+  onActiveDecisionChange,
   onCommentsChange,
   onEditDocs,
   onMerge,
@@ -2670,12 +3192,11 @@ export function WorkspaceBranchInbox({
   const [decisionHistory, setDecisionHistory] = React.useState<
     readonly DecisionHistoryEntry[]
   >([]);
-  const [decisionNotice, setDecisionNotice] =
-    React.useState<InboxNotice | null>(null);
   const [editingDecisionId, setEditingDecisionId] = React.useState<
     string | null
   >(null);
 
+  const [mode, setMode] = React.useState<InboxMode>('decisions');
   const [comments, setComments] = React.useState(defaultComments);
   const [filter, setFilter] = React.useState<InboxFilter>('all');
   const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(
@@ -2691,6 +3212,7 @@ export function WorkspaceBranchInbox({
   const [headerStore] = React.useState(createExcerptHeaderStore);
   const railRef = React.useRef<HTMLUListElement>(null);
   const multiBufferRef = React.useRef<HTMLDivElement>(null);
+  const revealDocIdRef = React.useRef<string | null>(null);
 
   const triage = React.useMemo(
     () => triageBranchComments(comments, { status: 'open' }),
@@ -2773,8 +3295,119 @@ export function WorkspaceBranchInbox({
 
   useDeferredDispose(session, disposeMultiBufferSession);
 
+  const snapshotById = React.useMemo(
+    () => new Map(snapshots.map((snap) => [snap.docId, snap])),
+    [snapshots]
+  );
+  const evidenceSnapshotsById = React.useMemo(() => {
+    const merged = new Map(landedSnapshotsById);
+    for (const snap of snapshots) {
+      merged.set(snap.docId, snap);
+    }
+    return merged;
+  }, [landedSnapshotsById, snapshots]);
+  const fileById = React.useMemo(
+    () => new Map(files.map((file) => [file.docId, file])),
+    [files]
+  );
+  const decisionItems: readonly ComputedDecisionItem[] = React.useMemo(() => {
+    const items = decisions.map((decision) => {
+      const revision = computeDecisionRevision(decision, snapshotById);
+      const pin = decisionPins[decision.id];
+      const pinKey = `${revision.liveRevision}##${revision.headDigest}`;
+
+      if (revision.activeDocCount === 0) {
+        return {
+          decision,
+          disposition: 'merged' as const,
+          drift: null,
+          pinKey,
+          revision,
+        };
+      }
+
+      let drift: BranchInboxDecisionDrift = null;
+      if (
+        revision.parentChanged ||
+        (pin && revision.liveRevision !== pin.liveRevision)
+      ) {
+        drift = 'live-base';
+      } else if (pin && revision.headDigest !== pin.headDigest) {
+        drift = 'branch-head';
+      }
+
+      const activeFiles = decision.docIds
+        .map((docId) => fileById.get(docId))
+        .filter((entry): entry is BranchInboxFileEntry => Boolean(entry));
+
+      let disposition: BranchInboxDecisionDisposition;
+      if (drift !== null) {
+        disposition = 'pending';
+      } else if (activeFiles.some((file) => file.disposition === 'rejected')) {
+        disposition = 'rejected';
+      } else if (
+        activeFiles.length > 0 &&
+        activeFiles.every((file) => file.disposition === 'approved')
+      ) {
+        disposition = 'approved';
+      } else {
+        disposition = 'pending';
+      }
+
+      return {
+        decision,
+        disposition,
+        drift,
+        pinKey,
+        revision,
+      };
+    });
+    const settledIds = new Set(
+      items
+        .filter(
+          ({ disposition }) =>
+            disposition === 'approved' || disposition === 'merged'
+        )
+        .map(({ decision }) => decision.id)
+    );
+    return items.map((item) => ({
+      ...item,
+      waitingOn:
+        item.disposition === 'merged'
+          ? []
+          : decisions.filter(
+              ({ id }) =>
+                item.decision.dependsOn?.includes(id) && !settledIds.has(id)
+            ),
+    }));
+  }, [decisionPins, decisions, fileById, snapshotById]);
+
+  const { docWaitingOnById, waitingOnLabelByDocId } = React.useMemo(() => {
+    const byId = new Map<string, readonly BranchInboxDecision[]>();
+    const labels = new Map<string, string>();
+    for (const item of decisionItems) {
+      if (item.waitingOn.length === 0) continue;
+      const label = `After ${formatRanks(item.waitingOn)}`;
+      for (const docId of item.decision.docIds) {
+        byId.set(docId, item.waitingOn);
+        labels.set(docId, label);
+      }
+    }
+    return { docWaitingOnById: byId, waitingOnLabelByDocId: labels };
+  }, [decisionItems]);
+
   const decideDoc = React.useCallback(
     (docId: string, disposition: Exclude<BranchFileDisposition, 'blocked'>) => {
+      if (disposition === 'approved') {
+        const waitingOn = docWaitingOnById.get(docId);
+        if (waitingOn && waitingOn.length > 0) {
+          setNotice({
+            message: `Approve ${formatRanks(waitingOn)} before approving this file.`,
+            tone: 'error',
+          });
+          return;
+        }
+      }
       setFiles((prev) => {
         const target = prev.find((file) => file.docId === docId);
         if (!target) return prev;
@@ -2785,7 +3418,7 @@ export function WorkspaceBranchInbox({
       });
       setNotice(null);
     },
-    []
+    [docWaitingOnById]
   );
 
   React.useEffect(() => {
@@ -2808,11 +3441,14 @@ export function WorkspaceBranchInbox({
     const nextEntries = new Map<string, ExcerptHeaderSnapshot>();
     for (const file of files) {
       nextEntries.set(file.docId, {
-        canApprove: file.disposition !== 'blocked',
+        canApprove:
+          file.disposition !== 'blocked' &&
+          !waitingOnLabelByDocId.has(file.docId),
         file,
         hasRequestChange: requestChangeDocIds.has(file.docId),
         isSelected: selected?.docId === file.docId,
         totalBlocks: snapById.get(file.docId)?.after?.children.length ?? 0,
+        waitingOnLabel: waitingOnLabelByDocId.get(file.docId) ?? null,
       });
     }
     headerStore.publish(nextEntries, {
@@ -2826,6 +3462,12 @@ export function WorkspaceBranchInbox({
         setSelectedId(docId);
         setViewMode('diff');
       },
+      onMount: (docId) => {
+        if (revealDocIdRef.current !== docId) return;
+        revealDocIdRef.current = null;
+        session.focusDoc(docId, multiBufferRef.current);
+        focusFileButton(railRef.current, docId);
+      },
     });
   }, [
     decideDoc,
@@ -2835,6 +3477,7 @@ export function WorkspaceBranchInbox({
     selected?.docId,
     session,
     snapshots,
+    waitingOnLabelByDocId,
   ]);
 
   const changeComments = (next: readonly BranchReviewComment[]) => {
@@ -2846,9 +3489,7 @@ export function WorkspaceBranchInbox({
     if (viewMode === 'multibuffer') {
       session.focusDoc(docId, multiBufferRef.current);
     }
-    railRef.current
-      ?.querySelector<HTMLButtonElement>(`[data-doc-id="${CSS.escape(docId)}"]`)
-      ?.focus();
+    focusFileButton(railRef.current, docId);
   };
   const decide = (disposition: Exclude<BranchFileDisposition, 'blocked'>) => {
     if (!selected) return;
@@ -2914,44 +3555,6 @@ export function WorkspaceBranchInbox({
     }
   };
 
-  const runMerge = async (
-    mergeFiles: readonly BranchInboxFileEntry[],
-    onResult: (result: SelectiveBranchMergeResult) => void
-  ) => {
-    if (!onMerge) return;
-    const preMergeSnapshots = snapshots;
-    setBusy(true);
-    try {
-      const result = await onMerge(mergeFiles);
-      if (result.status === 'merged') {
-        recordMergedSnapshots(result.mergedDocIds, preMergeSnapshots);
-      }
-      onResult(result);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const merge = () =>
-    runMerge(files, (result) => {
-      if (result.status === 'merged') {
-        setNotice({
-          message: `Merged ${result.mergedDocIds.length} approved ${result.mergedDocIds.length === 1 ? 'doc' : 'docs'} in one commit.`,
-          tone: 'success',
-        });
-      } else if (result.status === 'empty') {
-        setNotice({
-          message: 'Approve at least one doc first.',
-          tone: 'error',
-        });
-      } else {
-        setNotice({
-          message: result.message,
-          rebase: result.status === 'rebase-required',
-          tone: 'error',
-        });
-      }
-    });
   const rebase = async () => {
     if (!onRebase) return;
     const result = await onRebase(files);
@@ -2968,84 +3571,6 @@ export function WorkspaceBranchInbox({
     );
   };
 
-  const snapshotById = React.useMemo(
-    () => new Map(snapshots.map((snap) => [snap.docId, snap])),
-    [snapshots]
-  );
-  const evidenceSnapshotsById = React.useMemo(() => {
-    const merged = new Map(landedSnapshotsById);
-    for (const snap of snapshots) {
-      merged.set(snap.docId, snap);
-    }
-    return merged;
-  }, [landedSnapshotsById, snapshots]);
-  const fileById = React.useMemo(
-    () => new Map(files.map((file) => [file.docId, file])),
-    [files]
-  );
-  const blockedFiles = React.useMemo(
-    () => files.filter((file) => file.disposition === 'blocked'),
-    [files]
-  );
-
-  const decisionItems: readonly ComputedDecisionItem[] = React.useMemo(
-    () =>
-      decisions.map((decision) => {
-        const revision = computeDecisionRevision(decision, snapshotById);
-        const pin = decisionPins[decision.id];
-        const pinKey = `${revision.liveRevision}##${revision.headDigest}`;
-
-        if (revision.activeDocCount === 0) {
-          return {
-            decision,
-            disposition: 'merged',
-            drift: null,
-            pinKey,
-            revision,
-          };
-        }
-
-        let drift: BranchInboxDecisionDrift = null;
-        if (
-          revision.parentChanged ||
-          (pin && revision.liveRevision !== pin.liveRevision)
-        ) {
-          drift = 'live-base';
-        } else if (pin && revision.headDigest !== pin.headDigest) {
-          drift = 'branch-head';
-        }
-
-        const activeFiles = decision.docIds
-          .map((docId) => fileById.get(docId))
-          .filter((entry): entry is BranchInboxFileEntry => Boolean(entry));
-
-        let disposition: BranchInboxDecisionDisposition;
-        if (drift !== null) {
-          disposition = 'pending';
-        } else if (
-          activeFiles.some((file) => file.disposition === 'rejected')
-        ) {
-          disposition = 'rejected';
-        } else if (
-          activeFiles.length > 0 &&
-          activeFiles.every((file) => file.disposition === 'approved')
-        ) {
-          disposition = 'accepted';
-        } else {
-          disposition = 'pending';
-        }
-
-        return {
-          decision,
-          disposition,
-          drift,
-          pinKey,
-          revision,
-        };
-      }),
-    [decisionPins, decisions, fileById, snapshotById]
-  );
-
   const decisionItemById = React.useMemo(
     () => new Map(decisionItems.map((item) => [item.decision.id, item])),
     [decisionItems]
@@ -3058,151 +3583,102 @@ export function WorkspaceBranchInbox({
     [decisionItems]
   );
 
-  const decisionCounts = {
-    accepted: decisionItems.filter((item) => item.disposition === 'accepted')
-      .length,
-    decided: decisionItems.filter(isDecisionDecided).length,
-    merged: decisionItems.filter((item) => item.disposition === 'merged')
-      .length,
-    pending: decisionItems.filter(isDecisionNeedsYou).length,
-    rejected: decisionItems.filter((item) => item.disposition === 'rejected')
-      .length,
+  // Approval of a dependent decision lapses with its prerequisites, whichever
+  // mode, undo or drift took them away, so a merge can never land it early.
+  const lapsedDecisions = decisionItems.flatMap(({ decision, waitingOn }) => {
+    const docIds = decision.docIds.filter(
+      (docId) => fileById.get(docId)?.disposition === 'approved'
+    );
+    return waitingOn.length > 0 && docIds.length > 0
+      ? [{ decision, docIds, waitingOn }]
+      : [];
+  });
+  const [lapsed] = lapsedDecisions;
+  if (lapsed) {
+    const lapsedIds = new Set(
+      lapsedDecisions.map(({ decision }) => decision.id)
+    );
+    setFiles((prev) =>
+      applyDocDispositions(
+        prev,
+        toDocDispositionMap(
+          lapsedDecisions.flatMap(({ docIds }) => docIds),
+          'pending'
+        )
+      )
+    );
+    setDecisionHistory((prev) =>
+      prev.filter((entry) => !lapsedIds.has(entry.decisionId))
+    );
+    setNotice({
+      message: `"${lapsed.decision.title}" needs ${formatRanks(lapsed.waitingOn)} approved first.`,
+      tone: 'error',
+    });
+  }
+
+  const selectDecision = (decisionId: string) => {
+    setSelectedDecisionId(decisionId);
+    setEditingDecisionId(null);
+    setNotice(null);
+    onActiveDecisionChange?.(decisionId);
   };
 
-  const visibleDecisionItems = decisionItems.filter((item) => {
-    if (decisionFilter === 'needs-you') return isDecisionNeedsYou(item);
-    if (decisionFilter === 'decided') return isDecisionDecided(item);
-    return true;
-  });
-
-  const activeDecisionItem =
-    (selectedDecisionId
-      ? decisionItemById.get(selectedDecisionId)
-      : undefined) ??
-    decisionItems[0] ??
-    null;
-
-  const decideDecision = (
-    decisionId: string,
-    nextStatus: 'accepted' | 'pending' | 'rejected'
-  ) => {
+  const decideDecision = (decisionId: string, next: ReviewDisposition) => {
     const item = decisionItemById.get(decisionId);
     if (!item || item.disposition === 'merged') return;
-    if (nextStatus === 'accepted' && item.drift !== null) {
-      setDecisionNotice({
-        message:
-          'Stale revision detected. Refresh the diff before approving this decision.',
-        tone: 'error',
-      });
-      return;
-    }
+    if (item.disposition === next && item.drift === null) return;
 
-    const activeFiles = item.decision.docIds
-      .map((docId) => fileById.get(docId))
-      .filter((entry): entry is BranchInboxFileEntry => Boolean(entry));
+    const activeFiles = item.decision.docIds.flatMap((docId) => {
+      const file = fileById.get(docId);
+      return file ? [file] : [];
+    });
     if (
-      nextStatus === 'accepted' &&
+      next === 'approved' &&
       activeFiles.some((file) => file.disposition === 'blocked')
     ) {
-      setDecisionNotice({
+      setNotice({
         message: 'Blocked files in this decision cannot be approved.',
         tone: 'error',
       });
       return;
     }
 
-    if (item.disposition === nextStatus && item.drift === null) return;
-
-    const previousDispositions: Record<
-      string,
-      Exclude<BranchFileDisposition, 'blocked'>
-    > = {};
+    const previousDispositions: Record<string, ReviewDisposition> = {};
     for (const file of activeFiles) {
       if (file.disposition !== 'blocked') {
         previousDispositions[file.docId] = file.disposition;
       }
     }
 
-    const fileDisposition: Exclude<BranchFileDisposition, 'blocked'> =
-      nextStatus === 'accepted'
-        ? 'approved'
-        : nextStatus === 'rejected'
-          ? 'rejected'
-          : 'pending';
-
     setFiles((prev) =>
       applyDocDispositions(
         prev,
-        toDocDispositionMap(item.decision.docIds, fileDisposition),
+        toDocDispositionMap(item.decision.docIds, next),
         true
       )
     );
     setDecisionHistory((prev) => [
       ...prev,
-      {
-        decisionId,
-        nextStatus,
-        pinKey: item.pinKey,
-        previousDispositions,
-      },
+      { decisionId, pinKey: item.pinKey, previousDispositions },
     ]);
-    setDecisionNotice({
-      message:
-        nextStatus === 'accepted'
-          ? `Accepted "${item.decision.title}".`
-          : nextStatus === 'rejected'
-            ? `Rejected "${item.decision.title}".`
-            : `Restored "${item.decision.title}" to pending.`,
-      tone: 'success',
-    });
+    setNotice(null);
   };
 
-  const undoDecision = (decisionId?: string) => {
-    const targetEntry = decisionId
-      ? [...decisionHistory]
-          .reverse()
-          .find((entry) => entry.decisionId === decisionId)
-      : decisionHistory.at(-1);
+  const undoLastDecision = () => {
+    const entry = decisionHistory.at(-1);
+    const item = entry && decisionItemById.get(entry.decisionId);
+    if (!entry || !item) return;
 
-    if (!targetEntry) {
-      if (decisionId) {
-        const item = decisionItemById.get(decisionId);
-        if (
-          item &&
-          item.disposition !== 'pending' &&
-          item.disposition !== 'merged'
-        ) {
-          setFiles((prev) =>
-            applyDocDispositions(
-              prev,
-              toDocDispositionMap(item.decision.docIds, 'pending')
-            )
-          );
-          setDecisionNotice({
-            message: `Undid decision on "${item.decision.title}".`,
-            tone: 'success',
-          });
-        }
-      }
-      return;
-    }
-
-    const idx = decisionHistory.lastIndexOf(targetEntry);
-    const item = decisionItemById.get(targetEntry.decisionId);
-    if (!item || item.disposition === 'merged') {
-      setDecisionHistory((prev) => prev.filter((_, index) => index !== idx));
-      return;
-    }
-
-    const restoresApproval = Object.values(
-      targetEntry.previousDispositions
-    ).includes('approved');
+    selectDecision(entry.decisionId);
+    const restoresApproval = Object.values(entry.previousDispositions).includes(
+      'approved'
+    );
     if (
       restoresApproval &&
-      (item.drift !== null || targetEntry.pinKey !== item.pinKey)
+      (item.drift !== null || entry.pinKey !== item.pinKey)
     ) {
       setDecisionHistory((prev) =>
-        prev.filter((entry) => entry.decisionId !== targetEntry.decisionId)
+        prev.filter(({ decisionId }) => decisionId !== entry.decisionId)
       );
       setFiles((prev) =>
         applyDocDispositions(
@@ -3210,7 +3686,7 @@ export function WorkspaceBranchInbox({
           toDocDispositionMap(item.decision.docIds, 'pending')
         )
       );
-      setDecisionNotice({
+      setNotice({
         message:
           'Revision changed since that decision. Refresh the diff before approving.',
         tone: 'error',
@@ -3219,13 +3695,9 @@ export function WorkspaceBranchInbox({
     }
 
     setFiles((prev) =>
-      applyDocDispositions(prev, targetEntry.previousDispositions, true)
+      applyDocDispositions(prev, entry.previousDispositions, true)
     );
-    setDecisionHistory((prev) => prev.filter((_, index) => index !== idx));
-    setDecisionNotice({
-      message: `Undid ${targetEntry.nextStatus} on "${item.decision.title}".`,
-      tone: 'success',
-    });
+    setDecisionHistory((prev) => prev.slice(0, -1));
   };
 
   const refreshDecision = (decisionId: string) => {
@@ -3244,11 +3716,7 @@ export function WorkspaceBranchInbox({
 
     if (item.revision.parentChanged && onRefreshDecision) {
       session.undoManager.clear();
-      setPendingRepinIds((prev) => {
-        const next = new Set(prev);
-        next.add(decisionId);
-        return next;
-      });
+      setPendingRepinIds((prev) => new Set(prev).add(decisionId));
       onRefreshDecision(item.decision);
     } else {
       setDecisionPins((prev) => ({
@@ -3260,55 +3728,9 @@ export function WorkspaceBranchInbox({
       }));
     }
 
-    setDecisionNotice({
-      message: `Refreshed "${item.decision.title}" to latest revision. Ready to review.`,
+    setNotice({
+      message: `Refreshed "${item.decision.title}" to the latest revision.`,
       tone: 'success',
-    });
-  };
-
-  const triggerDecisionDrift = (decisionId: string) => {
-    if (!onTriggerDecisionDrift) return;
-    const message = onTriggerDecisionDrift(decisionId);
-    if (typeof message === 'string' && message.length > 0) {
-      setDecisionNotice({ message, tone: 'error' });
-    }
-  };
-
-  const applyAcceptedDecisions = () => {
-    const accepted = decisionItems.filter(
-      (item) => item.disposition === 'accepted'
-    );
-    if (accepted.length === 0) {
-      setDecisionNotice({
-        message: 'Accept at least one fresh decision first.',
-        tone: 'error',
-      });
-      return;
-    }
-
-    const acceptedDocIds = new Set(
-      accepted.flatMap((item) => item.decision.docIds)
-    );
-    const mergeFiles = files.map((file) =>
-      file.disposition === 'approved' && !acceptedDocIds.has(file.docId)
-        ? { ...file, disposition: 'pending' as const }
-        : file
-    );
-
-    void runMerge(mergeFiles, (result) => {
-      if (result.status === 'merged') {
-        setDecisionNotice({
-          message: `Applied ${accepted.length} accepted ${accepted.length === 1 ? 'decision' : 'decisions'} (${result.mergedDocIds.length} ${result.mergedDocIds.length === 1 ? 'doc' : 'docs'} merged).`,
-          tone: 'success',
-        });
-      } else if (result.status === 'empty') {
-        setDecisionNotice({
-          message: 'Selected decisions are already merged.',
-          tone: 'success',
-        });
-      } else {
-        setDecisionNotice({ message: result.message, tone: 'error' });
-      }
     });
   };
 
@@ -3322,11 +3744,7 @@ export function WorkspaceBranchInbox({
     const changed =
       !currentSnap || digestBranchDocument(nextDoc) !== currentSnap.headDigest;
     if (options?.rePin && changed) {
-      setPendingRepinIds((prev) => {
-        const next = new Set(prev);
-        next.add(decisionId);
-        return next;
-      });
+      setPendingRepinIds((prev) => new Set(prev).add(decisionId));
     }
     setFiles((prev) => applyFileDisposition(prev, docId, 'pending'));
     setDecisionHistory((prev) =>
@@ -3335,7 +3753,7 @@ export function WorkspaceBranchInbox({
     onEditDocs?.({ [docId]: nextDoc });
     setEditingDecisionId(null);
     if (options?.notice) {
-      setDecisionNotice({ message: options.notice, tone: 'success' });
+      setNotice({ message: options.notice, tone: 'success' });
     }
   };
   const handleStageRefactor =
@@ -3354,21 +3772,136 @@ export function WorkspaceBranchInbox({
       : undefined;
 
   const inboxRef = React.useRef<HTMLDivElement>(null);
+  const activeDecisionItem =
+    decisionItemById.get(selectedDecisionId ?? '') ?? decisionItems.at(0);
+  const hasDecisions = activeDecisionItem !== undefined;
+  const showFiles = !hasDecisions || mode === 'files';
 
   useGlobalHistoryShortcuts({
-    enabled: canEditMultiBuffer && !busy,
+    enabled: !busy && (canEditMultiBuffer || !showFiles),
     scope: inboxRef,
-    target: session.undoManager,
+    target: showFiles
+      ? session.undoManager
+      : {
+          canRedo: () => false,
+          canUndo: () => decisionHistory.length > 0,
+          redo: () => false,
+          undo: undoLastDecision,
+        },
   });
 
   const togglePanel = (next: InboxPanel) =>
     setPanel(panel === next ? null : next);
+  const inspectDoc = (docId: string) => {
+    setFenceOpen(false);
+    if (showFiles) {
+      select(docId);
+      return;
+    }
+    const file = files.find((item) => item.docId === docId);
+    // A blocked doc has no excerpt to scroll to.
+    revealDocIdRef.current = file?.disposition === 'blocked' ? null : docId;
+    flushSync(() => {
+      setFilter('all');
+      setSelectedId(docId);
+      setViewMode('multibuffer');
+      setMode('files');
+      setNotice(null);
+    });
+    focusFileButton(railRef.current, docId);
+  };
+
+  const approvedDecisions = decisionItems.filter(
+    (item) => item.disposition === 'approved'
+  );
+  const mergeCount = showFiles ? counts.approved : approvedDecisions.length;
+  const merge = async () => {
+    if (!onMerge) return;
+    const decisionDocIds = new Set(
+      approvedDecisions.flatMap((item) => item.decision.docIds)
+    );
+    const mergeFiles = showFiles
+      ? files
+      : files.map((file) =>
+          file.disposition === 'approved' && !decisionDocIds.has(file.docId)
+            ? { ...file, disposition: 'pending' as const }
+            : file
+        );
+    setBusy(true);
+    try {
+      const result = await onMerge(mergeFiles);
+      if (result.status === 'merged') {
+        recordMergedSnapshots(result.mergedDocIds, snapshots);
+        const docs = result.mergedDocIds.length;
+        const mergedDecisions = approvedDecisions.filter((item) =>
+          item.decision.docIds.some((id) => result.mergedDocIds.includes(id))
+        ).length;
+        setNotice({
+          message: showFiles
+            ? `Merged ${docs} approved ${docs === 1 ? 'doc' : 'docs'} in one commit.`
+            : `Merged ${countLabel(mergedDecisions, 'approved decision')} (${countLabel(docs, 'doc')}) in one commit.`,
+          tone: 'success',
+        });
+      } else if (result.status === 'empty') {
+        setNotice({
+          message: 'Approve at least one doc first.',
+          tone: 'error',
+        });
+      } else {
+        setNotice({
+          message: result.message,
+          rebase: result.status === 'rebase-required',
+          tone: 'error',
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  const mergeButton = (
+    <Button
+      className={cn(
+        hasDecisions &&
+          'max-lg:col-span-full max-lg:row-start-3 max-lg:w-full lg:ml-auto'
+      )}
+      disabled={busy || mergeCount === 0 || !onMerge}
+      onClick={() => void merge()}
+      size="sm"
+      variant={
+        !showFiles && activeDecisionItem.disposition === 'pending'
+          ? 'outline'
+          : 'default'
+      }
+    >
+      <GitBranch />
+      <span>Merge approved ({mergeCount})</span>
+    </Button>
+  );
+
   const hidePrivate =
     selected?.disposition === 'blocked' && selected.cloudSafePrivate;
   const showSingleDiff =
     viewMode === 'diff' || selected?.changeKind === 'deleted';
+  const commentTarget = showFiles
+    ? selected
+    : (activeDecisionItem.decision.docIds
+        .map((docId) => fileById.get(docId))
+        .find(Boolean) ?? null);
+  const commentsPanel = panel === 'comments' && (
+    <CommentsPanel
+      className={cn(
+        hasDecisions &&
+          'overflow-y-auto max-lg:order-first max-lg:max-h-72 max-lg:shrink-0 lg:w-72 lg:shrink-0 lg:border-b-0 lg:border-l'
+      )}
+      comments={comments}
+      currentUserId={currentUserId}
+      focusDoc={commentTarget?.disposition === 'blocked' ? null : commentTarget}
+      onChange={changeComments}
+      onSelectDoc={inspectDoc}
+    />
+  );
 
-  const inboxCard = (
+  return (
     <div
       className={cn(
         'flex min-h-[560px] w-full flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-xs',
@@ -3377,45 +3910,142 @@ export function WorkspaceBranchInbox({
       data-slot="workspace-branch-inbox"
       ref={inboxRef}
     >
-      <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+      <header
+        className={cn(
+          'shrink-0 items-center gap-2 border-b border-border px-3 py-2',
+          hasDecisions
+            ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] lg:flex'
+            : 'flex flex-wrap'
+        )}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <GitBranch className="size-4 shrink-0 text-muted-foreground" />
           <span className="truncate text-sm font-semibold">
             {branchTitle ?? branchId}
           </span>
-          <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
-            {counts.approved} approved · {counts.pending} pending
-          </span>
+          {!hasDecisions && (
+            <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
+              {counts.approved} approved · {counts.pending} pending
+            </span>
+          )}
         </div>
+        {hasDecisions && (
+          <div
+            aria-label="Review mode"
+            className="inline-flex shrink-0 items-center justify-self-start rounded-md border border-border bg-muted/40 p-0.5 max-lg:col-span-2 max-lg:col-start-1 max-lg:row-start-2"
+            data-slot="branch-inbox-mode"
+            role="group"
+          >
+            {(
+              [
+                ['decisions', 'Decisions', decisionItems.length],
+                ['files', 'Branch files', files.length],
+              ] as const
+            ).map(([value, label, count]) => (
+              <button
+                aria-pressed={mode === value}
+                className="rounded-xs px-2 py-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-2xs"
+                key={value}
+                onClick={() => {
+                  setMode(value);
+                  setNotice(null);
+                }}
+                type="button"
+              >
+                {label} ({count})
+              </button>
+            ))}
+          </div>
+        )}
         {counts.blocked > 0 && (
           <button
             aria-expanded={fenceOpen}
-            className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive hover:bg-destructive/15"
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/25 bg-destructive/10 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-destructive hover:bg-destructive/15',
+              hasDecisions &&
+                'max-lg:col-start-3 max-lg:row-start-2 max-lg:justify-self-end'
+            )}
             data-slot="branch-inbox-fence"
             onClick={() => setFenceOpen(!fenceOpen)}
+            title={`${counts.blocked} blocked by write set`}
             type="button"
           >
-            <TriangleAlert className="size-3.5" />
-            {counts.blocked} blocked by write set
+            <Lock className="size-3 shrink-0" />
+            {hasDecisions ? (
+              counts.blocked === 1 ? (
+                <>
+                  <span className="hidden sm:inline">
+                    {fileName(
+                      files.find((f) => f.disposition === 'blocked')?.path ??
+                        '1 file'
+                    )}{' '}
+                    blocked
+                  </span>
+                  <span className="sm:hidden">1 blocked</span>
+                </>
+              ) : (
+                <>
+                  {counts.blocked} blocked
+                  <span className="hidden sm:inline"> files</span>
+                </>
+              )
+            ) : (
+              `${counts.blocked} blocked by write set`
+            )}
           </button>
         )}
-        <div className="ml-auto flex flex-wrap items-center gap-1">
-          {canEditMultiBuffer && (
+        {hasDecisions && mergeCount > 0 && mergeButton}
+        <div
+          className={cn(
+            'flex items-center gap-1',
+            !(hasDecisions && mergeCount > 0) && 'lg:ml-auto',
+            !hasDecisions && 'ml-auto flex-wrap',
+            hasDecisions &&
+              (showFiles
+                ? 'max-lg:col-span-full max-lg:row-start-4'
+                : 'max-lg:col-start-3 max-lg:row-start-1')
+          )}
+        >
+          {!showFiles && (
+            <Button
+              aria-label="Undo last decision"
+              data-slot="decision-undo-last"
+              disabled={busy || decisionHistory.length === 0}
+              onClick={undoLastDecision}
+              size="sm"
+              variant="ghost"
+            >
+              <Undo2 />
+              <span className="hidden lg:inline">Undo</span>
+            </Button>
+          )}
+          {showFiles && canEditMultiBuffer && (
             <MultiBufferUndoControls
               onNotice={setNotice}
               undoManager={session.undoManager}
             />
           )}
+          {showFiles && (
+            <Button
+              aria-label="Find & Replace"
+              aria-pressed={panel === 'refactor'}
+              onClick={() => togglePanel('refactor')}
+              size="sm"
+              variant={panel === 'refactor' ? 'secondary' : 'ghost'}
+            >
+              <Search />
+              <span
+                className={cn(
+                  'hidden',
+                  hasDecisions ? 'xl:inline' : 'sm:inline'
+                )}
+              >
+                Find &amp; Replace
+              </span>
+            </Button>
+          )}
           <Button
-            aria-pressed={panel === 'refactor'}
-            onClick={() => togglePanel('refactor')}
-            size="sm"
-            variant={panel === 'refactor' ? 'secondary' : 'ghost'}
-          >
-            <Search />
-            <span className="hidden sm:inline">Find &amp; Replace</span>
-          </Button>
-          <Button
+            aria-label={`Comments (${triage.openCount})`}
             aria-pressed={panel === 'comments'}
             onClick={() => togglePanel('comments')}
             size="sm"
@@ -3424,35 +4054,32 @@ export function WorkspaceBranchInbox({
             <MessageSquareText />
             <span className="tabular-nums">{triage.openCount}</span>
           </Button>
-          <Button
-            aria-label="Copy feedback"
-            onClick={copyFeedback}
-            size="sm"
-            variant="ghost"
-          >
-            <ClipboardCopy />
-            <span className="hidden md:inline">Copy feedback</span>
-          </Button>
+          {showFiles && (
+            <Button
+              aria-label="Copy feedback"
+              onClick={copyFeedback}
+              size="sm"
+              variant="ghost"
+            >
+              <ClipboardCopy />
+              {!hasDecisions && (
+                <span className="hidden md:inline">Copy feedback</span>
+              )}
+            </Button>
+          )}
           {actions}
-          <Button
-            disabled={busy || counts.approved === 0 || !onMerge}
-            onClick={merge}
-            size="sm"
-          >
-            <GitBranch />
-            Merge approved ({counts.approved})
-          </Button>
+          {!hasDecisions && mergeButton}
         </div>
       </header>
 
       {fenceOpen && (
-        <ul className="flex flex-col gap-1 border-b border-border bg-destructive/5 px-3 py-2 text-xs">
+        <ul className="flex shrink-0 flex-col gap-1 border-b border-border bg-destructive/5 px-3 py-2 text-xs">
           {evaluation.violations.map((violation) => (
             <li className="flex items-start gap-2" key={violation.docId}>
-              <TriangleAlert className="mt-px size-3.5 shrink-0 text-destructive" />
+              <Lock className="mt-px size-3.5 shrink-0 text-destructive" />
               <span className="min-w-0 flex-1">{violation.message}</span>
               <Button
-                onClick={() => select(violation.docId)}
+                onClick={() => inspectDoc(violation.docId)}
                 size="xs"
                 variant="outline"
               >
@@ -3462,31 +4089,24 @@ export function WorkspaceBranchInbox({
           ))}
         </ul>
       )}
-      {panel === 'refactor' && (
+      {showFiles && panel === 'refactor' && (
         <RefactorPanel
           docs={refactorDocs ?? defaultRefactorDocs}
           initialQuery={defaultRefactorQuery}
           onStage={handleStageRefactor}
         />
       )}
-      {panel === 'comments' && (
-        <CommentsPanel
-          comments={comments}
-          currentUserId={currentUserId}
-          focusDoc={selected?.disposition === 'blocked' ? null : selected}
-          onChange={changeComments}
-          onSelectDoc={select}
-        />
-      )}
+      {!hasDecisions && commentsPanel}
       {notice && (
         <div
           aria-live="polite"
           className={cn(
-            'flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs',
+            'flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs',
             notice.tone === 'success'
               ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
               : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
           )}
+          data-slot="branch-inbox-notice"
           role="status"
         >
           <span className="flex-1">{notice.message}</span>
@@ -3499,544 +4119,347 @@ export function WorkspaceBranchInbox({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav
-          aria-label="Branch files"
-          className="flex shrink-0 flex-col gap-2 border-b border-border p-2 md:w-64 md:border-r md:border-b-0"
-        >
-          <div className="flex items-center gap-0.5" role="tablist">
-            {FILTERS.map(([value, label]) => (
-              <button
-                aria-selected={filter === value}
-                className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground aria-selected:bg-accent aria-selected:font-medium aria-selected:text-foreground"
-                key={value}
-                onClick={() => setFilter(value)}
-                role="tab"
-                type="button"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <ul
-            className="flex max-h-48 flex-col overflow-y-auto md:max-h-none"
-            ref={railRef}
-          >
-            <FolderBranch
-              collapsed={collapsed}
-              depth={0}
-              node={tree}
-              onKeyDown={onRailKeyDown}
-              onSelect={select}
-              onToggle={(path) =>
-                setCollapsed((prev) => {
-                  const next = new Set(prev);
-                  if (!next.delete(path)) next.add(path);
-                  return next;
-                })
-              }
-              requestChangeDocIds={requestChangeDocIds}
-              selectedDocId={selected?.docId ?? null}
-            />
-            {visibleFiles.length === 0 && (
-              <li className="px-2 py-3 text-xs text-muted-foreground">
-                No files here.
-              </li>
-            )}
-          </ul>
-          <Button
-            className="mt-auto hidden md:inline-flex"
-            disabled={counts.pending === 0}
-            onClick={() => setFiles(decideAllBranchFiles(files, 'approved'))}
-            size="xs"
-            variant="ghost"
-          >
-            Approve all allowed
-          </Button>
-        </nav>
-
-        <main className="flex min-w-0 flex-1 flex-col">
-          {selected && snapshot ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-                <FileText className="size-4 shrink-0 text-muted-foreground" />
-                <MiddleTruncate className="font-mono text-sm">
-                  {selected.path}
-                </MiddleTruncate>
-                <span className="text-xs tabular-nums">
-                  <span className="text-emerald-700 dark:text-emerald-400">
-                    +{selected.addedCount}
-                  </span>{' '}
-                  <span className="text-destructive">
-                    -{selected.removedCount}
-                  </span>
-                </span>
-                <div className="ml-auto flex flex-wrap items-center gap-1">
-                  <div
-                    aria-label="Review view mode"
-                    className="mr-1 inline-flex items-center rounded-md border border-border bg-muted/40 p-0.5"
-                    data-slot="branch-inbox-view-mode"
-                    role="group"
-                  >
-                    <button
-                      aria-pressed={viewMode === 'multibuffer'}
-                      className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-2xs"
-                      onClick={() => setViewMode('multibuffer')}
-                      type="button"
-                    >
-                      <Layers className="size-3" />
-                      Excerpts
-                    </button>
-                    <button
-                      aria-pressed={viewMode === 'diff'}
-                      className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-2xs"
-                      onClick={() => setViewMode('diff')}
-                      type="button"
-                    >
-                      <Columns2 className="size-3" />
-                      Diff
-                    </button>
-                  </div>
-                  <Button
-                    disabled={selected.disposition === 'blocked'}
-                    onClick={() =>
-                      decide(
-                        selected.disposition === 'approved'
-                          ? 'pending'
-                          : 'approved'
-                      )
-                    }
-                    size="sm"
-                    variant={
-                      selected.disposition === 'approved'
-                        ? 'secondary'
-                        : 'outline'
-                    }
-                  >
-                    <Check />
-                    {selected.disposition === 'approved'
-                      ? 'Approved'
-                      : 'Approve'}
-                  </Button>
-                  <Button
-                    disabled={selected.disposition === 'blocked'}
-                    onClick={() =>
-                      decide(
-                        selected.disposition === 'rejected'
-                          ? 'pending'
-                          : 'rejected'
-                      )
-                    }
-                    size="sm"
-                    variant={
-                      selected.disposition === 'rejected'
-                        ? 'secondary'
-                        : 'ghost'
-                    }
-                  >
-                    <X />
-                    {selected.disposition === 'rejected'
-                      ? 'Rejected'
-                      : 'Reject'}
-                  </Button>
-                  <Button
-                    disabled={selected.disposition === 'blocked'}
-                    onClick={() => {
-                      decide('pending');
-                      setPanel('comments');
-                    }}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    Request changes
-                  </Button>
-                </div>
-              </div>
-              {selected.disposition === 'blocked' && (
-                <p className="flex items-start gap-2 border-b border-border bg-destructive/5 px-3 py-2 text-xs text-destructive">
-                  <TriangleAlert className="mt-px size-3.5 shrink-0" />
-                  {selected.blockReason} This file can't be approved or merged.
-                </p>
-              )}
-              {hidePrivate ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
-                  <Lock className="size-5" />
-                  Content hidden. Private documents never render in branch
-                  review.
-                </div>
-              ) : showSingleDiff ? (
-                <DocumentDiff
-                  after={snapshot.after ?? EMPTY_DOC}
-                  afterLabel="Branch"
-                  before={snapshot.before ?? EMPTY_DOC}
-                  beforeLabel="Live"
-                  className="min-h-0 flex-1 p-3"
-                  key={`${selected.docId}:${selected.headDigest}`}
-                  plugins={plugins}
-                />
-              ) : (
-                <BranchMultiBufferSurface
-                  containerRef={multiBufferRef}
-                  readOnly={!canEditMultiBuffer}
-                  session={session}
-                />
-              )}
-            </>
-          ) : (
-            <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
-              Nothing left to review on this branch.
-            </div>
-          )}
-        </main>
-      </div>
-    </div>
-  );
-
-  if (!activeDecisionItem) {
-    return inboxCard;
-  }
-
-  const activeDecision = activeDecisionItem.decision;
-  const activeDrift = activeDecisionItem.drift;
-  const activeStatus = activeDecisionItem.disposition;
-  const activeRevision = activeDecisionItem.revision;
-
-  return (
-    <div className="flex w-full flex-col gap-4">
-      <section
-        aria-label="Visual agent decision inbox"
-        className="flex shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-xs"
-        data-slot="agent-decision-inbox"
-      >
-        <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <ListChecks className="size-4 shrink-0 text-muted-foreground" />
-            <h2 className="text-sm font-semibold">Agent decision inbox</h2>
-            <span
-              className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums"
-              data-slot="decision-counts"
-            >
-              {decisionCounts.pending} pending · {decisionCounts.accepted}{' '}
-              accepted · {decisionCounts.rejected} rejected
-              {decisionCounts.merged > 0
-                ? ` · ${decisionCounts.merged} merged`
-                : ''}
-            </span>
-          </div>
-
-          <div
-            aria-label="Decision queue filter"
-            className="flex items-center gap-1"
-            role="tablist"
-          >
-            {(
-              [
-                ['all', `All (${decisionItems.length})`],
-                ['needs-you', `Needs you (${decisionCounts.pending})`],
-                ['decided', `Decided (${decisionCounts.decided})`],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                aria-selected={decisionFilter === value}
-                className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground aria-selected:bg-accent aria-selected:font-medium aria-selected:text-foreground"
-                key={value}
-                onClick={() => setDecisionFilter(value)}
-                role="tab"
-                type="button"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <Button
-              aria-label="Undo last decision"
-              data-slot="decision-undo-last"
-              disabled={decisionHistory.length === 0}
-              onClick={() => undoDecision()}
-              size="sm"
-              variant="outline"
-            >
-              <Undo2 />
-              Undo
-            </Button>
-            <Button
-              data-slot="decision-apply-accepted"
-              disabled={busy || decisionCounts.accepted === 0 || !onMerge}
-              onClick={applyAcceptedDecisions}
-              size="sm"
-            >
-              <GitBranch />
-              Apply accepted ({decisionCounts.accepted})
-            </Button>
-          </div>
-        </header>
-
-        {decisionNotice && (
-          <div
-            aria-live="polite"
-            className={cn(
-              'flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs',
-              decisionNotice.tone === 'success'
-                ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
-                : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
-            )}
-            data-slot="decision-inbox-notice"
-            role="status"
-          >
-            <span className="min-w-0 flex-1">{decisionNotice.message}</span>
-          </div>
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col',
+          hasDecisions ? 'lg:flex-row' : 'md:flex-row'
         )}
-
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
-          <ul
-            aria-label="Ranked pending decisions"
-            className="flex flex-col divide-y divide-border border-b border-border lg:border-r lg:border-b-0"
-            data-slot="decision-queue"
-          >
-            {visibleDecisionItems.map((item) => {
-              const isStale = item.drift !== null;
-              const isSelected = activeDecision.id === item.decision.id;
-
-              return (
-                <li key={item.decision.id}>
+      >
+        {showFiles ? (
+          <>
+            <nav
+              aria-label="Branch files"
+              className="flex shrink-0 flex-col gap-2 border-b border-border p-2 md:w-64 md:border-r md:border-b-0"
+            >
+              <div className="flex items-center gap-0.5" role="tablist">
+                {FILTERS.map(([value, label]) => (
                   <button
-                    aria-current={isSelected ? 'true' : undefined}
-                    className={cn(
-                      'flex w-full flex-col gap-1.5 px-3 py-2.5 text-left transition-colors hover:bg-accent/50',
-                      isSelected && 'bg-accent/70'
-                    )}
-                    data-decision-id={item.decision.id}
-                    data-slot="decision-queue-item"
-                    data-state={isStale ? 'stale' : item.disposition}
-                    onClick={() => {
-                      setSelectedDecisionId(item.decision.id);
-                      if (editingDecisionId !== item.decision.id) {
-                        setEditingDecisionId(null);
-                      }
-                    }}
+                    aria-selected={filter === value}
+                    className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground aria-selected:bg-accent aria-selected:font-medium aria-selected:text-foreground"
+                    key={value}
+                    onClick={() => setFilter(value)}
+                    role="tab"
                     type="button"
                   >
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm bg-muted font-mono text-xs font-semibold text-foreground">
-                        #{item.decision.rank}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-                        {item.decision.title}
-                      </span>
-                      <DecisionStatusBadge
-                        disposition={item.disposition}
-                        isStale={isStale}
-                      />
-                    </div>
-                    <p
-                      className="line-clamp-1 text-xs text-muted-foreground"
-                      data-slot="decision-ranking-reason"
-                    >
-                      {item.decision.rankingReason}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span
-                        className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 font-mono text-foreground"
-                        data-slot="decision-attribution"
-                      >
-                        {item.decision.agent} via {item.decision.human}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-muted-foreground">
-                        {item.decision.evidenceIcon}
-                        {item.decision.evidenceLabel}
-                      </span>
-                    </div>
+                    {label}
                   </button>
-                </li>
-              );
-            })}
-            {visibleDecisionItems.length === 0 && (
-              <li className="px-3 py-6 text-center text-xs text-muted-foreground">
-                No decisions in this filter.
-              </li>
-            )}
-          </ul>
-
-          <div
-            className="flex min-w-0 flex-col justify-between"
-            data-decision-id={activeDecision.id}
-            data-slot="decision-stage"
-          >
-            <div className="flex flex-col gap-3 p-3 sm:p-4">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs font-semibold">
-                      #{activeDecision.rank}
-                    </span>
-                    <h3 className="text-sm font-semibold text-foreground">
-                      {activeDecision.title}
-                    </h3>
-                    <span
-                      className="inline-flex items-center rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-foreground"
-                      data-slot="decision-stage-attribution"
-                    >
-                      {activeDecision.agent} via {activeDecision.human}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {activeDecision.rankingReason}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={cn(
-                      'rounded-md border px-2 py-0.5 font-mono text-xs',
-                      activeDrift
-                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                        : activeStatus === 'merged'
-                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                          : 'border-border bg-muted/40 text-muted-foreground'
-                    )}
-                    data-slot="decision-revision-badge"
-                    data-stale={activeDrift ? 'true' : 'false'}
-                  >
-                    {activeDrift
-                      ? 'Stale revision'
-                      : activeStatus === 'merged'
-                        ? 'Merged'
-                        : `rev ${shortRevisionHash(activeRevision.headDigest)}`}
-                  </span>
-                  {onTriggerDecisionDrift && activeStatus !== 'merged' && (
-                    <Button
-                      aria-label={`Pull live edit on ${activeDecision.title}`}
-                      data-slot="decision-trigger-drift"
-                      onClick={() => triggerDecisionDrift(activeDecision.id)}
-                      size="xs"
-                      variant="outline"
-                    >
-                      <RefreshCw />
-                      Pull live edit
-                    </Button>
-                  )}
-                </div>
+                ))}
               </div>
-
-              {activeDrift && (
-                <div
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
-                  data-slot="decision-drift-banner"
-                  role="alert"
+              <ul
+                className="flex max-h-48 flex-col overflow-y-auto md:max-h-none"
+                ref={railRef}
+              >
+                <FolderBranch
+                  collapsed={collapsed}
+                  depth={0}
+                  node={tree}
+                  onKeyDown={onRailKeyDown}
+                  onSelect={select}
+                  onToggle={(path) =>
+                    setCollapsed((prev) => {
+                      const next = new Set(prev);
+                      if (!next.delete(path)) next.add(path);
+                      return next;
+                    })
+                  }
+                  requestChangeDocIds={requestChangeDocIds}
+                  selectedDocId={selected?.docId ?? null}
+                  waitingOnLabelByDocId={waitingOnLabelByDocId}
+                />
+                {visibleFiles.length === 0 && (
+                  <li className="px-2 py-3 text-xs text-muted-foreground">
+                    No files here.
+                  </li>
+                )}
+              </ul>
+              {(hidePrivate || showSingleDiff) && (
+                <Button
+                  className="mt-auto hidden md:inline-flex"
+                  disabled={counts.pending === 0}
+                  onClick={() =>
+                    setFiles(decideAllBranchFiles(files, 'approved'))
+                  }
+                  size="xs"
+                  variant="ghost"
                 >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <TriangleAlert className="size-4 shrink-0" />
-                    <span>
-                      {activeDrift === 'live-base'
-                        ? 'Live base revision moved since this decision opened. Approval is blocked until you refresh.'
-                        : 'Branch draft changed since this decision opened. Approval is blocked until you refresh.'}
-                    </span>
-                  </div>
-                  <Button
-                    data-slot="decision-refresh-revision"
-                    onClick={() => refreshDecision(activeDecision.id)}
-                    size="xs"
-                    variant="outline"
-                  >
-                    <RefreshCw />
-                    Refresh diff
-                  </Button>
+                  Approve all allowed
+                </Button>
+              )}
+            </nav>
+
+            <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {selected && snapshot ? (
+                <>
+                  {hidePrivate || showSingleDiff ? (
+                    <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+                      <FileText className="size-4 shrink-0 text-muted-foreground" />
+                      <MiddleTruncate className="font-mono text-sm">
+                        {selected.path}
+                      </MiddleTruncate>
+                      <span className="text-xs tabular-nums">
+                        <span className="text-emerald-700 dark:text-emerald-400">
+                          +{selected.addedCount}
+                        </span>{' '}
+                        <span className="text-destructive">
+                          -{selected.removedCount}
+                        </span>
+                      </span>
+                      <div className="ml-auto flex flex-wrap items-center gap-1">
+                        <div
+                          aria-label="Review view mode"
+                          className="mr-1 inline-flex items-center rounded-md border border-border bg-muted/40 p-0.5"
+                          data-slot="branch-inbox-view-mode"
+                          role="group"
+                        >
+                          <button
+                            aria-pressed={viewMode === 'multibuffer'}
+                            className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-2xs"
+                            onClick={() => setViewMode('multibuffer')}
+                            type="button"
+                          >
+                            <Layers className="size-3" />
+                            Excerpts
+                          </button>
+                          <button
+                            aria-pressed={viewMode === 'diff'}
+                            className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-2xs"
+                            onClick={() => setViewMode('diff')}
+                            type="button"
+                          >
+                            <Columns2 className="size-3" />
+                            Diff
+                          </button>
+                        </div>
+                        <Button
+                          disabled={
+                            selected.disposition === 'blocked' ||
+                            (selected.disposition !== 'approved' &&
+                              waitingOnLabelByDocId.has(selected.docId))
+                          }
+                          onClick={() =>
+                            decide(
+                              selected.disposition === 'approved'
+                                ? 'pending'
+                                : 'approved'
+                            )
+                          }
+                          size="sm"
+                          variant={
+                            selected.disposition === 'approved'
+                              ? 'secondary'
+                              : 'default'
+                          }
+                        >
+                          <Check />
+                          {selected.disposition === 'approved'
+                            ? 'Approved'
+                            : 'Approve'}
+                        </Button>
+                        <Button
+                          disabled={selected.disposition === 'blocked'}
+                          onClick={() =>
+                            decide(
+                              selected.disposition === 'rejected'
+                                ? 'pending'
+                                : 'rejected'
+                            )
+                          }
+                          size="sm"
+                          variant={
+                            selected.disposition === 'rejected'
+                              ? 'secondary'
+                              : 'ghost'
+                          }
+                        >
+                          <X />
+                          {selected.disposition === 'rejected'
+                            ? 'Rejected'
+                            : 'Reject'}
+                        </Button>
+                        <Button
+                          disabled={selected.disposition === 'blocked'}
+                          onClick={() => {
+                            decide('pending');
+                            setPanel('comments');
+                          }}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          Request changes
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+                      <Layers className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                        Live branch editor (
+                        {
+                          visibleSnapshots.filter(
+                            (snap) =>
+                              snap.after &&
+                              !isPrivateDoc(snap, fileById.get(snap.docId))
+                          ).length
+                        }{' '}
+                        {visibleSnapshots.filter(
+                          (snap) =>
+                            snap.after &&
+                            !isPrivateDoc(snap, fileById.get(snap.docId))
+                        ).length === 1
+                          ? 'excerpt'
+                          : 'excerpts'}
+                        )
+                      </span>
+                      <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                        <div
+                          aria-label="Review view mode"
+                          className="inline-flex items-center rounded-md border border-border bg-muted/40 p-0.5"
+                          data-slot="branch-inbox-view-mode"
+                          role="group"
+                        >
+                          <button
+                            aria-pressed
+                            className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-2xs"
+                            onClick={() => setViewMode('multibuffer')}
+                            type="button"
+                          >
+                            <Layers className="size-3" />
+                            Excerpts
+                          </button>
+                          <button
+                            aria-pressed={false}
+                            className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-2xs"
+                            onClick={() => setViewMode('diff')}
+                            type="button"
+                          >
+                            <Columns2 className="size-3" />
+                            Diff
+                          </button>
+                        </div>
+                        <Button
+                          disabled={counts.pending === 0}
+                          onClick={() =>
+                            setFiles(decideAllBranchFiles(files, 'approved'))
+                          }
+                          size="sm"
+                          variant={counts.pending > 0 ? 'default' : 'outline'}
+                        >
+                          <Check />
+                          Approve all allowed
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  {selected.disposition === 'blocked' && (
+                    <p className="flex items-start gap-2 border-b border-border bg-amber-500/8 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                      <Lock className="mt-px size-3.5 shrink-0" />
+                      {selected.blockReason} This file can't be approved or
+                      merged.
+                    </p>
+                  )}
+                  {showSingleDiff &&
+                    selected.disposition !== 'blocked' &&
+                    selected.disposition !== 'approved' &&
+                    waitingOnLabelByDocId.has(selected.docId) && (
+                      <p className="flex items-start gap-2 border-b border-border bg-amber-500/8 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                        <Lock className="mt-px size-3.5 shrink-0" />
+                        Approve{' '}
+                        {formatRanks(
+                          docWaitingOnById.get(selected.docId) ?? []
+                        )}{' '}
+                        before approving this file.
+                      </p>
+                    )}
+                  {hidePrivate ? (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
+                      <Lock className="size-5" />
+                      Content hidden. Private documents never render in branch
+                      review.
+                    </div>
+                  ) : showSingleDiff ? (
+                    <DocumentDiff
+                      after={snapshot.after ?? EMPTY_DOC}
+                      afterLabel="Branch"
+                      before={snapshot.before ?? EMPTY_DOC}
+                      beforeLabel="Live"
+                      className="min-h-0 flex-1 p-3"
+                      key={`${selected.docId}:${selected.headDigest}`}
+                      plugins={plugins}
+                    />
+                  ) : (
+                    <BranchMultiBufferSurface
+                      containerRef={multiBufferRef}
+                      readOnly={!canEditMultiBuffer}
+                      session={session}
+                    />
+                  )}
+                </>
+              ) : (
+                <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
+                  Nothing left to review on this branch.
                 </div>
               )}
-
-              {activeDecision.renderEvidence({
-                blockedFiles,
+            </main>
+          </>
+        ) : (
+          <>
+            <DecisionQueue
+              activeId={activeDecisionItem.decision.id}
+              filter={decisionFilter}
+              items={decisionItems}
+              onFilterChange={setDecisionFilter}
+              onSelect={selectDecision}
+            />
+            <DecisionStage
+              docs={activeDecisionItem.decision.docIds.map((docId) => ({
+                docId,
+                inBranch: fileById.has(docId),
+                path: evidenceSnapshotsById.get(docId)?.path ?? docId,
+              }))}
+              editOpen={editingDecisionId === activeDecisionItem.decision.id}
+              item={activeDecisionItem}
+              onDecide={(next) =>
+                decideDecision(activeDecisionItem.decision.id, next)
+              }
+              onEditToggle={() =>
+                setEditingDecisionId((current) =>
+                  current ? null : activeDecisionItem.decision.id
+                )
+              }
+              onInspectDoc={inspectDoc}
+              onRefresh={() => refreshDecision(activeDecisionItem.decision.id)}
+              onSelectDecision={selectDecision}
+              onTriggerDrift={
+                onTriggerDecisionDrift &&
+                (() => {
+                  setNotice(null);
+                  onTriggerDecisionDrift(activeDecisionItem.decision.id);
+                })
+              }
+            >
+              {activeDecisionItem.decision.renderEvidence({
                 comments,
-                decision: activeDecision,
-                disposition: activeStatus,
-                drift: activeDrift,
-                editOpen: editingDecisionId === activeDecision.id,
+                decision: activeDecisionItem.decision,
+                disposition: activeDecisionItem.disposition,
+                drift: activeDecisionItem.drift,
+                editOpen: editingDecisionId === activeDecisionItem.decision.id,
                 onCloseEdit: () => setEditingDecisionId(null),
                 onUpdateDoc: (docId, nextDoc, options) =>
-                  updateDecisionDoc(activeDecision.id, docId, nextDoc, options),
+                  updateDecisionDoc(
+                    activeDecisionItem.decision.id,
+                    docId,
+                    nextDoc,
+                    options
+                  ),
                 snapshotsById: evidenceSnapshotsById,
                 statusesById: decisionStatusesById,
+                waitingOn: activeDecisionItem.waitingOn,
               })}
-            </div>
-
-            <footer
-              className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-3 py-2.5 sm:px-4"
-              data-slot="decision-footer"
-            >
-              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                {activeDecision.editable && activeStatus !== 'merged' ? (
-                  <Button
-                    data-slot="decision-edit-plan"
-                    onClick={() =>
-                      setEditingDecisionId((current) =>
-                        current === activeDecision.id ? null : activeDecision.id
-                      )
-                    }
-                    size="sm"
-                    variant="outline"
-                  >
-                    <Pencil />
-                    Edit
-                  </Button>
-                ) : (
-                  <MiddleTruncate className="max-w-[200px] font-mono text-xs text-muted-foreground">
-                    {activeDecision.primaryPath}
-                  </MiddleTruncate>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {activeStatus !== 'pending' &&
-                  activeStatus !== 'merged' &&
-                  !activeDrift && (
-                    <Button
-                      data-slot="decision-undo"
-                      onClick={() => undoDecision(activeDecision.id)}
-                      size="sm"
-                      variant="ghost"
-                    >
-                      <Undo2 />
-                      Undo
-                    </Button>
-                  )}
-                <Button
-                  data-slot="decision-reject"
-                  disabled={activeStatus === 'merged'}
-                  onClick={() => decideDecision(activeDecision.id, 'rejected')}
-                  size="sm"
-                  variant={
-                    activeStatus === 'rejected' ? 'secondary' : 'outline'
-                  }
-                >
-                  <X />
-                  {activeStatus === 'rejected' ? 'Rejected' : 'Reject'}
-                </Button>
-                <Button
-                  data-slot="decision-approve"
-                  data-stale={activeDrift ? 'true' : 'false'}
-                  disabled={activeDrift !== null || activeStatus === 'merged'}
-                  onClick={() => decideDecision(activeDecision.id, 'accepted')}
-                  size="sm"
-                  variant={
-                    activeStatus === 'accepted' ? 'secondary' : 'default'
-                  }
-                >
-                  <Check />
-                  {activeStatus === 'merged'
-                    ? 'Merged'
-                    : activeStatus === 'accepted'
-                      ? 'Approved'
-                      : 'Approve'}
-                </Button>
-              </div>
-            </footer>
-          </div>
-        </div>
-      </section>
-
-      {inboxCard}
+            </DecisionStage>
+          </>
+        )}
+        {hasDecisions && commentsPanel}
+      </div>
     </div>
   );
 }

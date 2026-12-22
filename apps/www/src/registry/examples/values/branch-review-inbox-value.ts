@@ -22,9 +22,6 @@ type BlockLines = ReadonlyArray<readonly [string, string]>;
 
 export const LOCKED_CLAUSE = 'sla-liability';
 export const SEAT_COUNT = 120;
-export const EMPTY_BRANCH_DOC: EditorDocumentValue = {
-  children: [{ children: [{ text: '' }], type: 'paragraph' }],
-};
 
 export const PRICING_DOC_ID = parseDocId('pricing') as DocId;
 export const API_DOC_ID = parseDocId('api-overview') as DocId;
@@ -143,6 +140,14 @@ const SEEDS: ReadonlyArray<{
         LOCKED_CLAUSE,
         'Liability for downtime is capped at the fees Acme Corp customers paid in the prior 12 months.',
       ],
+      [
+        'sla-support',
+        'Support answers P1 incidents within 1 hour, 24/7, and P2 incidents within 4 business hours.',
+      ],
+      [
+        'sla-credits',
+        'Months below target earn a 10% service credit, or 25% when uptime falls below 99.0%.',
+      ],
     ],
     summary: { properties: { path: 'docs/sla-terms.md' }, title: 'SLA terms' },
   },
@@ -157,12 +162,12 @@ const SEEDS: ReadonlyArray<{
   },
 ];
 
+const announce = (date: string) =>
+  `The Acme Corp Team plan moves to $59 per seat on ${date}, with 1,200 API requests per minute and a 99.95% uptime target. See [pricing](pricing).`;
+
 export const NOTES_LINES: BlockLines = [
   ['rn-h', '## Release notes'],
-  [
-    'rn-price',
-    'The Acme Corp Team plan moves to $59 per seat on January 1. See [pricing](pricing).',
-  ],
+  ['rn-price', announce('January 1')],
 ];
 
 export const BRANCH_REVIEW_CREATED_SUMMARIES: Record<string, DocSummaryInput> =
@@ -184,8 +189,8 @@ export const BRANCH_REVIEW_COMMENTS: readonly BranchReviewComment[] = [
     ...OPENED,
     authorId: 'maya',
     blockId: 'pr-team',
-    body: 'Hold the Team plan at $49 until the January notice goes out.',
-    decision: 'request-change',
+    body: 'Finance signed off on $59/mo (+$14.4k ARR) alongside the 2x API rate limit.',
+    decision: 'comment',
     docId: PRICING_DOC_ID,
     docPath: 'docs/pricing.md',
     id: 'c-pricing',
@@ -265,18 +270,10 @@ export function triggerBranchReviewDrift(
       .update.value.replace(
         normalizeBranchDoc(
           toBranchDoc(
-            mergeLines(NOTES_LINES, [
-              [
-                'rn-price',
-                'The Acme Corp Team plan moves to $59 per seat on January 15. See [pricing](pricing).',
-              ],
-            ])
+            mergeLines(NOTES_LINES, [['rn-price', announce('January 15')]])
           ),
           plugins
         )
       );
   }
-  return decisionId === 'q1-rollout'
-    ? 'Branch draft changed since review opened. Approval blocked until refreshed.'
-    : 'Live workspace doc changed since review opened. Approval blocked until refreshed.';
 }

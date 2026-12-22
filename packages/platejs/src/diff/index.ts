@@ -678,10 +678,11 @@ function mergeTextRuns(leaves: readonly TextLeafSpan[]): readonly TextRun[] {
   return runs;
 }
 
+const COMPARISON_NUMBER = /(?:\p{Sc})?\p{N}+(?:[.,]\p{N}+)*%?/gu;
 const COMPARISON_WORD = /[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*/gu;
 const MAX_TOKEN_CODE = 0xff_ff;
 const TEXT_TOKEN = new RegExp(
-  String.raw`${COMPARISON_WORD.source}|\s+|.`,
+  String.raw`${COMPARISON_NUMBER.source}|${COMPARISON_WORD.source}|\s+|.`,
   'gsu'
 );
 

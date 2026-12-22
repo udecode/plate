@@ -1,6 +1,6 @@
 'use client';
 
-import { Columns2, RotateCcw, Send, Table } from 'lucide-react';
+import { Columns2, RefreshCw, RotateCcw, Send, Table } from 'lucide-react';
 import { type EditorDocumentValue, NodeApi } from 'platejs';
 import { LinkPlugin } from 'platejs/react';
 import * as React from 'react';
@@ -25,7 +25,6 @@ import {
   BRANCH_REVIEW_CREATED_SUMMARIES,
   BRANCH_REVIEW_POLICY,
   createBranchReviewWorkspace,
-  EMPTY_BRANCH_DOC,
   LOCKED_CLAUSE,
   normalizeBranchDoc,
   NOTES_DOC_ID,
@@ -45,8 +44,11 @@ const PLUGINS = [
   }),
 ];
 
-const STEP_LABELS: Partial<Record<BranchInboxDecisionDisposition, string>> = {
-  accepted: 'Approved',
+const STEP_LABELS: Record<
+  Exclude<BranchInboxDecisionDisposition, 'pending'>,
+  string
+> = {
+  approved: 'Approved',
   merged: 'Merged',
   rejected: 'Rejected',
 };
@@ -68,9 +70,21 @@ const formatCompactArr = (delta: number) => {
   const sign = delta >= 0 ? '+' : '-';
   const abs = Math.abs(delta);
   return abs >= 1000
-    ? `${sign}$${(abs / 1000).toFixed(1)}k/yr`
-    : `${sign}${formatUsd(abs)}/yr`;
+    ? `${sign}$${(abs / 1000).toFixed(1)}k`
+    : `${sign}${formatUsd(abs)}`;
 };
+
+const openComments = (ctx: BranchInboxDecisionEvidenceContext) =>
+  ctx.comments.filter(
+    (comment) =>
+      comment.status === 'open' && ctx.decision.docIds.includes(comment.docId)
+  );
+
+const decisionDocs = (ctx: BranchInboxDecisionEvidenceContext) =>
+  ctx.decision.docIds.flatMap((docId) => {
+    const snapshot = ctx.snapshotsById.get(docId);
+    return snapshot ? [snapshot] : [];
+  });
 
 const readMetrics = (ctx: BranchInboxDecisionEvidenceContext) => {
   const pricing = ctx.snapshotsById.get(PRICING_DOC_ID);
@@ -123,10 +137,9 @@ const DECISIONS: readonly BranchInboxDecision[] = [
     evidenceLabel: 'Table delta',
     human: 'maya',
     id: 'pricing-limits',
-    primaryPath: 'docs/pricing.md',
     rank: 1,
     rankingReason:
-      'Blocks Jan 1 billing notice and changes recurring seat revenue',
+      'Updates Team seat pricing (+$14.4k ARR) and doubles API rate limits for Jan 1',
     renderEvidence: (ctx) => {
       const m = readMetrics(ctx);
       const seatDelta = m.afterSeat - m.beforeSeat;
@@ -135,50 +148,51 @@ const DECISIONS: readonly BranchInboxDecision[] = [
           ? Math.round((seatDelta / m.beforeSeat) * 1000) / 10
           : 0;
       return (
-        <BranchDecisionTableEvidence
-          blockedFiles={ctx.blockedFiles}
-          comments={ctx.comments.filter(
-            (c) =>
-              c.status === 'open' &&
-              c.decision === 'request-change' &&
-              ctx.decision.docIds.includes(c.docId)
-          )}
-          rows={[
-            {
-              after: `$${m.afterSeat}/mo`,
-              before: `$${m.beforeSeat}/mo`,
-              delta: `${seatDelta >= 0 ? '+' : ''}$${seatDelta} (${seatPct >= 0 ? '+' : ''}${seatPct}%)`,
-              field: 'Team seat price',
-              source: 'docs/pricing.md',
-            },
-            {
-              after: `${formatUsd(m.afterSeat * SEAT_COUNT * 12)}/yr`,
-              before: `${formatUsd(m.beforeSeat * SEAT_COUNT * 12)}/yr`,
-              delta: `${m.arrDelta >= 0 ? '+' : ''}${formatUsd(m.arrDelta)}/yr`,
-              field: `Annual ARR (${SEAT_COUNT} seats)`,
-              source: 'Recalculated',
-            },
-            {
-              after: `${m.afterRate.toLocaleString('en-US')} rpm`,
-              before: `${m.beforeRate.toLocaleString('en-US')} rpm`,
-              delta:
-                m.beforeRate > 0
-                  ? `${(m.afterRate / m.beforeRate).toFixed(1)}x limit`
-                  : 'Updated',
-              field: 'API rate limit',
-              source: 'docs/api-overview.md',
-            },
-            {
-              after: `${m.afterBurst.toLocaleString('en-US')} req / 10s`,
-              before: 'None',
-              delta: 'Added row',
-              field: 'Burst allowance',
-              source: 'docs/api-overview.md',
-            },
-          ]}
-        />
+        <>
+          <BranchDecisionTableEvidence
+            comments={openComments(ctx)}
+            rows={[
+              {
+                after: `$${m.afterSeat}/mo`,
+                before: `$${m.beforeSeat}/mo`,
+                delta: `${seatDelta >= 0 ? '+' : ''}$${seatDelta} (${seatPct >= 0 ? '+' : ''}${seatPct}%)`,
+                field: 'Team seat price',
+                source: 'docs/pricing.md',
+              },
+              {
+                after: `${formatUsd(m.afterSeat * SEAT_COUNT * 12)}/yr`,
+                before: `${formatUsd(m.beforeSeat * SEAT_COUNT * 12)}/yr`,
+                delta: `${m.arrDelta >= 0 ? '+' : ''}${formatUsd(m.arrDelta)}/yr`,
+                field: `Team ARR (${SEAT_COUNT} seats)`,
+                source: 'Recalculated',
+              },
+              {
+                after: `${m.afterRate.toLocaleString('en-US')} rpm`,
+                before: `${m.beforeRate.toLocaleString('en-US')} rpm`,
+                delta:
+                  m.beforeRate > 0
+                    ? `${(m.afterRate / m.beforeRate).toFixed(1)}x limit`
+                    : 'Updated',
+                field: 'API rate limit',
+                source: 'docs/api-overview.md',
+              },
+              {
+                after: `${m.afterBurst.toLocaleString('en-US')} req / 10s`,
+                before: 'None',
+                delta: 'New',
+                field: 'Burst allowance',
+                source: 'docs/api-overview.md',
+              },
+            ]}
+          />
+          <BranchDecisionRedlineEvidence
+            docs={decisionDocs(ctx)}
+            plugins={PLUGINS}
+          />
+        </>
       );
     },
+    shortTitle: 'Pricing',
     title: 'Q1 Team pricing & API limits',
   },
   {
@@ -190,53 +204,52 @@ const DECISIONS: readonly BranchInboxDecision[] = [
     evidenceLabel: 'Doc redline',
     human: 'devon',
     id: 'sla-uptime',
-    primaryPath: 'docs/sla-terms.md',
     rank: 2,
     rankingReason:
-      'Raises paid SLA uptime beside locked liability clause after legal sign-off',
-    renderEvidence: (ctx) => {
-      const snap = ctx.snapshotsById.get(SLA_DOC_ID);
-      return (
-        <BranchDecisionRedlineEvidence
-          after={snap?.after ?? EMPTY_BRANCH_DOC}
-          before={snap?.before ?? EMPTY_BRANCH_DOC}
-          lockedBlockIds={[LOCKED_CLAUSE]}
-          note={ctx.comments.find(
-            (c) => c.docId === SLA_DOC_ID && c.status === 'open'
-          )}
-          plugins={PLUGINS}
-        />
-      );
-    },
-    title: 'Paid SLA uptime target to 99.95%',
+      'Raises the paid uptime target after legal sign-off, with the liability clause locked',
+    renderEvidence: (ctx) => (
+      <BranchDecisionRedlineEvidence
+        comments={openComments(ctx)}
+        docs={decisionDocs(ctx)}
+        lockedBlockIds={[LOCKED_CLAUSE]}
+        plugins={PLUGINS}
+      />
+    ),
+    shortTitle: 'SLA 99.95%',
+    title: 'SLA uptime: 99.9% → 99.95%',
   },
   {
     agent: 'release-agent',
+    dependsOn: ['pricing-limits', 'sla-uptime'],
     docIds: [NOTES_DOC_ID],
     editable: true,
     evidenceIcon: <Send className="size-3.5 shrink-0 text-muted-foreground" />,
     evidenceLabel: 'Rollout plan',
     human: 'sara',
     id: 'q1-rollout',
-    primaryPath: 'docs/release-notes.md',
     rank: 3,
     rankingReason:
-      'Publishes Jan 1 customer announcement once pricing and SLA settle',
+      'Announces the new price, limits and uptime to customers on Jan 1',
     renderEvidence: (ctx) => {
       const m = readMetrics(ctx);
-      const stateFor = (id: string, fallback: string) =>
-        STEP_LABELS[ctx.statusesById.get(id) ?? 'pending'] ?? fallback;
+      const stepFor = (id: string, pendingLabel: string) => {
+        const status = ctx.statusesById.get(id) ?? 'pending';
+        return {
+          done: status === 'approved' || status === 'merged',
+          state: status === 'pending' ? pendingLabel : STEP_LABELS[status],
+        };
+      };
       return (
         <BranchDecisionRolloutEvidence
-          draftLabel="Release announcement draft (docs/release-notes.md)"
+          draftLabel="Release note"
           editOpen={ctx.editOpen}
           metrics={[
-            { label: 'Audience', value: '1,420 Team workspaces' },
+            { label: 'Audience', value: `${SEAT_COUNT} Team seats` },
             {
               label: 'Run cost & impact',
               value: `$0.14 run · ${formatCompactArr(m.arrDelta)} ARR`,
             },
-            { label: 'Rollback', value: '1-click branch revert' },
+            { label: 'Lands as', value: 'Selected approvals, 1 commit' },
           ]}
           noteText={
             blockText(ctx.snapshotsById.get(NOTES_DOC_ID)?.after, 'rn-price') ||
@@ -254,8 +267,7 @@ const DECISIONS: readonly BranchInboxDecision[] = [
                 PLUGINS
               ),
               {
-                notice:
-                  'Updated rollout release note draft in docs/release-notes.md.',
+                notice: 'Saved the release note draft.',
                 rePin: true,
               }
             )
@@ -263,23 +275,29 @@ const DECISIONS: readonly BranchInboxDecision[] = [
           steps={[
             {
               detail: 'docs/pricing.md, docs/api-overview.md',
-              label: `Update pricing tiers ($${m.afterSeat}/mo) and ${m.afterRate.toLocaleString('en-US')} rpm API limits`,
-              state: stateFor('pricing-limits', 'Ready'),
+              label: `Update Team pricing to $${m.afterSeat}/mo and API limits to ${m.afterRate.toLocaleString('en-US')} rpm`,
+              ...stepFor('pricing-limits', 'Pending'),
             },
             {
-              detail: 'docs/sla-terms.md (locked liability clause untouched)',
-              label: `Publish ${m.slaUptime} paid SLA uptime commitment`,
-              state: stateFor('sla-uptime', 'Verified'),
+              detail: 'docs/sla-terms.md',
+              label: `Publish the ${m.slaUptime} paid uptime target`,
+              ...stepFor('sla-uptime', 'Pending'),
             },
             {
-              detail: 'docs/release-notes.md linked to Team plan pricing',
-              label: 'Post January 1 billing notice for Team owners',
-              state: stateFor('q1-rollout', 'Scheduled'),
+              detail: 'docs/release-notes.md',
+              label: 'Post the January 1 notice for Team owners',
+              ...stepFor(
+                'q1-rollout',
+                ctx.waitingOn.length > 0
+                  ? `Waiting on ${ctx.waitingOn.map(({ rank }) => `#${rank}`).join(', ')}`
+                  : 'Ready to approve'
+              ),
             },
           ]}
         />
       );
     },
+    shortTitle: 'Rollout',
     title: 'Q1 customer pricing rollout',
   },
 ];
@@ -292,15 +310,21 @@ export default function BranchReviewInboxDemo() {
       create: createReview,
       createdSummaries: BRANCH_REVIEW_CREATED_SUMMARIES,
     });
+  const [activeDecisionId, setActiveDecisionId] = React.useState(
+    DECISIONS[0]?.id ?? 'pricing-limits'
+  );
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col overflow-y-auto p-3 sm:p-4">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col gap-2 overflow-y-auto p-3 sm:p-4">
       <WorkspaceBranchInbox
         {...inboxProps}
         actions={
           <Button
             aria-label="Start over"
-            onClick={reset}
+            onClick={() => {
+              setActiveDecisionId(DECISIONS[0]?.id ?? 'pricing-limits');
+              reset();
+            }}
             size="sm"
             variant="ghost"
           >
@@ -308,25 +332,37 @@ export default function BranchReviewInboxDemo() {
           </Button>
         }
         branchId="agent/q1-pricing-refresh"
-        branchTitle="Agent: Q1 pricing refresh"
-        className="min-h-[560px] shrink-0"
+        branchTitle="Q1 pricing refresh"
+        className="max-h-[760px] flex-1"
         currentUserId="you"
         decisions={DECISIONS}
         defaultComments={BRANCH_REVIEW_COMMENTS}
         defaultRefactorQuery={{ find: 'Acme Corp', replace: 'Plate Labs' }}
         key={round}
-        onTriggerDecisionDrift={(decisionId) => {
-          const message = triggerBranchReviewDrift(
-            decisionId,
-            { branch, workspace },
-            PLUGINS
-          );
-          refresh();
-          return message;
-        }}
+        onActiveDecisionChange={setActiveDecisionId}
         plugins={PLUGINS}
         policy={BRANCH_REVIEW_POLICY}
       />
+      <div className="flex items-center justify-end gap-2 px-1 text-xs text-muted-foreground">
+        <span>Demo controls:</span>
+        <Button
+          className="h-6 text-xs text-muted-foreground"
+          data-slot="decision-trigger-drift"
+          onClick={() => {
+            triggerBranchReviewDrift(
+              activeDecisionId,
+              { branch, workspace },
+              PLUGINS
+            );
+            refresh();
+          }}
+          size="xs"
+          variant="ghost"
+        >
+          <RefreshCw className="size-3" />
+          Simulate concurrent live edit
+        </Button>
+      </div>
     </div>
   );
 }

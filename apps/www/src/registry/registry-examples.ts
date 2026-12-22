@@ -178,7 +178,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Visual Agent Decision Inbox over multi-doc WorkspaceBranch changes: 3 ranked pending decisions with explicit ranking reasons, <agent> via <human> badges, typed visual evidence (table cell delta, formatted doc redline, and 3-step rollout plan with Edit/Approve footer), selective accept/reject/undo, stale-revision drift guard, and live MultiBuffer branch review.',
+      'Visual Agent Decision Inbox over multi-doc WorkspaceBranch changes: 3 ranked pending decisions with explicit ranking reasons, <agent> via <human> badges, typed visual evidence (table cell delta, formatted doc redline, and 3-step rollout plan with Edit/Approve footer), selective approve/reject/undo, stale-revision drift guard, and live MultiBuffer branch review.',
     files: [
       {
         path: 'examples/branch-review-inbox-demo.tsx',

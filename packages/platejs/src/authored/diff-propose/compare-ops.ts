@@ -70,7 +70,7 @@ export const nonChildPropsPatch = (
 };
 
 const wordDiffTokenRe =
-  /[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\s+|./gsu;
+  /(?:\p{Sc})?\p{N}+(?:[.,]\p{N}+)*%?|[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\s+|./gsu;
 
 const MYERS_MAX_EDITS = 512;
 
