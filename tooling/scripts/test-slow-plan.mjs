@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 export const INTRA_FILE_SHARD_MIN_MS = 12_000;
+export const UNSATURATED_SHARD_MIN_MS = 5000;
 export const INTRA_FILE_SHARD_COUNT = 4;
 export const INTRA_FILE_SHARD_MIN_TESTS_PER_SHARD = 4;
 export const MAX_BATCH_FILE_MS = 6000;
@@ -81,21 +82,21 @@ export const appendGitTestEnv = (env) => {
 export const selectIntraFileShardCount = ({
   budget,
   maxShards = INTRA_FILE_SHARD_COUNT,
+  minMs = INTRA_FILE_SHARD_MIN_MS,
+  minTestsPerShard = INTRA_FILE_SHARD_MIN_TESTS_PER_SHARD,
   recordedMs = 0,
   source,
 }) => {
-  if (budget < 2 || maxShards < 2 || recordedMs < INTRA_FILE_SHARD_MIN_MS) {
+  if (budget < 2 || maxShards < 2 || recordedMs < minMs) {
     return 1;
   }
   if (!NODE_TEST_IMPORT_RE.test(source)) return 1;
   if (UNSHARDABLE_NODE_TEST_HOOKS_RE.test(source)) return 1;
   const topLevelCalls = source.match(TOP_LEVEL_NODE_TEST_CALL_RE)?.length ?? 0;
-  if (topLevelCalls < INTRA_FILE_SHARD_MIN_TESTS_PER_SHARD * 2) return 1;
+  if (topLevelCalls < minTestsPerShard * 2) return 1;
 
   const byTime = Math.max(2, Math.ceil(recordedMs / INTRA_FILE_SHARD_MIN_MS));
-  const byTests = Math.floor(
-    topLevelCalls / INTRA_FILE_SHARD_MIN_TESTS_PER_SHARD
-  );
+  const byTests = Math.floor(topLevelCalls / minTestsPerShard);
   return Math.min(maxShards, INTRA_FILE_SHARD_COUNT, budget, byTime, byTests);
 };
 
@@ -126,6 +127,8 @@ export const planSlowNodeJobs = ({
     const shardCount = selectIntraFileShardCount({
       budget,
       maxShards,
+      minMs: saturated ? INTRA_FILE_SHARD_MIN_MS : UNSATURATED_SHARD_MIN_MS,
+      minTestsPerShard: saturated ? INTRA_FILE_SHARD_MIN_TESTS_PER_SHARD : 3,
       recordedMs,
       source,
     });

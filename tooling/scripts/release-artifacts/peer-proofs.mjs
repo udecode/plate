@@ -353,7 +353,7 @@ function resolveInstalledDependencyDirectory(packageName, fromDirectory) {
   }
 }
 
-function assertPhysicalDependencyTree(directory, forbiddenPackages) {
+export function assertPhysicalDependencyTree(directory, forbiddenPackages) {
   const queue = [directory];
 
   while (queue.length > 0) {

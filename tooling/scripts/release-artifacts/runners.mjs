@@ -76,6 +76,7 @@ export function writeTypeScriptConfigs(consumerDirectory) {
       lib: ['ESNext', 'DOM', 'DOM.Iterable'],
       noEmit: true,
       resolveJsonModule: true,
+      skipDefaultLibCheck: true,
       skipLibCheck: false,
       strict: true,
       target: 'ES2022',
@@ -163,9 +164,15 @@ export async function runTypeScriptConsumerAsync(
   { command = typescriptCompiler, packageNames } = {}
 ) {
   const args = ['-p', configName, '--pretty', 'false', '--noErrorTruncation'];
+  // Cap Go worker threads on concurrent tsgo invocations so they do not starve
+  // the single-threaded TypeScript 5 consumer on the critical path.
+  const goMaxProcs =
+    command === typescriptCompiler && !process.env.GOMAXPROCS
+      ? { GOMAXPROCS: '4' }
+      : {};
   const result = await spawnAsync(command, args, {
     cwd: consumerDirectory,
-    env: { ...process.env, CI: 'true' },
+    env: { ...process.env, CI: 'true', ...goMaxProcs },
   });
 
   handleTypeScriptConsumerResult({
@@ -428,12 +435,27 @@ export async function verifyPackedCliGenerateAsync({
 
   const typesMtime = statSync(typesPath).mtimeMs;
   const schemaMtime = statSync(schemaPath).mtimeMs;
+  const staleDirectory = join(consumerDirectory, `${name}-stale`);
+  const staleTypesPath = join(staleDirectory, 'editor.generated.ts');
+  await cloneDirectoryAsync(projectDirectory, staleDirectory, {
+    symlinkFree: true,
+  });
+  const staleTypes = `${generatedTypes}\n// stale-release-check\n`;
+  writeFileSync(staleTypesPath, staleTypes);
 
-  await runCommandAsync(
-    nodeBinary,
-    [cliBinPath, 'generate', '--check', 'editor.ts'],
-    { cwd: projectDirectory }
-  );
+  const [, staleResult] = await Promise.all([
+    runCommandAsync(
+      nodeBinary,
+      [cliBinPath, 'generate', '--check', 'editor.ts'],
+      {
+        cwd: projectDirectory,
+      }
+    ),
+    spawnAsync(nodeBinary, [cliBinPath, 'generate', '--check', 'editor.ts'], {
+      cwd: staleDirectory,
+      env: { ...process.env, CI: 'true' },
+    }),
+  ]);
 
   if (
     statSync(typesPath).mtimeMs !== typesMtime ||
@@ -446,25 +468,13 @@ export async function verifyPackedCliGenerateAsync({
     );
   }
 
-  const staleTypes = `${generatedTypes}\n// stale-release-check\n`;
-  writeFileSync(typesPath, staleTypes);
-
-  const staleResult = await spawnAsync(
-    nodeBinary,
-    [cliBinPath, 'generate', '--check', 'editor.ts'],
-    {
-      cwd: projectDirectory,
-      env: { ...process.env, CI: 'true' },
-    }
-  );
-
   if (staleResult.error) throw staleResult.error;
   if (staleResult.status !== 1) {
     throw new Error(
       `${name}: expected generate --check on stale artifact to exit 1, received ${staleResult.status ?? staleResult.signal}.`
     );
   }
-  if (readFileSync(typesPath, 'utf-8') !== staleTypes) {
+  if (readFileSync(staleTypesPath, 'utf-8') !== staleTypes) {
     throw new Error(
       `${name}: packed @platejs/cli generate --check rewrote a stale artifact.`
     );

@@ -135,6 +135,119 @@ const plateReactOwnedSourcePatterns = Object.entries(
     )
   );
 
+const reactDoctorPlugin = selectJsPlugins(['react-doctor']);
+const reactDoctorDisabledRules = new Set([
+  'react-doctor/async-await-in-loop',
+  'react-doctor/client-passive-event-listeners',
+  'react-doctor/jotai-derived-atom-returns-fresh-object',
+  'react-doctor/jotai-select-atom-in-render-body',
+  'react-doctor/jotai-tq-use-raw-query-atom',
+  'react-doctor/js-cache-property-access',
+  'react-doctor/js-combine-iterations',
+  'react-doctor/js-flatmap-filter',
+  'react-doctor/js-hoist-intl',
+  'react-doctor/js-length-check-first',
+  'react-doctor/js-set-map-lookups',
+  'react-doctor/js-tosorted-immutable',
+  'react-doctor/no-barrel-import',
+  'react-doctor/no-fetch-in-effect',
+  'react-doctor/no-giant-component',
+  'react-doctor/no-json-parse-stringify-clone',
+  'react-doctor/no-many-boolean-props',
+  'react-doctor/no-pass-data-to-parent',
+  'react-doctor/no-pass-live-state-to-parent',
+  'react-doctor/no-render-prop-children',
+  'react-doctor/only-export-components',
+  'react-doctor/prefer-useReducer',
+  'react-doctor/react-compiler-no-manual-memoization',
+  'react-doctor/redux-useselector-inline-derivation',
+  'react-doctor/redux-useselector-returns-new-collection',
+  'react-doctor/rendering-svg-precision',
+]);
+const reactDoctorJsxOnlyRules = new Set([
+  'react-doctor/activity-wraps-effect-heavy-subtree',
+  'react-doctor/dialog-has-accessible-name',
+  'react-doctor/html-no-invalid-paragraph-child',
+  'react-doctor/html-no-invalid-table-nesting',
+  'react-doctor/html-no-nested-interactive',
+  'react-doctor/no-array-index-as-key',
+  'react-doctor/no-call-component-as-function',
+  'react-doctor/no-create-context-in-render',
+  'react-doctor/no-create-ref-in-function-component',
+  'react-doctor/no-create-store-in-render',
+  'react-doctor/no-disabled-zoom',
+  'react-doctor/no-global-css-variable-animation',
+  'react-doctor/no-gray-on-colored-background',
+  'react-doctor/no-img-lazy-with-high-fetchpriority',
+  'react-doctor/no-inline-bounce-easing',
+  'react-doctor/no-inline-exhaustive-style',
+  'react-doctor/no-inline-prop-on-memo-component',
+  'react-doctor/no-jsx-element-type',
+  'react-doctor/no-large-animated-blur',
+  'react-doctor/no-layout-property-animation',
+  'react-doctor/no-layout-transition-inline',
+  'react-doctor/no-legacy-class-lifecycles',
+  'react-doctor/no-legacy-context-api',
+  'react-doctor/no-long-transition-duration',
+  'react-doctor/no-nested-component-definition',
+  'react-doctor/no-outline-none',
+  'react-doctor/no-permanent-will-change',
+  'react-doctor/no-polymorphic-children',
+  'react-doctor/no-random-key',
+  'react-doctor/no-react-dom-deprecated-apis',
+  'react-doctor/no-react19-deprecated-apis',
+  'react-doctor/no-render-in-render',
+  'react-doctor/no-scale-from-zero',
+  'react-doctor/no-set-state-in-render',
+  'react-doctor/no-string-false-on-boolean-attribute',
+  'react-doctor/no-tiny-text',
+  'react-doctor/no-transition-all',
+  'react-doctor/no-uncontrolled-input',
+  'react-doctor/no-undeferred-third-party',
+  'react-doctor/prefer-html-dialog',
+  'react-doctor/rendering-animate-svg-wrapper',
+  'react-doctor/rendering-conditional-render',
+  'react-doctor/rendering-hoist-jsx',
+  'react-doctor/rendering-hydration-mismatch-time',
+  'react-doctor/rendering-hydration-no-flicker',
+  'react-doctor/rendering-script-defer-async',
+  'react-doctor/rendering-usetransition-loading',
+  'react-doctor/use-lazy-motion',
+]);
+const reactDoctorRuleEntries = Object.entries(reactDoctorPlugin.rules ?? {});
+const reactDoctorAllOff = Object.fromEntries(
+  reactDoctorRuleEntries.map(([rule]) => [rule, 'off'])
+);
+const reactDoctorActiveEntries = reactDoctorRuleEntries.filter(
+  ([rule]) => !reactDoctorDisabledRules.has(rule)
+);
+const reactDoctorActiveRules = Object.fromEntries(reactDoctorActiveEntries);
+const reactDoctorNonJsxAppRules = Object.fromEntries(
+  reactDoctorActiveEntries.filter(
+    ([rule]) => !reactDoctorJsxOnlyRules.has(rule)
+  )
+);
+const reactDoctorNonJsxPkgRules = Object.fromEntries(
+  reactDoctorActiveEntries.filter(
+    ([rule]) =>
+      !reactDoctorJsxOnlyRules.has(rule) &&
+      !rule.startsWith('react-doctor/server-') &&
+      !rule.startsWith('react-doctor/zod-v4-')
+  )
+);
+const reactDoctorJsxPkgRules = Object.fromEntries(
+  reactDoctorActiveEntries.filter(
+    ([rule]) =>
+      !rule.startsWith('react-doctor/server-') &&
+      !rule.startsWith('react-doctor/zod-v4-')
+  )
+);
+const reactDoctorZodRules = Object.fromEntries(
+  reactDoctorRuleEntries.filter(([rule]) =>
+    rule.startsWith('react-doctor/zod-v4-')
+  )
+);
+
 const coreWithoutJsdoc = {
   ...core,
   plugins: (core.plugins ?? []).filter((plugin) => plugin !== 'jsdoc'),
@@ -149,7 +262,9 @@ const config = defineConfig({
   extends: [
     coreWithoutJsdoc,
     react,
-    selectJsPlugins(['react-doctor']),
+    {
+      jsPlugins: reactDoctorPlugin.jsPlugins,
+    },
     plateJsPlugins,
     {
       plugins: next.plugins,
@@ -167,6 +282,84 @@ const config = defineConfig({
   },
   settings: jsPluginSettings,
   overrides: [
+    {
+      // Scope React/DOM/Next.js JS rules to UI and browser production trees so
+      // Bun lint does not run JSX/server rules on non-JSX, backend, tooling, or test files.
+      files: [
+        'apps/www/src/**/*.{jsx,mjsx,tsx}',
+        'apps/plite/src/**/*.{jsx,mjsx,tsx}',
+      ],
+      excludeFiles: [
+        '**/*.test.*',
+        '**/*.spec.*',
+        '**/__tests__/**',
+        '**/test/**',
+        '**/tests/**',
+        '**/generated/**',
+        '**/registry/changelog/**',
+        '**/registry/examples/values/**',
+      ],
+      rules: reactDoctorActiveRules,
+    },
+    {
+      files: [
+        'apps/www/src/**/*.{cjs,cts,js,mjs,mts,ts}',
+        'apps/plite/src/**/*.{cjs,cts,js,mjs,mts,ts}',
+      ],
+      excludeFiles: [
+        '**/*.test.*',
+        '**/*.spec.*',
+        '**/__tests__/**',
+        '**/test/**',
+        '**/tests/**',
+        '**/generated/**',
+        '**/registry/changelog/**',
+        '**/registry/examples/values/**',
+      ],
+      rules: reactDoctorNonJsxAppRules,
+    },
+    {
+      files: ['packages/platejs/src/**/*.{jsx,mjsx,tsx}'],
+      excludeFiles: [
+        '**/*.test.*',
+        '**/*.spec.*',
+        '**/__tests__/**',
+        '**/test/**',
+        '**/tests/**',
+      ],
+      rules: reactDoctorJsxPkgRules,
+    },
+    {
+      files: [
+        ...plateReactOwnedSourcePatterns,
+        'packages/platejs/src/dom/**/*.{cjs,cts,js,mjs,mts,ts}',
+        'packages/platejs/src/features/upload/**/*.{cjs,cts,js,mjs,mts,ts}',
+      ],
+      excludeFiles: [
+        '**/*.{jsx,mjsx,tsx}',
+        '**/*.test.*',
+        '**/*.spec.*',
+        '**/__tests__/**',
+        '**/test/**',
+        '**/tests/**',
+      ],
+      rules: reactDoctorNonJsxPkgRules,
+    },
+    {
+      files: [
+        'apps/www/src/__tests__/package-integration/kit-lifetime-probe/lifetime-browser-probe.tsx',
+      ],
+      rules: reactDoctorActiveRules,
+    },
+    {
+      files: [
+        'api/**/*.{cts,mts,ts,tsx}',
+        'business/**/*.{cts,mts,ts,tsx}',
+        'packages/cli/**/*.{cts,mts,ts,tsx}',
+      ],
+      excludeFiles: ['**/*.test.*', '**/*.spec.*', '**/__tests__/**'],
+      rules: reactDoctorZodRules,
+    },
     {
       files: [
         'packages/platejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
@@ -767,6 +960,7 @@ const config = defineConfig({
     },
   ],
   rules: {
+    ...reactDoctorAllOff,
     // Value-type invariance requires this erasure; contextual assignability in tsgolint can incorrectly reject it.
     'typescript/no-unnecessary-type-assertion': [
       'error',

@@ -178,21 +178,6 @@ function formatToolOutput(stdout, stderr) {
     .trim();
 }
 
-function runTool(args, { binPath, cwd, quiet = false }) {
-  // Bun's automatic agent format omits the file count on a clean lint run.
-  const flags = args.slice(1);
-  if (flags[0] === 'lint') flags.splice(1, 0, '--format=pretty');
-  const result = spawnSync(args[0], flags, {
-    cwd,
-    encoding: 'utf-8',
-    // Resolve repo-local bun and tools by name, as under `pnpm exec`.
-    env: { ...process.env, PATH: binPath },
-  });
-  const output = formatToolOutput(result.stdout, result.stderr);
-  if (!quiet && output) console.info(output);
-  return { output, status: result.status };
-}
-
 function runToolAsync(args, { binPath, cwd, quiet = false }) {
   const flags = args.slice(1);
   if (flags[0] === 'lint') flags.splice(1, 0, '--format=pretty');
@@ -618,50 +603,84 @@ async function main() {
   const started = Date.now();
 
   const rootBinPath = `${BIN}${delimiter}${process.env.PATH ?? ''}`;
-  const run = (args) => runTool(args, { binPath: rootBinPath, cwd: root });
+  const runRoot = (args, options = {}) =>
+    runToolAsync(args, { binPath: rootBinPath, cwd: root, ...options });
 
-  let linted = 0;
-  let clean = true;
-  if (rootFiles.length > 0) {
-    run([
-      'bun',
-      'lint',
-      '--no-script',
-      '--disable-nested-config',
-      '--fix',
-      '--no-error-on-unmatched-pattern',
-      '--',
-      ...rootFiles,
-    ]);
-    run([
-      'bun',
-      'fmt',
-      '--no-script',
-      '--disable-nested-config',
-      '--write',
-      '--no-error-on-unmatched-pattern',
-      ...rootFiles,
-    ]);
-    const check = run([
-      'bun',
-      'fmt',
-      '--no-script',
-      '--disable-nested-config',
-      '--check',
-      '--no-error-on-unmatched-pattern',
-      ...rootFiles,
-    ]);
-    const typed = run([
+  const runRootLint = async () => {
+    if (rootFiles.length === 0) return { clean: true, linted: 0 };
+
+    // Run --type-aware --fix in one pass so clean files never pay for two full
+    // lint invocations; recheck only when fmt --write actually mutates files.
+    let typed = await runRoot([
       'bun',
       'lint',
       '--no-script',
       '--disable-nested-config',
       '--type-aware',
+      '--fix',
       '--report-unused-disable-directives-severity=error',
       '--no-error-on-unmatched-pattern',
       '--',
       ...rootFiles,
     ]);
+    let check = await runRoot(
+      [
+        'bun',
+        'fmt',
+        '--no-script',
+        '--disable-nested-config',
+        '--check',
+        '--no-error-on-unmatched-pattern',
+        ...rootFiles,
+      ],
+      { quiet: true }
+    );
+    if (check.status !== 0) {
+      await runRoot(
+        [
+          'bun',
+          'fmt',
+          '--no-script',
+          '--disable-nested-config',
+          '--write',
+          '--no-error-on-unmatched-pattern',
+          ...rootFiles,
+        ],
+        { quiet: true }
+      );
+      check = await runRoot([
+        'bun',
+        'fmt',
+        '--no-script',
+        '--disable-nested-config',
+        '--check',
+        '--no-error-on-unmatched-pattern',
+        ...rootFiles,
+      ]);
+      if (check.status === 0 && typed.status === 0) {
+        const recheck = await runRoot(
+          [
+            'bun',
+            'lint',
+            '--no-script',
+            '--disable-nested-config',
+            '--type-aware',
+            '--report-unused-disable-directives-severity=error',
+            '--no-error-on-unmatched-pattern',
+            '--',
+            ...rootFiles,
+          ],
+          { quiet: true }
+        );
+        if (recheck.status !== 0 && recheck.output) {
+          console.info(recheck.output);
+        }
+        typed = recheck;
+      }
+    } else if (check.output) {
+      console.info(check.output);
+    }
+
     const count = typed.output.match(
       /(?:No problems in|Linted) (\d+) files?/u
     )?.[1];
@@ -675,13 +694,16 @@ async function main() {
     const fmtCountMatch = check.output.match(/on (\d+) files? using/u)?.[1];
     const rootFormatted =
       fmtCountMatch === undefined ? 0 : Number(fmtCountMatch);
-    linted += Math.max(rootLinted, rootFormatted);
-    if (check.status !== 0 || (rootLinted > 0 && typed.status !== 0)) {
-      clean = false;
-    }
-  }
+    return {
+      clean: check.status === 0 && (rootLinted === 0 || typed.status === 0),
+      linted: Math.max(rootLinted, rootFormatted),
+    };
+  };
 
-  const privateTasks = [
+  let linted = 0;
+  let clean = true;
+  const allTasks = [
+    runRootLint(),
     ...[...privateAppGroups].map(([appDir, appRelFiles]) =>
       runPrivateAppLint(root, BIN, appDir, appRelFiles)
     ),
@@ -689,7 +711,7 @@ async function main() {
       ? [runPrivateSharedLint(root, BIN, sharedPrivateFiles)]
       : []),
   ];
-  for (const result of await Promise.all(privateTasks)) {
+  for (const result of await Promise.all(allTasks)) {
     linted += result.linted;
     if (!result.clean) clean = false;
   }
@@ -708,42 +730,47 @@ async function main() {
       /^packages\/(?!test\/)[^/]+\/src\/.+\.[cm]?tsx?$/u.test(file) &&
       !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
   );
-  if (
-    clean &&
-    pkgSelectionFiles.length > 0 &&
-    existsSync(join(root, 'tooling/scripts/check-selection-writes.mjs'))
-  ) {
-    const selResult = spawnSync(
-      process.execPath,
-      [
-        join(root, 'tooling/scripts/check-selection-writes.mjs'),
-        '--files',
-        ...pkgSelectionFiles,
-      ],
-      { cwd: root, stdio: 'inherit' }
-    );
-    if (selResult.status !== 0) clean = false;
-  }
-
   const pkgHookFiles = pkgSelectionFiles.filter((file) =>
     /^packages\/(?:plitejs|platejs)\/src\//u.test(file)
   );
-  if (
-    clean &&
-    pkgHookFiles.length > 0 &&
-    existsSync(join(root, 'tooling/scripts/check-hook-generics.mjs'))
-  ) {
-    const hookResult = spawnSync(
-      process.execPath,
-      [
-        join(root, 'tooling/scripts/check-hook-generics.mjs'),
-        '--check',
-        '--files',
-        ...pkgHookFiles,
-      ],
-      { cwd: root, stdio: 'inherit' }
-    );
-    if (hookResult.status !== 0) clean = false;
+  if (clean) {
+    const extraChecks = [];
+    if (
+      pkgSelectionFiles.length > 0 &&
+      existsSync(join(root, 'tooling/scripts/check-selection-writes.mjs'))
+    ) {
+      extraChecks.push(
+        runToolAsync(
+          [
+            process.execPath,
+            join(root, 'tooling/scripts/check-selection-writes.mjs'),
+            '--files',
+            ...pkgSelectionFiles,
+          ],
+          { binPath: rootBinPath, cwd: root }
+        )
+      );
+    }
+    if (
+      pkgHookFiles.length > 0 &&
+      existsSync(join(root, 'tooling/scripts/check-hook-generics.mjs'))
+    ) {
+      extraChecks.push(
+        runToolAsync(
+          [
+            process.execPath,
+            join(root, 'tooling/scripts/check-hook-generics.mjs'),
+            '--check',
+            '--files',
+            ...pkgHookFiles,
+          ],
+          { binPath: rootBinPath, cwd: root }
+        )
+      );
+    }
+    for (const result of await Promise.all(extraChecks)) {
+      if (result.status !== 0) clean = false;
+    }
   }
 
   if (!clean) process.exit(1);

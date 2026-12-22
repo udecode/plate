@@ -143,8 +143,8 @@ export const steps = [
     reads: ['packages/platejs/dist', 'packages/cli/dist', 'packages/test/dist'],
     after: ['public-types'],
     run: hasPrivateHalf(root)
-      ? 'pnpm plite:release:packages && node tooling/scripts/measure-browser-handle.mjs --skip-build'
-      : 'pnpm plite:release:packages',
+      ? `bun tooling/scripts/ensure-platejs-dist.mjs --release-packages && sh -c '(bun tooling/scripts/check-plite-release-artifacts.mjs) & p1=$!; (node tooling/scripts/measure-browser-handle.mjs --skip-build) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`
+      : 'bun tooling/scripts/ensure-platejs-dist.mjs --release-packages && bun tooling/scripts/check-plite-release-artifacts.mjs',
     fix: 'Fix packed tarball exports, dependencies, consumer declarations, or browser handle budget and rerun pnpm plite:release:packages',
     invariant:
       'Packed workspace tarballs match declared exports, exact runtime/type dependencies, CJS/ESM peer closures, and browser handle size budgets.',

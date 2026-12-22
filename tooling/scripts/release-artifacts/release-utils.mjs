@@ -312,6 +312,25 @@ export async function removeDirectoryAsync(directory) {
   await fsPromises.rm(directory, { force: true, recursive: true });
 }
 
+export function removeDirectoryDetached(directory) {
+  if (!existsSync(directory)) return;
+  if (CAN_USE_POSIX_RM) {
+    try {
+      const child = spawn(POSIX_RM, ['-rf', directory], {
+        cwd: repoRoot,
+        detached: true,
+        env: process.env,
+        stdio: 'ignore',
+      });
+      child.unref();
+      return;
+    } catch {
+      // Fall back to synchronous removal if detached spawn fails.
+    }
+  }
+  fsPromises.rm(directory, { force: true, recursive: true }).catch(() => {});
+}
+
 async function copyFileFicloneAsync(srcPath, dstPath) {
   try {
     await fsPromises.copyFile(srcPath, dstPath, fsConstants.COPYFILE_FICLONE);

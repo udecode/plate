@@ -401,9 +401,48 @@ const DOCS_MANIFEST_FILES = [
   'apps/www/public/r/registry.json',
 ];
 
+let darwinClonefileLoader = null;
+
+function getDarwinClonefile() {
+  if (process.platform !== 'darwin' || !globalThis.Bun) {
+    return null;
+  }
+  if (darwinClonefileLoader === null) {
+    try {
+      // Dynamic require via createRequire is not needed in Bun; use bun:ffi synchronously when available.
+      const ffi = process.getBuiltinModule?.('bun:ffi');
+      if (ffi?.dlopen) {
+        const lib = ffi.dlopen('/usr/lib/libSystem.B.dylib', {
+          clonefile: {
+            args: ['cstring', 'cstring', 'int'],
+            returns: 'int',
+          },
+        });
+        darwinClonefileLoader = lib.symbols.clonefile;
+      } else {
+        darwinClonefileLoader = false;
+      }
+    } catch {
+      darwinClonefileLoader = false;
+    }
+  }
+  return darwinClonefileLoader || null;
+}
+
 function cloneDirFast(src, dest) {
-  rmSync(dest, { force: true, recursive: true });
+  if (existsSync(dest)) {
+    rmSync(dest, { force: true, recursive: true });
+  }
   mkdirSync(path.dirname(dest), { recursive: true });
+  const clonefile = getDarwinClonefile();
+  if (clonefile) {
+    const status = clonefile(
+      Buffer.from(`${src}\0`),
+      Buffer.from(`${dest}\0`),
+      0
+    );
+    if (status === 0) return;
+  }
   if (process.platform === 'darwin') {
     const res = spawnSync('/bin/cp', ['-cR', src, dest], { stdio: 'ignore' });
     if (res.status === 0) return;

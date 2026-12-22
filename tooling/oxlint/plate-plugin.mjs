@@ -96,54 +96,66 @@ const exceptedLines = (context, ruleName) => {
   return lines;
 };
 
-export const withBaseline = (ruleName, rule, entries = baseline) => ({
-  ...rule,
-  baselined: true,
-  create(context) {
-    const listed =
-      entries[`plate/${ruleName}`]?.[relativeFilename(context)] ?? [];
-    const counted = (descriptor) => ({
-      ...descriptor,
-      data: { ...descriptor.data, baselined: String(listed.length) },
-    });
-    const reportAll =
-      process.env.PLATE_LINT_BASELINE === reportAllEnv.PLATE_LINT_BASELINE;
-    const found = [];
-    const descriptors = Object.getOwnPropertyDescriptors(context);
-    descriptors.report = {
-      ...descriptors.report,
-      value: reportAll
-        ? (descriptor) => context.report(counted(descriptor))
-        : (descriptor) => found.push(descriptor),
-    };
-    const visitors = rule.create(
-      Object.create(Object.getPrototypeOf(context), descriptors)
-    );
-    if (reportAll) return visitors;
-    const exit = visitors['Program:exit'];
+const wrapReportContext = (context, report) =>
+  Object.create(context, {
+    report: {
+      configurable: true,
+      enumerable: true,
+      value: report,
+      writable: true,
+    },
+  });
 
-    return {
-      ...visitors,
-      'Program:exit'(node) {
-        exit?.(node);
-        const { text } = context.sourceCode;
-        const excepted = exceptedLines(context, ruleName);
-        const unlisted = [...listed];
-        for (const descriptor of found) {
-          const line = lineOf(text, descriptor.node.range[0]);
-          const index = excepted.has(line)
-            ? -1
-            : unlisted.indexOf(lineIdentity(text, line));
-          if (index !== -1) {
-            unlisted.splice(index, 1);
-            continue;
+export const withBaseline = (ruleName, rule, entries = baseline) => {
+  const ruleEntries = entries[`plate/${ruleName}`];
+  return {
+    ...rule,
+    baselined: true,
+    create(context) {
+      const listed = ruleEntries?.[relativeFilename(context)] ?? [];
+      const counted = (descriptor) => ({
+        ...descriptor,
+        data: { ...descriptor.data, baselined: String(listed.length) },
+      });
+      const reportAll =
+        process.env.PLATE_LINT_BASELINE === reportAllEnv.PLATE_LINT_BASELINE;
+      if (reportAll || listed.length === 0) {
+        return rule.create(
+          wrapReportContext(context, (descriptor) =>
+            context.report(counted(descriptor))
+          )
+        );
+      }
+      const found = [];
+      const visitors = rule.create(
+        wrapReportContext(context, (descriptor) => found.push(descriptor))
+      );
+      const exit = visitors['Program:exit'];
+
+      return {
+        ...visitors,
+        'Program:exit'(node) {
+          exit?.(node);
+          if (found.length === 0) return;
+          const { text } = context.sourceCode;
+          const excepted = exceptedLines(context, ruleName);
+          const unlisted = [...listed];
+          for (const descriptor of found) {
+            const line = lineOf(text, descriptor.node.range[0]);
+            const index = excepted.has(line)
+              ? -1
+              : unlisted.indexOf(lineIdentity(text, line));
+            if (index !== -1) {
+              unlisted.splice(index, 1);
+              continue;
+            }
+            context.report(counted(descriptor));
           }
-          context.report(counted(descriptor));
-        }
-      },
-    };
-  },
-});
+        },
+      };
+    },
+  };
+};
 
 export { noAsNever };
 

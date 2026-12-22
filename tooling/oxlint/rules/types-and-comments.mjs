@@ -149,6 +149,7 @@ export const noTsSuppression = {
   create(context) {
     return {
       Program(node) {
+        if (!context.sourceCode.text.includes('@ts-')) return;
         const firstToken = node.body[0]?.range[0] ?? Number.POSITIVE_INFINITY;
         for (const comment of context.sourceCode.getAllComments()) {
           const found = suppressionIn(comment, comment.range[1] <= firstToken);
@@ -320,6 +321,7 @@ export const noSecondName = {
         }
       },
       Program() {
+        if (!context.sourceCode.text.includes('@deprecated')) return;
         for (const comment of context.sourceCode.getAllComments()) {
           if (
             comment.type === 'Block' &&
@@ -348,6 +350,10 @@ export const noPliteJsdoc = {
   create(context) {
     return {
       Program() {
+        const { text } = context.sourceCode;
+        if (!text.includes('/**') || !privatePackageNamePattern.test(text)) {
+          return;
+        }
         for (const comment of context.sourceCode.getAllComments()) {
           if (comment.type !== 'Block' || !comment.value.startsWith('*')) {
             continue;
@@ -376,19 +382,32 @@ export const noPliteJsdoc = {
   },
 };
 
+const todayIso = () => isoDay(new Date());
+const horizonIso = () => {
+  const horizon = new Date();
+  horizon.setUTCDate(horizon.getUTCDate() + EXCEPTION_HORIZON_DAYS);
+  return isoDay(horizon);
+};
+
 export const exceptionFormat = {
   create(context) {
     return {
       Program() {
+        const { text } = context.sourceCode;
+        if (
+          !text.includes('plate/') ||
+          (!text.includes('oxlint-disable') && !text.includes('eslint-disable'))
+        ) {
+          return;
+        }
+        const nowDay = todayIso();
+        const maxDay = horizonIso();
         for (const comment of context.sourceCode.getAllComments()) {
           const directive = DISABLE_DIRECTIVE.exec(comment.value);
           if (!directive || !/\bplate\//u.test(directive[2])) continue;
 
           const date = EXCEPTION_SUFFIX.exec(directive[2])?.[1];
           const expires = date && new Date(`${date}T00:00:00Z`);
-          const now = new Date();
-          const horizon = new Date(now);
-          horizon.setUTCDate(horizon.getUTCDate() + EXCEPTION_HORIZON_DAYS);
 
           if (
             !expires ||
@@ -396,13 +415,13 @@ export const exceptionFormat = {
             isoDay(expires) !== date
           ) {
             context.report({ messageId: 'format', node: comment });
-          } else if (date < isoDay(now)) {
+          } else if (date < nowDay) {
             context.report({
               data: { date },
               messageId: 'expired',
               node: comment,
             });
-          } else if (date > isoDay(horizon)) {
+          } else if (date > maxDay) {
             context.report({
               data: { date, days: String(EXCEPTION_HORIZON_DAYS) },
               messageId: 'tooLong',
@@ -545,6 +564,8 @@ export const noLowValueComments = {
   create(context) {
     return {
       Program() {
+        const { text } = context.sourceCode;
+        if (!text.includes('//') && !text.includes('/*')) return;
         for (const comment of context.sourceCode.getAllComments()) {
           if (comment.type === 'Block' && comment.value.startsWith('*')) {
             continue;
@@ -591,6 +612,14 @@ export const requireSuppressionReason = {
   create(context) {
     return {
       Program() {
+        const { text } = context.sourceCode;
+        if (
+          !text.includes('oxlint-disable') &&
+          !text.includes('eslint-disable') &&
+          !text.includes('@ts-')
+        ) {
+          return;
+        }
         for (const comment of context.sourceCode.getAllComments()) {
           const disable = DISABLE_DIRECTIVE.exec(comment.value);
           if (disable) {

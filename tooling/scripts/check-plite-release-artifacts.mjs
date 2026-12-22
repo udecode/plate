@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,7 +36,7 @@ import {
   auditPackedPackage,
 } from './release-artifacts/package-audit.mjs';
 import {
-  assertPhysicalDependencyTreeAsync,
+  assertPhysicalDependencyTree,
   collectPublicExportOptionalPeers,
   createPackedHeadlessRuntimeProofs,
   createPackedPublicExportPeerProofs,
@@ -63,7 +64,7 @@ import {
   nodeBinary,
   normalizeBundle,
   readJson,
-  removeDirectoryAsync,
+  removeDirectoryDetached,
   repoRoot,
   resolvePackageTarget,
   resolveReleaseArtifactConcurrency,
@@ -257,40 +258,11 @@ function createDynamicPool(concurrency) {
   };
 }
 
-function createCleanupQueue(concurrency = 2) {
-  const queue = [];
-  const inflight = new Set();
-  const pump = () => {
-    while (inflight.size < concurrency && queue.length > 0) {
-      const target = queue.shift();
-      const job = removeDirectoryAsync(target)
-        .catch(() => {})
-        .finally(() => {
-          inflight.delete(job);
-          pump();
-        });
-      inflight.add(job);
-    }
-  };
-  return {
-    add(target) {
-      queue.push(target);
-      pump();
-    },
-    async drain() {
-      while (inflight.size > 0 || queue.length > 0) {
-        pump();
-        if (inflight.size > 0) await Promise.all([...inflight]);
-      }
-    },
-  };
-}
-
 async function packAndInstallPackageAsync({
-  cleanupQueue,
   consumerDirectory,
   packageContract,
   preStagedDir,
+  stagedPackDirs,
   tarballDirectory,
 }) {
   const packageSourceDirectory = join(repoRoot, packageContract.directory);
@@ -298,42 +270,38 @@ async function packAndInstallPackageAsync({
   const packCwd = useStagedPack
     ? await (preStagedDir ?? stageReadOnlyPackDir(packageSourceDirectory))
     : packageSourceDirectory;
-  let packResult;
-  try {
-    if (useStagedPack && process.env.PLATE_SKIP_PACKAGE_DOCS !== '1') {
-      const previousReady = process.env.PLATE_REGISTRY_READY;
-      process.env.PLATE_REGISTRY_READY = '1';
-      try {
-        writePackageDocs(packageContract.name, { packageDir: packCwd });
-      } finally {
-        if (previousReady === undefined) {
-          delete process.env.PLATE_REGISTRY_READY;
-        } else {
-          process.env.PLATE_REGISTRY_READY = previousReady;
-        }
+  if (useStagedPack) {
+    stagedPackDirs.push(packCwd);
+  }
+  if (useStagedPack && process.env.PLATE_SKIP_PACKAGE_DOCS !== '1') {
+    const previousReady = process.env.PLATE_REGISTRY_READY;
+    process.env.PLATE_REGISTRY_READY = '1';
+    try {
+      writePackageDocs(packageContract.name, { packageDir: packCwd });
+    } finally {
+      if (previousReady === undefined) {
+        delete process.env.PLATE_REGISTRY_READY;
+      } else {
+        process.env.PLATE_REGISTRY_READY = previousReady;
       }
-    }
-    packResult = await runCommandAsync(
-      'pnpm',
-      ['pack', '--json', '--pack-destination', tarballDirectory],
-      {
-        cwd: packCwd,
-        ...(useStagedPack
-          ? {
-              env: {
-                PLATE_PACKAGE_DOCS_TARGET_DIR: packCwd,
-                PLATE_REGISTRY_READY: '1',
-                PLATE_SKIP_PACKAGE_DOCS: '1',
-              },
-            }
-          : {}),
-      }
-    );
-  } finally {
-    if (useStagedPack) {
-      cleanupQueue.add(packCwd);
     }
   }
+  const packResult = await runCommandAsync(
+    'pnpm',
+    ['pack', '--json', '--pack-destination', tarballDirectory],
+    {
+      cwd: packCwd,
+      ...(useStagedPack
+        ? {
+            env: {
+              PLATE_PACKAGE_DOCS_TARGET_DIR: packCwd,
+              PLATE_REGISTRY_READY: '1',
+              PLATE_SKIP_PACKAGE_DOCS: '1',
+            },
+          }
+        : {}),
+    }
+  );
   // pnpm prints the prepack banner to stdout ahead of the JSON.
   const packMetadata = JSON.parse(
     packResult.stdout.slice(packResult.stdout.search(/^\{/m))
@@ -406,12 +374,7 @@ async function packAndInstallPackageAsync({
   };
 }
 
-async function packConsumer(
-  workDirectory,
-  packageContracts,
-  cleanupQueue,
-  { keep = false } = {}
-) {
+async function packConsumer(workDirectory, packageContracts, stagedPackDirs) {
   const consumerDirectory = join(workDirectory, 'consumer');
   const tarballDirectory = join(workDirectory, 'tarballs');
 
@@ -434,9 +397,9 @@ async function packConsumer(
 
   const nonDocsPromises = nonDocsContracts.map((packageContract) =>
     packAndInstallPackageAsync({
-      cleanupQueue,
       consumerDirectory,
       packageContract,
+      stagedPackDirs,
       tarballDirectory,
     }).then((packed) => {
       packedByName.set(packageContract.name, packed);
@@ -455,10 +418,10 @@ async function packConsumer(
 
   const docsPromises = docsContracts.map((packageContract) =>
     packAndInstallPackageAsync({
-      cleanupQueue,
       consumerDirectory,
       packageContract,
       preStagedDir: preStagedByName.get(packageContract.name),
+      stagedPackDirs,
       tarballDirectory,
     }).then((packed) => {
       packedByName.set(packageContract.name, packed);
@@ -466,9 +429,6 @@ async function packConsumer(
   );
 
   await Promise.all([...nonDocsPromises, ...docsPromises]);
-  if (!keep) {
-    cleanupQueue.add(tarballDirectory);
-  }
 
   return {
     consumerDirectory,
@@ -492,12 +452,13 @@ async function checkPliteReleaseArtifacts({
   );
   const concurrency = resolveReleaseArtifactConcurrency();
   const specifierCache = new Map();
-  const cleanupQueue = createCleanupQueue(4);
   const stagedRoot = join(workDirectory, 'staged-packages');
   const stagedDepCache = {
     baseDir: join(workDirectory, 'staged-deps'),
     entries: new Map(),
   };
+
+  const stagedPackDirs = [];
 
   try {
     const { consumerDirectory, packedPackages } = await packConsumer(
@@ -507,8 +468,7 @@ async function checkPliteReleaseArtifacts({
             PLITE_PACKAGE_BOUNDARY_NAMES.has(name)
           )
         : PLITE_RELEASE_PACKAGES,
-      cleanupQueue,
-      { keep }
+      stagedPackDirs
     );
 
     const stagePackedPackages = async () => {
@@ -523,7 +483,7 @@ async function checkPliteReleaseArtifacts({
             skipRelativePaths: new Set([DOCS_DIR, PLATE_SKILL_DIR]),
             symlinkFree: true,
           });
-          await assertPhysicalDependencyTreeAsync(stagedDir, new Set());
+          assertPhysicalDependencyTree(stagedDir, new Set());
           stagedPackedDirs.set(packedPackage.packageJson.name, stagedDir);
         })
       );
@@ -660,53 +620,20 @@ async function checkPliteReleaseArtifacts({
         (left, right) =>
           right.proof.specifiers.length - left.proof.specifiers.length
       );
-    let remainingPeerProofs = peerProofEntries.length;
-    let needsHeadlessFallback = false;
     for (const { index, proof } of peerProofEntries) {
       pool.enqueue(async () => {
         const proofDirectory = join(
           isolatedConsumerRoot,
           `public-export-${index}`
         );
-        try {
-          const result = await verifyIsolatedPackedConsumerAsync({
-            ...proof,
-            directory: proofDirectory,
-            packedPackages,
-            stagedDepCache,
-            stagedPackedDirs,
-          });
-          peerResults[index] = result;
-          if (
-            proof.runtime === 'headless' &&
-            ['react', 'react-dom'].some(
-              (name) =>
-                proof.requiredOptionalPackages.includes(name) ||
-                result.transitivePeerOverlaps.includes(name)
-            )
-          ) {
-            needsHeadlessFallback = true;
-          }
-        } finally {
-          cleanupQueue.add(proofDirectory);
-          remainingPeerProofs -= 1;
-          if (remainingPeerProofs === 0 && !needsHeadlessFallback && !keep) {
-            cleanupQueue.add(stagedRoot);
-            cleanupQueue.add(stagedDepCache.baseDir);
-          }
-        }
+        peerResults[index] = await verifyIsolatedPackedConsumerAsync({
+          ...proof,
+          directory: proofDirectory,
+          packedPackages,
+          stagedDepCache,
+          stagedPackedDirs,
+        });
       });
-    }
-
-    for (const packedPackage of packedPackages) {
-      errors.push(
-        ...auditInstalledPackage({
-          packageContract: packedPackage.packageContract,
-          packageDirectory: packedPackage.packageDirectory,
-          packageJson: packedPackage.packageJson,
-          specifierCache,
-        }).map((error) => `${packedPackage.packageJson.name}: ${error}`)
-      );
     }
 
     const bundleExternals = getConsumerBundleExternals(
@@ -725,6 +652,17 @@ async function checkPliteReleaseArtifacts({
           dceError ??= error;
         }
       });
+    }
+
+    for (const packedPackage of packedPackages) {
+      errors.push(
+        ...auditInstalledPackage({
+          packageContract: packedPackage.packageContract,
+          packageDirectory: packedPackage.packageDirectory,
+          packageJson: packedPackage.packageJson,
+          specifierCache,
+        }).map((error) => `${packedPackage.packageJson.name}: ${error}`)
+      );
     }
 
     await pool.close();
@@ -763,23 +701,14 @@ async function checkPliteReleaseArtifacts({
       const headlessResults = await runWithConcurrency(
         headlessProofs,
         concurrency,
-        async (proof, index) => {
-          const proofDirectory = join(
-            isolatedConsumerRoot,
-            `headless-${index}`
-          );
-          try {
-            return await verifyIsolatedPackedConsumerAsync({
-              ...proof,
-              directory: proofDirectory,
-              packedPackages,
-              stagedDepCache,
-              stagedPackedDirs,
-            });
-          } finally {
-            cleanupQueue.add(proofDirectory);
-          }
-        }
+        (proof, index) =>
+          verifyIsolatedPackedConsumerAsync({
+            ...proof,
+            directory: join(isolatedConsumerRoot, `headless-${index}`),
+            packedPackages,
+            stagedDepCache,
+            stagedPackedDirs,
+          })
       );
       for (const [index, proof] of headlessProofs.entries()) {
         const result = headlessResults[index];
@@ -850,21 +779,24 @@ async function checkPliteReleaseArtifacts({
     );
     printTransitivePeerOverlaps(transitivePeerOverlaps);
   } finally {
-    if (!keep) {
-      cleanupQueue.add(join(workDirectory, 'consumer'));
-      cleanupQueue.add(stagedRoot);
-      cleanupQueue.add(stagedDepCache.baseDir);
-    }
-    await cleanupQueue.drain();
+    const moveOutOfRepoTmp = (dir, name) => {
+      try {
+        renameSync(dir, join(isolatedConsumerRoot, name));
+      } catch {
+        removeDirectoryDetached(dir);
+      }
+    };
+    stagedPackDirs.forEach((dir, index) => {
+      moveOutOfRepoTmp(dir, `pack-${index}`);
+    });
     if (keep) {
       console.log(`Kept release artifact fixture at ${workDirectory}`);
-      await removeDirectoryAsync(isolatedConsumerRoot);
     } else {
-      await Promise.all([
-        removeDirectoryAsync(workDirectory),
-        removeDirectoryAsync(isolatedConsumerRoot),
-      ]);
+      // Move workDirectory out of repo .tmp synchronously before detached removal
+      // so the repo tree is clean immediately without blocking exit on rm -rf.
+      moveOutOfRepoTmp(workDirectory, 'work');
     }
+    removeDirectoryDetached(isolatedConsumerRoot);
   }
 }
 

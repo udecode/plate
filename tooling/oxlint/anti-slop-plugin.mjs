@@ -111,17 +111,18 @@ const shouldSuppressUnsafeDictionary = ({ data, node }) =>
   isJsxIntrinsicElementsDictionary(node);
 
 const wrapContext = (context, shouldSuppress) => {
-  const descriptors = Object.getOwnPropertyDescriptors(context);
   const { report } = context;
 
-  descriptors.report = {
-    ...descriptors.report,
-    value: (descriptor, ...extraArguments) => {
-      if (!shouldSuppress(descriptor)) report(descriptor, ...extraArguments);
+  return Object.create(context, {
+    report: {
+      configurable: true,
+      enumerable: true,
+      value: (descriptor, ...extraArguments) => {
+        if (!shouldSuppress(descriptor)) report(descriptor, ...extraArguments);
+      },
+      writable: true,
     },
-  };
-
-  return Object.create(Object.getPrototypeOf(context), descriptors);
+  });
 };
 
 const refineRule = (rule, shouldSuppress, description) => ({

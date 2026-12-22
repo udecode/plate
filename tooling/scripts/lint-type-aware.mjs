@@ -210,7 +210,7 @@ const runBunLint = (targets, { root, threads }) =>
     });
   });
 
-export const MAX_DEFAULT_LINT_THREADS = 12;
+export const MAX_DEFAULT_LINT_THREADS = 16;
 export const FULL_BUDGET_CHECK_CORES = 8;
 
 export const resolveLintThreads = ({
