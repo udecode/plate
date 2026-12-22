@@ -1,11 +1,11 @@
 import type { MetadataRoute } from 'next';
 
 import { BLOCKS } from '@/app/(app)/blocks/blocks-catalog';
+import { generateDocStaticParams } from '@/app/(app)/docs/[[...slug]]/doc-page';
 import {
   type DocsLocale,
-  generateDocStaticParams,
   getDocsPath,
-} from '@/app/(app)/docs/[[...slug]]/doc-page';
+} from '@/app/(app)/docs/[[...slug]]/doc-registry-data';
 import { siteConfig } from '@/config/site';
 
 const locales: DocsLocale[] = ['en', 'cn'];

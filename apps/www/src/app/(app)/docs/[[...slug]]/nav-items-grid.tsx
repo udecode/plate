@@ -51,8 +51,9 @@ const CATEGORY_HEADERS: Record<
   },
 };
 
-const FILTER_COPY = {
+const GRID_COPY = {
   cn: {
+    anchor: (title: string) => `${title}的链接`,
     clear: '清除筛选',
     count: (shown: number, total: number) => `显示 ${shown} / ${total}`,
     empty: (query: string) => `没有与 "${query}" 匹配的结果`,
@@ -61,6 +62,7 @@ const FILTER_COPY = {
     placeholder: '筛选...',
   },
   en: {
+    anchor: (title: string) => `Link to ${title}`,
     clear: 'Clear filter',
     count: (shown: number, total: number) => `Showing ${shown} of ${total}`,
     empty: (query: string) => `No results for "${query}"`,
@@ -75,10 +77,6 @@ const CATEGORY_INDEX_HREFS = new Set([
   '/docs/examples',
   '/docs/plugins',
 ]);
-
-function getResolvedDescription(item: SidebarNavItem) {
-  return item.description;
-}
 
 const flattenItems = (items: SidebarNavItem[]): SidebarNavItem[] => {
   const result: SidebarNavItem[] = [];
@@ -125,7 +123,7 @@ function scoreNavItem(
 ): number | null {
   const title = item.title?.toLowerCase() ?? '';
   const titleCn = item.titleCn?.toLowerCase() ?? '';
-  const description = getResolvedDescription(item)?.toLowerCase() ?? '';
+  const description = item.description?.toLowerCase() ?? '';
 
   if (title === query || titleCn === query) return 0;
   if (title.startsWith(query) || titleCn.startsWith(query)) return 1;
@@ -164,7 +162,6 @@ export function NavItemCard({
   const showIcon = category !== 'api';
   const Icon = showIcon ? (getDocIcon(item, category) ?? FileTextIcon) : null;
   const title = getLocalizedNavTitle(item, locale);
-  const description = getResolvedDescription(item);
 
   return (
     <Link
@@ -196,9 +193,9 @@ export function NavItemCard({
             <CardTitle className="truncate font-medium text-sm">
               {title}
             </CardTitle>
-            {description && (
-              <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
-                {description}
+            {item.description && (
+              <p className="line-clamp-2 text-xs leading-snug text-pretty text-muted-foreground">
+                {item.description}
               </p>
             )}
           </div>
@@ -222,7 +219,7 @@ export function NavItemsGrid({
   const [filter, setFilter] = useState('');
   const filterRef = useRef<HTMLInputElement>(null);
   const locale = useLocale();
-  const copy = FILTER_COPY[locale === 'cn' ? 'cn' : 'en'];
+  const copy = GRID_COPY[locale === 'cn' ? 'cn' : 'en'];
   const groups = useDedupeNavItems(initialGroups);
 
   useEffect(() => {
@@ -375,6 +372,7 @@ export function NavItemsGrid({
                   ) : null}
                   <InputGroupButton
                     aria-label={copy.clear}
+                    className="extend-touch-target"
                     size="icon-xs"
                     title={copy.clear}
                     onClick={clearFilter}
@@ -416,24 +414,18 @@ export function NavItemsGrid({
             return (
               <div key={group.title ?? group.items?.[0]?.href}>
                 {group.title && !hideDuplicateHeading && (
-                  <div className="group relative">
-                    <H3 id={groupId} className="mt-0 mb-4 scroll-mt-20">
+                  <H3 id={groupId} className="mt-0 mb-4 scroll-mt-20">
+                    <span className="relative">
+                      {groupTitle}
                       <a
-                        className={cn(
-                          'opacity-0 hover:opacity-100 [@media(hover:hover)]:[.group:hover_&]:opacity-100'
-                        )}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                        }}
+                        aria-label={copy.anchor(groupTitle ?? group.title)}
+                        className="absolute top-1/2 left-full ml-1.5 -translate-y-1/2 rounded-sm p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
                         href={`#${groupId}`}
                       >
-                        <div className="absolute top-1/2 -left-5 -translate-y-1/2 pr-1 leading-none">
-                          <Icons.pragma className="size-4 text-muted-foreground" />
-                        </div>
+                        <Icons.pragma aria-hidden className="size-4" />
                       </a>
-                      {groupTitle}
-                    </H3>
-                  </div>
+                    </span>
+                  </H3>
                 )}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {cards.map((item) => (

@@ -160,7 +160,7 @@ function DocsCopyPageTrigger({
       size="sm"
       variant="secondary"
       className={cn(
-        'focus-visible:[&~[data-slot=separator]]:opacity-0 -ml-0.5 size-8 shadow-none md:size-7 md:text-[0.8rem]',
+        'extend-touch-target size-8 shadow-none focus-visible:relative focus-visible:z-10 md:size-7 pointer-coarse:after:-left-1',
         className
       )}
     >
@@ -214,7 +214,7 @@ export function DocsCopyPage({
         <Button
           size="sm"
           variant="secondary"
-          className="h-8 shadow-none md:h-7 md:text-[0.8rem]"
+          className="extend-touch-target h-8 shadow-none md:h-7 md:text-[0.8rem]"
           onClick={handleCopyPage}
         >
           {isCopied || isUrlCopied ? <Check /> : <Copy />}
@@ -226,6 +226,10 @@ export function DocsCopyPage({
             </span>
           )}
         </Button>
+        <Separator
+          orientation="vertical"
+          className="my-auto h-5! bg-foreground/10 md:h-4!"
+        />
         <DropdownMenu>
           <DropdownMenuTrigger asChild className="hidden sm:flex">
             <DocsCopyPageTrigger />
@@ -247,10 +251,6 @@ export function DocsCopyPage({
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Separator
-          orientation="vertical"
-          className="absolute top-1 right-8 z-0 h-6! bg-foreground/5! sm:right-7 sm:h-5!"
-        />
         <PopoverTrigger asChild className="flex sm:hidden">
           <DocsCopyPageTrigger />
         </PopoverTrigger>

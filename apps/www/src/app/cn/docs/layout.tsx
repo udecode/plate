@@ -27,7 +27,7 @@ export default function CNDocsLayout({
           <DocsNav sidebar={sidebar} />
         </Suspense>
 
-        <div className="h-full w-full min-w-0">{children}</div>
+        <div className="h-full w-full min-w-0 lg:col-start-2">{children}</div>
       </SidebarProvider>
     </div>
   );

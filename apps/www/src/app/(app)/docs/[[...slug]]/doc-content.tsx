@@ -88,7 +88,7 @@ function NeighbourLink({ direction, href, title }: NeighbourLinkProps) {
   return (
     <Link
       className={cn(
-        'group flex max-w-full min-w-0 flex-col gap-1.5',
+        'group -mx-2 flex min-h-11 max-w-[calc(100%+1rem)] min-w-0 flex-col justify-center gap-1.5 rounded-md px-2 py-1.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         isNext
           ? 'col-start-2 items-end justify-self-end text-right'
           : 'items-start justify-self-start'
@@ -103,7 +103,7 @@ function NeighbourLink({ direction, href, title }: NeighbourLinkProps) {
       >
         <Icon
           className={cn(
-            'size-3.5 transition-transform',
+            'size-3.5 transition-transform motion-reduce:transition-none',
             isNext
               ? 'group-hover:translate-x-0.5'
               : 'group-hover:-translate-x-0.5'
@@ -111,7 +111,7 @@ function NeighbourLink({ direction, href, title }: NeighbourLinkProps) {
         />
         {label}
       </span>
-      <span className="max-w-full truncate text-sm font-medium text-foreground/85 transition-colors group-hover:text-foreground">
+      <span className="line-clamp-2 max-w-full text-sm leading-snug font-medium text-foreground/85 transition-colors [overflow-wrap:anywhere] group-hover:text-foreground sm:line-clamp-1">
         {title}
       </span>
     </Link>
@@ -136,6 +136,12 @@ export function DocContent({
   const hasToc = doc?.toc !== false && Boolean(toc?.length);
   const showRightRail = hasToc || Boolean(doc?.slug);
   const isWideContent = category === 'component' || category === 'example';
+  // Wide demos keep the full column until 1400px; the rail and the dropdown it
+  // replaces must switch at the same width.
+  const railClassName = isWideContent ? 'min-[1400px]:flex' : 'xl:flex';
+  const belowRailClassName = isWideContent
+    ? 'min-[1400px]:hidden'
+    : 'xl:hidden';
   const relatedDocs = (doc?.docs ?? [])
     .filter((item) => Boolean(item.route))
     .slice(0, MAX_RELATED_DOCS);
@@ -215,13 +221,16 @@ export function DocContent({
                 className={cn(
                   'flex flex-wrap items-center gap-2',
                   !hasRelatedLinks &&
-                    (hasToc ? 'min-[1400px]:hidden' : 'sm:hidden')
+                    (hasToc ? belowRailClassName : 'sm:hidden')
                 )}
                 data-slot="docs-utility-bar"
               >
                 {hasToc ? (
                   <DocsTableOfContents
-                    className="shrink-0 max-sm:order-1 min-[1400px]:hidden"
+                    className={cn(
+                      'shrink-0 max-sm:order-1',
+                      belowRailClassName
+                    )}
                     toc={toc ?? []}
                     variant="dropdown"
                   />
@@ -290,7 +299,7 @@ export function DocContent({
           {previous?.href || next?.href ? (
             <nav
               aria-label="Pages"
-              className="mt-14 grid grid-cols-2 gap-6 border-t border-border/70 pt-6"
+              className="mt-14 grid grid-cols-2 items-start gap-4 border-t border-border/70 pt-5 sm:gap-6"
             >
               {previous?.href ? (
                 <NeighbourLink
@@ -311,7 +320,12 @@ export function DocContent({
         </article>
       </div>
       {showRightRail && (
-        <aside className="sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar min-[1400px]:flex">
+        <aside
+          className={cn(
+            'sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar',
+            railClassName
+          )}
+        >
           <DocsTableOfContents toc={hasToc ? (toc ?? []) : []} />
           <OpenInPlus />
         </aside>

@@ -369,7 +369,6 @@ function DocsNavItemContent({
 }) {
   return (
     <>
-      <span className="absolute inset-0 flex bg-transparent" />
       <span className="min-w-0 truncate">{title}</span>
 
       {experimental ? <ExperimentalBadge compact /> : null}
