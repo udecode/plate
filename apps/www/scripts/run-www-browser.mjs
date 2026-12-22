@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -112,6 +113,15 @@ const defaultWorkerArgs =
     ? [`--workers=${projects.length}`]
     : [];
 
+const playwrightCacheDir = path.join(
+  appRoot,
+  '.tmp/playwright-transform-cache',
+  createHash('sha256')
+    .update(JSON.stringify({ args: playwrightArgs, projects }))
+    .digest('hex')
+    .slice(0, 12)
+);
+
 const runPlaywright = (env, extraArgs = playwrightArgs) =>
   runChild(
     process.execPath,
@@ -124,7 +134,10 @@ const runPlaywright = (env, extraArgs = playwrightArgs) =>
       ...defaultWorkerArgs,
       ...extraArgs,
     ],
-    env
+    {
+      ...env,
+      PWTEST_CACHE_DIR: env.PWTEST_CACHE_DIR || playwrightCacheDir,
+    }
   );
 
 const isListMode = passthroughArgs.includes('--list');

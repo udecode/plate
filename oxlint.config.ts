@@ -390,6 +390,28 @@ const config = defineConfig({
       },
     },
     {
+      files: [
+        'apps/www/src/registry/components/editor/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+      ],
+      excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            patterns: [
+              forbiddenUdecodeImport,
+              plitejsImportPattern,
+              {
+                regex: '^@/components/ui/(?:context-menu|dropdown-menu)$',
+                message:
+                  'Copied editor components must import context-menu and dropdown-menu from @/registry/components/editor/<name> so Radix and Base UI provider adapters stay intact.',
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       // A device case drives the phone only through the device fixture; the
       // lane-owned bypass test is the one case that reaches adb and DevTools.
       files: [

@@ -166,8 +166,10 @@ export function PliteExampleClient({
 
           if (currentRelative !== nextRelative) {
             window.history.replaceState(null, '', nextRelative);
-            window.dispatchEvent(new PopStateEvent('popstate'));
           }
+          // Always dispatch popstate so nuqs cancels any throttled query flush
+          // queued before unmount, even when window.location has not updated yet.
+          window.dispatchEvent(new PopStateEvent('popstate'));
 
           if (observedSearchRef.current !== targetSearch) {
             await new Promise<void>((resolve) => {
@@ -214,6 +216,7 @@ export function PliteExampleClient({
             return next;
           });
         });
+        window.dispatchEvent(new PopStateEvent('popstate'));
         const main = mainRef.current;
         if (main) {
           main.removeAttribute('style');
