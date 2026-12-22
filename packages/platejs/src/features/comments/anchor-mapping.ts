@@ -3,8 +3,10 @@ import {
   type Descendant,
   getPlainText,
   isElementNode,
+  type Path,
   pathCompare,
   pathEquals,
+  pathIsAncestor,
   type Point,
   sameValue,
 } from '../../core';
@@ -542,10 +544,14 @@ function mapAnchorsForSpliceTextCommit(
 ): boolean {
   let anyChanged = false;
   const touched = new Map<string | undefined, Set<string>>();
+  const splicePathsByRoot = new Map<string | undefined, Path[]>();
 
   for (const step of spliceSteps) {
     const root = toDocRoot(step.root);
     const ids = touched.get(root) ?? new Set<string>();
+    const paths = splicePathsByRoot.get(root) ?? [];
+    paths.push(step.path);
+    splicePathsByRoot.set(root, paths);
     const nodes = getRootChildrenFromDoc(commit.before, root);
     let node = nodes[step.path[0]];
     for (const index of step.path.slice(1)) {
@@ -560,17 +566,35 @@ function mapAnchorsForSpliceTextCommit(
     if (skipIds?.has(id)) continue;
     const root = toDocRoot(anchor.root);
     const ids = touched.get(root);
-    if (
-      getSessionState(ctx).unresolved.has(anchor) ||
-      !ids ||
-      (!ids.has(anchor.start.elementId) && !ids.has(anchor.end.elementId))
-    ) {
+    if (getSessionState(ctx).unresolved.has(anchor) || !ids) {
       continue;
+    }
+    const endpointTouched =
+      ids.has(anchor.start.elementId) || ids.has(anchor.end.elementId);
+    const before = getRootChildrenFromDoc(commit.before, root);
+    let prev: ReturnType<typeof streamForNodes> | null = null;
+    if (!endpointTouched) {
+      if (anchor.start.elementId === anchor.end.elementId) continue;
+      prev = streamForNodes(before, ctx.rootEd.read.schema);
+      const startBlock = prev.blocksById.get(anchor.start.elementId)?.[0];
+      const endBlock = prev.blocksById.get(anchor.end.elementId)?.[0];
+      if (!startBlock || !endBlock) continue;
+      const [loPath, hiPath] =
+        pathCompare(startBlock.path, endBlock.path) <= 0
+          ? [startBlock.path, endBlock.path]
+          : [endBlock.path, startBlock.path];
+      const rootPaths = splicePathsByRoot.get(root) ?? [];
+      const interiorTouched = rootPaths.some(
+        (stepPath) =>
+          pathCompare(loPath, stepPath) <= 0 &&
+          (pathCompare(stepPath, hiPath) <= 0 ||
+            pathIsAncestor(hiPath, stepPath))
+      );
+      if (!interiorTouched) continue;
     }
     countWork('comments.resolve');
     if (root) countWork('comments.resolveNamed');
-    const before = getRootChildrenFromDoc(commit.before, root);
-    const prev = streamForNodes(before, ctx.rootEd.read.schema);
+    prev ??= streamForNodes(before, ctx.rootEd.read.schema);
     const prior = resolveCommentAnchor(prev, anchor, {
       allowTier3: false,
       currentRevision: anchor.revision,

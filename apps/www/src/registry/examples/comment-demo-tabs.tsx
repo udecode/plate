@@ -311,8 +311,8 @@ export function CommentPersistenceTab() {
     document: persistenceInitial.document,
     version: 1,
   }));
-  const [loaded, setLoaded] = React.useState<Revision>(() => ({
-    commentAnchors: persistenceInitial.comments.anchors,
+  const [loaded, setLoaded] = React.useState<SnapshotPreview>(() => ({
+    comments: persistenceInitial.comments,
     document: persistenceInitial.document,
     version: 1,
   }));
@@ -324,11 +324,10 @@ export function CommentPersistenceTab() {
   const [store] = React.useState(() =>
     createMemoryCommentStore(persistenceInitial.comments.threads)
   );
-  const editor = useCommentDemoEditor(
-    loaded.document,
-    { anchors: loaded.commentAnchors, threads: store.threads() },
-    { deps: [loaded], mutate: store.mutate }
-  );
+  const editor = useCommentDemoEditor(loaded.document, loaded.comments, {
+    deps: [loaded],
+    mutate: store.mutate,
+  });
 
   const markDirty = React.useCallback(
     () => setStatus({ kind: 'dirty', version: saved.version }),
@@ -360,7 +359,16 @@ export function CommentPersistenceTab() {
     {
       label: 'Reload',
       onSelect: () => {
-        setLoaded(structuredClone(saved));
+        setLoaded(
+          structuredClone({
+            comments: {
+              anchors: saved.commentAnchors,
+              threads: store.threads(),
+            },
+            document: saved.document,
+            version: saved.version,
+          })
+        );
         setPreview(null);
         setStatus({ kind: 'reloaded', version: saved.version });
       },
