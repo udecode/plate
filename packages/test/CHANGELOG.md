@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.122
+
+### Patch Changes
+
+- [`ea74547`](https://github.com/udecode/plate/commit/ea74547abf7ca5b967037d8e6c652e282c20c46e) by [@zbeyens](https://github.com/zbeyens) – Reuse warm Playwright contexts across viewport changes and Input-only CDP sessions, support in-page example reset and dirty-pointer mouse resets, return fresh fast-poll interval arrays immune to Playwright mutation, cache the Playwright browser-ops evaluator per window with a CSS textbox root locator, and shrink clipboard lock hold time in native copy/cut capture.
+
 ## 54.0.0-beta.121
 
 ### Patch Changes
