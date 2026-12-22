@@ -1,12 +1,15 @@
 import {
+  type Descendant,
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
   type Path,
   pathCompare,
   pathEquals,
+  pathIsAncestor,
   type Transaction,
 } from '../../core';
+import { resolveSelectionRoot } from '../../core/selection-root';
 
 export type BlockEntry = readonly [ElementNode, Path];
 
@@ -46,15 +49,51 @@ export function selectedBlocks(
   root = tx.selection()?.root
 ) {
   const sel = tx.selection();
-  if (!at && !sel) return [];
-  const targets = at ? [at] : sel?.kind === 'node' ? sel.paths : [sel];
-  const entries = new Map<string, BlockEntry>();
-  for (const target of targets) {
-    for (const entry of tx.nodes.blocks({ at: target, mode: 'lowest', root })) {
-      entries.set(entry[1].join(','), entry);
-    }
+  const target = at ?? sel;
+  if (!target || (!at && sel?.kind === 'node' && !sel.paths.length)) return [];
+  if (tx.nodes?.blocks) {
+    return tx.nodes.blocks({ at: target, mode: 'lowest', root });
   }
-  return [...entries.values()].sort((a, b) => pathCompare(a[1], b[1]));
+  const spans: Array<readonly [Path, Path]> = at
+    ? [[at, at]]
+    : sel?.kind === 'node'
+      ? sel.paths.map((p) => [p, p])
+      : sel?.kind === 'text'
+        ? [
+            pathCompare(sel.anchor.path, sel.focus.path) <= 0
+              ? [sel.anchor.path, sel.focus.path]
+              : [sel.focus.path, sel.anchor.path],
+          ]
+        : [];
+  const out: BlockEntry[] = [];
+  const walk = (nodes: readonly Descendant[], prefix: Path): boolean => {
+    const before = out.length;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!isElementNode(n) || tx.schema.isInline(n.type)) continue;
+      const p = [...prefix, i];
+      if (
+        spans.some(
+          ([a, b]) =>
+            (pathCompare(p, a) >= 0 || pathIsAncestor(p, a)) &&
+            (pathCompare(p, b) <= 0 || pathIsAncestor(b, p))
+        ) &&
+        !walk(n.children, p)
+      ) {
+        out.push([n, p]);
+      }
+    }
+    return out.length > before;
+  };
+  if (spans.length) {
+    walk(
+      tx.children(
+        root ?? (sel?.kind === 'text' ? resolveSelectionRoot(sel) : undefined)
+      ),
+      []
+    );
+  }
+  return out;
 }
 
 export function blockRuns(blocks: BlockEntry[]) {
