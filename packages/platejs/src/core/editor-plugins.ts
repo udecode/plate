@@ -127,6 +127,7 @@ interface PluginStaticBucket {
   readonly afterPublish: Array<(commit: Commit) => void>;
   readonly cmdMw: MwEntry[];
   readonly corrections: PluginCorrectionEntry[];
+  readonly hasExtendLifecycle?: boolean;
   readonly invariants: PluginInvariantEntry[];
   readonly readMw: MwEntry[];
   readonly staticCommits: Array<(commit: Commit) => void>;
@@ -1582,6 +1583,7 @@ function createRichPluginExtension(
     };
     onPartial?.({ access, readMeta, viewStore });
 
+    let hasExtendLifecycle = false;
     const staged: PluginStaticBucket = {
       actSpecs: [],
       afterPublish: [],
@@ -1763,6 +1765,7 @@ function createRichPluginExtension(
 
       for (const src of isBase ? [layer, resolvedOptions] : [layer]) {
         if (isFn(src.decorate) || isObj(src.decorate)) {
+          if (!isBase) hasExtendLifecycle = true;
           pushUnique(
             runtimeDecorators,
             { decorate: src.decorate, pluginKey: key },
@@ -1801,16 +1804,23 @@ function createRichPluginExtension(
       const wrapCommit = (fn: AnyFn) => (commit: Commit) =>
         fn({ ...fullCtx, commit, editor });
       if (isFn(onObj?.transactionChange)) {
+        if (!isBase) hasExtendLifecycle = true;
         const fn = onObj.transactionChange;
         staged.transactionChanges.push((p) => fn({ ...fullCtx, ...p }));
       }
       if (isFn(onObj?.commit)) {
+        if (!isBase) hasExtendLifecycle = true;
         staged.staticCommits.push(wrapCommit(onObj.commit));
       }
+      if (!isBase && (isFn(onObj?.nodeChange) || isFn(onObj?.textChange))) {
+        hasExtendLifecycle = true;
+      }
       if (isFn(layer.afterPublish)) {
+        if (!isBase) hasExtendLifecycle = true;
         staged.afterPublish.push(wrapCommit(layer.afterPublish));
       }
       if (isFn(layer.effects)) {
+        if (!isBase) hasExtendLifecycle = true;
         const fn = layer.effects;
         staged.staticCommits.push((commit) =>
           fn({
@@ -1850,6 +1860,7 @@ function createRichPluginExtension(
           staged.actSpecs.push({ ctx: fullCtx, fn, key: fn });
         }
       } else if (isFn(layer.activate)) {
+        hasExtendLifecycle = true;
         staged.actSpecs.push({
           ctx: fullCtx,
           fn: layer.activate,
@@ -1927,7 +1938,7 @@ function createRichPluginExtension(
       }
     }
     Object.freeze(mergedApi);
-    return { ...staged, access, readMeta };
+    return { ...staged, access, hasExtendLifecycle, readMeta };
   };
 
   const getPluginInstance: PluginRuntime['getPluginInstance'] = <
@@ -2202,6 +2213,29 @@ function createRichPluginExtension(
       const viewStore = wrapState(
         makeLiveStore(activeHandle, resolvedOptions, true, viewEditor)
       );
+      const rootEditor = host.getEditor();
+      const viewOpts = (
+        viewEditor as { readonly options?: Readonly<Record<string, unknown>> }
+      ).options;
+      if (
+        viewEditor.read.view.root() === rootEditor.read.view.root() &&
+        !viewOpts?.document &&
+        resolveViewStateSpec(activeHandle) === undefined &&
+        getPluginExtendFns(activeHandle).length > 0
+      ) {
+        resolvePlugin(key, activeHandle);
+        const rootRec = lifecycleByLineage.get(getPluginLineage(activeHandle));
+        if (rootRec?.hasExtendLifecycle && rootRec.readMeta) {
+          return {
+            access: {
+              ...rootRec.access,
+              state: wrapState(rootRec.access.state),
+            },
+            readMeta: rootRec.readMeta,
+            viewStore,
+          };
+        }
+      }
       const { access, readMeta } = evaluate(
         activeHandle,
         key,
