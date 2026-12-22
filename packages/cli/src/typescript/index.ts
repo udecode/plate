@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
 import { API, type Diagnostic, type Snapshot } from 'typescript/async';
-import { serverFS } from 'typescript/fs';
+import { createFileSystemLayer } from 'typescript/fs';
 
 import { type NativeTypeProperties, readTypeProperties } from './print-type';
 
@@ -103,40 +103,14 @@ export class NativeTypeScriptSession {
   readonly #cwd: string;
   readonly #helperPathByEntry = new Map<string, string>();
   readonly #virtualConfigPathByConfig = new Map<string, string>();
-  #virtualFiles = new Map<string, string>();
+  #openFiles = new Set<string>();
+  #openProjects = new Set<string>();
+  #virtualPaths = new Set<string>();
   #snapshot: Snapshot | undefined;
 
   constructor(cwd: string) {
     this.#cwd = resolve(cwd);
-    this.#api = new API({
-      cwd: this.#cwd,
-      fs: {
-        directoryExists: serverFS.useOS,
-        fileExists: (path) =>
-          this.#virtualFiles.has(resolve(path)) ? true : serverFS.useOS,
-        getAccessibleEntries: serverFS.useOS,
-        readFile: (path) =>
-          this.#virtualFiles.get(resolve(path)) ?? serverFS.useOS,
-        realpath: (path) =>
-          this.#virtualFiles.has(resolve(path))
-            ? serverFS.identity
-            : serverFS.useOS,
-        removeFile: serverFS.useOS,
-        stat: (path) =>
-          this.#virtualFiles.has(resolve(path))
-            ? serverFS.fakeStat
-            : serverFS.useOS,
-        writeFile: serverFS.useOS,
-      },
-    });
-  }
-
-  discardHelpers(paths: readonly string[]) {
-    paths.forEach((path) => {
-      const resolvedPath = resolve(path);
-
-      this.#virtualFiles.delete(resolvedPath);
-    });
+    this.#api = new API({ cwd: this.#cwd });
   }
 
   #virtualConfigPath(configPath: string) {
@@ -208,56 +182,49 @@ export class NativeTypeScriptSession {
       ...helpers.map(({ path, source }) => [resolve(path), source] as const),
       ...virtualConfigs,
     ]);
-    const createdFiles = [...virtualFiles.keys()].filter(
-      (path) => !this.#virtualFiles.has(path)
-    );
-    const deletedFiles = [...this.#virtualFiles.keys()].filter(
+    const deletedFiles = [...this.#virtualPaths].filter(
       (path) => !virtualFiles.has(path)
     );
-    const changedFiles = [...virtualFiles].flatMap(([path, source]) =>
-      this.#virtualFiles.get(path) !== source && this.#virtualFiles.has(path)
-        ? [path]
-        : []
+    const openFiles = helpers.flatMap(({ path }, index) =>
+      configs[index] ? [] : [resolve(path)]
     );
-    const looseHelpers = helpers.flatMap(({ path }, index) =>
-      configs[index] ? [] : [path]
+    const openProjects = virtualConfigs.map(([path]) => path);
+    const openFileSet = new Set(openFiles);
+    const openProjectSet = new Set(openProjects);
+    const closeFiles = [...this.#openFiles].filter(
+      (path) => !openFileSet.has(path)
+    );
+    const closeProjects = [...this.#openProjects].filter(
+      (path) => !openProjectSet.has(path)
     );
     const previousSnapshot = this.#snapshot;
-    const previousVirtualFiles = this.#virtualFiles;
-    let nextSnapshot: Snapshot;
+    const snapshotParams = {
+      ...(closeFiles.length > 0 ? { closeFiles } : {}),
+      ...(closeProjects.length > 0 ? { closeProjects } : {}),
+      // Request layers keep virtual helpers inside the snapshot without
+      // registering --callbacks FS RPC across every OS file read.
+      fileSystem: createFileSystemLayer(
+        [...virtualFiles],
+        deletedFiles.length > 0 ? { removedPaths: deletedFiles } : undefined
+      ),
+      // Opening a helper through openFiles runs tsgo's default-project
+      // search, which climbs ancestor tsconfigs until one contains the file,
+      // so a repo-root config with include **/* loads the whole workspace.
+      // https://github.com/microsoft/typescript-go/blob/main/internal/project/projectcollectionbuilder.go (findOrCreateDefaultConfiguredProjectWorker)
+      ...(openFiles.length > 0 ? { openFiles } : {}),
+      openProjects,
+    };
+    const nextSnapshot = previousSnapshot
+      ? await previousSnapshot.update(snapshotParams)
+      : await this.#api.createSnapshot(snapshotParams);
 
-    this.#virtualFiles = virtualFiles;
-    try {
-      const snapshotParams = {
-        ...(changedFiles.length > 0 ||
-        createdFiles.length > 0 ||
-        deletedFiles.length > 0
-          ? {
-              fileNotifications: {
-                ...(changedFiles.length > 0 ? { changed: changedFiles } : {}),
-                ...(createdFiles.length > 0 ? { created: createdFiles } : {}),
-                ...(deletedFiles.length > 0 ? { deleted: deletedFiles } : {}),
-              },
-            }
-          : {}),
-        // Opening a helper through openFiles runs tsgo's default-project
-        // search, which climbs ancestor tsconfigs until one contains the file,
-        // so a repo-root config with include **/* loads the whole workspace.
-        // https://github.com/microsoft/typescript-go/blob/main/internal/project/projectcollectionbuilder.go (findOrCreateDefaultConfiguredProjectWorker)
-        ...(looseHelpers.length > 0 ? { openFiles: looseHelpers } : {}),
-        openProjects: virtualConfigs.map(([path]) => path),
-      };
-      nextSnapshot = previousSnapshot
-        ? await previousSnapshot.update(snapshotParams)
-        : await this.#api.createSnapshot(snapshotParams);
-    } catch (error) {
-      this.#virtualFiles = previousVirtualFiles;
-
-      throw error;
-    }
-
+    this.#openFiles = openFileSet;
+    this.#openProjects = openProjectSet;
+    this.#virtualPaths = new Set(virtualFiles.keys());
     this.#snapshot = nextSnapshot;
-    if (previousSnapshot) await previousSnapshot.dispose();
+    if (previousSnapshot && previousSnapshot !== nextSnapshot) {
+      await previousSnapshot.dispose();
+    }
 
     const projects = new Map<
       string,
@@ -369,8 +336,10 @@ export class NativeTypeScriptSession {
       this.#snapshot = undefined;
       try {
         this.#helperPathByEntry.clear();
+        this.#openFiles.clear();
+        this.#openProjects.clear();
         this.#virtualConfigPathByConfig.clear();
-        this.#virtualFiles.clear();
+        this.#virtualPaths.clear();
       } finally {
         await this.#api.close();
       }

@@ -241,7 +241,6 @@ export const materializePropertyGroups = async (
 
   const session = existingSession ?? new NativeTypeScriptSession(cwd);
   const ownsSession = !existingSession;
-  const helperPaths: string[] = [];
   let prepared: ReadonlyArray<
     Readonly<{
       configPath?: string | null;
@@ -268,8 +267,6 @@ export const materializePropertyGroups = async (
         schemaExportName,
       } = grouped[requestIndex];
       const helperPath = session.helperPath(entryPath);
-
-      helperPaths.push(helperPath);
       const entryImport = resolveHelperImportSpecifier(helperPath, entryPath);
       const aliases = groups
         .map(({ aliasName, source }) => `type ${aliasName} = ${source};`)
@@ -309,7 +306,6 @@ export const materializePropertyGroups = async (
       };
     });
   } catch (error) {
-    session.discardHelpers(helperPaths);
     if (ownsSession) await session.close();
     throw error;
   }
