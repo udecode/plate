@@ -78,6 +78,7 @@ export type {
   AgentWorkspaceShareRenderContext,
   AgentWorkspaceSlot,
   AgentWorkspaceStarterPrompt,
+  AgentWorkspaceTurnChangeEvent,
   ArtifactFileFormat,
 } from './agent-workspace-types';
 
@@ -159,6 +160,7 @@ function AgentArtifactWorkspaceRoot(props: AgentArtifactWorkspaceProps) {
       onPanelModeChange: props.onPanelModeChange,
       onPromptChange: props.onPromptChange,
       onTierChange: props.onTierChange,
+      onTurnChange: props.onTurnChange,
       persist,
       resolveShare: props.persistence?.onShareResolve,
       reviewComments: props.reviewComments ?? NO_COMMENTS,
@@ -174,6 +176,7 @@ function AgentArtifactWorkspaceRoot(props: AgentArtifactWorkspaceProps) {
     onPanelModeChange: props.onPanelModeChange,
     onPromptChange: props.onPromptChange,
     onTierChange: props.onTierChange,
+    onTurnChange: props.onTurnChange,
     persist,
     resolveShare: props.persistence?.onShareResolve,
     schema: props.schema,

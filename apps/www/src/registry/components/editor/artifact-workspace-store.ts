@@ -32,6 +32,7 @@ import {
   type AgentWorkspaceSaved,
   type AgentWorkspaceShare,
   type AgentWorkspaceTurn,
+  type AgentWorkspaceTurnChangeEvent,
   ARTIFACT_FRAME_ID,
   type CheckpointHistory,
   type DesignStep,
@@ -68,6 +69,7 @@ export type ArtifactWorkspaceHostConfig = Readonly<{
   onPanelModeChange?: (mode: AgentPanelMode) => void;
   onPromptChange?: (prompt: string) => void;
   onTierChange?: (tier: AgentPermissionTier) => void;
+  onTurnChange?: (event: AgentWorkspaceTurnChangeEvent) => void;
   persist?: AgentWorkspacePersistence;
   resolveShare?: AgentWorkspacePersistence['onShareResolve'];
   schema?: EditorApplicationSchema;
@@ -176,6 +178,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     onPanelModeChange: init.onPanelModeChange,
     onPromptChange: init.onPromptChange,
     onTierChange: init.onTierChange,
+    onTurnChange: init.onTurnChange,
     persist: init.persist,
     resolveShare: init.resolveShare,
     schema: init.schema,
@@ -269,6 +272,30 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
   const getTier = () =>
     resolvePermissionTier(state.requestedTier, host.cap).effective;
   const nextId = (prefix: string) => `${prefix}-${(seq += 1)}`;
+  const notifyTurnChange = (messageId: string) => {
+    const { onTurnChange } = host;
+    if (!onTurnChange) return;
+    const msg = state.messages.find((item) => item.id === messageId);
+    if (!msg?.turn) return;
+    const cp = msg.checkpointId
+      ? state.history.checkpoints.find((item) => item.id === msg.checkpointId)
+      : undefined;
+    const checkpointVersion = cp?.version ?? msg.turn.checkpointVersion;
+    onTurnChange({
+      artifactId: msg.turn.artifactId,
+      blockId: msg.turn.blockId,
+      changeIds:
+        msg.turn.changeIds && msg.turn.changeIds.length > 0
+          ? msg.turn.changeIds
+          : [msg.turn.changeId],
+      ...(msg.checkpointId ? { checkpointId: msg.checkpointId } : {}),
+      ...(checkpointVersion !== undefined ? { checkpointVersion } : {}),
+      messageId: msg.id,
+      reply: msg.text,
+      status: msg.turn.status,
+      tier: msg.turn.tier,
+    });
+  };
   const latestCp = (artifactId: string) =>
     [...state.history.checkpoints]
       .reverse()
@@ -294,6 +321,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
           !options?.allowDowngrade &&
           confirmed !== undefined &&
           saved.version < confirmed;
+        const remappedMessageIds: string[] = [];
         update((prev) => {
           const nextHistory =
             !stale && saved.checkpoints?.length
@@ -319,6 +347,26 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
               ? { ...nextPreview, checkpointId: matched.id }
               : null;
           }
+          const nextMessages =
+            nextHistory === prev.history
+              ? prev.messages
+              : reconcileMessageCheckpoints(
+                  prev.messages,
+                  nextHistory.checkpoints,
+                  prev.history.checkpoints
+                );
+          if (nextMessages !== prev.messages) {
+            for (let idx = 0; idx < nextMessages.length; idx += 1) {
+              const nextMsg = nextMessages[idx];
+              const prevMsg = prev.messages[idx];
+              if (
+                nextMsg?.turn &&
+                nextMsg.checkpointId !== prevMsg?.checkpointId
+              ) {
+                remappedMessageIds.push(nextMsg.id);
+              }
+            }
+          }
           return {
             history: nextHistory,
             hydration: reduceArtifactHydration(prev.hydration, {
@@ -327,17 +375,13 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
               saved,
               type: 'persist-saved',
             }),
-            messages:
-              nextHistory === prev.history
-                ? prev.messages
-                : reconcileMessageCheckpoints(
-                    prev.messages,
-                    nextHistory.checkpoints,
-                    prev.history.checkpoints
-                  ),
+            messages: nextMessages,
             preview: nextPreview,
           };
         });
+        for (const remappedId of remappedMessageIds) {
+          notifyTurnChange(remappedId);
+        }
         if (!stale) {
           writeCachedWorkspaceVersion(host.persist?.cacheScope, artifactId, {
             checkpoints: saved.checkpoints,
@@ -918,15 +962,21 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       host.schema,
       cleanSnapshot
     );
+    const rewoundMessageIds: string[] = [];
     update((prev) => ({
-      messages: prev.messages.map((item) =>
-        item.turn &&
-        item.turn.artifactId === active.id &&
-        (item.turn.status === 'approval' || item.turn.status === 'review')
-          ? { ...item, turn: { ...item.turn, status: 'rewound' } }
-          : item
-      ),
+      messages: prev.messages.map((item) => {
+        if (
+          item.turn &&
+          item.turn.artifactId === active.id &&
+          (item.turn.status === 'approval' || item.turn.status === 'review')
+        ) {
+          rewoundMessageIds.push(item.id);
+          return { ...item, turn: { ...item.turn, status: 'rewound' } };
+        }
+        return item;
+      }),
     }));
+    for (const rewoundId of rewoundMessageIds) notifyTurnChange(rewoundId);
     const rewindLabel = `Turn ${turnIndex} · rewind to ${found.checkpoint.label}`;
     recordCheckpointFromDoc(cleanSnapshot, active, {
       label: rewindLabel,
@@ -978,6 +1028,9 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
   ) => {
     const clonedDoc = structuredClone(document);
     const documentJson = canonicalizeWorkspaceJson(clonedDoc);
+    const matchedCp = state.history.checkpoints.find(
+      (item) => item.id === checkpointId
+    );
     update((prev) => {
       if (!prev.history.checkpoints.some((item) => item.id === checkpointId)) {
         return {};
@@ -993,6 +1046,16 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         },
       };
     });
+    if (matchedCp && host.persist?.onCheckpointUpdate) {
+      const saveUpdate = host.persist.onCheckpointUpdate;
+      void enqueuePersist(matchedCp.artifactId, () =>
+        saveUpdate({
+          artifactId: matchedCp.artifactId,
+          checkpointId,
+          document: clonedDoc,
+        })
+      );
+    }
   };
 
   const reconcileAuthoredTurns = (
@@ -1013,6 +1076,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     if (!hasPendingTurn) return;
     let changed = false;
     const approvedCheckpointIds: string[] = [];
+    const changedMessageIds: string[] = [];
     const nextMessages = state.messages.map((item) => {
       if (
         !item.turn ||
@@ -1053,6 +1117,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       if (!nextStatus) return item;
       seenPendingChanges.delete(item.turn.changeId);
       changed = true;
+      changedMessageIds.push(item.id);
       if (nextStatus === 'approved' && item.checkpointId) {
         approvedCheckpointIds.push(item.checkpointId);
       }
@@ -1078,9 +1143,22 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
           },
           messages: nextMessages,
         }));
+        if (host.persist?.onCheckpointUpdate) {
+          const saveUpdate = host.persist.onCheckpointUpdate;
+          for (const checkpointId of approvedCheckpointIds) {
+            void enqueuePersist(artifactId, () =>
+              saveUpdate({
+                artifactId,
+                checkpointId,
+                document: acceptedDoc,
+              })
+            );
+          }
+        }
       } else {
         update({ messages: nextMessages });
       }
+      for (const changedId of changedMessageIds) notifyTurnChange(changedId);
     }
   };
 
@@ -1184,12 +1262,14 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       const cur = state.composer.prompt.trimEnd();
       setPrompt(cur ? `${cur} ${addition}` : addition);
     },
-    attachCheckpointToMessage: (messageId: string, checkpointId: string) =>
+    attachCheckpointToMessage: (messageId: string, checkpointId: string) => {
       update((prev) => ({
         messages: prev.messages.map((i) =>
           i.id === messageId ? { ...i, checkpointId } : i
         ),
-      })),
+      }));
+      notifyTurnChange(messageId);
+    },
     attachComment: (comment: ArtifactReviewComment) =>
       update((prev) => ({
         composer: {
@@ -1245,14 +1325,18 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       messageId: string,
       patch: Partial<AgentWorkspaceTurn>,
       text?: string
-    ) =>
+    ) => {
       update((prev) => ({
         messages: prev.messages.map((i) =>
           i.id === messageId && i.turn
             ? { ...i, text: text ?? i.text, turn: { ...i.turn, ...patch } }
             : i
         ),
-      })),
+      }));
+      if (patch.status && patch.status !== 'streaming') {
+        notifyTurnChange(messageId);
+      }
+    },
     previewVersion,
     reconcileAuthoredTurns,
     recordCheckpointFromDoc,
@@ -1329,6 +1413,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         Object.is(host.onPanelModeChange, next.onPanelModeChange) &&
         Object.is(host.onPromptChange, next.onPromptChange) &&
         Object.is(host.onTierChange, next.onTierChange) &&
+        Object.is(host.onTurnChange, next.onTurnChange) &&
         Object.is(host.persist, next.persist) &&
         Object.is(host.resolveShare, next.resolveShare) &&
         Object.is(host.schema, next.schema) &&

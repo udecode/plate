@@ -96,12 +96,26 @@ export type AgentWorkspaceTurn = Readonly<{
   blockId: string;
   changeId: string;
   changeIds?: readonly string[];
+  /** Version number of the checkpoint produced by this turn, used to rebind checkpoints across hydration. */
+  checkpointVersion?: number;
   /** Why a `failed` turn failed, as the turn handler reported it. */
   error?: string;
   status: ArtifactTurnStatus;
   tier: AgentPermissionTier;
   totalWords: number;
   words: number;
+}>;
+
+export type AgentWorkspaceTurnChangeEvent = Readonly<{
+  artifactId: string;
+  blockId: string;
+  changeIds: readonly string[];
+  checkpointId?: string;
+  checkpointVersion?: number;
+  messageId: string;
+  reply: string;
+  status: ArtifactTurnStatus;
+  tier: AgentPermissionTier;
 }>;
 
 export type AgentWorkspaceMessage = Readonly<{
@@ -221,6 +235,14 @@ export type AgentWorkspacePersistence = Readonly<{
       label: string;
       mutationId: string;
       tier: AgentPermissionTier;
+    }>
+  ) => Promise<AgentWorkspaceSaved | null>;
+  /** Updates an existing checkpoint snapshot (for example, replacing a proposed suggestion with the accepted document). */
+  onCheckpointUpdate?: (
+    input: Readonly<{
+      artifactId: string;
+      checkpointId: string;
+      document: EditorDocumentValue;
     }>
   ) => Promise<AgentWorkspaceSaved | null>;
   onRemix?: (
@@ -410,6 +432,8 @@ export type AgentArtifactWorkspaceProps = Readonly<{
   onPromptChange?: (prompt: string) => void;
   onSubmitTurn: AgentTurnHandler;
   onTierChange?: (tier: AgentPermissionTier) => void;
+  /** Fired when a turn settles, binds a checkpoint, or changes review status (`approved`, `rejected`, `rewound`). */
+  onTurnChange?: (event: AgentWorkspaceTurnChangeEvent) => void;
   /** Controlled chat panel mode for the split layout. */
   panelMode?: AgentPanelMode;
   persistence?: AgentWorkspacePersistence;

@@ -661,6 +661,22 @@ export const reconcileMessageCheckpoints = (
       }
     }
     if (!artifactId) return message;
+    const targetVersion = message.turn?.checkpointVersion;
+    if (targetVersion !== undefined) {
+      const byVersion = checkpoints.find(
+        (cp) => cp.artifactId === artifactId && cp.version === targetVersion
+      );
+      if (byVersion) {
+        usedByArtifact.set(
+          artifactId,
+          (usedByArtifact.get(artifactId) ?? 0) + 1
+        );
+        if (byVersion.id === currentId) return message;
+        changed = true;
+        return { ...message, checkpointId: byVersion.id };
+      }
+      return message;
+    }
     const ordinal = usedByArtifact.get(artifactId) ?? 0;
     usedByArtifact.set(artifactId, ordinal + 1);
     const matched = turnCheckpointsByArtifact.get(artifactId)?.[ordinal];
